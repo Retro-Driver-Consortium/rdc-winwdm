@@ -19,7 +19,7 @@
 #define GROUP "[CreateGroup(WINWDM)]"
 #define DELETE_GROUP "[DeleteGroup(WINWDM)]"
 
-static DWORD version, ticks, sleepDelay;
+static DWORD version, ticks, sleepDelay, firstGroupDelay;
 static unsigned inits, disconnects, deinits, sleeps, groups, shortcuts, deletes;
 static unsigned groupFailures, groupError, lastError;
 static BOOL failShortcut, failConnect, failAtom;
@@ -72,6 +72,7 @@ static HDDEDATA DdeClientTransaction(LPBYTE data,DWORD bytes,HCONV conversation,
     if (!strcmp(command,GROUP)) {
         ++groups;
         groupTimeout=timeout;
+        if (groups==1) ticks+=firstGroupDelay;
         if (groups<=groupFailures) {
             lastError=groupError;
             return NULL;
@@ -140,7 +141,7 @@ static void testTrace(const char *step,const char *detail,DWORD status)
 static void reset(void)
 {
     version=4;
-    ticks=sleepDelay=0;
+    ticks=sleepDelay=firstGroupDelay=0;
     inits=disconnects=deinits=sleeps=groups=shortcuts=deletes=0;
     groupFailures=lastError=traceStatus=0;
     groupError=DMLERR_NOTPROCESSED;
@@ -168,6 +169,13 @@ int main(void)
     assert(WkGroup(NULL,dir,TRUE,FALSE));
     assert(groups==3 && sleeps==2 && shortcuts==2 && groupTimeout==4500);
     assert(traceStep && !strcmp(traceStep,"CreateGroup retry recovered") && !traceStatus);
+    closed(1);
+
+    reset();
+    groupFailures=1;
+    firstGroupDelay=4500;
+    assert(WkGroup(NULL,dir,TRUE,FALSE));
+    assert(groups==2 && sleeps==1 && groupTimeout==250 && shortcuts==2);
     closed(1);
 
     reset();
@@ -200,6 +208,13 @@ int main(void)
 
     reset();
     version=3;
+    groupFailures=1;
+    assert(!WkGroup(NULL,dir,TRUE,FALSE));
+    assert(groups==1 && !sleeps && !shortcuts);
+    closed(1);
+
+    reset();
+    version=0xC0000004UL;
     groupFailures=1;
     assert(!WkGroup(NULL,dir,TRUE,FALSE));
     assert(groups==1 && !sleeps && !shortcuts);

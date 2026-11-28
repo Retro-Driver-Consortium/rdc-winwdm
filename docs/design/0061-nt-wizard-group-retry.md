@@ -9,8 +9,8 @@ Status: agreed under the maintainers' decision on proposed design records (roadm
 Both NT 4.0 emulator cycles installed and ran the WDM 1.00 kernel, then
 uninstalled it and attempted WDM 1.05. DdeConnect succeeded in the second
 Setup in both cycles. The first XTYP_EXECUTE, [CreateGroup(WINWDM)],
-returned DMLERR_NOTPROCESSED (0x4009). Microsoft's DdeGetLastError
-reference distinguishes this from DMLERR_NO_CONV_ESTABLISHED (0x400a).
+returned DMLERR_NOTPROCESSED (0x4009). Microsoft's [DdeGetLastError reference](https://learn.microsoft.com/en-us/windows/win32/api/ddeml/nf-ddeml-ddegetlasterror)
+distinguishes this from DMLERR_NO_CONV_ESTABLISHED (0x400a).
 Both kernel selections call WkGroup with the same arguments. The
 readings isolate a failure of the shell operation on reinstall. They
 give no reading of the shell's internal reason for rejecting the command.
@@ -26,8 +26,23 @@ record 0054 still requires group registration before Setup publishes
 the Add/Remove Programs entry.
 
 The host test supplies the DDE results and clock. Check immediate success,
-success after rejection, an exhausted budget, an unrelated failure, a
-failed shortcut, and the NT 3.x and uninstall paths. Build with Open
-Watcom and check the import lists. Rerun both NT 4.0 emulator cycles with
-QA tracing of the retry and the final result, including the kernel
-comparisons and Add/Remove Programs checks.
+success after rejection, time spent in the first execute, an exhausted
+budget, an unrelated failure, a failed shortcut, and the Windows 95,
+NT 3.x and uninstall paths.
+
+From the repository root, with Open Watcom and the built runtime objects
+under `qa-output/rt`, run:
+
+```sh
+python src/installer/build_gui.py --nt3-only --qa-install-trace --out qa-output
+```
+
+Use a separate output directory. This builds only `NT3/SETUP.EXE` and skips
+kernel and component staging. Check the import lists and use this Setup
+in both NT 4.0 emulator cycles, including the kernel comparisons and
+Add/Remove Programs checks. Each installation attempt clears
+`%WINDIR%\WKINST.TXT`. If Setup traces a retry or a failure, the file
+retains those events and the final result of that attempt. A successful
+attempt with no trace events leaves no file. Capture each selection's
+trace before the next installation. The host tests of the trace file
+replace the service calls and do not exercise the service diagnostics.

@@ -64,7 +64,7 @@ extern int printf(const char *format, ...);
 
 typedef struct {
     char path[PATH_CAP];
-    char data[256];
+    char data[1024];
     size_t size;
 } FsFile;
 typedef struct {
@@ -89,6 +89,9 @@ static FsPath removed[FS_LOG];
 static int removedCount;
 static FsPath goneDirs[FS_LOG];
 static int goneCount;
+#ifdef WK_INSTALL_TRACE
+static BOOL recoveredGroup;
+#endif
 static FsPath messages[FS_LOG];
 static int messageCount;
 
@@ -235,6 +238,9 @@ static void reset(void)
     fsFileCount=0; fsDirCount=0;
     removedCount=0; goneCount=0; messageCount=0;
     failGroup=FALSE; failService=FALSE;
+#ifdef WK_INSTALL_TRACE
+    recoveredGroup=FALSE;
+#endif
 #ifdef _WIN32
     osVersion=0x3303UL;
     windowsDir="C:\\WINDOWS";
@@ -683,6 +689,10 @@ BOOL WkGroup(HWND w,const char *dir,BOOL install,BOOL wpa)
     (void)w; (void)dir;
     ++groupCalls;
     if (install) {
+#ifdef WK_INSTALL_TRACE
+        if (recoveredGroup)
+            WkInstallTrace("CreateGroup retry recovered","[CreateGroup(WINWDM)]",0);
+#endif
         logPath(groupItems[groupItemCount++],"WINWDM Info");
         logPath(groupItems[groupItemCount++],"Uninstall WINWDM");
         if (wpa) logPath(groupItems[groupItemCount++],"Wireless networks");
@@ -712,6 +722,17 @@ static void checkTrace(const char *expected)
     check(trace && trace->size>=strlen(expected) &&
           !memcmp(trace->data,expected,strlen(expected)),
           "the trace retains the failed call and status");
+}
+
+static void checkTraceContains(const char *expected)
+{
+    FsFile *trace=findFile(TRACE_PATH);
+    size_t i,length=strlen(expected);
+    if (trace) {
+        for (i=0;i+length<=trace->size;++i)
+            if (!memcmp(trace->data+i,expected,length)) return;
+    }
+    check(FALSE,expected);
 }
 #endif
 
@@ -1263,6 +1284,29 @@ static void caseArpRollback(void)
     check(WkUninstall(0) && !arpExists,"uninstall retries registry rollback");
 }
 
+#ifdef WK_INSTALL_TRACE
+static void caseInstallTrace(void)
+{
+    static const char retry[]="step=CreateGroup retry recovered detail=[CreateGroup(WINWDM)]";
+    reset();
+    osVersion=4; recoveredGroup=TRUE; arpCreateFails=1;
+    check(!runInstall(FALSE,FALSE),"registry failure after retry recovery fails Setup");
+    checkTrace(retry);
+    checkTraceContains("\nstep=ARP RegCreateKeyA detail=WdmKit status=5 ");
+    checkTraceContains("\nstep=Setup failed detail=");
+
+    arpCreateFails=0;
+    check(runInstall(FALSE,FALSE),"a second attempt succeeds after retry recovery");
+    checkTrace(retry);
+    checkTraceContains("\nstep=Setup succeeded detail=installation complete status=0 ");
+    check(WkUninstall(0),"uninstall after traced Setup");
+
+    recoveredGroup=FALSE;
+    check(runInstall(FALSE,FALSE),"Setup succeeds without a group retry");
+    check(!findFile(TRACE_PATH),"an untraced success clears the previous trace");
+}
+#endif
+
 static void caseArpRemovalRetry(void)
 {
     reset();
@@ -1285,6 +1329,9 @@ int main(void)
     runCase("Add/Remove Programs by NT version",caseArpVersions);
     runCase("Add/Remove Programs install rollback",caseArpRollback);
     runCase("Add/Remove Programs removal retry",caseArpRemovalRetry);
+#ifdef WK_INSTALL_TRACE
+    runCase("Setup trace lifetime",caseInstallTrace);
+#endif
 #endif
     runCase("kit copy fails",caseKitCopyFails);
     runCase("marker fails",caseMarkerFails);

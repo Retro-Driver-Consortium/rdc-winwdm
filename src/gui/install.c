@@ -99,25 +99,48 @@ static const char marker[]="WINWDM software driver 1\r\n";
 
 static BOOL silentInstall;
 #ifdef WK_INSTALL_TRACE
-/* Keep the first failure outside the kit folder that rollback removes. */
+/* Keep the trace outside the kit folder that rollback removes. */
+static char tracePath[PATH_CAP];
+static FILE *traceLog;
+
+static void startInstallTrace(void)
+{
+    UINT n=GetWindowsDirectory(tracePath,sizeof(tracePath));
+    if (!n || n>=sizeof(tracePath)-sizeof("\\WKINST.TXT")+1) {
+        tracePath[0]=0;
+        return;
+    }
+    strcat(tracePath,"\\WKINST.TXT");
+    remove(tracePath);
+}
+
 void WkInstallTrace(const char *step,const char *detail,DWORD status)
 {
-    char path[PATH_CAP], line[2*PATH_CAP+200];
-    FILE *log;
-    UINT n=GetWindowsDirectory(path,sizeof(path));
-    if (!n || n>=sizeof(path)-sizeof("\\WKINST.TXT")+1) return;
-    strcat(path,"\\WKINST.TXT");
-    log=fopen(path,"wt");
-    if (!log) return;
+    char line[2*PATH_CAP+200];
+    UINT n;
+    if (!tracePath[0]) return;
+    if (!traceLog) traceLog=fopen(tracePath,"wt");
+    if (!traceLog) return;
     n=wsprintf(line,"step=%s detail=%s status=%lu version=0x%08lX\n",
                step,detail,status,GetVersion());
-    fwrite(line,1,n,log);
-    fclose(log);
+    fwrite(line,1,n,traceLog);
+}
+
+static void finishInstallTrace(const char *failure)
+{
+    if (failure) WK_TRACE("Setup failed",failure,1);
+    else if (traceLog) WK_TRACE("Setup succeeded","installation complete",0);
+    if (traceLog) fclose(traceLog);
+    traceLog=NULL;
+    tracePath[0]=0;
 }
 #endif
 
 static BOOL error(HWND w,const char *msg)
 {
+#ifdef WK_INSTALL_TRACE
+    finishInstallTrace(msg);
+#endif
     if (!silentInstall) MessageBox(w,msg,KIT_TITLE,MB_ICONEXCLAMATION|MB_OK);
     return FALSE;
 }
@@ -286,6 +309,9 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
     optionPath[0]=0;
 #endif
     silentInstall=silent;
+#ifdef WK_INSTALL_TRACE
+    startInstallTrace();
+#endif
     if (selection>=WK_TARGET_COUNT) {
         WK_TRACE("validate target","selection index",selection);
         return error(w,"Select a WDM version.");
@@ -409,6 +435,7 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
 #ifdef _WIN32
     if (wdmLevel) {
         if (!WkSaveLevels(wdmLevel,ndisLevel)) {
+            WK_TRACE("WkSaveLevels","reported levels",1);
             why="Setup could not save the reported levels.";
             goto failed;
         }
@@ -426,6 +453,9 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
         wsprintf(note,"To use a hosted network adapter, add it in Control Panel, Network: Add Adapter, <Other>, and give the folder %s.",ndisdir);
         if (!silentInstall) MessageBox(w,note,KIT_TITLE,MB_OK);
     }
+#endif
+#ifdef WK_INSTALL_TRACE
+    finishInstallTrace(NULL);
 #endif
     return TRUE;
 failed:

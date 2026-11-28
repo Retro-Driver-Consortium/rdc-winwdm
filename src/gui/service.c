@@ -82,7 +82,7 @@ BOOL WkApproximateChoice(BOOL install)
             result=RegSetValueExA(key,"WdmApproximate",0,REG_DWORD,(BYTE *)&one,4);
             if (result!=ERROR_SUCCESS) WK_TRACE("Approximate RegSetValueExA","WdmApproximate",result);
         } else {
-            WK_TRACE("Approximate RegQueryValueExA (expected missing)","WdmApproximate",result);
+            WK_TRACE("Approximate RegQueryValueExA (value present or query error)","WdmApproximate",result);
             result=ERROR_ALREADY_EXISTS;
         }
     } else {
