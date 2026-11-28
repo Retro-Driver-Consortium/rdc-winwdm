@@ -1813,6 +1813,20 @@ static WH_INV inventory;
 static UCHAR inventoryConfig[WH_INV_MAX][64];
 static BOOLEAN walkDone;
 
+/* The caller holds the PnP lock, as the first walk and later matches do. */
+BOOLEAN WhPciInventoryAt(ULONG index, ULONG *location, const UCHAR **config)
+{
+    if (index >= inventory.Count) return FALSE;
+    *location = inventory.Entry[index].Location;
+    *config = inventoryConfig[index];
+    return TRUE;
+}
+
+BOOLEAN WhPciInventoryOverflow(void)
+{
+    return (BOOLEAN)inventory.Overflow;
+}
+
 static void takeFunction(WH_SCAN *scan, WH_U32 bus, WH_U32 slot, WH_U32 function, PUCHAR config);
 
 static void walkVisit(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function)

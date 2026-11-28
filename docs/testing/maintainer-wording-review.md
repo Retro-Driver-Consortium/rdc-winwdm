@@ -6,7 +6,7 @@ This register records wording marked for approval. Wording approval is recorded 
 
 **How the list was made.** Every tracked text file was searched for "draft" in any case, for "for the maintainers" and for "wording"; each hit was followed to the page, string, INF, name or record it marks. The search covered `docs/using`, `src/installer`, `src/gui`, `src/ndis`, `src/qa`, `src/host`, `src/kernel`, `README.md`, `AGENTS.md`, `LICENSE-docs.md`, `docs/legal-provenance.md`, `docs/roadmap.md` and the design records. Line numbers are this tree's.
 
-**What the status column means.** Approved: approval of the inventoried wording is recorded in roadmap question 566. Accepted as drafted: a maintainer's earlier acceptance is recorded.
+**What the status column means.** Approved: approval of the inventoried wording is recorded in roadmap question 566. Accepted as drafted: a maintainer's earlier acceptance is recorded. Draft: wording awaits maintainer approval.
 
 The rule behind the list is `AGENTS.md:81`: the wizards, Info, the installers and `README.md` are the maintainers' wording, and new user-visible strings are drafts until approved.
 
@@ -24,6 +24,8 @@ The rule behind the list is `AGENTS.md:81`: the wizards, Info, the installers an
 | `docs/using/win3x-driver-host.md:5` | The experimental driver host on Windows 3.1 and Windows for Workgroups 3.11 | "The wording is a draft until the maintainers approve it." | question 304 follow-up (release 2 scope); `AGENTS.md:81` | Approved |
 | `docs/using/release-notes.md:5` | The release notes page, including the large-ping limitation on Windows 95 OSR2 and the normal APM suspend limitation on Windows 95 retail and OSR2 | "Their wording is a draft until the maintainers approve it." | the page's own line; `AGENTS.md:81`; no question is named | Approved |
 | `docs/using/wdmhost-keys.md:5` | The registry keys `WDMHOST.SYS` reads, and the level settings | "The wording is accepted as drafted (maintainers; roadmap task 4.5)." | task 4.5 (`docs/roadmap.md:159`); `docs/testing/ticks-sweep.md:9-16`, which lists `WdmLevel` and record 0006's level settings among the clauses it accepted | Accepted as drafted |
+| `docs/using/wdm-driver-host.md`, "The device tree: HOSTCTL tree" | Node command access | Eject, restart and rescan need write access to WDMHOST. Use HOSTCTL and WDMHOST from the same build. | the page's own draft marker; design record 0056 | Draft |
+| `docs/using/wdm-driver-host.md`, "Hosted PCI USB controllers" | Inventory commands and port associations | `HOSTCTL controllers` lists PCI USB controllers and recorded SCSI ports. `/machine` emits tab-separated ASCII records. | the page's own draft marker; design record 0056 | Draft |
 
 ## 2. Installer and wizard strings
 
