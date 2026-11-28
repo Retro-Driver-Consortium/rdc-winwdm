@@ -57,7 +57,7 @@ typedef struct _WK_NODE {
     BOOLEAN OwnPdo;
     BOOLEAN Present;
     BOOLEAN StartPending;
-    volatile BOOLEAN DriverRegistered; /* CONFIGMG has returned success for this handle */
+    volatile BOOLEAN DriverRegistered; /* registration sets on success, registration and removal clear */
     BOOLEAN Enumerator;
     BOOLEAN Added;                     /* AddDevice done: the stack exists */
     BOOLEAN Filtered;                  /* at least one filter was called */
@@ -1250,7 +1250,10 @@ static BOOLEAN serveNativePnp(VOID)
              * that prevented delivery must preserve the attempts. */
             if (node->State == NODE_STARTED && node->DriverRegistered &&
                 node->NativeEnumAttempts && !nativeDescendantOwed(node)) {
-                if (retired) node->NativeEnumAttempts = 0;
+                if (retired) {
+                    node->NativeEnumAttempts = 0;
+                    node->NativeEnumPublicationOnly = FALSE;
+                }
                 else if (--node->NativeEnumAttempts)
                     node->NativeRetryAt = WkPlatMilliseconds() + NATIVE_ENUM_RETRY_MS;
                 else plog("%s: reenumeration abandoned, CONFIGRET %lx", node->DeviceId, result);
@@ -1279,6 +1282,7 @@ static BOOLEAN serveNativePnp(VOID)
             (!node->NativeEnumAttempts || node->State != NODE_STARTED || !node->DriverRegistered)) continue;
         if (!node->NativeRemoveOwed && node->NativeEnumPublicationOnly && !childPublicationPending(node)) {
             node->NativeEnumAttempts = 0;
+            node->NativeEnumPublicationOnly = FALSE;
             continue;
         }
         nativeWorkDue = TRUE;
@@ -1286,7 +1290,12 @@ static BOOLEAN serveNativePnp(VOID)
         if (nativeDescendantOwed(node)) continue;
         if (!WkTree->CallAtAppyTime) {
             WK_NODE *root = rootOf(node);
+            /* Native removal needs an appy service. The local tree calls
+             * its enumerator and gives new devnodes back synchronously
+             * (vxd_tree31.c), so keep this inside the PnP worker's busy
+             * section. As in relations(), the native calls log refusals. */
             node->NativeEnumAttempts = 0;
+            node->NativeEnumPublicationOnly = FALSE;
             servingAny = TRUE;
             ++root->Busy;
             reenumerateNode(node);
@@ -2414,6 +2423,8 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
 #ifdef WK_CM_TRACE
     plog("enum callback parent %lx: owner %s", parent, owner ? owner->DeviceId : "(none)");
 #endif
+    /* A callback during registration must leave the children for
+     * the publication queued by BusRelations. */
     if (!owner || !owner->DriverRegistered) return WK_CR_SUCCESS;
     for (node = nodes; node; node = node->Next) {
         WK_DEVNODE devnode = 0;
@@ -2590,6 +2601,8 @@ registerDriver:
         node->Parent ? "child" : (node->PciKnown ? "PCI" : "not PCI"),
         WkVxdLoaded("NTKERN  ") ? ", NTKERN present" : "", r);
     if (r == WK_CR_SUCCESS && node->Devnode == devnode && node->State != NODE_REMOVED) {
+        /* Publish the registration before waking the PnP thread. If
+         * BusRelations runs later it sees the registered node itself. */
         node->DriverRegistered = TRUE;
         if (node->NativeEnumAttempts) {
             nativeWorkDue = TRUE;

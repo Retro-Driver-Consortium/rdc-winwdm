@@ -321,21 +321,28 @@ disk PDO at lines 159-166. The enumerator registration and request at
 lines 167-169 succeeded on the storage function's devnode. The log has
 no driver registration return or CONFIG_ENUMERATE for that function.
 In the separate split211-reg-95-osr2-fault control, run-debugcon.log:465,826
-shows disk creation before the driver registration return.
+shows disk creation before the driver registration return. This demonstrates
+delivery in the same window. The reason for the traced omission remains
+open, and the guest reading must establish whether the gate restores
+attachment.
 
 The CONFIG_START handler supplied to CM_Register_Device_Driver queues
 startup. That startup queues BusRelations, so the old worker could
 enter CONFIGMG again on the same devnode before its driver registration
 returned. Record 0056 gates native child publication on the successful
 return. The first deferred request runs at appy time on CONFIGMG.
-The diagnostic image also records entry to driver registration.
+The diagnostic image also records entry to driver registration. If that
+call never returns, the pending publication cannot run. The gate introduces
+no timeout or recovery for that case.
 
-The host PnP lifecycle suite passed 1,546 checks in each build
-with tracing disabled and enabled. Eight isolated cases cover early
-BusRelations, a failed registration, the local tree, parent stop and
-restart, parent removal, child disappearance, an accepted request
-without delivery, and new descendant removal debt during queued work.
-The previous code from commit `b38bf97d` failed all eight cases with
+The host PnP lifecycle suite passed 1,549 checks in each build
+with tracing disabled and enabled. Eleven isolated cases cover early
+BusRelations, a failed registration, successful re-registration of the
+same handle, an early CONFIG_ENUMERATE, an independent callback before
+deferred submission, the in-process path in the worker's scheduler pass,
+parent stop and restart, parent removal, child disappearance, an accepted
+request without delivery, and new descendant removal debt during queued
+work. The previous code from commit `b38bf97d` failed all eleven cases with
 the same tests. The full host check ran 105 test binaries and 27
 scripted self-tests, checked 36 images, and passed the import reader's
 88 self-test cases.

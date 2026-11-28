@@ -571,21 +571,31 @@ VOID WkPlatSemaphoreWait(ULONG s)
     CHECK(semaphoreTokens[s] > 1);     /* a wait no one would end */
     if (semaphoreTokens[s] > 1) --semaphoreTokens[s];
 }
+WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subFunction,
+    WK_DEVNODE child, WK_DEVNODE parent, unsigned long flags);
 static WK_CONFIGRET (*registerDriverProbe)(WK_DEVNODE);
 WK_CONFIGRET WkCmRegisterDeviceDriver(WK_DEVNODE devnode, WK_CMCONFIGHANDLER handler,
     unsigned long refData, unsigned long flags)
 {
     DEVNODE_ *d = dn(devnode);
+    WK_CONFIGRET result;
     CHECK(d != NULL);
     if (!d) return WK_CR_INVALID_DEVNODE;
     ++d->Registrations;
     if (d->RegisterFails) return WK_CR_FAILURE;
     d->Handler = handler;
     d->Ref = refData;
+    if (registerDriverProbe) {
+        result = registerDriverProbe(devnode);
+        if (result != WK_CR_SUCCESS) {
+            d->Handler = NULL;
+            d->Ref = 0;
+            return result;
+        }
+    }
     d->Status |= WK_DN_DRIVER_LOADED;
     if (flags & WK_CM_REGISTER_DEVICE_DRIVER_REMOVABLE) d->Status |= WK_DN_REMOVABLE;
     if (flags & WK_CM_REGISTER_DEVICE_DRIVER_DISABLEABLE) d->Status |= WK_DN_DISABLEABLE;
-    if (registerDriverProbe) return registerDriverProbe(devnode);
     return WK_CR_SUCCESS;
 }
 static int registerEnumerators, reenumerations;
@@ -1924,6 +1934,7 @@ static void inChild(void (*scenario)(void), const char *name)
 static WK_DEVNODE publishingParent;
 static PDEVICE_OBJECT publishingFdo;
 static WK_CONFIGRET publicationRegistrationResult;
+static int deliverEarlyPublication;
 
 static WK_CONFIGRET startDuringRegistration(WK_DEVNODE parent)
 {
@@ -1938,6 +1949,11 @@ static WK_CONFIGRET startDuringRegistration(WK_DEVNODE parent)
     CHECK(ext(publishingFdo)->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == 1);
     CHECK(!d->Enumerator && !childOf(parent) && !appyCount);
     CHECK(registerEnumerators == registers && reenumerations == enums);
+    if (deliverEarlyPublication) {
+        int created = devnodeCount;
+        CHECK(WkPnpEnumHandler(WK_CONFIG_ENUMERATE, 0, 0, parent, 0) == WK_CR_SUCCESS);
+        CHECK(devnodeCount == created && !childOf(parent));
+    }
     return publicationRegistrationResult;
 }
 
@@ -1983,10 +1999,57 @@ static void publicationRegistrationFailed(void)
     CHECK(registerEnumerators == registers && reenumerations == enums && !appyCount);
 }
 
+static void publicationAfterReregistration(void)
+{
+    int registers = registerEnumerators, enums = reenumerations, created;
+    WK_DEVNODE child;
+    publicationRegistrationFailed();
+    CHECK(dn(publishingParent)->Registrations == 1);
+    CHECK(WkPnpNewDevnode(publishingParent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(dn(publishingParent)->Registrations == 2);
+    drain();
+    CHECK(!childOf(publishingParent) && !appyCount);
+    CHECK(registerEnumerators == registers && reenumerations == enums);
+    CHECK(config_(publishingParent, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    child = childOf(publishingParent);
+    CHECK(child && registerEnumerators == registers + 1 && reenumerations == enums + 1);
+    created = devnodeCount;
+    WkPnpInvalidateRelations(ext(publishingFdo)->Lower, BusRelations);
+    drain();
+    CHECK(childOf(publishingParent) == child && devnodeCount == created);
+    CHECK(registerEnumerators == registers + 1 && reenumerations == enums + 1 && !appyCount);
+}
+
+static void publicationEarlyCallback(void)
+{
+    deliverEarlyPublication = 1;
+    publicationAfterRegistration();
+}
+
+static void publicationDirectCallback(void)
+{
+    int registers = registerEnumerators, enums = reenumerations, attempts = appyAttempts;
+    WK_DEVNODE child;
+    registerPublishingParent();
+    CHECK(WkPnpEnumHandler(WK_CONFIG_ENUMERATE, 0, 0, publishingParent, 0) == WK_CR_SUCCESS);
+    child = childOf(publishingParent);
+    drain();
+    CHECK(child && childOf(publishingParent) == child);
+    CHECK(registerEnumerators == registers && reenumerations == enums && appyAttempts == attempts);
+}
+
+static WK_CONFIGRET localPublication(WK_DEVNODE parent, unsigned long flags)
+{
+    CHECK(WkSchedInPass() && WkSchedInThread() && !inAppy);
+    return WkCmReenumerateDevNode(parent, flags);
+}
+
 static void publicationLocalTree(void)
 {
     WK_TREE local = WkTreeCm95;
     int enums = reenumerations, attempts = appyAttempts;
+    local.ReenumerateDevNode = localPublication;
     local.CallAtAppyTime = NULL;
     WkTree = &local;
     registerPublishingParent();
@@ -3240,6 +3303,9 @@ int main(void)
 
     inChild(publicationAfterRegistration, "with BusRelations before driver registration returns");
     inChild(publicationRegistrationFailed, "with BusRelations during a failed registration");
+    inChild(publicationAfterReregistration, "with publication pending across re-registration");
+    inChild(publicationEarlyCallback, "with CONFIG_ENUMERATE before driver registration returns");
+    inChild(publicationDirectCallback, "with direct enumeration before queued publication is submitted");
     inChild(publicationLocalTree, "with deferred publication in the local tree");
     inChild(publicationParentStopped, "with a parent stopped while publication is queued");
     inChild(publicationParentRemoved, "with a parent removed while publication is queued");
