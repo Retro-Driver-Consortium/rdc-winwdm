@@ -23,7 +23,7 @@
 # and registers export tables (option WK_PELDR_PROBE; test builds only),
 # and the two test images it loads, WKPRBSYS.SYS and WKPRBIMP.SYS
 # (qa/pldrprobe_img.c, the tests group).
-MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/WKPRBSYS.SYS build/WKPRBIMP.SYS     build/WKLOADT.SYS build/WKGATE.SYS build/WKSTRML.SYS build/WKEDUPNP.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
+MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/WKPRBSYS.SYS build/WKPRBIMP.SYS     build/WKLOADT.SYS build/WKGATE.SYS build/WKSTRML.SYS build/WKAVST.SYS build/WKEDUPNP.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
 # The APM and shutdown reading of design record 0038.
 MSVC_IMAGES += build/cmtrace/WINWDM.386 build/WKCMPOW.SYS
 fsdiag: build/fsdiag/WINWDM.386

@@ -334,7 +334,6 @@ class Build:
         ks += [self.cc(n, 'kernel/%s.c' % n, self.ddk(['-DWK_AVS_EARLY_NT']))
                for n in self.AVSTREAM_SOURCES]
         self.cc('avstream_abi', 'qa/avstream_abi.c', self.ddk())
-        self.cc('avstream_video', 'qa/avstream_video.c', self.ddk())
         usbd = [self.cc('usbd_legacy', 'kernel/usbd_legacy.c', self.ddk())]
         portcls = [self.cc('portcls', 'kernel/portcls.c', self.ddk()),
                    self.cc('portcls_resources', 'kernel/portcls_resources.c', self.ddk())]
@@ -547,6 +546,7 @@ class Build:
         o['WKSTRMU'] = [d('wkstrmu', 'qa/stream_mini.c', '-DWK_STRM_UNSYNC')]
         o['WKSTRML'] = [d('wkstrml', 'qa/stream_mini.c', '-DWK_STRM_LARGE')]
         o['WKSTRMC'] = [d('wkstrmc', 'qa/stream_kclient.c')]
+        o['WKAVST'] = [d('wkavst', 'qa/avstream_mini.c'), d('avstream_video', 'qa/avstream_video.c')]
         # The test images of the probe of design record 0039, step 0
         # (qa/pldrprobe.c loads them with VXDLDR's PE loader).
         o['WKPRBSYS'] = [d('wkprbsys', 'qa/pldrprobe_img.c', '-DWK_PRB_SYS')]
@@ -612,6 +612,9 @@ class Build:
         ]
         for image, extra, libs in links:
             self.link(image + '.SYS', o[image] + extra, libs)
+        avs = self.import_lib('wkavst-ks', 'ks.sys', [symbol for _, symbol, _ in self.avstream_exports()],
+                              undecorate=True)
+        self.link('WKAVST.SYS', o['WKAVST'] + [ks_memory], [avs] + lib('ntoskrnl.lib', 'hal.lib'))
         # The libraries export under the names GCC gives them: WkLevelAsk@0 as
         # GNU ld writes a stdcall name, WKLIBT's names as --kill-at leaves them.
         # link takes a decorated (stdcall) symbol as written and adds the

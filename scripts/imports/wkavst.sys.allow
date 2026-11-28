@@ -1,0 +1,13 @@
+# WKAVST.SYS, the synthetic AVStream test source for design record 0053.
+
+hal.dll!KeGetCurrentIrql
+ks.sys!KsAddItemToObjectBag
+ks.sys!KsInitializeDriver
+ks.sys!KsPinAttemptProcessing
+ks.sys!KsPinGetLeadingEdgeStreamPointer
+ks.sys!KsStreamPointerAdvanceOffsetsAndUnlock
+ks.sys!KsStreamPointerSetStatusCode
+ks.sys!KsStreamPointerUnlock
+ntoskrnl.exe!ExAllocatePoolWithTag
+ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!_allmul
