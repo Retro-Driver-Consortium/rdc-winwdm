@@ -85,7 +85,7 @@ ULONG WkPlat31ReadSettings(WK_PROFILE_FIRST first, WK_PROFILE_NEXT next, PULONG 
 static ULONG wdmLevel = WK_WDM_IMPLEMENTED;
 static ULONG ndisCap;
 static BOOLEAN capsPublished;
-static ULONG bootNdisCap, bootIgnoreLevels;
+static ULONG bootIgnoreLevels;
 static BOOLEAN wdmOptedIn;
 
 ULONG WkPlat31WdmLevel(VOID) { return wdmLevel; }
@@ -149,15 +149,15 @@ VOID WkPlat31ReadCaps(WK_PROFILE_FIRST first)
     }
 }
 
-/* Snapshot the values on the native control stack while the publication
- * key is open. The hosted library may run before a worker can take requests. */
+/* Verify the mirror and capture the override while the native control stack
+ * has the key open. The hosted library may run before the worker starts. */
 static BOOLEAN captureBootLevels(WK_HKEY key)
 {
     ULONG cap = 0, ignore = 0, type = 0, bytes = sizeof(cap);
     LONG error = WkPlatRegQueryValue(key, WK_PLAT31_NDIS_CAP_KEY, &type, &cap, &bytes);
     if (ndisCap ? (error != WK_ERROR_SUCCESS || type != WK_INI31_TYPE_DWORD ||
                    bytes != sizeof(cap) || cap != ndisCap) : error != WK_ERROR_FILE_NOT_FOUND) {
-        WkPlatDebug("WINWDM: NdisMaxLevel readback did not match publication; using default NDIS level\r\n");
+        WkPlatDebug("WINWDM: NdisMaxLevel read-back did not match publication; keeping SYSTEM.INI setting\r\n");
         return FALSE;
     }
     bytes = sizeof(ignore);
@@ -169,17 +169,16 @@ static BOOLEAN captureBootLevels(WK_HKEY key)
     } else if (error == WK_ERROR_FILE_NOT_FOUND) {
         ignore = 0;
     } else if (error != WK_ERROR_SUCCESS) {
-        WkPlatDebug("WINWDM: IgnoreLevels read failed; using default NDIS level\r\n");
+        WkPlatDebug("WINWDM: IgnoreLevels read failed; keeping SYSTEM.INI setting\r\n");
         return FALSE;
     }
-    bootNdisCap = ndisCap;
-    bootIgnoreLevels = ignore;
+    bootIgnoreLevels = ignore == 1;
     return TRUE;
 }
 
 VOID WkPlat95BootNdisLevels(PULONG cap, PULONG ignore)
 {
-    *cap = bootNdisCap;
+    *cap = ndisCap;
     *ignore = bootIgnoreLevels;
 }
 
@@ -190,7 +189,7 @@ VOID WkPlat31PublishCaps(VOID)
     LONG error;
     BOOLEAN captured = TRUE;
     if (capsPublished || platformKind == WK_PLATFORM_NONE) return;
-    bootNdisCap = bootIgnoreLevels = 0;
+    bootIgnoreLevels = 0;
     error = ndisCap ? WkPlatRegCreateKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &key)
                     : WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &key);
     if (error == WK_ERROR_SUCCESS) {
@@ -211,7 +210,7 @@ VOID WkPlat31PublishCaps(VOID)
     }
     if (error == WK_ERROR_SUCCESS) {
         capsPublished = captured;
-        if (ndisCap && captured) WkPlatDebug("WINWDM: NdisMaxLevel given to WKNDIS.SYS\r\n");
+        if (ndisCap && captured) WkPlatDebug("WINWDM: NdisMaxLevel published to the host key\r\n");
     } else {
         WkPlatDebug("WINWDM: NdisMaxLevel publication failed; an older value may be left\r\n");
     }
@@ -253,7 +252,7 @@ VOID WkPlat31TestReset(VOID)
 {
     platformKind = WK_PLATFORM_NONE; platformAsked = FALSE; dosArea = 0;
     wdmLevel = WK_WDM_IMPLEMENTED; ndisCap = 0; capsPublished = FALSE; wdmOptedIn = FALSE;
-    bootNdisCap = bootIgnoreLevels = 0;
+    bootIgnoreLevels = 0;
 }
 #endif
 
@@ -361,7 +360,7 @@ static LONG nativeRegistry(PVOID context)
 static LONG registryCall(WK_REG_CALL *request)
 {
     LONG error = nativeRegistry(request);
-    if (error == WK_ERROR_LOCK_FAILED) {
+    if (error == WK_ERROR_LOCK_FAILED && WkSchedInThread()) {
         /* The hosted scheduler may be refused the registry mutex. A retry
          * can run in an ordinary VMM thread once the worker has run. */
         if (!WkFileCallNative(nativeRegistry, request, &error))

@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../kernel/vxd_modlib.h"
+#include "vxd_libinit.h"
 
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -129,6 +129,78 @@ static void testExports(void)
     CHECK(!WkLibExport(b, 0x30, "DllInitialize", 0, 0, &forwarded));
     CHECK(WkLibExport(b, IMAGE_BYTES, "DllInitialize", 0, 0, &forwarded) == b + CODE + 0x10);
     free(b);
+}
+
+/* Use the real lookup over a fake PE, with a callable stand-in for its code. */
+static ULONG platform, expectedCap, expectedIgnore, seenCap, seenIgnore;
+static int initStep, expectedHandoff, lookups, captures;
+static UNICODE_STRING initPath;
+
+ULONG WkPlatKind(VOID) { return platform; }
+
+VOID WkPlat95BootNdisLevels(PULONG cap, PULONG ignore)
+{
+    ++captures;
+    *cap = expectedCap;
+    *ignore = expectedIgnore;
+}
+
+static VOID NTAPI setLevels(ULONG cap, ULONG ignore)
+{
+    CHECK(++initStep == 1);
+    seenCap = cap;
+    seenIgnore = ignore;
+}
+
+static void *lookupBootExport(const unsigned char *base, unsigned long size, const char *name,
+    unsigned ordinal, int byOrdinal, int *forwarded)
+{
+    ++lookups;
+    CHECK(!strcmp(name, "WkNdisSetBootLevels") && !byOrdinal);
+    return WkLibExport(base, size, name, ordinal, byOrdinal, forwarded) ? (void *)setLevels : NULL;
+}
+
+static NTSTATUS NTAPI initializeLibrary(PUNICODE_STRING path)
+{
+    CHECK(path == &initPath);
+    CHECK(initStep == expectedHandoff);
+    if (expectedHandoff) CHECK(seenCap == expectedCap && seenIgnore == expectedIgnore);
+    ++initStep;
+    return (NTSTATUS)0xC0000001UL;
+}
+
+static void bootLevelsCase(WK_LIBRARY *library, ULONG kind, const char *name,
+    int expectLookup, int expectHandoff)
+{
+    platform = kind;
+    strcpy(library->Name, name);
+    expectedHandoff = expectHandoff;
+    initStep = lookups = captures = 0;
+    seenCap = seenIgnore = 0xFFFFFFFFUL;
+    CHECK(WkLibInitialize(library, initializeLibrary, &initPath, lookupBootExport) ==
+          (NTSTATUS)0xC0000001UL);
+    CHECK(lookups == expectLookup && captures == expectHandoff && initStep == expectHandoff + 1);
+}
+
+static void testBootLevels(void)
+{
+    WK_LIBRARY library = {0};
+    library.Base = makeImage(1);
+    library.Size = IMAGE_BYTES;
+    expectedCap = 0x500;
+    bootLevelsCase(&library, WK_PLATFORM_95, "wkndis.sys", 1, 0);
+    strcpy((char *)library.Base + STRINGS, "WkNdisSetBootLevels");
+    bootLevelsCase(&library, WK_PLATFORM_95, "WKNDIS.SYS", 1, 1);
+    expectedIgnore = 1;
+    bootLevelsCase(&library, WK_PLATFORM_95, "wkndis.sys", 1, 1);
+    expectedCap = expectedIgnore = 0;
+    bootLevelsCase(&library, WK_PLATFORM_95, "wkndis.sys", 1, 1);
+    bootLevelsCase(&library, WK_PLATFORM_95, "other.sys", 0, 0);
+    bootLevelsCase(&library, WK_PLATFORM_3X, "wkndis.sys", 0, 0);
+    bootLevelsCase(&library, WK_PLATFORM_NONE, "wkndis.sys", 0, 0);
+    put32(library.Base + FUNCTIONS, EXPORTS + 60);   /* a forwarder, not callable */
+    bootLevelsCase(&library, WK_PLATFORM_95, "wkndis.sys", 1, 0);
+    free(library.Base);
 }
 
 /* ------------------------------------------------------- names, folder */
@@ -497,13 +569,14 @@ static void testSystemFolders(void)
 int main(void)
 {
     testExports();
+    testBootLevels();
     testNames();
     testFolder();
     testLoad();
     testSystemFolders();
     if (failures) { printf("FAIL: %d of %d library checks\n", failures, checks); return 1; }
     printf("PASS: %d library checks: names taken as file names, WINWDM's folder from StaticVxD or the Windows folder,\n"
-        "exports by name and ordinal with forwarders and tables that do not fit refused, a library loaded once and\n"
+        "exports by name and ordinal, the Windows 95 boot handoff, bad tables and forwarders refused, a library loaded once and\n"
         "shared, refusals kept (not found, structured exceptions, not an image, names unlinked, DllInitialize failed\n"
         "or forwarded, path too long), cycles of one and of two libraries, the depth limit, no memory for a record,\n"
         "none loaded where loading is not allowed; usbd.sys from SYSTEM32\\DRIVERS, SYSTEM, then WINWDM's folder, one\n"

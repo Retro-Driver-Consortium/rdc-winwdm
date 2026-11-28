@@ -25,8 +25,12 @@ static int failures, checks;
 static long outstanding;
 PVOID WkPoolAllocate(SIZE_T bytes) { PVOID p = calloc(1, bytes ? bytes : 1); if (p) ++outstanding; return p; }
 VOID WkPoolFree(PVOID address) { if (address) { --outstanding; free(address); } }
-static int logged;
-VOID WkPlatDebug(PCSTR text) { (void)text; ++logged; }
+static int logged, mismatches;
+VOID WkPlatDebug(PCSTR text)
+{
+    ++logged;
+    if (strstr(text, "NdisMaxLevel read-back did not match")) ++mismatches;
+}
 
 /* The section as the VMM would give it: entries of one name in order. */
 static const char *entries[8];
@@ -104,7 +108,8 @@ PCSTR WkVmm31ProfileNext(PCSTR previous, PCSTR key)
      * deleting its value fails, 4 the key is there and the value is not, 5 the key is made and setting
      * its value fails. */
 static int regMode;
-static BOOLEAN lockedRegistry, nativeOffered, inNative;
+static BOOLEAN lockedRegistry, nativeOffered, inNative, inHosted;
+BOOLEAN WkSchedInThread(VOID) { return inHosted; }
 static unsigned nativeAttempts;
 BOOLEAN WkFileCallNative(LONG (*routine)(PVOID), PVOID context, PLONG result)
 {
@@ -467,6 +472,7 @@ static void caps(void)
      * key handle work on a native VMM thread. A missing key stays missing. */
     lockedRegistry = TRUE;
     nativeOffered = TRUE;
+    inHosted = TRUE;
     nativeAttempts = 0;
     regMode = 1;
     {
@@ -500,7 +506,7 @@ static void caps(void)
         CHECK(WkPlatRegEnumValue(k, 0, name, &chars, &type, &value, &bytes) == 1007);
         CHECK(WkPlatRegFlushKey(k) == WK_ERROR_SUCCESS && nativeAttempts == 19);
     }
-    lockedRegistry = FALSE;
+    lockedRegistry = inHosted = FALSE;
     regMode = 0;
     WkPlat31Exit();
     /* The registry refuses the key: logged, the level setting stays as read, and it is asked again
@@ -571,7 +577,7 @@ static void caps(void)
     CHECK(callCount == 0);
 
     /* Retail: the native control path can read the key before the hosted
-     * loader runs. A failed or stale read still gives an explicit empty handoff. */
+     * loader runs. A registry failure keeps the parsed cap and does not enable the override. */
     {
         ULONG cap, ignore;
         version = 0x0400;
@@ -582,28 +588,35 @@ static void caps(void)
         WkPlat31TestReset();
         CHECK(WkPlat31Start() == WK_PLATFORM_95);
         WkPlat95BootNdisLevels(&cap, &ignore);
-        CHECK(cap == 0 && ignore == 0);
+        CHECK(cap == 0x500 && ignore == 0);
+        mismatches = 0;
         staleReadback = TRUE;
         WkPlat31PublishCaps();
         WkPlat95BootNdisLevels(&cap, &ignore);
-        CHECK(cap == 0 && ignore == 0 && storedCap == 0x500);
+        CHECK(cap == 0x500 && ignore == 0 && storedCap == 0x500 && mismatches == 1);
         staleReadback = FALSE;
         capReadError = WK_ERROR_LOCK_FAILED;
+        nativeAttempts = 0;
         nativeOffered = FALSE;
         WkPlat31PublishCaps();
         WkPlat95BootNdisLevels(&cap, &ignore);
-        CHECK(cap == 0 && ignore == 0);
+        CHECK(cap == 0x500 && ignore == 0);
+        CHECK(mismatches == 2 && nativeAttempts == 0);
         capReadError = 0;
         ignoreReadError = WK_ERROR_GEN_FAILURE;
         WkPlat31PublishCaps();
         WkPlat95BootNdisLevels(&cap, &ignore);
-        CHECK(cap == 0 && ignore == 0);
+        CHECK(cap == 0x500 && ignore == 0);
         ignoreReadError = 0;
+        regMode = 0;                 /* host key cannot be created */
+        WkPlat31PublishCaps();
+        WkPlat95BootNdisLevels(&cap, &ignore);
+        CHECK(cap == 0x500 && ignore == 0);
         regMode = 5;
         storedCap = 0x501;
         WkPlat31PublishCaps();
         WkPlat95BootNdisLevels(&cap, &ignore);
-        CHECK(cap == 0 && ignore == 0 && storedCap == 0x501);
+        CHECK(cap == 0x500 && ignore == 0 && storedCap == 0x501);
         regMode = 1;
         WkPlat31PublishCaps();
         WkPlat95BootNdisLevels(&cap, &ignore);

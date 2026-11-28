@@ -7,13 +7,15 @@ bytes, what the host gives and whether the level requires it. This check
 classes each name again by the record's patterns, so that a row classed by
 hand fails, and holds src/ndis/wkndis.def to the rows: a required row the
 host does not export, an export whose argument bytes differ from its row,
-and an export the inventory does not hold (the host's own three excepted)
+and an export the inventory does not hold (host-owned exports excepted)
 each fail. The ndisExports runtime table must hold the same names as the
-.def exports, except the three host-owned exports. WKN_NDIS_IMPLEMENTED
+.def exports, except the host-owned exports. The MSVC-only boot handoff
+is also checked against the built image when present. WKN_NDIS_IMPLEMENTED
 may be 5.1 only while this check passes.
 
     python3 qa/ndis51_inventory.py selftest     the cases, then the tree
-    python3 qa/ndis51_inventory.py check        the tree only
+    python3 qa/ndis51_inventory.py check        the tree, plus the image if built
+    python3 qa/ndis51_inventory.py check-image path/to/WKNDIS.SYS
 
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
@@ -23,12 +25,15 @@ import re
 import sys
 from pathlib import Path
 
+from host_resolve import pe_exports
+
 ROOT = Path(__file__).resolve().parents[2]
 INVENTORY = ROOT / "docs" / "testing" / "ndis-51-level" / "inventory.csv"
 DEF = ROOT / "src" / "ndis" / "wkndis.def"
 SOURCE = ROOT / "src" / "ndis" / "wkndis.c"
 PURE = ROOT / "src" / "ndis" / "ndispure.h"
-HOST_OWN = {"DllInitialize", "WkNdisAnchor", "WkNdisNodes"}
+BOOT_EXPORT = "WkNdisSetBootLevels"
+HOST_OWN = {"DllInitialize", "WkNdisAnchor", "WkNdisNodes", BOOT_EXPORT}
 
 PROTOCOL = {
     "NdisOpenAdapter", "NdisCloseAdapter", "NdisRegisterProtocol", "NdisDeregisterProtocol",
@@ -174,7 +179,7 @@ def cases():
                    ["NdisFoo: in ndisExports and not exported"])
     results.append(check_table(exports, table - {"NdisMMapIoSpace"}) ==
                    ["NdisMMapIoSpace: exported and not in ndisExports"])
-    results.append(check_table(dict(exports, WkNdisAnchor=None, WkNdisNodes=None), table) == [])
+    results.append(check_table(dict(exports, WkNdisAnchor=None, WkNdisNodes=None, WkNdisSetBootLevels="8"), table) == [])
     results.append(check(rows, exports)[0] == [])
     results.append(complete(rows))
     results.append(classify("NdisCloseConfiguration") == "miniport")
@@ -214,19 +219,29 @@ def cases():
 
 def main(argv):
     mode = argv[1] if len(argv) > 1 else "check"
+    if mode == "check-image" and len(argv) == 3:
+        image = Path(argv[2])
+    elif mode in ("check", "selftest") and len(argv) <= 2:
+        built = ROOT / "src" / "build" / "WKNDIS.SYS"
+        image = built if built.is_file() else None
+    else:
+        print(__doc__)
+        return 2
     if mode == "selftest":
         results = cases()
         if not all(results):
             print(f"ndis51_inventory: case {results.index(False) + 1} of {len(results)} failed")
             return 1
         print(f"ndis51_inventory: {len(results)} cases passed")
-    elif mode != "check":
-        print(__doc__)
-        return 2
     rows = read_inventory(INVENTORY.read_text(encoding="ascii"))
     exports = read_def(DEF.read_text(encoding="ascii"))
     faults, required = check(rows, exports)
     faults.extend(check_table(exports, read_table(SOURCE.read_text(encoding="ascii"))))
+    if image is not None:
+        missing = (set(exports) | {BOOT_EXPORT}) - pe_exports(image)
+        faults.extend(f"{name}: missing from {image.name}" for name in sorted(missing))
+        if not missing:
+            print(f"ndis51_inventory: {image.name} exports {BOOT_EXPORT} and the .def names")
     gate = complete(rows)
     level = re.search(r"#define WKN_NDIS_IMPLEMENTED (0x[0-9a-fA-F]+)u",
                       PURE.read_text(encoding="ascii"))

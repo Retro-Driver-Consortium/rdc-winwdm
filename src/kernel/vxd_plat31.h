@@ -74,7 +74,8 @@ BOOLEAN WkPlat31WdmOptedIn(VOID);
 const WK_EXPORT *WkPlat31ApproximateTable(BOOLEAN optedIn, const WK_EXPORT *table);
 /* The NDIS setting as a level (0x500, 0x501), 0 when none or not a level. */
 ULONG WkPlat31NdisCap(VOID);
-/* Win95 loader's snapshot from the last successful native publication. */
+/* For the Win95 loader: the parsed SYSTEM.INI cap and the override captured
+ * after native registry verification. The cap survives a registry fault. */
 VOID WkPlat95BootNdisLevels(PULONG cap, PULONG ignore);
 /* The NDIS setting where WKNDIS.SYS reads it, the value NdisMaxLevel of
  * HKLM\System\CurrentControlSet\Services\WinWdm, the key the loader gives

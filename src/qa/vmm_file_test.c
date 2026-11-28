@@ -1031,6 +1031,7 @@ int main(void)
     CHECK(workerStarts == 1 && serveFn == NULL);
     for (i = 0; i < 20 && pendingStatus == 1; ++i) WkSchedPass();
     CHECK(pendingStatus == STATUS_NOT_SUPPORTED);
+    inThread(jobNativeTooEarly);              /* refused, back to WORKER_NONE */
     WkFileKernel32();
     CHECK(workerStarts == 1);                 /* none asked for: nothing made */
     /* Between Init_Complete and Kernel32_Initialized an image is read

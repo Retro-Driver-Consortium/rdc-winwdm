@@ -1,4 +1,6 @@
 ; The exports of WKNDIS.SYS, the NDIS 5 miniport host (design record 0030, section 3.4).
+; MSVC appends the private WkNdisSetBootLevels@8 export after the existing
+; ordinals (build_msvc.py, design record 0006, section 13.4).
 ;
 ; Copyright (c) 2026 Retro Driver Consortium.
 ; SPDX-License-Identifier: GPL-2.0-or-later

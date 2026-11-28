@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-What was run for design record 0006, section 13 (the maximum reported level, `WdmMaxLevel` and `NdisMaxLevel`): host tests, altered copies and the MSVC 6.0 build of the images that carry it. No guest was run; every guest reading is owed.
+What was run for design record 0006, section 13 (the maximum reported level, `WdmMaxLevel` and `NdisMaxLevel`): host tests, altered copies and the MSVC 6.0 build of the images that carry it. The initial host work had no guest reading.
 
 ## What was run
 
@@ -25,3 +25,34 @@ The groups the change touches (host, vmm, ndis, w32) were built with MSVC 6.0 an
 ## Not read
 
 No guest. Owed: the NT host with `WdmMaxLevel` (the mark, `HOSTCTL level`, `HOSTCTL maxlevel`), the platform reading `SYSTEM.INI` with `Get_Profile_String` on Windows 95 and on Windows 3.x, and `WKNDIS.SYS` reading `NdisMaxLevel` on each system. `src/host/hload.c` is not host-tested apart from the pure choice it calls, and `HOSTCTL maxlevel` is not host-tested.
+
+## Windows 95 boot handoff
+
+The build host ran the focused VMM tests and built the `vmm`, `ndis` and
+`wkwltest51` groups with MSVC 6.0, NASM and JWlink. The candidate
+`WINWDM.386` and `WKNDIS.SYS` passed their import lists. The generated
+definition exposes `WkNdisSetBootLevels` at ordinal 188, and
+`ndis51_inventory.py check-image` found the named export in the linked image.
+
+- `vmm_plat31_test` kept a configured 5.0 cap when key creation or a write
+  failed, the read-back was stale or locked, or the `IgnoreLevels` read
+  failed. It checked the read-back diagnostic, a valid and a malformed
+  override, and an explicit zero cap even when a stale value could not
+  be deleted.
+- `vmm_modlib_test` used fake library images and checked that the loader
+  gives the cap before `DllInitialize` only for `WKNDIS.SYS` on Windows 95
+  with a callable export. An absent or forwarded export still calls
+  `DllInitialize` with the registry path.
+- `vmm_file_test` checked that a retry stays unqueued before the native
+  worker runs, including after creation fails, and is served once the
+  worker is running. The `wkndis_test` boot-level scenario checked the
+  reported version with a capped, cleared or overridden handoff.
+
+Single QEMU readings of the preceding images on retail and OSR2 logged
+a cap of 5.0 in WKNDIS and removal of the seeded stale cap in the cleared
+phase. In both readings the loader found four unresolved protocol
+imports in the test driver, so the probe never registered. The rerun
+fixture selects the miniport-only version probe, whose 22 NDIS imports
+were all found in the rebuilt `WKNDIS.SYS`. The retail and OSR2 reruns are
+owed for the current images, including 5.0 reporting, 5.1 refusal with
+5.0 fallback, then 5.1 reporting and registration after clearing.

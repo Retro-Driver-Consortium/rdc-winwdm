@@ -95,9 +95,7 @@ def check(src=SRC):
         control = body(plat, entry)
         assert control.index("WkPlat31PublishCaps();") < control.index(dispatch)
     loader = body((kernel / "vxd_loader.c").read_text(), "libInitialize")
-    assert (loader.index("WK_PLATFORM_95") < loader.index('"WkNdisSetBootLevels"')
-            < loader.index("WkPlat95BootNdisLevels(") < loader.index("setLevels(cap, ignore);")
-            < loader.index("((DLL_INITIALIZE)routine)"))
+    assert "WkLibInitialize(library, (DLL_INITIALIZE)routine, &libraryRegistryPath, WkLibExport)" in loader
     assert "WkSchedEntry(gatewayControl, p)" in body(plat, "WkStage2Control")
     assert "WkGateControl" in body(plat, "gatewayControl")
     on_event = body(plat, "WkPlatOnEvent")
