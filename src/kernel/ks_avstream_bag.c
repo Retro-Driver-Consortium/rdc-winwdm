@@ -70,40 +70,60 @@ NTSTATUS NTAPI KsAddItemToObjectBag(KSOBJECT_BAG bag, PVOID item, PFNKSFREE free
     return STATUS_INSUFFICIENT_RESOURCES;
 }
 
+/* The device's bag mutex protects both lists and the shared count. */
+static ULONG detachItem(AVS_ITEM_REF *ref)
+{
+    AVS_ITEM *shared = ref->Shared;
+    RemoveEntryList(&ref->Link);
+    if (!--shared->Refs) RemoveEntryList(&shared->Link);
+    return shared->Refs;
+}
+
+static VOID releaseItem(AVS_ITEM_REF *ref, ULONG left, BOOLEAN freeItem)
+{
+    AVS_ITEM *shared = left ? NULL : ref->Shared;
+    WkAvsFree(ref);
+    /* Only the last remover owns the shared entry after dropping BagLock.
+     * The minidriver can call back into the bag APIs. */
+    if (shared) {
+        if (freeItem) {
+            if (shared->Free) shared->Free(shared->Item);
+            else WkAvsFree(shared->Item);
+        }
+        WkAvsFree(shared);
+    }
+}
+
 ULONG NTAPI KsRemoveItemFromObjectBag(KSOBJECT_BAG bag, PVOID item, BOOLEAN freeItem)
 {
     AVS_OBJECT *owner = WkAvsObject(bag);
     AVS_ITEM_REF *ref;
-    AVS_ITEM *shared;
-    ULONG left;
+    ULONG left = 0;
     if (!owner || !item) return 0;
     WkAvsLock(&owner->Device->BagLock);
     ref = findItem(owner, item);
-    if (!ref) {
-        WkAvsUnlock(&owner->Device->BagLock);
-        return 0;
-    }
-    shared = ref->Shared;
-    RemoveEntryList(&ref->Link);
-    left = --shared->Refs;
-    if (!left) RemoveEntryList(&shared->Link);
+    if (ref) left = detachItem(ref);
     WkAvsUnlock(&owner->Device->BagLock);
-    WkAvsFree(ref);
-    if (!left) {
-        if (freeItem) {
-            if (shared->Free) shared->Free(item);
-            else WkAvsFree(item);
-        }
-        WkAvsFree(shared);
-    }
+    if (!ref) return 0;
+    releaseItem(ref, left, freeItem);
     return left + 1;
 }
 
 VOID WkAvsDrainBag(AVS_OBJECT *object)
 {
-    while (!IsListEmpty(&object->Bag)) {
-        AVS_ITEM_REF *ref = CONTAINING_RECORD(object->Bag.Flink, AVS_ITEM_REF, Link);
-        KsRemoveItemFromObjectBag(object, ref->Shared->Item, TRUE);
+    PKMUTEX lock = &object->Device->BagLock;
+    for (;;) {
+        AVS_ITEM_REF *ref;
+        ULONG left;
+        WkAvsLock(lock);
+        if (IsListEmpty(&object->Bag)) {
+            WkAvsUnlock(lock);
+            return;
+        }
+        ref = CONTAINING_RECORD(object->Bag.Flink, AVS_ITEM_REF, Link);
+        left = detachItem(ref);
+        WkAvsUnlock(lock);
+        releaseItem(ref, left, TRUE);
     }
 }
 

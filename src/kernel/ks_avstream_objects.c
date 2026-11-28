@@ -1398,16 +1398,20 @@ static VOID setFileContext(AVS_OBJECT *object, PFILE_OBJECT file, BOOLEAN opened
     KeReleaseSpinLock(&ext->Lock, old);
 }
 
-static NTSTATUS finishRollback(AVS_REQUEST *request, NTSTATUS status)
+static VOID discardCreate(AVS_OBJECT *object)
 {
-    AVS_OBJECT *object = request->Object;
-    (void)status;
     WkAvsDrainBag(object);
     WkAvsLock(&object->Device->Control);
     WkAvsLock(&object->Filter->Control);
     unlinkChild(object);
     WkAvsUnlock(&object->Filter->Control);
     WkAvsUnlock(&object->Device->Control);
+}
+
+static NTSTATUS finishRollback(AVS_REQUEST *request, NTSTATUS status)
+{
+    (void)status;
+    discardCreate(request->Object);
     request->Inner->IoStatus.Information = 0;
     return request->RollbackStatus;
 }
@@ -1438,26 +1442,22 @@ static NTSTATUS finishCreate(AVS_REQUEST *request, NTSTATUS status)
         WkAvsReference(object); /* file ownership */
         object->File = request->File;
         setFileContext(object, request->File, TRUE);
-    } else {
-        if (object->Created && (object->Type == AvsPin || object->Type == AvsFilter)) {
-            AVS_REQUEST *rollback = object->CloseReserve;
-            object->CloseReserve = NULL;
-            WkAvsBindRequest(rollback, object, request->Outer, finishRollback);
-            IoGetCurrentIrpStackLocation(rollback->Inner)->MajorFunction = IRP_MJ_CLOSE;
-            rollback->RollbackStatus = status;
-            rollback->CreateRundown = request->CreateRundown;
-            request->CreateRundown = FALSE;
-            IoMarkIrpPending(request->Outer);
-            ExInitializeWorkItem(&object->CloseWork, deferredClose, rollback);
-            ExQueueWorkItem(&object->CloseWork, DelayedWorkQueue);
-            status = STATUS_PENDING;
-        } else {
-            WkAvsDrainBag(object);
-            unlinkChild(object);
-        }
+    } else if (object->Created && (object->Type == AvsPin || object->Type == AvsFilter)) {
+        AVS_REQUEST *rollback = object->CloseReserve;
+        object->CloseReserve = NULL;
+        WkAvsBindRequest(rollback, object, request->Outer, finishRollback);
+        IoGetCurrentIrpStackLocation(rollback->Inner)->MajorFunction = IRP_MJ_CLOSE;
+        rollback->RollbackStatus = status;
+        rollback->CreateRundown = request->CreateRundown;
+        request->CreateRundown = FALSE;
+        IoMarkIrpPending(request->Outer);
+        ExInitializeWorkItem(&object->CloseWork, deferredClose, rollback);
+        ExQueueWorkItem(&object->CloseWork, DelayedWorkQueue);
+        status = STATUS_PENDING;
     }
     WkAvsUnlock(&object->Filter->Control);
     WkAvsUnlock(&d->Control);
+    if (!NT_SUCCESS(status)) discardCreate(object);
     return status;
 }
 
@@ -1706,6 +1706,8 @@ static NTSTATUS NTAPI dispatchCleanup(PDEVICE_OBJECT fdo, PIRP irp)
 static NTSTATUS finishClose(AVS_REQUEST *request, NTSTATUS status)
 {
     AVS_OBJECT *object = request->Object;
+    /* Close has returned and its request still owns the pin and its storage.
+     * Run bag callbacks before unlinking and outside device and filter control. */
     WkAvsDrainBag(object);
     WkAvsLock(&object->Device->Control);
     WkAvsLock(&object->Filter->Control);

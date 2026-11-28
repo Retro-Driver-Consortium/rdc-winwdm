@@ -650,6 +650,121 @@ static VOID lifecycle(VOID)
     end();
 }
 
+typedef struct {
+    KSOBJECT_BAG Bag;
+    PKSPIN Pin;
+    unsigned Closes;
+    unsigned *Frees;
+} BAG_TEST_ITEM;
+
+static VOID __cdecl freeBagItem(PVOID data)
+{
+    BAG_TEST_ITEM *item = data;
+    AVS_OBJECT *owner = WkAvsObject(item->Bag);
+    assert(owner && KeGetCurrentIrql() == PASSIVE_LEVEL && !K_SpinLocksHeld());
+    assert(owner->Device->BagLock.Owner != K_ThreadCurrent());
+    assert(owner->Device->Control.Owner != K_ThreadCurrent());
+    assert(owner->Filter->Control.Owner != K_ThreadCurrent());
+    if (item->Pin) {
+        assert(item->Pin->Bag == item->Bag && item->Pin->Descriptor->Dispatch);
+        assert(item->Pin->ConnectionFormat->FormatSize >= sizeof(KSDATAFORMAT));
+    }
+    assert(pinCloses == item->Closes && !*item->Frees);
+    assert(KsRemoveItemFromObjectBag(item->Bag, data, TRUE) == 0);
+    ++*item->Frees;
+    ExFreePool(data);
+}
+
+static PVOID addBagItem(KSOBJECT_BAG bag, PKSPIN pin, unsigned closes, unsigned *frees)
+{
+    BAG_TEST_ITEM *item = ExAllocatePool(PagedPool, sizeof(*item));
+    assert(item);
+    *item = (BAG_TEST_ITEM){bag, pin, closes, frees};
+    assert(KsAddItemToObjectBag(bag, item, freeBagItem) == STATUS_SUCCESS);
+    return item;
+}
+
+static VOID pinBagClose(BOOLEAN pendClose)
+{
+    FILE_OBJECT filter, pin;
+    WCHAR name[128];
+    PIRP close;
+    PKSPIN live;
+    KSOBJECT_BAG bag, filterBag;
+    unsigned early = 0, caller = 0, pinOnly = 0, shared = 0, lastAtPin = 0, lastAtFilter = 0;
+    PVOID item;
+
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    filterBag = ((PKSFILTER)filter.FsContext)->Bag;
+    setupPin(&pin, &filter, name);
+    expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_SUCCESS, 0);
+    live = pin.FsContext;
+    bag = live->Bag;
+
+    item = addBagItem(bag, live, pinCloses, &early);
+    assert(KsRemoveItemFromObjectBag(bag, item, TRUE) == 1 && early == 1);
+    assert(KsRemoveItemFromObjectBag(bag, item, TRUE) == 0);
+    item = addBagItem(bag, live, pinCloses, &caller);
+    assert(KsRemoveItemFromObjectBag(bag, item, FALSE) == 1 && !caller);
+    ExFreePool(item);
+
+    addBagItem(bag, live, pinCloses + 1, &pinOnly);
+    item = addBagItem(filterBag, NULL, pinCloses + 1, &shared);
+    assert(KsAddItemToObjectBag(bag, item, freeBagItem) == STATUS_SUCCESS);
+    item = addBagItem(bag, live, pinCloses + 1, &lastAtPin);
+    assert(KsAddItemToObjectBag(filterBag, item, freeBagItem) == STATUS_SUCCESS);
+    assert(KsRemoveItemFromObjectBag(filterBag, item, FALSE) == 2 && !lastAtPin);
+    item = addBagItem(filterBag, NULL, pinCloses + 1, &lastAtFilter);
+    assert(KsAddItemToObjectBag(bag, item, freeBagItem) == STATUS_SUCCESS);
+    assert(KsRemoveItemFromObjectBag(bag, item, TRUE) == 2 && !lastAtFilter);
+
+    pinCloseStatus = pendClose ? STATUS_PENDING : STATUS_SUCCESS;
+    close = send(IRP_MJ_CLOSE, 0, &pin);
+    if (pendClose) {
+        assert(!close->Completed && pin.FsContext == live && !pinOnly && !lastAtPin);
+        completePending(STATUS_SUCCESS, 0);
+    }
+    expect(close, STATUS_SUCCESS, 0);
+    assert(!pin.FsContext && early == 1 && !caller && pinOnly == 1 && lastAtPin == 1);
+    assert(!shared && !lastAtFilter);
+    expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    assert(shared == 1 && lastAtFilter == 1);
+    end();
+}
+
+static unsigned failedPinFrees;
+
+static NTSTATUS NTAPI failPinWithBagItem(PKSPIN pin, PIRP irp)
+{
+    (void)irp;
+    addBagItem(pin->Bag, pin, pinCloses, &failedPinFrees);
+    return STATUS_UNSUCCESSFUL;
+}
+
+static VOID failedPinBagCreate(VOID)
+{
+    const KSPIN_DISPATCH callbacks = {.Create = failPinWithBagItem};
+    KSPIN_DESCRIPTOR_EX descriptor = pins[0];
+    FILE_OBJECT filter, pin;
+    WCHAR name[128];
+    ULONG id;
+
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    descriptor.Dispatch = &callbacks;
+    assert(KsFilterCreatePinFactory(filter.FsContext, &descriptor, &id) == STATUS_SUCCESS);
+    setupPinTo(&pin, &filter, name, id, NULL, &range);
+    expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_UNSUCCESSFUL, 0);
+    assert(failedPinFrees == 1 && !pin.FsContext);
+    assert(!KsFilterGetChildPinCount(filter.FsContext, id));
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+}
+
 static VOID controls(VOID)
 {
     FILE_OBJECT filter, pin, clock;
@@ -2873,6 +2988,9 @@ int main(void)
     versionTwoDeviceDescriptor();
     faults();
     lifecycle();
+    pinBagClose(FALSE);
+    pinBagClose(TRUE);
+    failedPinBagCreate();
     controls();
     eventRundown();
     nativeSemaphoreLimit();
