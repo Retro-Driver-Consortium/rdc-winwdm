@@ -402,22 +402,70 @@ reached four `FF` bytes at `0xC1510FB4`. The debug log puts
 `WINWDM.386` code at `0xC006D488` through `0xC0091948`.
 The branch's supplement map places `ExFreePoolWithTag` at RVA
 `0x6C34`. The opcode and surrounding instruction bytes identify
-the native PCI epilogue as the caller. They do not establish what
-put the data address in its return slot.
+the native PCI epilogue as the immediate caller. The trace entered
+the PCI routine at `0xC180DC80` from a block at `0xC18120B8`.
+The latter's bytes match `MMDEVLDR.VXD` at file offset
+`0x2C11` (SHA-256
+`595a64b5741b3dd610dd549ba72c8038652c9ae3697668c726f0033b0cc10ee0`).
+That block saves the four nonvolatile registers and passes five
+stack arguments to its indirect call at `0xC18120D3`. The PCI
+return should resume at `0xC18120D6`. The trace establishes the
+failed return path, with the origin of the wrong return slot
+still unverified.
+
+### Branch build with data and USBD alias
+
+The branch images have SHA-256
+`3d6b4a34f9767e490064ebc4390eb9ec872437eb87fe65aeb4208b5d6b9f4164`
+for `WKW120.SYS` and
+`dd0b495ff477cf4f1886d40e99a55d2002f6638c87fd5fbc0e2655d623725319`
+for `WKW120.VXD`. The host tests covered 72 registration
+checks, 68 platform checks, 23 USBD routine checks, and the
+boot import and image generators. The import lists held the
+library at 397 pairs and the VxD at 16 services.
+
+On single First Edition and Second Edition cold boots with the
+branch build, the VxD reported the USBD alias registered before
+CONFIGMG. Both USBD spellings and the unchanged XP USBSTOR PE
+bound at that point, and again at the later probe. The static
+and lookup queries answered 1.00. First Edition reached the
+desktop in the map-only leg. Second Edition reached the late
+probe on the setup restart, without a completed device-start
+report in that leg.
+
+A single Me map-only cold boot with the branch build refused
+the USBD import before the native class dependency was loaded.
+With matching media KS, DRM, PortCls and USBD temporarily retained
+at the later callback, the native undecorated import resolved and
+both complete XP images mapped. The decorated-only probe was
+refused. The branch VxD added no USBD alias. The static and lookup
+probes agreed on 1.05. Neither XP entry point was called by this
+reading.
+
+A First Edition hardware leg using the same-edition PCI
+enumerator reached the hardware wizard, which identified the
+PCI-to-ISA bridge. The wizard requested more restarts than the
+initial rig allowed. The leg stopped before reporting whether
+the fixture selected either XP driver. A Me audio run that
+disabled the separate WINWDM VxD registration installed the
+test INF, then encountered page fault 0E at `0028:80004000`
+before the late probe or desktop report. This is a different
+failure from the traced PCI return. The run still gives no
+audio start or function result.
 
 The status below is for the unchanged XP driver images. The
 level refers to the OS's WDM query. "Class libraries" means a
 native PE map with the matching class dependencies retained,
 without a call to the target's entry point.
 
-| System | Driver | Without supplement: PE / start / function / level | With corrected supplement: PE / start / function / level |
+| System | Driver | Without supplement: PE / start / function / level | With supplement: PE / start / function / level |
 |---|---|---|---|
-| 98 FE | USBSTOR | -9 / unread / unread / 1.00 | -9, `MmHighestUserAddress` / no target devnode / unread / 1.00 |
-| 98 FE | ES1370MP | -9 / unread / unread / 1.00 | Mapped with class libraries / no target devnode / unread / 1.00 |
-| 98 SE | USBSTOR | -9 / unread / unread / 1.00 | -9, `MmHighestUserAddress` / no verified XP start / unread / 1.00 |
-| 98 SE | ES1370MP | -9 / unread / unread / 1.00 | Mapped with class libraries / fixture install refused / unread / 1.00 |
-| Me | USBSTOR | -9 / unread / unread / 1.05 | -9, `MmHighestUserAddress` / native driver selected on restart / unread / 1.05 |
-| Me | ES1370MP | -9 / unread / unread / 1.05 | Mapped with class libraries / error 06 during boot / unread / 1.05 |
+| 98 FE | USBSTOR | -9 / unread / unread / 1.00 | Mapped / no verified XP start / unread / 1.00 |
+| 98 FE | ES1370MP | -9 / unread / unread / 1.00 | Mapped with class libraries / no verified XP start / unread / 1.00 |
+| 98 SE | USBSTOR | -9 / unread / unread / 1.00 | Mapped / no verified XP start / unread / 1.00 |
+| 98 SE | ES1370MP | -9 / unread / unread / 1.00 | Mapped with class libraries / INF installed, start unread / unread / 1.00 |
+| Me | USBSTOR | -9 / unread / unread / 1.05 | Mapped with class libraries / no verified XP start / unread / 1.05 |
+| Me | ES1370MP | -9 / unread / unread / 1.05 | Mapped with class libraries / fault 06, isolation fault 0E / unread / 1.05 |
 
 The USB read by the native Me driver remains a control.
 No leg verified a read and write through XP USBSTOR or playback

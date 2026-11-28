@@ -161,3 +161,14 @@ terminators, and single descriptor per module are checked by
 `mkw120sys.py --check-image`. Altered host fixtures and the
 original image fail this check. See design record 0041,
 section 3.2, and `wdm-120-xp-drivers.md`.
+
+## Compatibility data and USBD constructor
+
+Design record 0041, sections 4.8 and 4.9, adds a data cell and a
+private USB constructor. The generator writes 143 listed exports
+and five private helpers. The 2000 stub retains its native
+bindings. The data RVA and cell value are checked in the linked
+image. The USBD constructor reuses the tested select-configuration
+builder. The platform tests cover native-library priority, alias
+registration, the opt-in fallback, and reference release on
+failure. The guest results are in `wdm-120-xp-drivers.md`.
