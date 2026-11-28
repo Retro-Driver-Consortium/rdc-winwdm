@@ -315,6 +315,30 @@ static NTSTATUS closeStream(DEVX *x, PHW_STREAM_REQUEST_BLOCK srb)
     return STATUS_SUCCESS;
 }
 
+/* The bus has gone: a paused stream's reads have no timer completion ahead.
+ * Give them back while handles are still open so the host can finish removal. */
+static VOID surprise(DEVX *x)
+{
+    PHW_STREAM_REQUEST_BLOCK reads[HELD];
+    ULONG i, count = 0;
+    KIRQL old;
+    KeAcquireSpinLock(&x->Lock, &old);
+    if (x->Stream) {
+        STRX *s = x->Stream->HwStreamExtension;
+        count = s->Count;
+        for (i = 0; i < count; ++i) reads[i] = s->Held[i];
+        s->Count = 0;
+        s->State = KSSTATE_STOP;
+    }
+    KeReleaseSpinLock(&x->Lock, old);
+    LOG1("surprise removal with %lu reads held", count);
+    for (i = 0; i < count; ++i) {
+        noData(reads[i]);
+        reads[i]->Status = STATUS_DEVICE_REMOVED;
+        StreamClassStreamNotification(StreamRequestComplete, reads[i]->StreamObject, reads[i]);
+    }
+}
+
 static VOID STREAMAPI receivePacket(PHW_STREAM_REQUEST_BLOCK srb)
 {
     DEVX *x = srb->HwDeviceExtension;
@@ -338,7 +362,7 @@ static VOID STREAMAPI receivePacket(PHW_STREAM_REQUEST_BLOCK srb)
     case SRB_CLOSE_STREAM: status = closeStream(x, srb); break;
     case SRB_GET_DATA_INTERSECTION: status = intersect(srb); break;
     case SRB_CHANGE_POWER_STATE: status = STATUS_SUCCESS; break;
-    case SRB_SURPRISE_REMOVAL: status = STATUS_SUCCESS; break;
+    case SRB_SURPRISE_REMOVAL: surprise(x); status = STATUS_SUCCESS; break;
     case SRB_UNINITIALIZE_DEVICE:
         KeAcquireSpinLock(&x->Lock, &old);
         x->TimerOn = FALSE;

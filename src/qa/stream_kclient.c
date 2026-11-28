@@ -18,8 +18,9 @@
  * or FAIL, and the last line counts them. The file object is dereferenced
  * after, which closes the filter.
  *
- * A pin is not opened: no WDM routine lets a kernel client open one relative
- * to the filter on Windows 95 (record 0033, section 7, question 323).
+ * When WKBUSCTL is present, also open a relative pin through the hosted
+ * ZwCreateFile and read surprise removal with that bus's child withdrawn.
+ * This path runs in a kernel work item.
  *
  * Declarations from the Windows 2000 DDK's ntddk.h and inc/ks.h.
  *
@@ -70,21 +71,16 @@ static VOID result(BOOLEAN ok, const char *what, NTSTATUS status, ULONG_PTR info
     DbgPrint("WKSTRMC: %s %s: status %08lx, %lu bytes\n", ok ? "PASS" : "FAIL", what, (ULONG)status, (ULONG)information);
 }
 
-/* One IOCTL_KS_PROPERTY to the filter, as a kernel caller sends it. */
-static NTSTATUS property(PFILE_OBJECT file, PDEVICE_OBJECT device, const GUID *set, ULONG id, PVOID in, ULONG inBytes,
-                         PVOID out, ULONG outBytes, PULONG_PTR information)
+static NTSTATUS control(PFILE_OBJECT file, PDEVICE_OBJECT device, ULONG code, PVOID in, ULONG inBytes,
+                        PVOID out, ULONG outBytes, PULONG_PTR information)
 {
-    PKSPROPERTY p = in;
     IO_STATUS_BLOCK io;
     KEVENT done;
     PIRP irp;
     NTSTATUS status;
-    p->Set = *set;
-    p->Id = id;
-    p->Flags = KSPROPERTY_TYPE_GET;
     *information = 0;
     KeInitializeEvent(&done, NotificationEvent, FALSE);
-    irp = IoBuildDeviceIoControlRequest(IOCTL_KS_PROPERTY, device, in, inBytes, out, outBytes, FALSE, &done, &io);
+    irp = IoBuildDeviceIoControlRequest(code, device, in, inBytes, out, outBytes, FALSE, &done, &io);
     if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
     IoGetNextIrpStackLocation(irp)->FileObject = file;
     status = IoCallDriver(device, irp);
@@ -94,6 +90,16 @@ static NTSTATUS property(PFILE_OBJECT file, PDEVICE_OBJECT device, const GUID *s
     }
     *information = io.Information;
     return status;
+}
+
+static NTSTATUS property(PFILE_OBJECT file, PDEVICE_OBJECT device, const GUID *set, ULONG id, PVOID in, ULONG inBytes,
+                         PVOID out, ULONG outBytes, PULONG_PTR information)
+{
+    PKSPROPERTY p = in;
+    p->Set = *set;
+    p->Id = id;
+    p->Flags = KSPROPERTY_TYPE_GET;
+    return control(file, device, IOCTL_KS_PROPERTY, in, inBytes, out, outBytes, information);
 }
 
 static NTSTATUS pinProperty(PFILE_OBJECT file, PDEVICE_OBJECT device, ULONG id, PVOID out, ULONG outBytes, PULONG_PTR information)
@@ -178,6 +184,151 @@ static VOID readFilter(PFILE_OBJECT file, PDEVICE_OBJECT device)
            "the filter's topology categories", status, got);
 }
 
+typedef struct {
+    PIRP Irp;
+    KEVENT Done;
+    NTSTATUS Status;
+    KSSTREAM_HEADER Header;
+    UCHAR Frame[WKSP_FRAME_BYTES];
+} REMOVE_READ;
+
+static NTSTATUS NTAPI readDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
+{
+    REMOVE_READ *r = context;
+    (void)device;
+    r->Status = irp->IoStatus.Status;
+    KeSetEvent(&r->Done, IO_NO_INCREMENT, FALSE);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static NTSTATUS open(PHANDLE handle, HANDLE root, PUNICODE_STRING name)
+{
+    OBJECT_ATTRIBUTES attributes;
+    IO_STATUS_BLOCK io;
+    InitializeObjectAttributes(&attributes, name, OBJ_CASE_INSENSITIVE, root, NULL);
+    return ZwCreateFile(handle, FILE_READ_DATA | FILE_WRITE_DATA, &attributes, &io, NULL, 0,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, 0, NULL, 0);
+}
+
+static NTSTATUS openPin(HANDLE filter, PHANDLE pin)
+{
+    static const WCHAR pinName[] = L"{146F1A80-4791-11D0-A5D6-28DB04C10000}\\";
+    static const GUID interfaceSet = { STATIC_KSINTERFACESETID_Standard };
+    static const GUID mediumSet = { STATIC_KSMEDIUMSETID_Standard };
+    struct { KSPIN_CONNECT Connect; KSDATAFORMAT Format; } connect;
+    WCHAR path[(sizeof(pinName) + sizeof(connect)) / sizeof(WCHAR)];
+    UNICODE_STRING name;
+    RtlZeroMemory(&connect, sizeof(connect));
+    connect.Connect.Interface.Set = interfaceSet;
+    connect.Connect.Medium.Set = mediumSet;
+    connect.Connect.Priority.PriorityClass = KSPRIORITY_NORMAL;
+    connect.Connect.Priority.PrioritySubClass = 1;
+    ourRange(&connect.Format);
+    RtlCopyMemory(path, pinName, sizeof(pinName) - sizeof(WCHAR));
+    RtlCopyMemory((PUCHAR)path + sizeof(pinName) - sizeof(WCHAR), &connect, sizeof(connect));
+    name.Buffer = path;
+    name.Length = name.MaximumLength = sizeof(path) - sizeof(WCHAR);
+    return open(pin, filter, &name);
+}
+
+static NTSTATUS setPinState(PFILE_OBJECT pin, PDEVICE_OBJECT device, KSSTATE state)
+{
+    static const GUID set = { STATIC_KSPROPSETID_Connection };
+    KSPROPERTY p;
+    ULONG_PTR got;
+    p.Set = set;
+    p.Id = KSPROPERTY_CONNECTION_STATE;
+    p.Flags = KSPROPERTY_TYPE_SET;
+    return control(pin, device, IOCTL_KS_PROPERTY, &p, sizeof(p), &state, sizeof(state), &got);
+}
+
+#define REMOVE_READS 4
+#define IOCTL_WKBUS_REMOVE 0x222008UL
+static VOID removalResult(const char *what, NTSTATUS status, ULONG count)
+{
+    BOOLEAN ok = count == REMOVE_READS;
+    ++checks;
+    if (!ok) ++failures;
+    DbgPrint("WKSTRMC: %s %s: status %08lx, %lu of %u reads\n",
+             ok ? "PASS" : "FAIL", what, (ULONG)status, count, REMOVE_READS);
+}
+
+static VOID readRemoval(PUNICODE_STRING link)
+{
+    UNICODE_STRING ctl;
+    PFILE_OBJECT bus, pin = NULL;
+    PDEVICE_OBJECT busDevice, device;
+    HANDLE filterHandle = NULL, pinHandle = NULL;
+    REMOVE_READ *reads = NULL;
+    NTSTATUS status;
+    ULONG i, count = 0, pending = 0, removed = 0;
+    ULONG child = 2;
+    ULONG_PTR got;
+    RtlInitUnicodeString(&ctl, L"\\DosDevices\\WKBUSCTL");
+    status = IoGetDeviceObjectPointer(&ctl, FILE_READ_DATA, &bus, &busDevice);
+    if (!NT_SUCCESS(status)) return;   /* The original filter-only rig. */
+    status = open(&filterHandle, NULL, link);
+    if (NT_SUCCESS(status)) status = openPin(filterHandle, &pinHandle);
+    if (NT_SUCCESS(status)) status = ObReferenceObjectByHandle(pinHandle, 0, NULL, KernelMode, (PVOID *)&pin, NULL);
+    result((BOOLEAN)NT_SUCCESS(status), "relative pin opened for removal", status, 0);
+    if (!NT_SUCCESS(status)) goto done;
+    device = IoGetRelatedDeviceObject(pin);
+    status = setPinState(pin, device, KSSTATE_ACQUIRE);
+    if (NT_SUCCESS(status)) status = setPinState(pin, device, KSSTATE_PAUSE);
+    result((BOOLEAN)NT_SUCCESS(status), "pin paused for removal", status, 0);
+    if (!NT_SUCCESS(status)) goto done;
+    reads = ExAllocatePool(NonPagedPool, sizeof(*reads) * REMOVE_READS);
+    if (!reads) {
+        result(FALSE, "allocate reads for removal", STATUS_INSUFFICIENT_RESOURCES, 0);
+        goto done;
+    }
+    RtlZeroMemory(reads, sizeof(*reads) * REMOVE_READS);
+    for (i = 0; i < REMOVE_READS; ++i) {
+        REMOVE_READ *r = &reads[i];
+        PIO_STACK_LOCATION next;
+        r->Irp = IoAllocateIrp(device->StackSize, FALSE);
+        if (!r->Irp) break;
+        ++count;
+        KeInitializeEvent(&r->Done, NotificationEvent, FALSE);
+        r->Header.Size = sizeof(r->Header);
+        r->Header.Data = r->Frame;
+        r->Header.FrameExtent = sizeof(r->Frame);
+        r->Irp->RequestorMode = KernelMode;
+        r->Irp->UserBuffer = &r->Header;
+        next = IoGetNextIrpStackLocation(r->Irp);
+        next->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+        next->FileObject = pin;
+        next->Parameters.DeviceIoControl.IoControlCode = IOCTL_KS_READ_STREAM;
+        next->Parameters.DeviceIoControl.OutputBufferLength = sizeof(r->Header);
+        IoSetCompletionRoutine(r->Irp, readDone, r, TRUE, TRUE, TRUE);
+        IoCallDriver(device, r->Irp);
+    }
+    for (i = 0; i < count; ++i)
+        if (!KeReadStateEvent(&reads[i].Done)) ++pending;
+    removalResult("reads pending before bus withdrawal", STATUS_PENDING, pending);
+    status = control(bus, busDevice, IOCTL_WKBUS_REMOVE, &child, sizeof(child), NULL, 0, &got);
+    result((BOOLEAN)NT_SUCCESS(status), "test bus withdrew child 2", status, 0);
+    for (i = 0; i < count; ++i) {
+        REMOVE_READ *r = &reads[i];
+        LARGE_INTEGER timeout;
+        timeout.QuadPart = -100000000;
+        if (KeWaitForSingleObject(&r->Done, Executive, KernelMode, FALSE, &timeout) == STATUS_TIMEOUT) {
+            IoCancelIrp(r->Irp);
+            KeWaitForSingleObject(&r->Done, Executive, KernelMode, FALSE, NULL);
+        } else if (r->Status == STATUS_DEVICE_REMOVED && r->Header.DataUsed == 0) {
+            ++removed;
+        }
+        IoFreeIrp(r->Irp);
+    }
+    removalResult("reads completed STATUS_DEVICE_REMOVED with handles open", STATUS_DEVICE_REMOVED, removed);
+done:
+    if (reads) ExFreePool(reads);
+    if (pin) ObDereferenceObject(pin);
+    if (pinHandle) ZwClose(pinHandle);
+    if (filterHandle) ZwClose(filterHandle);
+    ObDereferenceObject(bus);
+}
+
 /* The first capture interface, read; FALSE while there is none yet. */
 static BOOLEAN readFirst(VOID)
 {
@@ -204,6 +355,7 @@ static BOOLEAN readFirst(VOID)
         readFilter(file, device);
         ObDereferenceObject(file);
     }
+    if (NT_SUCCESS(status)) readRemoval(&link);
     ExFreePool(list);
     DbgPrint("WKSTRMC: %lu checks, %lu failed\n", checks, failures);
     return TRUE;
