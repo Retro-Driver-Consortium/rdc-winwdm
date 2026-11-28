@@ -1,4 +1,4 @@
-# Hosted NT WinMM MIDI host checks
+# Hosted NT WinMM wave and MIDI checks
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
@@ -113,3 +113,73 @@ The refreshed rig package's WDMHOST.SYS has SHA-256
 All 28 local manifest entries verified. Local offline preflight passed
 for the NT 3.51 and NT 4.0 QEMU xHCI duplex setups. Guest loopback and
 removal with this image remain owed.
+
+
+## Surprise removal and HOSTCTL remove host checks
+
+The hosted NT surprise removal fix (88e8879) passed 14 PortCls MIDI
+cases (2 admission, 5 retirement, 3 removal and 4 notification), the
+PortCls dispatch test and all 349 WinMM MIDI checks. The removal cases
+cover queue admission after removal, draining a pending capture request
+and completing a partially written MIDI packet. HOSTCTL remove
+(ac8b3aa) passed 86,951 checks. The fake registry covered a missing
+AddReg key, recursive deletion, an access-denied child, balanced handles
+and preservation of a sibling registration.
+
+The Windows MinGW-w64 GCC rerun with the Makefile flags passed the
+PortCls MIDI, dispatch and WinMM MIDI tests with the same counts. The
+PortCls resource test passed 43 checks with the host shim's
+-D_TCHAR_DEFINED workaround. HOSTCTL passed 86,953 checks with the added
+source checks for its driver-name guard and the order of the AddReg and
+driver-key deletions. The broader native run passed 56 of 94 C host tests
+before the resource workaround. Another 35 could not build with the
+native kit and three required a 32-bit C runtime. The separate resource
+run brings the total to 57 passes.
+
+The MSVC 6.0 host and class build and Open Watcom 2 Win32 build supplied
+the QEMU payload below. The three images passed `scripts/check-imports.py`
+against `scripts/imports`. WDMHOST.SYS had 107 imports,
+WDMWAVE.DLL with 41 and HOSTCTL.EXE with 56. The import check passed its
+88 self-tests. Open Watcom 2 also rebuilt HOSTCTL after the diagnostics
+were clarified. That build passed with 56 imports.
+
+## NT 3.51 and NT 4.0 emulator readings
+
+The QEMU xHCI duplex rig ran one guest per system with a full-speed USB
+Audio 1.0 model offering stereo playback, stereo capture and MIDI.
+wwrel4-ntaudio-nt351-8 ran locally and wwrel4-ntaudio-nt40-8 ran on the
+remote runner. Both queue logs (the run ID followed by .log) record exit
+0, the rig's verdict that all checks passed. The payload's SHA-256
+digests are:
+
+| Image | SHA-256 |
+|---|---|
+| WDMHOST.SYS | c7c4ecd758bc468c709501f70b6bf6c91862475a8698e01ced35076123ecc892 |
+| WDMWAVE.DLL | be3eee3a57c6b2cc636fe8ae9d5149d26f6b8102a8a0d08167b93f81f59c93d7 |
+| HOSTCTL.EXE | be0a50a7fe5efee24307b4c6eabfe14dc14e4e22131ca2d4640409c1d472c332 |
+
+- WDMHOST started and bound rdcuaud.sys. The rig verified the hosted KS
+  paths and named WinMM devices, two five-second PCM buffers played and
+  captured (the capture contained the model's 1 kHz signal), and two
+  byte-exact MIDI round trips of 32 short messages and a 258-byte SysEx,
+  including after replug. The MIDI timestamps were monotonic and
+  start-relative.
+- With the MIDI output backpressured, reset returned the queued SysEx
+  header and cancelled the matching held USB request. QMP then unplugged
+  the function with MIDI handles open and an input request queued. The
+  guest passed the removal checks, closed the handles and rejected a
+  stale ID. The host completed removal before QMP replugged on the same
+  port. On NT 3.51, com1.log records HOLD PASS, both closes returning 0
+  and stale open returning MMSYSERR_NOTENABLED (3). Loopback and wave
+  playback and capture passed after replug.
+- Each hosted numbered Drivers32 registration was removed while the
+  other class streamed. Teardown restored the baseline registry entries
+  byte for byte, removed the audio and xHCI registrations with HOSTCTL,
+  unregistered WDMHOST and shut down NT orderly. The xHCI registration
+  was installed with /inf, so this also exercised HOSTCTL remove on a
+  real NT registry with the imported AddReg subtree.
+
+The unplug probe held MIDI handles. Wave playback and capture were read
+before and after replug. Further readings for 5.4-R include NT 3.1,
+NT 3.50, native MIDI hardware and the Windows 95 matrix. The NT profile
+had ACPI disabled, so standby and resume were outside these runs.

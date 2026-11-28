@@ -742,6 +742,17 @@ static void source(const char *path)
     CHECK(strstr(text, "HcHostInstall(&hostOps, drivers, sourceDir)") != NULL);  /* install refreshes the image and makes the service */
     CHECK(strstr(text, "HcHostRegister(&hostOps, drivers, sourceDir)") != NULL); /* host register checks the service first */
     CHECK(strstr(text, "HcHostExit(") != NULL);                                 /* the command maps its result to an exit code */
+    {
+        const char *prefix = strstr(text, "static const char prefix[] = HOST_KEY \"\\\\Drivers\\\\\";");
+        const char *limit = strstr(text, "char key[sizeof(prefix) + 255 + sizeof(\"\\\\AddReg\") - 1];");
+        const char *name = strstr(text, "if (!*name || strlen(name) > 255 || strchr(name, '\\\\'))");
+        const char *addReg = strstr(text, "sprintf(key, \"%s%s\\\\AddReg\", prefix, name);");
+        const char *subtree = strstr(text, "result = removeInfKey(HKEY_LOCAL_MACHINE, key);");
+        const char *driver = strstr(text, "key[strlen(prefix) + strlen(name)] = 0;");
+        const char *remove = driver ? strstr(driver, "result = RegDeleteKey(HKEY_LOCAL_MACHINE, key);") : NULL;
+        CHECK(prefix && limit && name && addReg && prefix < limit && limit < name && name < addReg);
+        CHECK(addReg && subtree && driver && remove && addReg < subtree && subtree < driver && driver < remove);
+    }
     /* wdm120 adopt holds the kit's mark through its checks and write, made
      * only if not there, and takes it away after. */
     CHECK(strstr(text, "disposition == REG_CREATED_NEW_KEY") != NULL &&
