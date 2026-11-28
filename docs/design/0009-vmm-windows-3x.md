@@ -12,7 +12,7 @@ The systems: Windows 3.00, 3.10, the standard 3.11 and Windows for Workgroups 3.
 
 ### 1.1. Release packaging (question 304 follow-up)
 
-The maintainers decided on 11-28 to defer the experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and the WIN3 installer to release 2. Release 1 stages the NT3 and DESKTOP installers. DESKTOP takes the Windows 95 VxD targets directly from the build. The WIN3 sources, shared VMM backend and development build remain available.
+The experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and the WIN3 installer are deferred to release 2 (maintainers). Release 1 stages the NT3 and DESKTOP installers. DESKTOP takes the Windows 95 VxD targets directly from the build. The WIN3 sources, shared VMM backend and development build remain available.
 
 Check a release build with the WIN3 development outputs present and with them absent. In both cases the staged kit and its archive must omit the WIN3 folder, and the Explorer installer must still carry its Windows 95 VxD targets. The WIN3 installation and startup readings belong to release 2.
 
