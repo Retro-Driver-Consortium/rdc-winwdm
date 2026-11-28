@@ -9,7 +9,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$job = "avs-c-$Leg-1"
+$job = if ($Leg -eq 'osr2-strm') { 'avs-c-osr2-strm-2' } else { "avs-c-$Leg-1" }
 if ($Prepare) {
     $job = "prepare-$Leg-$PID"
     $port = 46000
