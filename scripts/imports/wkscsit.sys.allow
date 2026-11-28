@@ -1,0 +1,24 @@
+# Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1.
+# SPDX-License-Identifier: GPL-2.0-or-later
+# WKSCSIT.SYS, the hosted USBSTOR disk probe. Windows 98 FE supplies WDM 1.0.
+# systems: w98fe
+
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!IoAllocateIrp
+ntoskrnl.exe!IoAllocateMdl
+ntoskrnl.exe!IoAttachDeviceToDeviceStack
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoDeleteDevice
+ntoskrnl.exe!IoDetachDevice
+ntoskrnl.exe!IoFreeIrp
+ntoskrnl.exe!IoFreeMdl
+ntoskrnl.exe!IofCallDriver
+ntoskrnl.exe!IofCompleteRequest
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!MmBuildMdlForNonPagedPool
+ntoskrnl.exe!PoCallDriver
+ntoskrnl.exe!PoStartNextPowerIrp
+ntoskrnl.exe!memcpy
+ntoskrnl.exe!memset
