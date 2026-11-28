@@ -155,6 +155,7 @@ static volatile BOOLEAN servingAny;     /* the PnP thread is serving a request *
 static volatile BOOLEAN nativeWorkDue;  /* native removal or enumeration is owed */
 #define NATIVE_ATTEMPTS 3
 static BOOLEAN nativeDiscoveryDue;
+static ULONG driverRegistrationDepth;
 #define NATIVE_ENUM_RETRY_MS 1000
 #define NATIVE_DISCOVERY_MS 250
 #define CONFIG_START_WAIT_MS 30000
@@ -2430,8 +2431,10 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
             plog("%s: Get_Alloc_Log_Conf leave", node->DeviceId);
 #endif
         }
+        /* A nested CONFIGMG registration can hold the file worker's
+         * context until we return (record 0056). */
         if (WkTree->CallAtAppyTime && filesReady && !WkSchedInPass() &&
-            nativePnp.State != NATIVE_RUNNING) {
+            nativePnp.State != NATIVE_RUNNING && driverRegistrationDepth < 2) {
             status = runSync(REQUEST_START, node, node->Enumerator);
             if (!NT_SUCCESS(status)) return WK_CR_FAILURE;
             if (node->Enumerator && node->Devnode == devnode && node->State == NODE_STARTED) {
@@ -2553,7 +2556,8 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
     }
     /* The local tree calls us from its relations worker. Native CONFIGMG
      * can pull a fresh answer outside the pass, including during registration. */
-    if (WkTree->CallAtAppyTime && !WkSchedInPass() && nativePnp.State != NATIVE_RUNNING)
+    if (WkTree->CallAtAppyTime && !WkSchedInPass() &&
+        nativePnp.State != NATIVE_RUNNING && driverRegistrationDepth < 2)
         pulled = NT_SUCCESS(runSync(REQUEST_RELATIONS, owner, TRUE));
     for (node = nodes; node != owner && !shutdownBegun &&
             owner->Devnode == parent && owner->State == NODE_STARTED; node = node->Next) {
@@ -2735,8 +2739,10 @@ registerDriver:
 #ifdef WK_CM_TRACE
     plog("%s: Register_Device_Driver enter devnode %lx", id, devnode);
 #endif
+    ++driverRegistrationDepth;
     r = WkTree->RegisterDeviceDriver(devnode, configHandler, (unsigned long)(ULONG_PTR)node,
         WK_CM_REGISTER_DEVICE_DRIVER_REMOVABLE | WK_CM_REGISTER_DEVICE_DRIVER_DISABLEABLE);
+    --driverRegistrationDepth;
 #ifdef WK_CM_TRACE
     plog("%s: Register_Device_Driver leave devnode %lx result %lx", id, devnode, r);
 #endif

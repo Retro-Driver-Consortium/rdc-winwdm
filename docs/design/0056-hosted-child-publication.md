@@ -24,6 +24,13 @@ with deferred handle validation. INC32/CONFIGMG.H, SHA-256
 defines CM_REENUMERATE_NORMAL as zero. A successful submission does
 not establish that CONFIG_ENUMERATE was delivered.
 
+In the Windows 95 OSR2 trace of the synchronous START, the storage
+driver's START callback ran inside its own driver registration, with
+the hub's registration still active. The callback waited 30 seconds
+and failed. Both registrations then returned. The storage image load
+finished, START_DEVICE succeeded late and WINWDM stopped the stack
+(run-debugcon.log lines 157-189, 269-281 and 306-307).
+
 ## 2. Publication protocol
 
 On the CONFIGMG backend, register the enumerator before registering the
@@ -38,6 +45,12 @@ that completes after the timeout is stopped. If files are unavailable
 or waiting would reenter the scheduler, defer startup as before. The
 in-process tree keeps deferred start and immediate reenumeration from
 the PnP worker.
+
+During nested native driver registration, acknowledge START and queue
+it without waiting. This leaves both registrations able to return
+while the worker loads the image. The worker then queries BusRelations
+and uses the ordinary appy request when children are owed. An enum
+callback during nested registration can publish existing children.
 
 CONFIGMG may deliver CONFIG_ENUMERATE after START. The callback asks
 the PnP worker for BusRelations and publishes the resulting child
@@ -68,7 +81,10 @@ delivered after appy time or inline in the appy callback. Withhold the
 post-START callback to check fallback discovery and count ordinary
 requests when CONFIGMG accepts without delivery. Also cover enumerator
 refusal for a leaf, early and late children, and a stopped or removed
-owner or disappearing child.
+owner or disappearing child. Reenter driver registration for a child
+from the parent's registration and check that the nested START returns
+before the child's stack starts, then publishes through ordinary appy
+reenumeration.
 Read Windows 95 OSR2 with the default IDE CD-ROM and the shipping shim.
 Require the disk devnode, IOS attachment, drive letter, read and write
 compares, and pull and replug. Use the diagnostic image to check callback

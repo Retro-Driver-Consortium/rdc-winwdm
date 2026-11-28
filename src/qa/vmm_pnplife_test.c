@@ -2002,6 +2002,44 @@ static void publicationDuringRegistration(void)
     CHECK(devnodeCount == created && !appyCount);
 }
 
+static WK_CONFIGRET startNestedChild(WK_DEVNODE child)
+{
+    int before = fdoCount;
+    CHECK(config_(child, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    CHECK(fdoCount == before && !childOf(child));
+    return WK_CR_SUCCESS;
+}
+
+static WK_CONFIGRET registerNestedChild(WK_DEVNODE parent)
+{
+    WK_DEVNODE child;
+    int before;
+    CHECK(config_(parent, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    child = childOf(parent);
+    CHECK(child != 0);
+    if (!child) return WK_CR_FAILURE;
+    before = fdoCount;
+    registerDriverProbe = startNestedChild;
+    growNextChild = 1;
+    CHECK(WkPnpNewDevnode(child, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(fdoCount == before && !childOf(child));
+    return WK_CR_SUCCESS;
+}
+
+static void publicationNestedRegistration(void)
+{
+    WK_DEVNODE parent = newDevnode("ROOT\\NESTED_REGISTRATION", 0), child;
+    int before = fdoCount, enums = reenumerations;
+    registerDriverProbe = registerNestedChild;
+    CHECK(WkPnpNewDevnode(parent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    registerDriverProbe = NULL;
+    child = childOf(parent);
+    CHECK(child != 0 && fdoCount == before + 1);
+    drain();
+    CHECK(childOf(child) && fdoCount == before + 2);
+    CHECK(reenumerations == enums + 1);
+}
+
 /* Start with no children; the later invalidation discovers one in the
  * worker, then CONFIGMG can pull it after the appy callback has left. */
 static void queuePublication(void)
@@ -3464,6 +3502,7 @@ int main(void)
     CHECK(ext(ra->Child)->Counts[IRP_MN_START_DEVICE] == 1);
 
     inChild(publicationDuringRegistration, "with CONFIGMG waiting for the child before registration returns");
+    inChild(publicationNestedRegistration, "with START during nested native registration");
     inChild(publicationLateRelations, "with BusRelations after driver registration returns");
     inChild(publicationWithoutStartEnum, "with no post-start CONFIG_ENUMERATE");
     inChild(publicationInlineAppy, "with enumeration delivered inline at appy time");
