@@ -412,8 +412,8 @@ static WK_IMAGE *refuse(WK_IMAGE *image, NTSTATUS status)
 }
 
 /* The devnode's software key, relative to HKEY_LOCAL_MACHINE. Where
- * CM_Get_DevNode_Key fails for it (guest readings of Windows 95 retail, record
- * 0051), the devnode's Driver value, <class>\<instance>, names it under the
+ * CM_Get_DevNode_Key fails for it (a hypothesis about Windows 95 retail that
+ * record 0051 says a reading is to settle), the devnode's Driver value, <class>\<instance>, names it under the
  * setup classes. Only on the tree that holds filter lists. */
 static BOOLEAN softwareKey(WK_NODE *node, char *key, ULONG size)
 {
@@ -903,7 +903,7 @@ static BOOLEAN openClassKey(WK_NODE *node, WK_HKEY *key)
 /* The names added so far in one assembly, the function driver's first: a
  * name listed twice, or a filter that is the function driver, is attached
  * once (as the NT host does, hbus.c). A list of WK_SEEN_MAX names or more is
- * refused before any AddDevice; more than WK_SEEN_MAX - 1 distinct filters
+ * refused before any AddDevice that list names; more than WK_SEEN_MAX - 1 distinct filters
  * in all, with the function driver counted, fail the assembly and are
  * unwound. */
 #define WK_SEEN_MAX 32
@@ -1259,9 +1259,11 @@ static VOID removeNode(WK_NODE *node, BOOLEAN surprise)
         if (surprise && shutdownBegun) return;
     }
     retireNodeAudio(node);
-    /* A PDO deleted by another while the node was stopped has dropped the
-     * node's reference, and still has the filters attached above it: they
-     * are sent REMOVE_DEVICE, which may free the PDO. */
+    /* A PDO deleted by another while the node was stopped still has the
+     * filters attached above it: they are sent REMOVE_DEVICE, which may free
+     * a node's own PDO, whose base reference the delete consumed. A bus
+     * driver's child PDO stays allocated by the node's relations reference,
+     * dropped below. */
     deleted = node->Pdo && pdoDeleted(node);
     if (node->Pdo && (deleted ? WvIoGetAttachedDevice(node->Pdo) != node->Pdo :
             (node->Added || !node->OwnPdo || WvIoGetAttachedDevice(node->Pdo) != node->Pdo))) {
