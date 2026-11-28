@@ -308,7 +308,7 @@ def gen(rows, common, out):
             if t == "-":
                 continue
             if over_pair(t) not in common_set:
-                raise GenError("%s: Over name %s is not in the common set" % (name, t))
+                raise GenError("%s: Over name %s is not in the boot import set" % (name, t))
 
     # The thunks: one per name, the same ascending order the .def and the
     # table use, so that i names the slot of _W120Target.
@@ -381,10 +381,10 @@ def gen(rows, common, out):
     # it on a case-insensitive build host.
     write_file(os.path.join(out, "wkw120-exports.txt"), "".join(n + "\r\n" for n in names + [DATA_EXPORT]))
 
-    # The import table over the common set.
-    lines = ["; WKW120.SYS's common import set, generated from wkw120.common by",
+    # The import table over the boot set.
+    lines = ["; WKW120.SYS's boot import set, selected from wkw120.common by",
              "; src/installer/mkw120sys.py (design record 0039, section 3.4): one",
-             "; import slot per pair, so that every common name is in the image and",
+             "; import slot per pair, so that every boot import is in the image and",
              "; the 98-family lookup reads each bound address from its slot.", "",
              "        bits    32", "        section .rdata", ""]
     for module, name in common:
@@ -732,11 +732,15 @@ def selftest():
                             "portable,-,kernel/wdmcpu.c,exact,exact,exact,-,f,-\r\n")
         if gen(rows, common_rows, out) != (3 + len(OVERRIDE_EXTRA), 2):
             return "did not export a wdmcpu.c name"
-        # An Over name outside the common set is refused.
+        # An Over name outside the boot import set is refused.
         rows = native_of(t, "NTOSKRNL.EXE,IoForm,absent,present,present,present,present,present,present,"
                             "portable,KeMissing,kernel/wkw120.c,exact,-,-,-,a,-\r\n")
         if not _refused(gen, rows, common_rows, out):
-            return "took an Over name outside the common set"
+            return "took an Over name outside the boot import set"
+        excluded = native_of(t, good.replace(",KeX,", ",IoWMIWriteEvent,", 1))
+        if not _refused(gen, excluded, common_rows + [("ntoskrnl.exe", "IoWMIWriteEvent")], out):
+            return "a supplied row depends on an excluded WMI forwarder"
+
         # A set name the export list lacks is refused.
         rows = native_of(t, good)
         names = [n for n, r in exported_rows(rows)] + [LEVEL]

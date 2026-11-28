@@ -114,6 +114,17 @@ LINK_DRIVER = ['-nologo', '-driver', '-subsystem:native,3.10', '-osversion:3.10'
                '-base:0x10000', '-align:4096', '-filealign:4096', '-fixed:no', '-nodefaultlib', '-release']
 
 
+def wkw120_alias_pairs(decorated):
+    aliases = []
+    for symbol in decorated:
+        # Preserve the IAT prefix when removing the calling convention.
+        parsed = re.fullmatch(r'(__imp_)?[_@]([A-Za-z_]\w*)@\d+', symbol)
+        if not parsed:
+            raise SystemExit('build_msvc: invalid WKW120 boot import alias %r' % symbol)
+        aliases.append((symbol, (parsed[1] or '') + '_' + parsed[2]))
+    return aliases
+
+
 class Build:
     def __init__(self, args):
         self.src = os.path.abspath(args.src)
@@ -866,13 +877,7 @@ class Build:
             '__imp__ZwOpenKey@12',
             '__imp__ZwQueryValueKey@24',
         )
-        aliases = []
-        for symbol in decorated:
-            # The optional IAT prefix and the external C name are different
-            # parts of a COFF symbol. Strip only the calling convention.
-            parsed = re.fullmatch(r'(__imp_)?[_@]([A-Za-z_]\w*)@\d+', symbol)
-            aliases.append((symbol, (parsed[1] or '') + '_' + parsed[2]))
-        return self.weak_alias_object('W120/wkw120commonaliases', aliases)
+        return self.weak_alias_object('W120/wkw120commonaliases', wkw120_alias_pairs(decorated))
 
     def weak_alias_object(self, name, aliases):
         strings = bytearray(b'\0\0\0\0')
