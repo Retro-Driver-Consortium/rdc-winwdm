@@ -113,6 +113,7 @@ PVOID WkN51NativeProbe(unsigned operation, PVOID lease, const char *symbol)
     CHECK(operation == WK51_NATIVE_FIND && lease == (PVOID)0x9123);
     if (!strcmp(symbol, "ndis.sys!SystemOnly")) return (PVOID)0x1234;
     if (!strcmp(symbol, "ndis.sys!NdisGetPoolFromPacket")) return (PVOID)0x1111;
+    if (!strcmp(symbol, "ndis.sys!#1")) return (PVOID)0x1111;
     if (!strcmp(symbol, "ndis.sys!NativeImport")) return (PVOID)0x5678;
     if (!strcmp(symbol, "ntoskrnl.exe!NativeImport")) return (PVOID)0x9abc;
     if (!strcmp(symbol, "usbd.sys!#123")) return (PVOID)0x7f12;
@@ -423,7 +424,7 @@ static VOID resolverAndAttributesCases(void)
 #ifdef WK51_ROUTE_9X
     CHECK(n == 3); kernel = 1;
     CHECK(r[kernel].Callback(NULL, "ndis.sys", "SystemOnly", 0) == (PVOID)0x1234);
-    CHECK(!r[kernel].Callback(NULL, "ndis.sys", NULL, 1));
+    CHECK(!r[kernel].Callback(NULL, "NDIS.SYS", NULL, 1));
     CHECK(!tableAddress(Wk51Supplement, Wk51SupplementCount, "NdisGetPoolFromPacket"));
     CHECK(!r[kernel].Callback(NULL, "NDIS.SYS", "NdisGetPoolFromPacket", 0));
     CHECK(r[kernel].Callback(NULL, "Usbd.Sys", NULL, 123) == (PVOID)0x7f12);
@@ -442,6 +443,16 @@ static VOID resolverAndAttributesCases(void)
 #endif
     CHECK(r[kernel].Callback == nativeAddress && !r[kernel].Table && !r[kernel].Module);
     CHECK(r[kernel + 1].Table == Wk51Supplement && r[kernel + 1].Count == Wk51SupplementCount);
+#ifndef WK51_ROUTE_9X
+    {
+        WKN_PACKET packet;
+        PVOID (WK51_API *queryPool)(WKN_PACKET *);
+        memset(&packet, 0, sizeof(packet)); packet.Private.Pool = &packet;
+        queryPool = (PVOID (WK51_API *)(WKN_PACKET *))tableAddress(
+            r[kernel + 1].Table, r[kernel + 1].Count, "NdisGetPoolFromPacket");
+        CHECK(queryPool && queryPool(&packet) == &packet);
+    }
+#endif
     CHECK(!validEntry(0, 4096) && !validEntry(4096, 4096) && !validEntry(4097, 4096) && validEntry(4095, 4096));
     CHECK(tableAddress(Wk51Overrides, Wk51OverrideCount, "NdisMSetAttributes") == (PVOID)Wk51AttributesLegacy);
     startAdapter(0); before = legacyCalls;
@@ -618,6 +629,45 @@ static VOID cancellationCases(void)
     testSending = 0; stopAdapter(0);
 }
 
+static VOID batchAllocationCases(void)
+{
+    WK51_SHADOW native;
+    WKN_PACKET *protocol, *packet = &native.Packet;
+    PVOID binding = &native;
+    unsigned before, mode;
+    ULONG status;
+    WK51_CHARS c = sample();
+    puts("routed_batch_allocation_failure_completes_or_reports_resources");
+    begin(&c); testSending = 1;
+    for (mode = 0; mode < 2; ++mode) {
+        attributes = mode ? WK51_DESERIALIZE : 0;
+        startAdapter(0);
+        memset(&native, 0, sizeof(native));
+        native.Packet.Private.NdisPacketOobOffset = FIELD_OFFSET(WK51_SHADOW, Oob);
+        protocol = prepareSend(binding, packet);
+        CHECK(protocol);
+        routeSend(&status, binding, protocol);
+        CHECK(status == WK51_PENDING && nativeSubmitted == packet);
+        before = probeCompletions;
+        failPool = 1;
+        registered.SendPacketsHandler(&contexts[0], &packet, 1);
+        failPool = 0;
+        if (mode) {
+            CHECK(probeCompletions == before + 1 && nativeCompleted == packet && probeStatus == WK51_RESOURCES);
+            routeSend(&status, binding, protocol);
+            CHECK(status == WK51_PENDING && routedSends->NativeOwned);
+        } else {
+            CHECK(probeCompletions == before && native.Oob.Status == (LONG)WK51_RESOURCES);
+        }
+        releaseSendPacket(protocol);
+        stopAdapter(0);
+        /* No successful dispatch associated this send with the adapter. */
+        retireSends(NULL, FALSE);
+        CHECK(!routedSends);
+    }
+    attributes = WK51_SURPRISE_OK; testSending = 0;
+}
+
 static VOID retirementCases(void)
 {
     WK51_CHARS c = sample();
@@ -685,7 +735,7 @@ int main(void)
      * dereference a descriptor that the deliberate defect invalidated. */
     failFast = getenv("WK51_TEST_FAIL_FAST") != NULL;
     registrationCases(); lifecycleCases(); removalCases(); concurrentCases(); forwardingCases(); timerCases(); resolverAndAttributesCases(); supplementCases();
-    packetSizeCases(); cancellationCases(); retirementCases(); powerCases();
+    packetSizeCases(); cancellationCases(); batchAllocationCases(); retirementCases(); powerCases();
 #ifdef WK51_ROUTE_9X
     registryPathCases();
 #endif

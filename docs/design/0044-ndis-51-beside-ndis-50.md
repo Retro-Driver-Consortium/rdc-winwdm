@@ -139,7 +139,12 @@ native binding of the companion.
   `NdisSend` can dispatch through the miniport's `SendPacketsHandler`.
   The batch bridge checks each descriptor against the global shadow
   list under its lock, so its lookup cost grows with batch size and
-  outstanding shadows. The fixture uses single submissions. Native
+  outstanding shadows. If allocation of the translation array fails,
+  the bridge returns `NDIS_STATUS_RESOURCES` in the native packet status
+  for a serialized miniport, or completes the native packet with that
+  same status for a deserialized miniport. The deserialized completion
+  releases the shadow's native ownership before the callback so the
+  protocol can resubmit it. The fixture uses single submissions. Native
   NDIS takes the original descriptor and
   buffers. The miniport sees a separate shadow with a unique opaque
   token in the XP slot. The miniport returns pending sends through the
@@ -182,6 +187,16 @@ native binding of the companion.
 - `NdisGetPoolFromPacket` is available through the Windows 2000
   stub. The shared and routed 98 SE and Me paths both refuse it.
   The corresponding native pool field remains unread on those hosts.
+  Routed 98 SE and Me drivers must import `ndis.sys` functions by name.
+  The companion generator and routed resolver reject NDIS ordinal
+  imports because they cannot apply the name-based overrides and
+  refusals to those imports. Ordinals from other modules can still bind
+  through the companion.
+- The shared Me library uses `NdisQueryBufferSafe`. The routed stub
+  shared by 98 SE and Me uses the legacy `NdisQueryBuffer` on both
+  systems. Its safe packet helpers cannot report a failed mapping on
+  either host. The native companion only supplies imports of the
+  miniport image, so it cannot supply an optional mapper on demand.
 - The requested gap list includes `NdisDeregisterTdiCallBack(void)`, declared
   by WDK 7.1's `inc/ddk/ndis.h` and exported by its XP import library.
   The original XP DDK's import library lacks it. The corresponding
@@ -189,7 +204,8 @@ native binding of the companion.
   PnP handler. It is a transport-wide registration, with no miniport,
   adapter or protocol binding handle. All four 2000 native catalogs
   export registration and none exports deregistration. Both 9x
-  catalogs lack the pair. WKN51 registers no TDI handler and cannot
+  catalogs lack the pair, so a driver importing registration also fails
+  to load on 98 SE and Me. WKN51 registers no TDI handler and cannot
   revoke a system-owned transport registration. Its scope is the
   NDIS miniport and the associated send binding, so the resolver
   refuses the deregistration name on all three hosts. A driver built with
@@ -201,7 +217,13 @@ native binding of the companion.
 - Surprise removal and power profile changes are the two documented
   events in the requested 5.1 miniport callback. The stub delivers
   those events. Orderly query, cancel and remove values are never
-  delivered to the 5.1 miniport handler.
+  delivered to the 5.1 miniport handler. Surprise removal drains calls
+  and retires sends even if the miniport has not opted into the event.
+  The removal reference keeps each retired send's shadow recognizable
+  until native NDIS halts the adapter, or until stub unload if it never
+  halts. A queued send accepted by native NDIS but never dispatched to
+  a miniport has no adapter handle. Adapter removal cannot identify it,
+  so any such send still outstanding at unload is purged there.
   [NDIS 5.1 MiniportPnPEventNotify reference](https://learn.microsoft.com/en-us/previous-versions/windows/hardware/network/ff550487%28v%3Dvs.85%29).
 - The Windows 2000 DDK's `ntddk.h` and driver reference document
   `\Callback\PowerState` and `PO_CB_AC_STATUS`. The routed stub
@@ -288,7 +310,7 @@ service adoption applies to the Windows 2000 stubs.
   - **The initialize:** the stub's makes the entry, initializing, before it calls the miniport's, so that the calls the miniport makes from its initialize (attributes, the shutdown handler) are noted in it; on success it marks the entry live, registers a 5.1 shutdown handler with the system where the miniport registered none, and then, at `PASSIVE_LEVEL` in the initialize's thread, tells the miniport's `PnPEventNotifyHandler` `NdisDevicePnPEventPowerProfileChanged`, AC, as record 0030, section 3.4e, has it; on failure it deregisters whatever shutdown handler was registered during it and frees the entry. Several adapters of one miniport each have their entry.
   - **The admission:** each of the stub's 5.0 handlers takes the entry by its context under the lock and, while the state is live (or initializing, for the calls the initialize allows), counts itself in, calls the miniport's handler, and counts itself out, signalling the event a waiter waits on when the count falls to 0. While the state is removing, a send is failed without calling the miniport, by the form of the handler the system called: for a serialized miniport, its `SendHandler`'s wrapper returns `NDIS_STATUS_FAILURE`, and its `SendPacketsHandler`'s wrapper, which returns nothing, sets each packet's out-of-band status to `NDIS_STATUS_FAILURE`, as a serialized miniport tells the system of a packet it will not take; for a deserialized one, either wrapper completes each packet with `NdisMSendComplete` and `NDIS_STATUS_FAILURE`; the query, set and reset handlers answer `NDIS_STATUS_FAILURE`, and `CheckForHangHandler` answers `FALSE`; the miniport's timer functions, the giving back of its packets (`ReturnPacketHandler`) and `TransferDataHandler` are called as always, as beside the host's event (record 0030, section 3.4e).
   - **The halt:** the stub's marks the entry halting under the lock, waits for its counts to fall to 0, calls the miniport's halt, deregisters what it registered, and frees the entry.
-  - **The surprise removal:** after the image's `DriverEntry` returns with the registration made, the stub keeps the `IRP_MJ_PNP` entry NDIS set in the driver object and puts its own in its place, only once and only when NDIS set one. At `IRP_MN_SURPRISE_REMOVAL` it finds the entry of the device, and for a live one whose attributes have `NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK` it marks it removing under the lock, so that the event is told once and no traffic handler enters the miniport after; waits at `PASSIVE_LEVEL` for the calls already in the miniport to come out; calls the miniport's `PnPEventNotifyHandler` with `NdisDevicePnPEventSurpriseRemoved`; drops its reference; and passes the IRP to NDIS's entry, which is expected to halt the miniport. No spin lock is held across the wait or the event. Every other IRP goes to NDIS's entry unchanged. A call that the system's NDIS makes into a removing adapter is answered by the stub as above, so the miniport sees after its event what record 0030 has the host give it, nothing of its traffic. Task 6.10-R observed the surprise-removal callback on Windows 2000 RTM. When NDIS sets the entry and whether it halts the miniport after the callback remain unread.
+  - **The surprise removal:** after the image's `DriverEntry` returns with the registration made, the stub keeps the `IRP_MJ_PNP` entry NDIS set in the driver object and puts its own in its place, only once and only when NDIS set one. At `IRP_MN_SURPRISE_REMOVAL` it finds the entry of the device, marks a live entry removing under the lock so no new traffic handler enters the miniport, and waits at `PASSIVE_LEVEL` for calls already in the miniport to return. It calls the miniport's `PnPEventNotifyHandler` with `NdisDevicePnPEventSurpriseRemoved` once if the miniport set `NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK`, retires sends, drops its adapter reference, and passes the IRP to NDIS's entry, which is expected to halt the miniport. No spin lock is held across the wait or the event. Every other IRP goes to NDIS's entry unchanged. A call that the system's NDIS makes into a removing adapter is answered by the stub as above, so the miniport sees after its event what record 0030 has the host give it, nothing of its traffic. Task 6.10-R observed the surprise-removal callback on Windows 2000 RTM. When NDIS sets the entry and whether it halts the miniport after the callback remain unread.
   - **A restart:** a stop and start of the device is a halt and an initialize, each freeing or making its entry as above, the power profile told again.
   - `CancelSendPacketsHandler` is called for routed sends as in section 3.2.1.
 
@@ -352,9 +374,19 @@ other load errors.
 - **Builds:** each image built with MSVC 6.0 (the VxD's assembly and link with the Windows 98 DDK's tools, recorded in `docs/build.md`), held to its list and its systems.
 - **Guest readings** (task 6.10-R): QEMU on 98 Second Edition met the export-table gate of section 3.1. On Second Edition and Me the production table registered and a 5.1 fixture bound and called `NdisGetVersion`, registered through its 5.0 fallback and exchanged DHCP traffic (`docs/testing/ndis-host.md`, sections 12 and 14). The live major-5 reading on First Edition is still owed (question 472). On 2000 RTM, single QEMU readings passed miniport adoption and restart, traffic, AC power profile, orderly shutdown, surprise removal, and a common nonzero DPC routine for two miniport timers. The control passed with `WKN51U.SYS` supplying the fixture's import from Windows `USBD.SYS`. See [the Windows 2000 RTM guest reading](../testing/ndis-final-round-readings.md#windows-2000-rtm-loader-stub).
 
+- **Routed guest readings owed:** on 98 SE and Me separately, record
+  the fixture's `NdisPacketSize` results and verify nonzero sizes for
+  the tested reserves. On Windows 2000, adopt two distinct services
+  using the same stub filename, with different version settings.
+  Start both, check that each binds its own miniport and reports its
+  configured version, then halt or release one and verify the other
+  still passes traffic. The stub keeps registration, adapters, image
+  and version in image globals. A single-service reading leaves the
+  shared-filename case open.
+
 ## 6. Questions
 
-Questions 460 to 473, each decided by its recommended option under the maintainers' standing instruction, delegated: an export table on 98 second edition and Me behind a gate, a loader stub on 2000 (460); no system name shadowed, the layer not set up where absence cannot be shown (461); cancel ids not kept on the systems' packets, the macro forms excluded and to be read in each image named supported (462); `NdisPacketSize` refused, and `NdisGetPoolFromPacket` on 98 and Me (463); `NdisGetVersion` 5.0 on 98 and Me (464); `NdisGetRoutineAddress` over the layer's names on 98 and Me (465); a miniport adopted by its service's image path and a value naming its file, under the stub built with or without `usbd.sys` by its imports (466); the binder, the resolvers in record 0039's order, and the image freed after the kept unload (467); registration translated on 2000, an adapter entry from before the initialize, each handler the miniport gave admitted, its NULL slots kept NULL, and the traffic of a removing adapter answered by the stub in the form of each handler, and the PnP entry of the miniport's driver object wrapped for the surprise removal (468); `NdisGetVersion` 5.0 under the stub, the layer not implementing all of 5.1 (469); the system catalogs tracked and held by the import check (470); `NdisSetTimerEx` on 2000 by the miniport timers' DPC routine, refused on 98 and Me (471); 98 first edition not served until read (472); a separate late static VxD with native import detectors on 98 Second Edition and Me (473, the roadmap fragment cited above).
+Questions 460 to 473, each decided by its recommended option under the maintainers' standing instruction, delegated: an export table on 98 second edition and Me behind a gate, a loader stub on 2000 (460); no system name shadowed, the layer not set up where absence cannot be shown (461); cancel ids not kept on the systems' packets, the macro forms excluded and to be read in each image named supported (462); `NdisPacketSize` refused, and `NdisGetPoolFromPacket` on 98 and Me (463, partly superseded by 474 below); `NdisGetVersion` 5.0 on 98 and Me (464); `NdisGetRoutineAddress` over the layer's names on 98 and Me (465); a miniport adopted by its service's image path and a value naming its file, under the stub built with or without `usbd.sys` by its imports (466); the binder, the resolvers in record 0039's order, and the image freed after the kept unload (467); registration translated on 2000, an adapter entry from before the initialize, each handler the miniport gave admitted, its NULL slots kept NULL, and the traffic of a removing adapter answered by the stub in the form of each handler, and the PnP entry of the miniport's driver object wrapped for the surprise removal (468); `NdisGetVersion` 5.0 under the stub, the layer not implementing all of 5.1 (469); the system catalogs tracked and held by the import check (470); `NdisSetTimerEx` on 2000 by the miniport timers' DPC routine, refused on 98 and Me (471); 98 first edition not served until read (472); a separate late static VxD with native import detectors on 98 Second Edition and Me (473, the roadmap fragment cited above).
 
 Question 474 supersedes the earlier refusal of `NdisPacketSize` (463),
 the fixed 5.0 version of routed images (464 and 469), and the timer

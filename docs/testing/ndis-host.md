@@ -693,3 +693,34 @@ No guests were run. Native adoption, unplug and orderly-stop
 discrimination, live power changes, and cancellation remain guest
 readings. The fixture reports DMA alignment for comparison with
 the expected x86 value of 1.
+
+## 20. Routed batch allocation and import resolution
+
+The host tests deny allocation of a routed send batch's translation
+array. A serialized miniport's native packet receives
+`NDIS_STATUS_RESOURCES` in its out-of-band status. The deserialized
+case completes the original packet with that status, then resubmits
+the same shadow. Altered copies restore the old completion status or
+retain the shadow's native ownership and the tests catch both.
+
+The fake 9x companion offers the pool query by name and ordinal. The
+stub refuses both while an ordinal from USBD still resolves. The
+companion generator independently refuses NDIS ordinals. The Windows
+2000 fixture reads the pool field through the stub's supplemental
+export. Altered copies cover the 9x resolver, companion generator,
+and both the Windows 2000 export and its return value.
+
+MSVC 6.0 rebuilt the Windows 2000 and 9x stub images and both WKWLTEST
+variants. Open Watcom 2 rebuilt the GUI and HOSTCTL and WKWLCANC, and
+the four NSIS payload checks passed. The two Windows 2000 stubs and
+the routed 9x stub contain changed code. The shared 9x VxD and
+libraries, both WKWLTEST variants and the companion produced identical
+bytes. HOSTCTL and WKWLCANC differ only in PE build metadata.
+
+GCC passed `make check`. Both compilers passed 674 Windows 2000 stub
+checks, 809 routed 9x stub checks, 835 VxD checks, and 84 and 86
+shared-library checks. The Clang USB bridge and VMM hosted I/O
+failures reproduced on the same branch base at `7d7ad85a`.
+The live packet size on 98 SE and Me and two services using the same
+Windows 2000 stub filename remain guest readings (record 0044,
+section 5).

@@ -62,7 +62,7 @@ Some NDIS 5 drivers, wireless ones especially, read firmware or tables from file
 
 ## NDIS 5.1 drivers on Windows 2000
 
-Windows 2000 loads NDIS drivers itself, with its own NDIS 5.0, and refuses a driver built for Windows XP that registers NDIS 5.1 or calls an NDIS 5.1 function that Windows 2000 lacks. The layer can load a connectionless driver through its stub and register it with native NDIS as 5.0. A driver whose imports cannot be resolved fails to load. The driver's own files and INF are not changed. Install the driver with its own INF first. Setup with the NDIS layer ticked places the stubs on Windows 2000, `WKN51.SYS` and `WKN51U.SYS`, into `System32\Drivers`, never over a file already there; otherwise copy them there by hand. Run `HOSTCTL ndis51 adopt SERVICE`, using the driver's service name. HOSTCTL reads the driver's PE import table and selects `WKN51U.SYS` when it imports `usbd.sys`, otherwise `WKN51.SYS`; it refuses if the selected stub is missing or the service is already adopted. It writes these values of the service's key, `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\<the driver's service>`:
+Windows 2000 loads NDIS drivers itself, with its own NDIS 5.0, and refuses a driver built for Windows XP that registers NDIS 5.1 or calls an NDIS 5.1 function that Windows 2000 lacks. The layer can load a connectionless driver through its stub and register it with native NDIS as 5.0. Use one adopted service per stub filename on Windows 2000. A driver whose imports cannot be resolved fails to load. The driver's own files and INF are not changed. Install the driver with its own INF first. Setup with the NDIS layer ticked places the stubs on Windows 2000, `WKN51.SYS` and `WKN51U.SYS`, into `System32\Drivers`, never over a file already there; otherwise copy them there by hand. Run `HOSTCTL ndis51 adopt SERVICE`, using the driver's service name. HOSTCTL reads the driver's PE import table and selects `WKN51U.SYS` when it imports `usbd.sys`, otherwise `WKN51.SYS`; it refuses if the selected stub is missing or the service is already adopted. It writes these values of the service's key, `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\<the driver's service>`:
 
 - `ImagePath` (REG_EXPAND_SZ): `System32\Drivers\WKN51U.SYS` for a USB network driver (one that uses `USBD.SYS`), `System32\Drivers\WKN51.SYS` for any other; copy that file into `System32\Drivers`.
 - `WkNdis51OriginalImagePath` in the service's `Parameters` subkey: the original `ImagePath`, with its original type, kept for the undo.
@@ -114,7 +114,9 @@ battery profile. Later changes depend on VPOWERD notifications.
 Removal reporting is best effort. If Windows halts the adapter
 without an orderly-stop indication, the wrapper may report a surprise
 removal. The 5.1 handler receives power-profile and surprise-removal
-events only.
+events only. The routed stub uses the legacy buffer mapper on both
+systems. Its safe packet helpers cannot report a failed mapping.
+Routed drivers must import NDIS functions by name.
 
 On all three routed systems, packet cancellation requires a cooperating
 protocol and miniport using WKN51's routed `NdisSend` and completion
@@ -124,7 +126,10 @@ per packet and must accept it in place of the original protocol ID.
 Shared-table and ordinary native packets have no WKN51 cancel ID.
 Drivers importing `NdisDeregisterTdiCallBack` cannot load through
 this layer. On 98 Second Edition and Me the same applies to
-`NdisGetPoolFromPacket`.
+`NdisRegisterTdiCallBack` and `NdisGetPoolFromPacket`. On all three
+routed systems, `NdisPacketSize` returns zero if descriptor allocation
+fails or the native packet layout cannot be verified, including when
+the descriptor strides differ.
 
 ## Removing it
 

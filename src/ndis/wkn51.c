@@ -697,8 +697,23 @@ static VOID WK51_API sends(PVOID c, WKN_PACKET **packets, unsigned n)
                 endSend(a, entries[i], deserialized ? WK51_PENDING : (ULONG)entries[i]->Miniport.Oob.Status, TRUE);
         ExFreePool(entries);
     } else for (i = 0; i < n; ++i) {
-        if (deserialized) NdisMSendComplete(a->Handle, packets[i], WK51_FAILURE);
-        else packetStatus(packets[i], a && ok ? WK51_RESOURCES : WK51_FAILURE);
+        ULONG status = a && ok ? WK51_RESOURCES : WK51_FAILURE;
+        if (deserialized) {
+            WK51_SEND *s;
+            KIRQL old;
+            BOOLEAN put = FALSE;
+            /* Native NDIS is about to return the descriptor to its owner.
+             * The completion can itself resubmit or release the shadow. */
+            KeAcquireSpinLock(&lock, &old);
+            for (s = routedSends; s && s->Native != packets[i]; s = s->Next) { }
+            if (s && s->State == QUEUED) {
+                if (status != WK51_RESOURCES) s->State = COMPLETED;
+                put = endOwnership(s);
+            }
+            KeReleaseSpinLock(&lock, old);
+            NdisMSendComplete(a->Handle, packets[i], status);
+            if (put) putSend(s);
+        } else packetStatus(packets[i], status);
     }
     if (a) drop(a, ok);
 }
@@ -1110,7 +1125,10 @@ static PVOID nativeAddress(PVOID context, const char *module, const char *name, 
     char symbol[256], digits[5];
     unsigned i = 0, n = 0;
     (void)context;
-    if (!nativeLease || (name && equal(module, "ndis.sys", 1) && equal(name, "NdisGetPoolFromPacket", 0))) return NULL;
+    if (!nativeLease) return NULL;
+    /* NDIS ordinal lookups would bypass the name-based routing rules. */
+    if (equal(module, "ndis.sys", 1) &&
+        (!name || equal(name, "NdisGetPoolFromPacket", 0))) return NULL;
     while (*module && i < sizeof(symbol) - 8) {
         char c = *module++;
         symbol[i++] = c >= 'A' && c <= 'Z' ? (char)(c + 'a' - 'A') : c;
