@@ -11,7 +11,12 @@
 #include "../kernel/wkw120vxd.h"
 
 long WK51_API WkN51Initialize(void);
+PVOID WK51_API resolveNative(unsigned, PVOID, const char *);
+VOID WK51_API WkN51PowerSource(unsigned);
 void WK51_API WkW120SetRegistered(const WKW120_REGISTERED *, unsigned long);
+ULONG WK51_API version(VOID);
+ULONG WK51_API dmaAlignment(PVOID);
+unsigned WK51_API packetSize(unsigned);
 PVOID WK51_API routineAddress(PUNICODE_STRING);
 VOID WK51_API firstBuffer(WKN_PACKET *, PMDL *, PVOID *, unsigned *, unsigned *, unsigned);
 VOID WK51_API copyPackets(WKN_PACKET *, unsigned, unsigned, WKN_PACKET *, unsigned, unsigned *, unsigned);
@@ -20,6 +25,7 @@ static unsigned checks, failures, initialized, legacyMaps, safeMaps, lastPriorit
 static PMDL unmappable;
 
 #define CHECK(test) do { ++checks; if (!(test)) { ++failures; printf("FAIL line %d: %s\n", __LINE__, #test); } } while (0)
+#include "wkn51packet_host.h"
 
 VOID KeInitializeSpinLock(KSPIN_LOCK *value) { *value = 0; ++initialized; }
 VOID KeAcquireSpinLock(KSPIN_LOCK *value, KIRQL *old) { (void)value; *old = 0; }
@@ -125,10 +131,36 @@ static void checkMapping(void)
     CHECK(done == 5 && !memcmp(target, "bcdef", 5));
 }
 
+static unsigned powerEvents, lastAc;
+static void WKW120_STDCALL notifyPower(unsigned ac)
+{
+    ++powerEvents;
+    lastAc = ac;
+}
+static void checkPower(void)
+{
+    WK51_POWER_LISTENER listener = { NULL, notifyPower };
+    resolveNative(WK51_POWER_ADD, &listener, NULL);
+    CHECK(powerEvents == 1 && lastAc == 1);
+    resolveNative(WK51_POWER_ADD, &listener, NULL);
+    CHECK(powerEvents == 1);
+    WkN51PowerSource(0);
+    CHECK(powerEvents == 2 && !lastAc);
+    WkN51PowerSource(0);
+    CHECK(powerEvents == 2);
+    resolveNative(WK51_POWER_REMOVE, &listener, NULL);
+    WkN51PowerSource(1);
+    CHECK(powerEvents == 2);
+}
 int main(void)
 {
+    CHECK(version() == 0x00050000);
     checkPublication();
+    checkPower();
     checkMapping();
+    packetSizeCases();
+    CHECK(dmaAlignment(NULL) == 1);
+    CHECK(dmaAlignment(&checks) == 1);
 #ifdef WK51_QUERY_SAFE
     printf("wkn51 library (safe mapper): %u checks, %u failures\n", checks, failures);
 #else

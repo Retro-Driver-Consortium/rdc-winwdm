@@ -90,6 +90,12 @@ WKW120_VXDCALL _WkW120PeldrGetProcAddress, 0027000Bh, 3  ; _PELDR_GetProcAddress
 WKW120_VXDCALL _WkW120PeldrAddExportTable, 0027000Ch, 9  ; _PELDR_AddExportTable
 WKW120_VXDCALL _WkW120PeldrRemoveExportTable, 0027000Dh, 2 ; _PELDR_RemoveExportTable(table, list)
 
+%ifdef WK_N51_VXD
+; Windows 98 DDK VPOWERD.INC and Me DDK vpowerd.h.
+WKW120_VXDCALL _WkN51RegisterPower, 0026000Ah, 2 ; _VPOWERD_Register_Power_Handler
+WKW120_VXDCALL _WkN51GetPowerStatus, 0026000Ch, 1 ; _VPOWERD_W32_Get_System_Power_Status
+%endif
+
 ; ------------------------------------------------------------ VMM
 WKW120_VXDCALL _WkW120HeapAllocate, 0001004Fh, 2    ; _HeapAllocate(bytes, flags)
 WKW120_VXDCALL _WkW120HeapFree, 00010051h, 2        ; _HeapFree(address, flags)

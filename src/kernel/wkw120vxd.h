@@ -67,6 +67,17 @@ extern const unsigned short WkW120EntryCount;
 
 /* The private export the VxD calls once its tables are in (0042, section
  * 4.9), in no list and never registered. */
+/* Private WKN51 resolver operations; argument and result are opaque to
+ * the shared library. The VxD owns the PE-loader handle. */
+enum {
+    WK51_NATIVE_DIRECTORY, WK51_NATIVE_OPEN, WK51_NATIVE_FIND, WK51_NATIVE_CLOSE,
+    WK51_POWER_ADD, WK51_POWER_REMOVE
+};
+typedef struct WK51_POWER_LISTENER {
+    struct WK51_POWER_LISTENER *Next;
+    void (WKW120_STDCALL *Notify)(unsigned);
+} WK51_POWER_LISTENER;
+
 #define WKW120_SET_REGISTERED "WkW120SetRegistered"
 /* The option the VxD gives the supplement before its initializer (0042,
  * section 4.1): WKW120.SYS must export it, another library may. */

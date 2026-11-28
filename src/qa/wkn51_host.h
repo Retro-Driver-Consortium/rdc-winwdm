@@ -13,7 +13,11 @@
 #ifndef __stdcall
 #define __stdcall
 #endif
+#ifndef __cdecl
+#define __cdecl
+#endif
 #define VOID void
+#define HalGetDmaAlignmentRequirement() 1L
 typedef void *PVOID;
 typedef unsigned char UCHAR, *PUCHAR, BOOLEAN, *PBOOLEAN, KIRQL;
 typedef unsigned short USHORT, WCHAR, *PWSTR;
@@ -21,6 +25,7 @@ typedef unsigned long ULONG, *PULONG;
 typedef long LONG, *PLONG;
 typedef int32_t NTSTATUS;
 typedef uintptr_t KSPIN_LOCK;
+typedef uintptr_t ULONG_PTR;
 typedef uint64_t PHYSICAL_ADDRESS;
 typedef struct { USHORT Length, MaximumLength; PWSTR Buffer; } UNICODE_STRING, *PUNICODE_STRING;
 typedef struct { int Signaled; pthread_mutex_t Mutex; pthread_cond_t Cond; } KEVENT;
@@ -36,9 +41,19 @@ typedef struct { UCHAR MinorFunction; } IO_STACK_LOCATION;
 typedef struct IRP { IO_STACK_LOCATION Stack; } IRP, *PIRP;
 #define IoGetCurrentIrpStackLocation(i) (&(i)->Stack)
 #define IRP_MJ_PNP 27
+typedef struct { VOID (*Routine)(PVOID); PVOID Context; } WORK_QUEUE_ITEM;
+#define ExInitializeWorkItem(w, f, c) ((w)->Routine = (f), (w)->Context = (c))
+VOID ExQueueWorkItem(WORK_QUEUE_ITEM *, int);
+#define DelayedWorkQueue 0
+#define PO_CB_AC_STATUS 1
+#define IRP_MN_REMOVE_DEVICE 2
+#define IRP_MN_STOP_DEVICE 4
+#define IRP_MN_QUERY_REMOVE_DEVICE 1
+#define IRP_MN_CANCEL_REMOVE_DEVICE 3
 #define IRP_MN_SURPRISE_REMOVAL 0x17
 #define IO_NO_INCREMENT 0
 #define STATUS_SUCCESS 0
+#define REG_DWORD 4
 #define TRUE 1
 #define FALSE 0
 #define NonPagedPool 0

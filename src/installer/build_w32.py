@@ -80,6 +80,7 @@ PROGRAMS = [('HOSTCTL', 'qa/hostctl.c', 'hostctl', [], ['advapi32'], True),
             ('VENDTEST', 'qa/vendor_lifecycle.c', 'vendor_lifecycle', [], [], False),
             ('NTCHECK', 'qa/native_controls.c', 'native_controls', [], [], False),
             ('QAAGENT', 'qa/qaagent.c', 'qaagent', [], ['advapi32'], True),
+            ('WKWLCANC', 'qa/wkwltest/wkwlcanc.c', 'wkwlcanc', RT_WARN, [], True),
             ('RTTEST', 'qa/rt_test.c', 'rt_test', ['-wx', '-we'], [], True)]
 
 # W16CHECK.EXE's sources, as gui.mk's rule has them

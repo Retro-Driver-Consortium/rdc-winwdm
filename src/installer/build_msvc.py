@@ -843,6 +843,11 @@ class Build:
             obj = self.cc('n51/' + image[:-4], 'ndis/wkn51.c', self.ddk(['-DWK51_9X'] + flag))
             self.check_compiled()
             check_no_discardable(self.link(os.path.join('N51', image), [obj] + common, libs, extra))
+        route = self.cc('n51/route', 'ndis/wkn51.c', self.ddk(['-DWK51_ROUTE_9X']))
+        binder = self.cc('n51/binder', 'kernel/pebind.c', self.ddk())
+        native = self.import_lib('n51/native', 'ndis.sys', ['WkN51NativeProbe@12'], undecorate=True)
+        self.check_compiled()
+        self.link(os.path.join('N51', 'WKN51R.SYS'), [route, binder] + common, libs + [native])
         flags = self.driver([NO_COMDAT, '-DWK_N51_VXD', '-I' + out,
                              '-I' + os.path.join(self.src, 'kernel')])
         names = self.cc('n51/names', os.path.join(out, 'wkn51names.c'), flags)
@@ -1413,7 +1418,7 @@ class Build:
         libs = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ndis.lib', 'ntoskrnl.lib')]
         if ndis51:
             libs.append(self.import_lib('wkwltest/version', 'ndis.sys',
-                                        ['NdisGetVersion@0'], undecorate=True))
+                                        ['NdisGetVersion@0', 'NdisGetRoutineAddress@4'], undecorate=True))
         self.link(image, objs, libs)
 
     def group_wpavxd(self):
