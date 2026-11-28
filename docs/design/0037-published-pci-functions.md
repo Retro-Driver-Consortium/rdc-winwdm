@@ -80,10 +80,10 @@ The walk keeps the location of every PCI-to-PCI and CardBus bridge it visits (at
 
 How the two gates take it. Today a bus is served past the HAL in two places, each of which rejects a bus the walk did not reach: `pciLegacyCall`, the gate of the four calls for hosted drivers (`walked(bus) && mech1Works && (legacyBus(bus) || isHidden(...))`), and `legacyBus`, which chooses mechanism 1 or the HAL for `configRead` and `configWrite` (`if (!walked(bus)) return FALSE`, after `if (legacyConfig) return mech1Works`). Both change to one rule, written once in the pure part (`WhPciRoute`, `htree.c`) over what the host knows of the bus: walked or not, forwarded now or not (asked only for a bus not walked), the HAL with a handler for it or not (asked as today, cached for a walked bus only), the function hidden or not, `legacyConfig`, `mech1Works`. Its answer is the HAL, mechanism 1, or nothing: a walked bus as today (the HAL where it handles the bus and the function is not hidden, else mechanism 1 where it works); a bus not walked, mechanism 1 where it is forwarded now and mechanism 1 works, else nothing, with or without `legacyConfig`; nothing for a bus above 255. `pciLegacyCall` serves a call where the answer is mechanism 1, and passes it to the HAL otherwise, as today, so a bus inside no range gets the HAL's answer, nothing. The tracked bridges sit on walked buses and are read through the walked route, so the range's own reads never ask whether a bus is forwarded: no recursion. Not served: a multiprocessor system whose HAL does not handle the tunnel's buses (mechanism 1 is not used there, record 0003); record 0066 lists it as a limit.
 
-#### Proposed amendment for an exclusive tunnel grant
+#### Amendment for an exclusive tunnel grant
 
-Status of this amendment: proposed, awaiting independent review and maintainers'
-confirmation. The lane selected the explicit host-owned route for W1 and W2.
+Status of this amendment: agreed by independent review; maintainers'
+confirmation pending. The lane selected the explicit host-owned route for W1 and W2.
 In a single NT 4.0 emulator reading for 4.7-R, the late bridge at 04:00.0
 answered reads but neither the bus-number write nor its restore reached
 configuration offset 18h. The handle reported ACCESS (7) and UndoFailed=1.
