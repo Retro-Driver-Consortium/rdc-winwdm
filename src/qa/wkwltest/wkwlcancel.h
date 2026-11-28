@@ -39,11 +39,11 @@ static VOID probeAdapter(NDIS_HANDLE adapter)
      * byte 16 on x86. It is the native binding name, rather than the
      * display name returned by NdisMQueryAdapterInstanceName. */
     PNDIS_STRING name = &((PNDIS_MINIPORT_BLOCK)adapter)->MiniportName;
-    if (!probe.Adapter) say("probe adapter name length", name->Length);
     if (!probe.Control || !name->Buffer || !name->Length || name->Length % sizeof(WCHAR) ||
         name->Length > name->MaximumLength || name->Length >= sizeof(probe.Name)) return;
     NdisAcquireSpinLock(&probe.Lock);
     if (!probe.Adapter) {
+        say("probe adapter name length", name->Length);
         copy(probe.Name, name->Buffer, name->Length);
         probe.NameLength = name->Length;
         probe.Adapter = adapter;
@@ -146,6 +146,9 @@ static NDIS_STATUS runProbe(NDIS_HANDLE adapter)
     probe.BindingName.Length = probe.NameLength;
     probe.BindingName.MaximumLength = sizeof(probe.BindingNameStorage);
     NdisReleaseSpinLock(&probe.Lock);
+    if (probe.BindingName.Length >= 2 * sizeof(WCHAR))
+        say("probe adapter name prefix", ((ULONG)probe.BindingNameStorage[0] << 16) |
+                                          probe.BindingNameStorage[1]);
     c.MajorNdisVersion = 3;
     c.OpenAdapterCompleteHandler = probeOpenDone;
     c.CloseAdapterCompleteHandler = probeCloseDone;
