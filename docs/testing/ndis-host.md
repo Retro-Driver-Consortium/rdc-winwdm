@@ -890,3 +890,7 @@ image import checks and the NSIS payload checks passed. The
 broader image audit reported an optional QAINFO import mismatch.
 The Windows 2000 stub images in the kit matched the earlier
 passing Windows 2000 payloads byte for byte.
+
+**Routed guest readings owed:** exercise the DOS fallback for opening
+the original driver on Windows 98 SE and Me. The recorded guest
+opens used the primary path.

@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with it and with each of its questions, questions 460 to 473 (the gathered "Open questions" in `docs/roadmap.md`, including question 473 from `fragments/xp98-n51/docs/roadmap.md`), decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick (`AGENTS.md`, "How work is done"). Of its code, the binder (`src/kernel/pebind.c`) is written and host-tested; the 2000 stub is written and host-tested (`docs/testing/ndis-host.md`, section 11); the 98 and Me table is built and host-tested (section 3.3.1 and testing record `ndis-host.md`, section 13). Question 474 adds opt-in reporting and routing. The routed changes have host coverage and await the guest readings in section 5. Question 475 records the maintainer-directed First Edition supplement and its separate guest gate. An independent review agreed with the supplement design, with the follow-up findings addressed in this record and its implementation.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with it and with each of its questions, questions 460 to 473 (the gathered "Open questions" in `docs/roadmap.md`, including question 473 from `fragments/xp98-n51/docs/roadmap.md`), decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick (`AGENTS.md`, "How work is done"). Of its code, the binder (`src/kernel/pebind.c`) is written and host-tested; the 2000 stub is written and host-tested (`docs/testing/ndis-host.md`, section 11); the 98 and Me table is built and host-tested (section 3.3.1 and testing record `ndis-host.md`, section 13). Question 474 adds opt-in reporting and routing. The routed changes have host coverage and recorded Windows 98 SE and Me readings. The DOS image fallback and Windows 2000 shared-filename readings remain owed (section 5). Question 475 records the maintainer-directed First Edition supplement and its separate guest gate. An independent review agreed with the supplement design, with the follow-up findings addressed in this record and its implementation.
 
 **Roadmap:** task 6.10 (release 1). The maintainers widened NDIS 5.1 to Windows 98 first edition and second edition, Me and 2000, beside those systems' own NDIS, by a thin layer rather than a full host (maintainers). This widens the scope `AGENTS.md` gives for these systems ("Windows 98 first edition and later carry WDM of their own and are not in the scope") for NDIS 5.1 alone; WDM 1.20 on the same systems is the work of design record 0039 (proposed, on its own branch).
 
@@ -123,7 +123,8 @@ pre-existing adoption without it still uses the long name.
 The routed stub deliberately retains its E9h loader trace in release
 builds, following the VxD loader's use of the port. It identifies the
 Net key, resolved files, native bind and entry status during emulator
-readings. It also traces the first native send returns and completions.
+readings. It also traces up to 24 prepared native send returns, 24
+miniport send returns and 24 native send completions.
 The routed fixture traces control dispatch, send status,
 Ethernet indication and completion, and the entry to Halt.
 Keep the companion beside the matching driver revision. The
@@ -219,7 +220,8 @@ a guest reading.
   instance from the wide `\Device\NNNN` name and retries with the
   counted byte name `NNNN` used by native NDIS. It keeps the descriptor
   and buffer through pending completion. Other open failures propagate
-  unchanged.
+  unchanged. This QA retry accepts exactly four decimal digits, the
+  Net instance format observed on both guests in section 22.
   The Me target header's identity is in [the reference catalog](../references/README.md#ndis-roadmap-tasks-62-to-69).
 - `NdisGetPoolFromPacket` is available through the Windows 2000
   stub. The shared and routed 98 SE and Me paths both refuse it.
