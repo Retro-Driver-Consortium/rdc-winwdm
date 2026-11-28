@@ -10,3 +10,5 @@
     The wording of the licence, contributors and notices is approved in question 566.
 <!-- note to question 16 -->
     The contributor notice wording is approved in question 566.
+<!-- note to question 26 -->
+    Question 566 approves the document notice wording with the contributor names, as recorded in `AGENTS.md`.
