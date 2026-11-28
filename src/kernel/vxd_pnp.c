@@ -411,10 +411,10 @@ static WK_IMAGE *refuse(WK_IMAGE *image, NTSTATUS status)
     return image;
 }
 
-/* The devnode's software key, relative to HKEY_LOCAL_MACHINE. CONFIGMG gives
- * none to a root-enumerated devnode on Windows 95 retail (OSR2 does), but the
- * devnode's Driver value, when set, names it under the setup classes, as
- * Windows 98's NTKERN reads it (record 0051). */
+/* The devnode's software key, relative to HKEY_LOCAL_MACHINE. Where
+ * CM_Get_DevNode_Key fails for it (guest readings of Windows 95 retail, record
+ * 0051), the devnode's Driver value, <class>\<instance>, names it under the
+ * setup classes. Only on the tree that holds filter lists. */
 static BOOLEAN softwareKey(WK_NODE *node, char *key, ULONG size)
 {
     char driver[100];
@@ -902,7 +902,10 @@ static BOOLEAN openClassKey(WK_NODE *node, WK_HKEY *key)
 
 /* The names added so far in one assembly, the function driver's first: a
  * name listed twice, or a filter that is the function driver, is attached
- * once (as the NT host does, hbus.c). */
+ * once (as the NT host does, hbus.c). A list of WK_SEEN_MAX names or more is
+ * refused before any AddDevice; more than WK_SEEN_MAX - 1 distinct filters
+ * in all, with the function driver counted, fail the assembly and are
+ * unwound. */
 #define WK_SEEN_MAX 32
 typedef struct WK_SEEN {
     unsigned Count;
@@ -1253,14 +1256,17 @@ static BOOLEAN serveNativePnp(VOID)
 static VOID removeNode(WK_NODE *node, BOOLEAN surprise)
 {
     WK_NODE *child;
+    BOOLEAN deleted;
     for (child = nodes; child; child = child->Next) {
         if (child->Parent == node && child->State != NODE_REMOVED) removeNode(child, surprise);
         if (surprise && shutdownBegun) return;
     }
     retireNodeAudio(node);
-    /* A PDO its bus driver deleted while the node was stopped still has the
-     * filters attached above it: they are sent REMOVE_DEVICE too. */
-    if (node->Pdo && (pdoDeleted(node) ? WvIoGetAttachedDevice(node->Pdo) != node->Pdo :
+    /* A PDO deleted by another while the node was stopped has dropped the
+     * node's reference, and still has the filters attached above it: they
+     * are sent REMOVE_DEVICE, which may free the PDO. */
+    deleted = node->Pdo && pdoDeleted(node);
+    if (node->Pdo && (deleted ? WvIoGetAttachedDevice(node->Pdo) != node->Pdo :
             (node->Added || !node->OwnPdo || WvIoGetAttachedDevice(node->Pdo) != node->Pdo))) {
         if (surprise && (node->State == NODE_STARTED || node->State == NODE_STOPPED))
             plog("%s: SURPRISE_REMOVAL %08lx", node->DeviceId, simplePnp(node, IRP_MN_SURPRISE_REMOVAL));
@@ -1283,7 +1289,7 @@ static VOID removeNode(WK_NODE *node, BOOLEAN surprise)
         }
     }
     if (node->Pdo) {
-        if (node->OwnPdo) WvIoDeleteDevice(node->Pdo);
+        if (node->OwnPdo) { if (!deleted) WvIoDeleteDevice(node->Pdo); }
         else WkObjectDereference(node->Pdo);   /* the relations' reference */
         node->Pdo = NULL;
     }
