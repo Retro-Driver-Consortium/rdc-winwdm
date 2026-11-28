@@ -1,0 +1,2 @@
+Module,Name,Type,98 FE,98 SE,ME,2000,Why
+NTOSKRNL.EXE,MmHighestUserAddress,data,supplement if absent,supplement if absent,supplement if absent,native,VMM private application ceiling; record 0041 section 4.8

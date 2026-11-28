@@ -31,6 +31,11 @@
 #include "wkw120opt.h"
 #include "wkw120ask.h"
 
+/* VMM.H's MAXPRIVATELADDR, the 98-family application's address ceiling.
+ * The loader binds the address of this cell, as XP's x86 ntddk.h declares
+ * for MmHighestUserAddress (design record 0041, section 4.8). */
+PVOID const WkW120HighestUserAddress = (PVOID)0x7fffffffUL;
+
 /* The tag of the pool this image takes. */
 #define WK_W120_TAG 0x6b4b7731UL
 

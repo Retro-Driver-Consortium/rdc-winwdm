@@ -84,6 +84,7 @@ OUT = os.path.join(SRC, "build", "W120")
 STATES = ("State 98 FE", "State 98 SE", "State ME", "State 2000")
 SYSTEMS = ("98 FE", "98 SE", "ME", "2000")
 MODULES = ("ntoskrnl.exe", "hal.dll")
+DATA_EXPORT = "MmHighestUserAddress"
 SUPPLIED = ("exact", "partial")
 
 # NTKERN forwards these to WMIDRV.sys, which cannot bind at Device_Init.
@@ -330,6 +331,7 @@ def gen(rows, common, out):
     lines = ["EXPORTS"]
     for name in names:
         lines.append("    %s=W120X_%s" % (name, name))
+    lines.append("    %s=WkW120HighestUserAddress DATA" % DATA_EXPORT)
     for name, bytes_args in PRIVATE:
         lines.append("    %s=_%s@%d" % (name, name, bytes_args))
     write_file(os.path.join(out, "wkw120.def"), "\n".join(lines) + "\n")
@@ -376,7 +378,7 @@ def gen(rows, common, out):
     # The plain export list the VxD's list generator checks against, named so
     # that LINK's own WKW120.exp (the -implib export object) never overwrites
     # it on a case-insensitive build host.
-    write_file(os.path.join(out, "wkw120-exports.txt"), "".join(n + "\r\n" for n in names))
+    write_file(os.path.join(out, "wkw120-exports.txt"), "".join(n + "\r\n" for n in names + [DATA_EXPORT]))
 
     # The import table over the common set.
     lines = ["; WKW120.SYS's common import set, generated from wkw120.common by",
@@ -410,7 +412,7 @@ def gen(rows, common, out):
         stem = "ntoskrnl" if module == "ntoskrnl.exe" else "hal"
         write_file(os.path.join(out, stem + ".def"), "\n".join(lines) + "\n")
 
-    return len(names), len(common)
+    return len(names) + 1, len(common)
 
 
 # ---------------------------------------------------------------------------
@@ -465,6 +467,40 @@ def image_exports(data):
         return out
     except (struct.error, ValueError) as e:
         raise GenError("image: malformed (%s)" % e)
+
+
+def check_data_export(data):
+    """Require a resident data cell with the VMM private address ceiling."""
+    opt, optional, offset = image_layout(data)
+    export_rva, export_size = struct.unpack_from("<II", data, opt + 96)
+    exp = offset(export_rva, 40)
+    functions, count, addresses, names, ordinals = struct.unpack_from("<5I", data, exp + 20)
+    table = offset(names, 4 * count)
+    ordinal_table = offset(ordinals, 2 * count)
+    for index in range(count):
+        at = offset(struct.unpack_from("<I", data, table + 4 * index)[0])
+        if data[at:data.index(b"\0", at)] == DATA_EXPORT.encode("ascii"):
+            ordinal = struct.unpack_from("<H", data, ordinal_table + 2 * index)[0]
+            break
+    else:
+        raise GenError("image: missing " + DATA_EXPORT)
+    if ordinal >= functions:
+        raise GenError("image: invalid data export ordinal")
+    rva = struct.unpack_from("<I", data, offset(addresses + 4 * ordinal, 4))[0]
+    if export_rva <= rva < export_rva + export_size:
+        raise GenError("image: forwarded data export")
+    sections = struct.unpack_from("<H", data, opt - 18)[0]
+    for index in range(sections):
+        at = opt + optional + 40 * index
+        va, raw_size = struct.unpack_from("<II", data, at + 12)
+        if va <= rva and rva + 4 <= va + raw_size:
+            flags = struct.unpack_from("<I", data, at + 36)[0]
+            discardable, executable, writable = 0x02000000, 0x20000000, 0x80000000
+            if flags & (discardable | executable | writable) or \
+               struct.unpack_from("<I", data, offset(rva, 4))[0] != 0x7fffffff:
+                raise GenError("image: invalid contents or section for " + DATA_EXPORT)
+            return
+    raise GenError("image: data export outside the image")
 
 
 def check_boot_imports(data):
@@ -619,7 +655,7 @@ def selftest():
         rows = native_of(t, good)
         common_rows = read_common(common)
         got = gen(rows, common_rows, out)
-        if got != (7 + len(OVERRIDE_EXTRA), 2):
+        if got != (8 + len(OVERRIDE_EXTRA), 2):
             return "counts %r" % (got,)
 
         def text(name):
@@ -629,7 +665,7 @@ def selftest():
         with open(os.path.join(out, "wkw120-exports.txt"), "rb") as f:
             exp = f.read()
         if exp != (b"HalForm\r\nIoApprox\r\nIoForm\r\nIoLock\r\nIoTable\r\nMmVerify\r\nIoIsWdmVersionAvailable\r\n" +
-                   b"".join(n.encode("ascii") + b"\r\n" for n in sorted(OVERRIDE_EXTRA))):
+                   b"".join(n.encode("ascii") + b"\r\n" for n in sorted(OVERRIDE_EXTRA) + [DATA_EXPORT])):
             return "export list %r" % exp
         # No ordinals: the stub's import library then binds by name, so a
         # changed export set never moves an adopted driver's binding.
@@ -637,7 +673,8 @@ def selftest():
            "    IoIsWdmVersionAvailable=W120X_IoIsWdmVersionAvailable\n" not in text("wkw120.def") or \
            "    IoConnectInterrupt=W120X_IoConnectInterrupt\n" not in text("wkw120.def") or \
            "    WkW120Initialize=_WkW120Initialize@0\n" not in text("wkw120.def") or \
-           " @" in text("wkw120.def"):
+           "    MmHighestUserAddress=WkW120HighestUserAddress DATA\n" not in text("wkw120.def") or \
+           DATA_EXPORT in text("wkw120x.asm") or " @" in text("wkw120.def"):
             return "def %r" % text("wkw120.def")
         if "jmp     dword [_W120Target + 4*0]" not in text("wkw120x.asm") or \
            "jmp     dword [_W120Target + 4*6]" not in text("wkw120x.asm"):
@@ -671,7 +708,7 @@ def selftest():
                             "system-object,-,kernel/wkw120.c,none,none,none,exact,e,kernel/wkw120opt.c\r\n")
         if not override_out_of_98(rows):
             return "a section 4.4 name with a 98 state is in the 98-family list"
-        if gen(rows, common_rows, out) != (2 + len(OVERRIDE_EXTRA), 2):
+        if gen(rows, common_rows, out) != (3 + len(OVERRIDE_EXTRA), 2):
             return "did not export a section 4.4 name"
         if '    { "IoFreeErrorLogEntry", 1, 1, 1, 1 },' not in text("wkw120tab.c") or \
            "ULONG WkW120Complete2000 = 1;" not in text("wkw120tab.c"):
@@ -692,7 +729,7 @@ def selftest():
         # The wdmcpu.c name is a form of wkw120.c and is exported.
         rows = native_of(t, "NTOSKRNL.EXE,ExIsProcessorFeaturePresent,absent,absent,absent,present,present,present,present,"
                             "portable,-,kernel/wdmcpu.c,exact,exact,exact,-,f,-\r\n")
-        if gen(rows, common_rows, out) != (2 + len(OVERRIDE_EXTRA), 2):
+        if gen(rows, common_rows, out) != (3 + len(OVERRIDE_EXTRA), 2):
             return "did not export a wdmcpu.c name"
         # An Over name outside the common set is refused.
         rows = native_of(t, "NTOSKRNL.EXE,IoForm,absent,present,present,present,present,present,present,"
@@ -816,6 +853,7 @@ def main(argv):
             with open(a.check_image, "rb") as f:
                 data = f.read()
             check_boot_imports(data)
+            check_data_export(data)
             failed = check_image(data, listed)
         except (OSError, GenError) as e:
             failed = str(e)

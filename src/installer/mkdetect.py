@@ -201,9 +201,10 @@ def selftest():
                 return "detector %d reads back %r, wanted %r" % (row["detect"], got, (row["module"], row["name"]))
         if [r["detect"] for r in detectors] != list(range(1, len(detectors) + 1)):
             return "the detectors are not numbered 1 to %d" % len(detectors)
-        if len(detectors) != 125:
-            return "the native list has %d detectors, not 125" % len(detectors)
-        if len(rows) != 126 or rows[-1]["detect"] != 0:
+        compat = detectors[-1]
+        if len(detectors) != 126 or (compat["module"], compat["name"]) != ("ntoskrnl.exe", "MmHighestUserAddress"):
+            return "the data import detector must follow the original 125 detectors"
+        if len(rows) != 127 or rows[-1]["detect"] != 0:
             return "the level entry is not last with no detector"
         # An image that is not an x86 PE of one section is refused.
         path = os.path.join(t, name_of(detectors[0]["detect"], detectors[0]["name"]))
