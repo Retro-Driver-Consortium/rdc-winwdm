@@ -54,10 +54,15 @@ The NT 3.51 base image used by the rig has SHA-256
 Read `WINNT35/SYSTEM32/HAL.DLL` from its FAT16 partition with the rig's
 `ntboot.Fat16.read_file`. The extracted HAL has SHA-256
 `29b9283b47a1a451e3143ee9d2aab2409215cdf81aa86b8b87b4c59e7a4e351c`.
-`objdump -p HAL.DLL` locates KfAcquireSpinLock at RVA 0x44a0.
+WDMHOST imports the stdcall `hal.dll!KeAcquireSpinLock`
+(`src/kernel/nt_legacy.h`, `scripts/imports/wdmhost.sys.allow`).
+`objdump -p HAL.DLL` locates that export at RVA `0x0c96`.
+`objdump -d --start-address=0x80400c96 --stop-address=0x80400ca8 HAL.DLL`
+shows it passing the lock pointer to the HAL's `KfAcquireSpinLock` at RVA
+`0x44a0` and storing the returned IRQL through the caller's output pointer.
 `objdump -d --start-address=0x804044a0 --stop-address=0x804044ad HAL.DLL`
-shows that it returns the old IRQL, sets IRQL to DISPATCH_LEVEL and
-returns without accessing the caller's lock word.
+shows that the helper returns the old IRQL and sets IRQL to
+DISPATCH_LEVEL. Neither routine accesses the caller's lock word.
 
 The regression in `portcls_midi_test` passed nine cases with Windows
 host GCC and the Makefile flags. A simulated miniport Write requests

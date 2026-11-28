@@ -48,10 +48,13 @@ sequence is that Write notified inline and a nested update retired the
 outer call's packet. The outer update held the pin spin lock at
 DISPATCH_LEVEL. On the uniprocessor HAL that acquire relies on raising
 IRQL for exclusion. A synchronous callback is already running on the same
-CPU at that level and can enter the nested update. The Windows 2000 DDK 5.00.2195 spin-lock interface maps x86
-KeAcquireSpinLock to KfAcquireSpinLock. The
+CPU at that level and can enter the nested update. `src/kernel/nt_legacy.h`
+undefines the DDK's alias and declares the stdcall `KeAcquireSpinLock`.
+WDMHOST imports `hal.dll!KeAcquireSpinLock` as listed in
+`scripts/imports/wdmhost.sys.allow`. The
 [HAL reading](../testing/hosted-nt-midi.md#portcls-service-notification-reentry)
-confirms that the guest's KfAcquireSpinLock only changes IRQL. See
+confirms that this entry point raises IRQL and saves the previous IRQL
+without accessing the pin's lock word. See
 Microsoft's [Multiprocessor-Safe](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/multiprocessor-safe)
 description of IRQL-based exclusion.
 
