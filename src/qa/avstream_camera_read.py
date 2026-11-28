@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 
 FRAMES = 8
+UVC_PROFILE = "1.0"
 READY = b"AVSTEST read pending in ACQUIRE\r\n"
 INSTALL = ("WINUSBNT.SYS", "USBINST.EXE")
 CAPTURE = ("WDMHOST.SYS", "HOSTCTL.EXE", "AVSTEST.EXE")
@@ -123,7 +124,7 @@ def capture(a, harness, libs, image, overlay):
     log_path = a.run / "uvcsim.log"
     with log_path.open("wb") as log:
         model = subprocess.Popen([sys.executable, "-I", "-B", "-u", str(a.prior / "UVCSIM.PY"),
-                                  "--speed", "high", "--uvc", "1.1", "--port", str(port),
+                                  "--speed", "high", "--uvc", UVC_PROFILE, "--port", str(port),
                                   "--log", str(a.run / "uvcsim.jsonl")], stdin=subprocess.DEVNULL,
                                  stdout=log, stderr=subprocess.STDOUT)
         try:
@@ -192,6 +193,8 @@ def witnesses(run):
             re.search(r"^host: usbvideo DriverEntry -> 0$", debug, re.M | re.I)),
         "simulated camera bound and capture interface enabled": bool(
             node and usb and link and f"{link[1]} enabled (0)" in debug),
+        "camera connected with UVC 1.0": any(
+            event["event"] == "connected" and event.get("uvc") == "100" for event in events),
         "UVC negotiation and isochronous stream": {"connected", "probe", "commit", "frame", "stream_start"}
         <= {event["event"] for event in events},
         "AVSTEST returned complete changing frames": proof,
@@ -245,7 +248,7 @@ def main():
     parser.add_argument("--prepare", action="store_true", help="assemble and verify the floppies only")
     a = parser.parse_args()
     a.run.mkdir(parents=True)
-    result = {"system": a.system, "prepared_only": a.prepare, "exit": 4}
+    result = {"system": a.system, "uvc_profile": UVC_PROFILE, "prepared_only": a.prepare, "exit": 4}
     overlay = a.run / "install" / "disk.qcow2"
     try:
         files = {name: a.prior / name for name in INSTALL + ("UVCSIM.PY",)}

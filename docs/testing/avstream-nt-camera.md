@@ -3,9 +3,10 @@
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 Task 5.5-R, [design record 0050, sections 5 and 7](../design/0050-avstream.md),
-covers these two single QEMU readings on NT 4.0 and NT 3.51. The rig is
-used for `avs-55-nt40-1` and `avs-55-nt351-1`. The first NT 4.0 reading
-failed. The NT 3.51 and NT 4.0 retry results are pending.
+covers these single QEMU readings on NT 4.0 and NT 3.51. The first
+reading on each system failed at driver entry. The NT 4.0 retry passed
+driver entry and failed at USB start. A UVC 1.0 retry is planned for each
+system.
 
 ## Inputs and setup
 
@@ -13,8 +14,11 @@ Use the NT bases, `harness.py`, its NT helpers, `USBINST.EXE`, `WINUSBNT.SYS`
 and `UVCSIM.PY` of the 5.3-R stream rigs. The reader pins their SHA-256
 hashes. Install WINUSB in a fresh overlay and boot a second overlay backed
 by the first. The guest gets a single xHCI controller and a simulated
-high-speed UVC 1.1 camera on its first port through QEMU usbredir. The
-model presents one video function, with VideoControl 0 and VideoStreaming
+high-speed camera on its first port through QEMU usbredir. Run the pinned
+simulator with `--uvc 1.0` for the XP camera driver. This profile advertises
+`bcdUVC 0x0100` and uses a 26-byte probe and commit. The earlier runs
+used `--uvc 1.1`. The model presents one video function, with
+VideoControl 0 and VideoStreaming
 1, under VID 046D and PID 094C. The whole-device match applies to this
 model. A physical Brio 100 has a separate audio function and needs the
 function and scheduling support described in the
@@ -41,7 +45,7 @@ bases, prior rig and test input are available there and this run uses no
 remote staging. `--prepare` creates and checks the floppy inputs without
 booting a guest.
 
-## First NT 4.0 reading
+## First NT 4.0 and NT 3.51 readings
 
 `avs-55-nt40-1` ended with exit 1. The guest debug console logged
 `host: usbvideo DriverEntry -> c000000d` and then
@@ -53,31 +57,57 @@ The simulator recorded `"event": "configuration", "simulated": true, "value": 1`
 and disconnected with `"frames": 0` and `"streams": 0`. `result.json`
 recorded `"bridge_observations": []` and `"v4_iso_refusals": []`.
 
-The inventory's XP SP3 image has preferred base `0x10000`. Run
-`objdump -d usbvideo.sys --start-address=0x2af86 --stop-address=0x2afdf`
-and `objdump -p usbvideo.sys` against that tester input. The entry
-routine returns the status from the `KsInitializeDriver` import at
-`0x2966c`, passing the descriptor at `0x2988c`. Run
-`objdump -s usbvideo.sys --start-address=0x2988c --stop-address=0x2989c`
-to read its fields. At offset 12 the descriptor version is zero, and
-it specifies zero static filter descriptors. `KsInitializeDriver`
-accepted only version `0x100`, so it rejected the class initialization
-with `STATUS_INVALID_PARAMETER` before the bridge could submit camera
-URBs. The XP DDK `inc/crt/ks.h` documents version zero. The fix accepts
+`avs-55-nt351-1` logged the same `host: usbvideo DriverEntry -> c000000d`
+before the fix. Its `USB.TXT` gave `host: NT 3.51, 0 hosted device(s)`
+and its `CAPTURE.TXT` gave `FAIL open WDMHOST Interfaces key` and
+`AVSTEST: FAIL 0 of 8 frames`.
+
+The earlier diagnosis identified a version-zero descriptor with no
+static filter descriptors at entry to `KsInitializeDriver`. The class
+accepted only version `0x100` and returned `STATUS_INVALID_PARAMETER`.
+The XP DDK `inc/crt/ks.h` documents version zero. Commit `dc073ec` accepts
 it, and the host fixture exercises AddDevice, Start and removal with a
-version-zero descriptor and no static factories. `avs-55-nt40-2`
-reuses the same simulated camera and WINUSB client v4 inputs.
+version-zero descriptor and no static factories.
+
+## NT 4.0 retry with UVC 1.1
+
+`avs-55-nt40-2` ended with exit 1. Its guest debug console logged:
+
+```text
+host: usbvideo DriverEntry -> 0
+host: node 0 function usbvideo AddDevice -> 0
+host: node 0 usbvideo start device -> c0000001
+host: usbvideo on USB device 1 (046d:094c) -> c0000001
+```
+
+The simulator's `connected` event recorded `"uvc": "110"` (`bcdUVC 0x0110`).
+The last control event reported `"request": 6`, `"value": 512`,
+`"requested": 568`, `"status": 0`, and `"actual": 568`. This was a
+successful configuration descriptor read. The trace contains no probe
+or commit and ends with `"frames": 0` and `"streams": 0`.
+`result.json` recorded `"bridge_observations": []` and
+`"v4_iso_refusals": []`. The host reported `host: NT 4.00, 0 hosted device(s)`
+and the client logged `FAIL open WDMHOST Interfaces key` and
+`AVSTEST: FAIL 0 of 8 frames`.
+
+The logs place the failure after the configuration read and before
+UVC negotiation. They give the USB start status without identifying the
+driver's internal check. The UVC 1.0 profile tests whether the UVC 1.1
+descriptor caused the XP driver's startup failure. The jobs for that
+profile are `avs-55-nt40-3` and `avs-55-nt351-2`.
 
 ## Evidence in each run folder
 
-- `result.json` gives the package hashes, per-check booleans, sample byte
+- `result.json` gives the selected simulator profile, package hashes,
+  per-check booleans, sample byte
   counts, checksums, reported presentation times and bridge observations.
 - `nt/debugcon.log` must show `WINUSB client interface version 4, register -> 0`,
   `usbvideo DriverEntry -> 0`, the `usbvideo` USB start on `046d:094c`, and
   the enabled capture link that AVSTEST opens. The successful driver entry
   follows import resolution by WDMHOST. Read any unresolved-name lines in
   the same log if startup fails.
-- `uvcsim.jsonl` shows the probe, commit, alternate, actual isochronous
+- `uvcsim.jsonl` must record `"uvc": "100"` on connect. It shows the
+  probe, commit, alternate, actual isochronous
   stream, simulator frame sizes and disconnect. `nt/floppy/CAPTURE.TXT`
   gives the selected guest format, eight `frame` lines with byte counts
   and payload checksums, their change count and `AVSTEST: PASS 8 of 8 frames`.
