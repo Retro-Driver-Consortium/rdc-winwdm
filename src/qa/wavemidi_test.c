@@ -716,21 +716,37 @@ static void timeoutTests(void)
     }
 }
 
-static void waveRemovalTests(void)
+static void waveRemovalTest(BOOL immediate)
 {
     STREAM s = {0};
     WAVEHDR headers[2] = {{0}, {0}};
     WAVEHDR late = {0};
-    DWORD user = 0;
+    char samples[2][4] = {{0}, {0}};
+    BYTE packet[4];
     unsigned i, callbacks = host.callbackCount;
 
     InitializeCriticalSection(&s.Lock);
     s.Wake = CreateEvent(NULL, FALSE, FALSE, NULL);
-    s.Packet[0].Ov.hEvent = CreateEvent(NULL, TRUE, TRUE, NULL);
-    s.Packet[0].Ov.Internal = 0xc00002b6UL; /* STATUS_DEVICE_REMOVED */
-    s.Packet[0].Busy = TRUE;
-    for (i = 0; i < 2; ++i)
+    s.Packet[0].Ov.hEvent = CreateEvent(NULL, TRUE, !immediate, NULL);
+    if (immediate) {
+        s.Client.nSamplesPerSec = 48000;
+        s.Client.nChannels = 1;
+        s.Client.wBitsPerSample = 16;
+        s.Client.nBlockAlign = 2;
+        s.Device = s.Client;
+        WkPcmReset(&s.Rs, s.Client.nSamplesPerSec, s.Device.nSamplesPerSec);
+        s.PacketBytes = sizeof(packet);
+        s.Packet[0].Data = packet;
+        host.removed = TRUE;
+    } else {
+        s.Packet[0].Ov.Internal = 0xc00002b6UL; /* STATUS_DEVICE_REMOVED */
+        s.Packet[0].Busy = TRUE;
+    }
+    for (i = 0; i < 2; ++i) {
+        headers[i].lpData = samples[i];
+        headers[i].dwBufferLength = sizeof(samples[i]);
         CHECK(enqueue(&s, &headers[i]) == MMSYSERR_NOERROR);
+    }
 
     s.Thread = CreateThread(NULL, 0, worker, &s, 0, NULL);
     CHECK(s.Thread != NULL);
@@ -742,6 +758,9 @@ static void waveRemovalTests(void)
         CHECK(WaitForSingleObject(s.Thread, 3000) == WAIT_OBJECT_0);
         CloseHandle(s.Thread);
         CHECK(s.Removed && !s.Head && !s.Packet[0].Busy);
+        if (immediate)
+            CHECK(s.Packet[0].Header.DataUsed == sizeof(packet) &&
+                  WaitForSingleObject(s.Packet[0].Ov.hEvent, 0) == WAIT_OBJECT_0);
         CHECK(host.callbackCount == callbacks + 2 && host.call[callbacks].msg == WOM_DONE &&
               host.call[callbacks + 1].msg == WOM_DONE);
         for (i = 0; i < 2; ++i) CHECK(headers[i].dwFlags == WHDR_DONE);
@@ -749,6 +768,15 @@ static void waveRemovalTests(void)
     CloseHandle(s.Wake);
     CloseHandle(s.Packet[0].Ov.hEvent);
     DeleteCriticalSection(&s.Lock);
+    host.removed = FALSE;
+}
+
+static void waveRemovalTests(void)
+{
+    DWORD user = 0;
+
+    waveRemovalTest(FALSE);
+    waveRemovalTest(TRUE);
 
     nOut = 1;
     lstrcpy(outs[0].Key, "0");

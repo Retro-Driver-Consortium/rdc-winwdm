@@ -32,9 +32,10 @@ for NT and 72 for Windows 95.
   test also passed.
 - The NSIS dummy package, text and gathered list checks passed again.
 
-The NT 3.1 to 4.0 guest readings in section 4 step 2 remain owed. These
-include the native MIDI coexistence and slot tests that gate primary-slot
-takeover on NT 3.1, and wave playback and capture regressions.
+The readings still owed include NT 3.1 and NT 3.50, native MIDI hardware
+coexistence and the slot tests that gate primary-slot takeover on NT 3.1,
+and the Windows 95 legs in section 4 step 4. The NT 3.51 and NT 4.0
+readings below include wave playback and capture regressions.
 
 ## PortCls service notification reentry
 
@@ -131,10 +132,21 @@ PortCls MIDI, dispatch and WinMM MIDI tests with the same counts. The
 PortCls resource test passed 43 checks with the host shim's
 -D_TCHAR_DEFINED workaround. HOSTCTL passed 86,953 checks with the added
 source checks for its driver-name guard and the order of the AddReg and
-driver-key deletions. The broader native run passed 56 of 94 C host tests
-before the resource workaround. Another 35 could not build with the
-native kit and three required a 32-bit C runtime. The separate resource
-run brings the total to 57 passes.
+driver-key deletions. The broader native run passed 56 of 94 C host tests,
+including `hrundown_test`, which had timed out in the earlier run.
+The resource test and 34 other tests failed to build with the native kit,
+and three required a 32-bit C runtime. The separate resource run with the
+shim option brings the total to 57 passes.
+
+A targeted Windows MinGW-w64 GCC rerun with the Makefile flags passed
+15 PortCls MIDI cases and 360 WinMM checks. The added WavePci capture
+case checks that removal retires the queued packets together with
+STATUS_DEVICE_REMOVED and reports the completed byte count. The added
+wave render case checks that an immediate device-disconnected error on
+submission returns both queued headers once and rejects a later header.
+The PortCls case exercises the packet helper. Host coverage still omits
+mapping revocation, the adapter pin drain, interface withdrawal and
+dispatch refusal after removal.
 
 The MSVC 6.0 host and class build and Open Watcom 2 Win32 build supplied
 the QEMU payload below. The three images passed `scripts/check-imports.py`
@@ -145,8 +157,10 @@ were clarified. That build passed with 56 imports.
 
 ## NT 3.51 and NT 4.0 emulator readings
 
-The QEMU xHCI duplex rig ran one guest per system with a full-speed USB
-Audio 1.0 model offering stereo playback, stereo capture and MIDI.
+The QEMU xHCI duplex rig ran a single reading on each system with a
+full-speed USB Audio 1.0 model offering stereo playback, stereo capture
+and MIDI. Both guests ran the earlier HOSTCTL build listed below. The
+diagnostic changes were covered by the host build and checks above.
 wwrel4-ntaudio-nt351-8 ran locally and wwrel4-ntaudio-nt40-8 ran on the
 remote runner. Both queue logs (the run ID followed by .log) record exit
 0, the rig's verdict that all checks passed. The payload's SHA-256

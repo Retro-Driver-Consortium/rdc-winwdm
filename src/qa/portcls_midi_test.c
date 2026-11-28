@@ -90,9 +90,9 @@ static void checkRetire(unsigned kind, int capture, int head, NTSTATUS status, i
     assert(header.DataUsed == (capture ? (kind == PC_PORT_WAVEPCI ? 4u : 5u) : 0u));
 }
 
-static void checkRemoval(int capture, int removedBeforeQueue)
+static void checkRemoval(unsigned kind, int capture, int removedBeforeQueue)
 {
-    Port port = {PC_PORT_MIDI};
+    Port port = {kind};
     PC_PIN pin = {0};
     LIST_ENTRY done = {&done, &done};
     Header headers[2] = {{0}, {0}};
@@ -113,6 +113,7 @@ static void checkRemoval(int capture, int removedBeforeQueue)
         packets[i].Header = &headers[i];
         packets[i].Length = 8;
         packets[i].Offset = i ? 0 : 5;
+        packets[i].Done = i ? 0 : 4;
         queuePacket(&pin, &packets[i], &done, STATUS_SUCCESS);
         if (!removedBeforeQueue || !i) assert(IsListEmpty(&done));
     }
@@ -124,7 +125,8 @@ static void checkRemoval(int capture, int removedBeforeQueue)
     assert(IsListEmpty(&pin.Packets) && info.Packets == 0);
     assert(info.Status == STATUS_DEVICE_REMOVED);
     assert(done.Flink == &irp.Tail.Overlay.ListEntry && done.Blink == done.Flink);
-    assert(headers[0].DataUsed == (capture ? 5u : 0u) && !headers[1].DataUsed);
+    assert(headers[0].DataUsed == (capture ? (kind == PC_PORT_WAVEPCI ? 4u : 5u) : 0u));
+    assert(!headers[1].DataUsed);
     if (!capture) assert(!pin.MidiSub && !pin.MidiTimed);
     RemoveEntryList(done.Flink);
     retireAllPackets(&pin, &done, STATUS_DEVICE_REMOVED);
@@ -313,13 +315,14 @@ int main(void)
     checkRetire(PC_PORT_MIDI, 0, 1, STATUS_SUCCESS, 0);
     checkRetire(PC_PORT_MIDI, 1, 1, STATUS_CANCELLED, 0);
     checkRetire(PC_PORT_WAVEPCI, 1, 1, STATUS_CANCELLED, 0);
-    checkRemoval(0, 0);
-    checkRemoval(1, 0);
-    checkRemoval(0, 1);
+    checkRemoval(PC_PORT_MIDI, 0, 0);
+    checkRemoval(PC_PORT_MIDI, 1, 0);
+    checkRemoval(PC_PORT_MIDI, 0, 1);
+    checkRemoval(PC_PORT_WAVEPCI, 1, 0);
     checkWriteNotification(1, 0);
     checkWriteNotification(0, 0);
     checkWriteNotification(0, 1);
     checkDelayedNotification();
-    puts("PortCls MIDI: 14 cases passed (2 admission, 5 retirement, 3 removal, 4 notification).");
+    puts("PortCls MIDI: 15 cases passed (2 admission, 5 retirement, 4 removal, 4 notification).");
     return 0;
 }

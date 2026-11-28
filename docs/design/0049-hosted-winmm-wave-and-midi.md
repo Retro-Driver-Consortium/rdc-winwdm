@@ -46,9 +46,9 @@ A stream owns its pin, filter, worker, events, outstanding I/O and buffer queue.
 
 On NT 4.0 under QEMU, removing a hosted USB audio function with wave and
 MIDI handles open left the KS aliases enabled and the WinMM clients waiting
-while WDMHOST deferred final removal. A miniport can handle surprise
-removal itself and defer forwarding it to PortCls so its open handles can
-still close.
+while WDMHOST deferred final removal. The upstream USB audio driver
+rdcuaud handles surprise removal itself and defers forwarding it to
+PortCls so its open handles can still close.
 
 After sending surprise removal, WDMHOST marks the hosted PortCls adapter
 removed, disables the node's hosted interface aliases through the normal
