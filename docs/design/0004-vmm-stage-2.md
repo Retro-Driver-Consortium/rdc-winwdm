@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), as it stood when it came to `dev`, the independent review held before it came agreeing: it came with its code as commit `4d4248d`, whose message says "an independent review found no remaining defect", and the prior agreed change (`c329bf9`) by the merge `3306873`, whose message says "an independent review found no defect". A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Section 3.9.1 is proposed, pending independent agreement. Its technical choices were taken by the recommended option and are recorded as delegated (section 9), not as the maintainers' picks; the maintainers' own decisions it follows are quoted in section 2.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), as it stood when it came to `dev`, the independent review held before it came agreeing: it came with its code as commit `4d4248d`, whose message says "an independent review found no remaining defect", and the prior agreed change (`c329bf9`) by the merge `3306873`, whose message says "an independent review found no defect". A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Section 3.9.1 is agreed under the same blanket decision, an independent review agreeing with the section as commit `ef28df4` left it. Its technical choices were taken by the recommended option and are recorded as delegated (section 9), not as the maintainers' picks; the maintainers' own decisions it follows are quoted in section 2.
 
 ## 1. What this record is
 
@@ -107,7 +107,7 @@ Pool is the VMM's locked heap (`_HeapAllocate` without `HEAPSWAP`), paged and no
 
 #### 3.9.1 Native devnode removal after a scheduler pass
 
-Proposed, pending independent agreement.
+Section 3.9.1 is agreed under the same blanket decision, an independent review agreeing with the section as commit `ef28df4` left it.
 
 Task 6.7's Windows 95 OSR2 USB network reading stopped inside
 `CM_Remove_SubTree` after the adapter's WDM removal IRP and its target
@@ -187,14 +187,18 @@ dispatching another WDM removal. Other synchronous requests are refused
 during the native call itself, and the PnP thread does not begin work
 during that call. DPCs, timers and other threads can still run.
 
-Disconnect reenumeration and enumerator registration share the appy
-slot and wait for the descendant removals to retire. If a BusRelations
-change arrives while disconnect reenumeration is already owed and a
-descendant still owes native removal, that change joins the pending
-request. The relations pass neither registers the parent enumerator nor
-calls CONFIGMG reenumeration in this case. The native worker applies the
-descendant gate to the combined request. Other additions are enumerated
-as usual, including initial enumeration and the in-process tree.
+On a tree with appy-time calls, disconnect reenumeration and enumerator
+registration share the appy slot and wait for descendant removals to
+retire. If a BusRelations change arrives while disconnect reenumeration
+is already owed and a descendant still owes native removal, the change
+joins the pending request. The relations pass neither registers the
+parent enumerator nor calls CONFIGMG reenumeration in this case. The
+native worker applies the same descendant gate when it selects the
+combined request. The gate covers descendants at any depth and applies
+regardless of the new child's ID. An outstanding request is required:
+CONFIG_REMOVE can clear the last removal debt without creating a
+reenumeration request. Other additions are enumerated as usual, including
+initial enumeration and the in-process tree.
 A CONFIGMG-initiated enumeration still uses the duplicate-handle guard.
 Only a started node is eligible for submission, and the callback checks
 the node's state, handle and device ID again. If a stop precedes delivery,
@@ -202,8 +206,8 @@ the result does not consume an attempt. Successful restart makes the debt eligib
 again, even if the relations pass finds the same child PDO. While the
 parent is started, refused submissions and failed deliveries or calls
 are attempted up to three times, with 20 ms between attempts and the
-final CONFIGRET logged. A later bus change can request reenumeration
-again. A missing or invalid devnode retires the request.
+final CONFIGRET logged. If the combined request is abandoned, a later bus
+change can request reenumeration again for any merged addition. A missing or invalid devnode retires the request.
 
 For an orderly CONFIG_REMOVE initiated by
 CONFIGMG, CONFIGMG owns the native subtree and WINWDM removes only its WDM
@@ -231,19 +235,21 @@ The host PnP life test models inline and deferred delivery, submission
 refusal, transient removal failure, a recycled handle, gateway overlap,
 callback re-entry, ordinary PnP progress while delivery is delayed,
 same-ID replug and shutdown before delivery and during a native call.
-With delivery held, the replug pass issues no parent registration or
-reenumeration. The old devnode retires before native parent reenumeration
-and a successful same-ID replacement start.
 It checks parent stop and restart before appy submission, before child
 removal completes, and after parent reenumeration is queued. It checks
 that CONFIG_REMOVE during a native removal retry lets the parent's owed
 reenumeration proceed without retrying child removal, and that a
 successful gateway removal clears a descendant's retry when CONFIGMG
 omits the child's handler. It also exercises the Windows 3.x in-process
-removal branch.
+removal branch. In the held-delivery case, the parent already has an
+enumerator. The test checks that the replug pass issues no parent
+reenumeration and that the old devnode retires before native parent
+reenumeration and a successful same-ID replacement start.
 
-Guest confirmation is owed on Windows 95 OSR2 and retail, and on Windows
-98 and Me when exercising the WINWDM CONFIGMG backend. Trace submission
+The normal and forced-delay Windows 95 OSR2 serial runs are recorded in
+`docs/testing/vmm-stage-2.md`, section 5. The remaining guest readings
+are owed on Windows 95 OSR2 and retail, and on Windows 98 and Me when
+exercising the WINWDM CONFIGMG backend. Trace submission
 after the scheduler pass, child-first native removal without UI,
 scheduler progress during the call (including inline appy delivery from
 the global event), and reenumeration to a fresh devnode and stack start
