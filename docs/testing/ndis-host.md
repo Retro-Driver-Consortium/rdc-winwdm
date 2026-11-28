@@ -445,3 +445,19 @@ The NDIS-only installer includes the VxD, both libraries and the
 detectors. On the native path the installer registers the VxD
 after it writes the ownership mark. The Windows 2000 service
 adoption is still exercised by the package's HOSTCTL tests.
+
+## 14. Native NDIS supplement in QEMU
+
+On Windows 98 Second Edition and Me, a single boot of each system used
+`WKN51.VXD` as a static VxD with both libraries and all detectors beside
+it. A separate diagnostic VxD ran at `54002002h` and asked the PE loader
+to load an image importing `ndis.sys!NdisGetVersion`. On both systems
+`WKN51.VXD` logged its successful table registration before the
+diagnostic, whose native import load returned 0. The diagnostic did
+not install or initialize a network adapter. The VxD's SHA-256 was
+`b941e8be65d84b034745b9163ca1ca6590e84daa60b3fc32c5540fb87abd4360`.
+
+In separate adapter runs the NDIS-only desktop setup ran silently
+with `/NDIS` before attaching the Ethernet fixture. The VxD was
+present after setup and logged successful registration on the next
+boot of each system.

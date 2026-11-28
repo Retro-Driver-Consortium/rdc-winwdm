@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with it and with each of its questions, questions 460 to 472 (`docs/roadmap.md`, "Open questions"), decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick (`AGENTS.md`, "How work is done"). Of its code, the binder (`src/kernel/pebind.c`) is written and host-tested; the 2000 stub is written and host-tested (`docs/testing/ndis-host.md`, section 11); the 98 and Me table takes the startup path of section 3.3.1.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with it and with each of its questions, questions 460 to 472 (`docs/roadmap.md`, "Open questions"), decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick (`AGENTS.md`, "How work is done"). Of its code, the binder (`src/kernel/pebind.c`) is written and host-tested; the 2000 stub is written and host-tested (`docs/testing/ndis-host.md`, section 11); the 98 and Me table is built and host-tested (section 3.3.1 and testing record `ndis-host.md`, section 13).
 
 **Roadmap:** task 6.10 (release 1). The maintainers widened NDIS 5.1 to Windows 98 first edition and second edition, Me and 2000, beside those systems' own NDIS, by a thin layer rather than a full host (maintainers). This widens the scope `AGENTS.md` gives for these systems ("Windows 98 first edition and later carry WDM of their own and are not in the scope") for NDIS 5.1 alone; WDM 1.20 on the same systems is the work of design record 0039 (proposed, on its own branch).
 
@@ -133,6 +133,6 @@ Questions 460 to 472, each decided by its recommended option under the maintaine
 
 ## 7. Open points
 
-- The 98 and Me name lists are inferred from string runs, and the route by the loader's export tables from a byte scan of the VxDs and the DDK's header; the gate of section 3.1 reads it.
+- The 98 Second Edition and Me registration arrays and the production PE import binding have been read (testing records `ndis-51-catalogs.md`, section 5, and `ndis-host.md`, sections 12 and 14). Task 6.10-R also reads the native miniport and traffic path.
 - How the installer offers the adoption on 2000 is designed with task 7.4.
 - Questions 474 to 479 are kept for this record.
