@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-The readings moved into release 1 by user decision are listed here with the final-round readings for the same tasks. The [roadmap](../roadmap.md) gives the final-round leg names. See [Untested in release 1](untested-release-1.md) for the Windows 3.x parts kept in release 2.
+This list covers the readings moved into release 1 by the [maintainers' decision](../roadmap.md#decided) and the final-round readings still owed for the same tasks. The [roadmap](../roadmap.md) gives the final-round leg names. [Untested in release 1](untested-release-1.md) records other outstanding readings and gaps in coverage. The [test plan](test-plan.md#3-the-readings-per-kind) lists the readings by kind.
 
 | Item | Systems | What it checks | Status |
 |---|---|---|---|
@@ -17,7 +17,7 @@ The readings moved into release 1 by user decision are listed here with the fina
 | 1.3-R | Windows 95 retail and OSR2 | Use a hosted file-service test driver that imports all five names in record 0008, section 5. Create a test file under the Windows folder, write and read back a known pattern, query its size, close it, and open the driver's own device by name. | owed |
 | 1.4-R | Windows NT 3.1, 3.50, 3.51 and 4.0 | Run MSVC-built `WKBUS.SYS` for target-device notifications and the bus test. Check custom events and the query, veto, cancellation and completion of removal (record 0028, section 9). | owed |
 | 1.4-R | Windows NT 3.50, 3.51 and 4.0 | Run MSVC-built `WKW110.SYS` and check the WDM 1.10 surface and reported level (record 0028, section 9). | owed |
-| 1.4-R | Windows 95 retail and OSR2 | Use a hosted notification test driver to register on a target PDO and check synchronous and asynchronous custom events, query remove, veto and cancellation, and removal completion against record 0005, section 3.8. | owed |
+| 1.4-R | Windows 95 retail and OSR2 | Use a hosted notification test driver to register on a target PDO and check synchronous custom events, query remove, veto and cancellation, and removal completion against record 0005, section 3.7. | owed |
 | 1.4-R | Windows 95 retail | Use `WKSEHV.SYS`, `WKSEHU.SYS` and `WKLIBT.SYS` with `WINWDM.386` to repeat the handled and unhandled fault and narrowed load-check readings of `vmm-seh-load-check.md`, sections 10 and 11. | owed |
 | 1.6-R | Windows NT 3.50, 3.51 and 4.0 | Repeat the override reading with the MSVC-built host and level test images (record 0028, section 9). | owed |
 | 1.6-R | Windows NT 3.1, 3.50, 3.51 and 4.0 | Use `WKLVLA.SYS`, `WKLVLB.SYS` and `WKLVLIB.SYS` to check that a stopped start leaves `LevelsPending`, the next start ignores the override and clears the mark, and `IgnoreLevels=1` bypasses the override. | owed |
@@ -48,7 +48,10 @@ The readings moved into release 1 by user decision are listed here with the fina
 | 4.7-R | Windows NT 3.1, 3.50, 3.51 and 4.0 | Check the driver host log shows the PCI bridge walk completes before any discovered stack starts, as in record 0037. | owed |
 | 7.4-R | Windows NT 4.0 | Copy the desktop installer to a floppy and check silent Setup, the listing and silent removal (`ww-next9-j1-nt4-desktop-copy`). | owed |
 | 7.4-R | Windows NT 4.0 and Windows 95 | Run desktop Setup with and without NDIS through the components page and `/S /NDIS`. Check the default and file placement, force an NDIS-copy failure, then remove the adapter and uninstall both components (record 0031, section 5). | owed |
-| 7.4-R | Windows NT 3.1, 3.50, 3.51 and 4.0 | Add the adapter from the kit's `OEMSETUP.INF` in Network Setup. Check both options are offered and the applicable translator (`WKNDIS31.SYS` on NT 3.1, `WKNDIS3.SYS` on the others) starts, services and bindings are present, traffic passes, and Network Setup removes the adapter before kit uninstall. | owed |
+| 7.4-R | Windows NT 3.1, 3.50, 3.51 and 4.0 | Check the full MAC option on NT 3.1 and both listed choices on NT 3.50 to 4.0. Select the option for the running system (record 0031, section 3.5). Remove the adapter in Network Setup before kit uninstall. | owed |
+| 7.4-R | Windows NT 3.50 | Add the adapter from the kit's `OEMSETUP.INF`. Check that `WKNDIS3.SYS` starts, services and bindings are present, and traffic passes. | owed |
 | 7.4-R | Windows NT 3.1, 3.50 and 3.51 | Use the `NT3` wizard with NDIS off and on. Check the default, the installed files and a forced copy failure, then remove the adapter and uninstall the kit. | owed |
-| 7.4-R | Windows 95 retail and OSR2 | Add `WKNDIS95.SYS` using the new hardware wizard and the kit's `WKNDIS95.INF`. Check that it starts and passes traffic, then remove it in the system's settings before kit uninstall. | owed |
+| 7.4-R | Windows 95 retail | Add `WKNDIS95.SYS` using the new hardware wizard and the kit's `WKNDIS95.INF`. Check that it starts and passes traffic. | owed |
 | 7.4-R | Windows 2000 RTM | Run the desktop NDIS component with `/NDIS51=SERVICE`. Check the loader stubs are placed, the named test miniport is adopted, and uninstall releases it. | owed |
+
+[NDIS final-round readings](ndis-final-round-readings.md) records translator start and traffic under tasks 6.2-R, 6.3-R, 6.4-R and 6.7 on Windows NT 3.1, 3.51 and 4.0 and Windows 95 OSR2. On OSR2 one fragmented ping was lost. The installer rows above cover the remaining task 7.4-R checks.

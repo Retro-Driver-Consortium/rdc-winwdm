@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-This list records the parts skipped or still without a reading on the systems named. See [Release 1 readings owed](release-1-readings.md) for the readings moved into release 1. The test records under `docs/testing/` say what was tried.
+This list records gaps in release 1 coverage, including Windows 3.x work deferred to release 2 and other outstanding readings. [Release 1 readings owed](release-1-readings.md) tracks the readings moved into release 1 and the final-round readings for those tasks. The [test plan](test-plan.md#3-the-readings-per-kind) lists the readings by kind.
 
 ### Windows 95
 
@@ -17,8 +17,9 @@ This list records the parts skipped or still without a reading on the systems na
 - The devices a driver is given are named by lines added to `SYSTEM.INI` by hand; Setup does not write them.
 - The standard Windows 3.11 was not tried. Windows 3.0 ended by itself after its drivers had started, and is not part of this release.
 
-The following readings stay in release 2 under roadmap questions 246 and 304, which bring only the experimental driver host into release 1.
+These readings stay in release 2. Roadmap questions 246 and 304 cover the experimental host and the deferred Windows 3.x setup. The [maintainers' release 1 guest readings decision](../roadmap.md#decided) records the placement of the Windows 3.x notification and level readings.
 
+- 2.2-R: The Windows 3.0 exit, including a boot without `WINWDM.386`, the standard Windows 3.11, and `PageUseAlign` after VMM initialization.
 - 0.10-R: `WIN3` Setup, Info and Uninstall and the `W16CHECK.EXE` install and live checks on Windows 3.0 and 3.1 in 386 enhanced mode and Windows for Workgroups 3.11 (record 0023, section 8.3). This includes Setup's `SYSTEM.INI` edits and the `/cleanup` path.
 - 1.4-R: Windows 3.x target device notification.
 - 1.6-R: `[WINWDM]` in `SYSTEM.INI` for `WdmMaxLevel` and `NdisMaxLevel`, and the NDIS host's reading of the cap on Windows 3.x.
@@ -31,5 +32,4 @@ The following readings stay in release 2 under roadmap questions 246 and 304, wh
 
 ### NDIS
 
-- The NDIS 5 network driver host was not tried on Windows 95 or Windows NT 3.1 to 4.0 (task 6.2).
-- The NDIS translators (WKNDIS95.SYS for Windows 95, WKNDIS3.SYS and WKNDIS31.SYS for Windows NT 3.1 to 4.0) were not tried on any system; they are host-tested only, and the hosted CDC-ECM miniport's TCP/IP ping was not read on Windows 95 OSR2 or Windows NT 3.51 (tasks 6.2 to 6.5 and 6.7; `95osr2-net`, `nt351-net`).
+- [NDIS final-round readings](ndis-final-round-readings.md) records the NDIS host, translators and hosted CDC-ECM traffic on Windows 95 OSR2 and Windows NT 3.1, 3.51 and 4.0 (tasks 6.2-R, 6.3-R, 6.4-R and 6.7). The OSR2 runs lost one reply per 8,000-byte ping set. Windows NT 3.50 and Windows 95 retail are still owed in the [release 1 readings](release-1-readings.md).
