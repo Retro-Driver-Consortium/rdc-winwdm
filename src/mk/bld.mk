@@ -51,7 +51,7 @@ tree-check:
 	python3 -I -B ../scripts/check-lists.py
 	python3 -I -B ../scripts/check-kits.py
 NE_LE_IMAGES = build/W16CHECK.EXE build/WIN95/WDMWAV16.DRV build/WIN3/SETUP.EXE build/WIN3/INFO.EXE build/WIN3/UNINST.EXE \
-    $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/cmtrace/WINWDM.386 build/WKW120.VXD build/N51/WKN51.VXD build/N51/WKN51L.SYS build/N51/WKN51M.SYS build/WKN51.SYS build/WKN51U.SYS \
+    $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/cmtrace/WINWDM.386 build/WKW120.VXD $(NDIS51_9X_IMAGES) build/WKN51.SYS build/WKN51U.SYS \
     $(patsubst build/%,build/WIN3/%,$(VMM_IMAGES)) \
     build/WKCLASS.SYS build/WKMISS.SYS build/WKNOTIFY.SYS build/WKSHARE.SYS build/WKSTOP.SYS \
     build/WKUSBD.SYS build/WKLVREG.EXE build/QAINFO/INFO.EXE build/PMCHECK.EXE build/GATETEST.EXE

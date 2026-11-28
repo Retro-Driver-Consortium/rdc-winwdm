@@ -13,6 +13,7 @@
 long WK51_API WkN51Initialize(void);
 void WK51_API WkW120SetRegistered(const WKW120_REGISTERED *, unsigned long);
 ULONG WK51_API dmaAlignment(PVOID);
+unsigned WK51_API packetSize(unsigned);
 PVOID WK51_API routineAddress(PUNICODE_STRING);
 VOID WK51_API firstBuffer(WKN_PACKET *, PMDL *, PVOID *, unsigned *, unsigned *, unsigned);
 VOID WK51_API copyPackets(WKN_PACKET *, unsigned, unsigned, WKN_PACKET *, unsigned, unsigned *, unsigned);
@@ -21,6 +22,7 @@ static unsigned checks, failures, initialized, legacyMaps, safeMaps, lastPriorit
 static PMDL unmappable;
 
 #define CHECK(test) do { ++checks; if (!(test)) { ++failures; printf("FAIL line %d: %s\n", __LINE__, #test); } } while (0)
+#include "wkn51packet_host.h"
 
 VOID KeInitializeSpinLock(KSPIN_LOCK *value) { *value = 0; ++initialized; }
 VOID KeAcquireSpinLock(KSPIN_LOCK *value, KIRQL *old) { (void)value; *old = 0; }
@@ -130,6 +132,7 @@ int main(void)
 {
     checkPublication();
     checkMapping();
+    packetSizeCases();
     CHECK(dmaAlignment(NULL) == 1);
     CHECK(dmaAlignment(&checks) == 1);
 #ifdef WK51_QUERY_SAFE

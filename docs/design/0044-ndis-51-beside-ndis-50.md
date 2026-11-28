@@ -34,7 +34,7 @@ Windows 98 second edition, Me and 2000 carry NDIS 5.0, and Windows 98 first edit
 
 ### 3.2 What each name is on each system
 
-The 22 names of 5.1 (`docs/testing/wdm-120-ndis51-gap.md`, section 5), and the three the stub on 2000 takes in place of the system's. "Own" is code of the layer's over the system's own NDIS calls; "refused" is a name the layer does not supply, so a miniport importing it fails its load by that name; "system" is the system's own export, where it has one.
+The 22 names of 5.1 (`docs/testing/wdm-120-ndis51-gap.md`, section 5), and the names the stubs take in place of the system's. The 98 SE and Me column describes their shared supplement path. Section 3.2.1 describes the additional routed path. "Own" is code of the layer's over the system's own NDIS calls; "refused" is a name the layer does not supply, so a miniport importing it fails its load by that name; "system" is the system's own export, where it has one.
 
 | Name | 98 SE, Me | 2000 |
 |---|---|---|
@@ -46,7 +46,7 @@ The 22 names of 5.1 (`docs/testing/wdm-120-ndis51-gap.md`, section 5), and the t
 | `NdisSetPacketStatus` | own: the out-of-band block's `Status`, by `NDIS_PACKET_PRIVATE.NdisPacketOobOffset` and `NDIS_PACKET_OOB_DATA`, which the Windows 2000 DDK's `ndis.h` gives a miniport by macro | the same |
 | `NdisGetFirstBufferFromPacketSafe`, `NdisCopyFromPacketToPacketSafe` | own: record 0043's rules over the packet's documented chain (`Private.Head`, the buffers' `Next`) and the system's `NdisQueryBufferSafe` on Me; on 98, whose runs lack `NdisQueryBufferSafe`, over `NdisQueryBuffer`, so a mapping there cannot fail | own, over the system's `NdisQueryBufferSafe` |
 | `NdisGetPoolFromPacket` | own: `Private.Pool`, which the Windows 2000 DDK's `ndis.h` gives in `NDIS_PACKET_PRIVATE`; that it holds the pool handle on 98 and Me as on 2000 is not read, so it is refused on 98 and Me (question 463) | own: `Private.Pool` |
-| `NdisPacketSize` | refused: it is the system allocator's size, which no held source gives (question 463) | refused, for the same reason |
+| `NdisPacketSize` | own: measure a native preallocated packet pool (section 3.2.1) | the same |
 | `NdisSetTimerEx` | refused: a timer of the system's `NdisMInitializeTimer` cannot be told from an ordinary one there, the layer not standing in front of that system name (question 461) | own (question 471): the stub's `NdisMInitializeTimer` calls the system's and then reads the routine of the timer's DPC, `NDIS_MINIPORT_TIMER.Dpc.DeferredRoutine` (the Windows 2000 DDK's `ndis.h` gives the structure: `KTIMER Timer`, `KDPC Dpc`, `MiniportTimerFunction`, `MiniportTimerContext`, `Miniport`, `NextTimer`), as the routine every miniport timer shares; at `NdisSetTimerEx`, a timer whose DPC has that routine is a miniport timer, its `MiniportTimerContext` written and the system's `NdisMSetTimer` called, and any other is an ordinary `NDIS_TIMER` (`KTIMER Timer`, `KDPC Dpc`), its DPC's `DeferredContext` written and the system's `NdisSetTimer` called; the sampling promise of record 0043, section 3.1, the system's DPC routine never written. That every miniport timer of 2000's NDIS shares one DPC routine is assumed, as the host's own do, and read in task 6.10-R |
 | `NdisGetSharedDataAlignment` | own: 64, as WINWDM answers (record 0043) | own: the system's `KeGetRecommendedSharedDataAlignment` is not in 2000's `ntoskrnl.exp`, so 64 likewise |
 | `NdisMGetDmaAlignment` | own: the legacy x86 HAL's DMA alignment requirement (question 474) | the same |
@@ -68,11 +68,32 @@ The version override, including its address from `NdisGetRoutineAddress`,
 must use the same per-image setting. It can advertise 5.1 only after the
 routed interface satisfies the contract below.
 
-The planned setting is `WkNdis51ReportVersion` (REG_DWORD). HOSTCTL
-writes it under `HKLM\System\CurrentControlSet\Services\<service>\Parameters`
-on 2000. On 98 SE and Me, adoption writes it in the adopted Net class
-instance under `HKLM\System\CurrentControlSet\Services\Class\Net`.
-Only 1 enables 5.1. Missing, malformed and zero values select 5.0.
+The installer page's setting is `WkNdis51ReportVersion` (REG_DWORD).
+On 2000 write it under
+`HKLM\System\CurrentControlSet\Services\<service>\Parameters`. On 98 SE
+and Me write it in the adopted Net instance under
+`HKLM\System\CurrentControlSet\Services\Class\Net\NNNN`. The stubs read
+it at driver load. The value 1 requests 5.1. Missing, malformed and zero
+values select 5.0. The implementation keeps the 5.0 answer while the
+cancellation and transport callback contracts are open.
+
+On 98 SE and Me the test adoption stub is `WKN51R.SYS`. The Net instance
+names a copy of this image in its native `NTMPDriver` and `DeviceVxDs`
+values and keeps the original file name in `WkNdis51Image` (REG_SZ).
+Use a distinct stub filename per vendor image. The loader requires the
+Net instance's four-digit key path at entry and opens the original
+filename in the Windows `SYSTEM` directory. The binder consults the
+stub's overrides, the native PE loader through `WkN51ResolveNative`,
+then the stub's supplements. The VxD adds this private resolver name
+using its usual absence detector and passes a callback backed by
+`_PELDR_GetModuleHandle` and `_PELDR_GetProcAddress` (Windows 98 DDK's
+`VXDLDR.H`, section 2). No existing native name is replaced. The stub
+uses the same translated registration, adapter lifecycle and PnP
+wrapping as the Windows 2000 stub. It uses the common `NdisSetTimer`
+entry for both timer types, as the Me and XP DDKs' `NdisMSetTimer`
+macros do. The actual Net path supplied at native driver entry,
+the PE loader's answers and PnP dispatch ordering on both 9x hosts
+remain guest readings.
 
 - `NdisMGetDmaAlignment` uses the legacy x86 DMA alignment requirement.
   The Me and Windows 2000 DDK `ndis.h` headers define the predecessor
@@ -80,10 +101,15 @@ Only 1 enables 5.1. Missing, malformed and zero values select 5.0.
   The Windows 2000 DDK `ntddk.h` defines that macro as 1 on x86. This is
   the system requirement. Device-specific constraints remain the
   miniport's responsibility. No private miniport block is read.
-- `NdisPacketSize` must return the native allocator's descriptor size
-  for the requested protocol reserve, including native layout and
-  rounding. Section 3.2's refusal remains until that rule is established
-  for the supported systems.
+- `NdisPacketSize` measures three descriptors in a fresh native packet
+  pool with no overflow descriptors. The NDIS documentation for
+  `NdisAllocatePacketPoolEx` describes the preallocated block of storage.
+  The XP DDK's `ndis.h` declares the size query with one `UINT` argument.
+  Report the equal spacing between the three allocation addresses when
+  their documented out-of-band offsets agree and the spacing can hold
+  the reserve and out-of-band block. An allocation failure or an
+  unrecognized layout returns zero. Free each descriptor and the pool
+  before returning. Guest readings must confirm the layout on each host.
 - The XP DDK `ndis.h` declares `NdisCancelSendPackets` with a protocol
   binding handle. `MiniportCancelSendPackets` is the callback registered
   in the characteristics. There is no `NdisMCancelSendPackets` export.
@@ -94,6 +120,13 @@ Only 1 enables 5.1. Missing, malformed and zero values select 5.0.
   because slot 8 is reserved by NDIS 5.0. A side table alone cannot
   handle an inline access. The existing limits remain until the packet
   and binding boundary is established.
+  The Windows 2000 DDK `inc/ddk/ndis.h` marks slot 8 internal and
+  assigns no exemption for a particular miniport and protocol pair.
+  The Me DDK `ndis.h` exposes the out-of-band block without publishing
+  a corresponding extension slot for that pair. Neither gives a safe
+  native slot to use. Use layer-owned storage for imported accessors.
+  Inline access additionally needs a layer-owned descriptor exposed to
+  the driver and a separate native descriptor at the NDIS boundary.
 - The WDK 7.1 XP import library adds `NdisDeregisterTdiCallBack` with no
   arguments. It needs ownership of the matching registration and must
   leave no native callback pointing into an unloaded image. The original
@@ -102,7 +135,8 @@ Only 1 enables 5.1. Missing, malformed and zero values select 5.0.
   ordinary timers through their initialization. Registration and event
   delivery must retain the 5.1 handlers, including surprise removal
   before native teardown, using the lifecycle rules in section 3.4.
-  The 2000 stub already delivers the initial profile and surprise removal.
+  The stub delivers the initial profile and surprise removal. The 2000
+  guest reading covers those events on the earlier stub (section 5).
 
 Host tests must read the setting on and off for routed drivers, retain
 the native answer for unrouted drivers, inspect the translated block,
@@ -173,8 +207,8 @@ A pure unit, `src/kernel/pebind.c` with `pebind.h`, written once and host-tested
 
 ### 3.7 What cannot pass
 
-- **98 second edition and Me:** no 5.1 handler is called (the registration is the system's); a 5.1 miniport that does not register 5.0 on refusal does not run; the cancel ids are not kept, and a miniport that reaches them by macro is not served safely; `NdisPacketSize`, `NdisGetPoolFromPacket`, `NdisSetTimerEx` and `NdisDeregisterTdiCallBack` are refused. **98 first edition:** not served (question 472).
-- **2000:** the power profile is AC always and no change is told; the system's NDIS reports 5.0 and so does the stub; the cancel ids, `NdisPacketSize` and `NdisDeregisterTdiCallBack` as on 98; traffic given to a surprise-removed adapter is failed by the stub, not by the system.
+- **98 second edition and Me:** the shared supplement leaves native registration, `NdisGetPoolFromPacket` and miniport timer classification to NDIS. The routed path is described in section 3.2.1. **98 first edition:** not served (question 472).
+- **All routed hosts:** the stub sends an initial AC power profile. Profile changes are open. The stub fails new sends given to a surprise-removed adapter. The layer reports 5.0 pending the packet cancellation and TDI callback contracts in section 3.2.1.
 - **All:** the 802.11 OIDs reach the miniport from whatever asks the system's NDIS; the systems' own protocols ask none, and the supplicant's protocol asks them (record 0036). No WMI mapping of 5.1's 802.11 GUIDs is given.
 
 ## 4. What changes, what stays
@@ -192,9 +226,8 @@ New: the separate static `WKN51.VXD` reusing record 0039's table loader, `WKN51L
 Questions 460 to 473, each decided by its recommended option under the maintainers' standing instruction, delegated: an export table on 98 second edition and Me behind a gate, a loader stub on 2000 (460); no system name shadowed, the layer not set up where absence cannot be shown (461); cancel ids not kept on the systems' packets, the macro forms excluded and to be read in each image named supported (462); `NdisPacketSize` refused, and `NdisGetPoolFromPacket` on 98 and Me (463); `NdisGetVersion` 5.0 on 98 and Me (464); `NdisGetRoutineAddress` over the layer's names on 98 and Me (465); a miniport adopted by its service's image path and a value naming its file, under the stub built with or without `usbd.sys` by its imports (466); the binder, the resolvers in record 0039's order, and the image freed after the kept unload (467); registration translated on 2000, an adapter entry from before the initialize, each handler the miniport gave admitted, its NULL slots kept NULL, and the traffic of a removing adapter answered by the stub in the form of each handler, and the PnP entry of the miniport's driver object wrapped for the surprise removal (468); `NdisGetVersion` 5.0 under the stub, the layer not implementing all of 5.1 (469); the system catalogs tracked and held by the import check (470); `NdisSetTimerEx` on 2000 by the miniport timers' DPC routine, refused on 98 and Me (471); 98 first edition not served until read (472); a separate late static VxD with native import detectors on 98 Second Edition and Me (473, the roadmap fragment cited above).
 
 Question 474 selects opt-in per-driver reporting and retains the 5.0
-default. Section 3.2.1 records the decision and its implementation
-requirements. The DMA alignment supplement is supplied on all three
-systems. The other requirements remain open.
+default. Section 3.2.1 records the implementation and the remaining
+requirements.
 
 ## 7. Open points
 

@@ -578,3 +578,31 @@ The NDIS package self-test passed. Two desktop installer assertions
 also failed in a baseline check, in the approximate 98-family block
 and the Windows 2000 uninstall record test. The per-driver version
 setting and the remaining work of question 474 have no guest reading.
+
+## 17. Routed 98 SE and Me stub and native packet size
+
+The routed test build compiles the same characteristics translation and
+adapter wrappers as the Windows 2000 stub. The two host builds of
+`wkn51_test.c` check the native 5.0 registration block, the initial AC
+event, surprise removal before native dispatch, rundown, timer contexts
+and the version returned through routine lookup. The 9x build also
+checks the Net class path and delegates native names to a fake PE
+loader. The version reader accepts a complete DWORD equal to 1. The
+runtime still returns 5.0 while the rest of 0044's contract is open.
+
+The fake allocator returns a shuffled order from a preallocated block.
+The size tests check the measured stride, unequal spacing, unequal
+out-of-band offsets, a reserve outside the offset's range, allocation
+failure and release of every live descriptor. The library tests exercise
+the same query with the 98 SE and Me variants. The altered copies check
+the reserve layout, resolver forwarding, registration translation,
+registry decoding, report gating, timer context and event delivery.
+
+The MSVC 6.0 build produces both 2000 stubs, the 98 SE and Me libraries,
+the 9x VxD and routed stub, and both WKWLTEST fixtures. The import
+allowlists pass for these eight images. The native imports of the 9x
+stub pass both system catalogs. Its private resolver import matches the
+VxD's generated table and detector. The 5.1 fixture checks the timer
+and packet-size entries by routine lookup and logs its results at
+debug port E9h. No guest was run. Native 9x driver entry and teardown
+ordering and the packet-pool result on each host remain guest readings.

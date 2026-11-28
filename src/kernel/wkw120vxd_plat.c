@@ -15,9 +15,7 @@ void WK_CDECL WkW120HeapFree(void *address, unsigned long flags);
 long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file,
     unsigned long list, unsigned long flags);
 long WK_CDECL WkW120PeldrLoadModule(unsigned long *module, const char *file, unsigned long list);
-#ifndef WK_N51_VXD
 unsigned long WK_CDECL WkW120PeldrGetModuleHandle(const char *name);
-#endif
 long WK_CDECL WkW120PeldrFreeModule(unsigned long module, unsigned long list);
 void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name, unsigned long list);
 long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module,
@@ -225,6 +223,15 @@ static void WK_CDECL wkFree(void *ctx, void *address)
 #ifdef WK_N51_VXD
 #include "wkn51detect.h"
 
+typedef void *(WK_CDECL *WK51_LOOKUP)(const char *, const char *);
+typedef void (WKW120_STDCALL *WK51_SET_LOOKUP)(WK51_LOOKUP);
+
+static void *WK_CDECL wkN51Lookup(const char *module, const char *name)
+{
+    unsigned long handle = WkW120PeldrGetModuleHandle(module);
+    return handle ? WkW120PeldrGetProcAddress(handle, name, 0) : (void *)0;
+}
+
 static signed char wkN51Detection[WKN51_DETECTOR_COUNT];
 static long wkReadDetection(unsigned short number);
 
@@ -271,6 +278,7 @@ static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
     char path[280];
 #ifdef WK_N51_VXD
     long rc;
+    WK51_SET_LOOKUP setLookup;
 #endif
     (void)ctx;
     if (!wkLibraryPath(path, file)) {
@@ -280,12 +288,14 @@ static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
 #ifdef WK_N51_VXD
     rc = WkW120PeldrLoadModuleEx(module, path, 0, WKW120_PELDR_KEEP_INIT);
     if (rc || !*module) return rc ? rc : -1;
-    if (!WkW120PeldrGetProcAddress(*module, WKW120_SET_REGISTERED, 0)) {
+    setLookup = (WK51_SET_LOOKUP)WkW120PeldrGetProcAddress(*module, "WkN51SetNativeLookup", 0);
+    if (!setLookup || !WkW120PeldrGetProcAddress(*module, WKW120_SET_REGISTERED, 0)) {
         if (WkW120PeldrFreeModule(*module, 0) != 0)
             wkN51Log("could not release library: ", file);
         *module = 0;
         return -1;
     }
+    setLookup(wkN51Lookup);
     return 0;
 #else
     return WkW120PeldrLoadModuleEx(module, path, 0, WKW120_PELDR_KEEP_INIT);

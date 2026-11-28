@@ -35,10 +35,10 @@ static VOID packetStatus(WKN_PACKET *p, ULONG status)
  * registered characteristics, but never an adapter's lifetime or state. */
 static WK51_CHARS chars;
 static PDRIVER_DISPATCH systemPnp, initialPnp;
-static BOOLEAN deserialized;
 static VOID (*systemUnload)(PDRIVER_OBJECT);
 static PUCHAR image;
 static PVOID miniportDpc;
+static BOOLEAN reportVersion;
 
 typedef struct WK51_ADAPTER {
     struct WK51_ADAPTER *Next;
@@ -121,7 +121,6 @@ static VOID noteAttributes(PVOID h, PVOID c, ULONG flags)
 {
     WK51_ADAPTER *a; KIRQL old;
     KeAcquireSpinLock(&lock, &old);
-    deserialized = (BOOLEAN)((flags & WK51_DESERIALIZE) != 0);
     a = find(h, 1);
     if (a) { a->Context = c; a->Attributes = flags; }
     KeReleaseSpinLock(&lock, old);
@@ -229,8 +228,9 @@ VOID Wk51WrapDriver(PDRIVER_OBJECT d)
 }
 VOID Wk51Start(PDRIVER_OBJECT d)
 {
-    initialPnp = d->MajorFunction[IRP_MJ_PNP]; deserialized = FALSE; zero(&chars, sizeof(chars)); adapters = NULL;
+    initialPnp = d->MajorFunction[IRP_MJ_PNP]; zero(&chars, sizeof(chars)); adapters = NULL;
     KeInitializeSpinLock(&lock); systemPnp = NULL; systemUnload = NULL; image = NULL; miniportDpc = NULL;
+    reportVersion = FALSE;
 }
 
 /* DIRQL callbacks are bounded by the miniport's interrupt deregistration. */
@@ -257,7 +257,7 @@ static ULONG WK51_API send(PVOID c, WKN_PACKET *packet, unsigned flags)
     int ok; ULONG r = WK51_FAILURE; WK51_ADAPTER *a = take(c, 0, 0, &ok);
     if (a) {
         if (ok) r = chars.SendHandler(c, packet, flags);
-        else if (deserialized) { NdisMSendComplete(a->Handle, packet, WK51_FAILURE); r = WK51_PENDING; }
+        else if (a->Attributes & WK51_DESERIALIZE) { NdisMSendComplete(a->Handle, packet, WK51_FAILURE); r = WK51_PENDING; }
         drop(a, ok);
     }
     /* Without an adapter entry there is no NDIS handle for a completion. */
@@ -268,10 +268,9 @@ static VOID WK51_API sends(PVOID c, WKN_PACKET **packets, unsigned n)
     int ok; unsigned i; WK51_ADAPTER *a = take(c, 0, 0, &ok);
     if (a && ok) chars.SendPacketsHandler(c, packets, n);
     else for (i = 0; i < n; ++i) {
-        if (deserialized) {
-            /* A miniport context cannot stand in for a missing NDIS handle. */
-            if (a) NdisMSendComplete(a->Handle, packets[i], WK51_FAILURE);
-        } else packetStatus(packets[i], WK51_FAILURE);
+        if (a && (a->Attributes & WK51_DESERIALIZE))
+            NdisMSendComplete(a->Handle, packets[i], WK51_FAILURE);
+        else packetStatus(packets[i], WK51_FAILURE);
     }
     if (a) drop(a, ok);
 }
@@ -310,6 +309,7 @@ ULONG WK51_API Wk51Register(PVOID wrapper, WK51_CHARS *supplied, unsigned length
 #undef WRAP
     translated.InitializeHandler = initialize; translated.HaltHandler = halt;
     status = NdisMRegisterMiniport(wrapper, &translated, (unsigned)WK51_CHARS50);
+    DbgPrint("WKN51: native 5.%u registration status=0x%08lx\n", (unsigned)translated.MinorNdisVersion, status);
     if (status != WK51_OK) chars = saved;
     return status;
 }
@@ -325,13 +325,16 @@ VOID WK51_API Wk51SetTimerEx(WKN_NDIS_TIMER *t, unsigned ms, PVOID c)
     KeAcquireSpinLock(&lock, &old); routine = miniportDpc; KeReleaseSpinLock(&lock, old);
     if (routine && t->Dpc.DeferredRoutine == routine) {
         WKN_MINIPORT_TIMER *m = (WKN_MINIPORT_TIMER *)t;
-        m->MiniportTimerContext = c; NdisMSetTimer(m, ms);
-    } else { t->Dpc.DeferredContext = c; NdisSetTimer(t, ms); }
+        m->MiniportTimerContext = c;
+    } else t->Dpc.DeferredContext = c;
+    /* NdisMSetTimer is a macro over NdisSetTimer in the Me and XP DDKs.
+     * Second Edition exports only NdisSetTimer. */
+    NdisSetTimer(t, ms);
 }
 #endif /* !WK51_9X */
 
 /* The supplement uses the system's packet and buffer layout only where
- * the DDK exposes it to miniports. No system allocator's size is guessed. */
+ * the DDK exposes it to miniports. */
 typedef struct WK51_POOL {
     WK51_BLOCK_POOL Pure;
     WKN_SPIN_LOCK Lock;
@@ -397,6 +400,41 @@ WK51_LIBRARY ULONG WK51_API pending(PVOID h, PULONG count) { (void)h; *count = 0
 WK51_LIBRARY PVOID WK51_API packetStack(WKN_PACKET *p, PBOOLEAN remaining) { (void)p; *remaining = FALSE; return NULL; }
 WK51_LIBRARY ULONG WK51_API notify(PVOID h, PVOID event) { (void)h; (void)event; return WK51_OK; }
 WK51_LIBRARY VOID WK51_API setStatus(WKN_PACKET *p, ULONG s, PVOID h, ULONG code) { (void)h; (void)code; packetStatus(p, s); }
+WK51_LIBRARY unsigned WK51_API packetSize(unsigned reserve)
+{
+    WKN_PACKET *packets[3];
+    ULONG_PTR address[3], swap, stride;
+    PVOID pool;
+    ULONG status;
+    unsigned count = 0, result = 0, i, j;
+    unsigned base = FIELD_OFFSET(WKN_PACKET, ProtocolReserved);
+    USHORT oob;
+    /* The pool writes an unsigned 16-bit OOB offset into each packet. */
+    if (reserve > 0xffffU - base - (sizeof(PVOID) - 1)) return 0;
+    NdisAllocatePacketPoolEx(&status, &pool, 3, 0, reserve);
+    if (status != WK51_OK) return 0;
+    for (; count < 3; ++count) {
+        NdisAllocatePacket(&status, &packets[count], pool);
+        if (status != WK51_OK) goto done;
+        address[count] = (ULONG_PTR)packets[count];
+    }
+    oob = packets[0]->Private.NdisPacketOobOffset;
+    if (oob < base + reserve || oob != packets[1]->Private.NdisPacketOobOffset ||
+        oob != packets[2]->Private.NdisPacketOobOffset) goto done;
+    /* Free-list order varies. The native allocator rounds each descriptor
+     * before placing the next one in the preallocated block. */
+    for (i = 0; i < 2; ++i) for (j = i + 1; j < 3; ++j) {
+        if (address[j] >= address[i]) continue;
+        swap = address[j]; address[j] = address[i]; address[i] = swap;
+    }
+    stride = address[1] - address[0];
+    if (stride == address[2] - address[1] && stride >= oob + sizeof(WKN_PACKET_OOB) &&
+        stride <= 0xffffffffUL) result = (unsigned)stride;
+done:
+    while (count) NdisFreePacket(packets[--count]);
+    NdisFreePacketPool(pool);
+    return result;
+}
 #ifndef WK51_9X
 static PVOID WK51_API packetPool(WKN_PACKET *p) { return p->Private.Pool; }
 #endif
@@ -408,10 +446,27 @@ WK51_LIBRARY ULONG WK51_API dmaAlignment(PVOID adapter)
     (void)adapter;
     return HalGetDmaAlignmentRequirement();
 }
-WK51_LIBRARY ULONG WK51_API version(VOID) { return 0x00050000; }
+#ifndef WK51_9X
+static BOOLEAN reportEnabled(ULONG available, ULONG type, ULONG length, ULONG value)
+{
+    return (BOOLEAN)(available >= 4 && type == REG_DWORD && length == 4 && value == 1);
+}
+
+static VOID selectReportVersion(BOOLEAN requested, BOOLEAN complete)
+{
+    reportVersion = requested && complete;
+}
+#endif
+WK51_LIBRARY ULONG WK51_API version(VOID)
+{
+#ifndef WK51_9X
+    if (reportVersion) return 0x00050001;
+#endif
+    return 0x00050000;
+}
 static VOID queryBuffer(PMDL buffer, PVOID *address, unsigned *length, unsigned priority)
 {
-#if defined(WK51_9X) && !defined(WK51_QUERY_SAFE)
+#if (defined(WK51_9X) || defined(WK51_ROUTE_9X)) && !defined(WK51_QUERY_SAFE)
     (void)priority;
     NdisQueryBuffer(buffer, address, length);
 #else
@@ -448,6 +503,18 @@ WK51_LIBRARY VOID WK51_API copyPackets(WKN_PACKET *d, unsigned doff, unsigned by
 #ifdef WK51_9X
 static const WKW120_REGISTERED *published;
 static unsigned long publishedCount;
+typedef PVOID (__cdecl *WK51_NATIVE_LOOKUP)(const char *, const char *);
+static WK51_NATIVE_LOOKUP nativeLookup;
+
+VOID WK51_API WkN51SetNativeLookup(WK51_NATIVE_LOOKUP lookup)
+{
+    nativeLookup = lookup;
+}
+
+PVOID WK51_API resolveNative(const char *module, const char *name)
+{
+    return nativeLookup ? nativeLookup(module, name) : NULL;
+}
 
 NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
 {
@@ -488,7 +555,11 @@ WK51_LIBRARY PVOID WK51_API routineAddress(PUNICODE_STRING name)
     {
         PVOID p = tableAddress(Wk51Overrides, Wk51OverrideCount, ascii);
         if (!p) p = tableAddress(Wk51Supplement, Wk51SupplementCount, ascii);
+#ifdef WK51_ROUTE_9X
+        if (!p) p = WkN51ResolveNative("ndis.sys", ascii);
+#else
         if (!p) p = tableAddress(Wk51SystemNdis, Wk51SystemNdisCount, ascii);
+#endif
         return p;
     }
 #endif
@@ -511,35 +582,61 @@ const WKPB_ENTRY Wk51Supplement[] = {
     E("NdisGetPacketCancelId", getCancel), E("NdisCancelSendPackets", cancelSend),
     E("NdisQueryPendingIOCount", pending), E("NdisIMGetCurrentPacketStack", packetStack),
     E("NdisIMNotifyPnPEvent", notify), E("NdisSetPacketStatus", setStatus),
+    E("NdisPacketSize", packetSize),
     E("NdisGetFirstBufferFromPacketSafe", firstBuffer), E("NdisCopyFromPacketToPacketSafe", copyPackets),
     E("NdisGetPoolFromPacket", packetPool), E("NdisSetTimerEx", Wk51SetTimerEx),
     E("NdisGetSharedDataAlignment", alignment), E("NdisMGetDmaAlignment", dmaAlignment)
 };
 const unsigned long Wk51SupplementCount = sizeof(Wk51Supplement) / sizeof(Wk51Supplement[0]);
 
-static PVOID kernelAddress(PVOID context, const char *module, const char *name, unsigned ordinal)
+static PVOID nativeAddress(PVOID context, const char *module, const char *name, unsigned ordinal)
 {
+#ifdef WK51_ROUTE_9X
+    (void)context; (void)ordinal;
+    return name ? WkN51ResolveNative(module, name) : NULL;
+#else
     WCHAR wide[128]; UNICODE_STRING u; unsigned i;
     (void)context; (void)ordinal;
     if (!name || (!equal(module, "ntoskrnl.exe", 1) && !equal(module, "hal.dll", 1))) return NULL;
     for (i = 0; name[i]; ++i) { if (i == 127) return NULL; wide[i] = (WCHAR)(unsigned char)name[i]; }
     wide[i] = 0; u.Buffer = wide; u.Length = (USHORT)(i * sizeof(WCHAR)); u.MaximumLength = u.Length + sizeof(WCHAR);
     return MmGetSystemRoutineAddress(&u);
+#endif
 }
 unsigned Wk51Resolvers(WKPB_RESOLVER *resolvers)
 {
     unsigned count = 0;
     zero(resolvers, 5 * sizeof(*resolvers));
     resolvers[count].Module = "ndis.sys"; resolvers[count].Table = Wk51Overrides; resolvers[count++].Count = Wk51OverrideCount;
+#ifndef WK51_ROUTE_9X
     resolvers[count].Module = "ndis.sys"; resolvers[count].Table = Wk51SystemNdis; resolvers[count++].Count = Wk51SystemNdisCount;
 #ifdef WK51_USBD
     resolvers[count].Module = "usbd.sys"; resolvers[count].Table = Wk51SystemUsbd; resolvers[count++].Count = Wk51SystemUsbdCount;
 #endif
-    resolvers[count++].Callback = kernelAddress;
+#endif
+    resolvers[count++].Callback = nativeAddress;
     resolvers[count].Module = "ndis.sys"; resolvers[count].Table = Wk51Supplement; resolvers[count++].Count = Wk51SupplementCount;
     return count;
 }
 static int validEntry(ULONG rva, ULONG bytes) { return rva != 0 && rva < bytes; }
+#ifdef WK51_ROUTE_9X
+static int isNetInstance(PUNICODE_STRING path)
+{
+    static const char netClass[] = "\\Registry\\Machine\\System\\CurrentControlSet\\Services\\Class\\Net\\";
+    unsigned i, root = sizeof(netClass) - 1;
+    if (!path || !path->Buffer || path->Length != (root + 4) * sizeof(WCHAR))
+        return 0;
+    for (i = 0; i < root; ++i) {
+        WCHAR a = path->Buffer[i], b = netClass[i];
+        if (a >= L'A' && a <= L'Z') a += L'a' - L'A';
+        if (b >= L'A' && b <= L'Z') b += L'a' - L'A';
+        if (a != b) return 0;
+    }
+    for (; i < path->Length / sizeof(WCHAR); ++i)
+        if (path->Buffer[i] < L'0' || path->Buffer[i] > L'9') return 0;
+    return 1;
+}
+#endif
 #ifndef WK51_TEST
 /* Only a filename is accepted: adoption cannot redirect this privileged
  * load outside the documented system drivers folder. */
@@ -553,14 +650,34 @@ static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
     ULONG returned, i, n;
     WCHAR filename[300];
     FILE_STANDARD_INFORMATION info;
+#ifdef WK51_ROUTE_9X
+    static const WCHAR prefix[] = L"\\SystemRoot\\System\\";
+    if (!isNetInstance(path)) return STATUS_DRIVER_UNABLE_TO_LOAD;
+#else
     static const WCHAR prefix[] = L"\\SystemRoot\\System32\\Drivers\\";
+    if (!path || !path->Buffer || !path->Length) return STATUS_DRIVER_UNABLE_TO_LOAD;
+#endif
     InitializeObjectAttributes(&oa, path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     status = ZwOpenKey(&service, KEY_READ, &oa);
     if (!NT_SUCCESS(status)) goto done;
+#ifdef WK51_ROUTE_9X
+    parameters = service;
+    service = NULL;
+#else
     RtlInitUnicodeString(&name, L"Parameters");
     InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, service, NULL);
     status = ZwOpenKey(&parameters, KEY_READ, &oa);
     if (!NT_SUCCESS(status)) goto done;
+#endif
+    RtlInitUnicodeString(&name, L"WkNdis51ReportVersion");
+    status = ZwQueryValueKey(parameters, &name, KeyValuePartialInformation, value, sizeof(value), &returned);
+    if (NT_SUCCESS(status) && returned >= FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(ULONG)) {
+        BOOLEAN requested = reportEnabled(returned - FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data),
+            v->Type, v->DataLength, *(PULONG)v->Data);
+        /* The routed packet and transport callback contracts are open in 0044. */
+        selectReportVersion(requested, FALSE);
+        if (requested) DbgPrint("WKN51: 5.1 reporting requested; interface incomplete\n");
+    }
     RtlInitUnicodeString(&name, L"WkNdis51Image");
     status = ZwQueryValueKey(parameters, &name, KeyValuePartialInformation, value, sizeof(value), &returned);
     if (!NT_SUCCESS(status)) goto done;

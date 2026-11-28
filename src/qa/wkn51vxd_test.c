@@ -21,6 +21,17 @@ static char library[260];
 static char logText[2048];
 static int address;
 
+static void WKW120_STDCALL setLookup(void *(WK_CDECL *lookup)(const char *, const char *))
+{
+    CHECK(lookup("ndis.sys", "NativeOnly") == &address);
+    CHECK(lookup("unknown.sys", "NativeOnly") == NULL);
+}
+
+unsigned long WK_CDECL WkW120PeldrGetModuleHandle(const char *name)
+{
+    return !strcmp(name, "ndis.sys") ? 21 : 0;
+}
+
 static long WKW120_STDCALL initialize(void)
 {
     ++initialized;
@@ -81,8 +92,10 @@ long WK_CDECL WkW120PeldrFreeModule(unsigned long module, unsigned long list)
 
 void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name, unsigned long list)
 {
+    if (module == 21) { CHECK(!list); return !strcmp(name, "NativeOnly") ? &address : NULL; }
     CHECK(module == 20 && !list);
     if (!strcmp(name, "WkN51Initialize")) return (void *)initialize;
+    if (!strcmp(name, "WkN51SetNativeLookup")) return (void *)setLookup;
     if (!strcmp(name, WKW120_SET_REGISTERED)) return missingPublish ? NULL : (void *)publish;
     if (!strcmp(name, WKW120_SET_OPTIONS)) return NULL;
     if (missingExport && !strcmp(name, WkW120Entries[0].Names[0].Name)) return NULL;

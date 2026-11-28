@@ -74,9 +74,16 @@ VOID WK51_API NdisMSendComplete(PVOID, WKN_PACKET *, ULONG);
 VOID WK51_API NdisMGetDeviceProperty(PVOID, PDEVICE_OBJECT *, PDEVICE_OBJECT *, PDEVICE_OBJECT *, PVOID, PVOID);
 ULONG WK51_API NdisAllocateMemoryWithTag(PVOID *, unsigned, ULONG);
 VOID WK51_API NdisFreeMemory(PVOID, unsigned, unsigned);
+VOID WK51_API NdisAllocatePacketPoolEx(PULONG, PVOID *, unsigned, unsigned, unsigned);
+VOID WK51_API NdisAllocatePacket(PULONG, WKN_PACKET **, PVOID);
+VOID WK51_API NdisFreePacket(WKN_PACKET *);
+VOID WK51_API NdisFreePacketPool(PVOID);
 LONG WK51_API NdisInterlockedIncrement(PLONG);
 VOID WK51_API NdisQueryBuffer(PMDL, PVOID *, unsigned *);
 VOID WK51_API NdisQueryBufferSafe(PMDL, PVOID *, unsigned *, unsigned);
+#ifdef WK51_ROUTE_9X
+PVOID WK51_API WkN51ResolveNative(const char *, const char *);
+#endif
 
 extern const WKPB_ENTRY Wk51SystemNdis[];
 extern const unsigned long Wk51SystemNdisCount;

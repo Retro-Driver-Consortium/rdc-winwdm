@@ -25,6 +25,8 @@ ALTERED = (
     ("keep a native name", "return wkN51Detection[number - 1];", "return 0;"),
     ("ignore detector release failure", "if (WkW120PeldrFreeModule(module, 0) != 0) {",
      "if (WkW120PeldrFreeModule(module, 0) > 0) {"),
+    ("discard native lookup result", "return handle ? WkW120PeldrGetProcAddress(handle, name, 0) : (void *)0;",
+     "(void)handle; (void)name; return (void *)0;"),
 )
 
 
@@ -34,6 +36,8 @@ LIBRARY_ALTERED = (
     ("retain the old publication", "published = names;", "if (!published) published = names;"),
     ("include the first unpublished name", "i < publishedCount;", "i < publishedCount + (published != NULL);"),
     ("fold the published name", "equal(published[i].Name, ascii, 0)", "equal(published[i].Name, ascii, 1)"),
+    ("accept inconsistent descriptor spacing", "stride == address[2] - address[1] &&", "stride &&"),
+    ("accept inconsistent OOB offsets", "oob != packets[1]->Private.NdisPacketOobOffset ||\n        oob != packets[2]->Private.NdisPacketOobOffset", "0"),
 )
 MAPPER_ALTERED = (
     ("use the safe mapper on Second Edition", "(void)priority;\n    NdisQueryBuffer(buffer, address, length);",
@@ -45,6 +49,18 @@ SAFE_ALTERED = (
     ("lose the mapping priority", "NdisQueryBufferSafe(buffer, address, length, priority);",
      "NdisQueryBufferSafe(buffer, address, length, 0); (void)priority;"),
     ("discard copied bytes on mapping failure", "if (!dv || !sv) break;", "if (!dv || !sv) { *done = 0; break; }"),
+)
+ROUTE_ALTERED = (
+    ("accept a truncated DWORD", "available >= 4", "available >= 3"),
+    ("opt in with any nonzero value", "length == 4 && value == 1", "length == 4 && value != 0"),
+    ("report 5.1 before the contract is complete", "requested && complete", "requested || complete"),
+    ("accept a nonnumeric Net instance", "path->Buffer[i] > L'9'", "path->Buffer[i] > L'z'"),
+    ("lose the new miniport timer context", "m->MiniportTimerContext = c;", "t->Dpc.DeferredContext = c; (void)m;"),
+    ("submit 5.1 to native registration", "translated.MinorNdisVersion = 0;", "translated.MinorNdisVersion = 1;"),
+    ("use another adapter's serialization", "else if (a->Attributes & WK51_DESERIALIZE)",
+     "else if (adapters->Attributes & WK51_DESERIALIZE)"),
+    ("mislabel surprise removal", "chars.PnPEventNotifyHandler(a->Context, WK51_SURPRISE, NULL, 0);",
+     "chars.PnPEventNotifyHandler(a->Context, 6, NULL, 0);"),
 )
 
 
@@ -66,6 +82,7 @@ LIBRARY_ENTRY_POINTS = {
     "NdisIMGetCurrentPacketStack": "packetStack",
     "NdisIMNotifyPnPEvent": "notify",
     "NdisMGetDmaAlignment": "dmaAlignment",
+    "NdisPacketSize": "packetSize",
     "NdisQueryPendingIOCount": "pending",
     "NdisSetPacketCancelId": "setCancel",
     "NdisSetPacketStatus": "setStatus",
@@ -78,7 +95,9 @@ def check_definition(path):
         widths = {row["name"]: row["argument_bytes"] for row in csv.DictReader(source)}
     expected = ["EXPORTS"]
     expected.extend(f"{name}=_{symbol}@{widths[name]}" for name, symbol in LIBRARY_ENTRY_POINTS.items())
-    expected.extend(("WkN51Initialize=_WkN51Initialize@0", "WkW120SetRegistered=_WkW120SetRegistered@8"))
+    expected.extend(("WkN51ResolveNative=_resolveNative@8", "WkN51Initialize=_WkN51Initialize@0",
+                     "WkN51SetNativeLookup=_WkN51SetNativeLookup@4",
+                     "WkW120SetRegistered=_WkW120SetRegistered@8"))
 
     def matches(text):
         return [line.strip() for line in text.splitlines()] == expected
@@ -108,7 +127,7 @@ def check_fixture_imports(root, stub):
     stub_names = set(re.findall(r'\bE\("([^"]+)"', stub))
     detectors = root / "detect"
     for number, name in ((18, "NdisMRegisterDevice"), (19, "NdisQueryBufferSafe"),
-                         (20, "NdisMGetDmaAlignment")):
+                         (20, "NdisMGetDmaAlignment"), (21, "WkN51ResolveNative"), (22, "NdisPacketSize")):
         image = detectors / f"WKD{number:05d}.SYS"
         if imports["imports"](image.read_bytes()) != {("ndis.sys", name)}:
             raise RuntimeError(f"{image.name} does not detect {name}")
@@ -138,6 +157,11 @@ def check_fixture_imports(root, stub):
         else:
             raise RuntimeError(f"{system} accepted the fixture without the version override")
     print("WKN51 fixture imports: six system catalogs, six altered tables refused")
+    route = imports["parse_list"]((lists / "wkn51r.sys.allow").read_text(encoding="ascii"))
+    private = ("ndis.sys", "WkN51ResolveNative")
+    if private not in route:
+        raise RuntimeError("routed stub lacks its private resolver import")
+    imports["check_systems"](route - {private}, ["w98se", "me"], native)
 
 
 def check_altered(original, source, exe, command, altered):
@@ -146,7 +170,7 @@ def check_altered(original, source, exe, command, altered):
             raise RuntimeError(f"{label}: expected one original")
         source.write_text(original.replace(old, new, 1) if old else original, encoding="ascii")
         subprocess.run(command, check=True)
-        trial = subprocess.run([str(exe)], capture_output=True)
+        trial = subprocess.run([str(exe)], capture_output=True, timeout=60)
         if trial.returncode != bool(old):
             print(trial.stdout.decode("ascii", errors="replace"), end="")
             raise RuntimeError(f"{label}: unexpected exit {trial.returncode}")
@@ -175,8 +199,15 @@ def main():
         ]
         check_altered(library, source, exe, command, LIBRARY_ALTERED + MAPPER_ALTERED)
         check_altered(library, source, exe, command + ["-DWK51_QUERY_SAFE"], SAFE_ALTERED)
+        command = compiler + [
+            "-pthread", "-DWK51_TEST", "-DWK51_ROUTE_9X", f'-DWK51_SOURCE="{source}"',
+            "-I" + str(SRC / "ndis"), str(SRC / "qa/wkn51_test.c"),
+            str(SRC / "ndis/ndis51.c"), "-o", str(exe),
+        ]
+        check_altered(library, source, exe, command, ROUTE_ALTERED)
     print(f"wkn51vxd altered copies: {len(ALTERED)} caught")
     print(f"wkn51 library altered copies: {len(LIBRARY_ALTERED + MAPPER_ALTERED + SAFE_ALTERED)} caught")
+    print(f"wkn51 route altered copies: {len(ROUTE_ALTERED)} caught")
 
 
 if __name__ == "__main__":

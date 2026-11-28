@@ -13,6 +13,9 @@
 #ifndef __stdcall
 #define __stdcall
 #endif
+#ifndef __cdecl
+#define __cdecl
+#endif
 #define VOID void
 #define HalGetDmaAlignmentRequirement() 1L
 typedef void *PVOID;
@@ -22,6 +25,7 @@ typedef unsigned long ULONG, *PULONG;
 typedef long LONG, *PLONG;
 typedef int32_t NTSTATUS;
 typedef uintptr_t KSPIN_LOCK;
+typedef uintptr_t ULONG_PTR;
 typedef uint64_t PHYSICAL_ADDRESS;
 typedef struct { USHORT Length, MaximumLength; PWSTR Buffer; } UNICODE_STRING, *PUNICODE_STRING;
 typedef struct { int Signaled; pthread_mutex_t Mutex; pthread_cond_t Cond; } KEVENT;
@@ -40,6 +44,7 @@ typedef struct IRP { IO_STACK_LOCATION Stack; } IRP, *PIRP;
 #define IRP_MN_SURPRISE_REMOVAL 0x17
 #define IO_NO_INCREMENT 0
 #define STATUS_SUCCESS 0
+#define REG_DWORD 4
 #define TRUE 1
 #define FALSE 0
 #define NonPagedPool 0

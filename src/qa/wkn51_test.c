@@ -10,10 +10,13 @@
 #include <string.h>
 #include <stdarg.h>
 #include <assert.h>
-#include "../ndis/wkn51.c"
+#ifndef WK51_SOURCE
+#define WK51_SOURCE "../ndis/wkn51.c"
+#endif
+#include WK51_SOURCE
 
 static int checks, failures, allocations, registrations, deregistrations;
-static int profiles, surprises, halted, forwarded, completed, traffic, timerM, timerN;
+static int profiles, surprises, halted, forwarded, completed, traffic, timerN;
 static int initializeFail, initializeShutdown, initializeDeregister, failPool, unloadCalled;
 static unsigned attributes = WK51_SURPRISE_OK;
 static WK51_CHARS registered;
@@ -31,6 +34,7 @@ static PDEVICE_OBJECT forwardedDevice;
 static PIRP forwardedIrp;
 static _Thread_local int locked;
 #define CHECK(x) do { __atomic_add_fetch(&checks, 1, __ATOMIC_RELAXED); if (!(x)) { __atomic_add_fetch(&failures, 1, __ATOMIC_RELAXED); printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
+#include "wkn51packet_host.h"
 static VOID callback(void) { assert(!locked); }
 VOID KeInitializeSpinLock(KSPIN_LOCK *l) { *l = 0; }
 VOID KeAcquireSpinLock(KSPIN_LOCK *l, KIRQL *old) { (void)l; assert(!locked && !highIrql); pthread_mutex_lock(&spin); locked = 1; *old = 0; }
@@ -77,13 +81,17 @@ VOID NdisMGetDeviceProperty(PVOID h, PDEVICE_OBJECT *pdo, PDEVICE_OBJECT *fdo, P
 { callback(); (void)pdo; (void)next; (void)r; (void)tr; *fdo = &devices[h == &handles[1]]; }
 VOID NdisMInitializeTimer(WKN_MINIPORT_TIMER *t, PVOID h, PVOID f, PVOID c)
 { callback(); t->Dpc.DeferredRoutine = (PVOID)0x5678; t->Dpc.DeferredContext = (PVOID)0x9876; t->Miniport = h; t->MiniportTimerFunction = f; t->MiniportTimerContext = c; }
-VOID NdisMSetTimer(WKN_MINIPORT_TIMER *t, unsigned n) { callback(); (void)t; (void)n; ++timerM; }
 VOID NdisSetTimer(WKN_NDIS_TIMER *t, unsigned n) { callback(); (void)t; (void)n; ++timerN; }
 VOID NdisMSendComplete(PVOID h, WKN_PACKET *p, ULONG s) { callback(); (void)h; (void)p; CHECK(s == WK51_FAILURE); ++completed; }
 ULONG NdisAllocateMemoryWithTag(PVOID *p, unsigned n, ULONG tag) { *p = ExAllocatePoolWithTag(0, n, tag); return *p ? WK51_OK : WK51_RESOURCES; }
 VOID NdisFreeMemory(PVOID p, unsigned n, unsigned flags) { (void)n; (void)flags; ExFreePool(p); }
 LONG NdisInterlockedIncrement(PLONG p) { return __atomic_add_fetch(p, 1, __ATOMIC_SEQ_CST); }
 VOID NdisQueryBufferSafe(PMDL m, PVOID *p, unsigned *n, unsigned priority) { (void)priority; *p = m->Address; *n = m->ByteCount; }
+#ifdef WK51_ROUTE_9X
+VOID NdisQueryBuffer(PMDL m, PVOID *p, unsigned *n) { *p = m->Address; *n = m->ByteCount; }
+PVOID WkN51ResolveNative(const char *module, const char *name)
+{ return !strcmp(module, "ndis.sys") && !strcmp(name, "SystemOnly") ? (PVOID)0x1234 : NULL; }
+#endif
 VOID NdisAllocateSpinLock(WKN_SPIN_LOCK *l) { (void)l; }
 VOID NdisFreeSpinLock(WKN_SPIN_LOCK *l) { (void)l; }
 static pthread_mutex_t poolLock = PTHREAD_MUTEX_INITIALIZER;
@@ -232,7 +240,11 @@ static VOID removalCases(void)
     CHECK(registered.TransferDataHandler(packets[0], &done, &contexts[0], NULL, 0, 0) == WK51_OK); CHECK(traffic == before + 2);
     stopAdapter(0); attributes = 0; startAdapter(0); before = surprises; surpriseAdapter(0); CHECK(surprises == before); stopAdapter(0);
     attributes = WK51_SURPRISE_OK | WK51_DESERIALIZE; startAdapter(0); surpriseAdapter(0); before = completed;
-    CHECK(registered.SendHandler(&contexts[0], packets[0], 0) == WK51_PENDING); registered.SendPacketsHandler(&contexts[0], packets, 1); CHECK(completed == before + 2); adapters->State = HALTING;
+    attributes = WK51_SURPRISE_OK; startAdapter(1); surpriseAdapter(1);
+    CHECK(registered.SendHandler(&contexts[1], packets[0], 0) == WK51_FAILURE);
+    registered.SendPacketsHandler(&contexts[1], packets, 1); CHECK(completed == before);
+    CHECK(registered.SendHandler(&contexts[0], packets[0], 0) == WK51_PENDING); registered.SendPacketsHandler(&contexts[0], packets, 1); CHECK(completed == before + 2);
+    stopAdapter(1); adapters->State = HALTING;
     CHECK(registered.SendHandler(&contexts[0], packets[0], 0) == WK51_PENDING); registered.SendPacketsHandler(&contexts[0], packets, 1);
     CHECK(completed == before + 4); stopAdapter(0);
     /* No adapter entry: a miniport context is not a completion handle. */
@@ -297,7 +309,7 @@ static VOID timerCases(void)
     puts("timer_dpc_classification_and_context_without_replacing_routine"); begin(&c); memset(&m, 0, sizeof(m)); memset(&n, 0, sizeof(n));
     n.Dpc.DeferredRoutine = (PVOID)0x1111; Wk51SetTimerEx(&n, 1, &n); CHECK(n.Dpc.DeferredContext == &n && timerN == 1);
     Wk51InitializeTimer(&m, &handles[0], (PVOID)miniVoid, &m); routine = m.Dpc.DeferredRoutine;
-    Wk51SetTimerEx((WKN_NDIS_TIMER *)&m, 2, &n); CHECK(m.MiniportTimerContext == &n && timerM == 1);
+    Wk51SetTimerEx((WKN_NDIS_TIMER *)&m, 2, &n); CHECK(m.MiniportTimerContext == &n && timerN == 2);
     CHECK(m.Dpc.DeferredRoutine == routine && m.Dpc.DeferredContext == (PVOID)0x9876);
     Wk51SetTimerEx(&n, 3, &m); CHECK(n.Dpc.DeferredContext == &m && n.Dpc.DeferredRoutine == (PVOID)0x1111);
 }
@@ -306,15 +318,21 @@ static VOID resolverAndAttributesCases(void)
     WKPB_RESOLVER r[5]; unsigned n, kernel; WK51_CHARS c = sample(); int before;
     puts("resolver_order_entry_bounds_legacy_attributes_and_calls_only_wait"); begin(&c);
     n = Wk51Resolvers(r);
-#ifdef WK51_USBD
+#ifdef WK51_ROUTE_9X
+    CHECK(n == 3); kernel = 1;
+    CHECK(r[kernel].Callback(NULL, "ndis.sys", "SystemOnly", 0) == (PVOID)0x1234);
+    CHECK(!r[kernel].Callback(NULL, "ndis.sys", NULL, 1));
+#elif defined(WK51_USBD)
     CHECK(n == 5); kernel = 3;
     CHECK(r[2].Table == Wk51SystemUsbd && r[2].Count == Wk51SystemUsbdCount && !strcmp(r[2].Module, "usbd.sys"));
 #else
     CHECK(n == 4); kernel = 2;
 #endif
     CHECK(r[0].Table == Wk51Overrides && r[0].Count == Wk51OverrideCount && !strcmp(r[0].Module, "ndis.sys"));
+#ifndef WK51_ROUTE_9X
     CHECK(r[1].Table == Wk51SystemNdis && r[1].Count == Wk51SystemNdisCount);
-    CHECK(r[kernel].Callback == kernelAddress && !r[kernel].Table && !r[kernel].Module);
+#endif
+    CHECK(r[kernel].Callback == nativeAddress && !r[kernel].Table && !r[kernel].Module);
     CHECK(r[kernel + 1].Table == Wk51Supplement && r[kernel + 1].Count == Wk51SupplementCount);
     CHECK(!validEntry(0, 4096) && !validEntry(4096, 4096) && !validEntry(4097, 4096) && validEntry(4095, 4096));
     CHECK(tableAddress(Wk51Overrides, Wk51OverrideCount, "NdisMSetAttributes") == (PVOID)Wk51AttributesLegacy);
@@ -330,6 +348,21 @@ static VOID resolverAndAttributesCases(void)
     surpriseAdapter(0); CHECK(surprises == before + 1 && adapters->Refs == 1);
     adapters->Refs = 0; stopAdapter(0);
 }
+#ifdef WK51_ROUTE_9X
+static VOID registryPathCases(void)
+{
+    const char samplePath[] = "\\REGISTRY\\Machine\\SYSTEM\\CurrentControlSet\\Services\\Class\\Net\\0001";
+    WCHAR path[sizeof(samplePath)];
+    UNICODE_STRING key = { sizeof(path) - sizeof(*path), sizeof(path), path };
+    unsigned i;
+    for (i = 0; i < sizeof(samplePath); ++i) path[i] = samplePath[i];
+    CHECK(isNetInstance(&key));
+    key.Length -= sizeof(*path); CHECK(!isNetInstance(&key)); key.Length += sizeof(*path);
+    path[i - 2] = 'x'; CHECK(!isNetInstance(&key)); path[i - 2] = '9';
+    path[1] = 'x'; CHECK(!isNetInstance(&key));
+    CHECK(!isNetInstance(NULL));
+}
+#endif
 static VOID fakeUnload(PDRIVER_OBJECT d) { (void)d; CHECK(image != NULL); unloadCalled = 1; }
 static VOID supplementCases(void)
 {
@@ -338,22 +371,39 @@ static VOID supplementCases(void)
     WKN_PACKET sp, dp; WCHAR name[] = { 'S','y','s','t','e','m','O','n','l','y' }; UNICODE_STRING u = { sizeof(name), sizeof(name), name };
     WCHAR dmaName[] = { 'N','d','i','s','M','G','e','t','D','m','a','A','l','i','g','n','m','e','n','t' };
     UNICODE_STRING dma = { sizeof(dmaName), sizeof(dmaName), dmaName };
+    WCHAR versionName[] = { 'N','d','i','s','G','e','t','V','e','r','s','i','o','n' };
+    UNICODE_STRING ver = { sizeof(versionName), sizeof(versionName), versionName };
     ULONG (WK51_API *queryAlignment)(PVOID);
+    ULONG (WK51_API *queryVersion)(VOID);
     puts("supplement_pool_cancel_packet_safe_copy_lookup_and_unload_order"); begin(&c);
     queryAlignment = (ULONG (WK51_API *)(PVOID))routineAddress(&dma);
     CHECK(queryAlignment && queryAlignment(&handles[0]) == 1);
     pool = createPool(32, 0, 1, NULL); CHECK(pool); p = allocateBlock(pool); CHECK(p); freeBlock(p); q = allocateBlock(pool); CHECK(q == p); freeBlock(q); destroyPool(pool); CHECK(!pools);
     CHECK(!createPool(1, 0, 1, NULL)); CHECK(partialId() && version() == 0x50000 && alignment() == 64);
+    queryVersion = (ULONG (WK51_API *)(VOID))routineAddress(&ver);
+    CHECK(queryVersion && queryVersion() == 0x50000);
+    CHECK(!reportEnabled(4, REG_DWORD, 4, 0) && !reportEnabled(4, REG_DWORD, 4, 2));
+    CHECK(!reportEnabled(4, REG_DWORD, 2, 1) && !reportEnabled(4, REG_DWORD + 1, 4, 1));
+    CHECK(!reportEnabled(3, REG_DWORD, 4, 1));
+    selectReportVersion(TRUE, FALSE); CHECK(queryVersion() == 0x50000);
+    selectReportVersion(FALSE, TRUE); CHECK(queryVersion() == 0x50000);
+    selectReportVersion(reportEnabled(4, REG_DWORD, 4, 1), TRUE);
+    CHECK(queryVersion() == 0x50001 && version() == 0x50001);
     memset(&sp, 0, sizeof(sp)); memset(&dp, 0, sizeof(dp)); sp.Private.Head = &source; dp.Private.Head = &dest;
     memset(bytes, 0x55, sizeof(bytes)); memset(target, 0, sizeof(target)); copyPackets(&dp, 2, 10, &sp, 3, &done, 0); CHECK(done == 10 && target[2] == 0x55 && !target[12]);
     firstBuffer(&sp, &first, &va, &length, &total, 0); CHECK(first == &source && va == bytes && length == 16 && total == 16);
     dest.Address = NULL; copyPackets(&dp, 0, 5, &sp, 0, &done, 0); CHECK(!done);
     setCancel(&sp, (PVOID)1); CHECK(!getCancel(&sp)); CHECK(routineAddress(&u) == (PVOID)0x1234);
     object.DriverUnload = fakeUnload; image = ExAllocatePoolWithTag(0, 16, 0); Wk51WrapDriver(&object); object.DriverUnload(&object); CHECK(unloadCalled && !image);
+    Wk51Start(&object); CHECK(queryVersion() == 0x50000);
 }
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     registrationCases(); lifecycleCases(); removalCases(); concurrentCases(); forwardingCases(); timerCases(); resolverAndAttributesCases(); supplementCases();
+    packetSizeCases();
+#ifdef WK51_ROUTE_9X
+    registryPathCases();
+#endif
     CHECK(!allocations); printf("wkn51_test: %d checks, %d failures\n", checks, failures); return failures ? 1 : 0;
 }

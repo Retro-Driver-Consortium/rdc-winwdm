@@ -67,6 +67,10 @@ typedef char WkwlChars50Size[sizeof(NDIS_MINIPORT_CHARACTERISTICS) == 0x60 ? 1 :
 typedef char WkwlChars51Size[sizeof(WKWL_CHARS51) == 0x7c ? 1 : -1];
 
 __declspec(dllimport) UINT NdisGetVersion(VOID);
+__declspec(dllimport) PVOID NdisGetRoutineAddress(PNDIS_STRING);
+typedef VOID (*WKWL_SET_TIMER_EX)(PNDIS_TIMER, UINT, PVOID);
+typedef UINT (*WKWL_PACKET_SIZE)(UINT);
+static WKWL_SET_TIMER_EX setTimerEx;
 #define WKWL_SURPRISE_REMOVED 2     /* NdisDevicePnPEventSurpriseRemoved */
 #define WKWL_POWER_PROFILE 5        /* NdisDevicePnPEventPowerProfileChanged */
 #endif
@@ -726,7 +730,13 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
     NdisAcquireSpinLock(&a->Lock);
     a->TimerSet = TRUE;
     NdisReleaseSpinLock(&a->Lock);
-    NdisMSetTimer(&a->Timer, 500);
+#ifdef WKWLTEST_51
+    if (setTimerEx) {
+        setTimerEx((PNDIS_TIMER)&a->Timer, 500, a);
+        say("armed TimerEx", 500);
+    } else
+#endif
+        NdisMSetTimer(&a->Timer, 500);
     say("initialized, AutoJoin", join);
     return NDIS_STATUS_SUCCESS;
 }
@@ -935,7 +945,15 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     NDIS_STATUS st;
 #ifdef WKWLTEST_51
     UINT version = NdisGetVersion();
+    NDIS_STRING timerName = NDIS_STRING_CONST("NdisSetTimerEx");
+    NDIS_STRING packetSizeName = NDIS_STRING_CONST("NdisPacketSize");
+    WKWL_PACKET_SIZE packetSize = (WKWL_PACKET_SIZE)NdisGetRoutineAddress(&packetSizeName);
     say("NdisGetVersion", version);
+    setTimerEx = (WKWL_SET_TIMER_EX)NdisGetRoutineAddress(&timerName);
+    if (packetSize) {
+        say("packet size (0)", packetSize(0));
+        say("packet size (13)", packetSize(13));
+    }
 #endif
     NdisMInitializeWrapper(&wrapper, driver, path, NULL);
     if (!wrapper) return STATUS_UNSUCCESSFUL;
