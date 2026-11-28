@@ -5,8 +5,9 @@
  * (PNP_NEW_DEVNODE); WINWDM.386 registers itself as their driver, so that
  * Windows 95 hands the device to nothing else, and starts the WDM driver
  * stack on its PDO (records 0004 and 0051). Everything that sends IRPs runs
- * in one WINWDM thread, the PnP thread; CONFIGMG's callbacks only queue
- * work for it, since they may not wait.
+ * in the PnP thread. CONFIGMG callbacks queue deferred work or wait for
+ * requests that need a synchronous answer. START and the enumeration
+ * pull can wait up to 30 and 10 seconds respectively (record 0056).
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -76,7 +77,7 @@ typedef struct _WK_NODE {
     BOOLEAN NativeEnumPublicationOnly; /* no native removal to refresh */
     UCHAR NativeEnumAttempts;
     ULONG NativeRetryAt;
-    ULONG NativeDiscoveryAt;
+    volatile ULONG NativeDiscoveryAt;
     PIRP HeldRemove;                   /* the owed removal's REMOVE_DEVICE, taken before it is served */
     ULONG Number;
     /* Power (design record 0038). */
@@ -154,8 +155,9 @@ static volatile BOOLEAN gateRemoving;
 static volatile BOOLEAN servingAny;     /* the PnP thread is serving a request */
 static volatile BOOLEAN nativeWorkDue;  /* native removal or enumeration is owed */
 #define NATIVE_ATTEMPTS 3
-static BOOLEAN nativeDiscoveryDue;
-static ULONG driverRegistrationDepth;
+static volatile BOOLEAN nativeDiscoveryDue;
+/* Registration-depth heuristic for the nesting observed in record 0056. */
+static volatile ULONG driverRegistrationDepth;
 #define NATIVE_ENUM_RETRY_MS 1000
 #define NATIVE_DISCOVERY_MS 250
 #define CONFIG_START_WAIT_MS 30000
@@ -2369,7 +2371,8 @@ static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
         }
         /* Committed (a PREREMOVE that has begun stopping): its answer is
          * waited for, late or not. */
-        plog("%s: request %u committed, waiting past 10 s for it to finish", node ? node->DeviceId : "-", kind);
+        plog("%s: request %u committed, waiting past %lu s for it to finish",
+            node ? node->DeviceId : "-", kind, waitMs / 1000);
 #ifdef WK_CM_TRACE
         plog("%s: committed request %u wait enter", node ? node->DeviceId : "-", kind);
 #endif

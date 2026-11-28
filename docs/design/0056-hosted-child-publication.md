@@ -35,22 +35,32 @@ finished, START_DEVICE succeeded late and WINWDM stopped the stack
 
 On the CONFIGMG backend, register the enumerator before registering the
 driver. Log an enumerator refusal and continue driver registration so a
-leaf stack can still start. CONFIGMG owns the enumerator for the native
-devnode lifetime. A new hosted lifetime attempts registration again.
+leaf stack can still start. CONFIGMG owns the installed enumerator.
+WINWDM clears its local registration flag on removal. A new hosted
+lifetime can therefore call Register_Enumerator again even if CONFIGMG
+returns the same devnode handle. A refusal is tolerated as above.
 With image files available and outside a scheduler pass or native
 appy call, CONFIG_START waits up to 30 seconds for hosted startup and
 reports the result. A timeout or failed hosted start returns CONFIGMG
 failure because the stack cannot serve as a started device. A start
-that completes after the timeout is stopped. If files are unavailable
+that completes after the timeout is unwound with STOP_DEVICE down the
+started subtree, without a preceding QUERY_STOP_DEVICE. The host model
+checks this rollback. If files are unavailable
 or waiting would reenter the scheduler, defer startup as before. The
 in-process tree keeps deferred start and immediate reenumeration from
 the PnP worker.
 
-During nested native driver registration, acknowledge START and queue
-it without waiting. This leaves both registrations able to return
-while the worker loads the image. The worker then queries BusRelations
-and uses the ordinary appy request when children are owed. An enum
-callback during nested registration can publish existing children.
+The trace supports a registration-depth heuristic. Count active
+Register_Device_Driver calls and defer START at depth two or greater,
+acknowledging it before the worker loads the image. At that depth an enum
+callback can publish existing children without pulling BusRelations.
+This leaves both registrations able to return, then the worker queries
+BusRelations and uses the ordinary appy request when children are owed.
+The count covers registrations only. Reentry from other CONFIGMG calls
+and other synchronous notifications has no proof from this trace.
+At depth one the trace shows a successful registry key lookup inside
+CONFIG_START (run-debugcon.log lines 49-50 and 114-115), so that path
+keeps its synchronous wait.
 
 CONFIGMG may deliver CONFIG_ENUMERATE after START. The callback asks
 the PnP worker for BusRelations and publishes the resulting child
@@ -64,12 +74,26 @@ pull completes with all children published, the worker requests
 BusRelations and schedules ordinary reenumeration through the existing
 appy slot when a child devnode is still owed. Stop and removal cancel
 the pending discovery. An inline appy callback can publish children
-from the worker's answer without waiting on the worker again.
+from the worker's answer without waiting on the worker again. The
+callback arms the volatile discovery deadline before setting the volatile
+due flag and waking the worker. The worker clears the due flag before
+scanning and sets it again for a future deadline. Registration depth is
+also volatile across callbacks. These are observations of the cooperative
+VMM scheduler's state. The existing handle and started-state checks
+determine whether a callback can publish against the saved owner.
 
-A deferred start or later child-set change can use the same appy slot.
-Allow three ordinary requests, one second apart, while publication is
-owed, including when the service accepts a request. A separate
-callback can retire the debt by creating the children before the retry.
+A later CONFIG_ENUMERATE on an already-started bus may have no discovery
+fallback armed. If its pull times out and completes late with only new
+children, it leaves them pending without owing a publication request.
+A later enumeration or non-pull BusRelations pass can recover them.
+
+A non-pull BusRelations pass can use the same appy slot whenever a
+child is pending and no attempt is owed, even if the child set did not
+change. This includes a later pass after the previous budget is spent.
+Each cycle allows three ordinary requests, one second apart, while
+publication is owed, including when the service accepts a request. A
+separate callback can retire the debt by creating the children before
+the retry.
 Preserve the ordering of native removals and their refresh, and
 discard stale work on removal.
 
@@ -88,4 +112,6 @@ reenumeration.
 Read Windows 95 OSR2 with the default IDE CD-ROM and the shipping shim.
 Require the disk devnode, IOS attachment, drive letter, read and write
 compares, and pull and replug. Use the diagnostic image to check callback
-order and driver registration return.
+order and driver registration return. The Windows 95 OSR2 stick reading
+with nested START deferral must show that both registrations return and
+that the deferred START leads to an ordinary enumeration callback.

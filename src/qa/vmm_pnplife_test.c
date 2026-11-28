@@ -2026,6 +2026,8 @@ static WK_CONFIGRET registerNestedChild(WK_DEVNODE parent)
     return WK_CR_SUCCESS;
 }
 
+static void deliverQueuedEnum(void);
+
 static void publicationNestedRegistration(void)
 {
     WK_DEVNODE parent = newDevnode("ROOT\\NESTED_REGISTRATION", 0), child;
@@ -2035,7 +2037,10 @@ static void publicationNestedRegistration(void)
     registerDriverProbe = NULL;
     child = childOf(parent);
     CHECK(child != 0 && fdoCount == before + 1);
+    queueNormalEnum = 1;
     drain();
+    CHECK(queuedEnums == 1 && queuedEnum == child && !childOf(child));
+    deliverQueuedEnum();
     CHECK(childOf(child) && fdoCount == before + 2);
     CHECK(reenumerations == enums + 1);
 }
@@ -2172,6 +2177,7 @@ static void publicationStartTimeout(void)
     CHECK(!childOf(parent) && fdoCount == fdosBefore + 1);
     clockMs = before + 41000;
     drain();
+    CHECK(ext(fdos[fdosBefore])->Counts[IRP_MN_QUERY_STOP_DEVICE] == 0);
     CHECK(ext(fdos[fdosBefore])->Counts[IRP_MN_STOP_DEVICE] == 1);
     CHECK(dn(parent)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, parent, 0) == WK_CR_SUCCESS);
     CHECK(!childOf(parent));
