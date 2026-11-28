@@ -16,7 +16,7 @@
 
 /* The level this host reports, NdisGetVersion's, and the highest a miniport
  * may register, in the compact form (0x501): WKN_NDIS_IMPLEMENTED (ndispure.h)
- * lowered by NdisMaxLevel (record 0006, section 13), read at DllInitialize.
+ * lowered by NdisMaxLevel (record 0006, section 13), applied at DllInitialize.
  * NdisGetVersion answers WkVerCapNdisApi (wkvercap.h) of it. */
 unsigned WkNdisReported(void);
 unsigned WkNdisAccepted(void);

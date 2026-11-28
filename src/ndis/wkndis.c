@@ -139,32 +139,26 @@ static int readDword(HANDLE key, PCWSTR text, ULONG *value)
     return 1;
 }
 
-static void readCap(PUNICODE_STRING path)
+static BOOLEAN bootLevelsSet;
+static ULONG bootCap, bootIgnore;
+
+/* Private to the Win95 loader. Even a snapshot with no cap bypasses the
+ * hosted registry, which may still hold a value from the previous boot. */
+VOID NTAPI WkNdisSetBootLevels(ULONG cap, ULONG ignore)
 {
-    OBJECT_ATTRIBUTES oa;
-    HANDLE key;
-    ULONG value = 0, ignore = 0;
+    bootLevelsSet = TRUE;
+    bootCap = cap;
+    bootIgnore = ignore;
+}
+
+static void applyCap(int found, ULONG value, ULONG ignore)
+{
     unsigned notes, unused;
-    int found;
-    NTSTATUS status;
-    BOOLEAN have;
-    reportedLevel = WKN_NDIS_IMPLEMENTED;
-    acceptedLevel = WKN_NDIS_ACCEPTED;
-    if (!path || !path->Buffer) return;
-    InitializeObjectAttributes(&oa, path, OBJ_CASE_INSENSITIVE, NULL, NULL);
-    status = ZwOpenKey(&key, KEY_ALL_ACCESS, &oa);
-    if (!NT_SUCCESS(status)) {
-        DbgPrint("wkndis: cannot open NdisMaxLevel key (%08lx)\n", (unsigned long)(unsigned int)status);
-        return;
-    }
-    found = readDword(key, L"NdisMaxLevel", &value);
-    have = found == 1;
-    if (found == -1) DbgPrint("wkndis: NdisMaxLevel is not a REG_DWORD, ignored\n");
-    if (found && readDword(key, L"IgnoreLevels", &ignore) == 1 && ignore == 1) {
+    int have = found == 1;
+    if (found && ignore == 1) {
         DbgPrint("wkndis: NdisMaxLevel ignored (IgnoreLevels)\n");
         have = FALSE;
     }
-    ZwClose(key);
     reportedLevel = WkVerCapApply(WKVC_NDIS, WKN_NDIS_IMPLEMENTED, have, value, &unused);
     acceptedLevel = WkVerCapApply(WKVC_NDIS, WKN_NDIS_ACCEPTED, have, value, &notes);
     if (notes & WKVC_NOTE_NOT_UNDERSTOOD) DbgPrint("wkndis: NdisMaxLevel %lx is not 5.0 or 5.1, ignored\n", value);
@@ -175,10 +169,38 @@ static void readCap(PUNICODE_STRING path)
         DbgPrint("wkndis: maximum reported NDIS level %s (NdisMaxLevel)\n", WkVerCapName(WKVC_NDIS, acceptedLevel));
 }
 
+static void readCap(PUNICODE_STRING path)
+{
+    OBJECT_ATTRIBUTES oa;
+    HANDLE key;
+    ULONG value = 0, ignore = 0;
+    int found;
+    NTSTATUS status;
+    reportedLevel = WKN_NDIS_IMPLEMENTED;
+    acceptedLevel = WKN_NDIS_ACCEPTED;
+    if (!path || !path->Buffer) return;
+    InitializeObjectAttributes(&oa, path, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    status = ZwOpenKey(&key, KEY_ALL_ACCESS, &oa);
+    if (!NT_SUCCESS(status)) {
+        DbgPrint("wkndis: cannot open NdisMaxLevel key (%08lx)\n", (unsigned long)(unsigned int)status);
+        return;
+    }
+    found = readDword(key, L"NdisMaxLevel", &value);
+    if (found == -1) DbgPrint("wkndis: NdisMaxLevel is not a REG_DWORD, ignored\n");
+    if (found && readDword(key, L"IgnoreLevels", &ignore) != 1) ignore = 0;
+    ZwClose(key);
+    applyCap(found, value, ignore);
+}
+
 NTSTATUS NTAPI DllInitialize(PUNICODE_STRING path)
 {
     startOnce();
-    readCap(path);
+    if (bootLevelsSet) {
+        bootLevelsSet = FALSE;
+        applyCap(bootCap != 0, bootCap, bootIgnore);
+    } else {
+        readCap(path);
+    }
     return STATUS_SUCCESS;
 }
 

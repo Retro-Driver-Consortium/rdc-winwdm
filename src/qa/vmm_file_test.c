@@ -136,6 +136,14 @@ static LONG nativeProbe(PVOID context)
     return 167;
 }
 
+static void jobNativeTooEarly(void)
+{
+    int count = 0, previousWakes = wakes;
+    LONG result = 123;
+    CHECK(!WkFileCallNative(nativeProbe, &count, &result));
+    CHECK(count == 0 && result == 123 && wakes == previousWakes);
+}
+
 static void jobNative(void)
 {
     int count = 0;
@@ -1013,6 +1021,7 @@ int main(void)
     workerHeld = 1;
     WkFileStart();
     CHECK(workerStarts == 0 && serveFn == NULL);
+    inThread(jobNativeTooEarly);           /* requested, not made */
     CHECK(NT_SUCCESS(WkSchedCreateThread(pendingOpen, NULL, NULL)));
     for (i = 0; i < 20; ++i) WkSchedPass();
     CHECK(pendingStatus == 1);
@@ -1038,8 +1047,11 @@ int main(void)
     CHECK(workerStarts == 2);                 /* made once */
     direct = 0;
     calls = 0;
+    workerHeld = 1;
     inThread(jobImage);                       /* made, not yet run: still direct */
     CHECK(direct == 4 && calls == 4 && imageBytes == 7);
+    inThread(jobNativeTooEarly);              /* made, not yet run */
+    workerHeld = 0;
     runWorker();                              /* its first run, as it starts */
     inThread(jobNative);
     direct = 0;

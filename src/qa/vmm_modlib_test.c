@@ -260,7 +260,13 @@ static long tMap(void *c, const unsigned char *bytes, unsigned long size, unsign
     return 0;
 }
 static void tUnmap(void *c, unsigned long pages) { (void)c; (void)pages; ++world.Unmaps; }
-static long tInitialize(void *c, void *routine) { (void)c; ++world.Inits; CHECK(routine == world.ExpectedInit); return world.InitStatus; }
+static long tInitialize(void *c, const WK_LIBRARY *library, void *routine)
+{
+    (void)c;
+    ++world.Inits;
+    CHECK(library->State == WK_LIB_LOADING && library->Base && routine == world.ExpectedInit);
+    return world.InitStatus;
+}
 static void tLog(void *c, const char *library, const char *what) { (void)c; ++world.Logs; snprintf(world.LastLog, sizeof(world.LastLog), "%s %s", library, what); }
 static const WK_LIB_CALLS calls = { tAllocate, tRead, tFree, tExceptions, tMap, tUnmap, tInitialize, tLog };
 

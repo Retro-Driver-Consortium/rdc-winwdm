@@ -3147,8 +3147,37 @@ static void sNdis51Orderly51(void *x) { (void)x; sNdis51Orderly((void *)0); }
  * REG_DWORD is ignored and logged, IgnoreLevels ignores it, and every call
  * starts from what is implemented. */
 NTSTATUS NTAPI DllInitialize(PUNICODE_STRING path);
+VOID NTAPI WkNdisSetBootLevels(ULONG cap, ULONG ignore);
 unsigned WkNdisReported(void);
 unsigned WkNdisAccepted(void);
+static void sBootLevels(void *x)
+{
+    static const char hostPath[] = "System\\CurrentControlSet\\Services\\WinWdm";
+    UNICODE_STRING path, inaccessible;
+    ULONG stale = 0x500;
+    (void)x;
+    defaults();
+    RtlInitUnicodeString(&path, L"System\\CurrentControlSet\\Services\\WinWdm");
+    RtlInitUnicodeString(&inaccessible, L"System\\CurrentControlSet\\Services\\Unavailable");
+    kern_host_key(hostPath);
+    kern_host_set("NdisMaxLevel", REG_DWORD, &stale, sizeof(stale));
+
+    WkNdisSetBootLevels(0x500, 0);
+    KCHECK(DllInitialize(&inaccessible) == STATUS_SUCCESS);
+    KCHECK(NdisGetVersion() == 0x00050000U && WkNdisAccepted() == 0x500);
+    KCHECK(kern_logged("cannot open NdisMaxLevel key") == 0);
+    WkNdisSetBootLevels(0, 0);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS);
+    KCHECK(NdisGetVersion() == 0x00050001U && WkNdisAccepted() == 0x501);
+    WkNdisSetBootLevels(0x500, 1);
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS);
+    KCHECK(NdisGetVersion() == 0x00050001U && WkNdisAccepted() == 0x501);
+    KCHECK(kern_logged("ignored (IgnoreLevels)") == 1);
+    /* Later starts without a handoff still take the ordinary registry path. */
+    KCHECK(DllInitialize(&path) == STATUS_SUCCESS && WkNdisAccepted() == 0x500);
+    kern_host_key(NULL);
+}
+
 static void sMaxLevel(void *x)
 {
     static const char hostPath[] = "\\Registry\\Machine\\System\\CurrentControlSet\\Services\\WDMHOST";
@@ -4805,6 +4834,7 @@ static const SCENARIO scenarios[] = {
     { "ndis51-orderly", sNdis51Orderly51, 20, 4 },
     { "ndis50-long-characteristics", sNdis51Orderly50, 20, 4 },
     { "max-level", sMaxLevel, 0, 1 },
+    { "boot-levels", sBootLevels, 0, 1 },
     { "door-basic", sDoorBasic, 20, 4 },
     { "door-fence", sDoorFence, 35, 0 },
     { "door-late-set", sDoorLateSet, 20, 4 },

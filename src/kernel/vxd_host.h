@@ -131,6 +131,7 @@ typedef ULONG WK_HKEY;
 #define WK_HKEY_CURRENT_CONFIG 0x80000005UL
 #define WK_ERROR_SUCCESS        0L
 #define WK_ERROR_FILE_NOT_FOUND 2L
+#define WK_ERROR_GEN_FAILURE    31L  /* ERROR_GEN_FAILURE, WinError.h */
 #define WK_ERROR_LOCK_FAILED    167L /* ERROR_LOCK_FAILED, WinError.h */
 #define WK_ERROR_MORE_DATA      234L
 #define WK_ERROR_NO_MORE_ITEMS  259L
@@ -449,8 +450,8 @@ VOID WkFileKernel32(VOID);
 /* When the worker's create is refused after it was asked for: what waits
  * for it is answered as refused. */
 VOID WkFileWorkerFailed(VOID);
-/* Repeat a service on the native worker from a hosted thread at PASSIVE_LEVEL.
- * The callback and its storage must remain valid until the call returns. */
+/* Repeat a service on the running native worker from a hosted thread at
+ * PASSIVE_LEVEL. The callback and its storage remain valid until it returns. */
 BOOLEAN WkFileCallNative(LONG (*routine)(PVOID), PVOID context, PLONG result);
 /* Stage 2's reads of driver images (record 0008, section 3.9; record 0021,
  * section 3.3): through the worker once it runs, directly before that and

@@ -770,7 +770,8 @@ class Build:
         # backends; the 2000 DDK's library predates its declaration.
         w2k.append(self.import_lib('ndis51-kernel', 'ntoskrnl.exe',
                                   ['KeGetRecommendedSharedDataAlignment@0'], undecorate=True))
-        self.link_exports('WKNDIS.SYS', objs, w2k, self.exports_def('ndis/wkndis.def', 'wkndis-msvc.def'))
+        self.link_exports('WKNDIS.SYS', objs, w2k, self.exports_def(
+            'ndis/wkndis.def', 'wkndis-msvc.def', [('WkNdisSetBootLevels', 'WkNdisSetBootLevels@8', '')]))
         self.group_ndis95()
         self.group_ndis_nt()
         self.group_wpap()

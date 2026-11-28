@@ -90,6 +90,14 @@ def check(src=SRC):
     files = (kernel / "vxd_file.c").read_text()
     assert "WkPlatFileWorkerStart(serve)" in body(files, "WkFileKernel32")
     assert "fileServe();" in body(plat, "WkPlatFileWorkerLoop")
+    for entry, dispatch in (("WkStage2NewDevnode", "WkPnpNewDevnode"),
+                            ("WkStage2InitComplete", "WkPnpInitComplete")):
+        control = body(plat, entry)
+        assert control.index("WkPlat31PublishCaps();") < control.index(dispatch)
+    loader = body((kernel / "vxd_loader.c").read_text(), "libInitialize")
+    assert (loader.index("WK_PLATFORM_95") < loader.index('"WkNdisSetBootLevels"')
+            < loader.index("WkPlat95BootNdisLevels(") < loader.index("setLevels(cap, ignore);")
+            < loader.index("((DLL_INITIALIZE)routine)"))
     assert "WkSchedEntry(gatewayControl, p)" in body(plat, "WkStage2Control")
     assert "WkGateControl" in body(plat, "gatewayControl")
     on_event = body(plat, "WkPlatOnEvent")

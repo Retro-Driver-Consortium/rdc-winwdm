@@ -243,7 +243,7 @@ static BOOLEAN waitRequest(WK_FILE_REQUEST *request)
 BOOLEAN WkFileCallNative(LONG (*routine)(PVOID), PVOID context, PLONG result)
 {
     WK_FILE_REQUEST request;
-    if (WkIrql != PASSIVE_LEVEL || !WkSchedInThread()) return FALSE;
+    if (workerState != WORKER_RUNNING || WkIrql != PASSIVE_LEVEL || !WkSchedInThread()) return FALSE;
     zero(&request, sizeof(request));
     request.Kind = REQUEST_NATIVE;
     request.NativeRoutine = routine;
