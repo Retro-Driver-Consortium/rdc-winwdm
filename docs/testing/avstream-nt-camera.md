@@ -9,8 +9,9 @@ retry, NT 4.0 passed capture, lifecycle and pending-read removal. NT 3.51
 delivered eight changing frames before stopping in pin close, and its
 separate removal leg passed. In the NT 4.0 bisection, the variant that
 reverted the bag callback change passed all four checks, including
-same-boot reopen. Readings with the stack-restoring callback thunk are
-pending.
+same-boot reopen. With the stack-restoring callback thunk, NT 4.0
+passed all 13 checks. The NT 3.51 retest after `492dea7` awaits
+`avs-55-nt351-6`.
 
 ## Inputs and setup
 
@@ -302,6 +303,48 @@ callback returns. Detachment under the bag mutex and the teardown order
 from `9fce1ee` are preserved. The x86 host fixture checks stack balance
 and one call per item with both conventions. The guest retests are
 `avs-55-nt40-8` and `avs-55-nt351-5`.
+
+## NT 4.0 reading with the stack-restoring callback thunk
+
+The single NT 4.0 QEMU emulator reading `avs-55-nt40-8` used
+the build from `e49771cb` and exited 0. All 13 checks in
+`result.json` passed.
+
+- "camera batch passed"
+- "WINUSB client v4 registered"
+- "USBVIDEO imports linked and DriverEntry passed"
+- "simulated camera bound and capture interface enabled"
+- "AVSTEST selected the enabled capture interface"
+- "camera connected with UVC 1.0"
+- "UVC negotiation and isochronous stream"
+- "AVSTEST returned complete changing frames"
+- "cancel, STOP, restart and pending close passed"
+- "same-boot reopen returned complete changing frames"
+- "streaming alternate released after each capture"
+- "unplug batch passed"
+- "pending read cancelled at camera removal"
+
+`nt/floppy/CAPTURE.TXT`
+
+```text
+AVSTEST: PASS 8 of 8 frames
+```
+
+`nt/floppy/CYCLE.TXT`
+
+```text
+PASS cancel on issuing thread exit
+PASS STOP with another thread's read pending
+PASS read after restart
+PASS close from another thread
+AVSTEST: PASS 8 of 8 frames
+```
+
+`nt/floppy/REOPEN.TXT`
+
+```text
+AVSTEST: PASS 8 of 8 frames
+```
 
 ## Evidence in each run folder
 
