@@ -82,6 +82,28 @@ CHECK_TESTS += build/wkn51_test
 build/wkn51_test: qa/wkn51_test.c qa/wkn51_host.h ndis/wkn51.c ndis/wkn51.h ndis/wkndisabi.h ndis/ndis51.c ndis/ndis51.h kernel/pebind.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWK51_TEST qa/wkn51_test.c ndis/ndis51.c -o $@
 
+# The native 98 Second Edition and Me supplement, built by ndis51vxd.
+NDIS51_9X_IMAGES = build/N51/WKN51.VXD build/N51/WKN51L.SYS build/N51/WKN51M.SYS
+MSVC_IMAGES += $(NDIS51_9X_IMAGES)
+imports: $(NDIS51_9X_IMAGES)
+
+CHECK_TESTS += build/wkn51vxd_test build/wkn51lib_test build/wkn51lib_safe_test
+
+# Both native library builds use the production source over host NDIS fakes.
+WKN51_LIB_TEST_SOURCES = qa/wkn51lib_test.c ndis/wkn51.c ndis/ndis51.c
+WKN51_LIB_TEST_HEADERS = qa/wkn51_host.h ndis/wkn51.h ndis/wkndisabi.h ndis/ndis51.h kernel/wkw120vxd.h kernel/pebind.h
+build/wkn51lib_safe_test: CPPFLAGS += -DWK51_QUERY_SAFE
+build/wkn51lib_test build/wkn51lib_safe_test: $(WKN51_LIB_TEST_SOURCES) $(WKN51_LIB_TEST_HEADERS) | build
+	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -O2 -DWK51_TEST -DWK51_9X $(filter %.c,$^) -o $@
+
+CHECK_SELFTESTS += qa/wkn51vxd_alter.py
+
+build/n51-test/wkn51names.c build/n51-test/wkn51detect.h &: installer/wkn51list.py installer/mkdetect.py | build
+	python3 -B installer/wkn51list.py build/n51-test
+
+build/wkn51vxd_test: qa/wkn51vxd_test.c kernel/wkw120vxd.c kernel/wkw120vxd_plat.c kernel/wkw120vxd.h include/wkvercap.h build/n51-test/wkn51names.c build/n51-test/wkn51detect.h
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -DWK_N51_VXD -Ikernel -Iinclude -Ibuild/n51-test $(filter %.c,$^) -o $@
+
 # The NT 3.1 MAC and its shared NT helpers over kernel lock and NDIS fakes.
 CHECK_TESTS += build/wkn31mac_test
 build/wkn31mac_test: qa/wkn31mac_test.c ndis/wkn31mac.c ndis/wkntrnt.c ndis/wkntrnt.h ndis/wkntrabi.h ndis/wkntr.h ndis/wknimage.h ndis/wkndisabi.h ndis/wkndisif.h qa/wkndis_host/ntddk.h | build

@@ -1,0 +1,132 @@
+"""Check that the fake loader and native library tests detect regressions.
+
+Copyright (c) 2026 Retro Driver Consortium.
+SPDX-License-Identifier: GPL-2.0-or-later
+"""
+import csv
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+SRC = Path(__file__).resolve().parents[1]
+ALTERED = (
+    ("skip native gate", "if (native != 1)", "if (native > 1)"),
+    ("log an unknown gate as absent", 'native == 0 ? "native gate absent: "',
+     'native <= 0 ? "native gate absent: "'),
+    ("choose common buffer mapper on Me", 'safe ? "WKN51M.SYS" : common', "safe ? common : common"),
+    ("allow an unknown detector", "if (answer < 0) {", "if (answer < -1) {"),
+    ("keep a native name", "return wkN51Detection[number - 1];", "return 0;"),
+    ("ignore detector release failure", "if (WkW120PeldrFreeModule(module, 0) != 0) {",
+     "if (WkW120PeldrFreeModule(module, 0) > 0) {"),
+)
+
+
+LIBRARY_ALTERED = (
+    ("omit lock initialization", "KeInitializeSpinLock(&lock);\n    return 0;", "return 0;"),
+    ("retain the old publication", "published = names;", "if (!published) published = names;"),
+    ("include the first unpublished name", "i < publishedCount;", "i < publishedCount + (published != NULL);"),
+    ("fold the published name", "equal(published[i].Name, ascii, 0)", "equal(published[i].Name, ascii, 1)"),
+)
+MAPPER_ALTERED = (
+    ("use the safe mapper on Second Edition", "(void)priority;\n    NdisQueryBuffer(buffer, address, length);",
+     "NdisQueryBufferSafe(buffer, address, length, priority);"),
+)
+SAFE_ALTERED = (
+    ("use the legacy mapper on Me", "NdisQueryBufferSafe(buffer, address, length, priority);",
+     "(void)priority; NdisQueryBuffer(buffer, address, length);"),
+    ("lose the mapping priority", "NdisQueryBufferSafe(buffer, address, length, priority);",
+     "NdisQueryBufferSafe(buffer, address, length, 0); (void)priority;"),
+    ("discard copied bytes on mapping failure", "if (!dv || !sv) break;", "if (!dv || !sv) { *done = 0; break; }"),
+)
+
+
+# The 9x library entry points, by public NDIS name. The argument byte counts
+# come independently from the XP NDIS inventory.
+LIBRARY_ENTRY_POINTS = {
+    "NdisAllocateFromBlockPool": "allocateBlock",
+    "NdisCancelSendPackets": "cancelSend",
+    "NdisCopyFromPacketToPacketSafe": "copyPackets",
+    "NdisCreateBlockPool": "createPool",
+    "NdisDestroyBlockPool": "destroyPool",
+    "NdisFreeToBlockPool": "freeBlock",
+    "NdisGeneratePartialCancelId": "partialId",
+    "NdisGetFirstBufferFromPacketSafe": "firstBuffer",
+    "NdisGetPacketCancelId": "getCancel",
+    "NdisGetRoutineAddress": "routineAddress",
+    "NdisGetSharedDataAlignment": "alignment",
+    "NdisGetVersion": "version",
+    "NdisIMGetCurrentPacketStack": "packetStack",
+    "NdisIMNotifyPnPEvent": "notify",
+    "NdisQueryPendingIOCount": "pending",
+    "NdisSetPacketCancelId": "setCancel",
+    "NdisSetPacketStatus": "setStatus",
+}
+
+
+def check_definition(path):
+    inventory = SRC.parent / "docs/testing/ndis-51-level/inventory.csv"
+    with inventory.open(encoding="ascii", newline="") as source:
+        widths = {row["name"]: row["argument_bytes"] for row in csv.DictReader(source)}
+    expected = ["EXPORTS"]
+    expected.extend(f"{name}=_{symbol}@{widths[name]}" for name, symbol in LIBRARY_ENTRY_POINTS.items())
+    expected.extend(("WkN51Initialize=_WkN51Initialize@0", "WkW120SetRegistered=_WkW120SetRegistered@8"))
+
+    def matches(text):
+        return [line.strip() for line in text.splitlines()] == expected
+
+    definition = path.read_text(encoding="ascii")
+    if not matches(definition):
+        raise RuntimeError("native NDIS export definition differs from the expected aliases or argument widths")
+    altered = (
+        definition.replace("=_cancelSend@8", "=_cancelSend@4"),
+        definition.replace("=_allocateBlock@4", "=_freeBlock@4").replace("NdisFreeToBlockPool=_freeBlock@4",
+                                                                        "NdisFreeToBlockPool=_allocateBlock@4"),
+    )
+    if any(matches(copy) for copy in altered):
+        raise RuntimeError("native NDIS export definition accepted an altered alias or width")
+    print(f"wkn51 export definition: {len(expected) - 1} aliases, {len(altered)} altered copies caught")
+
+
+def check_altered(original, source, exe, command, altered):
+    for label, old, new in (("unaltered", "", ""),) + altered:
+        if old and original.count(old) != 1:
+            raise RuntimeError(f"{label}: expected one original")
+        source.write_text(original.replace(old, new, 1) if old else original, encoding="ascii")
+        subprocess.run(command, check=True)
+        trial = subprocess.run([str(exe)], capture_output=True)
+        if trial.returncode != bool(old):
+            print(trial.stdout.decode("ascii", errors="replace"), end="")
+            raise RuntimeError(f"{label}: unexpected exit {trial.returncode}")
+
+
+def main():
+    platform = (SRC / "kernel/wkw120vxd_plat.c").read_text(encoding="ascii")
+    library = (SRC / "ndis/wkn51.c").read_text(encoding="ascii")
+    compiler = shlex.split(os.environ.get("CC", "cc")) + ["-std=c11", "-Wall", "-Wextra", "-Werror"]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        subprocess.run([sys.executable, "-B", str(SRC / "installer/wkn51list.py"), str(root)], check=True)
+        check_definition(root / "wkn51l.def")
+        source = root / "altered.c"
+        exe = root / ("test.exe" if os.name == "nt" else "test")
+        command = compiler + [
+            "-DWK_N51_VXD", "-I" + str(root), "-I" + str(SRC / "kernel"), "-I" + str(SRC / "include"),
+            str(SRC / "qa/wkn51vxd_test.c"), str(SRC / "kernel/wkw120vxd.c"),
+            str(root / "wkn51names.c"), str(source), "-o", str(exe),
+        ]
+        check_altered(platform, source, exe, command, ALTERED)
+        command = compiler + [
+            "-DWK51_TEST", "-DWK51_9X", "-I" + str(SRC / "ndis"),
+            str(SRC / "qa/wkn51lib_test.c"), str(SRC / "ndis/ndis51.c"), str(source), "-o", str(exe),
+        ]
+        check_altered(library, source, exe, command, LIBRARY_ALTERED + MAPPER_ALTERED)
+        check_altered(library, source, exe, command + ["-DWK51_QUERY_SAFE"], SAFE_ALTERED)
+    print(f"wkn51vxd altered copies: {len(ALTERED)} caught")
+    print(f"wkn51 library altered copies: {len(LIBRARY_ALTERED + MAPPER_ALTERED + SAFE_ALTERED)} caught")
+
+
+if __name__ == "__main__":
+    main()

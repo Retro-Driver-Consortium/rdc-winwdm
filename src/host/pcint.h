@@ -67,6 +67,11 @@ typedef struct PC_DEVICE {
     DEVICE_POWER_STATE PowerState;
     PRESOURCELIST Resources;
     BOOLEAN Started;
+    volatile BOOLEAN Removed;
+#ifndef WK_PCLIB
+    KEVENT FilesLock;
+    LIST_ENTRY Pins;
+#endif
     KTIMER IoTimer;
     KDPC IoTimerDpc;
     struct { PC_IO_TIMER Routine; PVOID Context; } Timers[4];
@@ -163,6 +168,9 @@ typedef struct PC_PIN {
     BOOLEAN TimerArmed;
     PMDL RtMdl;                        /* WaveRT: the cyclic buffer of AllocateAudioBuffer */
     ULONG RtOffset, RtSize;
+#ifndef WK_PCLIB
+    LIST_ENTRY DeviceLink;
+#endif
     LIST_ENTRY PortLink;               /* MIDI: in PC_PORT.PinList */
     ULONG MidiSub;                     /* MIDI render: bytes of the current event written */
     BOOLEAN MidiTimed;                 /* MIDI render: MidiDue is the current event's time */
@@ -172,6 +180,7 @@ typedef struct PC_PIN {
     ULONG Underruns, Overruns;
     PVOID Clock;                       /* PC_CLOCK opened on this pin */
     HANDLE Allocator, MasterClock;     /* KSPROPSETID_Stream settings */
+    volatile BOOLEAN Removed;
     BOOLEAN Closed;                    /* file closed; memory freed a little later */
 } PC_PIN;
 
@@ -182,6 +191,11 @@ typedef struct PC_PIN {
 #define PC_PORT_FROM_SINK(p) CONTAINING_RECORD((p), PC_PORT, SinkVtbl)
 
 extern const GUID WhIidUnknown;
+
+#ifndef WK_PCLIB
+void PcDrainRemovedPins(PC_DEVICE *dev, LIST_ENTRY *done);
+void PcFinishStreamIrps(LIST_ENTRY *done);
+#endif
 
 /* pcadapter.c */
 PC_DEVICE *PcDeviceFromFdo(PDEVICE_OBJECT fdo);

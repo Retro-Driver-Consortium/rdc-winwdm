@@ -1093,6 +1093,11 @@ static void surpriseAll(WH_NODE *root, BOOLEAN withRoot)
     for (n = WhPostOrderFirst(&treeOps, root); n; n = WhPostOrderNext(&treeOps, root, n))
         if ((withRoot || n != root) && (n->State == WH_NODE_STARTED || n->State == WH_NODE_STOPPED)) {
             NTSTATUS status = WhSendPnp(n->Pdo, IRP_MN_SURPRISE_REMOVAL, NULL, NULL, NULL);
+            PDEVICE_OBJECT device;
+            for (device = n->Pdo; device; device = device->AttachedDevice) {
+                PVOID adapter = WhFindPortCls(device);
+                if (adapter) WhPortClsSurprise(adapter, n->Name);
+            }
             WhLog("host: node %u surprise removal -> %x\n", n->Number, status);
             if (n->State == WH_NODE_STARTED) countStack(n, -1);
             n->State = WH_NODE_SURPRISE;

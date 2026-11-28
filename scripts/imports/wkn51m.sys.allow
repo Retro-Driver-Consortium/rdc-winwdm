@@ -1,0 +1,14 @@
+# Native NDIS 5.1 supplement with the system's safe buffer mapper.
+# systems: me
+
+hal.dll!KfAcquireSpinLock
+hal.dll!KfReleaseSpinLock
+ndis.sys!NdisAcquireSpinLock
+ndis.sys!NdisAllocateMemoryWithTag
+ndis.sys!NdisAllocateSpinLock
+ndis.sys!NdisFreeMemory
+ndis.sys!NdisFreeSpinLock
+ndis.sys!NdisInterlockedIncrement
+ndis.sys!NdisQueryBufferSafe
+ndis.sys!NdisReleaseSpinLock
+ntoskrnl.exe!KeInitializeSpinLock

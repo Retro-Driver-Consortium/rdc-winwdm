@@ -246,10 +246,15 @@ Each is also a question of `docs/roadmap.md`, under the same number; each is dec
   kernel client's filter and pin property checks. The guests also read
   eject after client close on NT, removal of the Windows 95 test device,
   and `HOSTCTL install` placing a missing `STREAM.SYS` on NT.
-  Simultaneous entry to the host locking routine, `uvcm2.sys` with the
-  simulated camera, Explorer installer placement and removal with
-  outstanding reads remain unread in guests. Pin creation, state changes,
-  frame reads and cancellation on Windows 95 also remain unread.
+  The follow-ups traced two NT 4.0 client threads in the failed-probe
+  path at once and verified Explorer installer placement on NT 4.0 and
+  Windows 95 OSR2, where stage 2 loaded the installed copy after a clean
+  restart. Preservation and subsequent loading of an existing copy after
+  `HOSTCTL install` remain unread on NT 4.0 and 3.51.
+  Removal with outstanding reads and `uvcm2.sys` with the simulated camera
+  also remain unread. Windows 95 pin creation, state changes, frame reads,
+  cancellation and pin close await the gateway change described in step 6.
+  See the [stream class final-round readings](../testing/stream-class-final-round-readings.md).
 - rdc-usb-class-drivers' record 0044 and its question 219 (the stand-in placed in that repository, NT 3.1 to 4.0 and Windows 95 not served until it exists): to be brought up to date there.
 - Windows 3.x: with the VMM backend's libraries there (record 0020, section 8), release 2.
 - Two races, once open here, are closed in the step 3a work: a request is kept counted on its stream until the last call with it returns, `handBack` in `src/kernel/stream_core.c` taking it off the count only when no time-out or cancel routine still runs with it, so a completion inside a time-out handler with synchronization off can no longer let the removal or close send `SRB_CLOSE_STREAM` while the handler runs; and a pin's data format is got and set under `FormatLock` in `src/kernel/stream.c`, one passive-level lock per pin over the check, the SRB and the replacement, so a get no longer reads freed storage or copies a larger format into an output checked against the earlier size. They are read by `syncOffTimeoutCount` (`src/qa/stream_test.c`) and `formatRace` (`src/qa/stream_kern_test.c`), and the altered copies `core-count-out-while-busy` and `format-unlocked` (`src/qa/stream_kern_alter.py`) each fail them (`docs/testing/stream-class-host.md`). Host only, not read in a guest.
