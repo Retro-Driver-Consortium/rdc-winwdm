@@ -11,7 +11,7 @@ sdk: build/winwdm.lib build/winwdm-vmm.lib
 # section 3.13): the NT 3.x wizard built with --ndis --wpa and the Explorer
 # installer with /DWITH_NDIS /DWITH_WPA, each component off by default.
 NDIS_PACKAGE = build/WKNDIS.SYS build/WKNDIS3.SYS build/WKNDIS31.SYS build/WKNDIS95.SYS \
-    build/WKN51.SYS build/WKN51U.SYS ndis/oemsetup.inf ndis/wkndis95.inf
+    build/WKN51.SYS build/WKN51U.SYS $(NDIS51_9X_IMAGES) ndis/oemsetup.inf ndis/wkndis95.inf
 WPA_PACKAGE = build/WPADET.EXE build/WKWPA.EXE build/WKWPASVC.EXE build/DESKTOP/WPA/SETUP.EXE
 .PHONY: package
 package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SYS build/WIN95/PORTCLS.SYS \

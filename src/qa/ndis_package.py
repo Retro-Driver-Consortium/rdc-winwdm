@@ -381,6 +381,23 @@ def check_installers(t, fail):
         fail("desktop.nsi: the Windows 95 host is not moved beside WINWDM.386")
     if re.search(r"Rename\s+/REBOOTOK", section):
         fail("desktop.nsi: a Rename with /REBOOTOK may replace a host")
+    native = nsi_block(section, "ndis51_vxd:", "ndis_failed:")
+    if packed(native) != {"WKN51.VXD", "WKN51L.SYS", "WKN51M.SYS", "WKD*.SYS"}:
+        fail("desktop.nsi: the native NDIS layer payload is incomplete")
+    if not has(section, "${ElseIf}", "${IsWinME}", "Goto", "ndis51_vxd"):
+        fail("desktop.nsi: Me does not select the native layer")
+    if not has(section, "${ElseIf}", "${IsWin98}", "${AndIf}", "${AtLeastBuild}",
+               "2222", "Goto", "ndis51_vxd"):
+        fail("desktop.nsi: the Windows 98 section is not limited to Second Edition or later")
+    if not has(native, "WriteRegDWORD", "HKLM", '"${ARP}"', '"Ndis51Vxd"', "1",
+               "IfErrors", "ndis_failed", "WriteRegStr", "HKLM", '"${N51VXD}"',
+               '"StaticVxD"', r'"$SYSDIR\WKN51\WKN51.VXD"'):
+        fail("desktop.nsi: the ownership mark must precede VxD activation")
+    native_remove = nsi_block(uninstall_all, 'ReadRegDWORD $0 HKLM "${ARP}" "Ndis51Vxd"',
+                              "ndis51_vxd_kept:")
+    if not has(native_remove, "ReadRegStr", "$0", "HKLM", '"${N51VXD}"', '"StaticVxD"',
+               "StrCmp", "$0", r'"$SYSDIR\WKN51\WKN51.VXD"', "0", "ndis51_vxd_kept"):
+        fail("desktop.nsi: the native VxD registration must match the owned path")
     everything = packed(section)
     if not everything:
         fail("desktop.nsi: no NDIS section")
@@ -516,6 +533,11 @@ ALTERED = (
     ("the created host service not marked", "nsi", 'WriteRegStr HKLM "${ARP}" "HostService" "1"', 'WriteRegStr HKLM "${ARP}" "HostService" "0"'),
     ("a stale host-service mark not taken back", "nsi", 'DeleteRegValue HKLM "${ARP}" "HostService"', ''),
     ("the made service not recorded", "nsi", 'StrCpy $HostMade "1"', 'StrCpy $HostMade "0"'),
+    ("the Me library omitted", "nsi", '    File "../build/N51/WKN51M.SYS"\r\n', ""),
+    ("native layer selected on First Edition", "nsi", "${AtLeastBuild} 2222", "${AtLeastBuild} 1998"),
+    ("the native layer lacks an ownership mark", "nsi", '"Ndis51Vxd" 1', '"Ndis51Vxd" 0'),
+    ("native VxD ownership is ignored", "nsi", 'StrCmp $0 "$SYSDIR\\WKN51\\WKN51.VXD" 0 ndis51_vxd_kept',
+     'StrCmp $0 "$SYSDIR\\WKN51\\WKN51.VXD" ndis51_vxd_kept'),
     ("the made service not unregistered on a failed mark write", "nsi", 'WriteRegStr HKLM "${ARP}" "HostService" "1"\r\n    IfErrors rollback', 'WriteRegStr HKLM "${ARP}" "HostService" "1"\r\n    IfErrors failed'),
     ("the made service not unregistered on a failed NTSVC install", "nsi", 'ExecWait \'"$INSTDIR\\NTSVC.EXE" install\' $0\r\n    IfErrors rollback', 'ExecWait \'"$INSTDIR\\NTSVC.EXE" install\' $0\r\n    IfErrors failed'),
     ("the rollback unregisters the host unmarked", "nsi", 'StrCmp $HostMade "1" 0 rollback_host_kept', 'StrCmp $HostMade "0" 0 rollback_host_kept'),

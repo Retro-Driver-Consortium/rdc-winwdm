@@ -38,6 +38,7 @@ Var WpaDescription
 Var WpaFound
 Var WpaFolder
 !endif
+Var Ndis51VxdWritten
 Var Ndis51Written
 Var Ndis51Service
 Var Ndis51Installed
@@ -86,6 +87,7 @@ Page custom TargetPage TargetLeave
 !define VXD "System\CurrentControlSet\Services\VxD\WDMKIT"
 ; The WDM 1.20 supplement's static VxD on Windows 98 and Me (design record
 ; 0039, section 5, step 6).
+!define N51VXD "System\CurrentControlSet\Services\VxD\WKN51"
 !define W120VXD "System\CurrentControlSet\Services\VxD\WKW120"
 Function .onInit
   StrCpy $Target "6.0"
@@ -308,11 +310,13 @@ SectionEnd
 ; folder, for the new hardware wizard. On Windows 2000 the NDIS 5.1 loader
 ; stubs WKN51.SYS and WKN51U.SYS go to System32\Drivers, never over a file
 ; already there, and a miniport named on the command line is adopted through
-; HOSTCTL (record 0044, question 466). Other systems carry an NDIS 5 of their
-; own. The WPA supplicant component (task 6.9) follows it.
+; HOSTCTL (record 0044, question 466). On 98 Second Edition and Me the
+; late static VxD adds the missing native NDIS names (record 0044, 3.3.1).
+; The WPA supplicant component (task 6.9) follows it.
 Section /o "NDIS layer (optional)" SecNdis
   StrCpy $NdisStarted "1"
   StrCpy $NdisHostWritten ""
+  StrCpy $Ndis51VxdWritten ""
   StrCpy $Ndis51Written ""
   StrCpy $Ndis51Kept ""
   ${If} ${IsWin2000}
@@ -326,6 +330,11 @@ Section /o "NDIS layer (optional)" SecNdis
       MessageBox MB_OK|MB_ICONSTOP "WKNDIS.SYS is already in the system's DRIVERS folder. The NDIS layer was not installed. WDM is installed." /SD IDOK
       Goto ndis_done
     ${EndIf}
+  ${ElseIf} ${IsWinME}
+    Goto ndis51_vxd
+  ${ElseIf} ${IsWin98}
+    ${AndIf} ${AtLeastBuild} 2222
+    Goto ndis51_vxd
   ${ElseIfNot} ${IsWin95}
     MessageBox MB_OK|MB_ICONINFORMATION "This version of Windows has an NDIS 5 of its own. The NDIS layer was not installed. WDM is installed." /SD IDOK
     Goto ndis_done
@@ -400,6 +409,30 @@ Section /o "NDIS layer (optional)" SecNdis
     MessageBox MB_OK|MB_ICONINFORMATION "When Windows finds a WINWDM network adapter, give the folder $INSTDIR\NDIS for its driver." /SD IDOK
   ${EndIf}
   Goto ndis_done
+  ndis51_vxd:
+    IfFileExists "$SYSDIR\WKN51\." ndis_done
+    ClearErrors
+    ReadRegStr $0 HKLM "${N51VXD}" "StaticVxD"
+    IfErrors 0 ndis_done
+    ClearErrors
+    CreateDirectory "$SYSDIR\WKN51"
+    IfErrors ndis_failed
+    StrCpy $Ndis51VxdWritten "1"
+    SetOutPath "$SYSDIR\WKN51"
+    SetOverwrite off
+    File "../build/N51/WKN51.VXD"
+    File "../build/N51/WKN51L.SYS"
+    File "../build/N51/WKN51M.SYS"
+    File "../build/N51/detect/WKD*.SYS"
+    IfErrors ndis_failed
+    WriteRegDWORD HKLM "${ARP}" "Ndis51Vxd" 1
+    IfErrors ndis_failed
+    WriteRegStr HKLM "${N51VXD}" "StaticVxD" "$SYSDIR\WKN51\WKN51.VXD"
+    IfErrors ndis_failed
+    SetOverwrite lastused
+    SetOutPath "$INSTDIR"
+    SetRebootFlag true
+    Goto ndis_done
   ndis_failed:
     SetOverwrite lastused
     SetOutPath "$INSTDIR"
@@ -627,6 +660,17 @@ Function NdisCleanup
   Delete "$INSTDIR\WPA\SETUP.EXE"
   RMDir "$INSTDIR\WPA"
 !endif
+  ${If} $Ndis51VxdWritten == "1"
+    DeleteRegValue HKLM "${N51VXD}" "StaticVxD"
+    DeleteRegKey /ifempty HKLM "${N51VXD}"
+    DeleteRegValue HKLM "${ARP}" "Ndis51Vxd"
+    Delete "$SYSDIR\WKN51\WKN51.VXD"
+    Delete "$SYSDIR\WKN51\WKN51L.SYS"
+    Delete "$SYSDIR\WKN51\WKN51M.SYS"
+    Delete "$SYSDIR\WKN51\WKD*.SYS"
+    RMDir "$SYSDIR\WKN51"
+    StrCpy $Ndis51VxdWritten ""
+  ${EndIf}
   ${If} $Ndis51Kept == ""
     ${If} $Ndis51Written == "2"
       Delete "$SYSDIR\drivers\WKN51U.SYS"
@@ -1162,6 +1206,21 @@ Section "Uninstall"
     wdm120_ini_kept:
   ${EndIf}
   ; The kit's key and its record, and only then the uninstaller's mark.
+!ifdef WITH_NDIS
+  StrCpy $Ndis51VxdWritten ""
+  ClearErrors
+  ReadRegDWORD $0 HKLM "${ARP}" "Ndis51Vxd"
+  IfErrors ndis51_vxd_kept
+  StrCmp $0 1 0 ndis51_vxd_kept
+  ReadRegStr $0 HKLM "${N51VXD}" "StaticVxD"
+  StrCmp $0 "$SYSDIR\WKN51\WKN51.VXD" 0 ndis51_vxd_kept
+  ClearErrors
+  DeleteRegValue HKLM "${N51VXD}" "StaticVxD"
+  IfErrors ndis51_vxd_kept
+  DeleteRegKey /ifempty HKLM "${N51VXD}"
+  StrCpy $Ndis51VxdWritten "1"
+  ndis51_vxd_kept:
+!endif
   DeleteRegKey HKLM "${ARP}"
   StrCmp $Wdm120Held "1" 0 +4
     DeleteRegKey HKLM "${W120MARK}"
@@ -1208,6 +1267,13 @@ Section "Uninstall"
       Delete /REBOOTOK "$SYSDIR\drivers\WKN51.SYS"
       Delete /REBOOTOK "$SYSDIR\drivers\WKN51U.SYS"
     ${EndIf}
+  ${EndIf}
+  ${If} $Ndis51VxdWritten == "1"
+    Delete /REBOOTOK "$SYSDIR\WKN51\WKN51.VXD"
+    Delete /REBOOTOK "$SYSDIR\WKN51\WKN51L.SYS"
+    Delete /REBOOTOK "$SYSDIR\WKN51\WKN51M.SYS"
+    Delete /REBOOTOK "$SYSDIR\WKN51\WKD*.SYS"
+    RMDir /REBOOTOK "$SYSDIR\WKN51"
   ${EndIf}
   Delete /REBOOTOK "$INSTDIR\WKNDIS.SYS"
   Delete /REBOOTOK "$INSTDIR\NDIS\WKN51.TMP"
