@@ -37,3 +37,31 @@ A retry with 36 bytes returns the full header, with the reserved bytes
 zeroed and the byte past the reply untouched. The test passed under WSL
 with AddressSanitizer and UndefinedBehaviorSanitizer. `make -C src check`
 also exited zero under WSL.
+
+## Version 2 host checks
+
+WSL `make -C src check` exited zero. The inventory host test passed with GCC 15.2.0 under WSL, both in the
+normal build and with AddressSanitizer and UndefinedBehaviorSanitizer.
+It exercised the deployed v1 parser against the v2 host's original
+request, and the v2 client's fallback against a simulated v1 host.
+It checked that a busy v2 request stays a failure. The v2 cases covered
+a 32-byte probe, a grown header, exact buffer bounds and zeroing, bad
+disk counts and strides, human and machine disk output, two LUNs on
+one port, two controllers, and rejection of duplicate, retired,
+changed, shared and unrepresentable port associations.
+
+MSVC 6.0 rebuilt the NT and host groups with Windows 2000 DDK headers
+and NT 4.0 DDK import libraries. Open Watcom 2.0 rebuilt HOSTCTL.EXE
+under WSL. The NT export check passed all 65 image and catalog pairs,
+covering the rebuilt images and the NT kit with the USBNT catalogs
+for NT 3.1 RTM, 3.1, 3.5, 3.51 and 4.0. `make -C src imports`
+checked 55 images, including staged outputs for unchanged groups, with
+zero failures. The repository text, kits, lists and fragment checks
+passed.
+
+Task 4.10-R records the outstanding guest checks for the native
+Disk and ScsiDisk classes. Compare the whole-disk class name and
+metadata response with each D row. Check multiple LUNs, lack of an
+association on shared ports without a known origin, removal and
+port reuse. Read both HOSTCTL/WDMHOST version pairs and both waits.
+No guest was started.

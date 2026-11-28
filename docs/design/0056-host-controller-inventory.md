@@ -2,9 +2,10 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' decision on proposed design records (roadmap question 11), on the independent reviews' agreement with the record as it stands.
+**Status:** agreed under the maintainers' decision on proposed design records (roadmap question 11), on the independent reviews' agreement with version 1. Version 2 is agreed under the same decision after
+independent review of the separate request, metadata scan and revalidation.
 
-**Roadmap:** tasks 4.10 and 4.10-R, questions 567 to 569.
+**Roadmap:** tasks 4.10 and 4.10-R, questions 567 to 572.
 
 ## Sources
 
@@ -25,7 +26,7 @@ buffer, device control lengths, and the IRP I/O status block. The host's
 PnP lock uses a synchronization event and KeWaitForSingleObject with
 a relative timeout, as declared in the same header.
 
-## Interface
+## Version 1 interface
 
 Open `\\.\WDMHOST` for GENERIC_READ and send
 `WK_IOCTL_HOST_CONTROLLERS` (`0x00226430`, FILE_DEVICE_UNKNOWN,
@@ -98,7 +99,7 @@ the PDO cache without the PnP lock. The count, row fill and port
 association use the staged rows. If the staging allocation fails, the
 query returns STATUS_INSUFFICIENT_RESOURCES and zero bytes. The tree
 spin lock protects the name list while the host counts and fills port
-rows. The query asks no hardware, calls no hosted driver and writes no
+rows. The version 1 query asks no hardware, calls no hosted driver and writes no
 registry data.
 
 The name record captures the current START_DEVICE node when the node's
@@ -151,3 +152,87 @@ inventory query times out while PnP holds its lock for over one second.
   observed origin, keeping shared ports unassociated.
 - 569. Command: human output plus `/machine` TSV (Recommended), or human
   output alone. Take both.
+
+## Version 2
+
+The deployed v1 client requires Size to end at the last port row. Use
+WK_IOCTL_HOST_CONTROLLERS_V2 (0x00226434, function 0x90D, buffered,
+read access, no input) for the third array. Keep the existing request
+and v1 wire reply. The v2 reply has Version 2 and appends DiskCount
+and DiskSize to the header (40 bytes). Its controller and port rows
+keep their v1 strides and contents. The disk rows follow the port
+array, with 28-byte rows of seven 32-bit words, in this order:
+ControllerNode, StorageNode, PortNumber, PathId, TargetId, Lun and
+DiskNumber. The stable prefix and short-reply rules apply to both
+requests. A v2 client falls back to v1 on an unsupported request.
+Machine output appends DiskCount to the v2 H line and emits D rows in
+wire order. V1 output keeps its existing columns.
+
+Read the NT class disk's own address, using the canonical whole-disk
+name \Device\HarddiskN\Partition0 and IOCTL_SCSI_GET_ADDRESS. The
+NT 4.0 DDK src/storage/inc/NTDDSCSI.H and Windows 2000 DDK 5.00.2195
+ntddscsi.h declare the IOCTL and its eight-byte SCSI_ADDRESS. The documented metadata request is directed
+to a class device and returns the port, path, target and LUN. The
+same kit's ntddk.h declares IoGetDeviceObjectPointer, the IRP builder
+and IoCallDriver. Open for FILE_READ_ATTRIBUTES to avoid mounting a
+file system. The address metadata request reads the class stack's
+cached address information.
+The DDK's CONFIGURATION_INFORMATION defines DiskCount as the count of
+hard disks so far. Device type, flags and driver name use the DDK's DEVICE_OBJECT
+and DRIVER_OBJECT declarations. Verify the object's name using the
+object manager's ObQueryNameString export, which the host also uses
+for registry names. The NT export catalogs cover both new imports.
+A SCSI port or its unit objects alone can supply addresses. The
+class object's name supplies the native disk ordinal. The address contract
+is described in [IOCTL_SCSI_GET_ADDRESS](https://learn.microsoft.com/windows-hardware/drivers/ddi/ntddscsi/ni-ntddscsi-ioctl_scsi_get_address).
+
+Scan at PASSIVE_LEVEL only, up to the configuration's DiskCount
+capped at 256 ordinals, including gaps. Scan only when the host has a
+live port with an unambiguous origin and a number representable by
+SCSI_ADDRESS. Skip the scan if ScsiPortCount exceeds the address
+range. Flag 4 reports either scan limit. Hold the PnP and spin locks
+only while taking the topology snapshots. One system work item at a time owns its
+buffers and device references. The caller waits up to one second
+for this work and returns STATUS_DEVICE_BUSY on timeout. An abandoned
+worker releases its resources after its current call returns. Query
+only the native Disk or ScsiDisk base object with the exact canonical
+name, no verify-volume flag and no attached filter. The software open
+and address request need readings on the stock NT class drivers.
+Take the existing timed PnP wait to snapshot the live origin before
+and after the scan. Discard candidate rows on
+a changed origin or if a port with that number was retired, and
+suppress duplicate addresses. The original port rows describe all
+recorded ports, including shared ports with unknown ancestry. Omit
+disk rows when the class object is unavailable, the address fails
+or is incomplete, or the live controller and storage origin is
+unavailable. A disk count limit, filtered disk, unavailable name or
+class response may leave disks unreported. A port retired by WDMHOST
+is ineligible for the remainder of the boot, since a native disk
+object may retain its former address. The join uses this boot's
+current observations. A creation origin establishes controller ownership
+only for a provider known to dedicate its numbered port to that
+storage node. A provider that shares a port created during a node's
+start needs separate per-unit ownership evidence. A disk row supplies
+no persistent media identity. The
+class device may not exist for a unit that arrived after the legacy
+class driver's enumeration.
+
+Read one full and one 32-byte v2 response with multiple disks and
+controllers. Check the client and driver compatibility pairs, retry
+and capacity handling, formatting and stale/ambiguous associations
+on the host. On each target NT, compare the disk number and address
+with the class disk's own observations, including gaps, two LUNs,
+shared ports, port reuse, and arrival/removal. Record any class
+driver that refuses or forwards the address query.
+
+### Version 2 questions and answers
+
+- 570. Which transport? A separate v2 request with a third array and v1
+  fallback (Recommended), or a stride that embeds variable disk
+  data in each v1 port row. Take the separate request.
+- 571. Which source supplies the disk identity? The class name and its
+  own SCSI address joined to a live observed port (Recommended), or
+  private class extensions or inferred disk ordinals. Take the
+  class identity and require a unique live port.
+- 572. Which disks print? Human disk lines and D records in /machine
+  (Recommended), or human output alone. Take both.

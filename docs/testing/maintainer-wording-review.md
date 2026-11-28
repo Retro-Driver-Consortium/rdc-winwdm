@@ -25,7 +25,7 @@ The rule behind the list is `AGENTS.md:81`: the wizards, Info, the installers an
 | `docs/using/release-notes.md:5` | The release notes page, including the large-ping limitation on Windows 95 OSR2 and the normal APM suspend limitation on Windows 95 retail and OSR2 | "Their wording is a draft until the maintainers approve it." | the page's own line; `AGENTS.md:81`; no question is named | Approved |
 | `docs/using/wdmhost-keys.md:5` | The registry keys `WDMHOST.SYS` reads, and the level settings | "The wording is accepted as drafted (maintainers; roadmap task 4.5)." | task 4.5 (`docs/roadmap.md:159`); `docs/testing/ticks-sweep.md:9-16`, which lists `WdmLevel` and record 0006's level settings among the clauses it accepted | Accepted as drafted |
 | `docs/using/wdm-driver-host.md`, "The device tree: HOSTCTL tree" | Node command access | Eject, restart and rescan need write access to WDMHOST. Use HOSTCTL and WDMHOST from the same build. | the page's own draft marker; design record 0056 | Draft |
-| `docs/using/wdm-driver-host.md`, "Hosted PCI USB controllers" | Inventory commands and port associations | `HOSTCTL controllers` lists PCI USB controllers and recorded SCSI ports. `/machine` emits tab-separated ASCII records. | the page's own draft marker; design record 0056 | Draft |
+| `docs/using/wdm-driver-host.md`, "Hosted PCI USB controllers" | Inventory commands and disk and port associations | `HOSTCTL controllers` lists PCI USB controllers, recorded SCSI ports and associated disks when available. `/machine` emits tab-separated ASCII records. | the page's own draft marker; design record 0056 | Draft |
 
 ## 2. Installer and wizard strings
 

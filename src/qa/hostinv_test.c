@@ -13,6 +13,10 @@
 #include "../host/hcontrol.h"
 #include "hostctl_inventory.h"
 
+_Static_assert(offsetof(WK_HOST_INV_HEADER_V2, DiskCount) == 32, "v2 disk count");
+_Static_assert(offsetof(WK_HOST_INV_HEADER_V2, DiskSize) == 36, "v2 disk stride");
+_Static_assert(offsetof(WK_HOST_INV_DISK, DiskNumber) == 24, "v2 disk layout");
+_Static_assert(WK_IOCTL_HOST_CONTROLLERS_V2 == 0x00226434UL, "v2 read access");
 _Static_assert(offsetof(WK_HOST_INV_HEADER, Flags) == 28, "header layout");
 _Static_assert(offsetof(WK_HOST_INV_CONTROLLER, BaseClass) == 24, "PCI layout");
 _Static_assert(offsetof(WK_HOST_INV_CONTROLLER, State) == 40, "controller layout");
@@ -48,26 +52,26 @@ static void negotiation(void)
     const unsigned int headerSize = sizeof(output.header);
     const unsigned int grownHeaderSize = headerSize + sizeof(unsigned int);
     memset(&output, 0xa5, sizeof(output));
-    assert(WhInventoryReply(&output, 31, headerSize, 1, 1, 0, &got) == WH_INV_REPLY_SMALL);
+    assert(WhInventoryReply(&output, 31, headerSize, 0, 1, 1, 0, 0, &got) == WH_INV_REPLY_SMALL);
     assert(got == 0 && output.bytes[0] == 0xa5);
-    assert(WhInventoryReply(NULL, 32, headerSize, 1, 1, 0, &got) == WH_INV_REPLY_INVALID && !got);
-    assert(WhInventoryReply(&output, 32, headerSize,
-                            WK_HOST_INV_UNKNOWN, 0, 0, &got) == WH_INV_REPLY_INVALID && !got);
-    assert(WhInventoryReply(&output, 32, headerSize,
-                            0, WK_HOST_INV_UNKNOWN, 0, &got) == WH_INV_REPLY_INVALID && !got);
-    assert(WhInventoryReply(&output, 103, headerSize,
-                            1, 1, WK_HOST_INV_PCI_OVERFLOW, &got) == WH_INV_REPLY_HEADER);
+    assert(WhInventoryReply(NULL, 32, headerSize, 0, 1, 1, 0, 0, &got) == WH_INV_REPLY_INVALID && !got);
+    assert(WhInventoryReply(&output, 32, headerSize, 0,
+                            WK_HOST_INV_UNKNOWN, 0, 0, 0, &got) == WH_INV_REPLY_INVALID && !got);
+    assert(WhInventoryReply(&output, 32, headerSize, 0,
+                            0, WK_HOST_INV_UNKNOWN, 0, 0, &got) == WH_INV_REPLY_INVALID && !got);
+    assert(WhInventoryReply(&output, 103, headerSize, 0,
+                            1, 1, WK_HOST_INV_PCI_OVERFLOW, 0, &got) == WH_INV_REPLY_HEADER);
     assert(got == 32 && output.header.Size == 104 && output.header.Flags == WK_HOST_INV_PCI_OVERFLOW);
     assert(hcInventoryCheck(&output.header, got, 103) == HC_INV_RETRY);
     assert(hcInventoryCheck(&output.header, got, 104) == HC_INV_BAD);
     for (i = got; i < sizeof(output.bytes); ++i) assert(output.bytes[i] == 0xa5);
-    assert(WhInventoryReply(&output, 104, headerSize, 1, 1, 0, &got) == WH_INV_REPLY_FULL);
+    assert(WhInventoryReply(&output, 104, headerSize, 0, 1, 1, 0, 0, &got) == WH_INV_REPLY_FULL);
     assert(got == 104 && hcInventoryCheck(&output.header, got, 104) == HC_INV_FULL);
     for (i = sizeof(output.header); i < got; ++i) assert(output.bytes[i] == 0);
     for (; i < sizeof(output.bytes); ++i) assert(output.bytes[i] == 0xa5);
     assert(hcInventoryCheck(&output.header, 104, 103) == HC_INV_BAD);
     assert(hcInventoryCheck(&output.header, 100, 104) == HC_INV_BAD);
-    output.header.Version = 2;
+    output.header.Version = 3;
     assert(hcInventoryCheck(&output.header, got, 104) == HC_INV_BAD);
     output.header.Version = 1;
     output.header.ControllerSize = 43;
@@ -77,19 +81,19 @@ static void negotiation(void)
     output.header.ControllerSize = 44;
     output.header.PortCount = WK_HOST_INV_UNKNOWN;
     assert(hcInventoryCheck(&output.header, got, 104) == HC_INV_BAD);
-    assert(WhInventoryReply(&output, 32, headerSize, 0, 0, 0, &got) == WH_INV_REPLY_FULL);
+    assert(WhInventoryReply(&output, 32, headerSize, 0, 0, 0, 0, 0, &got) == WH_INV_REPLY_FULL);
     assert(got == 32 && hcInventoryCheck(&output.header, got, 32) == HC_INV_FULL);
 
     /* A client with only the stable prefix can probe a grown header. */
     memset(&output, 0xa5, sizeof(output));
-    assert(WhInventoryReply(&output, WK_HOST_INV_PREFIX_SIZE, grownHeaderSize,
-                            0, 0, 0, &got) == WH_INV_REPLY_HEADER);
+    assert(WhInventoryReply(&output, WK_HOST_INV_PREFIX_SIZE, grownHeaderSize, 0,
+                            0, 0, 0, 0, &got) == WH_INV_REPLY_HEADER);
     assert(got == WK_HOST_INV_PREFIX_SIZE && output.header.Size == grownHeaderSize &&
            output.header.HeaderSize == grownHeaderSize);
     assert(hcInventoryCheck(&output.header, got, WK_HOST_INV_PREFIX_SIZE) == HC_INV_RETRY);
     for (i = got; i < sizeof(output.bytes); ++i) assert(output.bytes[i] == 0xa5);
-    assert(WhInventoryReply(&output, grownHeaderSize, grownHeaderSize,
-                            0, 0, 0, &got) == WH_INV_REPLY_FULL);
+    assert(WhInventoryReply(&output, grownHeaderSize, grownHeaderSize, 0,
+                            0, 0, 0, 0, &got) == WH_INV_REPLY_FULL);
     assert(got == grownHeaderSize && hcInventoryCheck(&output.header, got, got) == HC_INV_FULL);
     for (i = headerSize; i < got; ++i) assert(output.bytes[i] == 0);
     assert(output.bytes[got] == 0xa5);
@@ -180,12 +184,161 @@ static void format(void)
     free(text);
 }
 
+/* The deployed v1 parser, which expects the reply to end at the port array. */
+static int oldInventoryCheck(const WK_HOST_INV_HEADER *h, unsigned int received, unsigned int capacity)
+{
+    unsigned int rest;
+    if (received < 32 || received > capacity || h->Version != 1 ||
+        h->HeaderSize < 32 || h->ControllerSize < 44 || h->PortSize < 28 ||
+        ((h->HeaderSize | h->ControllerSize | h->PortSize) & 3) || h->Size < h->HeaderSize)
+        return HC_INV_BAD;
+    rest = h->Size - h->HeaderSize;
+    if (h->ControllerCount > rest / h->ControllerSize) return HC_INV_BAD;
+    rest -= h->ControllerCount * h->ControllerSize;
+    if (rest % h->PortSize || rest / h->PortSize != h->PortCount) return HC_INV_BAD;
+    if (received == h->Size) return HC_INV_FULL;
+    if (h->Size > capacity && received == 32) return HC_INV_RETRY;
+    return HC_INV_BAD;
+}
+
+struct endpoint {
+    unsigned long V2Error;
+    unsigned int V1Calls, V2Calls;
+};
+
+static unsigned long endpointQuery(void *context, unsigned long code, void *buffer,
+    unsigned long capacity, unsigned long *received)
+{
+    struct endpoint *endpoint = context;
+    unsigned int got;
+    int v2 = code == WK_IOCTL_HOST_CONTROLLERS_V2;
+    if (v2) {
+        ++endpoint->V2Calls;
+        if (endpoint->V2Error) return endpoint->V2Error;
+    } else {
+        assert(code == WK_IOCTL_HOST_CONTROLLERS);
+        ++endpoint->V1Calls;
+    }
+    assert(WhInventoryReply(buffer, capacity, v2 ? 40 : 32, v2, 1, 1, 0,
+        v2 ? 2 : 0, &got) >= WH_INV_REPLY_HEADER);
+    *received = got;
+    return 0;
+}
+
+static void compatibility(void)
+{
+    union {
+        WK_HOST_INV_HEADER_V2 Header;
+        unsigned char Buffer[192];
+    } reply;
+    struct endpoint newHost = {0}, oldHost = {HC_INV_INVALID_FUNCTION, 0, 0};
+    struct endpoint busyHost = {170, 0, 0};
+    unsigned long got, code = WK_IOCTL_HOST_CONTROLLERS_V2;
+
+    /* A v1 HOSTCTL uses the old request and its unchanged parser. */
+    assert(!endpointQuery(&newHost, WK_IOCTL_HOST_CONTROLLERS, &reply, 32, &got));
+    assert(oldInventoryCheck(&reply.Header.Prefix, got, 32) == HC_INV_RETRY);
+    assert(!endpointQuery(&newHost, WK_IOCTL_HOST_CONTROLLERS, &reply, reply.Header.Prefix.Size, &got));
+    assert(oldInventoryCheck(&reply.Header.Prefix, got, got) == HC_INV_FULL);
+    assert(newHost.V1Calls == 2 && newHost.V2Calls == 0);
+    assert(!hcInventoryQuery(endpointQuery, &newHost, &code, &reply, 40, &got));
+    assert(hcInventoryCheck(&reply.Header.Prefix, got, 40) == HC_INV_RETRY);
+    assert(oldInventoryCheck(&reply.Header.Prefix, got, 40) == HC_INV_BAD);
+    assert(!hcInventoryQuery(endpointQuery, &newHost, &code, &reply, reply.Header.Prefix.Size, &got));
+    assert(got == 168 && hcInventoryCheck(&reply.Header.Prefix, got, got) == HC_INV_FULL);
+
+    /* The new HOSTCTL falls back once, then retries the v1 request. */
+    assert(!hcInventoryQuery(endpointQuery, &oldHost, &code, &reply, 40, &got));
+    assert(code == WK_IOCTL_HOST_CONTROLLERS && hcInventoryCheck(&reply.Header.Prefix, got, 40) == HC_INV_RETRY);
+    assert(!hcInventoryQuery(endpointQuery, &oldHost, &code, &reply, reply.Header.Prefix.Size, &got));
+    assert(hcInventoryCheck(&reply.Header.Prefix, got, got) == HC_INV_FULL);
+    assert(oldHost.V1Calls == 2 && oldHost.V2Calls == 1);
+    code = WK_IOCTL_HOST_CONTROLLERS_V2;
+    assert(hcInventoryQuery(endpointQuery, &busyHost, &code, &reply, 40, &got) == 170);
+    assert(code == WK_IOCTL_HOST_CONTROLLERS_V2 && busyHost.V1Calls == 0 && busyHost.V2Calls == 1);
+}
+
+static void disks(void)
+{
+    WH_INV_ORIGIN before[WH_INV_ADDRESS_PORTS] = {0}, after[WH_INV_ADDRESS_PORTS] = {0};
+    WK_HOST_INV_DISK disks[] = {
+        {0, 0, 5, 0, 2, 0, 3}, {0, 0, 5, 0, 2, 1, 8}, {0, 0, 7, 1, 0, 0, 9},
+        {0, 0, 6, 0, 0, 0, 10}, {0, 0, 8, 0, 0, 0, 11}, {0, 0, 9, 0, 0, 0, 12},
+        {0, 0, 10, 0, 0, 0, 13}, {0, 0, 10, 0, 0, 0, 14}, {0, 0, 256, 0, 0, 0, 15}
+    };
+    union {
+        WK_HOST_INV_HEADER_V2 Header;
+        unsigned char Buffer[128];
+    } reply;
+    unsigned int got, i, count;
+    FILE *out;
+    char *text = NULL;
+    size_t length = 0;
+
+    WhInventoryOrigin(&before[5], 1, 2);
+    WhInventoryOrigin(&before[6], WK_HOST_INV_UNKNOWN, WK_HOST_INV_UNKNOWN);
+    WhInventoryOrigin(&before[7], 15, 20);
+    WhInventoryOrigin(&before[8], 1, 2);
+    WhInventoryOrigin(&before[9], 1, 2);
+    WhInventoryOrigin(&before[10], 1, 2);
+    memcpy(after, before, sizeof(after));
+    after[8].Count = 0;                    /* removed or retired */
+    WhInventoryOrigin(&after[9], 1, 2);    /* ambiguous */
+    count = WhInventoryUniqueDisks(disks, sizeof(disks) / sizeof(disks[0]));
+    assert(count == 7);
+    count = WhInventoryBindDisks(disks, count, before, after);
+    assert(count == 3);
+    assert(disks[0].DiskNumber == 3 && disks[0].ControllerNode == 1 && disks[0].StorageNode == 2);
+    assert(disks[1].DiskNumber == 8 && disks[1].Lun == 1);
+    assert(disks[2].DiskNumber == 9 && disks[2].ControllerNode == 15 && disks[2].StorageNode == 20);
+    after[5].StorageNode = 3;
+    assert(WhInventoryBindDisks(disks, count, before, after) == 1);
+    assert(disks[0].DiskNumber == 9);
+    assert(!WhInventoryBindDisks(disks, WH_INV_DISK_MAX + 1, before, after));
+
+    memset(&reply, 0xa5, sizeof(reply));
+    assert(WhInventoryReply(&reply, 31, 40, 1, 0, 0, 0, 1, &got) == WH_INV_REPLY_SMALL && !got);
+    assert(WhInventoryReply(&reply, 32, 40, 1, 0, 0, 0, 1, &got) == WH_INV_REPLY_HEADER);
+    assert(got == 32 && hcInventoryCheck(&reply.Header.Prefix, got, 32) == HC_INV_RETRY);
+    assert(WhInventoryReply(&reply, 40, 44, 1, 0, 0, 0, 1, &got) == WH_INV_REPLY_HEADER);
+    assert(got == 32 && hcInventoryCheck(&reply.Header.Prefix, got, 40) == HC_INV_RETRY);
+    for (i = got; i < sizeof(reply.Buffer); ++i) assert(reply.Buffer[i] == 0xa5);
+    assert(WhInventoryReply(&reply, 72, 44, 1, 0, 0, 0, 1, &got) == WH_INV_REPLY_FULL);
+    assert(got == 72 && reply.Header.DiskCount == 1 && reply.Header.DiskSize == 28);
+    for (i = sizeof(reply.Header); i < got; ++i) assert(reply.Buffer[i] == 0);
+    assert(reply.Buffer[got] == 0xa5);
+    assert(hcInventoryCheck(&reply.Header.Prefix, got, got) == HC_INV_FULL);
+    memcpy(reply.Buffer + 44, &disks[0], sizeof(disks[0]));
+    out = open_memstream(&text, &length);
+    assert(out && hcInventoryPrint(out, &reply.Header.Prefix, 1));
+    assert(!fclose(out) && !strcmp(text, "H\t2\t0\t0\t0\t1\nD\t15\t20\t7\t1\t0\t0\t9\n"));
+    free(text);
+    text = NULL;
+    out = open_memstream(&text, &length);
+    assert(out && hcInventoryPrint(out, &reply.Header.Prefix, 0));
+    assert(!fclose(out) && strstr(text, "\\Device\\Harddisk9: SCSI port 7, path 1, target 0, LUN 0"));
+    free(text);
+
+    reply.Header.DiskCount = 2;
+    assert(hcInventoryCheck(&reply.Header.Prefix, got, got) == HC_INV_BAD);
+    reply.Header.DiskCount = 1;
+    reply.Header.DiskSize = 0;
+    assert(hcInventoryCheck(&reply.Header.Prefix, got, got) == HC_INV_BAD);
+    reply.Header.DiskSize = 29;
+    assert(hcInventoryCheck(&reply.Header.Prefix, got, got) == HC_INV_BAD);
+    assert(WhInventoryReply(&reply, 40, 40, 1, 0, 0, 0, WK_HOST_INV_UNKNOWN, &got) == WH_INV_REPLY_INVALID);
+    assert(WhInventoryReply(&reply, 40, 40, 1, 0, 0, 0, 0, &got) == WH_INV_REPLY_FULL);
+    assert(got == 40 && hcInventoryCheck(&reply.Header.Prefix, got, got) == HC_INV_FULL);
+}
+
 int main(void)
 {
     names();
     negotiation();
     capture();
     format();
+    compatibility();
+    disks();
     puts("WDMHOST controller inventory checks passed");
     return 0;
 }

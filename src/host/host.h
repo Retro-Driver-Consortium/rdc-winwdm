@@ -282,7 +282,7 @@ NTSTATUS WhSendPnpTimed(PDEVICE_OBJECT top, UCHAR minor, PVOID arg1, PVOID arg2,
 NTSTATUS WhCallSync(PDEVICE_OBJECT device, PIRP irp);
 BOOLEAN WhPciInventoryAt(ULONG index, ULONG *location, const UCHAR **config);
 BOOLEAN WhPciInventoryOverflow(void);
-NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written);
+NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written, BOOLEAN disks);
 ULONG WhPciRead(WH_PDO *pdo, PVOID buffer, ULONG offset, ULONG length);
 ULONG WhPciWrite(WH_PDO *pdo, PVOID buffer, ULONG offset, ULONG length);
 NTSTATUS NTAPI WhIoGetDeviceProperty(PDEVICE_OBJECT device, DEVICE_REGISTRY_PROPERTY property,

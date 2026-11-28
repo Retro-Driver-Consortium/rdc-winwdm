@@ -22,7 +22,8 @@ typedef char WhNodeCodesHold[(
     WH_IOCTL_RESTART == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x906, METHOD_BUFFERED, FILE_WRITE_ACCESS) &&
     WH_IOCTL_RESCAN == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x907, METHOD_BUFFERED, FILE_WRITE_ACCESS)) ? 1 : -1];
 typedef char WhInventoryCodeHolds[(WK_IOCTL_HOST_CONTROLLERS ==
-    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90C, METHOD_BUFFERED, FILE_READ_ACCESS)) ? 1 : -1];
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90C, METHOD_BUFFERED, FILE_READ_ACCESS) &&
+    WK_IOCTL_HOST_CONTROLLERS_V2 == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90D, METHOD_BUFFERED, FILE_READ_ACCESS)) ? 1 : -1];
 /* wk_boot.h writes its two codes out; held here to CTL_CODE. */
 typedef char WhBootCodesHold[(WK_BOOT_IOCTL_IMAGE == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90A, METHOD_NEITHER, FILE_ANY_ACCESS) &&
                               WK_BOOT_IOCTL_HOST == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90B, METHOD_BUFFERED, FILE_ANY_ACCESS)) ? 1 : -1];
@@ -184,10 +185,12 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
             irp->IoStatus.Information = WhLevelText(irp->AssociatedIrp.SystemBuffer, out);
             break;
         case WK_IOCTL_HOST_CONTROLLERS:
+        case WK_IOCTL_HOST_CONTROLLERS_V2:
             if (s->Parameters.DeviceIoControl.InputBufferLength)
                 status = STATUS_INVALID_PARAMETER;
             else
-                status = WhControllerInventory(irp->AssociatedIrp.SystemBuffer, out, &irp->IoStatus.Information);
+                status = WhControllerInventory(irp->AssociatedIrp.SystemBuffer, out, &irp->IoStatus.Information,
+                    (BOOLEAN)(s->Parameters.DeviceIoControl.IoControlCode == WK_IOCTL_HOST_CONTROLLERS_V2));
             break;
         default:
             status = STATUS_INVALID_DEVICE_REQUEST;
