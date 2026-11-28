@@ -748,15 +748,57 @@ int main(void)
         WkSchedPass();
         CHECK(zeroedStatus == STATUS_SUCCESS);
         CHECK(zeroed.Header.WaitListHead.Flink == &zeroed.Header.WaitListHead);
+        /* Flink NULL, Blink set: refused by a set and by a wait. */
         memset(&zeroed, 0, sizeof(zeroed));
         zeroed.Header.WaitListHead.Blink = &zeroed.Header.WaitListHead;
         WvKeSetEvent(&zeroed, 0, FALSE);
         CHECK(zeroed.Header.WaitListHead.Flink == NULL && zeroed.Header.WaitListHead.Blink == &zeroed.Header.WaitListHead);
+        zeroed.Header.SignalState = 0;
+        zeroedStatus = STATUS_PENDING;
+        WkSchedCreateThread(zeroedWaiter, NULL, NULL);
+        WkSchedPass();
+        CHECK(zeroedStatus == STATUS_INVALID_PARAMETER);
+        CHECK(zeroed.Header.WaitListHead.Flink == NULL && zeroed.Header.WaitListHead.Blink == &zeroed.Header.WaitListHead);
+        /* Flink set, Blink NULL: the same, and the empty-looking head too. */
+        memset(&zeroed, 0, sizeof(zeroed));
+        zeroed.Header.WaitListHead.Flink = &zeroed.Header.WaitListHead;
+        WvKeSetEvent(&zeroed, 0, FALSE);
+        CHECK(zeroed.Header.WaitListHead.Flink == &zeroed.Header.WaitListHead && zeroed.Header.WaitListHead.Blink == NULL);
+        zeroed.Header.SignalState = 0;
+        zeroedStatus = STATUS_PENDING;
+        WkSchedCreateThread(zeroedWaiter, NULL, NULL);
+        WkSchedPass();
+        CHECK(zeroedStatus == STATUS_INVALID_PARAMETER);
+        CHECK(zeroed.Header.WaitListHead.Flink == &zeroed.Header.WaitListHead && zeroed.Header.WaitListHead.Blink == NULL);
+        /* A foreign entry: not woken from, not waited behind. */
         memset(foreign, 0, sizeof(foreign));
         memset(&zeroed, 0, sizeof(zeroed));
         zeroed.Header.WaitListHead.Flink = zeroed.Header.WaitListHead.Blink = &foreign[0];
         WvKeSetEvent(&zeroed, 0, FALSE);
-        CHECK(zeroed.Header.WaitListHead.Flink == &foreign[0]);
+        CHECK(zeroed.Header.WaitListHead.Flink == &foreign[0] && zeroed.Header.WaitListHead.Blink == &foreign[0]);
+        zeroed.Header.SignalState = 0;
+        zeroedStatus = STATUS_PENDING;
+        WkSchedCreateThread(zeroedWaiter, NULL, NULL);
+        WkSchedPass();
+        CHECK(zeroedStatus == STATUS_INVALID_PARAMETER);
+        CHECK(zeroed.Header.WaitListHead.Flink == &foreign[0] && zeroed.Header.WaitListHead.Blink == &foreign[0]);
+        /* A queued waiter, then the head loses Blink: the set wakes nobody. */
+        memset(&zeroed, 0, sizeof(zeroed));
+        zeroedStatus = STATUS_PENDING;
+        WkSchedCreateThread(zeroedWaiter, NULL, NULL);
+        WkSchedPass();
+        CHECK(zeroedStatus == STATUS_PENDING);
+        {
+            PLIST_ENTRY keep = zeroed.Header.WaitListHead.Blink;
+            zeroed.Header.WaitListHead.Blink = NULL;
+            WvKeSetEvent(&zeroed, 0, FALSE);
+            WkSchedPass();
+            CHECK(zeroedStatus == STATUS_PENDING && zeroed.Header.WaitListHead.Blink == NULL);
+            zeroed.Header.WaitListHead.Blink = keep;
+            WvKeSetEvent(&zeroed, 0, FALSE);
+            WkSchedPass();
+            CHECK(zeroedStatus == STATUS_SUCCESS);
+        }
     }
 
     CHECK(blocksOut == 0);

@@ -6,7 +6,12 @@ These are offline readings of QEMU artifacts for tasks 3.3-R and 4.3-R.
 The vendor test inputs are FTDIBUS.INF, ftserial.sys (SHA-256
 `34fb8339a3a460c8ed80903de77c3b4c894a46e4fe293bc3269325c6c5c32451`)
 and the upper filter ftsenum.sys. The INF binds the pair to USB VID 0403,
-PID 6001. No guest was started for this diagnosis.
+PID 6001. No guest was started for the offline readings below; the
+later passages that cite the legs `rel1r-3.3r-{osr2,rtm}-uhci-ftdi-r8` (guest
+runs of the diagnostic image built from commit a0e99f4 of the branch
+`wt/rel1r-ftdi`, WINWDM.386 SHA-256
+`66d7cbfac8b5538450739a575959da9ed134a159157adb7266c151060d39411b`) rest on
+those runs.
 
 ## Windows 95 retail and OSR2
 
@@ -28,7 +33,7 @@ It follows the call at 0x6b3e from `signalObject` to `trySatisfy` in
 wait list of the signalled object had both links NULL, so the wake read
 address 0 as a wait block (the r8 legs, with a diagnostic image, logged the
 object: header 0 1 0 0, entry words equal to that table). The object is an
-event in zeroed memory that ftserial.sys never initialised; which one is not
+event in zeroed memory that ftserial.sys did not initialise (inferred); which one is not
 identified. Design record 0052 makes WINWDM tolerate it; that change is
 host-tested only, and no guest has read it (3.3-R stays open). The logs
 cited are under `runs/box/` of the readings machine and are not in this

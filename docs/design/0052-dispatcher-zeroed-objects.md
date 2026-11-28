@@ -15,7 +15,8 @@ of the signalled object had both links NULL, the wake took address 0 for a
 wait block and read the real-mode vector table as a thread pointer. A
 diagnostic image logged the object (header words 0, 1, 0, 0 after the
 signal; entry words equal to the vector table). The object is therefore an
-event in memory that was zeroed and never passed to `KeInitializeEvent`.
+event in memory that was zeroed and was not initialised (an inference: an event
+initialised and then zeroed would look the same).
 What the Windows 98 kernel does with such an object is not read here
 (record 0041: `NTKERN.VXD`'s `KeSetEvent` is not read), so this record
 chooses WINWDM's behaviour and claims nothing of that system's. Which event
@@ -33,11 +34,15 @@ of the driver it is, is not identified.
 
 ## What is not accepted
 
-- A list with one link NULL, or whose first entry is not a wait block of
-  the object (its `Object` field differs): nothing is woken, the list is
-  left as it is, and one line says so. Waiters are never dropped.
+- A list that cannot be used: one link NULL (either one), or an end that is
+  not the head and not a wait block of the object (its `Object` field
+  differs). A signal wakes nothing from it and a wait on it is refused with
+  STATUS_INVALID_PARAMETER before any block is queued; in both the list is
+  left as it is and one line is logged. Waiters are never dropped.
 - Zeroed semaphores (Limit 0: every release is refused) and mutexes (no
-  owner: every release is refused): not tolerated, as before.
+  owner: every release is refused): not tolerated, as before. A zeroed
+  fast mutex (Count 0) makes ExAcquireFastMutex queue on its zeroed event,
+  which nothing sets, so the acquire waits; not tolerated either.
 - A wait outside a WINWDM thread (`waitOutsideThread`) never queues and is
   unchanged.
 

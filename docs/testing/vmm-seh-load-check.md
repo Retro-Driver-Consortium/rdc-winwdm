@@ -6,7 +6,7 @@ What was read for design record 0007, section 3, and its section 4, step 1. Capt
 
 ## 1. Host tests
 
-`make check` in `src` passed under WSL 2, `vmm_seh_test` with 73 checks and `vmm_pnplife_test` with 281 (260 before) among them. The check run over 724 native i386 driver files (record 0007, section 2): 154 with a store, the 154 that import a handler's name; no other.
+`make check` in `src` passed under WSL 2, `vmm_seh_test` with 73 checks (later extended, see the note at the end) and `vmm_pnplife_test` with 281 (260 before) among them. The check run over 724 native i386 driver files (record 0007, section 2): 154 with a store, the 154 that import a handler's name; no other.
 
 ## 2. Windows 95 OSR2
 
@@ -129,3 +129,11 @@ The test builds' load through `LOADTEST.EXE` (`WK_IOCTL_LOAD`, `WK_KIT_LOAD` bui
 ## 12. Not read
 
 Steps 7 and 8 on Windows 95 OSR2, only on OSR2.1 (sections 10 and 11); Windows 95's first release; any machine; a SafeSEH table on a guest (a host test alone); stage 1's loader with such an image on a guest; VMM services other than the six of section 3; a handler of another VxD's while an interrupt is taken with another selector in FS.
+
+Note on the fault-stack dump (task 3.3-R, record 0007 step 7). The fatal
+line is followed by up to sixteen words of the stack
+(`WkSehFaultStackWords`, `WINWDM: fault stack +offset value`), read only
+within the page at ESP and below the stack's known base. `vmm_seh_test`
+holds six checks of the bound (page end, base 0, base at or below ESP, the
+sixteen-word cap). This is host-tested only; no guest has read the dump
+since it was added.
