@@ -135,8 +135,8 @@ that share a packed block are counted at each File entry.
 |---|---:|
 | Standalone WPA | 6 of 6 |
 | DESKTOP plain | 250 of 250 |
-| DESKTOP with NDIS | 281 of 281 |
-| DESKTOP with NDIS and WPA | 283 of 283 |
+| DESKTOP with NDIS | 281 of 281 (before the 9x per-driver loader and HOSTCTL were packed) |
+| DESKTOP with NDIS and WPA | 283 of 283 (before those additions; see section 9) |
 
 The legacy target payloads here are W100, W105, W110 and W120. The installed
 name is WINWDM.SYS or WINWDM.386 according to the backend. The earlier
