@@ -103,7 +103,7 @@ python tests/test-check-nsis.py
 - Not read: any run of the installer or the uninstaller in a guest; the components page as shown and the NDIS box's off-by-default state; `/NDIS`; the NDIS section's branches for NT and Windows 95 and its messages; `.onInstFailed` and the rollback; the uninstaller; what the systems' network setup does with the INFs.
 - The WPA supplicant component (task 6.9) has since been added. Section 6 describes its current host check; it was not part of the two earlier builds above.
 
-## 6. WPA component: current host check
+## 6. Earlier WPA component host check
 
 The check now builds `wpasetup.nsi` first and reads it back, then builds
 the desktop installer plain, with `/DWITH_NDIS`, and with both
@@ -119,3 +119,24 @@ The installer self-tests use a stub compiler. NSIS compiles were not run:
 `check_nsis.py --dummy` reported `makensis is not installed or not on PATH`
 for all four variants. No installer or uninstaller was read in a guest;
 record 0036 R10 still owes that reading.
+
+## 7. Reported-level installer payloads
+
+On the Windows build host, make nsis-check ran with Windows makensis from
+the package's built inputs. Each File entry below was read back from the
+installer and matched its build input by size and SHA-256. Repeat entries
+that share a packed block are counted at each File entry.
+
+| Build | Matched File entries |
+|---|---:|
+| Standalone WPA | 6 of 6 |
+| DESKTOP plain | 250 of 250 |
+| DESKTOP with NDIS | 281 of 281 |
+| DESKTOP with NDIS and WPA | 283 of 283 |
+
+The legacy target payloads here are W100, W105, W110 and W120. The installed
+name is WINWDM.SYS or WINWDM.386 according to the backend. The earlier
+counts and source images in section 3 belong to that earlier installer.
+The combined build's hash check includes WPADET.EXE. The stock Windows
+compiler was used for this compile and payload reading. Guest install
+and removal remain to be read.

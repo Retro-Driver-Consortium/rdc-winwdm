@@ -18,6 +18,11 @@
     "NDIS98FE": ["greyed", "pending NDIS 5.0 readings"],
     "NDIS51": ["greyed", "pending NDIS 5.1 completion"]
   },
+  "gate_requirements": {
+    "WDM98": "Read the WKW120 supplement on FE, SE and Me (questions 502/503). Setup already selects WKW120 when offered.",
+    "NDIS98FE": "Supply an FE provider without the SE VxD's NdisMRegisterDevice dependency, read FE registration and missing imports (0044, task 6.10-R), and stage, install and remove that payload in the WIN98 branch of SecNdis. Setup currently refuses that branch.",
+    "NDIS51": "Complete WKN51 reporting in the 98 SE/Me VxD libraries and the 2000 loader. Have them read a WKN51-owned setting, and write 0x501 for 5.1 or 0x500 for 5.0 in Setup with rollback and removal. Read both choices and verify the native report is unchanged."
+  },
   "systems": {
     "WIN95":   ["",     "3.1",  "1.00", "5.1", "OAAA",  "OO"],
     "WIN95R2": ["",     "4.0",  "1.00", "5.1", "OAAA",  "OO"],

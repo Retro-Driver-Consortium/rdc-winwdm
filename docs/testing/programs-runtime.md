@@ -67,3 +67,15 @@ The other guest readings. The readings task 0.10 asks for (design record 0023, s
 ## 9. The windowed start-up's command tail (design record 0023, section 11)
 
 `build/rt_test` built as `make check` builds it (the host's C compiler, 32-bit, under WSL 2) and run from a scratch folder: 75 checks, 0 failures, the 67 of section 5 and eight of `WkCmdTail`. `make check` in `src`: exit 0, its `rt_test` line "rt_test: 75 checks, 0 failures". Three altered copies of `rtargs.c`, each built into the same test and run the same way, each failed it: `WkCmdTail` with the old rule of `rtstart.c` (the name ended at the first closing quote), 2 failures of 75, exit 2 (a name with a quoted part first, and one with a quoted part in the middle); the name ended at the first blank with no quotes read, 4 failures, exit 4; the blanks after the name kept, 5 failures, exit 5. Host-only; the windowed programs are not rebuilt with Open Watcom in this change and not read in a guest.
+
+## 10. Reported-level Setup probes
+
+For task 0.10-R, PMCHECK exercises the NT3 radio page. The cycle checks the
+four WDM labels and the WDM 1.10 default, enables the approximate opt-in for
+1.20, and compares the installed image and runs the live PCI check for each
+selection. The older six-target reading above records the earlier wizard.
+
+WIN3 returns in release 2 (maintainers: "WIN3 returns in release 2"). Release
+1 package removal is handled separately. The fixed WDM 1.00 wizard goes directly to Install. W16CHECK uses /install=1.00
+and /check=1.00 for the install and post-restart probes. These updated guest
+probes still await guest readings.

@@ -193,4 +193,4 @@ Without the option, every system as records 0006, 0039, 0040 and 0041 have it: n
 
 ### Question 565 and the Windows 95 ceilings
 
-The installer decision (user decision, 11-28) follows this record where question 53's older 1.00 policy differs. Setup defaults to WDM 1.00. With the explicit approximate opt-in it offers WDM 1.05, 1.10 and 1.20 with a warning. The opt-in enables the approximate services, and WdmMaxLevel sets the reported ceiling independently. See record 0006, section 13.
+The installer decision (maintainers) follows this record where question 53's older 1.00 policy differs. Setup defaults to WDM 1.00. With the explicit approximate opt-in it offers WDM 1.05, 1.10 and 1.20 with a warning. The opt-in enables the approximate services, and WdmMaxLevel sets the reported ceiling independently. See record 0006, section 13.

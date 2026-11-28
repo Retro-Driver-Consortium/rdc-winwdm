@@ -10,7 +10,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 # Flip a gate's state in levels.json from greyed to offered after its
-# readings/completion, update its reason, then rerun this script.
+# provider and installer work listed under gate_requirements and its
+# readings/completion. Update the reason, then rerun this script.
 # Rows: native WDM/NDIS, WDM/NDIS defaults, WDM/NDIS states in label order.
 # O = offered, A = approximate, G = greyed. W/F/N refer to the three gates.
 GATES = {"W": ("WDM98", "A"), "F": ("NDIS98FE", "O"), "N": ("NDIS51", "O")}
