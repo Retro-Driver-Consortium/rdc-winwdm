@@ -28,7 +28,8 @@ VOID WkPlatRequestPass(VOID) { ++passRequests; }
 VOID WkPlatArmTimer(ULONG ms) { armedMs = ms; }
 ULONG WkPlatDisable(VOID) { ULONG t = (ULONG)masked; masked = 1; ++maskDepth; return t; }
 VOID WkPlatRestore(ULONG t) { masked = (int)t; }
-VOID WkPlatDebug(PCSTR text) { (void)text; }
+static int debugLines;
+VOID WkPlatDebug(PCSTR text) { (void)text; ++debugLines; }
 
 typedef struct { ucontext_t uc; void *stack; } CONTEXT_;
 static long contextsOut;
@@ -718,6 +719,22 @@ int main(void)
         CHECK(stackSeen == 9);
         WkSchedDestroyThread(3);
         CHECK(contextsOut == before);
+    }
+
+    /* An object whose wait list holds what is no wait block of it (its
+     * memory reused, never initialised): reported and emptied, the set
+     * answered, no fault on a thread pointer that is none. */
+    {
+        KEVENT junk;
+        ULONG notBlock[8] = { 0xc90f9eUL, 0, 0x8cc0016UL, 0, 0, 0, 0, 0 };
+        int lines = debugLines;
+        WvKeInitializeEvent(&junk, NotificationEvent, FALSE);
+        junk.Header.WaitListHead.Flink = junk.Header.WaitListHead.Blink = (PLIST_ENTRY)notBlock;
+        CHECK(WvKeSetEvent(&junk, 0, FALSE) == 0);
+        CHECK(debugLines == lines + 2);
+        CHECK(junk.Header.WaitListHead.Flink == &junk.Header.WaitListHead);
+        CHECK(WvKeSetEvent(&junk, 0, FALSE) == 1);
+        CHECK(debugLines == lines + 2);
     }
 
     CHECK(blocksOut == 0);
