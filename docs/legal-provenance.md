@@ -143,6 +143,30 @@ Roadmap task 5.3: `STREAM.SYS`, the stream class as a library (design record 003
 - **usb-wdm-free**, https://github.com/yeokm1/usb-wdm-free, commit `8f8ad83c33aa0f3f916b4b37bfa3caf1bdbee30b`, its `LICENSE` the text of the GNU General Public License version 2: the import tables of its images and the sources of `src/video/uvc98` named in record 0033, section 2, read for how its minidrivers use the class; nothing of it is adapted.
 - **ReactOS 0.4.16**, the version and commit of "ReactOS 0.4.16: files that may be adapted", above: its `drivers/wdm/audio/legacy/stream`, whose files say "COPYRIGHT: See COPYING in the top level directory", stays reading only; only its `stream.spec` (the exported names and their conventions) was read, and nothing of it is adapted.
 
+The remaining stream guest readings stage the following read-only inputs outside the tree.
+The first two come from the usb-wdm-free commit above. Extract each with
+git show COMMIT:PATH and check its SHA-256 before putting it on the test rig.
+The two WINUSB binaries come from bin/NT in the maintainer-supplied WINUSB
+1.4-pre archive identified above. Its src/nt/tools/usbinst.c, SHA-256
+`ba24c17f255c4e9f4f0f7b85c798c26fb852c83eb627debd07ff3310c0fee4f4`,
+defines the rig's USBINST /install /keepi8042 /nomon /nogroup invocation.
+The switches install the driver, keep PS/2 support, omit USB monitor
+startup and omit the program group, respectively. Its src/nt/src/winusbcli.h, SHA-256
+bc8806707f0a4c5d3967d709e3eed41855565ecb215b671e5d3460d8d2d9f415,
+declares client interface version 4 and SubmitIso.
+
+| Test input | SHA-256 |
+|---|---|
+| usb-wdm-free free/video/uvc98/w2k/uvcm2.sys | ca9bd6892252851d54f9798c7e5a95ae88b496abf5b3e10d33ea33f9cd5c841a |
+| usb-wdm-free src/video/uvc98/uvcsim.py | 4cfcc2fd6ba736b75f1c91de2f899d76f7d8ef59b9c330e6e46dbebcbd834bc7 |
+| WINUSB winusbnt.sys | 169c21afa002447e93e16691c5e1df9980b4a24aa817aa7ca5ad721abfc3eabc |
+| WINUSB usbinst.exe | 6fab088ea31f16e448c6ee051537c961c7b218d2816b8edbd2fae4b5c6678064 |
+
+The USB hardware ID 046D:094C is from the same commit's
+free/video/uvc98/w2k/UVCM2.INF and the simulator's defaults. The Windows 2000
+DDK's inc/ksmedia.h supplies the KS_FRAME_INFO layout used by STRMTEST.
+The test artifacts do not enter the installer or release archive.
+
 ## AVStream
 
 Roadmap task 5.5 and design record 0050 use the Microsoft images in [the AVStream inventory](testing/avstream-inventory.md) as read-only test inputs. The inventory gives the releases, media, cabinets, expanded file identities and hashes, and the commands for reading them. The publisher's commercial media are supplied by the tester. The two CSVs contain module names, symbol names and export-presence facts. No image, header, sample code or cabinet is tracked. The XP SP3 media's expanded `I386/USBVIDEO.IN_` (`usbvideo.inf`, SHA-256 `a55056c7bc4a92f26e68cf4b4e5534c7d194f519f616d8ed5e08c7780f7b5b45`) was read for the USB video class match only.

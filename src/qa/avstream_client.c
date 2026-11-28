@@ -290,7 +290,7 @@ static BOOL ntClose(HANDLE handle)
 }
 
 static const TRANSPORT ntTransport = { ntOpen, ntConnect, ntControl, ntSubmit, ntWait, ntClose };
-/* The Windows 95 WDMKIT transport follows the implementation of record 0051. */
+/* The Windows 95 WDMKIT transport follows the implementation of record 0053. */
 static const TRANSPORT *const win95Transport = NULL;
 
 static DWORD pinQuery(const TRANSPORT *transport, HANDLE filter, ULONG id, ULONG pin,

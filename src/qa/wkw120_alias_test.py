@@ -35,6 +35,8 @@ class BootAliases(unittest.TestCase):
         self.assertEqual(aliases["_ZwCreateEvent@20"], "_ZwCreateEvent")
         self.assertEqual(aliases["__imp_@KfRaiseIrql@4"], "__imp__KfRaiseIrql")
         self.assertEqual(aliases["__imp__KeInitializeEvent@12"], "__imp__KeInitializeEvent")
+        self.assertEqual(aliases["__imp__PsCreateSystemThread@28"], "__imp__PsCreateSystemThread")
+        self.assertEqual(aliases["__imp__PsTerminateSystemThread@4"], "__imp__PsTerminateSystemThread")
 
     def test_malformed_symbol_names_itself(self):
         with self.assertRaisesRegex(SystemExit, r"_KeInitializeEvent@bad"):

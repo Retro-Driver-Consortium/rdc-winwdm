@@ -156,8 +156,14 @@ int main(void)
             CHECK(hi <= 0xffffffffUL && lo <= 0xffffffffUL);
         }
     }
+    CHECK(WkSehFaultStackWords(0xc104336cUL, 0) == WK_SEH_FAULT_STACK_WORDS);
+    CHECK(WkSehFaultStackWords(0xc1043ffcUL, 0xc1044080UL) == 1);
+    CHECK(WkSehFaultStackWords(0xc1043ffeUL, 0) == 0);
+    CHECK(WkSehFaultStackWords(0xc104336cUL, 0xc1043378UL) == 3);
+    CHECK(WkSehFaultStackWords(0xc104336cUL, 0xc104336cUL) == 0);
+    CHECK(WkSehFaultStackWords(0xc104336cUL, 0xc1043368UL) == 0);
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d checks of the load check for structured exceptions: stores at FS:[0] of both address sizes, what is none, "
-           "handler tables, cut images, the chain's segment's descriptor.\n", checks);
+           "handler tables, cut images, the chain's segment's descriptor, fault stack bounds.\n", checks);
     return 0;
 }
