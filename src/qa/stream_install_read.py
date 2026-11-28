@@ -20,7 +20,7 @@ import time
 HERE = Path(__file__).resolve().parent
 CLIENT = ("STRMTEST.EXE", "WKSTRM.SYS")
 NT_FILES = CLIENT + ("WKSTRM.INF", "SETUP.EXE", "STREAM.REF")
-OSR2_FILES = CLIENT + ("SETUP.EXE", "STREAM.REF", "WKSTRMC.SYS", "GATETEST.EXE")
+OSR2_FILES = CLIENT + ("SETUP.EXE", "STREAM.REF", "WKSTRMC.SYS", "GATETEST.EXE", "REBOOT95.EXE")
 NT_OVERLAP = re.compile(
     r"^host: stream\.sys: 2 concurrent failed probes, threads ([0-9a-f]{8}) and ([0-9a-f]{8})$",
     re.M,
@@ -114,6 +114,46 @@ def osr2_checks(a, rig):
     return checks
 
 
+def osr2_install_outcome(serial, status):
+    lines = serial.splitlines()
+    if "##INSTALLFAIL##" in lines:
+        return 1
+    if status == "shutdown":
+        return 0 if lines.count("##INSTALLDONE##") == 1 else 2
+    return None
+
+
+def osr2_install(a, ww, drive):
+    run = str(a.run)
+    serial = a.run / "install-serial.log"
+    debug = a.run / "install-debugcon.log"
+    # Pause on the guest's restart so the next boot can attach the test PCI
+    # devices. The serial marker alone cannot tell whether Windows shut down.
+    guest = ww.Guest(a.qemu, ww.W95_ARGS + drive + [
+        "-boot", "c", "-action", "reboot=shutdown",
+        "-serial", f"file:{serial}", "-debugcon", f"file:{debug}",
+    ], run, a.port, "install")
+    start = time.monotonic()
+    try:
+        while time.monotonic() - start < 360:
+            status = guest.status()
+            rc = osr2_install_outcome(read(serial), status)
+            if rc is not None:
+                ww.say(run, "install boot: " + (
+                    "guest completed its restart" if not rc else "installer failed or stopped before completion"
+                ))
+                return rc
+            if guest.p.poll() is not None:
+                ww.say(run, "install boot: QEMU exited before the guest completed its restart")
+                return 2
+            time.sleep(3)
+        ww.say(run, "install boot: limit reached waiting for the guest to restart")
+        return 2
+    finally:
+        guest.shot(str(a.run / "install-final.png"))
+        guest.quit()
+
+
 def osr2(a):
     sys.path.insert(0, str(a.rig / "osr2"))
     import ww95rig as rig
@@ -132,22 +172,9 @@ def osr2(a):
         if not setup:
             return 2, osr2_checks(a, rig)
 
-        # The install batch requests shutdown. Allow it to finish writing
-        # the registry and filesystem before restarting with both PCI devices.
-        shutdown_at = None
-
-        def installer_done(serial, _debug):
-            nonlocal shutdown_at
-            if b"##INSTALLFAIL##" in serial:
-                return True
-            if b"##INSTALLDONE##" in serial and shutdown_at is None:
-                shutdown_at = time.monotonic()
-            return shutdown_at is not None and time.monotonic() - shutdown_at >= 20
-
-        installed = rig.ww.w95_boot(a, str(a.run), "install", drive + ["-boot", "c"], 360, installer_done)
-        install_log = read(a.run / "install-serial.log")
-        if not installed or "##INSTALLFAIL##" in install_log:
-            return 1 if "##INSTALLFAIL##" in install_log else 2, osr2_checks(a, rig)
+        rc = osr2_install(a, rig.ww, drive)
+        if rc:
+            return rc, osr2_checks(a, rig)
         ran = rig.ww.w95_boot(a, str(a.run), "run", drive + [
             "-boot", "c", "-device", "edu,addr=0x6", "-device", "pci-testdev,addr=0x7",
         ], 360, lambda serial, _debug: b"##GATEDONE##" in serial)
@@ -202,6 +229,16 @@ def nt(a):
 
 
 def main():
+    if sys.argv[1:] == ["selftest"]:
+        done = "##INSTALLDONE##\n"
+        assert osr2_install_outcome(done, "running") is None
+        assert osr2_install_outcome(done, "shutdown") == 0
+        assert osr2_install_outcome(done + "##INSTALLFAIL##\n", "shutdown") == 1
+        assert osr2_install_outcome("", "shutdown") == 2
+        assert osr2_install_outcome(done * 2, "shutdown") == 2
+        print("stream installer restart checks passed")
+        return 0
+
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("system", choices=("nt40", "osr2"))
     for name in ("rig", "base", "boot", "pkg", "run"):

@@ -17,7 +17,8 @@ if errorlevel 1 goto failed
 echo PASS Explorer installer placed STREAM.SYS beside WINWDM.386>COM1
 echo placed>%STRMTEST%\PLACED.OK
 echo ##INSTALLDONE##>COM1
-start %windir%\RUNDLL.EXE USER.EXE,ExitWindows
+start /w %STRMTEST%\REBOOT95.EXE
+if errorlevel 1 goto failed
 goto end
 :failed
 echo ##INSTALLFAIL##>COM1

@@ -22,7 +22,7 @@ installer/kits.py).
 
 Written into <out> (default <src>/build), beside the kernel images:
     HOSTCTL.EXE LOADTEST.EXE GATETEST.EXE   built here
-    STRMTEST.EXE                            built here
+    STRMTEST.EXE REBOOT95.EXE               built here
     KITCHK.EXE WPADET.EXE WAVETEST.EXE WDMWAVE.DLL built here
     WKWPASVC.EXE WKWPA.EXE                  built here with the port's library, build/wpa/libwkwpa.a,
                                             which make builds first (mk/wpaport.mk); not built without it
@@ -61,6 +61,7 @@ PROGRAMS = [('HOSTCTL', 'qa/hostctl.c', 'hostctl', [], ['advapi32'], True),
             ('LOADTEST', 'qa/load_client.c', 'load_client', [], [], True),
             ('GATETEST', 'qa/gate_client.c', 'gate_client', ['-i=include'], [], True),
             ('STRMTEST', 'qa/stream_client.c', 'stream_client', ['-wx', '-we'], ['advapi32'], True),
+            ('REBOOT95', 'qa/stream_reboot95.c', 'stream_reboot95', ['-wx', '-we'], [], False),
             ('KITCHK', 'qa/guest_check.c', 'guest_check', ['-i=include'], [], False),
             ('WAVETEST', 'qa/wave_client.c', 'wave_client', [], ['winmm'], True),
             ('UNTEST', 'qa/desktop_remove.c', 'desktop_remove', [], [], False),
