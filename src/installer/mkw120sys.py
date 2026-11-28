@@ -13,7 +13,8 @@ writes, into build/W120/:
                   convention
   wkw120.def      the export directory: each name as Name=W120X_<Name>, the
                   private exports WkW120Initialize, WkW120SetOptions,
-                  WkW120SetRegistered and WkW120SetSystemLookup by their
+                  WkW120SetRegistered, WkW120SetSystemLookup and
+                  WkW120AvsAddress by their
                   decorated names, and no ordinals, so that the 2000 stub's
                   import library binds every name by name
   wkw120tab.c     _W120Target, the table of (name, Form, In2000, Approx,
@@ -130,7 +131,7 @@ OVERRIDE_EXTRA = frozenset((
 ))
 
 # The private exports, in the order they are written and exported.
-PRIVATE = (("WkW120Initialize", 0), ("WkW120SetOptions", 4),
+PRIVATE = (("WkW120AvsAddress", 4), ("WkW120Initialize", 0), ("WkW120SetOptions", 4),
            ("WkW120SetRegistered", 8), ("WkW120SetSystemLookup", 4),
            ("WkW120BuildUsbRequest", 8))
 

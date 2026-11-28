@@ -5,10 +5,12 @@
  */
 #include "ks_avstream_private.h"
 
+#ifndef WK_AVS_NATIVE
 /* The W2K x86 DDK reads the exported KeTickCount data. All four early NT
  * kernels and WINWDM also export the callable form, including NT 3.1. */
 #undef KeQueryTickCount
 NTKERNELAPI VOID NTAPI KeQueryTickCount(PLARGE_INTEGER ticks);
+#endif
 
 typedef struct {
     IKsReferenceClock Interface;
@@ -23,9 +25,15 @@ static const GUID clockEvents = { STATIC_KSEVENTSETID_Clock };
 
 static LONGLONG tickTime(VOID)
 {
+#ifdef WK_AVS_NATIVE
+    /* The 2000 DDK's interrupt time gives the tick-based clock in 100 ns
+     * units and is callable through the supplement's common import set. */
+    return (LONGLONG)KeQueryInterruptTime();
+#else
     LARGE_INTEGER ticks;
     KeQueryTickCount(&ticks);
     return RtlExtendedIntegerMultiply(ticks, KeQueryTimeIncrement()).QuadPart;
+#endif
 }
 
 static const KSCLOCK_DISPATCH *clockDispatch(AVS_OBJECT *pin)

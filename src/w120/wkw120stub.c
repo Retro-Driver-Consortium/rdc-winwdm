@@ -1,9 +1,8 @@
-/* Windows 2000 WDM 1.20 loader stub; design record 0039, sections 3.2, 3.4
- * and 6; design record 0041, section 8; design record 0042, sections 4.1, 4.5
- * and 4.9. One source built twice: WKW120L.SYS (no usbd.sys) and
- * WKW120U.SYS (-DWKW120_USBD). The stub maps an adopted driver's image with
- * the binder, binds its imports by the resolver order, and calls the driver's
- * DriverEntry with the stub's driver object and path.
+/* Native WDM loader stubs (design records 0039, 0041, 0042 and 0050).
+ * WKW120L uses the kernel and HAL, WKW120U adds USBD, and WKW120A adds KS.
+ * WKW1209 is the 98-family VXDLDR probe. Each stub maps the adopted image,
+ * binds its imports and passes its own driver object and path to the
+ * target's DriverEntry.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -19,6 +18,10 @@
 
 #define WK120_TAG 0x30326b77UL
 
+#ifdef WKW120_9X
+#include "../kernel/wkavs9x.h"
+__declspec(dllimport) const WK_AVS_9X_API *WK_CDECL WkAvs9xApi(unsigned abi);
+#else
 /* The kernel's exported data (design record 0042, section 4.5): the pointer
  * to the Safe Mode word, not the word itself. */
 extern __declspec(dllimport) PULONG InitSafeBootMode;
@@ -39,13 +42,26 @@ extern const WKPB_ENTRY Wk120SystemUsbd[];
 extern const unsigned long Wk120SystemUsbdCount;
 #endif
 
+#ifdef WKW120_AVS
+extern const WKPB_ENTRY Wk120SystemKs[];
+extern const unsigned long Wk120SystemKsCount;
+__declspec(dllimport) PVOID __cdecl WkW120AvsAddress(const char *);
+#endif
+
+#endif /* WKW120_9X */
+
+#define WK120_RESOLVERS 6
+
 /* The per-driver state, in a driver object extension of the stub's, so that
  * two adopted services keep their mapping and their unload apart. */
 static UCHAR Wk120ExtensionId;
 typedef struct WK120_STATE {
     PUCHAR image;
-    ULONG imageBytes;
     VOID (*systemUnload)(PDRIVER_OBJECT);
+#ifdef WKW120_9X
+    const WK_AVS_9X_API *api;
+    unsigned long leases[WK_AVS_9X_LEASES];
+#endif
 } WK120_STATE;
 
 static VOID zero(PVOID p, unsigned long n)
@@ -69,6 +85,7 @@ static WK120_STATE *Wk120Alloc(PDRIVER_OBJECT d)
     if (!NT_SUCCESS(IoAllocateDriverObjectExtension(d, &Wk120ExtensionId,
                                                    sizeof(*state), (PVOID *)&state)))
         return NULL;
+    zero(state, sizeof(*state));
     return state;
 }
 
@@ -77,6 +94,7 @@ static WK120_STATE *Wk120Get(PDRIVER_OBJECT d)
     return (WK120_STATE *)IoGetDriverObjectExtension(d, &Wk120ExtensionId);
 }
 
+#ifndef WKW120_9X
 /* The option of design record 0042, section 4.1: REG_DWORD WdmApproximate
  * under the kit's settings key, 1 opts in, any other type, size or value off
  * (wkvercap.h WkVerCapOptIn). Read by ZwOpenKey and ZwQueryValueKey into a
@@ -111,6 +129,8 @@ static ULONG WkW120Option(VOID)
     return WkVerCapOptIn(found, found ? info->Type : 0, found ? info->DataLength : 0, value, &notes) ? 1 : 0;
 }
 
+#endif
+
 /* Only a filename is accepted: adoption cannot redirect this privileged
  * load outside the documented system drivers folder. */
 static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
@@ -124,6 +144,7 @@ static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
     WCHAR filename[300];
     FILE_STANDARD_INFORMATION info;
     static const WCHAR prefix[] = L"\\SystemRoot\\System32\\Drivers\\";
+    if (!path || !path->Buffer || !path->Length) return STATUS_DRIVER_UNABLE_TO_LOAD;
     InitializeObjectAttributes(&oa, path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     status = ZwOpenKey(&service, KEY_READ, &oa);
     if (!NT_SUCCESS(status)) goto done;
@@ -172,6 +193,7 @@ done:
     return status;
 }
 
+#ifndef WKW120_9X
 /* The system's names. A name the system's lookup could fault on is not
  * asked (kernel/wkw120ask.h): it answers NULL, and the next resolver or the
  * refusal follows. */
@@ -235,6 +257,105 @@ static ULONG Wk120OptionInForce(VOID)
     return lookup(&u) ? 1 : 0;
 }
 
+#endif /* WKW120_9X */
+
+#ifdef WKW120_AVS
+typedef struct {
+    int SawInitializer;
+#ifdef WKW120_9X
+    WK120_STATE *State;
+    int Indeterminate;
+#endif
+} WK120_AVS_BIND;
+
+#ifdef WKW120_9X
+static PVOID native9x(PVOID context, const char *module, const char *name, unsigned ordinal)
+{
+    WK120_AVS_BIND *bind = context;
+    PVOID address = NULL;
+    (void)ordinal;
+    if (name && bind->State->api->Resolve(module, name, bind->State->leases, &address) < 0)
+        bind->Indeterminate = 1;
+    return address;
+}
+#endif
+
+static PVOID privateKs(PVOID context, const char *module, const char *name, unsigned ordinal)
+{
+    WK120_AVS_BIND *bind = context;
+    PVOID address;
+    (void)ordinal;
+    if (!name) return NULL;
+    if (!equal(module, "ks.sys", 1)) {
+#ifdef WKW120_9X
+        return native9x(context, module, name, ordinal);
+#else
+        return NULL;
+#endif
+    }
+#ifdef WKW120_9X
+    address = bind->State->api->PrivateKs(name);
+#else
+    address = ((PVOID (__stdcall *)(const char *))WkW120AvsAddress)(name);
+#endif
+    if (address && equal(name, "KsInitializeDriver", 0)) bind->SawInitializer = 1;
+    return address;
+}
+
+static int bindAvs(PUCHAR file, ULONG fileSize, PUCHAR image, ULONG imageSize,
+                   WKPB_RESOLVER *resolvers, unsigned count, WKPB_RESULT *result, WK120_STATE *state)
+{
+    WKPB_RESOLVER *ks = &resolvers[count];
+    WK120_AVS_BIND bind;
+    int ret;
+    zero(&bind, sizeof(bind));
+#ifdef WKW120_9X
+    bind.State = state;
+    ks->Callback = native9x;
+    ks->Context = &bind;
+#else
+    (void)state;
+    ks->Module = "ks.sys";
+    ks->Table = Wk120SystemKs;
+    ks->Count = Wk120SystemKsCount;
+#endif
+    ret = WkPbBind(file, fileSize, image, imageSize, (ULONG_PTR)image, resolvers, count + 1, result);
+    if (ret == WKPB_OK) {
+#ifdef WKW120_9X
+        state->api->Log("WKW120: native KS group bound\r\n");
+#endif
+        return ret;
+    }
+    if (ret != WKPB_UNRESOLVED || !equal(result->Module, "ks.sys", 1) ||
+        !result->Name[0]) return ret;
+#ifdef WKW120_9X
+    if (bind.Indeterminate) return ret;
+#else
+    if (*InitSafeBootMode) return ret;
+#endif
+
+    /* Rebuild every IAT slot from the original image. Native addresses
+     * from the first bind cannot survive in the adopted KS group. */
+    bind.SawInitializer = 0;
+    ks->Callback = privateKs;
+    ks->Context = &bind;
+    ret = WkPbBind(file, fileSize, image, imageSize, (ULONG_PTR)image, resolvers, count + 1, result);
+    if (ret == WKPB_OK && !bind.SawInitializer) {
+        copy(result->Module, "ks.sys", sizeof("ks.sys"));
+        copy(result->Name, "KsInitializeDriver", sizeof("KsInitializeDriver"));
+        ret = result->Status = WKPB_UNRESOLVED;
+    }
+    if (ret == WKPB_OK) {
+#ifdef WKW120_9X
+        state->api->Log("WKW120: private AVStream group bound\r\n");
+#else
+        DbgPrint("WKW120: private AVStream group bound\n");
+#endif
+    }
+    return ret;
+}
+#endif
+
 static int validEntry(ULONG rva, ULONG bytes) { return rva != 0 && rva < bytes; }
 
 #ifdef WKW120_TEST
@@ -246,27 +367,46 @@ NTSTATUS Wk120TestEntry(PDRIVER_OBJECT d, PUNICODE_STRING path);
 static ULONG Wk120TestEntryRva;
 #endif
 
+static VOID freeMapping(WK120_STATE *state)
+{
+    if (state->image) { ExFreePool(state->image); state->image = NULL; }
+#ifdef WKW120_9X
+    state->api->Release(state->leases);
+#endif
+}
+
 /* The stub's unload: the target's cleanup first, then the mapping. */
 static VOID Wk120Unload(PDRIVER_OBJECT d)
 {
     WK120_STATE *state = Wk120Get(d);
     if (state->systemUnload) state->systemUnload(d);
-    if (state->image) { ExFreePool(state->image); state->image = NULL; }
+    freeMapping(state);
+#ifdef WKW120_9X
+    state->api->Log("WKW120: target unloaded and mapping released\r\n");
+#endif
 }
 
 NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
 {
     WK120_STATE *state;
     PUCHAR file = NULL;
-    ULONG fileSize = 0, imageBytes = 0, opted = 0;
+    ULONG fileSize = 0, imageBytes = 0;
+#ifndef WKW120_9X
+    ULONG opted = 0;
+#endif
     NTSTATUS status;
     WKPB_RESULT result;
-    WKPB_RESOLVER resolvers[5];
+    WKPB_RESOLVER resolvers[WK120_RESOLVERS];
     unsigned count;
 
     state = Wk120Alloc(d);
     if (!state) return STATUS_INSUFFICIENT_RESOURCES;
 
+#ifdef WKW120_9X
+    state->api = WkAvs9xApi(WK_AVS_9X_ABI);
+    if (!state->api) return STATUS_DRIVER_UNABLE_TO_LOAD;
+    state->api->Log("WKW120: AVStream probe DriverEntry\r\n");
+#else
     /* The Safe Mode rule: the option is off whatever the setting (design
      * record 0042, section 4.5). */
     if (*InitSafeBootMode) opted = 0;
@@ -278,6 +418,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     ((VOID (__stdcall *)(ULONG))WkW120SetOptions)(opted);
     status = ((NTSTATUS (__stdcall *)(void))WkW120Initialize)();
     if (!NT_SUCCESS(status)) return status;
+#endif
 
     status = readImage(path, &file, &fileSize);
     zero(&result, sizeof(result));
@@ -286,9 +427,18 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     if (!imageBytes) goto failed;
     state->image = ExAllocatePoolWithTag(NonPagedPool, imageBytes, WK120_TAG);
     if (!state->image) { status = STATUS_INSUFFICIENT_RESOURCES; goto failed; }
-    count = Wk120Resolvers(resolvers, Wk120OptionInForce());
+    zero(resolvers, sizeof(resolvers));
+#ifdef WKW120_9X
+    count = 0;
+#else
+    count = Wk120Resolvers(resolvers, !*InitSafeBootMode && Wk120OptionInForce());
+#endif
+#ifdef WKW120_AVS
+    if (bindAvs(file, fileSize, state->image, imageBytes, resolvers, count, &result, state) != WKPB_OK) goto failed;
+#else
     if (WkPbBind(file, fileSize, state->image, imageBytes, (ULONG_PTR)state->image,
                  resolvers, count, &result) != WKPB_OK) goto failed;
+#endif
     ExFreePool(file); file = NULL;
 
 #ifdef WKW120_TEST
@@ -302,7 +452,10 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     if (!validEntry(result.EntryRva, imageBytes)) goto failed;
     status = ((NTSTATUS (*)(PDRIVER_OBJECT, PUNICODE_STRING))(state->image + result.EntryRva))(d, path);
 #endif
-    if (!NT_SUCCESS(status)) { ExFreePool(state->image); state->image = NULL; return status; }
+    if (!NT_SUCCESS(status)) { freeMapping(state); return status; }
+#ifdef WKW120_9X
+    state->api->Log("WKW120: AVStream target DriverEntry completed\r\n");
+#endif
 
     /* A NULL unload stays NULL and the mapping is kept. */
     if (d->DriverUnload && d->DriverUnload != Wk120Unload) {
@@ -314,7 +467,16 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
 failed:
     DbgPrint("WKW120: load refused module=%s name=%s ordinal=%u status=%d\n",
              result.Module, result.Name, result.Ordinal, result.Status);
+#ifdef WKW120_9X
+    state->api->Log("WKW120: AVStream probe load refused\r\n");
+    if (result.Module[0]) {
+        state->api->Log(result.Module);
+        state->api->Log("!");
+        state->api->Log(result.Name);
+        state->api->Log("\r\n");
+    }
+#endif
     if (file) ExFreePool(file);
-    if (state->image) { ExFreePool(state->image); state->image = NULL; }
+    freeMapping(state);
     return STATUS_DRIVER_UNABLE_TO_LOAD;
 }

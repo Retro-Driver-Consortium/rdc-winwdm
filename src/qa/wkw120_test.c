@@ -441,11 +441,15 @@ static PVOID portableForm(const char *name)
 /* The checks                                                          */
 /* ------------------------------------------------------------------ */
 
+static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name);
+PVOID WkW120AvsAccessCheckRoutine(VOID);
+
 static void everyName(void)
 {
     ULONG i;
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    CHECK(WkW120AvsAccessCheckRoutine() == NULL);
     for (i = 0; i < WkW120Count; ++i)
         CHECK(W120Target[i] != NULL);
     /* The level name is exported, and every approximation the table marks
@@ -456,13 +460,15 @@ static void everyName(void)
             CHECK(W120Target[i] == approxForm(WkW120Table[i].Name));
     /* On 2000 too, the stub's lookup given. */
     WkW120State = 0;
-    WkW120SetSystemLookup((PVOID)0x1);
+    WkW120SetSystemLookup((PVOID)fakeSystemLookup);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    CHECK(WkW120AvsAccessCheckRoutine() == (PVOID)0x8A00);
     for (i = 0; i < WkW120Count; ++i)
         CHECK(W120Target[i] != NULL);
     WkW120State = 0;
     WkW120SetSystemLookup(NULL);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    CHECK(WkW120AvsAccessCheckRoutine() == NULL);
 }
 
 /* ------------------------------------------------------------------ */
@@ -543,7 +549,6 @@ static void child(int (*run)(ULONG, int, int), ULONG options, int registerLevel,
     }
 }
 
-static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name);
 
 /* The 2000 path: the stub's lookup given, the option as given, the 2000
  * set complete or not. */
@@ -1032,20 +1037,20 @@ static void verifySuite(void)
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(!suite(1));                    /* Enterprise: no ProductSuite on 98 */
     WkW120State = 0;
-    WkW120SetSystemLookup((PVOID)0x1);
+    WkW120SetSystemLookup((PVOID)fakeSystemLookup);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(suite(1) && !suite(0));        /* Enterprise present, Small Business not */
     /* A value that is not a multi-string is not read. */
     queryType = 1;                       /* REG_SZ */
     WkW120State = 0;
-    WkW120SetSystemLookup((PVOID)0x1);
+    WkW120SetSystemLookup((PVOID)fakeSystemLookup);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(!suite(1));
     queryType = REG_MULTI_SZ;
     /* A length past the buffer the value was read into is not read. */
     suiteClaimed = 4096;
     WkW120State = 0;
-    WkW120SetSystemLookup((PVOID)0x1);
+    WkW120SetSystemLookup((PVOID)fakeSystemLookup);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(!suite(1));
     suiteClaimed = 0;
@@ -1179,8 +1184,11 @@ static int systemLookups;
 static int systemFaults;                /* 2000's search of a name below hal.dll's first */
 static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
 {
+    static const WCHAR accessName[] = { 'S','e','A','c','c','e','s','s','C','h','e','c','k' };
     ULONG i;
     ++systemLookups;
+    if (name->Length == sizeof(accessName) && !memcmp(name->Buffer, accessName, sizeof(accessName)))
+        return (PVOID)0x8A00;
     for (i = 0; sBelowHas[i] && i < name->Length / sizeof(WCHAR) && name->Buffer[i] == sBelowHas[i]; ++i)
         ;
     if (!sBelowHas[i] && i == name->Length / sizeof(WCHAR))

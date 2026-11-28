@@ -9,7 +9,8 @@
 #include <assert.h>
 #include <stdio.h>
 
-extern unsigned AvsIrps, AvsFailIrpAt, AvsReferences, AvsCacheWrites;
+extern unsigned AvsIrps, AvsFailIrpAt, AvsReferences, AvsCacheWrites, AvsMapFaultAt;
+extern BOOLEAN AvsSemaphoreLimit;
 static PDRIVER_OBJECT lowerDriver, driver;
 static PDEVICE_OBJECT pdo, fdo;
 static PKSDEVICE device;
@@ -663,6 +664,12 @@ static VOID controls(VOID)
            STATUS_INVALID_USER_BUFFER, 0);
     assert(!K_MdlLive() && !pending);
     K_FailLockAt = 0;
+    {
+        AvsMapFaultAt = 2; /* input copied, output MDL locked when mapping raises */
+        expect(ioctl(&filter, IOCTL_KS_PROPERTY, &id, sizeof(id), &out, sizeof(out), UserMode),
+               STATUS_ACCESS_VIOLATION, 0);
+        assert(!K_MdlLive() && !K_MdlLocked() && !K_MdlMapped() && !pending);
+    }
     pendProperty = TRUE;
     irp = ioctl(&filter, IOCTL_KS_PROPERTY, &id, sizeof(id), &out, sizeof(out), UserMode);
     assert(!irp->Completed && irp->MarkedPending && pending && K_MdlLocked() == 1);
@@ -778,6 +785,30 @@ static VOID eventRundown(VOID)
     K_Settle();
     assert(eventCleanupFinished && !target.State);
     assert(eventRemoves == 3 && AvsReferences == 1);
+    expect(send(IRP_MJ_CLOSE, 0, &file), STATUS_SUCCESS, 0);
+    end();
+}
+
+static VOID nativeSemaphoreLimit(VOID)
+{
+    unsigned removed = eventRemoves;
+    FILE_OBJECT file;
+    KEVENT target; /* The test kernel models the semaphore signal as an event. */
+    KSEVENTDATA event = {.NotificationType = KSEVENTF_SEMAPHORE_HANDLE};
+    KSIDENTIFIER id = {.Set = custom, .Id = 1, .Flags = KSEVENT_TYPE_ENABLE};
+    beginStarted();
+    setupFilter(&file, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &file), STATUS_SUCCESS, 0);
+    KeInitializeEvent(&target, NotificationEvent, FALSE);
+    event.SemaphoreHandle.Semaphore = &target;
+    event.SemaphoreHandle.Adjustment = 1;
+    expect(ioctl(&file, IOCTL_KS_ENABLE_EVENT, &id, sizeof(id), &event, sizeof(event), UserMode), STATUS_SUCCESS, 0);
+    AvsSemaphoreLimit = TRUE;
+    assert(KsGenerateEvent(eventEntry) == STATUS_SEMAPHORE_LIMIT_EXCEEDED && !target.State);
+    AvsSemaphoreLimit = FALSE;
+    assert(KsGenerateEvent(eventEntry) == STATUS_SUCCESS && target.State);
+    expect(ioctl(&file, IOCTL_KS_DISABLE_EVENT, &event, sizeof(event), NULL, 0, UserMode), STATUS_SUCCESS, 0);
+    assert(eventRemoves == removed + 1 && AvsReferences == 1);
     expect(send(IRP_MJ_CLOSE, 0, &file), STATUS_SUCCESS, 0);
     end();
 }
@@ -1896,6 +1927,7 @@ int main(void)
     lifecycle();
     controls();
     eventRundown();
+    nativeSemaphoreLimit();
     workRundown();
     deviceMutex();
     pinDescriptors();

@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Questions 554 to 559 take the recommended options under the maintainers' standing overnight instruction, on the drafting agent's recommendation, for the maintainers to confirm (section 8).
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record and its step 6 implementation as of commit `17e23da`, with the findings addressed. The guest readings (section 7) remain open. Questions 554 to 559 take the recommended options under the maintainers' standing overnight instruction, for the maintainers to confirm (section 8).
 
 **Roadmap:** tasks 5.5 and 5.5-R, release 1.
 
@@ -91,6 +91,37 @@ Detect the installed `ks.sys` and each demanded name through the running loader,
 **Ownership rule.** A native object stays native while any native AVStream routine can reach it. For a missing helper, use documented native object and query interfaces, or facts the adapter owns from the real dispatch path under the same lifetime and lock rules. E.g., filter and pin parent helpers can cover documented cases of traversal where the object type and order are known. Test native file-to-object lookup and complete queued-byte counts explicitly. Do not derive them from private `FsContext` layout, a guessed offset, a synthetic IRP or an incomplete enumeration. Do not publish an approximation that makes a mixed object graph appear live. Close over dependencies of each object, event, worker and queue group before binding it. Refuse the camera if the group cannot be provided coherently.
 
 **Adopted-camera binding.** On 2000 use the record 0039 stub to resolve that image's dependent group to one provider. The stub owns the untouched vendor image's mapping and keeps the system driver object and native WDM stack. On 98 FE/SE, if absent-only registration fails the ownership rule, qualify the per-driver loader-stub alternative of record 0039, section 3.1(b). It must be invoked by NTKERN for the adopted camera's own devnode. Resolve its native WDM and USB dependencies with VXDLDR and detected module/name addresses. Use the binder for the target image and privately select the complete KS group before calling its entry point. A first probe must demonstrate documented resolver availability, native device attachment and release of the mapping after final rundown. Keep registration absent-only for all other drivers. If this probe fails, the affected release leg remains open until an agreed route can preserve object ownership. Never register a duplicate system KS name or patch the native KS image.
+
+### 4.1 Step 6 implementation limits
+
+The adopted binding treats the KS imports as one group. It tries the
+catalogued native names first. If the image requires a missing KS name,
+it can bind privately only if the project supplies every KS import and
+the image imports the AVStream initializer. The binder starts from the
+original file for the private bind. Unsupported names and ordinals are
+refused before entry. All camera event, worker and file and queue lookups
+therefore follow the initializer's provider.
+
+The Windows 98 family keeps its normal loader for non-adopted drivers.
+The WDM tables retain their absent-only rules. A partial native KS group
+cannot be supplemented by global registration. The 98-family devnode
+probe must establish the VXDLDR lookup, real WDM attachment and final
+mapping rundown before the kit enables private camera adoption. The
+kit stages the probe without changing a device's loader. The probe uses
+single-import detector images and the documented VXDLDR entry-point
+service to obtain addresses. It keeps each loaded detector with that
+driver's mapping until the target unloads. Unknown detection refuses
+binding. The three camera USBD names on 98 FE and SE can resolve through
+their decorated stdcall spellings when the undecorated name is absent.
+The aliases are the three matching pairs already recorded in the 2000
+USBD table. Me's native names win when detected.
+
+On 2000 the private class probes pages and uses the native
+`MmMapLockedPagesSpecifyCache` with BugCheckOnFailure false. The 98-family
+probe can exercise native attachment and kernel buffers. User-mode
+mapping remains refused on that private path pending qualification of
+the 98 family's `MDL_MAPPING_CAN_FAIL` behavior (record 0041, section 4.7).
+The exception frame also contains over-limit semaphore notification.
 
 ## 5. The Win32 capture client (question 558)
 
