@@ -120,9 +120,9 @@ Its checks included pin properties, data ranges, format intersections
 21 ticks, 0 frames, and zero overlaps, IRQL faults, MDL faults and
 data faults at uninitialize.
 
-The Windows 95 client covers the filter and its advertised pins. Pin
-creation, states, frame reads and cancellation on Windows 95 remain
-outside this reading, as described in record 0033, section 8, step 6.
+This kernel-client run covers the filter and its advertised pins.
+The [Win32 gateway reading](#windows-95-osr2-win32-gateway) covers the
+user-mode pin lifecycle separately.
 
 ## Follow-up for probe overlap and installer placement
 
@@ -309,6 +309,54 @@ The minidriver reported zero overlaps, IRQL faults, MDL faults and data
 faults at uninitialization. This completes the Windows 95 OSR2 removal
 reading for clause b of task 5.3-R.
 
+## Windows 95 OSR2 Win32 gateway
+
+The single QEMU emulator job `avs-c-osr2-strm-3` exited 0 on the same
+OSR2 base. It ran STRMTEST through the QA WDMKIT video gateway from
+rdc-winwdm commit `d671f3b6293144389ba0e27a5137fb3748009473`.
+`result.json` and the staged files agree on the binary hashes.
+The stream, large-frame and removal phases passed 20 of 20, 6 of 6 and
+12 of 12 rig checks, respectively. The
+[gateway test record](gateway-stream-pins.md#windows-95-osr2-stream-class-lifecycle)
+gives the fixture hashes and the serial and debug console excerpts.
+
+The stream phase read pin creation, STOP, ACQUIRE, PAUSE and RUN,
+24 patterned reads with one or two headers, targeted cancellation
+with the other read still held, STOP and restart, pin close with
+reads held, and reading after filter-before-pin close with the pin
+instance count returning to zero. The large-frame phase verified
+all 614400 bytes of the patterned sample and the surrounding
+sentinels. The removal phase withdrew WKBUS child 2 with one WAIT
+blocked and a second read queued. The WAIT returned 1167 and both
+reads reported `STATUS_DEVICE_REMOVED` with no sample while the pin
+and filter stayed open. Both handles closed, the same child restarted
+and a new client reused all seven read places.
+
+The serial logs give these results across the three phases.
+
+```text
+PASS a pin: status 00000000
+PASS a new pin's state (KSSTATE_STOP): state 0
+PASS the pin's state (KSSTATE_RUN)
+PASS read 23 (2 headers): status 00000000, 96 bytes, frame 34, frame 35
+PASS targeted gateway cancellation
+PASS patterned sample after STOP and restart: status 00000000, 48 bytes, frame 0
+PASS the filter's handle closed before the pin's
+PASS pin 0's instances after both closed: 0
+STRMTEST: exiting with WAIT blocked and pin and filter open
+PASS 614400-byte patterned sample and sentinels
+PASS one WAIT blocked and a second read queued
+PASS reads completed STATUS_DEVICE_REMOVED with no sample: 2 of 2, pin and filter still open
+```
+
+On client exit, the blocked WAIT timed out with 1460 and released its
+reference before VWIN32 sent the two close notices. The debug log then
+shows both CLEANUPs and CLOSEs, and the recovery client reused both
+binding places and read a sample on each of the seven read places.
+This completes the clause c guest reading. The QA image advertised
+video for the run. Release gateway enablement is tracked under record
+0053 and tasks 3.6 and 3.6-R.
+
 ## Packaging and other coverage limits
 
 The first four NT runs used floppy files and the `INST.TXT` logs show
@@ -322,7 +370,10 @@ NT 4.0. The OSR2 retry verified Explorer installer placement and stage
 2 use of that copy. Task 5.3, step 7 records the package and installer
 host checks.
 
-Task 5.3-R remains open for clause c. Windows 95 Win32 pin creation,
-state changes, frame reads, cancellation and pin close await
-implementation and guest reading of
-[the record 0053 gateway](../design/0053-gateway-stream-pins.md).
+The recorded QEMU readings cover task 5.3-R and record 0033 section 8,
+steps 5 to 7. Step 5 has the overlapping NT 4.0 failed probes and a
+successful read afterwards. Step 6 has both NT minidriver variants,
+the OSR2 stage 2 kernel client, removal with pending reads on all
+three guests, the simulated NT 4.0 camera and the OSR2 Win32 pin
+lifecycle. Step 7 has the NT missing-file and existing-file paths and
+the OSR2 install and load path for `STREAM.SYS`.

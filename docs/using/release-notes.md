@@ -39,12 +39,6 @@ There is no earlier release from this repository to compare with. The list is wh
 
 See [Release 1 readings owed](../testing/release-1-readings.md) for the owed readings and [Untested in release 1](../testing/untested-release-1.md) for what remains untested.
 
-### Release 1 work not yet finished
-
-The item below is a release-1 requirement that the maintainers made a blocker of the release. It is not deferred to release 2; this text will be updated when it is finished.
-
-- **The stream class remains a release blocker.** The outstanding guest readings and packaging checks are tracked under task 5.3-R. See the [roadmap](../roadmap.md#phase-5---the-class-modules) and the [stream class final-round readings](../testing/stream-class-final-round-readings.md).
-
 ### Limits of the code
 
 - **Windows 95 retail is open.** The stop before `Init_Complete` that issue 0001 records is answered on Windows 95 OSR2 by a single reading; Windows 95 retail is still open for it (`docs/issues/0001-osr2-stops-before-init-complete.md`).
