@@ -19,7 +19,7 @@ Independent hardware drivers may require interrupts, DMA, memory management, bus
 
 This repository is at the imported WINWDM 1.1-pre tree plus the work its roadmap records (`releases/` says what each release held). WINWDM is the base the older systems of rdc-usb-windows run its WDM drivers on: on Windows 95 and Windows NT 3.1 to 4.0 the user installs WINWDM, then rdc-usb-windows (Windows 3.x in 386 enhanced mode is carried by rdc-usb-dos's own driver). This project depends on none of the RDC USB repositories, and nothing of theirs is copied in.
 
-**Contents:** [What works on which Windows](#what-works-on-which-windows) - [Installation](#installation) - [Using it](#using-it) - [The source interface](#the-source-interface) - [The WDM driver host](#the-wdm-driver-host-on-native-nt) - [Known limitations](#known-limitations) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [License](#license)
+**Contents:** [What works on which Windows](#what-works-on-which-windows) - [Installation](#installation) - [Using it](#using-it) - [The source interface](#the-source-interface) - [The WDM driver host](#the-wdm-driver-host-on-native-nt) - [Known limitations](#known-limitations) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [License](#license)
 
 ## What works on which Windows
 
@@ -160,6 +160,11 @@ Everything is under [docs/](docs/README.md). Using WINWDM: [Installing](docs/usi
 ## AI usage
 
 This project is developed with substantial help from AI coding agents, under the guidance in [AGENTS.md](AGENTS.md). The maintainers direct the work and approve what goes in.
+
+## Credits
+
+- **Yeo Kheng Meng** ([@yeokm1](https://github.com/yeokm1)): co-developer
+- **Atakan Gesmeli** ([@ages2001](https://github.com/ages2001)): co-developer
 
 ## License
 
