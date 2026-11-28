@@ -1693,6 +1693,65 @@ static VOID captureTeardown(PVOID context)
     }
 }
 
+static NTSTATUS NTAPI sizedRangeHandler(PIRP irp, PKSIDENTIFIER id, PVOID output)
+{
+    (void)id;
+    (void)output;
+    irp->IoStatus.Information = 20000;
+    return STATUS_BUFFER_TOO_SMALL;
+}
+
+static VOID largePinRanges(VOID)
+{
+    static const GUID pinSet = { STATIC_KSPROPSETID_Pin };
+    const KSPROPERTY_ITEM item = {
+        .PropertyId = KSPROPERTY_PIN_CONSTRAINEDDATARANGES,
+        .GetPropertyHandler = sizedRangeHandler, .MinProperty = sizeof(KSP_PIN)
+    };
+    const KSPROPERTY_SET set = { &pinSet, 1, &item, 0, NULL };
+    const KSAUTOMATION_TABLE table = {1, sizeof(item), &set, 0, 0, NULL, 0, 0, NULL, NULL};
+    KSP_PIN query = {.Property = {.Set = pinSet, .Id = KSPROPERTY_PIN_DATARANGES,
+                                 .Flags = KSPROPERTY_TYPE_GET}};
+    KSPIN_DESCRIPTOR_EX pin = pins[0];
+    KSFILTER_DESCRIPTOR filterDesc = filterDescriptor;
+    const KSFILTER_DESCRIPTOR *filterDescs[] = {&filterDesc};
+    KSDEVICE_DESCRIPTOR deviceDesc = deviceDescriptor;
+    PKSDATARANGE many[300];
+    struct { KSMULTIPLE_ITEM List; KSDATARANGE Ranges[300]; } out;
+    FILE_OBJECT filter;
+    ULONG i;
+
+    for (i = 0; i < 300; ++i) many[i] = &range;
+    pin.PinDescriptor.DataRanges = many;
+    pin.PinDescriptor.DataRangesCount = 300;
+    filterDesc.PinDescriptors = &pin;
+    filterDesc.AutomationTable = &table;
+    deviceDesc.FilterDescriptors = filterDescs;
+    beginWithDescriptor(&deviceDesc);
+    attach();
+    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    setupFilter(&filter, L"GLOBAL");
+    expect(sendMode(IRP_MJ_CREATE, 0, &filter, UserMode), STATUS_SUCCESS, 0);
+    expect(ioctl(&filter, IOCTL_KS_PROPERTY, &query, sizeof(query), NULL, 0, UserMode),
+           STATUS_BUFFER_OVERFLOW, sizeof(out));
+    memset(&out, 0xcc, sizeof(out));
+    expect(ioctl(&filter, IOCTL_KS_PROPERTY, &query, sizeof(query), &out, 16384, UserMode),
+           STATUS_BUFFER_OVERFLOW, sizeof(out));
+    assert(out.List.Size == 0xcccccccc && out.Ranges[0].FormatSize == 0xcccccccc);
+    expect(ioctl(&filter, IOCTL_KS_PROPERTY, &query, sizeof(query), &out, sizeof(out), UserMode),
+           STATUS_SUCCESS, sizeof(out));
+    assert(out.List.Size == sizeof(out) && out.List.Count == 300);
+    for (i = 0; i < 300; ++i) assert(!memcmp(&out.Ranges[i], &range, sizeof(range)));
+    query.Property.Id = KSPROPERTY_PIN_CONSTRAINEDDATARANGES;
+    expect(ioctl(&filter, IOCTL_KS_PROPERTY, &query, sizeof(query), NULL, 0, UserMode),
+           STATUS_BUFFER_OVERFLOW, 20000);
+    expect(ioctl(&filter, IOCTL_KS_PROPERTY, &query, sizeof(query), &out, 16384, UserMode),
+           STATUS_BUFFER_OVERFLOW, 20000);
+    assert(out.List.Size == sizeof(out));
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+}
+
 static VOID captureTransport(VOID)
 {
     const KSPIN_DISPATCH callbacks = {.Process = captureProcess};
@@ -3077,6 +3136,7 @@ int main(void)
     removal();
     streamPointers();
     countedVideo();
+    largePinRanges();
     captureTransport();
     filterStreaming();
     clockAndDiscontinuity();

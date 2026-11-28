@@ -369,13 +369,26 @@ BOOLEAN WkAvsAdmit(AVS_REQUEST *request)
 
 NTSTATUS WkAvsFinishControl(AVS_REQUEST *request, NTSTATUS status)
 {
+    static const GUID pinSet = { STATIC_KSPROPSETID_Pin };
     AVS_OBJECT *object = request->Object;
-    ULONG_PTR bytes = request->Inner->IoStatus.Information;
+    PIRP irp = request->Inner;
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(request->Outer);
+    ULONG_PTR bytes = irp->IoStatus.Information;
     if (request->Registration) status = WkAvsFinishEvent(request, status);
+    if (status == STATUS_BUFFER_TOO_SMALL && bytes > request->OutLength &&
+        object->Type == AvsFilter && stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_KS_PROPERTY &&
+        request->Input && stack->Parameters.DeviceIoControl.InputBufferLength >= sizeof(KSP_PIN)) {
+        const KSPROPERTY *p = request->Input;
+        /* Carry a minidriver's range list size through the NT I/O manager
+         * as a warning. No list bytes are available to copy. */
+        if (p->Flags == KSPROPERTY_TYPE_GET && WkAvsGuid(&p->Set, &pinSet) &&
+            (p->Id == KSPROPERTY_PIN_DATARANGES || p->Id == KSPROPERTY_PIN_CONSTRAINEDDATARANGES))
+            status = STATUS_BUFFER_OVERFLOW;
+    }
     if (request->OutAddress && NT_SUCCESS(status)) {
         if (bytes > request->OutLength) {
             status = STATUS_INVALID_BUFFER_SIZE;
-            request->Inner->IoStatus.Information = 0;
+            irp->IoStatus.Information = 0;
         } else if (bytes) RtlCopyMemory(request->OutAddress, request->Output, bytes);
     }
     WkAvsLock(&object->Filter->Control);

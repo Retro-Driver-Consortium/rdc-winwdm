@@ -346,6 +346,33 @@ AVSTEST: PASS 8 of 8 frames
 AVSTEST: PASS 8 of 8 frames
 ```
 
+## Real Brio on the hosted EHCI stack
+
+In the single NT 4.0 QEMU reading `avs-brio-nt40-2`, rdcuehci enumerated the
+physical Brio 100 at high speed and WDMHOST started the video function
+`USB\VID_046D&PID_094C&MI_00`. AVSTEST opened the enabled `WDMIF10` capture
+interface and logged the failure in `CAPTURE.TXT`.
+
+```text
+capture pin 0
+FAIL ranges on pin 0 error 122 bytes 0
+AVSTEST: FAIL 0 of 8 frames
+```
+
+`debugcon.log` shows the property IRP completing with status C0000023
+(STATUS_BUFFER_TOO_SMALL). AVSTEST sent a single 16 KiB range-list request.
+The short list had no usable size in the completion. The host fixture
+reproduces this with 300 ranges and checks zero-length and short queries,
+the exact-size read, and the NT-facing warning for a minidriver's short
+response with a size.
+
+The NT 4.0 and NT 3.51 Brio retests use `/camera`. Each of CAPTURE, CYCLE
+and REOPEN records the negotiated format, pin and range. YUY2 requires
+complete frames of width times height times two bytes. MJPEG requires
+nonempty frames within the allocator extent. Both require changing payload
+checksums, a successful close, and the same mode and interface across the
+three stages. CYCLE also checks a frame after restarting.
+
 ## Evidence in each run folder
 
 - `result.json` gives the selected simulator profile, package hashes,

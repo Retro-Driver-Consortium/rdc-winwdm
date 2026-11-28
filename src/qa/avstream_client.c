@@ -37,6 +37,7 @@
 #define WAIT_MS 10000
 #define UNPLUG_WAIT_MS 60000
 #define CONTROL_BYTES 16384
+#define MAX_RANGE_BYTES (1024UL * 1024)
 #define MAX_FRAME (16UL * 1024 * 1024)
 #define GUARD_BYTES 16
 #define QUEUE_DEPTH 2
@@ -111,7 +112,7 @@ typedef union { LONGLONG Align; BYTE Bytes[CONTROL_BYTES]; } CONTROL_BUFFER;
 typedef struct {
     const char *Driver, *Path, *Output, *UnplugReady;
     ULONG Frames, Pin, Range, Yuy2Width, Yuy2Height;
-    BOOL Synthetic, Lifecycle, ExitActive;
+    BOOL Synthetic, Lifecycle, ExitActive, Camera;
 } OPTIONS;
 typedef struct {
     HANDLE Filter, Pin;
@@ -134,7 +135,7 @@ typedef struct {
     BOOL (*Close)(HANDLE);
 } TRANSPORT;
 
-static CONTROL_BUFFER ranges, intersection, format, framing;
+static CONTROL_BUFFER intersection, candidateFormat, format, framing;
 
 static BOOL guidEqual(const GUID *a, const GUID *b)
 {
@@ -268,6 +269,8 @@ static DWORD ntControl(HANDLE handle, const void *input, ULONG inBytes, void *ou
         ok = GetOverlappedResult(handle, &ov, got, FALSE);
         error = ok ? 0 : GetLastError();
     }
+    /* NT stores a KS size warning's Information in the I/O status block. */
+    if (error == ERROR_MORE_DATA && ov.InternalHigh) *got = ov.InternalHigh;
     CloseHandle(ov.hEvent);
     return error;
 }
@@ -354,7 +357,7 @@ static BOOL tryFormat(const TRANSPORT *transport, HANDLE filter, ULONG pin, cons
 {
     PIN_PROPERTY *p = (PIN_PROPERTY *)intersection.Bytes;
     ITEM_LIST *list = (ITEM_LIST *)(p + 1);
-    DATA_FORMAT *selected = (DATA_FORMAT *)format.Bytes;
+    DATA_FORMAT *selected = (DATA_FORMAT *)candidateFormat.Bytes;
     DWORD got, error;
     if (range->FormatSize > sizeof(intersection.Bytes) - sizeof(*p) - sizeof(*list)) return FALSE;
 
@@ -376,9 +379,9 @@ static BOOL tryFormat(const TRANSPORT *transport, HANDLE filter, ULONG pin, cons
     return FALSE;
 }
 
-static ULONG videoExtent(const DATA_FORMAT *selected, const OPTIONS *options, ULONG *fixed)
+static const BITMAPINFOHEADER *videoBitmap(const DATA_FORMAT *selected)
 {
-    ULONG offset, extent, stride, height;
+    ULONG offset;
     const BITMAPINFOHEADER *bitmap;
     /* Format + VIDEOINFO or VIDEOINFO2 up to the embedded bitmap header. */
     offset = sizeof(*selected) + (guidEqual(&selected->Specifier, &videoInfo) ? 48 : 72);
@@ -386,81 +389,146 @@ static ULONG videoExtent(const DATA_FORMAT *selected, const OPTIONS *options, UL
     bitmap = (const BITMAPINFOHEADER *)((const BYTE *)selected + offset);
     if (bitmap->biSize < sizeof(*bitmap) || bitmap->biSize > selected->FormatSize - offset ||
         bitmap->biWidth <= 0 || !bitmap->biHeight || bitmap->biPlanes != 1) return 0;
+    return bitmap;
+}
+
+static ULONG videoExtent(const DATA_FORMAT *selected, const BITMAPINFOHEADER *bitmap,
+                         const OPTIONS *options, ULONG *fixed, ULONG *pixels)
+{
+    ULONG extent, stride, width = bitmap->biWidth;
+    ULONG height = bitmap->biHeight > 0 ? (ULONG)bitmap->biHeight : 0UL - (ULONG)bitmap->biHeight;
     if (options->Yuy2Width &&
         !AvsMatchesYuy2(bitmap->biCompression, bitmap->biWidth, bitmap->biHeight,
                        (LONG)options->Yuy2Width, (LONG)options->Yuy2Height)) return 0;
     *fixed = selected->SampleSize;
     extent = bitmap->biSizeImage > *fixed ? bitmap->biSizeImage : *fixed;
+    if (options->Camera) {
+        GUID subtype = video;
+        subtype.Data1 = bitmap->biCompression;
+        if (!guidEqual(&selected->Sub, &subtype) || height > MAX_FRAME / width) return 0;
+        *pixels = width * height;
+        switch (bitmap->biCompression) {
+        case AVS_FOURCC_YUY2:
+            if (bitmap->biBitCount != 16 || (width & 1) || *pixels > MAX_FRAME / 2) return 0;
+            *fixed = *pixels * 2;
+            if (extent < *fixed) extent = *fixed;
+            break;
+        case AVS_FOURCC_MJPG:
+            *fixed = 0; /* Compressed frames can differ in length. */
+            break;
+        default:
+            return 0;
+        }
+    }
     if (!extent && bitmap->biCompression == BI_RGB && bitmap->biBitCount &&
         (ULONG)bitmap->biWidth <= (~0UL - 31) / bitmap->biBitCount) {
         stride = (((ULONG)bitmap->biWidth * bitmap->biBitCount + 31) / 32) * 4;
-        height = bitmap->biHeight > 0 ? (ULONG)bitmap->biHeight : 0UL - (ULONG)bitmap->biHeight;
         if (height <= MAX_FRAME / stride) *fixed = extent = stride * height;
     }
-    if (extent && extent <= MAX_FRAME)
-        printf("video %ld x %ld bits %u compression %08lx sample %lu image %lu\n",
-               bitmap->biWidth, bitmap->biHeight, (unsigned)bitmap->biBitCount,
-               bitmap->biCompression, *fixed, bitmap->biSizeImage);
     return extent <= MAX_FRAME ? extent : 0;
+}
+
+static ITEM_LIST *readRanges(const TRANSPORT *transport, HANDLE filter, ULONG pin)
+{
+    ITEM_LIST *list = NULL;
+    DWORD got, error, bytes = 0;
+    for (;;) {
+        error = pinQuery(transport, filter, PIN_DATARANGES, pin, list, bytes, &got);
+        if (!error && list && got >= sizeof(*list) && got <= bytes) {
+            if (list->Size == got) return list;
+            if (got == sizeof(*list) && list->Size > bytes) {
+                got = list->Size;
+                error = ERROR_MORE_DATA;
+            }
+        }
+        if (list) VirtualFree(list, 0, MEM_RELEASE);
+        if ((error != ERROR_MORE_DATA && error != ERROR_INSUFFICIENT_BUFFER) ||
+            bytes == MAX_RANGE_BYTES) break;
+        /* Older handlers can report a short buffer without giving its size. */
+        if (got > bytes && got >= sizeof(*list)) bytes = got;
+        else if (!bytes) bytes = sizeof(*list);
+        else if (bytes < CONTROL_BYTES) bytes = CONTROL_BYTES;
+        else bytes = bytes > MAX_RANGE_BYTES / 2 ? MAX_RANGE_BYTES : bytes * 2;
+        if (bytes > MAX_RANGE_BYTES) break;
+        list = VirtualAlloc(NULL, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!list) {
+            error = GetLastError();
+            break;
+        }
+    }
+    printf("FAIL ranges on pin %lu error %lu bytes %lu\n", pin, error, got);
+    return NULL;
+}
+
+static BOOL rangeStride(const DATA_FORMAT *range, ULONG remaining, BOOL last, ULONG *stride)
+{
+    if (remaining < sizeof(*range) || range->FormatSize < sizeof(*range) || range->FormatSize > remaining)
+        return FALSE;
+    *stride = (range->FormatSize + 7) & ~7UL;
+    if (last && range->FormatSize == remaining) *stride = remaining;
+    return *stride <= remaining;
 }
 
 static BOOL negotiate(const TRANSPORT *transport, HANDLE filter, const OPTIONS *options,
                       ULONG *pin, ULONG *extent, ULONG *fixed)
 {
-    ULONG count, i, j, flow, communication, remaining, stride;
-    DWORD got, error;
-    DATA_FORMAT *range;
-    ITEM_LIST *list = (ITEM_LIST *)ranges.Bytes;
+    ULONG count, i, j, flow, communication, remaining, stride, bestPixels = 0, bestCompression = 0, bestRange = 0;
+    const DATA_FORMAT *candidate = (const DATA_FORMAT *)candidateFormat.Bytes;
+    const DATA_FORMAT *selected = (const DATA_FORMAT *)format.Bytes;
+    const BITMAPINFOHEADER *bitmap;
 
     if (!pinValue(transport, filter, PIN_CTYPES, 0, &count) || count > 256) return FALSE;
     *extent = 0;
     for (i = 0; i < count; ++i) {
+        ITEM_LIST *list;
+        const DATA_FORMAT *range;
+        ULONG rangeCount;
         if (!pinValue(transport, filter, PIN_DATAFLOW, i, &flow) ||
             !pinValue(transport, filter, PIN_COMMUNICATION, i, &communication)) continue;
         if (flow != DATAFLOW_OUT || (communication != COMMUNICATION_SINK &&
             communication != COMMUNICATION_SOURCE && communication != COMMUNICATION_BOTH))
             continue;
         printf("capture pin %lu\n", i);
-        error = pinQuery(transport, filter, PIN_DATARANGES, i, list, sizeof(ranges.Bytes), &got);
-        if (error || got < sizeof(*list) || got > sizeof(ranges.Bytes) || list->Size != got) {
-            printf("FAIL ranges on pin %lu error %lu bytes %lu\n", i, error, got);
-            return FALSE;
-        }
-        remaining = got - sizeof(*list);
-        range = (DATA_FORMAT *)(list + 1);
-        for (j = 0; j < list->Count; ++j) {
-            if (remaining < sizeof(*range) || range->FormatSize < sizeof(*range) || range->FormatSize > remaining)
-                return FALSE;
-            stride = (range->FormatSize + 7) & ~7UL;
-            if (stride > remaining) {
-                if (j + 1 != list->Count || range->FormatSize != remaining) return FALSE;
-                stride = remaining;
-            }
+        list = readRanges(transport, filter, i);
+        if (!list) return FALSE;
+        rangeCount = list->Count;
+        printf("  ranges %lu bytes %lu\n", rangeCount, list->Size);
+        remaining = list->Size - sizeof(*list);
+        range = (const DATA_FORMAT *)(list + 1);
+        for (j = 0; j < rangeCount; ++j) {
+            if (!rangeStride(range, remaining, j + 1 == rangeCount, &stride)) break;
             printf("  format %lu major %08lx subtype %08lx specifier %08lx bytes %lu\n",
                    j, range->Major.Data1, range->Sub.Data1, range->Specifier.Data1, range->FormatSize);
-            remaining -= stride;
-            range = (DATA_FORMAT *)((BYTE *)range + stride);
-        }
-        if (remaining) return FALSE;
-        if (*extent || (options->Pin != ~0UL && options->Pin != i)) continue;
-        range = (DATA_FORMAT *)(list + 1);
-        for (j = 0; j < list->Count; ++j) {
-            if ((options->Range == ~0UL || options->Range == j) && !(range->Flags & DATA_ATTRIBUTES) &&
+            if ((!*extent || options->Camera) && (options->Pin == ~0UL || options->Pin == i) &&
+                (options->Range == ~0UL || options->Range == j) && !(range->Flags & DATA_ATTRIBUTES) &&
                 guidEqual(&range->Major, &video) &&
                 (guidEqual(&range->Specifier, &videoInfo) || guidEqual(&range->Specifier, &videoInfo2)) &&
-                tryFormat(transport, filter, i, range)) {
-                *extent = videoExtent((const DATA_FORMAT *)format.Bytes, options, fixed);
-                if (*extent) {
+                tryFormat(transport, filter, i, range) && (bitmap = videoBitmap(candidate)) != NULL) {
+                ULONG oneFixed, pixels = 0, oneExtent = videoExtent(candidate, bitmap, options, &oneFixed, &pixels);
+                if (oneExtent && (!options->Camera ||
+                    AvsPreferCameraFormat(bitmap->biCompression, pixels, bestCompression, bestPixels))) {
                     *pin = i;
-                    printf("selected pin %lu format %lu\n", i, j);
-                    break;
+                    *extent = oneExtent;
+                    *fixed = oneFixed;
+                    bestPixels = pixels;
+                    bestCompression = bitmap->biCompression;
+                    bestRange = j;
+                    memcpy(format.Bytes, candidate, candidate->FormatSize);
                 }
             }
-            if (j + 1 < list->Count)
-                range = (DATA_FORMAT *)((BYTE *)range + ((range->FormatSize + 7) & ~7UL));
+            remaining -= stride;
+            range = (const DATA_FORMAT *)((const BYTE *)range + stride);
         }
+        VirtualFree(list, 0, MEM_RELEASE);
+        if (remaining || j != rangeCount) return FALSE;
     }
-    return *extent != 0;
+    if (!*extent) return FALSE;
+    bitmap = videoBitmap(selected);
+    printf("video %ld x %ld bits %u compression %08lx sample %lu image %lu\n",
+           bitmap->biWidth, bitmap->biHeight, (unsigned)bitmap->biBitCount,
+           bitmap->biCompression, options->Camera ? selected->SampleSize : *fixed, bitmap->biSizeImage);
+    printf("selected pin %lu format %lu\n", *pin, bestRange);
+    return TRUE;
 }
 
 static BOOL fitsRange(const FRAME_RANGE *range, ULONG size)
@@ -653,7 +721,7 @@ static BOOL unplugWithRead(const TRANSPORT *transport, HANDLE pin, READ *read,
     return TRUE;
 }
 
-static BOOL lifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *read, ULONG extent)
+static BOOL lifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *read, ULONG extent, ULONG fixed)
 {
     READ_THREAD worker;
     HANDLE thread;
@@ -703,7 +771,7 @@ static BOOL lifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *read, 
             if (!setState(transport, capture->Pin, KS_ACQUIRE) ||
                 !submit(transport, capture->Pin, read, extent) ||
                 !setState(transport, capture->Pin, KS_PAUSE) || !setState(transport, capture->Pin, KS_RUN) ||
-                !checkFrame(transport, read, extent, 0, 1, 0, &checksum)) return FALSE;
+                !checkFrame(transport, read, extent, fixed, 1, 0, &checksum)) return FALSE;
             printf("PASS read after restart\n");
         }
     }
@@ -812,7 +880,11 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
         }
     }
     printf("payload changed between %lu consecutive frame pairs\n", changes);
-    ok = !options->Lifecycle || lifecycle(transport, &capture, &reads[0], extent);
+    if (options->Camera && !changes) {
+        printf("FAIL unchanged camera payload\n");
+        goto finish;
+    }
+    ok = !options->Lifecycle || lifecycle(transport, &capture, &reads[0], extent, fixed);
 
 finish:
     if (capture.Pin) {
@@ -859,6 +931,7 @@ static BOOL arguments(OPTIONS *options, int argc, char **argv)
     for (i = 1; i < argc; ++i) {
         arg = argv[i];
         if (!stricmp(arg, "/synthetic")) options->Synthetic = TRUE;
+        else if (!stricmp(arg, "/camera")) options->Camera = TRUE;
         else if (!stricmp(arg, "/lifecycle")) options->Lifecycle = TRUE;
         else if (!stricmp(arg, "/exit-active")) options->ExitActive = TRUE;
         else {
@@ -880,6 +953,7 @@ static BOOL arguments(OPTIONS *options, int argc, char **argv)
         }
     }
     return !(options->Driver && options->Path) &&
+        !(options->Camera && (options->Synthetic || options->Yuy2Width || options->Frames < 2)) &&
         !((options->ExitActive || options->UnplugReady) && (options->Lifecycle || options->Output)) &&
         !(options->ExitActive && options->UnplugReady);
 }
@@ -895,7 +969,7 @@ int main(int argc, char **argv)
     options.Pin = options.Range = ~0UL;
     if (!arguments(&options, argc, argv)) {
         printf("Usage: AVSTEST [/driver NAME | /path LINK] [/pin N] [/format N] [/frames N]\n"
-               "               [/yuy2 WIDTH HEIGHT]\n"
+               "               [/camera | /yuy2 WIDTH HEIGHT]\n"
                "               [/out FILE] [/synthetic] [/lifecycle | /exit-active | /unplug-ready FILE]\n");
         return 2;
     }
