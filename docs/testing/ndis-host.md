@@ -866,3 +866,27 @@ test adapter. The fixture now accepts a wide `\Device\NNNN`
 name and retries with the four-digit byte name `NNNN`. Host
 cases check the prefix, digits, bound, terminator and refusal
 status.
+
+
+The final QEMU jobs `wkn51-98se-off-u5`, `wkn51-98se-on-u5`,
+`wkn51-me-off-u5` and `wkn51-me-on-u5` each passed all 21
+checks on one fresh overlay. The fixture of `a3fb7c8a`
+registered 5.0 protocols and completed two opens using the byte
+instance. All four sends returned pending. The native send
+completion trace and the protocol callbacks gave C001000Ch once
+each for A:X[1] and A:X[2], and success once each for A:Y and B:X.
+The user-mode cancellation client opened and closed its control
+device successfully. Both version queries, native registration,
+DMA alignment, packet sizing, timer, initial AC profile, DHCP,
+four ping replies, and surprise removal before Halt passed.
+QMP accepted the reattach and the native binding was restored
+and the private files cleaned up on restart.
+
+GCC passed the full host suite. Both GCC and Clang passed the
+routed stub, HOSTCTL and the cancellation fixture tests, including
+the altered copies. Clang reproduced the baseline failures in
+`usb_bridge_test` and `vmm_hio_test`. The affected and package
+image import checks and the NSIS payload checks passed. The
+broader image audit reported an optional QAINFO import mismatch.
+The Windows 2000 stub images in the kit matched the earlier
+passing Windows 2000 payloads byte for byte.
