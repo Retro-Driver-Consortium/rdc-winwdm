@@ -189,17 +189,12 @@ during that call. DPCs, timers and other threads can still run.
 
 On a tree with appy-time calls, disconnect reenumeration and enumerator
 registration share the appy slot and wait for descendant removals to
-retire. If a BusRelations change arrives while disconnect reenumeration
-is already owed and a descendant still owes native removal, the change
-joins the pending request. The relations pass neither registers the
-parent enumerator nor calls CONFIGMG reenumeration in this case. The
-native worker applies the same descendant gate when it selects the
-combined request. The gate covers descendants at any depth and applies
-regardless of the new child's ID. An outstanding request is required:
-CONFIG_REMOVE can clear the last removal debt without creating a
-reenumeration request. Other additions make their first request in the relations pass, including
-initial enumeration and the in-process tree. On the native tree an
-unpublished child can then use the appy slot under record 0056.
+retire. BusRelations changes join pending native work. The native
+worker checks removal debt at any depth when it selects the combined
+request and again when the appy callback runs. Other additions may
+request reenumeration in the relations pass once the parent driver
+registration has succeeded. Record 0056 defers publication when
+BusRelations runs before registration returns.
 A CONFIGMG-initiated enumeration still uses the duplicate-handle guard.
 Only a started node is eligible for submission, and the callback checks
 the node's state, handle and device ID again. If a stop precedes delivery,

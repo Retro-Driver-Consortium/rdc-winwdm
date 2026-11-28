@@ -1,57 +1,55 @@
-# 0056. Retry publication of hosted child devnodes
+# 0056. Publish hosted children after driver registration
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Status: agreed under the maintainers' blanket decision (roadmap question 11).
+Status: proposed.
+Roadmap: none in WINWDM. The storage guest reading is task 5.3-R in
+rdc-usb-function-drivers.
 
 ## 1. Evidence
 
-In a Windows 95 OSR2 emulator reading, the xHCI root hub received
-CONFIG_ENUMERATE and its storage child acquired a native devnode. The storage
-stack started, reported its disk PDO and successfully registered an enumerator
-on its own devnode. CONFIGMG accepted the reenumeration request, but the
-enumerator never received CONFIG_ENUMERATE for that parent in the trace.
+CONFIGMG can call the configuration handler supplied to
+CM_Register_Device_Driver before that service returns. CONFIG_START queues
+WDM startup, which queues BusRelations. The relations worker previously used
+the presence of a native handle as sufficient permission to register an
+enumerator and request reenumeration on that handle.
 
-The fault leg created the disk before the storage function's device-driver
-registration returned. Both legs used the same class-key route. The
-registration log follows the call, and the storage stack's initial start
-comes from the configuration handler supplied by that call. The missing
-return line does not establish which native state CONFIGMG had set. The
-failing leg's enumerator registration and reenumeration both used the
-storage function's own handle.
+In the Windows 95 OSR2 emulator trace, the hub's driver registration returned
+before its enumerator was registered, and CONFIGMG called that enumerator.
+The storage function's START_DEVICE and BusRelations ran through the handler
+supplied during driver registration, but no registration return was logged.
+CONFIGMG accepted the storage reenumeration request without delivering
+CONFIG_ENUMERATE in that trace. A separate fault control delivered it before
+registration returned, so the trace leaves CONFIGMG's internal reason for
+omitting delivery open.
 
-The Windows 95 DDK's PNP.DOC, the CONFIGMG_Reenumerate_DevNode entry, says the
-normal call is asynchronous and validates the devnode later. CR_SUCCESS is
-therefore submission evidence. The observed fault in WINWDM is that it stops
-checking for publication on that result and later identical BusRelations
-answers do not trigger enumeration. The traces leave CONFIGMG's reason for
-omitting delivery unknown.
+The Windows 95 DDK (WIN95_DDK) file `DOCS/PROGUIDE/PNP.DOC`, SHA-256
+`5f350a4e3bb2777155745f188fc006a0bc72d6805ea592c708fe41634a039157`,
+describes asynchronous delivery and deferred handle validation in the
+CONFIGMG_Reenumerate_DevNode entry. A successful return records submission.
 
-## 2. Retry through native appy work
+## 2. Publication gate
 
-Keep the first addition request in the relations pass so boot enumeration
-can proceed as before. If a valid child ID still has no native handle after
-the request returns, give the normal callback 20 ms before offering a
-follow-up through the native appy work in record 0004, section 3.9.1.
-This uses CONFIGMG's application-time delivery and the existing handle,
-state and descendant-removal checks. A callback delivered in the meantime
-satisfies addition-only work once all publishable children have handles.
-When an appy-time request returns success with a child still unpublished,
-allow the same bounded retries as for a refused native call. A subsequent
-bus change may request publication again after the budget expires.
+Allow WDM startup and BusRelations to proceed during driver registration.
+Keep any early child publication pending until CM_Register_Device_Driver
+returns success for that node. Wake the worker on success. With CONFIGMG,
+the worker submits this deferred request through the native appy slot from
+record 0004, section 3.9.1. The in-process tree uses inline enumeration.
+When the driver was already registered and there is no native work pending,
+BusRelations can request publication directly.
 
-Reenumeration owed after removal still runs even with no unpublished
-child. The callback owns native child creation, and the in-process tree
-keeps its inline enumeration.
+Recheck the parent's registration, state, handle and device ID before
+queued appy work runs. Cancel publication-only work when no publishable child
+remains. Preserve native removal and its reenumeration ahead of addition
+work. A stop defers publication until restart, and removal discards it.
+The enumerator callback still owns native child creation. An accepted
+request is not repeated to poll for delivery.
 
 ## 3. Readings
 
-The PnP lifecycle host model will accept a normal request without
-delivering it, then deliver it at appy time. It will also deliver the
-original asynchronously before retry, and exercise the retry bound
-when accepted requests never publish the child. The existing tests
-cover the removal and replug paths. In the OSR2 guest, read the stock
-stick leg with the default IDE CD-ROM and the rebuilt shipping shim.
-Require the disk devnode, IOS attachment, drive letter, read and write
-compares, and pull and replug. A diagnostic reading can show whether
-the first or the follow-up request publishes the disk.
+Exercise reentrant CONFIG_START and a completed BusRelations before
+registration returns, successful and failed registration, one publication
+after success, a stopped or removed parent, a vanished child and descendant
+removal debt while publication is queued. Read the OSR2 stick leg with the
+default IDE CD-ROM and the shipping shim. Require the disk devnode, IOS
+attachment, drive letter, read and write compares, and pull and replug.

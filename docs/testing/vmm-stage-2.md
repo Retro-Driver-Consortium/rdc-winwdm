@@ -312,35 +312,33 @@ The latter precedes any lookup of a devnode that already exists.
 Compare the parent handle to tell a callback for the USB function
 from callbacks for its controller and hub.
 
-The VMM build linked the diagnostic image. The host PnP lifecycle
-suite passed 1,538 checks with the trace enabled and the same count
-in the ordinary build. The checks exercise hosted child creation
-through a model of CONFIGMG.
-
 A single traced QEMU xHCI reading on a clean OSR2 base with the
-default IDE CD-ROM reached the root hub's CONFIG_ENUMERATE at
-run-debugcon.log:56 and created the USB storage function at lines
-58-60. The storage stack started at line 150 and reported its disk
-PDO at lines 159-166. The enumerator registration and request at
-lines 167-169 succeeded on the storage function's devnode. No
-CONFIG_ENUMERATE for that handle appears after submission. The
-fault control created the disk at line 465. The storage function's
-device-driver registration returned at line 826. Both functions
-loaded from the same software key. The configuration handler
-supplied to registration queues the initial start. The missing
-return line in the traced leg leaves CONFIGMG's native state and
-its reason for omitting delivery unknown.
+default IDE CD-ROM records the hub's driver registration return at
+run-debugcon.log:46, its enumeration request at lines 52-54 and its
+CONFIG_ENUMERATE at line 56. The hub created the USB storage function
+at lines 58-60. The storage stack started at line 150 and reported its
+disk PDO at lines 159-166. The enumerator registration and request at
+lines 167-169 succeeded on the storage function's devnode. The log has
+no driver registration return or CONFIG_ENUMERATE for that function.
+In the separate split211-reg-95-osr2-fault control, run-debugcon.log:465,826
+shows disk creation before the driver registration return.
 
-Record 0056 retries native child publication at appy time while a
-child still lacks its handle. The host PnP lifecycle suite passed
-1,541 checks in both builds. Its added cases deliver an accepted request at appy
-time, deliver the original asynchronously while the retry is
-queued, and leave all requests accepted without publication to
-check the retry bound. The prior implementation fails all three
-added cases. The full host check ran 105 binaries and 27 scripted
-self-tests. The driver build and its 53 image import checks
-passed. The diagnostic callback strings are present in the trace
-image and absent from the shipping image.
+The CONFIG_START handler supplied to CM_Register_Device_Driver queues
+startup. That startup queues BusRelations, so the old worker could
+enter CONFIGMG again on the same devnode before its driver registration
+returned. Record 0056 gates native child publication on the successful
+return. The first deferred request runs at appy time on CONFIGMG.
+The diagnostic image also records entry to driver registration.
+
+The host PnP lifecycle suite passed 1,546 checks in each build
+with tracing disabled and enabled. Eight isolated cases cover early
+BusRelations, a failed registration, the local tree, parent stop and
+restart, parent removal, child disappearance, an accepted request
+without delivery, and new descendant removal debt during queued work.
+The previous code from commit `b38bf97d` failed all eight cases with
+the same tests. The full host check ran 105 test binaries and 27
+scripted self-tests, checked 36 images, and passed the import reader's
+88 self-test cases.
 
 The Windows 95 OSR2 guest reading of the updated shipping image
 is owed. Read the disk devnode, the IOS attachment and drive, both

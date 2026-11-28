@@ -57,6 +57,7 @@ typedef struct _WK_NODE {
     BOOLEAN OwnPdo;
     BOOLEAN Present;
     BOOLEAN StartPending;
+    volatile BOOLEAN DriverRegistered; /* CONFIGMG has returned success for this handle */
     BOOLEAN Enumerator;
     BOOLEAN Added;                     /* AddDevice done: the stack exists */
     BOOLEAN Filtered;                  /* at least one filter was called */
@@ -73,7 +74,7 @@ typedef struct _WK_NODE {
     BOOLEAN AudioRemoving;
     volatile BOOLEAN RemoveOwed;       /* its devnode removed, its own removal not yet served */
     BOOLEAN NativeRemoveOwed;          /* WDM stack gone, CONFIGMG still owns the handle */
-    BOOLEAN NativeEnumIfPending;      /* retry only while a child lacks its handle */
+    BOOLEAN NativeEnumPublicationOnly; /* no native removal to refresh */
     UCHAR NativeEnumAttempts;
     ULONG NativeRetryAt;
     PIRP HeldRemove;                   /* the owed removal's REMOVE_DEVICE, taken before it is served */
@@ -150,11 +151,14 @@ static struct {
 } nativePnp;
 enum { NATIVE_APPY_REF, GATE_APPY_REF };
 static volatile BOOLEAN gateRemoving;
-static BOOLEAN nativeWorkDue;           /* owned by the PnP thread */
+static volatile BOOLEAN servingAny;     /* the PnP thread is serving a request */
+static volatile BOOLEAN nativeWorkDue;  /* registration can wake the PnP thread */
 #define NATIVE_ATTEMPTS 3
 #define NATIVE_ENUM_RETRY_MS 20
 
 static BOOLEAN within(const WK_NODE *node, const WK_NODE *top);
+static WK_NODE *rootOf(WK_NODE *node);
+static WK_CONFIGRET reenumerateNode(WK_NODE *node);
 
 VOID __cdecl WkPnpAppyRemove(unsigned long refData);
 #ifdef WK_HOST_TEST
@@ -1185,7 +1189,8 @@ VOID WkPnpSubmitNative(VOID)
         WkPlatRestore(token);
         return;
     }
-    if (nativePnp.Reenumerate && nativePnp.Node->State != NODE_STARTED) {
+    if (nativePnp.Reenumerate && (nativePnp.Node->State != NODE_STARTED ||
+        !nativePnp.Node->DriverRegistered)) {
         nativePnp.State = NATIVE_IDLE;
         WkPlatRestore(token);
         return;
@@ -1201,7 +1206,7 @@ static VOID oweNativeEnum(WK_NODE *node)
 {
     if (!node || node->State == NODE_REMOVED || !node->Devnode) return;
     node->NativeEnumAttempts = NATIVE_ATTEMPTS;
-    node->NativeEnumIfPending = FALSE;
+    node->NativeEnumPublicationOnly = FALSE;
     node->NativeRetryAt = 0;
     nativeWorkDue = TRUE;
 }
@@ -1243,18 +1248,11 @@ static BOOLEAN serveNativePnp(VOID)
         if (nativePnp.Reenumerate) {
             /* This completion is served before a queued restart. A stop
              * that prevented delivery must preserve the attempts. */
-            if (node->State == NODE_STARTED && node->NativeEnumAttempts &&
-                !nativeDescendantOwed(node)) {
-                if (result == WK_CR_SUCCESS && childPublicationPending(node)) {
-                    /* An accepted submission can still leave the child unpublished. */
-                    node->NativeEnumIfPending = TRUE;
-                    retired = FALSE;
-                }
+            if (node->State == NODE_STARTED && node->DriverRegistered &&
+                node->NativeEnumAttempts && !nativeDescendantOwed(node)) {
                 if (retired) node->NativeEnumAttempts = 0;
                 else if (--node->NativeEnumAttempts)
                     node->NativeRetryAt = WkPlatMilliseconds() + NATIVE_ENUM_RETRY_MS;
-                else if (result == WK_CR_SUCCESS)
-                    plog("%s: child devnode publication still pending", node->DeviceId);
                 else plog("%s: reenumeration abandoned, CONFIGRET %lx", node->DeviceId, result);
             }
         } else if (retired || !node->Devnode) {
@@ -1278,14 +1276,24 @@ static BOOLEAN serveNativePnp(VOID)
     now = WkPlatMilliseconds();
     for (node = nodes; node; node = node->Next) {
         if (!node->NativeRemoveOwed &&
-            (!node->NativeEnumAttempts || node->State != NODE_STARTED)) continue;
-        if (!node->NativeRemoveOwed && node->NativeEnumIfPending && !childPublicationPending(node)) {
+            (!node->NativeEnumAttempts || node->State != NODE_STARTED || !node->DriverRegistered)) continue;
+        if (!node->NativeRemoveOwed && node->NativeEnumPublicationOnly && !childPublicationPending(node)) {
             node->NativeEnumAttempts = 0;
             continue;
         }
         nativeWorkDue = TRUE;
         if (node->NativeRetryAt && (LONG)(now - node->NativeRetryAt) < 0) continue;
         if (nativeDescendantOwed(node)) continue;
+        if (!WkTree->CallAtAppyTime) {
+            WK_NODE *root = rootOf(node);
+            node->NativeEnumAttempts = 0;
+            servingAny = TRUE;
+            ++root->Busy;
+            reenumerateNode(node);
+            --root->Busy;
+            servingAny = FALSE;
+            break;
+        }
         nativePnp.Node = node;
         nativePnp.Devnode = node->Devnode;
         nativePnp.Reenumerate = !node->NativeRemoveOwed;
@@ -1320,6 +1328,7 @@ static VOID removeNode(WK_NODE *node, BOOLEAN surprise)
     nodeInterfacesGone(node);
     WkNoticeDrop(node);
     node->State = NODE_REMOVED;
+    node->DriverRegistered = FALSE;
     WkNotifyTarget(node, WK_TARGET_COMPLETE);
     node->NativeEnumAttempts = 0;
     node->NativeRetryAt = 0;
@@ -1406,6 +1415,7 @@ WK_CONFIGRET __cdecl WkSehEnumThunk(unsigned long function, unsigned long subFun
 static WK_CONFIGRET reenumerateNode(WK_NODE *node)
 {
     WK_CONFIGRET result, registration = WK_CR_SUCCESS;
+    if (!node->DriverRegistered) return WK_CR_FAILURE;
     if (!node->Enumerator) {
         registration = WkTree->RegisterEnumerator(node->Devnode, enumHandler, WK_CM_REGISTER_ENUMERATOR_SOFTWARE);
         node->Enumerator = registration == WK_CR_SUCCESS;
@@ -1463,8 +1473,8 @@ static VOID relations(WK_NODE *node)
     for (child = nodes; child && !shutdownBegun; child = child->Next)
         if (child->Parent == node && !child->Present && child->State != NODE_REMOVED) {
             plog("%s: gone", child->DeviceId);
+            if (child->Devnode) changed = removed = TRUE;
             removeNode(child, TRUE);
-            changed = removed = TRUE;
         }
     if (list) {
         for (i = 0; i < list->Count; ++i)
@@ -1479,13 +1489,15 @@ static VOID relations(WK_NODE *node)
         WkPoolFree(list);
     }
     if (!shutdownBegun && changed && node->Devnode) {
-        if (removed && WkTree->CallAtAppyTime) oweNativeEnum(node);
-        else if (!WkTree->CallAtAppyTime || !node->NativeEnumAttempts || !nativeDescendantOwed(node)) {
-            reenumerateNode(node);
-            if (WkTree->CallAtAppyTime && !node->NativeEnumAttempts && childPublicationPending(node)) {
+        if (WkTree->CallAtAppyTime && (removed || nativeDescendantOwed(node)))
+            oweNativeEnum(node);
+        else if (!node->NativeEnumAttempts) {
+            /* CONFIG_START can run while CM_Register_Device_Driver is on
+             * the stack. Keep the child set until registration commits. */
+            if (node->DriverRegistered) reenumerateNode(node);
+            else {
                 oweNativeEnum(node);
-                node->NativeEnumIfPending = TRUE;
-                node->NativeRetryAt = WkPlatMilliseconds() + NATIVE_ENUM_RETRY_MS;
+                node->NativeEnumPublicationOnly = !removed;
             }
         }
     }
@@ -1635,7 +1647,6 @@ static volatile LONG shutdownEnded, shutdownSettled;
 static volatile LONG shutdownsOut;      /* shutdown IRPs given up on, not yet completed */
 static KEVENT shutdownEvent;
 static PVOID shutdownThreadObject;
-static volatile BOOLEAN servingAny;     /* the PnP thread is serving a request */
 static volatile BOOLEAN telling;        /* the PnP thread is telling interfaces' notices */
 static BOOLEAN shutdownRan;             /* the pass has been started, in its thread or a caller */
 static ULONG shutdownDeadline;          /* the whole bound, from the beginning, in WkPlatMilliseconds */
@@ -2403,7 +2414,7 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
 #ifdef WK_CM_TRACE
     plog("enum callback parent %lx: owner %s", parent, owner ? owner->DeviceId : "(none)");
 #endif
-    if (!owner) return WK_CR_SUCCESS;
+    if (!owner || !owner->DriverRegistered) return WK_CR_SUCCESS;
     for (node = nodes; node; node = node->Next) {
         WK_DEVNODE devnode = 0;
         WK_CONFIGRET r;
@@ -2565,14 +2576,26 @@ registerDriver:
         copy(node->DeviceId, id, length(id) + 1);
         node->PciKnown = WkPnpParsePciInstance(id, &node->Bus, &node->Device, &node->Function);
     }
+    if (node->Devnode != devnode) node->Enumerator = FALSE;
     node->Devnode = devnode;
+    node->DriverRegistered = FALSE;
     copy(node->Driver, driver, length(driver) + 1);
     node->State = NODE_OWNED;
+#ifdef WK_CM_TRACE
+    plog("%s: Register_Device_Driver enter devnode %lx", id, devnode);
+#endif
     r = WkTree->RegisterDeviceDriver(devnode, configHandler, (unsigned long)(ULONG_PTR)node,
         WK_CM_REGISTER_DEVICE_DRIVER_REMOVABLE | WK_CM_REGISTER_DEVICE_DRIVER_DISABLEABLE);
     plog("%s: %s, %s%s, Register_Device_Driver %lx", id, driver,
         node->Parent ? "child" : (node->PciKnown ? "PCI" : "not PCI"),
         WkVxdLoaded("NTKERN  ") ? ", NTKERN present" : "", r);
+    if (r == WK_CR_SUCCESS && node->Devnode == devnode && node->State != NODE_REMOVED) {
+        node->DriverRegistered = TRUE;
+        if (node->NativeEnumAttempts) {
+            nativeWorkDue = TRUE;
+            WvKeSetEvent(&requestEvent, 0, FALSE);
+        }
+    }
     if (premarkDispatch && r != WK_CR_SUCCESS && node->State == NODE_OWNED) node->State = NODE_NEW;
     return r;
 }
@@ -3347,8 +3370,8 @@ static WK_CONFIGRET runNativePnp(VOID)
     id[sizeof(id) - 1] = 0;
     if (!same(id, node->DeviceId)) return WK_CR_INVALID_DEVNODE;
     if (nativePnp.Reenumerate) {
-        if (nativeDescendantOwed(node)) return WK_CR_FAILURE;
-        if (node->NativeEnumIfPending && !childPublicationPending(node)) return WK_CR_SUCCESS;
+        if (!node->DriverRegistered || nativeDescendantOwed(node)) return WK_CR_FAILURE;
+        if (node->NativeEnumPublicationOnly && !childPublicationPending(node)) return WK_CR_SUCCESS;
         return reenumerateNode(node);
     }
     return WkTree->RemoveSubTree(devnode, WK_CM_REMOVE_UI_NOT_OK);

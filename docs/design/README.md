@@ -65,4 +65,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0053](0053-gateway-stream-pins.md) | Stream pins through the Windows 95 gateway | agreed | 5.3-R |
 | [0054](0054-nt-wizard-add-remove-programs.md) | Add/Remove Programs entry for the NT wizard | agreed | 0.10-R |
 | [0055](0055-hosted-zwloaddriver.md) | Native driver loading from hosted images | agreed | none; a storage front-end fix in rdc-usb-function-drivers |
-| [0056](0056-hosted-child-publication.md) | Retry publication of hosted child devnodes | agreed | 3.3-R |
+| [0056](0056-hosted-child-publication.md) | Publish hosted children after driver registration | proposed | none; storage guest reading is task 5.3-R in rdc-usb-function-drivers |

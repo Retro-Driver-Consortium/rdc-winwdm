@@ -571,6 +571,7 @@ VOID WkPlatSemaphoreWait(ULONG s)
     CHECK(semaphoreTokens[s] > 1);     /* a wait no one would end */
     if (semaphoreTokens[s] > 1) --semaphoreTokens[s];
 }
+static WK_CONFIGRET (*registerDriverProbe)(WK_DEVNODE);
 WK_CONFIGRET WkCmRegisterDeviceDriver(WK_DEVNODE devnode, WK_CMCONFIGHANDLER handler,
     unsigned long refData, unsigned long flags)
 {
@@ -584,6 +585,7 @@ WK_CONFIGRET WkCmRegisterDeviceDriver(WK_DEVNODE devnode, WK_CMCONFIGHANDLER han
     d->Status |= WK_DN_DRIVER_LOADED;
     if (flags & WK_CM_REGISTER_DEVICE_DRIVER_REMOVABLE) d->Status |= WK_DN_REMOVABLE;
     if (flags & WK_CM_REGISTER_DEVICE_DRIVER_DISABLEABLE) d->Status |= WK_DN_DISABLEABLE;
+    if (registerDriverProbe) return registerDriverProbe(devnode);
     return WK_CR_SUCCESS;
 }
 static int registerEnumerators, reenumerations;
@@ -595,13 +597,12 @@ WK_CONFIGRET WkCmRegisterEnumerator(WK_DEVNODE devnode, WK_CMENUMHANDLER handler
     return WK_CR_SUCCESS;
 }
 static WK_DEVNODE heldEnum;
-static int enumAtAppy;
 static WK_DEVNODE crossRoot;            /* a devnode whose driver the re-enumeration calls inline */
 WK_CONFIGRET WkCmReenumerateDevNode(WK_DEVNODE devnode, unsigned long flags)
 {
     (void)flags;
     ++reenumerations;
-    if (dn(devnode)->Enumerator && (devnode != heldEnum || (inAppy && enumAtAppy)))
+    if (dn(devnode)->Enumerator && devnode != heldEnum)
         dn(devnode)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, devnode, 0);
     if (crossRoot && crossRoot != devnode) {
         DEVNODE_ *d = dn(crossRoot);
@@ -1922,60 +1923,121 @@ static void inChild(void (*scenario)(void), const char *name)
 
 static WK_DEVNODE publishingParent;
 static PDEVICE_OBJECT publishingFdo;
+static WK_CONFIGRET publicationRegistrationResult;
 
-static void startPublication(void)
+static WK_CONFIGRET startDuringRegistration(WK_DEVNODE parent)
 {
-    heldEnum = publishingParent;
-    ext(publishingFdo)->Grow = 1;
-    CHECK(makeChild(publishingFdo) != NULL);
-    WkPnpInvalidateRelations(ext(publishingFdo)->Lower, BusRelations);
+    DEVNODE_ *d = dn(parent);
+    int fdosBefore = fdoCount, registers = registerEnumerators, enums = reenumerations;
+    registerDriverProbe = NULL;
+    CHECK(d->Handler(WK_CONFIG_START, 0, parent, d->Ref, 0) == WK_CR_SUCCESS);
     drain();
-    CHECK(dn(publishingParent)->Enumerator && !childOf(publishingParent) && !appyCount);
+    CHECK(fdoCount == fdosBefore + 1);
+    publishingFdo = fdos[fdosBefore];
+    CHECK(ext(publishingFdo)->Counts[IRP_MN_START_DEVICE] == 1);
+    CHECK(ext(publishingFdo)->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == 1);
+    CHECK(!d->Enumerator && !childOf(parent) && !appyCount);
+    CHECK(registerEnumerators == registers && reenumerations == enums);
+    return publicationRegistrationResult;
 }
 
-static void publicationAtAppy(void)
+static void registerPublishingParent(void)
 {
-    int calls = reenumerations;
-    enumAtAppy = 1;
-    startPublication();
-    CHECK(reenumerations == calls + 1);
-    WkPnpInvalidateRelations(ext(publishingFdo)->Lower, BusRelations);
-    drain();
-    CHECK(reenumerations == calls + 1);
-    clockMs += 40;
-    drain();
-    CHECK(reenumerations == calls + 2 && childOf(publishingParent) && !appyCount);
-    clockMs += 40;
-    drain();
-    CHECK(reenumerations == calls + 2);
+    publishingParent = newDevnode("ROOT\\PUBLISHING", 0);
+    registerDriverProbe = startDuringRegistration;
+    CHECK(WkPnpNewDevnode(publishingParent, WK_DLVXD_LOAD_DEVLOADER) == publicationRegistrationResult);
+    CHECK(!dn(publishingParent)->Enumerator && !childOf(publishingParent));
 }
 
-static void publicationBeforeAppy(void)
+static void queuePublication(void)
 {
-    int calls = reenumerations;
-    startPublication();
-    clockMs += 40;
+    registerPublishingParent();
     WkSchedPass();
     WkPnpSubmitNative();
-    CHECK(appyCount == 1 && reenumerations == calls + 1);
-    /* The original asynchronous request arrives while the retry is queued. */
-    CHECK(dn(publishingParent)->Enumerator(WK_CONFIG_ENUMERATE, 0, publishingParent,
-        publishingParent, 0) == WK_CR_SUCCESS);
-    deliverAppy();
-    drain();
-    CHECK(childOf(publishingParent) && reenumerations == calls + 1 && !appyCount);
+    CHECK(appyCount == 1 && !dn(publishingParent)->Enumerator);
 }
 
-static void publicationNeverDelivered(void)
+static void publicationAfterRegistration(void)
 {
-    int i, calls = reenumerations;
-    startPublication();
-    for (i = 0; i < 5; ++i) {
+    int registers = registerEnumerators, enums = reenumerations, created;
+    WK_DEVNODE child;
+    queuePublication();
+    drain();
+    child = childOf(publishingParent);
+    CHECK(child && registerEnumerators == registers + 1 && reenumerations == enums + 1);
+    created = devnodeCount;
+    if (dn(publishingParent)->Enumerator)
+        CHECK(dn(publishingParent)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, publishingParent, 0) == WK_CR_SUCCESS);
+    WkPnpInvalidateRelations(ext(publishingFdo)->Lower, BusRelations);
+    drain();
+    CHECK(devnodeCount == created && childOf(publishingParent) == child);
+    CHECK(registerEnumerators == registers + 1 && reenumerations == enums + 1 && !appyCount);
+}
+
+static void publicationRegistrationFailed(void)
+{
+    int registers = registerEnumerators, enums = reenumerations;
+    publicationRegistrationResult = WK_CR_FAILURE;
+    registerPublishingParent();
+    drain();
+    CHECK(registerEnumerators == registers && reenumerations == enums && !appyCount);
+}
+
+static void publicationLocalTree(void)
+{
+    WK_TREE local = WkTreeCm95;
+    int enums = reenumerations, attempts = appyAttempts;
+    local.CallAtAppyTime = NULL;
+    WkTree = &local;
+    registerPublishingParent();
+    drain();
+    CHECK(childOf(publishingParent) && reenumerations == enums + 1 && appyAttempts == attempts);
+    WkTree = &WkTreeCm95;
+}
+
+static void publicationParentStopped(void)
+{
+    int enums = reenumerations;
+    queuePublication();
+    CHECK(config_(publishingParent, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(!childOf(publishingParent) && reenumerations == enums && !appyCount);
+    CHECK(config_(publishingParent, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(childOf(publishingParent) && reenumerations == enums + 1);
+}
+
+static void publicationParentRemoved(void)
+{
+    int enums = reenumerations;
+    queuePublication();
+    terminate(publishingParent);
+    drain();
+    CHECK(!childOf(publishingParent) && reenumerations == enums && !appyCount);
+}
+
+static void publicationChildDisappeared(void)
+{
+    int enums = reenumerations;
+    queuePublication();
+    ext(publishingFdo)->ChildPresent = 0;
+    WkPnpInvalidateRelations(ext(publishingFdo)->Lower, BusRelations);
+    WkSchedPass();
+    drain();
+    CHECK(!childOf(publishingParent) && reenumerations == enums && !appyCount);
+}
+
+static void publicationAcceptedOnce(void)
+{
+    int i, enums = reenumerations;
+    queuePublication();
+    heldEnum = publishingParent;
+    drain();
+    for (i = 0; i < 4; ++i) {
         clockMs += 40;
         drain();
     }
-    CHECK(reenumerations == calls + 4 && !childOf(publishingParent) && !appyCount);
-    CHECK(strstr(debugText, "child devnode publication still pending") != NULL);
+    CHECK(!childOf(publishingParent) && reenumerations == enums + 1 && !appyCount);
 }
 
 static WK_DEVNODE sP, sQ, sR, sS, sA, sT;
@@ -2386,6 +2448,34 @@ static void unplugStopBeforeEnum(void)
 static void unplugStopBeforeSubmit(void)
 {
     checkUnplugAcrossStop(STOP_BEFORE_SUBMIT);
+}
+
+static void unplugDescendantDebtDuringEnum(void)
+{
+    int enums = reenumerations, removals = subtreesRemoved;
+    WK_DEVNODE late, replacement;
+    submitUnplug();
+    deliverAppy();
+    WkSchedPass();
+    WkPnpSubmitNative();
+    CHECK(appyCount == 1 && dn(unplugChild)->Removed);
+
+    /* A late enumerator callback sees the replacement before the queued
+     * reenumeration. A second unplug then leaves a fresh native handle owed. */
+    replugSameId();
+    enumerateUnplugRoot();
+    late = childOf(unplugRoot);
+    CHECK(late && late != unplugChild);
+    if (!late) return;
+    submitUnplug();
+    CHECK(appyCount == 1 && !dn(late)->Removed);
+    replugSameId();
+    deliverAppy();
+    CHECK(reenumerations == enums && !dn(late)->Removed);
+    drain();
+    replacement = childOf(unplugRoot);
+    CHECK(dn(late)->Removed && subtreesRemoved == removals + 2);
+    CHECK(replacement && replacement != late && reenumerations == enums + 1);
 }
 
 static void unplugHandleRecycled(void)
@@ -3148,11 +3238,13 @@ int main(void)
     CHECK(ext(childFdoA)->Kind == CHILD_FDO && ext(childFdoA)->Counts[IRP_MN_START_DEVICE] == 1);
     CHECK(ext(ra->Child)->Counts[IRP_MN_START_DEVICE] == 1);
 
-    publishingParent = childA;
-    publishingFdo = childFdoA;
-    inChild(publicationAtAppy, "with a child published by an appy retry");
-    inChild(publicationBeforeAppy, "with publication before a queued appy retry");
-    inChild(publicationNeverDelivered, "with child publication still pending after bounded retries");
+    inChild(publicationAfterRegistration, "with BusRelations before driver registration returns");
+    inChild(publicationRegistrationFailed, "with BusRelations during a failed registration");
+    inChild(publicationLocalTree, "with deferred publication in the local tree");
+    inChild(publicationParentStopped, "with a parent stopped while publication is queued");
+    inChild(publicationParentRemoved, "with a parent removed while publication is queued");
+    inChild(publicationChildDisappeared, "with a child gone while publication is queued");
+    inChild(publicationAcceptedOnce, "with accepted reenumeration and no delivery");
 
     /* A vetoed stop: CONFIGMG hears the veto, the stack is told to cancel
      * and keeps running. */
@@ -3240,6 +3332,7 @@ int main(void)
     inChild(unplugStopBeforeEnum, "with parent stop before native reenumeration");
     inChild(unplugStopBeforeSubmit, "with parent stop before appy submission");
     inChild(unplugParentHandleChanged, "with a changed devnode ID before reenumeration");
+    inChild(unplugDescendantDebtDuringEnum, "with new descendant removal debt during queued reenumeration");
     inChild(unplugHandleRecycled, "with the native handle recycled to a live node");
     inChild(unplugConfigRemoveDuringRetry, "with CONFIG_REMOVE during a native removal retry");
     inChild(unplugTree31, "with the Windows 3.x in-process removal branch");
