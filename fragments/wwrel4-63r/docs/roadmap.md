@@ -1,0 +1,2 @@
+<!-- note to task 6.3-R -->
+  The Windows 95 OSR2 emulator reading `wwrel4-w95-usbnet-r-1` meets this task. The hosted CDC-ECM miniport passed TCP/IP pings through `WKNDIS95.SYS`, including all 100 pings after replug. The maintainers accept the 99/100 result for the 8000-byte burst as a Windows 95 TCP/IP stack limitation. See the [Windows 95 OSR2 reading](testing/ndis-final-round-readings.md#windows-95-osr2-62-r-63-r-67).

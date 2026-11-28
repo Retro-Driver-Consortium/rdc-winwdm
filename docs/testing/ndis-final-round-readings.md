@@ -112,9 +112,8 @@ and 500 x 1472-byte pings were answered in both runs. The first
 failed check in both was the 100 x 8000-byte set (six fragments per
 echo), with 99 replies. The guest printed
 `Pinging 10.0.2.2 with 8000 bytes of data:` and
-`Request timed out.` The lane report identified the lost echo as
-the first fragmented echo. Both saved ping outputs show one reply
-line before the timeout. The cause of the loss was not read.
+`Request timed out.` Both saved ping outputs show one reply
+before the timeout, identifying request 2 as the lost echo.
 
 - `wkndis/wwrel-w95-usbnet-f1`, 10 of 13 checks passed. The rig
   plugged the device back after 15 seconds, before the guest had
@@ -133,9 +132,33 @@ line before the timeout. The cause of the loss was not read.
   pings after replug never ran and the rig timed out. The stall's
   cause and traffic through the returned instance were not read.
 
-Windows 95 retail, OSR1, OSR2.1 and OSR2.5 were not read in this
-round. Task 6.7 stays open with NT 4.0, 3.51 and 3.1 read and
-Windows 95 OSR2 partial. NT 3.50 was not run.
+The single emulator rerun `wwrel4-w95-usbnet-r-1.log` on Windows 95
+OSR2 used the normal rdc-winwdm build from
+`606d32533935c40060a5e14df907bbd3e9bf02f9`, including design record
+0004's ordering fix. The updated rdc-usb-windows rig waited for the
+old adapter and USB node to retire before replugging, then waited for
+the replacement adapter's MSTCP binding and a successful gateway probe.
+The host loaded the miniport, the wizard installed the translator from
+`WKNDIS95.INF`, and TCP/IP bound to its node. The hosted CDC-ECM adapter
+answered every pre-replug 32-, 982- and 1472-byte ping and all 100
+32-byte pings after replugging. The rig reported 12 of 13 checks
+passed. Only the pre-replug 8000-byte burst missed its criterion, with
+99 of 100 replies.
+
+The separate debug build 5 emulator reading (`w95-net-8000.txt`,
+`w95-net-8000b.txt` and `w95-net-replug8.txt`) confirmed that only request
+2 timed out in its 100-request burst. All six reply fragments reached
+the native NDIS indication boundary in order with full lookahead, in
+one receive drain with one `ReceiveComplete`. The trace showed no
+receive-path re-entry or overlap with `MiniportSend`. The reply was
+lost after indication in the native NDIS/MSTCP reassembly or delivery
+path. The exact internal step was unobserved. The maintainers accept
+the loss as a Windows 95 TCP/IP stack limitation. The recorded
+readings meet task 6.3-R.
+
+Task 6.7 remains open. NT 4.0, 3.51, 3.1 and Windows 95 OSR2 have
+traffic readings. NT 3.50 and Windows 95 retail, OSR1, OSR2.1 and
+OSR2.5 were not read in this round.
 
 ## Real RTL8157 in the NT 4.0 guest (6.2-R, host half)
 
