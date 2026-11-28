@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-What design record 0044 rests on for what each system gives an NT-format image (its section 2), and what `scripts/check-imports.py` holds the layer's images to (its section 3.6). A reading of the systems' own files on their installation media, on the build host; nothing was run on a system or a guest. The lists are under `scripts/imports/systems/<system>/`, one name a line, sorted.
+What design record 0044 rests on for what each system gives an NT-format image (its section 2), and what `scripts/check-imports.py` holds the layer's images to (its section 3.6). The original lists were read from the systems' installation media on the build host. The module-qualified Windows 98 and Me lists come from rdc-usb-windows (section 2). The lists are under `scripts/imports/systems/<system>/`, one name a line, sorted.
 
 ## 1. What was read
 
@@ -21,23 +21,25 @@ The 2000 `HAL.DLL` is the uniprocessor HAL of `HAL.DL_`; the media carry six oth
 ## 2. How each list was read
 
 - **Windows 2000:** the named exports of each file's PE export directory, by a reader written for this reading and not tracked, of the form of `src/qa/check_nt_imports.py`'s `exports`. A forwarded export is listed by its name; `NDIS.SYS` has six (`NdisCompareAnsiString`, `NdisCompareUnicodeString`, `NdisEqualString`, `NdisInitAnsiString`, `NdisInitUnicodeString`, `NdisInterlockedAddLargeInterger`, to `NTOSKRNL`). Exports by ordinal only are not listed.
-- **Windows 98 and Me: inferred, not read from an export directory.** `NDIS.VXD` and `NTKERN.VXD` are LE VxDs, which have none. Each file holds one run of names separated by NUL bytes; the list is that run, as record 0030 read Windows 95's (its section 3.7). `NDIS.VXD`'s run starts at `NdisAcquireSpinLock` (file offsets 246BCh, 26508h and 24418h on first edition, second edition and Me); four names of TCP/IP's registration that end the run on 98 (`IPAddInterface`, `IPDelInterface`, `IPRegisterARP`, `IPDeregisterARP`) are left out. `NTKERN.VXD`'s run, from `DbgBreakPoint` to `IoUnregisterPlugPlayNotification`, holds `ntoskrnl.exe` and `hal.dll` names and C run-time helpers together and is followed by the strings `ntoskrnl.exe`, `hal.dll` and `ntpnp.sys`; the four names prefixed `WMIDRV.` (the same names unprefixed are kept) and the module name `VPRINTF.VXD` are left out. A name in a run shows that the table holds it, not that the system's loader answers it; the order and the ordinals of the tables were not decoded.
+- **Windows 98 and Me string runs (`ndis.exp` and `ntkern.exp`).** `NDIS.VXD` and `NTKERN.VXD` are LE VxDs and have no PE export directory. Each file holds one run of names separated by NUL bytes; the list is that run, as record 0030 read Windows 95's (its section 3.7). `NDIS.VXD`'s run starts at `NdisAcquireSpinLock` (file offsets 246BCh, 26508h and 24418h on first edition, second edition and Me); four names of TCP/IP's registration that end the run on 98 (`IPAddInterface`, `IPDelInterface`, `IPRegisterARP`, `IPDeregisterARP`) are left out. `NTKERN.VXD`'s run, from `DbgBreakPoint` to `IoUnregisterPlugPlayNotification`, holds `ntoskrnl.exe` and `hal.dll` names and C run-time helpers together and is followed by the strings `ntoskrnl.exe`, `hal.dll` and `ntpnp.sys`; the four names prefixed `WMIDRV.` (the same names unprefixed are kept) and the module name `VPRINTF.VXD` are left out. A name in a run shows that the table holds it, not that the system's loader answers it; the order and the ordinals of the tables were not decoded.
+- **Windows 98 and Me module catalogs (`ntoskrnl.exp` and `hal.exp`).** These lists are projections of `docs/gap-analysis/wdm9x.csv` in rdc-usb-windows at commit `2a11a8e14abe78f5cc057148170753436e867d18`, Git blob `36904c256dd1d50307f95aa684bbff4fbd6f777f` (design record 0041, section 2). The import check uses these catalogs in preference to the inferred `ntkern.exp` list.
 - **The VxD loader's calls:** each `NDIS.VXD` and `NTKERN.VXD` was scanned for `int 20h` followed by a dword of device 0027h, the VxD loader, the service taken by the order of the Windows 98 DDK's `inc/win98/VXDLDR.H` (design record 0044, section 2). The scan reads bytes; it does not read the images' fixups as `scripts/check-imports.py` does, and is single.
 
 ## 2a. To read them again
 
-From a fresh clone, with each medium of section 1 and 7-Zip:
+From a fresh clone, use the media in section 1 and 7-Zip for the file readings, and the cited rdc-usb-windows revision for the module catalogs.
 
 - **Windows 2000:** `7z e <medium> I386/NDIS.SY_` (and `NTOSKRNL.EX_`, `HAL.DL_`, `USBD.SY_`), then `7z e NDIS.SY_` for the expanded `NDIS.SYS`; check its SHA-256 against section 1; then list its named exports with the tree's own reader: `python3 -I -c "import sys; sys.path.insert(0, 'src/qa'); from pathlib import Path; import check_nt_imports as c; print('\n'.join(sorted(n for n in c.exports(Path(sys.argv[1])) if not n.startswith('#'))))" NDIS.SYS`. Its output is the folder's file, but for the line endings.
-- **Windows 98 and Me:** `7z x` of the whole set of the medium's cabinets (`WIN98\*.CAB`, `WIN9X\*.CAB`), which are multi-volume, then for `NDIS.VXD`: find the first offset of the bytes `NdisAcquireSpinLock` followed by a NUL; from there take each string up to its NUL, skipping the NULs between strings, while the string is made only of letters, digits, `_`, `.` and `@`; the run ends at the first string that is not; leave out every string with a `.` in it and `IPAddInterface`, `IPDelInterface`, `IPRegisterARP` and `IPDeregisterARP`. For `NTKERN.VXD` the same from `DbgBreakPoint`, leaving out every string with a `.` in it. Sort and drop repeats. The procedure, not a tracked reader, is the record: the lists were first read by a reader written for this reading, and the procedure as written here, carried out again by a second one, gave all six 9x lists exactly.
+- **Windows 98 and Me string runs:** `7z x` of the whole set of the medium's cabinets (`WIN98\*.CAB`, `WIN9X\*.CAB`), which are multi-volume, then for `NDIS.VXD`: find the first offset of the bytes `NdisAcquireSpinLock` followed by a NUL; from there take each string up to its NUL, skipping the NULs between strings, while the string is made only of letters, digits, `_`, `.` and `@`; the run ends at the first string that is not; leave out every string with a `.` in it and `IPAddInterface`, `IPDelInterface`, `IPRegisterARP` and `IPDeregisterARP`. For `NTKERN.VXD` the same from `DbgBreakPoint`, leaving out every string with a `.` in it. Sort and drop repeats. The procedure, not a tracked reader, is the record: the lists were first read by a reader written for this reading, and the procedure as written here, carried out again by a second one, gave all six string-run lists exactly.
+- **Windows 98 and Me module catalogs:** follow the `98 FE`, `98 SE` and `ME` column selection and module filters in [the system catalog instructions](../../scripts/imports/systems/README.md).
 
 ## 3. What they hold
 
 | System | `ndis.exp` | `ntoskrnl.exp` | `hal.exp` | `usbd.exp` | `ntkern.exp` |
 |---|---|---|---|---|---|
-| `w98fe` | 261 | | | | 394 |
-| `w98se` | 277 | | | | 409 |
-| `me` | 272 | | | | 415 |
+| `w98fe` | 261 | 386 | 38 | | 394 |
+| `w98se` | 277 | 400 | 39 | | 409 |
+| `me` | 272 | 406 | 39 | | 415 |
 | `w2k-rtm` | 310 | 1209 | 95 | 33 | |
 | `w2k-sp1` | 310 | 1217 | 95 | 33 | |
 | `w2k-sp3` | 312 | 1222 | 95 | 33 | |
