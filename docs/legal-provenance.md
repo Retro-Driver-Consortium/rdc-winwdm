@@ -130,6 +130,7 @@ Roadmap task 5.5 and design record 0050 use the Microsoft images in [the AVStrea
 |---|---|---|
 | `inc/crt/ks.h` | `d03135b9db63a4afb1d24d09076dfb393fbe01310ef8d69dcefabc688d8d7e2c` | AVStream object and descriptor layouts, callable names, callback forms, flags and KS request structures |
 | `inc/wxp/ksmedia.h` | `739b6aa3f8667bcf5bde43969a8a4a4552faa957b2ab30e8fc430f905e25553d` | Capture categories, video format and control identifiers |
+| `inc/crt/uuids.h` | `ded4b24d181813f0456a8fffe6cad51c4c90c37c64eaee323b9349f8e98cfe16` | RGB24 media subtype identifier |
 | `lib/wxp/i386/ks.lib` | `fb56af6eddd446aef9481e81070209417c08b06a4b51bb47a52777541339299e` | The x86 library's imported names and their linkage forms |
 
 The kit's source and archive hashes are in [the reference list](references/README.md), "The stream class". The publisher's documentation cited in record 0050 gives the UVC driver's processing model and the KS dispatch, stream-pointer, locking and buffer contracts. The pages were read for facts, and no copies are kept in the tree. Any declarations used by the implementation will have their own provenance entries.
@@ -138,6 +139,12 @@ The kit's source and archive hashes are in [the reference list](references/READM
 |---|---|
 | `src/kernel/ks_avstream.h` and `src/qa/avstream_abi.c` | XP `inc/crt/ks.h`: x86 objects, descriptors, dispatch and automation tables, stream pointer and process layouts, callback forms. The Windows 2000 DDK's `inc/ks.h` provides the common KS types, whose layouts the target checks also read. |
 | `src/kernel/ks_avstream_exports.inc` | XP `inc/crt/ks.h`: return and parameter types. XP `lib/wxp/i386/ks.lib`: exported spellings and decorated x86 stack sizes. The ownership groups, refusal policy and stub bodies are this project's. |
+
+The Step 5 `src/qa/avstream_client.c`, `avstream_pattern.h` and capture
+fixture in `avstream_objects_test.c` use the XP DDK's KS request,
+stream-header, allocator framing and video format layouts and identifiers
+from the headers above. The NT client follows this project's relative
+create and overlapped I/O conventions in `src/qa/stream_client.c`.
 
 The AVStream factory cache writes version 2 "FilterData" for use with the
 Windows SDK's filter mapper contract. [IAMFilterData::CreateFilterData](https://learn.microsoft.com/en-us/windows/win32/api/fil_data/nf-fil_data-iamfilterdata-createfilterdata).

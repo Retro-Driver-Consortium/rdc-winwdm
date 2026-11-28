@@ -13,7 +13,7 @@ NTSTATUS NTAPI WkAvsVideoProcess(PKSPIN pin)
 {
     AVS_VIDEO *video = pin->Context;
     PKSSTREAM_POINTER stream;
-    ULONG i;
+    ULONG i, offset, chunk;
     if (video->Active) {
         video->Reentered = TRUE;
         return STATUS_UNSUCCESSFUL;
@@ -22,19 +22,25 @@ NTSTATUS NTAPI WkAvsVideoProcess(PKSPIN pin)
     ++video->Calls;
     video->AtDispatch = KeGetCurrentIrql() == DISPATCH_LEVEL;
     stream = KsPinGetLeadingEdgeStreamPointer(pin, KSSTREAM_POINTER_STATE_LOCKED);
-    if (stream && stream->OffsetOut.Remaining >= AVS_VIDEO_BYTES) {
-        /* A 2-by-2, 24-bit sample with a frame number in each pixel. */
-        ++video->Frames;
-        for (i = 0; i < AVS_VIDEO_BYTES; ++i)
-            stream->OffsetOut.Data[i] = (UCHAR)(video->Frames + i);
-        stream->StreamHeader->PresentationTime.Time = video->Frames * 333333UL;
-        stream->StreamHeader->PresentationTime.Numerator = 1;
-        stream->StreamHeader->PresentationTime.Denominator = 1;
-        stream->StreamHeader->Duration = 333333;
-        stream->StreamHeader->OptionsFlags |= KSSTREAM_HEADER_OPTIONSF_TIMEVALID |
-            KSSTREAM_HEADER_OPTIONSF_DURATIONVALID | KSSTREAM_HEADER_OPTIONSF_ENDOFSTREAM;
-        KsPinAttemptProcessing(pin, FALSE);
-        KsStreamPointerAdvanceOffsetsAndUnlock(stream, 0, AVS_VIDEO_BYTES, TRUE);
+    if (stream && stream->StreamHeader->FrameExtent >= AVS_VIDEO_BYTES &&
+        stream->StreamHeader->DataUsed < AVS_VIDEO_BYTES &&
+        stream->OffsetOut.Remaining >= AVS_VIDEO_BYTES - stream->StreamHeader->DataUsed) {
+        offset = stream->StreamHeader->DataUsed;
+        chunk = AVS_VIDEO_BYTES - offset;
+        if (video->ChunkBytes && chunk > video->ChunkBytes) chunk = video->ChunkBytes;
+        for (i = 0; i < chunk; ++i)
+            stream->OffsetOut.Data[i] = AVS_VIDEO_BYTE(video->Frames + 1, offset + i);
+        if (offset + chunk == AVS_VIDEO_BYTES) {
+            ++video->Frames;
+            stream->StreamHeader->PresentationTime.Time = video->Frames * AVS_VIDEO_INTERVAL;
+            stream->StreamHeader->PresentationTime.Numerator = 1;
+            stream->StreamHeader->PresentationTime.Denominator = 1;
+            stream->StreamHeader->Duration = AVS_VIDEO_INTERVAL;
+            stream->StreamHeader->OptionsFlags |= KSSTREAM_HEADER_OPTIONSF_TIMEVALID |
+                KSSTREAM_HEADER_OPTIONSF_DURATIONVALID | KSSTREAM_HEADER_OPTIONSF_ENDOFSTREAM;
+            KsPinAttemptProcessing(pin, FALSE);
+        }
+        KsStreamPointerAdvanceOffsetsAndUnlock(stream, 0, chunk, offset + chunk == AVS_VIDEO_BYTES);
     } else if (stream) {
         KsStreamPointerSetStatusCode(stream, STATUS_BUFFER_TOO_SMALL);
         KsStreamPointerUnlock(stream, TRUE);
