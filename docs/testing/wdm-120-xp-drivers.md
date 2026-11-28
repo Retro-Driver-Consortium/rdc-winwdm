@@ -85,8 +85,83 @@ USBD spellings in these early starts, so the guest probes did not
 distinguish the spellings. The media export comparison above identifies
 the difference.
 
+On single pre-install or unsupplemented starts on all three systems,
+the native PE loader refused both full images with -9. On Me, the
+three work-item imports resolved. The other listed NTKERN gaps and
+`MmHighestUserAddress` were refused with -9. Me accepted 1.00 and 1.05
+and refused 1.10 and 1.20. The lookup image was refused on each system.
+The six names held by question 502 were refused by the single-import
+probes on all three systems. Those probes read availability only.
+
 An unsupplemented Me run assigned both drivers to the emulated devices
 and recorded the registry writes. The status codes captured at that
 point describe the native drivers already running. That run stalled
 before its post-restart report. Device Manager problem codes and starts
 for the XP drivers cannot be inferred from the earlier status.
+
+The two cold-restart Me USB-only legs reached the post-restart
+report, once without the supplement and once with it. Before restart
+each test assigned `XPSTOR.SYS` to the USB
+devnode. Afterwards the devnode again named the native `USBSTOR.SYS`,
+showed problem 0 and read the media marker. That read is a control for
+the emulated device and media. XP USBSTOR functionality remains unread.
+
+With the full Windows 98 VxD descriptor substituted in a scratch
+First Edition package, a single cold restart reached the test with
+`WdmApproximate=1` and the configured `WKW120.VXD` path. The VxD
+logged `PELDR_ERR_IMAGE_UNDEFINEDDLL` (-12) when loading
+`WKW120.SYS`. The mark was 1 at the later probe's `Device_Init` and
+absent at `Kernel32_Initialized`. Both XP images still returned -9,
+the static query accepted 1.00 and the lookup image was refused.
+This sample used the scratch VxD and ran with no added devices.
+
+The Me USB-only leg used the branch's unaltered VxD. It also logged
+-12 loading `WKW120.SYS` after the installer had placed it and enabled
+the option. The mark was 1 at the later probe's `Device_Init` and
+absent at `Kernel32_Initialized`. The two XP images still returned -9,
+and the static query still accepted 1.05 as its highest tested minor.
+The lookup image remained unavailable. The installed library's two
+import modules are `ntoskrnl.exe` and `hal.dll`. The return code
+identifies an undefined DLL and gives no module name
+(`inc/win_me/vxdldr.h` from the XP DDK, SHA-256
+`88b404b981799f8e2db0fab89bf38a36e0a4e0b9350407f7c4c49e2cf18ad2a4`).
+
+## Supplement startup
+
+On single cold restarts with the branch's supplement on First Edition,
+Second Edition and Me, the installer enabled the option and each
+`WKW120.VXD` ran from its registry key. On all three, the VxD's
+`Device_Init` failed to load `WKW120.SYS` with -12.
+The recovery mark was present at the later device-init probe and gone
+at `Kernel32_Initialized`. At that later callback, an independent map
+of the same installed library succeeded on each system. Each of the
+401 common imports then resolved in a separate single-import probe.
+The late diagnostic maps did not initialize the supplement or register
+exports. This places the refusal at the supplement's startup point.
+
+| Guest | Without supplement, both XP PE maps | Installed, both XP PE maps | Static level without / installed | Lookup without / installed |
+|---|---|---|---|---|
+| 98 FE | -9 | -9 | 1.00 / 1.00 | -9 / -9 |
+| 98 SE | -9 | -9 | 1.00 / 1.00 | -9 / -9 |
+| Me | -9 | -9 | 1.05 / 1.05 | -9 / -9 |
+
+The samples measure PE binding. XP devnode start, audio playback and
+capture, and USB I/O through the XP driver remain unread. The Me USB
+device's successful media read used the native driver.
+
+The `WKW120.VXD` and `WKW120.SYS` images used for the branch readings
+have SHA-256
+`8b2c5f3533f97b871919d06c4c9b0f1d1729342c2212e6f6d2275c9cf4d00d3a`
+and `030c68d605c9836f3671be98ed026d4caa2788accae76d8a09ee78efbe503fbf`.
+The import checks and the four targeted supplement host tests passed.
+
+Moving the VxD later within the device-init range, to `0x163FFFFF`
+just before CONFIGMG, also gave -12 in a single First Edition reading.
+A one-name probe for each import module already bound at `0x16210001`
+on that start. This rules out the absence of either whole module at
+that sampled point. It does not identify the dependency that the full
+image needed at its boot callback. A scratch Second Edition build
+that tried registration at `Init_Complete` exited before the later
+level probe and the desktop report. Neither experiment established
+a working registration point within the sequence of design record
+0039, section 3.5. Task 1.5-R and the name holds remain open.
