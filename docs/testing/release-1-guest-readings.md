@@ -60,13 +60,14 @@ produced no `TARGETS.TXT` because the launch command used a wait
 switch unsupported on NT 3.1. The polling attempt
 `rel1r-0.10r-nt31-info-target-r2` also produced no Info verdict
 because the harness did not report PMCHECK's early exit. The
-installed Info target remains owed.
+console rerun `rel1r-0.10r-nt31-info-target-r4` passed on all six
+selections. Info showed each selected target, the installed kernel
+matched and the live PCI diagnostic passed.
 
 On NT 3.51, `rel1r-0.10r-nt351-info-target` also captured Info
 displaying each of the six selected targets in `TARGETS.TXT`. Its
 Setup, kernel match, live PCI diagnostic and Uninstall cycle passed
-with the older `ww-next6` kit on NT3-INFO.IMG. This is provisional
-for release 1.
+with the older `ww-next6` kit on NT3-INFO.IMG.
 
 The jobs `rel1r-0.10r-nt351-info-target-r2`,
 `rel1r-0.10r-nt351-nt3cycle-r2` and `rel1r-0.10r-nt40-nt3cycle-r2`
@@ -77,16 +78,28 @@ were rebuilt from the plain `probes27-msvc` kit with the 20,480-byte
 `SETUP.EXE`. The components page still appeared in
 `rel1r-0.10r-nt351-info-target-r3`,
 `rel1r-0.10r-nt351-nt3cycle-r3` and `rel1r-0.10r-nt40-nt3cycle-r3`.
-The probe stopped before target selection. The current-kit runs
-remain owed.
+The probe stopped before target selection.
+
+On the current plain kit, `rel1r-0.10r-nt351-info-target-r4` passed.
+Setup selected all six targets, Info showed each selection, and
+the installed kernel matched each selection and the live PCI
+diagnostic passed.
+The separate cycle `rel1r-0.10r-nt351-nt3cycle-r4` stopped before
+target selection. Its console rerun `rel1r-0.10r-nt351-nt3cycle-r5`
+passed the six-target cycle with the same kernel and live PCI
+checks. Final removal after the last target remains to be checked
+on NT 3.1 and 3.51.
 
 On NT 4.0, `rel1r-0.10r-nt40-info-target` installed the NT3 wizard's
 1.00 selection and created the WINWDM program group. `KITCHK.TXT`
 reported a missing or incomplete Add/Remove Programs entry and the
 cycle stopped. KITCHK expects the `Uninstall\WdmKit` entry with
-`DisplayName` set to WINWDM on NT 4.0, and the NT3 wizard does not
-write it. The kit owner must decide whether the wizard writes the entry
-or KITCHK accepts its absence for a wizard install.
+`DisplayName` set to WINWDM on NT 4.0. The earlier NT3 wizard did
+not write it. The rebuilt-kit jobs `rel1r-0.10r-nt40-info-target-r5` and
+`rel1r-0.10r-nt40-nt3cycle-r5` passed the installed-kernel, live PCI
+and Add/Remove checks for target 1.00. Info showed 1.00 in the Info
+job. Both cycles stopped after selecting 1.05, before recording a
+successful check for that target.
 
 On Windows 95, `rel1r-0.10r-rtm-info-target` and
 `rel1r-0.10r-osr2-info-target` reported empty Info text
@@ -326,7 +339,7 @@ now stages Enum entries under both PCI ID spellings. The retail
 `-r5` reruns are pending. The xHCI configuration, shutdown and
 restart to MS-DOS, and OSR2 hosted reboot trace remain owed.
 
-## 4.1-R - NT 3.50 audio removal
+## 4.1-R - NT 3.50 and 3.51 audio playback and capture
 
 The NT 3.50 USB audio job `rel1r-4.1r-nt35-uhci-r3` passed
 playback, capture, MIDI loopback, stop and the removal hold check
@@ -351,7 +364,9 @@ The earliest NT 3.51 jobs used the WAV backend for capture, which
 provided no input. The four `-r2` jobs completed both WinMM phases
 with the capture backend changed. Their playback verdicts failed
 because the harness expected finalized WAV lengths after QEMU was
-forcibly stopped. The corrected WAV check passed on all four reruns.
+forcibly stopped. The combined hosted PCI verdict also failed.
+The corrected WAV check and the combined verdict passed on all
+four reruns.
 
 ## 4.3-R - NT USBSTOR
 
@@ -410,10 +425,12 @@ hub in `TREE.TXT`.
 fields are absent on NT 3.1, 3.50 and 3.51
 (`rel1r-4.6r-nt31-shared-r3`, `rel1r-4.6r-nt35-shared-r3`,
 `rel1r-4.6r-nt351-shared`). The first two jobs also verified that
-`PsGetVersion` returned 3.10 and 3.50, respectively. The maintainers
-answered [question 20](../roadmap.md#open-questions) with option (a).
-The reading records the raw fields as 0.0 on NT 3.x, and callers
-use a version API where the fields are absent.
+`PsGetVersion` returned 3.10 and 3.50, respectively.
+[Question 20](../roadmap.md#open-questions) records option (a) as
+taken under delegation. It calls for asking rdc-usb-windows to
+use `PsGetVersion` or `RtlGetVersion` for the NT 6.2 check where
+the fields are absent. These runs exercised WKSHARE's version
+query. The rdc-usb-windows caller change remains unverified.
 
 NT 3.1 hit `STOP 0x0D` (MUTEX_LEVEL_NUMBER_VIOLATION) in
 `rel1r-1.6r-nt31-ndis`, `rel1r-1.6r-nt31-override`,
@@ -440,7 +457,13 @@ showed the installed kit and driver. After silent removal, only
 the uninstaller itself remained in the kit folder, and WINWDM.SYS
 was gone from the system drivers folder.
 
-On NT 3.50 (`rel1r-7.4r-nt35-nt3-wizard-r2`) and NT 3.51
+The original NT 3.1 and 3.50 wizard jobs used an unsupported wait
+switch and produced no verdict. The NT 3.1 attempt
+`rel1r-7.4r-nt31-nt3-wizard-r2` also produced no verdict because
+the replacement launch command exceeded its floppy allocation.
+
+On NT 3.1 (`rel1r-7.4r-nt31-nt3-wizard-r3`), NT 3.50
+(`rel1r-7.4r-nt35-nt3-wizard-r2`) and NT 3.51
 (`rel1r-7.4r-nt351-nt3-wizard`), the wizard defaulted to NDIS off,
 installed and cleaned up the expected files with NDIS off and on,
 and rolled back on a forced NDIS copy failure. Adapter addition and
@@ -478,11 +501,10 @@ default checks and the adapter steps remain owed.
 
 On Windows 2000, `rel1r-7.4r-w2k-ndis51-adopt` observed the loader
 stubs and confirmed named-miniport adoption. The uninstall check
-ran before the uninstaller was known to have finished. Release of the
-miniport and removal of the stubs remain unverified.
-
-The original NT 3.1 and 3.50 wizard jobs used an unsupported wait
-switch and produced no verdict. The NT 3.1 attempt
-`rel1r-7.4r-nt31-nt3-wizard-r2` also produced no verdict because
-the replacement launch command exceeded its floppy allocation.
-The NT 3.1 rerun remains owed.
+ran before the uninstaller was known to have finished. The rerun
+`rel1r-7.4r-w2k-ndis51-adopt-r2` verified placement of `WKN51.SYS`
+and `WKN51U.SYS` and adoption of `WKWLTEST`. The test waited for
+the uninstaller with `/S _?=`. Both stubs were removed, and
+`RELEASE.TXT` reported that no adopted miniport remained. The
+service's original `ImagePath` was restored, and a byte comparison
+matched the restored native `WKWLTEST.SYS` to the original fixture.
