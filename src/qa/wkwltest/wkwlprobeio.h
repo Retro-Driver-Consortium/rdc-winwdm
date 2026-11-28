@@ -28,6 +28,46 @@ typedef struct {
     unsigned Submitted;
 } PROBE_IO;
 
+static NDIS_STATUS registerProbeProtocol(NDIS_HANDLE *protocol,
+                                         NDIS50_PROTOCOL_CHARACTERISTICS *chars)
+{
+    NDIS_STATUS status;
+    if (chars->MajorNdisVersion == 3) {
+        NdisRegisterProtocol(&status, protocol, (PNDIS_PROTOCOL_CHARACTERISTICS)chars,
+                             sizeof(NDIS30_PROTOCOL_CHARACTERISTICS));
+        if (status != NDIS_STATUS_BAD_VERSION) return status;
+        chars->MajorNdisVersion = 5;
+    }
+    NdisRegisterProtocol(&status, protocol, (PNDIS_PROTOCOL_CHARACTERISTICS)chars, sizeof(*chars));
+    return status;
+}
+
+/* The 9x miniport handle holds a wide device path. Native
+ * NdisOpenAdapter instead takes the bare Net instance as bytes. */
+static BOOLEAN probeAnsiBinding(NDIS_STATUS status, unsigned version, const NDIS_STRING *wide,
+                                ANSI_STRING *ansi, char *storage, unsigned capacity)
+{
+    static const char prefix[] = "\\DEVICE\\";
+    unsigned i, path = sizeof(prefix) - 1;
+    if (status != NDIS_STATUS_ADAPTER_NOT_FOUND || version != 5 ||
+        wide->Length != (path + 4) * sizeof(WCHAR) || capacity < 5) return FALSE;
+    for (i = 0; i < path; ++i) {
+        WCHAR c = wide->Buffer[i];
+        if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+        if (c != (WCHAR)prefix[i]) return FALSE;
+    }
+    for (i = 0; i < 4; ++i) {
+        WCHAR c = wide->Buffer[path + i];
+        if (c < '0' || c > '9') return FALSE;
+        storage[i] = (char)c;
+    }
+    storage[4] = 0;
+    ansi->Buffer = storage;
+    ansi->Length = 4;
+    ansi->MaximumLength = 5;
+    return TRUE;
+}
+
 /* A failed CREATE can return while NDIS still owns these objects.
  * The next probe reaps them before starting. Unload must drain them
  * before discarding the fixture and its protocol callback code. */

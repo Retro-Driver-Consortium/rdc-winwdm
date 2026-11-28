@@ -80,7 +80,7 @@ imports: build/WKN51.SYS build/WKN51U.SYS
 CHECK_TESTS += build/wkn51_test build/wkn51route_test
 
 build/wkn51route_test: CPPFLAGS += -DWK51_ROUTE_9X
-build/wkn51_test build/wkn51route_test: qa/wkn51_test.c qa/wkn51_host.h qa/wkn51packet_host.h ndis/wkn51.c ndis/wkn51.h ndis/wkndisabi.h ndis/ndis51.c ndis/ndis51.h kernel/pebind.h | build
+build/wkn51_test build/wkn51route_test: qa/wkn51_test.c qa/wkn51_host.h qa/wkn51packet_host.h ndis/wkn51.c ndis/wkn51.h ndis/wkndisabi.h ndis/ndis51.c ndis/ndis51.h kernel/pebind.h include/wkn51path.h | build
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWK51_TEST qa/wkn51_test.c ndis/ndis51.c -o $@
 
 # The native 98 Second Edition and Me supplement, built by ndis51vxd.

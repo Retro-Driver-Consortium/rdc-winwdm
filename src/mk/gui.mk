@@ -176,11 +176,11 @@ build/wavemidi_test: qa/wavemidi_test.c mmdrv/wdmwave.c mmdrv/wavemidi_nt.h mmdr
     mmdrv/wavepcm.c mmdrv/wavepcm.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< mmdrv/wavepcm.c -o $@
 
-build/hostctl_test: qa/hostctl_test.c qa/hostctl_lib.h qa/hostctl_midi_profile.h qa/hostctl_remove.h qa/hostctl.c installer/desktop.nsi | build
+build/hostctl_test: qa/hostctl_test.c qa/hostctl_lib.h qa/hostctl_midi_profile.h qa/hostctl_remove.h qa/hostctl.c installer/desktop.nsi include/wkn51path.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/hostctl_test.c -o $@
 
 build/HOSTCTL.EXE: qa/hostctl.c qa/hostctl_lib.h qa/hostctl_midi_profile.h qa/hostctl_remove.h \
-    qa/hostctl_inventory.h include/wkhostinv.h host/hcontrol.h | build
+    qa/hostctl_inventory.h include/wkhostinv.h host/hcontrol.h include/wkn51path.h | build
 	$(W32CC) -fo=build/hostctl.obj $<
 	$(W32_CON) name $@ option map=build/HOSTCTL.map file build/hostctl.obj library $(RT32),advapi32
 

@@ -796,3 +796,97 @@ is the last step that can make fixture initialization return failure.
 
 Record the fixture, provider and Setup hashes and the relevant log
 lines for task 6.10-R before changing the shipping Setup gate.
+
+
+## 22. DOS companion loading on Windows 98 SE and Me
+
+The QEMU jobs `wkn51-98se-off-t5`, `wkn51-98se-on-t5`,
+`wkn51-me-off-t5` and `wkn51-me-on-t5` used the routed stub and
+HOSTCTL from `0bc0f6da`. Each was a single reading on a fresh overlay.
+In the routed debug console, the Net class path matched and the
+original image opened under `\SystemRoot\System`. The alias query
+succeeded and WKN51.VXD opened `WKWLTE~1.SYS` under Windows SYSTEM.
+The companion bind and the fixture entry call returned success.
+The fixture reported 5.0 for DWORD 0 and 5.1 for DWORD 1 through
+both version queries. On all four legs the fixture registered 5.1
+through the stub and reported packet sizes 80h and 90h for reserves
+0 and 13. The DOS fallback for opening the original driver was
+exercised by the host tests.
+
+The live readings were incomplete. The 98 SE legs did not complete
+DHCP or ping. Me with DWORD 0 completed four pings and held the
+address seen in its DHCP ACK. The rig's DHCP check rejected this
+because the guest output had no default gateway. Me with DWORD 1
+did not start its live batch. The three legs that ran the
+cancellation probe reached control CREATE and logged C0000001
+before the packet completion markers.
+
+The follow-up QEMU jobs `wkn51-98se-off-u2`, `wkn51-98se-on-u2`,
+`wkn51-me-off-u2` and `wkn51-me-on-u2` used the companion changes from
+`c1ba3a5d` and the trace fixture from `df4dcc75`. Each was a single
+fresh-overlay reading. The fixture attached after Startup. The live
+batch allowed the adapter to settle after hotplug, renewed DHCP and
+read the resulting address. Each guest held 10.0.2.15, matching a
+DHCP ACK to the fixture's MAC, and received four ping replies from
+10.0.2.2. The routed driver logged successful native send returns,
+and the fixture logged Ethernet receive indications and completions.
+Each guest logged one surprise removal before Halt. The device
+reattached through QMP and the native binding and private files were
+restored or cleaned up after restart.
+
+All four CREATE calls reached the probe. The native NDIS layer
+rejected its 3.0 protocol characteristics with C0010004h before the
+first native protocol open. The fixture's 5.0 retry in `99e06ac3`
+passed the host cases for the selected version, block size and
+failure propagation under GCC and Clang.
+
+The follow-up 5.0 fixture registered its native protocol on 98 SE and
+Me. The wide adapter name reached `NdisOpenAdapter`, which returned
+C0010006h. To read the two native exports, use the Windows media
+hashes and LE registration arrays in `ndis-51-catalogs.md`, sections
+1 and 5. Match the name to its ordinal index and decode the address
+table's function. With x86 disassembly of LE object 4, the SE entry
+E930h forwards the adapter string pointer unchanged to E180h, which
+passes its buffer to 71B0h. That lookup calls 0400h, which scans one
+byte at a time up to NUL. Me's corresponding offsets are DF30h,
+D790h, 7120h and 03F0h. Each is a single static reading. The native
+open path therefore needs a byte buffer even though the miniport's
+name in the fixture is wide.
+
+The u4 jobs also refused the complete byte path. In single
+read-only guest memory captures during the routed phase of
+`wkn51-98se-on-u4` and `wkn51-me-off-u4`, locate the native name
+lookup by matching its object bytes with the relocated operand
+masked. The absolute operand at offset 0Eh of the lookup names
+the head pointer. Follow the next pointer at offset 04h of each
+entry. The string record at offset 10h is the one passed to the
+lookup's comparison. Both lists contained the ASCII Net instance
+names 0001 and 0000. The adoption record identified 0001 as the
+test adapter. The fixture now accepts a wide `\Device\NNNN`
+name and retries with the four-digit byte name `NNNN`. Host
+cases check the prefix, digits, bound, terminator and refusal
+status.
+
+
+The final QEMU jobs `wkn51-98se-off-u5`, `wkn51-98se-on-u5`,
+`wkn51-me-off-u5` and `wkn51-me-on-u5` each passed all 21
+checks on one fresh overlay. The fixture of `a3fb7c8a`
+registered 5.0 protocols and completed two opens using the byte
+instance. All four sends returned pending. The native send
+completion trace and the protocol callbacks gave C001000Ch once
+each for A:X[1] and A:X[2], and success once each for A:Y and B:X.
+The user-mode cancellation client opened and closed its control
+device successfully. Both version queries, native registration,
+DMA alignment, packet sizing, timer, initial AC profile, DHCP,
+four ping replies, and surprise removal before Halt passed.
+QMP accepted the reattach and the native binding was restored
+and the private files cleaned up on restart.
+
+GCC passed the full host suite. Both GCC and Clang passed the
+routed stub, HOSTCTL and the cancellation fixture tests, including
+the altered copies. Clang reproduced the baseline failures in
+`usb_bridge_test` and `vmm_hio_test`. The affected and package
+image import checks and the NSIS payload checks passed. The
+broader image audit reported an optional QAINFO import mismatch.
+The Windows 2000 stub images in the kit matched the earlier
+passing Windows 2000 payloads byte for byte.

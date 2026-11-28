@@ -18,7 +18,9 @@ static struct {
     NDIS_EVENT Ready;
     PROBE_IO Io;
     NDIS_STRING BindingName;
+    ANSI_STRING AnsiBindingName;
     WCHAR BindingNameStorage[260];
+    char AnsiBindingNameStorage[5];
     NDIS_MEDIUM Medium;
     UINT Selected;
     NDIS_STATUS OpenError;
@@ -43,6 +45,7 @@ static VOID probeAdapter(NDIS_HANDLE adapter)
         name->Length > name->MaximumLength || name->Length >= sizeof(probe.Name)) return;
     NdisAcquireSpinLock(&probe.Lock);
     if (!probe.Adapter) {
+        say("probe adapter name length", name->Length);
         copy(probe.Name, name->Buffer, name->Length);
         probe.NameLength = name->Length;
         probe.Adapter = adapter;
@@ -127,7 +130,7 @@ static VOID probeStatusDone(NDIS_HANDLE c) { (void)c; }
 static NDIS_STATUS runProbe(NDIS_HANDLE adapter)
 {
     static const char *labels[] = { "A:X[1]", "A:X[2]", "A:Y", "B:X" };
-    NDIS_PROTOCOL_CHARACTERISTICS c;
+    NDIS50_PROTOCOL_CHARACTERISTICS c;
     NDIS_STATUS status, result = NDIS_STATUS_FAILURE;
     unsigned i, opened;
 
@@ -145,6 +148,9 @@ static NDIS_STATUS runProbe(NDIS_HANDLE adapter)
     probe.BindingName.Length = probe.NameLength;
     probe.BindingName.MaximumLength = sizeof(probe.BindingNameStorage);
     NdisReleaseSpinLock(&probe.Lock);
+    if (probe.BindingName.Length >= 2 * sizeof(WCHAR))
+        say("probe adapter name prefix", ((ULONG)probe.BindingNameStorage[0] << 16) |
+                                          probe.BindingNameStorage[1]);
     c.MajorNdisVersion = 3;
     c.OpenAdapterCompleteHandler = probeOpenDone;
     c.CloseAdapterCompleteHandler = probeCloseDone;
@@ -156,11 +162,21 @@ static NDIS_STATUS runProbe(NDIS_HANDLE adapter)
     for (opened = 0; opened < 2; ++opened) {
         PROBE_BINDING *b = &probe.Io.Bindings[opened];
         NdisInitUnicodeString(&c.Name, opened ? L"WKWL51CANCELB" : L"WKWL51CANCELA");
-        NdisRegisterProtocol(&status, &probe.Io.Protocols[opened], &c, sizeof(c));
+        status = registerProbeProtocol(&probe.Io.Protocols[opened], &c);
+        say("probe protocol version", c.MajorNdisVersion);
+        say("probe register protocol", status);
         if (status != NDIS_STATUS_SUCCESS) { probe.Io.Protocols[opened] = NULL; goto done; }
         NdisInitializeEvent(&b->Idle);
         NdisOpenAdapter(&status, &probe.OpenError, &b->Handle, &probe.Selected, &probe.Medium,
                         1, probe.Io.Protocols[opened], b, &probe.BindingName, 0, NULL);
+        say("probe native open return", status);
+        if (probeAnsiBinding(status, c.MajorNdisVersion, &probe.BindingName,
+                             &probe.AnsiBindingName, probe.AnsiBindingNameStorage, sizeof(probe.AnsiBindingNameStorage))) {
+            NdisOpenAdapter(&status, &probe.OpenError, &b->Handle, &probe.Selected, &probe.Medium,
+                            1, probe.Io.Protocols[opened], b, (PNDIS_STRING)&probe.AnsiBindingName, 0, NULL);
+            say("probe ANSI open return", status);
+        }
+        say("probe native open error", probe.OpenError);
         if (status == NDIS_STATUS_PENDING) {
             b->Opening = TRUE;
             if (!waitProbe(&b->Idle, FALSE, "native open timed out", opened)) goto failed;
@@ -168,28 +184,30 @@ static NDIS_STATUS runProbe(NDIS_HANDLE adapter)
             status = b->Status;
         }
         if (status != NDIS_STATUS_SUCCESS) goto done;
+        say("probe native open completion", status);
         b->Open = TRUE;
     }
     NdisAllocatePacketPoolEx(&status, &probe.Io.Packets, PROBE_COUNT, 0, 0);
-    if (status != NDIS_STATUS_SUCCESS) { probe.Io.Packets = NULL; goto done; }
+    if (status != NDIS_STATUS_SUCCESS) { say("probe packet pool", status); probe.Io.Packets = NULL; goto done; }
     NdisAllocateBufferPool(&status, &probe.Io.Buffers, PROBE_COUNT);
-    if (status != NDIS_STATUS_SUCCESS) { probe.Io.Buffers = NULL; goto done; }
+    if (status != NDIS_STATUS_SUCCESS) { say("probe buffer pool", status); probe.Io.Buffers = NULL; goto done; }
     for (i = 0; i < PROBE_COUNT; ++i) {
         PROBE_SEND *s = &probe.Io.Sends[i];
         s->Binding = &probe.Io.Bindings[i == 3];
         NdisInitializeEvent(&s->Done);
         NdisAllocatePacket(&status, &s->Native, probe.Io.Packets);
-        if (status != NDIS_STATUS_SUCCESS) { s->Native = NULL; goto done; }
+        if (status != NDIS_STATUS_SUCCESS) { say("probe allocate packet", status); s->Native = NULL; goto done; }
         NdisAllocateBuffer(&status, &s->Buffer, probe.Io.Buffers, s->Frame, sizeof(s->Frame));
-        if (status != NDIS_STATUS_SUCCESS) { s->Buffer = NULL; goto done; }
+        if (status != NDIS_STATUS_SUCCESS) { say("probe allocate buffer", status); s->Buffer = NULL; goto done; }
         NdisChainBufferAtFront(s->Native, s->Buffer);
         s->Shadow = prepareProbeSend(s->Binding->Handle, s->Native);
-        if (!s->Shadow) goto done;
+        if (!s->Shadow) { say("probe prepare send failed", i); goto done; }
         PROBE_SLOT(s->Shadow) = (PVOID)(i == 2 ? 2 : 1);
     }
     for (; probe.Io.Submitted < PROBE_COUNT; ++probe.Io.Submitted) {
         PROBE_SEND *s = &probe.Io.Sends[probe.Io.Submitted];
         submitProbeSend(&status, s->Binding->Handle, s->Shadow);
+        say("probe submit send", status);
         if (status != NDIS_STATUS_PENDING) probeSendDone(s->Binding, s->Native, status);
     }
     if (NdisWaitEvent(&probe.Ready, PROBE_TIMEOUT)) {
@@ -220,6 +238,7 @@ static NTSTATUS probeControl(PDEVICE_OBJECT d, PIRP irp)
     (void)d;
     switch (IoGetCurrentIrpStackLocation(irp)->MajorFunction) {
     case IRP_MJ_CREATE:
+        say("probe control create", 0);
         NdisAcquireSpinLock(&probe.Lock);
         if (!probe.Active && probe.Adapter) {
             probe.Active = TRUE;

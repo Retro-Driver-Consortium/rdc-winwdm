@@ -59,6 +59,9 @@ static unsigned long wkUsbdTable;
 /* The active supplement's SYSTEM subfolder, built once. */
 static char wkFolder[256];
 static int wkFolderReady;
+#ifdef WK_N51_VXD
+static char wkN51WindowsDirectory[sizeof(wkFolder) - 32 + 1];
+#endif
 
 /* Get_Config_Directory answers the Windows folder, with or without its
  * trailing backslash (vxd_plat.c's keepWindowsDirectory takes either); a
@@ -76,6 +79,14 @@ static const char *wkSystemFolder(void)
     if (!dir || !dir[0]) return (const char *)0;
     while (dir[n]) ++n;
     if (n > sizeof(wkFolder) - 32) return (const char *)0;
+#ifdef WK_N51_VXD
+    /* VMM.H marks Get_Config_Directory as VMM_ICODE. The routed
+     * callbacks can run after that service and its string are gone. */
+    {
+        unsigned long i;
+        for (i = 0; i <= n; ++i) wkN51WindowsDirectory[i] = dir[i];
+    }
+#endif
     p = wkFolder;
     while (*dir) *p++ = *dir++;
     if (p == wkFolder || p[-1] != '\\') *p++ = '\\';
@@ -228,6 +239,7 @@ typedef void *(WK_CDECL *WK51_LOOKUP)(unsigned, void *, const char *);
 typedef void (WKW120_STDCALL *WK51_SET_LOOKUP)(WK51_LOOKUP);
 typedef void (WKW120_STDCALL *WK51_POWER_SOURCE)(unsigned);
 static WK51_POWER_SOURCE wkN51Power;
+static void wkN51Log(const char *message, const char *name);
 
 typedef struct {
     unsigned char AcLine, BatteryFlag, BatteryPercent, Reserved;
@@ -254,11 +266,12 @@ static void *WK_CDECL wkN51Lookup(unsigned operation, void *lease, const char *n
     char path[300], *end = path;
     unsigned long handle = (unsigned long)lease;
     void **iat;
+    long rc;
     switch (operation) {
     case WK51_NATIVE_DIRECTORY:
-        return (void *)WkW120ConfigDirectory();
+        return wkN51WindowsDirectory[0] ? wkN51WindowsDirectory : 0;
     case WK51_NATIVE_OPEN:
-        dir = WkW120ConfigDirectory();
+        dir = wkN51WindowsDirectory;
         if (!dir || !*dir || !name || !*name) return 0;
         while (*dir && end < path + sizeof(path) - 1) *end++ = *dir++;
         if (*dir || end > path + sizeof(path) - 9) return 0;
@@ -267,8 +280,18 @@ static void *WK_CDECL wkN51Lookup(unsigned operation, void *lease, const char *n
         while (*name && end < path + sizeof(path) - 1) *end++ = *name++;
         if (*name) return 0;
         *end = 0;
-        if (WkW120PeldrLoadModuleEx(&handle, path, 0, WKW120_PELDR_KEEP_INIT) != 0)
+        wkN51Log("companion file: ", path);
+        rc = WkW120PeldrLoadModuleEx(&handle, path, 0, WKW120_PELDR_KEEP_INIT);
+        if (rc || !handle) {
+            static const char digits[] = "0123456789abcdef";
+            char status[9];
+            unsigned i;
+            for (i = 0; i < sizeof(status) - 1; ++i)
+                status[i] = digits[((unsigned long)rc >> (28 - i * 4)) & 15];
+            status[i] = 0;
+            wkN51Log("companion loader status: ", status);
             return 0;
+        }
         return (void *)handle;
     case WK51_NATIVE_FIND:
         if (!handle || !name) return 0;

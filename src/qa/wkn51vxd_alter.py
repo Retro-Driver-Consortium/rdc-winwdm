@@ -34,6 +34,19 @@ ALTERED = (
     ("ignore detector release failure", "if (WkW120PeldrFreeModule(module, 0) != 0) {",
      "if (WkW120PeldrFreeModule(module, 0) > 0) {"),
     ("return the native IAT cell itself", "return iat ? *iat : 0;", "return iat;"),
+    ("requery the initialization service for the DOS fallback",
+     "return wkN51WindowsDirectory[0] ? wkN51WindowsDirectory : 0;",
+     "return (void *)WkW120ConfigDirectory();"),
+    ("requery the initialization service for the companion",
+     "dir = wkN51WindowsDirectory;", "dir = WkW120ConfigDirectory();"),
+    ("omit the companion's SYSTEM folder",
+     r'for (dir = "SYSTEM\\"; *dir; ++dir) *end++ = *dir;', '(void)dir;'),
+    ("omit the companion separator",
+     r"if (end[-1] != '\\') *end++ = '\\';", "(void)end;"),
+    ("duplicate a trailing companion separator",
+     r"if (end[-1] != '\\') *end++ = '\\';", r"*end++ = '\\';"),
+    ("lose the resident directory",
+     "wkN51WindowsDirectory[i] = dir[i];", "wkN51WindowsDirectory[i] = 0;"),
     ("ignore AC notifications", "function == 7 &&", "function == 8 &&"),
     ("accept unknown AC state", "status.AcLine <= 1", "status.AcLine != 0"),
     ("lose native probe on unload", "if (handle) WkW120PeldrFreeModule(handle, 0);", "(void)handle;"),
@@ -89,6 +102,9 @@ ROUTE_ALTERED = (
     ("opt in with any nonzero value", "length == 4 && value == 1", "length == 4 && value != 0"),
     ("reject the opt-in value", "length == 4 && value == 1", "length == 4 && value == 0"),
     ("accept a nonnumeric Net instance", "path->Buffer[i] > L'9'", "path->Buffer[i] > L'z'"),
+    ("allow a non-leaf companion name",
+     "if (!WkN51DosCompanion(leaf, n - 1)) return 0;",
+     "(void)WkN51DosCompanion(leaf, n - 1);"),
     ("skip the bound native probe", "return WkN51NativeProbe(WK51_NATIVE_FIND, nativeLease, symbol);",
      "(void)symbol; return NULL;"),
     ("reject a single-send resource retry", "s->State == PREPARED || s->State == QUEUED", "s->State == PREPARED"),
@@ -120,6 +136,15 @@ ROUTE_ALTERED = (
      "if (s && s->State != QUEUED) *status = WK51_OK;"),
     ("omit the DOS device name", 'dos[] = "\\\\DosDevices\\\\"',
      'dos[] = "\\\\SystemRoot\\\\"'),
+    ("reject a companion value absent from an older adoption",
+     "if (status == STATUS_OBJECT_NAME_NOT_FOUND) return 1;",
+     "if (status == STATUS_OBJECT_NAME_NOT_FOUND) return 0;"),
+    ("accept an invalid companion registry type",
+     "value->Type == REG_SZ && ", ""),
+    ("accept an odd byte count in the companion value",
+     "!(value->DataLength % sizeof(WCHAR))", "1"),
+    ("accept companion data beyond the registry response",
+     "value->DataLength <= returned - header &&", "value->DataLength <= capacity - header &&"),
     ("refuse the rooted relative Net key", "start != 17 && ", ""),
     ("bypass the per-image version thunk", 'E("NdisGetVersion", version)',
      'E("NdisGetVersion", alignment)'),
@@ -151,6 +176,23 @@ STUB_ALTERED = (
 
 
 PROBE_IO_ALTERED = (
+    ("try an ANSI binding on unrelated errors",
+     "status != NDIS_STATUS_ADAPTER_NOT_FOUND || version != 5", "(void)status, version != 5"),
+    ("omit the ANSI binding terminator",
+     "storage[4] = 0;", "(void)storage;"),
+    ("match a different native adapter path",
+     "if (c != (WCHAR)prefix[i]) return FALSE;", "(void)c;"),
+    ("accept a nonnumeric instance",
+     "if (c < '0' || c > '9') return FALSE;", "(void)c;"),
+    ("keep the device prefix in the native instance",
+     "WCHAR c = wide->Buffer[path + i];", "WCHAR c = wide->Buffer[i];"),
+    ("stop after a native protocol version refusal",
+     "if (status != NDIS_STATUS_BAD_VERSION) return status;", "return status;"),
+    ("try native 5.0 on every protocol registration result",
+     "if (status != NDIS_STATUS_BAD_VERSION) return status;", "(void)status;"),
+    ("truncate the native 5.0 protocol characteristics",
+     "(PNDIS_PROTOCOL_CHARACTERISTICS)chars, sizeof(*chars));",
+     "(PNDIS_PROTOCOL_CHARACTERISTICS)chars, sizeof(NDIS30_PROTOCOL_CHARACTERISTICS));"),
     ("wait indefinitely in CREATE", "unloading ? 0 : PROBE_TIMEOUT", "unloading ? 0 : 0"),
     ("free a pending send", 'unloading, "native send completion timed out", i)) return FALSE;',
      'unloading, "native send completion timed out", i)) (void)i;'),
@@ -160,8 +202,14 @@ PROBE_IO_ALTERED = (
      'unloading, "native close timed out", i)) (void)i;'),
 )
 NET_ADOPTION_ALTERED = (
-    ("adopt without a companion", "if (!ops->exists(ops->context, path)) return 0;\n        strcpy(path, system);",
-     "(void)path;\n        strcpy(path, system);"),
+    ("adopt without a companion", "if (!ops->exists(ops->context, path)) return 0;\n        length = shortName",
+     "(void)path;\n        length = shortName"),
+    ("hide an invalid DOS companion name",
+     '*why = "cannot form a DOS name for the companion";', '(void)why;'),
+    ("adopt over an existing saved companion",
+     "before[HC_NET_IMAGE].present || before[HC_NET_COMPANION].present) return 0;",
+     "before[HC_NET_IMAGE].present) return 0;"),
+    ("omit the saved companion", "companion->present = 1;", "companion->present = 0;"),
     ("lose the original DeviceVxDs", "after[HC_NET_SAVED_VXDS] = before[HC_NET_VXDS];", "(void)before;"),
     ("discard the original DeviceVxDs on undo", "after[HC_NET_VXDS] = before[HC_NET_SAVED_VXDS];", "(void)before;"),
 )
@@ -373,17 +421,19 @@ def check_fixture_imports(root, stub):
         raise RuntimeError("TDI catalog check accepted an invented native deregistration export")
 
 
-def check_altered(original, source, exe, command, altered):
+def check_altered(original, source, exe, command, altered, runs=((),)):
     for label, old, new in (("unaltered", "", ""),) + altered:
         if old and original.count(old) != 1:
             raise RuntimeError(f"{label}: expected one original")
         source.write_text(original.replace(old, new, 1) if old else original, encoding="ascii")
         subprocess.run(command, check=True)
-        trial = subprocess.run([str(exe)], capture_output=True, timeout=60,
-                               env=dict(os.environ, WK51_TEST_FAIL_FAST="1"))
-        if trial.returncode != bool(old):
-            print(trial.stdout.decode("ascii", errors="replace"), end="")
-            raise RuntimeError(f"{label}: unexpected exit {trial.returncode}")
+        trials = [subprocess.run([str(exe), *args], capture_output=True, timeout=60,
+                                 env=dict(os.environ, WK51_TEST_FAIL_FAST="1")) for args in runs]
+        exits = {trial.returncode for trial in trials}
+        if not exits <= {0, 1} or (1 in exits) != bool(old):
+            for trial in trials:
+                print(trial.stdout.decode("ascii", errors="replace"), end="")
+            raise RuntimeError(f"{label}: unexpected exits {exits}")
 
 
 def main():
@@ -402,7 +452,7 @@ def main():
             str(SRC / "qa/wkn51vxd_test.c"), str(SRC / "kernel/wkw120vxd.c"),
             str(root / "wkn51names.c"), str(source), "-o", str(exe),
         ]
-        check_altered(platform, source, exe, command, ALTERED)
+        check_altered(platform, source, exe, command, ALTERED, runs=((), ("C:\\WINDOWS\\",)))
         command = compiler + ["-DWK50_TEST", "-I" + str(SRC / "qa"),
                               str(SRC / "qa/wkn50fe_test.c"), str(source), "-o", str(exe)]
         fe = (SRC / "ndis/wkn50fe.c").read_text(encoding="ascii")

@@ -597,17 +597,25 @@ static const char *hcNetImage(const HcValue *v)
     return name;
 }
 
-enum { HC_NET_DRIVER, HC_NET_VXDS, HC_NET_SAVED_DRIVER, HC_NET_SAVED_VXDS, HC_NET_IMAGE, HC_NET_VALUES };
+#include "../include/wkn51path.h"
+
+enum {
+    HC_NET_DRIVER, HC_NET_VXDS, HC_NET_SAVED_DRIVER, HC_NET_SAVED_VXDS,
+    HC_NET_IMAGE, HC_NET_COMPANION, HC_NET_VALUES
+};
 static const char *const hcNetNames[HC_NET_VALUES] = {
-    "NTMPDriver", "DeviceVxDs", "WkNdis51OriginalDriver", "WkNdis51OriginalVxDs", "WkNdis51Image"
+    "NTMPDriver", "DeviceVxDs", "WkNdis51OriginalDriver", "WkNdis51OriginalVxDs",
+    "WkNdis51Image", "WkNdis51Companion"
 };
 static const char hcNetCompanion[] = ".W51.SYS";
 
-static int HcNdis51Net(const HcAdoption *ops, const char *system, const char *instance,
-                       int release, const char **why)
+static int HcNdis51Net(const HcAdoption *ops, int (*shortName)(const char *, char *, unsigned),
+                       const char *system, const char *instance, int release, const char **why)
 {
-    static const int adoptOrder[] = {HC_NET_SAVED_DRIVER, HC_NET_SAVED_VXDS, HC_NET_IMAGE, HC_NET_VXDS, HC_NET_DRIVER};
-    static const int releaseOrder[] = {HC_NET_DRIVER, HC_NET_VXDS, HC_NET_IMAGE, HC_NET_SAVED_VXDS, HC_NET_SAVED_DRIVER};
+    static const int adoptOrder[] = {HC_NET_SAVED_DRIVER, HC_NET_SAVED_VXDS,
+        HC_NET_IMAGE, HC_NET_COMPANION, HC_NET_VXDS, HC_NET_DRIVER};
+    static const int releaseOrder[] = {HC_NET_DRIVER, HC_NET_VXDS,
+        HC_NET_COMPANION, HC_NET_IMAGE, HC_NET_SAVED_VXDS, HC_NET_SAVED_DRIVER};
     const int *order = release ? releaseOrder : adoptOrder;
     HcValue before[HC_NET_VALUES], after[HC_NET_VALUES], stub;
     char path[HC_PATH_CAP], stubName[] = "WK510000.SYS";
@@ -638,17 +646,27 @@ static int HcNdis51Net(const HcAdoption *ops, const char *system, const char *in
         after[HC_NET_DRIVER] = before[HC_NET_SAVED_DRIVER];
         after[HC_NET_VXDS] = before[HC_NET_SAVED_VXDS];
     } else {
+        HcValue *companion = &after[HC_NET_COMPANION];
+        int length;
         *why = "Net instance needs a single native SYS binding with no existing adoption";
         if (!driver || hcSame(driver, stubName) ||
             (before[HC_NET_VXDS].present && (!vxds || !hcSame(vxds, driver))) ||
             before[HC_NET_SAVED_DRIVER].present || before[HC_NET_SAVED_VXDS].present ||
-            before[HC_NET_IMAGE].present) return 0;
+            before[HC_NET_IMAGE].present || before[HC_NET_COMPANION].present) return 0;
         *why = "original image, companion or private stub missing from SYSTEM";
         if (strlen(system) + 1 + strlen(driver) + sizeof(hcNetCompanion) > sizeof(path)) return 0;
         strcpy(path, system); strcat(path, "\\"); strcat(path, driver);
         if (!ops->exists(ops->context, path)) return 0;
         strcat(path, hcNetCompanion);
         if (!ops->exists(ops->context, path)) return 0;
+        length = shortName(path, (char *)companion->data, 13);
+        *why = "cannot form a DOS name for the companion";
+        if (length <= 0 || !WkN51DosCompanion((char *)companion->data, (unsigned)length)) return 0;
+        companion->data[length] = 0;
+        companion->present = 1;
+        companion->type = 1;
+        companion->size = (unsigned long)length + 1;
+        *why = "original image, companion or private stub missing from SYSTEM";
         strcpy(path, system); strcat(path, "\\"); strcat(path, stubName);
         if (!ops->exists(ops->context, path)) return 0;
         after[HC_NET_IMAGE] = after[HC_NET_SAVED_DRIVER] = before[HC_NET_DRIVER];
