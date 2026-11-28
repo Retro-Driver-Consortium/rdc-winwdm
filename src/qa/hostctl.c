@@ -1414,7 +1414,7 @@ static DWORD configuredWdmLevel(void)
     return WH_WDM_MAJOR << 8 | (configuredApproximate() ? WH_WDM_MINOR_OPTED : WH_WDM_MINOR);
 }
 
-/* HOSTCTL level NAME 1.0|1.10|1.20|auto: the WdmLevel value of a driver's
+/* HOSTCTL level NAME 1.0|1.05|1.10|1.20|auto: the WdmLevel value of a driver's
  * entry (design record 0006; the names and the wording are section 9's
  * drafts). It takes effect at the driver's next load. The host reports
  * 1.10, or 1.20 with WdmApproximate; a higher value would not be honoured,
@@ -1427,8 +1427,9 @@ static int setLevel(const char *name, const char *value)
     char key[300], file[MAX_PATH];
     HKEY h;
     LONG result;
-    DWORD level = !strcmp(value, "1.0") ? 0x100 : !strcmp(value, "1.10") ? 0x110 : !strcmp(value, "1.20") ? 0x120 : 0;
-    if (!level && stricmp(value, "auto")) { printf("level: %s is not 1.0, 1.10, 1.20 or auto\n", value); return 2; }
+    unsigned long level = 0;
+    if (!WkVerCapParseText(WKVC_WDM, value, &level) && stricmp(value, "auto")) {
+        printf("level: %s is not 1.0, 1.05, 1.10, 1.20 or auto\n", value); return 2; }
     if (level > configuredWdmLevel()) { printf("%s is above what this host implements with the configured option; nothing was changed.\n", value); return 1; }
     if (strlen(name) > 200) { printf("level: the name %s is too long\n", name); return 2; }
     sprintf(key, HOST_KEY "\\Drivers\\%s", name);
@@ -2470,7 +2471,7 @@ static int usage(void)
            "HOSTCTL busctl add N | del N | stat | fail   WKBUS.SYS's test children\n"
            "HOSTCTL busctl watch N | veto N | custom N | async N | refuse N   their target notification\n"
            "HOSTCTL hold PATH SECONDS   keep PATH open that long\n"
-           "HOSTCTL level [NAME 1.0|1.10|1.20|auto]   the WDM level each image is told, or a driver's setting\n"
+           "HOSTCTL level [NAME 1.0|1.05|1.10|1.20|auto]   the WDM level each image is told, or a driver's setting\n"
            "HOSTCTL wdm120 [on|off]   approximate WDM 1.20 services from the next start\n"
            "HOSTCTL maxlevel [wdm 1.0|1.05|1.10|1.20|auto | ndis 5.0|5.1|auto]   the maximum WDM or NDIS level reported\n");
     return 2;

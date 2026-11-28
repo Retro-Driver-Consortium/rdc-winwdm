@@ -70,7 +70,7 @@ The setting limits the WDM and NDIS versions reported and the NDIS version accep
 
 The option supplies four names that NT 3.1 to 4.0 do not have, `MmAllocateMappingAddress`, `MmFreeMappingAddress`, `MmMapLockedPagesWithReservedMapping` and `MmUnmapReservedMapping`, as approximations: no address range is reserved, so a mapping is made only when the driver maps, at another address than the one `MmAllocateMappingAddress` gave, and it can fail for want of address space, which a real reservation rules out; only cached mappings are made. Without the option a driver that imports one of them is not loaded. The names the host supplies only in part (design record 0040, section 5) are supplied either way; with the option they count toward WDM 1.20.
 
-| Host start | WDM level the host implements | `WdmMaxLevel` 1.0 or 1.10 | `WdmMaxLevel` 1.20 |
+| Host start | WDM level the host implements | `WdmMaxLevel` 1.0, 1.05 or 1.10 | `WdmMaxLevel` 1.20 |
 |---|---|---|---|
 | without the option (the default) | 1.10 | lowers to it | above what is implemented: ignored, and logged |
 | with the option | 1.20 | lowers to it | 1.20: changes nothing |
@@ -96,7 +96,7 @@ The option supplies three names that Windows 95 does not have, as approximations
 The names `WINWDM.386` supplies only in part (design record 0040, section 5) are supplied either way; with the option they count toward WDM 1.20.
 
 - **Recovery.** Windows 95 has no level mark. If a start with the option fails, take the line out: start the machine to the start menu's "Command prompt only", edit `SYSTEM.INI`, and remove the `WdmApproximate=1` line, then start Windows again.
-- **`WdmMaxLevel`:** with the option in force, `1.05`, `1.10` and `1.0` lower the reported level; without it, `1.05`, `1.05`, `1.10` and `1.20` are above what is reported and are ignored.
+- **`WdmMaxLevel`:** with the option in force, `1.05`, `1.10` and `1.0` lower the reported level; without it, `1.05`, `1.10` and `1.20` are above what is reported and are ignored.
 
 ## The approximate WDM option on Windows 2000
 
@@ -105,6 +105,8 @@ The names `WINWDM.386` supplies only in part (design record 0040, section 5) are
 - **What it supplies on Windows 2000:** `CmRegisterCallback` and `CmUnRegisterCallback` (never called back), `KeAreApcsDisabled` (by the IRQL alone), `KeQueryRuntimeThread` (0), `PoRequestShutdownEvent` (an event never set), `MmProtectMdlSystemAddress` (nothing protected), the reserved mappings (made only when the driver maps, and can fail), the `IoWMI` consumer names (no data block found), `WmiTraceMessage` and `WmiTraceMessageVa` (nothing logged), `WmiQueryTraceInformation` (not found), `MmIsVerifierEnabled` (no verifier) and `MmAddVerifierThunks` (not supported).
 
 ## The approximate WDM option on Windows 98 and Me
+
+Setup keeps WDM 1.20 unavailable on Windows 98, 98 Second Edition and Me. The following describes the supplement implementation.
 
 - **The level.** With the option and a complete set of detected bindings, including a native or supplemental `MmHighestUserAddress`, the supplement answers `IoIsWdmVersionAvailable` for 1.20 in place of the system's, both for a driver that imports it and one that looks it up; otherwise the system answers. In this release each system keeps its native level with the option enabled. The supplement withholds six bindings on all three systems (`KeReadStateEvent`, `KeRemoveByKeyDeviceQueueIfBusy`, `IoReuseIrp`, `IoCreateNotificationEvent`, `IoCreateSynchronizationEvent`, `ZwDeleteValueKey`) and also withholds `IoReleaseRemoveLockAndWaitEx` on 98 Second Edition and Millennium Edition.
 - **The mark.** With the option the supplement first writes the REG_DWORD `LevelsPending` = 1 beside the setting and makes sure it is on the disk before it adds anything of the option's, and takes it away once Windows has started. Found at a start, it means the last start with the option did not finish: the option is ignored for that start, and the mark goes once Windows has started. If a start with the option fails, the next start is made without it; delete `WdmApproximate` with the registry editor then to keep it off.

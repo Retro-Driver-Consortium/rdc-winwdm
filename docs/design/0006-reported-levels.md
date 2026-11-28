@@ -233,6 +233,8 @@ The translators present each adapter to the system's own NDIS as that system's o
 
 DESKTOP and NT3 save the same ceilings as the manual settings for installed legacy hosts. NT3 stages REG_DWORD values for HOSTCTL to apply when it creates WDMHOST. DESKTOP writes the NT values to the new host's service key, or writes dotted strings in SYSTEM.INI on Windows 95. Setup keeps existing manual entries, names the kept values in its installation details, and only removes entries it wrote. The native supplements use their existing opt-in and adoption mechanisms. Native defaults perform no component installation and write no ceilings.
 
+`HOSTCTL level NAME 1.05` writes a per-image `WdmLevel` of 0x105. It uses the same level parser as `HOSTCTL maxlevel wdm` and `auto` removes the per-image setting.
+
 The installer policy is in `src/installer/levels.json`. After the required backend work and readings, change the applicable gate's state from `greyed` to `offered`, update its reason and run `python src/installer/gen_levels.py`. This regenerates the C and NSIS includes. `gen_levels.py --check` verifies consistency. The gates control Setup availability. For WDM98, make the WKW120 readings required by questions 502 and 503 before offering the existing supplement. The NDIS gates also need installer and provider changes:
 
 - **NDIS98FE:** Supply a First Edition provider that can publish without the missing `NdisMRegisterDevice` export and register with FE's NDIS 4.1 as established by task 6.10-R. Implement or refuse its missing imports as record 0044 specifies. Stage the FE payload, route the WIN98 branch in `SecNdis` to it, and include ownership, rollback and removal. The current branch refuses FE even if the table is flipped.

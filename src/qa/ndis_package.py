@@ -405,7 +405,7 @@ def check_installers(t, fail):
                "WriteRegDWORD", "HKLM", '"${ARP}"', '"Ndis51Vxd"', "1", "IfErrors", "ndis_unavailable",
                "StrCpy", "$Ndis51VxdWritten", '"1"'):
         fail("desktop.nsi: native repair requires ownership, and fresh copies require a new mark")
-    if not has(native, "ndis51_registered:", "StrCmp", "$1", "1", "ndis_done", "ndis_unavailable"):
+    if not has(native, "ndis51_registered:", "StrCmp", "$1", "1", "ndis_installed", "ndis_unavailable"):
         fail("desktop.nsi: Setup must treat a matching owned registration as installed")
     copies = nsi_block(native, "ndis51_copy:", "ndis51_registered:")
     if packed(copies) != packed(native) or packed(gate):
@@ -576,7 +576,7 @@ ALTERED = (
     ("an unmarked native folder is repaired", "nsi",
      'StrCmp $1 1 ndis51_copy', 'StrCmp $1 0 ndis51_copy'),
     ("an installed native folder is rewritten", "nsi",
-     'StrCmp $1 1 ndis_done ndis_unavailable', 'StrCmp $1 1 ndis51_copy ndis_unavailable'),
+     'StrCmp $1 1 ndis_installed ndis_unavailable', 'StrCmp $1 1 ndis51_copy ndis_unavailable'),
     ("a native file is copied before ownership", "nsi",
      '    WriteRegDWORD HKLM "${ARP}" "Ndis51Vxd" 1\r\n    IfErrors ndis_unavailable\r\n'
      '    StrCpy $Ndis51VxdWritten "1"\r\n  ndis51_copy:',

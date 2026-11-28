@@ -32,6 +32,10 @@ CASES = [
     ("NT4", "/WDM=1.30", None),
     ("NT4", "/WDM=6.0", None),
     ("NT4", "/WDM=", None),
+    ("NT4", "/WDMLEVEL=1.05", None),
+    ("NT4", "/NDISLEV=5.0", None),
+    ("NT4", "/NDIS /ndis51X=SERVICE", None),
+    ("NT4", r"/D=C:\path", ("1.10", "5.1", "0x110", "0x501", "0|0|0|0")),
     ("NT4", "/WDM=1.00 /WDM=1.30", None),
     ("WIN98", "", ("1.00", "", "0x100", "", "0|0|0|0")),
     ("WIN98", "/WDM=1.20", None),
@@ -39,13 +43,14 @@ CASES = [
     ("WIN98", "/NDIS", None),
     ("WIN98", "/WPA", ("1.00", "", "0x100", "", "1|0|1|0")),
     ("WIN98", "/NDIS /WPA", None),
+    ("WIN98", "/NDIS51=SERVICE", None),
     ("WIN98SE", "", ("1.00", "5.0", "0x100", "0x500", "0|0|0|0")),
     ("WIN98SE", "/NDIS", ("1.00", "5.0", "0x100", "0x500", "1|1|0|0")),
     ("WIN98SE", "/WPA", ("1.00", "5.0", "0x100", "0x500", "1|0|1|0")),
     ("WIN98SE", "/NDISLEVEL=5.0", None),
     ("WIN98SE", "/NDIS /NDISLEVEL=5.1", None),
     ("WINME", "", ("1.05", "5.0", "0x105", "0x500", "0|0|0|0")),
-    ("WINME", "/WPA", ("1.05", "5.0", "0x105", "0x500", "1|0|1|0")),
+    ("WINME", "/WPA /WDM=1.05", ("1.05", "5.0", "0x105", "0x500", "1|0|1|0")),
     ("WINME", "/WDM=1.20", None),
     ("WINME", "/NDISLEVEL=5.0", None),
     ("WIN2000", "/WDM=1.10 /NDISLEVEL=5.0", None),
@@ -91,6 +96,11 @@ RequestExecutionLevel user
 !define WITH_WPA
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit"
 Var NativeAddon
+Var NativeAddonInstalled
+Var Wdm120Placed
+Var Ndis51Kept
+Var Ndis51VxdWritten
+Var NdisStarted
 Var Ndis51Service
 Page custom TargetPage TargetLeave
 !insertmacro MUI_PAGE_INSTFILES
@@ -118,6 +128,25 @@ Section
   FileOpen $0 "$EXEDIR\plan.txt" w
   FileWrite $0 "$Target|$NdisLevel|$WdmValue|$NdisValue|$NativeAddon|$1|$2|$3"
   FileClose $0
+  ${GetParameters} $0
+  ${GetOptions} $0 "/TESTRESULT=" $0
+  ${If} $0 != ""
+    StrCpy $NativeAddonInstalled $0
+    StrCpy $Wdm120Placed ""
+    StrCpy $Ndis51Kept ""
+    StrCpy $Ndis51VxdWritten ""
+    StrCmp $0 "retained" 0 +2
+      StrCpy $Ndis51Kept "1"
+    StrCpy $INSTDIR "$EXEDIR\kit"
+    SetOutPath "$INSTDIR\HOST"
+    FileOpen $0 "$INSTDIR\HOST\HOSTCTL.EXE" w
+    FileClose $0
+    FileOpen $0 "$INSTDIR\UNINST.EXE" w
+    FileClose $0
+    FileOpen $0 "$EXEDIR\registration" w
+    FileClose $0
+    Call FinishNativeAddon
+  ${EndIf}
 SectionEnd
 '''
 
@@ -200,6 +229,14 @@ FunctionEnd
     for name in ("ConfigureLevelComponents", "ApplyLevelComponents",
                  "RefreshNdisAvailability", "PlanNativeAddon", "WpaOption"):
         program += function(source, name)
+    finish = function(source, "FinishNativeAddon")
+    # Model registry deletion with a scratch file. The production command
+    # must be removed entirely so the harness never touches the real key.
+    delete = 'DeleteRegKey HKLM "${ARP}"'
+    if finish.count(delete) != 1:
+        raise RuntimeError("Missing DESKTOP registration rollback")
+    program += finish.replace(delete, r'Delete "$EXEDIR\registration"').replace(
+        'SetOutPath "$WINDIR"', 'SetOutPath "$EXEDIR"').replace(' /REBOOTOK', '')
     return program + PAGE_PROBE + "!insertmacro LevelFunctions\n"
 
 
@@ -228,6 +265,28 @@ def on_windows(makensis):
             if (run.returncode, result) != want:
                 raise RuntimeError(f"{system} {switches}: got {(run.returncode, result)}, expected {want}")
         print(f"DESKTOP Setup policy: {len(CASES)} runtime cases passed")
+        rollback_cases = (
+            ("WIN98SE", ["/NDIS"], "0", False),
+            ("WIN2000", ["/WDM=1.20"], "0", False),
+            ("WIN98", ["/WPA"], "0", False),
+            ("WIN2000", ["/NDIS", "/WDM=1.20"], "1", True),
+            ("WIN2000", ["/NDIS"], "retained", True),
+            ("NT4", ["/NDIS"], "0", True),
+        )
+        for system, switches, result, keep in rollback_cases:
+            args = [str(scratch / "plan.exe"), "/S", "/TESTOS=" + system,
+                    "/TESTRESULT=" + result, *switches]
+            run = subprocess.run(args, cwd=scratch, env=environment, timeout=15)
+            paths = [scratch / "registration", scratch / "kit"]
+            if run.returncode != (0 if keep else 2) or any(path.exists() != keep for path in paths):
+                raise RuntimeError(f"{system} {switches}: wrong add-on rollback result")
+            if keep:
+                paths[0].unlink()
+                (paths[1] / "UNINST.EXE").unlink()
+                (paths[1] / "HOST" / "HOSTCTL.EXE").unlink()
+                (paths[1] / "HOST").rmdir()
+                paths[1].rmdir()
+        print(f"DESKTOP Setup add-on rollback: {len(rollback_cases)} runtime cases passed")
         output = scratch / "page.txt"
         for system, switches, states, suffixes, after_toggle in PAGE_CASES:
             output.unlink(missing_ok=True)

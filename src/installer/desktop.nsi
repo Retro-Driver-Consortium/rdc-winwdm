@@ -10,6 +10,7 @@ SetCompressor zlib
 !include "winmm95.nsh"
 !include "setup_levels.nsh"
 Var NativeAddon
+Var NativeAddonInstalled
 Var WdmIniWritten
 Var ApproximateIniWritten
 Var NdisIniWritten
@@ -458,7 +459,7 @@ Section /o "NDIS layer (optional)" SecNdis
       DetailPrint "Kept the existing SYSTEM.INI setting NdisMaxLevel=$0."
     ${EndIf}
   ${EndIf}
-  Goto ndis_done
+  Goto ndis_installed
   ndis51_vxd:
     ClearErrors
     ReadRegDWORD $1 HKLM "${ARP}" "Ndis51Vxd"
@@ -494,9 +495,9 @@ Section /o "NDIS layer (optional)" SecNdis
     SetOverwrite lastused
     SetOutPath "$INSTDIR"
     SetRebootFlag true
-    Goto ndis_done
+    Goto ndis_installed
   ndis51_registered:
-    StrCmp $1 1 ndis_done ndis_unavailable
+    StrCmp $1 1 ndis_installed ndis_unavailable
   ndis_failed:
     SetOverwrite lastused
     SetOutPath "$INSTDIR"
@@ -504,6 +505,9 @@ Section /o "NDIS layer (optional)" SecNdis
   ndis_unavailable:
     SetErrorLevel 2
     MessageBox MB_OK|MB_ICONSTOP "The NDIS layer could not be installed." /SD IDOK
+    Goto ndis_done
+  ndis_installed:
+    StrCpy $NativeAddonInstalled 1
   ndis_done:
 SectionEnd
 !ifdef WITH_WPA
@@ -532,7 +536,7 @@ Section /o "WPA and WPA2 for Wi-Fi (optional)" SecWpa
   IfErrors wpa_failed
   ExecWait '"$INSTDIR\WPA\SETUP.EXE" /S' $0
   IfErrors wpa_failed
-  StrCmp $0 0 wpa_done
+  StrCmp $0 0 wpa_installed
   wpa_failed:
     SetOutPath "$INSTDIR"
     Delete /REBOOTOK "$INSTDIR\WPA\SETUP.EXE"
@@ -540,6 +544,9 @@ Section /o "WPA and WPA2 for Wi-Fi (optional)" SecWpa
     MessageBox MB_OK|MB_ICONSTOP \
       "WPA setup failed. WDM and the installed NDIS layer were kept." /SD IDOK
     SetErrorLevel 2
+    Goto wpa_done
+  wpa_installed:
+    StrCpy $NativeAddonInstalled 1
   wpa_done:
   SetOutPath "$INSTDIR"
 SectionEnd
@@ -763,8 +770,16 @@ Function NdisCleanup
     ${If} $Ndis51Written == "1"
     ${OrIf} $Ndis51Written == "2"
       Delete "$SYSDIR\drivers\WKN51.SYS"
+      IfFileExists "$SYSDIR\drivers\WKN51.SYS" ndis51_clean_kept
     ${EndIf}
+    StrCmp $Ndis51Written "2" 0 ndis51_clean_record
+    IfFileExists "$SYSDIR\drivers\WKN51U.SYS" ndis51_clean_kept
+    ndis51_clean_record:
     DeleteRegValue HKLM "${ARP}" "Ndis51"
+    Goto ndis51_clean_stubs_done
+    ndis51_clean_kept:
+    StrCpy $Ndis51Kept "1"
+    ndis51_clean_stubs_done:
   ${EndIf}
   StrCpy $Ndis51Written ""
   ${If} $NdisHostWritten == "1"
@@ -843,6 +858,7 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     IfErrors w2k_unmarked
     StrCmp $0 0 w2k_marked
     w2k_unmarked:
+      SetErrorLevel 2
       MessageBox MB_OK|MB_ICONSTOP "A removal of the kit or an adoption through HOSTCTL wdm120 is under way, or the kit could not mark the WDM 1.20 stubs, so they were not installed and Report WDM 1.20 was not set. ${W120STALE}" /SD IDOK
       Return
     w2k_marked:
@@ -858,6 +874,7 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
       StrCpy $Wdm120Held ""
       IfErrors 0 +2
         MessageBox MB_OK|MB_ICONEXCLAMATION "${W120BUSY}" /SD IDOK
+      SetErrorLevel 2
       MessageBox MB_OK|MB_ICONSTOP "WKW120.SYS, WKW120L.SYS, WKW120U.SYS or WKW120A.SYS is already in the system's DRIVERS folder. It was left as found, and Report WDM 1.20 was not set." /SD IDOK
       Return
     ${EndIf}
@@ -909,8 +926,13 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
   ${EndIf}
   ClearErrors
   WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1
-  IfErrors 0 +2
-    Abort "The approximate WDM choice could not be saved."
+  ${If} ${Errors}
+    SetErrorLevel 2
+    Call Wdm120Cleanup
+    MessageBox MB_OK|MB_ICONSTOP "The approximate WDM choice could not be saved." /SD IDOK
+    Return
+  ${EndIf}
+  StrCpy $NativeAddonInstalled 1
   ; Nothing of the option's left to fail: the mark goes, and only then is
   ; the user told to adopt.
   StrCmp $Wdm120Held "1" 0 w120_done
@@ -922,6 +944,47 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs are installed. For each driver that needs WDM 1.20, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" wdm120 adopt SERVICE, using the driver's service name." /SD IDOK
   w120_done:
 SectionEnd
+
+Section "-Native add-on result"
+  Call FinishNativeAddon
+SectionEnd
+
+; Native defaults copied no base driver. Remove the registration when every
+; selected add-on failed, unless a partial install still needs the uninstaller.
+Function FinishNativeAddon
+  ${If} $NativeWdm == ""
+  ${OrIf} $NativeAddon != 1
+  ${OrIf} $NativeAddonInstalled == 1
+  ${OrIf} $Wdm120Placed != ""
+    Return
+  ${EndIf}
+!ifdef WITH_NDIS
+  ${If} $Ndis51Kept != ""
+  ${OrIf} $Ndis51VxdWritten != ""
+    Return
+  ${EndIf}
+!ifdef WITH_WPA
+  IfFileExists "$INSTDIR\WPA\UNINST.EXE" done
+!endif
+  ; Section cleanup already ran. Abort must not run it again against a
+  ; directory that is about to be deleted.
+  StrCpy $NdisStarted ""
+!endif
+  SetErrorLevel 2
+  ClearErrors
+  DeleteRegKey HKLM "${ARP}"
+  IfErrors 0 +2
+    Abort "Could not remove the Add/Remove Programs entry. Run Uninstall to retry."
+  SetOutPath "$WINDIR"
+  Delete /REBOOTOK "$INSTDIR\UNINST.EXE"
+  Delete /REBOOTOK "$INSTDIR\HOST\HOSTCTL.EXE"
+  RMDir /REBOOTOK "$INSTDIR\HOST"
+  RMDir /REBOOTOK "$INSTDIR"
+  Abort
+!ifdef WITH_WPA
+  done:
+!endif
+FunctionEnd
 
 ; Take back the supplement this run placed: on Windows 98 or Me the VxD's
 ; key, the files and the folder, on Windows 2000 the files this run moved

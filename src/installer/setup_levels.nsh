@@ -160,10 +160,6 @@ Function ReadLevelSwitches
       StrCpy $Approximate 1
     ${ElseIf} $1 == "/NDIS"
       StrCpy $NdisOptionRequested 1
-    ${ElseIf} $1 == "/WDM"
-    ${OrIf} $1 == "/NDISLEVEL"
-    ${OrIf} $1 == "/NDIS51"
-      Goto invalid
     ${Else}
       StrCpy $3 $1 11
       StrCpy $4 $1 8
@@ -176,6 +172,13 @@ Function ReadLevelSwitches
         StrCpy $NdisAdoptRequested $1 "" 8
         StrCmp $NdisAdoptRequested "" invalid
         StrCpy $NdisOptionRequested 1
+      ${Else}
+        StrCpy $3 $1 4
+        StrCpy $4 $1 5
+        ${If} $3 == "/WDM"
+        ${OrIf} $4 == "/NDIS"
+          Goto invalid
+        ${EndIf}
       ${EndIf}
     ${EndIf}
     StrCpy $1 ""

@@ -24,6 +24,7 @@ def storage_source():
         ("gui/service.c", r"^BOOL WkSaveLevels\(.*?^\}"),
         ("gui/service.c", r"^BOOL WkClearPendingLevels\(.*?^\}"),
         ("qa/hostctl.c", r"^#define HOST_KEY .*"),
+        ("qa/hostctl.c", r"^static int setLevel\(.*?^\}"),
         ("qa/hostctl.c", r"^static int applySetupLevels\(.*?^\}"),
     )
     for path, pattern in pieces:

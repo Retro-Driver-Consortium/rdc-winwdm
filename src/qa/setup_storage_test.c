@@ -6,12 +6,14 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include "../include/wkvercap.h"
 
 typedef int BOOL;
 typedef long LONG;
 typedef uint32_t DWORD;
 typedef unsigned char BYTE;
+typedef unsigned UINT;
 enum { FALSE, TRUE };
 enum { ERROR_SUCCESS = 0, ERROR_FILE_NOT_FOUND = 2, ERROR_ACCESS_DENIED = 5,
        ERROR_MORE_DATA = 234, REG_SZ = 1, REG_DWORD = 4 };
@@ -31,6 +33,7 @@ typedef Key *HKEY;
 static Key pending = { "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit", 0, 0, {{0}} };
 static Key host = { "System\\CurrentControlSet\\Services\\WDMHOST", 0, 0, {{0}} };
 enum { APPROXIMATE, WDM, NDIS };
+static Key driver = { "System\\CurrentControlSet\\Services\\WDMHOST\\Drivers\\TEST", 1, 0, {{0}} };
 static HKEY deniedKey;
 static unsigned deniedIndex;
 static int removals, hostOps;
@@ -41,6 +44,7 @@ static unsigned valueIndex(const char *name)
     unsigned i;
     for (i = 0; i < sizeof(names)/sizeof(names[0]); ++i)
         if (!strcmp(name, names[i])) return i;
+    if (!strcmp(name, "WdmLevel")) return WDM;
     assert(!"Unexpected registry value");
     return 0;
 }
@@ -49,8 +53,8 @@ static LONG RegOpenKeyA(HKEY root, const char *path, HKEY *key)
 {
     HKEY target;
     assert(root == HKEY_LOCAL_MACHINE);
-    assert(!strcmp(path, pending.path) || !strcmp(path, host.path));
-    target = !strcmp(path, pending.path) ? &pending : &host;
+    assert(!strcmp(path, pending.path) || !strcmp(path, host.path) || !strcmp(path, driver.path));
+    target = !strcmp(path, pending.path) ? &pending : !strcmp(path, host.path) ? &host : &driver;
     if (!target->exists) return ERROR_FILE_NOT_FOUND;
     ++target->handles;
     *key = target;
@@ -108,7 +112,16 @@ static void RegCloseKey(HKEY key)
 #define RegOpenKey RegOpenKeyA
 #define RegQueryValueEx RegQueryValueExA
 #define RegSetValueEx RegSetValueExA
+#define RegCreateKey RegCreateKeyA
+#define RegDeleteValue RegDeleteValueA
+#define stricmp strcasecmp
+#define MAX_PATH 260
 #define HC_HOST_REMOVED 1
+
+static DWORD configuredWdmLevel(void) { return 0x110; }
+static UINT GetSystemDirectory(char *file, UINT size) { (void)file; (void)size; return 0; }
+static DWORD GetFileAttributes(const char *file) { (void)file; return 0xFFFFFFFF; }
+static int fail(const char *what) { (void)what; assert(0); return 1; }
 
 static int HcHostUnregister(const int *ops, const char *drivers)
 {
@@ -176,6 +189,12 @@ int main(void)
     assert(!applySetupLevels("drivers"));
     assert(removals == 1 && !host.exists);
     assert(!pending.handles && !host.handles);
-    puts("NT3 Setup storage writers passed");
+    assert(setLevel("TEST", "1.05") == 0);
+    expectDword(&driver, WDM, 0x105);
+    assert(setLevel("TEST", "1.30") == 2);
+    expectDword(&driver, WDM, 0x105);
+    assert(setLevel("TEST", "auto") == 0);
+    assert(!driver.handles && !driver.values[WDM].type);
+    puts("NT3 Setup and HOSTCTL level storage passed");
     return 0;
 }
