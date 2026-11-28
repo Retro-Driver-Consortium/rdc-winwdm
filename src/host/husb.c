@@ -54,13 +54,167 @@ const WINUSB_DEV_IF *WhUsbInterface;
 BOOLEAN WhUsbIso;                         /* WINUSB has SubmitIso (version 4) */
 #ifndef WK_HUSB_TEST
 static PFILE_OBJECT usbFile;
-static BOOLEAN usbRegistered;
 #endif
+static BOOLEAN usbRegistered, functionsRegistered, usbClosing, functionsClosing, bridgeInitialized;
+static ULONG usbUsers;
+static KEVENT usbIdle, usbWorkIdle;
+static KMUTEX usbRegistrationLock;
 static WH_USB_DEVICE usbDevices[WH_USB_MAX];
 /* Kept out of WH_USB_DEVICE, whose layout is part of HOSTCTL's interface. */
 static ULONG usbGeneration[WH_USB_MAX], nextGeneration;
 static ULONG usbCount;
 static KSPIN_LOCK usbLock;
+
+typedef struct WH_USB_MATCH {
+    struct WH_USB_MATCH *Next;
+    WCHAR Id[44];
+} WH_USB_MATCH;
+
+typedef struct {
+    UC_FUNCTION_INFO Info[2];
+    UCHAR Arrived;
+    BOOLEAN Started;
+} WH_USB_ATTACHMENT;
+
+static WH_USB_MATCH *videoMatches;
+static WH_USB_ATTACHMENT usbAttachments[WH_USB_MAX];
+
+static void appendId(PWCHAR *next, PCWSTR id)
+{
+    while (*id) *(*next)++ = *id++;
+    *(*next)++ = 0;
+    **next = 0;
+}
+
+/* The same ranked IDs are used for the callback's match and for PnP. */
+void WhUsbBuildIds(const UC_DEVINFO *dev, const UC_FUNCTION_ID *iad,
+                   PWCHAR hardware, PWCHAR compatible)
+{
+    WCHAR id[44], base[24];
+    UCHAR cls = iad ? iad->Class : dev->Class;
+    UCHAR sub = iad ? iad->SubClass : dev->SubClass;
+    UCHAR proto = iad ? iad->Protocol : dev->Protocol;
+    WhWcsCopy(base, L"USB\\VID_", 24);
+    WhWcsAppendHex(base, dev->Vid, 4, 24);
+    WhWcsAppend(base, L"&PID_", 24);
+    WhWcsAppendHex(base, dev->Pid, 4, 24);
+    WhWcsCopy(id, base, 44);
+    WhWcsAppend(id, L"&REV_", 44);
+    WhWcsAppendHex(id, dev->BcdDevice, 4, 44);
+    if (iad) {
+        WhWcsAppend(id, L"&MI_", 44);
+        WhWcsAppendHex(id, iad->FirstInterface, 2, 44);
+    }
+    appendId(&hardware, id);
+    WhWcsCopy(id, base, 44);
+    if (iad) {
+        WhWcsAppend(id, L"&MI_", 44);
+        WhWcsAppendHex(id, iad->FirstInterface, 2, 44);
+    }
+    appendId(&hardware, id);
+    WhWcsCopy(base, L"USB\\Class_", 24);
+    WhWcsAppendHex(base, cls, 2, 24);
+    WhWcsCopy(id, base, 44);
+    WhWcsAppend(id, L"&SubClass_", 44);
+    WhWcsAppendHex(id, sub, 2, 44);
+    {
+        WCHAR triplet[44];
+        WhWcsCopy(triplet, id, 44);
+        WhWcsAppend(triplet, L"&Prot_", 44);
+        WhWcsAppendHex(triplet, proto, 2, 44);
+        appendId(&compatible, triplet);
+    }
+    appendId(&compatible, id);
+    appendId(&compatible, base);
+}
+
+static BOOLEAN idEqual(PCWSTR a, PCWSTR b)
+{
+    for (;;) {
+        WCHAR x = *a++, y = *b++;
+        if (x >= 'a' && x <= 'z') x -= 'a' - 'A';
+        if (y >= 'a' && y <= 'z') y -= 'a' - 'A';
+        if (x != y) return FALSE;
+        if (!x) return TRUE;
+    }
+}
+
+static void freeMatches(WH_USB_MATCH *list)
+{
+    while (list) {
+        WH_USB_MATCH *next = list->Next;
+        WhFree(list);
+        list = next;
+    }
+}
+
+/* Resolve the registry's function/filter choice before a WINUSB callback.
+ * The callback sees a single immutable snapshot, even during host reload. */
+static void refreshMatches(void)
+{
+    WH_USB_MATCH *list = NULL, *previous;
+    WH_DRIVER *driver;
+    KIRQL old;
+    for (driver = WhDrivers; driver; driver = driver->Next) {
+        PCWSTR id;
+        if (!driver->CanAdd) continue;
+        for (id = driver->HardwareIds; id && *id; id += WhWcsLen(id) + 1) {
+            WH_USB_MATCH *entry;
+            ULONG n = WhWcsLen(id);
+            if (n < 12 || n >= 44 ||
+                !((id[0] == 'U' || id[0] == 'u') && (id[1] == 'S' || id[1] == 's') &&
+                  (id[2] == 'B' || id[2] == 'b') && id[3] == '\\') ||
+                !WhDriverIsFunction(driver, id)) continue;
+            entry = WhAlloc(NonPagedPool, sizeof(*entry));
+            if (!entry) {
+                freeMatches(list);
+                WhLog("host: WINUSB function match view allocation failed\n");
+                return;
+            }
+            WhCopy(entry->Id, id, (n + 1) * sizeof(WCHAR));
+            entry->Next = list;
+            list = entry;
+        }
+    }
+    KeAcquireSpinLock(&usbLock, &old);
+    previous = videoMatches;
+    videoMatches = list;
+    KeReleaseSpinLock(&usbLock, old);
+    freeMatches(previous);
+}
+
+void WhUsbRefreshMatches(void)
+{
+    KeWaitForSingleObject(&usbRegistrationLock, Executive, KernelMode, FALSE, NULL);
+    if (functionsRegistered) refreshMatches();
+    KeReleaseMutex(&usbRegistrationLock, FALSE);
+}
+
+BOOLEAN WhUsbAcquire(WH_USBDEV *u)
+{
+    KIRQL old;
+    BOOLEAN open;
+    KeAcquireSpinLock(&usbLock, &old);
+    open = WhUsbInterface && !usbClosing && (!u || (!u->Gone && (!u->Function.Registration || !functionsClosing)));
+    if (open && !usbUsers++) KeResetEvent(&usbIdle);
+    KeReleaseSpinLock(&usbLock, old);
+    return open;
+}
+
+void WhUsbRelease(void)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&usbLock, &old);
+    if (!--usbUsers) KeSetEvent(&usbIdle, IO_NO_INCREMENT, FALSE);
+    KeReleaseSpinLock(&usbLock, old);
+}
+
+void WhUsbInitFunction(WH_USBDEV *u, const UC_FUNCTION_INFO *function)
+{
+    u->Function = function->Token;
+    u->InterfaceCount = function->Iad.InterfaceCount;
+    KeInitializeEvent(&u->SubmissionsIdle, NotificationEvent, TRUE);
+}
 
 static void hex4(char *out, ULONG v)
 {
@@ -100,7 +254,35 @@ static void matchDriver(WH_USB_DEVICE *d)
 /* ------------------------------------------------------ USB device objects */
 
 /* The host's state of a WINUSB device that a hosted driver runs on. */
-static WH_USBDEV *usbHosted[WH_USB_MAX];
+#define WH_USB_HOSTED_MAX (3 * WH_USB_MAX)
+static WH_USBDEV *usbHosted[WH_USB_HOSTED_MAX];
+
+static BOOLEAN sameAttachment(const UC_FUNCTION_TOKEN *a, const UC_FUNCTION_TOKEN *b)
+{
+    return a->Registration == b->Registration && a->Attachment == b->Attachment;
+}
+
+/* usbLock is held. The two function records have the same attachment key. */
+static WH_USB_ATTACHMENT *findAttachment(const UC_FUNCTION_TOKEN *token)
+{
+    ULONG i;
+    for (i = 0; i < WH_USB_MAX; ++i) {
+        WH_USB_ATTACHMENT *a = &usbAttachments[i];
+        ULONG side = (a->Arrived & 1) ? 0 : 1;
+        if (a->Arrived && sameAttachment(&a->Info[side].Token, token)) return a;
+    }
+    return NULL;
+}
+
+static void markAttachmentGone(const UC_FUNCTION_TOKEN *token)
+{
+    ULONG i;
+    WH_USB_ATTACHMENT *a = findAttachment(token);
+    if (a) a->Arrived = 0;
+    for (i = 0; i < WH_USB_HOSTED_MAX; ++i)
+        if (usbHosted[i] && sameAttachment(&usbHosted[i]->Function, token))
+            usbHosted[i]->Gone = TRUE;
+}
 
 static WH_DRIVER *driverOf(const char *service)
 {
@@ -130,8 +312,13 @@ BOOLEAN WhUsbPublish(WH_PDO *pdo, ULONG generation)
     BOOLEAN present;
     KIRQL old;
     KeAcquireSpinLock(&usbLock, &old);
-    for (slot = 0; slot < WH_USB_MAX && usbHosted[slot]; ++slot) ;
-    present = slot < WH_USB_MAX && findArrival(usb->Id, generation) < usbCount;
+    for (slot = 0; slot < WH_USB_HOSTED_MAX && usbHosted[slot]; ++slot) ;
+    if (usb->Function.Registration) {
+        WH_USB_ATTACHMENT *a = findAttachment(&usb->Function);
+        present = !functionsClosing && a && a->Arrived == 3 &&
+                  usb->Function.FirstInterface == a->Info[usb->Function.FirstInterface != 0].Token.FirstInterface;
+    } else present = !usbClosing && findArrival(usb->Id, generation) < usbCount;
+    present = present && slot < WH_USB_HOSTED_MAX;
     if (present) usbHosted[slot] = usb;
     else usb->Gone = TRUE;
     KeReleaseSpinLock(&usbLock, old);
@@ -161,7 +348,7 @@ void WhUsbRetire(WH_PDO *pdo)
     ULONG slot;
     KeAcquireSpinLock(&usbLock, &old);
     usb->Gone = TRUE;
-    for (slot = 0; slot < WH_USB_MAX; ++slot)
+    for (slot = 0; slot < WH_USB_HOSTED_MAX; ++slot)
         if (usbHosted[slot] == usb) usbHosted[slot] = NULL;
     KeReleaseSpinLock(&usbLock, old);
     pdo->Node = NULL;
@@ -181,6 +368,7 @@ static BOOLEAN claimUsbWork(void)
 {
     if (usbWorkQueued) return FALSE;
     usbWorkQueued = TRUE;
+    KeResetEvent(&usbWorkIdle);
     return TRUE;
 }
 
@@ -196,7 +384,7 @@ static VOID NTAPI readDevices(PVOID context)
         USHORT status = 0;
         KIRQL old;
         KeAcquireSpinLock(&usbLock, &old);
-        for (i = 0; i < WH_USB_MAX; ++i)
+        for (i = 0; i < WH_USB_HOSTED_MAX; ++i)
             if (usbHosted[i] && usbHosted[i]->Gone) {
                 gone = usbHosted[i];
                 ObReferenceObjectByPointer(gone->Pdo->Self, 0, NULL, KernelMode);
@@ -211,9 +399,27 @@ static VOID NTAPI readDevices(PVOID context)
             ObDereferenceObject(gone->Pdo->Self);
             continue;
         }
+        for (i = 0; i < WH_USB_MAX; ++i)
+            if (usbAttachments[i].Arrived == 3 && !usbAttachments[i].Started) break;
+        if (i < WH_USB_MAX) {
+            UC_FUNCTION_INFO pair[2];
+            WhCopy(pair, usbAttachments[i].Info, sizeof(pair));
+            usbAttachments[i].Started = TRUE;
+            KeReleaseSpinLock(&usbLock, old);
+            if (!NT_SUCCESS(WhPnpStartUsbFunction(&pair[0])) ||
+                !NT_SUCCESS(WhPnpStartUsbFunction(&pair[1]))) {
+                KeAcquireSpinLock(&usbLock, &old);
+                markAttachmentGone(&pair[0].Token);
+                KeReleaseSpinLock(&usbLock, old);
+                WhLog("host: WINUSB function PDO publication failed for attachment %u\n",
+                      pair[0].Token.Attachment);
+            }
+            continue;
+        }
         for (i = 0; i < usbCount && usbDevices[i].DescriptorStatus != 0xfd; ++i) ;
         if (i == usbCount) {
             usbWorkQueued = FALSE;
+            KeSetEvent(&usbWorkIdle, IO_NO_INCREMENT, FALSE);
             KeReleaseSpinLock(&usbLock, old);
             break;
         }
@@ -262,7 +468,7 @@ static void UC_CALL arrival(void *context, const UC_DEVINFO *info)
     d.DeviceStatus = ~(ULONG)0;
     for (i = 0; i < sizeof(d.Product) - 1 && info->Product[i]; ++i) d.Product[i] = info->Product[i];
     KeAcquireSpinLock(&usbLock, &old);
-    if (usbCount < WH_USB_MAX) {
+    if (!usbClosing && usbCount < WH_USB_MAX) {
         usbDevices[usbCount] = d;
         usbGeneration[usbCount++] = ++nextGeneration;
     }
@@ -285,8 +491,8 @@ static void UC_CALL removal(void *context, ULONG id)
             usbGeneration[i] = usbGeneration[usbCount];
             break;
         }
-    for (i = 0; i < WH_USB_MAX; ++i)
-        if (usbHosted[i] && usbHosted[i]->Id == id) usbHosted[i]->Gone = TRUE;   /* URBs fail from now on */
+    for (i = 0; i < WH_USB_HOSTED_MAX; ++i)
+        if (usbHosted[i] && !usbHosted[i]->Function.Registration && usbHosted[i]->Id == id) usbHosted[i]->Gone = TRUE;   /* URBs fail from now on */
     queue = claimUsbWork();
     KeReleaseSpinLock(&usbLock, old);
     if (queue) ExQueueWorkItem(&usbWork, DelayedWorkQueue);
@@ -295,43 +501,212 @@ static void UC_CALL removal(void *context, ULONG id)
 
 static const UC_CLIENT client = { NULL, arrival, removal };
 
-#ifdef WK_HUSB_TEST
-void WhUsbTestStart(const WINUSB_DEV_IF *bridge)
+static BOOLEAN brioFunction(const UC_DEVINFO *dev, const UC_FUNCTION_ID *iad, ULONG side)
+{
+    return dev->Vid == 0x046d && dev->Pid == 0x094c && dev->Speed == UC_SPEED_HIGH &&
+           iad->FirstInterface == side * 2 && iad->InterfaceCount == UC_FUNCTION_INTERFACES &&
+           iad->Class == (side ? 1 : 0x0e) && iad->SubClass == (side ? 2 : 3) && !iad->Protocol;
+}
+
+static int UC_CALL functionInterest(void *context, const UC_DEVINFO *dev, const UC_FUNCTION_ID *video)
+{
+    WCHAR hardware[70], compatible[80];
+    KIRQL old;
+    WH_USB_MATCH *entry;
+    int take = 0;
+    ULONG i;
+    (void)context;
+    if (!brioFunction(dev, video, 0)) return 0;
+    WhUsbBuildIds(dev, video, hardware, compatible);
+    KeAcquireSpinLock(&usbLock, &old);
+    for (i = 0; i < WH_USB_MAX && usbAttachments[i].Arrived; ++i) ;
+    if (!functionsClosing && i < WH_USB_MAX) {
+        for (entry = videoMatches; entry && !take; entry = entry->Next) {
+            PCWSTR id;
+            for (id = hardware; *id && !take; id += WhWcsLen(id) + 1) take = idEqual(id, entry->Id);
+            for (id = compatible; *id && !take; id += WhWcsLen(id) + 1) take = idEqual(id, entry->Id);
+        }
+    }
+    KeReleaseSpinLock(&usbLock, old);
+    return take;
+}
+
+static void UC_CALL functionArrival(void *context, const UC_FUNCTION_INFO *info)
+{
+    ULONG i, side = info->Iad.FirstInterface != 0;
+    WH_USB_ATTACHMENT *a;
+    BOOLEAN queue = FALSE;
+    KIRQL old;
+    (void)context;
+    if (!info->Token.Registration || !info->Token.Attachment ||
+        info->Token.Attachment != info->Device.Id ||
+        info->Token.FirstInterface != info->Iad.FirstInterface ||
+        !brioFunction(&info->Device, &info->Iad, side)) return;
+    KeAcquireSpinLock(&usbLock, &old);
+    a = findAttachment(&info->Token);
+    if (!a) {
+        for (i = 0; i < WH_USB_MAX; ++i)
+            if (!usbAttachments[i].Arrived) { a = &usbAttachments[i]; break; }
+        if (a) a->Started = FALSE;
+    }
+    if (a && !functionsClosing && !(a->Arrived & (1 << side))) {
+        a->Info[side] = *info;
+        a->Arrived |= (UCHAR)(1 << side);
+        if (a->Arrived == 3) queue = claimUsbWork();
+    }
+    KeReleaseSpinLock(&usbLock, old);
+    if (queue) ExQueueWorkItem(&usbWork, DelayedWorkQueue);
+    if (!a) WhLog("host: no WINUSB attachment slot for %u\n", info->Token.Attachment);
+}
+
+static void UC_CALL functionRemoval(void *context, const UC_FUNCTION_TOKEN *token)
+{
+    BOOLEAN queue;
+    KIRQL old;
+    (void)context;
+    KeAcquireSpinLock(&usbLock, &old);
+    markAttachmentGone(token);
+    queue = claimUsbWork();
+    KeReleaseSpinLock(&usbLock, old);
+    if (queue) ExQueueWorkItem(&usbWork, DelayedWorkQueue);
+}
+
+static const UC_FUNCTION_CLIENT functionClient = {
+    sizeof(UC_FUNCTION_CLIENT), NULL, functionInterest, functionArrival, functionRemoval
+};
+
+#define UC_HAS(table, version, slot) \
+    ((table)->Version >= (version) && \
+     (table)->Size >= FIELD_OFFSET(WINUSB_DEV_IF, slot) + sizeof((table)->slot) && (table)->slot)
+
+static BOOLEAN registerBridge(const WINUSB_DEV_IF *table)
+{
+    int result;
+    if (!table || !UC_HAS(table, 3, Register) || !UC_HAS(table, 3, Unregister) ||
+        !UC_HAS(table, 3, GetInfo) || !UC_HAS(table, 3, GetDescriptor) || !UC_HAS(table, 3, Control) ||
+        !UC_HAS(table, 3, Transfer) || !UC_HAS(table, 3, Claim) || !UC_HAS(table, 3, Submit) ||
+        !UC_HAS(table, 3, Cancel) || !UC_HAS(table, 3, Abort)) return FALSE;
+    WhUsbInterface = table;
+    WhUsbIso = UC_HAS(table, 4, SubmitIso) != 0;
+    result = table->Register(&client);
+    WhLog("host: WINUSB client interface version %u, register -> %d\n", table->Version, result);
+    if (result) {
+        WhUsbInterface = NULL;
+        WhUsbIso = FALSE;
+        return FALSE;
+    }
+    usbRegistered = TRUE;
+    if (!functionsClosing && WhUsbIso && UC_HAS(table, 5, RegisterFunctions) && UC_HAS(table, 5, GetFunctionDescriptor) &&
+        UC_HAS(table, 5, SelectFunctionInterfaces) && UC_HAS(table, 5, FunctionControl) &&
+        UC_HAS(table, 5, SubmitFunction) && UC_HAS(table, 5, QueryFunctionFrame) &&
+        UC_HAS(table, 5, QueryFunctionBus) && UC_HAS(table, 5, FunctionOperation)) {
+        refreshMatches();
+        result = table->RegisterFunctions(UC_FUNCTION_REGISTER, &functionClient);
+        WhLog("host: WINUSB function registration -> %d\n", result);
+        functionsRegistered = result == 0;
+        if (result) {
+            /* On failure the provider has retained no function callbacks. */
+            freeMatches(videoMatches);
+            videoMatches = NULL;
+        }
+    }
+    return TRUE;
+}
+
+void WhUsbBridgeInit(void)
 {
     KeInitializeSpinLock(&usbLock);
+    KeInitializeMutex(&usbRegistrationLock, 0);
+    KeInitializeEvent(&usbIdle, NotificationEvent, TRUE);
+    KeInitializeEvent(&usbWorkIdle, NotificationEvent, TRUE);
     ExInitializeWorkItem(&usbWork, readDevices, NULL);
-    WhUsbInterface = bridge;
-    bridge->Register(&client);
+    usbClosing = functionsClosing = FALSE;
+    bridgeInitialized = TRUE;
+}
+
+#ifdef WK_HUSB_TEST
+BOOLEAN WhUsbTestStart(const WINUSB_DEV_IF *bridge)
+{
+    WhUsbBridgeInit();
+    return registerBridge(bridge);
 }
 #else
-/* Connects to WINUSB when its device exists; returns quietly otherwise. */
+/* The match view is prepared after the host has loaded its INF bindings. */
 NTSTATUS WhUsbBridgeStart(void)
 {
     UNICODE_STRING name;
     PDEVICE_OBJECT device;
     WINUSB_DEV_EXT *x;
     NTSTATUS status;
-    int r;
-    KeInitializeSpinLock(&usbLock);
-    ExInitializeWorkItem(&usbWork, readDevices, NULL);
+    KeWaitForSingleObject(&usbRegistrationLock, Executive, KernelMode, FALSE, NULL);
     RtlInitUnicodeString(&name, L"\\Device\\WinUsbDev");
     status = IoGetDeviceObjectPointer(&name, FILE_READ_DATA, &usbFile, &device);
-    if (!NT_SUCCESS(status)) { WhLog("host: WINUSB not present (%x)\n", status); return status; }
-    x = device->DeviceExtension;
-    if (!x || x->Magic != WINUSB_DEV_EXT_MAGIC || !x->If || x->If->Version < 3 ||
-        x->If->Size < FIELD_OFFSET(WINUSB_DEV_IF, SubmitIso)) {
-        WhLog("host: \\Device\\WinUsbDev has no client interface\n");
-        ObDereferenceObject(usbFile); usbFile = NULL;
-        return STATUS_NOT_SUPPORTED;
+    if (!NT_SUCCESS(status)) WhLog("host: WINUSB not present (%x)\n", status);
+    else {
+        x = device->DeviceExtension;
+        if (!x || x->Magic != WINUSB_DEV_EXT_MAGIC || !registerBridge(x->If)) {
+            WhLog("host: \\Device\\WinUsbDev has no usable client interface\n");
+            ObDereferenceObject(usbFile);
+            usbFile = NULL;
+            status = STATUS_NOT_SUPPORTED;
+        }
     }
-    WhUsbInterface = x->If;
-    WhUsbIso = WhUsbInterface->Version >= 4 && WhUsbInterface->Size >= sizeof(WINUSB_DEV_IF) && WhUsbInterface->SubmitIso != NULL;
-    r = WhUsbInterface->Register(&client);
-    WhLog("host: WINUSB client interface version %u, register -> %d\n", WhUsbInterface->Version, r);
-    usbRegistered = r == 0;
-    return r == 0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+    KeReleaseMutex(&usbRegistrationLock, FALSE);
+    return status;
+}
+#endif
+
+/* Early shutdown can retire Brio functions after their hosted stacks have
+ * stopped. Legacy USB storage may still carry the system's final writes. */
+void WhUsbBridgeStop(BOOLEAN functionsOnly)
+{
+    WH_USB_MATCH *list;
+    ULONG i;
+    KIRQL old;
+    BOOLEAN queue = FALSE;
+    if (!bridgeInitialized) return;
+    KeWaitForSingleObject(&usbRegistrationLock, Executive, KernelMode, FALSE, NULL);
+    KeAcquireSpinLock(&usbLock, &old);
+    functionsClosing = TRUE;
+    if (!functionsOnly) {
+        usbClosing = TRUE;
+        usbCount = 0;
+    }
+    for (i = 0; i < WH_USB_MAX; ++i) usbAttachments[i].Arrived = 0;
+    for (i = 0; i < WH_USB_HOSTED_MAX; ++i)
+        if (usbHosted[i] && (!functionsOnly || usbHosted[i]->Function.Registration)) {
+            usbHosted[i]->Gone = TRUE;
+            if (claimUsbWork()) queue = TRUE;
+        }
+    list = videoMatches;
+    videoMatches = NULL;
+    KeReleaseSpinLock(&usbLock, old);
+    freeMatches(list);
+    if (queue) ExQueueWorkItem(&usbWork, DelayedWorkQueue);
+    if (functionsRegistered) {
+        WhUsbInterface->RegisterFunctions(UC_FUNCTION_UNREGISTER, &functionClient);
+        functionsRegistered = FALSE;
+    }
+    if (functionsOnly) {
+        KeReleaseMutex(&usbRegistrationLock, FALSE);
+        return;
+    }
+    if (usbRegistered) {
+        WhUsbInterface->Unregister(&client);
+        usbRegistered = FALSE;
+    }
+    KeWaitForSingleObject(&usbWorkIdle, Executive, KernelMode, FALSE, NULL);
+    KeWaitForSingleObject(&usbIdle, Executive, KernelMode, FALSE, NULL);
+    WhUsbInterface = NULL;
+    WhUsbIso = FALSE;
+#ifndef WK_HUSB_TEST
+    if (usbFile) ObDereferenceObject(usbFile);
+    usbFile = NULL;
+#endif
+    KeReleaseMutex(&usbRegistrationLock, FALSE);
 }
 
+#ifndef WK_HUSB_TEST
 /* WINUSB's keys are read, never written: opened for reading only, an absent
  * key told from one that could not be opened. */
 static int winUsbOpen(HANDLE root, PCWSTR path, PHANDLE key)

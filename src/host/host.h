@@ -376,7 +376,10 @@ void WhTickInit(void);
 extern KSPIN_LOCK WhGlobalLock;
 
 /* husb.c: WINUSB client bridge */
+void WhUsbBridgeInit(void);
 NTSTATUS WhUsbBridgeStart(void);
+void WhUsbBridgeStop(BOOLEAN functionsOnly);
+void WhUsbRefreshMatches(void);
 /* WINUSB's presence and the settings of its own that say which controllers
  * it leaves out (design record 0026), read before the PCI walk. */
 struct WH_WINUSB;

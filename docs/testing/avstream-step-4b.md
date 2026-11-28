@@ -23,7 +23,7 @@ streaming alternates, with different capacity. The provider binds
 native interface drivers before offering devices to its generic
 clients. A new function path needs to decide ownership before those
 bindings or use a new attachment. These are source findings.
-[Proposal and version 4 source identifiers](../design/0026-winusb-beside-the-host.md#7-proposed-version-5-client-interface-for-hosted-video-capture),
+[Version 5 design and version 4 source identifiers](../design/0026-winusb-beside-the-host.md#7-version-5-client-interface-for-hosted-video-capture),
 [Stage 4 Brio descriptor reading](avstream-step-4.md#brio-100-descriptor-reading).
 
 A reread of the existing capture verified its SHA-256 and walked the
@@ -44,8 +44,21 @@ settings, isochronous IN and cancellation, and the import scan of 23
 images. `make imports` passed for 44 images. `make imports-package`
 passed for 22 images. The text and lists checks passed.
 
-These runs establish the step 4 baseline. The version 5 implementation
-and its host tests are pending agreement on the design.
+These runs establish the step 4 baseline.
+
+## Version 5 consumer verification
+
+The fake WINUSB provider in usb_bridge_test runs through make check.
+It exercises exact v3 and v4 table prefixes, truncated or missing
+slots, a rejected v5 registration, and the legacy audio, storage
+control and bulk/interrupt routes. The v5 fixtures exercise the Brio
+match view and both function PDOs, stale removal and sibling rollback,
+4096-byte configuration staging and malformed returns, selection and
+deselection, interface and endpoint isolation, scheduled frame zero,
+ASAP, mixed packet results and cancellation, counted bus information,
+and pipe and port recovery. The fixtures run on the host against
+WDMHOST's consumer code. The provider implementation and the physical
+Brio guest readings are still owed.
 
 ## Physical Brio guest reading
 

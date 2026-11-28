@@ -18,23 +18,50 @@ static WH_PDO pdo;
 static PIRP activeIrp;
 static UC_XFER *active, *secondActive;
 static UC_ISO_PACKET *packets, *secondPackets;
+static UC_FUNCTION_ISO *functionSchedule;
 static const UC_CLIENT *client;
 static UC_DEVINFO arrivalInfo = {.Id = 81, .Vid = 0x1234, .Pid = 0x5678};
 static unsigned arrivalMode, descriptorReads, starts, departures, retired, linkDeletes;
-static WH_PDO *arrivingPdo;
+static WH_PDO *arrivingPdo, *functionPdos[2];
+static unsigned functionStarts, functionDepartures, failAudio;
+static const UC_FUNCTION_CLIENT *functionClient;
 struct WH_NODE { WH_PDO *Pdo; };
-static WH_NODE node;
+static WH_NODE node, functionNodes[2];
 static WCHAR hardwareIds[] = L"USB\\VID_1234&PID_5678\0";
 static WH_DRIVER driver = {.HardwareIds = hardwareIds, .Service = L"usb", .CanAdd = TRUE};
 WH_DRIVER *WhDrivers = &driver;
 
-void WhUsbTestStart(const WINUSB_DEV_IF *bridge);
+BOOLEAN WhUsbTestStart(const WINUSB_DEV_IF *bridge);
 
 ULONG WhWcsLen(PCWSTR text)
 {
     PCWSTR end = text;
     while (*end) ++end;
     return (ULONG)(end - text);
+}
+
+void WhWcsCopy(PWCHAR to, PCWSTR from, SIZE_T capacity)
+{
+    while (capacity > 1 && *from) { *to++ = *from++; --capacity; }
+    *to = 0;
+}
+void WhWcsAppend(PWCHAR to, PCWSTR from, SIZE_T capacity)
+{
+    ULONG used = WhWcsLen(to);
+    WhWcsCopy(to + used, from, capacity - used);
+}
+void WhWcsAppendHex(PWCHAR to, ULONG value, int digits, SIZE_T capacity)
+{
+    WCHAR buffer[9];
+    buffer[digits] = 0;
+    while (digits) { buffer[--digits] = "0123456789ABCDEF"[value & 15]; value >>= 4; }
+    WhWcsAppend(to, buffer, capacity);
+}
+static BOOLEAN filterOnly;
+BOOLEAN WhDriverIsFunction(WH_DRIVER *d, PCWSTR id)
+{
+    assert(d == &driver && id && !K_SpinLocksHeld());
+    return !filterOnly;
 }
 
 void WhLog(const char *format, ...) { (void)format; }
@@ -50,7 +77,17 @@ NTSTATUS IoDeleteSymbolicLink(PUNICODE_STRING name)
 
 void WhNodeDepart(WH_NODE *gone)
 {
-    assert(gone == &node && gone->Pdo == arrivingPdo);
+    if (gone != &node) {
+        unsigned side = gone == &functionNodes[1];
+        assert(gone == &functionNodes[side] && gone->Pdo == functionPdos[side]);
+        assert(((WH_USBDEV *)gone->Pdo->Usb)->Gone);
+        assert(!functionPdos[!side] || ((WH_USBDEV *)functionPdos[!side]->Usb)->Gone);
+        ++functionDepartures;
+        WhUsbRetire(gone->Pdo);
+        functionPdos[side] = NULL;
+        return;
+    }
+    assert(gone->Pdo == arrivingPdo);
     assert(((WH_USBDEV *)gone->Pdo->Usb)->Gone);
     ++departures;
     WhUsbRetire(gone->Pdo);
@@ -94,6 +131,49 @@ NTSTATUS WhPnpStartUsb(WH_DRIVER *match, ULONG id, USHORT vid, USHORT pid, USHOR
         client->Removal(client->Context, id);
         arrivalMode = 0;
     }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WhPnpStartUsbFunction(const UC_FUNCTION_INFO *info)
+{
+    unsigned side = info->Token.FirstInterface != 0;
+    PDEVICE_OBJECT device;
+    WH_PDO *newPdo;
+    WH_USBDEV *state;
+    WCHAR hardware[70], compatible[80];
+    assert(!K_SpinLocksHeld());
+    if (side && failAudio) return STATUS_INSUFFICIENT_RESOURCES;
+    WhUsbBuildIds(&info->Device, &info->Iad, hardware, compatible);
+    assert(!memcmp(hardware, side ? L"USB\\VID_046D&PID_094C&REV_0123&MI_02" :
+                                   L"USB\\VID_046D&PID_094C&REV_0123&MI_00",
+                   sizeof(L"USB\\VID_046D&PID_094C&REV_0123&MI_00")));
+    assert(!memcmp(hardware + WhWcsLen(hardware) + 1, side ? L"USB\\VID_046D&PID_094C&MI_02" :
+                                                           L"USB\\VID_046D&PID_094C&MI_00",
+                   sizeof(L"USB\\VID_046D&PID_094C&MI_00")));
+    assert(!memcmp(compatible, side ? L"USB\\Class_01&SubClass_02&Prot_00" :
+                                     L"USB\\Class_0E&SubClass_03&Prot_00",
+                   sizeof(L"USB\\Class_0E&SubClass_03&Prot_00")));
+    assert(IoCreateDevice(NULL, sizeof(*newPdo) + sizeof(*state), NULL, 0, 0, FALSE, &device) == STATUS_SUCCESS);
+    newPdo = device->DeviceExtension;
+    state = (WH_USBDEV *)(newPdo + 1);
+    newPdo->Usb = state;
+    newPdo->Self = device;
+    newPdo->Link[0] = 'F';
+    state->Pdo = newPdo;
+    state->Id = info->Device.Id;
+    state->Speed = info->Device.Speed;
+    KeInitializeMutex(&state->Control, 0);
+    KeInitializeSpinLock(&state->PipeLock);
+    WhUsbInitFunction(state, info);
+    if (!WhUsbPublish(newPdo, 0)) {
+        WhUsbRetire(newPdo);
+        return STATUS_DEVICE_NOT_CONNECTED;
+    }
+    assert(!functionPdos[side]);
+    functionPdos[side] = newPdo;
+    functionNodes[side].Pdo = newPdo;
+    newPdo->Node = &functionNodes[side];
+    ++functionStarts;
     return STATUS_SUCCESS;
 }
 
@@ -158,6 +238,8 @@ static int control(ULONG id, UCHAR type, UCHAR request, USHORT value, USHORT ind
         assert(value == 0x1234 && index == 0x5678 && length == 4);
         memset(data, 0x5a, 2);
         length = 2;
+    } else if (type == 0x21 && request == 0xff) {
+        assert(!value && index == 1 && !length);
     } else if (type == 0x21) {
         assert(request == 1 && value == 0x0200 && index == 1 && length == 26);
         assert(((UCHAR *)data)[18] == 0x5a);
@@ -214,6 +296,12 @@ static void cancel(UC_XFER *x)
     assert(x == active && KeGetCurrentIrql() == PASSIVE_LEVEL && !K_SpinLocksHeld());
     ++cancellations;
     active = NULL;
+    if (functionSchedule) {
+        ULONG i;
+        for (i = 0; i < functionSchedule->PacketCount; ++i)
+            functionSchedule->Packets[i].Status = UC_ERR_CANCELLED;
+        functionSchedule = NULL;
+    }
     x->Status = UC_ERR_CANCELLED;
     x->Complete(x);
 }
@@ -226,9 +314,44 @@ static int abortPipe(ULONG id, UCHAR ep)
     return 0;
 }
 
-static const WINUSB_DEV_IF bridge = {.Version = 4, .Size = sizeof(bridge), .Control = control,
-                                    .Register = registerClient, .GetDescriptor = readDescriptor,
-                                    .SubmitIso = submitIso, .Cancel = cancel, .Abort = abortPipe};
+static void unregisterClient(const UC_CLIENT *registered)
+{
+    assert(registered == client && !functionClient);
+    client = NULL;
+}
+
+static int legacyGetInfo(ULONG id, UC_DEVINFO *info)
+{
+    (void)id; (void)info;
+    return UC_ERR_NODEV;
+}
+
+static int legacyClaim(ULONG id, int claim)
+{
+    (void)id; (void)claim;
+    return UC_ERR_NODEV;
+}
+
+static int legacyTransfer(ULONG id, UCHAR ep, void *buf, ULONG n, ULONG timeout, ULONG *actual)
+{
+    (void)id; (void)ep; (void)buf; (void)n; (void)timeout; (void)actual;
+    return UC_ERR_NODEV;
+}
+
+static int legacySubmit(UC_XFER *x)
+{
+    x->Actual = x->Len;
+    x->Status = 0;
+    x->Complete(x);
+    return 0;
+}
+
+static const WINUSB_DEV_IF bridge = {
+    .Version = 4, .Size = FIELD_OFFSET(WINUSB_DEV_IF, RegisterFunctions), .Control = control,
+    .Register = registerClient, .Unregister = unregisterClient, .GetInfo = legacyGetInfo,
+    .GetDescriptor = readDescriptor, .Transfer = legacyTransfer, .Claim = legacyClaim,
+    .Submit = legacySubmit, .SubmitIso = submitIso, .Cancel = cancel, .Abort = abortPipe
+};
 
 
 static NTSTATUS send(PIRP irp, ULONG code, PVOID argument)
@@ -243,9 +366,14 @@ static NTSTATUS send(PIRP irp, ULONG code, PVOID argument)
 static PIRP submit(PURB urb, NTSTATUS expected)
 {
     PIRP irp = K_NewIrp();
+    NTSTATUS actual;
     IoSetNextIrpStackLocation(irp);
     activeIrp = irp;
-    assert(send(irp, IOCTL_INTERNAL_USB_SUBMIT_URB, urb) == expected);
+    actual = send(irp, IOCTL_INTERNAL_USB_SUBMIT_URB, urb);
+    if (actual != expected)
+        fprintf(stderr, "URB %x: dispatch status %08x, expected %08x\n",
+                urb->UrbHeader.Function, (unsigned)actual, (unsigned)expected);
+    assert(actual == expected);
     activeIrp = NULL;
     return irp;
 }
@@ -632,6 +760,582 @@ static VOID arrivalRundown(void)
     assert(starts == 72 && departures == starts && linkDeletes == starts + retired);
 }
 
+static UC_FUNCTION_INFO video = {
+    {3, 500, 0, {0}}, {.Id = 500, .Vid = 0x046d, .Pid = 0x094c, .BcdDevice = 0x0123, .Speed = UC_SPEED_HIGH},
+    {0, 2, 0x0e, 3, 0, {0}}
+};
+static UC_FUNCTION_INFO audio = {
+    {3, 500, 2, {0}}, {.Id = 500, .Vid = 0x046d, .Pid = 0x094c, .BcdDevice = 0x0123, .Speed = UC_SPEED_HIGH},
+    {2, 2, 1, 2, 0, {0}}
+};
+static const UC_FUNCTION_CLIENT *registeredAddress;
+static ULONG functionsAttempts, functionsUnregisters;
+static int registerFailure, selectFailure, submitFailure;
+static unsigned selectedCalls, descriptorMode, functionControls, operations[8], busMode;
+static ULONG frameNow = 0xfffffffeUL, scheduledFrame;
+static UCHAR functionView[UC_CONFIG_MAX];
+
+static int registerFunctions(ULONG action, const UC_FUNCTION_CLIENT *f)
+{
+    assert(client && f->Size == sizeof(*f) && f->Interest && f->Arrival && f->Removal);
+    if (action == UC_FUNCTION_REGISTER) {
+        ++functionsAttempts;
+        if (registerFailure) return registerFailure;
+        assert(!functionClient);
+        functionClient = registeredAddress = f;
+    } else {
+        assert(action == UC_FUNCTION_UNREGISTER && f == registeredAddress);
+        ++functionsUnregisters;
+        if (active) cancel(active);
+        f->Removal(f->Context, &video.Token);
+        f->Removal(f->Context, &audio.Token);
+        functionClient = NULL;
+    }
+    return 0;
+}
+
+static void checkVideoToken(const UC_FUNCTION_TOKEN *token)
+{
+    assert(token->Registration == video.Token.Registration && token->Attachment == video.Token.Attachment &&
+           token->FirstInterface == video.Token.FirstInterface && !K_SpinLocksHeld());
+}
+
+static void makeView(void)
+{
+    const UCHAR descriptors[] = {
+        9, 2, 0, 16, 2, 1, 0, 0x80, 1,
+        8, 11, 0, 2, 0x0e, 3, 0, 0,
+        9, 4, 0, 0, 1, 0x0e, 1, 0, 0,
+        7, 5, 0x87, 3, 16, 0, 4,
+        9, 4, 1, 0, 0, 0x0e, 2, 0, 0,
+        9, 4, 1, 1, 1, 0x0e, 2, 0, 0,
+        7, 5, 0x81, 1, 0x80, 0x13, 1
+    };
+    ULONG i = sizeof(descriptors);
+    memcpy(functionView, descriptors, i);
+    while (i < sizeof(functionView)) {
+        ULONG remaining = sizeof(functionView) - i;
+        ULONG bytes = remaining > 200 ? 200 : remaining;
+        assert(bytes >= 2);
+        functionView[i] = (UCHAR)bytes;
+        functionView[i + 1] = 0x24;
+        i += bytes;
+    }
+}
+
+static int functionDescriptor(const UC_FUNCTION_TOKEN *token, UCHAR type, UCHAR index, USHORT language,
+                              PVOID data, ULONG len, PULONG actual)
+{
+    checkVideoToken(token);
+    assert(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (type == 3) {
+        assert(index == 2 && language == 0x409 && len == 4);
+        memcpy(data, "\x04\x03X\x00", 4);
+        *actual = 4;
+        return 0;
+    }
+    assert(type == 2 && index == 0 && language == 0 && len <= sizeof(functionView));
+    if (len) memcpy(data, functionView, len);
+    if (descriptorMode == 1 && len >= 4) ((PUCHAR)data)[2] = 1;
+    if (descriptorMode == 2 && len > 9) --len;
+    if (descriptorMode == 3 && len > 52) ((PUCHAR)data)[52] = 0;
+    *actual = len;
+    return 0;
+}
+
+static int selectFunction(const UC_FUNCTION_TOKEN *token, ULONG mode, const UC_FUNCTION_ALT *pairs, ULONG count)
+{
+    checkVideoToken(token);
+    assert(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ++selectedCalls;
+    switch (mode) {
+    case UC_SELECT_ALL:
+        assert(count == 2 && pairs[0].Interface == 0 && pairs[1].Interface == 1 && !pairs[0].Alternate &&
+               !pairs[1].Alternate);
+        break;
+    case UC_SELECT_ONE:
+        assert(count == 1 && pairs[0].Interface == 1 && pairs[0].Alternate <= 1);
+        break;
+    default:
+        assert(mode == UC_DESELECT && !pairs && !count);
+    }
+    return selectFailure;
+}
+
+static int controlFunction(const UC_FUNCTION_TOKEN *token, const UC_FUNCTION_SETUP *setup,
+                           PVOID data, ULONG len, ULONG timeout, PULONG actual)
+{
+    checkVideoToken(token);
+    assert(KeGetCurrentIrql() == PASSIVE_LEVEL && timeout == 5000);
+    ++functionControls;
+    assert(len >= setup->Length);
+    if (setup->RequestType == 0x80) assert(!setup->Request && !setup->Value && !setup->Index && setup->Length == 2);
+    else assert(setup->RequestType == 0xa1 && setup->Request == 0x81 && setup->Index == 0x3101);
+    memset(data, 0x71, 2);
+    *actual = 2;
+    return 0;
+}
+
+static int submitFunction(const UC_FUNCTION_TOKEN *token, UC_XFER *x, UC_FUNCTION_ISO *iso)
+{
+    checkVideoToken(token);
+    assert(x->Id == token->Attachment && !x->Private && !active);
+    assert(!x->Pad[0] && !x->Pad[1] && !x->Pad[2]);
+    if (!iso) {
+        assert(x->Endpoint == 0x87 && x->Len == 16);
+        x->Actual = 4;
+        x->Status = 0;
+        x->Complete(x);
+        return 0;
+    }
+    assert(x->Endpoint == 0x81 && x->Len == 48);
+    assert(iso->PacketCount == 3 && !iso->ResultFlags && !iso->ActualFrame);
+    assert(iso->Packets[0].Offset == 4 && iso->Packets[0].Length == 12 && iso->Packets[2].Length == 13);
+    assert(iso->Flags <= UC_ISO_ASAP && (iso->Flags ? !iso->RequestedFrame : iso->RequestedFrame == scheduledFrame));
+    ++submissions;
+    if (submitFailure) return submitFailure;
+    iso->ResultFlags = UC_ISO_FRAME_VALID;
+    iso->ActualFrame = scheduledFrame;
+    functionSchedule = iso;
+    active = x;
+    return 0;
+}
+
+static int queryFunctionFrame(const UC_FUNCTION_TOKEN *token, PULONG frame)
+{
+    checkVideoToken(token);
+    *frame = frameNow;
+    return 0;
+}
+
+static int queryFunctionBus(const UC_FUNCTION_TOKEN *token, ULONG withName, PVOID out, ULONG capacity, PULONG required)
+{
+    UC_FUNCTION_BUS *bus = out;
+    static const WCHAR name[] = L"WINUSB EHCI 00:1d.7";
+    checkVideoToken(token);
+    assert(withName <= 1 && capacity == 140 && !((ULONG_PTR)out & 3));
+    bus->TotalBitsPerSecond = 480000000;
+    bus->ConsumedBitsPerSecond = 192000;
+    bus->NameBytes = sizeof(name) - sizeof(WCHAR);
+    *required = sizeof(*bus) + (withName ? bus->NameBytes : 0);
+    if (withName) memcpy(bus + 1, name, bus->NameBytes);
+    if (busMode == 1) ++*required;
+    if (busMode == 2) ++bus->NameBytes;
+    return 0;
+}
+
+static int recoverFunction(const UC_FUNCTION_TOKEN *token, const UC_FUNCTION_OPERATION *op, PULONG port)
+{
+    checkVideoToken(token);
+    assert(KeGetCurrentIrql() == PASSIVE_LEVEL && op->Code >= 1 && op->Code <= 7 &&
+           !op->Reserved[0] && !op->Reserved[1] && !op->Reserved[2]);
+    ++operations[op->Code];
+    if (op->Code <= 4) assert(!port && op->Endpoint == 0x81);
+    else assert(!op->Endpoint);
+    if (op->Code == UC_OP_PORT_STATUS) *port = UC_PORT_CONNECTED;
+    else assert(!port);
+    if (op->Code == UC_OP_PORT_RESET) return UC_ERR_TIMEOUT;
+    if (op->Code == UC_OP_PORT_CYCLE) {
+        if (active) {
+            UC_XFER *departed = active;
+            ULONG i;
+            for (i = 0; i < functionSchedule->PacketCount; ++i)
+                functionSchedule->Packets[i].Status = UC_ERR_NODEV;
+            functionSchedule = NULL;
+            active = NULL;
+            departed->Status = UC_ERR_NODEV;
+            departed->Complete(departed);
+        }
+        functionClient->Removal(functionClient->Context, &video.Token);
+    }
+    return 0;
+}
+
+static WINUSB_DEV_IF version5(void)
+{
+    WINUSB_DEV_IF table = bridge;
+    table.Version = 5;
+    table.Size = sizeof(table);
+    table.RegisterFunctions = registerFunctions;
+    table.GetFunctionDescriptor = functionDescriptor;
+    table.SelectFunctionInterfaces = selectFunction;
+    table.FunctionControl = controlFunction;
+    table.SubmitFunction = submitFunction;
+    table.QueryFunctionFrame = queryFunctionFrame;
+    table.QueryFunctionBus = queryFunctionBus;
+    table.FunctionOperation = recoverFunction;
+    return table;
+}
+
+static void negotiation(void)
+{
+    WINUSB_DEV_IF table = version5();
+    unsigned i;
+    for (i = 0; i < 8; ++i) {
+        BOOLEAN legacy = i != 4 && i != 5;
+        BOOLEAN iso = legacy && i != 0 && i != 3 && i != 7;
+        table = version5();
+        switch (i) {
+        case 0: table.Version = 3; table.Size = FIELD_OFFSET(WINUSB_DEV_IF, SubmitIso); break;
+        case 1: table.Version = 4; break;
+        case 2: table.Size = FIELD_OFFSET(WINUSB_DEV_IF, FunctionOperation); break;
+        case 3: table.Size = FIELD_OFFSET(WINUSB_DEV_IF, SubmitIso); break;
+        case 4: table.Size = FIELD_OFFSET(WINUSB_DEV_IF, Abort); break;
+        case 5: table.GetInfo = NULL; break;
+        case 6: table.QueryFunctionBus = NULL; break;
+        case 7: table.SubmitIso = NULL; break;
+        }
+        assert(WhUsbTestStart(&table) == legacy && WhUsbIso == iso && !functionClient && !functionsAttempts);
+        WhUsbBridgeStop(FALSE);
+    }
+    table = version5();
+    registerFailure = UC_ERR_BUSY;
+    assert(WhUsbTestStart(&table) && WhUsbIso && !functionClient && functionsAttempts == 1);
+    WhUsbBridgeStop(FALSE);
+    registerFailure = 0;
+}
+
+static void announcePair(void)
+{
+    functionClient->Arrival(functionClient->Context, &audio);
+    K_Settle();
+    assert(!functionPdos[0] && !functionPdos[1]);
+    functionClient->Arrival(functionClient->Context, &video);
+    K_Settle();
+}
+
+static PIRP portRequest(ULONG code, PVOID output, NTSTATUS status)
+{
+    PIRP irp = K_NewIrp();
+    IoSetNextIrpStackLocation(irp);
+    assert(send(irp, code, output) == status);
+    return irp;
+}
+
+static USBD_PIPE_HANDLE selectVideo(USBD_PIPE_HANDLE *interrupt, USBD_CONFIGURATION_HANDLE *selectedConfig)
+{
+    union {
+        URB Urb;
+        UCHAR Extent[FIELD_OFFSET(struct _URB_SELECT_CONFIGURATION, Interface) +
+                     sizeof(USBD_INTERFACE_INFORMATION) + FIELD_OFFSET(USBD_INTERFACE_INFORMATION, Pipes)];
+    } selection = {0};
+    URB *urb = &selection.Urb;
+    struct _URB_SELECT_CONFIGURATION *config = &urb->UrbSelectConfiguration;
+    PUSBD_INTERFACE_INFORMATION first = &config->Interface;
+    ULONG header = FIELD_OFFSET(USBD_INTERFACE_INFORMATION, Pipes);
+    PUSBD_INTERFACE_INFORMATION second = (PVOID)((PUCHAR)first + sizeof(*first));
+    USBD_CONFIGURATION_HANDLE handle;
+    URB change = {0};
+    PUSBD_INTERFACE_INFORMATION alternate = &change.UrbSelectInterface.Interface;
+    ULONG i;
+    makeView();
+    config->Hdr.Function = URB_FUNCTION_SELECT_CONFIGURATION;
+    config->Hdr.Length = sizeof(selection.Extent);
+    config->ConfigurationDescriptor = (PUSB_CONFIGURATION_DESCRIPTOR)functionView;
+    first->Length = sizeof(*first);
+    second->Length = header;
+    second->InterfaceNumber = 1;
+    for (i = 1; i <= 3; ++i) {
+        descriptorMode = i;
+        expect(submit(urb, STATUS_IO_DEVICE_ERROR), STATUS_IO_DEVICE_ERROR);
+    }
+    descriptorMode = 0;
+    second->InterfaceNumber = 0;
+    expect(submit(urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+    second->InterfaceNumber = 1;
+    assert(!selectedCalls);
+    expect(submit(urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    handle = config->ConfigurationHandle;
+    assert(handle && first->Class == 0x0e && second->Class == 0x0e);
+    assert(first->NumberOfPipes == 1 && first->Pipes[0].EndpointAddress == 0x87);
+    *interrupt = first->Pipes[0].PipeHandle;
+    *selectedConfig = handle;
+    change.UrbSelectInterface.Hdr.Function = URB_FUNCTION_SELECT_INTERFACE;
+    change.UrbSelectInterface.Hdr.Length = sizeof(change.UrbSelectInterface);
+    change.UrbSelectInterface.ConfigurationHandle = handle;
+    alternate->Length = sizeof(*alternate);
+    alternate->InterfaceNumber = 1;
+    alternate->AlternateSetting = 1;
+    selectFailure = UC_ERR_STALL;
+    expect(submit(&change, STATUS_IO_DEVICE_ERROR), STATUS_IO_DEVICE_ERROR);
+    assert(!alternate->NumberOfPipes && !alternate->Pipes[0].PipeHandle);
+    selectFailure = 0;
+    expect(submit(&change, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(alternate->NumberOfPipes == 1 && alternate->Pipes[0].MaximumPacketSize == 2688);
+    return alternate->Pipes[0].PipeHandle;
+}
+
+static void bulkInterrupt(USBD_PIPE_HANDLE pipe, ULONG actual)
+{
+    URB urb = {0};
+    UCHAR bytes[16];
+    struct _URB_BULK_OR_INTERRUPT_TRANSFER *transfer = &urb.UrbBulkOrInterruptTransfer;
+    transfer->Hdr.Length = sizeof(*transfer);
+    transfer->Hdr.Function = URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER;
+    transfer->TransferBuffer = bytes;
+    transfer->TransferBufferLength = sizeof(bytes);
+    transfer->TransferFlags = USBD_TRANSFER_DIRECTION_IN;
+    transfer->PipeHandle = pipe;
+    expect(submit(&urb, STATUS_PENDING), STATUS_SUCCESS);
+    assert(transfer->TransferBufferLength == actual);
+}
+
+static void legacyBulkAndReset(void)
+{
+    URB urb = {0};
+    struct _URB_CONTROL_VENDOR_OR_CLASS_REQUEST *r = &urb.UrbControlVendorClassRequest;
+    /* The fixture supplies a legacy active bulk or interrupt pipe. */
+    usb.Pipes[18].Token = 0x80000032UL;
+    usb.Pipes[18].Type = UsbdPipeTypeBulk;
+    bulkInterrupt((USBD_PIPE_HANDLE)(ULONG_PTR)usb.Pipes[18].Token, 16);
+    usb.Pipes[18].Type = UsbdPipeTypeInterrupt;
+    bulkInterrupt((USBD_PIPE_HANDLE)(ULONG_PTR)usb.Pipes[18].Token, 16);
+    r->Hdr.Length = sizeof(*r);
+    r->Hdr.Function = URB_FUNCTION_CLASS_INTERFACE;
+    r->Index = 1;
+    r->Request = 0xff;
+    expect(submit(&urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    usb.Pipes[18].Token = 0;
+}
+
+static void functionTransfers(USBD_PIPE_HANDLE pipe)
+{
+    UCHAR buffer[48];
+    URB urb;
+    struct _URB_ISOCH_TRANSFER *t = &urb.UrbIsochronousTransfer;
+    PIRP irp;
+    MDL mdl = {0};
+    KIRQL old;
+    startIso(&urb, pipe, buffer);
+    t->Hdr.Length -= 1;
+    expect(submit(&urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+    startIso(&urb, pipe, buffer);
+    t->TransferBuffer = NULL;
+    t->TransferBufferMDL = &mdl;
+    mdl.StartVa = buffer;
+    mdl.MdlFlags = MDL_PAGES_LOCKED;
+    mdl.ByteCount = 47;
+    expect(submit(&urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+    mdl.ByteCount = sizeof(buffer);
+    t->TransferFlags = USBD_TRANSFER_DIRECTION_IN;
+    t->StartFrame = 0;
+    scheduledFrame = 0;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    expect(submit(&urb, STATUS_INVALID_DEVICE_STATE), STATUS_INVALID_DEVICE_STATE);
+    KeLowerIrql(old);
+    irp = submit(&urb, STATUS_PENDING);
+    assert(functionSchedule && !functionSchedule->Flags && !functionSchedule->RequestedFrame);
+    functionSchedule->Packets[0].Actual = 6;
+    functionSchedule->Packets[0].Status = 0;
+    functionSchedule->Packets[1].Actual = 2;
+    functionSchedule->Packets[1].Status = UC_ERR_STALL;
+    functionSchedule->Packets[2].Status = UC_ERR_LATE;
+    active->Status = 0;
+    active->Complete(active);
+    active = NULL;
+    functionSchedule = NULL;
+    expect(irp, STATUS_SUCCESS);
+    assert(t->TransferBufferLength == 6 && t->ErrorCount == 2 && t->IsoPacket[1].Length == 2 &&
+           t->IsoPacket[1].Status == USBD_STATUS_STALL_PID && t->IsoPacket[2].Status == (USBD_STATUS)0xc0050000);
+    startIso(&urb, pipe, buffer);
+    t->StartFrame = 80;
+    scheduledFrame = 0;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    irp = submit(&urb, STATUS_PENDING);
+    KeLowerIrql(old);
+    assert(functionSchedule->Flags == UC_ISO_ASAP);
+    K_CancelIrp(irp);
+    K_Settle();
+    expect(irp, STATUS_CANCELLED);
+    assert(t->StartFrame == 0 && t->ErrorCount == 3 && !t->TransferBufferLength &&
+           t->IsoPacket[0].Status == USBD_STATUS_CANCELED);
+    startIso(&urb, pipe, buffer);
+    t->TransferFlags = USBD_TRANSFER_DIRECTION_IN;
+    t->StartFrame = scheduledFrame = 7;
+    submitFailure = UC_ERR_LATE;
+    expect(submit(&urb, STATUS_PENDING), STATUS_UNSUCCESSFUL);
+    assert(t->StartFrame == 7 && t->ErrorCount == 3 && !t->TransferBufferLength &&
+           t->IsoPacket[0].Status == (USBD_STATUS)0xc0050000);
+    submitFailure = UC_ERR_BAD_FRAME;
+    startIso(&urb, pipe, buffer);
+    expect(submit(&urb, STATUS_PENDING), STATUS_UNSUCCESSFUL);
+    assert(t->Hdr.Status == USBD_STATUS_BAD_START_FRAME && t->ErrorCount == 3);
+    submitFailure = 0;
+}
+
+static void functionQueries(void)
+{
+    typedef struct {
+        USHORT Size, Version;
+        PVOID Context;
+        VOID (NTAPI *Ref)(PVOID), (NTAPI *Unref)(PVOID);
+        VOID (NTAPI *VersionInfo)(PVOID, PUSBD_VERSION_INFORMATION, PULONG);
+        NTSTATUS (NTAPI *Frame)(PVOID, PULONG);
+        NTSTATUS (NTAPI *Iso)(PVOID, PURB);
+        NTSTATUS (NTAPI *Bus)(PVOID, ULONG, PVOID, PULONG, PULONG);
+        BOOLEAN (NTAPI *HighSpeed)(PVOID);
+    } BUS;
+    GUID id = {0xb1a96a13, 0x3de0, 0x4574, {0x9b, 0x01, 0xc0, 0x8f, 0xea, 0xb3, 0x18, 0xd6}};
+    IO_STACK_LOCATION stack = {0};
+    BUS bus = {0};
+    ULONG data[35], length, actual, frame;
+    USB_BUS_NOTIFICATION note = {0};
+    URB urb = {0};
+    KIRQL old;
+    stack.Parameters.QueryInterface.Version = 1;
+    stack.Parameters.QueryInterface.Size = sizeof(bus);
+    stack.Parameters.QueryInterface.InterfaceType = &id;
+    stack.Parameters.QueryInterface.Interface = (PVOID)&bus;
+    assert(WhUsbQueryInterface(&pdo, &stack, STATUS_NOT_SUPPORTED) == STATUS_SUCCESS);
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    assert(bus.Frame(bus.Context, &frame) == STATUS_SUCCESS && frame == frameNow);
+    length = 7;
+    data[0] = 99;
+    assert(bus.Bus(bus.Context, 0, data, &length, &actual) == STATUS_BUFFER_TOO_SMALL);
+    assert(!length && actual == 8 && data[0] == 99);
+    length = sizeof(data);
+    assert(bus.Bus(bus.Context, 0, data, &length, &actual) == STATUS_SUCCESS);
+    assert(length == 8 && actual == 8 && data[0] == 480000000 && data[1] == 192000);
+    length = sizeof(data);
+    assert(bus.Bus(bus.Context, 1, data, &length, &actual) == STATUS_SUCCESS);
+    assert(length == actual && length == 12 + data[2] && ((PWCHAR)(data + 3))[0] == 'W');
+    busMode = 1;
+    assert(bus.Bus(bus.Context, 1, data, &length, &actual) == STATUS_DATA_ERROR && !length && !actual);
+    busMode = 2;
+    assert(bus.Bus(bus.Context, 0, NULL, &length, &actual) == STATUS_DATA_ERROR);
+    busMode = 0;
+    urb.UrbGetCurrentFrameNumber.Hdr.Length = sizeof(urb.UrbGetCurrentFrameNumber);
+    urb.UrbGetCurrentFrameNumber.Hdr.Function = URB_FUNCTION_GET_CURRENT_FRAME_NUMBER;
+    expect(submit(&urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(urb.UrbGetCurrentFrameNumber.FrameNumber == frameNow);
+    KeLowerIrql(old);
+    bus.Unref(bus.Context);
+    expect(portRequest(IOCTL_INTERNAL_USB_GET_BUS_INFO, &note, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(note.TotalBandwidth == 480000000 && note.ConsumedBandwidth == 192000 && note.ControllerNameLength == sizeof(L"WINUSB EHCI 00:1d.7") - sizeof(WCHAR));
+}
+
+static void functionControlsAndRecovery(USBD_PIPE_HANDLE pipe)
+{
+    URB urb = {0};
+    ULONG port;
+    UCHAR buffer[8] = {0};
+    struct _URB_CONTROL_TRANSFER *t = &urb.UrbControlTransfer;
+    t->Hdr.Function = URB_FUNCTION_CONTROL_TRANSFER;
+    t->Hdr.Length = sizeof(*t);
+    t->TransferBuffer = buffer;
+    t->TransferBufferLength = sizeof(buffer);
+    memcpy(t->SetupPacket, "\xa1\x81\x00\x01\x01\x31\x08\x00", 8);
+    expect(submit(&urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(t->TransferBufferLength == 2 && functionControls == 1 && buffer[0] == 0x71);
+    t->TransferBufferLength = sizeof(buffer);
+    t->SetupPacket[4] = 2;
+    expect(submit(&urb, STATUS_ACCESS_DENIED), STATUS_ACCESS_DENIED);
+    t->TransferBufferLength = sizeof(buffer);
+    t->SetupPacket[4] = 1;
+    t->SetupPacket[0] = 0xa0;
+    expect(submit(&urb, STATUS_ACCESS_DENIED), STATUS_ACCESS_DENIED);
+    t->TransferBufferLength = sizeof(buffer);
+    memcpy(t->SetupPacket, "\x81\x0a\x00\x00\x01\x00\x01\x00", 8);
+    expect(submit(&urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(t->TransferBufferLength == 1 && buffer[0] == 1);
+    t->TransferBufferLength = sizeof(buffer);
+    memcpy(t->SetupPacket, "\x80\x06\x02\x03\x09\x04\x04\x00", 8);
+    expect(submit(&urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(t->TransferBufferLength == 4 && buffer[2] == 'X' && functionControls == 1);
+    t->TransferBufferLength = sizeof(buffer);
+    memcpy(t->SetupPacket, "\x80\x00\x00\x00\x00\x00\x02\x00", 8);
+    expect(submit(&urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(t->TransferBufferLength == 2 && functionControls == 2);
+    memset(&urb, 0, sizeof(urb));
+    urb.UrbPipeRequest.Hdr.Length = sizeof(urb.UrbPipeRequest);
+    urb.UrbPipeRequest.PipeHandle = pipe;
+    urb.UrbPipeRequest.Hdr.Function = URB_FUNCTION_ABORT_PIPE;
+    expect(submit(&urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    urb.UrbPipeRequest.Hdr.Function = URB_FUNCTION_SYNC_RESET_PIPE;
+    expect(submit(&urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    urb.UrbPipeRequest.Hdr.Function = URB_FUNCTION_SYNC_CLEAR_STALL;
+    expect(submit(&urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    urb.UrbPipeRequest.Hdr.Function = URB_FUNCTION_SYNC_RESET_PIPE_AND_CLEAR_STALL;
+    expect(submit(&urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(operations[1] == 1 && operations[2] == 1 && operations[3] == 1 && operations[4] == 1);
+    expect(portRequest(IOCTL_INTERNAL_USB_GET_PORT_STATUS, &port, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(port == USBD_PORT_CONNECTED);
+    expect(portRequest(IOCTL_INTERNAL_USB_RESET_PORT, NULL, STATUS_IO_TIMEOUT), STATUS_IO_TIMEOUT);
+}
+
+static void functionPaths(void)
+{
+    static WCHAR wholeOnly[] = L"USB\\VID_046D&PID_094C\0";
+    static WCHAR videoIds[] = L"usb\\vid_046d&pid_094c&mi_00\0";
+    WINUSB_DEV_IF table = version5();
+    UC_FUNCTION_TOKEN old;
+    USBD_PIPE_HANDLE pipe, interrupt;
+    USBD_CONFIGURATION_HANDLE config;
+    URB urb;
+    UCHAR buffer[48];
+    PIRP pending, cycle;
+    KIRQL irql;
+    driver.HardwareIds = wholeOnly;
+    assert(WhUsbTestStart(&table) && WhUsbIso && functionClient);
+    assert(!functionClient->Interest(NULL, &video.Device, &video.Iad));
+    driver.HardwareIds = videoIds;
+    filterOnly = TRUE;
+    WhUsbRefreshMatches();
+    assert(!functionClient->Interest(NULL, &video.Device, &video.Iad));
+    filterOnly = FALSE;
+    WhUsbRefreshMatches();
+    assert(functionClient->Interest(NULL, &video.Device, &video.Iad));
+    video.Device.Speed = 1;
+    assert(!functionClient->Interest(NULL, &video.Device, &video.Iad));
+    video.Device.Speed = UC_SPEED_HIGH;
+
+    failAudio = 1;
+    announcePair();
+    assert(functionStarts == 1 && functionDepartures == 1 && !functionPdos[0] && !functionPdos[1]);
+    failAudio = 0;
+    old = video.Token;
+    functionClient->Removal(NULL, &old);
+    video.Token.Attachment = video.Device.Id = audio.Token.Attachment = audio.Device.Id = 501;
+    announcePair();
+    assert(functionStarts == 3 && functionPdos[0] && functionPdos[1]);
+    functionClient->Removal(NULL, &old);
+    K_Settle();
+    assert(functionPdos[0] && functionPdos[1]);
+
+    pdo = *functionPdos[0];
+    pipe = selectVideo(&interrupt, &config);
+    bulkInterrupt(interrupt, 4);
+    functionQueries();
+    functionControlsAndRecovery(pipe);
+    functionTransfers(pipe);
+    memset(&urb, 0, sizeof(urb));
+    urb.UrbSelectConfiguration.Hdr.Function = URB_FUNCTION_SELECT_CONFIGURATION;
+    urb.UrbSelectConfiguration.Hdr.Length = FIELD_OFFSET(struct _URB_SELECT_CONFIGURATION, Interface);
+    urb.UrbSelectConfiguration.ConfigurationHandle = config;
+    expect(submit(&urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(!urb.UrbSelectConfiguration.ConfigurationHandle);
+    startIso(&urb, pipe, buffer);
+    expect(submit(&urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+    descriptorMode = 0;
+    selectedCalls = 0;
+    pipe = selectVideo(&interrupt, &config);
+    startIso(&urb, pipe, buffer);
+    pending = submit(&urb, STATUS_PENDING);
+    KeRaiseIrql(DISPATCH_LEVEL, &irql);
+    cycle = portRequest(IOCTL_INTERNAL_USB_CYCLE_PORT, NULL, STATUS_PENDING);
+    KeLowerIrql(irql);
+    K_Settle();
+    expect(cycle, STATUS_SUCCESS);
+    expect(pending, STATUS_DEVICE_NOT_CONNECTED);
+    assert(!functionPdos[0] && !functionPdos[1] && functionDepartures == 3);
+    WhUsbBridgeStop(TRUE);
+    K_Settle();
+    assert(!functionClient && client && functionsUnregisters == 1);
+    WhUsbBridgeStop(FALSE);
+    assert(!client);
+    driver.HardwareIds = hardwareIds;
+}
+
 int main(void)
 {
     USBD_PIPE_HANDLE pipe;
@@ -639,8 +1343,7 @@ int main(void)
     ULONG port;
     URB frame = {0};
     K_Init();
-    WhUsbTestStart(&bridge);
-    WhUsbIso = TRUE;
+    assert(WhUsbTestStart(&bridge) && WhUsbIso);
     usb.Id = 8;
     usb.Pdo = &pdo;
     pdo.Usb = &usb;
@@ -654,6 +1357,7 @@ int main(void)
     classControl();
     isoTransfer(pipe);
     configurationRollback();
+    legacyBulkAndReset();
     frame.UrbGetCurrentFrameNumber.Hdr.Length = sizeof(frame.UrbGetCurrentFrameNumber);
     frame.UrbGetCurrentFrameNumber.Hdr.Function = URB_FUNCTION_GET_CURRENT_FRAME_NUMBER;
     frame.UrbGetCurrentFrameNumber.FrameNumber = 40;
@@ -680,9 +1384,12 @@ int main(void)
     ExFreePool(usb.Config);
     arrivalRundown();
     K_Settle();
+    WhUsbBridgeStop(FALSE);
+    negotiation();
+    functionPaths();
     assert(!K_PoolLive() && !K_Violations && !K_SpinLocksHeld());
     K_FreeDevices();
     K_Shutdown();
-    puts("usb_bridge_test: raw and class controls, alternate settings, isochronous IN and cancel passed");
+    puts("usb_bridge_test: legacy and function routing, selection, iso, bus queries and recovery passed");
     return 0;
 }

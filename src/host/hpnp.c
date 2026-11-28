@@ -1813,55 +1813,44 @@ static NTSTATUS startStack(WH_PDO *pdo)
         if (!NT_SUCCESS(status)) { n->State = WH_NODE_FAILED; return status; }
     }
     WhNodeChooseDrivers(n);
-    if (n->Function && n->Function != pdo->Driver)
+    if (pdo->Driver && n->Function && n->Function != pdo->Driver)
         WhLog("host: node %u: %S ranks before %S for %S\n", n->Number, n->Function->Service, pdo->Driver->Service, n->DeviceId);
     status = WhNodeStart(n, pdo->Raw, pdo->Translated);
     if (NT_SUCCESS(status)) setStarted(pdo, TRUE);
     return status;
 }
 
-/* A physical device object for a USB device of WINUSB that a hosted driver's INF lists
- * (husb.c, from its worker thread): USB hardware and compatible IDs as usbhub.sys gives them,
- * no resources; the driver's URBs go to WhUsbInternalControl. */
-NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, USHORT rev, UCHAR cls, UCHAR sub,
-                       UCHAR proto, UCHAR speed, ULONG generation)
+/* The WINUSB worker publishes whole-device and function PDOs. Their URBs
+ * go to WhUsbInternalControl, and they have no PCI resources. */
+static NTSTATUS startUsbPdo(WH_DRIVER *driver, const UC_DEVINFO *info, ULONG generation,
+                            const UC_FUNCTION_INFO *function)
 {
     static UCHAR none[256];
     static ULONG nextUsbPdo = WH_MAX_PDOS;
-    WCHAR id[80];
     PDEVICE_OBJECT device;
     WH_PDO *pdo;
     WH_USBDEV *usb;
     NTSTATUS status;
     WhPnpLock();
-    /* A USB arrival has its own PDO name and lifetime. PCI reservations
-     * must stay reusable independently of how often USB devices are moved. */
+    /* USB arrivals have their own instances outside the PCI table. */
     status = createPdoObject(driver, 0, 0, 0, none, nextUsbPdo++, sizeof(*usb), &device);
     if (!NT_SUCCESS(status)) { WhPnpUnlock(); return status; }
     pdo = device->DeviceExtension;
     usb = (WH_USBDEV *)(pdo + 1);
     WhZero(usb, sizeof(*usb));
-    pdo->UsbId = usbId;
+    pdo->UsbId = info->Id;
     pdo->Usb = usb;
-    usb->Id = usbId;
-    usb->Speed = speed;
+    usb->Id = info->Id;
+    usb->Speed = info->Speed;
     usb->Pdo = pdo;
     KeInitializeMutex(&usb->Control, 0);
     KeInitializeSpinLock(&usb->PipeLock);
+    if (function) WhUsbInitFunction(usb, function);
     pdo->Interface = PNPBus;
     pdo->Legacy = FALSE;
-    pdo->HardwareIds[0] = pdo->HardwareIds[1] = 0;
-    pdo->CompatibleIds[0] = pdo->CompatibleIds[1] = 0;
-#define VIDPID() (WhWcsCopy(id, L"USB\\VID_", 80), WhWcsAppendHex(id, vid, 4, 80), WhWcsAppend(id, L"&PID_", 80), WhWcsAppendHex(id, pid, 4, 80))
-    VIDPID(); WhWcsAppend(id, L"&REV_", 80); WhWcsAppendHex(id, rev, 4, 80); addId(pdo->HardwareIds, 256, id);
-    VIDPID(); addId(pdo->HardwareIds, 256, id);
-#undef VIDPID
-    WhWcsCopy(id, L"USB\\Class_", 80); WhWcsAppendHex(id, cls, 2, 80); WhWcsAppend(id, L"&SubClass_", 80);
-    WhWcsAppendHex(id, sub, 2, 80); WhWcsAppend(id, L"&Prot_", 80); WhWcsAppendHex(id, proto, 2, 80); addId(pdo->CompatibleIds, 128, id);
-    WhWcsCopy(id, L"USB\\Class_", 80); WhWcsAppendHex(id, cls, 2, 80); WhWcsAppend(id, L"&SubClass_", 80);
-    WhWcsAppendHex(id, sub, 2, 80); addId(pdo->CompatibleIds, 128, id);
-    WhWcsCopy(id, L"USB\\Class_", 80); WhWcsAppendHex(id, cls, 2, 80); addId(pdo->CompatibleIds, 128, id);
-    WhWcsCopy(pdo->Location, L"WINUSB device ", 64); WhWcsAppendDec(pdo->Location, usbId, 64);
+    WhUsbBuildIds(info, function ? &function->Iad : NULL, pdo->HardwareIds, pdo->CompatibleIds);
+    WhWcsCopy(pdo->Location, L"WINUSB device ", 64);
+    WhWcsAppendDec(pdo->Location, info->Id, 64);
     pdo->Node = WhNodeCreate(NULL, device, pdo);
     if (!pdo->Node) {
         WhUsbRetire(pdo);
@@ -1875,10 +1864,29 @@ NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, U
     }
     nodeFromPdo(pdo);
     status = startStack(pdo);
-    WhLog("host: %S on USB device %u (%04x:%04x) -> %x\n", driver->Service, usbId, vid, pid, status);
+    if (function) WhLog("host: WINUSB function %S on device %u -> %x\n", pdo->HardwareIds, info->Id, status);
+    else WhLog("host: %S on USB device %u (%04x:%04x) -> %x\n",
+               driver->Service, info->Id, info->Vid, info->Pid, status);
     WhPnpRun();
     WhPnpUnlock();
-    return status;
+    /* A function remains enumerable even if it has no installed driver. */
+    return function ? STATUS_SUCCESS : status;
+}
+
+NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, USHORT rev, UCHAR cls, UCHAR sub,
+                       UCHAR proto, UCHAR speed, ULONG generation)
+{
+    UC_DEVINFO info;
+    WhZero(&info, sizeof(info));
+    info.Id = usbId;
+    info.Vid = vid; info.Pid = pid; info.BcdDevice = rev;
+    info.Class = cls; info.SubClass = sub; info.Protocol = proto; info.Speed = speed;
+    return startUsbPdo(driver, &info, generation, NULL);
+}
+
+NTSTATUS WhPnpStartUsbFunction(const UC_FUNCTION_INFO *info)
+{
+    return startUsbPdo(NULL, &info->Device, 0, info);
 }
 
 /* ------------------------------------------------------------ the PCI scan */
