@@ -1,0 +1,4 @@
+NdisBufferLength
+NdisGetVersion
+NdisMDeregisterDevice
+NdisMRegisterDevice

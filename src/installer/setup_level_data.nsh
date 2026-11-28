@@ -31,7 +31,7 @@
     StrCpy $WdmStates "OGGG"
     StrCpy $NdisStates "GG"
     StrCpy $WdmReason "pending WDM 1.20 fixes and readings (502/503)"
-    StrCpy $NdisReason "pending a First Edition provider"
+    StrCpy $NdisReason "pending First Edition startup, control and traffic readings"
   ${ElseIf} $LevelSystem == "WIN98SE"
     StrCpy $NativeText "This system: WDM 1.00 (Windows 98), NDIS 5.0 (Windows 98 SE/Me/2000)"
     StrCpy $NativeWdm "1.00"

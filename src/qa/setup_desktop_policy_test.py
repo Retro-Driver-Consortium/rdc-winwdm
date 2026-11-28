@@ -368,7 +368,7 @@ def on_windows(makensis):
                               "Other greyed WDM levels differ from the native level.")
                 ndis_note = "pending NDIS 5.1 completion."
                 if system == "WIN98":
-                    ndis_note = ("NDIS 4.1 is the default. 5.0: pending a First Edition provider. "
+                    ndis_note = ("NDIS 4.1 is the default. 5.0: pending First Edition startup, control and traffic readings. "
                                  "5.1 is unavailable.")
                 if system == "WIN2000":
                     wdm_reason = ("Other greyed WDM levels differ from the native level. Warning: "
@@ -412,6 +412,29 @@ def on_windows(makensis):
         if route.read_text(encoding="ascii") != "ADAPTER|1":
             raise RuntimeError("Selecting NDIS 5.1 on the page did not set the report")
         print(f"DESKTOP Setup NDIS51 gate: {len(flip_cases)} switch cases and one page case passed")
+
+        # With the FE reading gate opened, only the 5.0 explicit opt-in
+        # selects the addon. The untouched default still uses native NDIS.
+        policy["gates"]["NDIS51"][0] = "greyed"
+        policy["gates"]["NDIS98FE"][0] = "offered"
+        generated = gen_levels.render(policy)[INSTALLER / "setup_level_data.nsh"]
+        (scratch / "setup_level_data.nsh").write_text("\n".join(generated) + "\n", encoding="ascii")
+        subprocess.run([makensis, "/V2", "plan.nsi"], cwd=scratch, env=environment, check=True)
+        output = scratch / "plan.txt"
+        fe_cases = (
+            ("", 0, "1.00||0x100||0|0|0|0"),
+            ("/NDIS /NDISLEVEL=5.0", 0, "1.00|5.0|0x100|0x500|1|1|0|0"),
+            ("/NDIS /NDISLEVEL=5.1", 2, None),
+            ("/NDIS51=0007 /NDISLEVEL=5.0", 2, None),
+        )
+        for switches, status, expected in fe_cases:
+            output.unlink(missing_ok=True)
+            args = [str(scratch / "plan.exe"), "/S", "/TESTOS=WIN98", *switches.split()]
+            run = subprocess.run(args, cwd=scratch, env=environment, timeout=15)
+            result = output.read_text(encoding="ascii") if output.is_file() else None
+            if (run.returncode, result) != (status, expected):
+                raise RuntimeError(f"First Edition {switches}: wrong offered level result: {result}")
+        print(f"DESKTOP Setup First Edition gate: {len(fe_cases)} switch cases passed")
 
 
 def main():

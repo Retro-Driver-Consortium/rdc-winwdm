@@ -732,3 +732,45 @@ failures reproduced on the same branch base at `7d7ad85a`.
 The live packet size on 98 SE and Me and two services using the same
 Windows 2000 stub filename remain guest readings (record 0044,
 section 5).
+
+## 21. Windows 98 First Edition supplement reading
+
+Build `ndis51vxd wkwltestfe w32` with
+`src/installer/build_msvc.py`. The fixture is
+`ndisfe/WKWLTEST.SYS`, with `src/qa/wkwltest/wkwltest.inf` and
+`WKWLCANC.EXE`. Use an overlay of the stock Windows 98 retail
+`w98fe-base.img` and save the debug console and network capture.
+No guest reading has been made for the supplement yet.
+
+1. Confirm the shipping Setup rejects `/S /NDIS /NDISLEVEL=5.0`
+   on First Edition. For the reading build alone, set `NDIS98FE`
+   to `offered` in a scratch copy of `levels.json`, regenerate
+   the Setup policy and build the NDIS Desktop installer. Install
+   with those switches. Verify the owned static VxD registration
+   points to `SYSTEM\WKN51\WKN51.VXD`, and the folder holds
+   `WKN50F.SYS` and the detectors.
+2. Reboot and check the debug console for selection of `WKN50F.SYS`
+   and successful publication of `ndis.sys`. Attach QEMU's USB
+   Ethernet fixture (0525:A4A2) to PIIX3 UHCI. Install the test INF
+   and the First Edition SYS through Have Disk. Set AutoJoin to 5
+   (wkwl-open). Restart if Windows requests it.
+3. Require `FE supplement version 00050000`, `registered 00000000`,
+   `FE control registration 00000000` and successful USB start and
+   adapter initialization. The fixture imports the supplement and
+   uses native NDIS for its major-5, minor-0 registration. Run
+   `WKWLCANC /fe` and require exit 0 and the fixture's CREATE and
+   CLOSE markers (00h and 02h). Leave all controls closed for removal.
+4. Renew DHCP on the fixture adapter and capture traffic on that
+   interface. Require the DHCP exchange and an exchange of data
+   packets in both directions, for example request and response
+   to a reachable peer. Unplug the USB device during traffic.
+   Require traffic to stop, the fixture to halt and log successful
+   control deregistration, and `WKWLCANC /fe` to fail opening the old
+   link. Reattach and require successful initialization, control open
+   and close, and traffic again.
+5. Remove the fixture from Network settings, uninstall the test kit
+   and restart. Require the owned VxD registration and FE files to be
+   gone and the native networking configuration to be intact.
+
+Record the fixture, provider and Setup hashes and the relevant log
+lines for task 6.10-R before changing the shipping Setup gate.

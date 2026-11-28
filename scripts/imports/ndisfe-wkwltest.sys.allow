@@ -1,0 +1,35 @@
+# First Edition WKWLTEST variant (record 0044 section 3.3.2).
+# The host test holds NDIS imports to the native catalog plus the WKN50F table.
+
+ndis.sys!NDIS_BUFFER_TO_SPAN_PAGES
+ndis.sys!NdisAcquireSpinLock
+ndis.sys!NdisAllocateMemoryWithTag
+ndis.sys!NdisAllocateSpinLock
+ndis.sys!NdisBufferLength
+ndis.sys!NdisCloseConfiguration
+ndis.sys!NdisFreeMemory
+ndis.sys!NdisFreeSpinLock
+ndis.sys!NdisGetVersion
+ndis.sys!NdisInitializeEvent
+ndis.sys!NdisInitializeWrapper
+ndis.sys!NdisMCancelTimer
+ndis.sys!NdisMDeregisterDevice
+ndis.sys!NdisMGetDeviceProperty
+ndis.sys!NdisMInitializeTimer
+ndis.sys!NdisMRegisterDevice
+ndis.sys!NdisMRegisterMiniport
+ndis.sys!NdisMSetAttributesEx
+ndis.sys!NdisMSleep
+ndis.sys!NdisOpenConfiguration
+ndis.sys!NdisQueryBuffer
+ndis.sys!NdisQueryBufferOffset
+ndis.sys!NdisReadConfiguration
+ndis.sys!NdisReleaseSpinLock
+ndis.sys!NdisSetEvent
+ndis.sys!NdisSetTimer
+ndis.sys!NdisTerminateWrapper
+ndis.sys!NdisWaitEvent
+ntoskrnl.exe!IoCancelIrp
+ntoskrnl.exe!IoInitializeIrp
+ntoskrnl.exe!IofCallDriver
+ntoskrnl.exe!IofCompleteRequest

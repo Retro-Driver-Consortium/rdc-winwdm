@@ -16,10 +16,13 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1]
 ALTERED = (
-    ("skip native gate", "if (native != 1)", "if (native > 1)"),
-    ("log an unknown gate as absent", 'native == 0 ? "native gate absent: "',
-     'native <= 0 ? "native gate absent: "'),
-    ("choose common buffer mapper on Me", 'safe ? "WKN51M.SYS" : common', "safe ? common : common"),
+    ("skip unknown native gate", "if (native < 0)", "if (native < -1)"),
+    ("skip FE miniport detector", "wkReadDetection(WKN50_MINIPORT) != 1 ||", ""),
+    ("overlap the FE native ordinals", "ordinalBase = 0x1000;", "ordinalBase = 1;"),
+    ("mix the FE register thunk with native deregistration", "detector == WKN50_DEREGISTER && answer",
+     "detector == WKN50_DEREGISTER && !answer"),
+    ("skip FE intermediate device detector", "wkReadDetection(WKN50_IM_DEVICE) != 1", "0"),
+    ("choose common buffer mapper on Me", 'entry->Library = "WKN51M.SYS";', "(void)entry;"),
     ("allow an unknown detector", "if (answer < 0) {", "if (answer < -1) {"),
     ("cache by export order", "wkN51Detection[detector - 1] = (signed char)answer;",
      "wkN51Detection[i] = (signed char)answer;"),
@@ -30,6 +33,17 @@ ALTERED = (
     ("ignore AC notifications", "function == 7 &&", "function == 8 &&"),
     ("accept unknown AC state", "status.AcLine <= 1", "status.AcLine != 0"),
     ("lose native probe on unload", "if (handle) WkW120PeldrFreeModule(handle, 0);", "(void)handle;"),
+)
+
+
+FE_ALTERED = (
+    ("discard native requests", "owner ? owner->Native[major]", "owner ? NULL"),
+    ("leave a new device initializing", "device->Flags &= ~DO_DEVICE_INITIALIZING;", "(void)device;"),
+    ("retain a failed link's device", "deleteControl(control);\n            goto done;", "goto done;"),
+    ("deregister with the link still present", "status = IoDeleteSymbolicLink(&control->Alias);", "status = STATUS_SUCCESS;"),
+    ("keep hooks after the last control device", "if (!--owner->Devices) {", "if (!owner->Devices--) {"),
+    ("lose the original link name", "control->Alias.Buffer[i] = alias->Buffer[i];", "control->Alias.Buffer[i] = 0;"),
+    ("report the native version", "return 0x00050000UL;", "return 0x00040001UL;"),
 )
 
 
@@ -204,6 +218,35 @@ def check_fixture_imports(root, stub):
     old_names = set(re.findall(r'^    \{ "([^"]+)",', (SRC / "ndis/wkn51sys.c").read_text(
         encoding="ascii").split("Wk51SystemNdis[] = {", 1)[1].split("};", 1)[0], re.MULTILINE))
     stub_names = set(re.findall(r'\bE\("([^"]+)"', stub))
+    fe_fixture = imports["parse_list"]((lists / "ndisfe-wkwltest.sys.allow").read_text(encoding="ascii"))
+    fe_widths = {
+        "NdisBufferLength": "WkN50BufferLength@4",
+        "NdisGetVersion": "WkN50GetVersion@0",
+        "NdisMDeregisterDevice": "WkN50DeregisterDevice@4",
+        "NdisMRegisterDevice": "WkN50RegisterDevice@24",
+        "WkN50Initialize": "WkN50Initialize@0",
+    }
+    definition = (root / "wkn50f.def").read_text(encoding="ascii").splitlines()
+    if definition[0] != "EXPORTS" or dict(line.strip().split("=_") for line in definition[1:]) != fe_widths:
+        raise RuntimeError("First Edition export definition differs from the documented ABI")
+    fe_exports = native("w98fe", "ndis50.exp")
+    if fe_exports != fe_widths.keys() - {"WkN50Initialize"}:
+        raise RuntimeError("First Edition supplement catalog differs from its export definition")
+    fe_native = native("w98fe", "ndis.exp")
+    if len(fe_native) != 261 or fe_exports & fe_native:
+        raise RuntimeError("First Edition supplement overlaps the native registration array")
+    imports["check_systems"](fe_fixture, ["w98fe"], lambda system, file:
+        native(system, file) | fe_exports if file == "ndis.exp" else native(system, file))
+    for missing in fe_exports:
+        try:
+            imports["check_systems"](fe_fixture, ["w98fe"], lambda system, file:
+                native(system, file) | (fe_exports - {missing}) if file == "ndis.exp" else native(system, file))
+        except imports["Fault"] as error:
+            if str(error) != f"w98fe lacks ndis.sys!{missing}":
+                raise
+        else:
+            raise RuntimeError(f"First Edition fixture bound without {missing}")
+    print("WKN50F fixture imports: native and supplement catalogs, four altered tables refused")
     detectors = root / "detect"
     for number, name in ((18, "NdisMRegisterDevice"), (19, "NdisQueryBufferSafe"),
                          (20, "NdisMGetDmaAlignment"), (21, "WkN51NativeProbe"), (22, "NdisPacketSize")):
@@ -339,6 +382,10 @@ def main():
             str(root / "wkn51names.c"), str(source), "-o", str(exe),
         ]
         check_altered(platform, source, exe, command, ALTERED)
+        command = compiler + ["-DWK50_TEST", "-I" + str(SRC / "qa"),
+                              str(SRC / "qa/wkn50fe_test.c"), str(source), "-o", str(exe)]
+        fe = (SRC / "ndis/wkn50fe.c").read_text(encoding="ascii")
+        check_altered(fe, source, exe, command, FE_ALTERED)
         command = compiler + [
             "-DWK51_TEST", "-DWK51_9X", "-I" + str(SRC / "ndis"),
             str(SRC / "qa/wkn51lib_test.c"), str(SRC / "ndis/ndis51.c"), str(source), "-o", str(exe),
@@ -363,6 +410,7 @@ def main():
     print(f"WKWLTEST completion waits: {len(PROBE_IO_ALTERED)} altered copies caught")
     print(f"HOSTCTL Net adoption: {len(NET_ADOPTION_ALTERED)} altered copies caught")
     print(f"wkn51vxd altered copies: {len(ALTERED)} caught")
+    print(f"wkn50fe control altered copies: {len(FE_ALTERED)} caught")
     print(f"wkn51 library altered copies: {len(LIBRARY_ALTERED + MAPPER_ALTERED + SAFE_ALTERED)} caught")
     print(f"wkn51 Windows 2000 stub altered copies: {len(STUB_ALTERED)} caught")
     print(f"wkn51 route altered copies: {len(ROUTE_ALTERED)} caught")

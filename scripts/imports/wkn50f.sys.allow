@@ -1,0 +1,16 @@
+# Windows 98 First Edition NDIS 5.0 supplement, design record 0044 section 3.3.2.
+# systems: w98fe
+
+hal.dll!KfAcquireSpinLock
+hal.dll!KfReleaseSpinLock
+ntoskrnl.exe!ExAllocatePoolWithTag
+ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoCreateSymbolicLink
+ntoskrnl.exe!IoDeleteDevice
+ntoskrnl.exe!IoDeleteSymbolicLink
+ntoskrnl.exe!IofCompleteRequest
+ntoskrnl.exe!KeInitializeMutex
+ntoskrnl.exe!KeInitializeSpinLock
+ntoskrnl.exe!KeReleaseMutex
+ntoskrnl.exe!KeWaitForSingleObject

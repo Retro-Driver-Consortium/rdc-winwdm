@@ -16,6 +16,7 @@ static long detectors[WKN51_DETECTOR_COUNT + 1];
 static unsigned loads, libraries, released, initialized, added, published;
 static unsigned publishedCount;
 static unsigned skipIndex;
+static const WKW120_ENTRY *expected;
 static int missingExport, missingPublish, failFree, failLibraryFree, failLoad, failAdd, skipSecond;
 static char library[260];
 static char logText[2048];
@@ -125,6 +126,10 @@ void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name,
         return !strcmp(name, "ndis.sys!NativeOnly") || !strcmp(name, "usbd.sys!#22") ? &iat : NULL;
     }
     CHECK(module == 20 && !list);
+    if (strstr(library, "WKN50F.SYS")) {
+        if (!strcmp(name, "WkN50Initialize")) return (void *)initialize;
+        if (!strncmp(name, "Wk", 2)) return NULL;
+    }
     if (!strcmp(name, "WkN51PowerSource")) return (void *)powerSource;
     if (!strcmp(name, "WkN51Initialize")) return (void *)initialize;
     if (!strcmp(name, "WkN51SetNativeLookup")) return (void *)setLookup;
@@ -141,11 +146,11 @@ long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module
     unsigned i;
     ++added;
     CHECK(!strcmp(module, "ndis.sys"));
-    CHECK(functions == names && names == WKN51_EXPORT_COUNT - (unsigned)skipSecond);
-    CHECK(base == 1 && !list);
+    CHECK(functions == names && names == expected->Count - (unsigned)skipSecond);
+    CHECK(base == (expected == &WkN50Entry ? 0x1000UL : 1UL) && !list);
     for (i = 0; i < names; ++i) {
         unsigned expect = i + (skipSecond && i >= skipIndex);
-        CHECK(expect < WKN51_EXPORT_COUNT && !strcmp(nameList[i], WkW120Entries[0].Names[expect].Name));
+        CHECK(expect < expected->Count && !strcmp(nameList[i], expected->Names[expect].Name));
         CHECK(!i || strcmp(nameList[i - 1], nameList[i]) < 0);
         CHECK(ordinals[i] == i && addresses[i] == &address);
     }
@@ -181,6 +186,7 @@ static void reset(void)
     acLine = 1;
     powerHandler = NULL;
     skipIndex = 1;
+    expected = &WkW120Entries[0];
     library[0] = logText[0] = 0;
 }
 
@@ -190,7 +196,7 @@ int main(void)
     WkW120VxdDeviceInit();
     CHECK(!strcmp(library, "C:\\WINDOWS\\SYSTEM\\WKN51\\WKN51L.SYS"));
     CHECK(strstr(logText, "WKN51: selected library: WKN51L.SYS"));
-    CHECK(loads == WKN51_DETECTOR_COUNT && libraries == 1 && initialized == 1);
+    CHECK(loads == WKN51_EXPORT_COUNT + 2 && libraries == 1 && initialized == 1);
     CHECK(added == 1 && published == 1 && publishedCount == WKN51_EXPORT_COUNT && !released);
     CHECK(powerHandler && powerEvents == 1 && lastAc == 1);
     acLine = 0;
@@ -225,7 +231,52 @@ int main(void)
     WkW120VxdDeviceInit();
     CHECK(strstr(logText, "WKN51: native gate absent: NdisMRegisterDevice"));
     CHECK(!strstr(logText, "native gate could not be determined"));
-    CHECK(loads == 1 && !libraries && !added);
+    CHECK(loads == 3 && !libraries && !added);
+
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -9;
+    detectors[WKN50_MINIPORT] = 0;
+    WkW120VxdDeviceInit();
+    CHECK(loads == 4 && !libraries && !added);
+
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -9;
+    detectors[WKN50_IM_DEVICE] = 0;
+    WkW120VxdDeviceInit();
+    CHECK(!libraries && !added);
+
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -9;
+    detectors[WKN50_MINIPORT] = detectors[WKN50_IM_DEVICE] = 0;
+    expected = &WkN50Entry;
+    WkW120VxdDeviceInit();
+    CHECK(strstr(logText, "WKN51: selected library: WKN50F.SYS"));
+    CHECK(libraries == 1 && initialized == 1 && added == 1 && !released);
+    CHECK(!published && !powerHandler && !probeClosed);
+
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -9;
+    detectors[WKN50_MINIPORT] = detectors[WKN50_IM_DEVICE] = 0;
+    detectors[WKN50_DEREGISTER] = 0;
+    WkW120VxdDeviceInit();
+    CHECK(!libraries && !added);
+
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -9;
+    detectors[WKN50_MINIPORT] = detectors[WKN50_IM_DEVICE] = 0;
+    detectors[WkN50Entry.Names[0].Detect] = 0;
+    expected = &WkN50Entry;
+    skipSecond = 1;
+    skipIndex = 0;
+    WkW120VxdDeviceInit();
+    CHECK(libraries == 1 && initialized == 1 && added == 1);
+
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -9;
+    detectors[WKN50_MINIPORT] = detectors[WKN50_IM_DEVICE] = 0;
+    detectors[WkN50Entry.Names[0].Detect] = -12;
+    WkW120VxdDeviceInit();
+    CHECK(!libraries && !added);
 
     reset();
     detectors[WKN51_NATIVE_NDIS] = -12;
