@@ -657,6 +657,11 @@ static VOID retirementCases(void)
     CHECK(!prepareSend(binding, &native[1].Packet));
     stopAdapter(1);
     CHECK(allocations == allocated + 1);
+    {
+        WK51_SEND *s;
+        for (s = routedSends; s && &s->Protocol.Packet != protocol[1]; s = s->Next) { }
+        CHECK(s && !s->Adapter && !s->Native && !s->NativeOwned);
+    }
     reused = prepareSend(binding, &native[1].Packet);
     CHECK(reused);
     routeSend(&status, binding, protocol[1]);

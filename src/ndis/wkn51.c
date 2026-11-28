@@ -297,6 +297,7 @@ static VOID retireSends(PVOID handle, BOOLEAN surprise)
             }
             s->State = COMPLETED;
             s->Native = NULL;
+            if (!surprise) s->Adapter = NULL;
             if (endOwnership(s)) --s->Refs;
             if (!surprise && s->RemovalHold) {
                 s->RemovalHold = FALSE;

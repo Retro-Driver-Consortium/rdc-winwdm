@@ -68,6 +68,7 @@ ROUTE_ALTERED = (
     ("leave native sends attached at halt", "retireSends(a->Handle, FALSE);", "(void)a;"),
     ("leave native sends attached on surprise removal", "retireSends(a->Handle, TRUE);", "(void)a;"),
     ("discard the late-completion guard", "if (surprise && !s->RemovalHold)", "if (surprise && s->RemovalHold)"),
+    ("keep a retired adapter handle", "if (!surprise) s->Adapter = NULL;", "(void)surprise;"),
     ("keep a stale native descriptor", "s->Native = NULL;", "(void)s;"),
     ("leak unattached sends at unload", "retireSends(NULL, FALSE);", "(void)d;"),
     ("look up an unsupported native pool query", ' || (name && equal(module, "ndis.sys", 1) && equal(name, "NdisGetPoolFromPacket", 0))', ""),
