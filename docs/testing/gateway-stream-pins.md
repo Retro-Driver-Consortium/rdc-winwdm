@@ -60,11 +60,98 @@ AVSTEST: PASS 6 of 6 frames
 The job exited 0. The [AVStream transport record](avstream-step-5.md#windows-95-osr2-wdmkit-reading)
 describes the scope of this run within record 0050.
 
+## Windows 95 retail and OSR2 aliasing and blocked exit
+
+Jobs `avs-c-w95-alias-2` and `avs-c-osr2-alias-2` each exited 0 in a
+single local QEMU emulator reading. Both used the QA gateway and
+`WKSTRM.SYS` on the PCI EDU device with the supplied `STREAM.SYS`.
+The package manifest and both result files pin source
+`f80a245b9fb12decfdfd0c1dcde21690c7783135`. The staged package hashes
+match both result files.
+
+The retail and OSR2 serial logs contain the same handle and process
+witnesses. GATETEST exercised the legacy link, interface, handle reuse
+and child exit. STRMTEST exercised video binding ownership.
+
+```text
+echo: 33 bytes: WKGATE0 mode=user file= in=first
+echo: 38 bytes: WKGATE0 mode=user file=\pin in=second
+reuse: first 00000005, second 00000005, same number
+child: ending without closing
+child: ended
+PASS two live WDMKIT handles use distinct bindings
+PASS two live processes keep their own WDMKIT bindings
+PASS duplicate does not address the original binding: original 00000005 duplicate 00000007 property error 6
+PASS closing duplicate leaves original usable
+PASS old token refused on the reused handle number: original 00000006 reopened 00000006
+```
+
+In both runs the client exited with a WAIT blocked. The WAIT returned
+1460 at its deadline, before VWIN32 sent the two close notices. The
+debug logs show two CLEANUPs and two CLOSEs before the recovery pin
+opened. The same lines occur in both logs, with fixture output between
+the lines quoted here.
+
+```text
+WINWDM video gateway: long WAIT blocked
+WINWDM video gateway: long WAIT returned 1460 and released its reference
+WINWDM video gateway: DIOC_CLOSEHANDLE
+WINWDM video gateway: CLEANUP sent
+WINWDM video gateway: DIOC_CLOSEHANDLE
+WINWDM video gateway: CLEANUP sent
+WINWDM video gateway: CLOSE sent
+WINWDM video gateway: CLOSE sent
+```
+
+The recovery client reused the same filter and pin places and captured
+a checked sample on each of the seven read places. Both serial logs show:
+
+```text
+STRMTEST: exit filter slot 1 pin slot 2
+STRMTEST: exiting with WAIT blocked and pin and filter open
+STRMTEST: recovery filter slot 1 pin slot 2
+PASS all seven gateway read places available to a new client
+PASS patterned sample on a recovered read place: status 00000000, 48 bytes, frame 6
+##STATUS recover PASS##
+```
+
+## Windows 95 OSR2 stream class attempt
+
+Job `avs-c-osr2-strm-2` exited 1 in a single local QEMU emulator reading
+with source `8b4f607ce7d5fa3832acce6abc46e99a5f701727`. STRMTEST passed
+the pin, state, 24 patterned read, targeted cancellation, STOP/restart,
+filter-before-pin, large frame, removal and recovery commands.
+
+```text
+PASS patterned sample after STOP and restart: status 00000000, 48 bytes, frame 0
+PASS 614400-byte patterned sample and sentinels
+PASS blocked WAIT returned device removal
+PASS reads completed STATUS_DEVICE_REMOVED with no sample: 2 of 2, pin and filter still open
+```
+
+The stream phase used an older QA image that grouped WAIT timeout with
+other return statuses. The checker requires a mapped result and the
+associated close ordering. The removal phase logged the full sequence
+for child 2. The checker anchored its pattern to the whole buffer
+because it lacked multiline matching.
+
+```text
+WINWDM video gateway: long WAIT returned another result and released its reference
+FAIL stream: WAIT returned and I/O manager closed both exit bindings
+WINWDM PnP: WKBUS\CHILD2\D9E02504&2: START_DEVICE 00000000
+WINWDM PnP: WKBUS\CHILD2\D9E02504&2: SURPRISE_REMOVAL 00000000
+WINWDM PnP: WKBUS\CHILD2\D9E02504&2: REMOVE_DEVICE 00000000
+WINWDM PnP: WKBUS\CHILD2\D9E02504&2: START_DEVICE 00000000
+FAIL remove: same child started, surprise-removed, removed and restarted
+```
+
+The replacement job `avs-c-osr2-strm-3` uses the QA image with the
+numeric timeout diagnostic and the corrected multiline check.
+
 ## Guest readings owed
 
 The release images refuse video operations. The QA image `build/kitload/WINWDM.386` advertises the video capability for these readings. If VWIN32 can unwind a blocked DIOC, its wait and copy rundown must be observed before the release capability can be enabled.
 
-- Windows 95 retail and OSR2 need the ownership and process-exit readings in record 0029 section 5 and record 0053 sections 3 and 6. Run `GATETEST` for independent handles, separate processes and reuse. Run `STRMTEST /path <capture-interface> alias` to read two live bindings, wrong-handle token refusal, duplicate-handle behavior, and reopening with a stale token. Then use `STRMTEST /path <capture-interface> exit-blocked`, or the AVStream client with `/exit-active`. Record whether WAIT was unwound or returned, the per-handle close notices, CLEANUP and CLOSE, and the recovery of handle and read places in a new client.
 - Windows 95 OSR2 task 5.3-R clause c needs the Win32 STREAM.SYS lifecycle. Run STRMTEST against the patterned WKSTRM source for discovery, pin properties and state, capture and sentinels, two held reads with targeted cancel, STOP and restart, and filter-before-pin close with instance recovery. The `large` case uses WKSTRML.SYS, the same synthetic source built for a 614400-byte sample. It verifies the complete pattern and the surrounding sentinels after acceptance.
 - The AVStream camera legs are in record 0050 section 7 and task 5.5-R.
 - On the OSR2 stream removal rig, bind the capture source to WKBUS child 2 and run STRMTEST's `remove` case. Withdraw the same child with one WAIT blocked and a second read queued, verify both removal results and zero delivered sample bytes, then close and read reuse on a new capture instance.

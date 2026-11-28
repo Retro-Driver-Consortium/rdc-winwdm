@@ -222,7 +222,7 @@ def checks(phase, serial, debug, child):
             "PASS blocked WAIT returned device removal", "PASS reads completed STATUS_DEVICE_REMOVED with no sample: 2 of 2"))
         found["removed pin and filter closed"] = all(mark in steps["remove"] for mark in (
             "PASS removed pin closed", "PASS removed filter closed"))
-        events = re.findall(rf"^WINWDM PnP: {re.escape(child)}: (\w+) 00000000$", debug)
+        events = re.findall(rf"^WINWDM PnP: {re.escape(child)}: (\w+) 00000000$", debug, re.M)
         sequence = [e for e in events if e in ("START_DEVICE", "SURPRISE_REMOVAL", "REMOVE_DEVICE")]
         found["same child started, surprise-removed, removed and restarted"] = sequence == [
             "START_DEVICE", "SURPRISE_REMOVAL", "REMOVE_DEVICE", "START_DEVICE"]
@@ -295,6 +295,18 @@ def selftest():
     require(not exit_rundown(aborted.replace(WAIT_ABORTED, WAIT_TIMEOUT)), "timeout after close rejected")
     require(not exit_rundown(expired.replace(CLEANUP + "\n", "", 1)), "recovery cleanup cannot stand in for exit")
     require(not exit_rundown(expired.replace(WAIT_TIMEOUT, "")), "missing WAIT return rejected")
+    child = r"WKBUS\CHILD2\D9E02504&2"
+    start = f"WINWDM PnP: {child}: START_DEVICE 00000000\n"
+    surprise = f"WINWDM PnP: {child}: SURPRISE_REMOVAL 00000000\n"
+    remove = f"WINWDM PnP: {child}: REMOVE_DEVICE 00000000\n"
+    removal_check = "same child started, surprise-removed, removed and restarted"
+    trace = "WINWDM: stage 2 started\n" + start + WAIT_BLOCKED + "\n" + surprise + remove + WAIT_REMOVED + "\n"
+    require(checks("remove", "", trace + start, child)[removal_check], "same child restarted in a multiline log")
+    require(not checks("remove", "", trace, child)[removal_check], "missing child restart rejected")
+    require(not checks("remove", "", trace + start.replace("&2", "&3"), child)[removal_check],
+            "different child restart rejected")
+    require(not checks("remove", "", trace + start.replace("00000000", "c0000001"), child)[removal_check],
+            "failed child restart rejected")
     for phase in DRIVERS:
         media = batch(phase)
         require(b"\r\n" in media and b"GOTO FAILED" in media, f"{phase} batch and readiness timeout")
