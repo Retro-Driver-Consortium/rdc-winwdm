@@ -23,6 +23,7 @@ The final round of readings is the minimal smoke set, the xHCI98 controls and on
 - The gateway that lets a Windows program reach a hosted driver was not tried on Windows 95 retail, and the OSR2 readings 1 to 6 of record 0029, section 5, were not made (task 3.4; `gate-osr2-r1`, `gate-osr2-r2`, `gate-osr2-r3`, `gate-osr2-r4`, `gate-osr2-r5`, `gate-osr2-r6`, `gate-retail-r1`, `gate-retail-r2`, `gate-retail-r3`, `gate-retail-r4`, `gate-retail-r5`, `gate-retail-r6`).
 - The VMM backend's larger image, with the names of record 0025, was not read again on Windows 95 OSR2: the regression reading of `docs/testing/vmm-stage-2.md`, section 4.6, was listed for the guest round and not taken (task 3.2; record 0025, section 5; `ww7-osr2-xhci-stage2`).
 - APM standby and suspend translated into power requests to the hosted drivers, and the shutdown that tells every hosted driver and waits for the end, were not tried in a guest (task 3.5; design record 0038). Release 1's final round reads a standby and its resume and a shutdown on Windows 95 OSR2 (task 3.5-R); a refused sleep, a suspend, a critical suspend after which the drivers are not told, a driver that does not answer its shutdown, and Windows 95 retail were not tried.
+- The Windows 95 OSR2 hosted reboot trace is owed (task 3.5-R, record 0038, section 3.3.1).
 - Structured exceptions on the VMM backend: the VMM's own faults and the narrowed load check (steps 7 and 8 of record 0007) were read on Windows 95 OSR2.1 only; Windows 95's first release, any machine, a SafeSEH table on a guest, stage 1's loader with an image that holds them, and a handler of another VxD's while an interrupt is taken with another selector in FS were not read (task 1.4; `docs/testing/vmm-seh-load-check.md`, section 12).
 - The class module that stands in where a system has no PORTCLS of its own was not tried on Windows 95 (task 5.1).
 - The stream class, STREAM.SYS loaded from WINWDM.386's folder with the WKSTRM.SYS and WKSTRMC.SYS test drivers, was not tried on Windows 95 OSR2 (task 5.3; record 0033, section 8, step 6, JOB 3; `ww-strm-osr2`).
@@ -49,6 +50,8 @@ The final round of readings is the minimal smoke set, the xHCI98 controls and on
 
 ### NDIS
 
+- Task 6.10-R's full Windows 95 OSR2 shutdown trace and the shutdown traces for WINWDM-hosted devnodes on Windows 98 First and Second Edition and Me are owed ([NDIS final round readings](ndis-final-round-readings.md#readings-owed-for-610-r)).
+- Task 6.10-R's Windows 98 Second Edition loader gate, Second Edition and Me traffic, First Edition major-5 registration, and Windows 2000 RTM loader stub readings are owed ([NDIS final round readings](ndis-final-round-readings.md#readings-owed-for-610-r)).
 - The NDIS 5 network driver host was not tried on Windows 95 or Windows NT 3.1 to 4.0 (task 6.2).
 - The NDIS translators (WKNDIS95.SYS for Windows 95, WKNDIS3.SYS and WKNDIS31.SYS for Windows NT 3.1 to 4.0) were not tried on any system; they are host-tested only, and the hosted CDC-ECM miniport's TCP/IP ping was not read on Windows 95 OSR2 or Windows NT 3.51 (tasks 6.2 to 6.5 and 6.7; `95osr2-net`, `nt351-net`).
 - Installing the NDIS layer with Setup, adding its network adapter from the kit's NDIS folder (OEMSETUP.INF on Windows NT 3.1 to 4.0, WKNDIS95.INF on Windows 95) and removing them were not tried on any system (task 7.4).

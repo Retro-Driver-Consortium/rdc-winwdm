@@ -155,9 +155,57 @@ physical device.
 
 ## NDIS 5.1 (6.10-R)
 
-Task 6.10's host is built. Both available miniports,
-`rdcutnet.sys` and `RTL815X.SYS`, register NDIS 5.0 and import
-no `NdisGetVersion`. A 5.1 test miniport is needed. Task 6.10-R
-was not read, including the version returned to a 5.1 miniport,
-its traffic and orderly shutdown, and the readings of the layer
-on Windows 98, Me and 2000.
+The [NDIS 5.1 build of WKWLTEST](ndis-51-test-miniport.md) ran
+through the WINWDM NDIS host in QEMU, over `usb-net` (0525:A4A2)
+on `qemu-xhci` with `rdcuxhci.sys`. The rig checked for
+`NdisGetVersion 00050001` before `register 5.1 00000000`, four
+ping replies from `10.0.2.2` through the hosted adapter, and
+`AdapterShutdownHandler 00000000` on the debug console after the
+saved orderly shutdown boundary.
+
+| Guest and run log | Result |
+|---|---|
+| NT 4.0, `wwrel4-wkwl-nt40-1.log` | 3 of 3 passed with the staged `dev` binaries from `b3219d779f709ba27d77feda03d608dcca2b6a02`. Single emulator reading. |
+| Windows 95 OSR2, `wwrel4-wkwl-osr2-1.log` | 2 of 3 passed with the staged `dev` binaries. Version and registration and the traffic check passed. The shutdown marker timed out. Single emulator reading. |
+| Windows 95 OSR2, `wwrel4-wkwl-osr2-2.log` | 2 of 3 passed with the staged `dev` binaries. The rig selected Shut down the computer in Explorer's shutdown dialog and saved the trace offset before confirming. Version and registration and the traffic check passed again. The marker still timed out. The trace showed the USB function and root hub stopped before the shutdown pass, leaving only the PCI controller started. Single emulator reading. |
+| Windows 95 OSR2, `wwrel4-wkwl-osr2-3.log` | 3 of 3 passed using the same Explorer shutdown dialog procedure as run 2, with `WINWDM.386` from `01e13d2`, SHA-256 `0e21c1128a83247d3877bd30fd9d3275d8544325f949be480c77e2bd117d6874`. The rig recorded `WKWLTEST: AdapterShutdownHandler 00000000` after the orderly shutdown request. Single emulator reading of the fix. |
+
+The OSR2 fix keeps the hosted stacks started through shutdown and
+reboot preremove so the shutdown pass can reach them. See
+[design record 0038, section 3.3.1](../design/0038-windows-95-sleep-and-shutdown-pass.md#331-shutdown-and-reboot-preremove-proposed-tasks-35-r-and-610-r).
+
+### Readings owed for 6.10-R
+
+- **Windows 95 OSR2 shutdown trace (record 0038, section 3.3.1).**
+  Identify the native preremove function and subfunction in the full
+  guest trace. Verify that no `CONFIG_STOP` or `CONFIG_REMOVE(0)` follows
+  for the acknowledged devnode before shutdown begins, that the shutdown
+  handler runs exactly once after the saved boundary, and that the power
+  pass reaches the function before the hub and controller. Task 3.5-R
+  covers the corresponding Windows 95 OSR2 reboot trace.
+- **Windows 98 First and Second Edition and Me, WINWDM-hosted shutdown.**
+  Read the same native message and subfunction, absence of a follow-up
+  stop or dynamic removal before shutdown begins, and once-only,
+  children-first power delivery on devnodes hosted by WINWDM's CONFIGMG
+  backend (record 0038, section 3.3.1).
+- **Windows 98 Second Edition loader gate (record 0044, section 3.1).**
+  The existing loader probe in record 0039 demonstrated extra export
+  table binding. The gate still needs a native NDIS bind/control and
+  evidence of the init window with the native NDIS and NTKERN export
+  tables present before miniport load. The existing probe runs at
+  `UNDEFINED_INIT_ORDER`, where the native `ndis.sys` handle lookup
+  returned zero. Its control image has no native NDIS import.
+- **Windows 98 Second Edition and Me traffic.** The native-load and
+  traffic readings wait for that gate and for a built `WKN51L.SYS`.
+  The static layer is designed in record 0044 and has no implementation
+  in the staged source. The test must exercise the 5.1 registration
+  refusal, 5.0 fallback and traffic.
+- **Windows 98 First Edition major-5 registration.** The native
+  install-and-probe runner is missing. The existing loader probe stops
+  short of calling native miniport registration.
+- **Windows 2000 RTM loader stub.** `WKN51`, `WKN51U` and the
+  fixture are built. The installed RTM base is unverified. The old rig
+  passed native traffic on SP4. The RTM rig still needs adoption and
+  device restart, traffic via the stub, power profile and orderly
+  shutdown, separate surprise removal, a miniport timer DPC comparison,
+  and a control for the stub's `USBD.SYS` exports.
