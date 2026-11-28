@@ -1,4 +1,4 @@
-# Windows XP driver inputs for the Windows 98 family
+# Windows XP driver readings on the Windows 98 family
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
@@ -29,7 +29,7 @@ Read the direct PE imports using `imports(..., kit_image=False)` in
 `docs/gap-analysis/wdm9x.csv` at commit
 `c65dc9faad9acdb3a4b0f119f7b28afdf5ad8b4b` (catalog SHA-256
 `988aaa858d60144606ef97dfba0e572678f7be87faf12948b07d48c551111388`).
-Verify the imports against XP using `exports(...)` from the same Python
+Verify the imports against XP using `exports(...)` from the same
 module and the extracted kernel. Compare the class-library imports
 against the Windows 98, 98 Second Edition and Me setup media library
 exports with `exports(...)`, retaining the spelling of each import.
@@ -54,3 +54,39 @@ data symbol. The 9x catalog has no row for it. The supplement's native
 table does not cover that symbol or the USBD export. The table above
 records the confirmed static gaps. A guest's loader may stop at the first
 unresolved import.
+
+## Emulator readings
+
+The base images were used read-only. The two unchanged XP files were
+staged alongside the guest's files. The test assigned each staged file
+to the device's NTKERN devnode, retaining the existing auxiliary media
+loader and drivers when present. The supplemented legs used the Explorer
+installer's WDM 1.20 component. The test build preselected that component
+for a silent install and used the component's existing install code.
+The payload, including all 125 detector images, was read back from
+individual First Edition and Me overlays.
+
+A separate probe mapped the two complete XP binaries and single-import
+images through the native PE loader. It did not call either XP driver's
+entry point. Its level result came from a static
+`IoIsWdmVersionAvailable` import tested at minors 0, 0x05, 0x10 and
+0x20. A second image used `MmGetSystemRoutineAddress` for the same
+query if that image could be bound. The `LevelsPending` mark was read
+separately from the reported level.
+
+On a single pre-install start on First Edition, the static query
+accepted 1.00 alone, the lookup image was refused, and each listed
+NTKERN gap, including `MmHighestUserAddress`, was refused with
+`PELDR_ERR_IMAGE_UNDEFINEDIMPORT` (-9). On a single unsupplemented
+Second Edition start, both full XP images were refused with -9. The
+single-import probes showed the same NTKERN gaps and the static query
+accepted 1.00 alone. The loader gave an error other than -9 for both
+USBD spellings in these early starts, so the guest probes did not
+distinguish the spellings. The media export comparison above identifies
+the difference.
+
+An unsupplemented Me run assigned both drivers to the emulated devices
+and recorded the registry writes. The status codes captured at that
+point describe the native drivers already running. That run stalled
+before its post-restart report. Device Manager problem codes and starts
+for the XP drivers cannot be inferred from the earlier status.
