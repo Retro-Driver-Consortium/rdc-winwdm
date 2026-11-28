@@ -38,21 +38,35 @@ static BOOLEAN probe(PVOID target)
 {
     READ_STATE readState = (READ_STATE)target;
     KEVENT event;
+    LARGE_INTEGER zero;
     LONG initial, signaled, reset, beforeSet, beforeReset;
+    NTSTATUS initialWait, signaledWait, resetWait;
 
+    zero.QuadPart = 0;
     KeInitializeEvent(&event, NotificationEvent, FALSE);
     initial = readState(&event);
+    value("initial-field", event.Header.SignalState);
+    initialWait = KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, &zero);
     beforeSet = KeSetEvent(&event, IO_NO_INCREMENT, FALSE);
     signaled = readState(&event);
+    value("signaled-field", event.Header.SignalState);
+    /* Waiting on a notification event leaves its signal set. */
+    signaledWait = KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, &zero);
     beforeReset = KeResetEvent(&event);
     reset = readState(&event);
+    value("reset-field", event.Header.SignalState);
+    resetWait = KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, &zero);
     value("initial", initial);
     value("before-set", beforeSet);
     value("signaled", signaled);
     value("before-reset", beforeReset);
     value("reset", reset);
+    value("initial-native-wait", initialWait);
+    value("signaled-native-wait", signaledWait);
+    value("reset-native-wait", resetWait);
     return initial == 0 && beforeSet == 0 && signaled == 1 &&
-        beforeReset == 1 && reset == 0;
+        beforeReset == 1 && reset == 0 && initialWait == STATUS_TIMEOUT &&
+        signaledWait == STATUS_SUCCESS && resetWait == STATUS_TIMEOUT;
 }
 #elif Q502_CASE == 2
 #define TARGET "KeRemoveByKeyDeviceQueueIfBusy"
@@ -152,14 +166,42 @@ static BOOLEAN probe(PVOID target)
 #define TARGET "IoCreateNotificationEvent"
 #define HELD L"IoCreateNotificationEvent"
 #define EVENT_NAME L"\\BaseNamedObjects\\WkQ502Notification"
+#define EVENT_TYPE_NATIVE NotificationEvent
 #define SECOND_WAIT STATUS_SUCCESS
 #else
 #define TARGET "IoCreateSynchronizationEvent"
 #define HELD L"IoCreateSynchronizationEvent"
 #define EVENT_NAME L"\\BaseNamedObjects\\WkQ502Synchronization"
+#define EVENT_TYPE_NATIVE SynchronizationEvent
 #define SECOND_WAIT STATUS_TIMEOUT
 #endif
 typedef PKEVENT (NTAPI *CREATE_EVENT)(PUNICODE_STRING, PHANDLE);
+
+/* The 2000 DDK declares this in ntifs.h (design record 0041, section 4.2). */
+NTSTATUS NTAPI ZwCreateEvent(PHANDLE handle, ACCESS_MASK access,
+    POBJECT_ATTRIBUTES attributes, EVENT_TYPE type, BOOLEAN state);
+
+static void diagnoseNativeOpen(PUNICODE_STRING name)
+{
+    OBJECT_ATTRIBUTES attributes;
+    HANDLE handle = NULL;
+    PVOID event = NULL;
+    NTSTATUS status;
+
+    InitializeObjectAttributes(&attributes, name, OBJ_CASE_INSENSITIVE | OBJ_OPENIF, NULL, NULL);
+    status = ZwCreateEvent(&handle, EVENT_ALL_ACCESS, &attributes, EVENT_TYPE_NATIVE, TRUE);
+    value("native-create-event", status);
+    value("native-create-handle", handle != NULL);
+    if (!NT_SUCCESS(status) || !handle)
+        return;
+    status = ObReferenceObjectByHandle(handle, EVENT_ALL_ACCESS, *ExEventObjectType,
+        KernelMode, &event, NULL);
+    value("native-reference-event", status);
+    value("native-reference-object", event != NULL);
+    if (NT_SUCCESS(status) && event)
+        ObDereferenceObject(event);
+    value("native-close-event", ZwClose(handle));
+}
 
 static BOOLEAN probe(PVOID target)
 {
@@ -175,15 +217,23 @@ static BOOLEAN probe(PVOID target)
     zero.QuadPart = 0;
     RtlInitUnicodeString(&name, EVENT_NAME);
     event = create(&name, &first);
-    value("first-opened", event != NULL && first != NULL);
-    if (!event || !first)
+    value("first-object", event != NULL);
+    value("first-handle", first != NULL);
+    if (!event || !first) {
+        /* A failed wrapper reference already closes any handle it got. */
+        diagnoseNativeOpen(&name);
         return FALSE;
+    }
 
     initial = KeResetEvent(event);
     value("initial-signaled", initial);
     reopened = create(&name, &second);
+    value("second-object", reopened != NULL);
+    value("second-handle", second != NULL);
     value("same-object", reopened == event);
     value("distinct-handles", second != NULL && second != first);
+    if (!reopened || !second)
+        diagnoseNativeOpen(&name);
     if (reopened == event && second && second != first) {
         closedFirst = ZwClose(first);
         value("close-first", closedFirst);
@@ -206,7 +256,7 @@ static BOOLEAN probe(PVOID target)
         ok = ok && NT_SUCCESS(closedSecond);
     }
     if (first)
-        ZwClose(first);
+        value("cleanup-first", ZwClose(first));
     return ok;
 }
 #elif Q502_CASE == 6
@@ -214,21 +264,33 @@ static BOOLEAN probe(PVOID target)
 #define HELD L"ZwDeleteValueKey"
 typedef NTSTATUS (NTAPI *DELETE_VALUE)(HANDLE, PUNICODE_STRING);
 
-static BOOLEAN checkValue(HANDLE key, PUNICODE_STRING name, BOOLEAN present, ULONG expected)
+static BOOLEAN checkValue(const char *label, HANDLE key, PUNICODE_STRING name,
+    BOOLEAN present, ULONG expected)
 {
     ULONG data[(FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(ULONG))/sizeof(ULONG)];
     PKEY_VALUE_PARTIAL_INFORMATION info = (PKEY_VALUE_PARTIAL_INFORMATION)data;
-    ULONG used;
+    ULONG used = 0;
     NTSTATUS status = ZwQueryValueKey(key, name, KeyValuePartialInformation,
         info, sizeof(data), &used);
-    value("query-status", status);
+    value(label, status);
+    value("query-length", used);
     if (!present)
         return status == STATUS_OBJECT_NAME_NOT_FOUND;
-    if (!NT_SUCCESS(status) || used < sizeof(data) ||
-        info->Type != REG_DWORD || info->DataLength != sizeof(ULONG))
+    if (!NT_SUCCESS(status) || used < sizeof(data))
+        return FALSE;
+    value("query-type", info->Type);
+    value("query-data-length", info->DataLength);
+    if (info->Type != REG_DWORD || info->DataLength != sizeof(ULONG))
         return FALSE;
     value("query-dword", data[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data)/sizeof(ULONG)]);
     return data[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data)/sizeof(ULONG)] == expected;
+}
+
+static BOOLEAN setValue(const char *label, HANDLE key, PUNICODE_STRING name, ULONG data)
+{
+    NTSTATUS status = ZwSetValueKey(key, name, 0, REG_DWORD, &data, sizeof(data));
+    value(label, status);
+    return NT_SUCCESS(status);
 }
 
 static BOOLEAN probe(PVOID target)
@@ -236,42 +298,56 @@ static BOOLEAN probe(PVOID target)
     DELETE_VALUE deleteValue = (DELETE_VALUE)target;
     UNICODE_STRING path, native, wrapper, control;
     OBJECT_ATTRIBUTES attributes;
-    HANDLE key;
-    ULONG disposition, data = 0x502;
+    HANDLE key = NULL;
+    ULONG disposition = 0xFFFFFFFFUL, data = 0x502;
     NTSTATUS status, removed, closed;
     BOOLEAN ok = FALSE;
+    BOOLEAN nativeBefore, wrapperBefore, nativeDeleted, wrapperKept, wrapperDeleted, controlKept;
+    NTSTATUS nativeDelete, wrapperDelete;
 
     RtlInitUnicodeString(&path, L"\\Registry\\Machine\\Software\\WkQ502Scratch");
     RtlInitUnicodeString(&native, L"NativeHandle");
     RtlInitUnicodeString(&wrapper, L"Wrapper");
     RtlInitUnicodeString(&control, L"Keep");
     InitializeObjectAttributes(&attributes, &path, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    /* Establish fixture ownership without relying on the create disposition. */
+    status = ZwOpenKey(&key, KEY_ALL_ACCESS, &attributes);
+    value("open-before-create", status);
+    if (NT_SUCCESS(status)) {
+        if (key)
+            value("close-existing-key", ZwClose(key));
+        return FALSE;
+    }
+    if (status != STATUS_OBJECT_NAME_NOT_FOUND && status != STATUS_OBJECT_PATH_NOT_FOUND)
+        return FALSE;
+    key = NULL;
     status = ZwCreateKey(&key, KEY_ALL_ACCESS, &attributes, 0, NULL,
         REG_OPTION_NON_VOLATILE, &disposition);
     value("create-key", status);
-    if (!NT_SUCCESS(status))
+    value("create-disposition", disposition);
+    value("create-handle", key != NULL);
+    if (!NT_SUCCESS(status) || !key)
         return FALSE;
-    if (disposition != REG_CREATED_NEW_KEY) {
-        ZwClose(key);
-        return FALSE;
-    }
 
-    if (NT_SUCCESS(ZwSetValueKey(key, &native, 0, REG_DWORD, &data, sizeof(data))) &&
-        NT_SUCCESS(ZwSetValueKey(key, &wrapper, 0, REG_DWORD, &data, sizeof(data))) &&
-        NT_SUCCESS(ZwSetValueKey(key, &control, 0, REG_DWORD, &data, sizeof(data))) &&
-        checkValue(key, &native, TRUE, data) && checkValue(key, &wrapper, TRUE, data)) {
-        status = RtlDeleteRegistryValue(RTL_REGISTRY_HANDLE, (PCWSTR)key, native.Buffer);
-        value("rtl-with-handle", status);
-        ok = NT_SUCCESS(status) && checkValue(key, &native, FALSE, 0) &&
-            checkValue(key, &wrapper, TRUE, data);
-        status = deleteValue(key, &wrapper);
-        value("zw-with-handle", status);
-        ok = NT_SUCCESS(status) && checkValue(key, &wrapper, FALSE, 0) &&
-            checkValue(key, &control, TRUE, data) && ok;
+    if (setValue("set-native", key, &native, data) &&
+        setValue("set-wrapper", key, &wrapper, data) &&
+        setValue("set-control", key, &control, data)) {
+        nativeBefore = checkValue("query-native-before", key, &native, TRUE, data);
+        wrapperBefore = checkValue("query-wrapper-before", key, &wrapper, TRUE, data);
+        nativeDelete = RtlDeleteRegistryValue(RTL_REGISTRY_HANDLE, (PCWSTR)key, native.Buffer);
+        value("rtl-with-handle", nativeDelete);
+        nativeDeleted = checkValue("query-native-deleted", key, &native, FALSE, 0);
+        wrapperKept = checkValue("query-wrapper-kept", key, &wrapper, TRUE, data);
+        wrapperDelete = deleteValue(key, &wrapper);
+        value("zw-with-handle", wrapperDelete);
+        wrapperDeleted = checkValue("query-wrapper-deleted", key, &wrapper, FALSE, 0);
+        controlKept = checkValue("query-control-kept", key, &control, TRUE, data);
+        ok = nativeBefore && wrapperBefore && NT_SUCCESS(nativeDelete) && nativeDeleted &&
+            wrapperKept && NT_SUCCESS(wrapperDelete) && wrapperDeleted && controlKept;
     }
     removed = ZwDeleteKey(key);
-    closed = ZwClose(key);
     value("delete-fixture-key", removed);
+    closed = ZwClose(key);
     value("close-fixture-key", closed);
     return NT_SUCCESS(removed) && NT_SUCCESS(closed) && ok;
 }
