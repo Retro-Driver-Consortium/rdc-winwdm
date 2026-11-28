@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Design record 0033, section 8, step 6 (question 329): the programs the class's guest readings use, built and checked on the build host. Nothing here was run in a guest: the readings of section 8 are listed in section 4, owed to the release's final round. Host and build host only.
+Design record 0033, section 8, step 6 (question 329): the programs the class's guest readings use, built and checked on the build host. The [stream class final-round readings](stream-class-final-round-readings.md) record their QEMU emulator runs on NT 4.0, NT 3.51 and Windows 95 OSR2 (section 4).
 
 ## 1. What was written
 
@@ -34,8 +34,18 @@ The client declares its KS structures itself, as `WDMWAVE.DLL` does. A program c
 
 Eight altered copies of `stream_pattern.h`, each built with the same test, each failed it (exit 1): the last byte left unchecked (4 failed), the complement left unchecked (24), the pattern not of the frame (1), the pattern not of the offset (1), a frame of 4 bytes taken (4), the first sentinel byte unchecked (9), the sentinel not of its seed (9), the number written without its top byte (1232).
 
-## 4. Not read yet
+## 4. Guest readings
 
-Every guest reading of record 0033, section 8, for the final round, emulator readings on QEMU when taken: on NT 4.0 and NT 3.51 under the driver host, `WKSTRM.SYS` and `WKSTRMU.SYS` on the `edu` device read by `STRMTEST.EXE`, the bad buffers answered `STATUS_INVALID_USER_BUFFER` with the system running (which needs the driver host's locking routine of step 5, question 348), and a removal of the device; on Windows 95 OSR2, `WKSTRM.SYS` started by stage 2 with `STREAM.SYS` loaded from `WINWDM.386`'s folder, its start through `Low` and `LowToHigh`, its timer, its SRBs on the debug port, its interface, `WKSTRMC.SYS`'s checks, and a removal. Nothing of the minidriver or its clients has run: the behaviour section 1 describes is what the code is written to do.
+Single QEMU emulator readings ran `STRMTEST.EXE` with `WKSTRM.SYS` and
+`WKSTRMU.SYS` on each of NT 4.0 and NT 3.51. They covered pin creation,
+state changes, frame reads, cancellation and eject after client close.
+On Windows 95 OSR2, stage 2 started `WKSTRM.SYS` with `STREAM.SYS` loaded
+from `WINWDM.386`'s folder. The run covered `Low`, `LowToHigh`, the timer,
+the SRB sequence, `WKSTRMC.SYS`'s filter and pin property checks, and
+device removal. The logs and results are in the
+[stream class final-round readings](stream-class-final-round-readings.md).
 
-A pin opened by a kernel caller is not read by these programs: `WKSTRMC.SYS` reads the filter only, on Windows 95 and wherever else it is started. Step 6 reads a pin, its state changes, its reads, a cancel and its close "on NT 4.0 with the same image", which this record takes as the same minidriver image, `WKSTRM.SYS`, read there by `STRMTEST.EXE`; the class's handling of a kernel caller's read (its own MDL chain made, a chain the request brings put back) is the host test's (record 0033, section 8, step 3).
+Pin creation, state changes, frame reads and cancellation on Windows 95
+remain unread. Removal with outstanding reads remains unread on all
+three guests. The class's handling of a kernel caller's read is covered
+by the host test (record 0033, section 8, step 3).
