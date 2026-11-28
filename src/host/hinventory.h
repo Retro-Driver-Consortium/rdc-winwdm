@@ -11,36 +11,134 @@
 enum { WH_INV_REPLY_SMALL, WH_INV_REPLY_INVALID, WH_INV_REPLY_HEADER, WH_INV_REPLY_FULL };
 
 static __inline int WhInventoryReply(void *buffer, unsigned int capacity,
-    unsigned int headerSize, unsigned int controllers, unsigned int ports,
-    unsigned int flags, unsigned int *written)
+    unsigned int headerSize, int v2, unsigned int controllers, unsigned int ports,
+    unsigned int flags, unsigned int disks, unsigned int *written)
 {
-    WK_HOST_INV_HEADER header = {0};
+    WK_HOST_INV_HEADER_V2 header = {0};
     unsigned int size = headerSize, copySize, i;
     const unsigned char *encoded = (const unsigned char *)&header;
     unsigned char *bytes = buffer;
     *written = 0;
     if (capacity < WK_HOST_INV_PREFIX_SIZE) return WH_INV_REPLY_SMALL;
-    if (!buffer || headerSize < sizeof(header) ||
+    if (!buffer || headerSize < (v2 ? sizeof(header) : sizeof(header.Prefix)) || (!v2 && disks) ||
         controllers > (WK_HOST_INV_UNKNOWN - size) / sizeof(WK_HOST_INV_CONTROLLER))
         return WH_INV_REPLY_INVALID;
     size += controllers * sizeof(WK_HOST_INV_CONTROLLER);
     if (ports > (WK_HOST_INV_UNKNOWN - size) / sizeof(WK_HOST_INV_PORT))
         return WH_INV_REPLY_INVALID;
     size += ports * sizeof(WK_HOST_INV_PORT);
+    if (disks > (WK_HOST_INV_UNKNOWN - size) / sizeof(WK_HOST_INV_DISK))
+        return WH_INV_REPLY_INVALID;
+    size += disks * sizeof(WK_HOST_INV_DISK);
     *written = capacity < size ? WK_HOST_INV_PREFIX_SIZE : size;
     for (i = 0; i < *written; ++i) bytes[i] = 0;
-    header.Size = size;
-    header.Version = WK_HOST_INV_VERSION;
-    header.HeaderSize = headerSize;
-    header.ControllerCount = controllers;
-    header.ControllerSize = sizeof(WK_HOST_INV_CONTROLLER);
-    header.PortCount = ports;
-    header.PortSize = sizeof(WK_HOST_INV_PORT);
-    header.Flags = flags;
+    header.Prefix.Size = size;
+    header.Prefix.Version = v2 ? WK_HOST_INV_VERSION_2 : WK_HOST_INV_VERSION;
+    header.Prefix.HeaderSize = headerSize;
+    header.Prefix.ControllerCount = controllers;
+    header.Prefix.ControllerSize = sizeof(WK_HOST_INV_CONTROLLER);
+    header.Prefix.PortCount = ports;
+    header.Prefix.PortSize = sizeof(WK_HOST_INV_PORT);
+    header.Prefix.Flags = flags;
+    header.DiskCount = disks;
+    header.DiskSize = sizeof(WK_HOST_INV_DISK);
     /* Copy only the stable prefix on a short reply, even if the header grows. */
-    copySize = capacity < size ? WK_HOST_INV_PREFIX_SIZE : sizeof(header);
+    copySize = capacity < size ? WK_HOST_INV_PREFIX_SIZE : (v2 ? sizeof(header) : sizeof(header.Prefix));
     for (i = 0; i < copySize; ++i) bytes[i] = encoded[i];
     return capacity < size ? WH_INV_REPLY_HEADER : WH_INV_REPLY_FULL;
+}
+
+#define WH_INV_ADDRESS_PORTS 256u
+#define WH_INV_DISK_MAX 256u
+#define WH_INV_UNIT_MAX 256u
+
+typedef struct WH_INV_ORIGIN {
+    unsigned int ControllerNode, StorageNode, Count;
+} WH_INV_ORIGIN;
+
+static __inline void WhInventoryOrigin(WH_INV_ORIGIN *origin, unsigned int controller,
+    unsigned int storage)
+{
+    if (!origin->Count) {
+        origin->ControllerNode = controller;
+        origin->StorageNode = storage;
+    }
+    origin->Count = 1 + (origin->Count != 0);
+}
+
+static __inline int WhInventoryKnownOrigin(const WH_INV_ORIGIN *origin)
+{
+    return origin->Count == 1 && origin->ControllerNode != WK_HOST_INV_UNKNOWN &&
+        origin->StorageNode != WK_HOST_INV_UNKNOWN;
+}
+
+static __inline void WhInventoryPortOrigin(WH_INV_ORIGIN *origin, unsigned int controller,
+    unsigned int storage, int dedicated)
+{
+    if (!dedicated) controller = storage = WK_HOST_INV_UNKNOWN;
+    WhInventoryOrigin(origin, controller, storage);
+}
+
+/* Reserve the entire address when two native disk objects claim it. */
+static __inline unsigned int WhInventoryUniqueDisks(WK_HOST_INV_DISK *disks, unsigned int count)
+{
+    unsigned char duplicate[WH_INV_DISK_MAX] = {0};
+    unsigned int i, j, kept = 0;
+    if (count > WH_INV_DISK_MAX) return 0;
+    for (i = 0; i < count; ++i)
+        for (j = i + 1; j < count; ++j)
+            if (disks[i].PortNumber == disks[j].PortNumber && disks[i].PathId == disks[j].PathId &&
+                disks[i].TargetId == disks[j].TargetId && disks[i].Lun == disks[j].Lun)
+                duplicate[i] = duplicate[j] = 1;
+    for (i = 0; i < count; ++i)
+        if (!duplicate[i]) disks[kept++] = disks[i];
+    return kept;
+}
+
+typedef struct WH_INV_UNIT {
+    unsigned int Port, Path, Target, Lun, Controller, Storage;
+} WH_INV_UNIT;
+
+typedef struct WH_INV_STORAGE {
+    WH_INV_ORIGIN Ports[WH_INV_ADDRESS_PORTS];
+    WH_INV_UNIT Units[WH_INV_UNIT_MAX];
+    unsigned int Count;
+} WH_INV_STORAGE;
+
+static __inline WH_INV_ORIGIN WhInventoryDiskOrigin(const WK_HOST_INV_DISK *disk,
+    const WH_INV_STORAGE *storage, int unitsStable)
+{
+    WH_INV_ORIGIN origin = {0};
+    unsigned int i;
+    if (disk->PortNumber >= WH_INV_ADDRESS_PORTS || storage->Ports[disk->PortNumber].Count != 1)
+        return origin;
+    if (WhInventoryKnownOrigin(&storage->Ports[disk->PortNumber]))
+        return storage->Ports[disk->PortNumber];
+    if (!unitsStable) return origin;
+    for (i = 0; i < storage->Count; ++i) {
+        const WH_INV_UNIT *unit = &storage->Units[i];
+        if (unit->Port == disk->PortNumber && unit->Path == disk->PathId &&
+            unit->Target == disk->TargetId && unit->Lun == disk->Lun)
+            WhInventoryOrigin(&origin, unit->Controller, unit->Storage);
+    }
+    return origin;
+}
+
+static __inline unsigned int WhInventoryBindDisks(WK_HOST_INV_DISK *disks, unsigned int count,
+    const WH_INV_STORAGE *before, const WH_INV_STORAGE *after, int unitsStable)
+{
+    unsigned int i, kept = 0;
+    if (count > WH_INV_DISK_MAX) return 0;
+    for (i = 0; i < count; ++i) {
+        WH_INV_ORIGIN a = WhInventoryDiskOrigin(&disks[i], before, unitsStable);
+        WH_INV_ORIGIN b = WhInventoryDiskOrigin(&disks[i], after, unitsStable);
+        if (!WhInventoryKnownOrigin(&a) || !WhInventoryKnownOrigin(&b) ||
+            a.ControllerNode != b.ControllerNode || a.StorageNode != b.StorageNode) continue;
+        disks[i].ControllerNode = b.ControllerNode;
+        disks[i].StorageNode = b.StorageNode;
+        disks[kept++] = disks[i];
+    }
+    return kept;
 }
 
 static __inline unsigned int WhInventoryPortNumber(const unsigned short *suffix)
