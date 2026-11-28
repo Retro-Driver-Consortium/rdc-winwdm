@@ -116,6 +116,9 @@ typedef struct WH_PDO {
      * publication and its bridge, under hpnp.c's publication lock. */
     WH_PUB_ENTRY Pub;
     struct WH_PDO *Bridge;
+    ULONG TunnelGrant;                 /* private grant on the walked bridge */
+    ULONG TunnelIdentity;
+    ULONG PublishedGrant;              /* grant used to publish this PDO */
 } WH_PDO;
 
 /* A node of the host's device tree (hbus.c, design record 0003): one for

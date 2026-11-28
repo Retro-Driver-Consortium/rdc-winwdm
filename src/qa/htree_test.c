@@ -774,6 +774,35 @@ static void testPublished(void)
     CHECK(WhPciRoute(256, 1, 1, 1, 0, 0, 1) == WH_ROUTE_NONE);
 }
 
+static void testTunnelConfig(void)
+{
+    const WH_U32 root = 0x0208u, dockBridge = 0x0400u;
+    const WH_U32 id = 0x15d38086u, type1 = 0x00010000u;
+    const WH_U32 numbers = 0x00280402u;
+
+    /* Bus 4 has a HAL handler even though the dock arrived after the walk.
+     * It is reached through the tunnel only under the live upstream port. */
+    CHECK(WhPciRoute(4, 1, 0, 1, 0, 0, 1) == WH_ROUTE_HAL);
+    CHECK(WhTunnelRange(root, id, id, type1, numbers));
+    CHECK(WhTunnelContains(root, numbers, dockBridge));
+    CHECK(WhTunnelContains(root, numbers, root));
+    CHECK(!WhTunnelContains(root, numbers, root + 1));
+    CHECK(!WhTunnelContains(root, numbers, 0x2900u));
+    CHECK(!WhTunnelContains(root, 0x00030302u, dockBridge));
+    CHECK(!WhTunnelRange(root, id, 0xffffffffu, type1, numbers));
+    CHECK(!WhTunnelRange(root, id, id + 1, type1, numbers));
+    CHECK(!WhTunnelRange(root, id, id, 0, numbers));
+    CHECK(!WhTunnelRange(root, id, id, type1, 0x00030402u));
+    CHECK(!WhTunnelRange(root, id, id, type1, numbers ^ 1u));
+
+    /* Forwarding and restore use a single dword at 18h. A command word
+     * write at 04h never writes the adjacent RW1C status at 06h. */
+    CHECK(WhPciAccessWidth(0x18, 4) == 4);
+    CHECK(WhPciAccessWidth(0x04, 2) == 2);
+    CHECK(WhPciAccessWidth(0x05, 1) == 1);
+    CHECK(WhPciAccessWidth(0x07, 5) == 1 && WhPciAccessWidth(0x08, 4) == 4);
+}
+
 /* ------------------------------------------- the first walk's inventory */
 
 static WH_U32 drivenAt[4];
@@ -875,6 +904,7 @@ int main(void)
     testCap();
     testWinUsb();
     testPublished();
+    testTunnelConfig();
     testInventory();
     if (failures) { printf("htree: %d failure(s)\n", failures); return 1; }
     printf("Driver host tree: %d checks of driver ranks, key names, the PCI walk through bridges, BAR decoding,\n"

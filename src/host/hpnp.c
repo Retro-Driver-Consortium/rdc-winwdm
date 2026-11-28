@@ -32,6 +32,7 @@ static BOOLEAN reserved[WH_MAX_PDOS];
 static ULONG reservedAt[WH_MAX_PDOS];
 static ULONG pdoCount, interfaceCount;
 static KSPIN_LOCK publicationLock;
+static ULONG nextTunnelGrant;
 static WH_U32 pubQueued;              /* entries queued to publish or withdraw; read without the lock by WhPubPending */
 static BOOLEAN legacyConfig, configProbed, mech1Works;
 /* Per walked bus: 0 not yet asked, 1 the HAL has a handler, 2 it has none. */
@@ -73,17 +74,41 @@ static const GUID busTypeUsb = {0x9d7debbc, 0xc85d, 0x11d1, {0x9e, 0xb4, 0x00, 0
 
 /* ------------------------------------------------------- configuration */
 
-static ULONG mech1(ULONG address, ULONG write, BOOLEAN store)
+static ULONG mech1(ULONG address, ULONG lane, ULONG width, ULONG write, BOOLEAN store)
 {
     ULONG saved, value = 0, flags;
+    USHORT port = (USHORT)(0xcfc + lane);
     flags = WkCcSaveDisable();
     saved = WkCcInDword(0xcf8);
     WkCcOutDword(0xcf8, address);
-    if (store) WkCcOutDword(0xcfc, write);
-    else value = WkCcInDword(0xcfc);
+    if (store) {
+        if (width == 1) WkCcOutByte(port, (UCHAR)write);
+        else if (width == 2) WkCcOutWord(port, (USHORT)write);
+        else WkCcOutDword(port, write);
+    } else {
+        if (width == 1) value = WkCcInByte(port);
+        else if (width == 2) value = WkCcInWord(port);
+        else value = WkCcInDword(port);
+    }
     WkCcOutDword(0xcf8, saved);
     WkCcRestore(flags);
     return value;
+}
+
+static ULONG mech1Config(ULONG location, PVOID buffer, ULONG offset, ULONG length, BOOLEAN store)
+{
+    PUCHAR bytes = buffer;
+    ULONG i = 0;
+    while (i < length) {
+        ULONG reg = offset + i, value = 0;
+        ULONG width = WhPciAccessWidth(reg, length - i);
+        ULONG address = 0x80000000UL | (location << 8) | (reg & 0xfc);
+        if (store) WhCopy(&value, bytes + i, width);
+        value = mech1(address, reg & 3, width, value, store);
+        if (!store) WhCopy(bytes + i, &value, width);
+        i += width;
+    }
+    return length;
 }
 
 static ULONG slotNumber(ULONG slot, ULONG function)
@@ -115,7 +140,7 @@ static void probeConfig(void)
     } else {
         /* Mechanism 1 is used past the HAL only where it reads bus 0 device 0
          * as the HAL does (or, with no PCI handler at all, reads a device). */
-        raw = mech1(0x80000000UL, 0, FALSE);
+        raw = mech1(0x80000000UL, 0, 4, 0, FALSE);
         mech1Works = legacyConfig ? (raw & 0xffff) != 0xffff && (raw & 0xffff) != 0 : raw == id;
     }
     WhPciWalkInit(&pciWalk);
@@ -162,11 +187,8 @@ static ULONG route(ULONG bus, ULONG slot, ULONG function)
 
 static ULONG configRead(ULONG bus, ULONG slot, ULONG function, PVOID buffer, ULONG offset, ULONG length)
 {
-    PUCHAR out = buffer;
-    ULONG i;
-    probeConfig();
     if (offset >= 256) return 0;
-    if (offset + length > 256) length = 256 - offset;
+    if (length > 256 - offset) length = 256 - offset;
     if (route(bus, slot, function) != WH_ROUTE_MECH1) {
         WH_BUS_DATA_OFFSET read = (WH_BUS_DATA_OFFSET)WhSystemRoutine("HalGetBusDataByOffset");
         if (read) return read(PCIConfiguration, bus, slotNumber(slot, function), buffer, offset, length);
@@ -178,43 +200,122 @@ static ULONG configRead(ULONG bus, ULONG slot, ULONG function, PVOID buffer, ULO
             return got - offset;
         }
     }
-    for (i = 0; i < length; ++i) {
-        ULONG reg = offset + i;
-        ULONG v = mech1(0x80000000UL | (bus << 16) | (slot << 11) | (function << 8) | (reg & 0xfc), 0, FALSE);
-        out[i] = (UCHAR)(v >> ((reg & 3) * 8));
-    }
-    return length;
+    return mech1Config(locationOf(bus, slot, function), buffer, offset, length, FALSE);
 }
 
 static ULONG configWrite(ULONG bus, ULONG slot, ULONG function, PVOID buffer, ULONG offset, ULONG length)
 {
-    PUCHAR in = buffer;
-    ULONG i;
-    probeConfig();
     if (offset >= 256) return 0;
-    if (offset + length > 256) length = 256 - offset;
+    if (length > 256 - offset) length = 256 - offset;
     if (route(bus, slot, function) != WH_ROUTE_MECH1) {
         WH_BUS_DATA_OFFSET write = (WH_BUS_DATA_OFFSET)WhSystemRoutine("HalSetBusDataByOffset");
-        if (write) return write(PCIConfiguration, bus, slotNumber(slot, function), buffer, offset, length);
+        return write ? write(PCIConfiguration, bus, slotNumber(slot, function), buffer, offset, length) : 0;
     }
-    for (i = 0; i < length; ++i) {
-        ULONG reg = offset + i, address = 0x80000000UL | (bus << 16) | (slot << 11) | (function << 8) | (reg & 0xfc);
-        ULONG v = mech1(address, 0, FALSE), shift = (reg & 3) * 8;
-        v = (v & ~(0xffUL << shift)) | ((ULONG)in[i] << shift);
-        mech1(address, v, TRUE);
+    return mech1Config(locationOf(bus, slot, function), buffer, offset, length, TRUE);
+}
+
+/* The publication lock holds the grant stable through the range check and
+ * transfer. These reads go directly to the validated mechanism, so selecting
+ * a grant never recurses through the generic HAL route. */
+static BOOLEAN tunnelRange(WH_PDO *bridge, ULONG identity, PULONG numbers)
+{
+    ULONG root = locationOf(bridge->Bus, bridge->Slot, bridge->Function);
+    ULONG live, header;
+    mech1Config(root, &live, 0, 4, FALSE);
+    mech1Config(root, &header, 0x0c, 4, FALSE);
+    mech1Config(root, numbers, 0x18, 4, FALSE);
+    return (BOOLEAN)WhTunnelRange(root, identity, live, header, *numbers);
+}
+
+static BOOLEAN tunnelOverlaps(WH_PDO *bridge, ULONG numbers)
+{
+    ULONG a = (numbers >> 8) & 0xff, b = (numbers >> 16) & 0xff;
+    ULONG i;
+    for (i = 0; i < WH_MAX_PDOS; ++i) {
+        WH_PDO *other;
+        ULONG theirs;
+        if (!pdos[i]) continue;
+        other = pdos[i]->DeviceExtension;
+        if (other == bridge || !other->TunnelGrant ||
+            !tunnelRange(other, other->TunnelIdentity, &theirs)) continue;
+        if (other->Bus >= a && other->Bus <= b) return TRUE;
+        if (WhTunnelContains(locationOf(other->Bus, other->Slot, other->Function), theirs,
+                             locationOf(bridge->Bus, bridge->Slot, bridge->Function))) return TRUE;
+        if (a <= ((theirs >> 16) & 0xff) && b >= ((theirs >> 8) & 0xff)) return TRUE;
     }
-    return length;
+    return FALSE;
+}
+
+static NTSTATUS tunnelAccess(WH_PDO *bridge, ULONG grant, ULONG location, PVOID buffer,
+                             ULONG offset, ULONG length, BOOLEAN store, PULONG moved)
+{
+    ULONG numbers, root;
+    KIRQL old;
+    NTSTATUS status = STATUS_INVALID_DEVICE_STATE;
+    *moved = 0;
+    if (!mech1Works || !grant) return status;
+    KeAcquireSpinLock(&publicationLock, &old);
+    root = locationOf(bridge->Bus, bridge->Slot, bridge->Function);
+    if (bridge->TunnelGrant == grant && tunnelRange(bridge, bridge->TunnelIdentity, &numbers) &&
+        !tunnelOverlaps(bridge, numbers)) {
+        if (!WhTunnelContains(root, numbers, location)) status = STATUS_NOT_FOUND;
+        else {
+            ULONG id;
+            mech1Config(location, &id, 0, 4, FALSE);
+            status = STATUS_SUCCESS;
+            if ((id & 0xffff) != 0xffff && (id & 0xffff) != 0)
+                *moved = mech1Config(location, buffer, offset, length, store);
+            else if (!store && offset == 0 && length <= 4) {
+                id = 0xffffffffUL;
+                WhCopy(buffer, &id, length);
+                *moved = length;
+            }
+        }
+    }
+    KeReleaseSpinLock(&publicationLock, old);
+    return status;
+}
+
+static ULONG publicationConfig(WH_PDO *bridge, ULONG grant, ULONG bus, ULONG device, ULONG function,
+                               PVOID buffer, ULONG offset, ULONG length, BOOLEAN store)
+{
+    ULONG moved;
+    UCHAR data[256];
+    if (!grant) return store ? configWrite(bus, device, function, buffer, offset, length)
+                             : configRead(bus, device, function, buffer, offset, length);
+    if (offset >= 256) return 0;
+    if (length > 256 - offset) length = 256 - offset;
+    /* The caller may supply pageable memory at PASSIVE_LEVEL. */
+    if (store) WhCopy(data, buffer, length);
+    tunnelAccess(bridge, grant, locationOf(bus, device, function), data, offset, length, store, &moved);
+    if (!store && moved) WhCopy(buffer, data, moved);
+    return moved;
+}
+
+static ULONG pdoConfig(WH_PDO *pdo, PVOID buffer, ULONG offset, ULONG length, BOOLEAN store)
+{
+    ULONG grant;
+    BOOLEAN available;
+    WH_PDO *bridge;
+    KIRQL old;
+    KeAcquireSpinLock(&publicationLock, &old);
+    grant = pdo->PublishedGrant;
+    bridge = pdo->Bridge;
+    available = !grant || pdo->Pub.HaveNode;
+    KeReleaseSpinLock(&publicationLock, old);
+    return available ? publicationConfig(bridge, grant, pdo->Bus, pdo->Slot,
+                                         pdo->Function, buffer, offset, length, store) : 0;
 }
 
 ULONG WhPciRead(WH_PDO *pdo, PVOID buffer, ULONG offset, ULONG length)
 {
-    return configRead(pdo->Bus, pdo->Slot, pdo->Function, buffer, offset, length);
+    return pdoConfig(pdo, buffer, offset, length, FALSE);
 }
 
 ULONG WhPciWrite(WH_PDO *pdo, PVOID buffer, ULONG offset, ULONG length)
 {
-    ULONG n = configWrite(pdo->Bus, pdo->Slot, pdo->Function, buffer, offset, length);
-    configRead(pdo->Bus, pdo->Slot, pdo->Function, pdo->Config, 0, 256);
+    ULONG n = pdoConfig(pdo, buffer, offset, length, TRUE);
+    WhPciRead(pdo, pdo->Config, 0, 256);
     return n;
 }
 
@@ -1784,7 +1885,7 @@ static WH_U32 walkRead(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function, 
     if (configRead(bus, slot, function, &value, offset, 4) < 4) value = 0xffffffffUL;
     if (!offset && ((value & 0xffff) == 0xffff || !(value & 0xffff)) && !legacyConfig && mech1Works &&
         route(bus, slot, function) == WH_ROUTE_HAL && hiddenCount < sizeof(hidden) / sizeof(hidden[0])) {
-        ULONG raw = mech1(0x80000000UL | (bus << 16) | (slot << 11) | (function << 8), 0, FALSE);
+        ULONG raw = mech1(0x80000000UL | (bus << 16) | (slot << 11) | (function << 8), 0, 4, 0, FALSE);
         if ((raw & 0xffff) != 0xffff && (raw & 0xffff)) {
             hidden[hiddenCount++] = (bus << 8) | (slot << 3) | function;
             WhLog("host: PCI %u:%u.%u (%04x:%04x) is not shown by the HAL: read with mechanism 1\n",
@@ -2099,18 +2200,29 @@ BOOLEAN WhPubPending(void)
 }
 
 /* The location's configuration space one dword at a time, for WhPubBars. */
+typedef struct WH_PUB_LOCATION {
+    WH_PDO *Bridge;
+    ULONG Grant, Bus, Device, Function;
+} WH_PUB_LOCATION;
+
+static ULONG pubConfig(WH_PUB_LOCATION *at, PVOID buffer, ULONG offset, ULONG length, BOOLEAN store)
+{
+    return publicationConfig(at->Bridge, at->Grant, at->Bus, at->Device, at->Function,
+                             buffer, offset, length, store);
+}
+
 static int pubRead(void *context, WH_U32 offset, WH_U32 *value)
 {
-    ULONG *at = context, v = 0;
-    if (configRead(at[0], at[1], at[2], &v, offset, 4) < 4) return 0;
+    ULONG v = 0;
+    if (pubConfig(context, &v, offset, 4, FALSE) < 4) return 0;
     *value = v;
     return 1;
 }
 
 static int pubWrite(void *context, WH_U32 offset, WH_U32 value)
 {
-    ULONG *at = context, v = value;
-    return configWrite(at[0], at[1], at[2], &v, offset, 4) == 4;
+    ULONG v = value;
+    return pubConfig(context, &v, offset, 4, TRUE) == 4;
 }
 
 /* The raw list of a published function: one memory descriptor per memory
@@ -2155,7 +2267,8 @@ static ULONG stateAt(LONG index, BOOLEAN isReservation)
 
 static ULONG publish(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
 {
-    ULONG at[3], key = locationOf(r->Bus, r->Device, r->Function), why, count = 0, bytes = 0, numbers, flags, got;
+    WH_PUB_LOCATION at;
+    ULONG key = locationOf(r->Bus, r->Device, r->Function), why, count = 0, bytes = 0, numbers, flags, got;
     WH_PUB_FACTS f;
     WH_PUB_CONFIG config;
     WH_PUB_BAR bars[6];
@@ -2166,7 +2279,10 @@ static ULONG publish(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
     BOOLEAN isReservation = FALSE, fresh = FALSE, committed = FALSE;
     LONG index = -1;
     KIRQL old;
-    at[0] = r->Bus; at[1] = r->Device; at[2] = r->Function;
+    at.Bridge = bridge;
+    at.Bus = r->Bus;
+    at.Device = r->Device;
+    at.Function = r->Function;
     probe = WhAlloc(NonPagedPool, sizeof(*probe));
     if (!probe) {
         /* Refused before anything is reserved: the state as it is. */
@@ -2181,8 +2297,11 @@ static ULONG publish(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
     /* Check 1: the bridge (its Started under the lock) and the range. */
     KeAcquireSpinLock(&publicationLock, &old);
     f.BridgeStarted = bridge->Started;
+    at.Grant = bridge->TunnelGrant;
     KeReleaseSpinLock(&publicationLock, old);
-    numbers = bridgeRead(NULL, bridge->Bus, bridge->Slot, bridge->Function, 0x18);
+    numbers = 0xffffffffUL;
+    publicationConfig(bridge, at.Grant, bridge->Bus, bridge->Slot, bridge->Function,
+                      &numbers, 0x18, 4, FALSE);
     f.BridgeBus = bridge->Bus;
     f.Secondary = numbers == 0xffffffffUL ? 0 : (numbers >> 8) & 0xff;
     f.Subordinate = numbers == 0xffffffffUL ? 0 : (numbers >> 16) & 0xff;
@@ -2206,7 +2325,7 @@ static ULONG publish(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
     }
     /* Checks 3 to 7, on what the function reads now. */
     if (!why) {
-        got = configRead(r->Bus, r->Device, r->Function, probe->Config, 0, 256);
+        got = pubConfig(&at, probe->Config, 0, 256, FALSE);
         if (got < 64) f.Dword0 = 0xffffffffUL;
         else {
             WhCopy(&f.Dword0, probe->Config, 4);
@@ -2228,7 +2347,7 @@ static ULONG publish(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
     if (!why) {
         config.Read = pubRead;
         config.Write = pubWrite;
-        config.Context = at;
+        config.Context = &at;
         flags = WkCcSaveDisable();
         why = WhPubBars(&config, bars, &count);
         WkCcRestore(flags);
@@ -2289,6 +2408,7 @@ static ULONG publish(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
         pdo->Translated = newCooked;
         pdo->ResourceBytes = bytes;
         pdo->Bridge = bridge;
+        pdo->PublishedGrant = at.Grant;
         WhPubStep(&pdo->Pub, WH_PUB_COMMIT, &pubQueued);
         committed = TRUE;
     } else if (pdo && !fresh) WhPubStep(&pdo->Pub, WH_PUB_CANCEL, &pubQueued);
@@ -2351,15 +2471,94 @@ static ULONG query(WK_PCI_PUBLICATION *r)
     return 0;
 }
 
-/* From WhPdoDispatch, for IRP_MJ_INTERNAL_DEVICE_CONTROL on a PCI host PDO,
- * at PASSIVE_LEVEL: a bridge's three requests; anything else answered as
- * before. */
+/* The grant keeps its original bridge identity even if the filter goes
+ * away. Release needs only the grant id, so a removed bridge cannot strand
+ * the route. CM serializes acquisition, publication and release. */
+static BOOLEAN tunnelBusy(WH_PDO *bridge, ULONG numbers)
+{
+    ULONG i;
+    for (i = 0; i < WH_MAX_PDOS; ++i) {
+        WH_PDO *pdo;
+        if (!pdos[i]) continue;
+        pdo = pdos[i]->DeviceExtension;
+        if (pdo != bridge && !pdo->UsbId && !pdo->UsbFunction &&
+            WhTunnelContains(locationOf(bridge->Bus, bridge->Slot, bridge->Function), numbers,
+                             locationOf(pdo->Bus, pdo->Slot, pdo->Function)) &&
+            (pdo->Node || pdo->Pub.Queue || pdo->Self->AttachedDevice)) return TRUE;
+    }
+    return FALSE;
+}
+
+static NTSTATUS tunnelRequest(WH_PDO *bridge, WK_PCI_TUNNEL *r, ULONG length)
+{
+    ULONG numbers, identity, i, moved;
+    NTSTATUS status = STATUS_INVALID_DEVICE_STATE;
+    KIRQL old;
+    if (!r || length != sizeof(*r) || r->Size != length || r->Version != WK_PCI_TUNNEL_VERSION)
+        return STATUS_INVALID_PARAMETER;
+    r->Moved = 0;
+    if (!mech1Works || bridge->Pub.Published) return STATUS_NOT_SUPPORTED;
+    if (r->Operation == WK_PCI_TUNNEL_READ || r->Operation == WK_PCI_TUNNEL_WRITE) {
+        BOOLEAN store = r->Operation == WK_PCI_TUNNEL_WRITE;
+        if (r->Bus > 255 || r->Device > 31 || r->Function > 7 ||
+            r->Offset >= 256 || !r->Length || r->Length > 256 - r->Offset ||
+            (store && (r->Length != WhPciAccessWidth(r->Offset, r->Length))))
+            return STATUS_INVALID_PARAMETER;
+        status = tunnelAccess(bridge, r->Grant, locationOf(r->Bus, r->Device, r->Function),
+                              r->Data, r->Offset, r->Length, store, &moved);
+        r->Moved = moved;
+        if (store && status != STATUS_NOT_FOUND)
+            WhLog("host: PCI %u:%u.%u off=%x width=%u route=mech1 moved=%u status=%x\n",
+                  r->Bus, r->Device, r->Function, r->Offset, r->Length, moved, status);
+        return status;
+    }
+    KeAcquireSpinLock(&publicationLock, &old);
+    if (r->Operation == WK_PCI_TUNNEL_ACQUIRE) {
+        if ((bridge->Config[0x0e] & 0x7f) != 1) {
+            KeReleaseSpinLock(&publicationLock, old);
+            return STATUS_INVALID_DEVICE_REQUEST;
+        }
+        WhCopy(&identity, bridge->Config, 4);
+        if (bridge->TunnelGrant) status = STATUS_DEVICE_BUSY;
+        else if (tunnelRange(bridge, identity, &numbers)) {
+            if (tunnelOverlaps(bridge, numbers) || tunnelBusy(bridge, numbers)) {
+                KeReleaseSpinLock(&publicationLock, old);
+                return STATUS_DEVICE_BUSY;
+            }
+            if (++nextTunnelGrant == 0) ++nextTunnelGrant;
+            bridge->TunnelIdentity = identity;
+            r->Grant = bridge->TunnelGrant = nextTunnelGrant;
+            status = STATUS_SUCCESS;
+        }
+    } else if (r->Operation == WK_PCI_TUNNEL_RELEASE) {
+        if (r->Grant && r->Grant == bridge->TunnelGrant) {
+            status = STATUS_SUCCESS;
+            for (i = 0; i < WH_MAX_PDOS; ++i) {
+                WH_PDO *child;
+                if (!pdos[i]) continue;
+                child = pdos[i]->DeviceExtension;
+                if (child->Bridge == bridge && child->PublishedGrant == r->Grant &&
+                    WhPubState(&child->Pub) != WK_PCIPUB_GONE) {
+                    status = STATUS_DEVICE_BUSY;
+                    break;
+                }
+            }
+            if (NT_SUCCESS(status)) bridge->TunnelGrant = 0;
+        }
+    } else status = STATUS_INVALID_PARAMETER;
+    KeReleaseSpinLock(&publicationLock, old);
+    return status;
+}
+
+/* From WhPdoDispatch for IRP_MJ_INTERNAL_DEVICE_CONTROL at PASSIVE_LEVEL. */
 NTSTATUS WhPubRequest(WH_PDO *bridge, PIO_STACK_LOCATION s)
 {
     ULONG code = s->Parameters.DeviceIoControl.IoControlCode, length = s->Parameters.DeviceIoControl.InputBufferLength, why;
     WK_PCI_PUBLICATION *r = s->Parameters.DeviceIoControl.Type3InputBuffer;
-    if (bridge->UsbId || (bridge->Config[0x0e] & 0x7f) != 1 ||
-        (code != WK_IOCTL_PCI_PUBLISH && code != WK_IOCTL_PCI_WITHDRAW && code != WK_IOCTL_PCI_QUERY))
+    if (bridge->UsbId) return STATUS_INVALID_DEVICE_REQUEST;
+    if (code == WK_IOCTL_PCI_TUNNEL) return tunnelRequest(bridge, (WK_PCI_TUNNEL *)r, length);
+    if ((bridge->Config[0x0e] & 0x7f) != 1) return STATUS_INVALID_DEVICE_REQUEST;
+    if (code != WK_IOCTL_PCI_PUBLISH && code != WK_IOCTL_PCI_WITHDRAW && code != WK_IOCTL_PCI_QUERY)
         return STATUS_INVALID_DEVICE_REQUEST;
     why = WhPubLayout(r, length);
     if (why) {

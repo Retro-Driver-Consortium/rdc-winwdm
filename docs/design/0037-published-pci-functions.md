@@ -80,6 +80,58 @@ The walk keeps the location of every PCI-to-PCI and CardBus bridge it visits (at
 
 How the two gates take it. Today a bus is served past the HAL in two places, each of which rejects a bus the walk did not reach: `pciLegacyCall`, the gate of the four calls for hosted drivers (`walked(bus) && mech1Works && (legacyBus(bus) || isHidden(...))`), and `legacyBus`, which chooses mechanism 1 or the HAL for `configRead` and `configWrite` (`if (!walked(bus)) return FALSE`, after `if (legacyConfig) return mech1Works`). Both change to one rule, written once in the pure part (`WhPciRoute`, `htree.c`) over what the host knows of the bus: walked or not, forwarded now or not (asked only for a bus not walked), the HAL with a handler for it or not (asked as today, cached for a walked bus only), the function hidden or not, `legacyConfig`, `mech1Works`. Its answer is the HAL, mechanism 1, or nothing: a walked bus as today (the HAL where it handles the bus and the function is not hidden, else mechanism 1 where it works); a bus not walked, mechanism 1 where it is forwarded now and mechanism 1 works, else nothing, with or without `legacyConfig`; nothing for a bus above 255. `pciLegacyCall` serves a call where the answer is mechanism 1, and passes it to the HAL otherwise, as today, so a bus inside no range gets the HAL's answer, nothing. The tracked bridges sit on walked buses and are read through the walked route, so the range's own reads never ask whether a bus is forwarded: no recursion. Not served: a multiprocessor system whose HAL does not handle the tunnel's buses (mechanism 1 is not used there, record 0003); record 0066 lists it as a limit.
 
+#### Proposed amendment for an exclusive tunnel grant
+
+Status of this amendment: proposed, awaiting independent review and maintainers'
+confirmation. The lane selected the explicit host-owned route for W1 and W2.
+In a single NT 4.0 emulator reading for 4.7-R, the late bridge at 04:00.0
+answered reads but neither the bus-number write nor its restore reached
+configuration offset 18h. The handle reported ACCESS (7) and UndoFailed=1.
+
+The filter asks its walked bridge PDO to open a private configuration grant
+before creating the hot-plug handle. The host admits the grant only on a
+validated single-processor mechanism 1 system, for a live PCI-to-PCI port
+with valid forwarding. It binds the grant to that PDO and its live identity,
+and refuses duplicate or overlapping grants. CM requests use the grant to
+reach exactly the port itself or a bus in its live secondary-to-subordinate
+range, including a bus the HAL seeded at boot. The host checks that range
+and identity before access. Only these requests and configuration on PDOs
+published through the grant take the grant route. Ordinary configuration
+elsewhere keeps the existing route. An attached host stack below the port
+prevents a grant.
+
+The internal request is `WK_IOCTL_PCI_TUNNEL` in `wkpcipub.h`. Acquire
+returns a nonzero grant identifier. Read, write and release require that
+identifier on the same PDO. Read and write specify BDF, offset and length.
+The host returns the number of bytes transferred. A configuration ID read
+at an empty BDF in a granted range returns all ones at the requested width.
+Release can run after the bridge is gone, since it touches no configuration
+register. It refuses while a publication from the grant remains held.
+
+The grant services reads, writes, readback, placement and every rollback
+through mechanism 1. A naturally aligned byte, word or dword uses that
+access width, with no read-modify-write of adjacent bytes, since adjacent
+status can be write-one-to-clear. An access denied or short on either path
+returns failure on that path. The handle's identity, link and ownership
+checks still govern its operations.
+
+The connection manager keeps its authorization through the last core work
+and destroy calls, after publication withdrawal and the host's confirmation
+that no published node is held. Loss of exclusivity closes new work and
+publication before teardown. The route stays available to in-flight
+restores while the same bridge is accessible. If a departing stack still
+holds a publication, the existing quarantine retains the grant with the
+handle. Release closes the private route after the last restore. The private
+requests are between the CM and WDMHOST; the RDCU services and core ABI
+keep their existing signatures and semantics.
+
+Host tests cover a HAL-known, boot-empty bus, live range and grant denials,
+SMP, aligned numbering readback, reverse-order restoration after a fault,
+and publication through withdrawal. The 4.7-R emulator rerun checks that
+the host's write route and count agree with the bridge's configuration trace
+and that the dock xHCI starts, reads storage and is withdrawn. A separate
+fault-injection guest reading exercises rollback.
+
 ### 3.7 What the host does below a granted port
 
 **The walk finishes before any stack starts.** Record 0066, section 5.2, takes the host's walk to come before any hosted driver starts. The code does not do that today: `WhPciWalk` calls `walkVisit` for each function as it finds it, and `walkVisit` starts that function's stack at once (`startStack`, in which `assignResources` also sizes its BARs), before the walk has read the bridges after it and walked the buses behind them; so `rdcucm.sys`, started on its host interface in the middle of the walk, could take a grant while the walk still reads and sizes below a port. The walk is split: `walkVisit` makes each PDO, its node with no parent, its IDs and its resources (`assignResources`, the HAL's assignment and the sizing), and keeps the node in a list; after `WhPciWalk` has returned, every node of the list has its drivers chosen and is started in the walk's order (`WhNodeChooseDrivers`, `WhNodeStart`). So every configuration access of the walk, every sizing and every assignment the HAL makes for it, comes before any hosted driver's start. The order of the starts among themselves stays the walk's; what a driver sees at its start is what it saw, its resources assigned before it as before. rdc-usb-windows' lane is told that its record's premise holds from this change on. Options: (a) as above; (b) the walk as it is, a grant taken only after the host says its walk is done; (c) the walk as it is. Recommended: (a): it makes the premise true with no request and no new state; (b) asks `rdcucm.sys` for a wait it has no request for; (c) leaves the walk and the handle configuring one port at once.
