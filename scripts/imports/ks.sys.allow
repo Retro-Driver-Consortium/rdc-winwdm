@@ -15,6 +15,7 @@ ntoskrnl.exe!IoAllocateIrp
 ntoskrnl.exe!IoBuildDeviceIoControlRequest
 ntoskrnl.exe!IoBuildSynchronousFsdRequest
 ntoskrnl.exe!IoCallDriver
+ntoskrnl.exe!IoCancelIrp
 ntoskrnl.exe!IoCompleteRequest
 ntoskrnl.exe!IoFileObjectType
 ntoskrnl.exe!IoFreeIrp

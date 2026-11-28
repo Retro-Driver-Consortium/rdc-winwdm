@@ -39,7 +39,30 @@ NT 3.1's `DRIVER_OBJECT` has 22 dispatch entries (up to `IRP_MJ_SET_SECURITY`); 
 
 ### USB drivers through WINUSB
 
-With WINUSB's NT driver (`winusbnt.sys`, a separate package) installed, the host registers as a client of its device interface. A USB device whose `USB\VID_xxxx&PID_yyyy` or `USB\Class_xx` a hosted driver's INF lists (`HOSTCTL install` now records USB IDs as well as PCI ones) gets a USB physical device object with usbhub-style hardware and compatible IDs, and the driver's stack is started on it. Its URBs (`IOCTL_INTERNAL_USB_SUBMIT_URB`) become WINUSB calls: device / configuration / string descriptors, `SELECT_CONFIGURATION` and `SELECT_INTERFACE` with pipe handles, standard, class and vendor requests, feature and status requests, `GET_CONFIGURATION` / `GET_INTERFACE` on endpoint 0 (from a worker when a URB comes above `PASSIVE_LEVEL`), bulk and interrupt transfers as asynchronous, cancellable submissions, `ABORT_PIPE`, `RESET_PIPE` and `GET_CURRENT_FRAME_NUMBER`; `IOCTL_INTERNAL_USB_GET_PORT_STATUS`, `RESET_PORT` and `CYCLE_PORT` are answered. Isochronous transfers (`URB_FUNCTION_ISOCH_TRANSFER`, up to 256 packets, started as soon as possible) go through WINUSB's `SubmitIso` (its client interface version 4) with each packet's length and status returned; with an older WINUSB they are refused. Not done: selective suspend, surprise removal of the stack (a removed device's URBs fail), and a fuller KS / AVStream layer that Microsoft's `usbaudio.sys` would need on top of the transfers. `HOSTCTL usb` lists WINUSB's devices and their INF matches.
+With WINUSB's NT driver (`winusbnt.sys`, a separate package) installed,
+the host registers as a WINUSB client. An INF match on
+`USB\VID_xxxx&PID_yyyy` or `USB\Class_xx` starts the hosted driver on a
+USB PDO with usbhub-style IDs. `HOSTCTL usb` lists devices and matches.
+
+The PDO translates descriptor, configuration, alternate-setting and
+endpoint-zero requests into WINUSB calls. Bulk and interrupt transfers are
+asynchronous and cancellable. Version 4 of WINUSB's client interface also
+supports ASAP isochronous transfers of up to 256 packets and returns each
+packet's length and status. The first transfer on each selected pipe must
+run at `PASSIVE_LEVEL`. Until that submission succeeds the bridge rejects
+elevated-IRQL transfers with `STATUS_INVALID_DEVICE_STATE`.
+
+Pipe abort and reset issue WINUSB's endpoint abort. Clear stall and
+reset-and-clear also send endpoint `CLEAR_FEATURE`. The compatibility
+answer to `GET_CURRENT_FRAME_NUMBER` is success with frame zero. The port
+status reports whether the bridge sees the device. Port reset and cycle
+acknowledge requests for a present device. These answers supply no hardware
+frame clock, port reset or port cycle.
+
+Unplug marks the bridge device disconnected and sends surprise removal to
+the hosted stack. Final removal can wait for open handles. The bridge
+enumerates whole USB devices, and controller selective suspend and
+function PDOs for composite devices are outside its current support.
 
 ## WDM driver images on Windows 95 and 98 (first stage)
 
