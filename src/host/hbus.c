@@ -970,15 +970,17 @@ NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST transl
     NTSTATUS status;
     ULONG_PTR state = 0;
     DEVICE_CAPABILITIES caps;
-    if (!n->Function && !n->UpperCount && !n->LowerCount && !(n->HaveCaps && n->Caps.RawDeviceOK)) {
+    if (!n->Function && !n->UpperCount && !n->LowerCount && !(n->HaveCaps && n->Caps.RawDeviceOK) && !n->UsbComposite) {
         n->State = WH_NODE_NODRIVER;
         WhLog("host: node %u %S: no hosted driver\n", n->Number, n->DeviceId);
         return STATUS_NO_SUCH_DEVICE;
     }
     n->ReloadWait = FALSE;
+    if (n->HostPdo && n->HostPdo->UsbFunction) WhUsbCompositeOnline(n->HostPdo, TRUE);
     if (!hasStack(n)) {
         status = buildStack(n);
         if (!NT_SUCCESS(status)) {
+            if (n->HostPdo && n->HostPdo->UsbFunction) WhUsbCompositeOnline(n->HostPdo, FALSE);
             n->State = n->ReloadWait ? WH_NODE_NODRIVER : WH_NODE_FAILED;
             return status;
         }
@@ -1028,6 +1030,18 @@ NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST transl
     return STATUS_SUCCESS;
 }
 
+static BOOLEAN hostedComposite(WH_NODE *n)
+{
+    WH_DRIVER *bus;
+    if (n->HostPdo || n->Child || n->Function || n->LowerCount || n->UpperCount ||
+        !multiHas(n->CompatibleIds, L"USB\\COMPOSITE")) return FALSE;
+    bus = WhDriverFromObject(n->Pdo->DriverObject);
+    if (!bus) return FALSE;
+    return WhIdEqual((const WH_WCHAR *)bus->Service, (const WH_WCHAR *)L"rdcuehci") ||
+           WhIdEqual((const WH_WCHAR *)bus->Service, (const WH_WCHAR *)L"rdcuuhci") ||
+           WhIdEqual((const WH_WCHAR *)bus->Service, (const WH_WCHAR *)L"rdcuohci");
+}
+
 /* A new child of a hosted bus driver: what it is, its key, its drivers and
  * its start. */
 static void setupChild(WH_NODE *n)
@@ -1037,6 +1051,7 @@ static void setupChild(WH_NODE *n)
     WhNodeChooseDrivers(n);
     WhLog("host: node %u child of %u: %S (%S) instance %S -> %S\n", n->Number, n->Parent ? n->Parent->Number : 0,
           n->DeviceId, n->Description, n->InstanceId, n->Function ? n->Function->Service : L"no function driver");
+    if (hostedComposite(n)) n->UsbComposite = WhUsbCompositeStart(n);
     WhNodeStart(n, NULL, NULL);
 }
 
@@ -1242,6 +1257,11 @@ static void enumerate(WH_NODE *n)
     WH_NODE *c, *next;
     ULONG i, added = 0;
     if (n->State != WH_NODE_STARTED || n->Wait) return;
+    if (n->UsbComposite) {
+        for (c = n->Child; c; c = c->Sibling)
+            if (c->State == WH_NODE_ADDED) setupChild(c);
+        return;
+    }
     status = WhSendPnp(n->Pdo, IRP_MN_QUERY_DEVICE_RELATIONS, (PVOID)BusRelations, NULL, &info);
     relations = (PDEVICE_RELATIONS)info;
     if (!NT_SUCCESS(status)) {
@@ -1336,6 +1356,7 @@ ULONG WhNodeRetryNoDriver(void)
         if (!n) break;
         number = n->Number + 1;
         WhNodeChooseDrivers(n);
+        if (hostedComposite(n)) n->UsbComposite = WhUsbCompositeStart(n);
         if (NT_SUCCESS(WhNodeStart(n, NULL, NULL))) ++started;
     }
     return started;
@@ -1489,7 +1510,7 @@ NTSTATUS WhNodeRestart(ULONG number)
     if (n->Wait) { WhPnpUnlock(); return STATUS_DEVICE_BUSY; }   /* its removal is still held */
     raw = n->HostPdo ? n->HostPdo->Raw : NULL;
     translated = n->HostPdo ? n->HostPdo->Translated : NULL;
-    if (n->HostPdo && !n->HostPdo->UsbId && !raw) {
+    if (n->HostPdo && !WhPdoIsUsb(n->HostPdo) && !raw) {
         /* A PCI function whose resources were never assigned cannot start. */
         WhPnpUnlock();
         return STATUS_INVALID_DEVICE_STATE;
@@ -1513,7 +1534,11 @@ NTSTATUS WhNodeRestart(ULONG number)
         WhPnpUnlock();
         return STATUS_INVALID_DEVICE_STATE;
     }
-    if (n->State != WH_NODE_STOPPED && !hasStack(n)) WhNodeChooseDrivers(n);
+    if (n->State != WH_NODE_STOPPED && !hasStack(n)) {
+        WhNodeChooseDrivers(n);
+        if (n->UsbComposite && !n->Child)
+            n->UsbComposite = hostedComposite(n) && WhUsbCompositeStart(n);
+    }
     status = WhNodeStart(n, raw, translated);
     WhPnpRun();
     WhPnpUnlock();

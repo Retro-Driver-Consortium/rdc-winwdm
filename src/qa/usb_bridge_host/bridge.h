@@ -43,16 +43,28 @@ typedef struct {
     WH_DRIVER *Driver;
     ULONG UsbId;
     PVOID Usb;
+    struct WH_USB_COMPOSITE_FUNCTION *UsbFunction;
     PDEVICE_OBJECT Self;
     WH_NODE *Node;
     WCHAR HardwareIds[256], CompatibleIds[128], InstanceId[16], Location[64], Name[32], Link[32];
 } WH_PDO;
 struct WH_NODE {
     ULONG Number, State;
-    WH_PDO *Pdo;
+    PDEVICE_OBJECT Pdo;
+    WH_PDO *HostPdo;
+    WH_NODE *Parent, *Child, *Sibling;
     WH_DRIVER *Function;
     WCHAR DeviceId[128], HardwareIds[512], CompatibleIds[256], InstanceId[64], Location[64], Description[64], KeyPath[160];
 };
+typedef struct WH_USB_COMPOSITE_FUNCTION WH_USB_COMPOSITE_FUNCTION;
+#define WhPdoIsUsb(pdo) ((pdo)->UsbId || (pdo)->UsbFunction)
+NTSTATUS WhPnpCreateUsbPdo(WH_DRIVER *driver, ULONG extra, PDEVICE_OBJECT *out);
+BOOLEAN WhUsbCompositeStart(WH_NODE *parent);
+void WhUsbCompositeOnline(WH_PDO *pdo, BOOLEAN online);
+void WhUsbCompositeRetire(WH_PDO *pdo);
+NTSTATUS WhUsbCompositeDispatch(WH_PDO *pdo, PIRP irp);
+NTSTATUS WhCallSync(PDEVICE_OBJECT target, PIRP irp);
+
 extern PDRIVER_OBJECT WhHostDriver, WhBusDriver;
 extern WH_DRIVER *WhDrivers;
 ULONG WhWcsLen(PCWSTR string);

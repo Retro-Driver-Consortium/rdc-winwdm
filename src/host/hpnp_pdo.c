@@ -61,7 +61,7 @@ void WhNodeFromPdo(WH_PDO *pdo)
     WhCopy(n->CompatibleIds, pdo->CompatibleIds, multiBytes(pdo->CompatibleIds));
     WhWcsCopy(n->InstanceId, pdo->InstanceId, 64);
     WhWcsCopy(n->Location, pdo->Location, 64);
-    WhWcsCopy(n->Description, pdo->UsbId ? L"USB device" : L"PCI device", 64);
+    WhWcsCopy(n->Description, WhPdoIsUsb(pdo) ? L"USB device" : L"PCI device", 64);
     WhWcsCopy(n->KeyPath, pdo->InstanceId, 160);
 }
 
@@ -77,19 +77,25 @@ static NTSTATUS startStack(WH_PDO *pdo)
     return status;
 }
 
+/* USB arrivals have their own instances outside the PCI table. The PnP
+ * lock serializes both hosted-controller and WINUSB arrivals. */
+NTSTATUS WhPnpCreateUsbPdo(WH_DRIVER *driver, ULONG extra, PDEVICE_OBJECT *out)
+{
+    static ULONG nextUsbPdo = WH_MAX_PDOS;
+    return WhPnpCreatePdoObject(driver, 0, 0, 0, NULL, nextUsbPdo++, extra, out);
+}
+
 /* The WINUSB worker publishes whole-device and function PDOs. Their URBs
  * go to WhUsbInternalControl, and they have no PCI resources. */
 static NTSTATUS startUsbPdo(WH_DRIVER *driver, const UC_DEVINFO *info, ULONG generation,
                             const UC_FUNCTION_INFO *function)
 {
-    static ULONG nextUsbPdo = WH_MAX_PDOS;
     PDEVICE_OBJECT device;
     WH_PDO *pdo;
     WH_USBDEV *usb;
     NTSTATUS status;
     WhPnpLock();
-    /* USB arrivals have their own instances outside the PCI table. */
-    status = WhPnpCreatePdoObject(driver, 0, 0, 0, NULL, nextUsbPdo++, sizeof(*usb), &device);
+    status = WhPnpCreateUsbPdo(driver, sizeof(*usb), &device);
     if (!NT_SUCCESS(status)) { WhPnpUnlock(); return status; }
     pdo = device->DeviceExtension;
     usb = (WH_USBDEV *)(pdo + 1);

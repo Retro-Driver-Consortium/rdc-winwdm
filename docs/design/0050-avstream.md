@@ -84,6 +84,33 @@ Read the actual Brio descriptors and the lower stack's IDs before selecting the 
 
 Run WDM start after the lower stack succeeds, then invoke the AVStream start callback and enable successful factories. Hold the device control mutex during Start, PostStart, QueryStop, QueryRemove, QueryPower, SetPower and factory sleep and wake callbacks. Route the XP DDK's query/cancel stop and remove, surprise removal, stop, removal and power callbacks in their documented order with lower-stack forwarding and completion. Serialize transitions and keep the device alive across pending power and PnP IRPs. Quiesce scheduling before dropping state or power, cancel outstanding frame requests, let the minidriver stop and drain URBs, and disable interfaces on stop or removal. Reject new I/O during removal, finish admitted I/O once and release attachments only after callbacks and references drain. Close each open file instance from its deepest child up, including instances of unpublished factories. Wait for pending creates to roll back and for any close already in progress. Drain event registrations and pending close callbacks before calling the device Remove callback. Read restart, powered-down I/O and surprise removal separately. A host unable to notify removal of its USB PDO needs that support before this leg passes. [Device Mutex in AVStream](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/device-mutex-in-avstream).
 
+### 3.6 Composite USB functions on hosted NT (proposed)
+
+When an RDC UHCI, OHCI or EHCI device PDO reports `USB\COMPOSITE` and no
+whole-device driver or filter claims it, WDMHOST reads configuration zero and
+creates a child PDO for each IAD and each unassociated interface. The child
+keeps its original interface numbers and sees a configuration descriptor with
+only its interfaces and their alternates. Use the function ID builder from
+record 0026, section 7, and the device revision from the USB device descriptor.
+The RDC device PDO remains the transport for each child. The WINUSB bridge
+and the Windows 95 and native WDM paths keep their own enumeration.
+
+Select the physical configuration once before binding the function drivers.
+A child's configuration selection uses the parent's configuration handle and
+selects only interfaces and alternates in the child's descriptor. An
+unconfigure request leaves the physical configuration selected for siblings.
+Forward transfer IRPs, their cancellation, and USB bus interface queries to
+the physical PDO. WDMHOST removes the function stacks before removing that
+PDO, and each child keeps the referenced transport alive through retirement.
+
+The layout follows the Windows 2000 DDK's `usbdi.h` and `usb100.h`. See
+[USB interface collections](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/support-for-interface-collections),
+[USB interfaces without collections](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/enumeration-of-interfaces-not-grouped-in-collections)
+and [configuration selection](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/how-to-select-a-configuration-for-a-usb-device).
+Host tests cover IADs, unassociated interfaces, function IDs, descriptor
+views, shared configuration, routing, selection limits and removal. The
+physical Brio on NT 4.0 and NT 3.51 is the guest reading for this path.
+
 ## 4. Beside native WDM (question 557)
 
 Detect the installed `ks.sys` and each demanded name through the running loader, including systems with DirectX updates. Use module-qualified tables, exact spellings, transaction and rollback rules from records 0039 to 0042. Keep KS activation separate from the existing WDM version report. Before admitting any minidriver check the entire import set, including kernel, HAL and USBD. For example, the camera imports the cancel-safe queue functions, work items and WMI tracing. The WDM 1.20 matrix gives the cancel-safe queues on the native systems and classifies the two WMI trace names on 2000 as opt-in approximations. Use the existing WDM setting and refusal rules. Verify the tracing failure path with the camera before treating it as sufficient for capture.

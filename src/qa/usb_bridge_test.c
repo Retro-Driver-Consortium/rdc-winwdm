@@ -29,7 +29,8 @@ static PDEVICE_OBJECT discardedDevice;
 static KEVENT providerReleased;
 static BOOLEAN holdProviderCall, providerInCall;
 static const UC_FUNCTION_CLIENT *functionClient;
-static WH_NODE node, functionNodes[2];
+static WH_NODE node, functionNodes[2], compositeNodes[4], compositeParent;
+static unsigned compositeCount, compositeRetired;
 static WCHAR hardwareIds[] = L"USB\\VID_1234&PID_5678\0";
 static WH_DRIVER driver = {.HardwareIds = hardwareIds, .Service = L"usb", .CanAdd = TRUE};
 WH_DRIVER *WhDrivers = &driver;
@@ -122,6 +123,19 @@ WH_NODE *WhNodeCreate(WH_NODE *parent, PDEVICE_OBJECT device, WH_PDO *p)
 {
     WH_USBDEV *u = p->Usb;
     WH_NODE *n = &node;
+    if (p->UsbFunction) {
+        WH_NODE **link = &parent->Child;
+        assert(pnpLocked && parent == &compositeParent && !u && compositeCount < 4);
+        assert(device->StackSize == parent->Pdo->StackSize + 1);
+        n = &compositeNodes[compositeCount++];
+        memset(n, 0, sizeof(*n));
+        n->Parent = parent;
+        n->Pdo = device;
+        n->HostPdo = p;
+        while (*link) link = &(*link)->Sibling;
+        *link = n;
+        return n;
+    }
     assert(pnpLocked && !parent && p->Self == device && device->DriverObject == WhBusDriver);
     assert(p->Tag == WH_TAG_PDO && p->Index >= WH_MAX_PDOS && p->Interface == PNPBus && !p->Legacy);
     assert(!(device->Flags & DO_DEVICE_INITIALIZING) && (device->Flags & DO_POWER_PAGABLE));
@@ -147,13 +161,14 @@ WH_NODE *WhNodeCreate(WH_NODE *parent, PDEVICE_OBJECT device, WH_PDO *p)
         }
     }
     memset(n, 0, sizeof(*n));
-    n->Pdo = p;
+    n->Pdo = device;
+    n->HostPdo = p;
     return n;
 }
 
 void WhNodeChooseDrivers(WH_NODE *n)
 {
-    const WH_PDO *p = n->Pdo;
+    const WH_PDO *p = n->HostPdo;
     const WH_USBDEV *u = p->Usb;
     assert(pnpLocked && !n->Function && !memcmp(n->DeviceId, p->HardwareIds, (WhWcsLen(p->HardwareIds) + 1) * sizeof(WCHAR)));
     assert(!memcmp(n->Description, L"USB device", sizeof(L"USB device")));
@@ -174,8 +189,8 @@ void WhNodeChooseDrivers(WH_NODE *n)
 
 NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST translated)
 {
-    WH_USBDEV *u = n->Pdo->Usb;
-    assert(pnpLocked && !raw && !translated && !n->Pdo->Started);
+    WH_USBDEV *u = n->HostPdo->Usb;
+    assert(pnpLocked && !raw && !translated && !n->HostPdo->Started);
     if (u->Function.Registration) {
         ++functionStarts;
         if (!n->Function || failVideoStart) {
@@ -196,7 +211,22 @@ NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST transl
 
 void WhNodeDepart(WH_NODE *gone)
 {
-    WH_PDO *p = gone->Pdo;
+    WH_PDO *p = gone->HostPdo;
+    if (gone == &compositeParent) {
+        while (gone->Child) WhNodeDepart(gone->Child);
+        assert(compositeRetired == compositeCount);
+        IoDeleteDevice(gone->Pdo);
+        return;
+    }
+    if (p->UsbFunction) {
+        assert(pnpLocked && gone->Parent == &compositeParent && gone == compositeParent.Child);
+        assert(!compositeParent.Pdo->Deleted);
+        WhUsbCompositeOnline(p, FALSE);
+        compositeParent.Child = gone->Sibling;
+        ++compositeRetired;
+        WhUsbCompositeRetire(p);
+        return;
+    }
     assert(pnpLocked && ((WH_USBDEV *)p->Usb)->Gone);
     if (gone != &node) {
         unsigned side = gone == &functionNodes[1];
@@ -1632,6 +1662,319 @@ static void functionPaths(void)
     driver.HardwareIds = hardwareIds;
 }
 
+static const UCHAR compositeConfig[] = {
+    9, 2, 81, 0, 4, 1, 0, 0x80, 50,
+    8, 11, 0, 2, 0x0e, 1, 3, 0,
+    9, 4, 0, 0, 0, 0x0e, 1, 0, 0,
+    9, 4, 1, 0, 0, 0x0e, 2, 0, 0,
+    9, 4, 1, 1, 1, 0x0e, 2, 0, 0,
+    7, 5, 0x81, 1, 0, 4, 1,
+    8, 11, 2, 2, 1, 1, 0, 0,
+    9, 4, 2, 0, 0, 1, 1, 0, 0,
+    9, 4, 3, 0, 0, 1, 2, 0, 0,
+    4, 0x24, 2, 0xaa
+};
+static const UCHAR ungroupedConfig[] = {
+    9, 2, 27, 0, 2, 1, 0, 0x80, 50,
+    9, 4, 3, 0, 0, 0x0e, 1, 3, 0,
+    9, 4, 7, 0, 0, 1, 2, 4, 0
+};
+static const UCHAR *lowerConfig;
+static unsigned lowerReads, lowerSelects, lowerAlternates, lowerFrames, lowerQueries, lowerControls;
+static BOOLEAN lowerFailConfiguration;
+static PIRP lowerTransfer;
+static char physicalHandle, physicalPipe;
+
+NTSTATUS WhCallSync(PDEVICE_OBJECT target, PIRP irp)
+{
+    NTSTATUS status = IoCallDriver(target, irp);
+    assert(status != STATUS_PENDING && irp->Completed == 1);
+    return irp->IoStatus.Status;
+}
+
+static VOID cancelCompositeTransfer(PDEVICE_OBJECT device, PIRP irp)
+{
+    (void)device;                     /* the host harness passes NULL here */
+    assert(IoGetCurrentIrpStackLocation(irp)->DeviceObject == compositeParent.Pdo && irp == lowerTransfer);
+    lowerTransfer = NULL;
+    IoReleaseCancelSpinLock(irp->CancelIrql);
+    irp->IoStatus.Status = STATUS_CANCELLED;
+    IoCompleteRequest(irp, IO_NO_INCREMENT);
+}
+
+static NTSTATUS lowerCompositeDispatch(PDEVICE_OBJECT device, PIRP irp)
+{
+    static const USB_DEVICE_DESCRIPTOR desc = {
+        18, USB_DEVICE_DESCRIPTOR_TYPE, 0x200, 0xef, 2, 1, 64, 0x046d, 0x094c, 0x0123, 0, 0, 0, 1
+    };
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    PURB urb = stack->Parameters.Others.Argument1;
+    NTSTATUS status = STATUS_SUCCESS;
+    assert(device == compositeParent.Pdo && !device->Deleted);
+    if (stack->MajorFunction == IRP_MJ_PNP) {
+        assert(stack->MinorFunction == IRP_MN_QUERY_INTERFACE);
+        ++lowerQueries;
+    } else {
+        assert(stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_INTERNAL_USB_SUBMIT_URB);
+        switch (urb->UrbHeader.Function) {
+        case URB_FUNCTION_GET_DESCRIPTOR_FROM_DEVICE: {
+            struct _URB_CONTROL_DESCRIPTOR_REQUEST *r = &urb->UrbControlDescriptorRequest;
+            ++lowerReads;
+            if (r->DescriptorType == USB_DEVICE_DESCRIPTOR_TYPE) {
+                assert(r->TransferBufferLength == sizeof(desc));
+                memcpy(r->TransferBuffer, &desc, sizeof(desc));
+            } else {
+                assert(r->DescriptorType == USB_CONFIGURATION_DESCRIPTOR_TYPE);
+                assert(r->TransferBufferLength == 9 || r->TransferBufferLength == lowerConfig[2]);
+                memcpy(r->TransferBuffer, lowerConfig, r->TransferBufferLength);
+            }
+            break;
+        }
+        case URB_FUNCTION_SELECT_CONFIGURATION: {
+            struct _URB_SELECT_CONFIGURATION *r = &urb->UrbSelectConfiguration;
+            const UCHAR *d = (const UCHAR *)r->ConfigurationDescriptor;
+            assert(++lowerSelects == 1 && d[4] == lowerConfig[4]);
+            assert(!memcmp(d, lowerConfig, lowerConfig[2]));
+            if (lowerFailConfiguration) status = STATUS_UNSUCCESSFUL;
+            else r->ConfigurationHandle = &physicalHandle;
+            break;
+        }
+        case URB_FUNCTION_SELECT_INTERFACE: {
+            struct _URB_SELECT_INTERFACE *r = &urb->UrbSelectInterface;
+            assert(r->ConfigurationHandle == &physicalHandle && KeGetCurrentIrql() == PASSIVE_LEVEL);
+            ++lowerAlternates;
+            if (r->Interface.AlternateSetting) {
+                assert(r->Interface.InterfaceNumber == 1 && r->Interface.NumberOfPipes == 1);
+                r->Interface.Pipes[0].PipeHandle = &physicalPipe;
+            }
+            break;
+        }
+        case URB_FUNCTION_CLASS_INTERFACE:
+            assert((UCHAR)urb->UrbControlVendorClassRequest.Index == 1);
+            ++lowerControls;
+            break;
+        case URB_FUNCTION_GET_CURRENT_FRAME_NUMBER:
+            ++lowerFrames;
+            urb->UrbGetCurrentFrameNumber.FrameNumber = 1234;
+            break;
+        case URB_FUNCTION_ISOCH_TRANSFER:
+            assert(urb->UrbIsochronousTransfer.PipeHandle == &physicalPipe && !lowerTransfer);
+            lowerTransfer = irp;
+            IoSetCancelRoutine(irp, cancelCompositeTransfer);
+            IoMarkIrpPending(irp);
+            return STATUS_PENDING;
+        default:
+            assert(!"unexpected URB forwarded");
+        }
+        urb->UrbHeader.Status = NT_SUCCESS(status) ? USBD_STATUS_SUCCESS : USBD_STATUS_REQUEST_FAILED;
+    }
+    irp->IoStatus.Status = status;
+    IoCompleteRequest(irp, IO_NO_INCREMENT);
+    return status;
+}
+
+static NTSTATUS NTAPI dispatchComposite(PDEVICE_OBJECT device, PIRP irp)
+{
+    return WhUsbCompositeDispatch(device->DeviceExtension, irp);
+}
+
+static PIRP compositeSubmit(PDEVICE_OBJECT device, PURB urb, NTSTATUS status)
+{
+    PIRP irp = K_NewIrp();
+    PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
+    if (urb) {
+        stack->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
+        stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_INTERNAL_USB_SUBMIT_URB;
+        stack->Parameters.Others.Argument1 = urb;
+    } else {
+        stack->MajorFunction = IRP_MJ_PNP;
+        stack->MinorFunction = IRP_MN_QUERY_INTERFACE;
+    }
+    assert(IoCallDriver(device, irp) == status);
+    return irp;
+}
+
+static void startComposite(const UCHAR *config, BOOLEAN expected)
+{
+    static DRIVER_OBJECT lower;
+    memset(&compositeParent, 0, sizeof(compositeParent));
+    compositeParent.Pdo = K_NewPdo(&lower);
+    compositeParent.Pdo->StackSize = 1;
+    lower.MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = lowerCompositeDispatch;
+    lower.MajorFunction[IRP_MJ_PNP] = lowerCompositeDispatch;
+    busDriver.MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = dispatchComposite;
+    busDriver.MajorFunction[IRP_MJ_PNP] = dispatchComposite;
+    lowerConfig = config;
+    lowerReads = lowerSelects = lowerAlternates = lowerFrames = lowerQueries = lowerControls = 0;
+    compositeCount = compositeRetired = 0;
+    WhPnpLock();
+    assert(WhUsbCompositeStart(&compositeParent) == expected);
+    WhPnpUnlock();
+    assert(lowerReads == 3);
+}
+
+static void departComposite(void)
+{
+    unsigned i;
+    WhPnpLock();
+    WhNodeDepart(&compositeParent);
+    WhPnpUnlock();
+    assert(!compositeParent.Child && compositeRetired == compositeCount);
+    K_Settle();
+    for (i = 0; i < compositeCount; ++i) assert(compositeNodes[i].Pdo->Deleted);
+    assert(!AvsReferences);
+}
+
+static void compositePaths(void)
+{
+    static const WCHAR videoIds[] = L"USB\\VID_046D&PID_094C&REV_0123&MI_00\0USB\\VID_046D&PID_094C&MI_00\0";
+    static const WCHAR videoClass[] = L"USB\\Class_0E&SubClass_01&Prot_03\0USB\\Class_0E&SubClass_01\0USB\\Class_0E\0";
+    static const WCHAR audioIds[] = L"USB\\VID_046D&PID_094C&REV_0123&MI_02\0USB\\VID_046D&PID_094C&MI_02\0";
+    static const WCHAR audioClass[] = L"USB\\Class_01&SubClass_01&Prot_00\0USB\\Class_01&SubClass_01\0USB\\Class_01\0";
+    static const WCHAR sparseId[] = L"USB\\VID_046D&PID_094C&REV_0123&MI_07\0USB\\VID_046D&PID_094C&MI_07\0";
+    static const WCHAR sparseClass[] = L"USB\\Class_01&SubClass_02&Prot_04\0USB\\Class_01&SubClass_02\0USB\\Class_01\0";
+    const ULONG infoHeader = FIELD_OFFSET(USBD_INTERFACE_INFORMATION, Pipes);
+    WH_PDO *video, *audio;
+    USB_CONFIGURATION_DESCRIPTOR *view;
+    UCHAR bytes[sizeof(compositeConfig)], malformed[sizeof(compositeConfig)];
+    struct _URB_SELECT_CONFIGURATION *sc;
+    struct _URB_SELECT_INTERFACE *si;
+    PUSBD_INTERFACE_INFORMATION next;
+    USBD_CONFIGURATION_HANDLE videoConfig;
+    struct _URB_CONTROL_DESCRIPTOR_REQUEST *dr;
+    PIRP pending;
+    KIRQL old;
+    URB urb;
+
+    assert(sizeof(compositeConfig) == compositeConfig[2] && sizeof(ungroupedConfig) == ungroupedConfig[2]);
+    startComposite(compositeConfig, TRUE);
+    assert(compositeCount == 2 && lowerSelects == 1 && AvsReferences == 2);
+    video = compositeNodes[0].HostPdo;
+    audio = compositeNodes[1].HostPdo;
+    assert(!memcmp(video->HardwareIds, videoIds, sizeof(videoIds)));
+    assert(!memcmp(video->CompatibleIds, videoClass, sizeof(videoClass)));
+    assert(!memcmp(audio->HardwareIds, audioIds, sizeof(audioIds)));
+    assert(!memcmp(audio->CompatibleIds, audioClass, sizeof(audioClass)));
+    WhUsbCompositeOnline(video, TRUE);
+    WhUsbCompositeOnline(audio, TRUE);
+
+    memset(&urb, 0, sizeof(urb));
+    dr = &urb.UrbControlDescriptorRequest;
+    dr->Hdr.Length = sizeof(*dr);
+    dr->Hdr.Function = URB_FUNCTION_GET_DESCRIPTOR_FROM_DEVICE;
+    dr->DescriptorType = USB_CONFIGURATION_DESCRIPTOR_TYPE;
+    dr->TransferBuffer = bytes;
+    dr->TransferBufferLength = 9;
+    expect(compositeSubmit(video->Self, &urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    view = (PVOID)bytes;
+    assert(view->wTotalLength == 51 && view->bNumInterfaces == 2 && dr->TransferBufferLength == 9);
+    dr->TransferBufferLength = sizeof(bytes);
+    expect(compositeSubmit(video->Self, &urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(dr->TransferBufferLength == 51 && !memcmp(bytes + 9, compositeConfig + 9, 42));
+    dr->TransferBufferLength = sizeof(bytes);
+    expect(compositeSubmit(audio->Self, &urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(dr->TransferBufferLength == 39 && !memcmp(bytes + 9, compositeConfig + 51, 30) && lowerReads == 3);
+
+    memset(&urb, 0, sizeof(urb));
+    sc = &urb.UrbSelectConfiguration;
+    sc->Hdr.Function = URB_FUNCTION_SELECT_CONFIGURATION;
+    sc->Hdr.Length = FIELD_OFFSET(struct _URB_SELECT_CONFIGURATION, Interface) + 2 * infoHeader;
+    sc->ConfigurationDescriptor = view;
+    sc->Interface.Length = (USHORT)infoHeader;
+    next = (PVOID)((PUCHAR)&sc->Interface + infoHeader);
+    next->Length = (USHORT)infoHeader;
+    next->InterfaceNumber = 2;
+    expect(compositeSubmit(video->Self, &urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+    assert(!sc->ConfigurationHandle && !lowerAlternates && lowerSelects == 1);
+    next->InterfaceNumber = 1;
+    expect(compositeSubmit(video->Self, &urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(sc->ConfigurationHandle && sc->ConfigurationHandle != &physicalHandle && lowerAlternates == 2);
+    videoConfig = sc->ConfigurationHandle;
+    sc->Interface.InterfaceNumber = 2;
+    next->InterfaceNumber = 3;
+    expect(compositeSubmit(audio->Self, &urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(sc->ConfigurationHandle && sc->ConfigurationHandle != videoConfig && lowerAlternates == 4);
+    sc->ConfigurationDescriptor = NULL;
+    sc->Hdr.Length = FIELD_OFFSET(struct _URB_SELECT_CONFIGURATION, Interface);
+    expect(compositeSubmit(audio->Self, &urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(!sc->ConfigurationHandle && lowerSelects == 1 && lowerAlternates == 4);
+
+    memset(&urb, 0, sizeof(urb));
+    si = &urb.UrbSelectInterface;
+    si->Hdr.Length = sizeof(*si);
+    si->Hdr.Function = URB_FUNCTION_SELECT_INTERFACE;
+    si->ConfigurationHandle = videoConfig;
+    si->Interface.Length = sizeof(si->Interface);
+    si->Interface.InterfaceNumber = 2;
+    expect(compositeSubmit(video->Self, &urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+    si->Interface.InterfaceNumber = 1;
+    si->Interface.AlternateSetting = 2;
+    expect(compositeSubmit(video->Self, &urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+    si->Interface.AlternateSetting = 1;
+    si->Interface.NumberOfPipes = 1;
+    expect(compositeSubmit(audio->Self, &urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+    assert(lowerAlternates == 4);
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    pending = compositeSubmit(video->Self, &urb, STATUS_PENDING);
+    KeLowerIrql(old);
+    K_Settle();
+    expect(pending, STATUS_SUCCESS);
+    assert(si->ConfigurationHandle == videoConfig && si->Interface.Pipes[0].PipeHandle == &physicalPipe);
+    assert(lowerAlternates == 5 && lowerSelects == 1);
+
+    memset(&urb, 0, sizeof(urb));
+    urb.UrbControlVendorClassRequest.Hdr.Length = sizeof(urb.UrbControlVendorClassRequest);
+    urb.UrbHeader.Function = URB_FUNCTION_CLASS_INTERFACE;
+    urb.UrbControlVendorClassRequest.Index = 0x301;  /* UVC entity ID in the high byte */
+    expect(compositeSubmit(video->Self, &urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    expect(compositeSubmit(audio->Self, &urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+    assert(lowerControls == 1);
+    memset(&urb, 0, sizeof(urb));
+    urb.UrbControlTransfer.Hdr.Length = sizeof(urb.UrbControlTransfer);
+    urb.UrbHeader.Function = URB_FUNCTION_CONTROL_TRANSFER;
+    urb.UrbControlTransfer.SetupPacket[1] = USB_REQUEST_SET_CONFIGURATION;
+    expect(compositeSubmit(video->Self, &urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+    expect(compositeSubmit(video->Self, NULL, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(lowerQueries == 1);
+    memset(&urb, 0, sizeof(urb));
+    urb.UrbIsochronousTransfer.Hdr.Length = sizeof(urb.UrbIsochronousTransfer);
+    urb.UrbHeader.Function = URB_FUNCTION_ISOCH_TRANSFER;
+    urb.UrbIsochronousTransfer.PipeHandle = &physicalPipe;
+    pending = compositeSubmit(video->Self, &urb, STATUS_PENDING);
+    assert(pending == lowerTransfer);
+    K_CancelIrp(pending);
+    expect(pending, STATUS_CANCELLED);
+    assert(!lowerTransfer);
+
+    memset(&urb, 0, sizeof(urb));
+    urb.UrbGetCurrentFrameNumber.Hdr.Length = sizeof(urb.UrbGetCurrentFrameNumber);
+    urb.UrbHeader.Function = URB_FUNCTION_GET_CURRENT_FRAME_NUMBER;
+    expect(compositeSubmit(audio->Self, &urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(lowerFrames == 1 && urb.UrbGetCurrentFrameNumber.FrameNumber == 1234);
+    departComposite();
+    /* During retirement a late dispatch must fail before it reaches the physical PDO. */
+    expect(compositeSubmit(video->Self, &urb, STATUS_DEVICE_NOT_CONNECTED), STATUS_DEVICE_NOT_CONNECTED);
+    assert(lowerFrames == 1);
+
+    startComposite(ungroupedConfig, TRUE);
+    assert(compositeCount == 2 && lowerSelects == 1);
+    assert(compositeNodes[0].HostPdo->Function == 3);
+    assert(!memcmp(compositeNodes[1].HostPdo->HardwareIds, sparseId, sizeof(sparseId)));
+    assert(!memcmp(compositeNodes[1].HostPdo->CompatibleIds, sparseClass, sizeof(sparseClass)));
+    departComposite();
+
+    memcpy(malformed, compositeConfig, sizeof(malformed));
+    malformed[53] = 1;                /* Overlapping IADs */
+    startComposite(malformed, FALSE);
+    assert(!compositeCount && !lowerSelects);
+    departComposite();
+
+    lowerFailConfiguration = TRUE;
+    startComposite(compositeConfig, FALSE);
+    assert(compositeCount == 2 && compositeRetired == 2 && !compositeParent.Child && lowerSelects == 1);
+    departComposite();
+}
+
 int main(void)
 {
     USBD_PIPE_HANDLE pipe;
@@ -1683,9 +2026,10 @@ int main(void)
     WhUsbBridgeStop(FALSE);
     negotiation();
     functionPaths();
+    compositePaths();
     assert(!K_PoolLive() && !K_Violations && !K_SpinLocksHeld() && linksCreated == linkDeletes);
     K_FreeDevices();
     K_Shutdown();
-    puts("usb_bridge_test: legacy and function routing, selection, iso, bus queries and recovery passed");
+    puts("usb_bridge_test: legacy and function routing, composite USB, selection, iso, bus queries and recovery passed");
     return 0;
 }
