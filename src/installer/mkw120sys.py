@@ -594,6 +594,25 @@ def synthetic_image(names):
     return bytes(head) + bytes(section)
 
 
+def synthetic_data_export():
+    """A PE32 export of a read-only cell, with a separate code section."""
+    data = bytearray(synthetic_image([DATA_EXPORT]))
+    opt, raw, va = 0x58, 0x200, 0x1000
+    struct.pack_into("<H", data, 0x46, 2)
+    struct.pack_into("<I", data, opt + 100, 0x80)
+    struct.pack_into("<I", data, opt + 224 + 36, 0x40000040)
+    struct.pack_into("<II", data, raw + 20, 1, 1)
+    struct.pack_into("<I", data, raw + 28, va + 0x80)
+    struct.pack_into("<I", data, raw + 36, va + 0x84)
+    struct.pack_into("<I", data, raw + 0x80, va + 0x88)
+    struct.pack_into("<I", data, raw + 0x88, 0x7fffffff)
+    code_section = opt + 224 + 40
+    struct.pack_into("<IIII", data, code_section + 8, 0x200, 0x2000, 0x200, len(data))
+    struct.pack_into("<I", data, code_section + 36, 0x60000020)
+    data.extend(struct.pack("<I", 0x7fffffff) + bytes(0x1fc))
+    return data
+
+
 def synthetic_imports():
     """An unbound PE32 image with two descriptors and two IAT ranges."""
     data = bytearray(synthetic_image(["A"]))
@@ -747,16 +766,8 @@ def selftest():
         names = [n for n, r in exported_rows(rows)] + [LEVEL]
         if not _refused(binding_sets, rows, [n for n in names if n != "IoApprox"]):
             return "took a set name not exported"
-    # The tracked native.csv: the export set holds every name the VxD's
-    # list generator (installer/wkw120list.py, read here without its further
-    # entries) registers from WKW120.SYS on the 98 family, the option names
-    # and the level entry among them, and the whole set is the 126 names of
-    # native.csv (each exact, partial or approximated on some family) and the
-    # level name (record 0042, sections 4.2 and 4.3); the 2000 stub's
-    # override names native.csv does not carry come on top. No system is
-    # complete but 2000: the held names keep the 98 family's sets open, and on
-    # 2000 the section 4.4 forms and the approximations bind every absent
-    # name.
+    # Use the same list inputs as the VxD build, including further entries.
+    # The Windows 2000 binding sets still describe the routine inventory.
     tracked = read_native(NATIVE)
     tracked_common = read_common(COMMON)
     exported = [n for n, r in exported_rows(tracked)] + [LEVEL]
@@ -769,11 +780,15 @@ def selftest():
         return "an override name is in the 98-family list"
     if set(wkw120list.WAIT_READING) != HELD98:
         return "the held names differ from installer/wkw120list.py's"
-    names98 = [e["name"] for e in wkw120list.names(NATIVE, None)]
+    entries98 = [e for e in wkw120list.names() if e["library"].upper() == "WKW120.SYS"]
+    data_entries = [e for e in entries98 if e["name"] == DATA_EXPORT]
+    if len(data_entries) != 1 or data_entries[0]["module"] != "ntoskrnl.exe":
+        return "the 98-family list lacks the kernel data export"
+    names98 = {e["name"] for e in entries98}
+    if len(names98) != 127 or len(entries98) != len(names98):
+        return "the 98-family supplement list does not have 127 distinct names"
     if len(exported) != 127:
-        return "the export set is %d names, not 127" % len(exported)
-    if len(names98) != 126 or any(n not in exported for n in names98):
-        return "the 98-family names are not all exported"
+        return "the routine set is %d names, not 127" % len(exported)
     sets = binding_sets(tracked, exported)
     if any(sets[s][2] for s in SYSTEMS[:3]):
         return "a 98-family system marked complete while a held name is absent there"
@@ -811,8 +826,30 @@ def selftest():
             if error in str(failure):
                 continue
         return "boot import check did not identify " + error
+    data_image = synthetic_data_export()
+    check_data_export(data_image)
+    for offset, word, error in (
+        (0x280, 0x2000, "invalid contents or section"),
+        (0x280, 0x1040, "forwarded data export"),
+        (0x288, 0, "invalid contents or section"),
+        (0x58 + 224 + 36, 0xC0000040, "invalid contents or section"),
+        (0x58 + 224 + 36, 0x42000040, "invalid contents or section"),
+    ):
+        changed = bytearray(data_image)
+        struct.pack_into("<I", changed, offset, word)
+        try:
+            check_data_export(changed)
+        except GenError as failure:
+            if error in str(failure):
+                continue
+        return "data export check did not identify " + error
+
     with tempfile.TemporaryDirectory() as t:
         _, count = gen(tracked, tracked_common, t)
+        with open(os.path.join(t, "wkw120-exports.txt"), encoding="ascii") as f:
+            missing = names98 - set(f.read().splitlines())
+        if missing:
+            return "98-family bindings missing from the export list: " + ", ".join(sorted(missing))
         if count != 397:
             return "boot import set is %d pairs, wanted 397" % count
         for module, expected in (("ntoskrnl", 360), ("hal", 37)):

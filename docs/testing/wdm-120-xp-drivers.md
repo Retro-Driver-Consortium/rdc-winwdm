@@ -338,6 +338,9 @@ completed with the same supplement build.
 
 ### Data import and class spelling
 
+The [XP driver compatibility surface](wdm-120-surface/xp-driver-compat.csv)
+records these two imports separately from the XP routine inventory.
+
 The data-export build (design record 0041, section 4.8) has
 `WKW120.SYS` SHA-256
 `8273a22d3092cbacf64cbf35cc04c2950292a0b659827e7ffbb82df36b6ed8c`

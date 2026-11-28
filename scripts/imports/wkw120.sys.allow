@@ -1,6 +1,6 @@
 # wkw120.sys.allow: the imports of src/build/W120/WKW120.SYS, the WDM 1.20 export library (design record 0041, section 3; scripts/check-imports.py; the format in README.md here).
 # The boot imports from src/kernel/wkw120.common (design record 0041, section 3.1).
-# Whether the systems it runs on export each name is not read by this check (README.md here).
+# systems: w98fe w98se me w2k-rtm w2k-sp1 w2k-sp3 w2k-sp4
 
 hal.dll!ExAcquireFastMutex
 hal.dll!ExReleaseFastMutex

@@ -260,6 +260,8 @@ static void resetUsbd(void)
 
 static void usbdTests(void)
 {
+    char longDir[249];
+
     usbdTest = 1;
     resetUsbd();
     usbdResident = usbdUndecorated = 1;
@@ -269,6 +271,20 @@ static void usbdTests(void)
     resetUsbd();
     wkAddUsbdAlias(1);
     CHECK(loadExs == 2 && frees == 0 && usbdAdds == 0 && loads == 0);
+
+    resetUsbd();
+    usbdSystem = 3;
+    usbdDecorated = 1;
+    wkAddUsbdAlias(0);
+    CHECK(loadExs == 2 && loads == 1 && frees == 0 && usbdAdds == 1);
+    CHECK(usbdAddress == &decoratedRoutine && wkUsbdTable == 5);
+
+    resetUsbd();
+    memset(longDir, 'A', sizeof(longDir) - 1);
+    longDir[sizeof(longDir) - 1] = 0;
+    fresh(longDir);
+    wkAddUsbdAlias(0);
+    CHECK(loadExs == 0 && loads == 0 && frees == 0 && usbdAdds == 0);
 
     resetUsbd();
     usbdDrivers = 1;
@@ -364,6 +380,7 @@ int main(void)
         "the directory's backslash, KEEP_INIT as the last argument, a detector refused as absent, nothing\n"
         "loaded when the Windows directory is unknown, empty or too long, the option read (1 on, absent,\n"
         "wrong type, wrong size and off), the mark found giving 0 and deleted at Kernel32_Initialized, the mark\n"
-        "written and flushed giving 1, a write or flush failing giving 0, and the deletion and its flush.\n", checks);
+        "written and flushed giving 1, a write or flush failing giving 0, the deletion and its flush,\n"
+        "and the USBD alias and fallback paths.\n", checks);
     return 0;
 }

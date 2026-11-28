@@ -32,7 +32,7 @@ Each fact still owed to a guest is named with the name that waits on it. The boo
 The catalogs of section 2 list 401 pairs all seven systems have, under `ntoskrnl.exe` (364) and `hal.dll` (37). The boot import set is the subset in section 3.1. The catalog check in `native_surface.py table` requires every `Over` name among the 401 common pairs. The catalog-free `verify` check compares the tracked `Over` values to the kinds table. The image generator `mkw120sys.py` requires the supplied rows' dependencies in the reduced boot set, 43 names in all. The calling conventions are the XP header's on all four, and the semantics the table relies on are those of names the four share. So one import set and one ABI serve the four, the condition record 0039, question 423, put on one image.
 
 - **The pointer 0039 left open.** On 2000 the supplement's `MmGetSystemRoutineAddress` calls the system's through a private pointer (0039, section 3.4), a name the 98 family lacks, so it cannot be a static import of one image. The stub, which imports `MmGetSystemRoutineAddress` itself (its own list is 2000's), gives it to the supplement by a second private export, `VOID __stdcall WkW120SetSystemLookup(PVOID)`, called before `WkW120Initialize`; it is in no table list (section 7) and never registered. On the 98 family no one calls it, and the supplement answers from its own tables.
-- **The import set includes names used only for lookup:** 0039, section 3.4, answers `MmGetSystemRoutineAddress` on the 98 family first from the system's names the supplement imports, so each common pair imported is a pair the lookup can answer. The allow list `scripts/imports/wkw120.sys.allow` holds the linked image to the boot import names. It has no per-system export check. The common catalog calculation uses `wdm9x.csv` on the 98 side and the tracked Windows 2000 catalogs. Question 509 narrows question 497's original import set to the boot subset.
+- **The import set includes names used only for lookup:** 0039, section 3.4, answers `MmGetSystemRoutineAddress` on the 98 family first from the system's names the supplement imports, so each common pair imported is a pair the lookup can answer. The allow list `scripts/imports/wkw120.sys.allow` holds the linked image to the boot import names. Its `# systems:` line checks every pair against all seven module-qualified catalogs, as decided in question 426. The 98-family catalogs are projections of the same `wdm9x.csv` used in the common catalog calculation, and the Windows 2000 catalogs are read from the corresponding exports (see `scripts/imports/systems/README.md`). Question 509 narrows question 497's original import set to the boot subset.
 - **Names some systems have.** A name the running system has but outside the boot import set (on Millennium Edition `IoAllocateWorkItem`, for one) answers NULL at run time though a static import of it binds: 0039's stated limit, which is why the table has `MmGetSystemRoutineAddress` partial. The detector images (section 6) bind each listed name the system has; the VxD could read each bound address from the detector's own import table before freeing it and give the supplement a third table, of the listed names present (question 498, (b)). That would make the lookup answer every listed name the system has: the listed names are the supplied ones (section 7), so a 1.20 name supplied on no 98-family system, `PoRegisterSystemState` and `PoUnregisterSystemState` among them, has no detector and would still answer NULL. Writing `PoSetSystemState` over the system's pair on Second Edition and Millennium Edition (section 4.5) would further need two lookup-only entries, detectors of the pair that are never registered, and their tests; (b) as question 498 words it includes them.
 
 ### 3.1 Common imports available at Device_Init
@@ -178,8 +178,12 @@ supplement to that value. Export its address as PE data and register the address
 under `ntoskrnl.exe` only when the detector reports the native name
 absent. Preserve Windows 2000's native binding and the 2000 stub's
 existing binding sets. This is a supplemental import outside the XP
-WDK routine inventory. Record it separately in the surface list and
-append its detector after the existing detectors.
+WDK routine inventory and recorded separately in
+[the XP driver compatibility surface](../testing/wdm-120-surface/xp-driver-compat.csv).
+Its detector follows the existing numbered detectors. As a default
+binding in the kernel table it participates in the opted-in
+completeness check. An unreadable detector or a missing binding keeps
+the supplement from publishing its 1.20 level answer.
 
 The host check reads the generated export declaration and the
 linked export RVA to distinguish a data cell from a code thunk or
