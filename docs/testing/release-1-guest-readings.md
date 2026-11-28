@@ -311,12 +311,15 @@ text-mode display. The separate retail control,
 
 The OSR2 normal-suspend row reads as Windows 95 behaviour in this
 QEMU configuration ([issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md)).
-WINWDM's guest evidence for record 0038 comes from standby and resume
-in `rel1r-3.5r-osr2-suspend-r2` and `rel1r-3.5r-osr2-suspend-r4`
-(`CONFIG_APM 0/4/6`), veto in `rel1r-3.5r-osr2-veto-r2`
-(`CONFIG_APM 0` returned `18`), and critical resume in
-`rel1r-3.5r-osr2-critical-r2` (`CONFIG_APM 8` with nothing asleep).
-The normal-suspend callbacks (1, 5 and 7) remain unread in a guest.
+For the APM part of record 0038, WINWDM's guest evidence covers
+standby and resume (`CONFIG_APM 0/4/6`) in
+`rel1r-3.5r-osr2-suspend-r2` and `rel1r-3.5r-osr2-suspend-r4`,
+veto (`CONFIG_APM 0` returned `18`) in `rel1r-3.5r-osr2-veto-r2`,
+and critical resume (`CONFIG_APM 8` with nothing asleep) in
+`rel1r-3.5r-osr2-critical-r2`.
+The normal-suspend callbacks remain unread in a guest:
+`TEST_SUSPEND` (1), `TEST_SUSPEND_FAILED` (3),
+`TEST_SUSPEND_SUCCEEDED` (5) and `RESUME_SUSPEND` (7).
 The [record 0038 host tests](windows-95-sleep-and-shutdown.md)
 exercised the S3 translation with a CONFIGMG stand-in.
 

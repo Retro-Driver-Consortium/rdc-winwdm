@@ -7,11 +7,15 @@ Task 3.5-R records the OSR2 normal-suspend row as an observed Windows 95 stall.
 
 ## On what
 
-Windows 95 OSR2 on QEMU with emulated VGA and the APM test BIOS.
-The single bare OSR2 control, `rel1r-3.5r-osr2-bare-r1`, ran
-without WINWDM installed and without the WKCMPOW test stacks.
-The hosted comparison, `rel1r-3.5r-osr2-suspend-r4`, used the
-same APM ROM with the WINWDM CONFIGMG trace build and two test stacks.
+The two Windows 95 OSR2 runs used QEMU's `qemu-system-i386` with
+`-machine pc,usb=off -cpu pentium -m 64 -vga std -rtc base=localtime -net none -icount shift=2`,
+an IDE boot disk and the `APM.ROM` test BIOS. The single bare control,
+`rel1r-3.5r-osr2-bare-r1`, ran without WINWDM installed and without the
+WKCMPOW test stacks. The hosted comparison, `rel1r-3.5r-osr2-suspend-r4`,
+used the same APM ROM with the WINWDM CONFIGMG trace build and
+`pci-testdev` devices at slots 5 and 6 for its two test stacks.
+A separate Windows 95 retail control, `rel1r-3.5r-rtm-bare-r1`,
+also ran without WINWDM.
 
 ## What was observed
 
@@ -29,6 +33,8 @@ WINWDM. Both legs' `run-final.png` show the garbled text-mode
 display with `CON`, `AUX` and `PRN` visible. The bare control
 places the stall in Windows 95's normal suspend path in this
 configuration. The precise point inside Windows is undetermined.
+The retail control's queue log also reports reaching BIOS state 1
+on standby and timing out waiting for BIOS state 2 on normal suspend.
 
 The [3.5-R guest readings](../testing/release-1-guest-readings.md#35-r---windows-95-apm-and-shutdown)
 identify the hosted standby, veto and critical-resume evidence
