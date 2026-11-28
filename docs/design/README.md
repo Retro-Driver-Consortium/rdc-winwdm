@@ -61,3 +61,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0049](0049-hosted-winmm-wave-and-midi.md) | WinMM wave and MIDI over hosted KS filters | proposed | 5.4 |
 | [0050](0050-avstream.md) | AVStream for XP capture minidrivers | proposed | 5.5 |
 | [0051](0051-vmm-device-filters.md) | Windows 95 hosted WDM device filters | proposed | 3.3-R |
+| [0052](0052-dispatcher-zeroed-objects.md) | Dispatcher objects in zeroed memory | proposed | 3.3-R |

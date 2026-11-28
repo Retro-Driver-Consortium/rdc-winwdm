@@ -24,10 +24,15 @@ each fault the return address in the fifth word of the recorded stack, at
 byte offset 0x10 from ESP, is `WkCodeStart + 0x6b43`.
 It follows the call at 0x6b3e from `signalObject` to `trySatisfy` in
 `src/kernel/vxd_sched.c`. The argument on that stack is 0x04f00016
-(retail) or 0x08cc0016 (OSR2), an invalid pointer to a waiting thread.
-The saved stack does not reach the caller that signalled the dispatcher
-object. The corruption's origin and whether it is in WINWDM, the
-controller driver or the function driver remain to be read.
+(retail) or 0x08cc0016 (OSR2), a word of the real-mode vector table: the
+wait list of the signalled object had both links NULL, so the wake read
+address 0 as a wait block (the r8 legs, with a diagnostic image, logged the
+object: header 0 1 0 0, entry words equal to that table). The object is an
+event in zeroed memory that ftserial.sys never initialised; which one is not
+identified. Design record 0052 makes WINWDM tolerate it; that change is
+host-tested only, and no guest has read it (3.3-R stays open). The logs
+cited are under `runs/box/` of the readings machine and are not in this
+repository.
 
 For the next reading WINWDM logs up to sixteen words from the fault
 stack, within the current page and the stack top when known. Use

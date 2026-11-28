@@ -379,25 +379,35 @@ static BOOLEAN trySatisfy(WK_THREAD *thread)
     return FALSE;
 }
 
-/* After an object became signalled: wake whom it satisfies, in order. */
-/* A dispatcher object the driver never initialised: a Windows 98 driver
- * (ftserial.sys) sets an event that lies in zeroed memory, which that
- * system's kernel takes as an object without waiters. Its wait list is
- * empty: the list is made at the first use (a zeroed header is a
- * notification event, as KeInitializeEvent would make). */
+/* A dispatcher object whose wait list has no head at all, both links NULL:
+ * an event in memory that was zeroed and never initialised (ftserial.sys
+ * sets one). Design record 0052: such an object is taken as one without
+ * waiters and its list is made at its first signal or wait; its Type 0 is
+ * taken as a notification event. A list with one link NULL, or a link that
+ * is none of a wait block's, is not repaired (signalObject stops there). */
 static VOID ensureList(DISPATCHER_HEADER *object)
 {
-    if (!object->WaitListHead.Flink || !object->WaitListHead.Blink)
+    if (!object->WaitListHead.Flink && !object->WaitListHead.Blink)
         listInit(&object->WaitListHead);
 }
 
+/* After an object became signalled: wake whom it satisfies, in order. */
 static VOID signalObject(DISPATCHER_HEADER *object)
 {
     PLIST_ENTRY entry;
     ensureList(object);
     entry = object->WaitListHead.Flink;
+    if (!entry) {
+        WkPlatDebug("WINWDM: a wait list has one link only" "\r\n");
+        return;
+    }
     while (entry != &object->WaitListHead && object->SignalState > 0) {
         WK_WAIT_BLOCK *block = CONTAINER(entry, WK_WAIT_BLOCK, Entry);
+        if (block->Object != object) {
+            /* Not a wait block of this object: nothing is woken from it. */
+            WkPlatDebug("WINWDM: a wait list holds no wait block of its object\r\n");
+            return;
+        }
         entry = entry->Flink;
         if (trySatisfy(block->Thread))
             entry = object->WaitListHead.Flink;   /* the list changed */

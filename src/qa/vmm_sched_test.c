@@ -390,6 +390,14 @@ static VOID multiWaiter(PVOID ctx)
     multiAll = CALL(WAIT_MULTIPLE, "KeWaitForMultipleObjects")(2, objs, WaitAll, Executive, KernelMode, FALSE, NULL, NULL);
 }
 
+static KEVENT zeroed;
+static NTSTATUS zeroedStatus;
+static VOID zeroedWaiter(PVOID ctx)
+{
+    (void)ctx;
+    zeroedStatus = WvKeWaitForSingleObject(&zeroed, Executive, KernelMode, FALSE, NULL);
+}
+
 static int terminated;
 static VOID ender(PVOID ctx)
 {
@@ -720,17 +728,35 @@ int main(void)
         CHECK(contextsOut == before);
     }
 
-    /* An event in zeroed memory, never initialised (ftserial.sys sets one
-     * after AddDevice): set without a fault, then waited on by a thread. */
+    /* An event in zeroed memory, never initialised (ftserial.sys sets one;
+     * design record 0052): set without a fault, a thread that waits on one
+     * is woken by the set, and a list that is not a zeroed head is left
+     * as it is. */
     {
-        static KEVENT zeroed;
+        LIST_ENTRY foreign[4];
         memset(&zeroed, 0, sizeof(zeroed));
         CHECK(WvKeSetEvent(&zeroed, 0, FALSE) == 0);
         CHECK(zeroed.Header.SignalState == 1);
         CHECK(zeroed.Header.WaitListHead.Flink == &zeroed.Header.WaitListHead);
         memset(&zeroed, 0, sizeof(zeroed));
-        CHECK(WvKeWaitForSingleObject(&zeroed, Executive, KernelMode, FALSE, &(LARGE_INTEGER){ .QuadPart = 0 }) == STATUS_TIMEOUT);
-        CHECK(zeroed.Header.WaitListHead.Flink == NULL || zeroed.Header.WaitListHead.Flink == &zeroed.Header.WaitListHead);
+        zeroedStatus = STATUS_PENDING;
+        WkSchedCreateThread(zeroedWaiter, NULL, NULL);
+        WkSchedPass();
+        CHECK(zeroedStatus == STATUS_PENDING);
+        CHECK(zeroed.Header.WaitListHead.Flink != &zeroed.Header.WaitListHead);
+        WvKeSetEvent(&zeroed, 0, FALSE);
+        WkSchedPass();
+        CHECK(zeroedStatus == STATUS_SUCCESS);
+        CHECK(zeroed.Header.WaitListHead.Flink == &zeroed.Header.WaitListHead);
+        memset(&zeroed, 0, sizeof(zeroed));
+        zeroed.Header.WaitListHead.Blink = &zeroed.Header.WaitListHead;
+        WvKeSetEvent(&zeroed, 0, FALSE);
+        CHECK(zeroed.Header.WaitListHead.Flink == NULL && zeroed.Header.WaitListHead.Blink == &zeroed.Header.WaitListHead);
+        memset(foreign, 0, sizeof(foreign));
+        memset(&zeroed, 0, sizeof(zeroed));
+        zeroed.Header.WaitListHead.Flink = zeroed.Header.WaitListHead.Blink = &foreign[0];
+        WvKeSetEvent(&zeroed, 0, FALSE);
+        CHECK(zeroed.Header.WaitListHead.Flink == &foreign[0]);
     }
 
     CHECK(blocksOut == 0);
