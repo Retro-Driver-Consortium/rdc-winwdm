@@ -435,8 +435,8 @@ static NTSTATUS NTAPI Wk120FixtureInitialize(PDRIVER_OBJECT driver, PUNICODE_STR
                                           const KSDEVICE_DESCRIPTOR *descriptor)
 {
     WK120_STATE *state = Wk120Get(driver);
-    if (state && descriptor && (!descriptor->Version || descriptor->Version == KSDEVICE_DESCRIPTOR_VERSION) &&
-        descriptor->Dispatch) {
+    if (state && descriptor && (!descriptor->Version || descriptor->Version == KSDEVICE_DESCRIPTOR_VERSION ||
+        descriptor->Version == KSDEVICE_DESCRIPTOR_VERSION_2) && descriptor->Dispatch) {
         copy(&state->descriptor, descriptor, sizeof(state->descriptor));
         /* XP DDK ks.h adds QueryInterface at version 0x100. */
         zero(&state->dispatch, sizeof(state->dispatch));

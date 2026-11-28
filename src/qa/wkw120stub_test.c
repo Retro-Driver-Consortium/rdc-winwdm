@@ -1000,6 +1000,13 @@ static void nativeKsTraceCases(void)
         descriptor.Dispatch = &dispatch;
     } else CHECK(legacyDispatch);
     descriptor.Version = KSDEVICE_DESCRIPTOR_VERSION_2;
+    dispatch.QueryInterface = fakeKsQuery;
+    CHECK(initialize(&object, &path, &descriptor) == STATUS_SUCCESS && nativeDescriptor != &descriptor);
+    CHECK(nativeDescriptor->Version == KSDEVICE_DESCRIPTOR_VERSION_2);
+    CHECK(nativeDescriptor->Dispatch->Start == Wk120FixtureStart);
+    CHECK(nativeDescriptor->Dispatch->Remove == Wk120FixtureRemove);
+    CHECK(nativeDescriptor->Dispatch->QueryInterface == fakeKsQuery);
+    descriptor.Version++;
     CHECK(initialize(&object, &path, &descriptor) == STATUS_SUCCESS && nativeDescriptor == &descriptor);
     create = (WK120_KS_FACTORY)Wk120NativeKsAddress("KS.SYS", "KsCreateFilterFactory", (PVOID)fakeKsFactory);
     CHECK(create == Wk120TraceFactory);
