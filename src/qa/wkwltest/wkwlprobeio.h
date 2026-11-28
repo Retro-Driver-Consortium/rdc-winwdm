@@ -28,6 +28,20 @@ typedef struct {
     unsigned Submitted;
 } PROBE_IO;
 
+static NDIS_STATUS registerProbeProtocol(NDIS_HANDLE *protocol,
+                                         NDIS50_PROTOCOL_CHARACTERISTICS *chars)
+{
+    NDIS_STATUS status;
+    if (chars->MajorNdisVersion == 3) {
+        NdisRegisterProtocol(&status, protocol, (PNDIS_PROTOCOL_CHARACTERISTICS)chars,
+                             sizeof(NDIS30_PROTOCOL_CHARACTERISTICS));
+        if (status != NDIS_STATUS_BAD_VERSION) return status;
+        chars->MajorNdisVersion = 5;
+    }
+    NdisRegisterProtocol(&status, protocol, (PNDIS_PROTOCOL_CHARACTERISTICS)chars, sizeof(*chars));
+    return status;
+}
+
 /* A failed CREATE can return while NDIS still owns these objects.
  * The next probe reaps them before starting. Unload must drain them
  * before discarding the fixture and its protocol callback code. */

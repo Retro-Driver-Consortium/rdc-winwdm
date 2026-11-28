@@ -176,6 +176,13 @@ STUB_ALTERED = (
 
 
 PROBE_IO_ALTERED = (
+    ("stop after a native protocol version refusal",
+     "if (status != NDIS_STATUS_BAD_VERSION) return status;", "return status;"),
+    ("try native 5.0 on every protocol registration result",
+     "if (status != NDIS_STATUS_BAD_VERSION) return status;", "(void)status;"),
+    ("truncate the native 5.0 protocol characteristics",
+     "(PNDIS_PROTOCOL_CHARACTERISTICS)chars, sizeof(*chars));",
+     "(PNDIS_PROTOCOL_CHARACTERISTICS)chars, sizeof(NDIS30_PROTOCOL_CHARACTERISTICS));"),
     ("wait indefinitely in CREATE", "unloading ? 0 : PROBE_TIMEOUT", "unloading ? 0 : 0"),
     ("free a pending send", 'unloading, "native send completion timed out", i)) return FALSE;',
      'unloading, "native send completion timed out", i)) (void)i;'),

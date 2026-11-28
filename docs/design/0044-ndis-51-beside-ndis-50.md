@@ -196,7 +196,12 @@ a guest reading.
   `NDIS_STATUS_REQUEST_ABORTED` (`C001000Ch` in the XP DDK's `ndis.h`).
   WKWLTEST opens two native bindings to the routed adapter, queues two
   A:X sends and one each of A:Y and B:X, cancels A:X, and logs each
-  native protocol completion. Each probe event wait allows five
+  native protocol completion. Windows 98 SE and Me rejected the fixture's
+  NDIS 3.0 protocol registration with `NDIS_STATUS_BAD_VERSION`.
+  The fixture tries native 5.0 on that status, with the full 5.0
+  characteristics block from the Windows 2000 and Me DDK `ndis.h`.
+  The host test checks both characteristic sizes and limits the retry
+  to the version refusal. Each probe event wait allows five
   seconds. On timeout the control request fails, leaving in-flight
   opens, sends and closes in fixture-owned storage until native NDIS
   completes them. A later run reaps them before opening new bindings.
