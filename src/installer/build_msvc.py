@@ -744,8 +744,7 @@ class Build:
         supplement's forms in kernel/wkw120.c, its approximations under the
         option in kernel/wkw120opt.c (design record 0042, section 4.4), and
         the portable files whose export tables hold the rest, linked as the
-        NT images are, entry DriverEntry, against the 2000 DDK's libraries
-        and the generated import libraries of the common set."""
+        NT images are, entry DriverEntry, against the generated import libraries of the boot set."""
         for top in (self.obj, self.logs, self.out):
             os.makedirs(os.path.join(top, 'W120'), exist_ok=True)
         out = os.path.join(self.out, 'W120')
@@ -772,7 +771,7 @@ class Build:
         objs.append(self.asm('W120/wkw120imp', 'build/W120/wkw120imp.asm'))
         common_imports = [self.lib_def('W120/wkw120-ntoskrnl', os.path.join(out, 'ntoskrnl.def')),
                           self.lib_def('W120/wkw120-hal', os.path.join(out, 'hal.def'))]
-        w2k = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ntoskrnl.lib', 'hal.lib')]
+        aliases = self.wkw120boot_aliases()
         # No discardable section (record 0039, section 3.5): the import
         # descriptors the driver link puts in INIT are merged into .rdata; the
         # linked image's section flags are checked below (.reloc, read only
@@ -783,7 +782,7 @@ class Build:
         self.run(os.path.join('W120', 'WKW120.SYS'), [self.tool['link']] + LINK_DRIVER +
                  ['-merge:.idata=.rdata', '-merge:INIT=.rdata',
                   '-def:' + os.path.join(out, 'wkw120.def'), '-implib:' + base + '.lib',
-                  '-map:' + base + '.map', '-out:' + path] + objs + common_imports + w2k)
+                  '-map:' + base + '.map', '-out:' + path] + objs + [aliases] + common_imports)
         finish_image(path)
         check_no_discardable(path)
         # The linked image's export directory held to the generated list
@@ -804,6 +803,75 @@ class Build:
         # through these aliases (record 0042, section 4.9).
         aliases += [('__imp__' + n, '__imp_' + n) for n in
                     ('WkW120Initialize', 'WkW120SetOptions', 'WkW120SetSystemLookup')]
+        name = 'W120/wkw120stubaliases' + ('u' if usb else '')
+        return self.weak_alias_object(name, [(local, target) for local, target in aliases
+                                             if usb or 'USBD_' not in target])
+
+    def wkw120boot_aliases(self):
+        # The x86 spellings used by the 2000 DDK declarations. Map each
+        # decorated call or import pointer to the generated import library
+        # instead of pulling in another set of IAT cells (0041, section 3.2).
+        decorated = (
+            '_KeGetCurrentThread@0',
+            '_ZwCreateEvent@20',
+            '__imp_@ExAcquireFastMutex@4',
+            '__imp_@ExInterlockedPopEntrySList@8',
+            '__imp_@ExInterlockedPushEntrySList@12',
+            '__imp_@ExReleaseFastMutex@4',
+            '__imp_@ExReleaseResourceLite@4',
+            '__imp_@IofCallDriver@8',
+            '__imp_@KefAcquireSpinLockAtDpcLevel@4',
+            '__imp_@KefReleaseSpinLockFromDpcLevel@4',
+            '__imp_@KfAcquireSpinLock@4',
+            '__imp_@KfLowerIrql@4',
+            '__imp_@KfRaiseIrql@4',
+            '__imp_@KfReleaseSpinLock@8',
+            '__imp_@ObfDereferenceObject@4',
+            '__imp_@ObfReferenceObject@4',
+            '__imp__ExAcquireResourceSharedLite@8',
+            '__imp__ExAllocatePoolWithTag@12',
+            '__imp__ExFreePool@4',
+            '__imp__ExQueueWorkItem@8',
+            '__imp__IoAcquireCancelSpinLock@4',
+            '__imp__IoAllocateErrorLogEntry@8',
+            '__imp__IoConnectInterrupt@44',
+            '__imp__IoCreateDevice@28',
+            '__imp__IoDeleteDevice@4',
+            '__imp__IoDisconnectInterrupt@4',
+            '__imp__IoInitializeIrp@12',
+            '__imp__IoIsWdmVersionAvailable@8',
+            '__imp__IoReleaseCancelSpinLock@4',
+            '__imp__IoReportTargetDeviceChange@8',
+            '__imp__IoWriteErrorLogEntry@4',
+            '__imp__KeBugCheckEx@20',
+            '__imp__KeDelayExecutionThread@12',
+            '__imp__KeGetCurrentIrql@0',
+            '__imp__KeInitializeEvent@12',
+            '__imp__KeQueryTimeIncrement@0',
+            '__imp__KeSetEvent@12',
+            '__imp__KeWaitForSingleObject@20',
+            '__imp__MmAllocateContiguousMemory@12',
+            '__imp__MmFreeContiguousMemory@4',
+            '__imp__MmGetPhysicalAddress@4',
+            '__imp__MmMapLockedPages@8',
+            '__imp__MmUnmapLockedPages@8',
+            '__imp__ObReferenceObjectByHandle@24',
+            '__imp__RtlDeleteRegistryValue@12',
+            '__imp__RtlInitUnicodeString@8',
+            '__imp__RtlQueryRegistryValues@20',
+            '__imp__ZwClose@4',
+            '__imp__ZwOpenKey@12',
+            '__imp__ZwQueryValueKey@24',
+        )
+        aliases = []
+        for symbol in decorated:
+            # The optional IAT prefix and the external C name are different
+            # parts of a COFF symbol. Strip only the calling convention.
+            parsed = re.fullmatch(r'(__imp_)?[_@]([A-Za-z_]\w*)@\d+', symbol)
+            aliases.append((symbol, (parsed[1] or '') + '_' + parsed[2]))
+        return self.weak_alias_object('W120/wkw120commonaliases', aliases)
+
+    def weak_alias_object(self, name, aliases):
         strings = bytearray(b'\0\0\0\0')
         symbols = bytearray()
         def symbol(name, storage, aux):
@@ -811,15 +879,13 @@ class Build:
             strings.extend(name.encode('ascii') + b'\0')
             return struct.pack('<IIIhHBB', 0, offset, 0, 0, 0, storage, aux)
         for local, target in aliases:
-            if not usb and 'USBD_' in target:
-                continue
             index = len(symbols) // 18
             symbols.extend(symbol(local, 105, 1))
             symbols.extend(struct.pack('<II10x', index + 2, 3))
             symbols.extend(symbol(target, 2, 0))
         struct.pack_into('<I', strings, 0, len(strings))
         header = struct.pack('<HHIIIHH', 0x14c, 0, 0, 20, len(symbols) // 18, 0, 0)
-        path = os.path.join(self.obj, 'W120', 'wkw120stubaliases' + ('u' if usb else '') + '.obj')
+        path = os.path.join(self.obj, name + '.obj')
         with open(path, 'wb') as f:
             f.write(header + symbols + strings)
         return path

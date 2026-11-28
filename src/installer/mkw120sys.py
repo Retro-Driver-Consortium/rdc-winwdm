@@ -57,9 +57,9 @@ written files, and each refusal.
 
 The linked image is held to the list (design record 0042, section 4.6):
 --check-image reads the export directory of the WKW120.SYS the build
-linked and refuses it unless its names are exactly wkw120-exports.txt's and
-the four private exports, so that a name a binding set needs cannot be
-missing from the image while the generated table has it.
+linked and requires exactly the listed names and the private exports.
+It also requires one import descriptor per module and verifies that the
+loader binds every IAT slot (design record 0041, section 3.2).
 
 Usage, from src/:
   python3 installer/mkw120sys.py [--native CSV] [--common FILE] [--out DIR]
@@ -417,50 +417,101 @@ def gen(rows, common, out):
 # The linked image's export directory
 # ---------------------------------------------------------------------------
 
-def image_exports(data):
-    """The names of a PE32 image's export directory (the PE/COFF
-    specification: the export directory's NumberOfNames at 24 and
-    AddressOfNamePointers at 32), each name pointer an RVA mapped through
-    the section table."""
-    def u16(o):
-        return struct.unpack_from("<H", data, o)[0]
+def image_layout(data):
+    if data[:2] != b"MZ":
+        raise GenError("image: no MZ header")
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe:pe + 4] != b"PE\0\0":
+        raise GenError("image: no PE signature")
+    sections = struct.unpack_from("<H", data, pe + 6)[0]
+    optional = struct.unpack_from("<H", data, pe + 20)[0]
+    opt = pe + 24
+    if struct.unpack_from("<H", data, opt)[0] != 0x10B:
+        raise GenError("image: not PE32")
+    table = opt + optional
+    spans = [struct.unpack_from("<III", data, table + 40 * k + 12)
+             for k in range(sections)]
 
+    def offset(rva, size=1):
+        for va, rawsize, raw in spans:
+            relative = rva - va
+            if 0 <= relative and relative + size <= rawsize and raw + relative + size <= len(data):
+                return raw + relative
+        raise GenError("image: RVA %#x outside section data" % rva)
+
+    return opt, optional, offset
+
+
+def image_exports(data):
+    """The names of the export directory of a PE32 image."""
     def u32(o):
         return struct.unpack_from("<I", data, o)[0]
-    try:
-        if data[:2] != b"MZ":
-            raise GenError("image: no MZ header")
-        pe = u32(0x3C)
-        if data[pe:pe + 4] != b"PE\0\0":
-            raise GenError("image: no PE signature")
-        sections, optional = u16(pe + 6), u16(pe + 20)
-        opt = pe + 24
-        if u16(opt) != 0x10B:
-            raise GenError("image: not PE32")
-        export_rva = u32(opt + 96)
-        table = opt + optional
-        spans = []
-        for k in range(sections):
-            e = table + 40 * k
-            vsize, va, rawsize, rawptr = u32(e + 8), u32(e + 12), u32(e + 16), u32(e + 20)
-            spans.append((va, max(vsize, rawsize), rawptr))
 
-        def offset(rva):
-            for va, size, raw in spans:
-                if va <= rva < va + size:
-                    return raw + rva - va
-            raise GenError("image: RVA %#x in no section" % rva)
+    try:
+        opt, optional, offset = image_layout(data)
+        if optional < 104:
+            raise GenError("image: no export directory entry")
+        export_rva = u32(opt + 96)
         if not export_rva:
             return []
-        d = offset(export_rva)
-        count, names = u32(d + 24), offset(u32(d + 32))
+        d = offset(export_rva, 40)
+        count = u32(d + 24)
+        names = offset(u32(d + 32), count * 4)
         out = []
         for k in range(count):
             at = offset(u32(names + 4 * k))
             end = data.index(b"\0", at)
             out.append(data[at:end].decode("ascii"))
         return out
-    except (struct.error, ValueError, UnicodeDecodeError) as e:
+    except (struct.error, ValueError) as e:
+        raise GenError("image: malformed (%s)" % e)
+
+
+def check_boot_imports(data):
+    """Check the IAT layout emitted by the supplement's two import libraries."""
+    try:
+        opt, optional, offset = image_layout(data)
+        if optional < 200:
+            raise GenError("image: no IAT directory entry")
+        imports, size = struct.unpack_from("<II", data, opt + 104)
+        iat, iat_size = struct.unpack_from("<II", data, opt + 192)
+        if not imports or size < 40 or size % 20 or not iat or not iat_size or iat_size % 4:
+            raise GenError("image: invalid import or IAT directory")
+        offset(iat, iat_size)
+        first = offset(imports, size)
+        modules, ranges = [], []
+        for pos in range(first, first + size - 20, 20):
+            lookup, timestamp, chain, name, thunk = struct.unpack_from("<IIIII", data, pos)
+            if not lookup or timestamp or chain or not name or not iat <= thunk < iat + iat_size:
+                raise GenError("image: invalid boot import descriptor")
+            start = offset(name)
+            stop = data.index(b"\0", start)
+            module = data[start:stop].decode("ascii").lower()
+            modules.append(module)
+            end = thunk
+            while end < iat + iat_size:
+                value = struct.unpack_from("<I", data, offset(end, 4))[0]
+                expected = struct.unpack_from("<I", data, offset(lookup + end - thunk, 4))[0]
+                if value != expected:
+                    raise GenError("image: IAT and lookup differ at %#x" % end)
+                end += 4
+                if not value:
+                    break
+            else:
+                raise GenError("image: unterminated IAT for %s" % module)
+            ranges.append((thunk, end))
+        if any(data[first + size - 20:first + size]):
+            raise GenError("image: missing import descriptor terminator")
+        next_slot = iat
+        for start, end in sorted(ranges):
+            if start != next_slot:
+                raise GenError("image: IAT gap or overlap at %#x" % next_slot)
+            next_slot = end
+        if next_slot != iat + iat_size:
+            raise GenError("image: uncovered IAT slots at %#x" % next_slot)
+        if len(modules) != len(set(modules)):
+            raise GenError("image: duplicate boot import module")
+    except (struct.error, ValueError) as e:
         raise GenError("image: malformed (%s)" % e)
 
 
@@ -503,6 +554,23 @@ def synthetic_image(names):
     e = 0x58 + 224
     struct.pack_into("<IIII", head, e + 8, size, va, size, raw)
     return bytes(head) + bytes(section)
+
+
+def synthetic_imports():
+    """An unbound PE32 image with two descriptors and two IAT ranges."""
+    data = bytearray(synthetic_image(["A"]))
+    opt, raw, va = 0x58, 0x200, 0x1000
+    struct.pack_into("<II", data, opt + 104, va + 0x80, 60)
+    struct.pack_into("<II", data, opt + 192, va + 0xD0, 16)
+    struct.pack_into("<IIIII", data, raw + 0x80, va + 0xC0, 0, 0, va + 0xE0, va + 0xD0)
+    struct.pack_into("<IIIII", data, raw + 0x94, va + 0xC8, 0, 0, va + 0xF0, va + 0xD8)
+    for start in (0xC0, 0xD0):
+        struct.pack_into("<IIII", data, raw + start, va + 0x110, 0, va + 0x118, 0)
+    data[raw + 0xE0:raw + 0xEC] = b"ntoskrnl.exe"
+    data[raw + 0xF0:raw + 0xF7] = b"hal.dll"
+    data[raw + 0x112:raw + 0x114] = b"X\0"
+    data[raw + 0x11A:raw + 0x11C] = b"Y\0"
+    return data
 
 
 # ---------------------------------------------------------------------------
@@ -684,6 +752,22 @@ def selftest():
         return "an image with a name not listed taken"
     if check_image(synthetic_image([]), exported) is None:
         return "an image with no export taken"
+    image = synthetic_imports()
+    check_boot_imports(image)
+    for offset, word, error in (
+        (0x58 + 196, 20, "uncovered IAT slots"),
+        (0x200 + 0xD0, 0x1118, "IAT and lookup differ"),
+        (0x200 + 0xD4, 0x1110, "IAT and lookup differ"),
+        (0x200 + 0xA0, 0x10E0, "duplicate boot import module"),
+    ):
+        changed = bytearray(image)
+        struct.pack_into("<I", changed, offset, word)
+        try:
+            check_boot_imports(changed)
+        except GenError as failure:
+            if error in str(failure):
+                continue
+        return "boot import check did not identify " + error
     with tempfile.TemporaryDirectory() as t:
         _, count = gen(tracked, tracked_common, t)
         if count != 397:
@@ -730,13 +814,15 @@ def main(argv):
             with open(os.path.join(a.out, "wkw120-exports.txt"), encoding="ascii") as f:
                 listed = [line.strip() for line in f if line.strip()]
             with open(a.check_image, "rb") as f:
-                failed = check_image(f.read(), listed)
+                data = f.read()
+            check_boot_imports(data)
+            failed = check_image(data, listed)
         except (OSError, GenError) as e:
             failed = str(e)
         if failed:
-            print("mkw120sys: %s does not export the list: %s" % (a.check_image, failed))
+            print("mkw120sys: %s failed the linked-image check: %s" % (a.check_image, failed))
             return 1
-        print("mkw120sys: %s exports the %d listed names and the private exports" % (a.check_image, len(listed)))
+        print("mkw120sys: %s covers its boot IAT and exports the %d listed names and the private exports" % (a.check_image, len(listed)))
         return 0
     try:
         os.makedirs(a.out, exist_ok=True)
