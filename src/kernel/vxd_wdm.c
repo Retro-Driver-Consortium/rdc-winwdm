@@ -565,6 +565,14 @@ static PVOID NTAPI mmGetSystemRoutineAddress(PUNICODE_STRING name)
     return address ? address : WkLoaderLookup("hal.dll", text);
 }
 
+/* Shared NT/VMM images can bind the import on VMM, where there is no NT
+ * service loader (design record 0054). */
+static NTSTATUS NTAPI zwLoadDriver(PUNICODE_STRING serviceName)
+{
+    (void)serviceName;
+    return STATUS_NOT_IMPLEMENTED;
+}
+
 static NTSTATUS NTAPI ioAttachDevice(PDEVICE_OBJECT source, PUNICODE_STRING target, PDEVICE_OBJECT *attached)
 {
     PDEVICE_OBJECT device;
@@ -737,6 +745,7 @@ const WK_EXPORT WkWdmExports[] = {
     { "MmCreateMdl", (PVOID)mmCreateMdl },
     { "MmGetSystemRoutineAddress", (PVOID)mmGetSystemRoutineAddress },
     { "IoAttachDevice", (PVOID)ioAttachDevice },
+    { "ZwLoadDriver", (PVOID)zwLoadDriver },
     { "ZwOpenSection", (PVOID)zwOpenSection },
     { "ZwMapViewOfSection", (PVOID)zwMapViewOfSection },
     { "ZwUnmapViewOfSection", (PVOID)zwUnmapViewOfSection },
