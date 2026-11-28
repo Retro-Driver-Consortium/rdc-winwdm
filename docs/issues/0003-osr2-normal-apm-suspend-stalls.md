@@ -2,16 +2,24 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Open as Windows 95 behaviour in the QEMU configuration below.
+**State** - Open as Windows 95 behaviour on both editions in the QEMU
+configuration below.
 Task 3.5-R records the OSR2 normal-suspend row as an observed Windows 95 stall.
 
 ## On what
 
-The two Windows 95 OSR2 runs used the rig's `qemu-system-i386`
-([QEMU 11.1.0](../testing/portcls-library-reading.md)) with
+The two bare controls were queued through the same `read.ps1` runner
+with the `cm-bare` case. The runner selects the rig's `qemu-system-i386`
+([reported as QEMU 11.1.0](../testing/portcls-library-reading.md)) and
+uses these options on both editions:
 `-machine pc,usb=off -cpu pentium -m 64 -vga std -rtc base=localtime -net none -icount shift=2`,
-an IDE boot disk and the `APM.ROM` test BIOS. Both booted Windows 95
-OSR2 (4.00.1111) from an overlay of `dos-win95-osr2.img` (SHA-256
+an IDE boot disk and the `APM.ROM` test BIOS. The OSR2 run command
+lines confirm those settings for the bare and hosted runs. For retail,
+the settings come from the shared runner. The retail queue log
+identifies the base image and records the result.
+
+The two OSR2 runs booted Windows 95 OSR2 (4.00.1111) from an overlay of
+`dos-win95-osr2.img` (SHA-256
 `61da28e6123dafedb79430a635afa5fd291c366306f51c5e0552beb2aea74d50`).
 The single bare OSR2 control, `rel1r-3.5r-osr2-bare-r1`, ran without
 WINWDM installed and without the WKCMPOW test stacks. The hosted
@@ -25,7 +33,7 @@ and booted Windows 95 retail (4.00.950) from an overlay of
 
 ## What was observed
 
-In the bare control's `run-debugcon.log` (lines 2 to 8),
+In the OSR2 bare control's `run-debugcon.log` (lines 2 to 8),
 `APMROM: event 9` led to `APMROM: state 1` (standby), followed
 by `APMROM: event B` (resume). After `APMROM: event 2` (normal
 system suspend), the only further lines were two
