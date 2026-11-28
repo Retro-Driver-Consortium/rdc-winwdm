@@ -27,19 +27,55 @@ static BOOL wkConnect(HWND owner,BOOL install)
 #ifdef WK_INSTALL_TRACE
     if (install && !atom) WK_TRACE("DdeCreateStringHandle","PROGMAN",DdeGetLastError(instance));
 #endif
-    conversation=DdeConnect(instance,atom,atom,NULL);
+    conversation=atom ? DdeConnect(instance,atom,atom,NULL) : 0;
 #ifdef WK_INSTALL_TRACE
     if (install && !conversation && atom) WK_TRACE("DdeConnect","PROGMAN",DdeGetLastError(instance));
 #endif
-    DdeFreeStringHandle(instance,atom);
+    if (atom) DdeFreeStringHandle(instance,atom);
     if (!conversation) { DdeUninitialize(instance); instance=0; }
     return conversation!=0;
+}
+#define EXECUTE_TIMEOUT 5000UL
+#define GROUP_RETRY_PAUSE 250UL
+
+static BOOL transact(char *cmd,DWORD timeout)
+{
+    return DdeClientTransaction((LPBYTE)cmd,(DWORD)strlen(cmd)+1,conversation,0,0,
+                                XTYP_EXECUTE,timeout,NULL)!=0;
 }
 static BOOL execute(HWND owner,char *cmd)
 {
     (void)owner;
-    return DdeClientTransaction((LPBYTE)cmd,(DWORD)strlen(cmd)+1,conversation,0,0,
-                                XTYP_EXECUTE,5000,NULL)!=0;
+    return transact(cmd,EXECUTE_TIMEOUT);
+}
+static BOOL createGroup(char *cmd)
+{
+    DWORD version=GetVersion();
+    BOOL retry=!(version & 0x80000000UL) && (version & 0xffUL)>=4;
+    DWORD start=GetTickCount(), timeout=EXECUTE_TIMEOUT, elapsed;
+    BOOL retried=FALSE;
+    UINT status;
+
+    /* On NT 4.0 the shell can accept the conversation and still reject the
+     * first CreateGroup after an uninstall (record 0056). The command also
+     * opens an existing group, so replay it before sending any AddItem. */
+    while (!transact(cmd,timeout)) {
+        status=DdeGetLastError(instance);
+        if (!retry || status!=DMLERR_NOTPROCESSED) goto failed;
+        elapsed=GetTickCount()-start;
+        if (elapsed>=EXECUTE_TIMEOUT-GROUP_RETRY_PAUSE) goto failed;
+        Sleep(GROUP_RETRY_PAUSE);
+        elapsed=GetTickCount()-start;
+        if (elapsed>=EXECUTE_TIMEOUT) goto failed;
+        timeout=EXECUTE_TIMEOUT-elapsed;
+        retried=TRUE;
+    }
+    if (retried) WK_TRACE("CreateGroup retry recovered",cmd,DMLERR_NO_ERROR);
+    return TRUE;
+
+failed:
+    WK_TRACE(retried ? "CreateGroup retry failed" : "DdeClientTransaction",cmd,status);
+    return FALSE;
 }
 static void wkDisconnect(HWND owner)
 { (void)owner; DdeDisconnect(conversation); DdeUninitialize(instance); instance=0; }
@@ -108,11 +144,17 @@ BOOL WkGroup(HWND owner,const char *dir,BOOL install,BOOL wpa)
     if (!wkConnect(owner,install)) return FALSE;
     if (install) {
         strcpy(command,"[CreateGroup(WINWDM)]");
+#ifdef _WIN32
+        ok=createGroup(command);
+#else
         ok=execute(owner,command);
-        if (ok) {
-            wsprintf(command,"[AddItem(%s\\INFO.EXE,WINWDM Info,%s\\INFO.EXE,0)]",dir,dir);
-            ok=execute(owner,command);
+#endif
+        if (!ok) {
+            wkDisconnect(owner);
+            return FALSE;
         }
+        wsprintf(command,"[AddItem(%s\\INFO.EXE,WINWDM Info,%s\\INFO.EXE,0)]",dir,dir);
+        ok=execute(owner,command);
         if (ok) {
             wsprintf(command,"[AddItem(%s\\UNINST.EXE,Uninstall WINWDM,%s\\UNINST.EXE,0)]",dir,dir);
             ok=execute(owner,command);

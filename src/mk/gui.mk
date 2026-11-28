@@ -171,6 +171,10 @@ build/install_rollback_wpa_test: $(INSTALL_TEST_SOURCES) | build
 build/install_rollback16_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) qa/install_rollback_test.c -o $@
 
+CHECK_TESTS += build/dde_group_test
+build/dde_group_test: qa/dde_group_test.c qa/dde_host/ddeml.h gui/dde.c | build
+	$(CC) -Iqa/dde_host -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
 CHECK_TESTS += build/hostctl_test build/wavemidi_test
 build/wavemidi_test: qa/wavemidi_test.c mmdrv/wdmwave.c mmdrv/wavemidi_nt.h mmdrv/wavemidi_bytes.h \
     mmdrv/wavepcm.c mmdrv/wavepcm.h | build
