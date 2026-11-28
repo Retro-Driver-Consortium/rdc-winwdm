@@ -52,6 +52,88 @@ static __inline int WhInventoryReply(void *buffer, unsigned int capacity,
 #define WH_INV_DISK_MAX 256u
 #define WH_INV_UNIT_MAX 256u
 
+typedef struct WH_INV_REGISTRATION {
+    const void *Port;
+    unsigned int Node;
+    unsigned char Path, Target, Lun;
+} WH_INV_REGISTRATION;
+
+enum { WH_INV_UNIT_OK, WH_INV_UNIT_INVALID, WH_INV_UNIT_FULL };
+
+static __inline int WhInventoryPortAvailable(unsigned int port, const unsigned char *retired)
+{
+    return port < WH_INV_ADDRESS_PORTS && !retired[port];
+}
+
+static __inline int WhInventorySharePort(unsigned char *dedicated, unsigned int *changes)
+{
+    if (!dedicated) return 0;
+    if (*dedicated) {
+        *dedicated = 0;
+        ++*changes;
+    }
+    return 1;
+}
+
+static __inline int WhInventoryUpdateUnit(WH_INV_REGISTRATION *units,
+    const void *port, unsigned char *dedicated, unsigned int node,
+    const void *function, const void *attached, const void *portDriver, const void *functionDriver,
+    unsigned char path, unsigned char target, unsigned char lun, int publish, unsigned int *changes)
+{
+    WH_INV_REGISTRATION *freeEntry = 0;
+    unsigned int i;
+
+    if (!port || !function || function != attached || portDriver != functionDriver ||
+        !WhInventorySharePort(dedicated, changes)) return WH_INV_UNIT_INVALID;
+
+    for (i = 0; i < WH_INV_UNIT_MAX; ++i) {
+        WH_INV_REGISTRATION *unit = &units[i];
+        if (!unit->Port && !freeEntry) freeEntry = unit;
+        if (unit->Port == port && unit->Node == node && unit->Path == path &&
+            unit->Target == target && unit->Lun == lun) {
+            if (!publish) {
+                unit->Port = 0;
+                ++*changes;
+            }
+            return WH_INV_UNIT_OK;
+        }
+    }
+    if (!publish) return WH_INV_UNIT_OK;
+    if (!freeEntry) return WH_INV_UNIT_FULL;
+    freeEntry->Port = port;
+    freeEntry->Node = node;
+    freeEntry->Path = path;
+    freeEntry->Target = target;
+    freeEntry->Lun = lun;
+    ++*changes;
+    return WH_INV_UNIT_OK;
+}
+
+static __inline unsigned int WhInventoryRetirePort(WH_INV_REGISTRATION *units,
+    const void *port, unsigned int number, unsigned char *retired)
+{
+    unsigned int i, changes = 0;
+    if (number >= WH_INV_ADDRESS_PORTS) return 0;
+    retired[number] = 1;
+    for (i = 0; i < WH_INV_UNIT_MAX; ++i)
+        if (units[i].Port == port) {
+            units[i].Port = 0;
+            ++changes;
+        }
+    return changes;
+}
+
+static __inline unsigned int WhInventoryRemoveNodeUnits(WH_INV_REGISTRATION *units, unsigned int node)
+{
+    unsigned int i, changes = 0;
+    for (i = 0; i < WH_INV_UNIT_MAX; ++i)
+        if (units[i].Port && units[i].Node == node) {
+            units[i].Port = 0;
+            ++changes;
+        }
+    return changes;
+}
+
 typedef struct WH_INV_ORIGIN {
     unsigned int ControllerNode, StorageNode, Count;
 } WH_INV_ORIGIN;
