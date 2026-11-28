@@ -494,11 +494,16 @@ WK_CONFIGRET WkCmGetDeviceID(WK_DEVNODE devnode, char *buffer, unsigned long len
     return WK_CR_SUCCESS;
 }
 static int alreadyDevnodes;
+static int refuseCreateDevnode;
 static WK_DEVNODE recycleDevnode;
 WK_CONFIGRET WkCmCreateDevNode(WK_DEVNODE *devnode, const char *id, WK_DEVNODE parent, unsigned long flags)
 {
     (void)flags;
     WK_DEVNODE existing;
+    if (refuseCreateDevnode) {
+        refuseCreateDevnode = 0;
+        return WK_CR_OUT_OF_MEMORY;
+    }
     if (WkCmLocateDevNode(&existing, id, flags) == WK_CR_SUCCESS) {
         ++alreadyDevnodes;
         *devnode = 0;                  /* the caller must locate the existing handle */
@@ -2212,6 +2217,37 @@ static void publicationWithoutStartEnum(void)
     clockMs += 1200;
     drain();
     CHECK(reenumerations == enums + 1);
+}
+
+static void publicationCreateRefused(void)
+{
+    WK_DEVNODE parent = newDevnode("ROOT\CREATE_REFUSED", 0);
+    int fdosBefore = fdoCount, enums = reenumerations;
+    EXT *e;
+    dn(parent)->WithholdStartEnum = 1;
+    CHECK(WkPnpNewDevnode(parent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(config_(parent, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    e = ext(fdos[fdosBefore]);
+    makeChild(fdos[fdosBefore]);
+    e->ChildPresent = 0;
+    CHECK(dn(parent)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, parent, 0) == WK_CR_SUCCESS);
+    clockMs += 400;
+    drain();
+    CHECK(e->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == 1 && !childOf(parent));
+
+    e->ChildPresent = 1;
+    refuseCreateDevnode = 1;
+    CHECK(dn(parent)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, parent, 0) == WK_CR_SUCCESS);
+    CHECK(!refuseCreateDevnode && !childOf(parent) && reenumerations == enums);
+    clockMs += 200;
+    drain();
+    CHECK(e->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == 2 && reenumerations == enums);
+    clockMs += 100;
+    queueNormalEnum = 1;
+    drain();
+    CHECK(e->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == 3 && queuedEnum == parent);
+    deliverQueuedEnum();
+    CHECK(childOf(parent) && reenumerations == enums + 1);
 }
 
 static void publicationInlineAppy(void)
@@ -4031,6 +4067,7 @@ int main(void)
     inChild(publicationNestedRegistration, "with START during nested native registration");
     inChild(publicationLateRelations, "with BusRelations after driver registration returns");
     inChild(publicationWithoutStartEnum, "with no post-start CONFIG_ENUMERATE");
+    inChild(publicationCreateRefused, "with Create_DevNode refused during a later pull");
     inChild(publicationInlineAppy, "with enumeration delivered inline at appy time");
     inChild(publicationEnumeratorRefused, "with enumerator registration refused for a leaf");
     inChild(publicationSlowStart, "with a start taking longer than 10 seconds");

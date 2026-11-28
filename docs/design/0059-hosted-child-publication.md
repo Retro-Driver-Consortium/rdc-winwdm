@@ -78,7 +78,11 @@ registration may still be active while the callback creates the children.
 After synchronous START, allow 250 ms for the native callback. If no
 pull completes with all children published, the worker requests
 BusRelations and schedules ordinary reenumeration through the existing
-appy slot when a child devnode is still owed. Stop and removal cancel
+appy slot when a child devnode is still owed. If Create_DevNode refuses
+a child during a successful pull and no retries are already owed, arm the
+same deadline if one is not pending. The fallback can then owe ordinary
+publication. A handle still owned by a child pending native removal waits
+for the removal and its refresh. Stop and removal cancel
 the pending discovery. An inline appy callback can publish children
 from the worker's answer without waiting on the worker again. The
 callback arms the volatile discovery deadline before setting the volatile

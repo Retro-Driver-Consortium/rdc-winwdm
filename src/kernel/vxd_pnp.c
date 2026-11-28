@@ -2489,6 +2489,15 @@ static NTSTATUS serve(UCHAR kind, WK_NODE *node, ULONG argument, BOOLEAN deferre
     return status;
 }
 
+static VOID armNativeDiscovery(WK_NODE *node)
+{
+    if (node->NativeDiscoveryAt) return;
+    node->NativeDiscoveryAt = WkPlatMilliseconds() + NATIVE_DISCOVERY_MS;
+    if (!node->NativeDiscoveryAt) node->NativeDiscoveryAt = 1;
+    nativeDiscoveryDue = TRUE;
+    WvKeSetEvent(&requestEvent, 0, FALSE);
+}
+
 /* Give the native pull a chance before the worker discovers children for
  * an ordinary appy request. Discovery can run while that slot is queued. */
 static BOOLEAN scheduleNativeDiscovery(VOID)
@@ -2743,12 +2752,8 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
             status = runSync(node->Enumerator ? REQUEST_START_PULL : REQUEST_START,
                 node, node->StartGeneration);
             if (!NT_SUCCESS(status)) return WK_CR_FAILURE;
-            if (node->Enumerator && node->Devnode == devnode && node->State == NODE_STARTED) {
-                node->NativeDiscoveryAt = WkPlatMilliseconds() + NATIVE_DISCOVERY_MS;
-                if (!node->NativeDiscoveryAt) node->NativeDiscoveryAt = 1;
-                nativeDiscoveryDue = TRUE;
-                WvKeSetEvent(&requestEvent, 0, FALSE);
-            }
+            if (node->Enumerator && node->Devnode == devnode && node->State == NODE_STARTED)
+                armNativeDiscovery(node);
             return WK_CR_SUCCESS;
         }
 #ifdef WK_CM_TRACE
@@ -2847,7 +2852,7 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
     WK_DEVNODE child, WK_DEVNODE parent, unsigned long flags)
 {
     WK_NODE *owner, *node;
-    BOOLEAN pulled = FALSE;
+    BOOLEAN pulled = FALSE, createFailed = FALSE;
     (void)subFunction; (void)child; (void)flags;
 #ifdef WK_CM_TRACE
     plog("enum callback enter arg3 %lx arg4 %lx function %lx subfunction %lx flags %lx",
@@ -2899,7 +2904,10 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
             if (old) continue;
         }
         plog("%s: Create_DevNode %lx, devnode %lx", node->DeviceId, r, devnode);
-        if (!devnode) continue;
+        if (!devnode || (r != WK_CR_SUCCESS && r != WK_CR_ALREADY_SUCH_DEVNODE)) {
+            createFailed = TRUE;
+            continue;
+        }
         node->Devnode = devnode;
         if (node->IdHardware && WkPnpMultiToComma(node->IdHardware, ids, sizeof(ids)))
             WkTree->WriteRegistryValue(devnode, NULL, "HardwareID", WK_REG_SZ, ids, length(ids) + 1, WK_CM_REGISTRY_HARDWARE);
@@ -2929,9 +2937,12 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
                     WK_REG_SZ, address, length(address) + 1, WK_CM_REGISTRY_SOFTWARE));
         }
     }
-    if (pulled && owner->Devnode == parent && owner->State == NODE_STARTED &&
-        !childPublicationPending(owner))
-        owner->NativeDiscoveryAt = 0;
+    if (pulled && !shutdownBegun && owner->Devnode == parent && owner->State == NODE_STARTED) {
+        if (!childPublicationPending(owner))
+            owner->NativeDiscoveryAt = 0;
+        else if (createFailed && !owner->NativeEnumAttempts)
+            armNativeDiscovery(owner);
+    }
 #ifdef WK_CM_TRACE
     plog("enum callback leave arg3 %lx arg4 %lx function %lx result 0", child, parent, function);
 #endif
