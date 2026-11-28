@@ -52,6 +52,7 @@ NTSTATUS WkAvsHoldAllocation(AVS_OBJECT *pin, PVOID address, ULONG bytes, AVS_AL
 VOID WkAvsDropAllocation(AVS_ALLOCATION *item)
 {
     AVS_OBJECT *object = item->Owner, *filter = object->Filter;
+    AVS_TRACE(("host: AVStream drop allocation %p allocator %p frame %p\n", item, object, item->Frame));
     WkAvsLock(&filter->Control);
     --item->Users;
     if (!--object->Active) {
@@ -59,6 +60,7 @@ VOID WkAvsDropAllocation(AVS_ALLOCATION *item)
         WkAvsScheduleClose(object);
     }
     WkAvsUnlock(&filter->Control);
+    AVS_TRACE(("host: AVStream drop allocation returned\n"));
 }
 
 static BOOLEAN validRange(const KS_FRAMING_RANGE *range)
@@ -217,19 +219,28 @@ static VOID freeFrame(AVS_OBJECT *object, AVS_ALLOCATION *item)
     --object->AllocatorCount;
     --object->Parent->AllocatorTotal;
     object->Parent->AllocatorBytes -= object->AllocatorFraming.FrameSize + object->AllocatorFraming.FileAlignment;
-    if (object->AllocatorDispatch) object->AllocatorDispatch->Free(object->AllocatorContext, item->Raw);
-    else WkAvsFree(item->Raw);
+    if (object->AllocatorDispatch) {
+        AVS_TRACE(("host: AVStream allocator Free %p context %p frame %p\n",
+                   (PVOID)object->AllocatorDispatch->Free, object->AllocatorContext, item->Raw));
+        object->AllocatorDispatch->Free(object->AllocatorContext, item->Raw);
+        AVS_TRACE(("host: AVStream allocator Free returned object %p\n", object));
+    } else WkAvsFree(item->Raw);
     WkAvsFree(item);
 }
 
 VOID WkAvsCloseAllocator(AVS_OBJECT *object)
 {
+    AVS_TRACE(("host: AVStream close allocator %p parent %p\n", object, object->Parent));
     while (!IsListEmpty(&object->AllocatorFrames))
         freeFrame(object, CONTAINING_RECORD(object->AllocatorFrames.Flink, AVS_ALLOCATION, Link));
     if (object->AllocatorDispatch) {
+        AVS_TRACE(("host: AVStream DeleteAllocator %p context %p\n",
+                   (PVOID)object->AllocatorDispatch->DeleteAllocator, object->AllocatorContext));
         object->AllocatorDispatch->DeleteAllocator(object->AllocatorContext);
+        AVS_TRACE(("host: AVStream DeleteAllocator returned object %p\n", object));
         object->AllocatorDispatch = NULL;
     }
+    AVS_TRACE(("host: AVStream close allocator returned %p\n", object));
 }
 
 static NTSTATUS allocateFrame(AVS_OBJECT *object, PVOID *result)

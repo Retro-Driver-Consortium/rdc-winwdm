@@ -108,7 +108,10 @@ VOID WkAvsStreamReady(AVS_OBJECT *pin)
         }
     }
     KeReleaseSpinLock(&pin->StreamLock, old);
-    if (done) KsCompletePendingRequest(done->Inner);
+    if (done) {
+        AVS_TRACE(("host: AVStream dequeue pin %p request %p inner IRP %p\n", pin, done, done->Inner));
+        KsCompletePendingRequest(done->Inner);
+    }
 }
 
 VOID WkAvsStreamReturned(AVS_OBJECT *pin)
@@ -147,9 +150,12 @@ static VOID cancelStream(AVS_REQUEST *request)
             if (!notify) break;
             notify->Notified = notify->Notifying = TRUE;
             KeReleaseSpinLock(&pin->StreamLock, old);
+            AVS_TRACE(("host: AVStream stream cancel callback %p pointer %p\n",
+                       (PVOID)notify->Cancel, &notify->Public));
             KeRaiseIrql(DISPATCH_LEVEL, &callbackIrql);
             notify->Cancel(&notify->Public);
             KeLowerIrql(callbackIrql);
+            AVS_TRACE(("host: AVStream stream cancel callback returned pointer %p\n", &notify->Public));
             KeAcquireSpinLock(&pin->StreamLock, &old);
             notify->Notifying = FALSE;
             if (notify->Deleted) {
@@ -180,6 +186,7 @@ VOID WkAvsFreeStream(AVS_REQUEST *request)
     ULONG i;
     KIRQL old;
     if (!stream) return;
+    AVS_TRACE(("host: AVStream free stream %p request %p pin %p\n", stream, request, pin));
     for (i = 0; i < stream->Count; ++i) {
         WkAvsUnmap(stream->Frames[i].Mdl, stream->Frames[i].Map);
         if (stream->Frames[i].Allocation) WkAvsDropAllocation(stream->Frames[i].Allocation);
@@ -234,7 +241,10 @@ static NTSTATUS finishStream(AVS_REQUEST *request, NTSTATUS status)
     if (callback && request->StreamCompleting) {
         request->Outer->IoStatus.Status = status;
         request->Outer->IoStatus.Information = request->Inner->IoStatus.Information;
+        AVS_TRACE(("host: AVStream completion callback %p pin %p IRP %p\n",
+                   (PVOID)callback, &pin->Public.Pin, request->Outer));
         callback(&pin->Public.Pin, request->Outer);
+        AVS_TRACE(("host: AVStream completion callback returned pin %p\n", &pin->Public.Pin));
     }
     WkAvsFreeStream(request);
     request->Stream = NULL;

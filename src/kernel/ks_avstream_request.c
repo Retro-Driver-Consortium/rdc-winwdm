@@ -8,16 +8,28 @@
 NTSTATUS WkAvsComplete(PIRP irp, NTSTATUS status)
 {
     irp->IoStatus.Status = status;
+    AVS_TRACE(("host: AVStream complete IRP %p status %08lx\n", irp, (ULONG)status));
     IoCompleteRequest(irp, IO_NO_INCREMENT);
+    AVS_TRACE(("host: AVStream IoCompleteRequest returned\n"));
     return status;
 }
 
 VOID WkAvsUnmap(PMDL mdl, PVOID mapped)
 {
     if (!mdl) return;
-    if (mapped) MmUnmapLockedPages(mapped, mdl);
-    if (mdl->MdlFlags & MDL_PAGES_LOCKED) MmUnlockPages(mdl);
+    if (mapped) {
+        AVS_TRACE(("host: AVStream MmUnmapLockedPages map %p MDL %p\n", mapped, mdl));
+        MmUnmapLockedPages(mapped, mdl);
+        AVS_TRACE(("host: AVStream MmUnmapLockedPages returned MDL %p\n", mdl));
+    }
+    if (mdl->MdlFlags & MDL_PAGES_LOCKED) {
+        AVS_TRACE(("host: AVStream MmUnlockPages MDL %p\n", mdl));
+        MmUnlockPages(mdl);
+        AVS_TRACE(("host: AVStream MmUnlockPages returned MDL %p\n", mdl));
+    }
+    AVS_TRACE(("host: AVStream IoFreeMdl MDL %p\n", mdl));
     IoFreeMdl(mdl);
+    AVS_TRACE(("host: AVStream IoFreeMdl returned\n"));
 }
 
 #if defined(WK_AVS_NATIVE) && !defined(WK_AVS_TEST)
@@ -163,11 +175,15 @@ AVS_REQUEST *WkAvsAllocateRequest(VOID)
 VOID WkAvsFreeRequest(AVS_REQUEST *request)
 {
     if (!request) return;
+    AVS_TRACE(("host: AVStream free request %p object %p inner IRP %p\n",
+               request, request->Object, request->Inner));
     WkAvsFreeStream(request);
     WkAvsUnmap(request->OutMdl, request->OutMap);
     WkAvsFree(request->Output);
     WkAvsFree(request->Input);
+    AVS_TRACE(("host: AVStream IoFreeIrp inner IRP %p request %p\n", request->Inner, request));
     IoFreeIrp(request->Inner);
+    AVS_TRACE(("host: AVStream IoFreeIrp returned request %p\n", request));
     WkAvsFree(request);
 }
 
@@ -175,10 +191,12 @@ static VOID disarmCancel(AVS_REQUEST *request)
 {
     KIRQL old;
     if (!request->CancelArmed) return;
+    AVS_TRACE(("host: AVStream disarm cancel request %p outer IRP %p\n", request, request->Outer));
     IoAcquireCancelSpinLock(&old);
     IoSetCancelRoutine(request->Outer, NULL);
     request->Outer->Tail.Overlay.DriverContext[0] = NULL;
     IoReleaseCancelSpinLock(old);
+    AVS_TRACE(("host: AVStream cancel disarmed request %p\n", request));
 }
 
 static NTSTATUS finish(AVS_REQUEST *request, NTSTATUS status)
@@ -203,6 +221,7 @@ static NTSTATUS finish(AVS_REQUEST *request, NTSTATUS status)
         if (outer && status != STATUS_PENDING) WkAvsComplete(outer, status);
         WkAvsStreamReturned(object);
     }
+    AVS_TRACE(("host: AVStream finish request release object %p\n", object));
     WkAvsDereference(object);
     return streaming || !outer || status == STATUS_PENDING ? status : WkAvsComplete(outer, status);
 }
@@ -210,6 +229,7 @@ static NTSTATUS finish(AVS_REQUEST *request, NTSTATUS status)
 static VOID NTAPI finishWork(PVOID context)
 {
     AVS_REQUEST *request = context;
+    AVS_TRACE(("host: AVStream finish worker request %p inner IRP %p\n", request, request->Inner));
     finish(request, request->Inner->IoStatus.Status);
 }
 
@@ -292,7 +312,11 @@ AVS_REQUEST *WkAvsRequestFromIrp(PIRP irp)
 
 VOID NTAPI KsCompletePendingRequest(PIRP irp)
 {
-    if (irp && WkAvsRequestFromIrp(irp)) IoCompleteRequest(irp, IO_NO_INCREMENT);
+    if (irp && WkAvsRequestFromIrp(irp)) {
+        AVS_TRACE(("host: AVStream complete inner IRP %p\n", irp));
+        IoCompleteRequest(irp, IO_NO_INCREMENT);
+        AVS_TRACE(("host: AVStream inner IoCompleteRequest returned\n"));
+    }
 }
 
 NTSTATUS WkAvsReturnRequest(AVS_REQUEST *request, NTSTATUS status)
@@ -368,8 +392,11 @@ static VOID cancelInner(AVS_REQUEST *request)
 {
     BOOLEAN queue;
     KIRQL old;
+    AVS_TRACE(("host: AVStream cancel request %p inner IRP %p routine %p\n",
+               request, request->Inner, (PVOID)request->Cancel));
     if (request->Cancel) request->Cancel(request);
     else IoCancelIrp(request->Inner);
+    AVS_TRACE(("host: AVStream cancellation returned request %p\n", request));
     KeAcquireSpinLock(&request->Lock, &old);
     request->CancelRunning = FALSE;
     queue = ready(request);

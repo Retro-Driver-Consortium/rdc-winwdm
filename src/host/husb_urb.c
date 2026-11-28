@@ -17,6 +17,12 @@
 #endif
 #include <usbioctl.h>
 
+#ifdef WK_AVSTREAM_TRACE
+#define AVS_USB_TRACE(args) WhLog args
+#else
+#define AVS_USB_TRACE(args) ((void)0)
+#endif
+
 /* WDK 7.1 inc/api/usb.h names absent from the Windows 2000 DDK. */
 #ifndef URB_FUNCTION_SYNC_RESET_PIPE_AND_CLEAR_STALL
 #define URB_FUNCTION_SYNC_RESET_PIPE_AND_CLEAR_STALL 0x001E
@@ -829,9 +835,22 @@ static NTSTATUS urbPassive(WH_USBDEV *u, PURB urb)
             if (!memberInterface(u, info->InterfaceNumber)) return functionResult(urb, UC_ERR_ACCESS);
             pair.Interface = info->InterfaceNumber;
             pair.Alternate = info->AlternateSetting;
+#ifdef WK_AVSTREAM_TRACE
+            if (!pair.Alternate)
+                WhLog("host: AVStream USB select-interface alt 0 URB %p waiting for submissions\n", urb);
+#endif
             gateSubmissions(u, TRUE);
+#ifdef WK_AVSTREAM_TRACE
+            if (!pair.Alternate)
+                WhLog("host: AVStream USB SelectFunctionInterfaces %p function %p pair %p interface %u alt 0\n",
+                      (PVOID)WhUsbInterface->SelectFunctionInterfaces, &u->Function, &pair, (ULONG)pair.Interface);
+#endif
             result = u->Gone ? UC_ERR_NODEV :
                      WhUsbInterface->SelectFunctionInterfaces(&u->Function, UC_SELECT_ONE, &pair, 1);
+#ifdef WK_AVSTREAM_TRACE
+            if (!pair.Alternate)
+                WhLog("host: AVStream USB SelectFunctionInterfaces returned URB %p result %d\n", urb, result);
+#endif
             if (!result) {
                 fillInterface(u->Config, info, urb->UrbHeader.Length - offset, TRUE);
                 clearPipes(u, pair.Interface);
@@ -841,8 +860,17 @@ static NTSTATUS urbPassive(WH_USBDEV *u, PURB urb)
             gateSubmissions(u, FALSE);
             return functionResult(urb, result);
         }
+#ifdef WK_AVSTREAM_TRACE
+        if (!info->AlternateSetting)
+            WhLog("host: AVStream USB SET_INTERFACE URB %p device %p interface %u alt 0\n",
+                  urb, u, (ULONG)info->InterfaceNumber);
+#endif
         status = control(u, urb, 0x01, USB_REQUEST_SET_INTERFACE, info->AlternateSetting,
                          info->InterfaceNumber, NULL, NULL, &zero);
+#ifdef WK_AVSTREAM_TRACE
+        if (!info->AlternateSetting)
+            WhLog("host: AVStream USB SET_INTERFACE returned URB %p status %08lx\n", urb, (ULONG)status);
+#endif
         if (NT_SUCCESS(status)) {
             clearPipes(u, info->InterfaceNumber);
             publishPipes(u, info);
@@ -925,9 +953,17 @@ static NTSTATUS urbPassive(WH_USBDEV *u, PURB urb)
         if (urb->UrbHeader.Length < sizeof(urb->UrbPipeRequest)) return STATUS_INVALID_PARAMETER;
         ep = pipeEndpoint(u, urb->UrbPipeRequest.PipeHandle, &pipe);
         if (ep < 0) return STATUS_INVALID_PARAMETER;
-        if (u->Function.Registration)
-            return functionResult(urb, functionOperation(u, UC_OP_ABORT, (UCHAR)ep, NULL));
-        if (!u->Gone) WhUsbInterface->Abort(u->Id, (UCHAR)ep);
+        AVS_USB_TRACE(("host: AVStream USB abort pipe device %p URB %p pipe %p endpoint %02x\n",
+                       u, urb, urb->UrbPipeRequest.PipeHandle, (ULONG)ep));
+        if (u->Function.Registration) {
+            int result = functionOperation(u, UC_OP_ABORT, (UCHAR)ep, NULL);
+            AVS_USB_TRACE(("host: AVStream USB function abort returned URB %p result %d\n", urb, result));
+            return functionResult(urb, result);
+        }
+        if (!u->Gone) {
+            WhUsbInterface->Abort(u->Id, (UCHAR)ep);
+            AVS_USB_TRACE(("host: AVStream USB abort returned URB %p\n", urb));
+        }
         urb->UrbHeader.Status = USBD_STATUS_SUCCESS;
         return STATUS_SUCCESS;
     }
@@ -1031,6 +1067,10 @@ static VOID finishXfer(WH_XFER *w)
         urb->UrbBulkOrInterruptTransfer.TransferBufferLength = result == 0 ? x->Actual : 0;
     }
     irp->IoStatus.Status = status;
+#ifdef WK_AVSTREAM_TRACE
+    if (result == UC_ERR_CANCELLED)
+        WhLog("host: AVStream USB cancelled transfer ExFreePool %p IRP %p URB %p\n", w, irp, urb);
+#endif
     ExFreePool(w);
     WhUsbTransferDone(function);
     IoCompleteRequest(irp, IO_NO_INCREMENT);
@@ -1295,15 +1335,43 @@ static NTSTATUS functionIoctl(WH_USBDEV *u, PIO_STACK_LOCATION s)
                                             UC_OP_PORT_RESET : UC_OP_PORT_CYCLE, 0, NULL));
 }
 
+#ifdef WK_AVSTREAM_TRACE
+static const char *closeUrbName(PURB urb)
+{
+    if (urb->UrbHeader.Function == URB_FUNCTION_ABORT_PIPE) return "abort pipe";
+    if (urb->UrbHeader.Function == URB_FUNCTION_SELECT_INTERFACE &&
+        urb->UrbHeader.Length >= FIELD_OFFSET(struct _URB_SELECT_INTERFACE, Interface) + INTF_HEADER &&
+        !urb->UrbSelectInterface.Interface.AlternateSetting)
+        return "select-interface alt 0";
+    return NULL;
+}
+#endif
+
 static NTSTATUS passiveRequest(WH_USBDEV *u, PIRP irp, PURB urb)
 {
-    if (urb) return controlUrb(u, urb);
+    if (urb) {
+#ifdef WK_AVSTREAM_TRACE
+        const char *name = closeUrbName(urb);
+        if (name) {
+            NTSTATUS status;
+            WhLog("host: AVStream USB %s enter device %p IRP %p URB %p\n", name, u, irp, urb);
+            status = controlUrb(u, urb);
+            WhLog("host: AVStream USB %s exit URB %p status %08lx USBD %08lx\n",
+                  name, urb, (ULONG)status, (ULONG)urb->UrbHeader.Status);
+            return status;
+        }
+#endif
+        return controlUrb(u, urb);
+    }
     return functionIoctl(u, IoGetCurrentIrpStackLocation(irp));
 }
 
 static VOID NTAPI urbWorker(PVOID context)
 {
     WH_URBWORK *w = context;
+#ifdef WK_AVSTREAM_TRACE
+    const char *name = w->Urb ? closeUrbName(w->Urb) : NULL;
+#endif
     if (w->Irp->Cancel) {
         if (w->Urb) w->Urb->UrbHeader.Status = USBD_STATUS_CANCELED;
         w->Irp->IoStatus.Status = STATUS_CANCELLED;
@@ -1312,6 +1380,9 @@ static VOID NTAPI urbWorker(PVOID context)
     w->Irp->IoStatus.Information = 0;
     IoCompleteRequest(w->Irp, IO_NO_INCREMENT);
     ObDereferenceObject(w->Usb->Pdo->Self);
+#ifdef WK_AVSTREAM_TRACE
+    if (name) WhLog("host: AVStream USB %s worker ExFreePool %p\n", name, w);
+#endif
     ExFreePool(w);
 }
 

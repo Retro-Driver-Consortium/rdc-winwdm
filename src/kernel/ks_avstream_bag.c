@@ -127,8 +127,10 @@ static VOID releaseItem(AVS_ITEM_REF *ref, ULONG left, BOOLEAN freeItem)
      * The minidriver can call back into the bag APIs. */
     if (shared) {
         if (freeItem) {
+            AVS_TRACE(("host: AVStream bag free item %p routine %p\n", shared->Item, (PVOID)shared->Free));
             if (shared->Free) freeBagItem(shared->Free, shared->Item);
             else WkAvsFree(shared->Item);
+            AVS_TRACE(("host: AVStream bag free returned entry %p\n", shared));
         }
         WkAvsFree(shared);
     }
@@ -152,16 +154,20 @@ ULONG NTAPI KsRemoveItemFromObjectBag(KSOBJECT_BAG bag, PVOID item, BOOLEAN free
 VOID WkAvsDrainBag(AVS_OBJECT *object)
 {
     PKMUTEX lock = &object->Device->BagLock;
+    AVS_TRACE(("host: AVStream drain bag %p lock %p\n", object, lock));
     for (;;) {
         AVS_ITEM_REF *ref;
         ULONG left;
         WkAvsLock(lock);
         if (IsListEmpty(&object->Bag)) {
             WkAvsUnlock(lock);
+            AVS_TRACE(("host: AVStream drain bag returned %p\n", object));
             return;
         }
         ref = CONTAINING_RECORD(object->Bag.Flink, AVS_ITEM_REF, Link);
         left = detachItem(ref);
+        AVS_TRACE(("host: AVStream bag %p detached item %p routine %p refs %u\n",
+                   object, ref->Shared->Item, (PVOID)ref->Shared->Free, left));
         WkAvsUnlock(lock);
         releaseItem(ref, left, TRUE);
     }
