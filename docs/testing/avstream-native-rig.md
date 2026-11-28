@@ -123,6 +123,31 @@ target entry status, private `KsInitializeDriver`, `AddDevice`,
 `StartDevice`, and interface registration and enabling through the
 emulator's debug port. Me continues to use its own AVStream provider.
 
+The sixth readings stopped at these points:
+
+| Guest | Last step observed |
+|---|---|
+| Windows 2000 RTM | The stub entered and recorded `WKW120: AVStream stub DriverEntry`. The stop screen identifies `0xBF4ED2E2` in `WKW120A.SYS` (base `BF4EC000`) and a read from address zero. At RVA `0x12e2` the stub dereferences the value it just read from `InitSafeBootMode`. There is no target image or KS bind trace. |
+| Windows 98 Second Edition | The supplement recorded `WKW120: Device_Init`. CONFIGMG reported `CONFIGMG devnode USB\VID_046D&PID_094C\INST_0 result 0 status 088006a4 problem 2` (`CM_PROB_DEVLOADER_FAILED` in the Windows 98 DDK's `CFG.H`). Camera stub entry is unobserved. |
+| Windows Millennium Edition | The supplement recorded `WKW120: Device_Init`. SetupAPI recorded `Installing section Camera.Interfaces from c:\windows\inf\oemavs.inf.` and `Interfaces installed.` The simulator recorded USB configuration 1 and streaming alternate 0. The saved screen shows `Error: 0D : 0028 : 00000003` and SETUPLOG.TXT records the camera under `[Not configured]`. Native image load, driver callbacks and interface enabling are unobserved. |
+
+The seventh Windows 2000 reading uses the exported Safe Mode word
+directly through the IAT. In the RTM guest's `ntoskrnl.exe`
+(SHA-256 `a89254608f243574e99210afc103d0e3f272d91a1277f8e4599e47343a042769`),
+the PE export for `InitSafeBootMode` names RVA `0x69424`. The
+kernel writes the DWORD 1, 2 or 3 to that address when selecting the
+Safe Mode setting. The host test uses the same scalar data contract.
+
+The private 98-family bridge now treats `PELDR_ERR_IMAGE_UNDEFINEDDLL`
+as absence when probing its own module, in addition to
+`PELDR_ERR_IMAGE_UNDEFINEDIMPORT`. The first status can occur when
+the module itself has no table yet, as distinguished by the Windows 98
+DDK's `VXDLDR.H`. The trace build logs detector status before and after
+registration. The seventh Me job also starts the test devnode through
+the traced probe. It checks the runtime bind against the native KS
+group and requires successful target `DriverEntry`. The cause of the
+sixth run's Me fault is still open.
+
 Before the camera is attached, the Windows 98 and Me watcher answers
 native hardware setup prompts so the controller and hub can finish
 installation. On 98 Second Edition it leaves the UHCI wizard alone

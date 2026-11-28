@@ -52,14 +52,11 @@ def camera_inf(system):
             "[Camera.NT.Interfaces]",
         ]
     else:
-        image = "USBVIDEO.SYS" if system == "me" else "WKW1209.SYS"
         sections += [
             "[Camera]", "AddReg=Loader", "",
-            "[Loader]", "HKR,,DevLoader,,*NTKERN", f"HKR,,NTMPDriver,,{image}",
+            "[Loader]", "HKR,,DevLoader,,*NTKERN", "HKR,,NTMPDriver,,WKW1209.SYS",
+            "HKR,Parameters,WkW120Image,0,USBVIDEO.SYS", "", "[Camera.Interfaces]",
         ]
-        if system != "me":
-            sections += ["HKR,Parameters,WkW120Image,0,USBVIDEO.SYS"]
-        sections += ["", "[Camera.Interfaces]"]
     sections += [
         "AddInterface={65e8773d-8f56-11d0-a3b9-00a0c9223196},GLOBAL,Capture", "",
         "[Capture]", "",
@@ -86,11 +83,10 @@ def registry(sections):
     return crlf(lines)
 
 
-def win9x_registry(system):
-    image = "USBVIDEO.SYS" if system == "me" else "WKW1209.SYS"
+def win9x_registry():
     # INST_0 is the instance created by both native hubs for the camera
     # without a serial string. Use the standard MEDIA class and its loader.
-    loader = {"DevLoader": "*NTKERN", "NTMPDriver": image}
+    loader = {"DevLoader": "*NTKERN", "NTMPDriver": "WKW1209.SYS"}
     sections = {
         "Software\\" + KIT_OPTION: {"WdmApproximate": 1, "Wdm120Supplement": 1},
         MEDIA_KEY: dict(loader, DriverDesc="AVStream test camera", InfPath="OEMAVS.INF",
@@ -102,9 +98,8 @@ def win9x_registry(system):
         },
         "Software\\" + RUN_ONCE: {"AvsRead": r"C:\WINDOWS\COMMAND.COM /C C:\AVSREAD.BAT"},
     }
-    if system != "me":
-        for key in (MEDIA_KEY, CAMERA_NODE):
-            sections[key + r"\Parameters"] = {"WkW120Image": "USBVIDEO.SYS"}
+    for key in (MEDIA_KEY, CAMERA_NODE):
+        sections[key + r"\Parameters"] = {"WkW120Image": "USBVIDEO.SYS"}
     return sections
 
 
@@ -164,8 +159,6 @@ def driver_files(system):
     # Keep both native search locations available. The adoption stub
     # opens its target by an explicit System32\Drivers path.
     camera = (drivers + r"\USBVIDEO.SYS", folder + r"\USBVIDEO.SYS")
-    if system == "me":
-        return supplement + camera
     return supplement + camera + (drivers + r"\WKW1209.SYS", folder + r"\WKW1209.SYS")
 
 
@@ -395,7 +388,7 @@ def dos_media(a, floppy, disk, media):
     if floppy.get(boot, "AUTOEXEC.BAT") != autoexec:
         raise ValueError("DOS autoexec readback differs")
     reg = a.run / "SETUP.REG"
-    reg.write_bytes(registry(win9x_registry(a.system)))
+    reg.write_bytes(registry(win9x_registry()))
     floppy.make(disk, [str(reg), *media], label="AVSTREAM")
     if floppy.get(disk, "SETUP.REG") != reg.read_bytes():
         raise ValueError("DOS registry input readback differs")
@@ -603,9 +596,13 @@ def reading(a, q, floppy, disk, overlay, boot):
         with guest(a, q, overlay, disk, boot) as proc:
             if wait_file(a, q, proc, floppy, disk, "DOS.OK", 90, "DOS.RUN") != "PASS":
                 return False
-        for name, value in (("MEDIA.REG", "NTMPDriver"),
-                            ("CAMERA.REG", "0099"), ("RUNONCE.REG", "AVSREAD.BAT")):
-            if value.lower() not in get(floppy, disk, name).lower():
+        for name, values in (
+            ("MEDIA.REG", ('"NTMPDriver"="WKW1209.SYS"', '"WkW120Image"="USBVIDEO.SYS"')),
+            ("CAMERA.REG", (r'"Driver"="MEDIA\\0099"', '"WkW120Image"="USBVIDEO.SYS"')),
+            ("RUNONCE.REG", ("AVSREAD.BAT",)),
+        ):
+            exported = get(floppy, disk, name).lower()
+            if any(value.lower() not in exported for value in values):
                 raise RuntimeError(f"DOS registry verification failed for {name}")
 
     watch = None
@@ -699,7 +696,7 @@ def result(a, logs, completed):
     checks = {
         "setup and camera INF": logs["PREP.OK"].strip() == "PASS",
         "native camera capture interface": r"native capture devnode usb\vid_046d&pid_094c"
-        in logs["CAPTURE.TXT"].lower(),
+        in logs["WAIT.TXT"].lower(),
         "UVC 1.0 full-speed isochronous stream": any(e["event"] == "connected" and e.get("uvc") == "100"
                                                     and e.get("speed") == "full" for e in events)
         and {"probe", "commit", "stream_start", "frame"} <= {e["event"] for e in events}
@@ -718,17 +715,18 @@ def result(a, logs, completed):
             "PASS AVSUVC service configuration" in logs["SERVICE.TXT"]
         )
     else:
-        checks["supplement VxD initialized"] = "WKW120: Device_Init" in debug
+        checks["supplement VxD entered Device_Init"] = "WKW120: Device_Init" in debug
+        checks["AVStream probe bridge available"] = "WKW120: AVStream bridge recheck status=0x00000000" in debug
+    checks["camera entry completed"] = "WKW120: AVStream target DriverEntry NTSTATUS=0x00000000" in debug
     if a.system != "me":
         checks["private AVStream group bound"] = "WKW120: private AVStream group bound" in debug
-        checks["camera entry completed"] = "WKW120: AVStream target DriverEntry NTSTATUS=0x00000000" in debug
         checks["private AVStream device started"] = all(line in debug for line in (
             "AVStream: KsInitializeDriver completed", "AVStream: AddDevice completed",
             "AVStream: StartDevice completed NTSTATUS=0x00000000",
         ))
     else:
-        checks["native camera used without private KS retry"] = (
-            checks["native camera capture interface"] and
+        checks["native KS group bound"] = (
+            "WKW120: native KS group bound" in debug and
             "WKW120: private AVStream group bound" not in debug
         )
     for label, passed in checks.items():
@@ -745,7 +743,7 @@ def selftest():
     for system in SYSTEMS:
         inf = camera_inf(system)
         assert b"USB\\VID_046D&PID_094C" in inf and b",GLOBAL,Capture" in inf
-        assert (b"WkW120Image" in inf) == (system != "me")
+        assert b"WkW120Image" in inf
         assert (b"AddService=AVSUVC,2,Adopted" in inf) == (system == "w2k")
         if system == "w2k":
             assert b"AddReg=Adopted.Parameters\r\n\r\n[Adopted.Parameters]" in inf
@@ -758,11 +756,13 @@ def selftest():
         assert commands.index(b"/lifecycle") < commands.index(b"echo PASS>A:\\READ.OK")
         assert commands.index(b"/wait-interface absent") < commands.index(b"echo DONE>A:\\DONE.TXT")
         if system != "w2k":
-            keys = win9x_registry(system)
+            keys = win9x_registry()
             assert keys[CAMERA_NODE]["Driver"] == r"MEDIA\0099"
-            assert keys[MEDIA_KEY]["NTMPDriver"] == ("USBVIDEO.SYS" if system == "me" else "WKW1209.SYS")
+            assert keys[MEDIA_KEY]["NTMPDriver"] == "WKW1209.SYS"
+            assert b"HKR,,NTMPDriver,,WKW1209.SYS" in inf
             assert any(path.endswith("\\" + keys[MEDIA_KEY]["NTMPDriver"]) for path in driver_files(system))
-            assert (MEDIA_KEY + r"\Parameters" in keys) == (system != "me")
+            for key in (MEDIA_KEY, CAMERA_NODE):
+                assert keys[key + r"\Parameters"]["WkW120Image"] == "USBVIDEO.SYS"
             assert r"C:\WINDOWS\SYSTEM32\DRIVERS\USBVIDEO.SYS" in driver_files(system)
             assert r"C:\WINDOWS\SYSTEM\USBVIDEO.SYS" in driver_files(system)
         assert b"/native-status >A:\\DEVICE.TXT" in commands

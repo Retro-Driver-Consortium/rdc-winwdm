@@ -20,7 +20,7 @@ What was written for the WDM 1.20 loader stub on Windows 2000 (design record 003
 
 `build/wkw120stub_test`, over a fake 2000, each case as one check run:
 
-- The Safe Mode rule: `*InitSafeBootMode` nonzero gives `WkW120SetOptions(0)` whatever the setting.
+- The Safe Mode rule: `InitSafeBootMode` nonzero gives `WkW120SetOptions(0)` whatever the setting.
 - The option read: `WdmApproximate` REG_DWORD 1 opts in; REG_DWORD 0 and 2, a REG_SZ, a REG_BINARY of four bytes, an absent value and an absent key are off.
 - `WkW120SetSystemLookup` before `WkW120SetOptions` before `WkW120Initialize`, and a failed `WkW120Initialize` ending `DriverEntry` with nothing mapped and the file unread.
 - The resolver order: the option table a resolver after the supplement's only with the option in force in the supplement, none without it or in Safe Mode, and a second adopted driver bound by the setting the supplement froze at the first's load whatever the registry says by then, both ways; an override name answered by the supplement though the system has it, a system name, a supplement name absent from the system, and a name no resolver answers refused with its module and name logged.

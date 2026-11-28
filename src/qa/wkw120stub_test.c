@@ -55,8 +55,7 @@ static int optKeyPresent = 1;
 
 #ifndef WKW120_9X
 /* The kernel's Safe Mode pointer and the word it points at. */
-static ULONG initSafeBootModeValue;
-PULONG InitSafeBootMode = &initSafeBootModeValue;
+ULONG InitSafeBootMode;
 
 /* The supplement's private exports, recording the order they are called. */
 static PVOID setLookupArg;
@@ -508,7 +507,7 @@ static void fresh(void)
     optData[0] = 1; optData[1] = optData[2] = optData[3] = 0;
     optPresent = 1;
     optKeyPresent = 1;
-    *InitSafeBootMode = 0;
+    InitSafeBootMode = 0;
     supplementFrozen = 0;
 #endif
     dbgCalls = 0;
@@ -568,7 +567,7 @@ static void optionAndSafeModeCases(void)
     CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
     dropMapping();
     /* Safe Mode turns the option off whatever the setting. */
-    fresh(); *InitSafeBootMode = 1;
+    fresh(); InitSafeBootMode = 2;
     CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
     CHECK(bindCount == 3 && !bindOption);
     dropMapping();
@@ -770,7 +769,7 @@ static void avsGroupCases(void)
     CHECK(!targetCalls && !imageBuffer && activeLeases == 0 && strstr(lastDbg, "KsGetParent"));
 #else
     bindKsNames[0] = "KsGetParent";
-    *InitSafeBootMode = 1;
+    InitSafeBootMode = 1;
     CHECK(DriverEntry(&object, &path) == STATUS_DRIVER_UNABLE_TO_LOAD && avsBinds == 1);
     CHECK(!targetCalls && !imageBuffer && !bindOption);
 #endif

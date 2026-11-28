@@ -1357,7 +1357,7 @@ class Build:
             os.path.join(self.src, 'installer', 'mkavstream.py'), 'probe9x',
             os.path.join(self.obj, 'wkavs9x_names.h'), os.path.join(self.out, 'detect')])
         flags = self.driver([NO_COMDAT, '-DWK_AVS_9X', '-I' + self.obj,
-                             '-I' + os.path.join(self.src, 'kernel')])
+                             '-I' + os.path.join(self.src, 'kernel')] + self.avstream_trace())
         names = self.cc('wkw120names', gen, flags)
         core = self.cc('wkw120core', 'kernel/wkw120vxd.c', flags)
         plat = self.cc('wkw120plat', 'kernel/wkw120vxd_plat.c', flags)
