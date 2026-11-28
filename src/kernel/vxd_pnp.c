@@ -411,6 +411,21 @@ static WK_IMAGE *refuse(WK_IMAGE *image, NTSTATUS status)
     return image;
 }
 
+static BOOLEAN validDriverBinding(const char *driver)
+{
+    ULONG i, separators = 0;
+    /* <class>\<instance>: one separator, neither part empty. */
+    for (i = 0; driver[i]; ++i) {
+        if ((unsigned char)driver[i] < ' ' || driver[i] == '/' || driver[i] == ':' ||
+                (driver[i] == '.' && driver[i + 1] == '.'))
+            return FALSE;
+        if (driver[i] == '\\') {
+            if (!i || separators++ || !driver[i + 1]) return FALSE;
+        }
+    }
+    return separators != 0;
+}
+
 /* The Windows 95 DDK names Enum\<device ID> as the instance key. At
  * Init_Complete retail CONFIGMG can report Driver missing even though
  * that value is in this key (record 0051). Open only the existing key. */
@@ -424,12 +439,38 @@ static BOOLEAN readEnumDriver(WK_NODE *node, char *driver, ULONG size)
 
     if (WkTree->GetDeviceID(node->Devnode, id, sizeof(node->DeviceId), 0) != WK_CR_SUCCESS || !id[0])
         return FALSE;
+    path[sizeof(path) - 1] = 0;
     if (WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, path, &key) != WK_ERROR_SUCCESS)
         return FALSE;
     error = WkPlatRegQueryValue(key, "Driver", &type, driver, &bytes);
     WkPlatRegCloseKey(key);
     return error == WK_ERROR_SUCCESS && type == WK_REG_SZ && bytes > 1 && bytes <= size &&
-        driver[bytes - 1] == 0 && length(driver) == bytes - 1;
+        driver[bytes - 1] == 0 && length(driver) == bytes - 1 && validDriverBinding(driver);
+}
+
+/* The property lookup has no earlier software-key result to reuse. */
+static BOOLEAN readDriverBinding(WK_NODE *node, char *driver, ULONG size, const WK_CONFIGRET *keyResult)
+{
+    unsigned long bytes = size;
+    WK_CONFIGRET result;
+    driver[0] = 0;
+    result = WkTree->ReadRegistryValue(node->Devnode, NULL, "Driver", WK_REG_SZ, driver, &bytes,
+        WK_CM_REGISTRY_HARDWARE);
+    if (result == WK_CR_SUCCESS) {
+        driver[size - 1] = 0;
+        return TRUE;
+    }
+    plog("%s: software key: CM_Read_Registry_Value Driver %08lx", node->DeviceId, (ULONG)result);
+    if (!WkTree->DeviceFilters || result != WK_CR_NO_SUCH_VALUE) return FALSE;
+    if (!keyResult) {
+        char key[200];
+        if (WkTree->GetDevNodeKey(node->Devnode, NULL, key, sizeof(key), WK_CM_REGISTRY_SOFTWARE)
+                != WK_CR_NO_REGISTRY_HANDLE)
+            return FALSE;
+    } else if (*keyResult != WK_CR_NO_REGISTRY_HANDLE) {
+        return FALSE;
+    }
+    return readEnumDriver(node, driver, size);
 }
 
 /* The devnode's software key, relative to HKEY_LOCAL_MACHINE. The
@@ -437,9 +478,7 @@ static BOOLEAN readEnumDriver(WK_NODE *node, char *driver, ULONG size)
 static BOOLEAN softwareKey(WK_NODE *node, char *key, ULONG size)
 {
     char driver[100];
-    unsigned long bytes = sizeof(driver);
-    ULONG i, separators = 0;
-    WK_CONFIGRET result, keyResult;
+    WK_CONFIGRET keyResult;
     if (!node->Devnode) {
         plog("%s: software key: no devnode", node->DeviceId);
         return FALSE;
@@ -450,34 +489,16 @@ static BOOLEAN softwareKey(WK_NODE *node, char *key, ULONG size)
         return TRUE;
     }
     plog("%s: software key: CM_Get_DevNode_Key %08lx", node->DeviceId, (ULONG)keyResult);
-    if (!WkTree->DeviceFilters) return FALSE;
-    driver[0] = 0;
-    result = WkTree->ReadRegistryValue(node->Devnode, NULL, "Driver", WK_REG_SZ, driver, &bytes,
-        WK_CM_REGISTRY_HARDWARE);
-    if (result != WK_CR_SUCCESS) {
-        plog("%s: software key: CM_Read_Registry_Value Driver %08lx", node->DeviceId, (ULONG)result);
-        if (keyResult != WK_CR_NO_REGISTRY_HANDLE || result != WK_CR_NO_SUCH_VALUE ||
-                !readEnumDriver(node, driver, sizeof(driver)))
-            return FALSE;
+    if (!WkTree->DeviceFilters || !readDriverBinding(node, driver, sizeof(driver), &keyResult))
+        return FALSE;
+    if (!validDriverBinding(driver)) {
+        plog("%s: software key: Driver value \"%s\" is not <class>\\<instance>", node->DeviceId, driver);
+        return FALSE;
     }
-    driver[sizeof(driver) - 1] = 0;
-    /* <class>\<instance>: one separator, neither part empty. */
-    for (i = 0; driver[i]; ++i) {
-        if ((unsigned char)driver[i] < ' ' || driver[i] == '/' || driver[i] == ':' ||
-                (driver[i] == '.' && driver[i + 1] == '.'))
-            goto form;
-        if (driver[i] == '\\') {
-            if (!i || separators++ || !driver[i + 1]) goto form;
-        }
-    }
-    if (!separators) goto form;
     key[0] = 0;
     append(key, size, "System\\CurrentControlSet\\Services\\Class\\");
     append(key, size, driver);
     return TRUE;
-form:
-    plog("%s: software key: Driver value \"%s\" is not <class>\\<instance>", node->DeviceId, driver);
-    return FALSE;
 }
 
 static WK_IMAGE *loadImage(WK_NODE *node, const char *fileName)
@@ -2554,8 +2575,13 @@ static NTSTATUS putRegistry(WK_NODE *node, const char *name, BOOLEAN multi, PVOI
     char text[256];
     unsigned long n = sizeof(text);
     ULONG i, chars;
-    if (!node->Devnode || WkTree->ReadRegistryValue(node->Devnode, NULL, name, WK_REG_SZ, text, &n, WK_CM_REGISTRY_HARDWARE) != WK_CR_SUCCESS)
+    if (!node->Devnode) return STATUS_INVALID_DEVICE_REQUEST;
+    if (same(name, "Driver")) {
+        if (!readDriverBinding(node, text, sizeof(text), NULL)) return STATUS_INVALID_DEVICE_REQUEST;
+    } else if (WkTree->ReadRegistryValue(node->Devnode, NULL, name, WK_REG_SZ, text, &n,
+            WK_CM_REGISTRY_HARDWARE) != WK_CR_SUCCESS) {
         return STATUS_INVALID_DEVICE_REQUEST;
+    }
     text[sizeof(text) - 1] = 0;
     for (i = 0; text[i]; ++i)
         if ((UCHAR)text[i] > 0x7f) return STATUS_INVALID_DEVICE_REQUEST;   /* ASCII only (D11) */

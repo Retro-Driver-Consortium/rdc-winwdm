@@ -318,10 +318,10 @@ enumdump job exited before boot because the runner rejected its case.
 The single retail emulator rerun `rel1r-3.5r-rtm-enumdump-r2` exported
 `ENUMPCI.REG` (lines 105-121), with `Driver` at both exact short-form
 instance paths, and `USBCLASS.REG`, with both software keys and their
-`Mode` values. The debug log shows that the devloader read `NTMPDriver`
-and registered both PCI nodes (lines 4-5). After `Init_Complete`, the
-same log shows both CONFIGMG errors and failed `AddDevice` calls
-(lines 9-28). The OSR2 enumdump job reported a successful export. Its
+`Mode` values. The debug log shows the devloader registering both PCI
+nodes (lines 4-5). That code path follows a successful `NTMPDriver` read.
+After `Init_Complete`, the same log shows both CONFIGMG errors and failed
+`AddDevice` calls (lines 9-29). The OSR2 enumdump job reported a successful export. Its
 export files were not available with the local artifacts.
 
 The direct Enum lookup in record 0051 awaits the retail `-r6` readings.

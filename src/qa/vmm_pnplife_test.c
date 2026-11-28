@@ -60,7 +60,10 @@ static int classOpens, classCloses;
 static WK_CONFIGRET nodeKeyError;
 static const char *enumDriver;
 static ULONG enumDriverBytes, enumDriverType;
-static int enumOpens, enumCloses;
+static int enumAttempts, enumOpens, enumQueries, enumCloses;
+static LONG enumOpenError;
+static WK_CONFIGRET driverReadError;
+static int fullDeviceId, enumEntryCalls;
 static LONG openError;    /* what opening the class key returns, when set */
 static const char *nodeDriver;    /* a Driver value every devnode has, when set */
 static ULONG filterType[4] = { 7, 7, 7, 7 };   /* REG_MULTI_SZ, as an INF's 0x00010000 writes it */
@@ -80,7 +83,14 @@ static LONG filterValue(unsigned index, void *buffer, unsigned long *length)
 LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR key, WK_HKEY *handle)
 {
     CHECK(parent == WK_HKEY_LOCAL_MACHINE);
+    if (fullDeviceId) {
+        CHECK(!memcmp(key, "Enum\\", 5) && memchr(key, 0, 205) == key + 204);
+        ++enumAttempts;
+        return WK_ERROR_FILE_NOT_FOUND;
+    }
     if (!strcmp(key, "Enum\\MODEL\\FILTERS\\19")) {
+        ++enumAttempts;
+        if (enumOpenError) return enumOpenError;
         *handle = 124;
         ++enumOpens;
         return WK_ERROR_SUCCESS;
@@ -98,6 +108,7 @@ LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULON
     unsigned long length = *bytes;
     LONG result;
     if (key == 124) {
+        ++enumQueries;
         CHECK(!strcmp(name, "Driver"));
         if (!enumDriver) return WK_ERROR_FILE_NOT_FOUND;
         if (*bytes < enumDriverBytes) return WK_ERROR_MORE_DATA;
@@ -392,7 +403,10 @@ WK_CONFIGRET WkCmGetDeviceID(WK_DEVNODE devnode, char *buffer, unsigned long len
 {
     (void)flags;
     if (!dn(devnode) || dn(devnode)->Removed) return WK_CR_INVALID_DEVNODE;
-    strncpy(buffer, dn(devnode)->Id, length);
+    if (fullDeviceId)
+        memset(buffer, 'X', length);
+    else
+        strncpy(buffer, dn(devnode)->Id, length);
     return WK_CR_SUCCESS;
 }
 static int alreadyDevnodes;
@@ -604,6 +618,7 @@ WK_CONFIGRET WkCmReadRegistryValue(WK_DEVNODE devnode, const char *subkey, const
     }
     if (!strcmp(name, "Driver")) {
         ++driverReads;
+        if (driverReadError) return driverReadError;
         if (nodeDriver) {
             strncpy(buffer, nodeDriver, *length);
             *length = (unsigned long)strlen(nodeDriver) + 1;
@@ -1081,8 +1096,14 @@ static NTSTATUS NTAPI filterAdd(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
 
 static NTSTATUS NTAPI filterEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
 {
-    CHECK(nodeKeyError || path->Length == strlen(classPath) * sizeof(WCHAR) + 5 * sizeof(WCHAR));
     char role = (char)driver->DriverName.Buffer[8];
+    CHECK(nodeKeyError || path->Length == strlen(classPath) * sizeof(WCHAR) + 5 * sizeof(WCHAR));
+    if (role == 'k') {
+        char actual[100];
+        CHECK(WkUnicodeToAnsi(path, actual, sizeof(actual)) &&
+            !strcmp(actual, "System\\CurrentControlSet\\Services\\Class\\MODEL\\9900"));
+        ++enumEntryCalls;
+    }
     if (role == 'h') return STATUS_UNSUCCESSFUL;
     if (role != 'g') driver->DriverExtension->AddDevice = filterAdd;
     driver->MajorFunction[IRP_MJ_PNP] = filterPnp;
@@ -2598,28 +2619,83 @@ static void deviceFilterCases(void)
     /* The retail trace: CM cannot see Driver, but Enum still contains it. */
     {
         static const char link[] = "MODEL\\9900";
+        static const char enumFilter[] = "kfilter.sys\0";
+        char oversized[101];
         NTSTATUS (NTAPI *open)(PDEVICE_OBJECT, ULONG, ACCESS_MASK, PHANDLE) =
             (NTSTATUS (NTAPI *)(PDEVICE_OBJECT, ULONG, ACCESS_MASK, PHANDLE))WkLoaderLookupTest("IoOpenDeviceRegistryKey");
+        NTSTATUS (NTAPI *property)(PDEVICE_OBJECT, DEVICE_REGISTRY_PROPERTY, ULONG, PVOID, PULONG) =
+            (NTSTATUS (NTAPI *)(PDEVICE_OBJECT, DEVICE_REGISTRY_PROPERTY, ULONG, PVOID, PULONG))WkLoaderLookupTest("IoGetDeviceProperty");
         HANDLE key;
+        WCHAR binding[sizeof(link)];
+        ULONG needed, i;
+        int attempts, queries, reads;
 
         node = filterNode("MODEL\\FILTERS\\19");
         nodeKeyError = WK_CR_NO_REGISTRY_HANDLE;
         enumDriver = link;
         enumDriverBytes = sizeof(link);
         enumDriverType = 1;    /* REG_SZ */
-        filterValues[1] = classOne;
-        filterBytes[1] = sizeof(classOne);
+        filterValues[1] = enumFilter;
+        filterBytes[1] = sizeof(enumFilter);
         filterStart(node);
-        CHECK(!strcmp(addOrder, "cF") && enumOpens > 0 && enumOpens == enumCloses);
+        CHECK(!strcmp(addOrder, "kF") && enumEntryCalls == 1);
+        CHECK(enumOpens > 0 && enumOpens == enumCloses);
         opens = enumOpens;
         keyPath[0] = 0;
         CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_NOT_IMPLEMENTED);
         CHECK(!strcmp(keyPath, "System\\CurrentControlSet\\Services\\Class\\MODEL\\9900"));
-        CHECK(enumOpens == opens + 1);
+        CHECK(enumOpens == opens + 1 && enumOpens == enumCloses);
+        CHECK(property(filterPdo, DevicePropertyDriverKeyName, 0, NULL, &needed) == STATUS_BUFFER_TOO_SMALL);
+        CHECK(needed == sizeof(binding));
+        CHECK(property(filterPdo, DevicePropertyDriverKeyName, sizeof(binding), binding, &needed) == STATUS_SUCCESS);
+        CHECK(needed == sizeof(binding));
+        for (i = 0; i < sizeof(link); ++i) CHECK(binding[i] == (WCHAR)link[i]);
+        CHECK(enumOpens == opens + 3 && enumOpens == enumCloses);
+
+        attempts = enumAttempts;
+        nodeDriver = "MODEL\\0000";
+        CHECK(property(filterPdo, DevicePropertyDriverKeyName, sizeof(binding), binding, &needed) == STATUS_SUCCESS);
+        CHECK(binding[6] == '0');
+        nodeDriver = NULL;
         nodeKeyError = WK_CR_FAILURE;
         CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
-        CHECK(enumOpens == opens + 1);
+        nodeKeyError = WK_CR_NO_SUCH_VALUE;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        CHECK(property(filterPdo, DevicePropertyDriverKeyName, sizeof(binding), binding, &needed) == STATUS_INVALID_DEVICE_REQUEST);
         nodeKeyError = WK_CR_NO_REGISTRY_HANDLE;
+        driverReadError = WK_CR_BUFFER_SMALL;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        driverReadError = WK_CR_SUCCESS;
+        local = WkTreeCm95;
+        local.DeviceFilters = 0;
+        WkTree = &local;
+        reads = driverReads;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        CHECK(driverReads == reads);
+        CHECK(property(filterPdo, DevicePropertyDriverKeyName, sizeof(binding), binding, &needed) == STATUS_INVALID_DEVICE_REQUEST);
+        WkTree = &WkTreeCm95;
+        CHECK(enumAttempts == attempts);
+
+        opens = enumOpens;
+        queries = enumQueries;
+        enumOpenError = WK_ERROR_FILE_NOT_FOUND;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        CHECK(enumAttempts == attempts + 1 && enumOpens == opens && enumCloses == opens && enumQueries == queries);
+        enumOpenError = WK_ERROR_SUCCESS;
+        fullDeviceId = 1;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        CHECK(enumAttempts == attempts + 2 && enumOpens == opens && enumCloses == opens);
+        fullDeviceId = 0;
+
+        memset(oversized, 'X', sizeof(oversized));
+        memcpy(oversized, "MODEL\\", 6);
+        oversized[sizeof(oversized) - 1] = 0;
+        enumDriver = oversized;
+        enumDriverBytes = sizeof(oversized);
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        CHECK(enumQueries == queries + 1 && enumOpens == opens + 1 && enumOpens == enumCloses);
+        enumDriver = link;
+        enumDriverBytes = sizeof(link);
         enumDriverType = 3;    /* REG_BINARY */
         CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
         enumDriverType = 1;
@@ -2628,6 +2704,7 @@ static void deviceFilterCases(void)
         enumDriver = "..\\0000";
         enumDriverBytes = sizeof("..\\0000");
         CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        CHECK(property(filterPdo, DevicePropertyDriverKeyName, sizeof(binding), binding, &needed) == STATUS_INVALID_DEVICE_REQUEST);
         enumDriver = NULL;
         CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
         CHECK(enumOpens == enumCloses);

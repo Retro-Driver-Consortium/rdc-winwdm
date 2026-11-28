@@ -2,8 +2,8 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Status: proposed. It is agreed once an independent review agrees it under the
-maintainers' blanket decision (maintainers: "Existing and future"; maintainers:
+Status: agreed through commit `90980646` under the maintainers' blanket
+decision (maintainers: "Existing and future"; maintainers:
 "Yes, covers rdc-winwdm (Recommended)"; `docs/roadmap.md`, question 11).
 
 ## Binding and order
@@ -55,10 +55,9 @@ which call failed, on which build, or that `CM_Get_DevNode_Key` with
 `CM_REGISTRY_SOFTWARE` was it; that is a hypothesis, as is the claim that
 CONFIGMG still resolves the key for `CM_Read_Registry_Value`, which
 `WkPnpNewDevnode` uses for `NTMPDriver`. The host test only models the
-hypothesis. A reading settles it: a retail and an OSR2 guest, one build, with
-the return of `CM_Get_DevNode_Key` logged, and the `RegistryPath` and class
-lookup read on both (reading 3.3-R). Until then the fallback below is a
-hypothesis. On the Windows 95 tree only (the one that holds filter lists),
+hypothesis. The later retail reading below identifies the failing calls.
+Reading the resulting `RegistryPath` and class lookup still requires a guest
+using the fallback. On the Windows 95 tree only (the one that holds filter lists),
 when the service fails, the software key, for the class lookup, the
 `RegistryPath` and `IoOpenDeviceRegistryKey` with `PLUGPLAY_REGKEY_DRIVER`,
 is `System\CurrentControlSet\Services\Class\` and the devnode's `Driver`
@@ -79,10 +78,15 @@ DDK describes the instance ID as the registry path relative to Enum
 ([Interaction of Plug and Play Components](https://techshelps.github.io/MSDN/WIN95DDK/HTML/S247D.HTM)).
 Use the exact ID supplied by CONFIGMG, read only an existing key and a
 complete REG_SZ, and apply the same Driver path validation. No setup key
-or binding is created by this lookup. The lifecycle test models the
-retail return codes, checks the exact instance and software paths, and
-exercises missing and malformed data. The production fallback still
-needs a retail guest reading.
+or binding is created by this lookup. Use the same lookup for
+`IoGetDeviceProperty(DevicePropertyDriverKeyName)` when its CONFIGMG
+Driver read fails with the same pair of errors. The NDIS address write
+still depends on CONFIGMG finding the installed child's Driver value;
+the observed errors were on PCI nodes, and the write itself uses CONFIGMG.
+The lifecycle test checks the exact instance and software paths, the
+driver-key property, both error guards, and failed opens and malformed
+or oversized data. The production fallback still needs a retail guest
+reading.
 
 Reuse the VMM image cache, import resolver, and first devnode software
 `RegistryPath` for every hosted image. Existing ownership rules, the
