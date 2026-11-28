@@ -644,3 +644,52 @@ and 86,975 HOSTCTL checks. The full Clang run retained the USB bridge
 and VMM hosted I/O failures also reproduced on the merged dev revision. No guests ran. Native entry, both setting values,
 traffic, surprise removal and the two-binding `WKWLCANC` run on each
 target still need guest readings.
+
+## 19. Routed send retirement and Net adoption
+
+The fake native NDIS runs leave sends pending across surprise removal
+and a direct halt. Their completions are left with native NDIS.
+Tests confirm that an old miniport completion cannot complete a native
+packet after surprise retirement, that another adapter's pending send
+survives, and that the same native descriptor can be prepared again.
+After halt a caller can still release its shadow without retaining
+the native descriptor or adapter. Unload frees an unsubmitted shadow
+and a native-queued send that never reached any miniport. The resource
+retry case also checks that cancellation cannot mark a send between
+resource refusal and resubmission.
+
+The fixture cleanup test exercises five-second open, send and close
+timeouts, late completion and a failed close. NDIS-owned state survives
+a timeout. A pending close prevents deregistration and the binding
+handle is used for close only once. HOSTCTL's fake Net registry tests
+include both present and absent DeviceVxDs, refusal of a multi-driver
+value or missing companion, and rollback after every adopt and release
+write. Altered copies exercise retirement, ignored late completion,
+the cancellation guard, the 9x pool-query refusal, fixture waits, and
+Net adoption and release.
+
+MSVC 6.0, NASM and JWlink rebuilt the driver images and both WKWLTEST
+fixtures. Open Watcom 2 built HOSTCTL, WKWLCANC and the NT3 package with
+NDIS and WPA enabled. The package import check passed, including 104
+imports each for Setup and Uninstall. All four NSIS payload checks
+passed. The Windows 98 SE and Me media in [the catalog record](ndis-51-catalogs.md)
+were read offline by extracting ADVAPI32.DLL and KERNEL32.DLL with
+7-Zip starting from WIN98/WIN98_21.CAB and WIN9X/WIN_10.CAB respectively.
+Comparing the HOSTCTL imports against `src/qa/check_nt_imports.py`'s
+PE export reader found all 17 ADVAPI32 and all 39 KERNEL32 names on both.
+The SE DLL hashes in that order are
+`1a6494bab31de2fb76833a3b604ebff95a5d9cd1f16cb1574712b66c8165f09c` and
+`9c8d574f84bfbbb6521dac54d0bfaf7a4c8fee07e468525cdb9da7db418e6c7e`.
+The Me DLL hashes are
+`8ceb4cbb0fa61810b22ce683d9cb6bbc948ff63c0e4b6d4f4c505cdb36c1df69` and
+`8fa6c29b7977af9f1b6c350de0fcd40be6da8e8a5ddefe6ea61dde76eb9888ff`.
+
+GCC 15.2 passed `make check`. GCC and Clang 21.1 each passed 637 NT
+stub checks, 774 routed 9x stub checks, 835 VxD checks, 84 Second
+Edition and 86 Me library checks, 26 fixture cleanup checks, and
+87,047 HOSTCTL checks. The Clang USB bridge and VMM hosted I/O suite
+failures also occurred on the dev baseline at `c635de9d`.
+No guests were run. Native adoption, unplug and orderly-stop
+discrimination, live power changes, and cancellation remain guest
+readings. The fixture reports DMA alignment for comparison with
+the expected x86 value of 1.
