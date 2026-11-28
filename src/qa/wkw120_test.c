@@ -8,7 +8,7 @@
  * completion context holding the device object referenced, the asynchronous
  * report's copy and callback, KeRemoveByKeyDeviceQueueIfBusy busy and idle,
  * ZwDeleteValueKey's copy of an unterminated name, ExVerifySuite's strings,
- * MmMapLockedPagesSpecifyCache's flags, the event forms, the lookup on both
+ * MmMapLockedPagesSpecifyCache's flags, the event forms and state, the lookup on both
  * paths, and WkW120Initialize's states.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
@@ -88,21 +88,36 @@ VOID KeInitializeEvent(PRKEVENT event, EVENT_TYPE type, BOOLEAN state)
     event->Header.SignalState = state;
     event->Header.Type = 0x5a;           /* the mark ExAcquireFastMutex checks */
 }
+/* The poll fixture keeps native state outside the DDK header. */
+static PRKEVENT polledEvent;
+static BOOLEAN polledSignaled;
+static int pollCalls, restoreCalls;
+
 LONG KeSetEvent(PRKEVENT event, KPRIORITY increment, BOOLEAN wait)
 {
-    (void)increment;
-    (void)wait;
+    if (event == polledEvent) {
+        CHECK(increment == IO_NO_INCREMENT && wait == FALSE);
+        CHECK(pollCalls == 1 && restoreCalls == 0 && !polledSignaled);
+        polledSignaled = TRUE;
+        ++restoreCalls;
+        return 0;
+    }
     event->Header.SignalState = 1;
     return 0;
 }
 NTSTATUS KeWaitForSingleObject(PVOID object, KWAIT_REASON reason, KPROCESSOR_MODE mode,
     BOOLEAN alertable, PLARGE_INTEGER timeout)
 {
-    (void)object;
-    (void)reason;
-    (void)mode;
-    (void)alertable;
-    (void)timeout;
+    if (polledEvent) {
+        CHECK(object == polledEvent);
+        CHECK(reason == Executive && mode == KernelMode && alertable == FALSE);
+        CHECK(timeout && timeout->QuadPart == 0);
+        ++pollCalls;
+        if (!polledSignaled)
+            return STATUS_TIMEOUT;
+        if (polledEvent->Header.Type == SynchronizationEvent)
+            polledSignaled = FALSE;
+    }
     return STATUS_SUCCESS;
 }
 
@@ -1098,6 +1113,29 @@ static void mapSpecifyCache(void)
     CHECK((mappedFlagsSeen & MDL_MAPPING_CAN_FAIL) == 0);
 }
 
+static void nativeEventState(void)
+{
+    typedef LONG (NTAPI *READ_STATE)(PRKEVENT);
+    READ_STATE readState = (READ_STATE)form("KeReadStateEvent");
+    const EVENT_TYPE kinds[] = { NotificationEvent, SynchronizationEvent };
+    KEVENT event = { 0 };
+    unsigned i, state;
+
+    polledEvent = &event;
+    for (i = 0; i < sizeof(kinds) / sizeof(kinds[0]); ++i) {
+        event.Header.Type = (UCHAR)kinds[i];
+        for (state = 0; state <= 1; ++state) {
+            polledSignaled = (BOOLEAN)state;
+            pollCalls = restoreCalls = 0;
+            CHECK((readState(&event) != 0) == (state != 0));
+            CHECK(polledSignaled == state);
+            CHECK(pollCalls == 1);
+            CHECK(restoreCalls == (state && kinds[i] == SynchronizationEvent));
+        }
+    }
+    polledEvent = NULL;
+}
+
 static void events(void)
 {
     typedef PKEVENT (NTAPI *CREATE)(PUNICODE_STRING, PHANDLE);
@@ -1709,6 +1747,7 @@ int main(void)
     deleteValue();
     verifySuite();
     mapSpecifyCache();
+    nativeEventState();
     events();
     forwardSync();
     sdLock();

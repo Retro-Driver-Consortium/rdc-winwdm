@@ -14,15 +14,16 @@ of the base and takes a clean restart after setup. The loader maps
 XPDATA.SYS and calls it to confirm that the registered
 MmHighestUserAddress import reads 0x7FFFFFFF. It looks up the selected
 routine directly in the active WKW120.SYS PE export table. The probe
-checks that this instance of the library published the same data cell
-value and that its public routine lookup still withholds the selected
-name. The loader and probe leave the registration flags in force.
+checks that this instance of the library published the same data cell.
+For event state, both the static import and public routine lookup must
+resolve to that export. For the other cases, public lookup must still
+withhold the name and the probe calls the private export.
 The tests run at PASSIVE_LEVEL except the device queue calls, which
 run at DISPATCH_LEVEL.
 
 | Case | Required observations |
 |---|---|
-| KeReadStateEvent | Native initialization, set and reset give the supplement reads 0, 1 and 0. Native set and reset report the prior states 0 and 1. |
+| KeReadStateEvent | The static import and public lookup match the export. For a notification event, native initialization, set and reset give reads 0, 1 and 0 and the signaled read leaves the signal set. Two reads of a signaled synchronization event leave the signal available for a native wait, which consumes it and leaves the next read at zero. |
 | KeRemoveByKeyDeviceQueueIfBusy | The first call on an idle native queue returns NULL and leaves it idle. Native insertion makes it busy and queues keys out of order. Supplemental removal selects the first key at or above the request, wraps to the smallest key, and clears each removed entry's Inserted flag. Removing from the busy empty queue clears Busy. A repeat returns NULL with Busy clear. |
 | IoReuseIrp | A one-slot native allocation and a four-slot quota-charged allocation retain their original AllocationFlags, size and stack count. Reuse resets the current stack location, clears the populated slot, status information and cancel flag, and applies the requested status. Both calls are followed by native IoFreeIrp. |
 | IoCreateNotificationEvent | The first named open is signaled. The probe resets it and reopens the same name. The two handles refer to the same event, and after closing the first handle a zero-time wait through the remaining object times out. Setting the event then allows two consecutive successful waits. |
@@ -36,8 +37,7 @@ public hold in force. Device queue removal and IRP reuse passed on all
 three systems. On all three, the private KeReadStateEvent read zero after
 native KeSetEvent, while native KeResetEvent returned a prior state of
 one. The supplement's read of the declared SignalState field did not
-track the native notification event. The revised probe also records the
-field directly and checks the native zero-time wait at each state.
+track the native notification event.
 
 Neither named-event probe obtained both outputs on its first open on any
 system. The first readings combined the two outputs in one Boolean.
@@ -58,9 +58,9 @@ native handle delete and the private wrapper are still owed.
 
 The driver source is src/qa/wkw120_q502.c. The scratch rig builds one
 driver per case with MSVC 6.0 and the Windows 2000 DDK declarations
-(ntddk.h, documented structures and calling conventions). Every probe
-import was checked against the three native export catalogs in
-scripts/imports/systems. The loader uses the same VXDLDR service ABI as
+(ntddk.h, documented structures and calling conventions). The probe imports other than `KeReadStateEvent` are checked against the
+three native export catalogs in scripts/imports/systems. The event-state
+case installs the rebuilt WKW120.SYS and WKW120.VXD before restarting. The loader uses the same VXDLDR service ABI as
 the production WKW120 VxD, as documented in the
 [supplement VxD record](wdm-120-supplement-vxd.md).
 
@@ -69,5 +69,6 @@ and private registration controls, the routine's behavior result and
 the loader's completion line. The queue legs retain the debug, serial
 and emulator logs in each run folder. Separate jobs preserve the
 other cases when a guest stalls or a probe fails. RERUN46 supplied the
-first readings. The follow-up jobs are unsubmitted. Question 502 and
-the separate remove-lock checks remain open.
+first readings. RERUN-q502fix3 lists three unsubmitted reads of the
+public event-state implementation in record 0041, section 4.2. The
+separate remove-lock checks are still owed.

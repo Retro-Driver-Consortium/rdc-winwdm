@@ -1,8 +1,8 @@
 /* Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1.
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
- * One question 502 case per image. The guest loader passes a private
- * WKW120 export while the public registration remains held.
+ * One question 502 case per image. The event-state image binds the public
+ * WKW120 export. The held cases use private exports.
  */
 #include <ntddk.h>
 
@@ -31,30 +31,29 @@ static void value(const char *label, ULONG n)
 
 #if Q502_CASE == 1
 #define TARGET "KeReadStateEvent"
-#define HELD L"KeReadStateEvent"
-typedef LONG (NTAPI *READ_STATE)(PRKEVENT);
+#define PUBLIC L"KeReadStateEvent"
 
 static BOOLEAN probe(PVOID target)
 {
-    READ_STATE readState = (READ_STATE)target;
     KEVENT event;
     LARGE_INTEGER zero;
     LONG initial, signaled, reset, beforeSet, beforeReset;
-    NTSTATUS initialWait, signaledWait, resetWait;
+    NTSTATUS initialWait, signaledWait, resetWait, consumedWait;
+    LONG syncFirst, syncSecond, syncConsumed;
+
+    (void)target;
 
     zero.QuadPart = 0;
     KeInitializeEvent(&event, NotificationEvent, FALSE);
-    initial = readState(&event);
-    value("initial-field", event.Header.SignalState);
+    value("notification-type", event.Header.Type);
+    initial = KeReadStateEvent(&event);
     initialWait = KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, &zero);
     beforeSet = KeSetEvent(&event, IO_NO_INCREMENT, FALSE);
-    signaled = readState(&event);
-    value("signaled-field", event.Header.SignalState);
+    signaled = KeReadStateEvent(&event);
     /* Waiting on a notification event leaves its signal set. */
     signaledWait = KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, &zero);
     beforeReset = KeResetEvent(&event);
-    reset = readState(&event);
-    value("reset-field", event.Header.SignalState);
+    reset = KeReadStateEvent(&event);
     resetWait = KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, &zero);
     value("initial", initial);
     value("before-set", beforeSet);
@@ -64,9 +63,20 @@ static BOOLEAN probe(PVOID target)
     value("initial-native-wait", initialWait);
     value("signaled-native-wait", signaledWait);
     value("reset-native-wait", resetWait);
+    KeInitializeEvent(&event, SynchronizationEvent, TRUE);
+    value("synchronization-type", event.Header.Type);
+    syncFirst = KeReadStateEvent(&event);
+    syncSecond = KeReadStateEvent(&event);
+    consumedWait = KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, &zero);
+    syncConsumed = KeReadStateEvent(&event);
+    value("sync-first-read", syncFirst);
+    value("sync-second-read", syncSecond);
+    value("sync-native-wait", consumedWait);
+    value("sync-consumed", syncConsumed);
     return initial == 0 && beforeSet == 0 && signaled == 1 &&
         beforeReset == 1 && reset == 0 && initialWait == STATUS_TIMEOUT &&
-        signaledWait == STATUS_SUCCESS && resetWait == STATUS_TIMEOUT;
+        signaledWait == STATUS_SUCCESS && resetWait == STATUS_TIMEOUT &&
+        syncFirst == 1 && syncSecond == 1 && consumedWait == STATUS_SUCCESS && syncConsumed == 0;
 }
 #elif Q502_CASE == 2
 #define TARGET "KeRemoveByKeyDeviceQueueIfBusy"
@@ -373,8 +383,15 @@ int __cdecl WkQ502Run(PVOID target, LOOKUP lookup, REPORT emit)
     RtlInitUnicodeString(&name, L"MmHighestUserAddress");
     address = (PULONG)lookup(&name);
     value("published-data", address ? *address : 0);
+    ok = target && address && *address == 0x7FFFFFFFUL;
+#if Q502_CASE == 1
+    RtlInitUnicodeString(&name, PUBLIC);
+    ok = ok && lookup(&name) == target && (PVOID)KeReadStateEvent == target;
+    value("public-binding", ok);
+#else
     RtlInitUnicodeString(&name, HELD);
-    ok = target && address && *address == 0x7FFFFFFFUL && !lookup(&name);
+    ok = ok && !lookup(&name);
+#endif
     if (!ok)
         return 0;
     report("Q502 BEGIN " TARGET "\r\n");
