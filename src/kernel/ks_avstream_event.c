@@ -406,5 +406,6 @@ NTSTATUS WkAvsFinishEvent(AVS_REQUEST *request, NTSTATUS status)
     }
     KeReleaseSpinLock(&r->Owner->EventLock, old);
     if (releaseEntry) destroy(r, FALSE);
+    else if (request->Object->Type == AvsClock) WkAvsClockSchedule(request->Object);
     return status;
 }

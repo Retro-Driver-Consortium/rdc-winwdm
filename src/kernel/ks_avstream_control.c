@@ -9,6 +9,7 @@ static const GUID pinSet = { STATIC_KSPROPSETID_Pin };
 static const GUID topologySet = { STATIC_KSPROPSETID_Topology };
 static const GUID connectionSet = { STATIC_KSPROPSETID_Connection };
 static const GUID clockSet = { STATIC_KSPROPSETID_Clock };
+static const GUID streamSet = { STATIC_KSPROPSETID_Stream };
 static const GUID wildcard = {0};
 static const KSIDENTIFIER standardInterface = { { STATIC_KSINTERFACESETID_Standard, KSINTERFACE_STANDARD_STREAMING, 0 } };
 static const KSIDENTIFIER standardMedium = { { STATIC_KSMEDIUMSETID_Standard, KSMEDIUM_TYPE_ANYINSTANCE, 0 } };
@@ -269,12 +270,20 @@ static NTSTATUS connectionProperty(AVS_REQUEST *request, PKSPROPERTY p)
         if (get) return WkAvsCopyResult(irp, out, &pin->ClientState, sizeof(KSSTATE));
         if (request->OutLength >= sizeof(KSSTATE)) {
             KSSTATE next = *(KSSTATE *)out, previous = pin->DeviceState;
+            KSSTATE minimum = pin->Descriptor->Flags & KSPIN_FLAG_PROCESS_IN_RUN_STATE_ONLY ?
+                              KSSTATE_RUN : KSSTATE_PAUSE;
             NTSTATUS status;
             if ((ULONG)next > KSSTATE_RUN) return STATUS_INVALID_PARAMETER;
             if (next == previous) return STATUS_SUCCESS;
+            WkAvsDrainProcessing(object);
             status = d && d->SetDeviceState ? d->SetDeviceState(pin, next, previous) : STATUS_SUCCESS;
             if (status == STATUS_PENDING) return STATUS_INVALID_DEVICE_STATE;
-            if (NT_SUCCESS(status)) pin->DeviceState = pin->ClientState = next;
+            if (NT_SUCCESS(status)) {
+                pin->DeviceState = pin->ClientState = next;
+                WkAvsClockState(object, next);
+                if (next == KSSTATE_STOP) WkAvsCancelStream(object);
+                else if (next >= minimum && previous < minimum) WkAvsTriggerPin(object);
+            }
             return status;
         }
         return STATUS_BUFFER_TOO_SMALL;
@@ -285,10 +294,13 @@ static NTSTATUS connectionProperty(AVS_REQUEST *request, PKSPROPERTY p)
         return STATUS_SUCCESS;
     case KSPROPERTY_CONNECTION_DATAFORMAT:
         if (get) return WkAvsCopyResult(irp, out, pin->ConnectionFormat, pin->ConnectionFormat->FormatSize);
+        if (pin->Descriptor->Flags & KSPIN_FLAG_FIXED_FORMAT) return STATUS_INVALID_DEVICE_REQUEST;
         if (pin->DeviceState != KSSTATE_STOP) return STATUS_INVALID_DEVICE_STATE;
         return WkAvsFormat(object, out, request->OutLength, TRUE);
     case KSPROPERTY_CONNECTION_PROPOSEDATAFORMAT:
         return WkAvsFormat(object, out, request->OutLength, FALSE);
+    case KSPROPERTY_CONNECTION_ALLOCATORFRAMING_EX:
+        return WkAvsGetFraming(request);
     }
     return STATUS_NOT_FOUND;
 }
@@ -309,8 +321,13 @@ static ULONG standardFlags(AVS_OBJECT *object, PKSPROPERTY p)
             flags = KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET;
             break;
         case KSPROPERTY_CONNECTION_PROPOSEDATAFORMAT: flags = KSPROPERTY_TYPE_SET; break;
+        case KSPROPERTY_CONNECTION_ALLOCATORFRAMING_EX:
+            if (object->Public.Pin.Descriptor->AllocatorFraming) flags = KSPROPERTY_TYPE_GET;
+            break;
         }
-    } else if (object->Type == AvsClock && WkAvsGuid(&p->Set, &clockSet) && p->Id == KSPROPERTY_CLOCK_STATE)
+    } else if (object->Type == AvsPin && WkAvsGuid(&p->Set, &streamSet) && p->Id == KSPROPERTY_STREAM_MASTERCLOCK)
+        flags = KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET;
+    else if (object->Type == AvsClock && WkAvsGuid(&p->Set, &clockSet) && p->Id <= KSPROPERTY_CLOCK_FUNCTIONTABLE)
         flags = KSPROPERTY_TYPE_GET;
     return flags;
 }
@@ -328,8 +345,8 @@ NTSTATUS WkAvsStandard(AVS_REQUEST *request, PKSIDENTIFIER p)
     if (WkAvsGuid(&p->Set, &pinSet)) return pinProperty(request, p);
     if (WkAvsGuid(&p->Set, &topologySet)) return topologyProperty(request, p);
     if (WkAvsGuid(&p->Set, &connectionSet)) return connectionProperty(request, p);
-    return WkAvsCopyResult(request->Inner, request->Output, &request->Object->Parent->Public.Pin.DeviceState,
-                           sizeof(KSSTATE));
+    if (WkAvsGuid(&p->Set, &streamSet)) return WkAvsMasterClock(request, (BOOLEAN)(p->Flags == KSPROPERTY_TYPE_GET));
+    return WkAvsClockProperty(request, p->Id);
 }
 
 NTSTATUS WkAvsReset(AVS_REQUEST *request)
@@ -344,9 +361,14 @@ NTSTATUS WkAvsReset(AVS_REQUEST *request)
     if (reset != KSRESET_BEGIN && reset != KSRESET_END) return STATUS_INVALID_PARAMETER;
     pin = &request->Object->Public.Pin;
     if (pin->ResetState != reset) {
+        WkAvsDrainProcessing(request->Object);
         pin->ResetState = reset;
         if (pin->Descriptor->Dispatch && pin->Descriptor->Dispatch->Reset)
             pin->Descriptor->Dispatch->Reset(pin);
+        if (reset == KSRESET_BEGIN) {
+            WkAvsClockState(request->Object, pin->DeviceState);
+            WkAvsCancelStream(request->Object);
+        } else WkAvsTriggerPin(request->Object);
     }
     return STATUS_SUCCESS;
 }

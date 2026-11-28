@@ -22,6 +22,7 @@ hal.dll!KeReleaseSpinLock
 hal.dll!KeStallExecutionProcessor
 hal.dll!READ_PORT_UCHAR
 hal.dll!WRITE_PORT_UCHAR
+ntoskrnl.exe!DbgPrint
 ntoskrnl.exe!ExAllocatePool
 ntoskrnl.exe!ExAllocatePoolWithQuota
 ntoskrnl.exe!ExFreePool
@@ -68,6 +69,7 @@ ntoskrnl.exe!KeInitializeTimer
 ntoskrnl.exe!KeInsertQueueDpc
 ntoskrnl.exe!KeNumberProcessors
 ntoskrnl.exe!KeQuerySystemTime
+ntoskrnl.exe!KeQueryTickCount
 ntoskrnl.exe!KeQueryTimeIncrement
 ntoskrnl.exe!KeReadStateEvent
 ntoskrnl.exe!KeReleaseMutex
@@ -95,6 +97,7 @@ ntoskrnl.exe!PsTerminateSystemThread
 ntoskrnl.exe!RtlAppendUnicodeStringToString
 ntoskrnl.exe!RtlCompareMemory
 ntoskrnl.exe!RtlEqualUnicodeString
+ntoskrnl.exe!RtlExtendedIntegerMultiply
 ntoskrnl.exe!RtlFreeUnicodeString
 ntoskrnl.exe!RtlInitUnicodeString
 ntoskrnl.exe!RtlQueryRegistryValues

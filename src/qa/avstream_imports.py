@@ -58,11 +58,10 @@ def load_surface(coverage):
     text = (SRC / "host" / "hksusb.c").read_text(encoding="ascii")
     ks = table(text, "WhKsExports")
     legacy = def_exports((SRC / "kernel" / "ks.def").read_text(encoding="ascii"))
-    implemented = {name for name, step in planned.items() if step == 2}
-    deferred = {name: step for name, step in planned.items() if step != 2}
-    if ks != legacy | {"KsCompletePendingRequest"} or "WK_AVS_HOST_2(name) { #name, (PVOID)name }," not in text:
+    helpers = {"KsCompletePendingRequest", "KsPinGetTrailingEdgeStreamPointer", "KsStreamPointerLock"}
+    if ks != legacy | helpers or 'args, failure) { #name, (PVOID)name },' not in text:
         raise ValueError("host and standalone KS exports disagree with the AVStream map")
-    return deferred, ks | implemented, table(text, "WhUsbdExports")
+    return ks | planned.keys(), table(text, "WhUsbdExports")
 
 
 def check_ks_image(path, names):
@@ -80,14 +79,12 @@ def check_camera(path, demand):
         raise ValueError("usbvideo.sys image imports differ from the recorded demand")
 
 
-def unresolved(demand, deferred, ks, usbd, resolved):
+def unresolved(demand, ks, usbd, resolved):
     missing = {}
     for module, name in sorted(demand):
         symbol = f"{module}!{name}"
         if module == "ks.sys":
-            if name in deferred:
-                missing[symbol] = f"unavailable (AVStream step {deferred[name]})"
-            elif name not in ks:
+            if name not in ks:
                 missing[symbol] = "unresolved"
         elif module == "usbd.sys":
             if name not in usbd:
@@ -101,24 +98,20 @@ def kernel_imports(camera):
     return {f"{module}!{name}" for module, name in camera if module in ("ntoskrnl.exe", "hal.dll")}
 
 
-def selftest(camera, deferred, ks, usbd):
+def selftest(camera, ks, usbd):
     # Model an available kernel/HAL set, then withdraw one name. Private
     # system images are optional for make check and required for a real read.
     resolved = dict.fromkeys(kernel_imports(camera), "system")
-    missing = unresolved(camera, deferred, ks, usbd, resolved)
-    assert missing.keys() == {f"ks.sys!{name}" for module, name in camera if module == "ks.sys" and name in deferred}
-    assert len(missing) == 9 and "KsInitializeDriver" in ks
-    assert missing["ks.sys!KsStreamPointerClone"] == "unavailable (AVStream step 3)"
-    assert not unresolved(camera, {}, ks | deferred.keys(), usbd, resolved)
+    assert not unresolved(camera, ks, usbd, resolved)
     resolved["hal.dll!KfReleaseSpinLock"] = None
-    missing = unresolved(camera, deferred, ks, usbd - {"USBD_ParseDescriptors"}, resolved)
-    assert {symbol for symbol, status in missing.items() if status == "unresolved"} == {
-        "hal.dll!KfReleaseSpinLock", "usbd.sys!USBD_ParseDescriptors"
+    missing = unresolved(camera, ks - {"KsStreamPointerClone"}, usbd - {"USBD_ParseDescriptors"}, resolved)
+    assert set(missing) == {
+        "hal.dll!KfReleaseSpinLock", "usbd.sys!USBD_ParseDescriptors", "ks.sys!KsStreamPointerClone"
     }
     path = SRC / "build" / "KS.SYS"
     if path.is_file():
-        check_ks_image(path, ks | deferred.keys())
-        print("avstream_imports: KS.SYS exports the complete catalog with 19 step 3 stubs")
+        check_ks_image(path, ks)
+        print("avstream_imports: KS.SYS exports the complete catalog")
     path = SRC / "build" / "WIN95" / "KS.SYS"
     if path.is_file():
         check_ks_image(path, ks | {"DllInitialize"})
@@ -140,9 +133,9 @@ def main():
     if not args.mode and not (args.exports and args.camera):
         parser.error("supply --exports and --camera for a camera binding check")
     camera, coverage = load_demand()
-    deferred, ks, usbd = load_surface(coverage)
+    ks, usbd = load_surface(coverage)
     if args.mode == "selftest":
-        selftest(camera, deferred, ks, usbd)
+        selftest(camera, ks, usbd)
         return 0
 
     check_camera(args.camera, camera)
@@ -151,7 +144,7 @@ def main():
     where = host_resolve.resolve(str(args.exports), sorted(kernel_imports(camera)))
     failed = False
     for system, resolved in where.items():
-        missing = unresolved(camera, deferred, ks, usbd, resolved)
+        missing = unresolved(camera, ks, usbd, resolved)
         non_ks = [symbol for symbol in missing if not symbol.startswith("ks.sys!")]
         print(f"{system}: {len(camera) - len(missing)}/{len(camera)} imports resolved; "
               f"{len(non_ks)} unresolved non-KS imports")

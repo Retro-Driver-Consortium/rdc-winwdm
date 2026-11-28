@@ -299,16 +299,19 @@ class Build:
         return path
 
     AVSTREAM_SOURCES = ('ks_avstream_objects', 'ks_avstream_request', 'ks_avstream_automation',
-                        'ks_avstream_bag', 'ks_avstream_event', 'ks_avstream_control', 'ks_avstream_file')
+                        'ks_avstream_bag', 'ks_avstream_event', 'ks_avstream_control', 'ks_avstream_file',
+                        'ks_avstream_stream', 'ks_avstream_process', 'ks_avstream_clock',
+                        'ks_avstream_allocator')
 
-    def avstream_exports(self, implemented_only=False):
+    def avstream_exports(self):
         yield 'KsCompletePendingRequest', 'KsCompletePendingRequest@4', ''
+        yield 'KsPinGetTrailingEdgeStreamPointer', 'KsPinGetTrailingEdgeStreamPointer@8', ''
+        yield 'KsStreamPointerLock', 'KsStreamPointerLock@4', ''
         with open(os.path.join(self.src, 'kernel', 'ks_avstream_exports.inc'), encoding='ascii') as f:
             for line in f:
                 if line.startswith('WK_AVS_EXPORT('):
-                    _, step, name, size, _ = line[len('WK_AVS_EXPORT('):].split(',', 4)
-                    if not implemented_only or int(step) == 2:
-                        yield name.strip(), '%s@%d' % (name.strip(), int(size)), ''
+                    _, _, name, size, _ = line[len('WK_AVS_EXPORT('):].split(',', 4)
+                    yield name.strip(), '%s@%d' % (name.strip(), int(size)), ''
 
     def group_class(self):
         """PORTCLS.SYS, KS.SYS and USBD.SYS (src/mk/ref.mk)."""
@@ -316,11 +319,11 @@ class Build:
         ks_memory = self.cc('ks_memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET']))
         ks = [self.cc('ks_property', 'kernel/ks_property.c', self.ddk()),
               self.cc('ks_connect', 'kernel/ks_connect.c', self.ddk()),
-              self.cc('ks_intersection', 'kernel/ks_intersection.c', self.ddk()),
-              self.cc('ks_avstream_stubs', 'kernel/ks_avstream_stubs.c', self.ddk())]
+              self.cc('ks_intersection', 'kernel/ks_intersection.c', self.ddk())]
         ks += [self.cc(n, 'kernel/%s.c' % n, self.ddk(['-DWK_AVS_EARLY_NT']))
                for n in self.AVSTREAM_SOURCES]
         self.cc('avstream_abi', 'qa/avstream_abi.c', self.ddk())
+        self.cc('avstream_video', 'qa/avstream_video.c', self.ddk())
         usbd = [self.cc('usbd_legacy', 'kernel/usbd_legacy.c', self.ddk())]
         portcls = [self.cc('portcls', 'kernel/portcls.c', self.ddk()),
                    self.cc('portcls_resources', 'kernel/portcls_resources.c', self.ddk())]
@@ -329,7 +332,8 @@ class Build:
                           self.exports_def('kernel/portcls.def', 'portcls-msvc.def'))
         legacy_spin = self.import_lib('ks-legacy-hal', 'hal.dll',
                                       ['KeAcquireSpinLock@8', 'KeReleaseSpinLock@8',
-                                       'KeRaiseIrql@8', 'KeLowerIrql@4'], undecorate=True)
+                                       'KeRaiseIrql@8', 'KeLowerIrql@4', 'KeGetCurrentIrql@0'],
+                                      undecorate=True)
         self.link_exports('KS.SYS', ks + [ks_memory], nt4('ntoskrnl.lib') + [legacy_spin],
                           self.exports_def('kernel/ks.def', 'ks-msvc.def', self.avstream_exports()))
         self.link_exports('USBD.SYS', usbd + [ks_memory], nt4('ntoskrnl.lib'),
@@ -340,7 +344,7 @@ class Build:
                  for n in ('ks_property', 'ks_connect', 'ks_intersection') + self.AVSTREAM_SOURCES]
         self.check_compiled()
         w2k = lambda *n: [os.path.join(self.w2k, 'libfre', 'i386', x) for x in n]
-        avs_exports = list(self.avstream_exports(implemented_only=True))
+        avs_exports = list(self.avstream_exports())
         avs_exports.append(('DllInitialize', 'DllInitialize@4', ''))
         self.link_exports(os.path.join('WIN95', 'KS.SYS'), avs95 + [ks_memory], w2k('ntoskrnl.lib', 'hal.lib'),
                           self.exports_def('kernel/ks.def', 'ks95-msvc.def', avs_exports))
@@ -395,7 +399,7 @@ class Build:
     HOST_SOURCES = ['hmain', 'hmsihlpr', 'hlog', 'hload', 'hexport', 'hdriver', 'hkernel', 'hkernel2', 'hkernel3', 'hbus',
                     'htree', 'hrundown', 'hpnp', 'hdma', 'hwdm', 'hio120', 'hreg', 'hfile', 'husb', 'hksusb', 'hport',
                     'pcadapter', 'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert', 'hstrlockc']
-    HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection', 'ks_avstream_bind',
+    HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',
                    'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl', 'wdmsd', 'wdmcpu', 'csq', 'irp']
 
     def group_host(self):

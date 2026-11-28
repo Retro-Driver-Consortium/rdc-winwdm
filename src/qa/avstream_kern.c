@@ -18,6 +18,15 @@ unsigned AvsFailIrpAt;
 unsigned AvsReferences;
 unsigned AvsCacheWrites;
 
+ULONG KeQueryTimeIncrement(void) { return 10000; }
+VOID KeQueryTickCount(PLARGE_INTEGER ticks) { ticks->QuadPart = K_Now() / KeQueryTimeIncrement(); }
+VOID KeQuerySystemTime(PLARGE_INTEGER time) { time->QuadPart = 10000000 + K_Now(); }
+LARGE_INTEGER RtlExtendedIntegerMultiply(LARGE_INTEGER number, LONG multiplier)
+{
+    number.QuadPart *= multiplier;
+    return number;
+}
+
 PIRP IoAllocateIrp(CCHAR depth, BOOLEAN quota)
 {
     PIRP irp;

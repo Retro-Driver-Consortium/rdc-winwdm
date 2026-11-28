@@ -46,7 +46,22 @@ Dispatch `IOCTL_KS_PROPERTY`, `IOCTL_KS_METHOD` and the enable/disable-event IOC
 
 Each pin keeps queue state and stable frame references. The leading edge describes the next work available. A trailing edge, where the descriptor asks for one, retains frames until that edge passes. A locked `KSSTREAM_POINTER` protects its frame. A clone has its own context, offsets and cancel callback, and retains the frame across asynchronous completion. Advancing checks the legal input and output counts and updates both offsets and header fields according to the DDK. An unlock, advance or delete releases only the ownership indicated by that call. Frame completion waits for all relevant references and the transport's return condition. Implement `KsPinGetAvailableByteCount` for both input data and output buffer capacity ahead of the leading edge. Count each frame's unconsumed bytes once. Never substitute the size of the leading frame for a queue total. Cancellation dequeues or marks the request under the same lock as advancement, calls the clone's cancel handler as prescribed, and completes once, after active clones and mappings are no longer in use. [Leading and trailing edge stream pointers](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/leading-and-trailing-edge-stream-pointers).
 
+For `KsStreamPointerAdvanceOffsets` and `KsStreamPointerAdvanceOffsetsAndUnlock`,
+exhausting the current frame moves to the next frame even with `Eject=FALSE`.
+With `Eject=TRUE` the caller can also move before exhaustion. The former
+call relocks the next frame and reports if none is available. The latter
+leaves the pointer unlocked. These are the two offset-advance topics in
+the XP DDK 5.1.2600.1106 streaming help (`stream.chm`).
+
 Pin-centric processing calls the pin's `Process` handler when its state, descriptor flags and gate allow. The class schedules eligible arrival, transition and explicit attempt triggers, coalescing a new attempt during an active callback. Support the camera's explicit processing and asynchronous completion where exercised. Respect the default minimum of PAUSE, flags that require RUN or an explicit attempt, and configured FIFO completion. An empty or stalled queue must wait for a new trigger. For filter-centric processing the same queue supplies `KSPROCESSPIN` entries grouped per pin factory. Build the process index from a referenced snapshot of the eligible pin instances. Run the filter only when the required pin states and availability permit it. Validate bytes used and termination for each entry and commit their advances on return. Cover this with the synthetic filter before enabling another binary that depends on it. [Pin descriptor flags](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/ns-ks-_kspin_descriptor_ex), [filter-centric processing](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/filter-centric-processing).
+
+The compatibility scheduler queues explicit attempts, including requests
+for synchronous processing, so attempts issued under filter control or
+processing can return before the scheduled pass acquires those mutexes.
+State and reset changes drain an active pass under filter control, then
+call the minidriver with only filter control held. See the XP DDK streaming
+help topics "Filter Control Mutex in AVStream", "Processing Mutex in
+AVStream", `KsPinAttemptProcessing` and `KsFilterAttemptProcessing`.
 
 ### 3.4 Clocks and allocator framing (question 556)
 
