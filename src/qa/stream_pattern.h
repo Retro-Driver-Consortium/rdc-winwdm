@@ -21,6 +21,8 @@
 #ifndef STREAM_PATTERN_H
 #define STREAM_PATTERN_H
 
+#define WKSP_HELD_GUID 0x2a58f952, 0x029b, 0x4321, {0x99, 0x08, 0x86, 0x5e, 0xd0, 0x79, 0x42, 0x73}
+
 #if defined(__GNUC__)
 #define WKSP_FN static inline
 #else

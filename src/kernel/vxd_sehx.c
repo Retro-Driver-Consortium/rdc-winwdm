@@ -12,7 +12,8 @@
 #include "vxd_seh.h"
 
 struct WK_SEH_RANGE;
-static VOID WkFormatLine(char *line, ULONG size, const struct WK_SEH_RANGE *range, PULONG c, PULONG top);
+static VOID say(char *line, ULONG size, PCSTR text, ...);
+static VOID WkFormatLine(char *line, ULONG size, const struct WK_SEH_RANGE *range, PULONG c);
 
 extern ULONG WkSehSelector;
 extern volatile ULONG *WkSehBlock;
@@ -153,14 +154,21 @@ void __cdecl WkSehFaultCore(void *context, WK_SEH_RANGE *range)
 {
     WK_SEH_RECORD record;
     PULONG c = (PULONG)context, top;
-    char line[320];                    /* the longest line, a 15-character name and every value eight digits, is 236 */
+    ULONG base, words, i;
+    char line[320];
     WkSehZero(&record, sizeof(record));
     record.Code = 0xC0000005UL;        /* STATUS_ACCESS_VIOLATION */
     record.Flags = WK_SEH_NONCONTINUABLE;
     if (WkSehActive() && WkSehHead() != WK_SEH_END) WkSehDispatch(&record, context);
     top = (PULONG)c[0xc4 / 4];
-    WkFormatLine(line, sizeof(line), range, c, top);
+    WkFormatLine(line, sizeof(line), range, c);
     WkPlatDebug(line);
+    base = WkSehActive() ? WkSehBlock[1] : 0;
+    words = WkSehFaultStackWords((ULONG)top, base);
+    for (i = 0; i < words; ++i) {
+        say(line, sizeof(line), "WINWDM: fault stack +%lx %lx\r\n", i * sizeof(*top), top[i]);
+        WkPlatDebug(line);
+    }
     WkSehUnhandled(&record);
 }
 
@@ -206,10 +214,10 @@ static VOID say(char *line, ULONG size, PCSTR text, ...)
     va_end(arguments);
 }
 
-static VOID WkFormatLine(char *line, ULONG size, const struct WK_SEH_RANGE *range, PULONG c, PULONG top)
+static VOID WkFormatLine(char *line, ULONG size, const struct WK_SEH_RANGE *range, PULONG c)
 {
     say(line, size, "WINWDM: a fault in %s %lx-%lx no handler took: eax %lx ebx %lx ecx %lx edx %lx esi %lx edi %lx "
-        "ebp %lx esp %lx; stack %lx %lx %lx %lx %lx %lx\r\n", range ? range->Name : "?", range ? range->Start : 0,
+        "ebp %lx esp %lx\r\n", range ? range->Name : "?", range ? range->Start : 0,
         range ? range->End : 0, c[0xb0 / 4], c[0xa4 / 4], c[0xac / 4], c[0xa8 / 4], c[0xa0 / 4], c[0x9c / 4],
-        c[0xb4 / 4], (ULONG)top, top[0], top[1], top[2], top[3], top[4], top[5]);
+        c[0xb4 / 4], c[0xc4 / 4]);
 }

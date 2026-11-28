@@ -143,6 +143,30 @@ Roadmap task 5.3: `STREAM.SYS`, the stream class as a library (design record 003
 - **usb-wdm-free**, https://github.com/yeokm1/usb-wdm-free, commit `8f8ad83c33aa0f3f916b4b37bfa3caf1bdbee30b`, its `LICENSE` the text of the GNU General Public License version 2: the import tables of its images and the sources of `src/video/uvc98` named in record 0033, section 2, read for how its minidrivers use the class; nothing of it is adapted.
 - **ReactOS 0.4.16**, the version and commit of "ReactOS 0.4.16: files that may be adapted", above: its `drivers/wdm/audio/legacy/stream`, whose files say "COPYRIGHT: See COPYING in the top level directory", stays reading only; only its `stream.spec` (the exported names and their conventions) was read, and nothing of it is adapted.
 
+The remaining stream guest readings stage the following read-only inputs outside the tree.
+The first two come from the usb-wdm-free commit above. Extract each with
+git show COMMIT:PATH and check its SHA-256 before putting it on the test rig.
+The two WINUSB binaries come from bin/NT in the maintainer-supplied WINUSB
+1.4-pre archive identified above. Its src/nt/tools/usbinst.c, SHA-256
+`ba24c17f255c4e9f4f0f7b85c798c26fb852c83eb627debd07ff3310c0fee4f4`,
+defines the rig's USBINST /install /keepi8042 /nomon /nogroup invocation.
+The switches install the driver, keep PS/2 support, omit USB monitor
+startup and omit the program group, respectively. Its src/nt/src/winusbcli.h, SHA-256
+bc8806707f0a4c5d3967d709e3eed41855565ecb215b671e5d3460d8d2d9f415,
+declares client interface version 4 and SubmitIso.
+
+| Test input | SHA-256 |
+|---|---|
+| usb-wdm-free free/video/uvc98/w2k/uvcm2.sys | ca9bd6892252851d54f9798c7e5a95ae88b496abf5b3e10d33ea33f9cd5c841a |
+| usb-wdm-free src/video/uvc98/uvcsim.py | 4cfcc2fd6ba736b75f1c91de2f899d76f7d8ef59b9c330e6e46dbebcbd834bc7 |
+| WINUSB winusbnt.sys | 169c21afa002447e93e16691c5e1df9980b4a24aa817aa7ca5ad721abfc3eabc |
+| WINUSB usbinst.exe | 6fab088ea31f16e448c6ee051537c961c7b218d2816b8edbd2fae4b5c6678064 |
+
+The USB hardware ID 046D:094C is from the same commit's
+free/video/uvc98/w2k/UVCM2.INF and the simulator's defaults. The Windows 2000
+DDK's inc/ksmedia.h supplies the KS_FRAME_INFO layout used by STRMTEST.
+The test artifacts do not enter the installer or release archive.
+
 ## AVStream
 
 Roadmap task 5.5 and design record 0050 use the Microsoft images in [the AVStream inventory](testing/avstream-inventory.md) as read-only test inputs. The inventory gives the releases, media, cabinets, expanded file identities and hashes, and the commands for reading them. The publisher's commercial media are supplied by the tester. The two CSVs contain module names, symbol names and export-presence facts. No image, header, sample code or cabinet is tracked. The XP SP3 media's expanded `I386/USBVIDEO.IN_` (`usbvideo.inf`, SHA-256 `a55056c7bc4a92f26e68cf4b4e5534c7d194f519f616d8ed5e08c7780f7b5b45`) was read for the USB video class match only.
@@ -151,6 +175,7 @@ Roadmap task 5.5 and design record 0050 use the Microsoft images in [the AVStrea
 |---|---|---|
 | `inc/crt/ks.h` | `d03135b9db63a4afb1d24d09076dfb393fbe01310ef8d69dcefabc688d8d7e2c` | AVStream object and descriptor layouts, callable names, callback forms, flags and KS request structures |
 | `inc/wxp/ksmedia.h` | `739b6aa3f8667bcf5bde43969a8a4a4552faa957b2ab30e8fc430f905e25553d` | Capture categories, video format and control identifiers |
+| `inc/crt/uuids.h` | `ded4b24d181813f0456a8fffe6cad51c4c90c37c64eaee323b9349f8e98cfe16` | RGB24 media subtype identifier |
 | `lib/wxp/i386/ks.lib` | `fb56af6eddd446aef9481e81070209417c08b06a4b51bb47a52777541339299e` | The x86 library's imported names and their linkage forms |
 
 The kit's source and archive hashes are in [the reference list](references/README.md), "The stream class". The publisher's documentation cited in record 0050 gives the UVC driver's processing model and the KS dispatch, stream-pointer, locking and buffer contracts. The pages were read for facts, and no copies are kept in the tree. Any declarations used by the implementation will have their own provenance entries.
@@ -159,6 +184,12 @@ The kit's source and archive hashes are in [the reference list](references/READM
 |---|---|
 | `src/kernel/ks_avstream.h` and `src/qa/avstream_abi.c` | XP `inc/crt/ks.h`: x86 objects, descriptors, dispatch and automation tables, stream pointer and process layouts, callback forms. The Windows 2000 DDK's `inc/ks.h` provides the common KS types, whose layouts the target checks also read. |
 | `src/kernel/ks_avstream_exports.inc` | XP `inc/crt/ks.h`: return and parameter types. XP `lib/wxp/i386/ks.lib`: exported spellings and decorated x86 stack sizes. The ownership groups, refusal policy and stub bodies are this project's. |
+
+The Step 5 `src/qa/avstream_client.c`, `avstream_pattern.h` and capture
+fixture in `avstream_objects_test.c` use the XP DDK's KS request,
+stream-header, allocator framing and video format layouts and identifiers
+from the headers above. The NT client follows this project's relative
+create and overlapped I/O conventions in `src/qa/stream_client.c`.
 
 The AVStream factory cache writes version 2 "FilterData" for use with the
 Windows SDK's filter mapper contract. [IAMFilterData::CreateFilterData](https://learn.microsoft.com/en-us/windows/win32/api/fil_data/nf-fil_data-iamfilterdata-createfilterdata).

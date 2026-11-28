@@ -1040,6 +1040,7 @@ static NTSTATUS loadImage(PCUNICODE_STRING path, const char *name, WH_MODULE **o
     }
     WhLog("host: mapped %s at %p (%u bytes, alignment %x/%x)\n", name, image, imageSize,
           nt->OptionalHeader.SectionAlignment, nt->OptionalHeader.FileAlignment);
+    WhLog("host: loaded %s from %Z (%u file bytes)\n", name, path, size);
     *out = module;
     goto done;
 bad:
