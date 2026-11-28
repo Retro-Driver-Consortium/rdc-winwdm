@@ -1,7 +1,7 @@
-/* WKW120.VXD's platform adapter: the WKW120_LOADER of the real services, in
- * wkw120vxd.asm's thunks, given to WkW120VxdRun at Device_Init. The library
- * and the detectors live under <Windows>\SYSTEM\WKW120\ (0041, section 6);
- * the Windows folder comes from the VMM's Get_Config_Directory.
+/* Platform adapter for WKW120.VXD and WKN51.VXD. It passes the services
+ * in wkw120vxd.asm to WkW120VxdRun at Device_Init. Each VxD loads its library
+ * and detectors from its own SYSTEM subfolder, WKW120 or WKN51, under
+ * the Windows folder returned by the VMM's Get_Config_Directory.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -54,7 +54,7 @@ static int wkMarkDelete;
 
 #endif
 
-/* The folder the library and the detectors live in, built once. */
+/* The active supplement's SYSTEM subfolder, built once. */
 static char wkFolder[256];
 static int wkFolderReady;
 
@@ -116,7 +116,7 @@ static int wkDetectorPath(char *out, unsigned short number)
     return 1;
 }
 
-/* The library's file name, WKW120.SYS, after the folder. */
+/* Append the selected library's file name to the supplement folder. */
 static int wkLibraryPath(char *out, const char *file)
 {
     const char *folder = wkSystemFolder();
@@ -161,10 +161,12 @@ static void wkN51Log(const char *message, const char *name)
  * register. Unknown is fatal for this table, including its platform gate. */
 static const char *wkN51Library(const char *common)
 {
+    long native = wkReadDetection(WKN51_NATIVE_NDIS);
     long safe;
     unsigned short i;
-    if (wkReadDetection(WKN51_NATIVE_NDIS) != 1) {
-        wkN51Log("native gate did not bind: ", "NdisMRegisterDevice");
+    if (native != 1) {
+        wkN51Log(native == 0 ? "native gate absent: " : "native gate could not be determined: ",
+            "NdisMRegisterDevice");
         return (const char *)0;
     }
     safe = wkReadDetection(WKN51_SAFE_QUERY);
@@ -191,11 +193,6 @@ static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
     long rc;
 #endif
     (void)ctx;
-#ifdef WK_N51_VXD
-    file = wkN51Library(file);
-    if (!file) return -1;
-    wkN51Log("selected library: ", file);
-#endif
     if (!wkLibraryPath(path, file)) {
         WkW120Debug("WKW120: the Windows folder is not known; nothing loaded\r\n");
         return -1;
@@ -373,5 +370,14 @@ void WK_CDECL WkW120VxdDeviceInit(void)
         (void *)0, wkAllocate, wkFree, wkLoad, wkResolve, wkDetect,
         wkAddTable, wkRemoveTable, wkFreeLibrary, wkLog, wkReadOption
     };
+#ifdef WK_N51_VXD
+    /* Give the core the selected name so its load errors name the file it tried. */
+    WKW120_ENTRY entry = WkW120Entries[0];
+    entry.Library = wkN51Library(entry.Library);
+    if (!entry.Library) return;
+    wkN51Log("selected library: ", entry.Library);
+    WkW120VxdRun(&loader, &entry, 1);
+#else
     WkW120VxdRun(&loader, WkW120Entries, WkW120EntryCount);
+#endif
 }

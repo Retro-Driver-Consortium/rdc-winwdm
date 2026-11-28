@@ -155,7 +155,15 @@ int main(void)
     reset();
     detectors[WKN51_NATIVE_NDIS] = -9;
     WkW120VxdDeviceInit();
-    CHECK(strstr(logText, "WKN51: native gate did not bind: NdisMRegisterDevice"));
+    CHECK(strstr(logText, "WKN51: native gate absent: NdisMRegisterDevice"));
+    CHECK(!strstr(logText, "native gate could not be determined"));
+    CHECK(loads == 1 && !libraries && !added);
+
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -12;
+    WkW120VxdDeviceInit();
+    CHECK(strstr(logText, "WKN51: native gate could not be determined: NdisMRegisterDevice"));
+    CHECK(!strstr(logText, "native gate absent"));
     CHECK(loads == 1 && !libraries && !added);
 
     reset();
@@ -174,12 +182,17 @@ int main(void)
     failFree = 1;
     WkW120VxdDeviceInit();
     CHECK(strstr(logText, "WKN51: could not release detector: ") && strstr(logText, "WKD00018.SYS"));
+    CHECK(strstr(logText, "WKN51: native gate could not be determined: NdisMRegisterDevice"));
+    CHECK(!strstr(logText, "native gate absent"));
     CHECK(loads == 1 && !libraries && !added);
 
     reset();
+    detectors[WKN51_SAFE_QUERY] = 0;
     failLoad = 1;
     WkW120VxdDeviceInit();
     CHECK(libraries == 1 && !initialized && !added);
+    CHECK(strstr(logText, "load of WKN51M.SYS -12"));
+    CHECK(!strstr(logText, "load of WKN51L.SYS"));
 
     reset();
     missingPublish = 1;

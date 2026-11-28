@@ -3,6 +3,7 @@
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
 """
+import csv
 import os
 import shlex
 import subprocess
@@ -12,7 +13,9 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1]
 ALTERED = (
-    ("skip native gate", "if (wkReadDetection(WKN51_NATIVE_NDIS) != 1)", "if (wkReadDetection(WKN51_NATIVE_NDIS) > 1)"),
+    ("skip native gate", "if (native != 1)", "if (native > 1)"),
+    ("log an unknown gate as absent", 'native == 0 ? "native gate absent: "',
+     'native <= 0 ? "native gate absent: "'),
     ("choose common buffer mapper on Me", 'safe ? "WKN51M.SYS" : common', "safe ? common : common"),
     ("allow an unknown detector", "if (answer < 0) {", "if (answer < -1) {"),
     ("keep a native name", "return wkN51Detection[number - 1];", "return 0;"),
@@ -40,6 +43,53 @@ SAFE_ALTERED = (
 )
 
 
+# The 9x library entry points, by public NDIS name. The argument byte counts
+# come independently from the XP NDIS inventory.
+LIBRARY_ENTRY_POINTS = {
+    "NdisAllocateFromBlockPool": "allocateBlock",
+    "NdisCancelSendPackets": "cancelSend",
+    "NdisCopyFromPacketToPacketSafe": "copyPackets",
+    "NdisCreateBlockPool": "createPool",
+    "NdisDestroyBlockPool": "destroyPool",
+    "NdisFreeToBlockPool": "freeBlock",
+    "NdisGeneratePartialCancelId": "partialId",
+    "NdisGetFirstBufferFromPacketSafe": "firstBuffer",
+    "NdisGetPacketCancelId": "getCancel",
+    "NdisGetRoutineAddress": "routineAddress",
+    "NdisGetSharedDataAlignment": "alignment",
+    "NdisGetVersion": "version",
+    "NdisIMGetCurrentPacketStack": "packetStack",
+    "NdisIMNotifyPnPEvent": "notify",
+    "NdisQueryPendingIOCount": "pending",
+    "NdisSetPacketCancelId": "setCancel",
+    "NdisSetPacketStatus": "setStatus",
+}
+
+
+def check_definition(path):
+    inventory = SRC.parent / "docs/testing/ndis-51-level/inventory.csv"
+    with inventory.open(encoding="ascii", newline="") as source:
+        widths = {row["name"]: row["argument_bytes"] for row in csv.DictReader(source)}
+    expected = ["EXPORTS"]
+    expected.extend(f"{name}=_{symbol}@{widths[name]}" for name, symbol in LIBRARY_ENTRY_POINTS.items())
+    expected.extend(("WkN51Initialize=_WkN51Initialize@0", "WkW120SetRegistered=_WkW120SetRegistered@8"))
+
+    def matches(text):
+        return [line.strip() for line in text.splitlines()] == expected
+
+    definition = path.read_text(encoding="ascii")
+    if not matches(definition):
+        raise RuntimeError("native NDIS export definition differs from the expected aliases or argument widths")
+    altered = (
+        definition.replace("=_cancelSend@8", "=_cancelSend@4"),
+        definition.replace("=_allocateBlock@4", "=_freeBlock@4").replace("NdisFreeToBlockPool=_freeBlock@4",
+                                                                        "NdisFreeToBlockPool=_allocateBlock@4"),
+    )
+    if any(matches(copy) for copy in altered):
+        raise RuntimeError("native NDIS export definition accepted an altered alias or width")
+    print(f"wkn51 export definition: {len(expected) - 1} aliases, {len(altered)} altered copies caught")
+
+
 def check_altered(original, source, exe, command, altered):
     for label, old, new in (("unaltered", "", ""),) + altered:
         if old and original.count(old) != 1:
@@ -59,6 +109,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         subprocess.run([sys.executable, "-B", str(SRC / "installer/wkn51list.py"), str(root)], check=True)
+        check_definition(root / "wkn51l.def")
         source = root / "altered.c"
         exe = root / ("test.exe" if os.name == "nt" else "test")
         command = compiler + [
