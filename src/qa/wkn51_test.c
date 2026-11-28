@@ -631,9 +631,10 @@ static VOID cancellationCases(void)
 
 static VOID batchAllocationCases(void)
 {
-    WK51_SHADOW native;
+    WK51_SHADOW native, unrouted;
     WKN_PACKET *protocol, *packet = &native.Packet;
-    PVOID binding = &native;
+    WKN_PACKET *mixed[] = { packet, &unrouted.Packet };
+    PVOID binding = &native, id = &unrouted;
     unsigned before, mode;
     ULONG status;
     WK51_CHARS c = sample();
@@ -660,10 +661,47 @@ static VOID batchAllocationCases(void)
             CHECK(probeCompletions == before && native.Oob.Status == (LONG)WK51_RESOURCES);
         }
         releaseSendPacket(protocol);
-        stopAdapter(0);
         /* No successful dispatch associated this send with the adapter. */
         retireSends(NULL, FALSE);
         CHECK(!routedSends);
+
+        protocol = prepareSend(binding, packet);
+        CHECK(protocol);
+        setCancel(protocol, id);
+        routeSend(&status, binding, protocol);
+        CHECK(status == WK51_PENDING && nativeSubmitted == packet);
+        cancelSend(binding, id);
+        before = probeCompletions;
+        failPool = 1;
+        registered.SendPacketsHandler(&contexts[0], &packet, 1);
+        failPool = 0;
+        if (mode) {
+            CHECK(probeCompletions == before + 1 && nativeCompleted == packet && probeStatus == WK51_ABORTED);
+        } else {
+            CHECK(probeCompletions == before && native.Oob.Status == (LONG)WK51_ABORTED);
+        }
+        CHECK(routedSends->State == COMPLETED && !routedSends->NativeOwned);
+        routeSend(&status, binding, protocol);
+        CHECK(status == WK51_FAILURE);
+        releaseSendPacket(protocol);
+        CHECK(!routedSends);
+
+        if (mode) {
+            WK51_ADAPTER *a = find(&contexts[0], 0);
+            protocol = prepareSend(binding, packet);
+            CHECK(protocol);
+            routeSend(&status, binding, protocol);
+            CHECK(status == WK51_PENDING && nativeSubmitted == packet);
+            before = probeCompletions;
+            a->State = HALTING;
+            registered.SendPacketsHandler(&contexts[0], mixed, 2);
+            CHECK(probeCompletions == before + 2 && nativeCompleted == mixed[1] && probeStatus == WK51_FAILURE);
+            CHECK(routedSends->State == COMPLETED && !routedSends->NativeOwned);
+            a->State = LIVE;
+            releaseSendPacket(protocol);
+            CHECK(!routedSends);
+        }
+        stopAdapter(0);
     }
     attributes = WK51_SURPRISE_OK; testSending = 0;
 }

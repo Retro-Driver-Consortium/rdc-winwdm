@@ -88,6 +88,11 @@ class SetupPolicy(TestCase):
             self.assertEqual(policy(self.data, row)[5:7], after)
             for path, lines in render(self.data).items():
                 self.assertNotEqual("\n".join(lines) + "\n", path.read_text(encoding="ascii"))
+            if gate == "NDIS51":
+                for system in ("WIN98SE", "WINME"):
+                    values = policy(self.data, self.data["systems"][system])
+                    self.assertEqual(values[6], "OG")
+                    self.assertEqual(values[8], self.data["ndis51_9x_setup_reason"])
             self.data["gates"][gate][0] = state
 
     def test_settings_and_native_skip(self):

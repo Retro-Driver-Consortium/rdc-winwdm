@@ -104,9 +104,12 @@ the detectors in section 3.3. WKN51 looks up the exported cell on the
 companion handle and reads the bound address; it needs no handle for
 NDIS.VXD's anonymous `ndis.sys` provider. The lookup can also serve
 native routine queries for names bound in that companion. Unresolved
-native imports fail adoption. Delay imports are refused by the
-companion generator. Keep the companion beside the matching driver
-revision. The fixture and third-party images use the same path.
+native imports prevent the routed driver from loading. The companion
+generator runs on the build machine and reports NDIS ordinal imports
+before it creates a companion. It also refuses delay imports.
+HOSTCTL runs later on the target and checks that the companion file
+exists. Keep the companion beside the matching driver revision. The
+fixture and third-party images use the same path.
 No existing native name is replaced. Guest readings are still owed
 for the actual registry argument, path fallback, data exports, and
 native binding of the companion.
@@ -142,14 +145,15 @@ native binding of the companion.
   outstanding shadows. If allocation of the translation array fails,
   the bridge returns `NDIS_STATUS_RESOURCES` in the native packet status
   for a serialized miniport, or completes the native packet with that
-  same status for a deserialized miniport. The deserialized completion
-  releases the shadow's native ownership before the callback so the
-  protocol can resubmit it. The fixture uses single submissions. Native
-  NDIS takes the original descriptor and
-  buffers. The miniport sees a separate shadow with a unique opaque
-  token in the XP slot. The miniport returns pending sends through the
-  routed `NdisMSendComplete` thunk or its address from the routine
-  lookup. The native callback receives its original descriptor. The
+  same status for a deserialized miniport. A queued, canceled shadow
+  still completes with `NDIS_STATUS_REQUEST_ABORTED` in either model.
+  The deserialized completion releases the shadow's native ownership
+  before the callback so the protocol can resubmit a resource-refused
+  send. The fixture uses single submissions. Native NDIS takes the
+  original descriptor and buffers. The miniport sees a separate shadow
+  with a unique opaque token in the XP slot. The miniport returns pending
+  sends through the routed `NdisMSendComplete` thunk or its address from
+  the routine lookup. The native callback receives its original descriptor. The
   protocol releases the shadow with `WkN51ReleaseSend` after synchronous
   completion or in its native send-complete callback. Both sides of
   this opt-in path use the routed send and completion entry points.
@@ -466,4 +470,11 @@ routing and the remaining guest readings.
 - The 98 Second Edition and Me registration arrays and the production PE import binding have been read (testing records `ndis-51-catalogs.md`, section 5, and `ndis-host.md`, sections 12 and 14). The native miniport registered as 5.0 and exchanged DHCP traffic on both systems (testing record `ndis-host.md`, section 14).
 - First Edition's major-5 version and length checks were inspected offline and a native registration returned success on QEMU. The First Edition provider and fixture still need the guest reading in section 3.3.2 (testing record `ndis-host.md`, section 15).
 - How the installer offers the adoption on 2000 is designed with task 7.4.
-- Questions 476 to 479 are kept for this record.
+  Draft replacement for the Windows 2000 setup message's adoption
+  instruction, for maintainer approval: "Install the miniport first, then
+  run HOSTCTL ndis51 adopt SERVICE with the miniport's service name.
+  HOSTCTL chooses the stub from the driver's imports. Adopt at most one
+  service through WKN51.SYS and at most one through WKN51U.SYS."
+  HOSTCTL checks the requested service. Any check across services needs
+  an agreed design for adoption and release.
+- Questions 475 to 479 are kept for this record.

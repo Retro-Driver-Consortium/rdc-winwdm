@@ -26,7 +26,7 @@ There are two values, one for WDM and one for NDIS, and each is its own: a WDM v
 - **It can only lower.** A value equal to what is reported changes nothing. A value above what the part supports is ignored: the part goes on reporting what it supports, and its log says that the value was ignored and why.
 - **A value that is not one of those** (`1.5`, `4.0`, a number that is not a level, text, a value of the wrong type) is ignored, and the log says so. NDIS 4.0 and 3.0 are not values: the NDIS layer hosts NDIS 5 drivers and nothing is below 5.0.
 - **It is read when the system starts** (when the driver host starts on NT, when `WINWDM.386` starts on Windows 95 and 3.x). A change takes effect at the next start of the system.
-- **Setup saves the choices.** Removing a value returns the backend default. On NT use `HOSTCTL maxlevel` or the registry editor. On Windows 95 and 3.x edit `SYSTEM.INI`.
+- **Setup saves the choices.** Removing a value returns the backend default. On NT use `HOSTCTL maxlevel` or the registry editor. On Windows 95 and 3.x edit `SYSTEM.INI`. On Windows 95, Setup keeps an existing manual WdmMaxLevel or NdisMaxLevel, skips writing the corresponding page choice and reports the kept value in its details. On NT 4.0 with an existing WDMHOST service, Setup keeps that service's WDM level, approximate opt-in and NDIS level settings and continues installing the kit and any selected NDIS layer. Setup notes the kept WDM settings in its details when you choose a non-default WDM level or the approximate opt-in. It also notes the kept NDIS settings when you install the NDIS layer. Use `HOSTCTL maxlevel` to change reporting ceilings and `HOSTCTL wdm120 on` or `HOSTCTL wdm120 off` to change the approximate opt-in.
 
 ### Windows NT 3.1 to 4.0
 

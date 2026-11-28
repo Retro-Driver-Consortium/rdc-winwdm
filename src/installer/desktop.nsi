@@ -58,7 +58,9 @@ RequestExecutionLevel admin
 !define MUI_WELCOMEPAGE_TITLE "WINWDM"
 !define MUI_WELCOMEPAGE_TEXT "Choose support for WDM drivers and network adapters on this computer."
 !insertmacro MUI_PAGE_WELCOME
+!ifdef WITH_NDIS
 !define MUI_COMPONENTSPAGE_TEXT_TOP "The NDIS layer runs newer NDIS 5 network adapter drivers on older Windows. Tick it only if your adapter driver needs it."
+!endif
 !insertmacro MUI_PAGE_COMPONENTS
 Page custom TargetPage TargetLeave
 !insertmacro MUI_PAGE_INSTFILES
@@ -188,7 +190,7 @@ Section "-WINWDM base"
       ${EndIf}
     ${ElseIf} $Target != $DefaultWdm
     ${OrIf} $Approximate == 1
-      Goto failed
+      DetailPrint "Kept the WDM reporting settings of the existing WDMHOST service."
     ${EndIf}
     StrCpy $KitServiceAttempted "1"
     ExecWait '"$INSTDIR\NTSVC.EXE" install' $0
@@ -447,13 +449,15 @@ Section /o "NDIS layer (optional)" SecNdis
     MessageBox MB_OK|MB_ICONINFORMATION "When Windows finds a WINWDM network adapter, give the folder $INSTDIR\NDIS for its driver." /SD IDOK
   ${EndIf}
   ${If} ${IsWinNT4}
-    ${If} $HostMade != "1"
-      Goto ndis_failed
+    ${If} $HostMade == "1"
+      ClearErrors
+      WriteRegDWORD HKLM "${HOSTKEY}" "NdisMaxLevel" $NdisValue
+      IfErrors ndis_failed
+      StrCpy $NdisCapWritten "1"
+    ${Else}
+      ; An existing service owns its settings independently of this kit.
+      DetailPrint "Kept the NDIS reporting settings of the existing WDMHOST service."
     ${EndIf}
-    ClearErrors
-    WriteRegDWORD HKLM "${HOSTKEY}" "NdisMaxLevel" $NdisValue
-    IfErrors ndis_failed
-    StrCpy $NdisCapWritten "1"
   ${ElseIf} ${IsWin95}
     ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "NdisMaxLevel"
     ${If} $0 == ""
@@ -516,15 +520,6 @@ Section /o "NDIS layer (optional)" SecNdis
   ndis51_registered:
     StrCmp $1 1 ndis51_vxd_ready ndis_unavailable
   ndis51_vxd_ready:
-    StrCmp $LevelSystem "WIN98" ndis_installed
-    ; 9x adoption requires a prepared companion and per-instance stub.
-    ; HOSTCTL writes the choice only if this Net instance is adopted.
-    ${If} $Ndis51Service != ""
-      StrCpy $Ndis51Tool "$SYSDIR\WKN51\HOSTCTL.EXE"
-      Call WriteRoutedNdisVersion
-      IfErrors ndis_failed
-      SetRebootFlag true
-    ${EndIf}
     MessageBox MB_OK|MB_ICONINFORMATION "The shared NDIS supplement and the per-driver loader stub are installed in $SYSDIR\WKN51. For per-driver adoption and version reporting, follow the Windows 98 Second Edition and Me instructions in the NDIS guide." /SD IDOK
     Goto ndis_installed
   ndis_failed:
@@ -1118,7 +1113,6 @@ Function ConfigureLevelComponents
   StrCpy $Ndis51Service $NdisAdoptRequested
   ${If} $NdisAdoptRequested != ""
   ${AndIf} $LevelSystem != "WIN2000"
-  ${AndIf} $NdisRouteOffered != 1
     Call InvalidLevels
   ${EndIf}
   ${If} $NdisRequested == "5.1"

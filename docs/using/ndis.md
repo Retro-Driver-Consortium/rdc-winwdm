@@ -57,7 +57,7 @@ The Windows 95 adapter has no values of its own to set. WINWDM writes one value 
 
 On Windows 95 and NT 3.1 to 4.0, the optional WKNDIS host defaults to NDIS 5.1. Select 5.0 on the Reported levels page or pass `/S /NDIS /NDISLEVEL=5.0` to cap what it reports and accepts. Tick the layer only if the newer adapter driver you plan to install needs it. See [Installing WINWDM](install.md) and [manual limits](maximum-level.md).
 
-On Windows 98 SE, Me and 2000, the native default is 5.0. WKN51 is a separate opt-in for drivers that need its extra functions. Until NDIS 5.1 support is complete, Setup disables 5.1 reporting. On Windows 98 First Edition, NDIS 5.0 is disabled pending readings and NDIS 5.1 is unavailable.
+On Windows 98 SE, Me and 2000, the native default is 5.0. WKN51 is a separate opt-in for drivers that need its extra functions. On Windows 2000, Setup keeps the 5.1 reporting choice disabled pending NDIS 5.1 completion. On Windows 98 SE and Me, the Setup choice stays disabled after completion. Use `HOSTCTL ndis51 version` after adopting the Net instance with the installed kit. On Windows 98 First Edition, NDIS 5.0 is disabled pending readings and NDIS 5.1 is unavailable.
 
 ## Limiting the NDIS version reported
 
@@ -75,7 +75,7 @@ Windows 2000 loads NDIS drivers itself, with its own NDIS 5.0, and refuses a dri
 - `WkNdis51OriginalImagePath` in the service's `Parameters` subkey: the original `ImagePath`, with its original type, kept for the undo.
 - `WkNdis51Image` (REG_SZ) in the service's `Parameters` subkey: the file name of the driver's own `.SYS` in `System32\Drivers`, as its INF installed it, for example `rtwlanu.sys`; a name with no folder.
 
-A routed driver reports NDIS 5.0 by default. Setup keeps its 5.1 choice disabled. To select 5.1 manually, run `HOSTCTL ndis51 version SERVICE 1` on Windows 2000 or `HOSTCTL ndis51 version NNNN 1` for an adopted Net class instance on 98 Second Edition or Me. Use `0` to select 5.0 again. The command writes `WkNdis51ReportVersion` (REG_DWORD) in the service's `Parameters` or in `HKLM\System\CurrentControlSet\Services\Class\Net\NNNN` respectively. Restart Windows to apply the setting.
+A routed driver reports NDIS 5.0 by default. On 98 SE and Me, install the supplement and adopt the Net instance before setting its report with the installed HOSTCTL. To select 5.1 manually, run `HOSTCTL ndis51 version SERVICE 1` on Windows 2000 or `HOSTCTL ndis51 version NNNN 1` for an adopted Net class instance on 98 Second Edition or Me. Use `0` to select 5.0 again. The command writes `WkNdis51ReportVersion` (REG_DWORD) in the service's `Parameters` or in `HKLM\System\CurrentControlSet\Services\Class\Net\NNNN` respectively. Restart Windows to apply the setting.
 
 Restart Windows. To undo adoption and reset the version, run
 `HOSTCTL ndis51 version SERVICE 0` before
@@ -99,7 +99,11 @@ routed path, install the optional NDIS layer and restart Windows.
    from the source tree with the miniport image in place of `DRIVER.SYS`.
    Copy the resulting `DRIVER.SYS.W51.SYS` companion beside that image
    in the Windows `SYSTEM` directory. Regenerate the companion for a
-   new driver revision.
+   new driver revision. If the generator reports "routed miniports
+   must import NDIS functions by name", the image imports from
+   `ndis.sys` by ordinal and cannot use routed adoption. Stop before
+   running HOSTCTL. The generator prints the error on the build
+   machine. HOSTCTL checks the companion file's presence.
 3. Copy `SYSTEM\WKN51\WKN51R.SYS` to `SYSTEM\WK51NNNN.SYS`,
    using the actual four-digit instance number and an unused filename.
    From `SYSTEM\WKN51`, run `HOSTCTL ndis51 adopt NNNN`. HOSTCTL checks

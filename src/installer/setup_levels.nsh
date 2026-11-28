@@ -207,7 +207,7 @@ Function ResolveLevels
   StrCpy $LevelNdisInput $NdisLevel
   StrCpy $NdisRouteOffered 0
   StrCpy $0 $NdisStates 1 1
-  ${If} $NativeNdis == "5.0"
+  ${If} $LevelSystem == "WIN2000"
   ${AndIf} $0 == "O"
     StrCpy $NdisRouteOffered 1
   ${EndIf}
@@ -327,12 +327,7 @@ Function TargetPage
   ${AndIf} $NdisEnabled == 1
     ${NSD_CreateLabel} 0 118u 100% 9u "NDIS 5.1 requires a target driver below."
     Pop $0
-    ${If} $LevelSystem == "WIN2000"
-      StrCpy $0 "Service name:"
-    ${Else}
-      StrCpy $0 "Adopted Net instance (four digits):"
-    ${EndIf}
-    ${NSD_CreateLabel} 0 130u 60% 10u "$0"
+    ${NSD_CreateLabel} 0 130u 60% 10u "Service name:"
     Pop $0
     ${NSD_CreateText} 62% 129u 38% 12u "$Ndis51Service"
     Pop $NdisRouteTarget
