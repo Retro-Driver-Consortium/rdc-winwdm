@@ -454,8 +454,26 @@ now passes `_?=` with the kit directory so it can wait for removal.
 
 The prepared reruns `rel1r-7.4r-rtm-desktop-options-r3`,
 `rel1r-7.4r-osr2-desktop-options-r3` and
-`rel1r-7.4r-nt40-desktop-options-r3` remain owed, as does the
-Windows 2000 named-miniport check.
+`rel1r-7.4r-nt40-desktop-options-r3` remain owed.
+
+The Windows 2000 RTM QEMU run `rel1r-7.4r-w2k-ndis51-adopt` passed
+the stub presence checks. Line 1 of `adopt/guest/floppy/ADOPT.TXT`
+names WKWLTEST. The service export `ADOPT.REG` shows the stub in
+ImagePath and the saved original path. The rig returned FAIL after
+launching `UNINST.EXE /S` at line 12 of `adopt/RUN.CMD`. The NSIS
+launcher returns after starting a temporary copy, so the immediate
+stub checks at lines 13 and 14 raced the removal. The run left no
+`RELEASE.TXT` or `AFTER.REG` to establish the outcome of removal.
+
+The prepared `rel1r-7.4r-w2k-ndis51-adopt-r2` run passes `_?=` with
+the kit directory to wait for removal, records the install and
+uninstall exit codes, and compares the service export after release
+with the seeded export. An empty Parameters key is allowed because
+HOSTCTL removes its adoption values on release. The NDIS-enabled
+installer was compiled with NSIS 3.13 and its payload checked by
+size and SHA-256, including both Windows 2000 loader stubs. The guest
+rerun remains owed.
+
 The NT 3.1 and 3.50 wizard jobs
 (`rel1r-7.4r-nt31-nt3-wizard`, `rel1r-7.4r-nt35-nt3-wizard`)
 produced no verdict because their launch command used an unsupported
