@@ -589,3 +589,34 @@ The native Me USB read is a device and media control. Second Edition
 verified XP USBSTOR start and file read and write. First Edition and Me
 still need XP USBSTOR start and I/O readings. XP ES1370MP start, playback
 and capture remain unread on all three systems. Task 1.5-R remains open.
+
+## Task 1.5-R diagnostic follow-up
+
+In the Windows Me QEMU retry, SetupAPI applied the XP USBSTOR INF. The
+native UHCI and root hub both reported problem 0, while the XPSTOR
+devnode reported problem 2. The diagnostic VxD open returned Win32
+error 2 before recording a native PE load. The revised guest probe
+uses a dynamically linked VxD and records its initialization and
+the separate map request, including the unresolved library and
+symbol on a bind failure. XPSTOR device start and media I/O on Me
+remain unread.
+
+The Windows 2000 QEMU retry started and stopped both REL1 probes
+with each configured choice. Its exported probe values were
+01200120 with either choice, so the option-off level remains unread.
+The fixture installed XPSTOR as a demand-start service. HOSTCTL
+adoption checks Start and writes the image path and the two adoption
+values. The command to start XPSTOR returned 1058 with no USB
+devnode in the fixture. The follow-up uses a USB disk and records
+Start before adoption, after adoption, after device installation
+and after release. It clears the on-phase probe values before the
+off-phase starts to distinguish new values from stale evidence.
+
+The First Edition QEMU USB runs restarted during native PCI
+enumeration before the supplement Setup marker. The runner now
+retries a clean exit before actual Setup launch and still requires
+the separate Setup restart. The First Edition and Me desktop runs
+had incomplete exports. The follow-up records the stock wizard
+and compares Regedit exports across a normal reboot, as the 98-family
+setting is managed through the registry editor (design record 0042,
+section 4.7).
