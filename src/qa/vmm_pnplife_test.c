@@ -2523,8 +2523,8 @@ static void deviceFilterCases(void)
     int opens;
     WK_TREE local;
 
-    /* The controller of retail Windows 95: its software key cannot be found,
-     * so it has no class key, and starts with no class filters. */
+    /* The controller of retail Windows 95: CM_Get_DevNode_Key fails for its
+     * software key, so it has no class key, and starts with no class filters. */
     node = filterNode("MODEL\\FILTERS\\1");
     noNodeKey = 1;
     opens = classOpens;
@@ -2688,7 +2688,8 @@ static void deviceFilterCases(void)
     filterEnd(node);
     WkTree = &WkTreeCm95;
 
-    /* A bus driver deleted the PDO while the node was stopped: no restart. */
+    /* The PDO was deleted by another while the node was stopped: no restart,
+     * and the filters are told to go, the PDO is not touched after. */
     node = filterNode("MODEL\\FILTERS\\14");
     filterValues[0] = classOne;
     filterBytes[0] = sizeof(classOne);
@@ -2729,7 +2730,33 @@ static void deviceFilterCases(void)
         filterEnd(node);
     }
 
-    /* A Driver value that is not <class>\<instance> gives no software key. */
+    /* 31 distinct filters in all succeed; one more, from the class, fails
+     * and is unwound. */
+    {
+        static char thirty[31 * 16 + 1];
+        unsigned i, at = 0;
+        for (i = 0; i < 31; ++i) at += (unsigned)sprintf(thirty + at, "a%02ufilter.sys", i) + 1;
+        node = filterNode("MODEL\\FILTERS\\19");
+        filterValues[0] = thirty;
+        filterBytes[0] = at;
+        starts = filterStarts;
+        filterStart(node);
+        CHECK(strlen(addOrder) == 32 && addOrder[31] == 'F' && filterStarts == starts + 31);
+        filterEnd(node);
+        node = filterNode("MODEL\\FILTERS\\20");
+        filterValues[0] = thirty;
+        filterBytes[0] = at;
+        filterValues[1] = classOne;
+        filterBytes[1] = sizeof(classOne);
+        removes = filterRemoves;
+        starts = filterStarts;
+        filterStart(node);
+        CHECK(strlen(addOrder) == 31 && filterStarts == starts && filterRemoves == removes + 31);
+        filterEnd(node);
+    }
+
+    /* A Driver value that is not <class>\<instance> gives no software key,
+     * and the Windows 3.x tree takes none from it. */
     {
         static const char *const bad[] = { "MODEL", "MODEL\\", "\\0000", "MODEL\\0000\\x" };
         NTSTATUS (NTAPI *open)(PDEVICE_OBJECT, ULONG, ACCESS_MASK, PHANDLE) =
@@ -2738,7 +2765,14 @@ static void deviceFilterCases(void)
         unsigned i;
         node = filterNode("MODEL\\FILTERS\\18");
         noNodeKey = 1;
+        filterValues[0] = classOne;     /* a filter, so that filterPdo is the node's PDO */
+        filterBytes[0] = sizeof(classOne);
         filterStart(node);
+        CHECK(filterPdo && !strcmp(addOrder, "cF"));
+        nodeDriver = "MODEL\\0000";
+        keyPath[0] = 0;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_NOT_IMPLEMENTED);
+        CHECK(!strcmp(keyPath, "System\\CurrentControlSet\\Services\\Class\\MODEL\\0000"));
         for (i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
             nodeDriver = bad[i];
             CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
@@ -2747,8 +2781,10 @@ static void deviceFilterCases(void)
             WK_TREE local = WkTreeCm95;
             local.DeviceFilters = 0;     /* Windows 3.x's tree: no such fallback */
             WkTree = &local;
-            nodeDriver = "MODEL\0000";
+            nodeDriver = "MODEL\\0000";
+            keyPath[0] = 0;
             CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+            CHECK(!keyPath[0]);
             WkTree = &WkTreeCm95;
         }
         nodeDriver = NULL;

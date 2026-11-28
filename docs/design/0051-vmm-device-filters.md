@@ -4,9 +4,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 Status: proposed. It is agreed once an independent review agrees it under the
 maintainers' blanket decision (maintainers: "Existing and future"; maintainers:
-"Yes, covers rdc-winwdm (Recommended)"; `docs/roadmap.md`, question 11). A
-review of the first version found its value type wrong (below); this version
-is not yet reviewed.
+"Yes, covers rdc-winwdm (Recommended)"; `docs/roadmap.md`, question 11).
 
 ## Binding and order
 
@@ -17,12 +15,13 @@ its Windows 95 `DevLoader` binding. The device package's INF supplies
 hardware AddReg section or class installation. FTDI's `FTDIBUS.INF`
 (version 1.00.2162, SHA-256
 88A6C456E0727D375C5C524DB40FD39D8BC6E08EF2A22773219562A40D852974, from FTDI's
-Windows 98SE/Me driver package, file `w98se-me/FTDIBUS.INF`, FTDI's driver
-download) puts `ftserial.sys` in `NTMPDriver` and `ftsenum.sys` in the
+Windows 98SE/Me driver package, file `w98se-me/FTDIBUS.INF`, obtained from
+FTDI's driver downloads; no URL was recorded when it was fetched) puts `ftserial.sys` in `NTMPDriver` and `ftsenum.sys` in the
 hardware key's `UpperFilters`, written by the AddReg type 0x00010000, which
 is `REG_MULTI_SZ`. The Windows 95 DDK's `INC32/CONFIGMG.H` (Microsoft Windows
-95 DDK, SHA-256 842F909F1ADAA0CC7EC7532481D580CDFBE071A4D9857A37ABEA2C9701A3ABC4)
-was read for the service signatures. Neither file is tracked (`AGENTS.md`,
+95 DDK as the tester holds it, SHA-256
+842F909F1ADAA0CC7EC7532481D580CDFBE071A4D9857A37ABEA2C9701A3ABC4; no build
+number or URL was recorded) was read for the service signatures. Neither file is tracked (`AGENTS.md`,
 third-party material).
 
 Use the Windows 95 DDK's `CONFIGMG.H`, `CM_Read_Registry_Value` with
@@ -43,13 +42,16 @@ list order and pass the same PDO to each `AddDevice`. A name listed twice, in
 any letter case, or equal to the function driver is attached once, as the NT
 host does.
 
-On Windows 95 retail, `CM_Get_DevNode_Key` with `CM_REGISTRY_SOFTWARE`
-fails for a root-enumerated hosted devnode, where OSR2's succeeds (a single
-reading on an emulator: the retail guests got STATUS_INVALID_DEVICE_REQUEST
-from `IoOpenDeviceRegistryKey` for the driver key and "cannot open its setup
-class" from the first version of the class lookup, OSR2 on the same registry
-neither; the release 1 readings 3.3-R and 3.5-R). That
-CONFIGMG still resolves the same key for `CM_Read_Registry_Value`, which
+On Windows 95 retail, `CM_Get_DevNode_Key` with `CM_REGISTRY_SOFTWARE` failed
+for a root-enumerated hosted devnode, where OSR2's did not. Each is a single
+emulator reading, and the run logs are not tracked: in guest job
+rel1r-3.3r-rtm-uhci-ftdi-r5, debug log line 9, the USB controller's devnode
+"cannot open its setup class" (the message of the first version of the class
+lookup, which treated the failure as fatal; OSR2's job r5 got past it); in
+guest job rel1r-3.5r-rtm-veto-r2, debug log lines 15 to 19, "reading Mode
+failed c0000010" and "AddDevice c0000010", the status `IoOpenDeviceRegistryKey`
+returned when the service failed (the OSR2 job rel1r-3.5r-osr2-suspend started
+both stacks, debug log lines 42 to 57). That CONFIGMG still resolves the same key for `CM_Read_Registry_Value`, which
 `WkPnpNewDevnode` uses for `NTMPDriver`, is an assumption the reading is to
 confirm; the fallback is no more than that. On the Windows 95 tree only
 (the one that holds filter lists), when the service fails, the software key,
@@ -70,8 +72,11 @@ continue as in record 0004. Stopping and restarting reuse the attached stack.
 Missing filter values mean an empty list. A devnode whose software key
 cannot be found, or whose class key cannot be opened for want of it, has no
 class key and so no class filters; it still starts, and so does one whose
-class key fails to open for any other reason. Reject malformed data, a list of
-32 or more names, and fail
+class key fails to open for any other reason. Reject malformed data and a
+list of 32 or more names before any `AddDevice`. At most 31 distinct filters
+in all, from the four lists, are attached beside the function driver; one
+more fails the assembly after the earlier ones were attached, and they are
+removed as below. Fail
 assembly if a listed image fails to load or initialize, lacks `AddDevice`,
 or fails `AddDevice`. Do not issue START_DEVICE on a partial stack. Remove
 objects already attached above the PDO through the existing PnP path.
@@ -88,7 +93,8 @@ filter attachment has no guest reading here; reading 3.3-R is to settle it.
 Use the VMM PnP lifecycle host test to cover list order, each value type,
 absent, empty and invalid values, a class key with one value absent, a devnode
 with no class key, a filter with no AddDevice or whose DriverEntry fails,
-partial attachment cleanup, repeated names, a list of 32 names, restart, a
+partial attachment cleanup, repeated names, a list of 32 names, 31 distinct filters in all and one more,
+restart, a
 failure to open the class key, a software key taken from the Driver value (and
 its refusal for other forms and on the 3.x tree), and a PDO deleted while
 stopped: the filters still attached are sent REMOVE_DEVICE when the node is
