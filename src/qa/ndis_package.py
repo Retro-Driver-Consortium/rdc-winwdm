@@ -386,9 +386,9 @@ def check_installers(t, fail):
         fail("desktop.nsi: the native NDIS layer payload is incomplete")
     if not has(section, "${ElseIf}", "${IsWinME}", "Goto", "ndis51_vxd"):
         fail("desktop.nsi: Me does not select the native layer")
-    if not has(section, "${ElseIf}", "${IsWin98}", "${AndIf}", "${AtLeastBuild}",
-               "2222", "Goto", "ndis51_vxd"):
-        fail("desktop.nsi: the Windows 98 section is not limited to Second Edition or later")
+    if not has(section, "${ElseIf}", "${IsWin98}", "StrCpy", "$0", "$NdisStates", "1",
+               "StrCmp", "$0", '"G"', "ndis_unavailable", "ndis51_vxd"):
+        fail("desktop.nsi: the Windows 98 native path does not honor the shared NDIS gate")
     gate = nsi_block(native, "ndis51_vxd:", "ndis51_copy:")
     path = r'"$SYSDIR\WKN51\WKN51.VXD"'
     if not has(gate, "ClearErrors", "ReadRegDWORD", "$1", "HKLM", '"${ARP}"', '"Ndis51Vxd"',
@@ -455,7 +455,7 @@ def check_host(t, fail):
         fail("desktop.nsi: a stale host-service mark is not taken back before registering")
     if 'WriteRegStr HKLM "${ARP}" "HostService" "1"' not in nsi:
         fail("desktop.nsi: a host service this kit made is not marked in the ARP key")
-    install = nsi_block(nsi, 'Section "WDM software driver and WINWDM Info"', "SectionEnd")
+    install = nsi_block(nsi, 'Section "-WINWDM base"', "SectionEnd")
     if 'WriteRegStr HKLM "${ARP}" "HostService" "1"\r\n    IfErrors rollback' not in install:
         fail("desktop.nsi: a failed host-service mark write does not roll back the made service")
     if 'ExecWait \'"$INSTDIR\\NTSVC.EXE" install\' $0\r\n    IfErrors rollback' not in install:
@@ -563,7 +563,7 @@ ALTERED = (
     ("a stale host-service mark not taken back", "nsi", 'DeleteRegValue HKLM "${ARP}" "HostService"', ''),
     ("the made service not recorded", "nsi", 'StrCpy $HostMade "1"', 'StrCpy $HostMade "0"'),
     ("the Me library omitted", "nsi", '    File "../build/N51/WKN51M.SYS"\r\n', ""),
-    ("native layer selected on First Edition", "nsi", "${AtLeastBuild} 2222", "${AtLeastBuild} 1998"),
+    ("native layer bypasses the Windows 98 gate", "nsi", 'StrCmp $0 "G" ndis_unavailable ndis51_vxd', "Goto ndis51_vxd"),
     ("the native layer lacks an ownership mark", "nsi", '"Ndis51Vxd" 1', '"Ndis51Vxd" 0'),
     ("native VxD ownership is ignored", "nsi", 'StrCmp $0 "$SYSDIR\\WKN51\\WKN51.VXD" ndis51_vxd_unregister',
      'Goto ndis51_vxd_unregister'),

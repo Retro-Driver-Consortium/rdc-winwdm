@@ -727,7 +727,7 @@ static ULONG levelRows(WH_LEVEL_ROW *rows, ULONG count)
 
 static const char *levelName(unsigned level)
 {
-    return level == WH_LEVEL_10 ? "1.0" : level == WH_LEVEL_120 ? "1.20" : "1.10";
+    return WkVerCapName(WKVC_WDM, level);
 }
 
 /* HOSTCTL level: every hosted image, its answer and why; a library's users.

@@ -1107,6 +1107,43 @@ static void placeStreamLibrary(const char *driverFile)
     if (stray[0]) printf("the staging file %s could not be removed, delete it\n", stray);
 }
 
+/* Apply Setup's pending settings only to a newly created service. */
+static int applySetupLevels(const char *drivers)
+{
+    static const char *const names[] = { "WdmApproximate", "WdmMaxLevel", "NdisMaxLevel" };
+    HKEY settings, service;
+    LONG result;
+    unsigned i;
+    result=RegOpenKey(HKEY_LOCAL_MACHINE,
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit", &settings);
+    if (result==ERROR_FILE_NOT_FOUND) return 1;
+    if (result==ERROR_SUCCESS) {
+        result=RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &service);
+        if (result==ERROR_SUCCESS) {
+            for (i=0;i<sizeof(names)/sizeof(names[0]);++i) {
+                DWORD value, type, bytes=4;
+                result=RegQueryValueEx(settings,names[i],NULL,&type,(BYTE *)&value,&bytes);
+                if (result==ERROR_FILE_NOT_FOUND || result==ERROR_MORE_DATA) {
+                    result=ERROR_SUCCESS;
+                    continue;
+                }
+                if (result!=ERROR_SUCCESS) break;
+                if (type!=REG_DWORD || bytes!=4 ||
+                    (i==0 ? value!=1 : !WkVerCapIsLevel(i==1 ? WKVC_WDM : WKVC_NDIS,value))) continue;
+                result=RegSetValueEx(service,names[i],0,REG_DWORD,(BYTE *)&value,4);
+                if (result!=ERROR_SUCCESS) break;
+            }
+            RegCloseKey(service);
+        }
+        RegCloseKey(settings);
+    }
+    if (result==ERROR_SUCCESS) return 1;
+    printf("Setup's reported levels could not be saved in the host's service key, error %ld.\n", result);
+    if (HcHostUnregister(&hostOps, drivers)!=HC_HOST_REMOVED)
+        printf("The new WDMHOST service could not be removed. Set its reported levels with HOSTCTL before starting it.\n");
+    return 0;
+}
+
 static int install(int argc, char **argv)
 {
     char sourceDir[MAX_PATH], drivers[MAX_PATH], image[MAX_PATH], key[256];
@@ -1126,33 +1163,7 @@ static int install(int argc, char **argv)
     strcat(drivers, "\\drivers");
     made = HcHostInstall(&hostOps, drivers, sourceDir);
     if (made == HC_HOST_FAILED) return fail("register WDMHOST");
-    /* Setup's choice copied into a host this call made; a host installed
-     * before keeps its own value (record 0040, 5.2). */
-    if (made == HC_HOST_CREATED) {
-        HKEY settings, serviceKey;
-        DWORD type=0, bytes=4, choice=0;
-        LONG result;
-        unsigned notes;
-        int opted=0;
-        if (RegOpenKey(HKEY_LOCAL_MACHINE,
-            "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit", &settings)==ERROR_SUCCESS) {
-            result=RegQueryValueEx(settings,"WdmApproximate",NULL,&type,(BYTE *)&choice,&bytes);
-            opted=WkVerCapOptIn(result!=ERROR_FILE_NOT_FOUND,
-                result==ERROR_SUCCESS ? type : 0, result==ERROR_SUCCESS ? bytes : 0,choice,&notes);
-            RegCloseKey(settings);
-        }
-        if (opted) {
-            result=RegOpenKey(HKEY_LOCAL_MACHINE,HOST_KEY,&serviceKey);
-            if (result==ERROR_SUCCESS) {
-                result=RegSetValueEx(serviceKey,"WdmApproximate",0,REG_DWORD,(BYTE *)&choice,4);
-                RegCloseKey(serviceKey);
-            }
-            /* The service is kept: the choice is a setting, which HOSTCTL
-             * wdm120 on can still make. Draft wording (record 0040, 5.2). */
-            if (result!=ERROR_SUCCESS)
-                printf("Setup's WdmApproximate could not be copied to the host's key, error %ld; run HOSTCTL wdm120 on.\n",result);
-        }
-    }
+    if (made == HC_HOST_CREATED && !applySetupLevels(drivers)) return 1;
     /* The driver goes to System32\Drivers like an INF installation, so that
      * the host also finds it when it starts with the system (drive letters
      * do not exist yet then). */
@@ -1218,6 +1229,7 @@ static int hostRegister(int argc, char **argv)
     if (!GetSystemDirectory(drivers, MAX_PATH - 9)) return failRegister("GetSystemDirectory");
     strcat(drivers, "\\drivers");
     result = HcHostRegister(&hostOps, drivers, sourceDir);
+    if (result == HC_HOST_CREATED && !applySetupLevels(drivers)) return 2;
     if (result == HC_HOST_CREATED) { printf("registered the WDMHOST service\n"); return HcHostExit(result); }
     if (result == HC_HOST_PRESENT) { printf("the WDMHOST service is already there and is left as it is\n"); return HcHostExit(result); }
     return failRegister("register WDMHOST");
@@ -1453,8 +1465,7 @@ static int setLevel(const char *name, const char *value)
  * arguments it prints the two settings. */
 static const char *maxName(DWORD kind, DWORD level)
 {
-    if (kind == 0) return level == 0x100 ? "1.0" : level == 0x110 ? "1.10" : level == 0x120 ? "1.20" : "not a level";
-    return level == 0x500 ? "5.0" : level == 0x501 ? "5.1" : "not a level";
+    return WkVerCapIsLevel(kind, level) ? WkVerCapName(kind, level) : "not a level";
 }
 
 static int maxLevel(int argc, char **argv)
@@ -1471,7 +1482,7 @@ static int maxLevel(int argc, char **argv)
             return 1;
         }
         for (kind = 0; kind < 2; ++kind) {
-            DWORD above = kind == 0 ? configuredWdmLevel() : 0x500;
+            DWORD above = kind == 0 ? configuredWdmLevel() : 0x501;
             bytes = 4;
             data = 0;
             result = RegQueryValueEx(h, values[kind], NULL, &type, (BYTE *)&data, &bytes);
@@ -1490,10 +1501,12 @@ static int maxLevel(int argc, char **argv)
     if (argc != 4) { printf("maxlevel: HOSTCTL maxlevel [wdm|ndis LEVEL|auto]\n"); return 2; }
     kind = !stricmp(argv[2], "wdm") ? 0 : !stricmp(argv[2], "ndis") ? 1 : 2;
     if (kind == 2) { printf("maxlevel: %s is not wdm or ndis\n", argv[2]); return 2; }
-    if (kind == 0) level = !strcmp(argv[3], "1.0") ? 0x100 : !strcmp(argv[3], "1.10") ? 0x110 : !strcmp(argv[3], "1.20") ? 0x120 : 0;
-    else level = !strcmp(argv[3], "5.0") ? 0x500 : !strcmp(argv[3], "5.1") ? 0x501 : 0;
+    {
+        unsigned long parsed;
+        if (WkVerCapParseText(kind, argv[3], &parsed)) level = parsed;
+    }
     if (!level && stricmp(argv[3], "auto")) {
-        printf("maxlevel: %s is not %s or auto\n", argv[3], kind == 0 ? "1.0, 1.10, 1.20" : "5.0, 5.1");
+        printf("maxlevel: %s is not %s or auto\n", argv[3], kind == 0 ? "1.0, 1.05, 1.10, 1.20" : "5.0, 5.1");
         return 2;
     }
     if (kind == 0 && level > configuredWdmLevel()) { printf("%s is above what this host implements with the configured option; nothing was changed.\n", argv[3]); return 1; }

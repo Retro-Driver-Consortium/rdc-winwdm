@@ -232,7 +232,7 @@ static void testLevels(void)
 static void testCap(void)
 {
     WH_LEVEL_VALUE none = { 0, 0 }, own10 = { 1, 0x100 }, own110 = { 1, 0x110 }, own120 = { 1, 0x120 },
-                   cap10 = { 1, 0x100 }, cap110 = { 1, 0x110 }, cap120 = { 1, 0x120 }, capBad = { 1, 0x105 },
+                   cap10 = { 1, 0x100 }, cap110 = { 1, 0x110 }, cap120 = { 1, 0x120 }, capBad = { 1, 0x106 },
                    capZero = { 1, 0 }, cap5 = { 1, 0x500 };
     unsigned why, notes, capNotes;
     /* No cap: exactly the choice without it. */

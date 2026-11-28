@@ -26,6 +26,22 @@
 #endif
 #endif
 
+#ifdef _WIN32
+static unsigned savedWdm, savedNdis;
+static BOOL failSaveLevels;
+
+BOOL WkSaveLevels(unsigned wdm, unsigned ndis)
+{
+    if (failSaveLevels) return FALSE;
+    savedWdm=wdm; savedNdis=ndis;
+    return TRUE;
+}
+BOOL WkClearPendingLevels(void)
+{
+    savedWdm=savedNdis=0;
+    return TRUE;
+}
+#endif
 #include "../gui/install.c"
 
 /* The one C library function this harness prints with; stdio.h is left out
@@ -608,7 +624,7 @@ const WK_TARGET_OPTION WkTargets[WK_TARGET_COUNT]={ { 0, "WINWDM", "WINWDM" } };
 
 static BOOL runInstall(BOOL ndis, BOOL wpa)
 {
-    return WkInstall(0,0,ndis,wpa,FALSE);
+    return WkInstall(0,0,ndis,wpa,FALSE,0,0,FALSE);
 }
 
 static int kitFilesExist(void)
@@ -1018,43 +1034,43 @@ static void optionCases(void)
 {
 #ifdef _WIN32
     reset(); optionSaved=optionFail=optionDeleteFail=0;
-    check(WkInstall(0,0,FALSE,FALSE,TRUE),"opt-in install succeeds");
+    check(WkInstall(0,0,FALSE,FALSE,TRUE,0,0,FALSE),"opt-in install succeeds");
     check(optionSaved,"opt-in saved in kit settings");
     check(WkUninstall(0),"opt-in uninstall succeeds");
     check(!optionSaved,"uninstall removes setup choice");
     reset(); optionSaved=0; failGroup=TRUE;
-    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"opt-in group failure");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE,0,0,FALSE),"opt-in group failure");
     check(!optionSaved,"rollback removes setup choice");
     reset(); optionSaved=0; optionFail=1;
-    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"option write failure rolls back");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE,0,0,FALSE),"option write failure rolls back");
     check(!findFile(KITDIR "\\KIT.ID"),"failed option write removes marker");
     optionFail=0;
     reset(); optionSaved=0;
-    check(WkInstall(0,0,FALSE,FALSE,FALSE),"unticked option install");
+    check(WkInstall(0,0,FALSE,FALSE,FALSE,0,0,FALSE),"unticked option install");
     check(!optionSaved,"unticked option writes nothing");
     optionSaved=1;
     check(WkUninstall(0),"unticked uninstall succeeds");
     check(optionSaved,"unticked uninstall keeps an existing choice");
     reset(); optionSaved=0;
     strcpy(failWriteName,KITDIR "\\WDM120.ID");
-    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"option marker failure rolls back");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE,0,0,FALSE),"option marker failure rolls back");
     check(!optionSaved,"marker failure removes choice");
     /* The marker is written before the choice: with the marker's write
      * failing and the choice's removal failing too, no choice is left that
      * Uninstall could not own. */
     reset(); optionSaved=0; optionDeleteFail=1;
     strcpy(failWriteName,KITDIR "\\WDM120.ID");
-    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"option marker failure with a stuck choice rolls back");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE,0,0,FALSE),"option marker failure with a stuck choice rolls back");
     check(!optionSaved,"no choice saved before its marker");
     optionDeleteFail=0;
     /* A marker opened and then written short: the rollback removes it. */
     reset(); optionSaved=0;
     strcpy(shortWriteName,KITDIR "\\WDM120.ID");
-    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"a short marker write rolls back");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE,0,0,FALSE),"a short marker write rolls back");
     check(findFile(KITDIR "\\WDM120.ID")==0,"a short marker write leaves no marker");
     check(!optionSaved,"a short marker write saves no choice");
     reset(); optionSaved=0; failGroup=TRUE; optionDeleteFail=1;
-    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"choice rollback failure is reported");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE,0,0,FALSE),"choice rollback failure is reported");
     check(findFile(KITDIR "\\KIT.ID")!=0,"failed rollback retains kit marker");
     check(findFile(KITDIR "\\WDM120.ID")!=0,"failed rollback retains choice marker");
     optionDeleteFail=0; failGroup=FALSE;
@@ -1062,15 +1078,37 @@ static void optionCases(void)
     check(!optionSaved,"retry removes the choice");
     reset(); optionSaved=0; failGroup=TRUE;
     strcpy(failRemoveName,KITDIR "\\WDM120.ID");
-    check(!WkInstall(0,0,FALSE,FALSE,TRUE),"ownership marker rollback failure is reported");
+    check(!WkInstall(0,0,FALSE,FALSE,TRUE,0,0,FALSE),"ownership marker rollback failure is reported");
     check(findFile(KITDIR "\\KIT.ID")!=0,"failed marker cleanup retains kit marker");
     failRemoveName[0]=0; failGroup=FALSE;
     check(WkUninstall(0),"marker cleanup can be retried");
 #endif
 }
+#ifdef _WIN32
+static void levelCases(void)
+{
+    reset();
+    check(WkInstall(0,0,FALSE,FALSE,FALSE,0x105,0,FALSE),"WDM 1.05 install succeeds");
+    check(savedWdm==0x105 && savedNdis==0,"WDM only stages no NDIS ceiling");
+    check(WkUninstall(0) && !savedWdm && !savedNdis,"removal clears staged ceilings");
+#ifdef WK_NDIS
+    reset();
+    check(WkInstall(0,0,TRUE,FALSE,FALSE,0x110,0x500,FALSE),"two ceilings install succeeds");
+    check(savedWdm==0x110 && savedNdis==0x500,"both ceilings reach the storage writer");
+    check(WkUninstall(0) && !savedWdm && !savedNdis,"removal clears both staged ceilings");
+#endif
+    reset(); failSaveLevels=TRUE;
+    check(!WkInstall(0,0,FALSE,FALSE,FALSE,0x110,0,FALSE),"ceiling write failure is reported");
+    check(!findFile(KITDIR "\\KIT.ID"),"ceiling write failure rolls back the kit");
+    failSaveLevels=FALSE;
+}
+#endif
 int main(void)
 {
     optionCases();
+#ifdef _WIN32
+    levelCases();
+#endif
     runCase("kit copy fails",caseKitCopyFails);
     runCase("marker fails",caseMarkerFails);
     runCase("registration fails",caseRegistrationFails);

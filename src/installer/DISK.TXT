@@ -5,13 +5,13 @@ There is no installation disk: copy the folder for this computer, with
 everything in it, to the machine (from any medium, network share or archive),
 then run its SETUP.EXE there:
 
-  WIN3\SETUP.EXE      Windows 3.0 / 3.1x, 386 enhanced mode
+  WIN3\SETUP.EXE      Windows 3.1 / WfW 3.11, experimental
   NT3\SETUP.EXE       Windows NT 3.x, Program Manager
-  DESKTOP\SETUP.EXE   Windows 95 / 98 or Windows NT 4.0, Explorer shell
+  DESKTOP\SETUP.EXE   Windows 95 / 98 / Me / NT 4.0 / 2000
 
-Choose the WDM target in Setup: 1.00, 1.05, 1.10, 1.20, 1.30 or 6.0.
-The 1.x targets use smaller startup diagnostics. WINWDM Info reads the
-active target from the running driver. The default is 6.0.
+DESKTOP and NT3 show the native WDM and NDIS levels and choose the
+fully supported defaults. WIN3 installs its WDM 1.00 target directly.
+On Windows 98, Me and 2000 the native defaults need no WINWDM components.
 
 Use an administrator account on NT. Restart Windows 3.x or 9x after Setup.
 Open Info or Uninstall in the WINWDM Program Manager group. On Explorer

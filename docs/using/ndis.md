@@ -50,6 +50,12 @@ Each adapter added on NT has a key under `HKEY_LOCAL_MACHINE\System\CurrentContr
 
 The Windows 95 adapter has no values of its own to set. WINWDM writes one value into the adapter's driver key (`HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\Net\` and the adapter's four-digit number) each time the adapter appears, once its driver is installed: `WkNdisAddress` (REG_SZ), the adapter's permanent hardware address in twelve hexadecimal digits, by which `WKNDIS95.SYS` finds the hosted adapter it stands for. Leave it; it is written again each time. With one hosted adapter the value is not needed; with two, an adapter installed while the system runs starts after the next restart.
 
+## Choosing the reported NDIS level
+
+On Windows 95 and NT 3.1 to 4.0, the optional WKNDIS host defaults to NDIS 5.1. Select 5.0 on the Reported levels page or pass `/S /NDIS /NDISLEVEL=5.0` to cap what it reports and accepts. Tick the layer only if the newer adapter driver you plan to install needs it. See [Installing WINWDM](install.md) and [manual limits](maximum-level.md).
+
+On Windows 98 SE, Me and 2000, the native default is 5.0. WKN51 is a separate opt-in for drivers that need its extra functions. Until NDIS 5.1 support is complete, Setup disables 5.1 reporting. On Windows 98 First Edition, NDIS 5.0 is disabled pending readings and NDIS 5.1 is unavailable.
+
 ## Limiting the NDIS version reported
 
 The NDIS layer reports NDIS 5.1 to the NDIS 5 drivers it hosts, and takes the characteristics of a driver that registers 5.0 or 5.1. A setting, `NdisMaxLevel`, can only lower what it reports and takes, for a driver that misbehaves at the newer version: with 5.0 set, the layer reports 5.0 and a driver that registers 5.1 is refused with `NDIS_STATUS_BAD_VERSION`, so that a driver that tries 5.0 next runs as on Windows 2000. The values are 5.0 and 5.1; nothing is below 5.0, since the layer hosts NDIS 5 drivers, and a value above what the layer supports, or that is no NDIS version, is ignored and logged. The value is `NdisMaxLevel` (REG_DWORD, 0x500 or 0x501; `HOSTCTL maxlevel ndis 5.0` writes it) in `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\WDMHOST` on Windows NT, and the line `NdisMaxLevel=5.0` of the `[WINWDM]` section of `SYSTEM.INI` on Windows 95. It is read when the system starts. `docs/using/maximum-level.md` describes it, with the one for the WDM level. It does not change the version of the system's own NDIS that each adapter is presented to (NDIS 3.0 or 4.0).

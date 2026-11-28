@@ -22,9 +22,9 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("destination", type=Path, nargs="?", help="optional ZIP output")
 args = parser.parse_args()
 outputs = [Path(name) for name in ("winwdm.lib", "winwdm-vmm.lib", "KITCHK.EXE")]
-for platform, driver in (("WIN3", "WINWDM.386"), ("NT3", "WINWDM.SYS")):
-    outputs += [Path(platform) / name for name in ("SETUP.EXE", "INFO.EXE", "UNINST.EXE", driver)]
-    outputs += [Path(platform) / (stem + Path(driver).suffix) for stem in ("W100","W105","W110","W120","W130")]
+for platform, images in (("WIN3", ("W100.386",)),
+                         ("NT3", ("W100.SYS", "W105.SYS", "W110.SYS", "W120.SYS"))):
+    outputs += [Path(platform) / name for name in ("SETUP.EXE", "INFO.EXE", "UNINST.EXE", *images)]
 # The NT 3.x wizard's optional NDIS component copies these from its own folder
 # (design record 0031, section 3.5); desktop.nsi carries its own inside it.
 outputs += [Path("NT3") / name for name in ("WKNDIS.SYS", "WKNDIS3.SYS", "WKNDIS31.SYS", "OEMSETUP.INF")]

@@ -107,7 +107,8 @@ def prepare(scratch, build):
             text = PATH.sub(lambda m: '"' + m.group(1).replace("/", "\\") + '"', text)
         with open(os.path.join(installer, script), "wb") as f:
             f.write(text.encode("latin-1"))
-    shutil.copyfile(os.path.join(HERE, "winmm95.nsh"), os.path.join(installer, "winmm95.nsh"))
+    for header in ("winmm95.nsh", "setup_levels.nsh", "setup_level_data.nsh"):
+        shutil.copyfile(os.path.join(HERE, header), os.path.join(installer, header))
     link(build, os.path.join(scratch, "build"))
     link(os.path.join(SRC, "resources"), os.path.join(scratch, "resources"))
     link(os.path.join(SRC, "ndis"), os.path.join(scratch, "ndis"))
@@ -213,6 +214,7 @@ def approximate_option(log, header):
     found = 0
     writes = 0
     ini_writes = 0
+    base_writes = 0
     vxd_writes = 0
     for line in log.splitlines():
         if line.startswith("Section:"):
@@ -222,15 +224,21 @@ def approximate_option(log, header):
         elif line.startswith("SectionEnd"):
             section = None
         if line.startswith("WriteRegDWORD:") and "WdmApproximate" in line:
-            writes += 1
-            if not section or '"%s"' % APPROXIMATE not in section:
-                faults.append("WdmApproximate written outside its option section")
-            if "Uninstall\\WdmKit\\WdmApproximate=1" not in line:
-                faults.append("WdmApproximate is not 1 in the kit settings key")
+            if section and '"%s"' % APPROXIMATE in section:
+                writes += 1
+                if "Uninstall\\WdmKit\\WdmApproximate=1" not in line:
+                    faults.append("supplement WdmApproximate is not 1 in the kit settings key")
+            elif section and '"-WINWDM base"' in section:
+                base_writes += 1
+                if "Services\\WDMHOST\\WdmApproximate=1" not in line and \
+                        "Uninstall\\WdmKit\\WdmApproximate=1" not in line:
+                    faults.append("unexpected base WdmApproximate write")
+            else:
+                faults.append("WdmApproximate written outside its install section")
         if line.startswith("WriteINIStr:") and "WdmApproximate" in line:
             ini_writes += 1
-            if not section or '"%s"' % APPROXIMATE not in section:
-                faults.append("the Windows 95 INI write is outside its option section")
+            if not section or '"-WINWDM base"' not in section:
+                faults.append("the Windows 95 INI write is outside the base section")
             if "SYSTEM.INI" not in line or "WINWDM" not in line or "WdmApproximate" not in line:
                 faults.append("the Windows 95 INI write is not SYSTEM.INI's [WINWDM]")
         # The supplement's static VxD (design record 0039, section 5, step 6):
@@ -245,6 +253,8 @@ def approximate_option(log, header):
         faults.append("compiled installer needs one approximate WDM section")
     if writes != 1:
         faults.append("compiled installer needs one WdmApproximate write")
+    if base_writes != 2:
+        faults.append("compiled installer needs the NT host opt-in and Windows 95 ownership record")
     if ini_writes != 1:
         faults.append("compiled installer needs one WdmApproximate INI write")
     if vxd_writes != 1:
@@ -268,20 +278,16 @@ def approximate_source(text):
                         text, re.M | re.S)
     if not section:
         faults.append("no approximate WDM section in the source")
+    base = re.search(r'^Section "-WINWDM base"$(.*?)^SectionEnd$', text, re.M | re.S)
+    ini = r'WriteINIStr .*SYSTEM\.INI.*"WINWDM" "WdmApproximate" "1"'
+    if not base or len(re.findall(ini, base.group(1))) != 1 or len(re.findall(ini, text)) != 1:
+        faults.append("the Windows 95 INI write is not in the base section, once")
     else:
-        body = section.group(1)
-        write = 'WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"'
-        if body.count(write) != 1 or text.count(write) != 1:
-            faults.append("the Windows 95 INI write is not in the option section, once")
-        else:
-            # The write inside the Windows 95 block: its If before it with
-            # no EndIf between, and the block's EndIf after it.
-            at = body.find(write)
-            guard = body.rfind('${If} ${IsWin95}', 0, at)
-            between = body[guard:at] if guard >= 0 else ''
-            if guard < 0 or '${EndIf}' in between or '${Else}' in between or '${ElseIf}' in between \
-                    or '${EndIf}' not in body[at:]:
-                faults.append("the Windows 95 INI write is not guarded by the Windows 95 test")
+        body = base.group(1)
+        before = body[:re.search(ini, body).start()]
+        guard = before.rfind('${If} $Approximate == 1')
+        if guard < 0 or any(tag in before[guard:] for tag in ('${EndIf}', '${Else}')):
+            faults.append("the Windows 95 INI write is not guarded by the opt-in")
     uninstaller = re.search(r'^Section "Uninstall"$(.*?)^SectionEnd$', text, re.M | re.S)
     if not uninstaller:
         faults.append("no Uninstall section in the source")
@@ -326,10 +332,10 @@ def supplement_source(text, section, uninstaller):
         faults.append("the supplement's VxD key is not written in the option section, once")
         return faults
     at = section.find(write)
-    guard = section.rfind('${ElseIf} ${IsWin98}', 0, at)
+    guard = section.rfind('${If} ${IsWin98}', 0, at)
     between = section[guard:at] if guard >= 0 else ''
     if guard < 0 or '${OrIf} ${IsWinME}' not in between or '${EndIf}' in between or \
-            '${Else}' in between.replace('${ElseIf} ${IsWin98}', '') or '${EndIf}' not in section[at:]:
+            '${Else}' in between.replace('${If} ${IsWin98}', '') or '${EndIf}' not in section[at:]:
         faults.append("the supplement is not placed in the Windows 98 and Me block")
     first_file = section.find('File "../build/WKW120.VXD"')
     if section.count(mark) != 1 or first_file < 0 or not (guard < section.find(mark) < first_file):
@@ -622,7 +628,8 @@ def check(makensis, build, scratch):
         # "N/M bytes"; either way the uncompressed size is the last number,
         # which a stored file's line names once.
         files = [(src, oname, int(compressed), int(usize or compressed))
-                 for src, oname, compressed, usize in FILE_LINE.findall(log)]
+                 for src, oname, compressed, usize in FILE_LINE.findall(log)
+                 if not oname.startswith("$PLUGINSDIR\\")]
         if not files:
             print("  the compiler packed no File: the script names none")
             faults += 1

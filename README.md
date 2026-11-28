@@ -8,12 +8,12 @@ The reference is `wdm.h` from Microsoft.Windows.WDK.x64 **10.0.28000.2526**, whi
 
 Supported:
 
-- **WDM levels:** one kernel image per target, reporting WDM **1.00, 1.05, 1.10, 1.20, 1.30 or 6.0**, chosen at setup (6.0 is the default). The floor a release must complete is WDM 1.0; the target is WDM 1.20, the level of Windows XP, with 1.10 first (maintainers: "1.20 (XP) target, 1.10 first (Recommended)"). A host reports a level only once that level is implemented on it
+- **WDM levels:** DESKTOP and NT3 Setup default to the fully supported level and offer a separate opt-in for approximate WDM **1.20 (Windows XP)**. The floor a release must complete is WDM 1.0; the target is WDM 1.20, with 1.10 first (maintainers: "1.20 (XP) target, 1.10 first (Recommended)"). A host reports a level only once that level is implemented on it
 - **Source library:** 26 RTL bitmap routines, six cancel-safe queue routines, four remove-lock operations and IRP reuse; a software driver with a buffered control device, an attached filter and a PCI function-driver example with local PnP and power dispatch
 - **NT backend:** a native x86 PE driver (`WINWDM.SYS`). **Enhanced-mode backend:** the same function-driver source linked into a Windows VxD (`WINWDM.386`); the current Win9x installer uses the VxD backend
 - **WDM driver host on NT 3.1 to 4.0:** `WDMHOST.SYS` with its own PortCls and Kernel Streaming, `HOSTCTL.EXE` and the WinMM wave driver `WDMWAVE.DLL`; and hosted USB drivers through WINUSB's NT driver
 - **NDIS:** an NDIS 5 miniport host (`WKNDIS.SYS`) beside the system's own NDIS 3.0 to 4.0, installed only when ticked. The target is NDIS 5.1 with 5.0 first (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"), and a WPA and WPA2 supplicant is planned with it (maintainers: "Plan it now")
-- **Installers:** a wizard for each of `WIN3` (Windows 3.x), `NT3` (NT 3.1 to 3.51 with Program Manager) and `DESKTOP` (Windows 95, 98 FE and NT 4.0 with Explorer)
+- **Installers:** a wizard for each of `WIN3` (Windows 3.x), `NT3` (NT 3.1 to 3.51 with Program Manager) and `DESKTOP` (Windows 95, 98, Me, NT 4.0 and 2000 with Explorer)
 
 Independent hardware drivers may require interrupts, DMA, memory management, bus and class drivers, system-wide Plug and Play and power coordination, or additional kernel APIs. Full WDM 6.0 compatibility remains open, and loading independent, unmodified manufacturer WDM binaries on the requested legacy systems remains a release requirement. [Microsoft WDM version table](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable)
 
@@ -73,11 +73,11 @@ There is no installation disk. The kit comes from a release archive or from a bu
 
 | Windows guest | Installer to run | Access after installation |
 | --- | --- | --- |
-| Windows 3.0 or 3.1x in 386 enhanced mode (`WIN3`) | `WIN3\SETUP.EXE` | Open the WINWDM group in Program Manager for Info and Uninstall. |
+| Windows 3.1 or Windows for Workgroups 3.11 in 386 enhanced mode (`WIN3`, experimental) | `WIN3\SETUP.EXE` | Open the WINWDM group in Program Manager for Info and Uninstall. |
 | Windows NT 3.1, 3.50 or 3.51 with Program Manager (`NT3`) | `NT3\SETUP.EXE` | Open the WINWDM group for Info and Uninstall. |
-| Windows 95, 98 FE or NT 4.0 with Explorer (`DESKTOP`) | `DESKTOP\SETUP.EXE` | Open WINWDM Info on the desktop. Remove the kit through Control Panel, Add/Remove Programs. |
+| Windows 95, 98, Me, NT 4.0 or 2000 with Explorer (`DESKTOP`) | `DESKTOP\SETUP.EXE` | On 95 and NT 4.0, open WINWDM Info on the desktop. Remove installed components through Control Panel, Add/Remove Programs. |
 
-Choose **1.00, 1.05, 1.10, 1.20, 1.30 or 6.0** on the WDM version page; version 6.0 is the default. Setup installs one target-specific kernel image under the standard driver filename. On Explorer guests, `SETUP.EXE /S /WDM=1.05` selects the same image without opening the wizard. To switch targets, remove the installed kit, then run Setup again. Use an administrator account on NT. On Windows 3.x and 9x, restart Windows before opening Info.
+Choose the reported WDM and NDIS levels in DESKTOP or NT3 Setup. On Windows 98, Me and 2000, the native defaults need no WINWDM components. See [Installing WINWDM](docs/using/install.md) for platform limits and unattended switches. Use an administrator account on NT. On Windows 3.x and 9x, restart Windows before opening Info.
 
 On Windows 95 and Windows NT 3.1 to 4.0, `NT3\SETUP.EXE` and `DESKTOP\SETUP.EXE` also offer the NDIS layer, which is not selected by default; `SETUP.EXE /S /NDIS` selects it on Explorer guests. After installing it, add each network adapter from the kit's `NDIS` folder, as [docs/using/ndis.md](docs/using/ndis.md) describes. The wizard's pages and the rest of the install text, including the memory each target reserves: [docs/using/install.md](docs/using/install.md).
 

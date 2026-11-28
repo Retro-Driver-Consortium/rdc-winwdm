@@ -152,6 +152,7 @@ int WhWdmVersionAvailable(unsigned major, unsigned minor);
  * 4.1, question 51); ignore (IgnoreLevels, or the mark of a start that did
  * not finish) leaves every image automatic. */
 #define WH_LEVEL_10  0x100u
+#define WH_LEVEL_105 0x105u
 #define WH_LEVEL_110 0x110u
 #define WH_LEVEL_120 0x120u
 #define WH_LEVEL_HOST (WH_WDM_MAJOR << 8 | WH_WDM_MINOR)

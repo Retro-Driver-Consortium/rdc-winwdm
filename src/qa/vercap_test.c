@@ -18,14 +18,14 @@ static int failures, checks;
 static void testLevels(void)
 {
     CHECK(WkVerCapIsLevel(WKVC_WDM, 0x100) && WkVerCapIsLevel(WKVC_WDM, 0x110) && WkVerCapIsLevel(WKVC_WDM, 0x120));
-    CHECK(!WkVerCapIsLevel(WKVC_WDM, 0) && !WkVerCapIsLevel(WKVC_WDM, 0x105) && !WkVerCapIsLevel(WKVC_WDM, 0x130));
+    CHECK(!WkVerCapIsLevel(WKVC_WDM, 0) && WkVerCapIsLevel(WKVC_WDM, 0x105) && !WkVerCapIsLevel(WKVC_WDM, 0x130));
     CHECK(!WkVerCapIsLevel(WKVC_WDM, 0x500) && !WkVerCapIsLevel(WKVC_WDM, 0x600) && !WkVerCapIsLevel(WKVC_WDM, 0x1100));
     CHECK(WkVerCapIsLevel(WKVC_NDIS, 0x500) && WkVerCapIsLevel(WKVC_NDIS, 0x501));
     /* Nothing is below the NDIS host's 5.0: NDIS 4.0 and 3.0 are no cap. */
     CHECK(!WkVerCapIsLevel(WKVC_NDIS, 0x400) && !WkVerCapIsLevel(WKVC_NDIS, 0x300) && !WkVerCapIsLevel(WKVC_NDIS, 0x502));
     CHECK(!WkVerCapIsLevel(WKVC_NDIS, 0x100) && !WkVerCapIsLevel(WKVC_NDIS, 0x110));
     CHECK(!strcmp(WkVerCapName(WKVC_WDM, 0x100), "1.0") && !strcmp(WkVerCapName(WKVC_WDM, 0x110), "1.10"));
-    CHECK(!strcmp(WkVerCapName(WKVC_WDM, 0x120), "1.20") && !strcmp(WkVerCapName(WKVC_WDM, 0x105), "?"));
+    CHECK(!strcmp(WkVerCapName(WKVC_WDM, 0x120), "1.20") && !strcmp(WkVerCapName(WKVC_WDM, 0x105), "1.05"));
     CHECK(!strcmp(WkVerCapName(WKVC_NDIS, 0x500), "5.0") && !strcmp(WkVerCapName(WKVC_NDIS, 0x501), "5.1"));
     CHECK(!strcmp(WkVerCapName(WKVC_NDIS, 0x400), "?"));
 }
@@ -55,14 +55,16 @@ static void testText(void)
     parse(WKVC_WDM, "", &ok);              CHECK(ok == 0);
     parse(WKVC_WDM, "   ", &ok);           CHECK(ok == 0);
     parse(WKVC_WDM, "1.1", &ok);           CHECK(ok == 0);
-    parse(WKVC_WDM, "1.00", &ok);          CHECK(ok == 0);
+    CHECK(parse(WKVC_WDM, "1.00", &ok) == 0x100 && ok == 1);
+    CHECK(parse(WKVC_WDM, "1.05", &ok) == 0x105 && ok == 1);
+    parse(WKVC_WDM, "1.000", &ok);         CHECK(ok == 0);
     parse(WKVC_WDM, "1.10x", &ok);         CHECK(ok == 0);
     parse(WKVC_WDM, "1.10 1.0", &ok);      CHECK(ok == 0);
     parse(WKVC_WDM, "2.0", &ok);           CHECK(ok == 0);
     parse(WKVC_WDM, "6.0", &ok);           CHECK(ok == 0);
     parse(WKVC_WDM, "5.0", &ok);           CHECK(ok == 0);
     parse(WKVC_WDM, "0x", &ok);            CHECK(ok == 0);
-    parse(WKVC_WDM, "0x105", &ok);         CHECK(ok == 0);
+    CHECK(parse(WKVC_WDM, "0x105", &ok) == 0x105 && ok == 1);
     parse(WKVC_WDM, "0x110z", &ok);        CHECK(ok == 0);
     parse(WKVC_WDM, "0x00000000110", &ok); CHECK(ok == 0);
     parse(WKVC_WDM, "0x000000110", &ok);   CHECK(ok == 0);   /* more than 8 digits, even with a level in them */
@@ -93,9 +95,9 @@ static void testApply(void)
     CHECK(WkVerCapApply(WKVC_WDM, 0x110, 1, 0x120, &notes) == 0x110 && notes == WKVC_NOTE_ABOVE);
     CHECK(WkVerCapApply(WKVC_WDM, 0x100, 1, 0x110, &notes) == 0x100 && notes == WKVC_NOTE_ABOVE);
     CHECK(WkVerCapApply(WKVC_WDM, 0x100, 1, 0x120, &notes) == 0x100 && notes == WKVC_NOTE_ABOVE);
+    CHECK(WkVerCapApply(WKVC_WDM, 0x110, 1, 0x105, &notes) == 0x105 && notes == WKVC_NOTE_LOWERED);
     /* Not a level: ignored and noted, whatever its size. */
     CHECK(WkVerCapApply(WKVC_WDM, 0x110, 1, 0, &notes) == 0x110 && notes == WKVC_NOTE_NOT_UNDERSTOOD);
-    CHECK(WkVerCapApply(WKVC_WDM, 0x110, 1, 0x105, &notes) == 0x110 && notes == WKVC_NOTE_NOT_UNDERSTOOD);
     CHECK(WkVerCapApply(WKVC_WDM, 0x110, 1, 0xffffffffUL, &notes) == 0x110 && notes == WKVC_NOTE_NOT_UNDERSTOOD);
     CHECK(WkVerCapApply(WKVC_WDM, 0x110, 1, 0x500, &notes) == 0x110 && notes == WKVC_NOTE_NOT_UNDERSTOOD);
     CHECK(WkVerCapApply(WKVC_WDM, 0x110, 1, 0x10110, &notes) == 0x110 && notes == WKVC_NOTE_NOT_UNDERSTOOD);
