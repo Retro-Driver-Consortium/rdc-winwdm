@@ -4,7 +4,8 @@
  * specification (docs/references/README.md), with the names and field
  * names of that specification and of winnt.h, so that the loaders read the
  * same fields under either compiler. The GCC build takes MinGW-w64's
- * ntimage.h, as before.
+ * ntimage.h, as before. The import link host test uses the x86 declarations
+ * below without needing a cross compiler.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -13,7 +14,7 @@
 
 #include "wkcc.h"
 
-#if !defined(_MSC_VER)
+#if !defined(_MSC_VER) && !defined(WK_PE_HOST_TEST)
 #include <ntimage.h>
 #elif !defined(IMAGE_DOS_SIGNATURE)
 
