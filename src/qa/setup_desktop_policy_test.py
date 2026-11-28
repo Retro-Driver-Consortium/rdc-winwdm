@@ -53,6 +53,8 @@ CASES = [
     ("WIN98SE", "/WPA", ("1.00", "5.0", "0x100", "0x500", "1|0|1|0")),
     ("WIN98SE", "/NDISLEVEL=5.0", None),
     ("WIN98SE", "/NDIS /NDISLEVEL=5.1", None),
+    ("WIN98SE", "/NDIS51=0007", None),
+    ("WINME", "/NDIS51=0042", None),
     ("WINME", "", ("1.05", "5.0", "0x105", "0x500", "0|0|0|0")),
     ("WINME", "/WPA /WDM=1.05", ("1.05", "5.0", "0x105", "0x500", "1|0|1|0")),
     ("WINME", "/WDM=1.20", None),
@@ -117,6 +119,8 @@ Var Wdm120Placed
 Var Ndis51Kept
 Var Ndis51VxdWritten
 Var NdisStarted
+Var HostMade
+Var NdisCapWritten
 Var TestNativeLabel
 Var TestWdmReason
 Var TestNdisReason
@@ -124,6 +128,7 @@ Page custom TargetPage TargetLeave
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 Section /o "NDIS" SecNdis
+@NT_CAP@
 SectionEnd
 Section /o "WPA" SecWpa
 SectionEnd
@@ -263,7 +268,30 @@ def policy_program():
   FileOpen $0 "$EXEDIR\base-install.txt" w
   FileClose $0
 SectionEnd"""
-    program = PROGRAM.replace("@BASE_SECTION@", base_section) + init.replace(probe, "Call TestSystem")
+    # Run the NT 4.0 cap branch from SecNdis with the service ownership
+    # supplied by the test and the registry write redirected to a file.
+    cap = re.search(r'(?m)^  \$\{If\} \$\{IsWinNT4\}\n(.*?)^  \$\{ElseIf\} \$\{IsWin95\}',
+                    source.split('Section /o "NDIS layer (optional)"', 1)[1].split("\nSectionEnd", 1)[0],
+                    re.S)
+    if not cap:
+        raise RuntimeError("Missing DESKTOP NT 4.0 cap branch")
+    write = '      WriteRegDWORD HKLM "${HOSTKEY}" "NdisMaxLevel" $NdisValue'
+    if cap[1].count(write) != 1:
+        raise RuntimeError("Missing DESKTOP NDIS cap write")
+    trace = r"""      FileOpen $0 "$EXEDIR\nt-cap.txt" w
+      FileWrite $0 "$NdisValue"
+      FileClose $0"""
+    nt_cap = r"""  ${If} $LevelSystem == "NT4"
+    ${GetParameters} $0
+    ${GetOptions} $0 "/TESTHOSTMADE=" $HostMade
+""" + cap[1].replace(write, trace) + r"""  ${EndIf}
+  Goto ndis_installed
+  ndis_failed:
+    SetErrorLevel 2
+    Quit
+  ndis_installed:"""
+    program = PROGRAM.replace("@BASE_SECTION@", base_section).replace("@NT_CAP@", nt_cap)
+    program += init.replace(probe, "Call TestSystem")
     program += '''
 Function TestSystem
   ${GetParameters} $0
@@ -357,6 +385,17 @@ def on_windows(makensis):
                 (paths[1] / "HOST").rmdir()
                 paths[1].rmdir()
         print(f"DESKTOP Setup add-on rollback: {len(rollback_cases)} runtime cases passed")
+        cap = scratch / "nt-cap.txt"
+        for host_made, expected in (("0", None), ("1", "0x500")):
+            cap.unlink(missing_ok=True)
+            args = [str(scratch / "plan.exe"), "/S", "/TESTOS=NT4", "/NDIS",
+                    "/NDISLEVEL=5.0", "/TESTHOSTMADE=" + host_made]
+            subprocess.run(args, cwd=scratch, env=environment, timeout=15, check=True)
+            result = cap.read_text(encoding="ascii") if cap.is_file() else None
+            if result != expected:
+                raise RuntimeError(f"NT 4.0 NDIS cap write with HostMade={host_made}: {result}")
+        print("DESKTOP Setup NT 4.0 NDIS install: existing and new service cases passed")
+
         output = scratch / "page.txt"
         for system, switches, states, suffixes, after_toggle in PAGE_CASES:
             output.unlink(missing_ok=True)
@@ -391,9 +430,12 @@ def on_windows(makensis):
         (scratch / "setup_level_data.nsh").write_text("\n".join(generated) + "\n", encoding="ascii")
         subprocess.run([makensis, "/V2", "plan.nsi"], cwd=scratch, env=environment, check=True)
         flip_cases = (
-            ("WIN98SE", "/NDIS51=0007 /NDISLEVEL=5.1", 0, "0007|1"),
-            ("WINME", "/NDIS51=0042 /NDISLEVEL=5.0", 0, "0042|0"),
+            ("WIN98SE", "/NDIS51=0007 /NDISLEVEL=5.1", 2, None),
+            ("WINME", "/NDIS51=0042 /NDISLEVEL=5.0", 2, None),
+            ("WINME", "/NDIS /NDISLEVEL=5.1", 2, None),
+            ("WIN98SE", "/NDIS /NDISLEVEL=5.0", 0, None),
             ("WIN2000", "/NDIS51=SERVICE /NDISLEVEL=5.1", 0, "SERVICE|1"),
+            ("WIN2000", "/NDIS51=SERVICE /NDISLEVEL=5.0", 0, "SERVICE|0"),
             ("WIN2000", "/NDIS /NDISLEVEL=5.1", 2, None),
             ("WIN98", "/NDIS51=0007 /NDISLEVEL=5.0", 2, None),
             ("WIN98SE", "", 0, None),
@@ -411,7 +453,15 @@ def on_windows(makensis):
         subprocess.run(args, cwd=scratch, env=environment, timeout=15, check=True)
         if route.read_text(encoding="ascii") != "ADAPTER|1":
             raise RuntimeError("Selecting NDIS 5.1 on the page did not set the report")
-        print(f"DESKTOP Setup NDIS51 gate: {len(flip_cases)} switch cases and one page case passed")
+        for system, states in (("WIN98SE", "300030"), ("WINME", "030030")):
+            output.unlink(missing_ok=True)
+            route.unlink(missing_ok=True)
+            args = [str(scratch / "plan.exe"), "/TESTOS=" + system, "/NDIS"]
+            subprocess.run(args, cwd=scratch, env=environment, timeout=15, check=True)
+            page = output.read_text(encoding="ascii").splitlines()
+            if route.exists() or page[0] != states or "Use HOSTCTL ndis51 version" not in page[-1]:
+                raise RuntimeError(f"{system}: wrong post-install NDIS 5.1 instructions")
+        print(f"DESKTOP Setup NDIS51 gate: {len(flip_cases)} switch cases and three page cases passed")
 
 
 def main():

@@ -267,6 +267,62 @@ def approximate_option(log, header):
     return faults
 
 
+def maximum_level_options(log, with_ndis):
+    """Check the destinations and values emitted for the legacy ceilings."""
+    host = r"HKLM\System\CurrentControlSet\Services\WDMHOST"
+    arp = r"HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit"
+    ini = r"$WINDIR\SYSTEM.INI"
+    base = 'Section: "-WINWDM base"'
+    ndis = 'Section: "NDIS layer (optional)" ->(SecNdis)'
+    uninstall = 'Section: "Uninstall"'
+    cleanup = 'Function: "NdisCleanup"'
+    expected = {
+        base: [
+            f"WriteRegDWORD: {host}\\WdmMaxLevel=$WdmValue",
+            f"WriteINIStr: [WINWDM] WdmMaxLevel=$Target in {ini}",
+            f"WriteRegDWORD: {arp}\\WdmMaxLevelWritten=1",
+            f"DeleteINIStr: [WINWDM] WdmMaxLevel in {ini}",
+        ],
+        uninstall: [
+            f"ReadRegStr $9 {arp}\\HostService",
+            'ExecWait: ""$INSTDIR\\HOST\\HOSTCTL.EXE" host unregister" (->$0)',
+            f"ReadRegDWORD $0 {arp}\\WdmMaxLevelWritten",
+            f"DeleteINIStr: [WINWDM] WdmMaxLevel in {ini}",
+            f"ReadRegDWORD $0 {arp}\\NdisMaxLevelWritten",
+            f"DeleteINIStr: [WINWDM] NdisMaxLevel in {ini}",
+        ],
+    }
+    if with_ndis:
+        expected[ndis] = [
+            f"WriteRegDWORD: {host}\\NdisMaxLevel=$NdisValue",
+            f"WriteINIStr: [WINWDM] NdisMaxLevel=$NdisLevel in {ini}",
+            f"WriteRegDWORD: {arp}\\NdisMaxLevelWritten=1",
+        ]
+        expected[cleanup] = [
+            f"DeleteRegValue: {host}\\NdisMaxLevel",
+            f"DeleteINIStr: [WINWDM] NdisMaxLevel in {ini}",
+            f"DeleteRegValue: {arp}\\NdisMaxLevelWritten",
+        ]
+    actual = {}
+    context = ""
+    for line in log.splitlines():
+        if line.startswith(("Section:", "Function:")):
+            context = line
+        elif line.startswith(("SectionEnd", "FunctionEnd")):
+            context = ""
+        elif line.startswith(("WriteReg", "WriteINI", "DeleteReg", "DeleteINI", "ReadRegDWORD")) \
+                and ("WdmMaxLevel" in line or "NdisMaxLevel" in line):
+            actual.setdefault(context, []).append(line)
+        elif context == uninstall and (
+                line.startswith("ReadRegStr ") and line.endswith("\\HostService")
+                or line.startswith("ExecWait:") and "host unregister" in line):
+            # Removing the owned service removes both NT registry settings.
+            actual.setdefault(context, []).append(line)
+    return [f"compiled maximum-level operations differ in {section or 'global code'}"
+            for section in sorted(expected.keys() | actual.keys())
+            if expected.get(section) != actual.get(section)]
+
+
 def approximate_source(text):
     """Hold the tracked installer source to the option's structure (record
     0042, section 3.6): the SYSTEM.INI write only in the section's code, and
@@ -673,9 +729,12 @@ def check(makensis, build, scratch):
             continue
         data = blocks(saved)
         # The approximate WDM section is the desktop installer's alone.
-        for fault in (approximate_option(log, data[0] if data else b"") if script == "desktop.nsi" else []):
-            print("  FAIL " + fault)
-            faults += 1
+        if script == "desktop.nsi":
+            options = approximate_option(log, data[0] if data else b"")
+            options += maximum_level_options(log, "-DWITH_NDIS" in defines)
+            for fault in options:
+                print("  FAIL " + fault)
+                faults += 1
         # The first File line's block: the first one that holds its built file.
         start = None
         first_name, first_size = os.path.basename(files[0][0]).lower(), int(files[0][3])

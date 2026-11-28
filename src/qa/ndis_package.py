@@ -411,11 +411,8 @@ def check_installers(t, fail):
         fail("desktop.nsi: native repair requires ownership, and fresh copies require a new mark")
     if not has(native, "ndis51_registered:", "StrCmp", "$1", "1", "ndis51_vxd_ready", "ndis_unavailable"):
         fail("desktop.nsi: Setup must treat a matching owned registration as installed")
-    ready = nsi_block(native, "ndis51_vxd_ready:", "Goto ndis_installed")
-    if not has(ready, '${If}', '$Ndis51Service', '!=', '""',
-               'StrCpy', '$Ndis51Tool', r'"$SYSDIR\WKN51\HOSTCTL.EXE"',
-               'Call', 'WriteRoutedNdisVersion', 'IfErrors', 'ndis_failed'):
-        fail("desktop.nsi: the named Net instance must receive its report choice")
+    if "WriteRoutedNdisVersion" in native or "ndis51 version" in native:
+        fail("desktop.nsi: 98 SE and Me reporting must be set after adoption with the installed kit")
     if "Goto ndis_installed" not in native:
         fail("desktop.nsi: the installed native provider must keep the kit registration")
     copies = nsi_block(native, "ndis51_copy:", "ndis51_registered:")
@@ -584,9 +581,9 @@ ALTERED = (
     ("the 9x adoption tool omitted", "nsi", '    File "../build/HOSTCTL.EXE"\r\n    IfErrors ndis_failed\r\n', ""),
     ("the adopted service's version is skipped", "nsi",
      "          Call WriteRoutedNdisVersion\r\n", ""),
-    ("the Net instance's version is skipped", "nsi",
-     "      Call WriteRoutedNdisVersion\r\n      IfErrors ndis_failed",
-     "      IfErrors ndis_failed"),
+    ("the Net instance's version is set during Setup", "nsi",
+     "  ndis51_vxd_ready:\r\n",
+     "  ndis51_vxd_ready:\r\n    Call WriteRoutedNdisVersion\r\n"),
     ("the 9x adoption stub omitted", "nsi", '    File "../build/N51/WKN51R.SYS"\r\n', ""),
     ("the native layer lacks an ownership mark", "nsi", '"Ndis51Vxd" 1', '"Ndis51Vxd" 0'),
     ("native VxD ownership is ignored", "nsi", 'StrCmp $0 "$SYSDIR\\WKN51\\WKN51.VXD" ndis51_vxd_unregister',

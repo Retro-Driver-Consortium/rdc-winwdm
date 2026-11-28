@@ -52,6 +52,59 @@ LOG = ("Using zlib compression.\n"
        "Install: 1 page, 1 section, 1 file\n")
 
 
+def level_log(with_ndis):
+    log = r'''Section: "-WINWDM base"
+WriteRegDWORD: HKLM\System\CurrentControlSet\Services\WDMHOST\WdmMaxLevel=$WdmValue
+WriteINIStr: [WINWDM] WdmMaxLevel=$Target in $WINDIR\SYSTEM.INI
+WriteRegDWORD: HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit\WdmMaxLevelWritten=1
+DeleteINIStr: [WINWDM] WdmMaxLevel in $WINDIR\SYSTEM.INI
+SectionEnd
+Section: "Uninstall"
+ReadRegStr $9 HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit\HostService
+ExecWait: ""$INSTDIR\HOST\HOSTCTL.EXE" host unregister" (->$0)
+ReadRegDWORD $0 HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit\WdmMaxLevelWritten
+DeleteINIStr: [WINWDM] WdmMaxLevel in $WINDIR\SYSTEM.INI
+ReadRegDWORD $0 HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit\NdisMaxLevelWritten
+DeleteINIStr: [WINWDM] NdisMaxLevel in $WINDIR\SYSTEM.INI
+SectionEnd
+'''
+    if with_ndis:
+        log += r'''Section: "NDIS layer (optional)" ->(SecNdis)
+WriteRegDWORD: HKLM\System\CurrentControlSet\Services\WDMHOST\NdisMaxLevel=$NdisValue
+WriteINIStr: [WINWDM] NdisMaxLevel=$NdisLevel in $WINDIR\SYSTEM.INI
+WriteRegDWORD: HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit\NdisMaxLevelWritten=1
+SectionEnd
+Function: "NdisCleanup"
+DeleteRegValue: HKLM\System\CurrentControlSet\Services\WDMHOST\NdisMaxLevel
+DeleteINIStr: [WINWDM] NdisMaxLevel in $WINDIR\SYSTEM.INI
+DeleteRegValue: HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit\NdisMaxLevelWritten
+FunctionEnd
+'''
+    return log
+
+
+def stub_log(data, defines):
+    return LOG % (len(deflate(data)), len(data)) + level_log("-DWITH_NDIS" in defines)
+
+
+class MaximumLevels(unittest.TestCase):
+    def test_compiled_maximum_levels(self):
+        self.assertEqual(cn.maximum_level_options(level_log(False), False), [])
+        log = level_log(True)
+        self.assertEqual(cn.maximum_level_options(log, True), [])
+        for old, new in (
+            ("WdmMaxLevel=$WdmValue", "WdmMaxLevel=0x100"),
+            ("NdisMaxLevel=$NdisLevel", "NdisMaxLevel=$NdisValue"),
+            ("Services\\WDMHOST\\NdisMaxLevel", "Services\\WINWDM\\NdisMaxLevel"),
+            ("DeleteINIStr: [WINWDM] NdisMaxLevel", "ReadINIStr: [WINWDM] NdisMaxLevel"),
+            ('Section: "Uninstall"', 'Function: "not-uninstall"'),
+            ("host unregister", "host register"),
+        ):
+            with self.subTest(old=old):
+                self.assertTrue(cn.maximum_level_options(log.replace(old, new), True))
+        self.assertTrue(cn.maximum_level_options(log, False))
+
+
 def deflate(raw):
     c = zlib.compressobj(9, zlib.DEFLATED, -15)
     return c.compress(raw) + c.flush()
@@ -452,7 +505,7 @@ class Scratch(unittest.TestCase):
             out = os.path.join(self.build, "DESKTOP", *(["WPA"] if script == "wpasetup.nsi" else []), "SETUP.EXE")
             with open(out, "wb") as f:
                 f.write(data)
-            return 0, LOG % (len(deflate(b"ABCD")), 4) + (PROBE_LOG if "-DWITH_WPA" in defines else "")
+            return 0, stub_log(b"ABCD", defines) + (PROBE_LOG if "-DWITH_WPA" in defines else "")
         cn.compile = compile_
         code, out = self.run_check()
         self.assertEqual(code, 0, out)
@@ -475,7 +528,7 @@ class Scratch(unittest.TestCase):
             out = os.path.join(self.build, "DESKTOP", *(["WPA"] if script == "wpasetup.nsi" else []), "SETUP.EXE")
             with open(out, "wb") as f:
                 f.write(data)
-            return 0, LOG % (len(deflate(b"ABCD")), 4) + (PROBE_LOG if "-DWITH_WPA" in defines else "")
+            return 0, stub_log(b"ABCD", defines) + (PROBE_LOG if "-DWITH_WPA" in defines else "")
         cn.compile = compile_
         code, out = self.run_check()
         self.assertEqual(code, 0, out)
@@ -504,7 +557,7 @@ class Scratch(unittest.TestCase):
             out = os.path.join(self.build, "DESKTOP", *(["WPA"] if script == "wpasetup.nsi" else []), "SETUP.EXE")
             with open(out, "wb") as f:
                 f.write(installer(([UNSELECTED] if script == "desktop.nsi" else []) + [b"BAD!", b"uninstaller"]))
-            return 0, LOG % (len(deflate(b"BAD!")), 4) + (PROBE_LOG if "-DWITH_WPA" in defines else "")
+            return 0, stub_log(b"BAD!", defines) + (PROBE_LOG if "-DWITH_WPA" in defines else "")
         cn.compile = compile_
         code, out = self.run_check()
         self.assertEqual(code, 1, out)
@@ -518,7 +571,7 @@ class Scratch(unittest.TestCase):
                 return 1, "outside this test"
             with open(out, "wb") as f:
                 f.write(installer([UNSELECTED, b"ABCD", b"FAIL", b"uninstaller"]))
-            return 0, LOG % (len(deflate(b"ABCD")), 4) + PROBE_LOG
+            return 0, stub_log(b"ABCD", defines) + PROBE_LOG
         cn.compile = compile_
         code, out = self.run_check()
         self.assertEqual(code, 1, out)
