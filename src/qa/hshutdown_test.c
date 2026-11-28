@@ -166,12 +166,40 @@ static void checkWalk(void)
     CHECK(sent.Sent[5] == &nic && sent.Sent[6] == &hub && sent.Sent[7] == &controller);
 }
 
+static void checkXhciTopology(void)
+{
+    NODE controller = {0}, rootHub = {0}, hsHub = {0}, ssHub = {0};
+    NODE hsDisk = {0}, ssDisk = {0}, rootDisk = {0};
+    DISPATCH sent = {{0}, 0};
+
+    /* The two external hubs and the direct disk share one root hub. */
+    controller.Child = controller.Next = &rootHub;
+    rootHub.Parent = &controller;
+    rootHub.Child = rootHub.Next = &hsHub;
+    hsHub.Parent = ssHub.Parent = rootDisk.Parent = &rootHub;
+    hsHub.Sibling = hsHub.Next = &ssHub;
+    ssHub.Sibling = ssHub.Next = &rootDisk;
+    hsHub.Child = rootDisk.Next = &hsDisk;
+    ssHub.Child = hsDisk.Next = &ssDisk;
+    hsDisk.Parent = &hsHub;
+    ssDisk.Parent = &ssHub;
+
+    /* A hosted SCSI port can identify a disk bound only by VID/PID. */
+    hsDisk.StorageRole = ssDisk.StorageRole = rootDisk.StorageRole = 1;
+    WhShutdownOrder(&tree, &shutdownOps, &controller, &sent);
+    CHECK(sent.Count == 0);
+    CHECK(controller.Protected && rootHub.Protected);
+    CHECK(hsHub.Protected && ssHub.Protected);
+    CHECK(hsDisk.Protected && ssDisk.Protected && rootDisk.Protected);
+}
+
 int main(void)
 {
     checkClaim();
     checkStorage();
     checkComposite();
     checkWalk();
+    checkXhciTopology();
     printf("hshutdown: %u checks, %u failures\n", checks, failures);
     return failures != 0;
 }
