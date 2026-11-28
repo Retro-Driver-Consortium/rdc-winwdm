@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (roadmap question 11), an independent pre-code review having checked the ABI, the lifetime rules and the storage provider call paths.
+**Status:** proposed, pending independent review.
 
 **Roadmap:** tasks 4.10 and 4.10-R, questions 567 to 569.
 
@@ -19,10 +19,11 @@ NT initialization path) and `src/basic/uas/rdcuasfd.c`
 (FdPortTake and FdPortGive), with the unit's `IOCTL_SCSI_GET_ADDRESS`
 answer in `src/basic/uas/rdcuaspd.c`.
 
-The Windows 2000 DDK 5.00.2195 declares CTL_CODE, FILE_READ_ACCESS and
-METHOD_BUFFERED in devioctl.h. Its ntddk.h declares the buffered IRP system
+The Windows 2000 DDK 5.00.2195 declares CTL_CODE, FILE_READ_ACCESS,
+FILE_WRITE_ACCESS and METHOD_BUFFERED in devioctl.h. Its ntddk.h declares the buffered IRP system
 buffer, device control lengths, and the IRP I/O status block. The host's
-existing PnP wait is made at PASSIVE_LEVEL.
+PnP lock uses a synchronization event and KeWaitForSingleObject with
+a relative timeout, as declared in the same header.
 
 ## Interface
 
@@ -54,24 +55,51 @@ the controller array. Each row consists of little-endian 32-bit words.
 - Flags reports first-walk inventory overflow and name-record loss.
   The list is limited to devices known to this WDMHOST instance.
 
-With fewer than 32 output bytes the request returns
-STATUS_BUFFER_TOO_SMALL and zero bytes. With room for the header alone
-it returns STATUS_SUCCESS and 32 bytes with the required Size. Retry
-when the returned byte count is less than Size. A full response returns
-exactly Size bytes with STATUS_SUCCESS. The snapshot can change between
-requests. Nonzero input length is refused. The host zeroes every returned
-byte before filling its fields. The v1 header and row prefixes keep their
-meanings. Append compatible fields and grow their declared sizes and
-strides. Clients check the sizes, skip trailing fields and refuse an
-unknown Version. An incompatible format needs a new version and a
-separate request code if v1 availability is to be preserved.
+Clients probe with the largest header they know. The first 32 bytes are
+a stable prefix. With fewer than 32 output bytes the request returns
+STATUS_BUFFER_TOO_SMALL and zero bytes. When capacity is at least 32
+but less than Size, the request returns STATUS_SUCCESS and exactly the
+first 32 bytes, including the required Size and the actual HeaderSize.
+This also applies when the header has grown beyond the probe's capacity.
+Retry with a buffer of Size bytes. A full response returns exactly Size
+bytes with STATUS_SUCCESS. The snapshot can change between requests.
+Nonzero input length is refused. The host zeroes every returned byte
+before filling its fields.
+
+Compatible additions append fields and grow HeaderSize or the row
+strides while keeping Version at 1. Clients validate sizes and strides,
+skip appended fields and refuse an unknown Version. An incompatible
+format needs a new version and a separate request code if v1
+availability is to be preserved.
+
+## Control-device access
+
+The read-only inventory is intentionally available to any user who
+can open the control device for GENERIC_READ. The snapshot contains PCI
+identity, host node numbers and port numbers, with no kernel pointers.
+
+Eject, restart and rescan require FILE_WRITE_ACCESS. Their buffered
+requests use codes 0x0022A414, 0x0022A418 and 0x0022A41C respectively.
+The former FILE_ANY_ACCESS codes are rejected. Use HOSTCTL and WDMHOST
+from the same build for these commands. HOSTCTL opens the device for
+GENERIC_READ | GENERIC_WRITE for the three node commands. WH_IOCTL_LEVELS
+reads the reported levels. The level-setting commands write the
+registry under its existing access checks.
 
 ## What the evidence covers
 
-The query holds the existing PnP lock while reading the PCI inventory and
-tree, and takes the tree spin lock for the name list. It refuses a
-reentrant call from the thread already holding the PnP lock. It asks no
-hardware, calls no hosted driver and writes no registry data.
+The query runs at PASSIVE_LEVEL and waits up to one second for the PnP
+lock. A timeout returns STATUS_DEVICE_BUSY and zero bytes. A reentrant
+call from the PnP owner fails immediately. Under the PnP lock, the host
+stages controller rows once in a nonpaged array bounded by the live PCI
+node count plus the first-walk entry count. It samples the PCI class
+once per candidate because a hosted driver's config write can refresh
+the PDO cache without the PnP lock. The count, row fill and port
+association use the staged rows. If the staging allocation fails, the
+query returns STATUS_INSUFFICIENT_RESOURCES and zero bytes. The tree
+spin lock protects the name list while the host counts and fills port
+rows. The query asks no hardware, calls no hosted driver and writes no
+registry data.
 
 The name record captures the current START_DEVICE node when the node's
 function driver creates a canonical numbered controller object on the
@@ -102,11 +130,17 @@ Success exits zero. Failures exit nonzero. Command wording is draft.
 
 Host tests check field sizes and offsets, exact and short buffer
 responses, zeroing, port-name parsing, snapshot validation and output.
+They also cover a PCI class changing after capture and the node request
+access bits.
 Build the NT images and check their imports. In the guest reading,
 query Windows NT 3.1, 3.50, 3.51 and 4.0 on QEMU with hosted PCI USB,
 multiple controllers, a UAS function, a shared port and removal/restart.
 Reconcile disk-side SCSI addresses with live port rows and confirm
-that shared ports stay unassociated.
+that shared ports stay unassociated. On one guest, verify that a
+non-administrator with a read handle can query the inventory but cannot
+send the three node requests. Check that the former request codes fail,
+that HOSTCTL can send the new requests with a write handle and that an
+inventory query times out while PnP holds its lock for over one second.
 
 ## Questions and answers
 

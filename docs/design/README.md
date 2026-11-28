@@ -65,4 +65,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0053](0053-gateway-stream-pins.md) | Stream pins through the Windows 95 gateway | agreed | 5.3-R |
 | [0054](0054-nt-wizard-add-remove-programs.md) | Add/Remove Programs entry for the NT wizard | agreed | 0.10-R |
 | [0055](0055-hosted-zwloaddriver.md) | Native driver loading from hosted images | agreed | none; a storage front-end fix in rdc-usb-function-drivers |
-| [0056](0056-host-controller-inventory.md) | Hosted PCI USB controller inventory | agreed | 4.10 |
+| [0056](0056-host-controller-inventory.md) | Hosted PCI USB controller inventory | proposed, pending independent review | 4.10 |
