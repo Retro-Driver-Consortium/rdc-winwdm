@@ -70,16 +70,11 @@ typedef struct WH_NAME {
     BOOLEAN Dedicated;
 } WH_NAME;
 
-typedef struct WH_STORAGE_UNIT {
-    WH_NAME *Port;
-    ULONG Node;
-    UCHAR Path, Target, Lun;
-} WH_STORAGE_UNIT;
 NTKERNELAPI NTSTATUS NTAPI ObQueryNameString(PVOID object, POBJECT_NAME_INFORMATION name,
     ULONG bytes, PULONG needed);
 
 static WH_NAME *names;
-static WH_STORAGE_UNIT storageUnits[WH_INV_UNIT_MAX];  /* under treeLock */
+static WH_INV_REGISTRATION storageUnits[WH_INV_UNIT_MAX];  /* under treeLock */
 static ULONGLONG storageChanges;                      /* under treeLock */
 /* A legacy class object can retain the old numeric address after a
  * port is removed. Do not join that number again during this boot. */
@@ -342,22 +337,22 @@ static WH_NAME *inventoryFindPort(PDEVICE_OBJECT port)
 {
     WH_NAME *name;
     for (name = names; name && name->Device != port; name = name->Next) ;
-    if (!name || name->PortNumber >= WH_INV_ADDRESS_PORTS || retiredPorts[name->PortNumber]) return NULL;
+    if (!name || !WhInventoryPortAvailable(name->PortNumber, retiredPorts)) return NULL;
     return name;
 }
 
 BOOLEAN WhStorageSharedPort(PDEVICE_OBJECT port)
 {
     WH_NAME *name;
+    unsigned int changes = 0;
+    BOOLEAN found;
     KIRQL old;
     KeAcquireSpinLock(&treeLock, &old);
     name = inventoryFindPort(port);
-    if (name && name->Dedicated) {
-        name->Dedicated = FALSE;
-        ++storageChanges;
-    }
+    found = (BOOLEAN)WhInventorySharePort(name ? &name->Dedicated : NULL, &changes);
+    storageChanges += changes;
     KeReleaseSpinLock(&treeLock, old);
-    return name != NULL;
+    return found;
 }
 
 NTSTATUS NTAPI WhStorageUnitUpdate(PDEVICE_OBJECT function, PDEVICE_OBJECT port,
@@ -366,10 +361,9 @@ NTSTATUS NTAPI WhStorageUnitUpdate(PDEVICE_OBJECT function, PDEVICE_OBJECT port,
     WH_NAME *name;
     WH_NODE *node;
     PDEVICE_OBJECT attached;
-    WH_STORAGE_UNIT *entry = NULL, *freeEntry = NULL;
-    ULONG i;
+    unsigned int changes = 0;
+    int result = WH_INV_UNIT_INVALID;
     KIRQL old;
-    NTSTATUS status = STATUS_NO_SUCH_DEVICE;
     if (!function || !port || KeGetCurrentIrql() != PASSIVE_LEVEL) return STATUS_INVALID_PARAMETER;
 
     /* The provider can call during START_DEVICE on its own executor.
@@ -377,49 +371,24 @@ NTSTATUS NTAPI WhStorageUnitUpdate(PDEVICE_OBJECT function, PDEVICE_OBJECT port,
     KeAcquireSpinLock(&treeLock, &old);
     for (node = allNodes; node && node->FunctionDevice != function; node = node->NextAll) ;
     name = inventoryFindPort(port);
-    if (!node || !name) goto done;
-    for (attached = node->Pdo->AttachedDevice; attached && attached != function;
-         attached = attached->AttachedDevice) ;
-    if (!attached || port->DriverObject != attached->DriverObject) goto done;
-
-    if (name->Dedicated) {
-        name->Dedicated = FALSE;
-        ++storageChanges;
+    if (node && name) {
+        for (attached = node->Pdo->AttachedDevice; attached && attached != function;
+             attached = attached->AttachedDevice) ;
+        result = WhInventoryUpdateUnit(storageUnits, name, &name->Dedicated, node->Number,
+            function, attached, attached ? port->DriverObject : NULL,
+            attached ? attached->DriverObject : NULL,
+            path, target, lun, publish, &changes);
+        storageChanges += changes;
     }
-    for (i = 0; i < WH_INV_UNIT_MAX; ++i) {
-        WH_STORAGE_UNIT *unit = &storageUnits[i];
-        if (!unit->Port && !freeEntry) freeEntry = unit;
-        if (unit->Port == name && unit->Node == node->Number && unit->Path == path &&
-            unit->Target == target && unit->Lun == lun) { entry = unit; break; }
-    }
-    status = STATUS_SUCCESS;
-    if (!publish) {
-        if (entry) { entry->Port = NULL; ++storageChanges; }
-    } else if (!entry) {
-        if (!freeEntry) { status = STATUS_INSUFFICIENT_RESOURCES; goto done; }
-        freeEntry->Node = node->Number;
-        freeEntry->Path = path;
-        freeEntry->Target = target;
-        freeEntry->Lun = lun;
-        freeEntry->Port = name;
-        ++storageChanges;
-    }
-done:
     KeReleaseSpinLock(&treeLock, old);
-    return status;
+    if (result == WH_INV_UNIT_OK) return STATUS_SUCCESS;
+    if (result == WH_INV_UNIT_FULL) return STATUS_INSUFFICIENT_RESOURCES;
+    return STATUS_NO_SUCH_DEVICE;
 }
 
 static void retirePort(WH_NAME *name)
 {
-    ULONG i;
-    if (name->PortNumber < WH_INV_ADDRESS_PORTS) {
-        retiredPorts[name->PortNumber] = TRUE;
-        for (i = 0; i < WH_INV_UNIT_MAX; ++i)
-            if (storageUnits[i].Port == name) {
-                storageUnits[i].Port = NULL;
-                ++storageChanges;
-            }
-    }
+    storageChanges += WhInventoryRetirePort(storageUnits, name, name->PortNumber, retiredPorts);
     name->PortNumber = WK_HOST_INV_UNKNOWN;
 }
 
@@ -1020,11 +989,7 @@ static NTSTATUS finalRemove(WH_NODE *n)
     status = WhSendRemove(n->Pdo, &completed, &pending);
     KeAcquireSpinLock(&treeLock, &treeIrql);
     n->FunctionDevice = NULL;
-    for (i = 0; i < WH_INV_UNIT_MAX; ++i)
-        if (storageUnits[i].Port && storageUnits[i].Node == n->Number) {
-            storageUnits[i].Port = NULL;
-            ++storageChanges;
-        }
+    storageChanges += WhInventoryRemoveNodeUnits(storageUnits, n->Number);
     KeAcquireSpinLock(&WhGlobalLock, &old);
     if (bus) {
         if (pending) bus->Rundown.IrpsUnknown = 1;
@@ -1119,15 +1084,17 @@ NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST transl
     NTSTATUS status;
     ULONG_PTR state = 0;
     DEVICE_CAPABILITIES caps;
-    if (!n->Function && !n->UpperCount && !n->LowerCount && !(n->HaveCaps && n->Caps.RawDeviceOK)) {
+    if (!n->Function && !n->UpperCount && !n->LowerCount && !(n->HaveCaps && n->Caps.RawDeviceOK) && !n->UsbComposite) {
         n->State = WH_NODE_NODRIVER;
         WhLog("host: node %u %S: no hosted driver\n", n->Number, n->DeviceId);
         return STATUS_NO_SUCH_DEVICE;
     }
     n->ReloadWait = FALSE;
+    if (n->HostPdo && n->HostPdo->UsbFunction) WhUsbCompositeOnline(n->HostPdo, TRUE);
     if (!hasStack(n)) {
         status = buildStack(n);
         if (!NT_SUCCESS(status)) {
+            if (n->HostPdo && n->HostPdo->UsbFunction) WhUsbCompositeOnline(n->HostPdo, FALSE);
             n->State = n->ReloadWait ? WH_NODE_NODRIVER : WH_NODE_FAILED;
             return status;
         }
@@ -1179,6 +1146,18 @@ NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST transl
     return STATUS_SUCCESS;
 }
 
+static BOOLEAN hostedComposite(WH_NODE *n)
+{
+    WH_DRIVER *bus;
+    if (n->HostPdo || n->Child || n->Function || n->LowerCount || n->UpperCount ||
+        !multiHas(n->CompatibleIds, L"USB\\COMPOSITE")) return FALSE;
+    bus = WhDriverFromObject(n->Pdo->DriverObject);
+    if (!bus) return FALSE;
+    return WhIdEqual((const WH_WCHAR *)bus->Service, (const WH_WCHAR *)L"rdcuehci") ||
+           WhIdEqual((const WH_WCHAR *)bus->Service, (const WH_WCHAR *)L"rdcuuhci") ||
+           WhIdEqual((const WH_WCHAR *)bus->Service, (const WH_WCHAR *)L"rdcuohci");
+}
+
 /* A new child of a hosted bus driver: what it is, its key, its drivers and
  * its start. */
 static void setupChild(WH_NODE *n)
@@ -1188,6 +1167,7 @@ static void setupChild(WH_NODE *n)
     WhNodeChooseDrivers(n);
     WhLog("host: node %u child of %u: %S (%S) instance %S -> %S\n", n->Number, n->Parent ? n->Parent->Number : 0,
           n->DeviceId, n->Description, n->InstanceId, n->Function ? n->Function->Service : L"no function driver");
+    if (hostedComposite(n)) n->UsbComposite = WhUsbCompositeStart(n);
     WhNodeStart(n, NULL, NULL);
 }
 
@@ -1393,6 +1373,11 @@ static void enumerate(WH_NODE *n)
     WH_NODE *c, *next;
     ULONG i, added = 0;
     if (n->State != WH_NODE_STARTED || n->Wait) return;
+    if (n->UsbComposite) {
+        for (c = n->Child; c; c = c->Sibling)
+            if (c->State == WH_NODE_ADDED) setupChild(c);
+        return;
+    }
     status = WhSendPnp(n->Pdo, IRP_MN_QUERY_DEVICE_RELATIONS, (PVOID)BusRelations, NULL, &info);
     relations = (PDEVICE_RELATIONS)info;
     if (!NT_SUCCESS(status)) {
@@ -1487,6 +1472,7 @@ ULONG WhNodeRetryNoDriver(void)
         if (!n) break;
         number = n->Number + 1;
         WhNodeChooseDrivers(n);
+        if (hostedComposite(n)) n->UsbComposite = WhUsbCompositeStart(n);
         if (NT_SUCCESS(WhNodeStart(n, NULL, NULL))) ++started;
     }
     return started;
@@ -1640,7 +1626,7 @@ NTSTATUS WhNodeRestart(ULONG number)
     if (n->Wait) { WhPnpUnlock(); return STATUS_DEVICE_BUSY; }   /* its removal is still held */
     raw = n->HostPdo ? n->HostPdo->Raw : NULL;
     translated = n->HostPdo ? n->HostPdo->Translated : NULL;
-    if (n->HostPdo && !n->HostPdo->UsbId && !raw) {
+    if (n->HostPdo && !WhPdoIsUsb(n->HostPdo) && !raw) {
         /* A PCI function whose resources were never assigned cannot start. */
         WhPnpUnlock();
         return STATUS_INVALID_DEVICE_STATE;
@@ -1664,7 +1650,11 @@ NTSTATUS WhNodeRestart(ULONG number)
         WhPnpUnlock();
         return STATUS_INVALID_DEVICE_STATE;
     }
-    if (n->State != WH_NODE_STOPPED && !hasStack(n)) WhNodeChooseDrivers(n);
+    if (n->State != WH_NODE_STOPPED && !hasStack(n)) {
+        WhNodeChooseDrivers(n);
+        if (n->UsbComposite && !n->Child)
+            n->UsbComposite = hostedComposite(n) && WhUsbCompositeStart(n);
+    }
     status = WhNodeStart(n, raw, translated);
     WhPnpRun();
     WhPnpUnlock();
@@ -1894,7 +1884,11 @@ static BOOLEAN inventoryQueryAddress(ULONG disk, PFILE_OBJECT file,
     if (!request) return FALSE;
     irp = IoAllocateIrp(device->StackSize, FALSE);
     if (!irp) { WhFree(request); return FALSE; }
-    ObReferenceObjectByPointer(file, 0, NULL, KernelMode);
+    if (!NT_SUCCESS(ObReferenceObjectByPointer(file, 0, NULL, KernelMode))) {
+        IoFreeIrp(irp);
+        WhFree(request);
+        return FALSE;
+    }
     request->File = file;
     request->Irp = irp;
     request->Disk = disk;
@@ -2016,11 +2010,12 @@ static BOOLEAN inventoryStorage(WH_INV_STORAGE *storage, const WK_HOST_INV_CONTR
                 name->StorageNode, name->Dedicated);
     }
     for (i = 0; i < WH_INV_UNIT_MAX; ++i) {
-        const WH_STORAGE_UNIT *unit = &storageUnits[i];
+        const WH_INV_REGISTRATION *unit = &storageUnits[i];
+        const WH_NAME *registeredPort = unit->Port;
         WH_INV_UNIT *row;
         ULONG port;
-        if (!unit->Port) continue;
-        port = unit->Port->PortNumber;
+        if (!registeredPort) continue;
+        port = registeredPort->PortNumber;
         if (storage->Ports[port].Count != 1) continue;
         row = &storage->Units[storage->Count++];
         row->Port = port;

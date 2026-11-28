@@ -72,7 +72,11 @@ roadmap question 11), an independent review of the revised version 5
 design agreeing. The four questions in section 7.8 are decided under the
 maintainers' standing instruction and recorded there as delegated.
 Sections 1 through 6 continue to govern controller ownership.
-Section 7 covers the NT WINUSB leg of design record 0050, section 3.5.
+Section 7 records the design for the former NT WINUSB camera leg of
+design record 0050, section 3.5. The leg is not applicable (maintainers: "anyone using WDMHOST or RDC USB Windows will not have WINUSB or USBNT installed").
+The WDMHOST side remains merged. The version 5 provider will not be
+built for this project. The provider implementation and joint guest
+readings below describe the former plan.
 
 ### 7.1 Repository and controller scope
 

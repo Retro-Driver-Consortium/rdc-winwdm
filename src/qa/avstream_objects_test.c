@@ -6,7 +6,10 @@
 #include "../kernel/ks_avstream_private.h"
 #include "kern.h"
 #include "avstream_video.h"
-#include "usb_bridge_host/usbioctl.h"
+#include "usb_bridge_host/bridge.h"
+#include "../host/husb_bridge.h"
+#include <usb.h>
+#include <usbioctl.h>
 #include <assert.h>
 #include <stdio.h>
 
@@ -454,30 +457,45 @@ static VOID end(VOID)
     K_Shutdown();
 }
 
-static VOID deviceDescriptorVersions(VOID)
+static VOID legacyDeviceDescriptor(VOID)
 {
-    static const ULONG versions[] = {0, KSDEVICE_DESCRIPTOR_VERSION, KSDEVICE_DESCRIPTOR_VERSION_2};
-    KSDEVICE_DESCRIPTOR descriptor = deviceDescriptor;
-    unsigned i;
+    const KSDEVICE_DESCRIPTOR descriptor = { &deviceDispatch, 0, NULL, 0 };
+    unsigned previousPostStarts = postStarts;
 
-    for (i = 0; i < sizeof(versions) / sizeof(versions[0]); ++i) {
-        descriptor.Version = versions[i];
-        beginWithDescriptor(&descriptor);
-        attach();
-        assert(device->Descriptor == &descriptor);
-        expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
-        assert(K_InterfacesOn() == 2);
-        end();
-    }
+    beginWithDescriptor(&descriptor);
+    assert(driver->DriverExtension->AddDevice(driver, pdo) == STATUS_SUCCESS);
+    fdo = pdo->AttachedDevice;
+    assert(fdo && device && device->Descriptor == &descriptor && !KsGetFirstChild(device));
+    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    assert(device->Started && postStarts == previousPostStarts + 1 && !K_InterfacesOn());
+    end();
+}
 
-    newFixture();
-    descriptor.Version = 0x120;
-    assert(KsInitializeDriver(driver, NULL, &descriptor) == STATUS_INVALID_PARAMETER);
-    assert(!driver->DriverExtension->AddDevice);
-    descriptor.Version = KSDEVICE_DESCRIPTOR_VERSION_2;
-    descriptor.FilterDescriptors = NULL;
-    assert(KsInitializeDriver(driver, NULL, &descriptor) == STATUS_INVALID_PARAMETER);
-    assert(!driver->DriverExtension->AddDevice);
+static VOID versionTwoDeviceDescriptor(VOID)
+{
+    const struct {
+        KSDEVICE_DESCRIPTOR Base;
+        ULONG Flags;
+        PVOID Alignment;
+    } descriptor = { { &deviceDispatch, 1, filters, KSDEVICE_DESCRIPTOR_VERSION_2 }, 1, NULL };
+    KSDEVICE_DESCRIPTOR malformed = descriptor.Base;
+    const KSDEVICE_DESCRIPTOR unknown = { &deviceDispatch, 1, filters, 0x120 };
+    PDRIVER_OBJECT extraDriver;
+    unsigned previousPostStarts = postStarts;
+
+    beginWithDescriptor(&descriptor.Base);
+    attach();
+    assert(device->Descriptor == &descriptor.Base);
+    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    assert(device->Started && postStarts == previousPostStarts + 1 && K_InterfacesOn() == 2);
+
+    extraDriver = K_NewDriver();
+    assert(KsInitializeDriver(extraDriver, NULL, &unknown) == STATUS_INVALID_PARAMETER);
+    assert(!extraDriver->DriverExtension->AddDevice);
+    malformed.FilterDescriptors = NULL;
+    assert(KsInitializeDriver(extraDriver, NULL, &malformed) == STATUS_INVALID_PARAMETER);
+    assert(!extraDriver->DriverExtension->AddDevice);
+    K_DestroyDriver(extraDriver);
     end();
 }
 
@@ -519,8 +537,9 @@ static VOID setupPin(PFILE_OBJECT file, PFILE_OBJECT parent, WCHAR *name)
 static VOID pinConnect9x(VOID)
 {
     static const WCHAR prefix[] = KSSTRING_Pin L"\\";
+    static WCHAR inlineName[128];
     FILE_OBJECT filter, pin;
-    WCHAR name[128], inlineName[128];
+    WCHAR name[128];
     UCHAR *request = (UCHAR *)inlineName + sizeof(prefix) - sizeof(WCHAR);
     ULONG invalid = 0;
     ULONG size = sizeof(range);
@@ -685,6 +704,167 @@ static VOID lifecycle(VOID)
     expect(request, STATUS_DELETE_PENDING, 0);
     expect(filterCloseIrp, STATUS_SUCCESS, 0);
     assert(pinClosedAt < filterClosedAt);
+    end();
+}
+
+typedef struct {
+    KSOBJECT_BAG Bag;
+    PKSPIN Pin;
+    unsigned Closes;
+    unsigned *Frees;
+} BAG_TEST_ITEM;
+
+static VOID __cdecl freeBagItem(PVOID data)
+{
+    BAG_TEST_ITEM *item = data;
+    AVS_OBJECT *owner = WkAvsObject(item->Bag);
+    assert(owner && KeGetCurrentIrql() == PASSIVE_LEVEL && !K_SpinLocksHeld());
+    assert(owner->Device->BagLock.Owner != K_ThreadCurrent());
+    assert(owner->Device->Control.Owner != K_ThreadCurrent());
+    assert(owner->Filter->Control.Owner != K_ThreadCurrent());
+    if (item->Pin) {
+        assert(item->Pin->Bag == item->Bag && item->Pin->Descriptor->Dispatch);
+        assert(item->Pin->ConnectionFormat->FormatSize >= sizeof(KSDATAFORMAT));
+    }
+    assert(pinCloses == item->Closes && !*item->Frees);
+    assert(KsRemoveItemFromObjectBag(item->Bag, data, TRUE) == 0);
+    ++*item->Frees;
+    ExFreePool(data);
+}
+
+#ifdef WK_AVS_TEST_X86
+static VOID __attribute__((stdcall)) freeBagItemStdcall(PVOID data)
+{
+    freeBagItem(data);
+}
+
+static VOID bagCallbackConventions(VOID)
+{
+    static const PFNKSFREE routines[] = {freeBagItem, (PFNKSFREE)freeBagItemStdcall};
+    FILE_OBJECT filter;
+    KSOBJECT_BAG bag;
+    unsigned i;
+
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    bag = ((PKSFILTER)filter.FsContext)->Bag;
+    for (i = 0; i < sizeof(routines) / sizeof(routines[0]); ++i) {
+        unsigned removed = 0, drained = 0;
+        ULONG left;
+        ULONG_PTR before, after;
+        BAG_TEST_ITEM *first = ExAllocatePool(PagedPool, sizeof(*first));
+        BAG_TEST_ITEM *last = ExAllocatePool(PagedPool, sizeof(*last));
+
+        assert(first && last);
+        *first = (BAG_TEST_ITEM){bag, NULL, pinCloses, &removed};
+        *last = (BAG_TEST_ITEM){bag, NULL, pinCloses, &drained};
+        assert(KsAddItemToObjectBag(bag, first, routines[i]) == STATUS_SUCCESS);
+        assert(KsAddItemToObjectBag(bag, last, routines[i]) == STATUS_SUCCESS);
+
+        __asm__ volatile ("movl %%esp, %0" : "=r"(before) : : "memory");
+        left = KsRemoveItemFromObjectBag(bag, first, TRUE);
+        __asm__ volatile ("movl %%esp, %0" : "=r"(after) : : "memory");
+        assert(before == after && left == 1 && removed == 1 && !drained);
+
+        __asm__ volatile ("movl %%esp, %0" : "=r"(before) : : "memory");
+        WkAvsDrainBag(WkAvsObject(bag));
+        __asm__ volatile ("movl %%esp, %0" : "=r"(after) : : "memory");
+        assert(before == after && removed == 1 && drained == 1);
+    }
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+    puts("avstream_objects_test: cdecl and stdcall bag callbacks preserved ESP");
+}
+#endif
+
+static PVOID addBagItem(KSOBJECT_BAG bag, PKSPIN pin, unsigned closes, unsigned *frees)
+{
+    BAG_TEST_ITEM *item = ExAllocatePool(PagedPool, sizeof(*item));
+    assert(item);
+    *item = (BAG_TEST_ITEM){bag, pin, closes, frees};
+    assert(KsAddItemToObjectBag(bag, item, freeBagItem) == STATUS_SUCCESS);
+    return item;
+}
+
+static VOID pinBagClose(BOOLEAN pendClose)
+{
+    FILE_OBJECT filter, pin;
+    WCHAR name[128];
+    PIRP close;
+    PKSPIN live;
+    KSOBJECT_BAG bag, filterBag;
+    unsigned early = 0, caller = 0, pinOnly = 0, shared = 0, lastAtPin = 0, lastAtFilter = 0;
+    PVOID item;
+
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    filterBag = ((PKSFILTER)filter.FsContext)->Bag;
+    setupPin(&pin, &filter, name);
+    expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_SUCCESS, 0);
+    live = pin.FsContext;
+    bag = live->Bag;
+
+    item = addBagItem(bag, live, pinCloses, &early);
+    assert(KsRemoveItemFromObjectBag(bag, item, TRUE) == 1 && early == 1);
+    assert(KsRemoveItemFromObjectBag(bag, item, TRUE) == 0);
+    item = addBagItem(bag, live, pinCloses, &caller);
+    assert(KsRemoveItemFromObjectBag(bag, item, FALSE) == 1 && !caller);
+    ExFreePool(item);
+
+    addBagItem(bag, live, pinCloses + 1, &pinOnly);
+    item = addBagItem(filterBag, NULL, pinCloses + 1, &shared);
+    assert(KsAddItemToObjectBag(bag, item, freeBagItem) == STATUS_SUCCESS);
+    item = addBagItem(bag, live, pinCloses + 1, &lastAtPin);
+    assert(KsAddItemToObjectBag(filterBag, item, freeBagItem) == STATUS_SUCCESS);
+    assert(KsRemoveItemFromObjectBag(filterBag, item, FALSE) == 2 && !lastAtPin);
+    item = addBagItem(filterBag, NULL, pinCloses + 1, &lastAtFilter);
+    assert(KsAddItemToObjectBag(bag, item, freeBagItem) == STATUS_SUCCESS);
+    assert(KsRemoveItemFromObjectBag(bag, item, TRUE) == 2 && !lastAtFilter);
+
+    pinCloseStatus = pendClose ? STATUS_PENDING : STATUS_SUCCESS;
+    close = send(IRP_MJ_CLOSE, 0, &pin);
+    if (pendClose) {
+        assert(!close->Completed && pin.FsContext == live && !pinOnly && !lastAtPin);
+        completePending(STATUS_SUCCESS, 0);
+    }
+    expect(close, STATUS_SUCCESS, 0);
+    assert(!pin.FsContext && early == 1 && !caller && pinOnly == 1 && lastAtPin == 1);
+    assert(!shared && !lastAtFilter);
+    expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    assert(shared == 1 && lastAtFilter == 1);
+    end();
+}
+
+static unsigned failedPinFrees;
+
+static NTSTATUS NTAPI failPinWithBagItem(PKSPIN pin, PIRP irp)
+{
+    (void)irp;
+    addBagItem(pin->Bag, pin, pinCloses, &failedPinFrees);
+    return STATUS_UNSUCCESSFUL;
+}
+
+static VOID failedPinBagCreate(VOID)
+{
+    const KSPIN_DISPATCH callbacks = {.Create = failPinWithBagItem};
+    KSPIN_DESCRIPTOR_EX descriptor = pins[0];
+    FILE_OBJECT filter, pin;
+    WCHAR name[128];
+    ULONG id;
+
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    descriptor.Dispatch = &callbacks;
+    assert(KsFilterCreatePinFactory(filter.FsContext, &descriptor, &id) == STATUS_SUCCESS);
+    setupPinTo(&pin, &filter, name, id, NULL, &range);
+    expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_UNSUCCESSFUL, 0);
+    assert(failedPinFrees == 1 && !pin.FsContext);
+    assert(!KsFilterGetChildPinCount(filter.FsContext, id));
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
     end();
 }
 
@@ -1270,7 +1450,7 @@ static PIRP streamIo(PFILE_OBJECT pin, BOOLEAN write, PVOID headers, ULONG bytes
     return ioctl(pin, write ? IOCTL_KS_WRITE_STREAM : IOCTL_KS_READ_STREAM, NULL, 0, headers, bytes, mode);
 }
 
-static VOID NTAPI freeRemovingFactoryItem(PVOID item)
+static VOID __cdecl freeRemovingFactoryItem(PVOID item)
 {
     assert(*(ULONG *)item == 42);
     ++factoryFrees;
@@ -1737,6 +1917,65 @@ static VOID captureTeardown(PVOID context)
     }
 }
 
+static NTSTATUS NTAPI sizedRangeHandler(PIRP irp, PKSIDENTIFIER id, PVOID output)
+{
+    (void)id;
+    (void)output;
+    irp->IoStatus.Information = 20000;
+    return STATUS_BUFFER_TOO_SMALL;
+}
+
+static VOID largePinRanges(VOID)
+{
+    static const GUID pinSet = { STATIC_KSPROPSETID_Pin };
+    const KSPROPERTY_ITEM item = {
+        .PropertyId = KSPROPERTY_PIN_CONSTRAINEDDATARANGES,
+        .GetPropertyHandler = sizedRangeHandler, .MinProperty = sizeof(KSP_PIN)
+    };
+    const KSPROPERTY_SET set = { &pinSet, 1, &item, 0, NULL };
+    const KSAUTOMATION_TABLE table = {1, sizeof(item), &set, 0, 0, NULL, 0, 0, NULL, NULL};
+    KSP_PIN query = {.Property = {.Set = pinSet, .Id = KSPROPERTY_PIN_DATARANGES,
+                                 .Flags = KSPROPERTY_TYPE_GET}};
+    KSPIN_DESCRIPTOR_EX pin = pins[0];
+    KSFILTER_DESCRIPTOR filterDesc = filterDescriptor;
+    const KSFILTER_DESCRIPTOR *filterDescs[] = {&filterDesc};
+    KSDEVICE_DESCRIPTOR deviceDesc = deviceDescriptor;
+    PKSDATARANGE many[300];
+    struct { KSMULTIPLE_ITEM List; KSDATARANGE Ranges[300]; } out;
+    FILE_OBJECT filter;
+    ULONG i;
+
+    for (i = 0; i < 300; ++i) many[i] = &range;
+    pin.PinDescriptor.DataRanges = many;
+    pin.PinDescriptor.DataRangesCount = 300;
+    filterDesc.PinDescriptors = &pin;
+    filterDesc.AutomationTable = &table;
+    deviceDesc.FilterDescriptors = filterDescs;
+    beginWithDescriptor(&deviceDesc);
+    attach();
+    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    setupFilter(&filter, L"GLOBAL");
+    expect(sendMode(IRP_MJ_CREATE, 0, &filter, UserMode), STATUS_SUCCESS, 0);
+    expect(ioctl(&filter, IOCTL_KS_PROPERTY, &query, sizeof(query), NULL, 0, UserMode),
+           STATUS_BUFFER_OVERFLOW, sizeof(out));
+    memset(&out, 0xcc, sizeof(out));
+    expect(ioctl(&filter, IOCTL_KS_PROPERTY, &query, sizeof(query), &out, 16384, UserMode),
+           STATUS_BUFFER_OVERFLOW, sizeof(out));
+    assert(out.List.Size == 0xcccccccc && out.Ranges[0].FormatSize == 0xcccccccc);
+    expect(ioctl(&filter, IOCTL_KS_PROPERTY, &query, sizeof(query), &out, sizeof(out), UserMode),
+           STATUS_SUCCESS, sizeof(out));
+    assert(out.List.Size == sizeof(out) && out.List.Count == 300);
+    for (i = 0; i < 300; ++i) assert(!memcmp(&out.Ranges[i], &range, sizeof(range)));
+    query.Property.Id = KSPROPERTY_PIN_CONSTRAINEDDATARANGES;
+    expect(ioctl(&filter, IOCTL_KS_PROPERTY, &query, sizeof(query), NULL, 0, UserMode),
+           STATUS_BUFFER_OVERFLOW, 20000);
+    expect(ioctl(&filter, IOCTL_KS_PROPERTY, &query, sizeof(query), &out, 16384, UserMode),
+           STATUS_BUFFER_OVERFLOW, 20000);
+    assert(out.List.Size == sizeof(out));
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+}
+
 extern NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path);
 
 static VOID guestVideoBinding(VOID)
@@ -1818,6 +2057,8 @@ static VOID captureTransport(VOID)
         {.Size = sizeof(sample[0]), .Data = samples[0] + 1, .FrameExtent = AVS_VIDEO_BYTES},
         {.Size = sizeof(sample[0]), .Data = samples[1] + 1, .FrameExtent = AVS_VIDEO_BYTES}
     };
+    struct { KSSTREAM_HEADER Header; ULONG FrameInfo[16]; } extended = {0};
+    PKSPIN live;
     PIRP first, second, filterCloseIrp;
     KT *worker;
     ULONG i, j, count, filterClosed = filterCloses;
@@ -1827,7 +2068,7 @@ static VOID captureTransport(VOID)
     desc.PinDescriptor.DataRanges = videoRanges;
     desc.Dispatch = &callbacks;
     desc.IntersectHandler = videoIntersect;
-    desc.Flags = KSPIN_FLAG_PROCESS_IN_RUN_STATE_ONLY | KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING;
+    desc.Flags = KSPIN_FLAG_PROCESS_IN_RUN_STATE_ONLY;
     filterDesc.PinDescriptors = &desc;
     deviceDesc.FilterDescriptors = filterDescs;
     beginWithDescriptor(&deviceDesc);
@@ -1866,15 +2107,14 @@ static VOID captureTransport(VOID)
     setupPinTo(&rejected, &filter, otherPath, 0, NULL, &format.Format);
     expect(sendMode(IRP_MJ_CREATE, 0, &rejected, UserMode), STATUS_INSUFFICIENT_RESOURCES, 0);
     assert(!rejected.FsContext && KsPinGetParentFilter(pin.FsContext) == filter.FsContext);
-    ((PKSPIN)pin.FsContext)->Context = &capture;
+    live = pin.FsContext;
+    live->Context = &capture;
     expect(sendMode(IRP_MJ_CLEANUP, 0, &filter, UserMode), STATUS_SUCCESS, 0);
     filterCloseIrp = sendMode(IRP_MJ_CLOSE, 0, &filter, UserMode);
     assert(!filterCloseIrp->Completed && filterCloses == filterClosed);
     expect(sendMode(IRP_MJ_CREATE, 0, &rejected, UserMode), STATUS_OBJECT_NAME_NOT_FOUND, 0);
 
     captureState(&pin, KSSTATE_ACQUIRE);
-    captureState(&pin, KSSTATE_PAUSE);
-    captureState(&pin, KSSTATE_RUN);
     K_MapAtPageStart = 1;
     memset(samples, 0x5a, sizeof(samples));
     memset(storage, 0x5a, sizeof(storage));
@@ -1889,7 +2129,10 @@ static VOID captureTransport(VOID)
     first = streamIo(&pin, FALSE, headers, sizeof(sample), UserMode);
     assert(!first->Completed && K_MdlLocked() == 3);
     capture.Assembly = first;
-    KsPinAttemptProcessing(pin.FsContext, TRUE);
+    captureState(&pin, KSSTATE_PAUSE);
+    K_Settle();
+    assert(!first->Completed && !capture.Video.Calls);
+    captureState(&pin, KSSTATE_RUN);
     K_Settle();
     expect(first, STATUS_SUCCESS, sizeof(sample));
     capture.Assembly = NULL;
@@ -1937,15 +2180,26 @@ static VOID captureTransport(VOID)
     K_Settle();
     expect(second, STATUS_CANCELLED, 0);
     captureState(&pin, KSSTATE_ACQUIRE);
-    captureState(&pin, KSSTATE_PAUSE);
-    captureState(&pin, KSSTATE_RUN);
+    /* A video pin can require the XP DDK's 64-byte KS_FRAME_INFO extension. */
+    live->StreamHeaderSize = sizeof(extended);
+    expect(streamIo(&pin, FALSE, &sample[0], sizeof(sample[0]), UserMode), STATUS_INVALID_BUFFER_SIZE, 0);
+    assert(!K_MdlLive());
+    extended.Header = sample[0];
+    extended.Header.Size = sizeof(extended);
+    extended.FrameInfo[0] = sizeof(extended.FrameInfo);
     /* The next frame's presentation time exceeds 32 bits. */
     capture.Video.Frames = 12884;
-    first = ioctl(&pin, IOCTL_KS_READ_STREAM, &sample[0], sizeof(sample[0]), NULL, 0, UserMode);
-    KsPinAttemptProcessing(pin.FsContext, TRUE);
+    first = ioctl(&pin, IOCTL_KS_READ_STREAM, &extended, sizeof(extended), NULL, 0, UserMode);
+    assert(!first->Completed && K_MdlLocked() == 2);
+    captureState(&pin, KSSTATE_PAUSE);
+    captureState(&pin, KSSTATE_RUN);
     K_Settle();
-    expect(first, STATUS_SUCCESS, sizeof(sample[0]));
-    assert(capture.Video.Frames == 12885 && sample[0].PresentationTime.Time == 4294995705LL);
+    expect(first, STATUS_SUCCESS, sizeof(extended));
+    assert(capture.Video.Frames == 12885 && extended.Header.PresentationTime.Time == 4294995705LL);
+    assert(extended.Header.Size == sizeof(extended) && extended.Header.Data == sample[0].Data &&
+           extended.Header.DataUsed == AVS_VIDEO_BYTES && extended.FrameInfo[0] == sizeof(extended.FrameInfo));
+    assert(!K_MdlLive());
+    live->StreamHeaderSize = sizeof(KSSTREAM_HEADER);
 
     /* Last-handle cleanup while the issuing thread still owns two reads. */
     captureState(&pin, KSSTATE_PAUSE);
@@ -2967,12 +3221,424 @@ static VOID nativeUhciQuery(VOID)
     puts("avstream_objects_test: native USBDI pass-through, V0 adaptation and UHCI fallback passed");
 }
 
+/* A v4 provider with one isochronous reservation behind the real USB PDO
+ * URB handler. The configured device remains present across pin closes. */
+static struct {
+    WH_USBDEV Usb;
+    WH_PDO Pdo;
+    USBD_CONFIGURATION_HANDLE Config;
+    USBD_PIPE_HANDLE Pipe;
+    UC_XFER *Transfer;
+    URB Iso;
+    PURB PageableUrb;
+    PIRP Irp;
+    UCHAR Data[192];
+    unsigned Alternate, Reservations, Calls, Transfers;
+} reopenUsb;
+
+static struct {
+    AVS_VIDEO Video;
+    PVOID Frame;
+    unsigned Stops, Closes;
+    BOOLEAN Usb, CheckIrql;
+} reopenPin;
+
+BOOLEAN WhUsbAcquire(WH_USBDEV *usb, BOOLEAN function)
+{
+    assert(!usb && !function);
+    ++reopenUsb.Calls;
+    return TRUE;
+}
+
+void WhUsbRelease(BOOLEAN function)
+{
+    assert(!function && reopenUsb.Calls);
+    --reopenUsb.Calls;
+}
+
+void WhUsbTransferStart(BOOLEAN function)
+{
+    assert(!function && !reopenUsb.Transfers);
+    ++reopenUsb.Transfers;
+}
+
+void WhUsbTransferDone(BOOLEAN function)
+{
+    assert(!function && reopenUsb.Transfers == 1);
+    --reopenUsb.Transfers;
+}
+
+static int reopenUsbControl(ULONG id, UCHAR type, UCHAR request, USHORT value, USHORT index,
+                            PVOID data, USHORT length, ULONG timeout, PULONG actual)
+{
+    assert(id == reopenUsb.Usb.Id && !data && !length && timeout && KeGetCurrentIrql() == PASSIVE_LEVEL);
+    *actual = 0;
+    if (request == USB_REQUEST_SET_CONFIGURATION) {
+        assert(!type && !index && value <= 1 && !reopenUsb.Reservations);
+        return 0;
+    }
+    assert(type == 1 && request == USB_REQUEST_SET_INTERFACE && index == 0 && value <= 1);
+    if (value && reopenUsb.Reservations) return UC_ERR_NOMEM;
+    assert(!reopenUsb.Transfer);
+    reopenUsb.Alternate = reopenUsb.Reservations = value;
+    return 0;
+}
+
+static int reopenUsbSubmit(UC_XFER *transfer, UC_ISO_PACKET *packets, ULONG count)
+{
+    assert(reopenUsb.Reservations == 1 && !reopenUsb.Transfer && transfer->Endpoint == 0x81);
+    assert(count == 1 && packets[0].Length == sizeof(reopenUsb.Data));
+    reopenUsb.Transfer = transfer;
+    return 0;
+}
+
+static int reopenUsbAbort(ULONG id, UCHAR endpoint)
+{
+    UC_XFER *transfer = reopenUsb.Transfer;
+    K_RequireIrql("USB provider Abort", PASSIVE_LEVEL);
+    assert(id == reopenUsb.Usb.Id && endpoint == 0x81 && transfer);
+    reopenUsb.Transfer = NULL;
+    transfer->Status = UC_ERR_CANCELLED;
+    transfer->Complete(transfer);
+    return 0;
+}
+
+static const WINUSB_DEV_IF reopenBridge = {
+    .Version = 4, .Size = FIELD_OFFSET(WINUSB_DEV_IF, RegisterFunctions),
+    .Control = reopenUsbControl, .SubmitIso = reopenUsbSubmit, .Abort = reopenUsbAbort
+};
+const WINUSB_DEV_IF *WhUsbInterface = &reopenBridge;
+BOOLEAN WhUsbIso = TRUE;
+
+static NTSTATUS reopenUsbLower(PDEVICE_OBJECT lower, PIRP irp)
+{
+    assert(lower == pdo);
+    return WhUsbInternalControl(&reopenUsb.Pdo, irp);
+}
+
+static PIRP reopenUrb(PURB urb)
+{
+    PIRP irp = K_NewIrp();
+    PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
+    if (urb->UrbHeader.Function == URB_FUNCTION_SELECT_INTERFACE ||
+        urb->UrbHeader.Function == URB_FUNCTION_ABORT_PIPE)
+        K_RequireIrql("synchronous IoCallDriver for select-interface or abort", PASSIVE_LEVEL);
+    stack->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
+    stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_INTERNAL_USB_SUBMIT_URB;
+    stack->Parameters.Others.Argument1 = urb;
+    K_Send(pdo, irp);
+    return irp;
+}
+
+static VOID reopenUsbConfiguration(BOOLEAN select)
+{
+    static UCHAR configuration[] = {
+        9, 2, 34, 0, 1, 1, 0, 0x80, 1,
+        9, 4, 0, 0, 0, 0x0e, 2, 0, 0,
+        9, 4, 0, 1, 1, 0x0e, 2, 0, 0,
+        7, 5, 0x81, 1, 192, 0, 1
+    };
+    URB urb = {0};
+    struct _URB_SELECT_CONFIGURATION *request = &urb.UrbSelectConfiguration;
+    request->Hdr.Function = URB_FUNCTION_SELECT_CONFIGURATION;
+    request->Hdr.Length = FIELD_OFFSET(struct _URB_SELECT_CONFIGURATION, Interface);
+    if (select) {
+        reopenUsb.Pdo.Self = pdo;
+        reopenUsb.Pdo.Usb = &reopenUsb.Usb;
+        reopenUsb.Usb.Pdo = &reopenUsb.Pdo;
+        reopenUsb.Usb.Id = 1;
+        reopenUsb.Usb.Speed = UC_SPEED_HIGH;
+        KeInitializeEvent(&reopenUsb.Usb.Control, SynchronizationEvent, TRUE);
+        KeInitializeSpinLock(&reopenUsb.Usb.PipeLock);
+        lowerDriver->MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = reopenUsbLower;
+        request->ConfigurationDescriptor = (PUSB_CONFIGURATION_DESCRIPTOR)configuration;
+        request->Interface.Length = FIELD_OFFSET(USBD_INTERFACE_INFORMATION, Pipes);
+        request->Hdr.Length += request->Interface.Length;
+    }
+    expect(reopenUrb(&urb), STATUS_SUCCESS, 0);
+    reopenUsb.Config = request->ConfigurationHandle;
+    assert(!!reopenUsb.Config == select);
+}
+
+static NTSTATUS reopenUsbAlternate(UCHAR alternate)
+{
+    URB local;
+    PURB urb = reopenUsb.PageableUrb ? reopenUsb.PageableUrb : &local;
+    struct _URB_SELECT_INTERFACE *request = &urb->UrbSelectInterface;
+    PIRP irp;
+    NTSTATUS status;
+    memset(urb, 0, sizeof(*urb));
+    request->Hdr.Function = URB_FUNCTION_SELECT_INTERFACE;
+    request->Interface.Length = alternate ? sizeof(request->Interface) : FIELD_OFFSET(USBD_INTERFACE_INFORMATION, Pipes);
+    request->Hdr.Length = FIELD_OFFSET(struct _URB_SELECT_INTERFACE, Interface) + request->Interface.Length;
+    request->ConfigurationHandle = reopenUsb.Config;
+    request->Interface.AlternateSetting = alternate;
+    irp = reopenUrb(urb);
+    status = irp->IoStatus.Status;
+    expect(irp, status, 0);
+    if (NT_SUCCESS(status)) reopenUsb.Pipe = request->Interface.Pipes[0].PipeHandle;
+    return status;
+}
+
+static VOID reopenUsbRun(VOID)
+{
+    struct _URB_ISOCH_TRANSFER *request = &reopenUsb.Iso.UrbIsochronousTransfer;
+    memset(request, 0, sizeof(*request));
+    request->Hdr.Function = URB_FUNCTION_ISOCH_TRANSFER;
+    request->Hdr.Length = sizeof(*request);
+    request->PipeHandle = reopenUsb.Pipe;
+    request->TransferFlags = USBD_TRANSFER_DIRECTION_IN | USBD_START_ISO_TRANSFER_ASAP;
+    request->TransferBuffer = reopenUsb.Data;
+    request->TransferBufferLength = sizeof(reopenUsb.Data);
+    request->NumberOfPackets = 1;
+    reopenUsb.Irp = reopenUrb(&reopenUsb.Iso);
+    assert(reopenUsb.Transfer && !reopenUsb.Irp->Completed);
+}
+
+static VOID reopenUsbStop(VOID)
+{
+    URB urb = {0};
+    urb.UrbPipeRequest.Hdr.Function = URB_FUNCTION_ABORT_PIPE;
+    urb.UrbPipeRequest.Hdr.Length = sizeof(urb.UrbPipeRequest);
+    urb.UrbPipeRequest.PipeHandle = reopenUsb.Pipe;
+    expect(reopenUrb(&urb), STATUS_SUCCESS, 0);
+    expect(reopenUsb.Irp, STATUS_CANCELLED, 0);
+    reopenUsb.Irp = NULL;
+    assert(reopenUsbAlternate(0) == STATUS_SUCCESS);
+    /* The bridge must reject the old handle even with the device still open. */
+    expect(reopenUrb(&urb), STATUS_INVALID_PARAMETER, 0);
+}
+
+static NTSTATUS NTAPI reopenState(PKSPIN pin, KSSTATE next, KSSTATE previous)
+{
+    assert(pin->DeviceState == previous && KeGetCurrentIrql() == PASSIVE_LEVEL && !K_SpinLocksHeld());
+    assert(WkAvsObject(pin)->Filter->Control.Owner == K_ThreadCurrent());
+    assert(WkAvsObject(pin)->Device->Control.Owner != K_ThreadCurrent());
+    assert(next == previous + 1 || next + 1 == previous);
+    if (previous == KSSTATE_STOP) {
+        if (reopenPin.Usb) {
+            NTSTATUS status = reopenUsbAlternate(1);
+            if (!NT_SUCCESS(status)) return status;
+        } else if (reopenPin.Frame) return STATUS_INSUFFICIENT_RESOURCES;
+        assert(!reopenPin.Frame);
+        reopenPin.Frame = ExAllocatePool(reopenPin.CheckIrql ? PagedPool : NonPagedPool, AVS_VIDEO_BYTES);
+        assert(reopenPin.Frame);
+    } else if (next == KSSTATE_RUN && reopenPin.Usb) reopenUsbRun();
+    else if (next == KSSTATE_STOP) {
+        if (reopenPin.Usb) reopenUsbStop();
+        ExFreePool(reopenPin.Frame);
+        reopenPin.Frame = NULL;
+        ++reopenPin.Stops;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI reopenClose(PKSPIN pin, PIRP irp)
+{
+    K_RequireIrql("AVStream pin Close", PASSIVE_LEVEL);
+    assert(pin->DeviceState == KSSTATE_STOP && pin->ClientState == KSSTATE_STOP);
+    assert(reopenPin.Stops == reopenPin.Closes + 1 && !reopenPin.Frame);
+    ++reopenPin.Closes;
+    if (reopenPin.CheckIrql) assert(!K_MdlLive() && !K_MdlLocked() && !K_MdlMapped());
+    return maybePend(irp, reopenPin.CheckIrql ? STATUS_PENDING : STATUS_SUCCESS);
+}
+
+static VOID captureReopen(BOOLEAN usb, BOOLEAN checkIrql)
+{
+    static const KSPIN_DISPATCH callbacks = {
+        .Process = WkAvsVideoProcess, .SetDeviceState = reopenState, .Close = reopenClose
+    };
+    KSPIN_DESCRIPTOR_EX desc = pins[0];
+    FILE_OBJECT filter, pin;
+    WCHAR path[128];
+    ULONG id;
+    UCHAR data[AVS_VIDEO_BYTES];
+    KSSTREAM_HEADER sample = {.Size = sizeof(sample), .Data = data, .FrameExtent = sizeof(data)};
+    unsigned i;
+    long pool, workItems;
+    unsigned refs, irps;
+    memset(&reopenPin, 0, sizeof(reopenPin));
+    memset(&reopenUsb, 0, sizeof(reopenUsb));
+    reopenPin.Usb = usb;
+    reopenPin.CheckIrql = checkIrql;
+    desc.Dispatch = &callbacks;
+    desc.Flags = KSPIN_FLAG_PROCESS_IN_RUN_STATE_ONLY;
+    beginStarted();
+    if (usb) reopenUsbConfiguration(TRUE);
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    assert(KsFilterCreatePinFactory(filter.FsContext, &desc, &id) == STATUS_SUCCESS);
+    pool = K_PoolLive();
+    workItems = K_WorkItemsLive();
+    refs = AvsReferences;
+    irps = AvsIrps;
+    for (i = 0; i < 2; ++i) {
+        PIRP read, close;
+        PKSPIN live;
+        setupPinTo(&pin, &filter, path, id, NULL, &range);
+        expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_SUCCESS, 0);
+        live = pin.FsContext;
+        live->Context = &reopenPin.Video;
+        setState(&pin, KSSTATE_ACQUIRE);
+        sample.DataUsed = 0;
+        read = streamIo(&pin, FALSE, &sample, sizeof(sample), UserMode);
+        assert(!read->Completed);
+        setState(&pin, KSSTATE_PAUSE);
+        setState(&pin, KSSTATE_RUN);
+        K_Settle();
+        expect(read, STATUS_SUCCESS, sizeof(sample));
+        assert(sample.DataUsed == sizeof(data));
+        if (usb) {
+            setState(&pin, KSSTATE_PAUSE);
+            setState(&pin, KSSTATE_ACQUIRE);
+        }
+        read = streamIo(&pin, FALSE, &sample, sizeof(sample), UserMode);
+        assert(!read->Completed);
+        if (checkIrql) {
+            PVOID item = ExAllocatePool(PagedPool, 1);
+            assert(item && KsAddItemToObjectBag(live->Bag, item, NULL) == STATUS_SUCCESS);
+            assert(K_MdlLive() && K_MdlLocked() && K_MdlMapped());
+            K_PassiveTeardown = 1;
+            reopenUsb.PageableUrb = K_NewPageablePage();
+            /* Cover explicit STOP and the descent initiated by Close. */
+            if (i) setState(&pin, KSSTATE_STOP);
+        } else {
+            expect(send(IRP_MJ_CLEANUP, 0, &pin), STATUS_SUCCESS, 0);
+            K_Settle();
+        }
+        close = send(IRP_MJ_CLOSE, 0, &pin);
+        K_Settle();
+        expect(read, STATUS_CANCELLED, 0);
+        if (checkIrql) {
+            assert(pending && !close->Completed && pin.FsContext);
+            completePending(STATUS_SUCCESS, 0);
+            K_FreePageablePage();
+            reopenUsb.PageableUrb = NULL;
+            K_PassiveTeardown = 0;
+        }
+        expect(close, STATUS_SUCCESS, 0);
+        assert(!pin.FsContext && reopenPin.Closes == i + 1);
+        assert(!KsFilterGetChildPinCount(filter.FsContext, id));
+        assert(reopenPin.Stops == i + 1 && !reopenPin.Frame);
+        assert(!reopenUsb.Alternate && !reopenUsb.Reservations && !reopenUsb.Irp && !reopenUsb.Transfer &&
+               !reopenUsb.Calls && !reopenUsb.Transfers && !reopenUsb.Pipe && !reopenUsb.Usb.Pipes[17].Token);
+        assert(K_PoolLive() == pool && K_WorkItemsLive() == workItems);
+        assert(AvsReferences == refs && AvsIrps == irps);
+        assert(!K_MdlLive() && !K_MdlLocked() && !K_MdlMapped());
+    }
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    if (usb) reopenUsbConfiguration(FALSE);
+    end();
+}
+
+static KEVENT *closeStateGate;
+static unsigned closeStateCalls;
+
+static NTSTATUS NTAPI closeRaceState(PKSPIN pin, KSSTATE next, KSSTATE previous)
+{
+    AVS_OBJECT *object = WkAvsObject(pin);
+    if (next != KSSTATE_STOP) return STATUS_SUCCESS;
+    assert(previous == KSSTATE_ACQUIRE && object->Cleaning);
+    assert(object->Filter->Control.Owner == K_ThreadCurrent());
+    assert(object->Device->Control.Owner != K_ThreadCurrent());
+    assert(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ++closeStateCalls;
+    if (closeStateGate) KeWaitForSingleObject(closeStateGate, Executive, KernelMode, FALSE, NULL);
+    return STATUS_SUCCESS;
+}
+
+static VOID closeDuringPnp(UCHAR minor, BOOLEAN closeFirst)
+{
+    static const KSPIN_DISPATCH callbacks = {.SetDeviceState = closeRaceState};
+    KSPIN_DESCRIPTOR_EX desc = pins[0];
+    FILE_OBJECT filter, pin;
+    WCHAR name[128];
+    AVS_OBJECT *v;
+    KEVENT gate;
+    KT *closer = NULL, *remover;
+    unsigned removed = removes;
+    desc.Dispatch = &callbacks;
+    beginStarted();
+    v = WkAvsObject(device);
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    openEditedPin(&filter, &pin, name, &desc);
+    setState(&pin, KSSTATE_ACQUIRE);
+    closeStateCalls = 0;
+
+    if (closeFirst) {
+        KeInitializeEvent(&gate, NotificationEvent, FALSE);
+        closeStateGate = &gate;
+        closer = K_Spawn("pin close", closeOnThread, &pin);
+        K_Settle();
+        assert(closeStateCalls == 1 && !K_Ended(closer));
+    } else {
+        /* Let removal publish its admission flag before stopping factories. */
+        WkAvsLock(&v->Transition);
+    }
+    removalIrp = NULL;
+    remover = K_Spawn("PnP teardown", removeDuringProcess, &minor);
+    K_Settle();
+    assert(!K_Ended(remover) && !fdo->Deleted && removes == removed);
+    assert(minor == IRP_MN_REMOVE_DEVICE ? v->Removing : v->Surprise);
+
+    if (closeFirst) {
+        assert(pin.FsContext && !K_Ended(closer) && closeStateCalls == 1 && !v->ControlIdle.State);
+        KeSetEvent(&gate, IO_NO_INCREMENT, FALSE);
+        K_Settle();
+        closeStateGate = NULL;
+        assert(K_Ended(closer));
+    } else {
+        assert(device->Started && !v->Quiescing);
+        expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+        assert(!closeStateCalls);
+        WkAvsUnlock(&v->Transition);
+        K_Settle();
+    }
+    assert(K_Ended(remover) && !pin.FsContext && !filter.FsContext);
+    expect(removalIrp, STATUS_SUCCESS, 0);
+    assert(fdo->Deleted == (minor == IRP_MN_REMOVE_DEVICE));
+    end();
+}
+
+static VOID closePoweredDown(VOID)
+{
+    static const KSPIN_DISPATCH callbacks = {.SetDeviceState = closeRaceState};
+    KSPIN_DESCRIPTOR_EX desc = pins[0];
+    FILE_OBJECT filter, pin;
+    WCHAR name[128];
+    POWER_STATE power;
+    desc.Dispatch = &callbacks;
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    openEditedPin(&filter, &pin, name, &desc);
+    setState(&pin, KSSTATE_ACQUIRE);
+    power.DeviceState = PowerDeviceD3;
+    expect(sendPathPower(DevicePowerState, power), STATUS_SUCCESS, 0);
+    assert(device->Started && device->DevicePowerState == PowerDeviceD3);
+    closeStateCalls = 0;
+    expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+    assert(!closeStateCalls && !pin.FsContext);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+}
+
 int main(void)
 {
     pinConnect9x();
-    deviceDescriptorVersions();
+    captureReopen(TRUE, TRUE);
+    captureReopen(FALSE, FALSE);
+    legacyDeviceDescriptor();
+    versionTwoDeviceDescriptor();
     faults();
     lifecycle();
+#ifdef WK_AVS_TEST_X86
+    bagCallbackConventions();
+#endif
+    pinBagClose(FALSE);
+    pinBagClose(TRUE);
+    failedPinBagCreate();
     controls();
     eventRundown();
     nativeSemaphoreLimit();
@@ -2990,6 +3656,7 @@ int main(void)
     nativeKsBinding(TRUE, FALSE, TRUE);
     streamPointers();
     countedVideo();
+    largePinRanges();
     captureTransport();
     guestVideoBinding();
     filterStreaming();
@@ -2999,6 +3666,10 @@ int main(void)
     usbLifetime(TRUE);
     usbLifetime(FALSE);
     nativeUhciQuery();
+    closeDuringPnp(IRP_MN_REMOVE_DEVICE, TRUE);
+    closeDuringPnp(IRP_MN_REMOVE_DEVICE, FALSE);
+    closeDuringPnp(IRP_MN_SURPRISE_REMOVAL, FALSE);
+    closePoweredDown();
     puts("avstream_objects_test: lower USB routing, stop/restart, removal rundown and power order passed");
     streamQueueLimits();
     allocatorLimits();

@@ -110,6 +110,7 @@ typedef struct WH_PDO {
     DEVICE_POWER_STATE Power;
     ULONG UsbId;                       /* a USB device of WINUSB (husb.c), 0: a PCI function */
     PVOID Usb;                         /* husb.c's state of that device */
+    struct WH_USB_COMPOSITE_FUNCTION *UsbFunction; /* hosted controller function PDO */
     struct WH_NODE *Node;              /* its node in the host's device tree (hbus.c) */
     /* A function a bridge's filter published (design record 0037): its
      * publication and its bridge, under hpnp.c's publication lock. */
@@ -153,6 +154,7 @@ typedef struct WH_NODE {
     BOOLEAN ReloadWait;
     WH_DRIVER *AddRegDriver;           /* whose INF settings the device keys got */
     BOOLEAN Reported;                  /* in the parent's last bus relations */
+    BOOLEAN UsbComposite;              /* its unclaimed USB PDO supplies function children */
     BOOLEAN EnumPending;               /* bus relations to be asked */
     BOOLEAN HaveCaps;
     BOOLEAN HaveBusInfo;
@@ -389,6 +391,15 @@ void WhTickInit(void);
 
 /* hmain.c */
 extern KSPIN_LOCK WhGlobalLock;
+
+/* husb_comp.c: hosted controller USB function PDOs */
+typedef struct WH_USB_COMPOSITE_FUNCTION WH_USB_COMPOSITE_FUNCTION;
+#define WhPdoIsUsb(pdo) ((pdo)->UsbId || (pdo)->UsbFunction)
+NTSTATUS WhPnpCreateUsbPdo(WH_DRIVER *driver, ULONG extra, PDEVICE_OBJECT *out);
+BOOLEAN WhUsbCompositeStart(WH_NODE *parent);
+void WhUsbCompositeOnline(WH_PDO *pdo, BOOLEAN online);
+void WhUsbCompositeRetire(WH_PDO *pdo);
+NTSTATUS WhUsbCompositeDispatch(WH_PDO *pdo, PIRP irp);
 
 /* husb.c: WINUSB client bridge */
 void WhUsbBridgeInit(void);

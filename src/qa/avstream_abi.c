@@ -326,7 +326,13 @@ const KSPIN_DISPATCH avsPin = {
 extern NTSTATUS __stdcall pinIntersect(PVOID, PIRP, PKSP_PIN, PKSDATARANGE,
     PKSDATARANGE, ULONG, PVOID, PULONG);
 extern VOID __stdcall streamCancel(PKSSTREAM_POINTER);
-extern VOID __stdcall freeItem(PVOID);
+#ifdef WK_AVS_XP_REFERENCE
+/* The SDK declaration follows the compiler default. */
+extern VOID freeItem(PVOID);
+#else
+/* Check the hosted callback even when the host's compiler default is -Gz. */
+extern VOID __cdecl freeItem(PVOID);
+#endif
 extern BOOLEAN __stdcall eventCallback(PVOID, PKSEVENT_ENTRY);
 extern VOID __stdcall factoryPower(PKSFILTERFACTORY, DEVICE_POWER_STATE);
 extern VOID __stdcall pinComplete(PKSPIN, PIRP);

@@ -54,7 +54,9 @@ typedef NTSTATUS (NTAPI *PFNKSPININITIALIZEALLOCATOR)(PKSPIN Pin, PKSALLOCATOR_F
 typedef VOID (NTAPI *PFNKSSTREAMPOINTER)(PKSSTREAM_POINTER Pointer);
 typedef VOID (NTAPI *PFNKSPINIRPCOMPLETION)(PKSPIN Pin, PIRP Irp);
 typedef BOOLEAN (NTAPI *PFNKSGENERATEEVENTCALLBACK)(PVOID Context, PKSEVENT_ENTRY Entry);
-typedef VOID (NTAPI *PFNKSFREE)(PVOID Data);
+/* XP DDK ks.h leaves PFNKSFREE unqualified. The bag calls through a thunk
+ * because existing x86 minidrivers can also supply stdcall routines. */
+typedef VOID (__cdecl *PFNKSFREE)(PVOID Data);
 
 typedef struct _KSFILTER_DISPATCH {
     PFNKSFILTERIRP Create;

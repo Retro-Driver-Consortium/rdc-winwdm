@@ -66,6 +66,7 @@ typedef const UNICODE_STRING *PCUNICODE_STRING;
 #define TRUE 1
 #define FALSE 0
 #define PASSIVE_LEVEL 0
+#define FILE_READ_DATA 0x0001
 #define APC_LEVEL 1
 #define DISPATCH_LEVEL 2
 #define KernelMode 0

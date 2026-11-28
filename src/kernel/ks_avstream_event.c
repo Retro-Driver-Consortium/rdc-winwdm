@@ -76,9 +76,17 @@ static VOID destroy(AVS_REGISTRATION *r, BOOLEAN callRemove)
     AVS_OBJECT *object = r->Owner;
     PFILE_OBJECT file = r->Entry.FileObject;
     KIRQL old;
+    AVS_TRACE(("host: AVStream release event %p object %p file %p waiting for idle\n", r, object, file));
     KeWaitForSingleObject(&r->Idle, Executive, KernelMode, FALSE, NULL);
-    if (callRemove && r->Entry.EventItem->RemoveHandler)
+    /* Synchronize with the last user signalling Idle under EventLock. */
+    KeAcquireSpinLock(&object->EventLock, &old);
+    KeReleaseSpinLock(&object->EventLock, old);
+    if (callRemove && r->Entry.EventItem->RemoveHandler) {
+        AVS_TRACE(("host: AVStream event RemoveHandler %p file %p entry %p\n",
+                   (PVOID)r->Entry.EventItem->RemoveHandler, file, &r->Entry));
         r->Entry.EventItem->RemoveHandler(r->Entry.FileObject, &r->Entry);
+        AVS_TRACE(("host: AVStream event RemoveHandler returned entry %p\n", &r->Entry));
+    }
     if (r->Referenced) ObDereferenceObject(r->Target);
     r->Tag = 0;
     WkAvsFree(r);

@@ -69,6 +69,7 @@ typedef struct {
     int PremarkRegistry, LoaderReadFails, DeviceVxDsReadFails, StatusReadFails;
     int DriverRefReadFails, DriverRefUnwritten, RegisterFails, NoNtDriver;
     unsigned Registrations, DriverRefReads;
+    unsigned long OtherDriverRef;
 } DEVNODE_;
 
 static DEVNODE_ *dn(WK_DEVNODE handle);
@@ -84,7 +85,28 @@ unsigned long WkCmGetVersion(VOID) { return cmVersion; }
 static const char classPath[] = "System\\CurrentControlSet\\Services\\Class\\MODEL";
 static const char *filterValues[4];
 static unsigned filterBytes[4];
-static int classOpens, classCloses, noNodeKey;
+static int classOpens, classCloses;
+static WK_CONFIGRET nodeKeyError;
+static const char *enumDriver;
+static ULONG enumDriverBytes, enumDriverType;
+static int enumAttempts, enumOpens, enumQueries, enumCloses;
+static LONG enumOpenError;
+static int readyDuringLookup, resourceReads, emptyAllocation;
+static void (*onWorkerEnumLookup)(void);
+static WK_DEVNODE deferredNode;
+static WK_CONFIGRET resourceError;
+static ULONG replayMemory;
+static WK_FILE_WORKER_STATUS fileWorkerStatus = WK_FILE_WORKER_READY;
+
+WK_FILE_WORKER_STATUS WkFileWorkerStatus(VOID) { return fileWorkerStatus; }
+
+static void setFileWorkerStatus(WK_FILE_WORKER_STATUS status)
+{
+    fileWorkerStatus = status;
+    WkPnpFileWorkerChanged();
+}
+static WK_CONFIGRET driverReadError;
+static int fullDeviceId, enumEntryCalls;
 static LONG openError;    /* what opening the class key returns, when set */
 static const char *nodeDriver;    /* a Driver value every devnode has, when set */
 static ULONG filterType[4] = { 7, 7, 7, 7 };   /* REG_MULTI_SZ, as an INF's 0x00010000 writes it */
@@ -105,6 +127,27 @@ LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR key, WK_HKEY *handle)
 {
     unsigned long devnode, which;
     CHECK(parent == WK_HKEY_LOCAL_MACHINE);
+    if (fullDeviceId) {
+        CHECK(!memcmp(key, "Enum\\", 5) && memchr(key, 0, 205) == key + 204);
+        ++enumAttempts;
+        return WK_ERROR_FILE_NOT_FOUND;
+    }
+    if (!strcmp(key, "Enum\\MODEL\\FILTERS\\19") ||
+        !strncmp(key, "Enum\\MODEL\\WORKER\\", sizeof("Enum\\MODEL\\WORKER\\") - 1) ||
+        (deferredNode && !strcmp(key, "Enum\\MODEL\\CHILD\\15B2263D&1"))) {
+        ++enumAttempts;
+        if (readyDuringLookup) {
+            readyDuringLookup = 0;
+            enumOpenError = WK_ERROR_SUCCESS;
+            setFileWorkerStatus(WK_FILE_WORKER_READY);
+            if (onWorkerEnumLookup) onWorkerEnumLookup();
+            return WK_ERROR_LOCK_FAILED;
+        }
+        if (enumOpenError) return enumOpenError;
+        *handle = 124;
+        ++enumOpens;
+        return WK_ERROR_SUCCESS;
+    }
     if (sscanf(key, "Premark\\%lu\\%lu", &devnode, &which) == 2) {
         CHECK(dn(devnode) && which <= WK_CM_REGISTRY_SOFTWARE);
         *handle = 1000 + 2 * devnode + which;
@@ -123,6 +166,16 @@ LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULON
 {
     unsigned long length = *bytes;
     LONG result;
+    if (key == 124) {
+        ++enumQueries;
+        CHECK(!strcmp(name, "Driver"));
+        if (!enumDriver) return WK_ERROR_FILE_NOT_FOUND;
+        if (*bytes < enumDriverBytes) return WK_ERROR_MORE_DATA;
+        memcpy(data, enumDriver, enumDriverBytes);
+        *bytes = enumDriverBytes;
+        *type = enumDriverType;
+        return WK_ERROR_SUCCESS;
+    }
     if (key >= 1000) {
         unsigned which = (key - 1000) % 2;
         DEVNODE_ *d = dn((key - 1000) / 2);
@@ -158,6 +211,10 @@ LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULON
 
 LONG WkPlatRegCloseKey(WK_HKEY key)
 {
+    if (key == 124) {
+        ++enumCloses;
+        return WK_ERROR_SUCCESS;
+    }
     if (key >= 1000) {
         ++bindingCloses;
         return WK_ERROR_SUCCESS;
@@ -218,8 +275,14 @@ VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &
 /* Allocation number poolFailAt from here fails, or every one with -1;
  * poolFails counts the failures. */
 static int poolFailAt, poolFails;
+static void (*onPoolAllocate)(void);
 PVOID WkPoolAllocate(SIZE_T n)
 {
+    if (onPoolAllocate) {
+        void (*hook)(void) = onPoolAllocate;
+        onPoolAllocate = NULL;
+        hook();
+    }
     if (poolFailAt < 0 || (poolFailAt > 0 && !--poolFailAt)) { ++poolFails; return NULL; }
     ++blocksOut;
     return calloc(1, n);
@@ -423,7 +486,10 @@ WK_CONFIGRET WkCmGetDeviceID(WK_DEVNODE devnode, char *buffer, unsigned long len
 {
     (void)flags;
     if (!dn(devnode) || dn(devnode)->Removed) return WK_CR_INVALID_DEVNODE;
-    strncpy(buffer, dn(devnode)->Id, length);
+    if (fullDeviceId)
+        memset(buffer, 'X', length);
+    else
+        strncpy(buffer, dn(devnode)->Id, length);
     return WK_CR_SUCCESS;
 }
 static int alreadyDevnodes;
@@ -611,10 +677,15 @@ WK_CONFIGRET WkCmReenumerateDevNode(WK_DEVNODE devnode, unsigned long flags)
 }
 WK_CONFIGRET WkCmGetAllocLogConf(WK_CMCONFIG *c, WK_DEVNODE devnode, unsigned long flags)
 {
-    (void)flags; (void)devnode;
+    (void)flags;
+    if (devnode == deferredNode) {
+        ++resourceReads;
+        if (resourceError) return resourceError;
+        if (emptyAllocation) return WK_CR_SUCCESS;
+    }
     memset(c, 0, sizeof(*c));
     c->wNumMemWindows = 1;
-    c->dMemBase[0] = 0xfebf0000;
+    c->dMemBase[0] = devnode == deferredNode && replayMemory ? replayMemory : 0xfebf0000;
     c->dMemLength[0] = 0x4000;
     c->wNumIRQs = 1;
     c->bIRQRegisters[0] = 10;
@@ -644,6 +715,7 @@ WK_CONFIGRET WkCmReadRegistryValue(WK_DEVNODE devnode, const char *subkey, const
     }
     if (!strcmp(name, "Driver")) {
         ++driverReads;
+        if (driverReadError) return driverReadError;
         if (nodeDriver) {
             strncpy(buffer, nodeDriver, *length);
             *length = (unsigned long)strlen(nodeDriver) + 1;
@@ -685,7 +757,8 @@ WK_CONFIGRET WkCmGetDevNodeKey(WK_DEVNODE devnode, const char *subkey, char *buf
 {
     DEVNODE_ *d = dn(devnode);
     (void)subkey;
-    if (noNodeKey) return WK_CR_FAILURE;
+    if (devnode == deferredNode) return WK_CR_NO_REGISTRY_HANDLE;
+    if (nodeKeyError) return nodeKeyError;
     if (d && d->PremarkRegistry) {
         snprintf(buffer, length, "Premark\\%lu\\%lu", (unsigned long)devnode, flags);
         return WK_CR_SUCCESS;
@@ -729,7 +802,7 @@ WK_CONFIGRET WkCmGetDriverRef(WK_DEVNODE devnode, unsigned long *refData, unsign
     if (!d) return WK_CR_INVALID_DEVNODE;
     ++d->DriverRefReads;
     if (d->DriverRefReadFails) return WK_CR_FAILURE;
-    if (!d->DriverRefUnwritten) *refData = d->Ref;
+    if (!d->DriverRefUnwritten) *refData = d->OtherDriverRef ? d->OtherDriverRef : d->Ref;
     return WK_CR_SUCCESS;
 }
 
@@ -1157,8 +1230,14 @@ static NTSTATUS NTAPI filterAdd(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
 
 static NTSTATUS NTAPI filterEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
 {
-    CHECK(noNodeKey || path->Length == strlen(classPath) * sizeof(WCHAR) + 5 * sizeof(WCHAR));
     char role = (char)driver->DriverName.Buffer[8];
+    CHECK(nodeKeyError || path->Length == strlen(classPath) * sizeof(WCHAR) + 5 * sizeof(WCHAR));
+    if (role == 'k') {
+        char actual[100];
+        CHECK(WkUnicodeToAnsi(path, actual, sizeof(actual)) &&
+            !strcmp(actual, "System\\CurrentControlSet\\Services\\Class\\MODEL\\9900"));
+        ++enumEntryCalls;
+    }
     if (role == 'h') return STATUS_UNSUCCESSFUL;
     if (role != 'g') driver->DriverExtension->AddDevice = filterAdd;
     driver->MajorFunction[IRP_MJ_PNP] = filterPnp;
@@ -2622,6 +2701,177 @@ static void filterEnd(WK_DEVNODE node)
     CHECK(config_(node, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
 }
 
+static void deferredStartCases(void)
+{
+    static const char link[] = "MODEL\\9900";
+    static const char lower[] = "lfilter.sys\0";
+    enum { RESUME, STOP, STOP_PENDING, PREREMOVE, PREREMOVE_SHUTDOWN, PREREMOVE_REBOOT,
+        REMOVE, SLOW_BOOT, UNAVAILABLE, QUEUE_FAIL, RETRY_FAIL, STALE, OWNER_CHANGED,
+        OWNER_ZERO, OWNER_UNREADABLE, RESOURCE_FAIL, NO_ALLOCATION, LOST_ALLOCATION,
+        RESOURCELESS, EMPTY_SUCCESS, CHILD, ABSENT, READY_RACE, READY_LOCK, PERMANENT,
+        OTHER_HOST, SHUTDOWN };
+    unsigned scenario;
+
+    enumDriver = link;
+    enumDriverBytes = sizeof(link);
+    enumDriverType = 1;
+    for (scenario = RESUME; scenario <= SHUTDOWN; ++scenario) {
+        char id[] = "MODEL\\WORKER\\A";
+        int attemptsBefore = enumAttempts, opensBefore = filesOpened;
+        int addsBefore = addDevices;
+        WK_DEVNODE devnode;
+
+        id[sizeof(id) - 2] += (char)scenario;
+        if (scenario == CHILD) {
+            devnode = childOf(1);
+            CHECK(devnode && WkPnpNewDevnode(devnode, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+        } else
+            devnode = filterNode(id);
+        deferredNode = devnode;
+        resourceReads = 0;
+        resourceError = scenario == RESOURCELESS ? WK_CR_NO_MORE_LOG_CONF : WK_CR_SUCCESS;
+        emptyAllocation = scenario == EMPTY_SUCCESS;
+        replayMemory = 0;
+        fileWorkerStatus = scenario == READY_LOCK ? WK_FILE_WORKER_READY :
+            scenario == ABSENT ? WK_FILE_WORKER_ABSENT : WK_FILE_WORKER_PENDING;
+        enumOpenError = scenario == PERMANENT ? WK_ERROR_FILE_NOT_FOUND : WK_ERROR_LOCK_FAILED;
+        readyDuringLookup = scenario == READY_RACE;
+        vmmVersion = scenario == OTHER_HOST ? 0x040A : 0x0400;
+        debugText[0] = 0;
+        if (scenario == RESUME) {
+            filterValues[0] = lower;
+            filterBytes[0] = sizeof(lower);
+        }
+        CHECK(config_(devnode, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+        CHECK(enumAttempts == attemptsBefore && addDevices == addsBefore);
+        drain();
+        if (scenario == READY_LOCK || scenario == ABSENT || scenario == PERMANENT ||
+                scenario == READY_RACE || scenario == OTHER_HOST) {
+            CHECK(addDevices == addsBefore + 1);
+            CHECK((strstr(debugText, "start deferred for software key") != NULL) == (scenario == READY_RACE));
+            CHECK((strstr(debugText, "resuming deferred start") != NULL) == (scenario == READY_RACE));
+            filterEnd(devnode);
+            continue;
+        }
+        CHECK(strstr(debugText, "start deferred for software key") != NULL);
+        CHECK(enumAttempts == attemptsBefore + 1 && addDevices == addsBefore && filesOpened == opensBefore);
+        CHECK(resourceReads == (scenario == CHILD ? 0 : 1));
+        CHECK(config_(devnode, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_SUCCESS);
+
+        if (scenario == RESUME) {
+            filterStart(devnode);        /* the repeated CONFIG_START has the same pending replay */
+            CHECK(resourceReads == 2 && enumAttempts == attemptsBefore + 1 && addDevices == addsBefore);
+            replayMemory = 0xfebd0000;
+        }
+        if (scenario == SLOW_BOOT) {
+            clockMs += 60000;
+            drain();
+            CHECK(addDevices == addsBefore && enumAttempts == attemptsBefore + 1);
+            CHECK(strstr(debugText, "deferred start failed") == NULL);
+        }
+        if (scenario == STALE) strcpy(dn(devnode)->Id, "MODEL\\WORKER\\REUSED");
+        if (scenario == OWNER_CHANGED) dn(devnode)->OtherDriverRef = 1;
+        if (scenario == OWNER_ZERO) dn(devnode)->DriverRefUnwritten = 1;
+        if (scenario == OWNER_UNREADABLE) dn(devnode)->DriverRefReadFails = 1;
+        if (scenario == RESOURCE_FAIL) resourceError = WK_CR_INVALID_DEVNODE;
+        if (scenario == NO_ALLOCATION) resourceError = WK_CR_NO_MORE_LOG_CONF;
+        if (scenario == LOST_ALLOCATION) emptyAllocation = 1;
+
+        if (scenario == STOP_PENDING) CHECK(config_(devnode, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
+        if (scenario == REMOVE) CHECK(config_(devnode, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+        if (scenario == PREREMOVE_SHUTDOWN)
+            CHECK(config_(devnode, WK_CONFIG_PREREMOVE, WK_CONFIG_REMOVE_SHUTDOWN) == WK_CR_SUCCESS);
+        if (scenario == PREREMOVE_REBOOT)
+            CHECK(config_(devnode, WK_CONFIG_PREREMOVE2, WK_CONFIG_REMOVE_REBOOT) == WK_CR_SUCCESS);
+        enumOpenError = scenario == RETRY_FAIL ? WK_ERROR_LOCK_FAILED : WK_ERROR_SUCCESS;
+        setFileWorkerStatus(scenario == UNAVAILABLE || scenario == REMOVE ?
+            WK_FILE_WORKER_ABSENT : WK_FILE_WORKER_READY);
+        if (scenario == QUEUE_FAIL) poolFailAt = 1;
+        /* These calls queue cancellation before the scheduler serves the worker's wake. */
+        if (scenario == STOP) CHECK(config_(devnode, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
+        if (scenario == PREREMOVE) CHECK(config_(devnode, WK_CONFIG_PREREMOVE, 0) == WK_CR_SUCCESS);
+        if (scenario == SHUTDOWN) WkPnpShutdown();
+        drain();
+
+        if (scenario == RESUME) {
+            CHECK(addDevices == addsBefore + 1 && !strcmp(addOrder, "lF"));
+            CHECK(strstr(debugText, "resuming deferred start") != NULL && resourceReads == 3);
+            CHECK(ext(fdos[fdoCount - 1])->RawMemory == replayMemory);
+        } else if (scenario == RESOURCELESS || scenario == EMPTY_SUCCESS || scenario == CHILD) {
+            CHECK(addDevices == addsBefore + 1 && resourceReads == (scenario == CHILD ? 0 : 2));
+            CHECK(ext(fdos[fdoCount - 1])->RawMemory == 0);
+        } else if (scenario == SLOW_BOOT || scenario == OWNER_ZERO || scenario == OWNER_UNREADABLE) {
+            CHECK(addDevices == addsBefore + 1 && enumAttempts == attemptsBefore + 2);
+        } else {
+            CHECK(addDevices == addsBefore && filesOpened == opensBefore);
+            CHECK(enumAttempts == attemptsBefore + 1 +
+                (scenario == RETRY_FAIL || scenario == RESOURCE_FAIL || scenario == NO_ALLOCATION ||
+                    scenario == LOST_ALLOCATION));
+        }
+        if (scenario == RETRY_FAIL) CHECK(strstr(debugText, "software key retry failed") != NULL);
+        if (scenario == UNAVAILABLE) CHECK(strstr(debugText, "native worker unavailable") != NULL);
+        if (scenario == REMOVE) CHECK(strstr(debugText, "deferred start failed") == NULL);
+        if (scenario == STALE || scenario == OWNER_CHANGED) CHECK(strstr(debugText, "invalid devnode") != NULL);
+        if (scenario == RESOURCE_FAIL || scenario == NO_ALLOCATION || scenario == LOST_ALLOCATION)
+            CHECK(strstr(debugText, "invalid devnode or allocated resources") != NULL);
+        if (scenario == QUEUE_FAIL) CHECK(strstr(debugText, "could not queue replay") != NULL);
+        if (scenario == STOP || scenario == STOP_PENDING || scenario == QUEUE_FAIL) {
+            filterStart(devnode);
+            CHECK(addDevices == addsBefore + 1);  /* a later CONFIG_START is a new attempt */
+        }
+        if (scenario != REMOVE && scenario != SHUTDOWN) filterEnd(devnode);
+    }
+}
+
+static WK_DEVNODE startCheckpoint;
+
+static void queueStartCheckpoint(void)
+{
+    onWorkerEnumLookup = NULL;
+    CHECK(config_(startCheckpoint, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+}
+
+static void replaceQueuedStart(void)
+{
+    CHECK(config_(deferredNode, WK_CONFIG_PREREMOVE, WK_CONFIG_REMOVE_SHUTDOWN) == WK_CR_SUCCESS);
+    fileWorkerStatus = WK_FILE_WORKER_PENDING;
+    readyDuringLookup = 1;
+    onWorkerEnumLookup = queueStartCheckpoint;
+    CHECK(config_(deferredNode, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+}
+
+static void deferredStartGeneration(void)
+{
+    const char *checkpoint, *resumed;
+    int addsBefore = addDevices;
+
+    vmmVersion = 0x0400;
+    startCheckpoint = filterNode("MODEL\\CHECKPOINT\\ORDER");
+    deferredNode = filterNode("MODEL\\WORKER\\REPLACE");
+    fileWorkerStatus = WK_FILE_WORKER_PENDING;
+    enumDriver = "MODEL\\9900";
+    enumDriverBytes = (ULONG)strlen(enumDriver) + 1;
+    enumDriverType = 1;
+    enumOpenError = WK_ERROR_LOCK_FAILED;
+    filterStart(deferredNode);
+    CHECK(addDevices == addsBefore);
+
+    /* While allocating the old replay, retire it and queue the replacement
+     * before the old request is posted. The replacement defers again and
+     * queues the checkpoint before its own replay. */
+    debugText[0] = 0;
+    onPoolAllocate = replaceQueuedStart;
+    setFileWorkerStatus(WK_FILE_WORKER_READY);
+    drain();
+    checkpoint = strstr(debugText, "MODEL\\CHECKPOINT\\ORDER: START_DEVICE");
+    resumed = strstr(debugText, "MODEL\\WORKER\\REPLACE: resuming deferred start");
+    if (!checkpoint || !resumed || checkpoint >= resumed || addDevices != addsBefore + 2)
+        fprintf(stderr, "Start generation trace:\n%s", debugText);
+    CHECK(addDevices == addsBefore + 2 && checkpoint && resumed && checkpoint < resumed);
+    filterEnd(deferredNode);
+    filterEnd(startCheckpoint);
+}
+
 static void deviceFilterCases(void)
 {
     static const char one[] = "afilter.sys\0bfilter.sys\0";
@@ -2644,7 +2894,7 @@ static void deviceFilterCases(void)
     /* The controller of retail Windows 95: CM_Get_DevNode_Key fails for its
      * software key, so it has no class key, and starts with no class filters. */
     node = filterNode("MODEL\\FILTERS\\1");
-    noNodeKey = 1;
+    nodeKeyError = WK_CR_FAILURE;
     opens = classOpens;
     filterStart(node);
     CHECK(!strcmp(addOrder, "F") && classOpens == opens);
@@ -2660,7 +2910,7 @@ static void deviceFilterCases(void)
     filterStart(node);
     CHECK(!strcmp(addOrder, "cF") && filterStarts == starts + 1 && classOpens == opens);
     filterEnd(node);
-    noNodeKey = 0;
+    nodeKeyError = WK_CR_SUCCESS;
 
     /* Retail Windows 95 gives a root-enumerated devnode no software key: the
      * driver key is the class named by its Driver value, and a device with
@@ -2672,7 +2922,7 @@ static void deviceFilterCases(void)
         node = filterNode("MODEL\\FILTERS\\15");
         filterValues[0] = classOne;
         filterBytes[0] = sizeof(classOne);
-        noNodeKey = 1;
+        nodeKeyError = WK_CR_FAILURE;
         nodeDriver = "MODEL\\9900";
         filterStart(node);
         CHECK(!strcmp(addOrder, "cF"));
@@ -2683,10 +2933,106 @@ static void deviceFilterCases(void)
         CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
         nodeDriver = NULL;
         CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
-        noNodeKey = 0;
+        nodeKeyError = WK_CR_SUCCESS;
         keyPath[0] = 0;
         CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_NOT_IMPLEMENTED);
         CHECK(!strcmp(keyPath, "System\\CurrentControlSet\\Services\\Class\\MODEL\\0000"));
+        filterEnd(node);
+    }
+
+    /* The retail trace: CM cannot see Driver, but Enum still contains it. */
+    {
+        static const char link[] = "MODEL\\9900";
+        static const char enumFilter[] = "kfilter.sys\0";
+        char oversized[101];
+        NTSTATUS (NTAPI *open)(PDEVICE_OBJECT, ULONG, ACCESS_MASK, PHANDLE) =
+            (NTSTATUS (NTAPI *)(PDEVICE_OBJECT, ULONG, ACCESS_MASK, PHANDLE))WkLoaderLookupTest("IoOpenDeviceRegistryKey");
+        NTSTATUS (NTAPI *property)(PDEVICE_OBJECT, DEVICE_REGISTRY_PROPERTY, ULONG, PVOID, PULONG) =
+            (NTSTATUS (NTAPI *)(PDEVICE_OBJECT, DEVICE_REGISTRY_PROPERTY, ULONG, PVOID, PULONG))WkLoaderLookupTest("IoGetDeviceProperty");
+        HANDLE key;
+        WCHAR binding[sizeof(link)];
+        ULONG needed, i;
+        int attempts, queries, reads;
+
+        node = filterNode("MODEL\\FILTERS\\19");
+        nodeKeyError = WK_CR_NO_REGISTRY_HANDLE;
+        enumDriver = link;
+        enumDriverBytes = sizeof(link);
+        enumDriverType = 1;    /* REG_SZ */
+        filterValues[1] = enumFilter;
+        filterBytes[1] = sizeof(enumFilter);
+        filterStart(node);
+        CHECK(!strcmp(addOrder, "kF") && enumEntryCalls == 1);
+        CHECK(enumOpens > 0 && enumOpens == enumCloses);
+        opens = enumOpens;
+        keyPath[0] = 0;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_NOT_IMPLEMENTED);
+        CHECK(!strcmp(keyPath, "System\\CurrentControlSet\\Services\\Class\\MODEL\\9900"));
+        CHECK(enumOpens == opens + 1 && enumOpens == enumCloses);
+        CHECK(property(filterPdo, DevicePropertyDriverKeyName, 0, NULL, &needed) == STATUS_BUFFER_TOO_SMALL);
+        CHECK(needed == sizeof(binding));
+        CHECK(property(filterPdo, DevicePropertyDriverKeyName, sizeof(binding), binding, &needed) == STATUS_SUCCESS);
+        CHECK(needed == sizeof(binding));
+        for (i = 0; i < sizeof(link); ++i) CHECK(binding[i] == (WCHAR)link[i]);
+        CHECK(enumOpens == opens + 3 && enumOpens == enumCloses);
+
+        attempts = enumAttempts;
+        nodeDriver = "MODEL\\0000";
+        CHECK(property(filterPdo, DevicePropertyDriverKeyName, sizeof(binding), binding, &needed) == STATUS_SUCCESS);
+        CHECK(binding[6] == '0');
+        nodeDriver = NULL;
+        nodeKeyError = WK_CR_FAILURE;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        nodeKeyError = WK_CR_NO_SUCH_VALUE;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        CHECK(property(filterPdo, DevicePropertyDriverKeyName, sizeof(binding), binding, &needed) == STATUS_INVALID_DEVICE_REQUEST);
+        nodeKeyError = WK_CR_NO_REGISTRY_HANDLE;
+        driverReadError = WK_CR_BUFFER_SMALL;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        driverReadError = WK_CR_SUCCESS;
+        local = WkTreeCm95;
+        local.DeviceFilters = 0;
+        WkTree = &local;
+        reads = driverReads;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        CHECK(driverReads == reads);
+        CHECK(property(filterPdo, DevicePropertyDriverKeyName, sizeof(binding), binding, &needed) == STATUS_INVALID_DEVICE_REQUEST);
+        WkTree = &WkTreeCm95;
+        CHECK(enumAttempts == attempts);
+
+        opens = enumOpens;
+        queries = enumQueries;
+        enumOpenError = WK_ERROR_FILE_NOT_FOUND;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        CHECK(enumAttempts == attempts + 1 && enumOpens == opens && enumCloses == opens && enumQueries == queries);
+        enumOpenError = WK_ERROR_SUCCESS;
+        fullDeviceId = 1;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        CHECK(enumAttempts == attempts + 2 && enumOpens == opens && enumCloses == opens);
+        fullDeviceId = 0;
+
+        memset(oversized, 'X', sizeof(oversized));
+        memcpy(oversized, "MODEL\\", 6);
+        oversized[sizeof(oversized) - 1] = 0;
+        enumDriver = oversized;
+        enumDriverBytes = sizeof(oversized);
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        CHECK(enumQueries == queries + 1 && enumOpens == opens + 1 && enumOpens == enumCloses);
+        enumDriver = link;
+        enumDriverBytes = sizeof(link);
+        enumDriverType = 3;    /* REG_BINARY */
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        enumDriverType = 1;
+        enumDriverBytes = sizeof(link) - 1;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        enumDriver = "..\\0000";
+        enumDriverBytes = sizeof("..\\0000");
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        CHECK(property(filterPdo, DevicePropertyDriverKeyName, sizeof(binding), binding, &needed) == STATUS_INVALID_DEVICE_REQUEST);
+        enumDriver = NULL;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        CHECK(enumOpens == enumCloses);
+        nodeKeyError = WK_CR_SUCCESS;
         filterEnd(node);
     }
 
@@ -2884,7 +3230,7 @@ static void deviceFilterCases(void)
         HANDLE key;
         unsigned i;
         node = filterNode("MODEL\\FILTERS\\18");
-        noNodeKey = 1;
+        nodeKeyError = WK_CR_FAILURE;
         filterValues[0] = classOne;     /* a filter, so that filterPdo is the node's PDO */
         filterBytes[0] = sizeof(classOne);
         filterStart(node);
@@ -2910,7 +3256,7 @@ static void deviceFilterCases(void)
             WkTree = &WkTreeCm95;
         }
         nodeDriver = NULL;
-        noNodeKey = 0;
+        nodeKeyError = WK_CR_SUCCESS;
         filterEnd(node);
     }
 }
@@ -3121,6 +3467,52 @@ static void deferredStartProblems(void)
     CHECK((status & WK_DN_HAS_PROBLEM) && problem == 2);
 }
 
+static void replayedStartProblems(void)
+{
+    WK_DEVNODE node;
+    int addsBefore = addDevices;
+
+    vmmVersion = 0x0400;
+    /* Expose the optional service in the model to observe the replay's report. */
+    cmServiceCount = 0x7C;
+    enumDriver = "MODEL\\9900";
+    enumDriverBytes = (ULONG)strlen(enumDriver) + 1;
+    enumDriverType = 1;
+    node = filterNode("MODEL\\WORKER\\PROBLEM");
+    deferredNode = node;
+    fileWorkerStatus = WK_FILE_WORKER_PENDING;
+    enumOpenError = WK_ERROR_LOCK_FAILED;
+    filterStart(node);
+    CHECK(problemCalls == 0 && addDevices == addsBefore);
+
+    setFileWorkerStatus(WK_FILE_WORKER_READY);
+    drain();
+    CHECK(problemCalls == 1 && addDevices == addsBefore);
+    CHECK(dn(node)->Problem == WK_CM_PROB_FAILED_START && (dn(node)->Status & WK_DN_HAS_PROBLEM));
+
+    setFileWorkerStatus(WK_FILE_WORKER_PENDING);
+    filterStart(node);
+    CHECK(problemCalls == 1 && addDevices == addsBefore);
+    enumOpenError = WK_ERROR_SUCCESS;
+    setFileWorkerStatus(WK_FILE_WORKER_READY);
+    drain();
+    CHECK(problemCalls == 2 && addDevices == addsBefore + 1);
+    CHECK(dn(node)->Problem == WK_CM_PROB_NONE && !(dn(node)->Status & WK_DN_HAS_PROBLEM));
+    filterEnd(node);
+
+    node = filterNode("MODEL\\WORKER\\STALE");
+    deferredNode = node;
+    setFileWorkerStatus(WK_FILE_WORKER_PENDING);
+    enumOpenError = WK_ERROR_LOCK_FAILED;
+    filterStart(node);
+    dn(node)->OtherDriverRef = 1;
+    setFileWorkerStatus(WK_FILE_WORKER_READY);
+    drain();
+    CHECK(problemCalls == 2 && addDevices == addsBefore + 1 && !dn(node)->Problem);
+    dn(node)->OtherDriverRef = 0;
+    filterEnd(node);
+}
+
 static void deferredStartProblemFallback(void)
 {
     static const char missing[] = "missing.sys\0";
@@ -3182,8 +3574,11 @@ int main(void)
 
     inChild(deviceFilters, "with device and class filters");
     inChild(deferredStartProblems, "with CONFIGMG reporting deferred start problems");
+    inChild(replayedStartProblems, "with CONFIGMG reporting and clearing a replay start problem");
     inChild(deferredStartProblemFallback, "with missing or refusing CONFIGMG problem service");
     inChild(deviceFilterCases, "with filter lists of each type, no class key and failing filters");
+    inChild(deferredStartCases, "with Windows 95 software-key deferral and replay");
+    inChild(deferredStartGeneration, "with a queued replay from an old start generation");
 
     /* Relations: the root's child gets a devnode through the enumerator,
      * and CONFIGMG gives it back to the same image (no second DriverEntry). */

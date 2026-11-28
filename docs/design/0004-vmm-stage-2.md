@@ -270,6 +270,80 @@ allows the new stack to start. Also exercise gateway removal before and
 during a queued native callback. On OSR2 confirm network traffic
 resumes after replug and, separately, that UHCI serial I/O resumes.
 
+#### Windows 95 boot starts deferred for the software key
+
+Amendment status: agreed by independent review; maintainers' confirmation pending.
+
+A Windows 95 CONFIG_START continues to return after queuing the start.
+When the hosted PnP thread resolves the software key for first stack
+assembly, it defers the start only if the lookup returns ERROR_LOCK_FAILED
+and the native worker was pending when the lookup began. The deferral
+precedes DriverEntry, filter selection and AddDevice. It holds no
+CONFIGMG waiter. Successful lookups, errors on the initial path with
+no worker available or with a worker already serving, other key errors,
+other hosts and existing stacks follow their normal paths.
+
+Keep one deferred start per owned devnode and start generation. A
+duplicate CONFIG_START for the same attempt can update its resource
+assignment. When the worker first serves requests, it wakes the hosted
+PnP thread, which queues one replay in its ordinary request flow.
+Recheck that the handle is still bound to the hosted node, that
+CM_Get_Device_ID returns the same instance, and that no retirement or
+replacement of the start has intervened. Reject a different nonzero
+driver reference when CONFIGMG supplies one, or an invalid devnode
+answer. For other reference read failures or a zero value, use the
+live local binding and the CONFIGMG instance ID. The Windows 95 DDK's INC32/CONFIGMG.H declares
+Get_Device_Driver_Private_DWord with a devnode, output DWORD and flags,
+and INC32/CONFIGMG.INC lists it at slot 0048 (see section 3.11).
+The earlier trace image required a matching reference and replayed
+both stacks in all four
+[retail emulator readings](../testing/release-1-guest-readings.md#35-r---windows-95-apm-and-shutdown).
+Read the amended image's returned value and result on the rerun.
+
+Reread an installed root's allocated logical configuration. A root
+whose accepted allocation was empty may replay with an empty successful
+allocation or with CR_NO_MORE_LOG_CONF. Reject an allocation that
+vanished or became empty after resources were assigned, any other
+allocation error, and counts outside CMCONFIG's bounds. Hosted children
+keep their normal resourceless path and skip the allocation call.
+
+An accepted stop or preremove retires a deferred start that has yet to
+run. A stop queued behind a replay stops the stack in ordinary request
+order. Shutdown and reboot preremove retire pending starts in their
+subtree and keep existing stacks for the shutdown power pass. Removal
+and shutdown cancel pending starts for their affected nodes. A query
+leaves pending starts eligible. A later CONFIG_START can make a new
+attempt on a still-owned node. A stale replay cannot retire or start a
+replacement generation.
+
+Pending starts wait for the worker's readiness or refusal notification
+or for cancellation, without a wall-clock deadline. If the worker
+never reports either outcome, the pending request holds no waiter and
+is discarded when its node is stopped or removed or when shutdown begins.
+A refused worker, invalid node or resources, failure to queue the replay,
+or unresolved software key on retry ends the attempt. Without the key,
+replay could omit class filters and send an unusable registry path to
+the function driver. The retail reading reached AddDevice that way and
+failed before START_DEVICE. Report these terminal failures in the hosted
+node state and log. Use the deferred failure helper of record 0057
+while the node still owns its devnode. A successful replay clears a
+start problem the helper published, if CONFIGMG still reports it.
+Windows 95 retail and OSR2 lack Set_DevNode_Problem. The Windows 95 DDK's
+Set_Private_Problem passes private data to the class installer
+(DDK Plug and Play help, CONFIGMG_Set_Private_Problem). The hosted
+failure report does not set a CONFIGMG problem code.
+
+Exercise readiness racing with lookup, prolonged boot, refused and
+absent workers, resource and identity checks, retry failure, and
+cancellation. With the problem service available in the host model,
+check that a failed replay reports code 10 for an owned devnode,
+a successful replay clears it, and a stale replay leaves it alone.
+In the four retail CONFIGMG power legs, read the VMM
+clock at Init_Complete, Kernel32_Initialized and the worker's first
+service pass. Check the driver reference result, successful software-key
+retry, Mode, AddDevice, START_DEVICE and each power outcome. Use OSR2
+to check normal startup ordering.
+
 ### 3.10 Power and shutdown
 
 At start each stack is told system S0 (`IRP_MN_SET_POWER`, `PowerSystemWorking`; `src/kernel/vxd_pnp.c`, after `IRP_MN_QUERY_PNP_DEVICE_STATE`); no device power IRP is sent: a started device is taken to be in D0 (as on NT, where no D0 IRP follows a start either: from NT's documented power model, not read in a kit's help file here), and a driver that owns its stack's power policy asks for a device state itself (`PoRequestPowerIrp`). The readings of `docs/testing/vmm-stage-2.md`, section 4.1, started `rdcuxhci.sys` so. (This sentence once said "system S0 and device D0"; the code never sent D0.) At CONFIGMG's `CONFIG_SHUTDOWN` or `System_Exit`, whichever comes first, once, each started stack, children first, is sent `IRP_MN_SET_POWER` for `PowerSystemShutdown`, so a host controller driver halts its controller and hands it back, as Windows 98 SE does; the VxD drives passes until the IRPs complete or 5 seconds pass. `PoRequestPowerIrp` builds the device power IRP and sends it from the work thread, never inline, and calls the requester's completion; `PoStartNextPowerIrp` has nothing to release on one processor; `PoSetPowerState` records the state and returns the previous one.

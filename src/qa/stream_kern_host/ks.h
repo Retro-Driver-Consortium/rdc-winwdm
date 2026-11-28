@@ -182,7 +182,6 @@ typedef struct {
 typedef struct { KSPROPERTY Property; ULONG NodeId, Reserved; } KSP_NODE, *PKSP_NODE;
 typedef struct { ULONG FromNode, FromNodePin, ToNode, ToNodePin; } KSTOPOLOGY_CONNECTION;
 typedef struct { ULONG Unused; } KSATTRIBUTE_LIST, KSCOMPONENTID;
-#define FILE_READ_DATA 1
 #define KSALLOCATOR_OPTIONF_VALID 3
 #define KSALLOCATOR_OPTIONF_SYSTEM_MEMORY 2
 #define KSALLOCATOR_REQUIREMENTF_MUST_ALLOCATE 8

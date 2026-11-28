@@ -214,7 +214,7 @@ build/STRMTEST.EXE: qa/stream_client.c qa/stream_pattern.h qa/stream_pin_propert
 	$(W32CC) -wx -we -fo=build/stream_client.obj $<
 	$(W32_CON) name $@ option map=build/STRMTEST.map file build/stream_client.obj,build/gate_video_client.obj library $(RT32),advapi32
 
-build/AVSTEST.EXE: qa/avstream_client.c qa/avstream_pattern.h $(GATE_VIDEO_CLIENT) build/gate_video_client.obj | build
+build/AVSTEST.EXE: qa/avstream_client.c qa/avstream_pattern.h qa/avstream_format.h $(GATE_VIDEO_CLIENT) build/gate_video_client.obj | build
 	$(W32CC) -wx -we -fo=build/avstream_client.obj $<
 	$(W32_CON) name $@ option map=build/AVSTEST.map file build/avstream_client.obj,build/gate_video_client.obj library $(RT32),advapi32
 

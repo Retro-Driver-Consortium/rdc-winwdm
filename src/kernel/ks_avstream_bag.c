@@ -70,40 +70,106 @@ NTSTATUS NTAPI KsAddItemToObjectBag(KSOBJECT_BAG bag, PVOID item, PFNKSFREE free
     return STATUS_INSUFFICIENT_RESOURCES;
 }
 
+/* The device's bag mutex protects both lists and the shared count. */
+static ULONG detachItem(AVS_ITEM_REF *ref)
+{
+    AVS_ITEM *shared = ref->Shared;
+    RemoveEntryList(&ref->Link);
+    if (!--shared->Refs) RemoveEntryList(&shared->Link);
+    return shared->Refs;
+}
+
+/* XP DDK 5.1.2600.1106 inc/crt/ks.h leaves PFNKSFREE unqualified.
+ * ExFreePool pops the argument, while a cdecl callback leaves it on the
+ * stack. Both preserve EBP, so it can anchor the thunk's stack frame. */
+#if defined(_MSC_VER) && defined(_M_IX86)
+static __declspec(naked) VOID __cdecl freeBagItem(PFNKSFREE routine, PVOID item)
+{
+    (void)routine;
+    (void)item;
+    __asm {
+        push ebp
+        mov ebp, esp
+        push dword ptr [ebp + 12]
+        call dword ptr [ebp + 8]
+        mov esp, ebp
+        pop ebp
+        ret
+    }
+}
+#elif defined(__GNUC__) && defined(__i386__)
+static __attribute__((cdecl, naked)) VOID freeBagItem(
+    PFNKSFREE routine __attribute__((unused)), PVOID item __attribute__((unused)))
+{
+    /* Align the stack before the call for GCC's i386 host ABI. */
+    __asm__("pushl %ebp\n\t"
+            "movl %esp, %ebp\n\t"
+            "andl $-16, %esp\n\t"
+            "subl $12, %esp\n\t"
+            "pushl 12(%ebp)\n\t"
+            "call *8(%ebp)\n\t"
+            "movl %ebp, %esp\n\t"
+            "popl %ebp\n\t"
+            "ret");
+}
+#else
+static VOID freeBagItem(PFNKSFREE routine, PVOID item)
+{
+    routine(item);
+}
+#endif
+
+static VOID releaseItem(AVS_ITEM_REF *ref, ULONG left, BOOLEAN freeItem)
+{
+    AVS_ITEM *shared = left ? NULL : ref->Shared;
+    WkAvsFree(ref);
+    /* Only the last remover owns the shared entry after dropping BagLock.
+     * The minidriver can call back into the bag APIs. */
+    if (shared) {
+        if (freeItem) {
+            AVS_TRACE(("host: AVStream bag free item %p routine %p\n", shared->Item, (PVOID)shared->Free));
+            if (shared->Free) freeBagItem(shared->Free, shared->Item);
+            else WkAvsFree(shared->Item);
+            AVS_TRACE(("host: AVStream bag free returned entry %p\n", shared));
+        }
+        WkAvsFree(shared);
+    }
+}
+
 ULONG NTAPI KsRemoveItemFromObjectBag(KSOBJECT_BAG bag, PVOID item, BOOLEAN freeItem)
 {
     AVS_OBJECT *owner = WkAvsObject(bag);
     AVS_ITEM_REF *ref;
-    AVS_ITEM *shared;
-    ULONG left;
+    ULONG left = 0;
     if (!owner || !item) return 0;
     WkAvsLock(&owner->Device->BagLock);
     ref = findItem(owner, item);
-    if (!ref) {
-        WkAvsUnlock(&owner->Device->BagLock);
-        return 0;
-    }
-    shared = ref->Shared;
-    RemoveEntryList(&ref->Link);
-    left = --shared->Refs;
-    if (!left) RemoveEntryList(&shared->Link);
+    if (ref) left = detachItem(ref);
     WkAvsUnlock(&owner->Device->BagLock);
-    WkAvsFree(ref);
-    if (!left) {
-        if (freeItem) {
-            if (shared->Free) shared->Free(item);
-            else WkAvsFree(item);
-        }
-        WkAvsFree(shared);
-    }
+    if (!ref) return 0;
+    releaseItem(ref, left, freeItem);
     return left + 1;
 }
 
 VOID WkAvsDrainBag(AVS_OBJECT *object)
 {
-    while (!IsListEmpty(&object->Bag)) {
-        AVS_ITEM_REF *ref = CONTAINING_RECORD(object->Bag.Flink, AVS_ITEM_REF, Link);
-        KsRemoveItemFromObjectBag(object, ref->Shared->Item, TRUE);
+    PKMUTEX lock = &object->Device->BagLock;
+    AVS_TRACE(("host: AVStream drain bag %p lock %p\n", object, lock));
+    for (;;) {
+        AVS_ITEM_REF *ref;
+        ULONG left;
+        WkAvsLock(lock);
+        if (IsListEmpty(&object->Bag)) {
+            WkAvsUnlock(lock);
+            AVS_TRACE(("host: AVStream drain bag returned %p\n", object));
+            return;
+        }
+        ref = CONTAINING_RECORD(object->Bag.Flink, AVS_ITEM_REF, Link);
+        left = detachItem(ref);
+        AVS_TRACE(("host: AVStream bag %p detached item %p routine %p refs %u\n",
+                   object, ref->Shared->Item, (PVOID)ref->Shared->Free, left));
+        WkAvsUnlock(lock);
+        releaseItem(ref, left, TRUE);
     }
 }
 
@@ -229,5 +295,8 @@ VOID NTAPI KsUnregisterWorker(PKSWORKER handle)
     worker->Closing = TRUE;
     KeReleaseSpinLock(&worker->Lock, old);
     KeWaitForSingleObject(&worker->Idle, Executive, KernelMode, FALSE, NULL);
+    /* The last worker or decrement can still be releasing this lock. */
+    KeAcquireSpinLock(&worker->Lock, &old);
+    KeReleaseSpinLock(&worker->Lock, old);
     WkAvsFree(worker);
 }

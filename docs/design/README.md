@@ -67,3 +67,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0055](0055-hosted-zwloaddriver.md) | Native driver loading from hosted images | agreed | none; a storage front-end fix in rdc-usb-function-drivers |
 | [0056](0056-host-controller-inventory.md) | Hosted PCI USB controller inventory | agreed | 4.10 |
 | [0057](0057-async-start-problem.md) | Report deferred CONFIG_START failures to CONFIGMG | proposed | none |
+| [0058](0058-avstream-pin-stop-on-close.md) | Stop AVStream pins during close | agreed | 5.5-R |

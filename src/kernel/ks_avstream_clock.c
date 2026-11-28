@@ -201,8 +201,10 @@ static ULONG NTAPI clockAddRef(PIKSREFERENCECLOCK self)
 static VOID NTAPI releaseClock(PVOID context)
 {
     AVS_CLOCK *clock = context;
+    AVS_TRACE(("host: AVStream release reference clock %p pin %p\n", clock, clock->Pin));
     WkAvsDereference(clock->Pin);
     WkAvsFree(clock);
+    AVS_TRACE(("host: AVStream reference clock released\n"));
 }
 
 static ULONG NTAPI clockRelease(PIKSREFERENCECLOCK self)
@@ -502,6 +504,7 @@ VOID WkAvsCloseClock(AVS_OBJECT *object)
     KIRQL old;
     BOOLEAN stopPoll;
     if (object->Type != AvsClock && object->Type != AvsPin) return;
+    AVS_TRACE(("host: AVStream close clock object %p\n", object));
     KeAcquireSpinLock(&object->StreamLock, &old);
     stopPoll = object->Type == AvsClock && !object->ClockClosed && object->ClockPolling;
     object->ClockClosed = TRUE;
@@ -510,25 +513,44 @@ VOID WkAvsCloseClock(AVS_OBJECT *object)
     file = object->MasterClockFile;
     object->MasterClockFile = NULL;
     KeReleaseSpinLock(&object->StreamLock, old);
-    if (object->Type == AvsClock)
+    if (object->Type == AvsClock) {
+        AVS_TRACE(("host: AVStream close clock object %p waiting for timer arm\n", object));
         KeWaitForSingleObject(&object->ClockArmIdle, Executive, KernelMode, FALSE, NULL);
+    }
     if (stopPoll) {
         const KSCLOCK_DISPATCH *driver = clockDispatch(object->Parent);
         BOOLEAN cancelled;
         /* Closing stops rearming. Wait for a SetTimer already admitted
          * before trying to take the timer or its queued DPC back. */
+        AVS_TRACE(("host: AVStream close clock CancelTimer %p pin %p timer %p\n",
+                   driver ? (PVOID)driver->CancelTimer : NULL,
+                   &object->Parent->Public.Pin, &object->ClockTimer));
         cancelled = driver && driver->CancelTimer ?
             driver->CancelTimer(&object->Parent->Public.Pin, &object->ClockTimer) :
             KeCancelTimer(&object->ClockTimer);
+        AVS_TRACE(("host: AVStream close clock CancelTimer returned %u\n", (ULONG)cancelled));
         if (cancelled || KeRemoveQueueDpc(&object->ClockDpc)) {
             KeAcquireSpinLock(&object->StreamLock, &old);
             endPoll(object);
             KeReleaseSpinLock(&object->StreamLock, old);
         }
     }
+    AVS_TRACE(("host: AVStream close clock object %p waiting for idle\n", object));
     KeWaitForSingleObject(&object->ClockIdle, Executive, KernelMode, FALSE, NULL);
-    if (source) WkAvsDereference(source);
-    if (file) ObDereferenceObject(file);
+    /* The timer DPC can signal idle before it lets go of StreamLock. */
+    KeAcquireSpinLock(&object->StreamLock, &old);
+    KeReleaseSpinLock(&object->StreamLock, old);
+    if (source) {
+        AVS_TRACE(("host: AVStream release clock source %p\n", source));
+        WkAvsDereference(source);
+        AVS_TRACE(("host: AVStream clock source released\n"));
+    }
+    if (file) {
+        AVS_TRACE(("host: AVStream release clock file %p\n", file));
+        ObDereferenceObject(file);
+        AVS_TRACE(("host: AVStream clock file released\n"));
+    }
+    AVS_TRACE(("host: AVStream close clock returned object %p\n", object));
 }
 
 static NTSTATUS NTAPI addClockEvent(PIRP irp, PKSEVENTDATA data, PKSEVENT_ENTRY entry)

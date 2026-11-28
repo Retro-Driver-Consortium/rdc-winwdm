@@ -249,11 +249,19 @@ static BOOLEAN runPin(AVS_OBJECT *pin)
     BOOLEAN ready;
     NTSTATUS status;
     KIRQL old = PASSIVE_LEVEL;
+#ifdef WK_AVSTREAM_TRACE
+    static volatile LONG tracePasses;
+    BOOLEAN trace = WK_ADD_FETCH(&tracePasses, 1) <= 128;
+#endif
     WkAvsLock(&pin->Filter->Control);
     WkAvsLock(&pin->Processing);
     dispatch = publicPin->Descriptor->Dispatch;
     flags = publicPin->Descriptor->Flags;
     ready = dispatch && dispatch->Process && eligibleState(pin) && WkAvsHasFrames(pin) && captureGate(pin);
+#ifdef WK_AVSTREAM_TRACE
+    if (trace) AVS_TRACE(("host: AVStream process pin %p state %u flags %08x ready %u\n",
+                          pin, (ULONG)publicPin->DeviceState, flags, (ULONG)ready));
+#endif
     if (ready) hold(pin);
     WkAvsUnlock(&pin->Filter->Control);
     if (!ready) {
@@ -267,6 +275,10 @@ static BOOLEAN runPin(AVS_OBJECT *pin)
     gateInput(&pin->Gate, 1);
     ready = NT_SUCCESS(status) && (status != STATUS_PENDING || (flags & KSPIN_FLAG_ASYNCHRONOUS_PROCESSING)) &&
             generation(pin) != before;
+#ifdef WK_AVSTREAM_TRACE
+    if (trace) AVS_TRACE(("host: AVStream process pin %p status %08x progress %u\n",
+                          pin, (ULONG)status, (ULONG)ready));
+#endif
     WkAvsUnlock(&pin->Processing);
     drop(pin);
     return ready;

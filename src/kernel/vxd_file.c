@@ -99,6 +99,13 @@ typedef struct {
 static volatile LONG workerState;
 static WK_FILE_REQUEST *queueHead, *queueTail;
 
+WK_FILE_WORKER_STATUS WkFileWorkerStatus(VOID)
+{
+    LONG state = workerState;
+    if (state == WORKER_RUNNING) return WK_FILE_WORKER_READY;
+    return state == WORKER_NONE ? WK_FILE_WORKER_ABSENT : WK_FILE_WORKER_PENDING;
+}
+
 /* IoBuild*Request's AllocationFlags bit (vxd_hio.c): IoFreeIrp frees the
  * IRP's system buffer and MDLs. */
 #define WK_IRP_BUILT 0x40
@@ -146,7 +153,10 @@ static WK_FILE_REQUEST *takeRequest(VOID)
 static VOID serve(VOID)
 {
     WK_FILE_REQUEST *request;
-    workerState = WORKER_RUNNING;
+    if (workerState != WORKER_RUNNING) {
+        workerState = WORKER_RUNNING;
+        WkPnpFileWorkerChanged();
+    }
     while ((request = takeRequest()) != NULL) {
         if (request->Kind == REQUEST_END_WRITE) {
             WK_FILE_CALL size;
@@ -205,6 +215,7 @@ VOID WkFileWorkerFailed(VOID)
 {
     WK_FILE_REQUEST *request;
     workerState = WORKER_NONE;
+    WkPnpFileWorkerChanged();
     WkPlatDebug("WINWDM: the file worker was not made; hosted drivers' files of the system's are refused\r\n");
     while ((request = takeRequest()) != NULL) {
         if (request->Kind == REQUEST_CLOSE) {
