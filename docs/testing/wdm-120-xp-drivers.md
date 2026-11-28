@@ -120,7 +120,7 @@ The Me USB-only leg used the branch's unaltered VxD. It also logged
 the option. The mark was 1 at the later probe's `Device_Init` and
 absent at `Kernel32_Initialized`. The two XP images still returned -9,
 and the static query still accepted 1.05 as its highest tested minor.
-The lookup image remained unavailable. The installed library imports from `ntoskrnl.exe` and `hal.dll`.
+The lookup image remained unavailable. The installed image has the `ntoskrnl.exe` and `hal.dll` descriptors and an extra `HAL.dll` descriptor, detailed below.
 The original loader service returns an undefined DLL error without
 the module name
 (`inc/win_me/vxdldr.h` from the XP DDK, SHA-256
@@ -270,8 +270,8 @@ when the supplement's names are available to a boot devnode.
 On each system the mark was set at that probe and absent at
 `Kernel32_Initialized`. Static and lookup queries agreed on 1.00
 on both Windows 98 editions and 1.05 on Me. The six question 502
-names were still refused with -9. The separate remove-lock probe
-bound on First Edition and was refused on Second Edition and Me.
+names were still refused with -9. The separate
+`IoReleaseRemoveLockAndWaitEx` probe bound on First Edition and was refused on Second Edition and Me.
 
 The corrected library does not supply the data import
 `NTOSKRNL.EXE!MmHighestUserAddress` or the class-library import
@@ -332,6 +332,78 @@ address `0xC150FEC4`; the first bytes at that address were
 identified. There is no XP audio start or function reading
 from those boots. The separate Me PE and level readings above
 completed with the same supplement build.
+
+### Data import and class spelling
+
+The data-export build (design record 0041, section 4.8) has
+`WKW120.SYS` SHA-256
+`8273a22d3092cbacf64cbf35cc04c2950292a0b659827e7ffbb82df36b6ed8c`
+and `WKW120.VXD` SHA-256
+`6442dc28d1ba2238ac83953806671ba1f4e2fcb5b1ccb8bd6baa4213f923bd63`.
+A single cold start on each of 98 First Edition, Second Edition
+and Me bound an x86 imported data cell and dereferenced it before
+CONFIGMG. The value was `0x7FFFFFFF` on all three. The Win32
+`GetSystemInfo` maximum application address was the same on
+each guest. Without the supplement the data import was refused.
+The six question 502 imports were still refused at this stage on
+all three. The First and Second Edition static and lookup probes
+still agreed on 1.00. The Me audio boot fault occurred before the
+late level probes.
+
+The linked-image check accepted a resident data cell with the
+expected value and refused copies whose export RVA pointed to code
+or a forwarder, or whose cell contained the wrong value.
+The registration host test kept the native name when present and
+registered the address of the cell when absent.
+
+On a single Second Edition USB cold restart the early probe mapped
+the installed `USBD.SYS`, whose decorated export was present.
+With its address temporarily registered as an additional
+`usbd.sys` name, both single-import spellings and the complete XP
+USBSTOR image mapped with result 0 before CONFIGMG. The probe
+removed the table and released its reference. With native USBD
+loaded later, the decorated import again mapped and the
+undecorated import and complete XP image were refused with -9.
+This is a PE map reading. It does not call DriverEntry.
+
+The Second Edition audio fixture initially returned error 2 in
+both installation calls even with source media sections and the
+driver beside the INF. Staging the INF in the Windows INF
+directory as well let the native hardware wizard discover it.
+On that single retry it requested a restart, and the fixture's
+subsequent class-installer call returned success. The node showed
+problem 2 before the last requested restart. The last boot gave
+a system message before the desktop report. The installation now
+gets past error 2, with XP audio start and function still owed.
+
+On First Edition a Pentium configuration with a 100 MHz TSC
+setting and paced emulation reached the desktop on both boots.
+A preceding configuration had stopped initializing NDIS on the
+restart. The paced leg still found neither target in its device
+scan. The base has no loose `PCI.VXD` or `PCIMP.PCI` in the
+system folder and the scan printed no PCI children. The next
+fixture adds the matching edition's PCI enumerator and starts
+with the native class files staged only where absent.
+
+### Me fault caller
+
+A further Me audio cold restart, with the data-export build,
+logged exception 06 at `0028:C1510FB4`. The last executed
+blocks were `0xC180E09B`, `0xC1510FB0` and `0xC1510FB2`.
+Two sequences of instruction bytes around the last caller match
+the Me media `PCI.VXD` at file offsets `0xDF2E` and
+`0xDE5D`, with the same address-to-file displacement.
+The file SHA-256 is
+`5fcb833b90693617fc8003e3d84e48e7b24058cd579096a43e28effeae61cb58`.
+The block at `0xC180E09B` is the PCI routine's register-pop,
+`leave` and `ret` epilogue at file offset `0xDF7B`.
+It returned to `0xC1510FB0`, which held data, and execution
+reached four `FF` bytes at `0xC1510FB4`. The debug log puts
+`WINWDM.386` code at `0xC006D488` through `0xC0091948`.
+The branch's supplement map places `ExFreePoolWithTag` at RVA
+`0x6C34`. The opcode and surrounding instruction bytes identify
+the native PCI epilogue as the caller. They do not establish what
+put the data address in its return slot.
 
 The status below is for the unchanged XP driver images. The
 level refers to the OS's WDM query. "Class libraries" means a
