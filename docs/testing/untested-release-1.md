@@ -32,4 +32,6 @@ These readings stay in release 2. Roadmap questions 246 and 304 cover the experi
 
 ### NDIS
 
+- Task 6.10-R's full Windows 95 OSR2 shutdown trace and the shutdown traces for WINWDM-hosted devnodes on Windows 98 First and Second Edition and Me are owed ([NDIS final round readings](ndis-final-round-readings.md#readings-owed-for-610-r)).
+- Task 6.10-R's Windows 98 Second Edition loader gate, Second Edition and Me traffic, First Edition major-5 registration, and Windows 2000 RTM loader stub readings are owed ([NDIS final round readings](ndis-final-round-readings.md#readings-owed-for-610-r)).
 - [NDIS final-round readings](ndis-final-round-readings.md) records the NDIS host, translators and hosted CDC-ECM traffic on Windows 95 OSR2 and Windows NT 3.1, 3.51 and 4.0 (tasks 6.2-R, 6.3-R, 6.4-R and 6.7). On Windows 95 OSR2, both runs lost one reply in the initial 8,000-byte ping set. The first run failed the adapter-return check and the second saw the adapter return, then stalled after replugging before the post-replug traffic check. Adapter return and post-replug traffic are still owed under task 6.7. Windows NT 3.50 and Windows 95 retail readings are still owed in the [release 1 readings](release-1-readings.md).
