@@ -23,6 +23,13 @@ HOSTCTL boot
 
 `install` copies the host and the driver to `System32\Drivers`, creates the demand-start `WDMHOST` service, records the driver with the PCI hardware IDs of its INF and imports the INF's `HKR` settings (the install section's `AddReg`, its `.HW` section and the `AddReg` of every `AddInterface` line, preferring `.NTX86` and `.NT` sections). The host copies them to the device's driver and hardware keys and to its interfaces when it starts the device, so `IoOpenDeviceRegistryKey`, `PcNewRegistryKey` and interface names such as `FriendlyName` see the INF values. `/quirks N` sets the per-driver `PortQuirks` value (1 logs port writes, 2 writes bytes and words as read-modify-write DWORDs for QEMU's ES1370, 4 logs reads). `boot` changes the service to system start (`boot auto`: started by the Service Control Manager). `list` shows the registered interfaces, `play` and `record` render a test tone through or capture from the first PCM pin of the `Wave` filter, `kstest` exercises the KS clock, events, allocator and cancellation, and `log` prints the host's diagnostic log.
 
+Use system start (`Start=1`, set by `HOSTCTL boot`) for drivers stored on disk.
+Boot start (`Start=0`) needs a boot image provider. If the provider is absent
+at startup, WDMHOST logs `WDMHOST Start=0 needs a boot image provider; use Start=1`
+and skips the initial hosted loads, leaving controllers available to native
+drivers. A kernel driver can still request the later load described in
+[the boot provider documentation](wdmhost-keys.md#the-systems-start).
+
 `host register` installs the host alone, without a hosted driver: it makes the demand-start `WDMHOST` service or finds one of the name already there, and copies `WDMHOST.SYS` into `System32\Drivers` only when it made it, exiting 0 when it made the service, 1 when a service of the name is already there and is left, image and all, as found, and 2 when the copy or the manager failed. `host unregister` stops the host if it can, deletes the service and deletes `System32\Drivers\WDMHOST.SYS` (at the next reboot when it is in use), and refuses with a nonzero exit when the service or the image cannot be removed. The Explorer installer runs the two, marking in its Add/Remove Programs entry a service it made, so that only that service is removed with the kit.
 
 ### WinMM programs: WDMWAVE.DLL

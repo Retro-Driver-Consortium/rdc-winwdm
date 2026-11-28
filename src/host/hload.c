@@ -364,6 +364,22 @@ PVOID WhSystemRoutine(const char *name)
     return p;
 }
 
+static NTSTATUS openBootProvider(PFILE_OBJECT *fileObject, PDEVICE_OBJECT *provider)
+{
+    UNICODE_STRING name;
+    RtlInitUnicodeString(&name, WK_BOOT_PROVIDER_NAME);
+    return IoGetDeviceObjectPointer(&name, FILE_READ_ATTRIBUTES, fileObject, provider);
+}
+
+int WhBootProviderPresent(void)
+{
+    PFILE_OBJECT fileObject;
+    PDEVICE_OBJECT provider;
+    if (!NT_SUCCESS(openBootProvider(&fileObject, &provider))) return 0;
+    ObDereferenceObject(fileObject);
+    return 1;
+}
+
 /* A file that does not open, asked of a boot provider by its base name
  * (design record 0035, section 2): a driver that holds whole image files in
  * memory for a start at which no file opens. PASSIVE_LEVEL, no lock held.
@@ -371,7 +387,6 @@ PVOID WhSystemRoutine(const char *name)
  * a failure, which the caller replaces with the file's own. */
 static NTSTATUS bootImage(PCUNICODE_STRING path, PVOID *data, ULONG *size)
 {
-    UNICODE_STRING name;
     PFILE_OBJECT fileObject;
     PDEVICE_OBJECT provider;
     WK_BOOT_IMAGE request;
@@ -384,8 +399,7 @@ static NTSTATUS bootImage(PCUNICODE_STRING path, PVOID *data, ULONG *size)
         return STATUS_OBJECT_NAME_INVALID;
     request.Base = NULL;
     request.Size = 0;
-    RtlInitUnicodeString(&name, WK_BOOT_PROVIDER_NAME);
-    status = IoGetDeviceObjectPointer(&name, FILE_READ_ATTRIBUTES, &fileObject, &provider);
+    status = openBootProvider(&fileObject, &provider);
     if (!NT_SUCCESS(status)) return status;
     KeInitializeEvent(&done, NotificationEvent, FALSE);
     irp = IoBuildDeviceIoControlRequest(WK_BOOT_IOCTL_IMAGE, provider, &request, sizeof(request), NULL, 0, TRUE, &done, &io);

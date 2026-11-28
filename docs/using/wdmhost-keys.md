@@ -60,7 +60,11 @@ A driver that reads settings from `Services\<NAME>` itself (with `RTL_REGISTRY_S
 
 ## The system's start
 
-For a system that starts from a disk behind a hosted driver, or that text-mode Setup installs from a driver disk (design record 0035). At such a start no file can be read, so the host takes each hosted image it cannot open as a file from a boot provider, a kernel driver of the installer's that holds the files in memory and answers on `\Device\WdmHostImages`; with no provider the host reads files as always.
+For a system that starts from a disk behind a hosted driver, or that text-mode Setup installs from a driver disk (design record 0035). At such a start no file can be read, so the host takes each hosted image it cannot open as a file from a boot provider, a kernel driver of the installer's that holds the files in memory and answers on `\Device\WdmHostImages`. If `Start` is 0
+and the provider is unavailable, the host logs the configuration error and
+skips its initial hosted loads. A kernel driver can still issue
+`WK_BOOT_IOCTL_HOST` after the system volume is available. Disk-backed
+installations normally use `Start=1` (`HOSTCTL boot`).
 
 | Value | Type | Who writes it | What it does |
 |---|---|---|---|

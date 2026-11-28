@@ -567,6 +567,13 @@ static __inline int WhBootName(const unsigned short *path, unsigned long chars, 
     return 1;
 }
 
+/* Only boot-start hosting needs a provider before the volume is mounted
+ * (design record 0035, section 5). Do not probe for other start types. */
+static __inline int WhBootStartAllowed(unsigned long start, int (*providerPresent)(void))
+{
+    return start != 0 || providerPresent();
+}
+
 /* Whether the host's wait for its tree has ended (design record 0035,
  * section 4): quietMs or waitMs 0 is no wait; else it ends once quietMs have passed
  * since the last change (a node made, or enumeration pending, as last
