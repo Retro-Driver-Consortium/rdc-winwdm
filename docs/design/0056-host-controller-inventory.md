@@ -198,9 +198,14 @@ a pending class IRP gets a 100 ms completion wait. On timeout the worker
 requests cancellation and omits that ordinal. The nonpaged request,
 IRP and referenced file remain owned until completion and the worker
 have both released them. Later scans skip an ordinal with an outstanding
-request. The scan stays busy until the worker finishes. Opens, dispatch
-and cancel routines can themselves block. The Windows 2000 DDK's
-ntddk.h declares IoAllocateIrp, IoSetCompletionRoutine, IoCancelIrp
+request. The scan stays busy until the worker finishes. Per-disk
+opens and the closing file dereference have no deadline, and dispatch
+and cancellation can themselves block. A stalled disk stack can hold
+one critical worker that NT also uses for cache-manager work and leave
+v2 scans returning STATUS_DEVICE_BUSY for the rest of the boot. The
+one-scan gate limits this exposure to one worker. PnP work is queued
+separately. The Windows 2000 DDK's ntddk.h declares IoAllocateIrp,
+IoSetCompletionRoutine, IoCancelIrp
 and ExQueueWorkItem. Query only the native Disk or ScsiDisk base object
 with the exact canonical
 name, no verify-volume flag and no attached filter. The software open
@@ -219,7 +224,8 @@ object may retain its former address. The join uses this boot's
 current observations. A creation origin establishes controller ownership
 only for the known dedicated `rdcuas.sys` provider. The image name is
 the hosted loader's normalized basename and its START_DEVICE creation
-must be observed. A port that publishes shared units uses only the
+must be observed. A provider using a different image basename cannot
+use the dedicated join. A port that publishes shared units uses only the
 per-unit join even if it has a creation origin. A disk row supplies
 no persistent media identity. The class device may not exist for a unit
 that arrived after the legacy
@@ -233,9 +239,13 @@ with the class disk's own observations, including gaps, two LUNs,
 shared ports, port reuse, and arrival/removal. Record any class
 driver that refuses or forwards the address query. Task 4.10-R checks
 that the FILE_READ_ATTRIBUTES open of Partition0 mounts no file system
-and reads no media, that the class driver itself answers GET_ADDRESS on
-NT 3.1, 3.50 and 3.51, and that ordinal gaps do not hide later disks
-within the scan limit.
+and reads no media, and that ordinal gaps do not hide later disks
+within the scan limit. With the storage registration service present
+and a nonzero ScsiPortN, check that the stock NT 3.1, 3.50, 3.51 and
+4.0 class drivers answer IOCTL_SCSI_GET_ADDRESS themselves, returning
+the correct port, path, target and LUN without forwarding the request
+to the shared port. Check that the shared disks still enumerate,
+mount and receive late drive letters.
 
 ### Version 2 questions and answers
 
@@ -267,8 +277,9 @@ WDMHOST finds the node by its live function attachment captured from
 AddDevice and verifies that the same driver owns the recorded port.
 The update uses the tree lock alone and makes no calls into the provider.
 The provider makes the call within its slot lifetime. WDMHOST clears
-records on port deletion and stack removal. The table is capped at 256
-registrations. A registered slot describes the current function under the
-class ordinal. A subsequent device using that slot can have different
+records on port deletion and stack removal. Host checks exercise caller
+identity, duplicate and conflicting units, capacity, withdrawal and
+both removal paths. The table is capped at 256 registrations.
+A registered slot describes the current function under the class ordinal. A subsequent device using that slot can have different
 media. Ineligible and conflicting associations produce no disk row. Shared slot addresses come from the class's cached inquiry address.
 A request forwarded to the shared port has no unit address of its own.

@@ -64,10 +64,15 @@ passed.
 The shared-port join test passed in the WSL build and with
 AddressSanitizer and UndefinedBehaviorSanitizer. It exercises two
 registered functions on one port below different controllers, distinct
-path, target and LUN fields,
-a shared port created during a function's start, absent registrations,
-conflicting registrations and port numbers, and a registration change
-between snapshots.
+path, target and LUN fields, suppression of a supplied creation origin
+when the port is marked shared, absent registrations, conflicting
+registrations and port numbers, and a registration change between
+snapshots. The test supplies the shared flag directly.
+
+The registration helper checks a missing attachment, a wrong function
+device and a wrong owning driver. It also covers shared-port marking,
+duplicate and conflicting claims, a full table, withdrawal, clearing
+units on port retirement and clearing units on final node removal.
 
 Task 4.10-R covers the native Disk and ScsiDisk classes on the target
 NT kernels. Compare the whole-disk name and address with each D row.
