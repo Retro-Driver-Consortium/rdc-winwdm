@@ -60,13 +60,20 @@ and JWlink, and HOSTCTL and the setup programs used Open Watcom 2.
   unlock and free, and single outer IRP completion. It also checked that
   a refused semaphore signal leaves the registration valid for a later
   signal and cleanup.
-- The AVStream stub fixture passed 107 checks including native versus
+- The 2000 AVStream stub fixture passed 106 checks, including native and
   private group selection, incomplete groups and ordinals, Safe Mode, WDM
-  opt-in, mapping ownership and unload across services. The WDM stub's 83
-  checks also passed. The VxD core passed 69 checks. Its adapter passed 64,
-  including private bridge collision, unknown detection, registration
-  rollback, detector leases and decorated USBD fallback. HOSTCTL exercised
-  selection and release of the KS/USBD stub and the uninstaller's in-use scan.
+  opt-in, and mapping ownership and unload across services. The WDM stub's
+  83 checks also passed.
+- The 98-family AVStream stub fixture passed 110 checks with a simulated
+  VXDLDR bridge. It exercised native group binding, a complete private retry
+  after confirmed absence, and refusal without retry on indeterminate
+  detection. It checked that failed entry releases acquired detector leases
+  and that each service keeps its own mapping and leases through its target's
+  unload callback.
+- The VxD core passed 69 checks. Its adapter passed 64, including private
+  bridge collision, unknown detection, registration rollback, detector leases
+  and decorated USBD fallback. HOSTCTL exercised selection, reporting and
+  release of the KS/USBD stub and the uninstaller's in-use scan.
 - `make imports` passed for 46 images and `make imports-package` for 24,
   including the 2000 stub across all four catalogs and the 98-family probe
   across its three catalogs. `make nsis-check` checked the files packed by
@@ -92,8 +99,10 @@ The 98-family setup leaves all devnodes on their current loaders. For the
 qualification reading, a test INF must direct the chosen test devnode's
 `*NTKERN` loader to `WKW1209.SYS` and supply the original tester image's
 basename as `Parameters\WkW120Image` (REG_SZ) under the path NTKERN passes
-at entry. The probe requires that path and reads the target from the system
-drivers folder. The reading needs to confirm those contracts along with
+at entry. Confirm in a guest that NTKERN accepts the stub's
+`\SystemRoot\System32\Drivers\<name>` path for the target image installed
+under Windows 9x's `SYSTEM` directory, and that the stub can read
+`WkW120Image` from the registry path supplied at entry. Also confirm
 VXDLDR address lookup from DriverEntry, native AddDevice attachment, and
 release of the detector handles and the mapping after removal and unload.
 Use the probe's bind, DriverEntry and unload messages and record the

@@ -94,6 +94,9 @@ CHECK_TESTS += build/wkw120stub_test
 build/wkw120stub_test: qa/wkw120stub_test.c qa/wkw120stub_host.h w120/wkw120stub.c kernel/pebind.h kernel/wkw120ask.h include/wkvercap.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWKW120_TEST qa/wkw120stub_test.c -o $@
 
-CHECK_TESTS += build/avstream_stub_test
-build/avstream_stub_test: qa/wkw120stub_test.c qa/wkw120stub_host.h w120/wkw120stub.c kernel/pebind.h kernel/wkw120ask.h include/wkvercap.h | build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWKW120_TEST -DWKW120_AVS $< -o $@
+# The AVStream bindings over fake 2000 and 98-family resolvers (record 0050).
+CHECK_TESTS += build/avstream_stub_test build/avstream_stub9x_test
+build/avstream_stub9x_test: AVS_STUB_DEFINES = -DWKW120_9X
+build/avstream_stub9x_test: kernel/wkavs9x.h kernel/wkcc.h
+build/avstream_stub_test build/avstream_stub9x_test: qa/wkw120stub_test.c qa/wkw120stub_host.h w120/wkw120stub.c kernel/pebind.h kernel/wkw120ask.h include/wkvercap.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWKW120_TEST -DWKW120_AVS $(AVS_STUB_DEFINES) qa/wkw120stub_test.c -o $@

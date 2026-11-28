@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Questions 554 to 559 take the recommended options under the maintainers' standing overnight instruction, on the drafting agent's recommendation, for the maintainers to confirm (section 8).
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record and its step 6 implementation as of commit `17e23da`, with the findings addressed. The guest readings (section 7) remain open. Questions 554 to 559 take the recommended options under the maintainers' standing overnight instruction, for the maintainers to confirm (section 8).
 
 **Roadmap:** tasks 5.5 and 5.5-R, release 1.
 

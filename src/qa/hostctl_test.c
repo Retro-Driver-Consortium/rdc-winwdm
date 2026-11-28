@@ -1147,6 +1147,7 @@ static void wdm120Adoption(void)
         strcpy(a.stub, DRIVERS "\\WKW120A.SYS");
         CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 1);
         CHECK(!strcmp((char *)a.values[0].data, "System32\\Drivers\\WKW120A.SYS"));
+        CHECK(!strcmp(why, "adopted through WKW120A.SYS; original ImagePath saved"));
         CHECK(HcWdm120(&wdmOps, DRIVERS, 1, &why) == 1);
         CHECK(!strcmp((char *)a.values[0].data, "System32\\Drivers\\vendor.sys"));
         wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);

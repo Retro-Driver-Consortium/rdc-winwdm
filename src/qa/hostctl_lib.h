@@ -432,8 +432,8 @@ static int HcAdoptCore(const HcAdoption *ops, const HcAdopt *d, const char *driv
 {
     HcValue before[3], after[3]; /* ImagePath, saved ImagePath, image name */
     HcValue start, other[2];
-    int order[3], i, n = 0, usb = 0, rollback = 1;
-    const char *name, *stub, *avsStub = "WKW120A.SYS";
+    int order[3], i, n = 0, usb, rollback = 1;
+    const char *name, *stub = NULL, *avsStub = "WKW120A.SYS";
     char path[HC_PATH_CAP], module[HC_IMPORT_CAP];
     *why = "cannot read service values";
     memset(before, 0, sizeof(before));
@@ -533,7 +533,7 @@ static int HcAdoptCore(const HcAdoption *ops, const HcAdopt *d, const char *driv
     if (n == 3) {
         if (release) *why = "released; original ImagePath restored";
         else {
-            hcWhy2("adopted through ", usb ? d->stubU : d->stubL);
+            hcWhy2("adopted through ", stub);
             strcat(hcWhy, "; original ImagePath saved");
             *why = hcWhy;
         }
