@@ -48,7 +48,7 @@ So the CRLF line endings changed no output built here.
 
 ## 4. The tracked driver host files refreshed
 
-`bin/HOST/WDMHOST.SYS`, `HOSTCTL.EXE` and `WDMWAVE.DLL` as placed differ from a build of the current sources (section 2 compares the import build's `WDMHOST.SYS` and `HOSTCTL.EXE` with the placed files): a reading of the placed `HOSTCTL.EXE` answers `unknown command tree`, a command `src/qa/hostctl.c` handles. They were rebuilt from `dev` at `9d06ab2` with the tools and the command of section 1 (`build/WDMHOST.SYS`, `build/HOSTCTL.EXE`, `build/WDMWAVE.DLL`, `build/WAVETEST.EXE`) and the three replaced. Single build.
+`bin/HOST/WDMHOST.SYS`, `HOSTCTL.EXE` and `WDMWAVE.DLL` as placed differ from a build of the current sources (section 2 compares the import build's `WDMHOST.SYS` and `HOSTCTL.EXE` with the placed files): a reading of the placed `HOSTCTL.EXE` answers `unknown command tree`, a command `src/qa/hostctl.c` handles. They were rebuilt from `dev` at `9d06ab2` with the command of section 1 (`build/WDMHOST.SYS`, `build/HOSTCTL.EXE`, `build/WDMWAVE.DLL`, `build/WAVETEST.EXE`) and the three replaced. Section 5 reconciles the recorded toolchain with the linker version in the refreshed host image. Single build.
 
 | File | Size | SHA-256 |
 |---|---|---|
@@ -61,7 +61,7 @@ The rebuilt `WAVETEST.EXE` has the same size and differs from the placed file in
 
 ## 5. The binutils: 2.45.90
 
-The maintainers decided that rdc-winwdm's MinGW-w64 builds use the distribution's `binutils-mingw-w64-i686` 2.45.90.20260125-1ubuntu1+13.3 (SHA-256 of the `.deb` `f80c4b88b182bcbe94ea1e0d5f2e172f85f9fc280d47d04077349c67bf901a58`, `pool/universe/b/binutils-mingw-w64/` of the Ubuntu 26.04 archive), installed on the build host: it is the recorded binutils from here on, in place of section 1's table row. Section 1's GCC driver, unpacked outside `/usr`, calls the assembler and the linker by the absolute paths it was built with, `/usr/bin/i686-w64-mingw32-as` and `/usr/bin/i686-w64-mingw32-ld` (`i686-w64-mingw32-gcc-win32 -print-prog-name=ld`), which are this package's (`-Wa,--version` and `-Wl,--version` answer 2.45.90.20260125); the Makefile's other binutils come from `CROSS`, given as `CROSS=/usr/bin/i686-w64-mingw32-` so that they are the same package's. The earlier recorded version was 2.41.90.20240122-1ubuntu1+11.4, used by sections 2 and 4. `bin/`'s MinGW-w64 images were built with that earlier version and are not expected to match a build with 2.45.90 byte for byte (section 7 gives the sizes).
+The maintainers decided that rdc-winwdm's MinGW-w64 builds use the distribution's `binutils-mingw-w64-i686` 2.45.90.20260125-1ubuntu1+13.3 (SHA-256 of the `.deb` `f80c4b88b182bcbe94ea1e0d5f2e172f85f9fc280d47d04077349c67bf901a58`, `pool/universe/b/binutils-mingw-w64/` of the Ubuntu 26.04 archive), installed on the build host: it is the recorded binutils from here on, in place of section 1's table row. Section 1's GCC driver, unpacked outside `/usr`, calls the assembler and the linker by the absolute paths it was built with, `/usr/bin/i686-w64-mingw32-as` and `/usr/bin/i686-w64-mingw32-ld` (`i686-w64-mingw32-gcc-win32 -print-prog-name=ld`), which are this package's (`-Wa,--version` and `-Wl,--version` answer 2.45.90.20260125); the Makefile's other binutils come from `CROSS`, given as `CROSS=/usr/bin/i686-w64-mingw32-` so that they are the same package's. The earlier recorded version was 2.41.90.20240122-1ubuntu1+11.4, used for the exact matches in section 2. The placed `WDMHOST.SYS` at `82aa76b` reports PE linker 2.41. The refreshed `WDMHOST.SYS` at `1cd3d6e` (249856 bytes, section 4) reports PE linker 2.45, as does the WSL rebuild in section 12.3. This is consistent with section 1's GCC invoking the installed 2.45.90 linker by absolute path during the refresh. The original refresh did not record a separate assembler version or command trace, so use of the matching installed assembler is inferred from the same GCC lookup. The placed MinGW-w64 images can differ from builds with 2.45.90 (section 7 gives the sizes).
 
 ## 6. NSIS 3.11 from source
 
@@ -163,14 +163,46 @@ Single builds from fresh `git archive` exports of `82aa76b` (31 placed entries) 
 
 ### 12.1 Build method and tools
 
-On Windows, the historical `src/Makefile` recipes ran directly from Python. Open Watcom built `HOSTCTL.EXE`, `WAVETEST.EXE`, `KITCHK.EXE` and `WDMWAVE.DLL`. The original `installer/build_gui.py` compiled, linked and applied resources to both GUI editions. For this pass a Python wrapper deferred missing SYS and VMM copies while leaving the tool commands intact. The INF was generated from `installer/QEMUAUD.INF` by converting LF to CRLF as in the Makefile.
+On Windows, Python ran the historical `src/Makefile` recipes directly. Run the following from the exported `src` directory. Set `WATCOM` to the Open Watcom kit, prepend its `binnt64` directory to `PATH`, set `INCLUDE` to the kit's `h/nt` and `h` directories (separated by a semicolon), and create `build` if absent.
+
+```text
+wcc386 -zq -bt=nt -3r -fo=build/hostctl.obj qa/hostctl.c
+wlink system nt option quiet runtime console=3.10 name build/HOSTCTL.EXE file build/hostctl.obj library advapi32
+wcc386 -zq -bt=nt -3r -fo=build/wave_client.obj qa/wave_client.c
+wlink system nt option quiet runtime console=3.10 name build/WAVETEST.EXE file build/wave_client.obj library winmm
+wcc386 -zq -bt=nt -3r -i=include -fo=build/guest_check.obj qa/guest_check.c
+wlink system nt_win option quiet runtime windows=3.10 name build/KITCHK.EXE file build/guest_check.obj
+wcc386 -zq -bt=nt -3r -bd -ox -wx -we -fo=build/wdmwave.obj mmdrv/wdmwave.c
+wlink @mmdrv/wdmwave.lnk name build/WDMWAVE.DLL file build/wdmwave.obj
+python installer/pe_checksum.py build/WDMWAVE.DLL
+```
+
+On the `82aa76b` export, save the following as `gui_only.py` in a scratch directory and run `python <path-to-gui_only.py>` from the exported `src` directory. It lets the original `installer/build_gui.py` compile, link and apply resources to both GUI editions by deferring copies of missing SYS and VMM images. Present files are copied normally.
+
+```python
+import runpy
+import shutil
+from pathlib import Path
+
+copy2 = shutil.copy2
+def copy_built_image(src, dst):
+    if Path(src).is_file():
+        return copy2(src, dst)
+    print("Deferred missing driver:", Path(src).name)
+shutil.copy2 = copy_built_image
+runpy.run_path("installer/build_gui.py", run_name="__main__")
+```
+
+Write `build/FEAUDIO/QEMUAUD.INF` from `installer/QEMUAUD.INF` by converting LF to CRLF, as in the Makefile. The table below uses the Windows builds of the INF, three standalone EXEs, six GUI EXEs and refreshed `HOSTCTL.EXE`.
 
 | Tool | Version | Source and executable |
 |---|---|---|
-| Git for Windows | 2.54.0.windows.1 | Scoop Git distribution, `git.exe` |
-| CPython for Windows | 3.14.4 | Scoop Python distribution, `python.exe` |
+| Git for Windows | 2.54.0.windows.1 | Scoop Git package using Git for Windows `PortableGit-2.54.0-64-bit.7z.exe`, `git.exe` |
+| CPython for Windows | 3.14.4 | Scoop Python package using Python.org `python-3.14.4-amd64.exe`, `python.exe` |
 | Open Watcom for Windows x64 | 2.0 beta | Windows installation from [Open Watcom](https://github.com/open-watcom/open-watcom-v2), `binnt64/wcc.exe`, `wcc386.exe`, `wlink.exe` and `wrc.exe` (binary hashes below) |
-| 7-Zip for Windows x64 | 26.01 | Installed 7-Zip distribution, `7z.exe`, used for this comparison's NSIS and FAT12 readback |
+| 7-Zip for Windows x64 | 26.00 and 26.01 | Installed 7-Zip distribution and Scoop 7-Zip package, respectively. Used for readback only. |
+
+The Windows version recheck gave `git version 2.54.0.windows.1` from `git --version` and `Python 3.14.4` from `python --version`. The reference extraction script selects the installed 7-Zip executable. Its `7z i` reports 26.00 (x64), SHA-256 `4a41aa37786c7eae7451e81c2c97458d5d1ae5a3a8154637a0d5f77adc05e619`. The executable on `PATH` reports 26.01 (x64), SHA-256 `2bff20bd679d45166b8c2d039044a4ca16189e6d69ff9c82345b4c1306986ec4`. A readback with each executable using `7z x -aot` matched the retained names and bytes of all 21 NSIS members and all 24 FAT12 members in both the placed and rebuilt containers.
 
 | Open Watcom executable | SHA-256 |
 |---|---|
@@ -196,13 +228,13 @@ For packaging, the script built the Watcom host clients, staged the rebuilt NT a
 | NSIS | 3.11, the source build and data tree of section 6. `makensis` SHA-256 `e1ec758bf6c81f87aee0d26eb740bae7e7c413b23cfdfdd15fbc08fd83a5b2e0` |
 | GNU mtools | 4.0.49, the WSL installation (`mformat -V`) |
 
-The version log covers both MinGW targets. The build commands used the i686 tools, and GCC resolved `as` and `ld` to the installed i686 binutils. The run used WSL's Python 3, Bash and core utilities. Their exact versions were outside the capture in `versions.txt`. The build script, command log and version log have SHA-256 `afd9f029b91bcb70a48d98e252df882c221c6feeb5ed9eaaf1fdb3e30ada7e9e`, `056191e4245ba8db7ee4a4a36b5ab09891fd0862907d087639df99b2dfd35c49` and `00a5c32837f27e9a656da5adf5ed384fb647c934e92ad3d362d01c6b0e5718db`, respectively.
+The version log covers both MinGW targets. The build commands used the i686 tools, and GCC resolved `as` and `ld` to the installed i686 binutils. The run used Ubuntu's Python 3, Bash, `sh` and GNU coreutils. Their exact versions were outside the capture in `versions.txt` and the build environment could not be queried for this record update. Bash and coreutils run commands, copy and stage inputs, and hash outputs. These steps do not generate the linked payload bytes, though staging times can feed media metadata. Python runs the checked-in GUI build driver and PE checksum script. Those scripts supply the tool commands and checksum calculation, so the Python version remains a provenance gap even where the observed result is accounted for. The build script, command log and version log have SHA-256 `afd9f029b91bcb70a48d98e252df882c221c6feeb5ed9eaaf1fdb3e30ada7e9e`, `056191e4245ba8db7ee4a4a36b5ab09891fd0862907d087639df99b2dfd35c49` and `00a5c32837f27e9a656da5adf5ed384fb647c934e92ad3d362d01c6b0e5718db`, respectively.
 
 ### 12.2 Comparison of all 34 entries
 
 Matched the exported reference byte counts and SHA-256 hashes to [the release manifest](../../releases/1.1-pre.md) for all 34 entries. Then compared whole files, using the WSL outputs where published and the Windows outputs for the other entries. The table gives the raw rebuild hashes. For PE images the comparison zeroed the COFF link stamp and the export, resource-directory and debug-directory stamps where present. For populated, valid PE checksums it recomputed the checksum after zeroing the stamps, which removes changes derived from those stamps while preserving checksum validation. For the NSIS installer it also verified the trailing CRC-32 over bytes from offset 512 through the end of the payload and recomputed that CRC after normalisation. For archives it zeroed the ar member dates and the COFF timestamps inside the ordinary object members. The Win16 NE files have no link timestamp field and their NE checksum words are already zero. The VMM images are LE. Paths, headers apart from the stamp and derived checksum fields, and code and data were compared as built.
 
-| Placed file at `82aa76b` | Build | Bytes | Rebuilt SHA-256 | Result |
+| Placed file at `82aa76b` | Build | Built bytes | Rebuilt SHA-256 | Result |
 |---|---|---:|---|---|
 | `AUDIO/KS.SYS` | WSL | 58974 | `5cf540dadc761e8d30c3ab00ea7657382e81d37f2544d4a80ee6b77c80f562dd` | Toolchain, embedded CRT paths and payload |
 | `AUDIO/PORTCLS.SYS` | WSL | 69892 | `26abe93e49470395e77f3e024a84fd3fd2358749bd7e8b8fa1d08aca37c5515c` | Toolchain, embedded CRT paths and payload |
@@ -236,7 +268,7 @@ Matched the exported reference byte counts and SHA-256 hashes to [the release ma
 | `libwinwdm-vmm.a` | WSL | 10022 | `26592f958ac1dafab2de263197ba9d151feb16a04bf5bc6c5f6bb73f1e098e48` | COFF member payloads |
 | `libwinwdm.a` | WSL | 12002 | `42301d5e03b202a3c6ed2014d4201d4ed6adab232f70d41204cb3ef38c6e7726` | Toolchain and COFF member payloads |
 
-| Refreshed file at `1cd3d6e` | Build | Bytes | Rebuilt SHA-256 | Result |
+| Refreshed file at `1cd3d6e` | Build | Built bytes | Rebuilt SHA-256 | Result |
 |---|---|---:|---|---|
 | `HOST/HOSTCTL.EXE` | Windows | 70656 | `a23b59a455b3a1e46053c63ec23be9b7ca0d12d350b8579f00f0f68c3c385bd5` | Timestamps only |
 | `HOST/WDMHOST.SYS` | WSL | 249856 | `dee07fa945ec3982e2f7711f5d51ec7897ee6b13ad4f16fcf5092a32b39fb9b2` | Linked payload |
@@ -256,12 +288,23 @@ The placed files account for **1 exact, 6 timestamps only and 24 other differenc
 - **`DESKTOP/SETUP.EXE`.** Compared all 21 extracted NSIS members with 7-Zip `x -aot`, renaming repeated destination names on extraction to retain each driver variant. Both installers embed the six NT and six VMM drivers of their respective builds. `HOSTCTL.EXE` and `WDMHOST.SYS` in the placed installer are 67,072 and 176,128 bytes, smaller than even the loose placed files (67,584 and 184,320 bytes). The embedded wave DLL changes from 35,840 to 36,352 bytes. Embedded `INFO.EXE`, `NTSVC.EXE` and `WAVETEST.EXE` vary only by stamps. The wizard bitmap matches. The two ANSI plugins, `nsDialogs.dll` and `System.dll`, differ from the section 6 builds. Before the compressed data, the two 98,304-byte stubs differ in the COFF stamp, the linker minor version and the write flag on the `.idata` section. After normalising the PE stamps and recomputing the installer CRC, the stub metadata and embedded payload differences remain.
 - **`WINWDM.IMA`.** Both 1,474,560-byte FAT12 images contain the same 24 named members. The rebuild's 23 executables match their staged WSL files byte for byte. Compared with the placed floppy, `README.TXT` matches, five executables differ only in stamps and 18 differ in payload or NE path and layout. Those differences come from the installer, drivers, wave DLL and Win16 programs above. The boot sector's formatter identifier changes from `MTOO4043` to `MTOO4049`, and the volume serial, directory timestamps and cluster allocation also differ. Free space is 113,664 bytes in the placed image and 34,304 in the rebuild.
 
-Task 0.7 remains open. The complete source build and manifest comparison are recorded. Closing the task still requires accounting for the refreshed host's linked payload, the placed wave DLL, the Win16 setup and uninstall segment differences, the placed VMM archive objects and the historical installer build inputs. The installer and floppy inherit those payload differences.
+Task 0.7 remains open. Its completion criterion is a recorded source build that reproduces all 34 manifest entries byte for byte, with each tool's version and source and a recorded comparison for every entry. Closing on explained differences would require a maintainer decision accepting the specific exceptions and evidence for every accepted difference. The removal of `bin/` was a separate decision under task 0.11.
+
+The INF matches exactly. Section 2 supplies exact builds of the ten placed SYS images and `libwinwdm.a` on the earlier toolchain. The eight timestamp-only entries are accounted for by the verified stamp and checksum normalisation in section 12.2 and still need matching bytes or acceptance of that normalisation. The `WIN3/INFO.EXE` path and layout difference is accounted for by the embedded link path. The six placed `WIN3/*.386` differences are accounted for by the earlier source without the PE loader. Those seven entries still need exact builds or acceptance of the recorded explanations.
+
+The following work is still open:
+
+- Identify the input that changed the refreshed `HOST/WDMHOST.SYS` linked sections and recover the inputs that produced the smaller placed `HOST/WDMWAVE.DLL`.
+- Recover the Watcom inputs for the placed Win16 setup and uninstall code and data and the link path and layout for all three Win16 programs. Recover the pre-loader source and build inputs needed for exact copies of the six placed VMM images.
+- Recover the build inputs for the placed `libwinwdm-vmm.a` COFF objects and archive index.
+- Reproduce the historical NSIS installer. Recover its distinct embedded host files and the inputs for the changed wave DLL and other bundled files, the two ANSI plugins, and the stub with the placed linker minor version and `.idata` write flag. The COFF timestamp, embedded timestamp-only differences and the derived installer CRC must also match or be covered by an accepted exception.
+- Reproduce the historical FAT12 image. Its members include the placed installer and the other differing payloads above. The rebuilt formatter writes `MTOO4049` where the placed boot sector carries `MTOO4043`. The volume serial and directory timestamps differ independently of member bytes, and the changed member sizes affect cluster allocation and free space. The historical format and copy inputs for those metadata and allocation differences still need to be recovered or the differences accepted.
+- Complete the tool provenance, including the historical inputs above, the missing WSL runtime tool versions and the original refresh assembler evidence.
 
 ### 12.4 Recheck of the retained Ubuntu driver and library outputs
 
-Rehashed the ten placed driver images and two libraries from the retained
-`82aa76b` build in section 7. All twelve build hashes matched the
+Rehashed the ten driver images and two libraries built from the placed
+`82aa76b` sources and retained from the section 7 build. All twelve build hashes matched the
 [captured comparison](build-reproduction/main-against-bin.txt). The release
 copies were checked against the sizes and SHA-256 hashes in the manifest.
 This build used GCC 13.2.0 and MinGW-w64 headers 11.0.1 with binutils
