@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as commit `da3be81` left it.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as it stands, including the PROPERTY dispatch wording and the readings in section 6.
 
 **Roadmap:** tasks 3.6 and 3.6-R, required for the Win32 portions of 5.3-R and 5.5-R. This record owns the one Windows 95 protocol used by both the STREAM.SYS client in [0033](0033-stream-class-library.md), sections 7 and 8, and AVSTEST in [0050](0050-avstream.md), section 5. It amends [0029](0029-vmm-win32-gateway.md) as specified in sections 2 through 5.
 
