@@ -317,8 +317,8 @@ def supplement_source(text, section, uninstaller):
     """The supplement on Windows 98 and Me (design record 0039, section 5,
     step 6; record 0042, section 4.7): placed only by the option's section,
     inside its Windows 98 and Me block, the kit's record of it written before
-    any of its files; taken back by the uninstaller only under that record,
-    before the kit's key goes."""
+    any of its files; taken back by setup's failure cleanup only if placed,
+    and by the uninstaller only under that record, before the kit's key goes."""
     faults = []
     write = 'WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"'
     mark = 'WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 1'
@@ -337,6 +337,18 @@ def supplement_source(text, section, uninstaller):
     probe = 'File "../build/W120/WKW1209.SYS"'
     if section.count(probe) != 1 or not (first_file < section.find(probe) < at):
         faults.append("the staged AVStream probe must be inside the optional 98-family block")
+    cleanup = re.search(r'^Function Wdm120Cleanup$(.*?)^FunctionEnd$', text, re.M | re.S)
+    lines = [l.strip() for l in cleanup.group(1).splitlines()
+             if l.strip() and not l.strip().startswith(";")] if cleanup else []
+    arm = 'w120_clean_9x:'
+    record = 'w120_clean_record:'
+    block = lines[lines.index(arm) + 1:lines.index(record)] if arm in lines and record in lines else []
+    deletes = {r'Delete "$SYSDIR\WKW120\%s"' % name
+               for name in ("WKW120.VXD", "WKW120.SYS", "WKW1209.SYS", "WKD*.SYS")}
+    finish = [r'RMDir "$SYSDIR\WKW120"', r'IfFileExists "$SYSDIR\WKW120\*.*" w120_clean_kept']
+    if (block[:1] != ['StrCmp $Wdm120Placed "1" 0 w120_clean_done'] or
+            not deletes.issubset(block[1:-2]) or block[-2:] != finish):
+        faults.append("setup's cleanup does not take back the files and folder of the placed 98-family supplement")
     lines = [l.strip() for l in uninstaller.split("\n") if l.strip() and not l.strip().startswith(";")]
     remove = 'DeleteRegValue HKLM "${W120VXD}" "StaticVxD"'
     ok = False
