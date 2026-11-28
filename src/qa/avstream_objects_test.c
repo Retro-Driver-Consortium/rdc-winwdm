@@ -12,6 +12,8 @@
 
 extern unsigned AvsIrps, AvsFailIrpAt, AvsReferences, AvsCacheWrites, AvsMapFaultAt;
 extern BOOLEAN AvsSemaphoreLimit;
+static BOOLEAN use9xMapper;
+BOOLEAN WkW120AvsUses9xMapper(VOID) { return use9xMapper; }
 static PDRIVER_OBJECT lowerDriver, driver;
 static PDEVICE_OBJECT pdo, fdo;
 static PKSDEVICE device;
@@ -505,6 +507,44 @@ static VOID setupPinTo(PFILE_OBJECT file, PFILE_OBJECT parent, WCHAR *name,
 static VOID setupPin(PFILE_OBJECT file, PFILE_OBJECT parent, WCHAR *name)
 {
     setupPinTo(file, parent, name, 0, NULL, &range);
+}
+
+static VOID pinConnect9x(VOID)
+{
+    static const WCHAR prefix[] = KSSTRING_Pin L"\\";
+    FILE_OBJECT filter, pin;
+    WCHAR name[128], inlineName[128];
+    UCHAR *request = (UCHAR *)inlineName + sizeof(prefix) - sizeof(WCHAR);
+    ULONG invalid = 0;
+    ULONG size = sizeof(range);
+
+    begin();
+    attach();
+    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    setupFilter(&filter, L"\\GLOBAL");
+    expect(sendMode(IRP_MJ_CREATE, 0, &filter, UserMode), STATUS_SUCCESS, 0);
+    setupPin(&pin, &filter, inlineName);
+    memcpy(name, prefix, sizeof(prefix) - sizeof(WCHAR));
+    memcpy((UCHAR *)name + sizeof(prefix) - sizeof(WCHAR), &request, sizeof(request));
+    pin.FileName.Buffer = name;
+    pin.FileName.Length = pin.FileName.MaximumLength = sizeof(prefix) - sizeof(WCHAR) + sizeof(request);
+    expect(sendMode(IRP_MJ_CREATE, 0, &pin, UserMode), STATUS_INVALID_BUFFER_SIZE, 0);
+    use9xMapper = TRUE;
+    expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_INVALID_BUFFER_SIZE, 0);
+    AvsMapFaultAt = 2;
+    expect(sendMode(IRP_MJ_CREATE, 0, &pin, UserMode), STATUS_ACCESS_VIOLATION, 0);
+    assert(!AvsMapFaultAt && !pin.FsContext);
+    memcpy(request + sizeof(KSPIN_CONNECT), &invalid, sizeof(invalid));
+    expect(sendMode(IRP_MJ_CREATE, 0, &pin, UserMode), STATUS_INVALID_BUFFER_SIZE, 0);
+    memcpy(request + sizeof(KSPIN_CONNECT), &size, sizeof(size));
+    expect(sendMode(IRP_MJ_CREATE, 0, &pin, UserMode), STATUS_SUCCESS, 0);
+    use9xMapper = FALSE;
+    expect(send(IRP_MJ_CLEANUP, 0, &pin), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLEANUP, 0, &filter), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_PNP, IRP_MN_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
+    end();
 }
 
 static VOID faults(VOID)
@@ -2724,6 +2764,7 @@ static VOID nativeUhciQuery(VOID)
 
 int main(void)
 {
+    pinConnect9x();
     deviceDescriptorVersions();
     faults();
     lifecycle();

@@ -643,6 +643,7 @@ def reading(a, q, floppy, disk, overlay, boot):
 
 
 def frame_witness(client, events):
+    client = "\n".join(client.splitlines())
     video = re.search(r"^video (\d+) x (-?\d+) bits \d+ compression ([0-9a-f]{8}) sample (\d+) image \d+$",
                       client, re.M | re.I)
     samples = re.findall(r"^frame (\d+) bytes (\d+) checksum ([0-9a-f]{8})(?: time ([0-9a-f]{16}).*)?$",
@@ -798,6 +799,7 @@ def selftest():
                          f"AVSTEST: PASS {FRAMES} of {FRAMES} frames"])
     event = {"event": "commit", "kind": "yuy2", "width": 160, "height": 120}
     assert frame_witness(client, [event])
+    assert frame_witness(client.replace("\n", "\r\n") + "\r\n", [event])
     assert not frame_witness(client.replace("bytes 38400", "bytes 38000"), [event])
     assert not frame_witness(client, [dict(event, height=240)])
     assert not frame_witness(re.sub(r"checksum [0-9a-f]{8}", "checksum 00000001", client), [event])

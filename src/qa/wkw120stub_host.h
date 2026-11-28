@@ -20,6 +20,8 @@
 #define __declspec(x)
 #endif
 #define VOID void
+#define NTAPI __stdcall
+#define FASTCALL
 typedef void *PVOID;
 typedef unsigned char UCHAR, *PUCHAR, BOOLEAN, *PBOOLEAN, KIRQL;
 typedef unsigned short USHORT;
@@ -54,6 +56,9 @@ typedef struct _FILE_STANDARD_INFORMATION { LARGE_INTEGER AllocationSize, EndOfF
 struct DRIVER_OBJECT;
 typedef struct { struct DRIVER_OBJECT *DriverObject; } DEVICE_OBJECT, *PDEVICE_OBJECT;
 typedef struct { UCHAR MinorFunction; } IRP, *PIRP;
+typedef void *PCM_RESOURCE_LIST, *PDEVICE_CAPABILITIES;
+typedef ULONG DEVICE_POWER_STATE, SYSTEM_POWER_STATE, POWER_ACTION;
+typedef uintptr_t KSPIN_LOCK, *PKSPIN_LOCK;
 typedef NTSTATUS (*PDRIVER_ADD_DEVICE)(struct DRIVER_OBJECT *, PDEVICE_OBJECT);
 typedef NTSTATUS (*PDRIVER_DISPATCH)(PDEVICE_OBJECT, PIRP);
 typedef struct { PDRIVER_ADD_DEVICE AddDevice; } DRIVER_EXTENSION;

@@ -270,6 +270,41 @@ reached factory creation, so the retry records both boundaries. Me's
 batch also waits 20 seconds before its first SetupAPI scan, which
 can block while installation is in progress.
 
+The eleventh QEMU readings reached these points:
+
+| Guest | Last startup step and first failure |
+|---|---|
+| Windows 2000 RTM | `AVStream: IoRegisterDeviceInterface NTSTATUS=0x00000000` and `AVStream: IoSetDeviceInterfaceState NTSTATUS=0x00000000` for capture and video, then `AVStream: StartDevice completed NTSTATUS=0x00000000`. CAPTURE.TXT says `payload changed between 7 consecutive frame pairs` and `AVSTEST: PASS 8 of 8 frames`. The simulator committed 160 x 120 YUY2 at 38400 bytes per frame and streamed on alternate 5. Lifecycle and interface removal passed. The rig's frame verdict rejected CRLF before matching the format and frame lines. |
+| Windows 98 Second Edition | `AVStream: IoRegisterDeviceInterface NTSTATUS=0x00000000` and `AVStream: IoSetDeviceInterfaceState NTSTATUS=0x00000000` for capture and video, then `AVStream: StartDevice completed NTSTATUS=0x00000000`. The capture interface has `flags 00000001`. The client enumerated pin 0 and selected YUY2, then logged `FAIL open native pin 0 error 1784`. The simulator stayed on alternate 0. |
+| Windows Millennium Edition | `WKW120: native AddDevice NTSTATUS=0x00000000`, `WKW120: native START dispatch entered`, and finally `WKW120: native KsAcquireDevice entered`. SetupAPI logged `Interfaces installed.` and the camera remained under `[Not configured]`. No return from the acquisition or START, factory creation, or active capture interface was observed. |
+
+The twelfth rig normalizes the log's line breaks before checking the
+Windows 2000 frame witness. The regression uses CRLF as saved by the
+guest and still requires the matching UVC commit.
+
+On 98 Second Edition, the base's KSUSER.DLL (SHA-256
+`57b1ed8de59ede57218fbb21651cadc6e4ab67a340700d71b99b5afbb46cf231`)
+passes a 32-bit pointer after the pin class and separator in the
+counted filename (`KsCreatePin` at RVA `0x1287`, helper at `0x1180`).
+The base's KS.SYS confirms that shape in the helper at RVA `0xb2e3`
+called by `KsValidateConnectRequest`. The private provider formerly
+expected the full connection and format inline. The qualification build
+captures the separate request through the guarded 98-family mapper,
+bounds its size, and validates the copied record through the same pin
+checks. The host checks exercise a short format, a mapping failure, and
+a valid connect. This path uses the `WK_AVS_QEMU_MAP98=1` build from above.
+
+For Me, the twelfth qualification build substitutes a copied descriptor
+and dispatch table for the adopted driver's native `KsInitializeDriver`
+call. Only the Start callback is wrapped. An Acquire/Release pair on
+that callback's KS device and calling thread borrows the mutex native
+KS already holds. Other calls use the resolved native routines. This
+uses the XP DDK `inc/crt/ks.h` device declarations and the publisher's
+[device mutex contract](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/device-mutex-in-avstream).
+The host checks exercise matching calls, calls for another device or
+thread, and calls outside Start. Factory creation and interface
+enablement are still guest checks.
+
 Before the camera is attached, the Windows 98 and Me watcher answers
 native hardware setup prompts so the controller and hub can finish
 installation. On 98 Second Edition it leaves the UHCI wizard alone

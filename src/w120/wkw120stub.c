@@ -17,6 +17,16 @@
 #include "../kernel/wkw120ask.h"
 #include "../kernel/ks_avstream_trace.h"
 
+#if defined(WKW120_9X) && defined(WK_AVS_QEMU_KS_START)
+#include "../kernel/ks_avstream_device.h"
+typedef struct WK120_START_SCOPE {
+    struct WK120_START_SCOPE *Next;
+    PKSDEVICE Device;
+    PVOID Thread;
+    ULONG Borrows;
+} WK120_START_SCOPE;
+#endif
+
 #define WK120_TAG 0x30326b77UL
 
 #ifdef WKW120_9X
@@ -71,6 +81,14 @@ typedef struct WK120_STATE {
     int nativeKs;
     PDRIVER_ADD_DEVICE nativeAddDevice;
     PDRIVER_DISPATCH nativePnp;
+#endif
+#if defined(WKW120_9X) && defined(WK_AVS_QEMU_KS_START)
+    const WK_AVS_START_OPS *startOps;
+    KSPIN_LOCK startLock;
+    WK120_START_SCOPE *starts;
+    PFNKSDEVICEPNPSTART targetStart;
+    KSDEVICE_DESCRIPTOR descriptor;
+    KSDEVICE_DISPATCH dispatch;
 #endif
 } WK120_STATE;
 
@@ -361,27 +379,101 @@ typedef struct {
 
 #ifdef WKW120_9X
 #ifdef WK_AVS_QEMU_KS_START
-/* XP DDK inc/crt/ks.h: these APIs take native KS objects. The
- * wrapper only brackets the calls and preserves every argument. The
- * native provider is kept loaded by the adopted image's detector leases. */
-typedef VOID (__stdcall *WK120_KS_DEVICE_LOCK)(PVOID);
+/* Native Me KS holds its non-recursive device mutex while it calls Start.
+ * Borrow that hold for the fixture's matching Acquire/Release calls.
+ * The copied dispatch is supplied only to the adopted driver. */
+typedef VOID (NTAPI *WK120_KS_DEVICE_LOCK)(PKSDEVICE);
+typedef NTSTATUS (NTAPI *WK120_KS_INITIALIZE)(PDRIVER_OBJECT, PUNICODE_STRING, const KSDEVICE_DESCRIPTOR *);
 typedef VOID (__stdcall *WK120_KS_FACTORY_POWER)(PVOID, ULONG);
 typedef NTSTATUS (__stdcall *WK120_KS_FACTORY)(PDEVICE_OBJECT, const VOID *, PWSTR,
     PVOID, ULONG, WK120_KS_FACTORY_POWER, WK120_KS_FACTORY_POWER, PVOID *);
+static WK120_KS_INITIALIZE Wk120NativeInitialize;
 static WK120_KS_DEVICE_LOCK Wk120NativeAcquire, Wk120NativeRelease;
 static WK120_KS_FACTORY Wk120NativeFactory;
 
-static VOID __stdcall Wk120TraceAcquire(PVOID device)
+static NTSTATUS NTAPI Wk120FixtureStart(PKSDEVICE device, PIRP irp,
+                                     PCM_RESOURCE_LIST translated, PCM_RESOURCE_LIST untranslated)
+{
+    WK120_STATE *state = Wk120Get(device->FunctionalDeviceObject->DriverObject);
+    WK120_START_SCOPE scope, **link;
+    KIRQL old;
+    NTSTATUS status;
+    scope.Device = device;
+    scope.Thread = state->startOps->CurrentThread();
+    scope.Borrows = 0;
+    old = state->startOps->AcquireLock(&state->startLock);
+    scope.Next = state->starts;
+    state->starts = &scope;
+    state->startOps->ReleaseLock(&state->startLock, old);
+    WkAvsTrace("WKW120: native KS Start callback entered\r\n");
+    status = state->targetStart(device, irp, translated, untranslated);
+    old = state->startOps->AcquireLock(&state->startLock);
+    for (link = &state->starts; *link != &scope; link = &(*link)->Next) { }
+    *link = scope.Next;
+    state->startOps->ReleaseLock(&state->startLock, old);
+    if (scope.Borrows) WkAvsTrace("WKW120: fixture KS Start returned with unpaired borrows\r\n");
+    WkAvsTraceValue("WKW120: native KS Start callback NTSTATUS=0x", status);
+    return status;
+}
+
+static NTSTATUS NTAPI Wk120FixtureInitialize(PDRIVER_OBJECT driver, PUNICODE_STRING path,
+                                          const KSDEVICE_DESCRIPTOR *descriptor)
+{
+    WK120_STATE *state = Wk120Get(driver);
+    if (state && descriptor && (!descriptor->Version || descriptor->Version == KSDEVICE_DESCRIPTOR_VERSION) &&
+        descriptor->Dispatch && descriptor->Dispatch->Start && Wk120NativeAcquire && Wk120NativeRelease) {
+        const WK_AVS_START_OPS *ops = state->api->PrivateKs("WkAvsFixtureStartOps");
+        if (!ops) return STATUS_NOT_SUPPORTED;
+        ops->InitializeLock(&state->startLock);
+        state->startOps = ops;
+        copy(&state->descriptor, descriptor, sizeof(state->descriptor));
+        copy(&state->dispatch, descriptor->Dispatch, sizeof(state->dispatch));
+        state->targetStart = state->dispatch.Start;
+        state->dispatch.Start = Wk120FixtureStart;
+        state->descriptor.Dispatch = &state->dispatch;
+        descriptor = &state->descriptor;
+    }
+    return Wk120NativeInitialize(driver, path, descriptor);
+}
+
+static BOOLEAN Wk120BorrowStartMutex(PKSDEVICE device, BOOLEAN acquire)
+{
+    WK120_STATE *state = Wk120Get(device->FunctionalDeviceObject->DriverObject);
+    PVOID thread;
+    WK120_START_SCOPE *scope;
+    BOOLEAN borrowed = FALSE;
+    KIRQL old;
+    if (!state || !state->startOps) return FALSE;
+    thread = state->startOps->CurrentThread();
+    old = state->startOps->AcquireLock(&state->startLock);
+    for (scope = state->starts; scope; scope = scope->Next) {
+        if (scope->Device != device || scope->Thread != thread) continue;
+        if (acquire) {
+            ++scope->Borrows;
+            borrowed = TRUE;
+        } else if (scope->Borrows) {
+            --scope->Borrows;
+            borrowed = TRUE;
+        }
+        break;
+    }
+    state->startOps->ReleaseLock(&state->startLock, old);
+    return borrowed;
+}
+
+static VOID NTAPI Wk120TraceAcquire(PKSDEVICE device)
 {
     WkAvsTrace("WKW120: native KsAcquireDevice entered\r\n");
-    Wk120NativeAcquire(device);
+    if (Wk120BorrowStartMutex(device, TRUE))
+        WkAvsTrace("WKW120: fixture borrowed native KS Start mutex\r\n");
+    else Wk120NativeAcquire(device);
     WkAvsTrace("WKW120: native KsAcquireDevice returned\r\n");
 }
 
-static VOID __stdcall Wk120TraceRelease(PVOID device)
+static VOID NTAPI Wk120TraceRelease(PKSDEVICE device)
 {
     WkAvsTrace("WKW120: native KsReleaseDevice entered\r\n");
-    Wk120NativeRelease(device);
+    if (!Wk120BorrowStartMutex(device, FALSE)) Wk120NativeRelease(device);
     WkAvsTrace("WKW120: native KsReleaseDevice returned\r\n");
 }
 
@@ -399,6 +491,10 @@ static NTSTATUS __stdcall Wk120TraceFactory(PDEVICE_OBJECT device, const VOID *d
 static PVOID Wk120NativeKsAddress(const char *module, const char *name, PVOID address)
 {
     if (!address || !equal(module, "ks.sys", 1)) return address;
+    if (equal(name, "KsInitializeDriver", 0)) {
+        Wk120NativeInitialize = (WK120_KS_INITIALIZE)address;
+        return (PVOID)Wk120FixtureInitialize;
+    }
     if (equal(name, "KsAcquireDevice", 0)) {
         Wk120NativeAcquire = (WK120_KS_DEVICE_LOCK)address;
         return (PVOID)Wk120TraceAcquire;

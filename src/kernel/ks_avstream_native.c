@@ -141,6 +141,17 @@ NTSTATUS FASTCALL WkAvsUhciCall(PDEVICE_OBJECT lower, PIRP irp)
 }
 #endif
 
+#ifdef WK_AVS_QEMU_KS_START
+static PVOID NTAPI fixtureCurrentThread(VOID) { return KeGetCurrentThread(); }
+static VOID NTAPI fixtureInitializeLock(PKSPIN_LOCK lock) { KeInitializeSpinLock(lock); }
+static KIRQL FASTCALL fixtureAcquireLock(PKSPIN_LOCK lock) { return KfAcquireSpinLock(lock); }
+static VOID FASTCALL fixtureReleaseLock(PKSPIN_LOCK lock, KIRQL old) { KfReleaseSpinLock(lock, old); }
+
+static const WK_AVS_START_OPS fixtureStartOps = {
+    fixtureCurrentThread, fixtureInitializeLock, fixtureAcquireLock, fixtureReleaseLock
+};
+#endif
+
 static const WKPB_ENTRY provider[] = {
 #define WK_AVS_EXPORT(owner, step, name, bytes, result, args, failure) { #name, (PVOID)name },
 #include "ks_avstream_exports.inc"
@@ -150,6 +161,9 @@ static const WKPB_ENTRY provider[] = {
     { "KsStreamPointerLock", (PVOID)KsStreamPointerLock },
 #ifdef WK_AVS_QEMU_UHCI
     { "WkAvsUhciCall", (PVOID)WkAvsUhciCall },
+#endif
+#ifdef WK_AVS_QEMU_KS_START
+    { "WkAvsFixtureStartOps", (PVOID)&fixtureStartOps },
 #endif
 };
 

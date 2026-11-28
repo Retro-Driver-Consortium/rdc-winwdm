@@ -691,6 +691,13 @@ PVOID WkW120AvsSafeMapRoutine(VOID)
     return WkW120AvsMapAddress;
 }
 
+#ifdef WK_AVS_QEMU_MAP98
+BOOLEAN WkW120AvsUses9xMapper(VOID)
+{
+    return WkW120AvsMapAddress == (PVOID)W120_MmMapLockedPagesSpecifyCache;
+}
+#endif
+
 PVOID WkW120AvsAccessCheckRoutine(VOID)
 {
     return WkW120AvsAccessCheckAddress;

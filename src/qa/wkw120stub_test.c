@@ -770,7 +770,12 @@ static void avsGroupCases(void)
     bindKsNames[1] = "KsGenerateEvent";
     targetUnload = targetUnloadFn;
     CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && avsBinds == 1 && targetCalls == 1);
-    CHECK(boundKs[0] == (PVOID)0x1101 && boundKs[1] == (PVOID)0x1102);
+#if defined(WKW120_9X) && defined(WK_AVS_QEMU_KS_START)
+    CHECK(boundKs[0] == (PVOID)Wk120FixtureInitialize && Wk120NativeInitialize == (WK120_KS_INITIALIZE)0x1101);
+#else
+    CHECK(boundKs[0] == (PVOID)0x1101);
+#endif
+    CHECK(boundKs[1] == (PVOID)0x1102);
     object.DriverUnload(&object);
     CHECK(targetUnloadCalls == 1 && !imageBuffer);
 #ifdef WKW120_9X
@@ -843,11 +848,63 @@ static NTSTATUS fakeNativePnp(PDEVICE_OBJECT device, PIRP irp)
 
 #ifdef WK_AVS_QEMU_KS_START
 static int ksLockCalls;
+static int caller, otherCaller;
+static PVOID currentThread = &caller;
+static KSDEVICE nativeKsDevice, otherKsDevice;
+static const KSDEVICE_DESCRIPTOR *nativeDescriptor;
 
-static VOID __stdcall fakeKsLock(PVOID device)
+static PVOID NTAPI fakeCurrentThread(VOID) { return currentThread; }
+static VOID NTAPI fakeInitializeLock(PKSPIN_LOCK lock) { *lock = 0; }
+
+static KIRQL FASTCALL fakeAcquireLock(PKSPIN_LOCK lock)
 {
-    CHECK(device == &nativeDevice);
+    CHECK(!*lock);
+    *lock = 1;
+    return 0;
+}
+
+static VOID FASTCALL fakeReleaseLock(PKSPIN_LOCK lock, KIRQL old)
+{
+    CHECK(*lock && !old);
+    *lock = 0;
+}
+
+static PVOID WK_CDECL fakeStartOps(const char *name)
+{
+    static const WK_AVS_START_OPS ops = {
+        fakeCurrentThread, fakeInitializeLock, fakeAcquireLock, fakeReleaseLock
+    };
+    return !strcmp(name, "WkAvsFixtureStartOps") ? (PVOID)&ops : NULL;
+}
+
+static VOID __stdcall fakeKsLock(PKSDEVICE device)
+{
+    CHECK(device == &nativeKsDevice || device == &otherKsDevice);
     ++ksLockCalls;
+}
+
+static NTSTATUS NTAPI fakeKsInitialize(PDRIVER_OBJECT driver, PUNICODE_STRING registry,
+                                      const KSDEVICE_DESCRIPTOR *descriptor)
+{
+    CHECK(driver == &object && registry == &path);
+    nativeDescriptor = descriptor;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI fakeKsStart(PKSDEVICE device, PIRP irp,
+                                 PCM_RESOURCE_LIST translated, PCM_RESOURCE_LIST untranslated)
+{
+    CHECK(device == &nativeKsDevice && irp == &nativeIrp);
+    CHECK(translated == &object && untranslated == &nativeDevice);
+    Wk120TraceAcquire(device);
+    Wk120TraceAcquire(&otherKsDevice);
+    Wk120TraceRelease(&otherKsDevice);
+    currentThread = &otherCaller;
+    Wk120TraceAcquire(device);
+    Wk120TraceRelease(device);
+    currentThread = &caller;
+    Wk120TraceRelease(device);
+    return STATUS_UNSUCCESSFUL;
 }
 
 static NTSTATUS __stdcall fakeKsFactory(PDEVICE_OBJECT device, const VOID *descriptor,
@@ -862,22 +919,46 @@ static NTSTATUS __stdcall fakeKsFactory(PDEVICE_OBJECT device, const VOID *descr
 
 static void nativeKsTraceCases(void)
 {
+    KSDEVICE_DISPATCH dispatch = { .Start = fakeKsStart };
+    KSDEVICE_DESCRIPTOR descriptor = { .Dispatch = &dispatch };
+    WK_AVS_9X_API provider = { .PrivateKs = fakeStartOps };
+    WK120_STATE *state;
     WK120_KS_DEVICE_LOCK lock;
+    WK120_KS_INITIALIZE initialize;
     WK120_KS_FACTORY create;
     PVOID factory = NULL;
+    fresh();
+    state = Wk120Alloc(&object);
+    CHECK(state);
+    state->api = &provider;
+    nativeKsDevice.FunctionalDeviceObject = &nativeDevice;
+    otherKsDevice.FunctionalDeviceObject = &nativeDevice;
+    ksLockCalls = 0;
     lock = (WK120_KS_DEVICE_LOCK)Wk120NativeKsAddress("KS.SYS", "KsAcquireDevice", (PVOID)fakeKsLock);
     CHECK(lock == Wk120TraceAcquire);
-    lock(&nativeDevice);
+    lock(&nativeKsDevice);
     lock = (WK120_KS_DEVICE_LOCK)Wk120NativeKsAddress("KS.SYS", "KsReleaseDevice", (PVOID)fakeKsLock);
     CHECK(lock == Wk120TraceRelease);
-    lock(&nativeDevice);
+    lock(&nativeKsDevice);
     CHECK(ksLockCalls == 2);
+    initialize = (WK120_KS_INITIALIZE)Wk120NativeKsAddress("KS.SYS", "KsInitializeDriver", (PVOID)fakeKsInitialize);
+    CHECK(initialize(&object, &path, &descriptor) == STATUS_SUCCESS);
+    CHECK(nativeDescriptor != &descriptor && nativeDescriptor->Dispatch != &dispatch);
+    CHECK(nativeDescriptor->Dispatch->Start == Wk120FixtureStart && dispatch.Start == fakeKsStart);
+    CHECK(nativeDescriptor->Dispatch->Start(&nativeKsDevice, &nativeIrp, &object, &nativeDevice) == STATUS_UNSUCCESSFUL);
+    CHECK(ksLockCalls == 6 && !Wk120Get(&object)->starts);
+    Wk120TraceAcquire(&nativeKsDevice);
+    Wk120TraceRelease(&nativeKsDevice);
+    CHECK(ksLockCalls == 8);
+    descriptor.Version = KSDEVICE_DESCRIPTOR_VERSION_2;
+    CHECK(initialize(&object, &path, &descriptor) == STATUS_SUCCESS && nativeDescriptor == &descriptor);
     create = (WK120_KS_FACTORY)Wk120NativeKsAddress("KS.SYS", "KsCreateFilterFactory", (PVOID)fakeKsFactory);
     CHECK(create == Wk120TraceFactory);
     CHECK(create(&nativeDevice, &nativeIrp, imageName, &object, 9, NULL, NULL, &factory) == STATUS_UNSUCCESSFUL);
     CHECK(factory == &nativeDevice);
     CHECK(Wk120NativeKsAddress("hal.dll", "KsAcquireDevice", (PVOID)fakeKsLock) == (PVOID)fakeKsLock);
     CHECK(!Wk120NativeKsAddress("KS.SYS", "KsReleaseDevice", NULL));
+    clearExtensions();
 }
 #endif
 
