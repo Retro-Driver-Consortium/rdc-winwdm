@@ -22,6 +22,7 @@
 
 #define WK_REG_SZ 1
 #define WK_REG_BINARY 3
+#define WK_REG_MULTI_SZ 7
 #define WK_NAME_CHARS 64
 
 extern PDMA_ADAPTER NTAPI WvIoGetDmaAdapter(PDEVICE_OBJECT pdo, PDEVICE_DESCRIPTION description, PULONG registers);
@@ -849,43 +850,76 @@ static BOOLEAN addImage(WK_NODE *node, const char *file, const char *kind)
     return NT_SUCCESS(status);
 }
 
-static BOOLEAN openClassKey(WK_NODE *node, WK_HKEY *key)
+/* The setup class key, the parent of the devnode's software key. A devnode
+ * whose software key cannot be found has no class key (as one whose class
+ * key is absent), so no class filters; *opened says whether one was opened.
+ * FALSE only when the open fails for a reason other than a missing key. */
+static BOOLEAN openClassKey(WK_NODE *node, WK_HKEY *key, BOOLEAN *opened)
 {
     char path[260], *last = NULL, *p;
     LONG error;
     WK_CONFIGRET result = WkTree->GetDevNodeKey(node->Devnode, NULL, path, sizeof(path), WK_CM_REGISTRY_SOFTWARE);
-    if (result != WK_CR_SUCCESS) return FALSE;
+    *opened = FALSE;
+    if (result != WK_CR_SUCCESS) return TRUE;
     path[sizeof(path) - 1] = 0;
     for (p = path; *p; ++p) if (*p == '\\') last = p;
-    if (!last || !last[1]) return FALSE;
+    if (!last || !last[1]) return TRUE;
     *last = 0;
     error = WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, path, key);
+    if (error == WK_ERROR_SUCCESS) *opened = TRUE;
     return error == WK_ERROR_SUCCESS || error == WK_ERROR_FILE_NOT_FOUND;
 }
 
-/* Windows 95 DDK CONFIGMG.H and winreg.h. The 9x filter list is REG_BINARY
- * containing ANSI image names, with an extra NUL (design record 0051). */
-static BOOLEAN addFilters(WK_NODE *node, const char *kind, const char *value, const WK_HKEY *classKey)
+/* The names added so far in one assembly, the function driver's first: a
+ * name listed twice, or a filter that is the function driver, is attached
+ * once (as the NT host does, hbus.c). */
+#define WK_SEEN_MAX 16
+typedef struct WK_SEEN {
+    unsigned Count;
+    char Name[WK_SEEN_MAX][WK_NAME_CHARS];
+} WK_SEEN;
+
+static BOOLEAN seenBefore(WK_SEEN *seen, const char *name)
+{
+    unsigned i;
+    for (i = 0; i < seen->Count; ++i) if (same(seen->Name[i], name)) return TRUE;
+    return FALSE;
+}
+
+/* Windows 95 DDK CONFIGMG.H and winreg.h. The filter lists are image names
+ * separated by NULs, kept as REG_MULTI_SZ by an INF's 0x00010000 AddReg and
+ * also found as REG_SZ and REG_BINARY (design record 0051). The device value
+ * is asked for as each type in turn, because CONFIGMG reads the type it is
+ * given. An empty value, or one of NULs only, is an empty list. */
+static const ULONG filterTypes[] = { WK_REG_MULTI_SZ, WK_REG_SZ, WK_REG_BINARY };
+
+static BOOLEAN addFilters(WK_NODE *node, const char *kind, const char *value, BOOLEAN useClass,
+    WK_HKEY classKey, WK_SEEN *seen)
 {
     char local[128], *list = local;
-    unsigned long capacity = sizeof(local), bytes, i, name;
+    unsigned long capacity = sizeof(local), bytes = 0, i, name, end;
     BOOLEAN ok = FALSE, grow;
-    if (classKey && !*classKey) return TRUE;
+    unsigned attempt = 0, absent = 0;
     for (;;) {
         bytes = capacity;
-        if (classKey) {
+        if (useClass) {
             ULONG type = 0, size = capacity;
-            LONG error = WkPlatRegQueryValue(*classKey, value, &type, list, &size);
+            LONG error = WkPlatRegQueryValue(classKey, value, &type, list, &size);
             bytes = size;
             if (error == WK_ERROR_FILE_NOT_FOUND) { ok = TRUE; goto done; }
             grow = error == WK_ERROR_MORE_DATA;
-            if (!grow && (error != WK_ERROR_SUCCESS || type != WK_REG_BINARY)) goto invalid;
+            if (!grow && (error != WK_ERROR_SUCCESS || (type != WK_REG_SZ && type != WK_REG_BINARY
+                && type != WK_REG_MULTI_SZ))) goto invalid;
         } else {
             WK_CONFIGRET result = WkTree->ReadRegistryValue(node->Devnode, NULL, value,
-                WK_REG_BINARY, list, &bytes, WK_CM_REGISTRY_HARDWARE);
-            if (result == WK_CR_NO_SUCH_VALUE) { ok = TRUE; goto done; }
+                filterTypes[attempt], list, &bytes, WK_CM_REGISTRY_HARDWARE);
             grow = result == WK_CR_BUFFER_SMALL;
-            if (!grow && result != WK_CR_SUCCESS) goto invalid;
+            if (!grow && result != WK_CR_SUCCESS) {
+                if (result == WK_CR_NO_SUCH_VALUE) ++absent;
+                if (++attempt < sizeof(filterTypes) / sizeof(filterTypes[0])) continue;
+                if (absent == attempt) { ok = TRUE; goto done; }
+                goto invalid;
+            }
         }
         if (!grow) break;
         if (capacity > 0x7fffffffUL) goto invalid;
@@ -894,25 +928,30 @@ static BOOLEAN addFilters(WK_NODE *node, const char *kind, const char *value, co
         list = WkPoolAllocate(capacity);
         if (!list) goto done;
     }
-    if (bytes < 2 || bytes > capacity || list[bytes - 1] || list[bytes - 2]) goto invalid;
+    if (bytes > capacity) goto invalid;
+    if (bytes && list[bytes - 1]) goto invalid;
+    for (end = bytes; end && !list[end - 1]; --end) ;
+    if (!end) { ok = TRUE; goto done; }
     /* Validate the whole list before calling any driver it names. */
-    for (i = 0; i < bytes && list[i]; ++i) {
+    for (i = 0; i < end; ++i) {
         name = i;
         for (; list[i]; ++i) {
             unsigned char ch = (unsigned char)list[i];
             if (ch < ' ' || ch > '~' || ch == '\\' || ch == '/' || ch == ':') goto invalid;
         }
-        if (i - name >= WK_NAME_CHARS || same(list + name, ".") || same(list + name, "..")) goto invalid;
+        if (i == name || i - name >= WK_NAME_CHARS || same(list + name, ".") || same(list + name, "..")) goto invalid;
     }
-    for (; i < bytes; ++i) if (list[i]) goto invalid;
-    for (name = 0; list[name]; name += length(list + name) + 1) {
+    for (name = 0; name < end; name += length(list + name) + 1) {
+        if (seenBefore(seen, list + name)) continue;
+        if (seen->Count >= WK_SEEN_MAX) goto invalid;
+        copy(seen->Name[seen->Count++], list + name, length(list + name) + 1);
         if (!addImage(node, list + name, kind)) goto done;
         node->Filtered = TRUE;
     }
     ok = TRUE;
     goto done;
 invalid:
-    plog("%s: cannot read %s %s", node->DeviceId, classKey ? "class" : "device", value);
+    plog("%s: cannot read %s %s", node->DeviceId, useClass ? "class" : "device", value);
 done:
     if (list && list != local) WkPoolFree(list);
     return ok;
@@ -921,19 +960,23 @@ done:
 static BOOLEAN assembleStack(WK_NODE *node)
 {
     WK_HKEY classKey = 0;
-    BOOLEAN ok;
-    if (WkTree != &WkTreeCm95) return addImage(node, node->Driver, NULL);
-    if (!openClassKey(node, &classKey)) {
+    BOOLEAN opened = FALSE, ok;
+    WK_SEEN seen;
+    if (!WkTree->DeviceFilters) return addImage(node, node->Driver, NULL);
+    if (!openClassKey(node, &classKey, &opened)) {
         plog("%s: cannot open its setup class", node->DeviceId);
         return FALSE;
     }
     node->Filtered = FALSE;
-    ok = addFilters(node, "lower filter", "LowerFilters", NULL)
-        && addFilters(node, "lower filter", "LowerFilters", &classKey)
+    seen.Count = 0;
+    if (length(node->Driver) < WK_NAME_CHARS)
+        copy(seen.Name[seen.Count++], node->Driver, length(node->Driver) + 1);
+    ok = addFilters(node, "lower filter", "LowerFilters", FALSE, 0, &seen)
+        && (!opened || addFilters(node, "lower filter", "LowerFilters", TRUE, classKey, &seen))
         && addImage(node, node->Driver, NULL)
-        && addFilters(node, "upper filter", "UpperFilters", NULL)
-        && addFilters(node, "upper filter", "UpperFilters", &classKey);
-    if (classKey) WkPlatRegCloseKey(classKey);
+        && addFilters(node, "upper filter", "UpperFilters", FALSE, 0, &seen)
+        && (!opened || addFilters(node, "upper filter", "UpperFilters", TRUE, classKey, &seen));
+    if (opened) WkPlatRegCloseKey(classKey);
     return ok;
 }
 
@@ -967,8 +1010,12 @@ static VOID startNode(WK_NODE *node)
     }
     readDescription(node);
     /* A restart reuses the stack, including its filters. */
+    if (pdoDeleted(node)) {
+        node->State = NODE_FAILED;
+        return;
+    }
     if (!node->Added) {
-        if (pdoDeleted(node) || !undoAssembly(node)) {
+        if (!undoAssembly(node)) {
             node->State = NODE_FAILED;
             return;
         }

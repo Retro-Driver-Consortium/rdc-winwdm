@@ -56,7 +56,8 @@ BOOLEAN WkRegReadString(HANDLE handle, PCSTR name, PCHAR out, ULONG bytes)
 static const char classPath[] = "System\\CurrentControlSet\\Services\\Class\\MODEL";
 static const char *filterValues[4];
 static unsigned filterBytes[4];
-static int classOpens, classCloses;
+static int classOpens, classCloses, noNodeKey;
+static ULONG filterType[4] = { 7, 7, 7, 7 };   /* REG_MULTI_SZ, as an INF's 0x00010000 writes it */
 
 static LONG filterValue(unsigned index, void *buffer, unsigned long *length)
 {
@@ -85,7 +86,7 @@ LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULON
     LONG result;
     CHECK(key == 123 && (!strcmp(name, "LowerFilters") || !strcmp(name, "UpperFilters")));
     result = filterValue(!strcmp(name, "LowerFilters") ? 1 : 3, data, &length);
-    *type = 3;    /* REG_BINARY */
+    *type = filterType[!strcmp(name, "LowerFilters") ? 1 : 3];
     *bytes = length;
     return result;
 }
@@ -567,8 +568,11 @@ WK_CONFIGRET WkCmReadRegistryValue(WK_DEVNODE devnode, const char *subkey, const
     }
     if (!strcmp(name, "LowerFilters") || !strcmp(name, "UpperFilters")) {
         LONG result;
-        CHECK(!subkey && type == 3 && flags == WK_CM_REGISTRY_HARDWARE);
-        result = filterValue(!strcmp(name, "LowerFilters") ? 0 : 2, buffer, length);
+        unsigned index = !strcmp(name, "LowerFilters") ? 0 : 2;
+        CHECK(!subkey && flags == WK_CM_REGISTRY_HARDWARE);
+        /* CONFIGMG reads the type it is asked for. */
+        if (filterValues[index] && type != filterType[index]) return WK_CR_FAILURE;
+        result = filterValue(index, buffer, length);
         if (result == WK_ERROR_MORE_DATA) return WK_CR_BUFFER_SMALL;
         return result == WK_ERROR_SUCCESS ? WK_CR_SUCCESS : WK_CR_NO_SUCH_VALUE;
     }
@@ -609,6 +613,7 @@ WK_CONFIGRET WkCmGetDevNodeKey(WK_DEVNODE devnode, const char *subkey, char *buf
     unsigned long length, unsigned long flags)
 {
     (void)devnode; (void)subkey; (void)flags;
+    if (noNodeKey) return WK_CR_FAILURE;
     strncpy(buffer, "System\\CurrentControlSet\\Services\\Class\\MODEL\\0000", length);
     return WK_CR_SUCCESS;
 }
@@ -1045,8 +1050,10 @@ static NTSTATUS NTAPI filterAdd(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
 
 static NTSTATUS NTAPI filterEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
 {
-    CHECK(path->Length == strlen(classPath) * sizeof(WCHAR) + 5 * sizeof(WCHAR));
-    driver->DriverExtension->AddDevice = filterAdd;
+    CHECK(noNodeKey || path->Length == strlen(classPath) * sizeof(WCHAR) + 5 * sizeof(WCHAR));
+    char role = (char)driver->DriverName.Buffer[8];
+    if (role == 'h') return STATUS_UNSUCCESSFUL;
+    if (role != 'g') driver->DriverExtension->AddDevice = filterAdd;
     driver->MajorFunction[IRP_MJ_PNP] = filterPnp;
     return STATUS_SUCCESS;
 }
@@ -2414,7 +2421,7 @@ static void deviceFilters(void)
     filterValues[1] = classLower;
     filterBytes[1] = sizeof(classLower);
     filterValues[2] = malformed;
-    filterBytes[2] = sizeof(malformed);
+    filterBytes[2] = sizeof(malformed) - 1;    /* the last name has no NUL */
     filterValues[3] = classUpper;
     filterBytes[3] = sizeof(classUpper);
     recordAdds = 1;
@@ -2456,6 +2463,209 @@ static void deviceFilters(void)
     CHECK(filterStarts == 11 && addCount == 19);
     CHECK(config_(node, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
     CHECK(filterRemoves == 14 && classOpens == 4 && classCloses == 4);
+    CHECK(WvIoGetAttachedDevice(filterPdo) == filterPdo);
+}
+
+/* The filter lists as 9x INFs keep them, and the cases the first test did
+ * not reach (design record 0051). */
+static WK_DEVNODE filterNode(const char *id)
+{
+    WK_DEVNODE node;
+    unsigned i;
+    for (i = 0; i < 4; ++i) {
+        filterValues[i] = NULL;
+        filterBytes[i] = 0;
+        filterType[i] = 7;
+    }
+    memset(addOrder, 0, sizeof(addOrder));
+    addCount = 0;
+    filterPdo = NULL;
+    recordAdds = 1;
+    node = newDevnode(id, 0);
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    return node;
+}
+
+static void filterStart(WK_DEVNODE node)
+{
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+}
+
+static void filterEnd(WK_DEVNODE node)
+{
+    CHECK(config_(node, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+    if (filterPdo) CHECK(WvIoGetAttachedDevice(filterPdo) == filterPdo);
+}
+
+static void deviceFilterCases(void)
+{
+    static const char one[] = "afilter.sys\0bfilter.sys\0";
+    static const char single[] = "dfilter.sys";           /* REG_SZ: one NUL */
+    static const char multi[] = "efilter.sys\0";          /* with the list's NUL */
+    static const char classOne[] = "cfilter.sys\0";
+    static const char padded[140] = "afilter.sys\0";       /* longer than the first buffer */
+    static const char nuls[2] = { 0, 0 };
+    static const char broken[] = "cfilter.sys\0broken";
+    static const char noAdd[] = "afilter.sys\0gfilter.sys\0";
+    static const char noEntry[] = "afilter.sys\0hfilter.sys\0";
+    static const char dups[] = "afilter.sys\0afilter.sys\0";
+    static const char upperCase[] = "AFILTER.SYS\0";
+    static const char function[] = "model.sys\0";
+    WK_DEVNODE node;
+    unsigned starts, removes;
+    int opens;
+    WK_TREE local;
+
+    /* The controller of retail Windows 95: its software key cannot be found,
+     * so it has no class key, and starts with no class filters. */
+    node = filterNode("MODEL\\FILTERS\\1");
+    noNodeKey = 1;
+    opens = classOpens;
+    filterStart(node);
+    CHECK(!strcmp(addOrder, "F") && classOpens == opens);
+    filterEnd(node);
+    node = filterNode("MODEL\\FILTERS\\2");
+    filterValues[0] = classOne;     /* device lower: c */
+    filterBytes[0] = sizeof(classOne);
+    filterValues[1] = noAdd;        /* class values, never read */
+    filterBytes[1] = sizeof(noAdd);
+    starts = filterStarts;
+    filterStart(node);
+    CHECK(!strcmp(addOrder, "cF") && filterStarts == starts + 1 && classOpens == opens);
+    filterEnd(node);
+    noNodeKey = 0;
+
+    /* Each type of value, a device list longer than the first buffer, the
+     * class value of another type. */
+    node = filterNode("MODEL\\FILTERS\\3");
+    filterValues[0] = padded;
+    filterBytes[0] = sizeof(padded);
+    filterType[0] = 3;
+    filterValues[1] = classOne;
+    filterBytes[1] = sizeof(classOne);
+    filterType[1] = 1;
+    filterValues[2] = single;
+    filterBytes[2] = sizeof(single);
+    filterType[2] = 1;
+    filterValues[3] = multi;
+    filterBytes[3] = sizeof(multi);
+    filterType[3] = 3;
+    filterStart(node);
+    CHECK(!strcmp(addOrder, "acFde"));
+    filterEnd(node);
+    node = filterNode("MODEL\\FILTERS\\4");
+    filterValues[0] = one;
+    filterBytes[0] = sizeof(one);
+    filterStart(node);
+    CHECK(!strcmp(addOrder, "abF"));
+    filterEnd(node);
+
+    /* Empty values are empty lists. */
+    node = filterNode("MODEL\\FILTERS\\5");
+    filterValues[0] = one;
+    filterBytes[0] = 0;
+    filterValues[1] = nuls;
+    filterBytes[1] = sizeof(nuls);
+    filterValues[2] = nuls;
+    filterBytes[2] = 1;
+    filterType[2] = 1;
+    filterValues[3] = nuls;
+    filterBytes[3] = 0;
+    filterStart(node);
+    CHECK(!strcmp(addOrder, "F"));
+    filterEnd(node);
+
+    /* The class key exists and holds one of the two values. */
+    node = filterNode("MODEL\\FILTERS\\6");
+    filterValues[1] = classOne;
+    filterBytes[1] = sizeof(classOne);
+    filterStart(node);
+    CHECK(!strcmp(addOrder, "cF"));
+    filterEnd(node);
+
+    /* A device value of a type no list has, and a malformed class list,
+     * stop the assembly before any AddDevice. */
+    node = filterNode("MODEL\\FILTERS\\7");
+    filterValues[0] = one;
+    filterBytes[0] = sizeof(one);
+    filterType[0] = 4;
+    starts = filterStarts;
+    filterStart(node);
+    CHECK(!addOrder[0] && filterStarts == starts);
+    filterEnd(node);
+    node = filterNode("MODEL\\FILTERS\\8");
+    filterValues[1] = broken;
+    filterBytes[1] = sizeof(broken) - 1;
+    filterStart(node);
+    CHECK(!addOrder[0] && filterStarts == starts);
+    filterEnd(node);
+
+    /* A filter with no AddDevice and one whose DriverEntry fails: what
+     * attached before it is told to go. */
+    node = filterNode("MODEL\\FILTERS\\9");
+    filterValues[0] = noAdd;
+    filterBytes[0] = sizeof(noAdd);
+    removes = filterRemoves;
+    filterStart(node);
+    CHECK(!strcmp(addOrder, "a") && filterStarts == starts && filterRemoves == removes + 1);
+    CHECK(WvIoGetAttachedDevice(filterPdo) == filterPdo);
+    filterEnd(node);
+    node = filterNode("MODEL\\FILTERS\\10");
+    filterValues[0] = noEntry;
+    filterBytes[0] = sizeof(noEntry);
+    removes = filterRemoves;
+    filterStart(node);
+    CHECK(!strcmp(addOrder, "a") && filterStarts == starts && filterRemoves == removes + 1);
+    CHECK(WvIoGetAttachedDevice(filterPdo) == filterPdo);
+    filterEnd(node);
+
+    /* A name listed twice, in another case, or the function driver itself,
+     * is attached once. */
+    node = filterNode("MODEL\\FILTERS\\11");
+    filterValues[0] = dups;
+    filterBytes[0] = sizeof(dups);
+    filterValues[1] = upperCase;
+    filterBytes[1] = sizeof(upperCase);
+    filterValues[2] = function;
+    filterBytes[2] = sizeof(function);
+    starts = filterStarts;
+    filterStart(node);
+    CHECK(!strcmp(addOrder, "aF") && filterStarts == starts + 1);
+    filterEnd(node);
+
+    /* A tree that holds no filter lists, and a copy of Windows 95's that does. */
+    local = WkTreeCm95;
+    WkTree = &local;
+    local.DeviceFilters = 0;
+    node = filterNode("MODEL\\FILTERS\\12");
+    filterValues[0] = one;
+    filterBytes[0] = sizeof(one);
+    opens = classOpens;
+    filterStart(node);
+    CHECK(!strcmp(addOrder, "F") && classOpens == opens);
+    filterEnd(node);
+    local.DeviceFilters = 1;
+    node = filterNode("MODEL\\FILTERS\\13");
+    filterValues[0] = one;
+    filterBytes[0] = sizeof(one);
+    filterStart(node);
+    CHECK(!strcmp(addOrder, "abF"));
+    filterEnd(node);
+    WkTree = &WkTreeCm95;
+
+    /* A bus driver deleted the PDO while the node was stopped: no restart. */
+    node = filterNode("MODEL\\FILTERS\\14");
+    filterValues[0] = classOne;
+    filterBytes[0] = sizeof(classOne);
+    starts = filterStarts;
+    filterStart(node);
+    CHECK(!strcmp(addOrder, "cF") && filterStarts == starts + 1);
+    CHECK(config_(node, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
+    WvIoDeleteDevice(filterPdo);
+    filterStart(node);
+    CHECK(filterStarts == starts + 1);
+    CHECK(config_(node, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
 }
 
 int main(void)
@@ -2494,6 +2704,7 @@ int main(void)
     CHECK(pdoName("\\Device\\WinWdmPdo001", &resolved) && resolved == ra->Lower);
 
     inChild(deviceFilters, "with device and class filters");
+    inChild(deviceFilterCases, "with filter lists of each type, no class key and failing filters");
 
     /* Relations: the root's child gets a devnode through the enumerator,
      * and CONFIGMG gives it back to the same image (no second DriverEntry). */
