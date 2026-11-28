@@ -21,6 +21,7 @@
 #define WK51_RESOURCES 0xc000009aUL
 #define WK51_BAD_VERSION 0xc0010004UL
 #define WK51_BAD_CHARS 0xc0010005UL
+#define WK51_ABORTED 0xc001000cUL
 #define WK51_PENDING 0x103UL
 #define WK51_DESERIALIZE 0x20UL
 #define WK51_SURPRISE_OK 0x80UL
@@ -70,6 +71,7 @@ VOID WK51_API NdisMDeregisterAdapterShutdownHandler(PVOID);
 VOID WK51_API NdisMInitializeTimer(WKN_MINIPORT_TIMER *, PVOID, PVOID, PVOID);
 VOID WK51_API NdisMSetTimer(WKN_MINIPORT_TIMER *, unsigned);
 VOID WK51_API NdisSetTimer(WKN_NDIS_TIMER *, unsigned);
+VOID WK51_API NdisSend(PULONG, PVOID, WKN_PACKET *);
 VOID WK51_API NdisMSendComplete(PVOID, WKN_PACKET *, ULONG);
 VOID WK51_API NdisMGetDeviceProperty(PVOID, PDEVICE_OBJECT *, PDEVICE_OBJECT *, PDEVICE_OBJECT *, PVOID, PVOID);
 ULONG WK51_API NdisAllocateMemoryWithTag(PVOID *, unsigned, ULONG);
@@ -82,6 +84,8 @@ LONG WK51_API NdisInterlockedIncrement(PLONG);
 VOID WK51_API NdisQueryBuffer(PMDL, PVOID *, unsigned *);
 VOID WK51_API NdisQueryBufferSafe(PMDL, PVOID *, unsigned *, unsigned);
 #ifdef WK51_ROUTE_9X
+extern const WKPB_ENTRY Wk51RouteNdis[], Wk51RouteKernel[];
+extern const unsigned long Wk51RouteNdisCount, Wk51RouteKernelCount;
 PVOID WK51_API WkN51ResolveNative(const char *, const char *);
 #endif
 

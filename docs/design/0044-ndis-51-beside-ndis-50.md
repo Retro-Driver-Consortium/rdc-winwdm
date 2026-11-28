@@ -40,8 +40,9 @@ The 22 names of 5.1 (`docs/testing/wdm-120-ndis51-gap.md`, section 5), and the n
 |---|---|---|
 | `NdisCreateBlockPool`, `NdisDestroyBlockPool`, `NdisAllocateFromBlockPool`, `NdisFreeToBlockPool` | own: `ndis51.c`'s free list, the pool's record and blocks from `NdisAllocateMemoryWithTag`, its lock an `NDIS_SPIN_LOCK` of the system's | the same |
 | `NdisGeneratePartialCancelId` | own: `ndis51.c`'s byte, never 0, over `NdisInterlockedIncrement` | the same |
-| `NdisSetPacketCancelId`, `NdisGetPacketCancelId` | own: set does nothing, get answers NULL (question 462) | the same |
-| `NdisCancelSendPackets`, `NdisQueryPendingIOCount` | own: as record 0043, nothing and failure; a miniport has no binding handle | the same |
+| `NdisSetPacketCancelId`, `NdisGetPacketCancelId` | shared: set does nothing, get answers NULL (question 462). Routed: own descriptor slots (section 3.2.1) | routed descriptor slots |
+| `NdisCancelSendPackets` | shared: no binding. Routed: cancel by native protocol binding and ID (section 3.2.1) | routed cancellation |
+| `NdisQueryPendingIOCount` | own: failure, as record 0043 | the same |
 | `NdisIMGetCurrentPacketStack`, `NdisIMNotifyPnPEvent` | own: as record 0043 | the same |
 | `NdisSetPacketStatus` | own: the out-of-band block's `Status`, by `NDIS_PACKET_PRIVATE.NdisPacketOobOffset` and `NDIS_PACKET_OOB_DATA`, which the Windows 2000 DDK's `ndis.h` gives a miniport by macro | the same |
 | `NdisGetFirstBufferFromPacketSafe`, `NdisCopyFromPacketToPacketSafe` | own: record 0043's rules over the packet's documented chain (`Private.Head`, the buffers' `Next`) and the system's `NdisQueryBufferSafe` on Me; on 98, whose runs lack `NdisQueryBufferSafe`, over `NdisQueryBuffer`, so a mapping there cannot fail | own, over the system's `NdisQueryBufferSafe` |
@@ -50,12 +51,12 @@ The 22 names of 5.1 (`docs/testing/wdm-120-ndis51-gap.md`, section 5), and the n
 | `NdisSetTimerEx` | refused: a timer of the system's `NdisMInitializeTimer` cannot be told from an ordinary one there, the layer not standing in front of that system name (question 461) | own (question 471): the stub's `NdisMInitializeTimer` calls the system's and then reads the routine of the timer's DPC, `NDIS_MINIPORT_TIMER.Dpc.DeferredRoutine` (the Windows 2000 DDK's `ndis.h` gives the structure: `KTIMER Timer`, `KDPC Dpc`, `MiniportTimerFunction`, `MiniportTimerContext`, `Miniport`, `NextTimer`), as the routine every miniport timer shares; at `NdisSetTimerEx`, a timer whose DPC has that routine is a miniport timer, its `MiniportTimerContext` written and the system's `NdisMSetTimer` called, and any other is an ordinary `NDIS_TIMER` (`KTIMER Timer`, `KDPC Dpc`), its DPC's `DeferredContext` written and the system's `NdisSetTimer` called; the sampling promise of record 0043, section 3.1, the system's DPC routine never written. That every miniport timer of 2000's NDIS shares one DPC routine is assumed, as the host's own do, and read in task 6.10-R |
 | `NdisGetSharedDataAlignment` | own: 64, as WINWDM answers (record 0043) | own: the system's `KeGetRecommendedSharedDataAlignment` is not in 2000's `ntoskrnl.exp`, so 64 likewise |
 | `NdisMGetDmaAlignment` | own: the legacy x86 HAL's DMA alignment requirement (question 474) | the same |
-| `NdisDeregisterTdiCallBack` | refused: the system owns the matching `NdisRegisterTdiCallBack` registration | the same |
-| `NdisGetVersion` | own: 5.0 (question 464) | own: 5.0 (question 469) |
+| `NdisDeregisterTdiCallBack` | refused: the transport callback is outside the miniport interface (section 3.2.1) | refused: native NDIS owns the registration and exports no deregistration |
+| `NdisGetVersion` | shared: 5.0 (question 464). Routed: per-image opt-in (section 3.2.1) | per-image opt-in |
 | `NdisGetRoutineAddress` | own: the layer's names only (question 465) | own: the layer's names, then the system's names the stub reaches by its own imports (section 3.4) |
 | `NdisMRegisterMiniport`, `NdisMSetAttributesEx`, `NdisMRegisterAdapterShutdownHandler`, `NdisMDeregisterAdapterShutdownHandler`, `NdisMInitializeTimer` | system (no name shadowed, question 461) | own, in front of the system's (section 3.4) |
 
-**Inline forms** (question 462): in the XP DDK's `ndis.h`, `NdisSetPacketCancelId` and `NdisGetPacketCancelId` are macros over slot 8 of the packet's extension (`NDIS_SET_PACKET_CANCEL_ID` and `NDIS_GET_PACKET_CANCEL_ID`) whatever `BINARY_COMPATIBLE` says, their function declarations being commented out there; so a miniport built with that header reaches slot 8 directly, not by an import. Slot 8 of an NDIS 5.0 packet is `NdisInternalExtension1`, "Internal NDIS use only" (the Windows 2000 DDK's `ndis.h`). The layer's exports serve only a binary that imports the names, as one built with a later kit might; a miniport that reaches slot 8 by the macros writes or reads a field of the system's, the layer cannot see it, and it is not served safely. So no miniport is supported on these systems on the strength of the layer alone: one whose code touches the cancel id on packets the system gives it is excluded, and that a given miniport does not, or does so only in its `CancelSendPacketsHandler`, which these systems never call, is a fact to read in its image (its disassembly, as record 0030, section 3.4e, read the Realtek images') before it is named supported.
+**Inline forms** (question 462): in the XP DDK's `ndis.h`, `NdisSetPacketCancelId` and `NdisGetPacketCancelId` are macros over slot 8 of the packet's extension (`NDIS_SET_PACKET_CANCEL_ID` and `NDIS_GET_PACKET_CANCEL_ID`) whatever `BINARY_COMPATIBLE` says, their function declarations being commented out there; so a miniport built with that header reaches slot 8 directly. The Windows 2000 DDK calls that slot `NdisInternalExtension1` and reserves it for NDIS. Shared and native paths therefore require that a miniport leave the slot alone. On a routed pair the XP forms address WKN51-owned descriptors (section 3.2.1).
 
 #### 3.2.1 Per-driver NDIS 5.1 (question 474)
 
@@ -65,26 +66,31 @@ is 5.0. A separate 98 SE and Me adoption path must resolve the routed
 driver's imports without publishing overrides of native names. Unrouted
 drivers continue to use the existing native load and supplement table.
 The version override, including its address from `NdisGetRoutineAddress`,
-must use the same per-image setting. It can advertise 5.1 only after the
-routed interface satisfies the contract below.
+uses the same per-image setting for both the bound import and the routine
+address. Native and shared-table callers retain their 5.0 answer.
 
-The installer page's setting is `WkNdis51ReportVersion` (REG_DWORD).
+`HOSTCTL ndis51 version SERVICE|NNNN 0|1` writes
+`WkNdis51ReportVersion` (REG_DWORD) for a driver that is already adopted.
 On 2000 write it under
 `HKLM\System\CurrentControlSet\Services\<service>\Parameters`. On 98 SE
 and Me write it in the adopted Net instance under
 `HKLM\System\CurrentControlSet\Services\Class\Net\NNNN`. The stubs read
 it at driver load. The value 1 requests 5.1. Missing, malformed and zero
-values select 5.0. The implementation keeps the 5.0 answer while the
-cancellation and transport callback contracts are open.
+values select 5.0.
 
 On 98 SE and Me the test adoption stub is `WKN51R.SYS`. The Net instance
 names a copy of this image in its native `NTMPDriver` and `DeviceVxDs`
 values and keeps the original file name in `WkNdis51Image` (REG_SZ).
-Use a distinct stub filename per vendor image. The loader requires the
-Net instance's four-digit key path at entry and opens the original
-filename in the Windows `SYSTEM` directory. The binder consults the
-stub's overrides, the native PE loader through `WkN51ResolveNative`,
-then the stub's supplements. The VxD adds this private resolver name
+Use a distinct stub filename per vendor image. The loader accepts the
+Net instance's four-digit key path in the native relative form or with
+the machine registry prefix, and opens the original filename in the
+Windows `SYSTEM` directory. The binder consults the stub's overrides
+first, including its own version thunk. For native fixture imports the
+build makes a module-qualified table from WKN51R's own PE-bound imports
+and checks them against both system catalogs. This works independently of
+a module handle for the anonymous native PE loader table (section 3.3).
+Other imports can resolve through `WkN51ResolveNative` and the stub's
+supplements. The VxD adds this private resolver name
 using its usual absence detector and passes a callback backed by
 `_PELDR_GetModuleHandle` and `_PELDR_GetProcAddress` (Windows 98 DDK's
 `VXDLDR.H`, section 2). No existing native name is replaced. The stub
@@ -110,27 +116,46 @@ remain guest readings.
   the reserve and out-of-band block. An allocation failure or an
   unrecognized layout returns zero. Free each descriptor and the pool
   before returning. Guest readings must confirm the layout on each host.
-- The XP DDK `ndis.h` declares `NdisCancelSendPackets` with a protocol
-  binding handle. `MiniportCancelSendPackets` is the callback registered
-  in the characteristics. There is no `NdisMCancelSendPackets` export.
-  Full cancellation needs per-binding ownership, exactly one completion
-  per send, and safe handling of both native-queued and miniport-queued
-  sends. Imported cancel-ID functions can use layer-owned state. The
-  XP inline forms require compatible packets at the native boundary
-  because slot 8 is reserved by NDIS 5.0. A side table alone cannot
-  handle an inline access. The existing limits remain until the packet
-  and binding boundary is established.
-  The Windows 2000 DDK `inc/ddk/ndis.h` marks slot 8 internal and
-  assigns no exemption for a particular miniport and protocol pair.
-  The Me DDK `ndis.h` exposes the out-of-band block without publishing
-  a corresponding extension slot for that pair. Neither gives a safe
-  native slot to use. Use layer-owned storage for imported accessors.
-  Inline access additionally needs a layer-owned descriptor exposed to
-  the driver and a separate native descriptor at the NDIS boundary.
-- The WDK 7.1 XP import library adds `NdisDeregisterTdiCallBack` with no
-  arguments. It needs ownership of the matching registration and must
-  leave no native callback pointing into an unloaded image. The original
-  XP DDK library does not export the deregistration name.
+- The XP DDK's `ndis.h` declares `NdisCancelSendPackets` with a
+  protocol binding handle and declares the miniport's cancel handler in
+  the 5.1 characteristics. For a routed pair, the sender allocates a
+  native send packet, chains its buffers, and calls `WkN51PrepareSend`
+  with the binding and native descriptor. The returned protocol shadow
+  holds the original ID in the XP slot. Submit the shadow through the
+  routed `NdisSend`. Native NDIS takes the original descriptor and
+  buffers. The miniport sees a separate shadow with a unique opaque
+  token in the XP slot. The miniport returns pending sends through the
+  routed `NdisMSendComplete` thunk or its address from the routine
+  lookup. The native callback receives its original descriptor. The
+  protocol releases the shadow with `WkN51ReleaseSend` after synchronous
+  completion or in its native send-complete callback. Both sides of
+  this opt-in path use the routed send and completion entry points.
+  The DDK's inline completion macro calls native NDIS directly and
+  requires a native descriptor.
+- The cancel lookup matches the native binding and the protocol's ID.
+  Before native dispatch the wrapper marks a matching send and returns
+  the abort when native NDIS dispatches it. A send entering the
+  miniport finishes entering before its cancel callback is called.
+  A miniport-owned send is canceled by its opaque token, so the
+  callback can complete it without touching a send with the same
+  protocol ID on another binding. Canceled sends complete with
+  `NDIS_STATUS_REQUEST_ABORTED` (`C001000Ch` in the XP DDK's `ndis.h`).
+  WKWLTEST opens two native bindings to the routed adapter, queues two
+  A:X sends and one each of A:Y and B:X, cancels A:X, and logs each
+  native protocol completion.
+- The callback in question is `NdisDeregisterTdiCallBack(void)`, declared
+  by WDK 7.1's `inc/ddk/ndis.h` and exported by its XP import library.
+  The original XP DDK's import library lacks it. The corresponding
+  `NdisRegisterTdiCallBack` takes a TDI registration callback and TDI
+  PnP handler. It is a transport-wide registration, with no miniport,
+  adapter or protocol binding handle. All four 2000 native catalogs
+  export registration and none exports deregistration. Both 9x
+  catalogs lack the pair. WKN51 registers no TDI handler and cannot
+  revoke a system-owned transport registration. Its scope is the
+  NDIS miniport and the associated send binding, so the resolver
+  refuses the deregistration name on all three hosts. See the DDK
+  readings in [the NDIS 5.1 gap](../testing/wdm-120-ndis51-gap.md),
+  section 5, and the six `scripts/imports/systems/*/ndis.exp` catalogs.
 - The routed 98 SE and Me timer path must distinguish miniport and
   ordinary timers through their initialization. Registration and event
   delivery must retain the 5.1 handlers, including surprise removal
@@ -195,7 +220,7 @@ service adoption applies to the Windows 2000 stubs.
   - **The halt:** the stub's marks the entry halting under the lock, waits for its counts to fall to 0, calls the miniport's halt, deregisters what it registered, and frees the entry.
   - **The surprise removal:** after the image's `DriverEntry` returns with the registration made, the stub keeps the `IRP_MJ_PNP` entry NDIS set in the driver object and puts its own in its place, only once and only when NDIS set one. At `IRP_MN_SURPRISE_REMOVAL` it finds the entry of the device, and for a live one whose attributes have `NDIS_ATTRIBUTE_SURPRISE_REMOVE_OK` it marks it removing under the lock, so that the event is told once and no traffic handler enters the miniport after; waits at `PASSIVE_LEVEL` for the calls already in the miniport to come out; calls the miniport's `PnPEventNotifyHandler` with `NdisDevicePnPEventSurpriseRemoved`; drops its reference; and passes the IRP to NDIS's entry, which is expected to halt the miniport. No spin lock is held across the wait or the event. Every other IRP goes to NDIS's entry unchanged. A call that the system's NDIS makes into a removing adapter is answered by the stub as above, so the miniport sees after its event what record 0030 has the host give it, nothing of its traffic. Task 6.10-R observed the surprise-removal callback on Windows 2000 RTM. When NDIS sets the entry and whether it halts the miniport after the callback remain unread.
   - **A restart:** a stop and start of the device is a halt and an initialize, each freeing or making its entry as above, the power profile told again.
-  - `CancelSendPacketsHandler` is never called.
+  - `CancelSendPacketsHandler` is called for routed sends as in section 3.2.1.
 
 ### 3.5 The binder, shared with design record 0039
 
@@ -208,7 +233,7 @@ A pure unit, `src/kernel/pebind.c` with `pebind.h`, written once and host-tested
 ### 3.7 What cannot pass
 
 - **98 second edition and Me:** the shared supplement leaves native registration, `NdisGetPoolFromPacket` and miniport timer classification to NDIS. The routed path is described in section 3.2.1. **98 first edition:** not served (question 472).
-- **All routed hosts:** the stub sends an initial AC power profile. Profile changes are open. The stub fails new sends given to a surprise-removed adapter. The layer reports 5.0 pending the packet cancellation and TDI callback contracts in section 3.2.1.
+- **All routed hosts:** the stub sends an initial AC power profile. Profile changes are open. The stub fails new sends given to a surprise-removed adapter. Per-driver version reporting and the routed send boundary are in section 3.2.1.
 - **All:** the 802.11 OIDs reach the miniport from whatever asks the system's NDIS; the systems' own protocols ask none, and the supplicant's protocol asks them (record 0036). No WMI mapping of 5.1's 802.11 GUIDs is given.
 
 ## 4. What changes, what stays

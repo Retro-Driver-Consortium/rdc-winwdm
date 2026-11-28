@@ -1907,6 +1907,18 @@ int main(int argc, char **argv)
     wdm120Adoption();
     inuse();
     wdm120InUse();
+    {
+        char versionKey[512];
+        CHECK(HcNdis51VersionKey(versionKey, "WKWLTEST", 0));
+        CHECK(!strcmp(versionKey, "System\\CurrentControlSet\\Services\\WKWLTEST\\Parameters"));
+        CHECK(HcNdis51VersionKey(versionKey, "0007", 1));
+        CHECK(!strcmp(versionKey, "System\\CurrentControlSet\\Services\\Class\\Net\\0007"));
+        CHECK(!HcNdis51VersionKey(versionKey, "", 0));
+        CHECK(!HcNdis51VersionKey(versionKey, "x\\y", 0));
+        CHECK(!HcNdis51VersionKey(versionKey, "x/y", 0));
+        CHECK(!HcNdis51VersionKey(versionKey, "0x07", 1));
+        CHECK(!HcNdis51VersionKey(versionKey, "00007", 1));
+    }
     hostRegistration();
     midiRegistration();
     midiMapping();

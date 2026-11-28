@@ -561,6 +561,25 @@ static const HcAdopt HcWdm120Desc = {
     "WKW120.SYS", 1, 1
 };
 
+/* A 9x Net instance is one component of the class key. An NT service
+ * names its own Parameters key. The caller supplies a 512-byte buffer. */
+static int HcNdis51VersionKey(char key[512], const char *target, int win9x)
+{
+    unsigned i;
+    if (win9x) {
+        if (strlen(target) != 4) return 0;
+        for (i = 0; i < 4; ++i)
+            if (target[i] < '0' || target[i] > '9') return 0;
+        strcpy(key, "System\\CurrentControlSet\\Services\\Class\\Net\\");
+    } else {
+        if (!*target || strchr(target, '\\') || strchr(target, '/') || strlen(target) > 400) return 0;
+        strcpy(key, "System\\CurrentControlSet\\Services\\");
+    }
+    strcat(key, target);
+    if (!win9x) strcat(key, "\\Parameters");
+    return 1;
+}
+
 static int HcNdis51(const HcAdoption *ops, const char *drivers, int release, const char **why)
 {
     return HcAdoptCore(ops, &HcNdis51Desc, drivers, release, why);

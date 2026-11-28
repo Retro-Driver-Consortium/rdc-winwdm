@@ -31,6 +31,7 @@ ALTERED = (
 
 
 LIBRARY_ALTERED = (
+    ("report 5.1 to an unrouted driver", "return 0x00050000;", "return 0x00050001;"),
     ("use shared-data alignment for DMA", "return HalGetDmaAlignmentRequirement();", "return alignment();"),
     ("omit lock initialization", "KeInitializeSpinLock(&lock);\n    return 0;", "return 0;"),
     ("retain the old publication", "published = names;", "if (!published) published = names;"),
@@ -53,8 +54,21 @@ SAFE_ALTERED = (
 ROUTE_ALTERED = (
     ("accept a truncated DWORD", "available >= 4", "available >= 3"),
     ("opt in with any nonzero value", "length == 4 && value == 1", "length == 4 && value != 0"),
-    ("report 5.1 before the contract is complete", "requested && complete", "requested || complete"),
+    ("reject the opt-in value", "length == 4 && value == 1", "length == 4 && value == 0"),
     ("accept a nonnumeric Net instance", "path->Buffer[i] > L'9'", "path->Buffer[i] > L'z'"),
+    ("ignore the required native PE import table", "return address ? address : WkN51ResolveNative(module, name);",
+     "(void)address; return WkN51ResolveNative(module, name);"),
+    ("bypass the per-image version thunk", 'E("NdisGetVersion", version)',
+     'E("NdisGetVersion", alignment)'),
+    ("match only the ID", "s->Binding != binding || s->CancelId != id", "((void)binding, s->CancelId != id)"),
+    ("match only the binding", "s->Binding != binding || s->CancelId != id", "s->Binding != binding"),
+    ("reuse the protocol's ID on the miniport shadow", "s->CancelId ? s : NULL", "s->CancelId"),
+    ("ignore cancellation before native dispatch", "if (s->Cancelled) {", "if (s->Cancelled && s->Adapter) {"),
+    ("forget cancellation during dispatch", "status == WK51_PENDING && s->Cancelled &&",
+     "status == WK51_PENDING && !s->Cancelled &&"),
+    ("complete the miniport shadow natively", "packet = s->Native;", "(void)s->Native;"),
+    ("complete a routed send twice", "s->State != DISPATCHING && s->State != MINIPORT_PENDING",
+     "s->State != COMPLETED && s->State != DISPATCHING && s->State != MINIPORT_PENDING"),
     ("lose the new miniport timer context", "m->MiniportTimerContext = c;", "t->Dpc.DeferredContext = c; (void)m;"),
     ("submit 5.1 to native registration", "translated.MinorNdisVersion = 0;", "translated.MinorNdisVersion = 1;"),
     ("use another adapter's serialization", "else if (a->Attributes & WK51_DESERIALIZE)",
@@ -115,12 +129,22 @@ def check_definition(path):
     print(f"wkn51 export definition: {len(expected) - 1} aliases, {len(altered)} altered copies caught")
 
 
+def check_tdi_catalogs(catalog):
+    for system in ("w98se", "me", "w2k-rtm", "w2k-sp1", "w2k-sp3", "w2k-sp4"):
+        names = catalog(system, "ndis.exp")
+        if "NdisDeregisterTdiCallBack" in names or (
+            ("NdisRegisterTdiCallBack" in names) != system.startswith("w2k-")
+        ):
+            raise RuntimeError(f"{system} contradicts the TDI ownership finding in record 0044")
+
+
 def check_fixture_imports(root, stub):
     # The fixture's PE imports are held to this list by check-imports.
     scripts = SRC.parent / "scripts"
     lists = scripts / "imports"
     imports = runpy.run_path(str(scripts / "check-imports.py"))
     native = imports["disk_catalog"](lists)
+    check_tdi_catalogs(native)
     fixture = imports["parse_list"]((lists / "ndis51-wkwltest.sys.allow").read_text(encoding="ascii"))
     old_names = set(re.findall(r'^    \{ "([^"]+)",', (SRC / "ndis/wkn51sys.c").read_text(
         encoding="ascii").split("Wk51SystemNdis[] = {", 1)[1].split("};", 1)[0], re.MULTILINE))
@@ -162,6 +186,15 @@ def check_fixture_imports(root, stub):
     if private not in route:
         raise RuntimeError("routed stub lacks its private resolver import")
     imports["check_systems"](route - {private}, ["w98se", "me"], native)
+    needed = {(module, name) for module, name in fixture if name not in stub_names}
+    if needed - route:
+        raise RuntimeError(f"native fixture imports absent from the 9x stub IAT: {needed - route}")
+    try:
+        check_tdi_catalogs(lambda system, file: native(system, file) | {"NdisDeregisterTdiCallBack"})
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError("TDI catalog check accepted an invented native deregistration export")
 
 
 def check_altered(original, source, exe, command, altered):

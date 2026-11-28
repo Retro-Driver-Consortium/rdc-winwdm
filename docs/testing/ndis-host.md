@@ -606,3 +606,32 @@ VxD's generated table and detector. The 5.1 fixture checks the timer
 and packet-size entries by routine lookup and logs its results at
 debug port E9h. No guest was run. Native 9x driver entry and teardown
 ordering and the packet-pool result on each host remain guest readings.
+
+## 18. Routed version, protocol send cancellation and transport callbacks
+
+`make check` runs both forms of `wkn51_test.c` over fake native NDIS.
+The Windows 2000 and Windows 98 SE/Me forms checked the boot-time default,
+the DWORD value and its size and type, and the version import and routine
+address. The 9x form also checked the relative and full Net key forms and
+native PE imports available without PE loader module lookup. The shared
+9x library retained its 5.0 answer. `hostctl_test` checked both registry
+paths used by the setter and rejected invalid instance and service names.
+
+The two bindings used the same cancel ID. Two A:X sends aborted, while
+A:Y and B:X completed successfully. A native send still awaiting
+dispatch returned an abort without entering the miniport. The tests
+also exercised cancellation during a serialized send, a native resource
+retry, completion on the wrong adapter, a repeated completion, and
+the XP cancel slot on both shadows. The native descriptor and its slot
+retained their own values. `wkn51vxd_alter.py` caught changes to the
+binding check, ID check, token, cancellation transitions, completion
+mapping and rundown, version and the 9x resolver. Its catalog checks
+also rejected an altered catalog that claimed native TDI deregistration.
+
+MSVC 6.0 built both WKWLTEST variants and all WKN51 images. Open Watcom 2
+built the fixture's `WKWLCANC.EXE` and HOSTCTL. Their import lists passed.
+Both GCC and Clang passed the WKN51 and HOSTCTL suites. The full Clang
+run retained the USB bridge and VMM hosted I/O failures seen on the
+base revision. No guests ran. Native entry, both setting values,
+traffic, surprise removal and the two-binding `WKWLCANC` run on each
+target still need guest readings.

@@ -850,6 +850,34 @@ static int ndis51InUse(void)
     return result;
 }
 
+static int ndis51Version(const char *target, const char *setting)
+{
+    HKEY key;
+    char path[512];
+    DWORD value, type, size = 0;
+    LONG error;
+    if ((strcmp(setting, "0") && strcmp(setting, "1")) ||
+        !HcNdis51VersionKey(path, target, (GetVersion() & 0x80000000UL) != 0)) {
+        printf("usage: HOSTCTL ndis51 version SERVICE|NNNN 0|1\n");
+        return 2;
+    }
+    value = (DWORD)(setting[0] - '0');
+    error = RegOpenKey(HKEY_LOCAL_MACHINE, path, &key);
+    if (error == ERROR_SUCCESS) {
+        error = RegQueryValueEx(key, "WkNdis51Image", NULL, &type, NULL, &size);
+        if (error == ERROR_SUCCESS && (type != REG_SZ || size <= 1)) error = ERROR_INVALID_DATA;
+        if (error == ERROR_SUCCESS)
+            error = RegSetValueEx(key, "WkNdis51ReportVersion", 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
+        RegCloseKey(key);
+    }
+    if (error != ERROR_SUCCESS) {
+        printf("ndis51 version %s: cannot set the adopted driver's version, error %ld\n", target, error);
+        return 1;
+    }
+    printf("ndis51 version %s: NDIS 5.%lu after reload\n", target, value);
+    return 0;
+}
+
 static int ndis51(int argc, char **argv)
 {
     AdoptionKeys keys;
@@ -860,8 +888,9 @@ static int ndis51(int argc, char **argv)
     UINT length;
     int release, result;
     if (argc == 3 && !stricmp(argv[2], "inuse")) return ndis51InUse();
+    if (argc == 5 && !stricmp(argv[2], "version")) return ndis51Version(argv[3], argv[4]);
     if (argc != 4 || (stricmp(argv[2], "adopt") && stricmp(argv[2], "release"))) {
-        printf("usage: HOSTCTL ndis51 adopt SERVICE\n       HOSTCTL ndis51 release SERVICE\n       HOSTCTL ndis51 inuse\n");
+        printf("usage: HOSTCTL ndis51 adopt SERVICE\n       HOSTCTL ndis51 release SERVICE\n       HOSTCTL ndis51 version SERVICE|NNNN 0|1\n       HOSTCTL ndis51 inuse\n");
         return 2;
     }
     release = !stricmp(argv[2], "release");
@@ -2443,6 +2472,7 @@ static int usage(void)
 {
     printf("HOSTCTL ndis51 adopt SERVICE\n"
            "HOSTCTL ndis51 release SERVICE\n"
+           "HOSTCTL ndis51 version SERVICE|NNNN 0|1\n"
            "HOSTCTL ndis51 inuse\n"
            "HOSTCTL wdm120 adopt SERVICE\n"
            "HOSTCTL wdm120 release SERVICE\n"

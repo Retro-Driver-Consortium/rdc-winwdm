@@ -12,6 +12,7 @@
 
 long WK51_API WkN51Initialize(void);
 void WK51_API WkW120SetRegistered(const WKW120_REGISTERED *, unsigned long);
+ULONG WK51_API version(VOID);
 ULONG WK51_API dmaAlignment(PVOID);
 unsigned WK51_API packetSize(unsigned);
 PVOID WK51_API routineAddress(PUNICODE_STRING);
@@ -130,6 +131,7 @@ static void checkMapping(void)
 
 int main(void)
 {
+    CHECK(version() == 0x00050000);
     checkPublication();
     checkMapping();
     packetSizeCases();
