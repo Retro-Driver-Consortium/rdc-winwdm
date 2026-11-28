@@ -14,7 +14,7 @@ Every program compiled from `dev` at `b4a3a8a` (its programs' sources and their 
 
 ## 3. The build and the checks
 
-At this branch's tip, in the copy, after removing the programs and maps of the earlier builds: `make imports rt-check check`, then `check-imports.py` over `build/NT3` and `build/WIN3` (the package's images; `imports-package` needs NSIS, which the build host lacks).
+At this branch's tip, in the copy, after removing the programs and maps of the earlier builds: `make imports rt-check check`, then `check-imports.py` over `build/NT3` and `build/WIN3` (the package's images at the time; `imports-package` needs NSIS, which the build host lacks).
 
 - **The link maps** (`check_rt.py`, 23 maps: the 16 programs of `mk/gui.mk` and the 7 of `build_gui.py`): every one `ok`, each module an object under `src/build` or of `wkrt32.lib` or `wkrt16.lib`, the other libraries giving none; the self-test, 7 cases, 0 failures: [programs-runtime/rt-check.txt](programs-runtime/rt-check.txt). `WIN3/INFO.EXE` and `NT3/NTSVC.EXE` take no module of the run time but the start-up.
 - **The import lists:** `make imports`, 20 images, 0 failed; the package's folders, 19 images, 0 failed: [programs-runtime/imports.txt](programs-runtime/imports.txt).
@@ -64,8 +64,21 @@ The same cycle run first on NT 4.0, without `pci-testdev`, ended "Target selecti
 
 ## 8. Not read
 
-The other guest readings. The readings task 0.10 asks for (design record 0023, section 8.3) are left for the release's guest rounds: Setup, Info and Uninstall of `WIN3` on Windows 3.0 and 3.1 in 386 enhanced mode and Windows for Workgroups 3.11, of `NT3` on NT 3.1 and 4.0, and its Info on NT 3.51 and Info on Windows 95, `KITCHK.EXE` and `W16CHECK.EXE`, and `HOSTCTL tree` and `WAVETEST play` with `WDMWAVE.DLL` on NT 4.0 with the driver host. The Win16 start-up, the INT 21h layer and the Win16 streams are read by no test here: the build host cannot run a Win16 program.
+The other guest readings. Task 0.10 (design record 0023, section 8.3) calls for Setup, Info and Uninstall of `WIN3` on Windows 3.0 and 3.1 in 386 enhanced mode and Windows for Workgroups 3.11, of `NT3` on NT 3.1 and 4.0, and its Info on NT 3.51 and Info on Windows 95, `KITCHK.EXE` and `W16CHECK.EXE`, and `HOSTCTL tree` and `WAVETEST play` with `WDMWAVE.DLL` on NT 4.0 with the driver host. The Win16 start-up, the INT 21h layer and the Win16 streams are read by no test here: the build host cannot run a Win16 program.
 
 ## 9. The windowed start-up's command tail (design record 0023, section 11)
 
 `build/rt_test` built as `make check` builds it (the host's C compiler, 32-bit, under WSL 2) and run from a scratch folder: 75 checks, 0 failures, the 67 of section 5 and eight of `WkCmdTail`. `make check` in `src`: exit 0, its `rt_test` line "rt_test: 75 checks, 0 failures". Three altered copies of `rtargs.c`, each built into the same test and run the same way, each failed it: `WkCmdTail` with the old rule of `rtstart.c` (the name ended at the first closing quote), 2 failures of 75, exit 2 (a name with a quoted part first, and one with a quoted part in the middle); the name ended at the first blank with no quotes read, 4 failures, exit 4; the blanks after the name kept, 5 failures, exit 5. Host-only; the windowed programs are not rebuilt with Open Watcom in this change and not read in a guest.
+
+## 10. Reported-level Setup probes
+
+For task 0.10-R, PMCHECK exercises the NT3 radio page. The cycle checks the
+four WDM labels and the WDM 1.10 default, enables the approximate opt-in for
+1.20, and compares the installed image and runs the live PCI check for each
+selection. The older six-target reading above records the earlier wizard.
+
+Windows 3.x and its WIN3 installer are deferred to release 2 (maintainers, roadmap note to question 304). WIN3 and W16CHECK remain development builds, and their guest readings are owed in release 2.
+Release 1 package removal is handled separately. The single-page WDM 1.00
+wizard starts with `&Install` and shows `&Finish` after a successful install.
+W16CHECK uses `/install=1.00` to press Install once and `/check=1.00` for the
+post-restart probe. These updated guest probes still await guest readings.

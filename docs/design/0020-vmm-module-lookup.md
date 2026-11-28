@@ -42,7 +42,7 @@ Then the descriptor's names are taken from the library's export table: by name, 
 
 The folder of `WINWDM.386` as its installer put it: the `StaticVxD` value of `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\WDMKIT`, taken up to its last backslash when it is a string of printable ASCII that names a drive and a folder (`desktop.nsi` 132 writes `$INSTDIR\WINWDM.386` there); else the Windows folder's `WINWDM` (`<windir>\WINWDM\`, the installer's `InstallDir`, `desktop.nsi` 11), where the image is loaded by a `device=` line instead (as the guest readings of record 0004 load it). It is found once, at the first library, and kept. Never `SYSTEM32\DRIVERS` or `SYSTEM`, where a driver's image is read (`vxd_pnp.c` 338) and where a `hidclass.sys` of the USB supplement would be (record 0023, question 504). Question 101.
 
-What another package's installer needs to place a library there (rdc-usb-windows's, for the HID stand-in) is that value; `docs/using/vmm-libraries.md` documents it for installers and users, a draft for the maintainers. The kit's installer today always installs to `<windir>\WINWDM` (`desktop.nsi` 94 sets `$INSTDIR` so), so both rules give that folder now.
+What another package's installer needs to place a library there (rdc-usb-windows's, for the HID stand-in) is that value; `docs/using/vmm-libraries.md` documents it for installers and users, with wording approval recorded in roadmap question 566. The kit's installer today always installs to `<windir>\WINWDM` (`desktop.nsi` 94 sets `$INSTDIR` so), so both rules give that folder now.
 
 ### 3.4 What is looked up as already loaded
 

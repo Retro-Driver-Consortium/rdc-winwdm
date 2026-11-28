@@ -514,7 +514,7 @@ static NTSTATUS relocate(PUCHAR base, PIMAGE_NT_HEADERS nt, ULONG imageSize)
 
 /* ------------------------------------------------- the level an image is told */
 
-/* Design record 0006, sections 3 and 9 (the names are drafts): WdmLevel in
+/* Design record 0006, sections 3 and 9 (wording approval: roadmap question 566): WdmLevel in
  * a driver's entry under Drivers, and in the host's key for the system; the
  * mark LevelsPending and IgnoreLevels in the host's key. Set by
  * WhLevelForImage, read when the image is linked, as WhPortQuirks is. */
@@ -752,11 +752,11 @@ static ULONG levelRows(WH_LEVEL_ROW *rows, ULONG count)
 
 static const char *levelName(unsigned level)
 {
-    return level == WH_LEVEL_10 ? "1.0" : level == WH_LEVEL_120 ? "1.20" : "1.10";
+    return WkVerCapName(WKVC_WDM, level);
 }
 
 /* HOSTCTL level: every hosted image, its answer and why; a library's users.
- * The wording is record 0006, section 9's draft. */
+ * Wording: record 0006, section 9. Approval: roadmap question 566. */
 ULONG WhLevelText(PCHAR out, ULONG capacity)
 {
     WH_LEVEL_ROW *rows;

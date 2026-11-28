@@ -28,6 +28,7 @@ user32.dll!FindWindowA
 user32.dll!GetDlgItem
 user32.dll!GetWindow
 user32.dll!GetWindowTextA
+user32.dll!IsWindowEnabled
 user32.dll!IsWindowVisible
 user32.dll!PostMessageA
 user32.dll!SendMessageA

@@ -65,11 +65,10 @@ KINDS = ("portable", "system-object", "hard")
 STATES = ("exact", "partial", "none")
 APPROX_FILE = "kernel/wkw120opt.c"
 # The names a reading holds (design record 0042, section 4.3): question 502's
-# six and IoReleaseRemoveLockAndWaitEx on 98 SE and ME. A held name recorded
-# none on a system is supplied by the supplement's default build, never
+# five remaining names and IoReleaseRemoveLockAndWaitEx on 98 SE and ME.
+# A held name recorded none on a system is supplied by the supplement's default build, never
 # approximated, so its Approx is "-".
 HELD = (
-    "KeReadStateEvent",
     "KeRemoveByKeyDeviceQueueIfBusy",
     "IoReuseIrp",
     "IoCreateNotificationEvent",

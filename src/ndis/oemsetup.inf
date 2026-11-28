@@ -10,8 +10,8 @@
 ; AdapterNumber is set (docs/using/ndis.md); each card's Parameters take
 ; WaitSeconds, BusType and BusNumber (question 297). The script is the
 ; network setup's form: its sections, its install modes and the routines of
-; the system's UTILITY.INF and SUBROUTN.INF it calls. The wording of the
-; strings is a draft.
+; the system's UTILITY.INF and SUBROUTN.INF it calls. Wording approval:
+; roadmap question 566.
 ;
 ; Copyright (c) 2026 Retro Driver Consortium.
 ; SPDX-License-Identifier: GPL-2.0-or-later

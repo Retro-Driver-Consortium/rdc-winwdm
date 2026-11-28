@@ -2,7 +2,7 @@
  * NT uses the service's named pipe; Windows 95, 98 and ME hold the
  * supplicant here and use the host directly. No key is logged, shown or
  * kept here: the PMK goes to the supplicant, which keeps it. Nothing here
- * was read on a guest. All wording below is a draft for the maintainers.
+ * was read on a guest. Wording approval: roadmap question 566.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -19,7 +19,7 @@
 #define DEFAULT_GUI_FONT 17
 #endif
 
-/* User-visible literals, including display formats, are drafts. */
+/* User-visible literals, including display formats. */
 enum {
     T_VERSION, T_TITLE, T_EMPTY, T_NO_ADAPTER, T_NO_WPA, T_SERVICE,
     T_DENIED, T_TRANSPORT, T_START, T_SEEN, T_REFRESH, T_KEY, T_AUTO,

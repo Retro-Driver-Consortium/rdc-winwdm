@@ -1,10 +1,12 @@
 /* WDMHOST.SYS entry point: loads the WDM drivers listed under the service's
  * Drivers key, runs their entry points and starts their devices. */
 #include "host.h"
+#include "hcontrol.h"
 #include "hpure.h"
 #include "hmsihlpr.h"
 #include "hshutdown.h"
 #include "../include/wk_boot.h"
+#include "../include/wkhostinv.h"
 
 #define WH_IOCTL_LOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x900, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_STATUS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x901, METHOD_BUFFERED, FILE_ANY_ACCESS)
@@ -12,12 +14,15 @@
 #define WH_IOCTL_USB CTL_CODE(FILE_DEVICE_UNKNOWN, 0x903, METHOD_BUFFERED, FILE_ANY_ACCESS)
 /* The device tree (design record 0003): HOSTCTL tree, eject, restart, rescan, log /saved. */
 #define WH_IOCTL_TREE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x904, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define WH_IOCTL_REMOVE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x905, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define WH_IOCTL_RESTART CTL_CODE(FILE_DEVICE_UNKNOWN, 0x906, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define WH_IOCTL_RESCAN CTL_CODE(FILE_DEVICE_UNKNOWN, 0x907, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_SAVEDLOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x908, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_LEVELS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x909, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_SAVED_LOG 16384
+typedef char WhNodeCodesHold[(
+    WH_IOCTL_REMOVE == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x905, METHOD_BUFFERED, FILE_WRITE_ACCESS) &&
+    WH_IOCTL_RESTART == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x906, METHOD_BUFFERED, FILE_WRITE_ACCESS) &&
+    WH_IOCTL_RESCAN == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x907, METHOD_BUFFERED, FILE_WRITE_ACCESS)) ? 1 : -1];
+typedef char WhInventoryCodeHolds[(WK_IOCTL_HOST_CONTROLLERS ==
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90C, METHOD_BUFFERED, FILE_READ_ACCESS)) ? 1 : -1];
 /* wk_boot.h writes its two codes out; held here to CTL_CODE. */
 typedef char WhBootCodesHold[(WK_BOOT_IOCTL_IMAGE == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90A, METHOD_NEITHER, FILE_ANY_ACCESS) &&
                               WK_BOOT_IOCTL_HOST == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90B, METHOD_BUFFERED, FILE_ANY_ACCESS)) ? 1 : -1];
@@ -177,6 +182,12 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
             break;
         case WH_IOCTL_LEVELS:
             irp->IoStatus.Information = WhLevelText(irp->AssociatedIrp.SystemBuffer, out);
+            break;
+        case WK_IOCTL_HOST_CONTROLLERS:
+            if (s->Parameters.DeviceIoControl.InputBufferLength)
+                status = STATUS_INVALID_PARAMETER;
+            else
+                status = WhControllerInventory(irp->AssociatedIrp.SystemBuffer, out, &irp->IoStatus.Information);
             break;
         default:
             status = STATUS_INVALID_DEVICE_REQUEST;

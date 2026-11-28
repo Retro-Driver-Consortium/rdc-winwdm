@@ -42,6 +42,7 @@
  *                            NT 3.1 keeps demand start (WDMWAVE.DLL starts it)
  *   HOSTCTL log [/saved]     print the host's diagnostic log, or with /saved
  *                            the log the host saved at its last shutdown
+ *   HOSTCTL controllers [/machine]  list hosted PCI USB controllers and ports
  *   HOSTCTL tree             print the host's device tree with node numbers
  *   HOSTCTL eject N          ask the host to remove node N
  *   HOSTCTL restart N        ask the host to stop and start node N again
@@ -87,6 +88,8 @@
 #include <stdlib.h>
 #include <math.h>
 #include "hostctl_lib.h"
+#include "hostctl_inventory.h"
+#include "../host/hcontrol.h"
 #include "hostctl_midi_profile.h"
 
 #include "../include/wkvercap.h"
@@ -100,9 +103,6 @@
 #define WH_IOCTL_SELFTEST CTL_CODE(FILE_DEVICE_UNKNOWN, 0x902, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_USB CTL_CODE(FILE_DEVICE_UNKNOWN, 0x903, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_TREE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x904, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define WH_IOCTL_REMOVE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x905, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define WH_IOCTL_RESTART CTL_CODE(FILE_DEVICE_UNKNOWN, 0x906, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define WH_IOCTL_RESCAN CTL_CODE(FILE_DEVICE_UNKNOWN, 0x907, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_SAVEDLOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x908, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_LEVELS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x909, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_ALL_NODES 0xFFFFFFFFUL
@@ -1192,6 +1192,43 @@ static void placeStreamLibrary(const char *driverFile)
     if (stray[0]) printf("the staging file %s could not be removed, delete it\n", stray);
 }
 
+/* Apply Setup's pending settings only to a newly created service. */
+static int applySetupLevels(const char *drivers)
+{
+    static const char *const names[] = { "WdmApproximate", "WdmMaxLevel", "NdisMaxLevel" };
+    HKEY settings, service;
+    LONG result;
+    unsigned i;
+    result=RegOpenKey(HKEY_LOCAL_MACHINE,
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit", &settings);
+    if (result==ERROR_FILE_NOT_FOUND) return 1;
+    if (result==ERROR_SUCCESS) {
+        result=RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &service);
+        if (result==ERROR_SUCCESS) {
+            for (i=0;i<sizeof(names)/sizeof(names[0]);++i) {
+                DWORD value, type, bytes=4;
+                result=RegQueryValueEx(settings,names[i],NULL,&type,(BYTE *)&value,&bytes);
+                if (result==ERROR_FILE_NOT_FOUND || result==ERROR_MORE_DATA) {
+                    result=ERROR_SUCCESS;
+                    continue;
+                }
+                if (result!=ERROR_SUCCESS) break;
+                if (type!=REG_DWORD || bytes!=4 ||
+                    (i==0 ? value!=1 : !WkVerCapIsLevel(i==1 ? WKVC_WDM : WKVC_NDIS,value))) continue;
+                result=RegSetValueEx(service,names[i],0,REG_DWORD,(BYTE *)&value,4);
+                if (result!=ERROR_SUCCESS) break;
+            }
+            RegCloseKey(service);
+        }
+        RegCloseKey(settings);
+    }
+    if (result==ERROR_SUCCESS) return 1;
+    printf("Setup's reported levels could not be saved in the host's service key, error %ld.\n", result);
+    if (HcHostUnregister(&hostOps, drivers)!=HC_HOST_REMOVED)
+        printf("The new WDMHOST service could not be removed. Set its reported levels with HOSTCTL before starting it.\n");
+    return 0;
+}
+
 static int install(int argc, char **argv)
 {
     char sourceDir[MAX_PATH], drivers[MAX_PATH], image[MAX_PATH], key[256];
@@ -1211,33 +1248,7 @@ static int install(int argc, char **argv)
     strcat(drivers, "\\drivers");
     made = HcHostInstall(&hostOps, drivers, sourceDir);
     if (made == HC_HOST_FAILED) return fail("register WDMHOST");
-    /* Setup's choice copied into a host this call made; a host installed
-     * before keeps its own value (record 0040, 5.2). */
-    if (made == HC_HOST_CREATED) {
-        HKEY settings, serviceKey;
-        DWORD type=0, bytes=4, choice=0;
-        LONG result;
-        unsigned notes;
-        int opted=0;
-        if (RegOpenKey(HKEY_LOCAL_MACHINE,
-            "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit", &settings)==ERROR_SUCCESS) {
-            result=RegQueryValueEx(settings,"WdmApproximate",NULL,&type,(BYTE *)&choice,&bytes);
-            opted=WkVerCapOptIn(result!=ERROR_FILE_NOT_FOUND,
-                result==ERROR_SUCCESS ? type : 0, result==ERROR_SUCCESS ? bytes : 0,choice,&notes);
-            RegCloseKey(settings);
-        }
-        if (opted) {
-            result=RegOpenKey(HKEY_LOCAL_MACHINE,HOST_KEY,&serviceKey);
-            if (result==ERROR_SUCCESS) {
-                result=RegSetValueEx(serviceKey,"WdmApproximate",0,REG_DWORD,(BYTE *)&choice,4);
-                RegCloseKey(serviceKey);
-            }
-            /* The service is kept: the choice is a setting, which HOSTCTL
-             * wdm120 on can still make. Draft wording (record 0040, 5.2). */
-            if (result!=ERROR_SUCCESS)
-                printf("Setup's WdmApproximate could not be copied to the host's key, error %ld; run HOSTCTL wdm120 on.\n",result);
-        }
-    }
+    if (made == HC_HOST_CREATED && !applySetupLevels(drivers)) return 1;
     /* The driver goes to System32\Drivers like an INF installation, so that
      * the host also finds it when it starts with the system (drive letters
      * do not exist yet then). */
@@ -1303,6 +1314,7 @@ static int hostRegister(int argc, char **argv)
     if (!GetSystemDirectory(drivers, MAX_PATH - 9)) return failRegister("GetSystemDirectory");
     strcat(drivers, "\\drivers");
     result = HcHostRegister(&hostOps, drivers, sourceDir);
+    if (result == HC_HOST_CREATED && !applySetupLevels(drivers)) return 2;
     if (result == HC_HOST_CREATED) { printf("registered the WDMHOST service\n"); return HcHostExit(result); }
     if (result == HC_HOST_PRESENT) { printf("the WDMHOST service is already there and is left as it is\n"); return HcHostExit(result); }
     return failRegister("register WDMHOST");
@@ -1350,9 +1362,9 @@ static int removeDriver(const char *name)
     return 0;
 }
 
-static HANDLE openHost(void)
+static HANDLE openHost(DWORD access)
 {
-    return CreateFile("\\\\.\\WDMHOST", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    return CreateFile("\\\\.\\WDMHOST", access, 0, NULL, OPEN_EXISTING, 0, NULL);
 }
 
 /* Closes the host's handle after a failed request without losing its error. */
@@ -1364,12 +1376,57 @@ static int hostFail(HANDLE h, const char *what)
     return fail(what);
 }
 
+static int hostControllers(int argc, char **argv)
+{
+    WK_HOST_INV_HEADER first, *snapshot = &first;
+    DWORD capacity = sizeof(first), got, error;
+    HANDLE h;
+    int attempt, result = 1;
+    int machine = argc == 3 && !stricmp(argv[2], "/machine");
+    if (argc != 2 && !machine) {
+        fprintf(stderr, "usage: HOSTCTL controllers [/machine]\n");
+        return 2;
+    }
+    h = openHost(GENERIC_READ);
+    if (h == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "controllers: cannot open WDMHOST, error %lu\n", GetLastError());
+        return 1;
+    }
+    for (attempt = 0; attempt < 5; ++attempt) {
+        if (!DeviceIoControl(h, WK_IOCTL_HOST_CONTROLLERS, NULL, 0, snapshot, capacity, &got, NULL)) {
+            error = GetLastError();
+            fprintf(stderr, "controllers: query failed, error %lu\n", error);
+            break;
+        }
+        switch (hcInventoryCheck(snapshot, got, capacity)) {
+        case HC_INV_FULL:
+            result = hcInventoryPrint(stdout, snapshot, machine) ? 0 : 1;
+            goto done;
+        case HC_INV_BAD:
+            fprintf(stderr, "controllers: invalid inventory reply\n");
+            goto done;
+        }
+        capacity = snapshot->Size;
+        if (snapshot != &first) free(snapshot);
+        snapshot = malloc(capacity);
+        if (!snapshot) {
+            fprintf(stderr, "controllers: cannot allocate inventory buffer\n");
+            break;
+        }
+    }
+    if (attempt == 5) fprintf(stderr, "controllers: inventory size kept changing\n");
+done:
+    if (snapshot != &first) free(snapshot);
+    CloseHandle(h);
+    return result;
+}
+
 /* Prints the text the host returns for a request without input. */
 static int hostText(DWORD code, const char *what)
 {
     static char text[65536];
     DWORD got = 0;
-    HANDLE h = openHost();
+    HANDLE h = openHost(GENERIC_READ);
     if (h == INVALID_HANDLE_VALUE) return fail("open WDMHOST");
     if (!DeviceIoControl(h, code, NULL, 0, text, sizeof(text), &got, NULL)) return hostFail(h, what);
     CloseHandle(h);
@@ -1384,7 +1441,7 @@ static int hostNode(DWORD code, const char *verb, ULONG node)
 {
     ULONG status = 0;
     DWORD got = 0;
-    HANDLE h = openHost();
+    HANDLE h = openHost(GENERIC_READ | GENERIC_WRITE);
     if (h == INVALID_HANDLE_VALUE) return fail("open WDMHOST");
     if (!DeviceIoControl(h, code, &node, sizeof(node), &status, sizeof(status), &got, NULL)) return hostFail(h, verb);
     CloseHandle(h);
@@ -1418,7 +1475,7 @@ static int configuredApproximate(void)
     return configuredApproximateIn(HOST_KEY);
 }
 
-/* Draft wording for the maintainers (record 0040, 5.2; record 0042, 4.7). */
+/* Wording approval: roadmap question 566 (records 0040 and 0042). */
 static int wdm120(int argc, char **argv)
 {
     HKEY h;
@@ -1487,9 +1544,9 @@ static DWORD configuredWdmLevel(void)
     return WH_WDM_MAJOR << 8 | (configuredApproximate() ? WH_WDM_MINOR_OPTED : WH_WDM_MINOR);
 }
 
-/* HOSTCTL level NAME 1.0|1.10|1.20|auto: the WdmLevel value of a driver's
- * entry (design record 0006; the names and the wording are section 9's
- * drafts). It takes effect at the driver's next load. The host reports
+/* HOSTCTL level NAME 1.0|1.05|1.10|1.20|auto: the WdmLevel value of a driver's
+ * entry (design record 0006, section 9; wording approval in roadmap question
+ * 566). It takes effect at the driver's next load. The host reports
  * 1.10, or 1.20 with WdmApproximate; a higher value would not be honoured,
  * so it is not written. A
  * library a hosted image imports has an entry of its own by its file name
@@ -1500,8 +1557,9 @@ static int setLevel(const char *name, const char *value)
     char key[300], file[MAX_PATH];
     HKEY h;
     LONG result;
-    DWORD level = !strcmp(value, "1.0") ? 0x100 : !strcmp(value, "1.10") ? 0x110 : !strcmp(value, "1.20") ? 0x120 : 0;
-    if (!level && stricmp(value, "auto")) { printf("level: %s is not 1.0, 1.10, 1.20 or auto\n", value); return 2; }
+    unsigned long level = 0;
+    if (!WkVerCapParseText(WKVC_WDM, value, &level) && stricmp(value, "auto")) {
+        printf("level: %s is not 1.0, 1.05, 1.10, 1.20 or auto\n", value); return 2; }
     if (level > configuredWdmLevel()) { printf("%s is above what this host implements with the configured option; nothing was changed.\n", value); return 1; }
     if (strlen(name) > 200) { printf("level: the name %s is too long\n", name); return 2; }
     sprintf(key, HOST_KEY "\\Drivers\\%s", name);
@@ -1531,15 +1589,13 @@ static int setLevel(const char *name, const char *value)
     return 0;
 }
 
-/* HOSTCTL maxlevel [wdm|ndis LEVEL|auto]: the maximum reported level (design record 0006,
- * section 13): WdmMaxLevel (1.0, 1.10) and NdisMaxLevel (5.0) in the host's key, which lower
- * what the host and the NDIS layer report, from the next start of the system. A level above
- * what is reported there (1.20, 5.1) is not written: it would be ignored and logged. With no
- * arguments it prints the two settings. */
+/* HOSTCTL maxlevel [wdm|ndis LEVEL|auto] reads or writes the host's
+ * WdmMaxLevel and NdisMaxLevel settings (design record 0006, section 13).
+ * The ceilings take effect at the next start. WDM 1.20 requires the host
+ * opt-in, and the NDIS layer implements both 5.0 and 5.1. */
 static const char *maxName(DWORD kind, DWORD level)
 {
-    if (kind == 0) return level == 0x100 ? "1.0" : level == 0x110 ? "1.10" : level == 0x120 ? "1.20" : "not a level";
-    return level == 0x500 ? "5.0" : level == 0x501 ? "5.1" : "not a level";
+    return WkVerCapIsLevel(kind, level) ? WkVerCapName(kind, level) : "not a level";
 }
 
 static int maxLevel(int argc, char **argv)
@@ -1556,7 +1612,7 @@ static int maxLevel(int argc, char **argv)
             return 1;
         }
         for (kind = 0; kind < 2; ++kind) {
-            DWORD above = kind == 0 ? configuredWdmLevel() : 0x500;
+            DWORD above = kind == 0 ? configuredWdmLevel() : 0x501;
             bytes = 4;
             data = 0;
             result = RegQueryValueEx(h, values[kind], NULL, &type, (BYTE *)&data, &bytes);
@@ -1575,14 +1631,15 @@ static int maxLevel(int argc, char **argv)
     if (argc != 4) { printf("maxlevel: HOSTCTL maxlevel [wdm|ndis LEVEL|auto]\n"); return 2; }
     kind = !stricmp(argv[2], "wdm") ? 0 : !stricmp(argv[2], "ndis") ? 1 : 2;
     if (kind == 2) { printf("maxlevel: %s is not wdm or ndis\n", argv[2]); return 2; }
-    if (kind == 0) level = !strcmp(argv[3], "1.0") ? 0x100 : !strcmp(argv[3], "1.10") ? 0x110 : !strcmp(argv[3], "1.20") ? 0x120 : 0;
-    else level = !strcmp(argv[3], "5.0") ? 0x500 : !strcmp(argv[3], "5.1") ? 0x501 : 0;
+    {
+        unsigned long parsed;
+        if (WkVerCapParseText(kind, argv[3], &parsed)) level = parsed;
+    }
     if (!level && stricmp(argv[3], "auto")) {
-        printf("maxlevel: %s is not %s or auto\n", argv[3], kind == 0 ? "1.0, 1.10, 1.20" : "5.0, 5.1");
+        printf("maxlevel: %s is not %s or auto\n", argv[3], kind == 0 ? "1.0, 1.05, 1.10, 1.20" : "5.0, 5.1");
         return 2;
     }
     if (kind == 0 && level > configuredWdmLevel()) { printf("%s is above what this host implements with the configured option; nothing was changed.\n", argv[3]); return 1; }
-    if (kind == 1 && level > 0x500) { printf("%s is above what the NDIS layer supports (5.0); nothing was changed.\n", argv[3]); return 1; }
     if ((result = RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &h)) != ERROR_SUCCESS) {
         printf("maxlevel: the host's key is not there, error %ld; nothing was changed.\n", result);
         return 1;
@@ -1613,7 +1670,7 @@ static ULONG nodeArg(const char *arg)
     char *line, *end;
     HANDLE h;
     if (*arg >= '0' && *arg <= '9') return strtoul(arg, NULL, 10);
-    h = openHost();
+    h = openHost(GENERIC_READ);
     if (h == INVALID_HANDLE_VALUE) return ~0UL;
     if (!DeviceIoControl(h, WH_IOCTL_TREE, NULL, 0, text, sizeof(text) - 1, &got, NULL)) got = 0;
     CloseHandle(h);
@@ -1673,7 +1730,7 @@ static int holdOpen(const char *path, DWORD seconds)
 
 static void printLog(void)
 {
-    HANDLE h = openHost();
+    HANDLE h = openHost(GENERIC_READ);
     static char log[16384];
     DWORD got = 0, status[2];
     if (h == INVALID_HANDLE_VALUE) { printf("host not running (error %lu)\n", GetLastError()); return; }
@@ -2536,6 +2593,7 @@ static int usage(void)
            "HOSTCTL install|remove|start|boot|log|list|play|record|wave|selftest|usb|usbtest|kstest|midi\n"
            "HOSTCTL midi install|remove | midi [reference]\n"
            "HOSTCTL host register|unregister   the host's service alone, without a driver\n"
+           "HOSTCTL controllers [/machine]\n"
            "HOSTCTL tree | eject N | restart N | rescan [N] | log /saved\n"
            "  tree        the host's device tree; N is a node number it prints\n"
            "  eject N     remove node N; restart N: stop and start it again\n"
@@ -2545,9 +2603,9 @@ static int usage(void)
            "HOSTCTL busctl add N | del N | stat | fail   WKBUS.SYS's test children\n"
            "HOSTCTL busctl watch N | veto N | custom N | async N | refuse N   their target notification\n"
            "HOSTCTL hold PATH SECONDS   keep PATH open that long\n"
-           "HOSTCTL level [NAME 1.0|1.10|1.20|auto]   the WDM level each image is told, or a driver's setting\n"
+           "HOSTCTL level [NAME 1.0|1.05|1.10|1.20|auto]   the WDM level each image is told, or a driver's setting\n"
            "HOSTCTL wdm120 [on|off]   approximate WDM 1.20 services from the next start\n"
-           "HOSTCTL maxlevel [wdm 1.0|1.10|1.20|auto | ndis 5.0|auto]   the maximum WDM or NDIS level reported\n");
+           "HOSTCTL maxlevel [wdm 1.0|1.05|1.10|1.20|auto | ndis 5.0|5.1|auto]   the maximum WDM or NDIS level reported\n");
     return 2;
 }
 
@@ -2564,6 +2622,7 @@ int main(int argc, char **argv)
     if (!stricmp(argv[1], "log") && argc > 2 && !stricmp(argv[2], "/saved")) return hostText(WH_IOCTL_SAVEDLOG, "saved log");
     if (!stricmp(argv[1], "log")) { printLog(); return 0; }
     if (!stricmp(argv[1], "tree")) return hostText(WH_IOCTL_TREE, "tree");
+    if (!stricmp(argv[1], "controllers")) return hostControllers(argc, argv);
     if (!stricmp(argv[1], "level") && argc > 3) return setLevel(argv[2], argv[3]);
     if (!stricmp(argv[1], "level")) return hostText(WH_IOCTL_LEVELS, "level");
     if (!stricmp(argv[1], "wdm120")) return wdm120(argc, argv);
@@ -2589,7 +2648,7 @@ int main(int argc, char **argv)
                       argc > 5 ? argv[5] : NULL);
     if (!stricmp(argv[1], "wave") && argc > 2) return waveDriver(argv[2]);
     if (!stricmp(argv[1], "selftest")) {
-        HANDLE h = CreateFile("\\\\.\\WDMHOST", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+        HANDLE h = openHost(GENERIC_READ);
         DWORD failures = 1, got = 0;
         if (h == INVALID_HANDLE_VALUE) return fail("open WDMHOST");
         if (!DeviceIoControl(h, WH_IOCTL_SELFTEST, NULL, 0, &failures, 4, &got, NULL)) failures = 1;
@@ -2599,7 +2658,7 @@ int main(int argc, char **argv)
         return failures ? 1 : 0;
     }
     if (!stricmp(argv[1], "usb")) {
-        HANDLE h = CreateFile("\\\\.\\WDMHOST", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+        HANDLE h = openHost(GENERIC_READ);
         static WH_USB_DEVICE list[16];
         DWORD got = 0, i;
         if (h == INVALID_HANDLE_VALUE) return fail("open WDMHOST");

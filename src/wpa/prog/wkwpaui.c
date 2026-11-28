@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 
-/* All wording is draft wording for the maintainers. */
+/* Wording approval: roadmap question 566. */
 static const char * const words[] = {
     "Open", "WEP", "WPA-Personal", "WPA2-Personal",
     "WPA3 (cannot be joined with this adapter)", "Not supported",

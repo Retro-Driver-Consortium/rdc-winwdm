@@ -32,6 +32,8 @@ def required_imports(data):
         module = pe.string(module_rva).lower()
         names = set()
         pe.thunks(lookup or iat, names)
+        if module == "ndis.sys" and any(name.startswith("#") for name in names):
+            raise ValueError("routed miniports must import NDIS functions by name")
         result.update((module, name) for name in names if module != "ndis.sys" or name not in routed)
     return result
 

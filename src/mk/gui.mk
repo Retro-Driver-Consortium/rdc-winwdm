@@ -179,7 +179,8 @@ build/wavemidi_test: qa/wavemidi_test.c mmdrv/wdmwave.c mmdrv/wavemidi_nt.h mmdr
 build/hostctl_test: qa/hostctl_test.c qa/hostctl_lib.h qa/hostctl_midi_profile.h qa/hostctl_remove.h qa/hostctl.c installer/desktop.nsi | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/hostctl_test.c -o $@
 
-build/HOSTCTL.EXE: qa/hostctl.c qa/hostctl_lib.h qa/hostctl_midi_profile.h qa/hostctl_remove.h | build
+build/HOSTCTL.EXE: qa/hostctl.c qa/hostctl_lib.h qa/hostctl_midi_profile.h qa/hostctl_remove.h \
+    qa/hostctl_inventory.h include/wkhostinv.h host/hcontrol.h | build
 	$(W32CC) -fo=build/hostctl.obj $<
 	$(W32_CON) name $@ option map=build/HOSTCTL.map file build/hostctl.obj library $(RT32),advapi32
 
@@ -274,3 +275,15 @@ build/winmm95_test: qa/winmm95_test.c qa/winmm95_win16.c qa/winmm95_win16.h mmdr
 build/winmm95_ks_test: qa/winmm95_ks_test.c qa/winmm95_ks.h qa/vmm_pnplife_host/ntddk.h \
     kernel/vxd_audio.c kernel/vxd_host.h kernel/vxd_audio_pm.h include/wk_audio.h include/protocol.h | build
 	$(CC) -Iinclude -Iqa/vmm_pnplife_host -fshort-wchar -std=c99 -Wall -Wextra -Werror -O2 $< -o $@
+
+CHECK_TESTS += build/setup_levels_test build/setup_desktop_policy_test build/setup_storage_test
+build/setup_desktop_policy_test: qa/setup_desktop_policy_test.py | build
+	tr -d '\r' < $< > $@
+	chmod +x $@
+CHECK_SELFTESTS += qa/setup_level_policy_test.py
+build/setup_levels_test: qa/setup_levels_test.c gui/setup_levels.h gui/setup_level_data.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+build/setup_storage_writers.h: qa/setup_level_policy_test.py gui/service.c qa/hostctl.c | build
+	python3 -B $< --storage-source > $@.tmp && mv $@.tmp $@
+build/setup_storage_test: qa/setup_storage_test.c build/setup_storage_writers.h include/wkvercap.h | build
+	$(CC) -Ibuild -std=c11 -Wall -Wextra -Werror -O2 $< -o $@

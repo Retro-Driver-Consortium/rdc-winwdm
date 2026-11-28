@@ -697,8 +697,25 @@ static VOID WK51_API sends(PVOID c, WKN_PACKET **packets, unsigned n)
                 endSend(a, entries[i], deserialized ? WK51_PENDING : (ULONG)entries[i]->Miniport.Oob.Status, TRUE);
         ExFreePool(entries);
     } else for (i = 0; i < n; ++i) {
-        if (deserialized) NdisMSendComplete(a->Handle, packets[i], WK51_FAILURE);
-        else packetStatus(packets[i], a && ok ? WK51_RESOURCES : WK51_FAILURE);
+        ULONG status = a && ok ? WK51_RESOURCES : WK51_FAILURE;
+        WK51_SEND *s = NULL;
+        BOOLEAN put = FALSE;
+        if ((a && ok) || deserialized) {
+            KIRQL old;
+            KeAcquireSpinLock(&lock, &old);
+            for (s = routedSends; s && s->Native != packets[i]; s = s->Next) { }
+            if (s && s->State == QUEUED) {
+                if (status == WK51_RESOURCES && s->Cancelled) status = WK51_ABORTED;
+                if (status != WK51_RESOURCES) s->State = COMPLETED;
+                /* Keep the reference through a callback that can resubmit
+                 * or release the shadow as soon as ownership ends. */
+                if (deserialized || status == WK51_ABORTED) put = endOwnership(s);
+            }
+            KeReleaseSpinLock(&lock, old);
+        }
+        if (deserialized) NdisMSendComplete(a->Handle, packets[i], status);
+        else packetStatus(packets[i], status);
+        if (put) putSend(s);
     }
     if (a) drop(a, ok);
 }
@@ -1110,7 +1127,10 @@ static PVOID nativeAddress(PVOID context, const char *module, const char *name, 
     char symbol[256], digits[5];
     unsigned i = 0, n = 0;
     (void)context;
-    if (!nativeLease || (name && equal(module, "ndis.sys", 1) && equal(name, "NdisGetPoolFromPacket", 0))) return NULL;
+    if (!nativeLease) return NULL;
+    /* NDIS ordinal lookups would bypass the name-based routing rules. */
+    if (equal(module, "ndis.sys", 1) &&
+        (!name || equal(name, "NdisGetPoolFromPacket", 0))) return NULL;
     while (*module && i < sizeof(symbol) - 8) {
         char c = *module++;
         symbol[i++] = c >= 'A' && c <= 'Z' ? (char)(c + 'a' - 'A') : c;
