@@ -50,6 +50,12 @@ typedef char *LPSTR;
 #define MB_ICONEXCLAMATION 0x30
 #define MB_OK 0
 #define PATH_CAP 260
+#ifdef WK_INSTALL_TRACE
+void WkInstallTrace(const char *step,const char *detail,DWORD status);
+#define WK_TRACE(step,detail,status) WkInstallTrace(step,detail,status)
+#else
+#define WK_TRACE(step,detail,status) ((void)0)
+#endif
 #define KIT_TITLE "WINWDM"
 
 #define _A_NORMAL 0x00

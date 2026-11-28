@@ -98,6 +98,23 @@ static BOOL regKeyExists(HKEY root,const char *key)
 static const char marker[]="WINWDM software driver 1\r\n";
 
 static BOOL silentInstall;
+#ifdef WK_INSTALL_TRACE
+/* Keep the first failure outside the kit folder that rollback removes. */
+void WkInstallTrace(const char *step,const char *detail,DWORD status)
+{
+    char path[PATH_CAP], line[2*PATH_CAP+200];
+    FILE *log;
+    UINT n=GetWindowsDirectory(path,sizeof(path));
+    if (!n || n>=sizeof(path)-sizeof("\\WKINST.TXT")+1) return;
+    strcat(path,"\\WKINST.TXT");
+    log=fopen(path,"wt");
+    if (!log) return;
+    n=wsprintf(line,"step=%s detail=%s status=%lu version=0x%08lX\n",
+               step,detail,status,GetVersion());
+    fwrite(line,1,n,log);
+    fclose(log);
+}
+#endif
 
 static BOOL error(HWND w,const char *msg)
 {
@@ -117,15 +134,40 @@ static BOOL copy(const char *source,const char *target)
 {
     FILE *in=fopen(source,"rb"), *out;
     char data[2048]; size_t count; BOOL ok=TRUE;
-    if (!in) return FALSE;
-    out=fopen(target,"wb");
-    if (!out) { fclose(in); return FALSE; }
-    while ((count=fread(data,1,sizeof(data),in))>0) {
-        if (fwrite(data,1,count,out)!=count) { ok=FALSE; break; }
+    if (!in) {
+        WK_TRACE("copy open source",source,GetLastError());
+        return FALSE;
     }
-    if (ferror(in)) ok=FALSE;
+    out=fopen(target,"wb");
+    if (!out) {
+        WK_TRACE("copy open destination",target,GetLastError());
+        fclose(in);
+        return FALSE;
+    }
+    while ((count=fread(data,1,sizeof(data),in))>0) {
+#ifdef WK_INSTALL_TRACE
+        /* fread can return a partial buffer and still have a read error. */
+        if (ferror(in)) {
+            WK_TRACE("copy read",source,GetLastError());
+            ok=FALSE;
+            break;
+        }
+#endif
+        if (fwrite(data,1,count,out)!=count) {
+            WK_TRACE("copy write",target,GetLastError());
+            ok=FALSE;
+            break;
+        }
+    }
+    if (ferror(in)) {
+        if (ok) WK_TRACE("copy read",source,GetLastError());
+        ok=FALSE;
+    }
     fclose(in);
-    if (fclose(out)) ok=FALSE;
+    if (fclose(out)) {
+        if (ok) WK_TRACE("copy close",target,GetLastError());
+        ok=FALSE;
+    }
     if (!ok) remove(target);
     return ok;
 }
@@ -180,14 +222,19 @@ static BOOL registerUninstaller(const char *dir,BOOL *opened)
     static const char displayName[]=KIT_TITLE;
 
     result=RegCreateKeyA(HKEY_LOCAL_MACHINE,arpKey,&key);
-    if (result!=ERROR_SUCCESS) return FALSE;
+    if (result!=ERROR_SUCCESS) {
+        WK_TRACE("ARP RegCreateKeyA","WdmKit",result);
+        return FALSE;
+    }
     *opened=TRUE;
     wsprintf(command,"\"%s\\UNINST.EXE\"",dir);
     result=RegSetValueExA(key,"UninstallString",0,REG_SZ,
                           (const BYTE *)command,strlen(command)+1);
-    if (result==ERROR_SUCCESS)
+    if (result==ERROR_SUCCESS) {
         result=RegSetValueExA(key,"DisplayName",0,REG_SZ,
                               (const BYTE *)displayName,sizeof(displayName));
+        if (result!=ERROR_SUCCESS) WK_TRACE("ARP RegSetValueExA","DisplayName",result);
+    } else WK_TRACE("ARP RegSetValueExA","UninstallString",result);
     RegCloseKey(key);
     return result==ERROR_SUCCESS;
 }
@@ -239,7 +286,10 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
     optionPath[0]=0;
 #endif
     silentInstall=silent;
-    if (selection>=WK_TARGET_COUNT) return error(w,"Select a WDM version.");
+    if (selection>=WK_TARGET_COUNT) {
+        WK_TRACE("validate target","selection index",selection);
+        return error(w,"Select a WDM version.");
+    }
     if (!paths(dir,driver,manifest)) return error(w,"Cannot locate the Windows directory.");
 #ifdef _WIN32
     wsprintf(optionPath,"%s\\WDM120.ID",dir);
@@ -271,9 +321,16 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
         ++written;
     }
     f=fopen(manifest,"wb");
-    if (!f) goto failed;
+    if (!f) {
+        WK_TRACE("marker open","KIT.ID",GetLastError());
+        goto failed;
+    }
     marked=fwrite(marker,1,sizeof(marker)-1,f)==sizeof(marker)-1;
-    if (fclose(f) || !marked) goto failed;
+    if (!marked) WK_TRACE("marker write","KIT.ID",GetLastError());
+    if (fclose(f) || !marked) {
+        if (marked) WK_TRACE("marker close","KIT.ID",GetLastError());
+        goto failed;
+    }
 #ifdef WK_NDIS
     if (ndis) {
         wsprintf(ndisdir,"%s\\NDIS",dir);
@@ -331,12 +388,19 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
          * removal of the choice fails (Uninstall needs the marker to own
          * the choice). */
         f=fopen(optionPath,"wb");
-        if (!f) goto failed;
+        if (!f) {
+            WK_TRACE("marker open","WDM120.ID",GetLastError());
+            goto failed;
+        }
         /* Owned from its creation: a short write or a failed close still
          * leaves a file that the rollback removes. */
         optionMarked=TRUE;
         i=(fwrite(marker,1,sizeof(marker)-1,f)==sizeof(marker)-1);
-        if (fclose(f) || !i) goto failed;
+        if (!i) WK_TRACE("marker write","WDM120.ID",GetLastError());
+        if (fclose(f) || !i) {
+            if (i) WK_TRACE("marker close","WDM120.ID",GetLastError());
+            goto failed;
+        }
         if (!WkApproximateChoice(TRUE)) goto failed;
         optionWritten=TRUE;
     }

@@ -19,17 +19,26 @@ BOOL WkService(const char *path, BOOL install)
     SERVICE_STATUS state;
     DWORD start;
     BOOL ok=FALSE;
-    if (install && GetFileAttributesA(path)==(DWORD)-1) return FALSE;
+    if (install && GetFileAttributesA(path)==(DWORD)-1) {
+        WK_TRACE("GetFileAttributesA",path,GetLastError());
+        return FALSE;
+    }
     manager=OpenSCManagerA(NULL,NULL,install ? SC_MANAGER_CREATE_SERVICE : SC_MANAGER_CONNECT);
-    if (!manager) return FALSE;
+    if (!manager) {
+        if (install) WK_TRACE("OpenSCManagerA","WdmKit",GetLastError());
+        return FALSE;
+    }
     if (install) {
         service=CreateServiceA(manager,"WdmKit",KIT_TITLE,SERVICE_START|DELETE,
             SERVICE_KERNEL_DRIVER,SERVICE_SYSTEM_START,SERVICE_ERROR_NORMAL,
             "\\SystemRoot\\" KIT_DIR "\\WINWDM.SYS",NULL,NULL,NULL,NULL,NULL);
         if (service) {
             ok=StartServiceA(service,0,NULL);
-            if (!ok) DeleteService(service);
-        }
+            if (!ok) {
+                WK_TRACE("StartServiceA","WdmKit",GetLastError());
+                DeleteService(service);
+            }
+        } else WK_TRACE("CreateServiceA","WdmKit",GetLastError());
     } else {
         service=OpenServiceA(manager,"WdmKit",SERVICE_STOP|SERVICE_QUERY_STATUS|DELETE);
         if (!service && GetLastError()==ERROR_SERVICE_DOES_NOT_EXIST) ok=TRUE;
@@ -63,12 +72,19 @@ BOOL WkApproximateChoice(BOOL install)
         result=RegOpenKeyA(HKEY_LOCAL_MACHINE,path,&key);
         if (result==ERROR_FILE_NOT_FOUND) return TRUE;
     } else result=RegCreateKeyA(HKEY_LOCAL_MACHINE,path,&key);
-    if (result!=ERROR_SUCCESS) return FALSE;
+    if (result!=ERROR_SUCCESS) {
+        if (install) WK_TRACE("Approximate RegCreateKeyA","WdmKit",result);
+        return FALSE;
+    }
     if (install) {
         result=RegQueryValueExA(key,"WdmApproximate",NULL,&type,(BYTE *)&value,&bytes);
-        if (result==ERROR_FILE_NOT_FOUND)
+        if (result==ERROR_FILE_NOT_FOUND) {
             result=RegSetValueExA(key,"WdmApproximate",0,REG_DWORD,(BYTE *)&one,4);
-        else result=ERROR_ALREADY_EXISTS;
+            if (result!=ERROR_SUCCESS) WK_TRACE("Approximate RegSetValueExA","WdmApproximate",result);
+        } else {
+            WK_TRACE("Approximate RegQueryValueExA (expected missing)","WdmApproximate",result);
+            result=ERROR_ALREADY_EXISTS;
+        }
     } else {
         result=RegDeleteValueA(key,"WdmApproximate");
         if (result==ERROR_FILE_NOT_FOUND) result=ERROR_SUCCESS;

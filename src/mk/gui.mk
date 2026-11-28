@@ -163,7 +163,7 @@ CHECK_TESTS += build/install_rollback_test build/install_rollback_ndis_test \
     build/install_rollback_wpa_test build/install_rollback16_test
 
 build/install_rollback_test: $(INSTALL_TEST_SOURCES) | build
-	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 qa/install_rollback_test.c -o $@
+	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_INSTALL_TRACE qa/install_rollback_test.c -o $@
 build/install_rollback_ndis_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_NDIS qa/install_rollback_test.c -o $@
 build/install_rollback_wpa_test: $(INSTALL_TEST_SOURCES) | build

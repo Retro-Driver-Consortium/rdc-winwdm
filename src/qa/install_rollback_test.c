@@ -538,7 +538,7 @@ BOOL CloseHandle(HANDLE h)
 
 DWORD GetLastError(void)
 {
-    return 0;
+    return ERROR_ACCESS_DENIED;
 }
 
 /* A move on the fake disk: never over a file that is there unless asked to
@@ -703,6 +703,18 @@ static int kitFilesExist(void)
            findFile(KITDIR "\\INFO.EXE") && findFile(KITDIR "\\UNINST.EXE");
 }
 
+#ifdef WK_INSTALL_TRACE
+#define TRACE_PATH "C:\\WINDOWS\\WKINST.TXT"
+
+static void checkTrace(const char *expected)
+{
+    FsFile *trace=findFile(TRACE_PATH);
+    check(trace && trace->size>=strlen(expected) &&
+          !memcmp(trace->data,expected,strlen(expected)),
+          "the trace retains the failed call and status");
+}
+#endif
+
 static void caseKitCopyFails(void)
 {
     reset();
@@ -711,6 +723,9 @@ static void caseKitCopyFails(void)
     check(messageCount==1,"one message is shown");
     check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
     check(removedCount==0,"no file is removed");
+#ifdef WK_INSTALL_TRACE
+    checkTrace("step=copy open destination detail=" KITDIR "\\" KERNEL_NAME " status=5 ");
+#endif
 #ifdef WK_NDIS
     check(!touchedNdis(),"the NDIS folder is not named");
 #endif
@@ -764,6 +779,9 @@ static void caseSucceeds(void)
     check(kitFilesExist(),"the kit files and marker are in place");
     check(!findDir(NDISDIR),"no NDIS folder is made");
     check(!groupAsked("Wireless networks"),"no Wireless networks item without the component");
+#ifdef WK_INSTALL_TRACE
+    check(!findFile(TRACE_PATH),"a successful install writes no failure trace");
+#endif
 }
 
 #ifdef WK_NDIS
@@ -1215,12 +1233,19 @@ static void caseArpRollback(void)
     reset();
     osVersion=4; arpCreateFails=1;
     check(!runInstall(FALSE,FALSE),"a registry open failure fails setup");
+#ifdef WK_INSTALL_TRACE
+    checkTrace("step=ARP RegCreateKeyA detail=WdmKit status=5 version=0x00000004");
+#endif
     check(!arpDeletes && !findDir(KITDIR) && driverCalls==2 && groupCalls==2,
           "a failed open rolls back files, service and group without deleting a key");
     for (write=1;write<=2;++write) {
         reset();
         osVersion=4; arpFailWrite=write;
         check(!runInstall(FALSE,FALSE),"a registry write failure fails setup");
+#ifdef WK_INSTALL_TRACE
+        checkTrace(write==1 ? "step=ARP RegSetValueExA detail=UninstallString status=5 "
+                            : "step=ARP RegSetValueExA detail=DisplayName status=5 ");
+#endif
         check(!arpExists && !arpHandleOpen && arpDeletes==1,"rollback deletes the incomplete key");
         check(!findDir(KITDIR) && driverCalls==2 && groupCalls==2,
               "registry failure rolls back files, service and group");
@@ -1229,6 +1254,9 @@ static void caseArpRollback(void)
     reset();
     osVersion=4; arpFailWrite=2; arpDeleteFails=1;
     check(!runInstall(FALSE,FALSE),"a failed registry rollback fails setup");
+#ifdef WK_INSTALL_TRACE
+    checkTrace("step=ARP RegSetValueExA detail=DisplayName status=5 ");
+#endif
     check(arpExists && findFile(KITDIR "\\UNINST.EXE") && findFile(KITDIR "\\KIT.ID"),
           "a failed registry rollback retains the uninstaller and marker");
     arpDeleteFails=0;

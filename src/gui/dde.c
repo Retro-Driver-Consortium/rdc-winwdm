@@ -12,13 +12,25 @@ static HDDEDATA CALLBACK callback(UINT type,UINT format,HCONV c,HSZ a,HSZ b,
 { (void)type;(void)format;(void)c;(void)a;(void)b;(void)data;(void)x;(void)y; return 0; }
 
 LRESULT WkDdeMessage(HWND w,UINT m,WPARAM p,LPARAM l) {return DefWindowProc(w,m,p,l);}
-static BOOL wkConnect(HWND owner)
+static BOOL wkConnect(HWND owner,BOOL install)
 {
     HSZ atom;
+    UINT status;
     (void)owner;
-    if (DdeInitialize(&instance,callback,APPCMD_CLIENTONLY,0)!=DMLERR_NO_ERROR) return FALSE;
+    (void)install;
+    status=DdeInitialize(&instance,callback,APPCMD_CLIENTONLY,0);
+    if (status!=DMLERR_NO_ERROR) {
+        if (install) WK_TRACE("DdeInitialize","PROGMAN",status);
+        return FALSE;
+    }
     atom=DdeCreateStringHandle(instance,"PROGMAN",CP_WINANSI);
+#ifdef WK_INSTALL_TRACE
+    if (install && !atom) WK_TRACE("DdeCreateStringHandle","PROGMAN",DdeGetLastError(instance));
+#endif
     conversation=DdeConnect(instance,atom,atom,NULL);
+#ifdef WK_INSTALL_TRACE
+    if (install && !conversation && atom) WK_TRACE("DdeConnect","PROGMAN",DdeGetLastError(instance));
+#endif
     DdeFreeStringHandle(instance,atom);
     if (!conversation) { DdeUninitialize(instance); instance=0; }
     return conversation!=0;
@@ -50,9 +62,10 @@ LRESULT WkDdeMessage(HWND owner,UINT m,WPARAM w,LPARAM l)
     }
     return 0;
 }
-static BOOL wkConnect(HWND owner)
+static BOOL wkConnect(HWND owner,BOOL install)
 {
     ATOM a=GlobalAddAtom("PROGMAN");
+    (void)install;
     server=NULL; inviting=TRUE;
     SendMessage(HWND_BROADCAST,WM_DDE_INITIATE,(WPARAM)owner,MAKELONG(a,a));
     inviting=FALSE; GlobalDeleteAtom(a);
@@ -92,9 +105,10 @@ BOOL WkGroup(HWND owner,const char *dir,BOOL install,BOOL wpa)
 #ifndef WK_WPA
     (void)wpa;
 #endif
-    if (!wkConnect(owner)) return FALSE;
+    if (!wkConnect(owner,install)) return FALSE;
     if (install) {
-        ok=execute(owner,"[CreateGroup(WINWDM)]");
+        strcpy(command,"[CreateGroup(WINWDM)]");
+        ok=execute(owner,command);
         if (ok) {
             wsprintf(command,"[AddItem(%s\\INFO.EXE,WINWDM Info,%s\\INFO.EXE,0)]",dir,dir);
             ok=execute(owner,command);
@@ -111,6 +125,7 @@ BOOL WkGroup(HWND owner,const char *dir,BOOL install,BOOL wpa)
             ok=execute(owner,command);
         }
 #endif
+        if (!ok) WK_TRACE("DdeClientTransaction",command,DdeGetLastError(instance));
     } else ok=execute(owner,"[DeleteGroup(WINWDM)]");
     wkDisconnect(owner);
     return ok;
