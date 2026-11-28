@@ -181,6 +181,16 @@ static VOID plog(PCSTR format, ...)
     WkPlatDebug("\r\n");
 }
 
+#ifdef WK_CM_TRACE
+static WK_CONFIGRET cmStartResult(const char *id, const char *call, WK_CONFIGRET result)
+{
+    plog("%s: %s %08lx", id, call, (ULONG)result);
+    return result;
+}
+#else
+#define cmStartResult(id, call, result) (result)
+#endif
+
 static VOID zero(PVOID p, ULONG n) { PUCHAR b = p; while (n--) *b++ = 0; }
 static VOID copy(PVOID d, const VOID *s, ULONG n) { PUCHAR a = d; const UCHAR *b = s; while (n--) *a++ = *b++; }
 static ULONG length(const char *s) { ULONG n = 0; while (s[n]) ++n; return n; }
@@ -437,12 +447,20 @@ static BOOLEAN readEnumDriver(WK_NODE *node, char *driver, ULONG size)
     LONG error;
     char *id = path + sizeof("Enum\\") - 1;
 
-    if (WkTree->GetDeviceID(node->Devnode, id, sizeof(node->DeviceId), 0) != WK_CR_SUCCESS || !id[0])
+    if (cmStartResult(node->DeviceId, "Enum recovery: CM_Get_Device_ID",
+            WkTree->GetDeviceID(node->Devnode, id, sizeof(node->DeviceId), 0)) != WK_CR_SUCCESS || !id[0])
         return FALSE;
     path[sizeof(path) - 1] = 0;
-    if (WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, path, &key) != WK_ERROR_SUCCESS)
-        return FALSE;
+    error = WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, path, &key);
+#ifdef WK_CM_TRACE
+    plog("%s: Enum recovery: RegOpenKey %s %08lx", node->DeviceId, path, (ULONG)error);
+#endif
+    if (error != WK_ERROR_SUCCESS) return FALSE;
     error = WkPlatRegQueryValue(key, "Driver", &type, driver, &bytes);
+#ifdef WK_CM_TRACE
+    plog("%s: Enum recovery: RegQueryValue Driver %08lx type %lu bytes %lu",
+        node->DeviceId, (ULONG)error, type, bytes);
+#endif
     WkPlatRegCloseKey(key);
     return error == WK_ERROR_SUCCESS && type == WK_REG_SZ && bytes > 1 && bytes <= size &&
         driver[bytes - 1] == 0 && length(driver) == bytes - 1 && validDriverBinding(driver);
@@ -454,8 +472,8 @@ static BOOLEAN readDriverBinding(WK_NODE *node, char *driver, ULONG size, const 
     unsigned long bytes = size;
     WK_CONFIGRET result;
     driver[0] = 0;
-    result = WkTree->ReadRegistryValue(node->Devnode, NULL, "Driver", WK_REG_SZ, driver, &bytes,
-        WK_CM_REGISTRY_HARDWARE);
+    result = cmStartResult(node->DeviceId, "CM_Read_Registry_Value Driver",
+        WkTree->ReadRegistryValue(node->Devnode, NULL, "Driver", WK_REG_SZ, driver, &bytes, WK_CM_REGISTRY_HARDWARE));
     if (result == WK_CR_SUCCESS) {
         driver[size - 1] = 0;
         return TRUE;
@@ -464,7 +482,8 @@ static BOOLEAN readDriverBinding(WK_NODE *node, char *driver, ULONG size, const 
     if (!WkTree->DeviceFilters || result != WK_CR_NO_SUCH_VALUE) return FALSE;
     if (!keyResult) {
         char key[200];
-        if (WkTree->GetDevNodeKey(node->Devnode, NULL, key, sizeof(key), WK_CM_REGISTRY_SOFTWARE)
+        if (cmStartResult(node->DeviceId, "Driver property: CM_Get_DevNode_Key software",
+                WkTree->GetDevNodeKey(node->Devnode, NULL, key, sizeof(key), WK_CM_REGISTRY_SOFTWARE))
                 != WK_CR_NO_REGISTRY_HANDLE)
             return FALSE;
     } else if (*keyResult != WK_CR_NO_REGISTRY_HANDLE) {
@@ -483,7 +502,8 @@ static BOOLEAN softwareKey(WK_NODE *node, char *key, ULONG size)
         plog("%s: software key: no devnode", node->DeviceId);
         return FALSE;
     }
-    keyResult = WkTree->GetDevNodeKey(node->Devnode, NULL, key, size, WK_CM_REGISTRY_SOFTWARE);
+    keyResult = cmStartResult(node->DeviceId, "CM_Get_DevNode_Key software",
+        WkTree->GetDevNodeKey(node->Devnode, NULL, key, size, WK_CM_REGISTRY_SOFTWARE));
     if (keyResult == WK_CR_SUCCESS) {
         key[size - 1] = 0;
         return TRUE;
@@ -581,8 +601,9 @@ static WK_IMAGE *loadImage(WK_NODE *node, const char *fileName)
     if (NT_SUCCESS(status) && !missing && exceptions != WK_SEH_NONE) {
         char allow[8] = "";
         unsigned long bytesRead = sizeof(allow);
-        BOOLEAN allowed = WkTree->ReadRegistryValue(node->Devnode, NULL, "AllowExceptions", WK_REG_SZ, allow, &bytesRead,
-            WK_CM_REGISTRY_SOFTWARE) == WK_CR_SUCCESS && bytesRead <= 2 && allow[0] == '1' && !allow[1];   /* exactly "1" */
+        BOOLEAN allowed = cmStartResult(node->DeviceId, "CM_Read_Registry_Value AllowExceptions",
+            WkTree->ReadRegistryValue(node->Devnode, NULL, "AllowExceptions", WK_REG_SZ, allow, &bytesRead,
+                WK_CM_REGISTRY_SOFTWARE)) == WK_CR_SUCCESS && bytesRead <= 2 && allow[0] == '1' && !allow[1];   /* exactly "1" */
         plog("%s: %s at %08lx; %s", fileName, exceptions == WK_SEH_STORES ? "uses structured exceptions, a store at FS:[0]"
             : exceptions == WK_SEH_TABLE ? "uses structured exceptions, a table of handlers"
             : "cannot be looked through for structured exceptions", where,
@@ -914,7 +935,9 @@ static VOID readDescription(WK_NODE *node)
     char text[128];
     unsigned long bytes = sizeof(text);
     if (node->Description) return;
-    if (WkTree->ReadRegistryValue(node->Devnode, NULL, "DeviceDesc", WK_REG_SZ, text, &bytes, WK_CM_REGISTRY_HARDWARE) == WK_CR_SUCCESS) {
+    if (cmStartResult(node->DeviceId, "CM_Read_Registry_Value DeviceDesc",
+            WkTree->ReadRegistryValue(node->Devnode, NULL, "DeviceDesc", WK_REG_SZ, text, &bytes,
+                WK_CM_REGISTRY_HARDWARE)) == WK_CR_SUCCESS) {
         text[sizeof(text) - 1] = 0;
         node->Description = widen(text);
     }
@@ -1001,6 +1024,10 @@ static BOOLEAN addFilters(WK_NODE *node, const char *kind, const char *value, BO
         } else {
             WK_CONFIGRET result = WkTree->ReadRegistryValue(node->Devnode, NULL, value,
                 filterTypes[attempt], list, &bytes, WK_CM_REGISTRY_HARDWARE);
+#ifdef WK_CM_TRACE
+            plog("%s: CM_Read_Registry_Value %s type %lu %08lx",
+                node->DeviceId, value, filterTypes[attempt], (ULONG)result);
+#endif
             grow = result == WK_CR_BUFFER_SMALL;
             if (!grow && result != WK_CR_SUCCESS) {
                 if (result == WK_CR_NO_SUCH_VALUE) ++absent;
@@ -2328,7 +2355,9 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
     switch (function) {
     case WK_CONFIG_START:
         zero(&node->Config, sizeof(node->Config));
-        if (!node->Parent) WkTree->GetAllocLogConf(&node->Config, devnode, WK_CM_GET_ALLOC_LOG_CONF_ALLOC);
+        if (!node->Parent)
+            (void)cmStartResult(node->DeviceId, "CM_Get_Alloc_Log_Conf",
+                WkTree->GetAllocLogConf(&node->Config, devnode, WK_CM_GET_ALLOC_LOG_CONF_ALLOC));
         queue(REQUEST_START, node);
         return WK_CR_SUCCESS;
     case WK_CONFIG_TEST:
@@ -2456,15 +2485,19 @@ WK_CONFIGRET WkPnpNewDevnode(WK_DEVNODE devnode, unsigned long loadType)
     WK_CONFIGRET r;
     if (loadType != WK_DLVXD_LOAD_DEVLOADER && loadType != WK_DLVXD_LOAD_DRIVER) return WK_CR_DEFAULT;
     id[0] = 0;
-    WkTree->GetDeviceID(devnode, id, sizeof(id), 0);
+    r = WkTree->GetDeviceID(devnode, id, sizeof(id), 0);
     id[sizeof(id) - 1] = 0;
-    if (WkTree->ReadRegistryValue(devnode, NULL, "NTMPDriver", WK_REG_SZ, driver, &bytes, WK_CM_REGISTRY_SOFTWARE) != WK_CR_SUCCESS) {
+    (void)cmStartResult(id, "CM_Get_Device_ID", r);
+    if (cmStartResult(id, "CM_Read_Registry_Value NTMPDriver",
+            WkTree->ReadRegistryValue(devnode, NULL, "NTMPDriver", WK_REG_SZ, driver, &bytes,
+                WK_CM_REGISTRY_SOFTWARE)) != WK_CR_SUCCESS) {
         plog("%s: no NTMPDriver", id);
         return WK_CR_FAILURE;
     }
     driver[sizeof(driver) - 1] = 0;
     /* Never two drivers on one devnode (record 0004, section 3.11). */
-    if (WkTree->GetDevNodeStatus(&status, &problem, devnode, 0) == WK_CR_SUCCESS && (status & WK_DN_DRIVER_LOADED)) {
+    if (cmStartResult(id, "CM_Get_DevNode_Status",
+            WkTree->GetDevNodeStatus(&status, &problem, devnode, 0)) == WK_CR_SUCCESS && (status & WK_DN_DRIVER_LOADED)) {
         plog("%s: already has a driver, left alone", id);
         return WK_CR_FAILURE;
     }
@@ -2578,9 +2611,13 @@ static NTSTATUS putRegistry(WK_NODE *node, const char *name, BOOLEAN multi, PVOI
     if (!node->Devnode) return STATUS_INVALID_DEVICE_REQUEST;
     if (same(name, "Driver")) {
         if (!readDriverBinding(node, text, sizeof(text), NULL)) return STATUS_INVALID_DEVICE_REQUEST;
-    } else if (WkTree->ReadRegistryValue(node->Devnode, NULL, name, WK_REG_SZ, text, &n,
-            WK_CM_REGISTRY_HARDWARE) != WK_CR_SUCCESS) {
-        return STATUS_INVALID_DEVICE_REQUEST;
+    } else {
+        WK_CONFIGRET status = WkTree->ReadRegistryValue(node->Devnode, NULL, name, WK_REG_SZ, text, &n,
+            WK_CM_REGISTRY_HARDWARE);
+#ifdef WK_CM_TRACE
+        plog("%s: CM_Read_Registry_Value %s %08lx", node->DeviceId, name, (ULONG)status);
+#endif
+        if (status != WK_CR_SUCCESS) return STATUS_INVALID_DEVICE_REQUEST;
     }
     text[sizeof(text) - 1] = 0;
     for (i = 0; text[i]; ++i)
@@ -2681,8 +2718,10 @@ static NTSTATUS NTAPI ioOpenDeviceRegistryKey(PDEVICE_OBJECT pdo, ULONG type, AC
             plog("%s: IoOpenDeviceRegistryKey(driver) has no software key", node->DeviceId);
             return STATUS_INVALID_DEVICE_REQUEST;
         }
-    } else if (WkTree->GetDevNodeKey(node->Devnode, NULL, key, sizeof(key), WK_CM_REGISTRY_HARDWARE) != WK_CR_SUCCESS)
+    } else if (cmStartResult(node->DeviceId, "CM_Get_DevNode_Key hardware",
+            WkTree->GetDevNodeKey(node->Devnode, NULL, key, sizeof(key), WK_CM_REGISTRY_HARDWARE)) != WK_CR_SUCCESS) {
         return STATUS_INVALID_DEVICE_REQUEST;
+    }
     key[sizeof(key) - 1] = 0;
     return WkRegOpenAnsi((type & PLUGPLAY_REGKEY_CURRENT_HWPROFILE) ? WK_HKEY_CURRENT_CONFIG : WK_HKEY_LOCAL_MACHINE,
         key, TRUE, handle);
