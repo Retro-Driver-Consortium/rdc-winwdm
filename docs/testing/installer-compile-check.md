@@ -147,7 +147,7 @@ and removal remain to be read.
 
 ## 8. Reported-level page and storage host checks
 
-On a Windows host, the DESKTOP policy harness ran 42 switch and component
+On a Windows host, the DESKTOP policy harness ran 44 switch and component
 cases, six add-on rollback cases and seven page cases with simulated
 Windows identities. At the native defaults on Windows 98 First Edition,
 98 Second Edition, Me and 2000, no optional section was selected and the
@@ -155,6 +155,15 @@ base section returned before installation. The harness used a scratch
 marker at the entrance to the install body. `/WDM120` was refused on
 First Edition and with `/WDM=1.20` on Windows 2000. The explicit 1.20
 selection on Windows 2000 succeeded without `/WDM120`.
+
+On simulated NT 4.0, the host settings cases verified that Setup continued
+with an existing WDMHOST service at the WDM default, with a lower WDM
+level, and with the approximate opt-in (with and without selecting 1.20).
+The cases checked that Setup skipped both WDM registry writes, logged
+that it kept the WDM settings when requested settings differed from the
+default, and wrote the selected values for a newly created service.
+With NDIS selected, the harness also checked that Setup skipped the
+NDIS ceiling write for an existing service and wrote it for a new one.
 
 The page probe read the radio states and captions from the controls
 created by Setup, and on native hosts also read the native caption, the
@@ -175,16 +184,17 @@ pending values, and rollback on a refused write. These tests run from
 ## 9. Routed NDIS reporting gate
 
 The Windows host policy harness ran from `make check` under WSL. It
-covered 42 policy, six add-on rollback and seven page cases, including
+covered 44 policy, six add-on rollback and seven page cases, including
 WPA alone on Windows 98 First Edition, Second Edition, Me and 2000.
 First Edition refused the disabled NDIS component and its 5.0 switch.
 
 The harness also compiled a scratch installer with only the NDIS51 gate
-open. Six switch cases and one page case checked the arguments passed to
-HOSTCTL for 5.0 and 5.1, the target requirement and the absence of writes
-at the native default. The harness recorded the command arguments in a
-scratch file in place of running HOSTCTL. Altered-source checks caught
-either native install path dropping the version command.
+open. Nine switch cases and three page cases checked the arguments
+passed to HOSTCTL for 5.0 and 5.1 on Windows 2000, the target requirement,
+the absence of writes at the native default and the disabled 5.1 choice
+on Windows 98 SE and Me. The harness recorded the command arguments in a
+scratch file in place of running HOSTCTL. An altered-source check catches
+the Windows 2000 install path dropping the version command.
 
 With the routed WKN51 payload built, Windows makensis compiled all four
 installer variants. `make nsis-check` matched 6, 250, 286 and 288 File
