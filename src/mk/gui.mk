@@ -205,7 +205,7 @@ build/STRMTEST.EXE: qa/stream_client.c qa/stream_pattern.h | build
 	$(W32CC) -wx -we -fo=build/stream_client.obj $<
 	$(W32_CON) name $@ option map=build/STRMTEST.map file build/stream_client.obj library $(RT32),advapi32
 
-build/AVSTEST.EXE: qa/avstream_client.c qa/avstream_pattern.h | build
+build/AVSTEST.EXE: qa/avstream_client.c qa/avstream_pattern.h qa/avstream_format.h | build
 	$(W32CC) -wx -we -fo=build/avstream_client.obj $<
 	$(W32_CON) name $@ option map=build/AVSTEST.map file build/avstream_client.obj library $(RT32),advapi32
 

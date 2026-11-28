@@ -29,7 +29,7 @@ These readings stay in release 2. Roadmap questions 246 and 304 cover the experi
 
 - The class name, class GUID and capability word at the end of each line of the driver host's tree (`HOSTCTL tree`), and the capability word in the gateway's node list, were not tried on Windows NT 3.1, 3.50, 3.51, 4.0 or Windows 95 (design record 0034; tasks 4.6 and 3.4; `treeclass-nt40-tree`, `treeclass-osr2-nodes`).
 - The NT 3.51 stream class readings used floppy-staged kit files. They cover preservation and loading of an existing `STREAM.SYS` after `HOSTCTL install` and removal with reads outstanding, as do the NT 4.0 readings. A separate NT 4.0 emulator run read changing frames from the simulated camera. The NT 3.51 Program Manager installer path is outside these readings ([stream class final-round readings](stream-class-final-round-readings.md)).
-- The proposed AVStream readings in task 5.5-R use a synthetic stream on NT 3.1 and 3.50. The XP USB camera capture legs are NT 3.51 and 4.0 (record 0050, section 7).
+- The proposed AVStream readings in task 5.5-R use a synthetic stream on NT 3.1 and 3.50. The XP USB camera capture legs are NT 3.51 and 4.0 over the hosted USB stack with `rdcuehci.sys` ([record 0050, section 7](../design/0050-avstream.md#7-guest-readings-owed-and-limits)). Camera capture through the NT WINUSB bridge is not applicable (maintainers: "anyone using WDMHOST or RDC USB Windows will not have WINUSB or USBNT installed").
 
 ### NDIS
 

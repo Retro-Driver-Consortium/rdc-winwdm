@@ -7,7 +7,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 CHECK_SELFTESTS += qa/hwdm_test.py qa/avstream_camera_read.py
-CHECK_TESTS += build/hiso_test
+CHECK_TESTS += build/hiso_test build/avstream_format_test
+
+build/avstream_format_test: qa/avstream_format_test.c qa/avstream_format.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
 build/hiso_test: qa/hiso_test.c host/hiso.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@

@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include "wkrt.h"
 #include "avstream_pattern.h"
+#include "avstream_format.h"
 
 #define HOST_KEY "System\\CurrentControlSet\\Services\\WDMHOST\\Interfaces"
 #define IOCTL_KS_PROPERTY CTL_CODE(0x2f, 0, METHOD_NEITHER, FILE_ANY_ACCESS)
@@ -109,7 +110,7 @@ static const WCHAR pinName[] = L"{146F1A80-4791-11D0-A5D6-28DB04C10000}\\";
 typedef union { LONGLONG Align; BYTE Bytes[CONTROL_BYTES]; } CONTROL_BUFFER;
 typedef struct {
     const char *Driver, *Path, *Output, *UnplugReady;
-    ULONG Frames, Pin, Range;
+    ULONG Frames, Pin, Range, Yuy2Width, Yuy2Height;
     BOOL Synthetic, Lifecycle, ExitActive;
 } OPTIONS;
 typedef struct {
@@ -375,7 +376,7 @@ static BOOL tryFormat(const TRANSPORT *transport, HANDLE filter, ULONG pin, cons
     return FALSE;
 }
 
-static ULONG videoExtent(const DATA_FORMAT *selected, ULONG *fixed)
+static ULONG videoExtent(const DATA_FORMAT *selected, const OPTIONS *options, ULONG *fixed)
 {
     ULONG offset, extent, stride, height;
     const BITMAPINFOHEADER *bitmap;
@@ -385,6 +386,9 @@ static ULONG videoExtent(const DATA_FORMAT *selected, ULONG *fixed)
     bitmap = (const BITMAPINFOHEADER *)((const BYTE *)selected + offset);
     if (bitmap->biSize < sizeof(*bitmap) || bitmap->biSize > selected->FormatSize - offset ||
         bitmap->biWidth <= 0 || !bitmap->biHeight || bitmap->biPlanes != 1) return 0;
+    if (options->Yuy2Width &&
+        !AvsMatchesYuy2(bitmap->biCompression, bitmap->biWidth, bitmap->biHeight,
+                       (LONG)options->Yuy2Width, (LONG)options->Yuy2Height)) return 0;
     *fixed = selected->SampleSize;
     extent = bitmap->biSizeImage > *fixed ? bitmap->biSizeImage : *fixed;
     if (!extent && bitmap->biCompression == BI_RGB && bitmap->biBitCount &&
@@ -445,7 +449,7 @@ static BOOL negotiate(const TRANSPORT *transport, HANDLE filter, const OPTIONS *
                 guidEqual(&range->Major, &video) &&
                 (guidEqual(&range->Specifier, &videoInfo) || guidEqual(&range->Specifier, &videoInfo2)) &&
                 tryFormat(transport, filter, i, range)) {
-                *extent = videoExtent((const DATA_FORMAT *)format.Bytes, fixed);
+                *extent = videoExtent((const DATA_FORMAT *)format.Bytes, options, fixed);
                 if (*extent) {
                     *pin = i;
                     printf("selected pin %lu format %lu\n", i, j);
@@ -867,6 +871,9 @@ static BOOL arguments(OPTIONS *options, int argc, char **argv)
                 if (!number(argv[i], 1, 100000, &options->Frames)) return FALSE;
             } else if (!stricmp(arg, "/pin")) {
                 if (!number(argv[i], 0, 255, &options->Pin)) return FALSE;
+            } else if (!stricmp(arg, "/yuy2")) {
+                if (!number(argv[i], 1, 0x7fffffffUL, &options->Yuy2Width) ||
+                    ++i == argc || !number(argv[i], 1, 0x7fffffffUL, &options->Yuy2Height)) return FALSE;
             } else if (!stricmp(arg, "/format")) {
                 if (!number(argv[i], 0, 255, &options->Range)) return FALSE;
             } else return FALSE;
@@ -888,6 +895,7 @@ int main(int argc, char **argv)
     options.Pin = options.Range = ~0UL;
     if (!arguments(&options, argc, argv)) {
         printf("Usage: AVSTEST [/driver NAME | /path LINK] [/pin N] [/format N] [/frames N]\n"
+               "               [/yuy2 WIDTH HEIGHT]\n"
                "               [/out FILE] [/synthetic] [/lifecycle | /exit-active | /unplug-ready FILE]\n");
         return 2;
     }
