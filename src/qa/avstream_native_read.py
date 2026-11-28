@@ -54,37 +54,36 @@ def camera_inf(system):
             r"ServiceBinary=%12%\WKW120A.SYS", "",
             "[Camera.NT.Interfaces]",
         ]
-        file_list, destination = "USBVIDEO.SYS", "12"
     else:
         image = "WKW1209.SYS" if private else "USBVIDEO.SYS"
+        # The 9x batch stages the driver before PnP so the OEM INF does
+        # not have to recover a source path from the hardware wizard.
         sections += [
-            "[Camera]", "CopyFiles=CameraFiles", "AddReg=Loader", "",
+            "[Camera]", "AddReg=Loader", "",
             "[Loader]", "HKR,,DevLoader,,*NTKERN", f"HKR,,NTMPDriver,,{image}",
         ]
         if private:
             sections += ["HKR,Parameters,WkW120Image,0,USBVIDEO.SYS"]
         sections += ["", "[Camera.Interfaces]"]
-        file_list, destination = image, r"10,SYSTEM32\DRIVERS"
     sections += [
         "AddInterface={65e8773d-8f56-11d0-a3b9-00a0c9223196},GLOBAL,Capture", "",
         "[Capture]", "",
-        "[DestinationDirs]", "CameraFiles=" + destination, "",
-        "[CameraFiles]", file_list, "",
-        "[SourceDisksNames]", '1="AVStream QA media",,,', "",
-        "[SourceDisksFiles]", file_list + "=1", "",
     ]
+    if system == "w2k":
+        sections += [
+            "[DestinationDirs]", "CameraFiles=12", "",
+            "[CameraFiles]", "USBVIDEO.SYS", "",
+            "[SourceDisksNames]", '1="AVStream QA media",,,', "",
+            "[SourceDisksFiles]", "USBVIDEO.SYS=1", "",
+        ]
     return "\r\n".join(sections).encode("ascii")
 
 
-def prepare(a, floppy, pycdlib):
-    a.run.mkdir(parents=True)
-    media_dir = a.run / "media"
-    media_dir.mkdir()
-    inf = media_dir / "AVSUVC.INF"
-    inf.write_bytes(camera_inf(a.system))
-    private = a.system in ("98fe", "98se")
-    nt = a.system == "w2k"
-    wait = "start /wait" if nt else "start /w"
+def prep_commands(system):
+    private = system in ("98fe", "98se")
+    nt = system == "w2k"
+    wait = 'start "" /wait' if nt else "start /w"
+    hostctl = r'"%windir%\WINWDM\HOST\HOSTCTL.EXE"'
     lines = [
         r"if exist A:\PREP.RUN goto end",
         r"echo staging media>A:\PREP.RUN",
@@ -96,21 +95,25 @@ def prepare(a, floppy, pycdlib):
         r"copy %AVSMEDIA%\*.* C:\AVS >A:\COPY.TXT",
         r"if errorlevel 1 goto fail",
         r"echo installing supplement>A:\PREP.RUN",
-        wait + r" C:\AVS\SETUP.EXE /S /D=C:\AVSKIT",
+        wait + r" C:\AVS\SETUP.EXE /S",
         r"if errorlevel 1 goto fail",
+        r"echo checking supplement files>A:\PREP.RUN",
     ]
     if nt:
         lines += [
             r"if not exist %windir%\system32\drivers\WKW120A.SYS goto fail",
             r"if not exist %windir%\system32\drivers\WKW120.SYS goto fail",
-            r"C:\AVSKIT\HOST\HOSTCTL.EXE wdm120 >A:\WDM120.TXT",
+            r"echo checking WDM 1.20 option>A:\PREP.RUN",
+            hostctl + r" wdm120 >A:\WDM120.TXT 2>&1",
             r"if errorlevel 1 goto fail",
             r"echo registering camera service>A:\PREP.RUN",
-            r"start /wait rundll32.exe setupapi,InstallHinfSection DefaultInstall 128 C:\AVS\AVSUVC.INF",
+            r'start "" /wait rundll32.exe setupapi,InstallHinfSection DefaultInstall 128 C:\AVS\AVSUVC.INF',
             r"if not exist %windir%\system32\drivers\USBVIDEO.SYS goto fail",
-            r"C:\AVSKIT\HOST\HOSTCTL.EXE wdm120 adopt AVSUVC >A:\ADOPT.TXT",
+            r"echo adopting camera service>A:\PREP.RUN",
+            hostctl + r" wdm120 adopt AVSUVC >A:\ADOPT.TXT 2>&1",
             r"if errorlevel 1 goto fail",
             r"regedit /e A:\AVSUVC.REG HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\AVSUVC",
+            r"echo staging camera INF>A:\PREP.RUN",
             r"C:\AVS\AVSTEST.EXE /stage-inf C:\AVS\AVSUVC.INF >A:\INF.TXT",
             r"if errorlevel 1 goto fail",
         ]
@@ -118,7 +121,14 @@ def prepare(a, floppy, pycdlib):
         lines += [
             r"if not exist %windir%\system\WKW120\WKW120.VXD goto fail",
             r"if not exist %windir%\system\WKW120\WKW120.SYS goto fail",
-            r"echo staging camera INF>A:\PREP.RUN",
+            r"echo staging camera image>A:\PREP.RUN",
+        ]
+        image = "WKW1209.SYS" if private else "USBVIDEO.SYS"
+        driver = rf"%windir%\system32\drivers\{image}"
+        lines += [
+            rf"if exist {driver} goto fail",
+            rf"copy C:\AVS\{image} {driver} >>A:\COPY.TXT",
+            r"if errorlevel 1 goto fail",
         ]
         if private:
             lines += [
@@ -128,6 +138,7 @@ def prepare(a, floppy, pycdlib):
                 r"if errorlevel 1 goto fail",
             ]
         lines += [
+            r"echo staging camera INF>A:\PREP.RUN",
             r"if exist %windir%\INF\OEMAVS.INF goto fail",
             r"copy C:\AVS\AVSUVC.INF %windir%\INF\OEMAVS.INF >>A:\COPY.TXT",
             r"if errorlevel 1 goto fail",
@@ -136,7 +147,18 @@ def prepare(a, floppy, pycdlib):
     if not nt:
         lines += [r"C:\AVS\REBOOT95.EXE"]
     lines += ["goto end", ":fail", r"echo FAIL>A:\PREP.OK", ":end"]
-    prep = batch(media_dir / "PREP.BAT", lines)
+    return lines
+
+
+def prepare(a, floppy, pycdlib):
+    a.run.mkdir(parents=True)
+    media_dir = a.run / "media"
+    media_dir.mkdir()
+    inf = media_dir / "AVSUVC.INF"
+    inf.write_bytes(camera_inf(a.system))
+    private = a.system in ("98fe", "98se")
+    nt = a.system == "w2k"
+    prep = batch(media_dir / "PREP.BAT", prep_commands(a.system))
     read = batch(media_dir / "READ.BAT", [
         r"if exist A:\READ.RUN goto end",
         r"echo START>A:\READ.RUN",
@@ -250,13 +272,6 @@ def guest(a, q, overlay, disk, iso, phase, camera=False):
                     proc.wait(timeout=10)
 
 
-def send_batch(a, q, name):
-    q.send_chord(a.port, "win-r")
-    time.sleep(1)
-    q.send_text(a.port, f"A:\\{name}.BAT")
-    q.send_chord(a.port, "ret")
-
-
 def launch_state(system, screen):
     white = (255, 255, 255)
     if system == "w2k":
@@ -284,7 +299,68 @@ def launch_state(system, screen):
     return None
 
 
-def wait_file(a, q, watcher, dialog98, proc, floppy, disk, marker, timeout, command):
+def run_dialog(screen, screens):
+    title = screens.titlebar(screen)
+    if not title:
+        return False
+    y, left, right = title
+    # The dark portion of the title gradient can end before the frame.
+    return (left <= 50 and screen.h - 240 <= y <= screen.h - 90 and right - left < 440
+            and screens.face_share(screen, *title) >= screens.FACE_SHARE_MIN
+            and screens.white_field(screen, y, left, min(left + 440, screen.w - 1)))
+
+
+def send_batch(a, q, screens, name):
+    scratch = str(a.run / "desk.ppm")
+    q.send_chord(a.port, "win-r")
+    for _ in range(4):
+        time.sleep(1)
+        screen = q.grab(a.port, scratch)
+        if run_dialog(screen, screens):
+            q.send_chord(a.port, "home")
+            q.send_chord(a.port, "shift-end")
+            q.send_text(a.port, f"A:\\{name}.BAT")
+            screen = q.grab(a.port, scratch)
+            if run_dialog(screen, screens):
+                q.send_chord(a.port, "ret")
+                return True
+            break
+    q.write_png(str(a.run / f"{name.lower()}-run-focus.png"), screen)
+    print(f"Run dialog focus not confirmed for {name}.BAT")
+    return False
+
+
+def watch_9x(a, q, screens, watcher, screen):
+    title = screens.titlebar(screen)
+    if title and title[0] > screen.h - 90:
+        # A selection near the bottom of an inactive copy dialog can
+        # resemble a title bar. Leave the keyboard alone while it is open.
+        return True
+    if a.system == "98se" and title == (25, 25, 459):
+        # The generic scan wizard opens at the upper left. Device-specific
+        # setup on this base uses the same caption in a centered window.
+        caption = bytes(min(screen.px(x, y)) > 235
+                        for y in range(25, 41) for x in range(25, 200))
+        if hashlib.sha256(caption).hexdigest().startswith("73ba938c3c439a67"):
+            name = watcher.keep(screen, "generic-wizard")
+            q.send_chord(a.port, "esc")
+            print(f"98 SE generic Add New Hardware Wizard: Escape ({name})")
+            return True
+    if title == (190, 131, 514) and screens.dialog98(screen) == "box":
+        # The controller, hub and camera progress boxes have no buttons.
+        return True
+    watcher.look9x(screen)
+    return title is not None and screens.dialog98(screen) != "other"
+
+
+def look(a, q, screens, watcher):
+    if a.system == "w2k":
+        return watcher.look()
+    screen = q.grab(a.port, str(a.run / "watch.ppm"))
+    return watch_9x(a, q, screens, watcher, screen)
+
+
+def wait_file(a, q, watcher, screens, proc, floppy, disk, marker, timeout, command):
     deadline = time.monotonic() + timeout
     next_launch = time.monotonic()
     started = command + ".RUN"
@@ -298,11 +374,13 @@ def wait_file(a, q, watcher, dialog98, proc, floppy, disk, marker, timeout, comm
         data = get(floppy, disk, marker).strip()
         if data:
             print(f"{marker}: {data}")
+            if data == "FAIL" and proc.poll() is None:
+                q.shot(a.port, str(a.run / f"{command.lower()}-failed.png"), str(a.run / "desk.ppm"))
             return data
         if proc.poll() is not None:
             break
         try:
-            answered = watcher.look()
+            answered = look(a, q, screens, watcher)
             if not answered and not last_stage and time.monotonic() >= next_launch:
                 screen = q.grab(a.port, str(a.run / "desk.ppm"))
                 state = launch_state(a.system, screen)
@@ -310,12 +388,12 @@ def wait_file(a, q, watcher, dialog98, proc, floppy, disk, marker, timeout, comm
                     q.send_chord(a.port, "ret")
                     logon_sent = True
                     print("Windows 2000 Administrator logon submitted with blank password")
-                elif state == "desktop" and (a.system == "w2k" or dialog98(screen) == "other"):
-                    send_batch(a, q, command)
-                    print(f"Requested {command}.BAT from the desktop")
-                    next_launch = time.monotonic() + 25
-        except (OSError, ValueError, q.QmpError):
-            pass
+                elif state == "desktop" and (a.system == "w2k" or screens.dialog98(screen) == "other"):
+                    if send_batch(a, q, screens, command):
+                        print(f"Requested {command}.BAT from the Run dialog")
+                        next_launch = time.monotonic() + 25
+        except (OSError, ValueError, q.QmpError) as err:
+            print(f"Guest screen or input unavailable: {err}")
         time.sleep(3)
     rc = proc.poll()
     reason = f"guest exited ({rc})" if rc is not None else f"timed out after {timeout}s"
@@ -349,7 +427,7 @@ def frame_witness(client, events):
     )
 
 
-def capture(a, q, watcher, dialog98, proc, floppy, disk):
+def capture(a, q, watcher, screens, proc, floppy, disk):
     # Let the native controller finish starting before presenting the camera.
     time.sleep(25)
     q.qmp(a.port, "device_add", {"driver": "usb-redir", "id": "camera", "chardev": "uvc",
@@ -357,16 +435,19 @@ def capture(a, q, watcher, dialog98, proc, floppy, disk):
     print("QMP accepted camera attachment to native UHCI")
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline and proc.poll() is None:
-        watcher.look()
+        try:
+            look(a, q, screens, watcher)
+        except (OSError, ValueError, q.QmpError) as err:
+            print(f"Guest screen or input unavailable: {err}")
         time.sleep(3)
     if proc.poll() is None:
         (a.run / "usb-before-removal.txt").write_text(q.hmp(a.port, "info usb"), encoding="ascii")
-    if wait_file(a, q, watcher, dialog98, proc, floppy, disk, "READ.OK", 180, "READ") != "PASS":
+    if wait_file(a, q, watcher, screens, proc, floppy, disk, "READ.OK", 180, "READ") != "PASS":
         return False
     q.qmp(a.port, "device_del", {"id": "camera"})
     print("QMP accepted camera removal")
     time.sleep(15)
-    return wait_file(a, q, watcher, dialog98, proc, floppy, disk, "DONE.TXT", 45, "REMOVED") == "DONE"
+    return wait_file(a, q, watcher, screens, proc, floppy, disk, "DONE.TXT", 45, "REMOVED") == "DONE"
 
 
 def reading(a, q, screens, floppy, disk, iso, overlay):
@@ -377,7 +458,7 @@ def reading(a, q, screens, floppy, disk, iso, overlay):
         return current
 
     def setup(proc, watcher):
-        passed = wait_file(a, q, watcher, screens.dialog98, proc, floppy, disk,
+        passed = wait_file(a, q, watcher, screens, proc, floppy, disk,
                            "PREP.OK", 240, "PREP") == "PASS"
         if passed:
             print("PASS WDM 1.20 supplement and native camera INF staged")
@@ -386,18 +467,18 @@ def reading(a, q, screens, floppy, disk, iso, overlay):
     if a.system == "w2k":
         with simulator(a), guest(a, q, overlay, disk, iso, "setup", camera=True) as proc:
             watcher = watch("setup")
-            return setup(proc, watcher) and capture(a, q, watcher, screens.dialog98, proc, floppy, disk)
+            return setup(proc, watcher) and capture(a, q, watcher, screens, proc, floppy, disk)
     with guest(a, q, overlay, disk, iso, "setup") as proc:
         if not setup(proc, watch("setup")):
             return False
         proc.wait(timeout=90)
     with simulator(a), guest(a, q, overlay, disk, iso, "capture", camera=True) as proc:
-        return capture(a, q, watch("capture"), screens.dialog98, proc, floppy, disk)
+        return capture(a, q, watch("capture"), screens, proc, floppy, disk)
 
 
 def result(a, floppy, disk, completed):
     logs = {}
-    for name in ("COPY.TXT", "PREP.RUN", "PREP.OK", "INF.TXT", "ADOPT.TXT", "AVSUVC.REG", "WDM120.TXT",
+    for name in ("COPY.TXT", "PREP.RUN", "PREP.OK", "SETUP.TXT", "INF.TXT", "ADOPT.TXT", "AVSUVC.REG", "WDM120.TXT",
                  "CAPTURE.TXT", "CYCLE.TXT", "REMOVE.TXT", "READ.RUN", "READ.OK", "REMOVED.RUN", "DONE.TXT"):
         logs[name] = get(floppy, disk, name)
         if logs[name]:
@@ -448,6 +529,16 @@ def selftest():
         assert b"USB\\VID_046D&PID_094C" in inf and b",GLOBAL,Capture" in inf
         assert (b"WkW120Image" in inf) == (system in ("98fe", "98se"))
         assert (b"AddService=AVSUVC,2,Adopted" in inf) == (system == "w2k")
+        commands = "\n".join(prep_commands(system))
+        if system == "w2k":
+            assert commands.count(r'"%windir%\WINWDM\HOST\HOSTCTL.EXE" wdm120') == 2
+            assert "AVSKIT" not in commands
+        else:
+            image = "USBVIDEO.SYS" if system == "me" else "WKW1209.SYS"
+            destination = rf"%windir%\system32\drivers\{image}"
+            assert f"NTMPDriver,,{image}".encode("ascii") in inf and b"CopyFiles" not in inf
+            assert commands.index(f"if exist {destination} goto fail") < commands.index(
+                rf"copy C:\AVS\{image} {destination}") < commands.index(r"copy C:\AVS\AVSUVC.INF")
     client = "\n".join(["video 160 x -120 bits 16 compression 32595559 sample 38400 image 38400",
                          *(f"frame {n} bytes 38400 checksum {n:08x}" for n in range(1, FRAMES + 1)),
                          f"AVSTEST: PASS {FRAMES} of {FRAMES} frames"])

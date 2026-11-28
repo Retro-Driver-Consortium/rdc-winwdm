@@ -44,6 +44,28 @@ by the guest, and the screen at a marker timeout. These changes were
 checked against the saved screens. The first runs stopped before
 camera attachment.
 
+The second runs ended at three different stages:
+
+| Job | QEMU observation |
+|---|---|
+| `avs-9x-w2k-2` | The saved screen showed the taskbar and desktop. The log recorded `PREP.RUN: installing supplement` and `PREP.OK: FAIL` after the four-file CD copy. The overlay's NTFS journal contains the base kit file names, including `HOSTCTL.EXE`, and has no `WKW120A` entry. The batch used `C:\AVSKIT` for HOSTCTL, while the installer sets its path to `%windir%\WINWDM`. The marker does not identify which check failed. |
+| `avs-9x-98se-2` | After the USB Root Hub progress box, the rig requested PREP and then sent Enter repeatedly to the generic Add New Hardware Wizard. The saved screens show `Please wait while Windows searches for Plug and Play devices...` with Cancel focused, followed by the earlier search page or a device list containing Plug and Play BIOS and Standard PCI Graphics Adapter (VGA). The log ends with `PREP.RUN: absent`. |
+| `avs-9x-me-2` | Setup passed and the camera enumerated on UHCI. The saved copy prompt says `The file 'USBVIDEO.SYS' was not found.` and continued to show `C:\WINDOWS\OPTIONS\INSTALL` while the watcher reported typing other directories. SetupAPI selected `oemavs.inf` and SETUPLOG.TXT lists the camera under `[Not configured]`. The capture client reported `no more matching native camera capture interfaces`. |
+
+The third runs use the installer-selected HOSTCTL path, explicit
+setup and service stages in PREP.RUN, and a screen on a failed marker.
+The QA installer makes the supplement section required and writes its
+Windows 2000 placement decisions to SETUP.TXT. The Windows 98 family
+batch verifies the destination is free and stages the loader image in
+`SYSTEM32\DRIVERS` before publishing the INF. The test INF still selects
+the loader and installs the capture interface. The private leg also
+stages the original camera image under SYSTEM for its stub.
+
+The rig dismisses the saved 98 SE generic scan wizard by its caption
+and position and leaves the hardware installation progress boxes alone.
+It confirms the classic Run dialog before typing a batch and checks
+the dialog again before submitting the command.
+
 `AVSTEST /native` enumerates the system's capture interfaces through
 SetupAPI and selects the simulated camera's USB instance. On Windows
 2000 it reuses the NT pin-open path. The Windows 98 family resolves
@@ -63,7 +85,8 @@ A bind and entry followed by that refusal is evidence for those
 stages only.
 
 `avstream_native_read.py selftest` checks the native INF variants,
-frame verdict, desktop recognition and queue job IDs. The offline
+batch paths and staging order, frame verdict, desktop recognition and
+queue job IDs. The offline
 preparation path builds the media, checks their directory entries
 and hashes, and creates the private overlay. The live path requires the queue's owner, job ID and port.
 Each run keeps `inputs.json`, `result.json`, guest setup and capture
