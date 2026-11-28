@@ -129,6 +129,21 @@ BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID))
 VOID WkPlatFileWorkerWake(VOID) { ++wakes; }
 static void runWorker(void) { if (serveFn && !workerHeld) serveFn(); }
 
+static LONG nativeProbe(PVOID context)
+{
+    CHECK(!WkSchedInThread());
+    ++*(int *)context;
+    return 167;
+}
+
+static void jobNative(void)
+{
+    int count = 0;
+    LONG result = 0;
+    CHECK(WkFileCallNative(nativeProbe, &count, &result));
+    CHECK(count == 1 && result == 167);
+}
+
 /* IFSMgr: files in memory, INT 21h's errors. */
 #define MAXFILES 32
 #define MAXOPEN 16
@@ -1026,6 +1041,7 @@ int main(void)
     inThread(jobImage);                       /* made, not yet run: still direct */
     CHECK(direct == 4 && calls == 4 && imageBytes == 7);
     runWorker();                              /* its first run, as it starts */
+    inThread(jobNative);
     direct = 0;
     calls = 0;
     inThread(jobImage);

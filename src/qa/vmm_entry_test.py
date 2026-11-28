@@ -23,7 +23,7 @@ NATIVE = {"WkPlatOnEvent", "WkPlatOnTimeOut", "WkPlatOnTick",
 # the caller's stack; the sole hardware entry is WkIrqDispatch. Calls in the
 # portable libraries likewise inherit their backend caller's stack.
 CALLS = {
-    "vxd_file.c": {"Closed"},
+    "vxd_file.c": {"Closed", "NativeRoutine"},
     "vxd_reg.c": {"QueryRoutine", "Routine"},
     "vxd_loader.c": {"Lookup"},
     "vxd_tree31.c": {"Enumerator", "Handler"},
@@ -40,7 +40,7 @@ CALLS = {
 # callback into another entry therefore fails even if its member name is
 # already known. "inherited" includes calls made by drivers themselves.
 ROUTES = {
-    "vxd_file.c": {"removeFile"},
+    "vxd_file.c": {"removeFile", "serve"},
     "vxd_reg.c": {"hand", "queryAll", "regNotify"},
     "vxd_loader.c": {"WkLoaderLookup"},
     "vxd_tree31.c": {"reenumerateDevNode", "give"},
@@ -87,6 +87,9 @@ def check(src=SRC):
     plat = (kernel / "vxd_plat.c").read_text()
     sched = (kernel / "vxd_sched.c").read_text()
     pnp = (kernel / "vxd_pnp.c").read_text()
+    files = (kernel / "vxd_file.c").read_text()
+    assert "WkPlatFileWorkerStart(serve)" in body(files, "WkFileKernel32")
+    assert "fileServe();" in body(plat, "WkPlatFileWorkerLoop")
     assert "WkSchedEntry(gatewayControl, p)" in body(plat, "WkStage2Control")
     assert "WkGateControl" in body(plat, "gatewayControl")
     on_event = body(plat, "WkPlatOnEvent")

@@ -104,12 +104,24 @@ PCSTR WkVmm31ProfileNext(PCSTR previous, PCSTR key)
      * deleting its value fails, 4 the key is there and the value is not, 5 the key is made and setting
      * its value fails. */
 static int regMode;
+static BOOLEAN lockedRegistry, nativeOffered, inNative;
+static unsigned nativeAttempts;
+BOOLEAN WkFileCallNative(LONG (*routine)(PVOID), PVOID context, PLONG result)
+{
+    ++nativeAttempts;
+    if (!nativeOffered) return FALSE;
+    inNative = TRUE;
+    *result = routine(context);
+    inNative = FALSE;
+    return TRUE;
+}
 static char regPath[96], regValue[32];
 static ULONG regType, regData, regBytes;
 LONG WkVmmRegOpenKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result)
 {
     (void)key; called("RegOpenKey"); *result = 0x95;
     strncpy(regPath, subkey, sizeof(regPath) - 1);
+    if (lockedRegistry && !inNative) return WK_ERROR_LOCK_FAILED;
     return regMode == 1 || regMode == 3 || regMode == 4 ? 0 : regMode == 2 ? 2 : 1001;
 }
 LONG WkVmmRegCreateKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result)
@@ -119,7 +131,12 @@ LONG WkVmmRegCreateKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result)
     return regMode == 1 || regMode == 5 ? 0 : 1002;
 }
 LONG WkVmmRegFlushKey(WK_HKEY key) { (void)key; called("RegFlushKey"); return 0; }
-LONG WkVmmRegCloseKey(WK_HKEY key) { (void)key; called("RegCloseKey"); return regMode ? 0 : 1003; }
+LONG WkVmmRegCloseKey(WK_HKEY key)
+{
+    (void)key; called("RegCloseKey");
+    if (lockedRegistry && !inNative) return WK_ERROR_LOCK_FAILED;
+    return regMode ? 0 : 1003;
+}
 LONG WkVmmRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars) { (void)key; (void)index; (void)name; (void)chars; called("RegEnumKey"); return 1004; }
 LONG WkVmmRegDeleteValue(WK_HKEY key, PCSTR name)
 {
@@ -136,8 +153,15 @@ LONG WkVmmRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, PU
 }
 LONG WkVmmRegQueryValueEx(WK_HKEY key, PCSTR name, PULONG reserved, PULONG type, PVOID data, PULONG bytes)
 {
-    (void)key; (void)name; (void)type; (void)data; (void)bytes;
-    called("RegQueryValueEx"); CHECK(reserved == NULL); return 1008;
+    called("RegQueryValueEx"); CHECK(reserved == NULL);
+    if (lockedRegistry) {
+        if (!inNative) return WK_ERROR_LOCK_FAILED;
+        CHECK(key == 0x95 && !strcmp(name, "NdisMaxLevel") && *bytes == 4);
+        *type = WK_INI31_TYPE_DWORD;
+        *(ULONG *)data = 0x500;
+        return WK_ERROR_SUCCESS;
+    }
+    return 1008;
 }
 LONG WkVmmRegSetValueEx(WK_HKEY key, PCSTR name, ULONG reserved, ULONG type, const VOID *data, ULONG bytes)
 {
@@ -413,6 +437,28 @@ static void caps(void)
     forget(); logged = 0;
     CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &k) == 1001);
     CHECK(callsOf("RegOpenKey") == 1 && logged == 5);
+
+    /* Retail's hosted call refuses the lock. The same path and an owned
+     * key handle work on a native VMM thread. A missing key stays missing. */
+    lockedRegistry = TRUE;
+    nativeOffered = TRUE;
+    nativeAttempts = 0;
+    regMode = 1;
+    {
+        ULONG type = 0, bytes = 4, value = 0;
+        CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &k) == WK_ERROR_SUCCESS);
+        CHECK(WkPlatRegQueryValue(k, "NdisMaxLevel", &type, &value, &bytes) == WK_ERROR_SUCCESS);
+        CHECK(type == WK_INI31_TYPE_DWORD && bytes == 4 && value == 0x500);
+        CHECK(WkPlatRegCloseKey(k) == WK_ERROR_SUCCESS && nativeAttempts == 3);
+        regMode = 2;
+        CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &k) == WK_ERROR_FILE_NOT_FOUND);
+        CHECK(nativeAttempts == 4);
+        nativeOffered = FALSE;
+        CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &k) == WK_ERROR_LOCK_FAILED);
+        CHECK(nativeAttempts == 5);
+    }
+    lockedRegistry = FALSE;
+    regMode = 0;
     WkPlat31Exit();
     /* The registry refuses the key: logged, the level setting stays as read, and it is asked again
      * (the next devnode, Init_Complete) until it is given. */

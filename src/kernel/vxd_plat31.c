@@ -287,11 +287,49 @@ VOID WkPlatUnmapFrames(PVOID address, ULONG count)
 
 /* VMM 3.x: the settings; otherwise the VMM's registry, as before the
  * platform is chosen. */
+typedef struct {
+    WK_HKEY Parent;
+    PCSTR Subkey;
+    WK_HKEY *Result;
+} WK_REG_OPEN;
+
+typedef struct {
+    WK_HKEY Key;
+    PCSTR Name;
+    PULONG Type;
+    PVOID Data;
+    PULONG Bytes;
+} WK_REG_QUERY;
+
+static LONG nativeRegOpen(PVOID context)
+{
+    WK_REG_OPEN *open = context;
+    return WkVmmRegOpenKey(open->Parent, open->Subkey, open->Result);
+}
+
+static LONG nativeRegQuery(PVOID context)
+{
+    WK_REG_QUERY *query = context;
+    return WkVmmRegQueryValueEx(query->Key, query->Name, NULL, query->Type, query->Data, query->Bytes);
+}
+
+static LONG nativeRegClose(PVOID context)
+{
+    return WkVmmRegCloseKey(*(WK_HKEY *)context);
+}
+
 LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result)
 {
     LONG error;
     if (win3x()) return WkIni31RegOpenKey(parent, subkey, result);
     error = WkVmmRegOpenKey(parent, subkey, result);
+    if (error == WK_ERROR_LOCK_FAILED) {
+        /* Retail can refuse the registry mutex in the hosted scheduler.
+         * The same service can run in an ordinary VMM thread. */
+        WK_REG_OPEN open = { parent, subkey, result };
+        if (WkFileCallNative(nativeRegOpen, &open, &error) && error == WK_ERROR_SUCCESS)
+            WkPlatDebug("WINWDM: VMM _RegOpenKey succeeded on native worker\r\n");
+    }
     /* Keep the VMM error and the translated path visible before ZwOpenKey
      * maps an unfamiliar error to STATUS_UNSUCCESSFUL. */
     if (error != WK_ERROR_SUCCESS && error != WK_ERROR_FILE_NOT_FOUND) {
@@ -314,11 +352,24 @@ LONG WkPlatRegCreateKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result)
     return WkVmmRegCreateKey(parent, subkey, result);
 }
 LONG WkPlatRegFlushKey(WK_HKEY key) { return win3x() ? 1 : WkVmmRegFlushKey(key); }
-LONG WkPlatRegCloseKey(WK_HKEY key) { return win3x() ? WkIni31RegCloseKey(key) : WkVmmRegCloseKey(key); }
+LONG WkPlatRegCloseKey(WK_HKEY key)
+{
+    LONG error;
+    if (win3x()) return WkIni31RegCloseKey(key);
+    error = WkVmmRegCloseKey(key);
+    if (error == WK_ERROR_LOCK_FAILED) WkFileCallNative(nativeRegClose, &key, &error);
+    return error;
+}
 LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULONG bytes)
 {
+    LONG error;
     if (win3x()) return WkIni31RegQueryValue(key, name, type, data, bytes);
-    return WkVmmRegQueryValueEx(key, name, NULL, type, data, bytes);
+    error = WkVmmRegQueryValueEx(key, name, NULL, type, data, bytes);
+    if (error == WK_ERROR_LOCK_FAILED) {
+        WK_REG_QUERY query = { key, name, type, data, bytes };
+        WkFileCallNative(nativeRegQuery, &query, &error);
+    }
+    return error;
 }
 LONG WkPlatRegSetValue(WK_HKEY key, PCSTR name, ULONG type, const VOID *data, ULONG bytes)
 {
