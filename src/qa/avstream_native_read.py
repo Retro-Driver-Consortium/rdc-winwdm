@@ -87,7 +87,7 @@ def prepare(a, floppy, pycdlib):
     wait = "start /wait" if nt else "start /w"
     lines = [
         r"if exist A:\PREP.RUN goto end",
-        r"echo START>A:\PREP.RUN",
+        r"echo staging media>A:\PREP.RUN",
         r"if exist %windir%\system32\drivers\USBVIDEO.SYS goto fail",
         r"md C:\AVS",
         r"if exist D:\AVSUVC.INF set AVSMEDIA=D:",
@@ -95,6 +95,7 @@ def prepare(a, floppy, pycdlib):
         r"if not exist %AVSMEDIA%\AVSUVC.INF goto fail",
         r"copy %AVSMEDIA%\*.* C:\AVS >A:\COPY.TXT",
         r"if errorlevel 1 goto fail",
+        r"echo installing supplement>A:\PREP.RUN",
         wait + r" C:\AVS\SETUP.EXE /S /D=C:\AVSKIT",
         r"if errorlevel 1 goto fail",
     ]
@@ -104,6 +105,7 @@ def prepare(a, floppy, pycdlib):
             r"if not exist %windir%\system32\drivers\WKW120.SYS goto fail",
             r"C:\AVSKIT\HOST\HOSTCTL.EXE wdm120 >A:\WDM120.TXT",
             r"if errorlevel 1 goto fail",
+            r"echo registering camera service>A:\PREP.RUN",
             r"start /wait rundll32.exe setupapi,InstallHinfSection DefaultInstall 128 C:\AVS\AVSUVC.INF",
             r"if not exist %windir%\system32\drivers\USBVIDEO.SYS goto fail",
             r"C:\AVSKIT\HOST\HOSTCTL.EXE wdm120 adopt AVSUVC >A:\ADOPT.TXT",
@@ -116,6 +118,7 @@ def prepare(a, floppy, pycdlib):
         lines += [
             r"if not exist %windir%\system\WKW120\WKW120.VXD goto fail",
             r"if not exist %windir%\system\WKW120\WKW120.SYS goto fail",
+            r"echo staging camera INF>A:\PREP.RUN",
         ]
         if private:
             lines += [
@@ -144,6 +147,8 @@ def prepare(a, floppy, pycdlib):
         r"echo PASS>A:\READ.OK", "goto end", ":fail", r"echo FAIL>A:\READ.OK", ":end",
     ])
     removed = batch(media_dir / "REMOVED.BAT", [
+        r"if exist A:\REMOVED.RUN goto end",
+        r"echo START>A:\REMOVED.RUN",
         r"C:\AVS\AVSTEST.EXE /native /frames 1 >A:\REMOVE.TXT",
         r"if not errorlevel 1 goto fail",
         r"echo DONE>A:\DONE.TXT", "goto end", ":fail", r"echo FAIL>A:\DONE.TXT", ":end",
@@ -246,35 +251,78 @@ def guest(a, q, overlay, disk, iso, phase, camera=False):
 
 
 def send_batch(a, q, name):
-    q.send_chord(a.port, "ctrl-esc")
-    time.sleep(1)
-    q.send_chord(a.port, "r")
+    q.send_chord(a.port, "win-r")
     time.sleep(1)
     q.send_text(a.port, f"A:\\{name}.BAT")
     q.send_chord(a.port, "ret")
 
 
-def wait_file(a, q, watcher, proc, floppy, disk, marker, timeout, command=None):
+def launch_state(system, screen):
+    white = (255, 255, 255)
+    if system == "w2k":
+        # The RTM base has a classic 800x600 logon and a different palette.
+        if (screen.w, screen.h) != (800, 600):
+            return None
+        gray = (214, 211, 206)
+        if all((screen.px(x, 572), screen.px(x, 573), screen.px(x, 574)) == (gray, white, gray)
+               for x in (300, 700)):
+            return "desktop"
+        if (screen.px(10, 300) == (57, 109, 165)
+                and screen.px(194, 119) == (8, 36, 107)
+                and screen.px(595, 120) == (165, 199, 239)
+                and screen.px(195, 220) == white
+                and screen.px(208, 240) == gray
+                and screen.px(515, 278) == white):
+            return "logon"
+    elif screen.w >= 600 and screen.h >= 400:
+        # Sample the taskbar bevel away from Start and Quick Launch icons.
+        gray = (192, 199, 200)
+        if all((screen.px(x, screen.h - 28), screen.px(x, screen.h - 27),
+                screen.px(x, screen.h - 25)) == (gray, white, gray)
+               for x in (screen.w // 2, screen.w * 3 // 4)):
+            return "desktop"
+    return None
+
+
+def wait_file(a, q, watcher, dialog98, proc, floppy, disk, marker, timeout, command):
     deadline = time.monotonic() + timeout
     next_launch = time.monotonic()
+    started = command + ".RUN"
+    logon_sent = False
+    last_stage = ""
     while time.monotonic() < deadline:
+        stage = get(floppy, disk, started).strip()
+        if stage and stage != last_stage:
+            print(f"{started}: {stage}")
+            last_stage = stage
         data = get(floppy, disk, marker).strip()
         if data:
+            print(f"{marker}: {data}")
             return data
         if proc.poll() is not None:
             break
         try:
             answered = watcher.look()
-            if not answered and command and time.monotonic() >= next_launch and not get(
-                    floppy, disk, command + ".RUN"):
+            if not answered and not last_stage and time.monotonic() >= next_launch:
                 screen = q.grab(a.port, str(a.run / "desk.ppm"))
-                taskbar = [screen.px(x, screen.h - 8) for x in (55, 85, 105)]
-                if all(165 <= min(rgb) <= max(rgb) <= 235 for rgb in taskbar):
+                state = launch_state(a.system, screen)
+                if state == "logon" and command == "PREP" and not logon_sent:
+                    q.send_chord(a.port, "ret")
+                    logon_sent = True
+                    print("Windows 2000 Administrator logon submitted with blank password")
+                elif state == "desktop" and (a.system == "w2k" or dialog98(screen) == "other"):
                     send_batch(a, q, command)
+                    print(f"Requested {command}.BAT from the desktop")
                     next_launch = time.monotonic() + 25
-        except (OSError, q.QmpError):
+        except (OSError, ValueError, q.QmpError):
             pass
         time.sleep(3)
+    rc = proc.poll()
+    reason = f"guest exited ({rc})" if rc is not None else f"timed out after {timeout}s"
+    stage = get(floppy, disk, started).strip() or "absent"
+    print(f"FAIL waiting for {marker}: {reason}, {started}: {stage}")
+    if rc is None:
+        q.shot(a.port, str(a.run / f"{command.lower()}-timeout.png"), str(a.run / "desk.ppm"))
     return ""
 
 
@@ -301,7 +349,7 @@ def frame_witness(client, events):
     )
 
 
-def capture(a, q, watcher, proc, floppy, disk):
+def capture(a, q, watcher, dialog98, proc, floppy, disk):
     # Let the native controller finish starting before presenting the camera.
     time.sleep(25)
     q.qmp(a.port, "device_add", {"driver": "usb-redir", "id": "camera", "chardev": "uvc",
@@ -313,24 +361,24 @@ def capture(a, q, watcher, proc, floppy, disk):
         time.sleep(3)
     if proc.poll() is None:
         (a.run / "usb-before-removal.txt").write_text(q.hmp(a.port, "info usb"), encoding="ascii")
-    if wait_file(a, q, watcher, proc, floppy, disk, "READ.OK", 180, "READ") != "PASS":
+    if wait_file(a, q, watcher, dialog98, proc, floppy, disk, "READ.OK", 180, "READ") != "PASS":
         return False
     q.qmp(a.port, "device_del", {"id": "camera"})
     print("QMP accepted camera removal")
     time.sleep(15)
-    send_batch(a, q, "REMOVED")
-    return wait_file(a, q, watcher, proc, floppy, disk, "DONE.TXT", 45) == "DONE"
+    return wait_file(a, q, watcher, dialog98, proc, floppy, disk, "DONE.TXT", 45, "REMOVED") == "DONE"
 
 
-def reading(a, q, Watcher, floppy, disk, iso, overlay):
+def reading(a, q, screens, floppy, disk, iso, overlay):
     def watch(prefix):
-        current = Watcher(a.port, "qwerty", "xp" if a.system == "w2k" else "9x", str(a.run), print)
+        current = screens.Watcher(a.port, "qwerty", "xp" if a.system == "w2k" else "9x", str(a.run), print)
         current.prefix = prefix + "-"
         current.copy_dirs = [r"C:\AVS", r"C:\WINDOWS\OPTIONS\CABS", r"C:\WINDOWS\SYSTEM32\DRIVERS"]
         return current
 
     def setup(proc, watcher):
-        passed = wait_file(a, q, watcher, proc, floppy, disk, "PREP.OK", 240, "PREP") == "PASS"
+        passed = wait_file(a, q, watcher, screens.dialog98, proc, floppy, disk,
+                           "PREP.OK", 240, "PREP") == "PASS"
         if passed:
             print("PASS WDM 1.20 supplement and native camera INF staged")
         return passed
@@ -338,19 +386,19 @@ def reading(a, q, Watcher, floppy, disk, iso, overlay):
     if a.system == "w2k":
         with simulator(a), guest(a, q, overlay, disk, iso, "setup", camera=True) as proc:
             watcher = watch("setup")
-            return setup(proc, watcher) and capture(a, q, watcher, proc, floppy, disk)
+            return setup(proc, watcher) and capture(a, q, watcher, screens.dialog98, proc, floppy, disk)
     with guest(a, q, overlay, disk, iso, "setup") as proc:
         if not setup(proc, watch("setup")):
             return False
         proc.wait(timeout=90)
     with simulator(a), guest(a, q, overlay, disk, iso, "capture", camera=True) as proc:
-        return capture(a, q, watch("capture"), proc, floppy, disk)
+        return capture(a, q, watch("capture"), screens.dialog98, proc, floppy, disk)
 
 
 def result(a, floppy, disk, completed):
     logs = {}
-    for name in ("COPY.TXT", "PREP.OK", "INF.TXT", "ADOPT.TXT", "AVSUVC.REG", "WDM120.TXT",
-                 "CAPTURE.TXT", "CYCLE.TXT", "REMOVE.TXT", "READ.OK", "DONE.TXT"):
+    for name in ("COPY.TXT", "PREP.RUN", "PREP.OK", "INF.TXT", "ADOPT.TXT", "AVSUVC.REG", "WDM120.TXT",
+                 "CAPTURE.TXT", "CYCLE.TXT", "REMOVE.TXT", "READ.RUN", "READ.OK", "REMOVED.RUN", "DONE.TXT"):
         logs[name] = get(floppy, disk, name)
         if logs[name]:
             (a.run / name).write_bytes(logs[name].encode("latin-1"))
@@ -390,6 +438,10 @@ def result(a, floppy, disk, completed):
     return 0 if all(checks.values()) else 1
 
 
+def queue_id_matches(system, job_id):
+    return re.fullmatch(rf"avs-9x-{system}-[1-9][0-9]*", job_id) is not None
+
+
 def selftest():
     for system in SYSTEMS:
         inf = camera_inf(system)
@@ -404,7 +456,38 @@ def selftest():
     assert not frame_witness(client.replace("bytes 38400", "bytes 38000"), [event])
     assert not frame_witness(client, [dict(event, height=240)])
     assert not frame_witness(re.sub(r"checksum [0-9a-f]{8}", "checksum 00000001", client), [event])
-    print("PASS native AVStream INF and capture witness selftest")
+    assert queue_id_matches("w2k", "avs-9x-w2k-2")
+    assert not queue_id_matches("w2k", "avs-9x-me-2")
+    assert not queue_id_matches("me", "avs-9x-me-2-extra")
+
+    class Screen:
+        def __init__(self, w, h, pixels):
+            self.w, self.h, self.pixels = w, h, pixels
+
+        def px(self, x, y):
+            return self.pixels.get((x, y), (0, 0, 0))
+
+    white = (255, 255, 255)
+    for system, width, height, columns, rows in (
+        ("w2k", 800, 600, (300, 700), (572, 573, 574)),
+        ("98se", 640, 480, (320, 480), (452, 453, 455)),
+        ("me", 640, 480, (320, 480), (452, 453, 455)),
+    ):
+        gray = (214, 211, 206) if system == "w2k" else (192, 199, 200)
+        pixels = {(x, y): rgb for x in columns for y, rgb in zip(rows, (gray, white, gray))}
+        # The previous samples landed on the Start border or toolbar icons.
+        pixels.update({(55, height - 8): (0, 0, 0), (105, height - 8): (0, 0, 255)})
+        assert launch_state(system, Screen(width, height, pixels)) == "desktop"
+        pixels[columns[0], rows[1]] = gray
+        assert launch_state(system, Screen(width, height, pixels)) is None
+
+    logon = {(10, 300): (57, 109, 165), (194, 119): (8, 36, 107),
+             (595, 120): (165, 199, 239), (195, 220): white,
+             (208, 240): (214, 211, 206), (515, 278): white}
+    assert launch_state("w2k", Screen(800, 600, logon)) == "logon"
+    logon[194, 119] = (132, 130, 132)
+    assert launch_state("w2k", Screen(800, 600, logon)) is None
+    print("PASS native AVStream INF, capture witness and desktop selftest")
 
 
 def main():
@@ -419,7 +502,7 @@ def main():
     parser.add_argument("--prepare", action="store_true")
     a = parser.parse_args()
     if not a.prepare and (os.environ.get("GUESTQ_OWNER") != "avs" or not a.port or
-                          os.environ.get("GUESTQ_ID") != f"avs-9x-{a.system}-1"):
+                          not queue_id_matches(a.system, os.environ.get("GUESTQ_ID", ""))):
         parser.error("the live reading requires the matching avs guest queue job")
     for path, expected in ((a.camera, CAMERA_HASH), (a.model, MODEL_HASH)):
         if digest(path) != expected:
@@ -428,7 +511,7 @@ def main():
     import floppy
     import pycdlib
     import qemuguest as q
-    from screens import Watcher
+    import screens
     disk, iso = prepare(a, floppy, pycdlib)
     image_tool = a.qemu.with_name("qemu-img.exe")
     overlay = a.run / "disk.qcow2"
@@ -437,7 +520,7 @@ def main():
     if a.prepare:
         return 0
     try:
-        completed = reading(a, q, Watcher, floppy, disk, iso, overlay)
+        completed = reading(a, q, screens, floppy, disk, iso, overlay)
     except (RuntimeError, OSError, q.QmpError, subprocess.TimeoutExpired) as err:
         print(f"FAIL guest reading: {err}")
         completed = False

@@ -26,6 +26,24 @@ installer, camera image, and simulator remain local inputs.
 | Windows Millennium Edition | `avs-9x-me-1` | Reboot with the supplement, then attach the camera. The INF selects the original XP image through `*NTKERN`. The expected binding is native KS and the supplement for kernel gaps. |
 | Windows 98 First Edition | Prepared for offline preflight | Uses the same test INF and private-group qualification procedure as Second Edition. |
 
+The first three QEMU runs all reported `FAIL setup and camera INF`
+after about 240 seconds. Their floppies had neither `PREP.RUN` nor
+`PREP.OK`. The Windows 2000 screen still showed `Log On to Windows`.
+The Second Edition log ended its hardware prompts with
+`9x box: ret (setup-w007-box.png)` while Windows installed the USB
+Root Hub. The Me log recorded `9x box: ret (setup-w001-box.png)`
+while Windows installed the Intel UHCI controller. Both 98-family
+screens then showed Explorer, but the old taskbar check sampled the
+black Start button border and coloured Quick Launch icons.
+
+The retry jobs (`avs-9x-w2k-2`, `avs-9x-98se-2`, `avs-9x-me-2`)
+answer the RTM base's Administrator logon and use the taskbar's
+bevel to recognise the desktop before opening Run with Windows+R.
+The rig records batch launch attempts, the last setup stage written
+by the guest, and the screen at a marker timeout. These changes were
+checked against the saved screens. The first runs stopped before
+camera attachment.
+
 `AVSTEST /native` enumerates the system's capture interfaces through
 SetupAPI and selects the simulated camera's USB instance. On Windows
 2000 it reuses the NT pin-open path. The Windows 98 family resolves
@@ -44,10 +62,10 @@ as described in [step 6](avstream-step-6.md#qualification-and-limits).
 A bind and entry followed by that refusal is evidence for those
 stages only.
 
-`avstream_native_read.py selftest` checks the native INF variants and
-the frame verdict. The offline preparation path builds the media,
-checks their directory entries and hashes, and creates the private
-overlay. The live path requires the queue's owner, job ID and port.
+`avstream_native_read.py selftest` checks the native INF variants,
+frame verdict, desktop recognition and queue job IDs. The offline
+preparation path builds the media, checks their directory entries
+and hashes, and creates the private overlay. The live path requires the queue's owner, job ID and port.
 Each run keeps `inputs.json`, `result.json`, guest setup and capture
 logs, the supplement's debug-port output on the 98 family, and the
 USB model's protocol observations. Windows 2000 service adoption

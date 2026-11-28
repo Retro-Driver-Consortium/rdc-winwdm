@@ -20,7 +20,7 @@ CHECK_SELFTESTS += qa/native_surface.py
 # The generator of WKW120.SYS's tables (design record 0041, section 10).
 CHECK_SELFTESTS += installer/mkw120sys.py qa/wkw120_alias_test.py
 # The generator of the 2000 stub's import tables (design record 0039, section 3.2).
-CHECK_SELFTESTS += installer/mkw120stub.py installer/mkavstream.py
+CHECK_SELFTESTS += installer/mkw120stub.py installer/mkavstream.py qa/avstream_native_read.py
 # The per-name native table of design record 0041: the tracked native.csv
 # held to the kinds table it was generated from (no catalog is read here).
 .PHONY: nativecheck
