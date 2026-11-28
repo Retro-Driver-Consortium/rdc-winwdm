@@ -10,9 +10,10 @@
  * form of this file (WkW120Forms) or a name looked up in the portable files'
  * export tables. The private exports WkW120Initialize,
  * WkW120SetSystemLookup, WkW120SetOptions and WkW120SetRegistered are real
- * functions, never registered. On the 98 family the VxD registers only the
- * names detected absent; on 2000 a stub binds an adopted driver's imports
- * (record 0039, sections 3.5 and 3.6). With the option (record 0042,
+ * functions, never registered. On the 98 family the VxD registers names
+ * detected absent and option-gated overrides; on 2000 a stub binds an
+ * adopted driver's imports (record 0039, sections 3.5 and 3.6). With the
+ * option (record 0042,
  * sections 4.2 to 4.4) the names recorded none are served by the
  * approximations of kernel/wkw120opt.c, and IoIsWdmVersionAvailable reports
  * 1.20 where the running system's opted-in set is complete.
@@ -21,6 +22,10 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <ntddk.h>
+#ifndef WKW120_TEST_HOOKS
+#define PC_NO_IMPORTS
+#include <portcls.h>
+#endif
 #include "wdmrtl.h"
 #include "wdmsvc.h"
 #include "wdmext.h"
@@ -75,7 +80,8 @@ NTSTATUS NTAPI WkIoAcquireRemoveLockEx(PIO_REMOVE_LOCK lock, PVOID tag,
 VOID NTAPI WkIoReleaseRemoveLockEx(PIO_REMOVE_LOCK lock, PVOID tag, ULONG size);
 VOID NTAPI WkIoReleaseRemoveLockAndWaitEx(PIO_REMOVE_LOCK lock, PVOID tag, ULONG size);
 
-/* The build's freestanding memset (kernel/memory.c). */
+/* The build's freestanding memory routines (kernel/memory.c). */
+void *WK_CDECL memcpy(void *destination, const void *source, size_t count);
 void *WK_CDECL memset(void *destination, int value, size_t count);
 
 /* ZwCreateEvent, which the 2000 DDK's ntddk.h does not declare (it is
@@ -756,6 +762,145 @@ static PVOID WkW120LookupRegistered(PCUNICODE_STRING name)
 static BOOLEAN WkW120OptedIn(void)
 {
     return WkW120ReadState() == WK_W120_DONE && WkW120Opted != 0;
+}
+
+/* PortCls on the 98 family (design record 0042, section 4.12). */
+typedef NTSTATUS (NTAPI *W120_NEW_INTERRUPT_SYNC)(PINTERRUPTSYNC *, PUNKNOWN,
+    PRESOURCELIST, ULONG, INTERRUPTSYNCMODE);
+typedef NTSTATUS (NTAPI *W120_INTERRUPT_SYNC_CALL)(PINTERRUPTSYNC,
+    PINTERRUPTSYNCROUTINE, PVOID);
+
+typedef struct W120_INTERRUPT_SYNC_TABLE {
+    IInterruptSyncVtbl Table;
+    const IInterruptSyncVtbl *NativeTable;
+    W120_INTERRUPT_SYNC_CALL NativeCall;
+    struct W120_INTERRUPT_SYNC_TABLE *Next;
+} W120_INTERRUPT_SYNC_TABLE;
+
+static W120_NEW_INTERRUPT_SYNC W120NativeNewInterruptSync;
+static W120_INTERRUPT_SYNC_TABLE *W120InterruptSyncTables;
+static KSPIN_LOCK W120InterruptSyncTableLock;
+static KSPIN_LOCK W120InterruptSyncCallLock;
+
+/* The VxD sets this at Device_Init before publishing its PortCls table.
+ * It clears the pointer if registration fails, before releasing PortCls. */
+NTSTATUS NTAPI WkW120SetPortClsFactory(PVOID factory)
+{
+    if (!WkW120OptedIn() || WkW120SystemLookup) return STATUS_UNSUCCESSFUL;
+    W120NativeNewInterruptSync = (W120_NEW_INTERRUPT_SYNC)factory;
+    return STATUS_SUCCESS;
+}
+
+/* Prefixes end before the first relocated operand, so a loader rebase
+ * does not affect identification. FE and SE have the same prefix. */
+static const UCHAR W120InterruptSync98Prefix[] = {
+    0x83, 0xec, 0x10, 0x8b, 0x44, 0x24, 0x18, 0x8b,
+    0x4c, 0x24, 0x1c, 0x89, 0x44, 0x24, 0x00, 0x8b,
+    0x44, 0x24, 0x14, 0x8d, 0x54, 0x24, 0x00, 0x89,
+    0x44, 0x24, 0x08, 0x8b, 0x40, 0x24, 0x52, 0x68
+};
+static const UCHAR W120InterruptSyncMePrefix[] = {
+    0x55, 0x8b, 0xec, 0x83, 0xec, 0x10, 0x53, 0x56,
+    0x8b, 0x75, 0x08, 0x8b, 0x46, 0x24, 0x85, 0xc0,
+    0x74, 0x2a, 0x8b, 0x4d, 0x0c, 0x89, 0x75, 0xf8,
+    0x89, 0x4d, 0xf0, 0x8b, 0x4d, 0x10, 0x89, 0x4d,
+    0xf4, 0x8d, 0x4d, 0xf0, 0x51, 0x68
+};
+
+#ifdef WKW120_TEST_HOOKS
+extern const UCHAR *WkW120TestInterruptSyncCode(PVOID method);
+#endif
+
+static BOOLEAN W120InterruptSyncHasPrefix(const UCHAR *code, const UCHAR *prefix, ULONG bytes)
+{
+    ULONG i;
+    for (i = 0; i < bytes; ++i)
+        if (code[i] != prefix[i]) return FALSE;
+    return TRUE;
+}
+
+static BOOLEAN W120InterruptSyncMatches(W120_INTERRUPT_SYNC_CALL method)
+{
+    const UCHAR *code;
+    if (!method) return FALSE;
+#ifdef WKW120_TEST_HOOKS
+    code = WkW120TestInterruptSyncCode((PVOID)method);
+#else
+    code = (const UCHAR *)method;
+#endif
+    return W120InterruptSyncHasPrefix(code, W120InterruptSync98Prefix, sizeof(W120InterruptSync98Prefix)) ||
+           W120InterruptSyncHasPrefix(code, W120InterruptSyncMePrefix, sizeof(W120InterruptSyncMePrefix));
+}
+
+static NTSTATUS NTAPI W120_InterruptSyncCall(PINTERRUPTSYNC self,
+    PINTERRUPTSYNCROUTINE routine, PVOID context)
+{
+    PKINTERRUPT interrupt;
+    KIRQL old;
+    NTSTATUS status;
+
+    memcpy(&interrupt, (const UCHAR *)self + 0x24, sizeof(interrupt));
+    if (interrupt) {
+        const W120_INTERRUPT_SYNC_TABLE *entry =
+            CONTAINING_RECORD(self->lpVtbl, W120_INTERRUPT_SYNC_TABLE, Table);
+        return entry->NativeCall(self, routine, context);
+    }
+    if (KeGetCurrentIrql() > DISPATCH_LEVEL) return STATUS_UNSUCCESSFUL;
+    old = KfAcquireSpinLock(&W120InterruptSyncCallLock);
+    status = routine(self, context);
+    KfReleaseSpinLock(&W120InterruptSyncCallLock, old);
+    return status;
+}
+
+/* Called with the cache lock held. Published tables are never reclaimed. */
+static W120_INTERRUPT_SYNC_TABLE *W120FindInterruptSyncTable(const IInterruptSyncVtbl *native)
+{
+    W120_INTERRUPT_SYNC_TABLE *entry;
+    for (entry = W120InterruptSyncTables; entry; entry = entry->Next)
+        if (entry->NativeTable == native) break;
+    return entry;
+}
+
+NTSTATUS NTAPI W120_PcNewInterruptSync(PINTERRUPTSYNC *out, PUNKNOWN outer,
+    PRESOURCELIST resources, ULONG index, INTERRUPTSYNCMODE mode)
+{
+    const IInterruptSyncVtbl *native;
+    W120_INTERRUPT_SYNC_TABLE *entry, *fresh;
+    NTSTATUS status;
+    KIRQL old;
+
+    if (!W120NativeNewInterruptSync) return STATUS_UNSUCCESSFUL;
+    status = W120NativeNewInterruptSync(out, outer, resources, index, mode);
+    if (!NT_SUCCESS(status) || !out || !*out) return status;
+    native = (*out)->lpVtbl;
+    if (!W120InterruptSyncMatches(native->CallSynchronizedRoutine)) return status;
+
+    old = KfAcquireSpinLock(&W120InterruptSyncTableLock);
+    entry = W120FindInterruptSyncTable(native);
+    KfReleaseSpinLock(&W120InterruptSyncTableLock, old);
+    if (!entry) {
+        fresh = ExAllocatePoolWithTag(NonPagedPool, sizeof(*fresh), WK_W120_TAG);
+        old = KfAcquireSpinLock(&W120InterruptSyncTableLock);
+        entry = W120FindInterruptSyncTable(native);
+        if (!entry && fresh) {
+            fresh->Table = *native;
+            fresh->NativeTable = native;
+            fresh->NativeCall = native->CallSynchronizedRoutine;
+            fresh->Table.CallSynchronizedRoutine = W120_InterruptSyncCall;
+            fresh->Next = W120InterruptSyncTables;
+            W120InterruptSyncTables = entry = fresh;
+            fresh = NULL;
+        }
+        KfReleaseSpinLock(&W120InterruptSyncTableLock, old);
+        if (fresh) ExFreePool(fresh);
+        if (!entry) {
+            native->Release(*out);
+            *out = NULL;
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+    }
+    (*out)->lpVtbl = &entry->Table;
+    return status;
 }
 
 /* A name the supplement answers on 2000: by default its In2000 names, and
@@ -1673,6 +1818,8 @@ NTSTATUS NTAPI WkW120Initialize(void)
     WkW120OptInitialize((BOOLEAN)(systemLookup == NULL), options);
     WkW120Opted = options & 1;
     KeInitializeSpinLock(&WkW120SlistLock);
+    KeInitializeSpinLock(&W120InterruptSyncTableLock);
+    KeInitializeSpinLock(&W120InterruptSyncCallLock);
     /* wdmsd.c's cache lock, made ready before any name that uses it can run. */
     WkW120SdMutex.Count = 1;
     WkW120SdMutex.Owner = NULL;

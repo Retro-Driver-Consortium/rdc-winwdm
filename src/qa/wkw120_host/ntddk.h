@@ -440,6 +440,32 @@ extern VOID MmUnmapLockedPages(PVOID base, PMDL mdl);
 /* WKW120.SYS's private interfaces (design record 0042, section 4.9). */
 #define WK_W120_REGISTERED_DECLARED 1
 typedef struct { const char *Module; const char *Name; PVOID Address; } WK_W120_REGISTERED;
+/* PortCls C interface used by the factory shim (0042, section 4.12). */
+typedef struct IUnknown *PUNKNOWN;
+typedef struct IResourceList *PRESOURCELIST;
+typedef struct IInterruptSync *PINTERRUPTSYNC;
+typedef enum {
+    InterruptSyncModeNormal = 1,
+    InterruptSyncModeAll,
+    InterruptSyncModeRepeat
+} INTERRUPTSYNCMODE;
+typedef NTSTATUS (NTAPI *PINTERRUPTSYNCROUTINE)(PINTERRUPTSYNC, PVOID);
+typedef struct {
+    NTSTATUS (NTAPI *QueryInterface)(PINTERRUPTSYNC, const void *, PVOID *);
+    ULONG (NTAPI *AddRef)(PINTERRUPTSYNC);
+    ULONG (NTAPI *Release)(PINTERRUPTSYNC);
+    NTSTATUS (NTAPI *CallSynchronizedRoutine)(PINTERRUPTSYNC, PINTERRUPTSYNCROUTINE, PVOID);
+    PVOID (NTAPI *GetKInterrupt)(PINTERRUPTSYNC);
+    NTSTATUS (NTAPI *Connect)(PINTERRUPTSYNC);
+    VOID (NTAPI *Disconnect)(PINTERRUPTSYNC);
+    NTSTATUS (NTAPI *RegisterServiceRoutine)(PINTERRUPTSYNC, PINTERRUPTSYNCROUTINE, PVOID, BOOLEAN);
+} IInterruptSyncVtbl;
+struct IInterruptSync { IInterruptSyncVtbl *lpVtbl; };
+
+extern NTSTATUS NTAPI WkW120SetPortClsFactory(PVOID factory);
+extern NTSTATUS NTAPI W120_PcNewInterruptSync(PINTERRUPTSYNC *, PUNKNOWN,
+    PRESOURCELIST, ULONG, INTERRUPTSYNCMODE);
+
 extern NTSTATUS NTAPI WkW120Initialize(void);
 extern VOID NTAPI WkW120SetOptions(ULONG options);
 extern VOID NTAPI WkW120SetSystemLookup(PVOID routine);

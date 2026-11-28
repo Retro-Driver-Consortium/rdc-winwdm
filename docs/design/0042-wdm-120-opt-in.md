@@ -67,7 +67,7 @@ One place on all four, the place the installers already keep the NT choice: REG_
 
 The supplement's `IoIsWdmVersionAvailable` answers TRUE for major 1 and a minor up to 0x20 with the option on a system whose opted-in binding set is complete (section 4.6), and otherwise gives the system's own answer, by its common import of the system's name (record 0039, section 6). A system whose set still lacks a name held for a reading (section 4.3) keeps its own level with the option until that reading is recorded; the option then supplies its other names. The user documents (wording approval in roadmap question 566) say which systems report 1.20 with the option and which wait on a reading.
 
-- **On the 98 family** the system's name is bound by default, never replaced (record 0039, section 3.6). With the option, and only when the running system's opted-in set is complete (section 4.6), the VxD registers the supplement's `IoIsWdmVersionAvailable` under `ntoskrnl.exe` in a table of its own after every other table of its own, so that the later table wins (section 2): the one name of the system's that the supplement replaces, and only with the option. Without the option it is in no list.
+- **On the 98 family** the system's name is bound by default, never replaced (record 0039, section 3.6). With the option, and only when the running system's opted-in set is complete (section 4.6), the VxD registers the supplement's `IoIsWdmVersionAvailable` under `ntoskrnl.exe` in a table of its own after the other generated tables, so that the later table wins (section 2): the only kernel name of the system's that the supplement replaces, and only with the option (see also section 4.12). Without the option it is in no list.
 - **On 2000** the name is already in the stub's override list (record 0039, section 3.4); its answer follows the option.
 - **The lookup agrees with the bind.** Record 0039, section 3.4's empty override list on the 98 family is the default. With the option, and only once the VxD has registered that table, `MmGetSystemRoutineAddress` answers `IoIsWdmVersionAvailable` with the supplement's before its native table, so that a static import and a lookup at run time get the same answer; the VxD passes it in the registered array (section 4.9) and the supplement takes it as the override for that name alone. Test: the static answer and the lookup's together, with and without the option, and with that table's registration failing.
 
@@ -166,6 +166,58 @@ imports used by initialization share the common lookup slots.
 The loader must bind those slots before the VxD calls
 `WkW120Initialize`. The option order and mark lifetime stay as
 described in sections 4.5 and 4.9.
+
+### 4.12 PortCls interrupt synchronization before Connect
+
+**Status:** agreed by independent review under the maintainers' blanket decision.
+
+On Windows 98 first edition, Second Edition and Millennium Edition, the
+supplement also shadows `portcls.sys!PcNewInterruptSync` with the option
+on. An XP driver can call `IInterruptSync::CallSynchronizedRoutine`
+before `Connect` to access its device under a lock. The two Windows 98
+PortCls versions pass a null interrupt to `KeSynchronizeExecution`;
+Millennium Edition calls through an uninitialized callback record.
+The public PortCls interface gives no way to replace this one method on
+a native object. The supplement uses the native factory and substitutes
+a copy of its eight-entry interface table only when slot 3 starts with
+a fixed, relocation-free prefix from one of those three media images.
+The two Windows 98 images share a prefix. Only for a matched object
+does the supplement use the native interrupt field at offset 0x24.
+
+The VxD loads PortCls with KEEP_INIT from the system driver directories,
+matching any already resident handle, and resolves its factory before
+registering the new table. The alias uses ordinal base 0x100, above
+the native export ranges on all three systems. The VxD passes the factory
+address to the initialized supplement, registers the table last (record
+0039, section 2), and keeps
+both images resident for the life of the registration. If setup fails
+it gives back its references and logs one line. This registration is
+private to the 98-family VxD and is outside the WDM level completeness
+check and the Windows 2000 stub lists.
+
+The supplement keeps one nonpaged copy per native interface table for
+the life of the system. If it cannot allocate a needed copy, it releases
+the newly created object and returns insufficient resources. A connected
+object calls the saved native slot with its original arguments. Before
+connection the callback runs at DISPATCH_LEVEL under the supplement's
+spin lock, with the original object and context and its status returned;
+above DISPATCH_LEVEL the method returns STATUS_UNSUCCESSFUL. The Windows
+2000 DDK's `portcls.h` gives the interface order and arguments, the x86
+driver build uses stdcall for the factory and callback, and `ntddk.h`
+gives the spin-lock IRQL contract. The system's own drivers that bind
+to the alias see the same factory and connected behavior, and their
+unconnected calls now run as on XP. Objects from unrecognized builds
+keep their native tables.
+
+Host tests exercise the forwarded arguments, unconnected calls at and
+below DISPATCH_LEVEL, refusal above it, unknown bodies, and sharing of a
+copy across instances. When WKW120_PORTCLS_MEDIA points to the supplied
+media directory, the tests compare the prefixes at RVA 0x1940 (98 first edition), 0x1DF0 (Second Edition), and
+0x263E (Millennium Edition). The VxD test checks opt-in, reference
+ownership and registration failure. Guest acceptance is that the
+unchanged XP ES1370 driver passes its first synchronized call and
+starts on each of the three systems. With the option off, a guest check
+confirms that the stock PortCls binding is kept.
 
 ## 5. What stays
 

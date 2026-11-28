@@ -622,3 +622,25 @@ Edition runner retries a clean exit before Setup and still requires the
 separate Setup restart. Follow-up to the incomplete First Edition and
 Me desktop exports calls for recording the stock wizard and comparing
 Regedit exports across a normal reboot (design record 0042, section 4.7).
+
+## PortCls synchronization before Connect
+
+The host tests for design record 0042, section 4.12, ran with
+`make -C src check` on Linux. The WKW120.SYS test passed 741 checks,
+including argument forwarding, callback status and lock ownership, IRQL
+restoration, and sharing the copied interface table. The WKW120.VXD
+adapter test passed 121 checks, including the opt-in and release of
+module references after a failed registration.
+
+With `WKW120_PORTCLS_MEDIA` set to a directory holding the original
+PortCls files in its `98fe`, `98se` and `me` subdirectories, the
+optional checks matched the fixed prefix at all three media RVAs. The
+files were read as PE32 images with `src/qa/wkw120_alias_test.py selftest`.
+
+| Media file | File version | RVA | SHA-256 |
+|---|---|---|---|
+| Windows 98 FE `portcls.sys` | 4.10.1998 | 0x1940 | `255e3ffba8704391078572cc099b56639e3e30e88b396b7dcedaea28154c0809` |
+| Windows 98 SE `portcls.sys` | 4.10.2222 | 0x1DF0 | `c219603d7ba78ded4bbcd1d9636e68f9bc435d3914ac50f7a95d6c44e2c61b1e` |
+| Windows Me `portcls.sys` | 4.90.3000.1 | 0x263E | `1038db09f223428de255f703d5e4522c97a4ba58bac5f5a67adffa3bfbd63592` |
+
+The override still needs a guest reading for ES1370MP start.

@@ -136,6 +136,8 @@ NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT device, PIRP irp)
 }
 
 static KIRQL irql;
+static int watchSpinLock;
+static PKSPIN_LOCK heldSpinLock;
 VOID FASTCALL KefAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock) { (void)lock; }
 VOID FASTCALL KefReleaseSpinLockFromDpcLevel(PKSPIN_LOCK lock) { (void)lock; }
 KIRQL FASTCALL KfRaiseIrql(KIRQL to)
@@ -145,8 +147,24 @@ KIRQL FASTCALL KfRaiseIrql(KIRQL to)
     return old;
 }
 VOID FASTCALL KfLowerIrql(KIRQL to) { irql = to; }
-KIRQL FASTCALL KfAcquireSpinLock(PKSPIN_LOCK lock) { (void)lock; return irql; }
-VOID FASTCALL KfReleaseSpinLock(PKSPIN_LOCK lock, KIRQL to) { (void)lock; irql = to; }
+KIRQL FASTCALL KfAcquireSpinLock(PKSPIN_LOCK lock)
+{
+    KIRQL old = irql;
+    if (watchSpinLock) {
+        CHECK(!heldSpinLock && old <= DISPATCH_LEVEL);
+        heldSpinLock = lock;
+        irql = DISPATCH_LEVEL;
+    }
+    return old;
+}
+VOID FASTCALL KfReleaseSpinLock(PKSPIN_LOCK lock, KIRQL to)
+{
+    if (watchSpinLock) {
+        CHECK(heldSpinLock == lock);
+        heldSpinLock = NULL;
+    }
+    irql = to;
+}
 
 static PKDEVICE_QUEUE_ENTRY removedEntry;
 static ULONG removedKey;
@@ -1748,6 +1766,151 @@ static void asDefault(void)
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
 }
 
+/* The fake object reserves the native x86 field offset even on a 64-bit host. */
+typedef struct {
+    struct IInterruptSync Interface;
+    UCHAR Rest[0x24 - sizeof(struct IInterruptSync) + sizeof(PKINTERRUPT)];
+} PORTCLS_OBJECT;
+
+static PINTERRUPTSYNC factoryResult, syncExpectedSelf;
+static int syncCalls, syncNativeCalls, syncReleases;
+static int syncContext, syncOuter, syncResources;
+static NTSTATUS factoryStatus;
+
+static NTSTATUS NTAPI syncRoutine(PINTERRUPTSYNC self, PVOID context)
+{
+    ++syncCalls;
+    CHECK(self == syncExpectedSelf && context == &syncContext);
+    CHECK(heldSpinLock && irql == DISPATCH_LEVEL);
+    return STATUS_INVALID_PARAMETER;
+}
+
+static NTSTATUS NTAPI syncNativeCall(PINTERRUPTSYNC self, PINTERRUPTSYNCROUTINE routine, PVOID context)
+{
+    ++syncNativeCalls;
+    CHECK(self == syncExpectedSelf && routine == syncRoutine && context == &syncContext);
+    CHECK(!heldSpinLock && irql == DISPATCH_LEVEL + 1);
+    return STATUS_PENDING;
+}
+
+static NTSTATUS NTAPI syncUnknownCall(PINTERRUPTSYNC self, PINTERRUPTSYNCROUTINE routine, PVOID context)
+{
+    (void)self; (void)routine; (void)context;
+    CHECK(0);  /* Factory identification reads bytes without invoking the method. */
+    return STATUS_UNSUCCESSFUL;
+}
+
+const UCHAR *WkW120TestInterruptSyncCode(PVOID method)
+{
+    static const UCHAR known[] = {
+        0x83, 0xec, 0x10, 0x8b, 0x44, 0x24, 0x18, 0x8b,
+        0x4c, 0x24, 0x1c, 0x89, 0x44, 0x24, 0x00, 0x8b,
+        0x44, 0x24, 0x14, 0x8d, 0x54, 0x24, 0x00, 0x89,
+        0x44, 0x24, 0x08, 0x8b, 0x40, 0x24, 0x52, 0x68
+    };
+    static UCHAR unknown[sizeof(known)];
+    if (method == (PVOID)syncNativeCall) return known;
+    memcpy(unknown, known, sizeof(unknown));
+    unknown[sizeof(unknown) - 1] ^= 1;
+    return unknown;
+}
+
+static ULONG NTAPI syncRelease(PINTERRUPTSYNC self)
+{
+    CHECK(self == factoryResult);
+    ++syncReleases;
+    return 0;
+}
+
+static NTSTATUS NTAPI syncConnect(PINTERRUPTSYNC self)
+{
+    PKINTERRUPT interrupt = (PKINTERRUPT)&syncContext;
+    memcpy((UCHAR *)self + 0x24, &interrupt, sizeof(interrupt));
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI syncFactory(PINTERRUPTSYNC *out, PUNKNOWN outer,
+    PRESOURCELIST resources, ULONG index, INTERRUPTSYNCMODE mode)
+{
+    CHECK(outer == (PUNKNOWN)&syncOuter && resources == (PRESOURCELIST)&syncResources);
+    CHECK(index == 7 && mode == InterruptSyncModeRepeat);
+    *out = factoryResult;
+    return factoryStatus;
+}
+
+static NTSTATUS newSync(PORTCLS_OBJECT *object, PINTERRUPTSYNC *out)
+{
+    factoryResult = &object->Interface;
+    return W120_PcNewInterruptSync(out, (PUNKNOWN)&syncOuter, (PRESOURCELIST)&syncResources,
+        7, InterruptSyncModeRepeat);
+}
+
+static void portCls(void)
+{
+    static IInterruptSyncVtbl native = {
+        .Release = syncRelease, .CallSynchronizedRoutine = syncNativeCall, .Connect = syncConnect
+    };
+    static IInterruptSyncVtbl other = {
+        .Release = syncRelease, .CallSynchronizedRoutine = syncNativeCall
+    };
+    static IInterruptSyncVtbl unknown = { .CallSynchronizedRoutine = syncUnknownCall };
+    PORTCLS_OBJECT first = { { &native }, { 0 } }, second = { { &native }, { 0 } };
+    PORTCLS_OBJECT unfamiliar = { { &unknown }, { 0 } }, different = { { &other }, { 0 } };
+    PINTERRUPTSYNC out = NULL;
+    IInterruptSyncVtbl *copy;
+    KIRQL at;
+
+    CHECK(WkW120SetPortClsFactory((PVOID)syncFactory) == STATUS_UNSUCCESSFUL);
+    WkW120State = 0;
+    WkW120SetOptions(1);
+    WkW120SetSystemLookup((PVOID)fakeSystemLookup);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    CHECK(WkW120SetPortClsFactory((PVOID)syncFactory) == STATUS_UNSUCCESSFUL);
+    WkW120State = 0;
+    WkW120SetOptions(1);
+    WkW120SetSystemLookup(NULL);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    CHECK(WkW120SetPortClsFactory((PVOID)syncFactory) == STATUS_SUCCESS);
+    irql = PASSIVE_LEVEL;
+    watchSpinLock = 1;
+
+    factoryStatus = STATUS_INVALID_PARAMETER;
+    CHECK(newSync(&first, &out) == STATUS_INVALID_PARAMETER && first.Interface.lpVtbl == &native);
+    factoryStatus = STATUS_PENDING;
+    CHECK(newSync(&first, &out) == STATUS_PENDING && out == &first.Interface);
+    copy = out->lpVtbl;
+    CHECK(copy != &native && copy->CallSynchronizedRoutine != syncNativeCall);
+    CHECK(copy->Release == syncRelease && copy->Connect == syncConnect);
+    CHECK(native.CallSynchronizedRoutine == syncNativeCall);
+
+    poolFails = 1;
+    CHECK(newSync(&second, &out) == STATUS_PENDING && out == &second.Interface && out->lpVtbl == copy);
+    CHECK(newSync(&unfamiliar, &out) == STATUS_PENDING && out == &unfamiliar.Interface && out->lpVtbl == &unknown);
+    CHECK(newSync(&different, &out) == STATUS_INSUFFICIENT_RESOURCES && !out && syncReleases == 1);
+    poolFails = 0;
+    CHECK(newSync(&different, &out) == STATUS_PENDING && out->lpVtbl != copy);
+
+    syncExpectedSelf = &first.Interface;
+    for (at = PASSIVE_LEVEL; at <= DISPATCH_LEVEL; ++at) {
+        unsigned before = syncCalls;
+        irql = at;
+        CHECK(copy->CallSynchronizedRoutine(syncExpectedSelf, syncRoutine, &syncContext) == STATUS_INVALID_PARAMETER);
+        CHECK((unsigned)syncCalls == before + 1 && !heldSpinLock && irql == at);
+    }
+    irql = DISPATCH_LEVEL + 1;
+    CHECK(copy->CallSynchronizedRoutine(syncExpectedSelf, syncRoutine, &syncContext) == STATUS_UNSUCCESSFUL);
+    CHECK(syncCalls == 3 && syncNativeCalls == 0 && !heldSpinLock && irql == DISPATCH_LEVEL + 1);
+
+    irql = PASSIVE_LEVEL;
+    CHECK(copy->Connect(syncExpectedSelf) == STATUS_SUCCESS);
+    irql = DISPATCH_LEVEL + 1;
+    CHECK(copy->CallSynchronizedRoutine(syncExpectedSelf, syncRoutine, &syncContext) == STATUS_PENDING);
+    CHECK(syncCalls == 3 && syncNativeCalls == 1 && irql == DISPATCH_LEVEL + 1);
+    irql = PASSIVE_LEVEL;
+    watchSpinLock = 0;
+    CHECK(WkW120SetPortClsFactory(NULL) == STATUS_SUCCESS);
+}
+
 int main(void)
 {
     alarm(60);
@@ -1777,6 +1940,8 @@ int main(void)
     mdlAdvance();
     asDefault();
     initStates();
+    asDefault();
+    portCls();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.SYS checks\n", checks);
     return 0;

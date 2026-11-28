@@ -30,6 +30,19 @@ static unsigned long usbdResident, usbdDrivers, usbdSystem, usbdFreed[4];
 static int usbdUndecorated, usbdDecorated, usbdFallback;
 static void *usbdAddress;
 static int decoratedRoutine, fallbackRoutine;
+static int portClsTest, portClsAdds, portClsFailAdd, portClsMissingFactory;
+static int portClsFailSetter, portClsMissingShim, portClsSets, portClsLookups;
+static int portClsFactory, portClsShim;
+static void *portClsFactorySet;
+static unsigned long portClsResident, portClsDrivers, portClsSystem, portClsSupplement;
+
+static long portClsSetFactory(void *factory)
+{
+    ++portClsSets;
+    if (portClsFailSetter) return -1;
+    portClsFactorySet = factory;
+    return 0;
+}
 
 #include "../kernel/wkw120vxd.h"
 void *WK_CDECL WkW120HeapAllocate(unsigned long bytes, unsigned long flags)
@@ -42,7 +55,15 @@ long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file, u
     loadList = list;
     loadFlags = flags;
     *module = 1;
-    if (usbdTest) {
+    if (portClsTest) {
+        CHECK(flags == 4 && list == 0);
+        if (!strcmp(file, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\PORTCLS.SYS")) *module = portClsDrivers;
+        else if (!strcmp(file, "C:\\WINDOWS\\SYSTEM\\PORTCLS.SYS")) *module = portClsSystem;
+        else {
+            CHECK(!strcmp(file, "C:\\WINDOWS\\SYSTEM\\WKW120\\WKW120.SYS"));
+            *module = portClsSupplement;
+        }
+    } else if (usbdTest) {
         if (strstr(file, "SYSTEM32")) *module = usbdDrivers;
         else if (strstr(file, "USBD.SYS")) *module = usbdSystem;
         else *module = usbdFallback ? 4 : 0;
@@ -53,11 +74,19 @@ long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file, u
 long WK_CDECL WkW120PeldrLoadModule(unsigned long *module, const char *file, unsigned long list)
 { (void)list; ++loads; strcpy(loaded, file); *module = 2; return loadAnswer; }
 unsigned long WK_CDECL WkW120PeldrGetModuleHandle(const char *name)
-{ CHECK(!strcmp(name, "usbd.sys")); return usbdResident; }
+{
+    if (!strcmp(name, "portcls.sys")) {
+        CHECK(portClsTest);
+        ++portClsLookups;
+        return portClsResident;
+    }
+    CHECK(!strcmp(name, "usbd.sys"));
+    return usbdResident;
+}
 long WK_CDECL WkW120PeldrFreeModule(unsigned long module, unsigned long list)
 {
     (void)list;
-    if (usbdTest && frees < (int)(sizeof(usbdFreed) / sizeof(usbdFreed[0]))) usbdFreed[frees] = module;
+    if ((usbdTest || portClsTest) && frees < (int)(sizeof(usbdFreed) / sizeof(usbdFreed[0]))) usbdFreed[frees] = module;
     ++frees;
     return 0;
 }
@@ -70,6 +99,14 @@ void *(WK_CDECL *WK_CDECL WkW120PeldrGetEntryPoint(unsigned long module))(void)
 void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name, unsigned long list)
 {
     (void)list;
+    if (portClsTest) {
+        if (module == portClsSupplement && !strcmp(name, "WkW120SetPortClsFactory"))
+            return (void *)portClsSetFactory;
+        if (module == portClsSupplement && !strcmp(name, "W120_PcNewInterruptSync"))
+            return portClsMissingShim ? NULL : &portClsShim;
+        if ((module == portClsDrivers || module == portClsSystem) && !strcmp(name, "PcNewInterruptSync"))
+            return portClsMissingFactory ? NULL : &portClsFactory;
+    }
     if (module == 4 && !strcmp(name, "WkW120BuildUsbRequest")) return &fallbackRoutine;
     if (usbdUndecorated && !strcmp(name, "USBD_CreateConfigurationRequestEx")) return &decoratedRoutine;
     if (usbdDecorated && !strcmp(name, "_USBD_CreateConfigurationRequestEx@8")) return &decoratedRoutine;
@@ -82,6 +119,15 @@ long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module
     unsigned long functions, unsigned long names, unsigned long ordinalBase,
     const char **nameList, const unsigned short *ordinals, void **addresses, unsigned long list)
 {
+    if (!strcmp(module, "portcls.sys")) {
+        ++portClsAdds;
+        CHECK(portClsFactorySet == &portClsFactory);
+        CHECK(functions == 1 && names == 1 && ordinalBase == 0x100 && !list && ordinals[0] == 0);
+        CHECK(!strcmp(nameList[0], "PcNewInterruptSync") && addresses[0] == &portClsShim);
+        if (portClsFailAdd) return -1;
+        *table = 6;
+        return 0;
+    }
     if (!usbdTest) {
         ++adds;
         CHECK(!strcmp(module, "wkavs9x.sys"));
@@ -421,6 +467,69 @@ static void usbdTests(void)
     usbdTest = 0;
 }
 
+static void resetPortCls(void)
+{
+    fresh("C:\\WINDOWS");
+    wkPortClsTable = 0;
+    logBuf[0] = 0;
+    portClsAdds = portClsLookups = portClsSets = 0;
+    portClsFailAdd = portClsMissingFactory = portClsFailSetter = portClsMissingShim = 0;
+    portClsFactorySet = NULL;
+    portClsResident = portClsDrivers = 2;
+    portClsSystem = 3;
+    portClsSupplement = 4;
+}
+
+static void portClsTests(void)
+{
+    portClsTest = 1;
+    resetPortCls();
+    wkAddPortClsAlias(0);
+    CHECK(portClsLookups == 0 && loadExs == 0 && portClsAdds == 0 && !logBuf[0]);
+
+    portClsResident = 3;
+    wkAddPortClsAlias(1);
+    CHECK(portClsLookups == 1 && loadExs == 3 && frees == 1 && usbdFreed[0] == 2);
+    CHECK(portClsAdds == 1 && portClsSets == 1 && wkPortClsTable == 6);
+    CHECK(strstr(logBuf, "alias registered") != NULL);
+    wkAddPortClsAlias(1);
+    CHECK(portClsLookups == 1 && loadExs == 3 && portClsAdds == 1);
+
+    resetPortCls();
+    portClsResident = portClsDrivers = portClsSystem = 0;
+    wkAddPortClsAlias(1);
+    CHECK(loadExs == 2 && !frees && !portClsAdds && !portClsSets && !wkPortClsTable);
+    CHECK(!strcmp(logBuf, "WKW120: PortCls interrupt synchronization alias registration failed\r\n"));
+
+    resetPortCls();
+    portClsMissingFactory = 1;
+    wkAddPortClsAlias(1);
+    CHECK(loadExs == 1 && frees == 1 && usbdFreed[0] == 2 && !portClsAdds && !portClsSets);
+
+    resetPortCls();
+    portClsSupplement = 0;
+    wkAddPortClsAlias(1);
+    CHECK(loadExs == 2 && frees == 1 && usbdFreed[0] == 2 && !portClsAdds && !portClsSets);
+
+    resetPortCls();
+    portClsMissingShim = 1;
+    wkAddPortClsAlias(1);
+    CHECK(frees == 2 && usbdFreed[0] == 4 && usbdFreed[1] == 2 && !portClsAdds && !portClsSets);
+
+    resetPortCls();
+    portClsFailSetter = 1;
+    wkAddPortClsAlias(1);
+    CHECK(frees == 2 && !portClsAdds && portClsSets == 1 && !wkPortClsTable);
+
+    resetPortCls();
+    portClsFailAdd = 1;
+    wkAddPortClsAlias(1);
+    CHECK(frees == 2 && usbdFreed[0] == 4 && usbdFreed[1] == 2);
+    CHECK(portClsSets == 2 && portClsAdds == 1 && !portClsFactorySet && !wkPortClsTable);
+    CHECK(!strcmp(logBuf, "WKW120: PortCls interrupt synchronization alias registration failed\r\n"));
+    portClsTest = 0;
+}
+
 int main(void)
 {
     unsigned long module = 0;
@@ -463,6 +572,7 @@ int main(void)
     markFailureTests();
     probeCases();
     usbdTests();
+    portClsTests();
 
     if (failures) { printf("FAIL: %d of %d WKW120.VXD adapter checks\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.VXD adapter checks: zeroed heap, the paths under SYSTEM\\WKW120 with and without\n"
@@ -470,6 +580,6 @@ int main(void)
         "loaded when the Windows directory is unknown, empty or too long, the option read (1 on, absent,\n"
         "wrong type, wrong size and off), the mark found giving 0 and deleted at Kernel32_Initialized, the mark\n"
         "written and flushed giving 1, a write or flush failing giving 0, the deletion and its flush,\n"
-        "the AVStream probe, and the USBD alias and fallback paths.\n", checks);
+        "the AVStream probe, the USBD alias and fallback paths, and the PortCls alias paths.\n", checks);
     return 0;
 }

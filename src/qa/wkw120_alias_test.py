@@ -1,9 +1,12 @@
-"""Host check for the boot import aliases of design record 0041, section 3.2.
+"""Host checks for the boot aliases and opt-in PortCls override.
 
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
 """
 
+import os
+import re
+import struct
 import sys
 import unittest
 from pathlib import Path
@@ -11,7 +14,7 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SRC / "installer"))
 from build_msvc import Build, wkw120_alias_pairs
-from mkw120sys import BOOT_EXCLUDED, read_common
+from mkw120sys import BOOT_EXCLUDED, image_exports, image_layout, read_common
 
 
 class Capture:
@@ -41,6 +44,39 @@ class BootAliases(unittest.TestCase):
     def test_malformed_symbol_names_itself(self):
         with self.assertRaisesRegex(SystemExit, r"_KeInitializeEvent@bad"):
             wkw120_alias_pairs(("_KeInitializeEvent@bad",))
+
+
+class PortClsMedia(unittest.TestCase):
+    def check_prefix(self, edition, rva, prefix):
+        root = os.environ.get("WKW120_PORTCLS_MEDIA")
+        if not root:
+            self.skipTest("WKW120_PORTCLS_MEDIA is unset")
+        path = Path(root) / edition / "portcls.sys"
+        if not path.is_file():
+            self.skipTest(edition + " PortCls media is absent")
+        source = (SRC / "kernel" / "wkw120.c").read_text(encoding="ascii")
+        array = re.search(r"\b" + prefix + r"\[\] = \{([^}]+)\}", source)
+        self.assertIsNotNone(array)
+        expected = bytes(int(value, 16) for value in re.findall(r"0x[\da-fA-F]{2}", array[1]))
+        self.assertGreaterEqual(len(expected), 32)
+        data = path.read_bytes()
+        opt, _, offset = image_layout(data)
+        start = offset(rva, len(expected))
+        self.assertEqual(data[start:start + len(expected)], expected)
+        self.assertIn("PcNewInterruptSync", image_exports(data))
+
+        export_rva = struct.unpack_from("<I", data, opt + 96)[0]
+        base, count = struct.unpack_from("<II", data, offset(export_rva, 40) + 16)
+        self.assertLessEqual(base + count, 0x100)
+
+    def test_98_fe_prefix(self):
+        self.check_prefix("98fe", 0x1940, "W120InterruptSync98Prefix")
+
+    def test_98_se_prefix(self):
+        self.check_prefix("98se", 0x1DF0, "W120InterruptSync98Prefix")
+
+    def test_me_prefix(self):
+        self.check_prefix("me", 0x263E, "W120InterruptSyncMePrefix")
 
 
 if __name__ == "__main__":
