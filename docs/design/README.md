@@ -25,26 +25,26 @@ A record carries no date, copies no code of another project, names no review too
 | [0003](0003-wdmhost-bus-drivers.md) | WDMHOST.SYS as the host of bus drivers on NT 3.1 to 4.0 | agreed | 4.4, 4.5, 4.6 |
 | [0004](0004-vmm-stage-2.md) | The VMM backend's second stage: WDM driver binaries on Windows 95 | agreed | 3.2 |
 | [0005](0005-wdm-110-surface.md) | The WDM 1.10 import surface on both backends | agreed | 1.4 |
-| [0006](0006-reported-levels.md) | The WDM and NDIS levels WINWDM reports, and an override of them | agreed; NT implementation and readings in section 12 | 1.6 |
-| [0007](0007-vmm-structured-exceptions.md) | Structured exceptions in hosted drivers on the VMM backend | sections 1 to 3 agreed; sections 4 and 4a carried on for the first release, proposed | 1.4 |
+| [0006](0006-reported-levels.md) | The WDM and NDIS levels WINWDM reports, and an override of them | agreed, including the ceiling in section 13; NT implementation and readings in section 12 | 1.6 |
+| [0007](0007-vmm-structured-exceptions.md) | Structured exceptions in hosted drivers on the VMM backend | agreed | 1.4 |
 | [0008](0008-vmm-file-services.md) | Files for hosted drivers on Windows 95 | agreed | 1.3, 1.4 |
 | [0009](0009-vmm-windows-3x.md) | The VMM backend on Windows 3.0, 3.1 and Windows for Workgroups 3.11 | agreed (its merge condition the maintainers', question 107) | 2.2, 2.3 |
 | [0020](0020-vmm-module-lookup.md) | Libraries for hosted drivers: WINWDM.386 finding a module by name | agreed | 1.4, 3.2 |
 | [0021](0021-file-worker-at-kernel32.md) | The file worker made once the Win32 kernel is up | proposed | 1.3 |
-| [0022](0022-wdm-10-surface.md) | The WDM 1.0 surface, and each backend's coverage of it | proposed | 1.1, 1.2 |
+| [0022](0022-wdm-10-surface.md) | The WDM 1.0 surface, and each backend's coverage of it | agreed | 1.1, 1.2 |
 | [0023](0023-programs-without-the-open-watcom-runtime.md) | The Win16 and Win32 programs without Open Watcom's runtime | proposed | 0.10 |
 | [0024](0024-usbd-file-before-table.md) | usbd.sys from a file before the host's own table, on both backends | agreed | 3.2, 4.6 |
 | [0025](0025-vmm-stage-2-names.md) | The second stage's names beyond WDM 1.0: what Windows 98 Second Edition gives, in task 3.2's groups | proposed | 3.2 |
 | [0026](0026-winusb-beside-the-host.md) | WINUSB's NT driver beside the driver host: one controller, one stack | agreed | 4.4 |
-| [0027](0027-no-distribution-floppy.md) | No distribution floppy: the release is plain files to copy | proposed | 0.7 |
-| [0028](0028-kernel-images-with-msvc.md) | The kernel images built with MSVC 6.0 and the DDKs | proposed | 0.4, 0.7 |
+| [0027](0027-no-distribution-floppy.md) | No distribution floppy: the release is plain files to copy | agreed | 0.7 |
+| [0028](0028-kernel-images-with-msvc.md) | The kernel images built with MSVC 6.0 and the DDKs | agreed | 0.4, 0.7 |
 | [0029](0029-vmm-win32-gateway.md) | The gateway: Win32 programs reaching hosted drivers on Windows 95 | agreed (questions 181, 182, 187 and 188 the maintainers') | 3.4 |
 | [0030](0030-ndis-host-and-translators.md) | The NDIS 5 miniport host and its translators for Windows 95 and NT 3.1 to 4.0 | agreed | 6.2, 6.3, 6.4, 6.5 |
-| [0031](0031-desktop-installer-components.md) | The Explorer installer's components: WDM, and the optional NDIS layer | proposed | 7.4 |
-| [0032](0032-shared-list-fragments.md) | The shared lists' fragments | proposed | none; how work is done |
-| [0033](0033-stream-class-library.md) | STREAM.SYS: the stream class as a library for hosted minidrivers on Windows 95 and NT 3.1 to 4.0 | agreed | 5.3 |
+| [0031](0031-desktop-installer-components.md) | The Explorer installer's components: WDM, and the optional NDIS layer | agreed | 7.4 |
+| [0032](0032-shared-list-fragments.md) | The shared lists' fragments | agreed | none; how work is done |
+| [0033](0033-stream-class-library.md) | STREAM.SYS: the stream class as a library for hosted minidrivers on Windows 95 and NT 3.1 to 4.0 | agreed, including the completion, teardown, admission and power amendments | 5.3 |
 | [0034](0034-device-list-class-and-capabilities.md) | The device lists' class and capabilities: the driver host's tree and the gateway's nodes | agreed | 3.4, 4.6 |
-| [0035](0035-host-at-the-system-start.md) | The driver host at the system's start: hosted images from a boot provider where no file opens, a request to host the drivers not yet hosted, a bounded wait for the tree, a boot start | proposed | 4.6 |
+| [0035](0035-host-at-the-system-start.md) | The driver host at the system's start: hosted images from a boot provider where no file opens, a request to host the drivers not yet hosted, a bounded wait for the tree, a boot start | agreed | 4.6 |
 | [0036](0036-wpa-supplicant.md) | The WPA and WPA2 supplicant | agreed | 6.9 (6.6, 6.8 in part) |
 | [0037](0037-published-pci-functions.md) | Published PCI functions and the buses behind a walked bridge: the driver host's side of PCI hot plug on NT 3.1 to 4.0 | agreed | 4.7 |
 | [0038](0038-windows-95-sleep-and-shutdown-pass.md) | APM standby and suspend on Windows 95, and a shutdown pass that ends | agreed | 3.5, 3.5-R, 4.6, 6.10-R |
@@ -55,12 +55,12 @@ A record carries no date, copies no code of another project, names no review too
 | [0043](0043-ndis-51-level.md) | NDIS 5.1, the level of Windows XP, in the NDIS 5 miniport host on Windows 95 and NT 3.1 to 4.0 | agreed | 6.10 |
 | [0044](0044-ndis-51-beside-ndis-50.md) | NDIS 5.1 miniports on Windows 98, Me and 2000, beside the systems' own NDIS | agreed | 6.10 |
 | [0045](0045-msi4nt-affinity-under-the-host.md) | The processor affinity a hosted msi4nt image needs on NT 3.1 to 4.0, and the host's word for it | agreed | 4.8 |
-| [0046](0046-msi4nt-helper-device.md) | The host answers the MSI4HLPR device protocol with its hosted routine resolver | proposed | 4.9 |
+| [0046](0046-msi4nt-helper-device.md) | The host answers the MSI4HLPR device protocol with its hosted routine resolver | agreed | 4.9 |
 | [0047](0047-hosted-driver-unload.md) | Hosted driver unload after final removal | proposed | 544 to 549 |
 | [0048](0048-host-shutdown-order.md) | Keep hosted storage live and notify other stacks early | agreed | 541 to 543, 550 to 551 |
 | [0049](0049-hosted-winmm-wave-and-midi.md) | WinMM wave and MIDI over hosted KS filters | proposed | 5.4 |
 | [0050](0050-avstream.md) | AVStream for XP capture minidrivers | agreed | 5.5 |
-| [0051](0051-vmm-device-filters.md) | Windows 95 hosted WDM device filters | proposed | 3.3-R |
-| [0052](0052-dispatcher-zeroed-objects.md) | Dispatcher objects in zeroed memory | proposed | 3.3-R |
+| [0051](0051-vmm-device-filters.md) | Windows 95 hosted WDM device filters | agreed | 3.3-R |
+| [0052](0052-dispatcher-zeroed-objects.md) | Dispatcher objects in zeroed memory | agreed | 3.3-R |
 | [0053](0053-gateway-stream-pins.md) | Stream pins through the Windows 95 gateway | agreed | 5.3-R |
-| [0054](0054-nt-wizard-add-remove-programs.md) | Add/Remove Programs entry for the NT wizard | proposed | 0.10-R |
+| [0054](0054-nt-wizard-add-remove-programs.md) | Add/Remove Programs entry for the NT wizard | agreed | 0.10-R |

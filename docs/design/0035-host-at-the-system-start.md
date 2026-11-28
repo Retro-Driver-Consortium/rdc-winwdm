@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** section 4.1 agreed as recorded below. The rest is proposed pending independent review (`AGENTS.md`, "How work is done"). Its questions (section 7) are roadmap questions 378 to 382: 378 to 381 each decided under the maintainers' standing instruction by its recommended option, not by the maintainers' own choice, and recorded as delegated; 382 lists the names, drafts for the maintainers.
+**Status:** section 4.1 agreed as recorded below. Sections 2 to 4 outside section 4.1 are agreed under the maintainers' decision on proposed design records (roadmap question 11), an independent review having checked the boot image fallback, internal hosting request and bounded wait against the built code. Its questions (section 7) are roadmap questions 378 to 382: 378 to 381 each decided under the maintainers' standing instruction by its recommended option, not by the maintainers' own choice, and recorded as delegated; 382 lists the names, drafts for the maintainers.
 
 ## 1. What this record is
 

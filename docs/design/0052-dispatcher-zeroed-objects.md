@@ -2,9 +2,9 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Status: proposed. It is agreed once an independent review agrees it under the
-maintainers' blanket decision (maintainers: "Existing and future"; maintainers:
-"Yes, covers rdc-winwdm (Recommended)"; `docs/roadmap.md`, question 11).
+Status: agreed under the maintainers' decision on proposed design records (roadmap question 11),
+an independent review having checked first-use initialization and rejection
+of malformed dispatcher objects against the implementation.
 
 ## Why
 
