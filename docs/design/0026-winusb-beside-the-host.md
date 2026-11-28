@@ -63,3 +63,160 @@ Changes: `src/host/htree.c` and `htree.h` (`WH_WINUSB`, `WH_REG_READ`, `WhWinUsb
 157. **How the host knows which controllers WINUSB drives** (section 3.2; question 23 took (a) of its own options). (a) WINUSB's own settings read as it reads them, its rules for what it takes followed, honoured only while WINUSB has not started, and whatever cannot be read for certain counted as leaving the controller to WINUSB; (b) as record 0003 made it, no USB host controller while WINUSB is present; (c) a setting of the host's naming the controllers it may take. **Recommended: (a)**: either one on a controller as the maintainers' rule asks, by a setting WINUSB already has and documents, with nothing new to keep in step; (c) could give a controller to both. **Decided** under the maintainers' standing instruction: (a); delegated.
 158. **A WINUSB that is installed but not loaded when the host starts** (section 3.1). (a) Present when its service is installed to start (any `Start` but 4), or its key cannot be read for certain; (b) present only when its device is there, as before. **Recommended: (a)**: the order the two start in is not the host's to know, and (b) gives a controller to both when WINUSB starts later. **Decided** under the maintainers' standing instruction: (a); delegated.
 159. **Thunderbolt and USB4 host interfaces** (section 3.2). (a) Unless its `DisableTbt`: every USB4 host interface, every Intel function of class 0880, and every Intel function whose device ID WINUSB's table names, as `TbtProbe` takes them; (b) WINUSB's table alone, with its class rule; (c) as before: only 0C0340, by its class. **Recommended: (a)**: it never gives one function to both, a host interface the table does not name yet included; (c) gives Intel's Thunderbolt 3 host interfaces to both. **Decided** under the maintainers' standing instruction: (a); delegated.
+
+## 7. Proposed version 5 client interface for hosted video capture
+
+**Status:** proposed. Section 7 is pending agreement. The agreement in
+sections 1 through 6 applies to controller ownership.
+
+### 7.1 Scope and negotiation
+
+Extend the NT client table of the separate WINUSB provider and its consumer
+in WDMHOST for the first host leg of design record 0050, section 3.5. The
+first qualifying controller is EHCI. Scope the new path to the high-speed
+Logitech Brio 100 (046D:094C) with valid video and audio interface
+associations. Keep whole-device enumeration and the existing transfer path
+for legacy clients and all other devices. The controller ownership rules
+above still apply.
+
+The version 4 source reading used WINUSB's `src/nt/src/winusbcli.h` (SHA-256
+`bc8806707f0a4c5d3967d709e3eed41855565ecb215b671e5d3460d8d2d9f415`) and
+`ntcli.c` (`f72b2af8b4ea0a122c4e4bee05e6929ddd1cc0cdba0265ad1adc8887783814f2`).
+The client discovery uses the device extension magic 0x56444E55 and a
+cdecl table. Version 3 ends at Abort and version 4 adds SubmitIso.
+Append version 5 entries to that prefix, retaining calling conventions,
+entry offsets, existing structure sizes and legacy semantics. A consumer
+checks both Version and Size before accessing an appended entry, then
+checks the entry pointer. A provider truncates the internal interface
+query to the caller's output buffer size and reports the copied size.
+Establish the version 5 function path only when both sides support all
+mandatory entries.
+
+Proposed entries in append order:
+
+| Entry | Contract |
+|---|---|
+| RegisterFunctions, UnregisterFunctions | Register an interest callback and function arrival/removal callbacks at PASSIVE_LEVEL. Report the physical ID, separate function token and the IAD identity. Callbacks only publish or queue work. Unregister drains callbacks and leaves an already claimed attachment gated until it is removed. |
+| GetFunctionDescriptor | Return the function's configuration view, or a permitted physical device or string descriptor. Report the bytes actually copied and permit header-only configuration reads. |
+| SelectFunctionInterfaces | Set or release the function's selected alternates. Validate the supplied interface/alternate pairs before changing any endpoint. Return the final status after rollback if a step fails. |
+| FunctionControl | Execute a setup packet with the same buffer, length, timeout and actual-count contract as Control, validating its recipient against the function. |
+| SubmitFunctionTransfer, SubmitFunctionIso | Submit bulk/interrupt or isochronous I/O using the function token. Reuse UC_XFER completion and Cancel. Add a caller-owned frame request/result only for the isochronous entry. Retain it and the packet array until completion. |
+| QueryFunctionFrame, QueryFunctionBus | Return the 32-bit frame or snapshot the controller name and bandwidth using the token. Callable through DISPATCH_LEVEL. |
+| FunctionPipeOperation | Abort, reset-only, clear-only or reset-and-clear on an active endpoint of the function. Complete at PASSIVE_LEVEL. |
+| FunctionPortOperation | Get port status, reset or cycle the physical port mapped from the function token. Run hardware operations at PASSIVE_LEVEL. |
+
+Synchronous configuration and control operations run at PASSIVE_LEVEL.
+Submission and completion retain the existing IRQL and ownership rules.
+A successful submission transfers ownership until one completion callback.
+A synchronous rejection transfers no ownership and produces no callback.
+
+The provider's version 4 `usbcore.c` (hash in section 2) caps configuration
+reads and endpoint-zero staging at 2048 bytes. The Brio declares 2453
+bytes (0x0995). The new path needs an endpoint-zero staging buffer and
+cached active configuration that can accommodate that response. Preserve
+the device page's existing scratch area. The provider must reject truncated
+or malformed descriptor data before offering function children. Another
+version 4 limitation is that generic endpoint lookup in `ntcli.c` takes
+the first matching endpoint address across all alternates. The new path
+must use the endpoint descriptor of the interface's active alternate.
+
+### 7.2 Function ownership
+
+Registration for the new path is an explicit opt-in. The provider offers
+the attachment for function use before native class drivers bind those
+interfaces. WDMHOST's interest is based on a hosted video-function match.
+A camera already owned when WDMHOST registers requires a new attachment
+before it can enter this path. Version 3 and 4 clients keep their existing
+registration and can continue operating on legacy attachments. On a
+version 5 attachment, the provider enforces the function boundaries and
+prevents generic whole-device operations from bypassing them. A function
+token identifies the physical attachment generation and an interface
+association's first interface. It expires on detach or cycle.
+
+Validate each association's contiguous range against the configuration and
+require an alternate zero for each interface. Reject overlapping ranges
+and endpoint addresses shared by different functions. Keep the interface
+numbers from the original descriptors and supply a configuration view
+containing only the function's descriptors, with its own wTotalLength
+and bNumInterfaces. The host reports the revision-qualified and short
+VID/PID/MI hardware IDs and compatible IDs derived from the association's
+class, subclass and protocol. For the Brio the video PDO is MI_00 for
+interfaces 0-1, and the audio PDO is MI_02 for interfaces 2-3. A whole-device
+ID cannot bind a driver to either. HOSTCTL keeps its existing USB inventory
+layout. [Enumeration of IAD interface collections](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/support-for-interface-collections#enumeration-of-interface-collections-on-usb-devices-with-iads),
+[Configuration selection for USB functions](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/how-to-select-a-configuration-for-a-usb-device).
+
+The provider owns the physical configuration and serializes endpoint zero
+for both functions. Each function's SELECT_CONFIGURATION chooses from
+that configured device and sets only its interfaces. Deselect drops the
+function's handles and returns its interfaces to alternate zero. Neither
+operation issues a physical SET_CONFIGURATION that could reset the other
+function. Alternate changes drain and invalidate the affected endpoints
+only, and a failed selection must leave the previously usable selection
+intact or report the function unavailable if rollback fails. Interface
+recipient controls use the low byte of wIndex for ownership, preserving
+the high byte for a UVC entity. Endpoint recipient operations check the
+active endpoint set. Device-wide standard mutations belong to the
+provider. Departure closes admission for both PDOs and drains outstanding
+transfers before destroying their contexts.
+
+### 7.3 Frame, bus and recovery operations
+
+Add a scheduled isochronous submission with a distinct ASAP flag and a
+requested 32-bit USB frame (one millisecond). On completion it returns
+the controller's actual scheduled frame and a separate validity flag.
+Frame zero is meaningful. The EHCI scheduler uses its extended FRINDEX
+counter in microframes. Convert the frame at the controller boundary,
+check lead time, periodic-ring horizon, the end of the last packet and
+endpoint overlap under the scheduler lock. Map an out-of-range start to
+USBD_STATUS_BAD_START_FRAME and an in-range start missed before it could
+be scheduled to USBD_ISO_NOT_ACCESSED_LATE. An ASAP submission reports
+the position actually chosen by the scheduler. The results use the existing asynchronous ownership and
+cancellation contract. High-speed packet capacity uses the selected
+descriptor's transaction multiplier. Expose the same EHCI frame clock via
+the current-frame URB and USBDI QueryBusTime. Sample the hardware often
+enough to extend the counter across register wrap. Keep the full 32-bit frame epoch when
+converting from microframes. The version 4 SubmitIso
+limits and entry remain available. [Isochronous URB](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/usb/ns-usb-_urb_isoch_transfer),
+[USB bus interface](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/usbbusif/).
+
+Provide the controller identity and bandwidth through USBDI bus
+information levels 0 and 1. Level 0 returns the bandwidth fields and
+level 1 adds the counted controller name. Account for caller buffer
+length and report the size needed for short buffers. The internal
+GET_BUS_INFO request uses the same provider snapshot for its bandwidth
+and controller name length fields. Keep the data
+queryable without waiting for endpoint zero or a worker. Record the
+meaning and source of the provider's bandwidth accounting. [QueryBusInformation](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/usbbusif/nc-usbbusif-pusb_busiffn_query_bus_information).
+
+Keep pipe abort, host-only reset, device-side clear stall and combined
+reset/clear distinguishable. Reset-only clears the host's halted state,
+retains the toggle, and never sends CLEAR_FEATURE. A pipe with pending
+transfers must be drained first. Isochronous recovery clears the
+scheduler's pipe state without sending endpoint halt requests. Run port
+work on the provider's serialized enumeration worker. A port reset gates
+and drains both functions, restarts the physical device, and restores
+its active configuration, alternate settings and pipe state without
+changing the public handles. On failure leave the affected attachment
+closed to new I/O until recovery or departure. A port cycle retires the
+old tokens and enumerates a new attachment through normal removal and
+arrival callbacks. Report hardware disconnection and reset failures to
+the caller. [USB recovery operations](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/how-to-recover-from-usb-pipe-errors),
+[Reset port IOCTL](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/usbioctl/ni-usbioctl-ioctl_internal_usb_reset_port),
+[Pipe URB functions](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/usb/ns-usb-_urb_header).
+
+### 7.4 Verification
+
+Exercise the host path in `src/qa` through `make check`, with version 3,
+4 and 5 tables, including a short version 5 table. Use a synthetic Brio
+descriptor fixture with video 0-1 and audio 2-3. Cover malformed
+associations, simultaneous function selection, function ID and endpoint
+isolation, alternate changes and rollback, class controls, disconnect
+during publication and departure of both functions. Check explicit and
+ASAP starts, wrap, late submissions, packets in flight, cancellation,
+current frame, bus information sizing, the distinct reset operations,
+provider failures and configuration restoration after port reset. Check
+the actual provider scheduler and recovery paths in its host fixtures
+and build both components with their NT toolchains. The physical
+camera reading has its own acceptance criteria.
+[AVStream step 4b](../testing/avstream-step-4b.md).
