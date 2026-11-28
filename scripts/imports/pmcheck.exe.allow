@@ -12,6 +12,7 @@ kernel32.dll!GetExitCodeProcess
 kernel32.dll!GetFileAttributesA
 kernel32.dll!GetModuleHandleA
 kernel32.dll!GetStdHandle
+kernel32.dll!GetSystemDirectoryA
 kernel32.dll!GetTickCount
 kernel32.dll!GetWindowsDirectoryA
 kernel32.dll!ReadFile
@@ -25,6 +26,7 @@ kernel32.dll!lstrcmpA
 kernel32.dll!lstrcmpiA
 user32.dll!FindWindowA
 user32.dll!GetDlgItem
+user32.dll!GetWindow
 user32.dll!GetWindowTextA
 user32.dll!IsWindowVisible
 user32.dll!PostMessageA
