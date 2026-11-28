@@ -10,6 +10,12 @@ Roadmap task 2.2 asks for "A client for the VMM backend's PE loader on Windows 3
 
 The systems: Windows 3.00, 3.10, the standard 3.11 and Windows for Workgroups 3.11, each in 386 enhanced mode. What the imported tree read on them is the kernel image and its own test driver, not a WDM driver binary (`docs/testing/win3x-imported-readings.md`).
 
+### 1.1. Release packaging (question 304 follow-up)
+
+The maintainers decided on 11-28 to defer the experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and the WIN3 installer to release 2. Release 1 stages the NT3 and DESKTOP installers. DESKTOP takes the Windows 95 VxD targets directly from the build. The WIN3 sources, shared VMM backend and development build remain available.
+
+Check a release build with the WIN3 development outputs present and with them absent. In both cases the staged kit and its archive must omit the WIN3 folder, and the Explorer installer must still carry its Windows 95 VxD targets. The WIN3 installation and startup readings belong to release 2.
+
 ## 2. What it rests on
 
 - **The VMM's and VPICD's service tables of three kits,** counted as the `VMM_Service` (and `VPICD_Service`) lines between `Begin_Service_Table VMM` and `End_Service_Table VMM` (and VPICD's), conditional blocks taken as a build takes them: no symbol defined for the 3.0 and 3.1 kits, `WIN40SERVICES`, `WIN403SERVICES` and `WIN41SERVICES` defined for the 98 SE kit. The Windows 3.0 DDK's `VMM.INC` lists 209 VMM services, the last `Get_Last_Updated_VM_Exec_Time` (100D0h); the Windows 3.1 DDK's 242, the last `Get_Crit_Status_No_Block` (100F1h); the Windows 98 SE DDK's 430. VPICD: 18, 21 and 32. Each table is a prefix of the next, so a service has one number in all three. The files and their SHA-256 are in `docs/references/README.md`, "Windows 3.x".
