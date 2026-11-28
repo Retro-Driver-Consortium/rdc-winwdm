@@ -160,7 +160,7 @@ ULONG WkVmmPageReserve(ULONG page, ULONG count, ULONG flags)
 ULONG WkVmmPageCommitPhys(ULONG page, ULONG count, ULONG physicalPage, ULONG flags)
 {
     called("PageCommitPhys");
-    CHECK(page == (0xC1230000UL >> 12) + commitCalls && count == 1 && flags == (8 | 0x00020000UL));
+    CHECK(page == (0xC1230000UL >> 12) + commitCalls && count == 1 && flags == 0x00020000UL);
     CHECK(physicalPage == 0x100 + commitCalls);
     return commitCalls++ != commitFailsAt;
 }

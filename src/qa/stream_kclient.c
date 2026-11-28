@@ -302,7 +302,9 @@ static VOID readRemoval(PUNICODE_STRING link, PFILE_OBJECT bus, PDEVICE_OBJECT b
         next->Parameters.DeviceIoControl.IoControlCode = IOCTL_KS_READ_STREAM;
         next->Parameters.DeviceIoControl.OutputBufferLength = sizeof(r->Header);
         IoSetCompletionRoutine(r->Irp, readDone, r, TRUE, TRUE, TRUE);
-        IoCallDriver(device, r->Irp);
+        status = IoCallDriver(device, r->Irp);
+        if (status != STATUS_PENDING)
+            DbgPrint("WKSTRMC: read %lu returned %08lx at dispatch\n", i + 1, (ULONG)status);
     }
     status = STATUS_INSUFFICIENT_RESOURCES;
     if (count == REMOVE_READS) {
@@ -337,6 +339,9 @@ static VOID readRemoval(PUNICODE_STRING link, PFILE_OBJECT bus, PDEVICE_OBJECT b
             KeWaitForSingleObject(&r->Done, Executive, KernelMode, FALSE, NULL);
         } else if (r->Status == STATUS_DEVICE_REMOVED && r->Header.DataUsed == 0) {
             ++removed;
+        } else {
+            DbgPrint("WKSTRMC: read %lu completed %08lx, %lu frame bytes\n",
+                     i + 1, (ULONG)r->Status, r->Header.DataUsed);
         }
         IoFreeIrp(r->Irp);
     }

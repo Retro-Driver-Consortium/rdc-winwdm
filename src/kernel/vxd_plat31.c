@@ -16,7 +16,6 @@
 /* Values from the Windows 98 SE DDK's VMM.H. */
 #define PR_SYSTEM 0x80080000UL
 #define PR_FIXED 0x00000008UL
-#define PC_FIXED 0x00000008UL
 #define PC_WRITEABLE 0x00020000UL
 
 ULONG WK_CDECL WkVmmGetVersion(VOID);
@@ -237,13 +236,14 @@ PVOID WkPlatReserve(ULONG count)
 }
 
 /* One commit per frame, since PC_INCR only serves a physically consecutive
- * run; a refused commit takes out what was committed. */
+ * run. The Windows 95 DDK KERNEL.DOC lists PC_WRITEABLE for _PageCommitPhys.
+ * The caller has already locked the physical pages. */
 BOOLEAN WkPlatCommitFrames(PVOID base, const ULONG *frames, ULONG count)
 {
     ULONG page = (ULONG)(ULONG_PTR)base >> 12, i;
     if (!base || !count) return FALSE;
     for (i = 0; i < count; ++i)
-        if (!WkVmmPageCommitPhys(page + i, 1, frames[i], PC_FIXED | PC_WRITEABLE)) {
+        if (!WkVmmPageCommitPhys(page + i, 1, frames[i], PC_WRITEABLE)) {
             if (i) WkVmmPageDecommit(page, i, 0);
             return FALSE;
         }
