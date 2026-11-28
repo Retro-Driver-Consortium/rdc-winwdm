@@ -5,7 +5,7 @@ section .text align=4
 global _CmssDescriptor
 extern _CmssControl
 
-; Windows 95 DDK VMM.H: static VxD with no exported services.
+; Windows 98 SE DDK VMM.H: static VxD with no exported services.
 _CmssDescriptor:
     dd 0
     dw 0400h, 0
@@ -31,7 +31,8 @@ control:
     clc
     ret
 
-; CONFIGMG.H's ring-0 cdecl services expect their arguments above the stack
+; CONFIGMG.INC gives the service ordinals. CONFIGMG.H's cdecl services
+; expect their arguments above the stack
 ; pointer at the interrupt, before the VMM builds a C call frame.
 %macro CM_SERVICE 3
 global %1

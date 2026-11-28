@@ -8,11 +8,12 @@
 #define __cdecl
 #endif
 
-/* Windows 95 DDK, INC32/CONFIGMG.H. */
+/* Windows 98 SE DDK, INC_WIN98_CONFIGMG.H. */
 #define CR_SUCCESS 0UL
 #define CR_NO_SUCH_DEVNODE 0x0dUL
 #define CM_DISABLE_POLITE 0UL
 #define DN_STARTED 8UL
+#define CM_PROB_DISABLED 0x16UL
 
 typedef unsigned long DEVNODE;
 unsigned long __cdecl CmssLocate(DEVNODE *, const char *, unsigned long);
@@ -28,6 +29,7 @@ void __cdecl CmssPrint(const char *);
 void __cdecl CmssHex(unsigned long);
 
 static volatile unsigned long pending;
+static char stoppedId[256];
 
 static void result(const char *label, unsigned long rc)
 {
@@ -36,14 +38,25 @@ static void result(const char *label, unsigned long rc)
     CmssPrint("\n");
 }
 
-static int begins(const char *id, const char *prefix)
+static char upper(char c)
 {
-    while (*prefix) {
-        char c = *id++;
-        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
-        if (c != *prefix++) return 0;
+    return c >= 'a' && c <= 'z' ? (char)(c - 'a' + 'A') : c;
+}
+
+static int matches(const char *id, const char *pattern, int exact)
+{
+    while (*pattern) {
+        if (upper(*id++) != upper(*pattern++)) return 0;
     }
-    return 1;
+    return !exact || !*id;
+}
+
+static unsigned long readId(DEVNODE node, char *id, unsigned long size)
+{
+    unsigned long rc = CmssId(node, id, size, 0);
+
+    id[size - 1] = 0;
+    return rc;
 }
 
 /* The fixture has one matching child at each level. Reject an ambiguous
@@ -57,11 +70,13 @@ static unsigned long selectChild(DEVNODE parent, const char *prefix, DEVNODE *se
     *selected = 0;
     rc = CmssChild(&node, parent, 0);
     while (rc == CR_SUCCESS) {
-        rc = CmssId(node, id, sizeof(id), 0);
+        rc = readId(node, id, sizeof(id));
         if (rc != CR_SUCCESS) return rc;
-        id[sizeof(id) - 1] = 0;
-        if (begins(id, prefix)) {
-            if (*selected) return CR_NO_SUCH_DEVNODE;
+        if (matches(id, prefix, 0)) {
+            if (*selected) {
+                CmssPrint("CMSS: ambiguous child match\n");
+                return CR_NO_SUCH_DEVNODE;
+            }
             *selected = node;
         }
         rc = CmssSibling(&node, node, 0);
@@ -70,10 +85,9 @@ static unsigned long selectChild(DEVNODE parent, const char *prefix, DEVNODE *se
     return rc;
 }
 
-static unsigned long showStatus(const char *label, DEVNODE node, unsigned long *status)
+static unsigned long showStatus(const char *label, DEVNODE node, unsigned long *status, unsigned long *problem)
 {
-    unsigned long problem;
-    unsigned long rc = CmssStatus(status, &problem, node, 0);
+    unsigned long rc = CmssStatus(status, problem, node, 0);
 
     CmssPrint(label);
     CmssHex(rc);
@@ -81,18 +95,28 @@ static unsigned long showStatus(const char *label, DEVNODE node, unsigned long *
         CmssPrint(" flags ");
         CmssHex(*status);
         CmssPrint(" problem ");
-        CmssHex(problem);
+        CmssHex(*problem);
     }
     CmssPrint("\n");
     return rc;
 }
 
+static void verdict(int stop, int pass)
+{
+    if (stop) CmssPrint(pass ? "CMSS: stop PASS\n" : "CMSS: stop FAIL\n");
+    else CmssPrint(pass ? "CMSS: start PASS\n" : "CMSS: start FAIL\n");
+}
+
 static void __cdecl runPhase(unsigned long code)
 {
     DEVNODE controller, hub, keyboard;
-    unsigned long rc, status;
-    char id[256];
+    unsigned long rc, status, problem;
+    char id[sizeof(stoppedId)], afterId[sizeof(stoppedId)];
+    unsigned int i;
+    int stop = code == CMSS_STOP;
+    int pass = 0;
 
+    if (stop) stoppedId[0] = 0;
     rc = CmssLocate(&controller, "PCI\\VEN_1B36&DEV_000D\\BUS_00&DEV_05&FUNC_00", 0);
     result("CMSS: locate controller ", rc);
     if (rc != CR_SUCCESS) goto done;
@@ -102,17 +126,16 @@ static void __cdecl runPhase(unsigned long code)
     rc = selectChild(hub, "USB\\VID_0627&PID_0001\\", &keyboard);
     result("CMSS: select keyboard ", rc);
     if (rc != CR_SUCCESS) goto done;
-    rc = CmssId(keyboard, id, sizeof(id), 0);
+    rc = readId(keyboard, id, sizeof(id));
     result("CMSS: get keyboard ID ", rc);
     if (rc != CR_SUCCESS) goto done;
-    id[sizeof(id) - 1] = 0;
     CmssPrint("CMSS: target ");
     CmssPrint(id);
     CmssPrint("\n");
 
-    rc = showStatus("CMSS: before ", keyboard, &status);
+    rc = showStatus("CMSS: before ", keyboard, &status, &problem);
     if (rc != CR_SUCCESS) goto done;
-    if (code == CMSS_STOP) {
+    if (stop) {
         if (!(status & DN_STARTED)) {
             CmssPrint("CMSS: target already stopped\n");
             goto done;
@@ -125,13 +148,38 @@ static void __cdecl runPhase(unsigned long code)
             CmssPrint("CMSS: target already started\n");
             goto done;
         }
+        if (!stoppedId[0] || !matches(id, stoppedId, 1)) {
+            CmssPrint("CMSS: target does not match a successful stop\n");
+            goto done;
+        }
         CmssPrint("CMSS: enable begin\n");
         rc = CmssEnable(keyboard, 0);
         result("CMSS: enable ", rc);
     }
-    if (rc == CR_SUCCESS) showStatus("CMSS: after ", keyboard, &status);
+    if (rc != CR_SUCCESS) goto done;
+    rc = showStatus("CMSS: after ", keyboard, &status, &problem);
+    if (rc != CR_SUCCESS) goto done;
+    if (stop ? ((status & DN_STARTED) || problem != CM_PROB_DISABLED)
+             : !(status & DN_STARTED)) goto done;
+
+    rc = readId(keyboard, afterId, sizeof(afterId));
+    result("CMSS: get after ID ", rc);
+    if (rc != CR_SUCCESS) goto done;
+    if (!matches(id, afterId, 1)) {
+        CmssPrint("CMSS: target ID changed during operation\n");
+        goto done;
+    }
+
+    /* Keep only the ID across appy callbacks. CONFIGMG owns the handle. */
+    if (stop) {
+        for (i = 0; id[i]; ++i) stoppedId[i] = id[i];
+        stoppedId[i] = 0;
+    }
+    pass = 1;
 
 done:
+    if (!stop) stoppedId[0] = 0;
+    verdict(stop, pass);
     CmssExchange(&pending, 0);
 }
 
@@ -143,11 +191,17 @@ unsigned long __cdecl CmssControl(unsigned long code)
     if (code != CMSS_STOP && code != CMSS_START) return 50; /* ERROR_NOT_SUPPORTED */
     /* Exchange a single busy bit so a second caller cannot queue an opposite
      * phase before CONFIGMG finishes this callback. */
-    if (CmssExchange(&pending, 1)) return 170; /* ERROR_BUSY */
+    if (CmssExchange(&pending, 1)) {
+        CmssPrint("CMSS: request rejected while busy\n");
+        verdict(code == CMSS_STOP, 0);
+        return 170; /* ERROR_BUSY */
+    }
     CmssPrint(code == CMSS_STOP ? "CMSS: request stop\n" : "CMSS: request start\n");
     rc = CmssAtAppy(runPhase, code, 0);
     if (rc == CR_SUCCESS) return 0;
     result("CMSS: schedule failed ", rc);
+    stoppedId[0] = 0;
+    verdict(code == CMSS_STOP, 0);
     CmssExchange(&pending, 0);
     return 31; /* ERROR_GEN_FAILURE */
 }

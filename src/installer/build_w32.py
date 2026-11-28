@@ -3,8 +3,8 @@ Watcom 2 builds, on a Windows host, by the rules of src/mk/gui.mk (design
 record 0023: the run time of rt/, no library of Open Watcom's), and copies
 the guest-round files that need no compile into the same folder: the run
 time (both word sizes), the Win32 programs HOSTCTL.EXE, LOADTEST.EXE,
-GATETEST.EXE, STRMTEST.EXE, AVSTEST.EXE, KITCHK.EXE, WPADET.EXE, WAVETEST.EXE and WDMWAVE.DLL, the
-Win16 program
+GATETEST.EXE, STRMTEST.EXE, AVSTEST.EXE, KITCHK.EXE, WPADET.EXE, WAVETEST.EXE and WDMWAVE.DLL, the QA
+client CMSS.EXE, the Win16 program
 W16CHECK.EXE, and, through installer/build_gui.py, the Win16 programs of
 build/WIN3 and the Win32 programs of build/NT3.
 

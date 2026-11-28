@@ -22,5 +22,6 @@ int PASCAL WinMain(HINSTANCE app, HINSTANCE previous, LPSTR args, int show)
     if (device == INVALID_HANDLE_VALUE) return 3;
     ok = DeviceIoControl(device, code, NULL, 0, NULL, 0, &got, NULL);
     CloseHandle(device);
+    /* The debug console records the result of the appy callback. */
     return ok ? 0 : 4;
 }

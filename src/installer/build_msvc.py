@@ -1247,8 +1247,8 @@ class Build:
 
     def group_vmm(self):
         """WINWDM.386, the W1xx.386 targets, build/fsdiag/WINWDM.386, the test
-        images build/kitload/WINWDM.386 and build/pldrprobe/WINWDM.386 and the SDK's
-        winwdm-vmm.lib (src/mk/v95.mk, src/mk/w3x.mk)."""
+        images build/kitload/WINWDM.386, build/pldrprobe/WINWDM.386 and WKCMSS.VXD,
+        and the SDK's winwdm-vmm.lib (src/mk/v95.mk, src/mk/w3x.mk)."""
         self.vmm_tools()
         for top in (self.obj, self.logs):
             for sub in ('fsdiag', 'host', 'kitload', 'pldrprobe', 'cmtrace'):
