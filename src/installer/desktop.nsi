@@ -336,7 +336,7 @@ Section /o "NDIS layer (optional)" SecNdis
     ${AndIf} ${AtLeastBuild} 2222
     Goto ndis51_vxd
   ${ElseIfNot} ${IsWin95}
-    MessageBox MB_OK|MB_ICONINFORMATION "This version of Windows has an NDIS 5 of its own. The NDIS layer was not installed. WDM is installed." /SD IDOK
+    MessageBox MB_OK|MB_ICONINFORMATION "The NDIS layer was not installed. WDM is installed." /SD IDOK
     Goto ndis_done
   ${EndIf}
   ClearErrors
