@@ -84,11 +84,13 @@ build/wkn51_test build/wkn51route_test: qa/wkn51_test.c qa/wkn51_host.h qa/wkn51
 	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWK51_TEST qa/wkn51_test.c ndis/ndis51.c -o $@
 
 # The native 98 Second Edition and Me supplement, built by ndis51vxd.
-NDIS51_9X_IMAGES = build/N51/WKN51.VXD build/N51/WKN51L.SYS build/N51/WKN51M.SYS build/N51/WKN51R.SYS
+NDIS51_9X_IMAGES = build/N51/WKN51.VXD build/N51/WKN50F.SYS build/N51/WKN51L.SYS build/N51/WKN51M.SYS build/N51/WKN51R.SYS
 MSVC_IMAGES += $(NDIS51_9X_IMAGES)
 imports: $(NDIS51_9X_IMAGES)
 
-CHECK_TESTS += build/wkn51vxd_test build/wkn51lib_test build/wkn51lib_safe_test
+CHECK_TESTS += build/wkn50fe_test build/wkn51vxd_test build/wkn51lib_test build/wkn51lib_safe_test
+build/wkn50fe_test: qa/wkn50fe_test.c ndis/wkn50fe.c qa/wkn50fe_host.h qa/wkndis_host/ntddk.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -DWK50_TEST -Iqa $(filter %.c,$^) -o $@
 
 # Both native library builds use the production source over host NDIS fakes.
 WKN51_LIB_TEST_SOURCES = qa/wkn51lib_test.c ndis/wkn51.c ndis/ndis51.c

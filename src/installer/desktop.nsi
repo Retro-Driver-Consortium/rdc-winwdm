@@ -360,8 +360,10 @@ Section /o "NDIS layer (optional)" SecNdis
   ${ElseIf} ${IsWinME}
     Goto ndis51_vxd
   ${ElseIf} ${IsWin98}
-    ; The SE VxD requires NdisMRegisterDevice, absent on First Edition.
-    StrCmp $LevelSystem "WIN98SE" ndis51_vxd ndis_unavailable
+    StrCmp $LevelSystem "WIN98SE" ndis51_vxd
+    StrCmp $NdisValue "0x500" 0 ndis_unavailable
+    StrCpy $0 $NdisStates 1
+    StrCmp $0 "O" ndis51_vxd ndis_unavailable
   ${ElseIfNot} ${IsWin95}
     ; Draft wording for the maintainers.
     MessageBox MB_OK|MB_ICONINFORMATION "The NDIS layer was not installed." /SD IDOK
@@ -495,14 +497,19 @@ Section /o "NDIS layer (optional)" SecNdis
     SetOverwrite try
     File "../build/N51/WKN51.VXD"
     IfErrors ndis_failed
-    File "../build/N51/WKN51L.SYS"
-    IfErrors ndis_failed
-    File "../build/N51/WKN51M.SYS"
-    IfErrors ndis_failed
-    File "../build/N51/WKN51R.SYS"
-    IfErrors ndis_failed
-    File "../build/HOSTCTL.EXE"
-    IfErrors ndis_failed
+    ${If} $LevelSystem == "WIN98"
+      File "../build/N51/WKN50F.SYS"
+      IfErrors ndis_failed
+    ${Else}
+      File "../build/N51/WKN51L.SYS"
+      IfErrors ndis_failed
+      File "../build/N51/WKN51M.SYS"
+      IfErrors ndis_failed
+      File "../build/N51/WKN51R.SYS"
+      IfErrors ndis_failed
+      File "../build/HOSTCTL.EXE"
+      IfErrors ndis_failed
+    ${EndIf}
     File "../build/N51/detect/WKD*.SYS"
     IfErrors ndis_failed
     WriteRegStr HKLM "${N51VXD}" "StaticVxD" "$SYSDIR\WKN51\WKN51.VXD"
@@ -772,6 +779,7 @@ Function NdisCleanup
     DeleteRegKey /ifempty HKLM "${N51VXD}"
     ndis51_clean_files:
     Delete "$SYSDIR\WKN51\WKN51.VXD"
+    Delete "$SYSDIR\WKN51\WKN50F.SYS"
     Delete "$SYSDIR\WKN51\WKN51L.SYS"
     Delete "$SYSDIR\WKN51\WKN51M.SYS"
     Delete "$SYSDIR\WKN51\WKN51R.SYS"
@@ -1154,6 +1162,12 @@ Function RefreshNdisAvailability
 FunctionEnd
 
 Function ApplyLevelComponents
+!ifdef WITH_NDIS
+  ${If} $LevelSystem == "WIN98"
+  ${AndIf} $NdisValue != 0x500
+    !insertmacro UnselectSection ${SecNdis}
+  ${EndIf}
+!endif
   !insertmacro UnselectSection ${SecWdm120}
   ${If} $NativeWdm != ""
   ${AndIf} $Target != $NativeWdm
@@ -1508,6 +1522,7 @@ Section "Uninstall"
   ${EndIf}
   ${If} $Ndis51VxdWritten == "1"
     Delete /REBOOTOK "$SYSDIR\WKN51\WKN51.VXD"
+    Delete /REBOOTOK "$SYSDIR\WKN51\WKN50F.SYS"
     Delete /REBOOTOK "$SYSDIR\WKN51\WKN51L.SYS"
     Delete /REBOOTOK "$SYSDIR\WKN51\WKN51M.SYS"
     Delete /REBOOTOK "$SYSDIR\WKN51\WKN51R.SYS"

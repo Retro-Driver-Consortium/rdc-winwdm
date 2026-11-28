@@ -388,13 +388,16 @@ def check_installers(t, fail):
     if re.search(r"Rename\s+/REBOOTOK", section):
         fail("desktop.nsi: a Rename with /REBOOTOK may replace a host")
     native = nsi_block(section, "ndis51_vxd:", "ndis_failed:")
-    if packed(native) != {"WKN51.VXD", "WKN51L.SYS", "WKN51M.SYS", "WKN51R.SYS", "HOSTCTL.EXE", "WKD*.SYS"}:
+    if packed(native) != {"WKN51.VXD", "WKN50F.SYS", "WKN51L.SYS", "WKN51M.SYS", "WKN51R.SYS", "HOSTCTL.EXE", "WKD*.SYS"}:
         fail("desktop.nsi: the native NDIS layer payload is incomplete")
     if not has(section, "${ElseIf}", "${IsWinME}", "Goto", "ndis51_vxd"):
         fail("desktop.nsi: Me does not select the native layer")
     win98 = nsi_block(section, "${ElseIf} ${IsWin98}", "${ElseIfNot}")
-    if not has(win98, "StrCmp", "$LevelSystem", '"WIN98SE"', "ndis51_vxd", "ndis_unavailable"):
-        fail("desktop.nsi: the Second Edition provider must be kept off First Edition")
+    if not has(win98, "StrCmp", "$LevelSystem", '"WIN98SE"', "ndis51_vxd",
+               "StrCmp", "$NdisValue", '"0x500"', "0", "ndis_unavailable",
+               "StrCpy", "$0", "$NdisStates", "1",
+               "StrCmp", "$0", '"O"', "ndis51_vxd", "ndis_unavailable"):
+        fail("desktop.nsi: First Edition must use its reading gate")
     gate = nsi_block(native, "ndis51_vxd:", "ndis51_copy:")
     path = r'"$SYSDIR\WKN51\WKN51.VXD"'
     if not has(gate, "ClearErrors", "ReadRegDWORD", "$1", "HKLM", '"${ARP}"', '"Ndis51Vxd"',
@@ -418,6 +421,11 @@ def check_installers(t, fail):
     copies = nsi_block(native, "ndis51_copy:", "ndis51_registered:")
     if packed(copies) != packed(native) or packed(gate):
         fail("desktop.nsi: the ownership mark must precede all native copies")
+    fe = nsi_block(copies, '${If} $LevelSystem == "WIN98"', "${Else}")
+    se = nsi_block(copies, "${Else}", "${EndIf}")
+    if packed(fe) != {"WKN50F.SYS"} or packed(se) != {
+            "WKN51L.SYS", "WKN51M.SYS", "WKN51R.SYS", "HOSTCTL.EXE"}:
+        fail("desktop.nsi: each edition must copy only its own NDIS library and tools")
     if not has(copies, "SetOutPath", r'"$SYSDIR\WKN51"', "IfErrors", "ndis_failed"):
         fail("desktop.nsi: the native output folder error must stop setup")
     if not has(copies, 'File', '"../build/N51/detect/WKD*.SYS"', 'IfErrors', 'ndis_failed',
@@ -577,8 +585,19 @@ ALTERED = (
     ("a stale host-service mark not taken back", "nsi", 'DeleteRegValue HKLM "${ARP}" "HostService"', ''),
     ("the made service not recorded", "nsi", 'StrCpy $HostMade "1"', 'StrCpy $HostMade "0"'),
     ("the Me library omitted", "nsi", '    File "../build/N51/WKN51M.SYS"\r\n', ""),
-    ("the SE provider can be installed on First Edition", "nsi", 'StrCmp $LevelSystem "WIN98SE" ndis51_vxd ndis_unavailable', "Goto ndis51_vxd"),
-    ("the 9x adoption tool omitted", "nsi", '    File "../build/HOSTCTL.EXE"\r\n    IfErrors ndis_failed\r\n', ""),
+    ("the First Edition reading gate is bypassed", "nsi",
+     'StrCmp $0 "O" ndis51_vxd ndis_unavailable', "Goto ndis51_vxd"),
+    ("the First Edition library is omitted", "nsi", '      File "../build/N51/WKN50F.SYS"\r\n', ""),
+    ("the First Edition library is installed on SE and Me", "nsi",
+     '    ${If} $LevelSystem == "WIN98"\r\n      File "../build/N51/WKN50F.SYS"',
+     '    ${If} $LevelSystem == "WIN98SE"\r\n      File "../build/N51/WKN50F.SYS"'),
+    ("the First Edition payload installs at the native default", "nsi",
+     'StrCmp $NdisValue "0x500" 0 ndis_unavailable', ""),
+    ("the First Edition library is left at rollback", "nsi",
+     '    Delete "$SYSDIR\\WKN51\\WKN50F.SYS"\r\n', ""),
+    ("the First Edition library is left at removal", "nsi",
+     '    Delete /REBOOTOK "$SYSDIR\\WKN51\\WKN50F.SYS"\r\n', ""),
+    ("the 9x adoption tool omitted", "nsi", '      File "../build/HOSTCTL.EXE"\r\n      IfErrors ndis_failed\r\n', ""),
     ("the adopted service's version is skipped", "nsi",
      "          Call WriteRoutedNdisVersion\r\n", ""),
     ("the Net instance's version is set during Setup", "nsi",
@@ -598,7 +617,7 @@ ALTERED = (
      '  ndis51_copy:\r\n    WriteRegDWORD HKLM "${ARP}" "Ndis51Vxd" 1\r\n'
      '    IfErrors ndis_unavailable\r\n    StrCpy $Ndis51VxdWritten "1"'),
     ("a native copy error is ignored", "nsi",
-     '    File "../build/N51/WKN51L.SYS"\r\n    IfErrors ndis_failed',
+     '      File "../build/N51/WKN51L.SYS"\r\n      IfErrors ndis_failed',
      '    File "../build/N51/WKN51L.SYS"'),
     ("rollback drops the native mark while the folder remains", "nsi",
      '    IfFileExists "$SYSDIR\\WKN51\\." ndis51_clean_done\r\n', ""),

@@ -732,3 +732,67 @@ failures reproduced on the same branch base at `7d7ad85a`.
 The live packet size on 98 SE and Me and two services using the same
 Windows 2000 stub filename remain guest readings (record 0044,
 section 5).
+
+## 21. Windows 98 First Edition supplement reading
+
+Build `ndis51vxd wkwltestfe w32` with
+`src/installer/build_msvc.py`. The fixture is
+`ndisfe/WKWLTEST.SYS`, with `src/qa/wkwltest/wkwltest.inf` and
+`WKWLCANC.EXE`. Use an overlay of the stock Windows 98 retail
+`w98fe-base.img` and save the debug console and network capture.
+No guest reading has been made for the supplement yet. Use a single
+adapter. The fixture uses one fixed control-device and link name, so
+a second adapter's registration would collide. Control registration
+is the last step that can make fixture initialization return failure.
+
+1. Confirm the shipping Setup rejects `/S /NDIS /NDISLEVEL=5.0`
+   on First Edition. For the reading build alone, set `NDIS98FE`
+   to `offered` in a scratch copy of `levels.json`, regenerate
+   the Setup policy and build the NDIS Desktop installer. First run
+   `/S /NDIS` alone on a clean overlay and require the native default
+   with no FE supplement installed. Then install with
+   `/S /NDIS /NDISLEVEL=5.0` and verify the owned static VxD
+   registration points to `SYSTEM\WKN51\WKN51.VXD`, and the folder holds
+   `WKN50F.SYS` and the detectors.
+2. Reboot and check the debug console for selection of `WKN50F.SYS`
+   and successful publication of `ndis.sys`. Attach QEMU's USB
+   Ethernet fixture (0525:A4A2) to PIIX3 UHCI. Install the test INF
+   and the First Edition SYS through Have Disk. Set AutoJoin to 5
+   (wkwl-open). Restart if Windows requests it.
+3. Require `FE supplement version 00050000`, `registered 00000000`,
+   `FE control registration 00000000` and successful USB start and
+   adapter initialization. The fixture imports the supplement and
+   uses native NDIS for its major-5, minor-0 registration. Run
+   `WKWLCANC /fe` and require exit 0 and the fixture's CREATE and
+   CLOSE markers (00h and 02h). Leave all controls closed for removal.
+4. Renew DHCP on the fixture adapter and capture traffic on that
+   interface. Require the DHCP exchange and an exchange of data
+   packets in both directions, for example request and response
+   to a reachable peer. Unplug the USB device during traffic.
+   Require traffic to stop, the fixture to halt and log successful
+   control deregistration, and `WKWLCANC /fe` to fail opening the old
+   link. Reattach and require successful initialization, control open
+   and close, and traffic again.
+5. Test unload separately on a disposable overlay. Build a scratch
+   copy of the fixture that omits its halt-time control deregistration.
+   With a debugger, pause `WKWLCANC /fe` before its CloseHandle call,
+   unplug, and require halt while the control handle is still open.
+   Resume the probe and require cleanup and close. Then remove the
+   fixture and observe provider unload cleanup after any native unload
+   callback. Require the link and device to disappear and the driver's dispatch
+   and unload slots to be restored before unload returns. Reinstall and
+   verify the control name can be registered again.
+6. Check one refused import. In a scratch copy of the FE fixture, make
+   DriverEntry log the address of `NdisMRemoveMiniport` and return
+   `STATUS_UNSUCCESSFUL` before calling NDIS. Add
+   `NdisMRemoveMiniport@4` to the FE import library if the DDK library
+   does not supply it. Verify the PE imports `ndis.sys!NdisMRemoveMiniport`
+   and attempt to load the fixture on its own overlay. Require failed
+   binding before DriverEntry, with no address log, adapter or control
+   device. The ordinary fixture must load on the same system.
+7. Remove the fixture from Network settings, uninstall the test kit
+   and restart. Require the owned VxD registration and FE files to be
+   gone and the native networking configuration to be intact.
+
+Record the fixture, provider and Setup hashes and the relevant log
+lines for task 6.10-R before changing the shipping Setup gate.

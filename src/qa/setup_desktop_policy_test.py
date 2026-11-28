@@ -365,7 +365,7 @@ def on_windows(makensis):
         # Retain the HWNDs of the real labels in the scratch build.
         for anchor, handle in (
             ('"$NativeText"\n  Pop $0', "$TestNativeLabel"),
-            ('  Pop $0\n  ${If} $NdisReason', "$TestWdmReason"),
+            ('  Pop $0\n  ${If} $LevelSystem == "WIN98"', "$TestWdmReason"),
             ('    Pop $0\n  ${EndIf}\n  StrCpy $NdisRouteTarget', "$TestNdisReason"),
         ):
             if levels.count(anchor) != 1:
@@ -463,8 +463,8 @@ def on_windows(makensis):
                               "Other greyed WDM levels differ from the native level.")
                 ndis_note = "pending NDIS 5.1 completion."
                 if system == "WIN98":
-                    ndis_note = ("NDIS 4.1 is the default. 5.0: pending a First Edition provider. "
-                                 "5.1 is unavailable.")
+                    ndis_note = ("NDIS 4.1 is the default. 5.0: excludes drivers using 13 missing imports, "
+                                 "pending guest readings.")
                 if system == "WIN2000":
                     wdm_reason = ("Other greyed WDM levels differ from the native level. Warning: "
                                   "WDM 1.20 supplies limited functions for drivers that use the supplement.")
@@ -518,6 +518,30 @@ def on_windows(makensis):
             if route.exists() or page[0] != states or "Use HOSTCTL ndis51 version" not in page[-1]:
                 raise RuntimeError(f"{system}: wrong post-install NDIS 5.1 instructions")
         print(f"DESKTOP Setup NDIS51 gate: {len(flip_cases)} switch cases and three page cases passed")
+
+        # With the FE reading gate opened, only the 5.0 explicit opt-in
+        # selects the addon. The untouched default still uses native NDIS.
+        policy["gates"]["NDIS51"][0] = "greyed"
+        policy["gates"]["NDIS98FE"][0] = "offered"
+        generated = gen_levels.render(policy)[INSTALLER / "setup_level_data.nsh"]
+        (scratch / "setup_level_data.nsh").write_text("\n".join(generated) + "\n", encoding="ascii")
+        subprocess.run([makensis, "/V2", "plan.nsi"], cwd=scratch, env=environment, check=True)
+        output = scratch / "plan.txt"
+        fe_cases = (
+            ("", 0, "1.00||0x100||0|0|0|0"),
+            ("/NDIS", 0, "1.00||0x100||0|0|0|0"),
+            ("/NDIS /NDISLEVEL=5.0", 0, "1.00|5.0|0x100|0x500|1|1|0|0"),
+            ("/NDIS /NDISLEVEL=5.1", 2, None),
+            ("/NDIS51=0007 /NDISLEVEL=5.0", 2, None),
+        )
+        for switches, status, expected in fe_cases:
+            output.unlink(missing_ok=True)
+            args = [str(scratch / "plan.exe"), "/S", "/TESTOS=WIN98", *switches.split()]
+            run = subprocess.run(args, cwd=scratch, env=environment, timeout=15)
+            result = output.read_text(encoding="ascii") if output.is_file() else None
+            if (run.returncode, result) != (status, expected):
+                raise RuntimeError(f"First Edition {switches}: wrong offered level result: {result}")
+        print(f"DESKTOP Setup First Edition gate: {len(fe_cases)} switch cases passed")
 
 
 def main():

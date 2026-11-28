@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with it and with each of its questions, questions 460 to 473 (the gathered "Open questions" in `docs/roadmap.md`, including question 473 from `fragments/xp98-n51/docs/roadmap.md`), decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick (`AGENTS.md`, "How work is done"). Of its code, the binder (`src/kernel/pebind.c`) is written and host-tested; the 2000 stub is written and host-tested (`docs/testing/ndis-host.md`, section 11); the 98 and Me table is built and host-tested (section 3.3.1 and testing record `ndis-host.md`, section 13). Question 474 adds opt-in reporting and routing. The routed changes have host coverage and await the guest readings in section 5.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with it and with each of its questions, questions 460 to 473 (the gathered "Open questions" in `docs/roadmap.md`, including question 473 from `fragments/xp98-n51/docs/roadmap.md`), decided by the recommended option under the maintainers' standing instruction and recorded as delegated, not as the maintainers' pick (`AGENTS.md`, "How work is done"). Of its code, the binder (`src/kernel/pebind.c`) is written and host-tested; the 2000 stub is written and host-tested (`docs/testing/ndis-host.md`, section 11); the 98 and Me table is built and host-tested (section 3.3.1 and testing record `ndis-host.md`, section 13). Question 474 adds opt-in reporting and routing. The routed changes have host coverage and await the guest readings in section 5. Question 475 records the maintainer-directed First Edition supplement and its separate guest gate. An independent review agreed with the supplement design, with the follow-up findings addressed in this record and its implementation.
 
 **Roadmap:** task 6.10 (release 1). The maintainers widened NDIS 5.1 to Windows 98 first edition and second edition, Me and 2000, beside those systems' own NDIS, by a thin layer rather than a full host (maintainers). This widens the scope `AGENTS.md` gives for these systems ("Windows 98 first edition and later carry WDM of their own and are not in the scope") for NDIS 5.1 alone; WDM 1.20 on the same systems is the work of design record 0039 (proposed, on its own branch).
 
@@ -13,7 +13,7 @@ Windows 98 second edition, Me and 2000 carry NDIS 5.0, and Windows 98 first edit
 ## 2. What it rests on
 
 - **The systems' names**, read from their own files on the installation media, not on a running system; each file, its cabinet, its SHA-256 and the method are in `docs/testing/ndis-51-catalogs.md`, and the lists are tracked under `scripts/imports/systems/`. Windows 2000's `NDIS.SYS`, `NTOSKRNL.EXE`, `HAL.DLL` (the uniprocessor one) and `USBD.SYS` from the RTM, SP1, SP3 and SP4 media, read from their PE export directories: `NDIS.SYS` 310 names on RTM and SP1, 312 on SP3 and SP4, the two added being `NdisGetVersion` and `NdisGetRoutineAddress`; `MmGetSystemRoutineAddress` exported by all four kernels. Windows 98's and Me's `NDIS.VXD` and `NTKERN.VXD` are LE VxDs with no export directory: the names each gives an NT-format image are inferred from the one run of name strings in each file, as record 0030 inferred Windows 95's (its section 3.7): `NDIS.VXD` 261 names on 98 first edition, 277 on second edition, 272 on Me; `NTKERN.VXD`'s run, 394 to 415 names, mixes `ntoskrnl.exe` and `hal.dll` names and C run-time helpers, and is followed in the file by the strings `ntoskrnl.exe`, `hal.dll` and `ntpnp.sys`. None of the three `NDIS.VXD` runs has any of the 22 names 5.1 adds (`docs/testing/wdm-120-ndis51-gap.md`, section 5), and no `NTKERN.VXD` run has `MmGetSystemRoutineAddress`.
-- **Windows 98 first edition's NDIS:** its run lacks 16 names the second edition's has (among them `NdisMRegisterDevice`, `NdisCompletePnPEvent`, `NdisMInitializeScatterGatherDma` and the reader-writer lock), and has `NdisMGetDeviceProperty`; Microsoft's overview of NDIS versions calls it NDIS 4.1, and second edition and Me NDIS 5.0 (not a held source; cited as the reason this record does not take first edition as 5.0). Offline inspection of its `NDIS.VXD` shows that major 5, minor 0 characteristics of at least `60h` bytes pass the version and length checks. The live registration result is still open (`docs/testing/ndis-host.md`, section 15).
+- **Windows 98 First Edition's NDIS:** native 4.1. The registration array lacks the 16 names listed in the catalog record, and a single QEMU reading accepted a 5.0 characteristics block of `60h` bytes (`docs/testing/ndis-host.md`, section 15).
 - **How 98 and Me bind an NT-format image's imports:** the Windows 98 DDK's `inc/win98/VXDLDR.H` (SHA-256 `a7ffaa5304b40c0ca180883b5127297d0450f6bc355a1138400df96614d38072`) declares the VxD loader's PE services, among them `_PELDR_AddExportTable (PHPEEXPORTTABLE pht, PSTR pszModuleName, ULONG cExportedFunctions, ULONG cExportedNames, ULONG ulOrdinalBase, PVOID *pExportNameList, PUSHORT pExportOrdinals, PVOID *pExportAddrs, PHLIST phetl)`, `_PELDR_GetModuleHandle (PSTR)`, `_PELDR_GetProcAddress (HPEMODULE, PVOID pFuncName, PHLIST phetl)` and `_PELDR_RemoveExportTable`, the error `PELDR_ERR_EXPORT_DUPLICATE`, and the load flag `PELDR_LOADFLAG_KEEP_INIT` "For NDIS 4.0 compatibility". A scan of the three systems' `NDIS.VXD` and `NTKERN.VXD` for `int 20h` followed by a dword of the VxD loader's device (0027h), by the service order of that header, finds in each `NDIS.VXD` one call of `_PELDR_AddExportTable`, one of `_PELDR_GetProcAddress` and one of `_PELDR_GetModuleHandle`, and in each `NTKERN.VXD` four of `_PELDR_AddExportTable`, one of `_PELDR_LoadModule2` and four of `_PELDR_RemoveExportTable`; the scan reads bytes, not the images' fixups, and is single. So `NDIS.VXD` registers its names as an export table of the PE loader and `NTKERN.VXD` loads images and registers its own tables, which is inferred to mean that an NDIS miniport's `NDIS.SYS` imports resolve through the loader's tables; how the loader orders two tables of one module name is not read.
 - **Design record 0043**: the 5.1 names and their behaviour in the host; their pure parts (`src/ndis/ndis51.c`) are shared here, but nothing that rests on the host's own packets, pools or timers (section 3.2's table).
 - **Design record 0039** (proposed): on 98 and Me a static VxD adds missing `ntoskrnl.exe` names by `_PELDR_AddExportTable`, each checked absent first; on 2000 a loader stub over the binder of section 3.4. The two records share the binder, and the mechanism on 98 and Me (section 3.3).
@@ -30,7 +30,7 @@ Windows 98 second edition, Me and 2000 carry NDIS 5.0, and Windows 98 first edit
 | (c) the full host | `WKNDIS.SYS` and a translator, as on Windows 95 | the most of 5.1 | WINWDM is not on these systems, and the maintainers asked for a thin layer |
 | (d) the miniport's import table changed to name the layer | a copy of the vendor's image patched | simple | patches a binary not this project's own (`AGENTS.md`, "Third-party material and provenance"): not allowed |
 
-**Recommended (question 460): (a) on Windows 98 second edition and Me, (b) on Windows 2000, and Windows 98 first edition not served until it is read (question 472)**, with a gate on (a): task 6.10-R first had to show that 98 second edition accepts a second `ndis.sys` export table and binds an import from it. The QEMU startup probe met that gate (`docs/testing/ndis-host.md`, section 12). The layer uses the separate static loader described in section 3.3.1, and the production table and miniport import were read on both systems (testing record section 14).
+**Recommended (question 460): (a) on Windows 98 second edition and Me, (b) on Windows 2000**. First Edition uses the gated supplement in section 3.3.2 (question 475). The gate on (a) required task 6.10-R to show that 98 second edition accepts a second `ndis.sys` export table and binds an import from it. The QEMU startup probe met that gate (`docs/testing/ndis-host.md`, section 12). The layer uses the separate static loader described in section 3.3.1, and the production table and miniport import were read on both systems (testing record section 14).
 
 ### 3.2 What each name is on each system
 
@@ -267,11 +267,11 @@ and cancellation through the adopted path on all three systems.
 
 ### 3.3 Windows 98 and Me: the names added to `ndis.sys`
 
-- **Windows 98 first edition** (question 472): not served by this record's first cut, and kept visible as task 6.10-R. Its NDIS is 4.1 (section 2). Offline inspection shows that a 5.0 characteristics block of at least `60h` bytes passes the version and length checks, and a single QEMU reading returned success for that call (`docs/testing/ndis-host.md`, section 15). The VxD requires a native import of `NdisMRegisterDevice` before it publishes the layer (section 3.3.1). First Edition lacks that export. What first edition needs beyond what this record gives second edition and Me: (1) the registration: if task 6.10-R reads that its `NDIS.VXD` refuses major 5, a 5.0 or 5.1 miniport registers there only as NDIS 4.0, so first edition needs a stub, as on 2000, that registers the miniport's connectionless 5.0 handlers as NDIS 4.0 characteristics (the Windows 2000 DDK's `NDIS40_MINIPORT_CHARACTERISTICS`, whose fields 5.0's extend by connection-oriented handlers only) and gives its 5.1 handlers what section 3.4 gives them; (2) the 16 names second edition has and first edition has not (`docs/testing/ndis-51-catalogs.md`, section 3), of which a 5.0 miniport may import `NdisMRegisterDevice`, `NdisMDeregisterDevice`, `NdisMInitializeScatterGatherDma`, `NdisMRemoveMiniport`, `NdisBufferLength` and the reader-writer lock, each to be supplied or refused by the same table as section 3.2's; (3) the reading of task 6.10-R on first edition: native major-5 registration passed; the provider and a representative 5.0 miniport's imports still need to be read. This record is changed then, before any first-edition code.
+- **Windows 98 First Edition:** see section 3.3.2 and question 475.
 - **The parts:** `WKN51L.SYS`, a PE kernel library of the NT image format exporting section 3.2's names and importing only names common to Windows 98 Second Edition and Me, and `WKN51.VXD`, a separate static instance of the table loader of design record 0039. Its table entry names `ndis.sys`, `WKN51L.SYS`, the library's initializer and section 3.2's names. The Me build of the library, `WKN51M.SYS`, also imports `NdisQueryBufferSafe`; its import list is held to Me. The VxD picks that build only when a native detector binds that export.
 - **The window:** see section 3.3.1.
 - **The table:** the VxD loads the library by the lifecycle contract of record 0039, section 3.5 (`_PELDR_LoadModuleEx` with `PELDR_LOADFLAG_KEEP_INIT`, then the entry's initializer called), so that the library's own imports are bound by the system's loader against the system's tables; takes each export's address by `_PELDR_GetProcAddress` on the library's handle; and keeps only the names the system lacks, found as record 0039, section 3.6, finds its own: a detector image importing the name from `ndis.sys` is loaded by `_PELDR_LoadModule`, and a load that fails to bind it means the name is absent. Record 0039's probe readings on 98 first and second edition and Me (single emulator readings of that lane) showed why: `_PELDR_GetModuleHandle` answers no handle for `ntoskrnl.exe`, `hal.dll` or `ndis.sys` at either point read, so a lookup by handle cannot show absence; `_PELDR_AddExportTable` takes a table under a module that already has one, a duplicate name included, and the table registered last wins, so a name the system has would be shadowed; an image importing the added names binds to them and calls them, and after `_PELDR_RemoveExportTable` the system's names bind again at their old addresses. Where a detector cannot be loaded, nothing is added: the layer is not set up, logged, and the system is as it was (question 461). It then calls `_PELDR_AddExportTable` with the module name `ndis.sys`, the kept names in ascending order, ordinals 0 to n-1 from base 1, their addresses, and a NULL list; the arrays and the strings are in the VxD's locked data, kept for the life of the system. A failure (`PELDR_ERR_EXPORT_DUPLICATE` among others) is handled by record 0039's rollback (its section 3.5): the tables already registered are taken out by `_PELDR_RemoveExportTable`, the library freed by `_PELDR_FreeModule` unless a removal failed, when the library is kept so that no registered address points at freed code, and the failure logged; the VxD's initialization still succeeds, so that a failure of the layer never stops the system's start.
-- **Registration:** the system's. A 5.1 registration is refused by `NDIS.VXD`, and a miniport that registers 5.0 on refusal runs as a 5.0 miniport with 5.1's names; one that does not is not served; on 98 first edition a miniport registering only major 5 may not be served at all (section 2).
+- **Registration:** the system's. A 5.1 registration is refused by `NDIS.VXD`, and a miniport that registers 5.0 on refusal runs as a 5.0 miniport with 5.1's names; one that does not is not served.
 
 #### 3.3.1 Startup order on Windows 98 Second Edition and Me
 
@@ -305,6 +305,77 @@ path when present, so an interrupted copy can also be removed. The
 system's usual miniport installation suffices for this path. HOSTCTL's
 service adoption applies to the Windows 2000 stubs.
 
+#### 3.3.2 Windows 98 First Edition supplement
+
+The same late static loader selects `WKN50F.SYS` when the native
+`NdisMRegisterMiniport` and `NdisIMRegisterDevice` detectors bind and
+the native `NdisMRegisterDevice` and `NdisQueryBufferSafe` detectors
+answer absent. Unknown answers stop setup of the table. Detect each
+candidate export before publishing, using the same rollback as the
+Second Edition table. Log the native export whose detector failed or whose presence or
+absence declines the table. Refuse the table if the native deregistration
+entry is present, since it cannot consume the supplement's handles.
+Use ordinal base 1000h for the supplement, above the native array's
+ordinals 1 through 261. The First Edition table supplies `NdisBufferLength`
+(the buffer MDL byte count), `NdisGetVersion` (00050000h to callers of the
+supplement), and the control-device register and deregister pair.
+Native NDIS takes the unchanged 5.0 registration and owns adapters and
+traffic.
+
+The other 13 names in the Second Edition delta remain unresolved:
+`NdisInitializeReadWriteLock`, `NdisAcquireReadWriteLock`,
+`NdisReleaseReadWriteLock`, `NdisSetProtocolFilter`,
+`NdisCoAssignInstanceName`, `NdisGetReceivedPacket`,
+`NdisCompletePnPEvent`, `NdisIMAssociateMiniport`,
+`NdisMInitializeScatterGatherDma`, `NdisReEnumerateProtocolBindings`,
+`NdisMPromoteMiniport`, `NdisMSetMiniportSecondary` and
+`NdisMRemoveMiniport`. These require native synchronization, DMA,
+binding or adapter semantics outside this connectionless subset.
+First Edition supports only miniports that import none of these names.
+A driver that imports any of them fails to bind. The First Edition
+table has no routed adoption, 5.1 exports or 5.1 registration.
+
+Control registration runs at PASSIVE_LEVEL after the miniport's native
+registration, such as from MiniportInitialize. A call from DriverEntry
+before NdisMRegisterMiniport is unsupported. Refuse a driver object
+without a native CREATE entry. The retail registration writes that slot
+(see the catalog record, section 6).
+The First Edition wrapper points at its driver object
+in its first word, as read in the catalog record. The DDK has no public
+wrapper-to-driver accessor. Use that one field so that the provider
+can make a standalone named network device and symbolic link through
+First Edition NTKERN's `IoCreateDevice` and `IoCreateSymbolicLink`.
+The native intermediate-driver pair expects a different handle, and
+its deregistration leaves the symbolic link to its caller. Use no
+native NDIS dispatch layout or miniport block fields.
+
+For a driver's control devices, preserve its native dispatch entries
+and use the supplied dispatch table only for the provider's own device
+objects. Leave power and Plug and Play entries to native NDIS. Serialize
+registration and deregistration, and protect dispatch lookup at
+DISPATCH_LEVEL. If link creation fails, restore the native entries
+when the last control device is removed and delete the device. Clear
+the initializing flag after publishing all dispatch state and making
+the link. As in the NDIS DDK contract, close control handles and drain
+their requests before deregistering, including on driver-entry failure or unload. Dispatch relies on the I/O
+manager's live device object for native forwarding and on the caller's
+drain before control deregistration. Remove the link then the device,
+restoring dispatch and the unload entry when the driver's last control
+device goes away. Install a control cleanup unload entry while controls
+remain, including when the saved entry is NULL. Call the saved routine
+when present with dispatch still installed so native
+teardown can deregister its controls. Refuse new registrations while
+unloading. After the native routine returns, remove any surviving links
+and devices and restore the saved entries before returning. Retry link
+removal during unload if explicit deregistration previously failed.
+Unload always removes the device and the hooks, even if a link deletion
+fails. The drain requirement applies to all control dispatch callbacks.
+
+Setup uses the existing owned static-loader registration and rollback
+with an edition-specific payload. Keep the 5.0 choice greyed until
+task 6.10-R records startup, control open and close, 5.0 registration,
+traffic, unplug and cleanup using the First Edition fixture.
+
 ### 3.4 Windows 2000: the loader stub
 
 - **The part:** `WKN51.SYS`, a kernel driver of the NT image format that the system loads as the miniport's service, importing only names of 2000 RTM's `NDIS.SYS`, `NTOSKRNL.EXE` and `HAL.DLL`; and `WKN51U.SYS`, the same stub built with a resolver of `usbd.sys` too, so importing every name of 2000 RTM's `USBD.SYS` list besides. A miniport whose image imports `usbd.sys` is adopted under `WKN51U.SYS`, any other under `WKN51.SYS` (question 466), so a miniport that imports no USB service does not make `USBD.SYS` a dependency; for one that does, the system's loader loads `USBD.SYS`, which every 2000 install carries in `System32\Drivers` (its media's `I386\USBD.SY_`), as an export driver of the stub, and a stub whose `USBD.SYS` is not there is not loaded, the system logging it as for any image; that the loader loads it so is assumed, and read in task 6.10-R.
@@ -328,7 +399,7 @@ A pure unit, `src/kernel/pebind.c` with `pebind.h`, written once and host-tested
 
 ### 3.7 What cannot pass
 
-- **98 second edition and Me:** the shared supplement leaves native registration, `NdisGetPoolFromPacket` and miniport timer classification to NDIS. The routed path is described in section 3.2.1. **98 first edition:** not served (question 472).
+- **98 second edition and Me:** the shared supplement leaves native registration, `NdisGetPoolFromPacket` and miniport timer classification to NDIS. The routed path is described in section 3.2.1. **98 first edition:** native 5.0 registration with the gated supplement in section 3.3.2 (question 475).
 - **All routed hosts:** the stub gives an initial profile and follows AC/DC notifications where the system supplies them. The stub fails new sends given to a surprise-removed adapter. Section 3.2.1 describes the 9x halt fallback and its limits. Per-driver version reporting and the routed send boundary are in section 3.2.1.
 - **All:** the 802.11 OIDs reach the miniport from whatever asks the system's NDIS; the systems' own protocols ask none, and the supplicant's protocol asks them (record 0036). No WMI mapping of 5.1's 802.11 GUIDs is given.
 
@@ -359,7 +430,7 @@ failure. User steps and the persistent version setting are in
 
 ## 4. What changes, what stays
 
-New: the separate static `WKN51.VXD` reusing record 0039's table loader, `WKN51L.SYS`, `WKN51M.SYS`, `WKN51R.SYS` and 22 detectors (17 original, two gates, three additions) for 98 Second Edition and Me, and their optional desktop NDIS installation path (section 3.3.1); `WKN51.SYS` and `WKN51U.SYS` for 2000; import lists for the VxD and libraries; `src/kernel/pebind.c`; the catalogs under `scripts/imports/systems/` and the check's `# systems:` line; `docs/testing/ndis-51-catalogs.md`; the per-image companion generator; the adoption and version settings in `docs/using/ndis.md` for all three systems. Unchanged: every system file, the systems' NDIS, the vendor's images and INFs, `WKNDIS.SYS` and its translators.
+New: the separate static `WKN51.VXD` reusing record 0039's table loader, `WKN51L.SYS`, `WKN51M.SYS`, `WKN51R.SYS` and 22 detectors (17 original, two gates, three additions) for 98 Second Edition and Me, and their optional desktop NDIS installation path (section 3.3.1); WKN50F.SYS, its additional import detectors and First Edition Setup payload (section 3.3.2); `WKN51.SYS` and `WKN51U.SYS` for 2000; import lists for the VxD and libraries; `src/kernel/pebind.c`; the catalogs under `scripts/imports/systems/` and the check's `# systems:` line; `docs/testing/ndis-51-catalogs.md`; the per-image companion generator; the adoption and version settings in `docs/using/ndis.md` for all three systems. Unchanged: every system file, the systems' NDIS, the vendor's images and INFs, `WKNDIS.SYS` and its translators.
 
 The routed registration uses the fixture's own registration status
 output for guest readings. The stub logs registration refusals and
@@ -376,7 +447,8 @@ other load errors.
   normalization, and PE loader companion bindings for names and ordinals
   outside the fixture. Altered copies cover these decisions.
 - **Builds:** each image built with MSVC 6.0 (the VxD's assembly and link with the Windows 98 DDK's tools, recorded in `docs/build.md`), held to its list and its systems.
-- **Guest readings** (task 6.10-R): QEMU on 98 Second Edition met the export-table gate of section 3.1. On Second Edition and Me the production table registered and a 5.1 fixture bound and called `NdisGetVersion`, registered through its 5.0 fallback and exchanged DHCP traffic (`docs/testing/ndis-host.md`, sections 12 and 14). A single QEMU reading on First Edition passed native major-5 registration (section 15 of that record; question 472). On 2000 RTM, single QEMU readings passed miniport adoption and restart, traffic, AC power profile, orderly shutdown, surprise removal, and a common nonzero DPC routine for two miniport timers. The control passed with `WKN51U.SYS` supplying the fixture's import from Windows `USBD.SYS`. See [the Windows 2000 RTM guest reading](../testing/ndis-final-round-readings.md#windows-2000-rtm-loader-stub).
+- **First Edition host tests**: `src/qa/wkn50fe_test.c` exercises registration ordering, rollback, native dispatch forwarding, explicit deregistration and unload cleanup. `src/qa/wkn51vxd_test.c` exercises the First Edition detectors and the separate ordinal base. `src/qa/wkn51vxd_alter.py` verifies that altered copies fail.
+- **Guest readings** (task 6.10-R): QEMU on 98 Second Edition met the export-table gate of section 3.1. On Second Edition and Me the production table registered and a 5.1 fixture bound and called `NdisGetVersion`, registered through its 5.0 fallback and exchanged DHCP traffic (`docs/testing/ndis-host.md`, sections 12 and 14). A single QEMU reading on First Edition passed native major-5 registration (section 15 of that record). The gated provider still needs the fixture procedure in section 21 of that record (question 475). On 2000 RTM, single QEMU readings passed miniport adoption and restart, traffic, AC power profile, orderly shutdown, surprise removal, and a common nonzero DPC routine for two miniport timers. The control passed with `WKN51U.SYS` supplying the fixture's import from Windows `USBD.SYS`. See [the Windows 2000 RTM guest reading](../testing/ndis-final-round-readings.md#windows-2000-rtm-loader-stub).
 
 - **Routed guest readings owed:** on 98 SE and Me separately, record
   the fixture's `NdisPacketSize` results and verify nonzero sizes for
@@ -390,7 +462,7 @@ other load errors.
 
 ## 6. Questions
 
-Questions 460 to 473, each decided by its recommended option under the maintainers' standing instruction, delegated: an export table on 98 second edition and Me behind a gate, a loader stub on 2000 (460); no system name shadowed, the layer not set up where absence cannot be shown (461); cancel ids not kept on the systems' packets, the macro forms excluded and to be read in each image named supported (462); `NdisPacketSize` refused, and `NdisGetPoolFromPacket` on 98 and Me (463, partly superseded by 474 below); `NdisGetVersion` 5.0 on 98 and Me (464); `NdisGetRoutineAddress` over the layer's names on 98 and Me (465); a miniport adopted by its service's image path and a value naming its file, under the stub built with or without `usbd.sys` by its imports (466); the binder, the resolvers in record 0039's order, and the image freed after the kept unload (467); registration translated on 2000, an adapter entry from before the initialize, each handler the miniport gave admitted, its NULL slots kept NULL, and the traffic of a removing adapter answered by the stub in the form of each handler, and the PnP entry of the miniport's driver object wrapped for the surprise removal (468); `NdisGetVersion` 5.0 under the stub, the layer not implementing all of 5.1 (469); the system catalogs tracked and held by the import check (470); `NdisSetTimerEx` on 2000 by the miniport timers' DPC routine, refused on 98 and Me (471); 98 first edition not served until read (472); a separate late static VxD with native import detectors on 98 Second Edition and Me (473, the roadmap fragment cited above).
+Questions 460 to 473, each decided by its recommended option under the maintainers' standing instruction, delegated: an export table on 98 second edition and Me behind a gate, a loader stub on 2000 (460); no system name shadowed, the layer not set up where absence cannot be shown (461); cancel ids not kept on the systems' packets, the macro forms excluded and to be read in each image named supported (462); `NdisPacketSize` refused, and `NdisGetPoolFromPacket` on 98 and Me (463, partly superseded by 474 below); `NdisGetVersion` 5.0 on 98 and Me (464); `NdisGetRoutineAddress` over the layer's names on 98 and Me (465); a miniport adopted by its service's image path and a value naming its file, under the stub built with or without `usbd.sys` by its imports (466); the binder, the resolvers in record 0039's order, and the image freed after the kept unload (467); registration translated on 2000, an adapter entry from before the initialize, each handler the miniport gave admitted, its NULL slots kept NULL, and the traffic of a removing adapter answered by the stub in the form of each handler, and the PnP entry of the miniport's driver object wrapped for the surprise removal (468); `NdisGetVersion` 5.0 under the stub, the layer not implementing all of 5.1 (469); the system catalogs tracked and held by the import check (470); `NdisSetTimerEx` on 2000 by the miniport timers' DPC routine, refused on 98 and Me (471); 98 first edition held for a native registration reading (472), since passed and followed by the gated supplement (475); a separate late static VxD with native import detectors on 98 Second Edition and Me (473, the roadmap fragment cited above).
 
 Question 474 supersedes the earlier refusal of `NdisPacketSize` (463),
 the fixed 5.0 version of routed images (464 and 469), and the timer
@@ -399,10 +471,21 @@ refusal for routed 98 SE and Me (471). The 98 SE and Me refusal of
 restrictions and 5.0 default remain in effect. Section 3.2.1 gives the
 routing and the remaining guest readings.
 
+- **475: Which provider and control-device path does First Edition use?**
+  (a) A separately built First Edition table behind the existing static
+  loader, with native 5.0 miniport registration and NTKERN control-device
+  services; (b) route the miniport through a translating stub and emulate
+  control in that stub. **Recommended and selected: (a)**, under the
+  maintainer instruction for this work. Native registration already
+  passed, and First Edition's NTKERN exports the device and link
+  operations. Limiting the private dependency to the wrapper's first
+  word avoids using native adapter or intermediate-driver handle layouts.
+  The installer availability gate still requires the guest reading.
+
 ## 7. Open points
 
 - The 98 Second Edition and Me registration arrays and the production PE import binding have been read (testing records `ndis-51-catalogs.md`, section 5, and `ndis-host.md`, sections 12 and 14). The native miniport registered as 5.0 and exchanged DHCP traffic on both systems (testing record `ndis-host.md`, section 14).
-- First Edition's major-5 version and length checks were inspected offline and a native registration returned success on QEMU. The First Edition provider and its miniport imports remain open (`docs/testing/ndis-host.md`, section 15).
+- First Edition's major-5 version and length checks were inspected offline and a native registration returned success on QEMU. The First Edition provider and fixture still need the guest reading in section 3.3.2 (testing record `ndis-host.md`, section 21).
 - How the installer offers the adoption on 2000 is designed with task 7.4.
   Draft replacement for the Windows 2000 setup message's adoption
   instruction, for maintainer approval: "Install the miniport first, then
