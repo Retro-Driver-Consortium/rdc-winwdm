@@ -112,7 +112,7 @@ typedef union { LONGLONG Align; BYTE Bytes[CONTROL_BYTES]; } CONTROL_BUFFER;
 typedef struct {
     const char *Driver, *Path, *Output, *UnplugReady;
     ULONG Frames, Pin, Range, Yuy2Width, Yuy2Height;
-    BOOL Synthetic, Lifecycle, ExitActive, Camera;
+    BOOL Synthetic, Lifecycle, ExitActive, Camera, CameraMjpeg;
 } OPTIONS;
 typedef struct {
     HANDLE Filter, Pin;
@@ -506,7 +506,8 @@ static BOOL negotiate(const TRANSPORT *transport, HANDLE filter, const OPTIONS *
                 tryFormat(transport, filter, i, range) && (bitmap = videoBitmap(candidate)) != NULL) {
                 ULONG oneFixed, pixels = 0, oneExtent = videoExtent(candidate, bitmap, options, &oneFixed, &pixels);
                 if (oneExtent && (!options->Camera ||
-                    AvsPreferCameraFormat(bitmap->biCompression, pixels, bestCompression, bestPixels))) {
+                    AvsPreferCameraFormat(bitmap->biCompression, pixels, bestCompression, bestPixels,
+                                          options->CameraMjpeg))) {
                     *pin = i;
                     *extent = oneExtent;
                     *fixed = oneFixed;
@@ -932,6 +933,7 @@ static BOOL arguments(OPTIONS *options, int argc, char **argv)
         arg = argv[i];
         if (!stricmp(arg, "/synthetic")) options->Synthetic = TRUE;
         else if (!stricmp(arg, "/camera")) options->Camera = TRUE;
+        else if (!stricmp(arg, "/camera-mjpeg")) options->Camera = options->CameraMjpeg = TRUE;
         else if (!stricmp(arg, "/lifecycle")) options->Lifecycle = TRUE;
         else if (!stricmp(arg, "/exit-active")) options->ExitActive = TRUE;
         else {
@@ -969,7 +971,7 @@ int main(int argc, char **argv)
     options.Pin = options.Range = ~0UL;
     if (!arguments(&options, argc, argv)) {
         printf("Usage: AVSTEST [/driver NAME | /path LINK] [/pin N] [/format N] [/frames N]\n"
-               "               [/camera | /yuy2 WIDTH HEIGHT]\n"
+               "               [/camera | /camera-mjpeg | /yuy2 WIDTH HEIGHT]\n"
                "               [/out FILE] [/synthetic] [/lifecycle | /exit-active | /unplug-ready FILE]\n");
         return 2;
     }

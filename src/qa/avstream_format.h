@@ -18,9 +18,11 @@ static int AvsMatchesYuy2(unsigned long compression, long width, long height,
 }
 
 static int AvsPreferCameraFormat(unsigned long compression, unsigned long pixels,
-                                 unsigned long bestCompression, unsigned long bestPixels)
+                                 unsigned long bestCompression, unsigned long bestPixels,
+                                 int mjpegOnly)
 {
-    if (compression != AVS_FOURCC_YUY2 && compression != AVS_FOURCC_MJPG) return 0;
+    if (compression != AVS_FOURCC_MJPG &&
+        (mjpegOnly || compression != AVS_FOURCC_YUY2)) return 0;
     if (!bestPixels) return 1;
     if (compression != bestCompression) return compression == AVS_FOURCC_YUY2;
     return pixels < bestPixels;

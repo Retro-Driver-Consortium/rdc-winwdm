@@ -422,6 +422,39 @@ periodic iTD endpoint, maximum packet and multiplier fields, and virtual
 USB completion statuses and lengths. Compare these with the guest trace to
 locate the first missing step and measure whether the larger buffer helps.
 
+### NT 4.0 controller transfer-size limit
+
+In the single emulator run `avs-brio-nt40-4`, the physical Brio selected
+interface 1 alternate 11, endpoint 0x81, interval 1 and
+`wMaxPacketSize=0x13fc`. The selected pipe returned 3060 bytes per
+microframe. The host forwarded 128 packets and a buffer of 391,680 bytes
+with flags 0x05 (IN and ASAP, per the Windows 2000 DDK's `usbdi.h`).
+The controller immediately completed the URBs with
+`STATUS_INVALID_PARAMETER` (0xc000000d) and
+`USBD_STATUS_INVALID_PARAMETER` (0x80000300). The sampled completions
+recorded zero successful packets, zero packet errors counted by the
+controller, and a first packet status of `USBD_STATUS_NOT_ACCESSED`.
+QEMU's `usb-trace.log` records the alternate selection and no iTD events.
+
+The EHCI WDM device layer in rdc-usb-windows (`8a03ad33`,
+`src/wdm/ehci/usbdi.c:186,552-557`) takes one contiguous bounce buffer
+for the full isochronous URB. `BufSize` tops out at 0x40000 (262,144
+bytes). `StartReq` sets `USB_ERR_PARAM` when `BufClass(r->Len)` has no
+fitting class, before calling the core's `RdcuXferSubmit`. This accounts
+for the immediate rejection. In the pinned rdc-usb-core EHCI source
+(`0f6bc5bd`, `src/ehci/hcehci.c:1255,1858,1931`), the packet count
+limit is 128, packet capacity includes the high-speed multiplier, and
+the iTD encodes that multiplier. The F10-fixed controller image's
+SHA-256 matches the [X4 capture](hosted-nt-real-usb-audio.md).
+
+The `-5` readings use AVSTEST's `/camera-mjpeg` to request the smallest
+offered MJPEG format and keep the capture and lifecycle checks. With
+128 packet slots, the Brio must negotiate a pipe capacity of at most
+2048 bytes per microframe to fit this controller's buffer limit. For
+the advertised alternates, this is alternate 9 (1984 bytes) or lower.
+Read the selected alternate, submitted length and completion before
+judging whether the MJPEG trial avoided the limit.
+
 ## Evidence in each run folder
 
 - `result.json` gives the selected simulator profile, package hashes,
