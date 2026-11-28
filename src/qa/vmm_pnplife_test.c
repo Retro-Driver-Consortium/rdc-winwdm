@@ -68,6 +68,7 @@ typedef struct {
     unsigned long DevLoaderType[2], DeviceVxDsType[2];
     int PremarkRegistry, LoaderReadFails, DeviceVxDsReadFails, StatusReadFails;
     int DriverRefReadFails, DriverRefUnwritten, RegisterFails, NoNtDriver;
+    int EnumeratorRefused, WithholdStartEnum;
     unsigned Registrations, DriverRefReads;
 } DEVNODE_;
 
@@ -605,6 +606,7 @@ WK_CONFIGRET WkCmRegisterEnumerator(WK_DEVNODE devnode, WK_CMENUMHANDLER handler
 {
     (void)flags;
     ++registerEnumerators;
+    if (dn(devnode)->EnumeratorRefused) return WK_CR_FAILURE;
     dn(devnode)->Enumerator = handler;
     return WK_CR_SUCCESS;
 }
@@ -738,7 +740,7 @@ static WK_CONFIGRET config_(WK_DEVNODE devnode, unsigned long function, unsigned
     DEVNODE_ *d = dn(devnode);
     WK_CONFIGRET result = d->Handler(function, sub, devnode, d->Ref, 0);
     if (result == WK_CR_SUCCESS && function == WK_CONFIG_START && d->Enumerator &&
-        WkTree->CallAtAppyTime && !WkSchedInPass())
+        !d->WithholdStartEnum && WkTree->CallAtAppyTime && !WkSchedInPass())
         CHECK(d->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, devnode, 0) == WK_CR_SUCCESS);
     return result;
 }
@@ -1992,6 +1994,9 @@ static void publicationDuringRegistration(void)
     CHECK(WkPnpNewDevnode(publishingParent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
     CHECK(childOf(publishingParent) && fdoCount > 0);
     created = devnodeCount;
+    clockMs += 400;
+    drain();
+    CHECK(ext(publishingFdo)->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == 1);
     WkPnpInvalidateRelations(ext(publishingFdo)->Lower, BusRelations);
     drain();
     CHECK(devnodeCount == created && !appyCount);
@@ -2038,6 +2043,68 @@ static void publicationLateRelations(void)
     clockMs += 40;
     drain();
     CHECK(childOf(publishingParent) && reenumerations == enums + 1 && !appyCount);
+}
+
+static void publicationWithoutStartEnum(void)
+{
+    WK_DEVNODE parent = newDevnode("ROOT\\NO_START_ENUM", 0);
+    int fdosBefore = fdoCount, enums = reenumerations;
+    EXT *e;
+    dn(parent)->WithholdStartEnum = 1;
+    CHECK(WkPnpNewDevnode(parent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(config_(parent, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    e = ext(fdos[fdosBefore]);
+    CHECK(e->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == 0);
+    drain();
+    CHECK(!childOf(parent) && reenumerations == enums);
+    clockMs += 400;
+    queueNormalEnum = 1;
+    drain();
+    CHECK(e->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == 1);
+    CHECK(queuedEnum == parent && !childOf(parent) && reenumerations == enums + 1);
+    deliverQueuedEnum();
+    CHECK(childOf(parent));
+    clockMs += 1200;
+    drain();
+    CHECK(reenumerations == enums + 1);
+}
+
+static void publicationInlineAppy(void)
+{
+    int queries, enums;
+    queuePublication();
+    queries = ext(publishingFdo)->Counts[IRP_MN_QUERY_DEVICE_RELATIONS];
+    enums = reenumerations;
+    deliverAppy();
+    CHECK(childOf(publishingParent));
+    CHECK(ext(publishingFdo)->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == queries);
+    clockMs += 1200;
+    drain();
+    CHECK(reenumerations == enums + 1 && !appyCount);
+}
+
+static void publicationEnumeratorRefused(void)
+{
+    WK_DEVNODE parent = newDevnode("ROOT\\LEAF_PARENT", 0), leaf;
+    int fdosBefore, registers, enums;
+    CHECK(WkPnpNewDevnode(parent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(config_(parent, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    leaf = childOf(parent);
+    CHECK(leaf != 0);
+    if (!leaf) return;
+    fdosBefore = fdoCount;
+    registers = registerEnumerators;
+    enums = reenumerations;
+    dn(leaf)->EnumeratorRefused = 1;
+    CHECK(WkPnpNewDevnode(leaf, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(registerEnumerators == registers + 1 && !dn(leaf)->Enumerator);
+    CHECK(dn(leaf)->Registrations == 1 && dn(leaf)->Handler);
+    CHECK(config_(leaf, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    CHECK(fdoCount == fdosBefore + 1);
+    clockMs += 400;
+    drain();
+    CHECK(ext(fdos[fdosBefore])->Counts[IRP_MN_START_DEVICE] == 1);
+    CHECK(!childOf(leaf) && reenumerations == enums && !appyCount);
 }
 
 static void publicationSlowStart(void)
@@ -2163,8 +2230,11 @@ static void publicationAcceptedWithoutDelivery(void)
     enums = reenumerations;
     queueNormalEnum = 1;
     drain();
+    clockMs += 100;
+    drain();
+    CHECK(reenumerations == enums + 1);
     for (i = 0; i < 4; ++i) {
-        clockMs += 40;
+        clockMs += 1100;
         drain();
     }
     CHECK(!childOf(publishingParent) && reenumerations == enums + 3 && !appyCount);
@@ -3395,6 +3465,9 @@ int main(void)
 
     inChild(publicationDuringRegistration, "with CONFIGMG waiting for the child before registration returns");
     inChild(publicationLateRelations, "with BusRelations after driver registration returns");
+    inChild(publicationWithoutStartEnum, "with no post-start CONFIG_ENUMERATE");
+    inChild(publicationInlineAppy, "with enumeration delivered inline at appy time");
+    inChild(publicationEnumeratorRefused, "with enumerator registration refused for a leaf");
     inChild(publicationSlowStart, "with a start taking longer than 10 seconds");
     inChild(publicationStartTimeout, "with a start completing after the callback times out");
     inChild(publicationAfterReregistration, "with publication pending across re-registration");

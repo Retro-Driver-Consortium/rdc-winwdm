@@ -27,23 +27,36 @@ not establish that CONFIG_ENUMERATE was delivered.
 ## 2. Publication protocol
 
 On the CONFIGMG backend, register the enumerator before registering the
-driver. With image files available and outside a scheduler pass or native
+driver. Log an enumerator refusal and continue driver registration so a
+leaf stack can still start. CONFIGMG owns the enumerator for the native
+devnode lifetime. A new hosted lifetime attempts registration again.
+With image files available and outside a scheduler pass or native
 appy call, CONFIG_START waits up to 30 seconds for hosted startup and
-reports the result. Before files are available or where waiting would
-reenter the scheduler, defer startup as before. The in-process tree keeps
-its deferred start and immediate reenumeration from the PnP worker.
+reports the result. A timeout or failed hosted start returns CONFIGMG
+failure because the stack cannot serve as a started device. A start
+that completes after the timeout is stopped. If files are unavailable
+or waiting would reenter the scheduler, defer startup as before. The
+in-process tree keeps deferred start and immediate reenumeration from
+the PnP worker.
 
-CONFIG_ENUMERATE asks the PnP worker for BusRelations and publishes the
-resulting child devnodes inside the callback. Check the owner's native
+CONFIGMG may deliver CONFIG_ENUMERATE after START. The callback asks
+the PnP worker for BusRelations and publishes the resulting child
+devnodes. Check the owner's native
 handle and started state again after the wait. A callback that cannot
 wait can publish the children already discovered. The callback does
 not send a second reenumeration to publish its own results. Driver
 registration may still be active while the callback creates the children.
-A deferred start or later child-set change may request ordinary
-reenumeration through the existing appy slot. Retry within the existing
-three-attempt budget when children remain unpublished after a request,
-including when the service accepts the request. A separate callback can
-retire publication debt by creating the children before the retry.
+After synchronous START, allow 250 ms for the native callback. If no
+pull completes with all children published, the worker requests
+BusRelations and schedules ordinary reenumeration through the existing
+appy slot when a child devnode is still owed. Stop and removal cancel
+the pending discovery. An inline appy callback can publish children
+from the worker's answer without waiting on the worker again.
+
+A deferred start or later child-set change can use the same appy slot.
+Allow three ordinary requests, one second apart, while publication is
+owed, including when the service accepts a request. A separate
+callback can retire the debt by creating the children before the retry.
 Preserve the ordering of native removals and their refresh, and
 discard stale work on removal.
 
@@ -51,8 +64,11 @@ discard stale work on removal.
 
 Model CONFIGMG delivering enumeration after a successful start while
 driver registration waits for the child. Model ordinary reenumeration
-delivered after appy time, accepted requests without delivery, early and
-late children, and a stopped or removed owner or disappearing child.
+delivered after appy time or inline in the appy callback. Withhold the
+post-START callback to check fallback discovery and count ordinary
+requests when CONFIGMG accepts without delivery. Also cover enumerator
+refusal for a leaf, early and late children, and a stopped or removed
+owner or disappearing child.
 Read Windows 95 OSR2 with the default IDE CD-ROM and the shipping shim.
 Require the disk devnode, IOS attachment, drive letter, read and write
 compares, and pull and replug. Use the diagnostic image to check callback
