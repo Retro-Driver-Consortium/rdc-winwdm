@@ -31,6 +31,7 @@ There is no earlier release from this repository to compare with. The list is wh
 - **An optional NDIS 5 layer on Windows 95 and Windows NT 3.1 to 4.0.** `WKNDIS.SYS` hosts an NDIS 5 miniport, and a translator presents each adapter it drives to the system as an ordinary network adapter of the system's own NDIS version, so the system's protocols bind to it and the system's own NDIS drivers keep loading beside it. The translators are `WKNDIS95.SYS` on Windows 95 and `WKNDIS3.SYS` and `WKNDIS31.SYS` on NT (`docs/using/ndis.md`).
 - **The NDIS layer is an installer component.** Setup offers it on its components page, not selected by default; WDM is installed either way. `SETUP.EXE /S /NDIS` selects it on the Explorer systems. It cannot be added later: remove the kit and install it again with the box ticked (`docs/using/ndis.md`).
 - **A release to copy, not a disk.** The release holds a folder for each system (`NT3` and `DESKTOP`), and its Setup is run from the folder the kit was copied to; there is no installation disk or floppy image. The archive carries a `SHA256SUMS` listing of its files, made when the release is cut; it is not tracked in this repository (`README.md`, "Install"; `docs/roadmap.md`, question 2).
+- **Add/Remove Programs on Windows NT 4.0.** After installing with the Program Manager wizard, you can remove WINWDM through Control Panel's Add/Remove Programs or through the WINWDM group. See [Installation](install.md).
 - **The package is built from source.** The kernel images and the driver host are built with Microsoft's compiler and the DDKs, and the Win16 and Win32 programs no longer need Open Watcom's run-time library.
 
 ## Known limitations
@@ -47,6 +48,10 @@ See [Release 1 readings owed](../testing/release-1-readings.md) for the owed rea
 - **The NDIS layer is NDIS 5.0.** NDIS 5.1 is not implemented. NDIS 5 task offload, its Plug and Play and power OIDs, and WMI are not passed between the hosted miniport and the system; adapters stay at D0 and a miniport's wake-up capabilities are not offered. A stop and start of a device is seen by the system as a removal and a new arrival. The WPA and WPA2 supplicant planned with the NDIS layer is not in this release (`docs/using/ndis.md`).
 - **Large pings on Windows 95 OSR2.** With a hosted CDC-ECM adapter through `WKNDIS95.SYS`, one or more requests in a burst of 100 pings with 8000-byte payloads can time out before unplugging and reconnecting the adapter.
 - **WINUSB and hosted drivers together.** Installing, enabling or starting WINUSB while hosted drivers drive controllers can give a controller to both stacks. WINUSB's settings are honoured only when the host starts before WINUSB (`docs/using/wdmhost-keys.md`).
+
+### Windows 95 behaviour
+
+- **Normal APM suspend on Windows 95 retail and OSR2.** Windows can stall while entering normal system suspend under QEMU with an APM BIOS and emulated VGA, including on a system without WINWDM. See [issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md).
 
 ## Release 2
 

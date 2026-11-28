@@ -5,7 +5,7 @@ There is no installation disk: copy the folder for this computer, with
 everything in it, to the machine (from any medium, network share or archive),
 then run its SETUP.EXE there:
 
-  NT3\SETUP.EXE       Windows NT 3.x, Program Manager
+  NT3\SETUP.EXE       Windows NT 3.1 to 4.0, Program Manager
   DESKTOP\SETUP.EXE   Windows 95 / 98 or Windows NT 4.0, Explorer shell
 
 The Windows 3.1 and Windows for Workgroups 3.11 host and WIN3 installer
@@ -18,6 +18,8 @@ active target from the running driver. The default is 6.0.
 Use an administrator account on NT. Restart Windows 9x after Setup.
 Open Info or Uninstall in the WINWDM Program Manager group. On Explorer
 systems, use the Info desktop shortcut and Add/Remove Programs.
+On NT 4.0 with Program Manager, you can also remove WINWDM through
+Control Panel's Add/Remove Programs.
 
 The NT backend installs WINWDM.SYS. The enhanced-mode backend installs
 WINWDM.386. See README.md for implemented APIs and vendor driver coverage.
