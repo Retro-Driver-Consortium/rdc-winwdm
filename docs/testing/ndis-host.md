@@ -418,3 +418,30 @@ The 5.0 and 5.1 WKWLTEST fixtures built with MSVC 6.0 and passed
 `scripts/check-imports.py` (27 and 25 imports). The existing binder,
 NDIS 5.1 helpers, Windows 2000 stub, and shared VxD core and platform
 adapter passed their host tests (47, 1344, 350, 69 and 38 checks).
+
+## 13. Native NDIS supplement build and host checks
+
+The `ndis51vxd` build produced `WKN51.VXD`, `WKN51L.SYS`, and
+`WKN51M.SYS` with MSVC 6.0, NASM and JWlink. The native image check
+found 11 imports in each library. The common library was held to the
+Windows 98 Second Edition and Me catalogs, and the safe-buffer
+library to Me. The VxD was held to its 15-service allowlist. One
+generated list supplied the 17 candidate names and 19 detectors
+(two detectors select the native path and buffer mapper).
+
+The fake-loader test passed 494 checks. It read the native gate,
+the common and safe-buffer library choices, the sorted registration,
+the exclusion of a present name, and the routine lookup publication.
+It also covered unknown detectors, release and load failures, a
+missing export or publication callback, and failed registration. Its
+five altered copies were caught. The NDIS package tests caught four
+additional altered copies for the optional payload, edition gate,
+ownership mark and uninstallation guard. The Windows 2000 stub
+still passed its 350-check host test.
+
+The plain and NDIS-only desktop installers both compiled. The
+payload check matched all 153 and 184 file entries respectively.
+The NDIS-only installer includes the VxD, both libraries and the
+detectors. On the native path the installer registers the VxD
+after it writes the ownership mark. The Windows 2000 service
+adoption is still exercised by the package's HOSTCTL tests.
