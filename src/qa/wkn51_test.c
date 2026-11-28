@@ -148,7 +148,10 @@ static ULONG miniSend(PVOID c, WKN_PACKET *p, unsigned flags)
     if (testSending) {
         PVOID *extension;
         callback();
-        if (returnResources) return WK51_RESOURCES;
+        if (returnResources) {
+            if (cancelInSend) cancelSend(probeBinding, probeId);
+            return WK51_RESOURCES;
+        }
         CHECK(p != nativeSubmitted);
         extension = (PVOID *)((PUCHAR)p + p->Private.NdisPacketOobOffset + sizeof(WKN_PACKET_OOB));
         CHECK(extension[8] && extension[8] == getCancel(p));
@@ -590,10 +593,10 @@ static VOID cancellationCases(void)
     protocol[0] = prepareSend(bindingA, &native[0].Packet);
     CHECK(protocol[0]);
     setCancel(protocol[0], idX);
-    synchronousSend = returnResources = 1;
+    synchronousSend = returnResources = cancelInSend = 1;
     routeSend(&status, bindingA, protocol[0]);
     CHECK(status == WK51_RESOURCES);
-    returnResources = 0;
+    returnResources = cancelInSend = 0;
     setCancel(protocol[0], idY);
     routeSend(&status, bindingA, protocol[0]);
     CHECK(status == WK51_PENDING && probeCount == 6);

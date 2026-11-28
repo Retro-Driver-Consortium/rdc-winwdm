@@ -289,6 +289,7 @@ static VOID WK51_API routeSend(PULONG status, PVOID binding, WKN_PACKET *packet)
     for (s = routedSends; s && &s->Protocol.Packet != packet; s = s->Next) { }
     if (s && !s->Released && !s->NativeOwned && s->Binding == binding &&
         (s->State == PREPARED || s->State == QUEUED)) {
+        s->Cancelled = FALSE;
         s->CancelId = s->Protocol.Extension[8];
         s->State = QUEUED;
         s->NativeOwned = TRUE;
@@ -816,7 +817,7 @@ static VOID WK51_API cancelSend(PVOID binding, PVOID id)
         a = NULL;
         KeAcquireSpinLock(&lock, &old);
         for (s = routedSends; s; s = s->Next) {
-            if (s->Binding != binding || s->CancelId != id || s->Cancelled || s->State == COMPLETED) continue;
+            if (!s->NativeOwned || s->Binding != binding || s->CancelId != id || s->Cancelled || s->State == COMPLETED) continue;
             s->Cancelled = TRUE;
             if (s->State != MINIPORT_PENDING || !chars.CancelSendPacketsHandler) continue;
             a = find(s->Adapter, 1);

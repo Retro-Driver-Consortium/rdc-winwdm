@@ -63,6 +63,7 @@ ROUTE_ALTERED = (
     ("skip the bound native probe", "return WkN51NativeProbe(WK51_NATIVE_FIND, nativeLease, symbol);",
      "(void)symbol; return NULL;"),
     ("reject a single-send resource retry", "s->State == PREPARED || s->State == QUEUED", "s->State == PREPARED"),
+    ("carry an old cancellation into a resubmission", "s->Cancelled = FALSE;", "(void)s;"),
     ("drop the native ownership reference", "s->Refs += 2;", "s->Refs += 1;"),
     ("send an ineligible native packet", "if (s && s->State != QUEUED) *status = WK51_FAILURE;",
      "if (s && s->State != QUEUED) *status = WK51_OK;"),
