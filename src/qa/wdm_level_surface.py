@@ -931,6 +931,7 @@ def selftest():
         # kernel exports, including the failure when the kernel lacks the name.
         exports = t.root / "exports"
         full = "ntoskrnl.exe!ZwLoadDriver"
+        checks = 0
         for names, expected in ((["ZwLoadDriver"], "system"), ([], None)):
             for system in host_resolve.SYSTEMS:
                 _pe_exports(exports / system / "NTOSKRNL.EXE", names)
@@ -938,9 +939,12 @@ def selftest():
             where = host_resolve.resolve(exports, [full])
             for system in host_resolve.SYSTEMS:
                 assert where[system][full] == expected, (system, where[system])
+                checks += 1
         assert "ZwLoadDriver" not in host_names(opted=True)
+        checks += 1
         assert "ZwLoadDriver" in vmm_names()
-        print("ZwLoadDriver: 10 hosted import surface checks passed")
+        checks += 1
+        print("ZwLoadDriver: %d hosted import surface checks passed" % checks)
     finally:
         t.close()
     # The tree's own SHARED agrees with its build.

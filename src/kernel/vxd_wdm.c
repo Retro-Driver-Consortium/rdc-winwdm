@@ -565,8 +565,8 @@ static PVOID NTAPI mmGetSystemRoutineAddress(PUNICODE_STRING name)
     return address ? address : WkLoaderLookup("hal.dll", text);
 }
 
-/* Shared NT/VMM images can bind the import on VMM, where there is no NT
- * service loader (design record 0054). */
+/* WINWDM's loader binds shared NT/VMM images here even when Windows 95
+ * has NTKERN.VXD from the USB supplement (design record 0055). */
 static NTSTATUS NTAPI zwLoadDriver(PUNICODE_STRING serviceName)
 {
     (void)serviceName;

@@ -50,6 +50,8 @@ The host clears `OBJ_KERNEL_HANDLE` on a copy for `PsCreateSystemThread`, `ZwOpe
 
 ### Native driver loading from a hosted NT driver
 
+Draft wording for the maintainers.
+
 A driver hosted by WDMHOST.SYS on NT 3.1 to 4.0 can import
 `ntoskrnl.exe!ZwLoadDriver` by name. WDMHOST resolves the running kernel's
 export and binds the import to its address. Use the DDK declaration and the
@@ -57,7 +59,7 @@ NT kernel import library. Call at PASSIVE_LEVEL from a kernel system thread
 with the full Unicode registry path of the installed driver service.
 WINWDM.386 binds the same import for a shared image and returns
 STATUS_NOT_IMPLEMENTED if called.
-[Microsoft ZwLoadDriver contract](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-zwloaddriver)
+[Design record 0055](../design/0055-hosted-zwloaddriver.md) records the contract and ABI sources.
 
 ### PortCls on native NT
 
