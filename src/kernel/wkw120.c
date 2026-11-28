@@ -3,8 +3,8 @@
  * record 0039, sections 3.3 and 3.4; design record 0041, sections 3, 4.1,
  * 4.2, 4.6 and 4.7; design record 0042, section 4.9).
  *
- * One image for the four systems, its import set the common pairs of record
- * 0041, section 3. Its exports are jump thunks generated from native.csv
+ * One image for the four systems, its boot import set from record
+ * 0041, section 3.1. Its exports are jump thunks generated from native.csv
  * (build/W120/wkw120x.asm) over _W120Target, which WkW120Initialize fills
  * from the generated table (build/W120/wkw120tab.c): each name either a
  * form of this file (WkW120Forms) or a name looked up in the portable files'

@@ -1,5 +1,5 @@
 # wkw120.sys.allow: the imports of src/build/W120/WKW120.SYS, the WDM 1.20 export library (design record 0041, section 3; scripts/check-imports.py; the format in README.md here).
-# Generated from src/kernel/wkw120.common, the pairs all seven systems have.
+# The boot imports from src/kernel/wkw120.common (design record 0041, section 3.1).
 # Whether the systems it runs on export each name is not read by this check (README.md here).
 
 hal.dll!ExAcquireFastMutex
@@ -153,10 +153,6 @@ ntoskrnl.exe!IoStartTimer
 ntoskrnl.exe!IoStopTimer
 ntoskrnl.exe!IoUnregisterPlugPlayNotification
 ntoskrnl.exe!IoUnregisterShutdownNotification
-ntoskrnl.exe!IoWMIAllocateInstanceIds
-ntoskrnl.exe!IoWMIRegistrationControl
-ntoskrnl.exe!IoWMISuggestInstanceName
-ntoskrnl.exe!IoWMIWriteEvent
 ntoskrnl.exe!IoWriteErrorLogEntry
 ntoskrnl.exe!IofCallDriver
 ntoskrnl.exe!IofCompleteRequest

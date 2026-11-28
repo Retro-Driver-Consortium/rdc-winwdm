@@ -4,7 +4,7 @@ section 4.9).
 
 Reads docs/testing/wdm-120-surface/native.csv (the per-name native table:
 each exported name, its State on the four families, its Over names and its
-Tree) and src/kernel/wkw120.common (the common import set of 401 pairs), and
+Tree) and src/kernel/wkw120.common (401 catalog pairs), and
 writes, into build/W120/:
 
   wkw120x.asm     one jump thunk _W120X_<Name> per exported name, each
@@ -30,7 +30,7 @@ writes, into build/W120/:
                   complete
   wkw120-exports.txt  one exported name a line, the list the VxD's list
                   generator checks against
-  wkw120imp.asm   extern __imp__<Name> for every common pair and the table
+  wkw120imp.asm   extern __imp__<Name> for each boot import and the table
                   of { name string, module index, the import slot } the
                   98-family lookup reads each bound address from
   ntoskrnl.def, hal.def   import-library .def files, LIBRARY and EXPORTS the
@@ -45,7 +45,7 @@ In2000, and served on the 98 family by their approximation; they and the
 override names native.csv does not carry (present on 2000) are exported
 for the 2000 stub's override table, marked Override, the latter never in
 the VxD's 98-family list.
-Every Over name of an exported name must be in the common set.
+Every Over name of an exported name must be in the boot import set.
 
 The binding sets are checked as they are written: every name of every set
 exported, the default bindings kept unchanged by the option, no held name
@@ -85,6 +85,16 @@ STATES = ("State 98 FE", "State 98 SE", "State ME", "State 2000")
 SYSTEMS = ("98 FE", "98 SE", "ME", "2000")
 MODULES = ("ntoskrnl.exe", "hal.dll")
 SUPPLIED = ("exact", "partial")
+
+# NTKERN forwards these to WMIDRV.sys, which cannot bind at Device_Init.
+# Keep the catalog pairs for comparison and omit them from the boot image
+# (design record 0041, section 3.1). No supplied form calls them.
+BOOT_EXCLUDED = frozenset({
+    ("ntoskrnl.exe", "IoWMIAllocateInstanceIds"),
+    ("ntoskrnl.exe", "IoWMIRegistrationControl"),
+    ("ntoskrnl.exe", "IoWMISuggestInstanceName"),
+    ("ntoskrnl.exe", "IoWMIWriteEvent"),
+})
 
 # The approximation's file (design record 0042, section 4.6) and the level
 # name, which native.csv does not carry (section 4.2).
@@ -278,6 +288,7 @@ def write_file(path, text):
 
 
 def gen(rows, common, out):
+    common = [pair for pair in common if pair not in BOOT_EXCLUDED]
     common_set = set(common)
     # The names this step supplies: exact, partial or approximated on some
     # family, under ntoskrnl.exe or hal.dll, then the level name, then the
@@ -674,7 +685,21 @@ def selftest():
     if check_image(synthetic_image([]), exported) is None:
         return "an image with no export taken"
     with tempfile.TemporaryDirectory() as t:
-        gen(tracked, tracked_common, t)
+        _, count = gen(tracked, tracked_common, t)
+        if count != 397:
+            return "boot import set is %d pairs, wanted 397" % count
+        for module, expected in (("ntoskrnl", 360), ("hal", 37)):
+            with open(os.path.join(t, module + ".def"), encoding="ascii") as f:
+                names = f.read().splitlines()[2:]
+            if len(names) != expected:
+                return "%s boot import definition has %d names, wanted %d" % (module, len(names), expected)
+        for generated in ("ntoskrnl.def", "wkw120imp.asm"):
+            with open(os.path.join(t, generated), encoding="ascii") as f:
+                text = f.read()
+            for name in ("IoWMIAllocateInstanceIds", "IoWMIRegistrationControl",
+                         "IoWMISuggestInstanceName", "IoWMIWriteEvent"):
+                if name in text:
+                    return "%s includes %s, which cannot bind at boot" % (generated, name)
     return None
 
 
