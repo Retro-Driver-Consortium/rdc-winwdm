@@ -11,6 +11,13 @@ on port 1 of an emulated PIIX3 UHCI controller through usbredir. Each
 guest uses its own USB host controller and hub drivers. The rig
 uses private qcow2 overlays over read-only bases.
 
+Windows 2000 RTM passed every rig check in the single QEMU reading
+`avs-9x-w2k-12`, including the capture lifecycle and interface withdrawal.
+Windows 98 Second Edition and Me each captured eight changing frames
+in their fourteenth QEMU readings. Guest-side camera interface withdrawal
+on detach remains open on both, and Me's issuing-thread cancellation
+remains open.
+
 The guest rig generates a camera INF for the single emulated device ID
 and stages the unchanged tester-supplied image on a private disk. The
 base images, DOS boot floppies, camera image, and simulator remain local
@@ -465,7 +472,7 @@ Both runs ended with `FAIL waiting for DONE.TXT: timed out after 155s`.
 The traces bound the failing intervals but do not identify the faulting
 routine. Both read eight changing frames.
 
-## Sixteenth rig
+## Fifteenth rig
 
 The private provider disables its interfaces and retires outstanding
 reads with STATUS_DEVICE_REMOVED and zero bytes. It closes the file
@@ -487,8 +494,9 @@ post-detach SetupAPI scan is the guest check for withdrawal. Windows 98
 and Me issue final removal alone on physical unplug.
 [Windows remove IRP order](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/understanding-when-remove-irps-are-issued)
 
-The host fixture exercises both bindings with the pin closed and
-with a pending read. The native fixture covers surprise followed by
+The native filter and the private removal changes in this section have
+no guest reading recorded here. The host fixtures exercise both bindings
+with the pin closed and with a pending read. The native fixture covers surprise followed by
 final removal, cancellation that completes inline, and a cancelled
 read that the provider finishes during final removal. The native
 binding trace also brackets the minidriver's Remove callback.
@@ -538,8 +546,9 @@ eight changing frames to the UVC commit and requires a nonzero
 streaming alternate. It then tries cancellation, STOP and restart,
 pending close, and interface disappearance following device removal.
 The private 98-family mapping path is enabled for qualification by
-`WK_AVS_QEMU_MAP98=1`. Its user-mode streaming and mapping-failure
-readings are still owed. The default provider's limits are described in
+`WK_AVS_QEMU_MAP98=1`. The 98 Second Edition frame readings exercised
+this path from user mode. Its mapping-failure reading is still owed.
+The default provider's limits are described in
 [step 6](avstream-step-6.md#qualification-and-limits).
 
 `avstream_native_read.py selftest` checks the native INF variants,
