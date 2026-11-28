@@ -1430,7 +1430,7 @@ static int configuredApproximate(void)
     return configuredApproximateIn(HOST_KEY);
 }
 
-/* Draft wording for the maintainers (record 0040, 5.2; record 0042, 4.7). */
+/* Wording approval: roadmap question 566 (records 0040 and 0042). */
 static int wdm120(int argc, char **argv)
 {
     HKEY h;
@@ -1500,8 +1500,8 @@ static DWORD configuredWdmLevel(void)
 }
 
 /* HOSTCTL level NAME 1.0|1.05|1.10|1.20|auto: the WdmLevel value of a driver's
- * entry (design record 0006; the names and the wording are section 9's
- * drafts). It takes effect at the driver's next load. The host reports
+ * entry (design record 0006, section 9; wording approval in roadmap question
+ * 566). It takes effect at the driver's next load. The host reports
  * 1.10, or 1.20 with WdmApproximate; a higher value would not be honoured,
  * so it is not written. A
  * library a hosted image imports has an entry of its own by its file name

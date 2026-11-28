@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-The wording is a draft for the maintainers. DESKTOP and NT3 Setup select the fully supported default. Choose another offered level in Setup or change the maximum manually. See [install.md](install.md) for switches and design record 0006, section 13, for the design.
+Wording approval is recorded in roadmap question 566. DESKTOP and NT3 Setup select the fully supported default. Choose another offered level in Setup or change the maximum manually. See [install.md](install.md) for switches and design record 0006, section 13, for the design.
 
 ## What is reported by default
 

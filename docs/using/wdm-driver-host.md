@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Moved from README.md: the sections "WDM driver host on native NT" (with "WinMM programs: WDMWAVE.DLL" and "USB drivers through WINUSB") and "WDM driver images on Windows 95 and 98 (first stage)". The wording is unchanged; it is a draft for the maintainers.
+Moved from README.md: the sections "WDM driver host on native NT" (with "WinMM programs: WDMWAVE.DLL" and "USB drivers through WINUSB") and "WDM driver images on Windows 95 and 98 (first stage)". The wording is unchanged. Wording approval is recorded in roadmap question 566.
 
 ## WDM driver host on native NT
 

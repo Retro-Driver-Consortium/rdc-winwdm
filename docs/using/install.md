@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Moved from README.md, where it was the section "Install". The installation wording is a draft for the maintainers.
+Moved from README.md, where it was the section "Install". Wording approval is recorded in roadmap question 566.
 
 ## Install
 
@@ -47,13 +47,13 @@ The registration is demand-start. A driver without an unload entry can require a
 
 ## The approximate WDM 1.20 option on NT
 
-The wording of this section and of the option is a draft for the maintainers (design record 0040, section 5.2).
+Wording approval for this section and option is recorded in roadmap question 566 (design record 0040, section 5.2).
 
 Enable the approximate option on the NT3 Components page or the DESKTOP Reported levels page, then select WDM 1.20. Reserved mappings can fail and some other services are limited. DESKTOP writes the opt-in to the new WDMHOST service. NT3 stages it with the ceilings for HOSTCTL to apply when creating the service. Use `HOSTCTL wdm120 on` or `HOSTCTL wdm120 off` to change it later.
 
 ## The approximate WDM option on Windows 95
 
-The wording of this section and of the option is a draft for the maintainers (design record 0042, section 3.6).
+Wording approval for this section and option is recorded in roadmap question 566 (design record 0042, section 3.6).
 
 Enable approximate WDM on the **Reported levels** page to choose WDM 1.05, 1.10 or 1.20.
 
@@ -63,7 +63,7 @@ The option supplies three names that Windows 95 does not have as approximations:
 
 ## The approximate WDM option on Windows 98 and Me
 
-The wording of this section and of the option is a draft for the maintainers (design record 0042, section 4.7).
+Wording approval for this section and option is recorded in roadmap question 566 (design record 0042, section 4.7).
 
 DESKTOP greys out WDM 1.20 on Windows 98 First Edition, Second Edition and Me pending questions 502 and 503. The supplement details below describe the opt-in when offered.
 
@@ -75,7 +75,7 @@ Afterwards the choice is changed with the registry editor: set the REG_DWORD `Wd
 
 ## The approximate WDM option on Windows 2000
 
-The wording of this section and of the option is a draft for the maintainers (design record 0042, section 4.7; design record 0039, section 3.2; design record 0050, section 4).
+Wording approval for this section and option is recorded in roadmap question 566 (design record 0042, section 4.7; design record 0039, section 3.2; design record 0050, section 4).
 
 `DESKTOP\SETUP.EXE` offers **Report WDM 1.20 (approximate)** on Windows 2000 too, off by default, with a warning about limited functions. When selected, Setup places the WDM 1.20 supplement `WKW120.SYS` and its loader stubs `WKW120L.SYS`, `WKW120U.SYS` and `WKW120A.SYS` in `System32\Drivers`, never over a file of those names already there (such a file is left as found, and the option is not set), records that it placed them, the REG_DWORD `Wdm120Supplement` = 2, and the choice, `WdmApproximate` = 1, in the kit's own settings, `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit`.
 

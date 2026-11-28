@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-A draft for the maintainers: the wording is not approved. Where `WINWDM.386` looks for a library that a hosted WDM driver imports (a module other than `ntoskrnl.exe` and `hal.dll`, such as an export driver), for an installer that installs one, as rdc-usb-windows' installer would install the HID class stand-in. The design is design record 0020.
+Wording approval is recorded in roadmap question 566. Where `WINWDM.386` looks for a library that a hosted WDM driver imports (a module other than `ntoskrnl.exe` and `hal.dll`, such as an export driver), for an installer that installs one, as rdc-usb-windows' installer would install the HID class stand-in. The design is design record 0020.
 
 ## The folder
 

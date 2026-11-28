@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-The wording is a draft until the maintainers approve it (`AGENTS.md`: user-visible texts are the maintainers' wording). The experimental host and its `WIN3` installer return in release 2 (roadmap question 304 follow-up). This page describes the development build.
+Wording approval is recorded in roadmap question 566. The experimental host and its `WIN3` installer return in release 2 (roadmap question 304 follow-up). This page describes the development build.
 
 ## What it does
 

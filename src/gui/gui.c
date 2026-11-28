@@ -202,7 +202,7 @@ static void layout(HWND window,HDC dc,BOOL draw)
     } else if (page==PAGE_NDIS) {
         title="Choose components";
         line="WDM is always installed.";
-        /* The option's text is a draft for the maintainers (record 0040, 5.2). */
+        /* Option wording approval: roadmap question 566 (record 0040, 5.2). */
         detail=
 #ifdef WK_NDIS
 #ifdef WK_WPA
@@ -399,7 +399,7 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
             SendMessage(ndisBox,BM_SETCHECK,levels.network,0);
 #endif
 #ifdef _WIN32
-            /* Draft label, off by default; after the NDIS box, as the page shows them. */
+            /* Off by default; after the NDIS box, as the page shows them. */
             approximateBox=CreateWindow("BUTTON","Report WDM 1.20 (approximate)",
                 WS_CHILD|WS_TABSTOP|WS_GROUP|BS_AUTOCHECKBOX,
                 98,89,210,17,w,(HMENU)BOX_APPROXIMATE,app,NULL);

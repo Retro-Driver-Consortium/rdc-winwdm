@@ -51,7 +51,7 @@ BOOL WkService(const char *path, BOOL install)
     return ok;
 }
 
-/* Setup's choice, not the driver's service. Draft UI: record 0040, 5.2.
+/* Setup's choice, not the driver's service. UI: record 0040, 5.2. Wording approval: roadmap question 566.
  * Refuse an existing value, so rollback never removes someone else's value. */
 BOOL WkApproximateChoice(BOOL install)
 {
