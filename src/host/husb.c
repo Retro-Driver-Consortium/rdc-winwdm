@@ -23,6 +23,7 @@
  * author), version 3. */
 #include "host.h"
 #include "htree.h"
+#include "hiso.h"
 #ifdef _MSC_VER
 /* The Windows 2000 DDK has no usb.h; usbdi.h holds what it declares. */
 #include <usbdi.h>
@@ -159,6 +160,11 @@ typedef struct {
     UCHAR Speed;
     PUSB_CONFIGURATION_DESCRIPTOR Config;      /* the selected configuration (a copy) */
     WH_PDO *Pdo;
+    struct {
+        volatile LONG Submitting;
+        ULONG NextFrame;
+        UCHAR Interval;
+    } Iso[32];
 } WH_USBDEV;
 static WH_USBDEV *usbHosted[WH_USB_MAX];
 
@@ -273,6 +279,8 @@ static NTSTATUS fillInterface(WH_USBDEV *u, PUSBD_INTERFACE_INFORMATION info)
         pipe->EndpointAddress = e->bEndpointAddress;
         pipe->Interval = e->bInterval;
         pipe->PipeType = (USBD_PIPE_TYPE)(e->bmAttributes & 3);
+        u->Iso[WhIsoEndpoint(e->bEndpointAddress)].Interval =
+            pipe->PipeType == UsbdPipeTypeIsochronous ? e->bInterval : 0;
         pipe->PipeHandle = pipeHandle(u, e->bEndpointAddress);
         if (!pipe->MaximumTransferSize || pipe->MaximumTransferSize > UC_XFER_MAX) pipe->MaximumTransferSize = UC_XFER_MAX;
         ++n;
@@ -430,6 +438,7 @@ typedef struct {
     LONG Refs;                                         /* the completion, and the cancel routine */
     WORK_QUEUE_ITEM CancelWork;
     ULONG IsoCount;                                    /* isochronous: the packets below */
+    ULONG IsoStartFrame;
     UC_ISO_PACKET Iso[1];
 } WH_XFER;
 
@@ -468,7 +477,7 @@ static void UC_CALL xferDone(UC_XFER *x)
             if (!ok) ++errors;
         }
         t->ErrorCount = errors;
-        t->StartFrame = 0;
+        t->StartFrame = w->IsoStartFrame;
         if (in) t->TransferBufferLength = x->Status == 0 ? x->Actual : 0;
         urb->UrbHeader.Status = x->Status == 0 && errors < w->IsoCount ? USBD_STATUS_SUCCESS :
                                 x->Status ? usbdStatus(x->Status) : USBD_STATUS_ISOCH_REQUEST_FAILED;
@@ -494,6 +503,7 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
     struct _URB_BULK_OR_INTERRUPT_TRANSFER *t = &urb->UrbBulkOrInterruptTransfer;
     struct _URB_ISOCH_TRANSFER *iso = urb->UrbHeader.Function == URB_FUNCTION_ISOCH_TRANSFER ? &urb->UrbIsochronousTransfer : NULL;
     int ep = pipeEndpoint(iso ? iso->PipeHandle : t->PipeHandle), r;
+    unsigned int isoPipe = 0;
     PVOID data = iso ? urbBuffer(iso->TransferBuffer, iso->TransferBufferMDL) : urbBuffer(t->TransferBuffer, t->TransferBufferMDL);
     ULONG length = iso ? iso->TransferBufferLength : t->TransferBufferLength, n = iso ? iso->NumberOfPackets : 0, i;
     WH_XFER *w;
@@ -514,6 +524,19 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
         w->Iso[i].Actual = 0;
         w->Iso[i].Status = 0;
     }
+    if (n) {
+        isoPipe = WhIsoEndpoint((unsigned int)ep);
+        /* Submit order is the only timeline the v4 interface exposes.
+         * Take the position before calling SubmitIso, which can complete
+         * inline. Reserve refused submissions too so a loss leaves a gap. */
+        if (WK_XCHG(&u->Iso[isoPipe].Submitting, 1)) {
+            ExFreePool(w);
+            urb->UrbHeader.Status = usbdStatus(UC_ERR_BUSY);
+            return STATUS_DEVICE_BUSY;
+        }
+        w->IsoStartFrame = u->Iso[isoPipe].NextFrame;
+        u->Iso[isoPipe].NextFrame += WhIsoFrameSpan(u->Speed, u->Iso[isoPipe].Interval, n);
+    }
     w->X.Id = u->Id;
     w->X.Endpoint = (UCHAR)ep;
     w->X.Buf = data;
@@ -526,6 +549,7 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
     IoMarkIrpPending(irp);
     (void)IoSetCancelRoutine(irp, cancelXfer);
     if (irp->Cancel && IoSetCancelRoutine(irp, NULL)) {
+        if (n) WK_XCHG(&u->Iso[isoPipe].Submitting, 0);
         ExFreePool(w);
         urb->UrbHeader.Status = USBD_STATUS_CANCELED;
         irp->IoStatus.Status = STATUS_CANCELLED;
@@ -533,6 +557,7 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
         return STATUS_PENDING;
     }
     r = n ? usbIf->SubmitIso(&w->X, w->Iso, n) : usbIf->Submit(&w->X);
+    if (n) WK_XCHG(&u->Iso[isoPipe].Submitting, 0);
     if (r) {                                           /* not queued: Complete will not come */
         if (IoSetCancelRoutine(irp, NULL)) {
             ExFreePool(w);

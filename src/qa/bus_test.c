@@ -42,6 +42,7 @@
 #define IOCTL_WKBUS_FAILSTART 0x222010
 /* Input: the child's number and one of the following. */
 #define IOCTL_WKBUS_WATCH  0x222014
+#define IOCTL_WKBUS_CHILD_PDO 0x222018     /* internal control, returns a referenced PDO */
 #define WATCH_ON     0   /* open and register: close at a query, open and register again at
                             a cancellation, close and unregister at the completion */
 #define WATCH_VETO   1   /* the same, refusing every query */
@@ -1072,6 +1073,28 @@ static NTSTATUS ctlStatus(char *out, ULONG capacity, PULONG used)
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS ctlChildPdo(PIRP irp, ULONG n)
+{
+    PDEVICE_OBJECT pdo = NULL;
+    ULONG i;
+    if (n < 1 || n > MAX_CHILD) return STATUS_INVALID_PARAMETER;
+    lock();
+    for (i = 0; i < sizeof(gBus) / sizeof(gBus[0]) && !pdo; ++i) {
+        BUS_EXT *b;
+        if (!gBus[i]) continue;
+        b = gBus[i]->DeviceExtension;
+        if (b->Child[n] && !((CHILD_EXT *)b->Child[n]->DeviceExtension)->Missing) {
+            pdo = b->Child[n];
+            ObReferenceObject(pdo);
+        }
+    }
+    unlock();
+    if (!pdo) return STATUS_NO_SUCH_DEVICE;
+    *(PDEVICE_OBJECT *)irp->AssociatedIrp.SystemBuffer = pdo;
+    irp->IoStatus.Information = sizeof(pdo);
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS ctlDispatch(PIRP irp)
 {
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
@@ -1079,6 +1102,14 @@ static NTSTATUS ctlDispatch(PIRP irp)
     PDEVICE_OBJECT bus = NULL;
     ULONG i, code, n = 0;
     irp->IoStatus.Information = 0;
+    if (s->MajorFunction == IRP_MJ_INTERNAL_DEVICE_CONTROL) {
+        if (s->Parameters.DeviceIoControl.IoControlCode != IOCTL_WKBUS_CHILD_PDO ||
+            irp->RequestorMode != KernelMode) return complete(irp, STATUS_INVALID_DEVICE_REQUEST);
+        if (s->Parameters.DeviceIoControl.InputBufferLength != sizeof(ULONG) ||
+            s->Parameters.DeviceIoControl.OutputBufferLength != sizeof(PDEVICE_OBJECT))
+            return complete(irp, STATUS_INVALID_PARAMETER);
+        return complete(irp, ctlChildPdo(irp, *(PULONG)irp->AssociatedIrp.SystemBuffer));
+    }
     if (s->MajorFunction != IRP_MJ_DEVICE_CONTROL) return complete(irp, STATUS_SUCCESS);
     code = s->Parameters.DeviceIoControl.IoControlCode;
     if (code == IOCTL_WKBUS_STATUS) {
@@ -1195,7 +1226,7 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     DbgPrint("wkbus: AddDevice service %Z pdo %p id %S (%08x)\n", &driver->DriverExtension->ServiceKeyName, pdo, id,
              (ULONG)status);
     if (isService(driver, "wkfilt")) return attach(driver, pdo, TAG_FILT, sizeof(FDO_COMMON), id);
-    if (!isService(driver, "wkbus")) {
+    if (!isService(driver, "wkbus") && driver->DriverExtension->ServiceKeyName.Length) {
         DbgPrint("wkbus: AddDevice: not a service of this driver\n");
         return STATUS_NOT_SUPPORTED;
     }
@@ -1232,7 +1263,9 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; ++i) driver->MajorFunction[i] = dispatch;
     driver->DriverExtension->AddDevice = addDevice;
     driver->DriverUnload = unload;
-    if (isService(driver, "wkbus") && !gCtl) {
+    /* Windows 95 loads this test image by NTMPDriver with no NT service
+     * name. The filter role requires the explicit NT service wkfilt. */
+    if (!gCtl && (isService(driver, "wkbus") || !driver->DriverExtension->ServiceKeyName.Length)) {
         UNICODE_STRING name, link;
         PDEVICE_OBJECT ctl;
         NTSTATUS status;

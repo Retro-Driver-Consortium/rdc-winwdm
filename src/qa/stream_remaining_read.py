@@ -33,31 +33,30 @@ INPUTS = {
 
 NT_REMOVE = r'''
 set DRIVERS=%SystemRoot%\System32\Drivers
-if exist "%DRIVERS%\STREAM.SYS" goto failed
-copy /b A:\EXIST.REF "%DRIVERS%\STREAM.SYS" > nul
+echo Seed the library> A:\SETUP.TXT
+A:\STRMTEST.EXE /seed "%DRIVERS%\STREAM.SYS" A:\EXIST.REF >> A:\SETUP.TXT
 if errorlevel 1 goto failed
-fc /b "%DRIVERS%\STREAM.SYS" A:\STREAM.SYS > nul
-if errorlevel 2 goto failed
-if not errorlevel 1 goto failed
 echo PASS preseed differs from STREAM.SYS beside HOSTCTL> A:\STAGE.TXT
 A:\HOSTCTL.EXE install wkbus A:\WKBUS.SYS "PCI\VEN_1234&DEV_11E8" > A:\INST.TXT
 if errorlevel 1 goto failed
 A:\HOSTCTL.EXE install wkstrm A:\WKSTRM.SYS "WKBUS\CHILD2" >> A:\INST.TXT
 if errorlevel 1 goto failed
-fc /b "%DRIVERS%\STREAM.SYS" A:\EXIST.REF > nul
+A:\STRMTEST.EXE /installed "%DRIVERS%\STREAM.SYS" A:\EXIST.REF >> A:\SETUP.TXT
 if errorlevel 1 goto failed
 echo PASS HOSTCTL kept preseed byte for byte>> A:\STAGE.TXT
 A:\HOSTCTL.EXE start > A:\START.TXT
 if errorlevel 1 goto failed
 A:\HOSTCTL.EXE hold NUL 20 > nul
+set CLIENTRC=pass
 A:\STRMTEST.EXE /driver wkstrm remove > A:\CLIENT.TXT
-if errorlevel 1 goto failed
+if errorlevel 1 set CLIENTRC=fail
 A:\HOSTCTL.EXE hold NUL 10 > nul
 A:\HOSTCTL.EXE tree > A:\TREE.TXT
 A:\HOSTCTL.EXE log > A:\HOST.TXT
-fc /b "%DRIVERS%\STREAM.SYS" A:\EXIST.REF > nul
+A:\STRMTEST.EXE /installed "%DRIVERS%\STREAM.SYS" A:\EXIST.REF >> A:\SETUP.TXT
 if errorlevel 1 goto failed
 echo PASS STREAM.SYS still matches preseed after load>> A:\STAGE.TXT
+if "%CLIENTRC%"=="fail" goto failed
 '''
 NT_USB = r'''
 A:\USBINST.EXE /install /keepi8042 /nomon /nogroup > A:\USBINST.TXT
@@ -71,9 +70,11 @@ A:\HOSTCTL.EXE start > A:\START.TXT
 if errorlevel 1 goto failed
 A:\HOSTCTL.EXE hold NUL 20 > nul
 A:\HOSTCTL.EXE usb > A:\USB.TXT
+set CLIENTRC=pass
 A:\STRMTEST.EXE /driver uvcm2 camera > A:\CLIENT.TXT
-if errorlevel 1 goto failed
+if errorlevel 1 set CLIENTRC=fail
 A:\HOSTCTL.EXE log > A:\HOST.TXT
+if "%CLIENTRC%"=="fail" goto failed
 '''
 NT_END = r'''echo PASS> A:\STATUS.TXT
 goto done
@@ -115,8 +116,16 @@ def nt_remove_checks(run, size):
     }
 
 
-def osr2_checks(debug):
+def osr2_checks(debug, child):
+    child = re.escape(child)
     return {
+        "capture interface selected by the child 2 PDO": (
+            "WKSTRMC: PASS child 2 capture interface selected: status 00000000" in debug
+            and has(debug, rf"^WINWDM PnP: {child}: START_DEVICE 00000000$")
+        ),
+        "minidriver held all four reads before removal": (
+            "WKSTRMC: PASS minidriver held reads before bus withdrawal: status 00000000, 4 of 4 reads" in debug
+        ),
         "relative kernel pin opened and paused": all(
             f"WKSTRMC: PASS {step}: status 00000000" in debug for step in (
                 "relative pin opened for removal", "pin paused for removal",
@@ -128,8 +137,8 @@ def osr2_checks(debug):
             debug, r"^WKSTRMC: PASS reads completed STATUS_DEVICE_REMOVED with handles open: status c00002b6, 4 of 4 reads$"
         ),
         "surprise and final removal targeted child 2": has(
-            debug, r"^WINWDM PnP: (WKBUS\\CHILD2\\[^:\n]+): SURPRISE_REMOVAL 00000000$[\s\S]*"
-                   r"^WINWDM PnP: \1: REMOVE_DEVICE 00000000$",
+            debug, rf"^WINWDM PnP: {child}: SURPRISE_REMOVAL 00000000$[\s\S]*"
+                   rf"^WINWDM PnP: {child}: REMOVE_DEVICE 00000000$",
         ),
         "uninitialize had no faults": has(debug, NO_FAULTS),
         "client passed": has(debug, r"^WKSTRMC: [1-9]\d* checks, 0 failed$"),
@@ -164,6 +173,28 @@ def child_instance(parent, child):
     return f"WKBUS\\CHILD{child}\\{value:08X}&{child}"
 
 
+def osr2_registry(rig):
+    cls = "RDCUSTRM"
+    config = [
+        "REGEDIT4", "",
+        r"[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\WDMKIT]",
+        r'"StaticVxD"="C:\\WINDOWS\\WINWDM\\WINWDM.386"', "",
+        rf"[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\{cls}]",
+        '@="RDC stream test class"', '"Icon"="-20"', "",
+    ]
+    for index, image in enumerate(("WKBUS.SYS", "WKSTRMC.SYS", "WKSTRM.SYS")):
+        config += rig.cls_key(cls, index, image)
+    config += rig.node(rig.EDU_ID, "Stream removal bus", rig.EDU + "&SUBSYS_11001AF4&REV_10," + rig.EDU,
+                       rig.EDU, cls, cls + r"\0000")
+    config += rig.node(rig.TESTDEV_ID, "Stream kernel client", rig.TESTDEV + "&SUBSYS_11001AF4&REV_00," + rig.TESTDEV,
+                       rig.TESTDEV, cls, cls + r"\0001")
+    for number, driver in ((1, 0), (2, 2)):
+        child = child_instance(rig.EDU_ID, number)
+        config += rig.node(child, f"Stream removal child {number}", child.rsplit("\\", 1)[0],
+                           r"WKBUS\GENERIC", cls, f"{cls}\\{driver:04d}")
+    return crlf(config)
+
+
 def prepare_osr2(a, rig):
     fs = rig.ww.Fat12(a.boot.read_bytes())
     for name in rig.ww.BOOT_DROP:
@@ -183,16 +214,8 @@ def prepare_osr2(a, rig):
     fs.add("CONFIG.SYS", crlf(["FILES=30"]))
     boot = a.run / "boot-a.img"
     boot.write_bytes(fs.img)
-    cls = "RDCUSTRM"
-    original = rig.setup_reg("strm95").replace('"NTMPDriver"="WKSTRM.SYS"', '"NTMPDriver"="WKBUS.SYS"')
-    config = original.splitlines() + rig.cls_key(cls, 2, "WKSTRM.SYS")
-    for number, driver in ((1, 0), (2, 2)):
-        child = child_instance(rig.EDU_ID, number)
-        hardware = child.rsplit("\\", 1)[0]
-        config += rig.node(child, f"Stream removal child {number}", hardware, r"WKBUS\GENERIC",
-                           cls, f"{cls}\\{driver:04d}")
     reg = a.run / "SETUP.REG"
-    reg.write_bytes(crlf(config))
+    reg.write_bytes(osr2_registry(rig))
     data = a.run / "data-b.img"
     rig.floppy.make(str(data), [str(a.pkg / name) for name in OSR2] + [str(reg)], label="STRMREMOVE")
     return boot, data
@@ -220,7 +243,7 @@ def osr2(a):
             ], 360, lambda _serial, debug: has(debug.decode("latin-1").replace("\r", ""), DONE_95)
                        and has(debug.decode("latin-1").replace("\r", ""),
                                r"^WINWDM PnP: WKBUS\\CHILD2\\[^:\n]+: REMOVE_DEVICE 00000000$"))
-        return (0 if setup and passed else 2), osr2_checks(read(a.run / "run-debugcon.log"))
+        return (0 if setup and passed else 2), osr2_checks(read(a.run / "run-debugcon.log"), child_instance(rig.EDU_ID, 2))
     finally:
         disk.unlink(missing_ok=True)
 
@@ -247,7 +270,10 @@ def nt_boot(a, cmd, img, name, base, args, keep=False):
 
 def nt_remove(a, cmd):
     preseed = a.run / "EXIST.REF"
-    preseed.write_bytes((a.pkg / "STREAM.SYS").read_bytes() + MARK)
+    package = a.pkg / "STREAM.SYS"
+    preseed.write_bytes(package.read_bytes() + MARK)
+    if digest(preseed) == digest(package):
+        raise ValueError("preservation preseed matches the package image")
     img = nt_floppy(a, cmd, "remove", NT_REMOVE, [a.pkg / name for name in NT + REMOVE] + [preseed])
     if a.prepare:
         return 0, {}
@@ -335,6 +361,9 @@ def selftest():
         expect(not all(nt_remove_checks(nt, 99).values()), "unrelated NT removal rejected")
 
         text = (
+            "WINWDM PnP: WKBUS\\CHILD2\\11111111&2: START_DEVICE 00000000\n"
+            "WKSTRMC: PASS child 2 capture interface selected: status 00000000, 0 bytes\n"
+            "WKSTRMC: PASS minidriver held reads before bus withdrawal: status 00000000, 4 of 4 reads\n"
             "WKSTRMC: PASS relative pin opened for removal: status 00000000\n"
             "WKSTRMC: PASS pin paused for removal: status 00000000\n"
             "WKSTRMC: PASS reads pending before bus withdrawal: status 00000103, 4 of 4 reads\n"
@@ -345,8 +374,13 @@ def selftest():
             "WINWDM PnP: WKBUS\\CHILD2\\11111111&2: REMOVE_DEVICE 00000000\n"
             "WKSTRMC: 17 checks, 0 failed\n"
         )
-        expect(all(osr2_checks(text).values()), "complete OSR2 witnesses")
-        expect(not all(osr2_checks(text.replace("4 reads held", "0 reads held")).values()),
+        child = r"WKBUS\CHILD2\11111111&2"
+        expect(all(osr2_checks(text, child).values()), "complete OSR2 witnesses")
+        expect(not all(osr2_checks(text, child.replace("11111111", "22222222")).values()),
+               "wrong OSR2 instance rejected")
+        expect(not all(osr2_checks(text.replace("minidriver held reads", "reads queued"), child).values()),
+               "queued reads alone rejected")
+        expect(not all(osr2_checks(text.replace("4 reads held", "0 reads held"), child).values()),
                "OSR2 remove after client close rejected")
 
         installed = run / "install" / "floppy"
@@ -370,7 +404,7 @@ def selftest():
         expect(all(camera_checks(run).values()), "complete camera witnesses")
         client.write_text(read(client).replace("3 of 3", "2 of 3"), encoding="ascii")
         expect(not all(camera_checks(run).values()), "missing third camera frame rejected")
-    print("stream remaining selftest: 8 cases passed")
+    print("stream remaining selftest: 10 cases passed")
     return 0
 
 

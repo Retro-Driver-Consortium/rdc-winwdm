@@ -125,7 +125,11 @@ The remaining stream guest readings stage the following read-only inputs outside
 The first two come from the usb-wdm-free commit above. Extract each with
 git show COMMIT:PATH and check its SHA-256 before putting it on the test rig.
 The two WINUSB binaries come from bin/NT in the maintainer-supplied WINUSB
-1.4-pre archive identified above. Its src/nt/src/winusbcli.h, SHA-256
+1.4-pre archive identified above. Its src/nt/tools/usbinst.c, SHA-256
+`ba24c17f255c4e9f4f0f7b85c798c26fb852c83eb627debd07ff3310c0fee4f4`,
+defines the rig's USBINST /install /keepi8042 /nomon /nogroup invocation.
+The switches install the driver, keep PS/2 support, omit USB monitor
+startup and omit the program group, respectively. Its src/nt/src/winusbcli.h, SHA-256
 bc8806707f0a4c5d3967d709e3eed41855565ecb215b671e5d3460d8d2d9f415,
 declares client interface version 4 and SubmitIso.
 

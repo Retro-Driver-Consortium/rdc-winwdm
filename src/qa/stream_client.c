@@ -5,9 +5,12 @@
  *
  *   STRMTEST [/driver NAME] [TEST ...]
  *   STRMTEST /installed STREAM.SYS STREAM.REF
+ *   STRMTEST /seed STREAM.SYS STREAM.REF
  *
  * /installed compares the installed library with the package image on
- * Windows 95, where the NT filter and pin tests cannot run.
+ * Windows 95, where the NT filter and pin tests cannot run. /seed copies
+ * the reference to a new file and verifies the copy for the preservation
+ * reading.
  *
  * The filter is the first enabled interface of KSCATEGORY_CAPTURE that the
  * host lists under its Interfaces key (as WDMWAVE.DLL finds its filters)
@@ -42,6 +45,10 @@
  *                half, and a header array in memory decommitted, each
  *                refused
  *                STATUS_INVALID_USER_BUFFER, and a read filled after
+ * Named modes outside that default suite:
+ *   remove      withdraw WKBUS child 2 with four reads outstanding on a
+ *               paused pin and check that they end with STATUS_DEVICE_REMOVED
+ *   camera      negotiate YUY2 160x120 and read three changing full frames
  * Each check prints PASS or FAIL and a line of detail; the last line counts
  * them. Exit 0 when every check passed. A read's storage is never used again
  * while the read is pending: one not answered 10 seconds after it is needed
@@ -760,7 +767,7 @@ static BOOL cameraFormat(HANDLE filter, KSDATAFORMAT *format)
     ULONG offset = sizeof(*list), i;
     DWORD got, error;
     if (!pinProperty(filter, 0, PIN_DATARANGES, ranges, sizeof(ranges), &got, &error) ||
-        got < sizeof(*list) || list->Size < sizeof(*list) || list->Size > got) return FALSE;
+        got < sizeof(*list) || got > sizeof(ranges) || list->Size < sizeof(*list) || list->Size > got) return FALSE;
     for (i = 0; i < list->Count && offset <= list->Size; ++i) {
         KSDATAFORMAT *range = (KSDATAFORMAT *)(ranges + offset);
         ULONG size;
@@ -774,7 +781,8 @@ static BOOL cameraFormat(HANDLE filter, KSDATAFORMAT *format)
             memcpy(query.Range, range, size);
             return property(filter, &KSPROPSETID_Pin, PIN_DATAINTERSECTION, KSPROPERTY_TYPE_GET,
                             &query, sizeof(query.Pin) + query.List.Size, format, MAX_CONNECT_FORMAT, &got, &error) &&
-                   got >= sizeof(*format) && format->FormatSize <= got && format->SampleSize == CAMERA_BYTES &&
+                   got >= sizeof(*format) && got <= MAX_CONNECT_FORMAT && format->FormatSize >= sizeof(*format) &&
+                   format->FormatSize <= got && format->SampleSize == CAMERA_BYTES &&
                    sameGuid(&format->SubFormat, &yuy2);
         }
         offset += (size + 7) & ~7UL;
@@ -969,6 +977,17 @@ int main(int argc, char **argv)
 {
     int i, named = 0, first = 1;
     unsigned t;
+    if (argc > 1 && !stricmp(argv[1], "/seed")) {
+        if (argc != 4) {
+            printf("STRMTEST: /seed needs the destination and reference paths\n");
+            return 2;
+        }
+        if (!CopyFile(argv[3], argv[2], TRUE)) {
+            printf("STRMTEST: FAIL seed %s, error %lu\n", argv[2], GetLastError());
+            return 1;
+        }
+        return testInstalled(argv[2], argv[3]);
+    }
     if (argc > 1 && !stricmp(argv[1], "/installed")) {
         if (argc == 4) return testInstalled(argv[2], argv[3]);
         printf("STRMTEST: /installed needs the installed file and reference paths\n");

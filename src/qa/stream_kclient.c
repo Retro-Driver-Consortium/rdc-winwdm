@@ -7,7 +7,8 @@
  * Once its device has started, from a work item at PASSIVE_LEVEL: the
  * interfaces of KSCATEGORY_CAPTURE (IoGetDeviceInterfaces), asked again each
  * second for up to 60 seconds until one is there, since the minidriver may
- * start after it; the first one opened by IoGetDeviceObjectPointer, so that
+ * start after it. The bus rig queries child 2's PDO and enumerates only its
+ * interfaces. Open the selected interface by IoGetDeviceObjectPointer, so that
  * its file object is the filter's; then, each by an IOCTL_KS_PROPERTY of
  * IoBuildDeviceIoControlRequest with the file object set in the next stack
  * location, as a kernel caller of METHOD_NEITHER gives its buffers: the pin
@@ -19,7 +20,7 @@
  * after, which closes the filter.
  *
  * When WKBUSCTL is present, also open a relative pin through the hosted
- * ZwCreateFile and read surprise removal with that bus's child withdrawn.
+ * ZwCreateFile, wait for four held reads, and withdraw child 2.
  * This path runs in a kernel work item.
  *
  * Declarations from the Windows 2000 DDK's ntddk.h and inc/ks.h.
@@ -35,6 +36,8 @@
 
 #define LOG(text) DbgPrint("WKSTRMC: " text "\n")
 #define TRIES 60
+#define IOCTL_WKBUS_REMOVE 0x222008UL
+#define IOCTL_WKBUS_CHILD_PDO 0x222018UL
 
 typedef struct {
     PDEVICE_OBJECT Self;
@@ -49,6 +52,7 @@ typedef struct {
     BOOLEAN Read;
 } EXT;
 
+static const GUID heldSet = { WKSP_HELD_GUID };
 static const GUID capture = { STATIC_KSCATEGORY_CAPTURE };
 /* PINNAME_VIDEO_CAPTURE, the 2000 DDK's inc/ksmedia.h. */
 static const GUID pinCategory = { 0xfb6c4281, 0x353, 0x11d1, { 0x90, 0x5f, 0x0, 0x0, 0xc0, 0xcc, 0x16, 0xba } };
@@ -80,7 +84,8 @@ static NTSTATUS control(PFILE_OBJECT file, PDEVICE_OBJECT device, ULONG code, PV
     NTSTATUS status;
     *information = 0;
     KeInitializeEvent(&done, NotificationEvent, FALSE);
-    irp = IoBuildDeviceIoControlRequest(code, device, in, inBytes, out, outBytes, FALSE, &done, &io);
+    irp = IoBuildDeviceIoControlRequest(code, device, in, inBytes, out, outBytes,
+                                        (BOOLEAN)(code == IOCTL_WKBUS_CHILD_PDO), &done, &io);
     if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
     IoGetNextIrpStackLocation(irp)->FileObject = file;
     status = IoCallDriver(device, irp);
@@ -243,30 +248,26 @@ static NTSTATUS setPinState(PFILE_OBJECT pin, PDEVICE_OBJECT device, KSSTATE sta
 }
 
 #define REMOVE_READS 4
-#define IOCTL_WKBUS_REMOVE 0x222008UL
 static VOID removalResult(const char *what, NTSTATUS status, ULONG count)
 {
-    BOOLEAN ok = count == REMOVE_READS;
+    BOOLEAN ok = (BOOLEAN)(count == REMOVE_READS &&
+                           (NT_SUCCESS(status) || status == STATUS_DEVICE_REMOVED));
     ++checks;
     if (!ok) ++failures;
     DbgPrint("WKSTRMC: %s %s: status %08lx, %lu of %u reads\n",
              ok ? "PASS" : "FAIL", what, (ULONG)status, count, REMOVE_READS);
 }
 
-static VOID readRemoval(PUNICODE_STRING link)
+static VOID readRemoval(PUNICODE_STRING link, PFILE_OBJECT bus, PDEVICE_OBJECT busDevice)
 {
-    UNICODE_STRING ctl;
-    PFILE_OBJECT bus, pin = NULL;
-    PDEVICE_OBJECT busDevice, device;
+    PFILE_OBJECT pin = NULL;
+    PDEVICE_OBJECT device;
     HANDLE filterHandle = NULL, pinHandle = NULL;
     REMOVE_READ *reads = NULL;
     NTSTATUS status;
-    ULONG i, count = 0, pending = 0, removed = 0;
+    ULONG i, count = 0, pending = 0, removed = 0, held = 0;
     ULONG child = 2;
     ULONG_PTR got;
-    RtlInitUnicodeString(&ctl, L"\\DosDevices\\WKBUSCTL");
-    status = IoGetDeviceObjectPointer(&ctl, FILE_READ_DATA, &bus, &busDevice);
-    if (!NT_SUCCESS(status)) return;   /* The original filter-only rig. */
     status = open(&filterHandle, NULL, link);
     if (NT_SUCCESS(status)) status = openPin(filterHandle, &pinHandle);
     if (NT_SUCCESS(status)) status = ObReferenceObjectByHandle(pinHandle, 0, NULL, KernelMode, (PVOID *)&pin, NULL);
@@ -303,15 +304,34 @@ static VOID readRemoval(PUNICODE_STRING link)
         IoSetCompletionRoutine(r->Irp, readDone, r, TRUE, TRUE, TRUE);
         IoCallDriver(device, r->Irp);
     }
+    status = STATUS_INSUFFICIENT_RESOURCES;
+    if (count == REMOVE_READS) {
+        for (i = 0; i < 100; ++i) {
+            LARGE_INTEGER delay;
+            KSPROPERTY query;
+            status = property(pin, device, &heldSet, 0, &query, sizeof(query), &held, sizeof(held), &got);
+            if (!NT_SUCCESS(status)) break;
+            if (got != sizeof(held)) { status = STATUS_INFO_LENGTH_MISMATCH; break; }
+            if (held == REMOVE_READS) break;
+            delay.QuadPart = -200000;   /* 20 ms, up to two seconds. */
+            KeDelayExecutionThread(KernelMode, FALSE, &delay);
+        }
+    }
+    if (!NT_SUCCESS(status)) held = 0;
+    removalResult("minidriver held reads before bus withdrawal", status, held);
     for (i = 0; i < count; ++i)
         if (!KeReadStateEvent(&reads[i].Done)) ++pending;
     removalResult("reads pending before bus withdrawal", STATUS_PENDING, pending);
-    status = control(bus, busDevice, IOCTL_WKBUS_REMOVE, &child, sizeof(child), NULL, 0, &got);
-    result((BOOLEAN)NT_SUCCESS(status), "test bus withdrew child 2", status, 0);
+    if (held == REMOVE_READS && pending == REMOVE_READS) {
+        status = control(bus, busDevice, IOCTL_WKBUS_REMOVE, &child, sizeof(child), NULL, 0, &got);
+        result((BOOLEAN)NT_SUCCESS(status), "test bus withdrew child 2", status, 0);
+    } else {
+        status = STATUS_UNSUCCESSFUL;
+    }
     for (i = 0; i < count; ++i) {
         REMOVE_READ *r = &reads[i];
         LARGE_INTEGER timeout;
-        timeout.QuadPart = -100000000;
+        timeout.QuadPart = NT_SUCCESS(status) ? -100000000 : 0;
         if (KeWaitForSingleObject(&r->Done, Executive, KernelMode, FALSE, &timeout) == STATUS_TIMEOUT) {
             IoCancelIrp(r->Irp);
             KeWaitForSingleObject(&r->Done, Executive, KernelMode, FALSE, NULL);
@@ -326,21 +346,37 @@ done:
     if (pin) ObDereferenceObject(pin);
     if (pinHandle) ZwClose(pinHandle);
     if (filterHandle) ZwClose(filterHandle);
-    ObDereferenceObject(bus);
 }
 
-/* The first capture interface, read; FALSE while there is none yet. */
+/* FALSE while the selected capture interface has not started yet. */
 static BOOLEAN readFirst(VOID)
 {
     PWSTR list = NULL;
-    UNICODE_STRING link;
-    PFILE_OBJECT file;
-    PDEVICE_OBJECT device;
-    NTSTATUS status = IoGetDeviceInterfaces(&capture, NULL, 0, &list);
+    UNICODE_STRING link, ctl;
+    PFILE_OBJECT file, bus = NULL;
+    PDEVICE_OBJECT device, busDevice, childPdo = NULL;
+    ULONG child = 2;
+    ULONG_PTR got;
+    NTSTATUS status;
+
+    RtlInitUnicodeString(&ctl, L"\\DosDevices\\WKBUSCTL");
+    status = IoGetDeviceObjectPointer(&ctl, FILE_READ_DATA, &bus, &busDevice);
+    if (NT_SUCCESS(status)) {
+        status = control(bus, busDevice, IOCTL_WKBUS_CHILD_PDO, &child, sizeof(child),
+                         &childPdo, sizeof(childPdo), &got);
+        if (!NT_SUCCESS(status) || got != sizeof(childPdo) || !childPdo) {
+            ObDereferenceObject(bus);
+            return FALSE;
+        }
+    }
+    status = IoGetDeviceInterfaces(&capture, childPdo, 0, &list);
+    if (childPdo) ObDereferenceObject(childPdo);
     if (!NT_SUCCESS(status) || !list || !list[0]) {
         if (list) ExFreePool(list);
+        if (bus) ObDereferenceObject(bus);
         return FALSE;
     }
+    if (bus) result(TRUE, "child 2 capture interface selected", STATUS_SUCCESS, 0);
     RtlInitUnicodeString(&link, list);
     {
         char text[96];
@@ -355,7 +391,10 @@ static BOOLEAN readFirst(VOID)
         readFilter(file, device);
         ObDereferenceObject(file);
     }
-    if (NT_SUCCESS(status)) readRemoval(&link);
+    if (bus) {
+        if (NT_SUCCESS(status)) readRemoval(&link, bus, busDevice);
+        ObDereferenceObject(bus);
+    }
     ExFreePool(list);
     DbgPrint("WKSTRMC: %lu checks, %lu failed\n", checks, failures);
     return TRUE;

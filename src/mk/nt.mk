@@ -7,6 +7,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 CHECK_SELFTESTS += qa/hwdm_test.py
+CHECK_TESTS += build/hiso_test
+
+build/hiso_test: qa/hiso_test.c host/hiso.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
 CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test build/wdmext_test build/hmath_test build/usbd_legacy_test build/vercap_test build/haffinity_test build/hmsihlpr_test build/hunload_test
 

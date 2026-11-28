@@ -13,7 +13,9 @@
  *     its reads are held and filled, one each time the timer runs while the
  *     stream is in KSSTATE_RUN, each frame with the counted pattern; a stop
  *     gives every held read back with no data; a cancel gives back the one
- *     cancelled.
+ *     cancelled. Surprise removal gives the held reads back with
+ *     STATUS_DEVICE_REMOVED. The test pin exposes the held count so the
+ *     kernel client can withdraw the child only after all its reads arrive.
  *   - Each frame is reached through the request's MDL chain,
  *     Srb->Irp->MdlAddress, one MDL per header with data, as usb-wdm-free's
  *     uvcportn.c (UvPortNtMap) maps one: MappedSystemVa where the MDL says it
@@ -88,6 +90,13 @@ static PKSDATAFORMAT formats[] = { &range };
 /* PINNAME_VIDEO_CAPTURE, the 2000 DDK's inc/ksmedia.h. */
 static GUID pinCategory = { 0xfb6c4281, 0x353, 0x11d1, { 0x90, 0x5f, 0x0, 0x0, 0xc0, 0xcc, 0x16, 0xba } };
 static const GUID categories[] = { { STATIC_KSCATEGORY_CAPTURE } };
+static const GUID heldSet = { WKSP_HELD_GUID };
+static const KSPROPERTY_ITEM heldItem[] = {
+    {0, {(PFNKSHANDLER)1}, sizeof(KSPROPERTY), sizeof(ULONG), {NULL}, NULL, 0, NULL, NULL, 0}
+};
+static KSPROPERTY_SET streamProps[] = {
+    {&heldSet, 1, heldItem, 0, NULL}
+};
 static const GUID wildcard = { STATIC_GUID_NULL };
 static KSTOPOLOGY topology = { 1, categories, 0, NULL, 0, NULL, NULL, 0 };
 
@@ -249,6 +258,8 @@ static NTSTATUS streamInfo(PHW_STREAM_REQUEST_BLOCK srb)
     d->Info.DataAccessible = TRUE;
     d->Info.NumberOfFormatArrayEntries = 1;
     d->Info.StreamFormatsArray = formats;
+    d->Info.NumStreamPropArrayEntries = 1;
+    d->Info.StreamPropertiesArray = streamProps;
     d->Info.Category = &pinCategory;
     d->Info.Name = &pinCategory;
     return STATUS_SUCCESS;
@@ -442,6 +453,13 @@ static VOID STREAMAPI receiveControl(PHW_STREAM_REQUEST_BLOCK srb)
     case SRB_GET_STREAM_STATE:
         srb->CommandData.StreamState = s->State;
         srb->ActualBytesTransferred = sizeof(KSSTATE);
+        srb->Status = STATUS_SUCCESS;
+        break;
+    case SRB_GET_STREAM_PROPERTY:
+        KeAcquireSpinLock(&x->Lock, &old);
+        *(PULONG)srb->CommandData.PropertyInfo->PropertyInfo = s->Count;
+        KeReleaseSpinLock(&x->Lock, old);
+        srb->ActualBytesTransferred = sizeof(ULONG);
         srb->Status = STATUS_SUCCESS;
         break;
     case SRB_SET_DATA_FORMAT:

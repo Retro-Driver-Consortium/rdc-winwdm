@@ -25,6 +25,7 @@ ntoskrnl.exe!IofCallDriver
 ntoskrnl.exe!IofCompleteRequest
 ntoskrnl.exe!KeCancelTimer
 ntoskrnl.exe!KeClearEvent
+ntoskrnl.exe!KeDelayExecutionThread
 ntoskrnl.exe!KeInitializeDpc
 ntoskrnl.exe!KeInitializeEvent
 ntoskrnl.exe!KeInitializeTimer
