@@ -4,9 +4,9 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 Task 5.5-R, [design record 0050, sections 5 and 7](../design/0050-avstream.md),
 covers these single QEMU readings on NT 4.0 and NT 3.51. The first
-reading on each system failed at driver entry. The NT 4.0 retry passed
-driver entry and failed at USB start. A UVC 1.0 retry is planned for each
-system.
+reading on each system failed at driver entry. The NT 4.0 retries reached
+USB start with UVC 1.1 and isochronous streaming with UVC 1.0. The NT 3.51
+UVC 1.0 reading remains pending.
 
 ## Inputs and setup
 
@@ -95,6 +95,36 @@ UVC negotiation. They give the USB start status without identifying the
 driver's internal check. The UVC 1.0 profile tests whether the UVC 1.1
 descriptor caused the XP driver's startup failure. The jobs for that
 profile are `avs-55-nt40-3` and `avs-55-nt351-2`.
+
+## NT 4.0 retry with UVC 1.0
+
+`avs-55-nt40-3` ended with exit 2 after the capture batch timed out.
+The guest debug console logged:
+
+```text
+host: interface \DosDevices\WDMIF1 enabled (0)
+host: node 0 usbvideo start device -> 0
+host: usbvideo on USB device 1 (046d:094c) -> 0
+```
+
+The host log in `nt/floppy/USB.TXT` reported
+`host: NT 4.00, 1 hosted device(s)`. The simulator logged a
+`"event": "commit"` for `"kind": "yuy2", "width": 160, "height": 120`,
+then `"event": "stream_start"` with `"alternate": 1`. It disconnected
+with `"frames": 4889`. `CAPTURE.TXT` was an empty file when the rig read
+the floppy. The session logged `TIMEOUT: no DONE.TXT after 180 s`.
+There were no frame-time observations or recorded v4 refusals.
+
+The timeout occurred after camera start and streaming negotiation. The
+logs do not locate the blocked call or establish that a frame reached
+the client. The retry queues capture reads in ACQUIRE before entering
+PAUSE and RUN, including on restart, so the minidriver can process the
+buffers during startup. AVSTEST writes and flushes progress at setup,
+state changes, the first read wait, frame completion and pin close so
+the floppy retains the last checkpoint if the guest times out. The
+reader checks host interface enablement and the client's selection of
+that link independently. The host capture fixture checks that queued
+reads are held until RUN and complete on startup and restart.
 
 ## Evidence in each run folder
 

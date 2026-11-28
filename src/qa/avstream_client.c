@@ -136,6 +136,13 @@ static BOOL regValue(HKEY key, const char *name, DWORD type, void *data, DWORD s
         gotType == type && (type == REG_SZ ? got > 0 && ((char *)data)[got - 1] == 0 : got == size);
 }
 
+/* The guest reads its capture log off the floppy after a timeout. */
+static void flushProgress(void)
+{
+    HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (GetFileType(output) == FILE_TYPE_DISK) FlushFileBuffers(output);
+}
+
 static BOOL ntOpen(CAPTURE *capture, const OPTIONS *options)
 {
     HKEY list, entry;
@@ -178,6 +185,7 @@ static BOOL ntOpen(CAPTURE *capture, const OPTIONS *options)
         printf("no more matching enabled capture interfaces\n");
         return FALSE;
     }
+    flushProgress();
     capture->Filter = CreateFileA(selected, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                   NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
     if (capture->Filter == INVALID_HANDLE_VALUE) {
@@ -227,6 +235,7 @@ static void timedOut(const char *what)
 {
     /* The kernel still owns the buffers. Let process teardown cancel I/O. */
     printf("AVSTEST: FAIL waiting for %s\n", what);
+    flushProgress();
     ExitProcess(1);
 }
 
@@ -321,6 +330,8 @@ static BOOL setState(const TRANSPORT *transport, HANDLE pin, ULONG state)
     p.Set = connectionSet;
     p.Id = CONNECTION_STATE;
     p.Flags = PROPERTY_SET;
+    printf("setting state %lu\n", state);
+    flushProgress();
     error = transport->Control(pin, &p, sizeof(p), &state, sizeof(state), &got);
     if (!error) return TRUE;
     printf("FAIL set state %lu error %lu\n", state, error);
@@ -546,6 +557,7 @@ static BOOL checkFrame(const TRANSPORT *transport, READ *read, ULONG extent, ULO
                h->PresentationTime.Numerator, h->PresentationTime.Denominator);
     }
     printf("\n");
+    flushProgress();
     return TRUE;
 }
 
@@ -668,8 +680,9 @@ static BOOL lifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *read, 
                test == 1 ? "STOP with another thread's read pending" : "close from another thread");
         if (test == 1) {
             ULONG checksum;
-            if (!setState(transport, capture->Pin, KS_ACQUIRE) || !setState(transport, capture->Pin, KS_PAUSE) ||
-                !setState(transport, capture->Pin, KS_RUN) || !submit(transport, capture->Pin, read, extent) ||
+            if (!setState(transport, capture->Pin, KS_ACQUIRE) ||
+                !submit(transport, capture->Pin, read, extent) ||
+                !setState(transport, capture->Pin, KS_PAUSE) || !setState(transport, capture->Pin, KS_RUN) ||
                 !checkFrame(transport, read, extent, 0, 1, 0, &checksum)) return FALSE;
             printf("PASS read after restart\n");
         }
@@ -713,6 +726,7 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
         if (!transport->Close(capture.Filter)) return FALSE;
         capture.Filter = NULL;
     }
+    flushProgress();
     if (!transport->Connect(&capture, pin, (const DATA_FORMAT *)format.Bytes)) goto finish;
     depth = requestFraming(transport, capture.Pin, &extent);
     if (!depth) goto finish;
@@ -754,9 +768,14 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
         printf("AVSTEST: PASS read pending at process exit\n");
         ExitProcess(0);
     }
-    if (!setState(transport, capture.Pin, KS_PAUSE) || !setState(transport, capture.Pin, KS_RUN)) goto finish;
+    /* Make buffers available to a minidriver that starts processing on a state transition. */
+    printf("queueing %lu capture reads in ACQUIRE\n", depth);
+    flushProgress();
     for (queued = 0; queued < depth; ++queued)
         if (!submit(transport, capture.Pin, &reads[queued], extent)) goto finish;
+    if (!setState(transport, capture.Pin, KS_PAUSE) || !setState(transport, capture.Pin, KS_RUN)) goto finish;
+    printf("waiting for first capture read\n");
+    flushProgress();
     while (*done < options->Frames) {
         READ *read = &reads[*done % depth];
         if (options->Synthetic) expectedTime += AVS_VIDEO_INTERVAL;
@@ -778,6 +797,8 @@ finish:
         if (ok && !options->UnplugReady && (!setState(transport, capture.Pin, KS_PAUSE) ||
                    !setState(transport, capture.Pin, KS_ACQUIRE) ||
                    !setState(transport, capture.Pin, KS_STOP))) ok = FALSE;
+        printf("closing capture pin\n");
+        flushProgress();
         if (!transport->Close(capture.Pin)) ok = FALSE;
     }
     if (capture.Filter && !transport->Close(capture.Filter)) ok = FALSE;
@@ -860,5 +881,6 @@ int main(int argc, char **argv)
     ok = captureFrames(transport, &options, &frames);
     if (options.UnplugReady) printf("AVSTEST: %s unplug\n", ok ? "PASS" : "FAIL");
     else printf("AVSTEST: %s %lu of %lu frames\n", ok ? "PASS" : "FAIL", frames, options.Frames);
+    flushProgress();
     return ok ? 0 : 1;
 }

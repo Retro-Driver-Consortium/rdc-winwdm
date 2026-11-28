@@ -1562,7 +1562,7 @@ static VOID captureTransport(VOID)
     desc.PinDescriptor.DataRanges = videoRanges;
     desc.Dispatch = &callbacks;
     desc.IntersectHandler = videoIntersect;
-    desc.Flags = KSPIN_FLAG_PROCESS_IN_RUN_STATE_ONLY | KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING;
+    desc.Flags = KSPIN_FLAG_PROCESS_IN_RUN_STATE_ONLY;
     filterDesc.PinDescriptors = &desc;
     deviceDesc.FilterDescriptors = filterDescs;
     beginWithDescriptor(&deviceDesc);
@@ -1608,8 +1608,6 @@ static VOID captureTransport(VOID)
     expect(sendMode(IRP_MJ_CREATE, 0, &rejected, UserMode), STATUS_OBJECT_NAME_NOT_FOUND, 0);
 
     captureState(&pin, KSSTATE_ACQUIRE);
-    captureState(&pin, KSSTATE_PAUSE);
-    captureState(&pin, KSSTATE_RUN);
     K_MapAtPageStart = 1;
     memset(samples, 0x5a, sizeof(samples));
     memset(storage, 0x5a, sizeof(storage));
@@ -1624,7 +1622,10 @@ static VOID captureTransport(VOID)
     first = streamIo(&pin, FALSE, headers, sizeof(sample), UserMode);
     assert(!first->Completed && K_MdlLocked() == 3);
     capture.Assembly = first;
-    KsPinAttemptProcessing(pin.FsContext, TRUE);
+    captureState(&pin, KSSTATE_PAUSE);
+    K_Settle();
+    assert(!first->Completed && !capture.Video.Calls);
+    captureState(&pin, KSSTATE_RUN);
     K_Settle();
     expect(first, STATUS_SUCCESS, sizeof(sample));
     capture.Assembly = NULL;
@@ -1655,12 +1656,11 @@ static VOID captureTransport(VOID)
     K_Settle();
     expect(second, STATUS_CANCELLED, 0);
     captureState(&pin, KSSTATE_ACQUIRE);
-    captureState(&pin, KSSTATE_PAUSE);
-    captureState(&pin, KSSTATE_RUN);
     /* The next frame's presentation time exceeds 32 bits. */
     capture.Video.Frames = 12884;
     first = ioctl(&pin, IOCTL_KS_READ_STREAM, &sample[0], sizeof(sample[0]), NULL, 0, UserMode);
-    KsPinAttemptProcessing(pin.FsContext, TRUE);
+    captureState(&pin, KSSTATE_PAUSE);
+    captureState(&pin, KSSTATE_RUN);
     K_Settle();
     expect(first, STATUS_SUCCESS, sizeof(sample[0]));
     assert(capture.Video.Frames == 12885 && sample[0].PresentationTime.Time == 4294995705LL);

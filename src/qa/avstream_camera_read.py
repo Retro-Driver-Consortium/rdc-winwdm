@@ -17,6 +17,7 @@ from types import SimpleNamespace
 FRAMES = 8
 UVC_PROFILE = "1.0"
 READY = b"AVSTEST read pending in ACQUIRE\r\n"
+CAPTURE_CATEGORY = "65e8773d-8f56-11d0-a3b9-00a0c9223196"
 INSTALL = ("WINUSBNT.SYS", "USBINST.EXE")
 CAPTURE = ("WDMHOST.SYS", "HOSTCTL.EXE", "AVSTEST.EXE")
 BASES = {
@@ -175,6 +176,13 @@ def capture_witness(client, events):
                     "changed_pairs": changes, "avstest_format": video[0] if video else None}
 
 
+def enabled_capture_links(debug):
+    links = re.findall(rf"^host: interface {CAPTURE_CATEGORY} \\DosDevices\\(WDMIF\d+) -> ",
+                       debug, re.M | re.I)
+    return {link.upper() for link in links if re.search(
+        rf"^host: interface \\DosDevices\\{link} enabled \(0\)$", debug, re.M | re.I)}
+
+
 def witnesses(run):
     guest = run / "nt"
     files = guest / "floppy"
@@ -183,6 +191,8 @@ def witnesses(run):
     events = [json.loads(line) for line in read(run / "uvcsim.jsonl").splitlines() if line]
     proof, samples = capture_witness(client, events)
     link = re.search(r"^interface \S+ driver usbvideo path .*?(WDMIF\d+)$", client, re.M | re.I)
+    enabled = enabled_capture_links(debug)
+    selected = bool(link and link[1].upper() in enabled)
     node = re.search(r"^host: node (\d+) usbvideo start device -> 0$", debug, re.M | re.I)
     usb = re.search(r"^host: usbvideo on USB device (\d+) \(046d:094c\) -> 0$", debug, re.M | re.I)
     # Require a QMP request during the read and the departure of the very same PDO.
@@ -191,8 +201,8 @@ def witnesses(run):
         "WINUSB client v4 registered": "WINUSB client interface version 4, register -> 0" in debug,
         "USBVIDEO imports linked and DriverEntry passed": bool(
             re.search(r"^host: usbvideo DriverEntry -> 0$", debug, re.M | re.I)),
-        "simulated camera bound and capture interface enabled": bool(
-            node and usb and link and f"{link[1]} enabled (0)" in debug),
+        "simulated camera bound and capture interface enabled": bool(node and usb and enabled),
+        "AVSTEST selected the enabled capture interface": selected,
         "camera connected with UVC 1.0": any(
             event["event"] == "connected" and event.get("uvc") == "100" for event in events),
         "UVC negotiation and isochronous stream": {"connected", "probe", "commit", "frame", "stream_start"}
@@ -204,7 +214,7 @@ def witnesses(run):
         "pending read cancelled at camera removal": bool(
             "QMP accepted device_del for camera" in read(guest / "session.log") and
             "PASS pending read cancelled on removal: status c0000120 bytes 0" in unplug and
-            "AVSTEST: PASS unplug" in unplug and usb and node and link and
+            "AVSTEST: PASS unplug" in unplug and usb and node and selected and
             f"host: USB device {usb[1]} removed" in debug and f"{link[1]} disabled (0)" in debug and
             f"host: node {node[1]} surprise removal -> 0" in debug and f"host: node {node[1]} remove -> 0" in debug),
     }
@@ -233,7 +243,15 @@ def selftest():
     for index, (log, events, expected) in enumerate(cases, 1):
         if capture_witness(log, events)[0] != expected:
             raise AssertionError(f"camera capture evidence case {index} failed")
-    print(f"camera capture evidence: {len(cases)} checks passed")
+    debug = (
+        r"host: interface 6994ad05-93ef-11d0-a3cc-00a0c9223196 \DosDevices\WDMIF0 -> \Device\WdmPdo64\GLOBAL"
+        "\n" r"host: interface \DosDevices\WDMIF0 enabled (0)"
+        "\n" rf"host: interface {CAPTURE_CATEGORY} \DosDevices\WDMIF1 -> \Device\WdmPdo64\GLOBAL"
+        "\n" r"host: interface \DosDevices\WDMIF1 enabled (0)"
+    )
+    if enabled_capture_links(debug) != {"WDMIF1"} or enabled_capture_links(debug.rsplit("\n", 1)[0]):
+        raise AssertionError("capture category registration and successful enablement are both required")
+    print(f"camera capture evidence: {len(cases)} frame checks and interface checks passed")
     return 0
 
 
