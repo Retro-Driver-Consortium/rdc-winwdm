@@ -144,11 +144,11 @@ Supplying all 354 names ends one failure only, an image refused for a missing im
 
 **The same reasoning on NT 3.1 to 4.0,** where 1.10 is answered: a driver nobody here controls reads (1, 0x10) as "an NT kernel", and is on one. Its assumptions of the second and third kind hold but for the parts Windows 2000 added, which record 0003's host gives or lists as not given. Nothing was found there that conflicts with the answer, so no question is raised and nothing changes.
 
-## 9. Names and wording, drafts for the maintainers
+## 9. Names and wording
 
-The driver host implements the WDM names and wording below as drafts (section 12); the NDIS names remain proposals.
+The driver host implements the WDM names and wording below (section 12). Wording approval is recorded in roadmap question 566. The NDIS settings remain proposed.
 
-| What | Draft |
+| What | Wording |
 |---|---|
 | NT, one driver | `WdmLevel` (REG_DWORD, the version as `wdm.h` writes it: 0x100, 0x105, 0x110, 0x120) in `...\Services\WDMHOST\Drivers\<name>`, beside `PortQuirks` |
 | NT, system-wide | `WdmLevel` in `...\Services\WDMHOST` |
@@ -174,7 +174,7 @@ Each is also a numbered question of `docs/roadmap.md`. 50 to 52 delegated; 53 th
 
 ## 12. What is built
 
-The override of sections 3 and 4.1 on the driver host, with the names and wording of section 9 as drafts; nothing on the VMM backend, where there is nothing below 1.0 to give (section 4.2), and nothing of NDIS (section 6).
+The override of sections 3 and 4.1 on the driver host, with the names and wording of section 9; nothing on the VMM backend, where there is nothing below 1.0 to give (section 4.2), and nothing of NDIS (section 6).
 
 - **The choice** (`WhLevelChoose`, `src/host/htree.c`): a pure routine, host-tested in `htree_test`. A value is a level when it is 0x100, 0x105, 0x110 or 0x120; any other is not understood and taken as none. The image's own value first, then the system-wide one, then automatic; a value above the host's level gives the host's level and a note; a system-wide 1.0 is not honoured (question 51); with the values ignored every image is automatic, and noted where a value was there.
 - **The binding** (`src/host/hload.c`, `hkernel.c`): the level is chosen from the driver's entry under `Drivers` before its image is mapped, kept in the image's module, and the image's `IoIsWdmVersionAvailable` import bound to one of four fixed routines, one per level. A library loaded for an image is chosen from its own entry, named by its file name without the extension, or the system-wide value; the importing image's choice is put back after it. The name in the host's tables, which `MmGetSystemRoutineAddress` gives, answers the system-wide level.

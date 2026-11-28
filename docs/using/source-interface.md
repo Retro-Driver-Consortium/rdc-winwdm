@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Moved from README.md: the sections "Source interface", "Native NT SCSI miniports", "Native NT common-buffer DMA", "Native NT line interrupts", "PortCls on native NT", "Kernel Streaming on native NT" and "Native USB descriptor helpers". The wording is unchanged; it is a draft for the maintainers.
+Moved from README.md: the sections "Source interface", "Native NT SCSI miniports", "Native NT common-buffer DMA", "Native NT line interrupts", "PortCls on native NT", "Kernel Streaming on native NT" and "Native USB descriptor helpers". The wording is unchanged. Wording approval is recorded in roadmap question 566.
 
 ## Source interface
 
@@ -50,7 +50,7 @@ The host clears `OBJ_KERNEL_HANDLE` on a copy for `PsCreateSystemThread`, `ZwOpe
 
 ### Native driver loading from a hosted NT driver
 
-Draft wording for the maintainers.
+Wording approval is recorded in roadmap question 566.
 
 A driver hosted by WDMHOST.SYS on NT 3.1 to 4.0 can import
 `ntoskrnl.exe!ZwLoadDriver` by name. WDMHOST resolves the running kernel's

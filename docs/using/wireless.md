@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-The wording is a draft for the maintainers, and every string the user sees -- the window's title, the installer's box, its entry in Add/Remove Programs, its messages and the names of its buttons -- is a draft until the maintainers approve it. What the WPA and WPA2 supplicant is, what each system needs of it, how it is installed, used and removed, and where the keys it keeps are stored. The design is design record 0036; this page says what to do.
+Approval of the inventoried guide and program wording, including the window's title, the installer's box, its entry in Add/Remove Programs, its messages and its button labels, is recorded in roadmap question 566. What the WPA and WPA2 supplicant is, what each system needs of it, how it is installed, used and removed, and where the keys it keeps are stored. The design is design record 0036; this page says what to do.
 
 The supplicant is the one program that joins a Wi-Fi network for the NDIS 5 Wi-Fi drivers this kit carries that implement the WPA OIDs. It joins WPA-PSK and WPA2-PSK networks with TKIP or CCMP, and it joins a WPA3 network in transition mode over WPA2-PSK; a WPA3-only network cannot be joined. Open and WEP networks are joined through the same program. It does no WPA-Enterprise.
 

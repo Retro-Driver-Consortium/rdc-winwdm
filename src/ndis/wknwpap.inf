@@ -7,8 +7,8 @@
 ; adapters that answer an 802.11 OID. The service section carries the .ndi
 ; suffix of the install section, the NetTrans CoServices value names the
 ; service, and the SourceDisks sections name the kit's NDIS folder as the
-; source, since the INF is not distributed with Windows 2000. The strings
-; are drafts for the maintainers.
+; source, since the INF is not distributed with Windows 2000. String wording
+; approval: roadmap question 566.
 ;
 ; Copyright (c) 2026 Retro Driver Consortium.
 ; SPDX-License-Identifier: GPL-2.0-or-later

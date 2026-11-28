@@ -6,8 +6,8 @@
 ; version 3.0A. The installer's NDIS component puts it, as WKNDIS95.INF, and
 ; WKNDIS95.SYS in the kit's NDIS folder, which the user gives the new
 ; hardware wizard; the wizard copies the image from there into the system
-; folder (design record 0031, section 3.5; question 299). The wording of the
-; strings is a draft.
+; folder (design record 0031, section 3.5; question 299). Wording approval:
+; roadmap question 566.
 ;
 ; Copyright (c) 2026 Retro Driver Consortium.
 ; SPDX-License-Identifier: GPL-2.0-or-later

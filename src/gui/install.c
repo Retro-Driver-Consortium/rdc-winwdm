@@ -357,7 +357,7 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
 #ifdef WK_NDIS
     if (ndis) {
         /* The translators are installed by the system's network setup from
-         * the kit's NDIS folder (question 296); the wording is a draft. */
+         * the kit's NDIS folder (question 296); wording approval: roadmap question 566. */
         char note[PATH_CAP+128];
         wsprintf(note,"To use a hosted network adapter, add it in Control Panel, Network: Add Adapter, <Other>, and give the folder %s.",ndisdir);
         if (!silentInstall) MessageBox(w,note,KIT_TITLE,MB_OK);
@@ -372,7 +372,7 @@ failed:
         return error(w,"Could not remove the approximate WDM marker. Run Uninstall to retry.");
     if (levelsSaved && !WkClearPendingLevels())
         return error(w,"Could not remove the pending reported levels. Run Uninstall to retry.");
-    /* Draft wording for the maintainers. */
+    /* Wording approved (roadmap question 566). */
     if (arpOpened && !unregisterUninstaller())
         return error(w,"Could not remove the Add/Remove Programs entry. Run Uninstall to retry.");
 #endif
@@ -470,7 +470,7 @@ BOOL WkUninstall(HWND w)
         if (!WkApproximateChoice(FALSE)) return error(w,"Could not remove the approximate WDM choice.");
         if (remove(to)) return error(w,"Could not remove the approximate WDM marker.");
     }
-    /* Draft wording for the maintainers. */
+    /* Wording approved (roadmap question 566). */
     if (hasAddRemovePrograms() && !unregisterUninstaller())
         return error(w,"Could not remove the Add/Remove Programs entry. Retry the removal.");
 #endif
