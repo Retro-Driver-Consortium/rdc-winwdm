@@ -23,13 +23,18 @@ static const UC_CLIENT *client;
 static UC_DEVINFO arrivalInfo = {.Id = 81, .Vid = 0x1234, .Pid = 0x5678};
 static unsigned arrivalMode, descriptorReads, starts, departures, retired, linkDeletes;
 static WH_PDO *arrivingPdo, *functionPdos[2];
-static unsigned functionStarts, functionDepartures, failAudio;
+static unsigned functionStarts, functionDepartures, pnpRuns, linksCreated;
+static BOOLEAN failAudio, failVideoStart, withdrawVideo, pnpLocked;
+static PDEVICE_OBJECT discardedDevice;
+static KEVENT providerReleased;
+static BOOLEAN holdProviderCall, providerInCall;
 static const UC_FUNCTION_CLIENT *functionClient;
-struct WH_NODE { WH_PDO *Pdo; };
 static WH_NODE node, functionNodes[2];
 static WCHAR hardwareIds[] = L"USB\\VID_1234&PID_5678\0";
 static WH_DRIVER driver = {.HardwareIds = hardwareIds, .Service = L"usb", .CanAdd = TRUE};
 WH_DRIVER *WhDrivers = &driver;
+static DRIVER_OBJECT hostDriver, busDriver;
+PDRIVER_OBJECT WhHostDriver = &hostDriver, WhBusDriver = &busDriver;
 
 BOOLEAN WhUsbTestStart(const WINUSB_DEV_IF *bridge);
 
@@ -57,6 +62,17 @@ void WhWcsAppendHex(PWCHAR to, ULONG value, int digits, SIZE_T capacity)
     while (digits) { buffer[--digits] = "0123456789ABCDEF"[value & 15]; value >>= 4; }
     WhWcsAppend(to, buffer, capacity);
 }
+void WhWcsAppendDec(PWCHAR to, ULONG value, SIZE_T capacity)
+{
+    char narrow[11];
+    WCHAR wide[11];
+    unsigned i;
+    int n = snprintf(narrow, sizeof(narrow), "%lu", (unsigned long)value);
+    assert(n > 0 && n < (int)sizeof(narrow));
+    for (i = 0; i <= (unsigned)n; ++i) wide[i] = (WCHAR)narrow[i];
+    WhWcsAppend(to, wide, capacity);
+}
+
 static BOOLEAN filterOnly;
 BOOLEAN WhDriverIsFunction(WH_DRIVER *d, PCWSTR id)
 {
@@ -65,8 +81,35 @@ BOOLEAN WhDriverIsFunction(WH_DRIVER *d, PCWSTR id)
 }
 
 void WhLog(const char *format, ...) { (void)format; }
-void WhPnpLock(void) {}
-void WhPnpUnlock(void) {}
+void WhPnpLock(void) { assert(!pnpLocked && !K_SpinLocksHeld()); pnpLocked = TRUE; }
+void WhPnpUnlock(void) { assert(pnpLocked); pnpLocked = FALSE; }
+void WhPnpRun(void) { assert(pnpLocked); ++pnpRuns; }
+
+void WhAdoptDevice(PDRIVER_OBJECT owner, PDEVICE_OBJECT device)
+{
+    assert(pnpLocked && owner == WhBusDriver && device->DriverObject == WhHostDriver);
+    device->DriverObject = owner;
+}
+
+void WhPnpInitPciPdo(WH_PDO *unused, PUCHAR config)
+{
+    (void)unused;
+    (void)config;
+    assert(!"a USB PDO has no PCI configuration");
+}
+
+void WhPnpSetStarted(WH_PDO *p, BOOLEAN started)
+{
+    assert(pnpLocked && started && p->Node->State == WH_NODE_STARTED);
+    p->Started = started;
+}
+
+NTSTATUS IoCreateSymbolicLink(PUNICODE_STRING link, PUNICODE_STRING name)
+{
+    assert(pnpLocked && link->Length && name->Length);
+    ++linksCreated;
+    return STATUS_SUCCESS;
+}
 
 NTSTATUS IoDeleteSymbolicLink(PUNICODE_STRING name)
 {
@@ -75,106 +118,100 @@ NTSTATUS IoDeleteSymbolicLink(PUNICODE_STRING name)
     return STATUS_SUCCESS;
 }
 
+WH_NODE *WhNodeCreate(WH_NODE *parent, PDEVICE_OBJECT device, WH_PDO *p)
+{
+    WH_USBDEV *u = p->Usb;
+    WH_NODE *n = &node;
+    assert(pnpLocked && !parent && p->Self == device && device->DriverObject == WhBusDriver);
+    assert(p->Tag == WH_TAG_PDO && p->Index >= WH_MAX_PDOS && p->Interface == PNPBus && !p->Legacy);
+    assert(!(device->Flags & DO_DEVICE_INITIALIZING) && (device->Flags & DO_POWER_PAGABLE));
+    assert(u == (WH_USBDEV *)(p + 1) && u->Pdo == p && p->UsbId == u->Id && !u->Gone && !u->Config);
+    if (u->Function.Registration) {
+        unsigned side = u->Function.FirstInterface != 0;
+        assert(!p->Driver && u->InterfaceCount == UC_FUNCTION_INTERFACES);
+        if (side && failAudio) {
+            discardedDevice = device;
+            return NULL;
+        }
+        assert(!functionPdos[side]);
+        functionPdos[side] = p;
+        n = &functionNodes[side];
+        if (!side && withdrawVideo) functionClient->Removal(NULL, &u->Function);
+    } else {
+        assert(p->Driver == &driver && u->Id == arrivalInfo.Id);
+        assert(!arrivingPdo);
+        arrivingPdo = p;
+        if (arrivalMode == 2) {
+            client->Removal(client->Context, u->Id);
+            arrivalMode = 0;
+        }
+    }
+    memset(n, 0, sizeof(*n));
+    n->Pdo = p;
+    return n;
+}
+
+void WhNodeChooseDrivers(WH_NODE *n)
+{
+    const WH_PDO *p = n->Pdo;
+    const WH_USBDEV *u = p->Usb;
+    assert(pnpLocked && !n->Function && !memcmp(n->DeviceId, p->HardwareIds, (WhWcsLen(p->HardwareIds) + 1) * sizeof(WCHAR)));
+    assert(!memcmp(n->Description, L"USB device", sizeof(L"USB device")));
+    assert(!memcmp(n->InstanceId, p->InstanceId, sizeof(p->InstanceId)));
+    assert(!memcmp(n->KeyPath, p->InstanceId, sizeof(p->InstanceId)));
+    assert(!memcmp(n->Location, p->Location, sizeof(p->Location)));
+    if (u->Function.Registration) {
+        unsigned side = u->Function.FirstInterface != 0;
+        const WCHAR *hardware = side ? L"USB\\VID_046D&PID_094C&REV_0123&MI_02\0USB\\VID_046D&PID_094C&MI_02\0" :
+                                       L"USB\\VID_046D&PID_094C&REV_0123&MI_00\0USB\\VID_046D&PID_094C&MI_00\0";
+        const WCHAR *compatible = side ? L"USB\\Class_01&SubClass_02&Prot_00\0USB\\Class_01&SubClass_02\0USB\\Class_01\0" :
+                                         L"USB\\Class_0E&SubClass_03&Prot_00\0USB\\Class_0E&SubClass_03\0USB\\Class_0E\0";
+        assert(!memcmp(n->HardwareIds, hardware, multiBytes(hardware)));
+        assert(!memcmp(n->CompatibleIds, compatible, multiBytes(compatible)));
+        n->Function = side ? NULL : &driver;
+    } else n->Function = p->Driver;
+}
+
+NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST translated)
+{
+    WH_USBDEV *u = n->Pdo->Usb;
+    assert(pnpLocked && !raw && !translated && !n->Pdo->Started);
+    if (u->Function.Registration) {
+        ++functionStarts;
+        if (!n->Function || failVideoStart) {
+            n->State = n->Function ? WH_NODE_FAILED : WH_NODE_NODRIVER;
+            return STATUS_UNSUCCESSFUL;
+        }
+    } else {
+        assert(u->Speed == arrivalInfo.Speed);
+        ++starts;
+        if (arrivalMode == 3) {
+            client->Removal(client->Context, u->Id);
+            arrivalMode = 0;
+        }
+    }
+    n->State = WH_NODE_STARTED;
+    return STATUS_SUCCESS;
+}
+
 void WhNodeDepart(WH_NODE *gone)
 {
+    WH_PDO *p = gone->Pdo;
+    assert(pnpLocked && ((WH_USBDEV *)p->Usb)->Gone);
     if (gone != &node) {
         unsigned side = gone == &functionNodes[1];
-        assert(gone == &functionNodes[side] && gone->Pdo == functionPdos[side]);
-        assert(((WH_USBDEV *)gone->Pdo->Usb)->Gone);
+        assert(gone == &functionNodes[side] && p == functionPdos[side]);
         assert(!functionPdos[!side] || ((WH_USBDEV *)functionPdos[!side]->Usb)->Gone);
-        ++functionDepartures;
-        WhUsbRetire(gone->Pdo);
+        if (gone->DeviceId[0]) ++functionDepartures;
+        else discardedDevice = p->Self;
         functionPdos[side] = NULL;
-        return;
+    } else {
+        assert(p == arrivingPdo);
+        if (gone->DeviceId[0]) ++departures;
+        else ++retired;
+        arrivingPdo = NULL;
     }
-    assert(gone->Pdo == arrivingPdo);
-    assert(((WH_USBDEV *)gone->Pdo->Usb)->Gone);
-    ++departures;
-    WhUsbRetire(gone->Pdo);
-    arrivingPdo = NULL;
-}
-
-NTSTATUS WhPnpStartUsb(WH_DRIVER *match, ULONG id, USHORT vid, USHORT pid, USHORT rev,
-                       UCHAR cls, UCHAR sub, UCHAR proto, UCHAR speed, ULONG generation)
-{
-    PDEVICE_OBJECT device;
-    WH_PDO *newPdo;
-    WH_USBDEV *state;
-    (void)rev; (void)cls; (void)sub; (void)proto;
-    assert(match == &driver && id == arrivalInfo.Id && vid == arrivalInfo.Vid && pid == arrivalInfo.Pid);
-    assert(IoCreateDevice(NULL, sizeof(*newPdo) + sizeof(*state), NULL, 0, 0, FALSE, &device) == STATUS_SUCCESS);
-    newPdo = device->DeviceExtension;
-    state = (WH_USBDEV *)(newPdo + 1);
-    newPdo->Usb = state;
-    newPdo->Self = device;
-    newPdo->Link[0] = 'L';
-    state->Pdo = newPdo;
-    state->Id = id;
-    state->Speed = speed;
-    KeInitializeMutex(&state->Control, 0);
-    KeInitializeSpinLock(&state->PipeLock);
-    if (arrivalMode == 2) {
-        client->Removal(client->Context, id);
-        arrivalMode = 0;
-    }
-    if (!WhUsbPublish(newPdo, generation)) {
-        WhUsbRetire(newPdo);
-        ++retired;
-        return STATUS_DEVICE_NOT_CONNECTED;
-    }
-    assert(!arrivingPdo && speed == arrivalInfo.Speed);
-    ++starts;
-    arrivingPdo = newPdo;
-    node.Pdo = newPdo;
-    newPdo->Node = &node;
-    if (arrivalMode == 3) {
-        client->Removal(client->Context, id);
-        arrivalMode = 0;
-    }
-    return STATUS_SUCCESS;
-}
-
-NTSTATUS WhPnpStartUsbFunction(const UC_FUNCTION_INFO *info)
-{
-    unsigned side = info->Token.FirstInterface != 0;
-    PDEVICE_OBJECT device;
-    WH_PDO *newPdo;
-    WH_USBDEV *state;
-    WCHAR hardware[70], compatible[80];
-    assert(!K_SpinLocksHeld());
-    if (side && failAudio) return STATUS_INSUFFICIENT_RESOURCES;
-    WhUsbBuildIds(&info->Device, &info->Iad, hardware, compatible);
-    assert(!memcmp(hardware, side ? L"USB\\VID_046D&PID_094C&REV_0123&MI_02" :
-                                   L"USB\\VID_046D&PID_094C&REV_0123&MI_00",
-                   sizeof(L"USB\\VID_046D&PID_094C&REV_0123&MI_00")));
-    assert(!memcmp(hardware + WhWcsLen(hardware) + 1, side ? L"USB\\VID_046D&PID_094C&MI_02" :
-                                                           L"USB\\VID_046D&PID_094C&MI_00",
-                   sizeof(L"USB\\VID_046D&PID_094C&MI_00")));
-    assert(!memcmp(compatible, side ? L"USB\\Class_01&SubClass_02&Prot_00" :
-                                     L"USB\\Class_0E&SubClass_03&Prot_00",
-                   sizeof(L"USB\\Class_0E&SubClass_03&Prot_00")));
-    assert(IoCreateDevice(NULL, sizeof(*newPdo) + sizeof(*state), NULL, 0, 0, FALSE, &device) == STATUS_SUCCESS);
-    newPdo = device->DeviceExtension;
-    state = (WH_USBDEV *)(newPdo + 1);
-    newPdo->Usb = state;
-    newPdo->Self = device;
-    newPdo->Link[0] = 'F';
-    state->Pdo = newPdo;
-    state->Id = info->Device.Id;
-    state->Speed = info->Device.Speed;
-    KeInitializeMutex(&state->Control, 0);
-    KeInitializeSpinLock(&state->PipeLock);
-    WhUsbInitFunction(state, info);
-    if (!WhUsbPublish(newPdo, 0)) {
-        WhUsbRetire(newPdo);
-        return STATUS_DEVICE_NOT_CONNECTED;
-    }
-    assert(!functionPdos[side]);
-    functionPdos[side] = newPdo;
-    functionNodes[side].Pdo = newPdo;
-    newPdo->Node = &functionNodes[side];
-    ++functionStarts;
-    return STATUS_SUCCESS;
+    WhUsbRetire(p);
 }
 
 static int registerClient(const UC_CLIENT *registered)
@@ -183,11 +220,28 @@ static int registerClient(const UC_CLIENT *registered)
     return 0;
 }
 
+static void holdProvider(void)
+{
+    if (!holdProviderCall) return;
+    providerInCall = TRUE;
+    KeWaitForSingleObject(&providerReleased, Executive, KernelMode, FALSE, NULL);
+    providerInCall = FALSE;
+}
+
+static void releaseProvider(void *context)
+{
+    (void)context;
+    assert(providerInCall);
+    KeSetEvent(&providerReleased, IO_NO_INCREMENT, FALSE);
+}
+
 static int readDescriptor(ULONG id, UCHAR type, UCHAR index, PVOID buffer, ULONG length, PULONG actual)
 {
     PUCHAR desc = buffer;
     assert(id == arrivalInfo.Id && type == 1 && index == 0 && length == 18);
     ++descriptorReads;
+    holdProvider();
+    assert(client);
     desc[2] = (UCHAR)descriptorReads;
     desc[8] = (UCHAR)arrivalInfo.Vid;
     desc[9] = (UCHAR)(arrivalInfo.Vid >> 8);
@@ -316,7 +370,7 @@ static int abortPipe(ULONG id, UCHAR ep)
 
 static void unregisterClient(const UC_CLIENT *registered)
 {
-    assert(registered == client && !functionClient);
+    assert(registered == client && !functionClient && !providerInCall);
     client = NULL;
 }
 
@@ -758,6 +812,16 @@ static VOID arrivalRundown(void)
         }
     }
     assert(starts == 72 && departures == starts && linkDeletes == starts + retired);
+
+    KeInitializeEvent(&providerReleased, NotificationEvent, FALSE);
+    holdProviderCall = TRUE;
+    client->Arrival(client->Context, &arrivalInfo);
+    K_Settle();
+    assert(providerInCall && !arrivingPdo);
+    K_Spawn("release legacy descriptor", releaseProvider, NULL);
+    WhUsbBridgeStop(FALSE);
+    assert(!client && !arrivingPdo && !providerInCall && starts == 72);
+    holdProviderCall = FALSE;
 }
 
 static UC_FUNCTION_INFO video = {
@@ -770,10 +834,37 @@ static UC_FUNCTION_INFO audio = {
 };
 static const UC_FUNCTION_CLIENT *registeredAddress;
 static ULONG functionsAttempts, functionsUnregisters;
-static int registerFailure, selectFailure, submitFailure;
+static int registerFailure, selectFailure, submitFailure, portResetResult = UC_ERR_TIMEOUT;
 static unsigned selectedCalls, descriptorMode, functionControls, operations[8], busMode;
 static ULONG frameNow = 0xfffffffeUL, scheduledFrame;
-static UCHAR functionView[UC_CONFIG_MAX];
+static UCHAR functionView[2][UC_CONFIG_MAX];
+
+enum {
+    VIEW_IAD = 9, VIEW_CONTROL = 17, VIEW_CONTROL_EP = 26,
+    VIEW_STREAM_ZERO = 33, VIEW_STREAM_ONE = 42, VIEW_STREAM_EP = 51, VIEW_PADDING = 58
+};
+
+static const struct {
+    unsigned Offset;
+    UCHAR Value;
+} malformedFields[] = {
+    {VIEW_IAD + 2, 1},              /* wrong first interface */
+    {VIEW_IAD + 3, 3},              /* range exceeds the function */
+    {VIEW_STREAM_ONE + 2, 2},       /* interface outside the IAD */
+    {VIEW_STREAM_ONE + 3, 0},       /* duplicate interface/alternate */
+    {VIEW_STREAM_EP + 2, 0x87},     /* endpoint shared by two interfaces */
+    {VIEW_STREAM_EP + 2, 0x80},     /* endpoint zero */
+    {VIEW_STREAM_EP + 2, 0x91},     /* reserved address bits */
+    {VIEW_STREAM_EP + 6, 0},        /* zero periodic interval */
+    {VIEW_CONTROL_EP + 6, 17},     /* interval above 16 */
+    {VIEW_STREAM_EP + 5, 0x1b},     /* reserved multiplier encoding */
+    {VIEW_STREAM_EP + 5, 0x14},     /* packet payload above 1024 */
+    {VIEW_STREAM_EP + 5, 0x33},     /* reserved packet-size bits */
+    {VIEW_STREAM_ONE + 4, 31}       /* more than 30 endpoints */
+};
+enum {
+    VIEW_VALID, VIEW_BAD_TOTAL, VIEW_SHORT, VIEW_ZERO_LENGTH, VIEW_DUP_ENDPOINT, VIEW_BAD_FIELD
+};
 
 static int registerFunctions(ULONG action, const UC_FUNCTION_CLIENT *f)
 {
@@ -784,7 +875,7 @@ static int registerFunctions(ULONG action, const UC_FUNCTION_CLIENT *f)
         assert(!functionClient);
         functionClient = registeredAddress = f;
     } else {
-        assert(action == UC_FUNCTION_UNREGISTER && f == registeredAddress);
+        assert(action == UC_FUNCTION_UNREGISTER && f == registeredAddress && !providerInCall);
         ++functionsUnregisters;
         if (active) cancel(active);
         f->Removal(f->Context, &video.Token);
@@ -794,13 +885,32 @@ static int registerFunctions(ULONG action, const UC_FUNCTION_CLIENT *f)
     return 0;
 }
 
-static void checkVideoToken(const UC_FUNCTION_TOKEN *token)
+static unsigned checkFunctionToken(const UC_FUNCTION_TOKEN *token)
 {
-    assert(token->Registration == video.Token.Registration && token->Attachment == video.Token.Attachment &&
-           token->FirstInterface == video.Token.FirstInterface && !K_SpinLocksHeld());
+    unsigned side = token->FirstInterface != 0;
+    const UC_FUNCTION_TOKEN *expected = side ? &audio.Token : &video.Token;
+    assert(!memcmp(token, expected, sizeof(*token)) && !K_SpinLocksHeld());
+    return side;
 }
 
-static void makeView(void)
+static void checkVideoToken(const UC_FUNCTION_TOKEN *token)
+{
+    assert(!checkFunctionToken(token));
+}
+
+static void padView(UCHAR *view, ULONG i)
+{
+    while (i < UC_CONFIG_MAX) {
+        ULONG remaining = UC_CONFIG_MAX - i;
+        ULONG bytes = remaining > 200 ? 200 : remaining;
+        assert(bytes >= 2);
+        view[i] = (UCHAR)bytes;
+        view[i + 1] = 0x24;
+        i += bytes;
+    }
+}
+
+static void makeViews(void)
 {
     const UCHAR descriptors[] = {
         9, 2, 0, 16, 2, 1, 0, 0x80, 1,
@@ -811,22 +921,24 @@ static void makeView(void)
         9, 4, 1, 1, 1, 0x0e, 2, 0, 0,
         7, 5, 0x81, 1, 0x80, 0x13, 1
     };
-    ULONG i = sizeof(descriptors);
-    memcpy(functionView, descriptors, i);
-    while (i < sizeof(functionView)) {
-        ULONG remaining = sizeof(functionView) - i;
-        ULONG bytes = remaining > 200 ? 200 : remaining;
-        assert(bytes >= 2);
-        functionView[i] = (UCHAR)bytes;
-        functionView[i + 1] = 0x24;
-        i += bytes;
-    }
+    UCHAR *view = functionView[1];
+    assert(sizeof(descriptors) == VIEW_PADDING);
+    memcpy(functionView[0], descriptors, sizeof(descriptors));
+    padView(functionView[0], sizeof(descriptors));
+    memcpy(view, functionView[0], UC_CONFIG_MAX);
+    view[VIEW_IAD + 2] = view[VIEW_CONTROL + 2] = 2;
+    view[VIEW_STREAM_ZERO + 2] = view[VIEW_STREAM_ONE + 2] = 3;
+    view[VIEW_IAD + 4] = view[VIEW_CONTROL + 5] = view[VIEW_STREAM_ZERO + 5] = view[VIEW_STREAM_ONE + 5] = 1;
+    view[VIEW_IAD + 5] = 2;
+    view[VIEW_CONTROL_EP + 2] = 0x88;
+    view[VIEW_STREAM_EP + 2] = 0x86;
 }
 
 static int functionDescriptor(const UC_FUNCTION_TOKEN *token, UCHAR type, UCHAR index, USHORT language,
                               PVOID data, ULONG len, PULONG actual)
 {
-    checkVideoToken(token);
+    unsigned side = checkFunctionToken(token);
+    PUCHAR bytes = data;
     assert(KeGetCurrentIrql() == PASSIVE_LEVEL);
     if (type == 3) {
         assert(index == 2 && language == 0x409 && len == 4);
@@ -834,27 +946,39 @@ static int functionDescriptor(const UC_FUNCTION_TOKEN *token, UCHAR type, UCHAR 
         *actual = 4;
         return 0;
     }
-    assert(type == 2 && index == 0 && language == 0 && len <= sizeof(functionView));
-    if (len) memcpy(data, functionView, len);
-    if (descriptorMode == 1 && len >= 4) ((PUCHAR)data)[2] = 1;
-    if (descriptorMode == 2 && len > 9) --len;
-    if (descriptorMode == 3 && len > 52) ((PUCHAR)data)[52] = 0;
+    assert(type == 2 && index == 0 && language == 0 && len <= UC_CONFIG_MAX);
+    if (len) memcpy(data, functionView[side], len);
+    if (descriptorMode == VIEW_BAD_TOTAL && len >= 4) bytes[2] = 1;
+    if (len == UC_CONFIG_MAX) {
+        if (descriptorMode == VIEW_SHORT) --len;
+        else if (descriptorMode == VIEW_ZERO_LENGTH) bytes[VIEW_STREAM_EP] = 0;
+        else if (descriptorMode == VIEW_DUP_ENDPOINT) {
+            bytes[VIEW_STREAM_ONE + 4] = 2;
+            memcpy(bytes + VIEW_PADDING, bytes + VIEW_STREAM_EP, 7);
+            padView(bytes, VIEW_PADDING + 7);
+        } else if (descriptorMode >= VIEW_BAD_FIELD) {
+            unsigned i = descriptorMode - VIEW_BAD_FIELD;
+            assert(i < sizeof(malformedFields) / sizeof(malformedFields[0]));
+            bytes[malformedFields[i].Offset] = malformedFields[i].Value;
+        }
+    }
     *actual = len;
     return 0;
 }
 
 static int selectFunction(const UC_FUNCTION_TOKEN *token, ULONG mode, const UC_FUNCTION_ALT *pairs, ULONG count)
 {
-    checkVideoToken(token);
+    unsigned side = checkFunctionToken(token);
+    unsigned first = side ? 2 : 0;
     assert(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ++selectedCalls;
     switch (mode) {
     case UC_SELECT_ALL:
-        assert(count == 2 && pairs[0].Interface == 0 && pairs[1].Interface == 1 && !pairs[0].Alternate &&
+        assert(count == 2 && pairs[0].Interface == first && pairs[1].Interface == first + 1 && !pairs[0].Alternate &&
                !pairs[1].Alternate);
         break;
     case UC_SELECT_ONE:
-        assert(count == 1 && pairs[0].Interface == 1 && pairs[0].Alternate <= 1);
+        assert(count == 1 && pairs[0].Interface == first + 1 && pairs[0].Alternate <= 1);
         break;
     default:
         assert(mode == UC_DESELECT && !pairs && !count);
@@ -878,17 +1002,17 @@ static int controlFunction(const UC_FUNCTION_TOKEN *token, const UC_FUNCTION_SET
 
 static int submitFunction(const UC_FUNCTION_TOKEN *token, UC_XFER *x, UC_FUNCTION_ISO *iso)
 {
-    checkVideoToken(token);
+    unsigned side = checkFunctionToken(token);
     assert(x->Id == token->Attachment && !x->Private && !active);
     assert(!x->Pad[0] && !x->Pad[1] && !x->Pad[2]);
     if (!iso) {
-        assert(x->Endpoint == 0x87 && x->Len == 16);
+        assert(x->Endpoint == (side ? 0x88 : 0x87) && x->Len == 16);
         x->Actual = 4;
         x->Status = 0;
         x->Complete(x);
         return 0;
     }
-    assert(x->Endpoint == 0x81 && x->Len == 48);
+    assert(x->Endpoint == (side ? 0x86 : 0x81) && x->Len == 48);
     assert(iso->PacketCount == 3 && !iso->ResultFlags && !iso->ActualFrame);
     assert(iso->Packets[0].Offset == 4 && iso->Packets[0].Length == 12 && iso->Packets[2].Length == 13);
     assert(iso->Flags <= UC_ISO_ASAP && (iso->Flags ? !iso->RequestedFrame : iso->RequestedFrame == scheduledFrame));
@@ -926,15 +1050,21 @@ static int queryFunctionBus(const UC_FUNCTION_TOKEN *token, ULONG withName, PVOI
 
 static int recoverFunction(const UC_FUNCTION_TOKEN *token, const UC_FUNCTION_OPERATION *op, PULONG port)
 {
-    checkVideoToken(token);
+    unsigned side = checkFunctionToken(token);
     assert(KeGetCurrentIrql() == PASSIVE_LEVEL && op->Code >= 1 && op->Code <= 7 &&
            !op->Reserved[0] && !op->Reserved[1] && !op->Reserved[2]);
     ++operations[op->Code];
-    if (op->Code <= 4) assert(!port && op->Endpoint == 0x81);
+    if (op->Code <= 4) assert(!port && op->Endpoint == (side ? 0x86 : 0x81));
     else assert(!op->Endpoint);
-    if (op->Code == UC_OP_PORT_STATUS) *port = UC_PORT_CONNECTED;
-    else assert(!port);
-    if (op->Code == UC_OP_PORT_RESET) return UC_ERR_TIMEOUT;
+    if (op->Code == UC_OP_PORT_STATUS) {
+        holdProvider();
+        assert(functionClient);
+        *port = UC_PORT_CONNECTED;
+    } else assert(!port);
+    if (op->Code == UC_OP_PORT_RESET) {
+        if (!portResetResult && active) cancel(active);
+        return portResetResult;
+    }
     if (op->Code == UC_OP_PORT_CYCLE) {
         if (active) {
             UC_XFER *departed = active;
@@ -1012,7 +1142,7 @@ static PIRP portRequest(ULONG code, PVOID output, NTSTATUS status)
     return irp;
 }
 
-static USBD_PIPE_HANDLE selectVideo(USBD_PIPE_HANDLE *interrupt, USBD_CONFIGURATION_HANDLE *selectedConfig)
+static USBD_PIPE_HANDLE selectView(unsigned side, USBD_PIPE_HANDLE *interrupt, USBD_CONFIGURATION_HANDLE *selectedConfig)
 {
     union {
         URB Urb;
@@ -1027,34 +1157,43 @@ static USBD_PIPE_HANDLE selectVideo(USBD_PIPE_HANDLE *interrupt, USBD_CONFIGURAT
     USBD_CONFIGURATION_HANDLE handle;
     URB change = {0};
     PUSBD_INTERFACE_INFORMATION alternate = &change.UrbSelectInterface.Interface;
-    ULONG i;
-    makeView();
+    ULONG firstInterface = side ? 2 : 0;
     config->Hdr.Function = URB_FUNCTION_SELECT_CONFIGURATION;
     config->Hdr.Length = sizeof(selection.Extent);
-    config->ConfigurationDescriptor = (PUSB_CONFIGURATION_DESCRIPTOR)functionView;
+    config->ConfigurationDescriptor = (PUSB_CONFIGURATION_DESCRIPTOR)functionView[side];
     first->Length = sizeof(*first);
+    first->InterfaceNumber = (UCHAR)firstInterface;
     second->Length = header;
-    second->InterfaceNumber = 1;
-    for (i = 1; i <= 3; ++i) {
-        descriptorMode = i;
-        expect(submit(urb, STATUS_IO_DEVICE_ERROR), STATUS_IO_DEVICE_ERROR);
+    second->InterfaceNumber = (UCHAR)(firstInterface + 1);
+    if (!side) {
+        WH_USBDEV *u = pdo.Usb;
+        unsigned calls = selectedCalls, pipeSlot;
+        long pool = K_PoolLive();
+        for (descriptorMode = VIEW_BAD_TOTAL;
+             descriptorMode < VIEW_BAD_FIELD + sizeof(malformedFields) / sizeof(malformedFields[0]);
+             ++descriptorMode) {
+            expect(submit(urb, STATUS_IO_DEVICE_ERROR), STATUS_IO_DEVICE_ERROR);
+            assert(urb->UrbHeader.Status == USBD_STATUS_XACT_ERROR && !config->ConfigurationHandle);
+            assert(!u->Config && selectedCalls == calls && K_PoolLive() == pool);
+            for (pipeSlot = 0; pipeSlot < 32; ++pipeSlot) assert(!u->Pipes[pipeSlot].Token);
+        }
+        descriptorMode = VIEW_VALID;
+        second->InterfaceNumber = first->InterfaceNumber;
+        expect(submit(urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+        second->InterfaceNumber = (UCHAR)(firstInterface + 1);
+        assert(selectedCalls == calls);
     }
-    descriptorMode = 0;
-    second->InterfaceNumber = 0;
-    expect(submit(urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
-    second->InterfaceNumber = 1;
-    assert(!selectedCalls);
     expect(submit(urb, STATUS_SUCCESS), STATUS_SUCCESS);
     handle = config->ConfigurationHandle;
-    assert(handle && first->Class == 0x0e && second->Class == 0x0e);
-    assert(first->NumberOfPipes == 1 && first->Pipes[0].EndpointAddress == 0x87);
+    assert(handle && first->Class == (side ? 1 : 0x0e) && second->Class == first->Class);
+    assert(first->NumberOfPipes == 1 && first->Pipes[0].EndpointAddress == (side ? 0x88 : 0x87));
     *interrupt = first->Pipes[0].PipeHandle;
     *selectedConfig = handle;
     change.UrbSelectInterface.Hdr.Function = URB_FUNCTION_SELECT_INTERFACE;
     change.UrbSelectInterface.Hdr.Length = sizeof(change.UrbSelectInterface);
     change.UrbSelectInterface.ConfigurationHandle = handle;
     alternate->Length = sizeof(*alternate);
-    alternate->InterfaceNumber = 1;
+    alternate->InterfaceNumber = (UCHAR)(firstInterface + 1);
     alternate->AlternateSetting = 1;
     selectFailure = UC_ERR_STALL;
     expect(submit(&change, STATUS_IO_DEVICE_ERROR), STATUS_IO_DEVICE_ERROR);
@@ -1214,6 +1353,26 @@ static void functionQueries(void)
     assert(note.TotalBandwidth == 480000000 && note.ConsumedBandwidth == 192000 && note.ControllerNameLength == sizeof(L"WINUSB EHCI 00:1d.7") - sizeof(WCHAR));
 }
 
+static void unsupportedFunctionDescriptors(void)
+{
+    static const USHORT requests[] = {
+        URB_FUNCTION_GET_DESCRIPTOR_FROM_INTERFACE, URB_FUNCTION_GET_DESCRIPTOR_FROM_ENDPOINT
+    };
+    URB urb = {0};
+    UCHAR buffer[8];
+    unsigned i;
+    struct _URB_CONTROL_DESCRIPTOR_REQUEST *d = &urb.UrbControlDescriptorRequest;
+    d->Hdr.Length = sizeof(*d);
+    d->TransferBuffer = buffer;
+    d->DescriptorType = 0x22;
+    for (i = 0; i < sizeof(requests) / sizeof(requests[0]); ++i) {
+        d->Hdr.Function = requests[i];
+        d->TransferBufferLength = sizeof(buffer);
+        expect(submit(&urb, STATUS_NOT_SUPPORTED), STATUS_NOT_SUPPORTED);
+        assert(d->Hdr.Status == USBD_STATUS_INVALID_URB_FUNCTION && !d->TransferBufferLength);
+    }
+}
+
 static void functionControlsAndRecovery(USBD_PIPE_HANDLE pipe)
 {
     URB urb = {0};
@@ -1263,6 +1422,79 @@ static void functionControlsAndRecovery(USBD_PIPE_HANDLE pipe)
     expect(portRequest(IOCTL_INTERNAL_USB_RESET_PORT, NULL, STATUS_IO_TIMEOUT), STATUS_IO_TIMEOUT);
 }
 
+static void successfulPortReset(USBD_PIPE_HANDLE videoPipe, USBD_PIPE_HANDLE videoInterrupt,
+                                USBD_CONFIGURATION_HANDLE videoConfig)
+{
+    WH_USBDEV *u[2] = {functionPdos[0]->Usb, functionPdos[1]->Usb};
+    USBD_PIPE_HANDLE pipe[2] = {videoPipe}, interrupt[2] = {videoInterrupt};
+    USBD_CONFIGURATION_HANDLE config[2] = {videoConfig};
+    PVOID descriptor[2];
+    URB urb;
+    UCHAR buffer[48];
+    PIRP pending;
+    unsigned i, selects, runs = pnpRuns;
+
+    pdo = *functionPdos[1];
+    pipe[1] = selectView(1, &interrupt[1], &config[1]);
+    for (i = 0; i < 2; ++i) {
+        descriptor[i] = u[i]->Config;
+        assert(descriptor[i] && config[i] == u[i]);
+        assert(u[i]->ConfigurationValue == 1 && !u[i]->Alternate[0] && u[i]->Alternate[1] == 1);
+    }
+    selects = selectedCalls;
+    pdo = *functionPdos[0];
+    startIso(&urb, pipe[0], buffer);
+    pending = submit(&urb, STATUS_PENDING);
+    pdo = *functionPdos[1];
+    portResetResult = 0;
+    expect(portRequest(IOCTL_INTERNAL_USB_RESET_PORT, NULL, STATUS_SUCCESS), STATUS_SUCCESS);
+    expect(pending, STATUS_CANCELLED);
+    portResetResult = UC_ERR_TIMEOUT;
+    assert(operations[UC_OP_PORT_RESET] == 2 && !active && selectedCalls == selects && pnpRuns == runs);
+
+    for (i = 0; i < 2; ++i) {
+        pdo = *functionPdos[i];
+        assert(pdo.Usb == u[i] && !u[i]->Gone && u[i]->Config == descriptor[i]);
+        assert(u[i]->ConfigurationValue == 1 && !u[i]->Alternate[0] && u[i]->Alternate[1] == 1);
+        assert(checkFunctionToken(&u[i]->Function) == i);
+        bulkInterrupt(interrupt[i], 4);
+        startIso(&urb, pipe[i], buffer);
+        pending = submit(&urb, STATUS_PENDING);
+        assert(active && functionSchedule);
+        cancel(active);
+        expect(pending, STATUS_CANCELLED);
+    }
+    pdo = *functionPdos[0];
+}
+
+static void functionStop(USBD_PIPE_HANDLE pipe)
+{
+    KIRQL old;
+    PIRP status, pending;
+    ULONG port;
+    URB urb;
+    UCHAR buffer[48];
+
+    startIso(&urb, pipe, buffer);
+    pending = submit(&urb, STATUS_PENDING);
+    KeInitializeEvent(&providerReleased, NotificationEvent, FALSE);
+    holdProviderCall = TRUE;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    status = portRequest(IOCTL_INTERNAL_USB_GET_PORT_STATUS, &port, STATUS_PENDING);
+    KeLowerIrql(old);
+    K_Settle();
+    assert(providerInCall && !status->Completed && !pending->Completed);
+    K_Spawn("release function port status", releaseProvider, NULL);
+    K_CancelIrp(pending);
+    WhUsbBridgeStop(TRUE);
+    expect(status, STATUS_SUCCESS);
+    expect(pending, STATUS_CANCELLED);
+    K_Settle();
+    assert(!providerInCall && !active && !functionPdos[0] && !functionPdos[1]);
+    assert(!functionClient && client && functionsUnregisters == 1);
+    holdProviderCall = FALSE;
+}
+
 static void functionPaths(void)
 {
     static WCHAR wholeOnly[] = L"USB\\VID_046D&PID_094C\0";
@@ -1275,6 +1507,7 @@ static void functionPaths(void)
     UCHAR buffer[48];
     PIRP pending, cycle;
     KIRQL irql;
+    unsigned runs = pnpRuns;
     driver.HardwareIds = wholeOnly;
     assert(WhUsbTestStart(&table) && WhUsbIso && functionClient);
     assert(!functionClient->Interest(NULL, &video.Device, &video.Iad));
@@ -1289,25 +1522,41 @@ static void functionPaths(void)
     assert(!functionClient->Interest(NULL, &video.Device, &video.Iad));
     video.Device.Speed = UC_SPEED_HIGH;
 
-    failAudio = 1;
+    makeViews();
+    withdrawVideo = TRUE;
     announcePair();
+    assert(discardedDevice && discardedDevice->Deleted && !functionStarts && pnpRuns == runs);
+    assert(!functionPdos[0] && !functionPdos[1]);
+    withdrawVideo = FALSE;
+    discardedDevice = NULL;
+    failAudio = TRUE;
+    ++video.Token.Attachment;
+    video.Device.Id = audio.Token.Attachment = audio.Device.Id = video.Token.Attachment;
+    announcePair();
+    assert(discardedDevice && discardedDevice->Deleted);
     assert(functionStarts == 1 && functionDepartures == 1 && !functionPdos[0] && !functionPdos[1]);
-    failAudio = 0;
+    failAudio = FALSE;
     old = video.Token;
     functionClient->Removal(NULL, &old);
-    video.Token.Attachment = video.Device.Id = audio.Token.Attachment = audio.Device.Id = 501;
+    video.Token.Attachment = video.Device.Id = audio.Token.Attachment = audio.Device.Id = 502;
+    failVideoStart = TRUE;
     announcePair();
-    assert(functionStarts == 3 && functionPdos[0] && functionPdos[1]);
+    assert(functionStarts == 3 && pnpRuns == runs + 3 && functionPdos[0] && functionPdos[1]);
+    assert(functionNodes[0].State == WH_NODE_FAILED && functionNodes[1].State == WH_NODE_NODRIVER);
+    assert(!functionPdos[0]->Started && !functionPdos[1]->Started);
+    failVideoStart = FALSE;
     functionClient->Removal(NULL, &old);
     K_Settle();
     assert(functionPdos[0] && functionPdos[1]);
 
     pdo = *functionPdos[0];
-    pipe = selectVideo(&interrupt, &config);
+    pipe = selectView(0, &interrupt, &config);
     bulkInterrupt(interrupt, 4);
     functionQueries();
     functionControlsAndRecovery(pipe);
+    unsupportedFunctionDescriptors();
     functionTransfers(pipe);
+    successfulPortReset(pipe, interrupt, config);
     memset(&urb, 0, sizeof(urb));
     urb.UrbSelectConfiguration.Hdr.Function = URB_FUNCTION_SELECT_CONFIGURATION;
     urb.UrbSelectConfiguration.Hdr.Length = FIELD_OFFSET(struct _URB_SELECT_CONFIGURATION, Interface);
@@ -1318,7 +1567,7 @@ static void functionPaths(void)
     expect(submit(&urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
     descriptorMode = 0;
     selectedCalls = 0;
-    pipe = selectVideo(&interrupt, &config);
+    pipe = selectView(0, &interrupt, &config);
     startIso(&urb, pipe, buffer);
     pending = submit(&urb, STATUS_PENDING);
     KeRaiseIrql(DISPATCH_LEVEL, &irql);
@@ -1328,9 +1577,12 @@ static void functionPaths(void)
     expect(cycle, STATUS_SUCCESS);
     expect(pending, STATUS_DEVICE_NOT_CONNECTED);
     assert(!functionPdos[0] && !functionPdos[1] && functionDepartures == 3);
-    WhUsbBridgeStop(TRUE);
-    K_Settle();
-    assert(!functionClient && client && functionsUnregisters == 1);
+    video.Token.Attachment = video.Device.Id = audio.Token.Attachment = audio.Device.Id = 503;
+    announcePair();
+    assert(functionPdos[0] && functionPdos[0]->Started && functionPdos[1] && !functionPdos[1]->Started);
+    pdo = *functionPdos[0];
+    pipe = selectView(0, &interrupt, &config);
+    functionStop(pipe);
     WhUsbBridgeStop(FALSE);
     assert(!client);
     driver.HardwareIds = hardwareIds;
@@ -1387,7 +1639,7 @@ int main(void)
     WhUsbBridgeStop(FALSE);
     negotiation();
     functionPaths();
-    assert(!K_PoolLive() && !K_Violations && !K_SpinLocksHeld());
+    assert(!K_PoolLive() && !K_Violations && !K_SpinLocksHeld() && linksCreated == linkDeletes);
     K_FreeDevices();
     K_Shutdown();
     puts("usb_bridge_test: legacy and function routing, selection, iso, bus queries and recovery passed");

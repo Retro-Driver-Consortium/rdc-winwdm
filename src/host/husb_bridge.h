@@ -185,8 +185,10 @@ typedef struct {
     WORK_QUEUE_ITEM RetireWork;
 } WH_USBDEV;
 /* A zero registration denotes a legacy whole-device PDO. */
-BOOLEAN WhUsbAcquire(WH_USBDEV *usb);
-void WhUsbRelease(void);
+BOOLEAN WhUsbAcquire(WH_USBDEV *usb, BOOLEAN function);
+void WhUsbRelease(BOOLEAN function);
+void WhUsbTransferStart(BOOLEAN function);
+void WhUsbTransferDone(BOOLEAN function);
 void WhUsbBridgeStop(BOOLEAN functionsOnly);
 void WhUsbInitFunction(WH_USBDEV *usb, const UC_FUNCTION_INFO *function);
 void WhUsbBuildIds(const UC_DEVINFO *dev, const UC_FUNCTION_ID *iad,

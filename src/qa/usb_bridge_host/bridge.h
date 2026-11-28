@@ -20,29 +20,60 @@
 #define STATUS_IO_DEVICE_ERROR ((NTSTATUS)0xC0000185L)
 #define STATUS_DATA_ERROR ((NTSTATUS)0xC000003EL)
 #define WK_ADD_FETCH(p, v) __atomic_add_fetch((p), (v), __ATOMIC_SEQ_CST)
+#define WH_MAX_PDOS 64
+#define WH_TAG_PDO 0x4f44504bUL
+#define FILE_DEVICE_BUS_EXTENDER 0x2a
+#define PNPBus ((INTERFACE_TYPE)15)
+#define WH_NODE_STARTED 1
+#define WH_NODE_NODRIVER 6
+#define WH_NODE_FAILED 5
 typedef struct WH_NODE WH_NODE;
-typedef struct {
-    PVOID Usb;
-    PDEVICE_OBJECT Self;
-    WH_NODE *Node;
-    WCHAR Link[32];
-} WH_PDO;
 typedef struct WH_DRIVER {
     struct WH_DRIVER *Next;
     PWCHAR HardwareIds;
     WCHAR Service[64];
     BOOLEAN CanAdd;
 } WH_DRIVER;
+typedef struct {
+    ULONG Tag, Index, Bus, Slot, Function;
+    BOOLEAN Legacy, Started;
+    INTERFACE_TYPE Interface;
+    DEVICE_POWER_STATE Power;
+    PCM_RESOURCE_LIST Raw, Translated;
+    WH_DRIVER *Driver;
+    ULONG UsbId;
+    PVOID Usb;
+    PDEVICE_OBJECT Self;
+    WH_NODE *Node;
+    WCHAR HardwareIds[256], CompatibleIds[128], InstanceId[16], Location[64], Name[32], Link[32];
+} WH_PDO;
+struct WH_NODE {
+    ULONG Number, State;
+    WH_PDO *Pdo;
+    WH_DRIVER *Function;
+    WCHAR DeviceId[128], HardwareIds[512], CompatibleIds[256], InstanceId[64], Location[64], Description[64], KeyPath[160];
+};
+extern PDRIVER_OBJECT WhHostDriver, WhBusDriver;
 extern WH_DRIVER *WhDrivers;
 ULONG WhWcsLen(PCWSTR string);
+ULONG multiBytes(PCWSTR multi);
 void WhWcsCopy(PWCHAR to, PCWSTR from, SIZE_T capacity);
 void WhWcsAppend(PWCHAR to, PCWSTR from, SIZE_T capacity);
 void WhWcsAppendHex(PWCHAR to, ULONG value, int digits, SIZE_T capacity);
+void WhWcsAppendDec(PWCHAR to, ULONG value, SIZE_T capacity);
 BOOLEAN WhDriverIsFunction(WH_DRIVER *driver, PCWSTR id);
 void WhLog(const char *format, ...);
 void WhPnpLock(void);
 void WhPnpUnlock(void);
+WH_NODE *WhNodeCreate(WH_NODE *parent, PDEVICE_OBJECT device, WH_PDO *pdo);
+void WhNodeChooseDrivers(WH_NODE *node);
+NTSTATUS WhNodeStart(WH_NODE *node, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST translated);
 void WhNodeDepart(WH_NODE *node);
+void WhPnpRun(void);
+void WhAdoptDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT device);
+void WhPnpSetStarted(WH_PDO *pdo, BOOLEAN started);
+void WhPnpInitPciPdo(WH_PDO *pdo, PUCHAR config);
+NTSTATUS IoCreateSymbolicLink(PUNICODE_STRING link, PUNICODE_STRING name);
 #define WhIoDeleteDevice IoDeleteDevice
 NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, USHORT rev,
                        UCHAR cls, UCHAR sub, UCHAR proto, UCHAR speed, ULONG generation);

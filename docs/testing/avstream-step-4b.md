@@ -52,12 +52,23 @@ The fake WINUSB provider in usb_bridge_test runs through make check.
 It exercises exact v3 and v4 table prefixes, truncated or missing
 slots, a rejected v5 registration, and the legacy audio, storage
 control and bulk/interrupt routes. The v5 fixtures exercise the Brio
-match view and both function PDOs, stale removal and sibling rollback,
-4096-byte configuration staging and malformed returns, selection and
-deselection, interface and endpoint isolation, scheduled frame zero,
-ASAP, mixed packet results and cancellation, counted bus information,
-and pipe and port recovery. The fixtures run on the host against
-WDMHOST's consumer code. The provider implementation and the physical
+match view and the production function PDO constructor. With the PnP
+tree and driver start simulated, the fixture checks both nodes' IDs,
+withdrawal before publication, sibling rollback, and enumeration after
+a failed or absent driver start. Descriptor cases cover a 4096-byte
+configuration, malformed lengths and IAD ranges, repeated alternates,
+duplicate or shared endpoints, invalid endpoint addresses and periodic
+parameters, and an alternate declaring 31 endpoints. The fixture also
+checks selection, deselection, interface and endpoint isolation,
+unsupported descriptor recipients, scheduled frame zero, ASAP, mixed
+packet results, cancellation and counted bus information.
+
+A simulated successful port reset completes a pending transfer and
+keeps both PDOs, tokens, configurations, alternates and usable pipe
+handles. The timeout and cycle cases also run. Full stop waits for a
+legacy descriptor read before unregistering. Function-only stop waits
+for an active function call, reaps a pending transfer and leaves the
+legacy client registered. The provider implementation and the physical
 Brio guest readings are still owed.
 
 ## Physical Brio guest reading

@@ -117,9 +117,9 @@ static NTSTATUS NTAPI busTime(PVOID context, PULONG frame)
     if (!u->Function.Registration) return STATUS_NOT_SUPPORTED;
     if (!frame || ((ULONG_PTR)frame & 3)) return STATUS_INVALID_PARAMETER;
     *frame = 0;
-    if (!WhUsbAcquire(u)) return STATUS_DEVICE_NOT_CONNECTED;
+    if (!WhUsbAcquire(u, TRUE)) return STATUS_DEVICE_NOT_CONNECTED;
     status = functionStatus(WhUsbInterface->QueryFunctionFrame(&u->Function, frame));
-    WhUsbRelease();
+    WhUsbRelease(TRUE);
     if (!NT_SUCCESS(status)) *frame = 0;
     return status;
 }
@@ -170,9 +170,9 @@ static NTSTATUS NTAPI busInformation(PVOID context, ULONG level, PVOID buffer, P
     *length = 0;
     if ((capacity && !buffer) || (ULONG_PTR)buffer + capacity < (ULONG_PTR)buffer)
         return STATUS_INVALID_PARAMETER;
-    if (!WhUsbAcquire(u)) return STATUS_DEVICE_NOT_CONNECTED;
+    if (!WhUsbAcquire(u, TRUE)) return STATUS_DEVICE_NOT_CONNECTED;
     status = busSnapshot(u, level, &snapshot);
-    WhUsbRelease();
+    WhUsbRelease(TRUE);
     if (!NT_SUCCESS(status)) return status;
     required = level ? sizeof(snapshot.Header) + snapshot.Header.NameBytes : 2 * sizeof(ULONG);
     if (actual) *actual = required;
@@ -420,8 +420,9 @@ static NTSTATUS functionControl(WH_USBDEV *u, PURB urb, UCHAR type, UCHAR reques
     if (u->Gone) return functionResult(urb, UC_ERR_NODEV);
     if (capacity > UC_CONFIG_MAX || setupLength > capacity || (capacity && !data))
         return functionResult(urb, UC_ERR_PARAM);
-    if (type == 0x80 && request == USB_REQUEST_GET_DESCRIPTOR) {
-        r = functionDescriptor(u, (UCHAR)(value >> 8), (UCHAR)value, index, data, setupLength, &actual);
+    if ((type & 0xe0) == 0x80 && request == USB_REQUEST_GET_DESCRIPTOR) {
+        r = recipient == 0 ? functionDescriptor(u, (UCHAR)(value >> 8), (UCHAR)value, index, data, setupLength, &actual) :
+                             UC_ERR_NOT_SUPPORTED;
     } else if (type == 0x80 && request == USB_REQUEST_GET_CONFIGURATION) {
         if (value || index || setupLength != 1) r = UC_ERR_PARAM;
         else { *(PUCHAR)data = u->ConfigurationValue; actual = 1; r = 0; }
@@ -934,6 +935,7 @@ static VOID finishXfer(WH_XFER *w)
     PURB urb = w->Urb;
     PIRP irp = w->Irp;
     PDEVICE_OBJECT pdo = w->Pdo;
+    BOOLEAN function = w->Function;
     int result = !w->Function && w->Cancelled ? UC_ERR_CANCELLED : x->Status;
     NTSTATUS status;
     if (w->Function) status = functionResult(urb, result);
@@ -978,7 +980,7 @@ static VOID finishXfer(WH_XFER *w)
     irp->IoStatus.Status = status;
     irp->IoStatus.Information = 0;
     ExFreePool(w);
-    WhUsbRelease();
+    WhUsbTransferDone(function);
     IoCompleteRequest(irp, IO_NO_INCREMENT);
     ObDereferenceObject(pdo);
 }
@@ -991,7 +993,12 @@ static VOID NTAPI cancelWorker(PVOID context)
     IoAcquireCancelSpinLock(&old);
     done = w->Done;
     IoReleaseCancelSpinLock(old);
-    if (!done) WhUsbInterface->Cancel(&w->X);
+    /* A PDO going away can still cancel while its client is registered.
+     * During bridge stop the unregister call takes over that rundown. */
+    if (!done && WhUsbAcquire(NULL, w->Function)) {
+        WhUsbInterface->Cancel(&w->X);
+        WhUsbRelease(w->Function);
+    }
     IoAcquireCancelSpinLock(&old);
     w->CancelQueued = FALSE;
     done = w->Done;
@@ -1116,6 +1123,7 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
     w->Irp = irp;
     w->Urb = urb;
     w->Pdo = u->Pdo->Self;
+    WhUsbTransferStart(function);
     ObReferenceObjectByPointer(w->Pdo, 0, NULL, KernelMode);
     w->Submitting = TRUE;
     ExInitializeWorkItem(&w->CancelWork, cancelWorker, w);
@@ -1126,6 +1134,7 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
         w->X.Status = UC_ERR_CANCELLED;
         for (i = 0; function && i < n; ++i) w->Iso[i].Status = UC_ERR_CANCELLED;
         if (function) endSubmission(u);
+        WhUsbRelease(function);
         finishXfer(w);
         return STATUS_CANCELLED;
     }
@@ -1157,6 +1166,7 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
     queue = !finish && w->Cancelled;
     w->CancelQueued = queue;
     IoReleaseCancelSpinLock(old);
+    WhUsbRelease(function);
     if (finish) finishXfer(w);
     else if (queue) ExQueueWorkItem(&w->CancelWork, CriticalWorkQueue);
     return STATUS_PENDING;
@@ -1230,7 +1240,7 @@ static VOID NTAPI urbWorker(PVOID context)
         if (w->Urb) w->Urb->UrbHeader.Status = USBD_STATUS_CANCELED;
         w->Irp->IoStatus.Status = STATUS_CANCELLED;
     } else w->Irp->IoStatus.Status = passiveRequest(w->Usb, w->Irp, w->Urb);
-    WhUsbRelease();
+    WhUsbRelease(w->Usb->Function.Registration != 0);
     w->Irp->IoStatus.Information = 0;
     IoCompleteRequest(w->Irp, IO_NO_INCREMENT);
     ObDereferenceObject(w->Usb->Pdo->Self);
@@ -1265,7 +1275,7 @@ NTSTATUS WhUsbInternalControl(WH_PDO *pdo, PIRP irp)
     case IOCTL_INTERNAL_USB_SUBMIT_URB: {
         PURB urb = (PURB)s->Parameters.Others.Argument1;
         if (!urb || !u || urb->UrbHeader.Length < sizeof(urb->UrbHeader)) { status = STATUS_INVALID_PARAMETER; break; }
-        acquired = WhUsbAcquire(function ? u : NULL);
+        acquired = WhUsbAcquire(function ? u : NULL, function);
         if (!acquired) { status = functionResult(urb, UC_ERR_NODEV); break; }
         if (urb->UrbHeader.Function == URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER ||
             urb->UrbHeader.Function == URB_FUNCTION_ISOCH_TRANSFER) {
@@ -1303,7 +1313,7 @@ NTSTATUS WhUsbInternalControl(WH_PDO *pdo, PIRP irp)
         if (s->Parameters.DeviceIoControl.IoControlCode == IOCTL_INTERNAL_USB_GET_PORT_STATUS &&
             s->Parameters.Others.Argument1 && !((ULONG_PTR)s->Parameters.Others.Argument1 & 3))
             *(PULONG)s->Parameters.Others.Argument1 = 0;
-        acquired = WhUsbAcquire(u);
+        acquired = WhUsbAcquire(u, TRUE);
         if (!acquired) { status = STATUS_DEVICE_NOT_CONNECTED; break; }
         held = pdo->Self;
         ObReferenceObjectByPointer(held, 0, NULL, KernelMode);
@@ -1317,7 +1327,7 @@ NTSTATUS WhUsbInternalControl(WH_PDO *pdo, PIRP irp)
         status = STATUS_NOT_SUPPORTED;
         break;
     }
-    if (acquired) WhUsbRelease();
+    if (acquired) WhUsbRelease(function);
     irp->IoStatus.Status = status;
     irp->IoStatus.Information = 0;
     IoCompleteRequest(irp, IO_NO_INCREMENT);

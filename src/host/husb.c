@@ -56,8 +56,12 @@ BOOLEAN WhUsbIso;                         /* WINUSB has SubmitIso (version 4) */
 static PFILE_OBJECT usbFile;
 #endif
 static BOOLEAN usbRegistered, functionsRegistered, usbClosing, functionsClosing, bridgeInitialized;
-static ULONG usbUsers;
-static KEVENT usbIdle, usbWorkIdle;
+/* Function shutdown leaves the legacy registration and its traffic live. */
+static struct {
+    ULONG Calls, Transfers;
+    KEVENT CallsIdle, TransfersIdle;
+} usbUsers[2];
+static KEVENT usbWorkIdle;
 static KMUTEX usbRegistrationLock;
 static WH_USB_DEVICE usbDevices[WH_USB_MAX];
 /* Kept out of WH_USB_DEVICE, whose layout is part of HOSTCTL's interface. */
@@ -190,22 +194,40 @@ void WhUsbRefreshMatches(void)
     KeReleaseMutex(&usbRegistrationLock, FALSE);
 }
 
-BOOLEAN WhUsbAcquire(WH_USBDEV *u)
+BOOLEAN WhUsbAcquire(WH_USBDEV *u, BOOLEAN function)
 {
     KIRQL old;
     BOOLEAN open;
     KeAcquireSpinLock(&usbLock, &old);
-    open = WhUsbInterface && !usbClosing && (!u || (!u->Gone && (!u->Function.Registration || !functionsClosing)));
-    if (open && !usbUsers++) KeResetEvent(&usbIdle);
+    open = WhUsbInterface && !usbClosing && (!u || !u->Gone) && (!function || !functionsClosing);
+    if (open && !usbUsers[function].Calls++) KeResetEvent(&usbUsers[function].CallsIdle);
     KeReleaseSpinLock(&usbLock, old);
     return open;
 }
 
-void WhUsbRelease(void)
+void WhUsbRelease(BOOLEAN function)
 {
     KIRQL old;
     KeAcquireSpinLock(&usbLock, &old);
-    if (!--usbUsers) KeSetEvent(&usbIdle, IO_NO_INCREMENT, FALSE);
+    if (!--usbUsers[function].Calls) KeSetEvent(&usbUsers[function].CallsIdle, IO_NO_INCREMENT, FALSE);
+    KeReleaseSpinLock(&usbLock, old);
+}
+
+/* The caller already holds a call reference. Unregister can drain these
+ * transfers once Submit and Cancel can no longer enter the provider. */
+void WhUsbTransferStart(BOOLEAN function)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&usbLock, &old);
+    if (!usbUsers[function].Transfers++) KeResetEvent(&usbUsers[function].TransfersIdle);
+    KeReleaseSpinLock(&usbLock, old);
+}
+
+void WhUsbTransferDone(BOOLEAN function)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&usbLock, &old);
+    if (!--usbUsers[function].Transfers) KeSetEvent(&usbUsers[function].TransfersIdle, IO_NO_INCREMENT, FALSE);
     KeReleaseSpinLock(&usbLock, old);
 }
 
@@ -426,6 +448,7 @@ static VOID NTAPI readDevices(PVOID context)
         d = usbDevices[i];
         generation = usbGeneration[i];
         KeReleaseSpinLock(&usbLock, old);
+        if (!WhUsbAcquire(NULL, FALSE)) continue;
         WhZero(descriptor, sizeof(descriptor));
         d.DescriptorStatus = (UCHAR)-WhUsbInterface->GetDescriptor(d.Id, 1, 0, descriptor, sizeof(descriptor), &actual);
         if (!d.DescriptorStatus && actual >= 18) {
@@ -435,6 +458,7 @@ static VOID NTAPI readDevices(PVOID context)
             if ((USHORT)(descriptor[8] | descriptor[9] << 8) != d.Vid) d.DescriptorStatus = 0xfe;
         } else if (!d.DescriptorStatus) d.DescriptorStatus = 0xff;
         d.DeviceStatus = WhUsbInterface->Control(d.Id, 0x80, 0, 0, 0, &status, 2, 1000, &actual) == 0 ? status : ~(ULONG)0;
+        WhUsbRelease(FALSE);
         matchDriver(&d);
         WhLog("host: USB device %u %04x:%04x class %02x (%s), descriptor %u, bcdUSB %x%s%s\n", d.Id, d.Vid, d.Pid,
               d.Class, d.Product, d.DescriptorStatus, d.BcdUsb, d.Match[0] ? ", matches " : "", d.Match);
@@ -455,7 +479,7 @@ static VOID NTAPI readDevices(PVOID context)
 static void UC_CALL arrival(void *context, const UC_DEVINFO *info)
 {
     WH_USB_DEVICE d;
-    BOOLEAN queue;
+    BOOLEAN queue = FALSE;
     ULONG i;
     KIRQL old;
     (void)context;
@@ -471,8 +495,8 @@ static void UC_CALL arrival(void *context, const UC_DEVINFO *info)
     if (!usbClosing && usbCount < WH_USB_MAX) {
         usbDevices[usbCount] = d;
         usbGeneration[usbCount++] = ++nextGeneration;
+        queue = claimUsbWork();
     }
-    queue = claimUsbWork();
     KeReleaseSpinLock(&usbLock, old);
     if (queue) ExQueueWorkItem(&usbWork, DelayedWorkQueue);
 }
@@ -615,9 +639,13 @@ static BOOLEAN registerBridge(const WINUSB_DEV_IF *table)
 
 void WhUsbBridgeInit(void)
 {
+    ULONG i;
     KeInitializeSpinLock(&usbLock);
     KeInitializeMutex(&usbRegistrationLock, 0);
-    KeInitializeEvent(&usbIdle, NotificationEvent, TRUE);
+    for (i = 0; i < 2; ++i) {
+        KeInitializeEvent(&usbUsers[i].CallsIdle, NotificationEvent, TRUE);
+        KeInitializeEvent(&usbUsers[i].TransfersIdle, NotificationEvent, TRUE);
+    }
     KeInitializeEvent(&usbWorkIdle, NotificationEvent, TRUE);
     ExInitializeWorkItem(&usbWork, readDevices, NULL);
     usbClosing = functionsClosing = FALSE;
@@ -683,10 +711,18 @@ void WhUsbBridgeStop(BOOLEAN functionsOnly)
     KeReleaseSpinLock(&usbLock, old);
     freeMatches(list);
     if (queue) ExQueueWorkItem(&usbWork, DelayedWorkQueue);
+    /* Gates are closed. Drain provider calls (including readDevices and
+     * queued URBs) before unregistering the corresponding client. PnP
+     * bookkeeping may still run, but cannot enter a closed registration.
+     * Unregister itself drains pending transfers and can queue removals. */
+    KeWaitForSingleObject(&usbUsers[TRUE].CallsIdle, Executive, KernelMode, FALSE, NULL);
+    if (!functionsOnly)
+        KeWaitForSingleObject(&usbUsers[FALSE].CallsIdle, Executive, KernelMode, FALSE, NULL);
     if (functionsRegistered) {
         WhUsbInterface->RegisterFunctions(UC_FUNCTION_UNREGISTER, &functionClient);
         functionsRegistered = FALSE;
     }
+    KeWaitForSingleObject(&usbUsers[TRUE].TransfersIdle, Executive, KernelMode, FALSE, NULL);
     if (functionsOnly) {
         KeReleaseMutex(&usbRegistrationLock, FALSE);
         return;
@@ -696,7 +732,7 @@ void WhUsbBridgeStop(BOOLEAN functionsOnly)
         usbRegistered = FALSE;
     }
     KeWaitForSingleObject(&usbWorkIdle, Executive, KernelMode, FALSE, NULL);
-    KeWaitForSingleObject(&usbIdle, Executive, KernelMode, FALSE, NULL);
+    KeWaitForSingleObject(&usbUsers[FALSE].TransfersIdle, Executive, KernelMode, FALSE, NULL);
     WhUsbInterface = NULL;
     WhUsbIso = FALSE;
 #ifndef WK_HUSB_TEST
