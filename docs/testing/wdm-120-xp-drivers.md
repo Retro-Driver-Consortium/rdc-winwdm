@@ -453,6 +453,41 @@ before the late probe or desktop report. This is a different
 failure from the traced PCI return. The run still gives no
 audio start or function result.
 
+The Me audio retry then used the native audio INF's class
+registration and installed the unchanged XP file through it
+after installing the supplement. The INF installation returned
+success. The following cold start still gave exception 06, at
+`0xC14FE2E4`. A separate ACPI-disabled run reached the desktop
+but enumerated no ES1370 target. It gives no comparison of
+audio function. The Second Edition audio setup restart gave
+exception 0E at `0028:A6840FED`, before the devnode check.
+
+With more enumeration restarts allowed and both targets
+attached after supplement setup, First Edition's wizard
+identified the UHCI controller and the XP ES1370 test device.
+The wizard stopped at exception 0E (`0028:A50CC683`) before a
+start reading. That leg establishes audio target discovery.
+The UHCI discovery alone gives no USB mass-storage child result.
+
+On the delayed Second Edition USB hardware leg, the native
+`NTMAPHLP.PDR` repeatedly reported an invalid dynamic VxD call
+to device `004F`, service 1. The XP DDK's `inc/win_me/vmm.h`
+names 004F as `NTMAP_DEVICE_ID` at line 229. The matching
+Second Edition `NTMAP.INF` names the helper as the IOS port
+driver for `USBSTOR\GenDisk`. The matching `SBP2.INF`
+attaches `NTMAP.SYS` as an upper filter for its storage device.
+The original USB fixture had no mapper filter. The error
+occurred after the alias and PE map passed, and before the
+fixture could report XP devnode start or file I/O.
+
+On Me, the USB fixture preserved the native `USBNTMAP.SYS`
+upper filter and installed the XP INF successfully. The next
+cold boot reached the late probe, and XP USBSTOR mapped with
+the native USBD provider retained. The desktop was visible,
+but the post-restart fixture wrote no device or function
+report. The pre-restart node's problem 0 describes the driver
+running before the INF was applied.
+
 The status below is for the unchanged XP driver images. The
 level refers to the OS's WDM query. "Class libraries" means a
 native PE map with the matching class dependencies retained,
@@ -461,10 +496,10 @@ without a call to the target's entry point.
 | System | Driver | Without supplement: PE / start / function / level | With supplement: PE / start / function / level |
 |---|---|---|---|
 | 98 FE | USBSTOR | -9 / unread / unread / 1.00 | Mapped / no verified XP start / unread / 1.00 |
-| 98 FE | ES1370MP | -9 / unread / unread / 1.00 | Mapped with class libraries / no verified XP start / unread / 1.00 |
+| 98 FE | ES1370MP | -9 / unread / unread / 1.00 | Mapped with class libraries / target found, wizard fault 0E / unread / 1.00 |
 | 98 SE | USBSTOR | -9 / unread / unread / 1.00 | Mapped / no verified XP start / unread / 1.00 |
 | 98 SE | ES1370MP | -9 / unread / unread / 1.00 | Mapped with class libraries / INF installed, start unread / unread / 1.00 |
-| Me | USBSTOR | -9 / unread / unread / 1.05 | Mapped with class libraries / no verified XP start / unread / 1.05 |
+| Me | USBSTOR | -9 / unread / unread / 1.05 | Mapped with class libraries / INF installed, start unread / unread / 1.05 |
 | Me | ES1370MP | -9 / unread / unread / 1.05 | Mapped with class libraries / fault 06, isolation fault 0E / unread / 1.05 |
 
 The USB read by the native Me driver remains a control.
