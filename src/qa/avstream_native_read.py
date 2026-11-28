@@ -19,6 +19,7 @@ SYSTEMS = ("w2k", "98fe", "98se", "me")
 CAMERA_HASH = "aeb89cf43376709cdd715d844e8cbb8f2be24d39795f45f7c84f21962f3a52ab"
 MODEL_HASH = "4cfcc2fd6ba736b75f1c91de2f899d76f7d8ef59b9c330e6e46dbebcbd834bc7"
 DOS_BOOT_HASH = "a003128d5d926cd06263a0459ceb6eb6b63bd2d33b9249a740f26651b6df75b9"
+ME_BOOT_HASH = "1320abddf0c76a664301afb6030becaa1ba8ada0f9354623d40654f5f65f88a4"
 FRAMES = 8
 
 
@@ -45,7 +46,8 @@ def camera_inf(system):
             "[Camera.NT]", "",
             "[Camera.NT.Services]", "AddService=AVSUVC,2,Adopted", "",
             "[Adopted]", "ServiceType=1", "StartType=3", "ErrorControl=1",
-            r"ServiceBinary=%12%\WKW120A.SYS", "",
+            r"ServiceBinary=%12%\WKW120A.SYS", "AddReg=Adopted.Parameters", "",
+            "[Adopted.Parameters]", "HKR,Parameters,WkW120Image,0,USBVIDEO.SYS", "",
             "[Camera.NT.Interfaces]",
         ]
     else:
@@ -69,7 +71,6 @@ RUN_ONCE = r"Microsoft\Windows\CurrentVersion\RunOnce"
 VXD_KEY = r"System\CurrentControlSet\Services\VxD\WKW120"
 CAMERA_NODE = r"Enum\USB\VID_046D&PID_094C\INST_0"
 MEDIA_KEY = r"System\CurrentControlSet\Services\Class\MEDIA\0099"
-NT_SERVICE = r"System\CurrentControlSet\Services\AVSUVC"
 NT_STUBS = ("WKW120.SYS", "WKW120L.SYS", "WKW120U.SYS", "WKW120A.SYS")
 
 
@@ -118,13 +119,14 @@ def guest_batch(system):
             r"echo publishing camera INF>>A:\PREP.RUN",
             client + r" /stage-inf C:\AVSUVC.INF >A:\INF.TXT",
             r"if errorlevel 1 goto badprep",
-            r"echo exporting adopted camera service>>A:\PREP.RUN",
-            r'start "" /wait regedit /e A:\AVSUVC.REG HKEY_LOCAL_MACHINE' + "\\" + NT_SERVICE,
-            r"if not exist A:\AVSUVC.REG goto badprep",
+            r"echo checking adopted camera service>>A:\PREP.RUN",
+            client + r" /check-service >A:\SERVICE.TXT",
+            r"if errorlevel 1 goto badprep",
         ]
     lines += [
         r"echo waiting for camera attachment>>A:\PREP.RUN",
         r"echo PASS>A:\PREP.OK",
+        r"if exist A:\SMOKE.IN goto end",
         r"echo waiting for capture interface>A:\READ.RUN",
         client + r" /wait-interface present >A:\WAIT.TXT",
         r"if errorlevel 1 goto badread",
@@ -285,10 +287,9 @@ def prepare_nt(a, raw, files):
     # ntfs-3g spells these existing directories case-sensitively.
     folder = "/WINNT/system32"
     config = folder + "/config"
-    for name in ("SOFTWARE", "SYSTEM"):
-        (a.run / name).write_bytes(nt.run("ntfscat", volume_arg, f"{config}/{name.lower()}"))
     software = a.run / "SOFTWARE"
-    system = a.run / "SYSTEM"
+    software_path = config + "/software"
+    software.write_bytes(nt.run("ntfscat", volume_arg, software_path))
     nt.set_values(software, r"\Microsoft\Windows NT\CurrentVersion\Winlogon", {
         "AutoAdminLogon": "string:1", "DefaultUserName": "string:Administrator",
         "DefaultPassword": "string:", "DontDisplayLastUserName": "string:0",
@@ -298,16 +299,6 @@ def prepare_nt(a, raw, files):
         "WdmApproximate": "dword:0x00000001", "Wdm120Supplement": "dword:0x00000002",
         "Wdm120Moved": "dword:0x00000004",
     }, new=True)
-    select = nt.values(system, r"\Select")
-    control_set = int(select["Default"].split(":")[-1], 16)
-    services = rf"\ControlSet{control_set:03}\Services"
-    nt.set_values(system, services + r"\AVSUVC", {
-        "Type": "dword:0x00000001", "Start": "dword:0x00000003",
-        "ErrorControl": "dword:0x00000001",
-        "ImagePath": expand_string(r"\SystemRoot\System32\Drivers\WKW120A.SYS"),
-    }, new=True)
-    nt.set_values(system, services + r"\AVSUVC\Parameters",
-                  {"WkW120Image": "string:USBVIDEO.SYS"}, new=True)
     additions = {path.replace("/SYSTEM32/DRIVERS/", "/system32/drivers/"): data
                  for path, data in files.items()}
     for path, payload in additions.items():
@@ -320,20 +311,18 @@ def prepare_nt(a, raw, files):
         nt.run("ntfscp", volume_arg, nt.path(local), path)
         if nt.run("ntfscat", volume_arg, path) != payload:
             raise ValueError(f"NTFS readback differs at {path}")
-    for name in ("SOFTWARE", "SYSTEM"):
-        path = f"{config}/{name.lower()}"
-        nt.run("ntfscp", volume_arg, nt.path(a.run / name), path)
-        if nt.run("ntfscat", volume_arg, path) != (a.run / name).read_bytes():
-            raise ValueError(f"NTFS hive readback differs at {path}")
+    nt.run("ntfscp", volume_arg, nt.path(software), software_path)
+    if nt.run("ntfscat", volume_arg, software_path) != software.read_bytes():
+        raise ValueError(f"NTFS hive readback differs at {software_path}")
     with raw.open("r+b") as disk, volume.open("rb") as copy:
         disk.seek(offset)
         copy_volume(copy, disk, length)
     volume.unlink()
 
 
-def dos_media(a, floppy, disk):
-    # The OSR2 stream rig uses this same DOS 7.1 registry import before
-    # starting Windows. Keep a second floppy for the registry and logs.
+def dos_media(a, floppy, disk, media):
+    # Match the guest's DOS version so its own REGEDIT can open the hives.
+    # Keep a second floppy for the registry transfer and logs.
     sys.path[:0] = [str(a.dos_rig), str(a.dos_rig / "winwdm-usbd")]
     import run_wwusbd as dos
 
@@ -345,10 +334,10 @@ def dos_media(a, floppy, disk):
     commands = [
         "@echo off",
         "C:", r"cd \WINDOWS",
-        r"echo AVS DOS registry import>COM1",
+        r"echo importing registry>B:\DOS.RUN",
         edit + r" B:\SETUP.REG",
         r"if errorlevel 1 goto fail",
-        r"echo AVS DOS registry verification>COM1",
+        r"echo verifying registry>>B:\DOS.RUN",
     ]
     for name, key in exports.items():
         commands.extend([
@@ -364,6 +353,13 @@ def dos_media(a, floppy, disk):
     image = dos.Fat12(a.dos_boot.read_bytes())
     for name in dos.BOOT_DROP:
         image.delete(name)
+    if a.system == "me":
+        # Me's REGEDIT also opens CLASSES.DAT using the DOS boot paths.
+        image.delete("MSDOS.SYS")
+        image.add("MSDOS.SYS", crlf([
+            "[Paths]", r"WinDir=C:\WINDOWS", r"WinBootDir=C:\WINDOWS", "HostWinBootDrv=C",
+            "[Options]", "BootGUI=0", ";" + "x" * 1024,
+        ]))
     image.add("AUTOEXEC.BAT", autoexec)
     image.add("CONFIG.SYS", crlf(["FILES=30"]))
     boot = a.run / "boot.img"
@@ -372,7 +368,7 @@ def dos_media(a, floppy, disk):
         raise ValueError("DOS autoexec readback differs")
     reg = a.run / "SETUP.REG"
     reg.write_bytes(registry(win9x_registry(a.system)))
-    floppy.make(disk, [str(reg)], label="AVSTREAM")
+    floppy.make(disk, [str(reg), *media], label="AVSTREAM")
     if floppy.get(disk, "SETUP.REG") != reg.read_bytes():
         raise ValueError("DOS registry input readback differs")
     return boot
@@ -390,13 +386,18 @@ def prepare(a, q, floppy):
         name = path.rsplit("\\", 1)[-1]
         files[volume_path(path)] = (a.camera if name == "USBVIDEO.SYS" else a.package / name).read_bytes()
     disk = a.run / "floppy.img"
+    media = []
+    if a.smoke:
+        marker = a.run / "SMOKE.IN"
+        marker.write_bytes(b"desktop smoke check\r\n")
+        media.append(str(marker))
     if a.system == "w2k":
         prepare_nt(a, raw, files)
-        floppy.make(disk, [], label="AVSTREAM")
+        floppy.make(disk, media, label="AVSTREAM")
         boot = None
     else:
         prepare_win9x(a, raw, files)
-        boot = dos_media(a, floppy, disk)
+        boot = dos_media(a, floppy, disk, media)
     overlay = a.run / "disk.qcow2"
     q.new_overlay(str(tool), str(raw), "raw", str(overlay))
     subprocess.run([str(tool), "check", str(overlay)], check=True)
@@ -478,7 +479,7 @@ def guest(a, q, overlay, disk, boot=None):
                     proc.wait(timeout=10)
 
 
-def wait_file(a, q, proc, floppy, disk, marker, timeout, progress=None):
+def wait_file(a, q, proc, floppy, disk, marker, timeout, progress=None, watch=None):
     deadline = time.monotonic() + timeout
     seen = 0
     while time.monotonic() < deadline:
@@ -496,25 +497,97 @@ def wait_file(a, q, proc, floppy, disk, marker, timeout, progress=None):
         if proc.poll() is not None:
             print(f"FAIL waiting for {marker}: guest exited ({proc.returncode})")
             return ""
+        if watch:
+            watch()
         time.sleep(2)
     print(f"FAIL waiting for {marker}: timed out after {timeout}s")
     q.shot(a.port, str(a.run / f"{marker[:-3]}-timeout.png"), str(a.run / "desk.ppm"))
     return ""
 
 
+def hardware_watcher(a, q, screens):
+    watcher = screens.Watcher(a.port, "qwerty", "9x", str(a.run), print)
+    watcher.copy_dirs = [r"C:\WINDOWS\OPTIONS\CABS", r"C:\WINDOWS\OPTIONS\INSTALL"]
+
+    def look():
+        try:
+            screen = q.grab(a.port, watcher.scratch)
+        except (OSError, ValueError, q.QmpError):
+            return
+        title = screens.titlebar(screen)
+        if title == (25, 25, 459) and a.system == "98se":
+            # The generic hardware scan opens in the upper left.
+            caption = bytes(min(screen.px(x, y)) > 235
+                            for y in range(25, 41) for x in range(25, 200))
+            if hashlib.sha256(caption).hexdigest().startswith("73ba938c3c439a67"):
+                name = watcher.keep(screen, "generic-wizard")
+                q.send_chord(a.port, "esc")
+                print(f"98 SE generic Add New Hardware Wizard: Escape ({name})")
+                return
+        dialog = screens.dialog98(screen, recognize_restart=True, recognize_insert_disk=True)
+        if a.system == "98se" and title == (69, 69, 503) and dialog == "wizard":
+            # While the UHCI page installs, Next is gray and Enter cancels.
+            if not any(screen.px(x, y) == (0, 0, 0)
+                       for x in range(346, 401) for y in range(359, 370)):
+                return
+        if (title == (190, 131, 514) and dialog == "box") or title == (173, 195, 449):
+            # Controller, hub and driver database progress boxes have no buttons.
+            return
+        if title and title[0] > screen.h - 90:
+            return
+        if dialog == "copy-files" and watcher.copy_typed == len(watcher.copy_dirs):
+            raise RuntimeError("native hardware setup still needs source files")
+        watcher.look9x(screen)
+
+    return look
+
+
+def desktop_visible(system, screen):
+    if screen.w < 600 or screen.h < 400:
+        return False
+    gray = (214, 211, 206) if system == "w2k" else (192, 199, 200)
+    middle = screen.h - 26 if system == "w2k" else screen.h - 25
+    edge = (gray, (255, 255, 255), gray)
+    rows = (screen.h - 28, screen.h - 27, middle)
+    return all(tuple(screen.px(x, y) for y in rows) == edge
+               for x in (screen.w // 2, screen.w * 3 // 4))
+
+
+def smoke_desktop(a, q, proc):
+    deadline = time.monotonic() + 30
+    screen = None
+    while proc.poll() is None and time.monotonic() < deadline:
+        screen = q.grab(a.port, str(a.run / "desk.ppm"))
+        if desktop_visible(a.system, screen):
+            q.write_png(str(a.run / "desktop.png"), screen)
+            print(f"PASS {a.system} desktop after PREP.OK with camera disconnected")
+            return True
+        time.sleep(2)
+    if screen:
+        q.write_png(str(a.run / "desktop-failed.png"), screen)
+    print(f"FAIL {a.system} desktop after PREP.OK")
+    return False
+
+
 def reading(a, q, floppy, disk, overlay, boot):
     if boot:
         with guest(a, q, overlay, disk, boot) as proc:
-            if wait_file(a, q, proc, floppy, disk, "DOS.OK", 90) != "PASS":
+            if wait_file(a, q, proc, floppy, disk, "DOS.OK", 90, "DOS.RUN") != "PASS":
                 return False
         for name, value in (("VXD.REG", "WKW120.VXD"), ("MEDIA.REG", "NTMPDriver"),
                             ("CAMERA.REG", "0099"), ("RUNONCE.REG", "AVSREAD.BAT")):
             if value.lower() not in get(floppy, disk, name).lower():
                 raise RuntimeError(f"DOS registry verification failed for {name}")
 
+    watch = None
+    if a.system != "w2k":
+        import screens
+        watch = hardware_watcher(a, q, screens)
     with simulator(a), guest(a, q, overlay, disk) as proc:
-        if wait_file(a, q, proc, floppy, disk, "PREP.OK", 240, "PREP.RUN") != "PASS":
+        if wait_file(a, q, proc, floppy, disk, "PREP.OK", 240, "PREP.RUN", watch) != "PASS":
             return False
+        if a.smoke:
+            return smoke_desktop(a, q, proc)
         q.qmp(a.port, "device_add", {"driver": "usb-redir", "id": "camera", "chardev": "uvc",
                                      "bus": "uhci.0", "port": "1"})
         print("QMP accepted camera attachment to native UHCI")
@@ -551,20 +624,19 @@ def frame_witness(client, events):
     )
 
 
-def registry_text(contents):
-    raw = contents.encode("latin-1")
-    return raw.decode("utf-16") if raw.startswith(b"\xff\xfe") else contents
-
-
-def result(a, floppy, disk, completed):
+def save_guest_logs(a, floppy, disk):
     logs = {}
-    for name in ("DOS.OK", "VXD.REG", "MEDIA.REG", "CAMERA.REG", "RUNONCE.REG",
-                 "PREP.RUN", "PREP.OK", "INF.TXT", "AVSUVC.REG", "WAIT.TXT",
+    for name in ("DOS.RUN", "DOS.OK", "VXD.REG", "MEDIA.REG", "CAMERA.REG", "RUNONCE.REG",
+                 "PREP.RUN", "PREP.OK", "INF.TXT", "SERVICE.TXT", "WAIT.TXT",
                  "CAPTURE.TXT", "CYCLE.TXT", "ATTACHED.TXT", "REMOVE.TXT",
                  "READ.RUN", "READ.OK", "REMOVED.RUN", "DONE.TXT"):
         logs[name] = get(floppy, disk, name)
         if logs[name]:
             (a.run / name).write_bytes(logs[name].encode("latin-1"))
+    return logs
+
+
+def result(a, logs, completed):
     trace = a.run / "uvcsim.jsonl"
     events = [json.loads(line) for line in trace.read_text(encoding="ascii").splitlines()] if trace.exists() else []
     debug = "\n".join(path.read_text(encoding="latin-1") for path in sorted(a.run.glob("*-debug.log")))
@@ -586,7 +658,9 @@ def result(a, floppy, disk, completed):
         "FAIL native SetupAPI" not in logs["REMOVE.TXT"],
     }
     if a.system == "w2k":
-        checks["adopted service selected WKW120A.SYS"] = "wkw120a.sys" in registry_text(logs["AVSUVC.REG"]).lower()
+        checks["adopted service selected WKW120A.SYS"] = (
+            "PASS AVSUVC service configuration" in logs["SERVICE.TXT"]
+        )
     elif a.system in ("98fe", "98se"):
         checks["VXDLDR private group bound"] = "WKW120: private AVStream group bound" in debug
         checks["camera entry completed"] = "WKW120: AVStream target DriverEntry completed" in debug
@@ -609,11 +683,16 @@ def selftest():
     for system in SYSTEMS:
         inf = camera_inf(system)
         assert b"USB\\VID_046D&PID_094C" in inf and b",GLOBAL,Capture" in inf
-        assert (b"WkW120Image" in inf) == (system in ("98fe", "98se"))
+        assert (b"WkW120Image" in inf) == (system != "me")
         assert (b"AddService=AVSUVC,2,Adopted" in inf) == (system == "w2k")
+        if system == "w2k":
+            assert b"AddReg=Adopted.Parameters\r\n\r\n[Adopted.Parameters]" in inf
         assert b"CopyFiles" not in inf
         commands = guest_batch(system)
         assert commands.index(b"echo PASS>A:\\PREP.OK") < commands.index(b"/wait-interface present")
+        assert commands.index(b"echo PASS>A:\\PREP.OK") < commands.index(b"A:\\SMOKE.IN")
+        assert commands.index(b"A:\\SMOKE.IN") < commands.index(b"/wait-interface present")
+        assert (b"/check-service" in commands) == (system == "w2k")
         assert commands.index(b"/lifecycle") < commands.index(b"echo PASS>A:\\READ.OK")
         assert commands.index(b"/wait-interface absent") < commands.index(b"echo DONE>A:\\DONE.TXT")
         if system != "w2k":
@@ -647,10 +726,14 @@ def main():
     for arg in ("nt_tools", "dos_rig", "dos_boot"):
         parser.add_argument("--" + arg.replace("_", "-"), type=Path)
     parser.add_argument("--port", type=int)
-    parser.add_argument("--prepare", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--prepare", action="store_true")
+    mode.add_argument("--smoke", action="store_true", help="prepare and boot without attaching the camera")
     a = parser.parse_args()
-    if not a.prepare and (os.environ.get("GUESTQ_OWNER") != "avs" or not a.port or
-                          not queue_id_matches(a.system, os.environ.get("GUESTQ_ID", ""))):
+    if a.smoke and not a.port:
+        parser.error("--smoke requires --port")
+    if not (a.prepare or a.smoke) and (os.environ.get("GUESTQ_OWNER") != "avs" or not a.port or
+                                       not queue_id_matches(a.system, os.environ.get("GUESTQ_ID", ""))):
         parser.error("the live reading requires the matching avs guest queue job")
     if a.system == "w2k" and not a.nt_tools:
         parser.error("Windows 2000 requires --nt-tools")
@@ -659,7 +742,7 @@ def main():
     for path, expected in ((a.camera, CAMERA_HASH), (a.model, MODEL_HASH)):
         if digest(path) != expected:
             parser.error(f"input hash mismatch: {path}")
-    if a.dos_boot and digest(a.dos_boot) != DOS_BOOT_HASH:
+    if a.dos_boot and digest(a.dos_boot) != (ME_BOOT_HASH if a.system == "me" else DOS_BOOT_HASH):
         parser.error(f"input hash mismatch: {a.dos_boot}")
     sys.path[:0] = [str(a.xp98_rig), str(a.xp98_rig / "pylib"), str(a.floppy_lib)]
     import floppy
@@ -673,7 +756,14 @@ def main():
     except (RuntimeError, OSError, q.QmpError, subprocess.TimeoutExpired) as err:
         print(f"FAIL guest reading: {err}")
         completed = False
-    return result(a, floppy, disk, completed)
+    logs = save_guest_logs(a, floppy, disk)
+    if a.smoke:
+        checks = {"setup and camera INF": logs["PREP.OK"].strip() == "PASS", "desktop": completed}
+        if boot:
+            checks["DOS registry import"] = logs["DOS.OK"].strip() == "PASS"
+        (a.run / "result.json").write_text(json.dumps({"checks": checks}, indent=2) + "\n", encoding="ascii")
+        return 0 if all(checks.values()) else 1
+    return result(a, logs, completed)
 
 
 if __name__ == "__main__":

@@ -142,8 +142,9 @@ static BOOL guidEqual(const GUID *a, const GUID *b)
 static BOOL regValue(HKEY key, const char *name, DWORD type, void *data, DWORD size)
 {
     DWORD gotType, got = size;
+    BOOL string = type == REG_SZ || type == REG_EXPAND_SZ;
     return !RegQueryValueExA(key, name, NULL, &gotType, data, &got) &&
-        gotType == type && (type == REG_SZ ? got > 0 && ((char *)data)[got - 1] == 0 : got == size);
+        gotType == type && (string ? got > 0 && ((char *)data)[got - 1] == 0 : got == size);
 }
 
 /* Use SetupAPI only on the native test path. NT 3.x and 4.0 can
@@ -251,15 +252,86 @@ static int stageInf(const char *path)
 {
     HMODULE api = LoadLibraryA("SETUPAPI.DLL");
     BOOL (WINAPI *copy)(PCSTR, PCSTR, DWORD, DWORD, PSTR, DWORD, PDWORD, PSTR *);
+    HINF (WINAPI *open)(PCSTR, PCSTR, DWORD, PUINT);
+    VOID (WINAPI *close)(HINF);
+    BOOL (WINAPI *services)(HINF, PCSTR, DWORD);
+    HINF inf;
     DWORD error = ERROR_PROC_NOT_FOUND;
     if (api) {
         copy = (void *)GetProcAddress(api, "SetupCopyOEMInfA");
         if (copy)
             error = copy(path, NULL, SPOST_PATH, 0, NULL, 0, NULL, NULL) ? 0 : GetLastError();
-        FreeLibrary(api);
     }
     printf("native camera INF stage error %lu\n", error);
+    if (!error) {
+        /* Apply the same service section that PnP will use at attachment. */
+        open = (void *)GetProcAddress(api, "SetupOpenInfFileA");
+        close = (void *)GetProcAddress(api, "SetupCloseInfFile");
+        services = (void *)GetProcAddress(api, "SetupInstallServicesFromInfSectionA");
+        error = ERROR_PROC_NOT_FOUND;
+        if (open && close && services) {
+            inf = open(path, NULL, INF_STYLE_WIN4, NULL);
+            if (inf == INVALID_HANDLE_VALUE) {
+                error = GetLastError();
+            } else {
+                error = services(inf, "Camera.NT.Services", 0) ? 0 : GetLastError();
+                close(inf);
+            }
+        }
+        printf("native camera service install error %lu\n", error);
+    }
+    if (api)
+        FreeLibrary(api);
     return error != 0;
+}
+
+static int checkNativeService(void)
+{
+    static const char service[] = "System\\CurrentControlSet\\Services\\AVSUVC";
+    HKEY key;
+    DWORD start, type, control;
+    char path[MAX_PATH], image[MAX_PATH];
+    LONG error;
+    BOOL valid;
+
+    error = RegOpenKeyExA(HKEY_LOCAL_MACHINE, service, 0, KEY_QUERY_VALUE, &key);
+    if (error) {
+        printf("FAIL open AVSUVC service key error %ld\n", error);
+        return 1;
+    }
+    valid = (regValue(key, "ImagePath", REG_EXPAND_SZ, path, sizeof(path)) ||
+             regValue(key, "ImagePath", REG_SZ, path, sizeof(path))) &&
+        regValue(key, "Type", REG_DWORD, &type, sizeof(type)) &&
+        regValue(key, "Start", REG_DWORD, &start, sizeof(start)) &&
+        regValue(key, "ErrorControl", REG_DWORD, &control, sizeof(control));
+    RegCloseKey(key);
+    if (!valid) {
+        printf("FAIL read AVSUVC service values\n");
+        return 1;
+    }
+    printf("AVSUVC ImagePath=%s Type=%lu Start=%lu ErrorControl=%lu\n", path, type, start, control);
+    error = RegOpenKeyExA(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\AVSUVC\\Parameters",
+                          0, KEY_QUERY_VALUE, &key);
+    if (error) {
+        printf("FAIL open AVSUVC Parameters error %ld\n", error);
+        return 1;
+    }
+    valid = regValue(key, "WkW120Image", REG_SZ, image, sizeof(image));
+    RegCloseKey(key);
+    if (!valid) {
+        printf("FAIL read AVSUVC WkW120Image\n");
+        return 1;
+    }
+    printf("AVSUVC WkW120Image=%s\n", image);
+    if ((stricmp(path, "System32\\Drivers\\WKW120A.SYS") &&
+         stricmp(path, "\\SystemRoot\\System32\\Drivers\\WKW120A.SYS")) ||
+        type != SERVICE_KERNEL_DRIVER || start != SERVICE_DEMAND_START || control != SERVICE_ERROR_NORMAL ||
+        stricmp(image, "USBVIDEO.SYS")) {
+        printf("FAIL unexpected AVSUVC configuration\n");
+        return 1;
+    }
+    printf("PASS AVSUVC service configuration\n");
+    return 0;
 }
 
 static BOOL ntOpen(CAPTURE *capture, const OPTIONS *options)
@@ -1120,6 +1192,7 @@ int main(int argc, char **argv)
     ULONG frames = 0;
     BOOL ok;
     if (argc == 3 && !stricmp(argv[1], "/stage-inf")) return stageInf(argv[2]);
+    if (argc == 2 && !stricmp(argv[1], "/check-service")) return checkNativeService();
     if (argc == 3 && !stricmp(argv[1], "/wait-interface")) return waitInterface(argv[2]);
     memset(&options, 0, sizeof(options));
     options.Frames = 8;

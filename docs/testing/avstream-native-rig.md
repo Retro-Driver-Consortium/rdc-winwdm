@@ -13,13 +13,14 @@ uses private qcow2 overlays over read-only bases.
 
 The guest rig generates a camera INF for the single emulated device ID
 and stages the unchanged tester-supplied image on a private disk. The
-base images, boot floppy, camera image, and simulator remain local inputs.
+base images, DOS boot floppies, camera image, and simulator remain local
+inputs.
 
 | Guest | Job | Configuration to read |
 |---|---|---|
-| Windows 2000 RTM | `avs-9x-w2k-4` | Stage the demand-start AVSUVC service with the adopted settings for `WKW120A.SYS` and the original image. The stub tries native KS and retries with the project's complete private KS group when a required native name is absent. The inventory identifies five missing names. |
-| Windows 98 Second Edition | `avs-9x-98se-4` | Import the test devnode and supplement settings before the graphical boot. The test node uses `*NTKERN`, `WKW1209.SYS`, and `Parameters\WkW120Image`. The loader is staged under `SYSTEM` and `SYSTEM32\DRIVERS` and the original image under `SYSTEM`. The expected binding is the complete private KS group through VXDLDR. |
-| Windows Millennium Edition | `avs-9x-me-4` | Import the test devnode and supplement settings before the graphical boot. The devnode selects the original XP image through `*NTKERN`. The expected binding is native KS and the supplement for kernel gaps. |
+| Windows 2000 RTM | `avs-9x-w2k-5` | Stage the demand-start AVSUVC service with the adopted settings for `WKW120A.SYS` and the original image. The stub tries native KS and retries with the project's complete private KS group when a required native name is absent. The inventory identifies five missing names. |
+| Windows 98 Second Edition | `avs-9x-98se-5` | Import the test devnode and supplement settings before the graphical boot. The test node uses `*NTKERN`, `WKW1209.SYS`, and `Parameters\WkW120Image`. The loader is staged under `SYSTEM` and `SYSTEM32\DRIVERS` and the original image under `SYSTEM`. The expected binding is the complete private KS group through VXDLDR. |
+| Windows Millennium Edition | `avs-9x-me-5` | Import the test devnode and supplement settings before the graphical boot. The devnode selects the original XP image through `*NTKERN`. The expected binding is native KS and the supplement for kernel gaps. |
 | Windows 98 First Edition | Prepared for offline preflight | Uses the same test INF and private-group qualification procedure as Second Edition. |
 
 The first three QEMU runs all reported `FAIL setup and camera INF`
@@ -65,24 +66,49 @@ All three third runs exited 1 before obtaining a capture interface:
 | `avs-9x-98se-3` | `PREP.OK: PASS` was followed by a `New Hardware Found` window naming `AVStream test camera`. `READ.OK: FAIL` and `no more matching native camera capture interfaces` followed. The supplement reported `WKW120: USBD configuration alias registered`. The probe entry and binding messages were absent. The disk had the INF and class loader settings. The stub was present in `SYSTEM32\DRIVERS` and the supplement directory. The reading stopped before a witnessed stub entry. |
 | `avs-9x-me-3` | `PREP.OK: PASS` was followed by `Error: 0E : 0028 : 00017010`, then `Cmdninst has caused an error in USER.EXE.` SetupAPI logged `Interfaces installed.` and SETUPLOG.TXT left the USB instance under `[Not configured]`. The rig ended with `READ.RUN: absent`. The screens establish the failure during camera setup. They do not locate its cause inside the driver or the operating system. |
 
+The fourth runs stopped before camera attachment:
+
+| Job | Saved QEMU observation |
+|---|---|
+| `avs-9x-w2k-4` | `native camera INF stage error 0` confirms INF publication. `PREP.RUN: exporting adopted camera service` was followed by `PREP.OK: FAIL`. The batch required `AVSUVC.REG` from Regedit and the floppy had no such file. A subsequent boot with a direct query reported `FAIL open AVSUVC service key error 2`. The offline SYSTEM hive had the key in ControlSet001, and the hive from the booted overlay's ControlSet001 lacked it. |
+| `avs-9x-me-4` | The Windows 98 boot floppy reached `AVS DOS registry import`, then the screen said `Incorrect MS-DOS version` when it ran Me's Regedit. The run ended at `DOS.OK: FAIL`. |
+| `avs-9x-98se-4` | `DOS.OK: PASS` was followed by `FAIL waiting for PREP.OK: timed out after 240s`. The screen showed `Add New Hardware Wizard` for the `Intel 82371SB PCI to USB Universal Host Controller` with `Next >` focused. The new rig was waiting for RunOnce while native controller setup was waiting for input. |
+
 The unattended preparation follows the offline FAT staging in the
 [XP driver readings](wdm-120-xp-drivers.md) and the DOS registry import
 in the stream installer rig. A private raw seed holds the binaries,
 INF, and startup batch. The rig verifies their bytes and creates a
 qcow2 overlay for the guest. Windows 2000 also gets automatic logon,
-RunOnce, the supplement option and the adopted demand-start service
-written into its offline hives. Its batch publishes the local INF
-through SetupAPI and exports the service configuration before attachment.
+RunOnce and the supplement options in its offline SOFTWARE hive. Its
+batch publishes the INF and applies its demand-start service section
+through SetupAPI after Windows starts. AVSTEST checks the active
+service's image path, type, start mode, error control and target image,
+then writes the values to `SERVICE.TXT` before attachment.
 
-The Windows 98 family boots the DOS setup floppy first. AUTOEXEC
+Windows 98 and Me boot a DOS setup floppy first. AUTOEXEC
 imports the supplement and camera class/devnode keys and RunOnce into
-the offline hives, then exports the keys for verification. The known
-`INST_0` camera receives its native loader settings before enumeration.
+the offline hives, then exports the keys for verification. Me uses the
+1.44 MB El Torito floppy image at sector 21 of the tester's Windows Me
+OEM 4.90.3000 ISO (`winme-4.90.3000-oem.iso`, SHA-256
+`aa7b36e0249e3fe4f100a976a98d2e06f94635cbd6b247610001a4f37ccb67c4`).
+The DOS image has SHA-256
+`1320abddf0c76a664301afb6030becaa1ba8ada0f9354623d40654f5f65f88a4`.
+Its private boot floppy sets the Windows path in MSDOS.SYS so Regedit
+finds `CLASSES.DAT` on the guest disk. The DOS batch records progress
+on the evidence floppy. On Me, writing to COM1 produced `Invalid
+device request writing device COM1`. With the default boot paths,
+Regedit reported `Unable to open registry (1,016) - A:\CLASSES.DAT`.
+The known `INST_0` camera receives its native loader settings before
+enumeration.
 On Me this is intended to avoid the interactive class installation path
 that faulted in the third reading. The runtime outcome remains open.
 
-On Windows startup, RunOnce launches a batch without keyboard or mouse
-input. The batch writes its progress to `PREP.RUN`, `READ.RUN` and
+Before the camera is attached, the Windows 98 and Me watcher answers
+native hardware setup prompts so the controller and hub can finish
+installation. On 98 Second Edition it leaves the UHCI wizard alone
+while Next is disabled and Cancel has focus. RunOnce launches the test
+batch. The batch writes its
+progress to `PREP.RUN`, `READ.RUN` and
 `REMOVED.RUN` on the floppy. The host attaches the camera after the
 batch publishes `PREP.OK` and issues removal after `READ.OK`. The batch
 waits for a matching interface before starting capture and requires a
@@ -108,8 +134,15 @@ stages only.
 
 `avstream_native_read.py selftest` checks the native INF variants,
 batch staging order, registry settings, frame verdict and queue job IDs.
-Offline preparation checks the staged file bytes, DOS input media or
-Windows 2000 hive settings, and the private overlay. The live path
+Offline preparation (`--prepare`) checks the staged file bytes, DOS
+input media or Windows 2000 hive settings, and the private overlay.
+The smoke check (`--smoke --port PORT`) runs the same preparation and
+boot through `PREP.OK`, lets the batch exit, and saves a desktop screen.
+In QEMU, Windows 2000, 98 Second Edition and Me each reached `PREP.OK:
+PASS` and the desktop with the camera disconnected. Windows 2000
+logged `native camera service install error 0` and `PASS AVSUVC service
+configuration`. Its desktop screen still showed `Found New Hardware`
+for `Communications Port`. The live path
 requires the queue's owner, job ID and port.
 Each run keeps `inputs.json`, `result.json`, guest setup and capture
 logs, the supplement's debug-port output on the 98 family, and the
