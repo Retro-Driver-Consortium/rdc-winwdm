@@ -50,6 +50,7 @@ static __inline int WhInventoryReply(void *buffer, unsigned int capacity,
 
 #define WH_INV_ADDRESS_PORTS 256u
 #define WH_INV_DISK_MAX 256u
+#define WH_INV_UNIT_MAX 256u
 
 typedef struct WH_INV_ORIGIN {
     unsigned int ControllerNode, StorageNode, Count;
@@ -71,6 +72,13 @@ static __inline int WhInventoryKnownOrigin(const WH_INV_ORIGIN *origin)
         origin->StorageNode != WK_HOST_INV_UNKNOWN;
 }
 
+static __inline void WhInventoryPortOrigin(WH_INV_ORIGIN *origin, unsigned int controller,
+    unsigned int storage, int dedicated)
+{
+    if (!dedicated) controller = storage = WK_HOST_INV_UNKNOWN;
+    WhInventoryOrigin(origin, controller, storage);
+}
+
 /* Reserve the entire address when two native disk objects claim it. */
 static __inline unsigned int WhInventoryUniqueDisks(WK_HOST_INV_DISK *disks, unsigned int count)
 {
@@ -87,19 +95,47 @@ static __inline unsigned int WhInventoryUniqueDisks(WK_HOST_INV_DISK *disks, uns
     return kept;
 }
 
+typedef struct WH_INV_UNIT {
+    unsigned int Port, Path, Target, Lun, Controller, Storage;
+} WH_INV_UNIT;
+
+typedef struct WH_INV_STORAGE {
+    WH_INV_ORIGIN Ports[WH_INV_ADDRESS_PORTS];
+    WH_INV_UNIT Units[WH_INV_UNIT_MAX];
+    unsigned int Count;
+} WH_INV_STORAGE;
+
+static __inline WH_INV_ORIGIN WhInventoryDiskOrigin(const WK_HOST_INV_DISK *disk,
+    const WH_INV_STORAGE *storage, int unitsStable)
+{
+    WH_INV_ORIGIN origin = {0};
+    unsigned int i;
+    if (disk->PortNumber >= WH_INV_ADDRESS_PORTS || storage->Ports[disk->PortNumber].Count != 1)
+        return origin;
+    if (WhInventoryKnownOrigin(&storage->Ports[disk->PortNumber]))
+        return storage->Ports[disk->PortNumber];
+    if (!unitsStable) return origin;
+    for (i = 0; i < storage->Count; ++i) {
+        const WH_INV_UNIT *unit = &storage->Units[i];
+        if (unit->Port == disk->PortNumber && unit->Path == disk->PathId &&
+            unit->Target == disk->TargetId && unit->Lun == disk->Lun)
+            WhInventoryOrigin(&origin, unit->Controller, unit->Storage);
+    }
+    return origin;
+}
+
 static __inline unsigned int WhInventoryBindDisks(WK_HOST_INV_DISK *disks, unsigned int count,
-    const WH_INV_ORIGIN *before, const WH_INV_ORIGIN *after)
+    const WH_INV_STORAGE *before, const WH_INV_STORAGE *after, int unitsStable)
 {
     unsigned int i, kept = 0;
     if (count > WH_INV_DISK_MAX) return 0;
     for (i = 0; i < count; ++i) {
-        unsigned int port = disks[i].PortNumber;
-        if (port >= WH_INV_ADDRESS_PORTS ||
-            !WhInventoryKnownOrigin(&before[port]) || !WhInventoryKnownOrigin(&after[port]) ||
-            before[port].ControllerNode != after[port].ControllerNode ||
-            before[port].StorageNode != after[port].StorageNode) continue;
-        disks[i].ControllerNode = after[port].ControllerNode;
-        disks[i].StorageNode = after[port].StorageNode;
+        WH_INV_ORIGIN a = WhInventoryDiskOrigin(&disks[i], before, unitsStable);
+        WH_INV_ORIGIN b = WhInventoryDiskOrigin(&disks[i], after, unitsStable);
+        if (!WhInventoryKnownOrigin(&a) || !WhInventoryKnownOrigin(&b) ||
+            a.ControllerNode != b.ControllerNode || a.StorageNode != b.StorageNode) continue;
+        disks[i].ControllerNode = b.ControllerNode;
+        disks[i].StorageNode = b.StorageNode;
         disks[kept++] = disks[i];
     }
     return kept;

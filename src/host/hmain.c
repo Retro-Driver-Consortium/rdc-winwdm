@@ -7,6 +7,7 @@
 #include "hshutdown.h"
 #include "../include/wk_boot.h"
 #include "../include/wkhostinv.h"
+#include "../include/wkhoststor.h"
 
 #define WH_IOCTL_LOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x900, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_STATUS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x901, METHOD_BUFFERED, FILE_ANY_ACCESS)
@@ -24,6 +25,8 @@ typedef char WhNodeCodesHold[(
 typedef char WhInventoryCodeHolds[(WK_IOCTL_HOST_CONTROLLERS ==
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90C, METHOD_BUFFERED, FILE_READ_ACCESS) &&
     WK_IOCTL_HOST_CONTROLLERS_V2 == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90D, METHOD_BUFFERED, FILE_READ_ACCESS)) ? 1 : -1];
+typedef char WhStorageUnitCodeHolds[(WK_IOCTL_HOST_STORAGE_UNIT_V1 ==
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90E, METHOD_BUFFERED, FILE_ANY_ACCESS)) ? 1 : -1];
 /* wk_boot.h writes its two codes out; held here to CTL_CODE. */
 typedef char WhBootCodesHold[(WK_BOOT_IOCTL_IMAGE == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90A, METHOD_NEITHER, FILE_ANY_ACCESS) &&
                               WK_BOOT_IOCTL_HOST == CTL_CODE(FILE_DEVICE_UNKNOWN, 0x90B, METHOD_BUFFERED, FILE_ANY_ACCESS)) ? 1 : -1];
@@ -206,6 +209,18 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
          * kernel driver: internal controls do not come from programs. Its
          * Information is set there. */
         status = hostNewRequest(irp);
+    } else if (s->MajorFunction == IRP_MJ_INTERNAL_DEVICE_CONTROL &&
+               s->Parameters.DeviceIoControl.IoControlCode == WK_IOCTL_HOST_STORAGE_UNIT_V1) {
+        if (irp->RequestorMode != KernelMode) status = STATUS_ACCESS_DENIED;
+        else if (s->Parameters.DeviceIoControl.InputBufferLength != sizeof(PDEVICE_OBJECT) ||
+                 s->Parameters.DeviceIoControl.OutputBufferLength != sizeof(WK_HOST_STORAGE_UPDATE_V1) ||
+                 !irp->AssociatedIrp.SystemBuffer) status = STATUS_INVALID_PARAMETER;
+        else if (!WhStorageSharedPort(*(PDEVICE_OBJECT *)irp->AssociatedIrp.SystemBuffer))
+            status = STATUS_NO_SUCH_DEVICE;
+        else {
+            *(WK_HOST_STORAGE_UPDATE_V1 *)irp->AssociatedIrp.SystemBuffer = WhStorageUnitUpdate;
+            irp->IoStatus.Information = sizeof(WK_HOST_STORAGE_UPDATE_V1);
+        }
     } else if (s->MajorFunction != IRP_MJ_CREATE && s->MajorFunction != IRP_MJ_CLOSE &&
                s->MajorFunction != IRP_MJ_CLEANUP) status = STATUS_INVALID_DEVICE_REQUEST;
     irp->IoStatus.Status = status;

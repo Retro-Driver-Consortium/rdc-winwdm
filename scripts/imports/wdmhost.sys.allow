@@ -49,8 +49,8 @@ ntoskrnl.exe!IoDisconnectInterrupt
 ntoskrnl.exe!IoFileObjectType
 ntoskrnl.exe!IoFreeIrp
 ntoskrnl.exe!IoFreeMdl
-ntoskrnl.exe!IoGetCurrentProcess
 ntoskrnl.exe!IoGetConfigurationInformation
+ntoskrnl.exe!IoGetCurrentProcess
 ntoskrnl.exe!IoGetDeviceObjectPointer
 ntoskrnl.exe!IoGetRelatedDeviceObject
 ntoskrnl.exe!IoInitializeIrp

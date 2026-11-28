@@ -258,9 +258,48 @@ static void compatibility(void)
     assert(code == WK_IOCTL_HOST_CONTROLLERS_V2 && busyHost.V1Calls == 0 && busyHost.V2Calls == 1);
 }
 
+static void sharedDisks(void)
+{
+    WH_INV_STORAGE before = {0}, after;
+    const WK_HOST_INV_DISK candidates[] = {
+        {0, 0, 2, 0, 0, 0, 1}, {0, 0, 2, 0, 1, 0, 5},
+        {0, 0, 2, 0, 2, 1, 6}, {0, 0, 2, 0, 2, 0, 8}, {0, 0, 2, 1, 0, 0, 9}
+    };
+    const WH_INV_UNIT units[] = {{2, 0, 0, 0, 9, 33}, {2, 0, 1, 0, 12, 46}, {2, 0, 2, 1, 12, 46}};
+    WK_HOST_INV_DISK rows[sizeof(candidates) / sizeof(candidates[0])];
+    unsigned int n = sizeof(rows) / sizeof(rows[0]);
+
+    /* Even a single known creation origin cannot stand in for a shared unit. */
+    WhInventoryPortOrigin(&before.Ports[2], 9, 33, 0);
+    memcpy(rows, candidates, sizeof(rows));
+    assert(!WhInventoryBindDisks(rows, n, &before, &before, 1));
+
+    memcpy(before.Units, units, sizeof(units));
+    before.Count = sizeof(units) / sizeof(units[0]);
+    after = before;
+    assert(WhInventoryBindDisks(rows, n, &before, &after, 1) == 3);
+    assert(rows[0].DiskNumber == 1 && rows[0].StorageNode == 33 && rows[0].ControllerNode == 9);
+    assert(rows[1].DiskNumber == 5 && rows[1].StorageNode == 46 && rows[1].ControllerNode == 12);
+    assert(rows[2].DiskNumber == 6 && rows[2].Lun == 1);
+
+    memcpy(rows, candidates, sizeof(rows));
+    assert(!WhInventoryBindDisks(rows, n, &before, &after, 0)); /* withdrawal and republish */
+    after.Units[0].Controller = 17;
+    --after.Count;                 /* withdrawn unit */
+    assert(WhInventoryBindDisks(rows, n, &before, &after, 1) == 1 && rows[0].DiskNumber == 5);
+
+    memcpy(rows, candidates, sizeof(rows));
+    after.Units[after.Count++] = after.Units[1];
+    after.Units[after.Count - 1].Storage = 67;
+    assert(!WhInventoryBindDisks(rows, n, &before, &after, 1)); /* conflicting target */
+    after = before;
+    WhInventoryPortOrigin(&after.Ports[2], 9, 33, 0);
+    assert(!WhInventoryBindDisks(rows, n, &before, &after, 1)); /* conflicting port */
+}
+
 static void disks(void)
 {
-    WH_INV_ORIGIN before[WH_INV_ADDRESS_PORTS] = {0}, after[WH_INV_ADDRESS_PORTS] = {0};
+    WH_INV_STORAGE before = {0}, after;
     WK_HOST_INV_DISK disks[] = {
         {0, 0, 5, 0, 2, 0, 3}, {0, 0, 5, 0, 2, 1, 8}, {0, 0, 7, 1, 0, 0, 9},
         {0, 0, 6, 0, 0, 0, 10}, {0, 0, 8, 0, 0, 0, 11}, {0, 0, 9, 0, 0, 0, 12},
@@ -275,26 +314,26 @@ static void disks(void)
     char *text = NULL;
     size_t length = 0;
 
-    WhInventoryOrigin(&before[5], 1, 2);
-    WhInventoryOrigin(&before[6], WK_HOST_INV_UNKNOWN, WK_HOST_INV_UNKNOWN);
-    WhInventoryOrigin(&before[7], 15, 20);
-    WhInventoryOrigin(&before[8], 1, 2);
-    WhInventoryOrigin(&before[9], 1, 2);
-    WhInventoryOrigin(&before[10], 1, 2);
-    memcpy(after, before, sizeof(after));
-    after[8].Count = 0;                    /* removed or retired */
-    WhInventoryOrigin(&after[9], 1, 2);    /* ambiguous */
+    WhInventoryOrigin(&before.Ports[5], 1, 2);
+    WhInventoryOrigin(&before.Ports[6], WK_HOST_INV_UNKNOWN, WK_HOST_INV_UNKNOWN);
+    WhInventoryOrigin(&before.Ports[7], 15, 20);
+    WhInventoryOrigin(&before.Ports[8], 1, 2);
+    WhInventoryOrigin(&before.Ports[9], 1, 2);
+    WhInventoryOrigin(&before.Ports[10], 1, 2);
+    after = before;
+    after.Ports[8].Count = 0;                    /* removed or retired */
+    WhInventoryOrigin(&after.Ports[9], 1, 2);    /* ambiguous */
     count = WhInventoryUniqueDisks(disks, sizeof(disks) / sizeof(disks[0]));
     assert(count == 7);
-    count = WhInventoryBindDisks(disks, count, before, after);
+    count = WhInventoryBindDisks(disks, count, &before, &after, 0); /* a shared change leaves dedicated ports eligible */
     assert(count == 3);
     assert(disks[0].DiskNumber == 3 && disks[0].ControllerNode == 1 && disks[0].StorageNode == 2);
     assert(disks[1].DiskNumber == 8 && disks[1].Lun == 1);
     assert(disks[2].DiskNumber == 9 && disks[2].ControllerNode == 15 && disks[2].StorageNode == 20);
-    after[5].StorageNode = 3;
-    assert(WhInventoryBindDisks(disks, count, before, after) == 1);
+    after.Ports[5].StorageNode = 3;
+    assert(WhInventoryBindDisks(disks, count, &before, &after, 1) == 1);
     assert(disks[0].DiskNumber == 9);
-    assert(!WhInventoryBindDisks(disks, WH_INV_DISK_MAX + 1, before, after));
+    assert(!WhInventoryBindDisks(disks, WH_INV_DISK_MAX + 1, &before, &after, 1));
 
     memset(&reply, 0xa5, sizeof(reply));
     assert(WhInventoryReply(&reply, 31, 40, 1, 0, 0, 0, 1, &got) == WH_INV_REPLY_SMALL && !got);
@@ -339,6 +378,7 @@ int main(void)
     format();
     compatibility();
     disks();
+    sharedDisks();
     puts("WDMHOST controller inventory checks passed");
     return 0;
 }

@@ -67,11 +67,20 @@ typedef struct WH_NAME {
     PDEVICE_OBJECT Device;
     WCHAR Name[48];
     ULONG PortNumber, StorageNode;
+    BOOLEAN Dedicated;
 } WH_NAME;
+
+typedef struct WH_STORAGE_UNIT {
+    WH_NAME *Port;
+    ULONG Node;
+    UCHAR Path, Target, Lun;
+} WH_STORAGE_UNIT;
 NTKERNELAPI NTSTATUS NTAPI ObQueryNameString(PVOID object, POBJECT_NAME_INFORMATION name,
     ULONG bytes, PULONG needed);
 
 static WH_NAME *names;
+static WH_STORAGE_UNIT storageUnits[WH_INV_UNIT_MAX];  /* under treeLock */
+static ULONGLONG storageChanges;                      /* under treeLock */
 /* A legacy class object can retain the old numeric address after a
  * port is removed. Do not join that number again during this boot. */
 static UCHAR retiredPorts[WH_INV_ADDRESS_PORTS];  /* under treeLock */
@@ -305,8 +314,11 @@ void WhRecordDeviceName(PDEVICE_OBJECT device, PCWSTR name)
     n->PortNumber = port;
     n->StorageNode = WK_HOST_INV_UNKNOWN;
     if (port != WK_HOST_INV_UNKNOWN && WhPnpHeldByMe() && inventoryStarting &&
-        inventoryStarting->Function && inventoryStarting->Function->Object == device->DriverObject)
+        inventoryStarting->Function && inventoryStarting->Function->Object == device->DriverObject) {
+        const WH_MODULE *image = inventoryStarting->Function->Image;
         n->StorageNode = inventoryStarting->Number;
+        n->Dedicated = (BOOLEAN)(image && !WhStrICmp(image->Name, "rdcuas.sys"));
+    }
     WhWcsCopy(n->Name, name, 48);
     KeAcquireSpinLock(&treeLock, &old);
     n->Next = names;
@@ -326,9 +338,88 @@ BOOLEAN WhDeviceName(PDEVICE_OBJECT device, PWCHAR out, ULONG capacity)
     return found;
 }
 
+static WH_NAME *inventoryFindPort(PDEVICE_OBJECT port)
+{
+    WH_NAME *name;
+    for (name = names; name && name->Device != port; name = name->Next) ;
+    if (!name || name->PortNumber >= WH_INV_ADDRESS_PORTS || retiredPorts[name->PortNumber]) return NULL;
+    return name;
+}
+
+BOOLEAN WhStorageSharedPort(PDEVICE_OBJECT port)
+{
+    WH_NAME *name;
+    KIRQL old;
+    KeAcquireSpinLock(&treeLock, &old);
+    name = inventoryFindPort(port);
+    if (name && name->Dedicated) {
+        name->Dedicated = FALSE;
+        ++storageChanges;
+    }
+    KeReleaseSpinLock(&treeLock, old);
+    return name != NULL;
+}
+
+NTSTATUS NTAPI WhStorageUnitUpdate(PDEVICE_OBJECT function, PDEVICE_OBJECT port,
+    UCHAR path, UCHAR target, UCHAR lun, BOOLEAN publish)
+{
+    WH_NAME *name;
+    WH_NODE *node;
+    PDEVICE_OBJECT attached;
+    WH_STORAGE_UNIT *entry = NULL, *freeEntry = NULL;
+    ULONG i;
+    KIRQL old;
+    NTSTATUS status = STATUS_NO_SUCH_DEVICE;
+    if (!function || !port || KeGetCurrentIrql() != PASSIVE_LEVEL) return STATUS_INVALID_PARAMETER;
+
+    /* The provider can call during START_DEVICE on its own executor.
+     * The PnP owner may be waiting for that executor. */
+    KeAcquireSpinLock(&treeLock, &old);
+    for (node = allNodes; node && node->FunctionDevice != function; node = node->NextAll) ;
+    name = inventoryFindPort(port);
+    if (!node || !name) goto done;
+    for (attached = node->Pdo->AttachedDevice; attached && attached != function;
+         attached = attached->AttachedDevice) ;
+    if (!attached || port->DriverObject != attached->DriverObject) goto done;
+
+    if (name->Dedicated) {
+        name->Dedicated = FALSE;
+        ++storageChanges;
+    }
+    for (i = 0; i < WH_INV_UNIT_MAX; ++i) {
+        WH_STORAGE_UNIT *unit = &storageUnits[i];
+        if (!unit->Port && !freeEntry) freeEntry = unit;
+        if (unit->Port == name && unit->Node == node->Number && unit->Path == path &&
+            unit->Target == target && unit->Lun == lun) { entry = unit; break; }
+    }
+    status = STATUS_SUCCESS;
+    if (!publish) {
+        if (entry) { entry->Port = NULL; ++storageChanges; }
+    } else if (!entry) {
+        if (!freeEntry) { status = STATUS_INSUFFICIENT_RESOURCES; goto done; }
+        freeEntry->Node = node->Number;
+        freeEntry->Path = path;
+        freeEntry->Target = target;
+        freeEntry->Lun = lun;
+        freeEntry->Port = name;
+        ++storageChanges;
+    }
+done:
+    KeReleaseSpinLock(&treeLock, old);
+    return status;
+}
+
 static void retirePort(WH_NAME *name)
 {
-    if (name->PortNumber < WH_INV_ADDRESS_PORTS) retiredPorts[name->PortNumber] = TRUE;
+    ULONG i;
+    if (name->PortNumber < WH_INV_ADDRESS_PORTS) {
+        retiredPorts[name->PortNumber] = TRUE;
+        for (i = 0; i < WH_INV_UNIT_MAX; ++i)
+            if (storageUnits[i].Port == name) {
+                storageUnits[i].Port = NULL;
+                ++storageChanges;
+            }
+    }
     name->PortNumber = WK_HOST_INV_UNKNOWN;
 }
 
@@ -873,7 +964,7 @@ static NTSTATUS addOne(WH_NODE *n, WH_DRIVER *d, ULONG slot, const char *role)
     WH_UNLOAD_DEVICE *member = &n->Membership[slot];
     PDEVICE_OBJECT before, after;
     NTSTATUS status;
-    KIRQL old;
+    KIRQL old, treeIrql;
     KeAcquireSpinLock(&WhGlobalLock, &old);
     if (!d->Ready || !WhUnloadAddBegin(&d->Unload, member)) {
         KeReleaseSpinLock(&WhGlobalLock, old);
@@ -883,14 +974,17 @@ static NTSTATUS addOne(WH_NODE *n, WH_DRIVER *d, ULONG slot, const char *role)
     before = n->Pdo;
     while (before->AttachedDevice) before = before->AttachedDevice;
     status = ((WH_ADD_DEVICE)d->Object->DriverExtension->AddDevice)(d->Object, n->Pdo);
+    KeAcquireSpinLock(&treeLock, &treeIrql);
     KeAcquireSpinLock(&WhGlobalLock, &old);
     if (NT_SUCCESS(status)) {
         for (after = n->Pdo; after->AttachedDevice; after = after->AttachedDevice) ;
         if (after == before || after->DriverObject != d->Object)
             d->Rundown.IrpsUnknown = 1;
+        else if (slot == WH_MAX_FILTERS) n->FunctionDevice = after;
     }
     WhUnloadAddEnd(&d->Unload, member, NT_SUCCESS(status));
     KeReleaseSpinLock(&WhGlobalLock, old);
+    KeReleaseSpinLock(&treeLock, treeIrql);
     WhLog("host: node %u %s %S AddDevice -> %x\n", n->Number, role, d->Service, status);
     return status;
 }
@@ -925,6 +1019,12 @@ static NTSTATUS finalRemove(WH_NODE *n)
     KeReleaseSpinLock(&WhGlobalLock, old);
     status = WhSendRemove(n->Pdo, &completed, &pending);
     KeAcquireSpinLock(&treeLock, &treeIrql);
+    n->FunctionDevice = NULL;
+    for (i = 0; i < WH_INV_UNIT_MAX; ++i)
+        if (storageUnits[i].Port && storageUnits[i].Node == n->Number) {
+            storageUnits[i].Port = NULL;
+            ++storageChanges;
+        }
     KeAcquireSpinLock(&WhGlobalLock, &old);
     if (bus) {
         if (pending) bus->Rundown.IrpsUnknown = 1;
@@ -1745,11 +1845,84 @@ typedef struct WH_DISK_SCAN {
     KEVENT Done;
     volatile LONG References, Abandoned;
     unsigned int Count, Flags;
-    WH_INV_ORIGIN Before[WH_INV_ADDRESS_PORTS], After[WH_INV_ADDRESS_PORTS];
+    ULONGLONG StorageChanges;
+    WH_INV_STORAGE Before, After;
     WK_HOST_INV_DISK Disks[WH_INV_DISK_MAX];
 } WH_DISK_SCAN;
 
 static volatile LONG diskScanBusy;
+static volatile LONG diskRequestBusy[WH_INV_DISK_MAX];
+
+typedef struct WH_DISK_REQUEST {
+    PIRP Irp;
+    PFILE_OBJECT File;
+    KEVENT Done;
+    SCSI_ADDRESS Address;
+    ULONG Disk;
+    volatile LONG References;
+} WH_DISK_REQUEST;
+
+static void inventoryRequestRelease(WH_DISK_REQUEST *request)
+{
+    if (WK_ADD_FETCH(&request->References, -1) != 0) return;
+    IoFreeIrp(request->Irp);
+    ObDereferenceObject(request->File);
+    WK_XCHG(&diskRequestBusy[request->Disk], 0);
+    WhFree(request);
+}
+
+static NTSTATUS NTAPI inventoryAddressDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
+{
+    WH_DISK_REQUEST *request = context;
+    (void)device; (void)irp;
+    KeSetEvent(&request->Done, IO_NO_INCREMENT, FALSE);
+    inventoryRequestRelease(request);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+/* Both parties keep the IRP alive: completion can race cancellation,
+ * and a class stack may ignore cancellation and complete later. */
+static BOOLEAN inventoryQueryAddress(ULONG disk, PFILE_OBJECT file,
+    PDEVICE_OBJECT device, SCSI_ADDRESS *address)
+{
+    WH_DISK_REQUEST *request = WhAlloc(NonPagedPool, sizeof(*request));
+    PIO_STACK_LOCATION stack;
+    LARGE_INTEGER timeout;
+    PIRP irp;
+    BOOLEAN valid = FALSE;
+
+    if (!request) return FALSE;
+    irp = IoAllocateIrp(device->StackSize, FALSE);
+    if (!irp) { WhFree(request); return FALSE; }
+    ObReferenceObjectByPointer(file, 0, NULL, KernelMode);
+    request->File = file;
+    request->Irp = irp;
+    request->Disk = disk;
+    request->References = 2;
+    KeInitializeEvent(&request->Done, NotificationEvent, FALSE);
+    irp->RequestorMode = KernelMode;
+    irp->AssociatedIrp.SystemBuffer = &request->Address;
+    irp->Flags = IRP_BUFFERED_IO;
+    irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+    stack = IoGetNextIrpStackLocation(irp);
+    stack->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+    stack->FileObject = file;
+    stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_SCSI_GET_ADDRESS;
+    stack->Parameters.DeviceIoControl.OutputBufferLength = sizeof(*address);
+    IoSetCompletionRoutine(irp, inventoryAddressDone, request, TRUE, TRUE, TRUE);
+    WK_XCHG(&diskRequestBusy[disk], 1);
+    IoCallDriver(device, irp);
+    timeout.QuadPart = -1000000;      /* 100 ms in relative 100 ns units */
+    if (KeWaitForSingleObject(&request->Done, Executive, KernelMode, FALSE, &timeout) == STATUS_SUCCESS) {
+        if (irp->IoStatus.Status == STATUS_SUCCESS && irp->IoStatus.Information == sizeof(*address) &&
+            request->Address.Length == sizeof(*address)) {
+            *address = request->Address;
+            valid = TRUE;
+        }
+    } else IoCancelIrp(irp);
+    inventoryRequestRelease(request);
+    return valid;
+}
 
 static void inventoryDiskRelease(WH_DISK_SCAN *scan)
 {
@@ -1766,9 +1939,6 @@ static BOOLEAN inventoryDiskAddress(ULONG disk, SCSI_ADDRESS *address)
     } actual;
     PFILE_OBJECT file;
     PDEVICE_OBJECT device, top;
-    IO_STATUS_BLOCK io;
-    KEVENT done;
-    PIRP irp;
     ULONG needed;
     NTSTATUS status;
     BOOLEAN valid = FALSE;
@@ -1777,8 +1947,9 @@ static BOOLEAN inventoryDiskAddress(ULONG disk, SCSI_ADDRESS *address)
     WhWcsAppendDec(path, disk, 40);
     WhWcsAppend(path, L"\\Partition0", 40);
     RtlInitUnicodeString(&name, path);
-    /* FILE_READ_ATTRIBUTES keeps the open below the filesystem. The
-     * class request reads only the cached address of the whole disk. */
+    if (WK_LOAD(&diskRequestBusy[disk])) return FALSE;
+    /* A read-attributes open requests no filesystem data. The guest
+     * reading checks for mounts and media reads on the target kernels. */
     status = IoGetDeviceObjectPointer(&name, FILE_READ_ATTRIBUTES, &file, &top);
     if (!NT_SUCCESS(status)) return FALSE;
     device = file->DeviceObject;
@@ -1791,19 +1962,7 @@ static BOOLEAN inventoryDiskAddress(ULONG disk, SCSI_ADDRESS *address)
     status = ObQueryNameString(device, &actual.Info, sizeof(actual), &needed);
     if (!NT_SUCCESS(status) || !RtlEqualUnicodeString(&name, &actual.Info.Name, TRUE)) goto done;
 
-    WhZero(address, sizeof(*address));
-    WhZero(&io, sizeof(io));
-    KeInitializeEvent(&done, NotificationEvent, FALSE);
-    irp = IoBuildDeviceIoControlRequest(IOCTL_SCSI_GET_ADDRESS, device, NULL, 0,
-        address, sizeof(*address), FALSE, &done, &io);
-    if (!irp) goto done;
-    status = IoCallDriver(device, irp);
-    if (status == STATUS_PENDING) {
-        KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
-        status = io.Status;
-    }
-    valid = (BOOLEAN)(status == STATUS_SUCCESS && io.Information == sizeof(*address) &&
-        address->Length == sizeof(*address));
+    valid = inventoryQueryAddress(disk, file, device, address);
 
 done:
     ObDereferenceObject(file);
@@ -1827,8 +1986,7 @@ static VOID NTAPI inventoryDiskWorker(PVOID context)
     for (disk = 0; disk < limit && !WK_LOAD(&scan->Abandoned); ++disk) {
         SCSI_ADDRESS address;
         WK_HOST_INV_DISK *row;
-        if (!inventoryDiskAddress(disk, &address) ||
-            !WhInventoryKnownOrigin(&scan->Before[address.PortNumber])) continue;
+        if (!inventoryDiskAddress(disk, &address) || scan->Before.Ports[address.PortNumber].Count != 1) continue;
         row = &scan->Disks[scan->Count++];
         row->PortNumber = address.PortNumber;
         row->PathId = address.PathId;
@@ -1837,17 +1995,45 @@ static VOID NTAPI inventoryDiskWorker(PVOID context)
         row->DiskNumber = disk;
     }
     scan->Count = WhInventoryUniqueDisks(scan->Disks, scan->Count);
-    WK_XCHG(&diskScanBusy, 0);
     KeSetEvent(&scan->Done, IO_NO_INCREMENT, FALSE);
     inventoryDiskRelease(scan);
+    WK_XCHG(&diskScanBusy, 0);
 }
 
-/* treeLock guards port record lifetime and the retirement map. */
-static void inventoryOrigin(WH_INV_ORIGIN *origins, const WH_NAME *name, ULONG controller)
+/* Both locks are held. A port made during START_DEVICE may still be
+ * shared. Only a known dedicated provider can use its creation origin. */
+static BOOLEAN inventoryStorage(WH_INV_STORAGE *storage, const WK_HOST_INV_CONTROLLER *snapshot,
+    unsigned int controllers)
 {
-    ULONG port = name->PortNumber;
-    if (port < WH_INV_ADDRESS_PORTS && !retiredPorts[port])
-        WhInventoryOrigin(&origins[port], controller, name->StorageNode);
+    WH_NAME *name;
+    ULONG i;
+    BOOLEAN eligible = FALSE;
+    for (name = names; name; name = name->Next) {
+        ULONG port = name->PortNumber;
+        ULONG node = name->Dedicated ? name->StorageNode : WK_HOST_INV_UNKNOWN;
+        if (port < WH_INV_ADDRESS_PORTS && !retiredPorts[port])
+            WhInventoryPortOrigin(&storage->Ports[port], inventoryPortController(node, snapshot, controllers),
+                name->StorageNode, name->Dedicated);
+    }
+    for (i = 0; i < WH_INV_UNIT_MAX; ++i) {
+        const WH_STORAGE_UNIT *unit = &storageUnits[i];
+        WH_INV_UNIT *row;
+        ULONG port;
+        if (!unit->Port) continue;
+        port = unit->Port->PortNumber;
+        if (storage->Ports[port].Count != 1) continue;
+        row = &storage->Units[storage->Count++];
+        row->Port = port;
+        row->Path = unit->Path;
+        row->Target = unit->Target;
+        row->Lun = unit->Lun;
+        row->Storage = unit->Node;
+        row->Controller = inventoryPortController(unit->Node, snapshot, controllers);
+        if (row->Controller != WK_HOST_INV_UNKNOWN) eligible = TRUE;
+    }
+    for (i = 0; i < WH_INV_ADDRESS_PORTS && !eligible; ++i)
+        if (WhInventoryKnownOrigin(&storage->Ports[i])) eligible = TRUE;
+    return eligible;
 }
 
 static NTSTATUS inventoryWait(void)
@@ -1863,7 +2049,7 @@ NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written,
 {
     WK_HOST_INV_CONTROLLER *snapshot = NULL;
     WH_DISK_SCAN *scan = NULL;
-    unsigned int controllers = 0, ports = 0, count = 0, bytes, i, flags;
+    unsigned int controllers = 0, ports = 0, count = 0, bytes, flags;
     unsigned int header = disks ? sizeof(WK_HOST_INV_HEADER_V2) : sizeof(WK_HOST_INV_HEADER);
     NTSTATUS status;
     WH_NAME *name;
@@ -1879,16 +2065,15 @@ NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written,
     status = inventorySnapshot(&snapshot, &controllers);
     if (!NT_SUCCESS(status)) goto unlock;
     if (disks) {
+        BOOLEAN eligible;
         scan = WhAlloc(NonPagedPool, sizeof(*scan));
         if (!scan) { status = STATUS_INSUFFICIENT_RESOURCES; goto unlock; }
         scan->References = 1;
         KeAcquireSpinLock(&treeLock, &old);
-        for (name = names; name; name = name->Next)
-            inventoryOrigin(scan->Before, name, inventoryPortController(name->StorageNode, snapshot, controllers));
+        scan->StorageChanges = storageChanges;
+        eligible = inventoryStorage(&scan->Before, snapshot, controllers);
         KeReleaseSpinLock(&treeLock, old);
-        for (i = 0; i < WH_INV_ADDRESS_PORTS; ++i)
-            if (WhInventoryKnownOrigin(&scan->Before[i])) break;
-        if (i < WH_INV_ADDRESS_PORTS) {
+        if (eligible) {
             LARGE_INTEGER timeout;
             /* Class requests may complete on a worker or call into a
              * hosted port. Neither inventory lock can span these calls. */
@@ -1899,7 +2084,7 @@ NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written,
             WhPnpUnlock();
             WhFree(snapshot);
             snapshot = NULL;
-            ExQueueWorkItem(&scan->Work, DelayedWorkQueue);
+            ExQueueWorkItem(&scan->Work, CriticalWorkQueue);
             timeout.QuadPart = -10000000;
             if (KeWaitForSingleObject(&scan->Done, Executive, KernelMode, FALSE, &timeout) != STATUS_SUCCESS) {
                 WK_XCHG(&scan->Abandoned, 1);
@@ -1918,12 +2103,14 @@ NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written,
     for (name = names; name; name = name->Next) {
         if (name->PortNumber == WK_HOST_INV_UNKNOWN) continue;
         ++ports;
-        if (scan && scan->Count)
-            inventoryOrigin(scan->After, name, inventoryPortController(name->StorageNode, snapshot, controllers));
     }
     if (scan) {
         flags |= scan->Flags;
-        count = WhInventoryBindDisks(scan->Disks, scan->Count, scan->Before, scan->After);
+        if (scan->Count) {
+            inventoryStorage(&scan->After, snapshot, controllers);
+            count = WhInventoryBindDisks(scan->Disks, scan->Count, &scan->Before, &scan->After,
+                scan->StorageChanges == storageChanges);
+        }
     }
     reply = WhInventoryReply(buffer, capacity, header, disks, controllers, ports, flags, count, &bytes);
     if (reply == WH_INV_REPLY_FULL) {

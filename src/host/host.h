@@ -146,6 +146,7 @@ typedef struct WH_NODE {
     PDEVICE_OBJECT Pdo;
     WH_PDO *HostPdo;                   /* the host's own PDO, NULL for a hosted driver's child */
     WH_DRIVER *Function;               /* NULL: no function driver (raw) */
+    PDEVICE_OBJECT FunctionDevice;     /* the function AddDevice attachment, under treeLock */
     WH_DRIVER *Lower[WH_MAX_FILTERS], *Upper[WH_MAX_FILTERS];
     ULONG LowerCount, UpperCount;
     WH_UNLOAD_DEVICE Membership[2 * WH_MAX_FILTERS + 1];
@@ -354,6 +355,9 @@ PVOID WhNodeTarget(PDEVICE_OBJECT device);
 NTSTATUS WhQueueCustom(PVOID target, PVOID structure, PVOID callback, PVOID context);
 ULONG WhTreeText(PCHAR buffer, ULONG capacity);
 void WhRecordDeviceName(PDEVICE_OBJECT device, PCWSTR name);
+BOOLEAN WhStorageSharedPort(PDEVICE_OBJECT port);
+NTSTATUS NTAPI WhStorageUnitUpdate(PDEVICE_OBJECT function, PDEVICE_OBJECT port,
+    UCHAR path, UCHAR target, UCHAR lun, BOOLEAN publish);
 PDEVICE_OBJECT NTAPI WhIoAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target);
 VOID NTAPI WhIoDetachDevice(PDEVICE_OBJECT target);
 PDEVICE_OBJECT NTAPI WhAttachFallback(PDEVICE_OBJECT source, PDEVICE_OBJECT target);

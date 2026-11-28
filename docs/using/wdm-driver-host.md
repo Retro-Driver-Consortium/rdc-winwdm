@@ -53,8 +53,10 @@ its recorded `\Device\ScsiPortN` objects. With inventory version 2,
 the command also shows each disk whose NT class name and SCSI address
 can be joined to a live controller and storage node. Each disk line
 gives `\Device\HarddiskN`, port, path, target and LUN, and both node
-numbers. A shared provider's port can appear with its association
-unavailable. Those disks are omitted.
+numbers. On a shared port, the storage provider registers each slot
+with its function device so disks on the same port can appear under
+different controllers. Dedicated UAS ports use the port's creation
+origin. Disks without a confirmed live association are omitted.
 
 `HOSTCTL controllers /machine` emits tab-separated ASCII records.
 Version 2 adds the disk count to the H record and uses D records for

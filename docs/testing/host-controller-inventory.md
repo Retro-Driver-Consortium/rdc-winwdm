@@ -47,8 +47,10 @@ request, and the v2 client's fallback against a simulated v1 host.
 It checked that a busy v2 request stays a failure. The v2 cases covered
 a 32-byte probe, a grown header, exact buffer bounds and zeroing, bad
 disk counts and strides, human and machine disk output, two LUNs on
-one port, two controllers, and rejection of duplicate, retired,
-changed, shared and unrepresentable port associations.
+one port, two controllers, and rejection of duplicate, retired, changed
+and unrepresentable associations. The original test omitted a port
+with no recorded origin. It did not distinguish a shared port with one
+recorded creation origin from a dedicated port.
 
 MSVC 6.0 rebuilt the NT and host groups with Windows 2000 DDK headers
 and NT 4.0 DDK import libraries. Open Watcom 2.0 rebuilt HOSTCTL.EXE
@@ -59,9 +61,17 @@ checked 55 images, including staged outputs for unchanged groups, with
 zero failures. The repository text, kits, lists and fragment checks
 passed.
 
-Task 4.10-R records the outstanding guest checks for the native
-Disk and ScsiDisk classes. Compare the whole-disk class name and
-metadata response with each D row. Check multiple LUNs, lack of an
-association on shared ports without a known origin, removal and
-port reuse. Read both HOSTCTL/WDMHOST version pairs and both waits.
+The shared-port join test passed in the WSL build and with
+AddressSanitizer and UndefinedBehaviorSanitizer. It exercises two
+registered functions on one port below different controllers, distinct
+path, target and LUN fields,
+a shared port created during a function's start, absent registrations,
+conflicting registrations and port numbers, and a registration change
+between snapshots.
+
+Task 4.10-R covers the native Disk and ScsiDisk classes on the target
+NT kernels. Compare the whole-disk name and address with each D row.
+Check multiple shared targets on two controllers, missing registrations,
+removal and reuse, the Partition0 open, class address handling, and gaps
+in disk ordinals. Read both HOSTCTL/WDMHOST version pairs and both waits.
 No guest was started.
