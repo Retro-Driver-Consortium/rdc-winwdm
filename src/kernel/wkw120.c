@@ -9,8 +9,10 @@
  * from the generated table (build/W120/wkw120tab.c): each name either a
  * form of this file (WkW120Forms) or a name looked up in the portable files'
  * export tables. The private exports WkW120Initialize,
- * WkW120SetSystemLookup, WkW120SetOptions and WkW120SetRegistered are real
- * functions, never registered. On the 98 family the VxD registers names
+ * WkW120SetSystemLookup, WkW120SetOptions, WkW120SetRegistered and
+ * WkW120SetPortClsFactory configure the library. The private export
+ * W120_PcNewInterruptSync is registered as a PortCls name by the opt-in
+ * VxD (0042, section 4.12). The VxD also registers names
  * detected absent and option-gated overrides; on 2000 a stub binds an
  * adopted driver's imports (record 0039, sections 3.5 and 3.6). With the
  * option (record 0042,
@@ -835,16 +837,13 @@ static BOOLEAN W120InterruptSyncMatches(W120_INTERRUPT_SYNC_CALL method)
 static NTSTATUS NTAPI W120_InterruptSyncCall(PINTERRUPTSYNC self,
     PINTERRUPTSYNCROUTINE routine, PVOID context)
 {
-    PKINTERRUPT interrupt;
+    const W120_INTERRUPT_SYNC_TABLE *entry =
+        CONTAINING_RECORD(self->lpVtbl, W120_INTERRUPT_SYNC_TABLE, Table);
     KIRQL old;
     NTSTATUS status;
 
-    memcpy(&interrupt, (const UCHAR *)self + 0x24, sizeof(interrupt));
-    if (interrupt) {
-        const W120_INTERRUPT_SYNC_TABLE *entry =
-            CONTAINING_RECORD(self->lpVtbl, W120_INTERRUPT_SYNC_TABLE, Table);
+    if (entry->NativeTable->GetKInterrupt(self))
         return entry->NativeCall(self, routine, context);
-    }
     if (KeGetCurrentIrql() > DISPATCH_LEVEL) return STATUS_UNSUCCESSFUL;
     old = KfAcquireSpinLock(&W120InterruptSyncCallLock);
     status = routine(self, context);

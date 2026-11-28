@@ -1766,10 +1766,9 @@ static void asDefault(void)
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
 }
 
-/* The fake object reserves the native x86 field offset even on a 64-bit host. */
 typedef struct {
     struct IInterruptSync Interface;
-    UCHAR Rest[0x24 - sizeof(struct IInterruptSync) + sizeof(PKINTERRUPT)];
+    PKINTERRUPT Interrupt;
 } PORTCLS_OBJECT;
 
 static PINTERRUPTSYNC factoryResult, syncExpectedSelf;
@@ -1793,26 +1792,27 @@ static NTSTATUS NTAPI syncNativeCall(PINTERRUPTSYNC self, PINTERRUPTSYNCROUTINE 
     return STATUS_PENDING;
 }
 
-static NTSTATUS NTAPI syncUnknownCall(PINTERRUPTSYNC self, PINTERRUPTSYNCROUTINE routine, PVOID context)
-{
-    (void)self; (void)routine; (void)context;
-    CHECK(0);  /* Factory identification reads bytes without invoking the method. */
-    return STATUS_UNSUCCESSFUL;
-}
+typedef NTSTATUS (NTAPI *SYNC_CALL)(PINTERRUPTSYNC, PINTERRUPTSYNCROUTINE, PVOID);
+
+static const UCHAR sync98Code[] = {
+    0x83, 0xec, 0x10, 0x8b, 0x44, 0x24, 0x18, 0x8b,
+    0x4c, 0x24, 0x1c, 0x89, 0x44, 0x24, 0x00, 0x8b,
+    0x44, 0x24, 0x14, 0x8d, 0x54, 0x24, 0x00, 0x89,
+    0x44, 0x24, 0x08, 0x8b, 0x40, 0x24, 0x52, 0x68
+};
+
+static const UCHAR syncMeCode[] = {
+    0x55, 0x8b, 0xec, 0x83, 0xec, 0x10, 0x53, 0x56,
+    0x8b, 0x75, 0x08, 0x8b, 0x46, 0x24, 0x85, 0xc0,
+    0x74, 0x2a, 0x8b, 0x4d, 0x0c, 0x89, 0x75, 0xf8,
+    0x89, 0x4d, 0xf0, 0x8b, 0x4d, 0x10, 0x89, 0x4d,
+    0xf4, 0x8d, 0x4d, 0xf0, 0x51, 0x68
+};
 
 const UCHAR *WkW120TestInterruptSyncCode(PVOID method)
 {
-    static const UCHAR known[] = {
-        0x83, 0xec, 0x10, 0x8b, 0x44, 0x24, 0x18, 0x8b,
-        0x4c, 0x24, 0x1c, 0x89, 0x44, 0x24, 0x00, 0x8b,
-        0x44, 0x24, 0x14, 0x8d, 0x54, 0x24, 0x00, 0x89,
-        0x44, 0x24, 0x08, 0x8b, 0x40, 0x24, 0x52, 0x68
-    };
-    static UCHAR unknown[sizeof(known)];
-    if (method == (PVOID)syncNativeCall) return known;
-    memcpy(unknown, known, sizeof(unknown));
-    unknown[sizeof(unknown) - 1] ^= 1;
-    return unknown;
+    if (method == (PVOID)syncNativeCall) return sync98Code;
+    return (const UCHAR *)method;
 }
 
 static ULONG NTAPI syncRelease(PINTERRUPTSYNC self)
@@ -1824,9 +1824,14 @@ static ULONG NTAPI syncRelease(PINTERRUPTSYNC self)
 
 static NTSTATUS NTAPI syncConnect(PINTERRUPTSYNC self)
 {
-    PKINTERRUPT interrupt = (PKINTERRUPT)&syncContext;
-    memcpy((UCHAR *)self + 0x24, &interrupt, sizeof(interrupt));
+    ((PORTCLS_OBJECT *)self)->Interrupt = (PKINTERRUPT)&syncContext;
     return STATUS_SUCCESS;
+}
+
+static PVOID NTAPI syncGetKInterrupt(PINTERRUPTSYNC self)
+{
+    CHECK(self == syncExpectedSelf && !heldSpinLock);
+    return ((PORTCLS_OBJECT *)self)->Interrupt;
 }
 
 static NTSTATUS NTAPI syncFactory(PINTERRUPTSYNC *out, PUNKNOWN outer,
@@ -1848,17 +1853,26 @@ static NTSTATUS newSync(PORTCLS_OBJECT *object, PINTERRUPTSYNC *out)
 static void portCls(void)
 {
     static IInterruptSyncVtbl native = {
-        .Release = syncRelease, .CallSynchronizedRoutine = syncNativeCall, .Connect = syncConnect
+        .Release = syncRelease, .CallSynchronizedRoutine = syncNativeCall,
+        .GetKInterrupt = syncGetKInterrupt, .Connect = syncConnect
     };
     static IInterruptSyncVtbl other = {
         .Release = syncRelease, .CallSynchronizedRoutine = syncNativeCall
     };
-    static IInterruptSyncVtbl unknown = { .CallSynchronizedRoutine = syncUnknownCall };
-    PORTCLS_OBJECT first = { { &native }, { 0 } }, second = { { &native }, { 0 } };
-    PORTCLS_OBJECT unfamiliar = { { &unknown }, { 0 } }, different = { { &other }, { 0 } };
+    static IInterruptSyncVtbl unknown, me;
+    UCHAR altered[sizeof(syncMeCode)];
+    PORTCLS_OBJECT first = { { &native }, NULL }, second = { { &native }, NULL };
+    PORTCLS_OBJECT unfamiliar = { { &unknown }, NULL }, different = { { &other }, NULL };
     PINTERRUPTSYNC out = NULL;
+    PORTCLS_OBJECT meObject = { { &me }, NULL };
     IInterruptSyncVtbl *copy;
     KIRQL at;
+
+    memcpy(altered, syncMeCode, sizeof(altered));
+    altered[sizeof(altered) - 1] ^= 1;
+    unknown.CallSynchronizedRoutine = (SYNC_CALL)(PVOID)altered;
+    me.CallSynchronizedRoutine = (SYNC_CALL)(PVOID)syncMeCode;
+    CHECK(newSync(&first, &out) == STATUS_UNSUCCESSFUL && !out);
 
     CHECK(WkW120SetPortClsFactory((PVOID)syncFactory) == STATUS_UNSUCCESSFUL);
     WkW120State = 0;
@@ -1889,6 +1903,8 @@ static void portCls(void)
     CHECK(newSync(&different, &out) == STATUS_INSUFFICIENT_RESOURCES && !out && syncReleases == 1);
     poolFails = 0;
     CHECK(newSync(&different, &out) == STATUS_PENDING && out->lpVtbl != copy);
+    CHECK(newSync(&meObject, &out) == STATUS_PENDING && out->lpVtbl != &me);
+    CHECK(out->lpVtbl->CallSynchronizedRoutine == copy->CallSynchronizedRoutine);
 
     syncExpectedSelf = &first.Interface;
     for (at = PASSIVE_LEVEL; at <= DISPATCH_LEVEL; ++at) {

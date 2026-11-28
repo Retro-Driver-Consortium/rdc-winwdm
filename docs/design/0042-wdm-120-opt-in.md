@@ -148,6 +148,10 @@ Records 0039 and 0041 give `WKW120.SYS` two private exports, `WkW120Initialize` 
 
 Not taken in this lane; each is a guest reading, and the names it gates stay held, as section 4.3 says, until it is recorded. On each of 98 first edition, Second Edition and Millennium Edition: a start with the option, one without, and the start after a mark was left (the option ignored, then the mark removed); the mark's write and removal surviving a restart; the base's WDM drivers loaded by `Kernel32_Initialized`; a test driver's static `IoIsWdmVersionAvailable` and its lookup answering together, 1.20 with the option on a system whose set is complete and the system's level otherwise; question 502's facts, which verify the event-state implementation and ungate each remaining held name; on Second Edition and Millennium Edition the remove lock's protocol (the initial count, `RemoveEvent` at zero) with a removal under outstanding acquisitions, which ungates `IoReleaseRemoveLockAndWaitEx`; an advance of an unmapped MDL and its unlock, and a mapped MDL refused by `MmAdvanceMdl` then unmapped, unlocked and freed by the system as usual; an interrupt lock held across the device's interrupt. On 2000: an adopted driver loaded with and without the option, its static `IoIsWdmVersionAvailable` and its lookup answering 1.20 together with the option and 1.10 without; every adopted service unloaded and one loaded again after the setting changed, the new load taking the new setting; a Safe Mode start, minimal and with networking, with an adopted driver admitted by its service name and one admitted by its group, each loaded with the option off whatever the setting. Acceptance for each: the answer this record states, read in the guest's log.
 
+The PortCls readings on each of the three 98-family guests are listed in
+section 4.12. They cover the loader log, the XP driver's first synchronized
+call and start, and the option-off binding.
+
 ### 4.11 Boot dependencies of the common import table
 
 Record 0041, section 3.1 and question 509, drops four unused WMI
@@ -169,55 +173,93 @@ described in sections 4.5 and 4.9.
 
 ### 4.12 PortCls interrupt synchronization before Connect
 
-**Status:** agreed by independent review under the maintainers' blanket decision.
+**Status:** proposed. The dependency loading, binding precedence and
+acceptance criteria below address the open findings from the independent
+review of section 4.12.
 
-On Windows 98 first edition, Second Edition and Millennium Edition, the
-supplement also shadows `portcls.sys!PcNewInterruptSync` with the option
-on. An XP driver can call `IInterruptSync::CallSynchronizedRoutine`
-before `Connect` to access its device under a lock. The two Windows 98
-PortCls versions pass a null interrupt to `KeSynchronizeExecution`;
-Millennium Edition calls through an uninitialized callback record.
-The public PortCls interface gives no way to replace this one method on
-a native object. The supplement uses the native factory and substitutes
-a copy of its eight-entry interface table only when slot 3 starts with
-a fixed, relocation-free prefix from one of those three media images.
-The two Windows 98 images share a prefix. Only for a matched object
-does the supplement use the native interrupt field at offset 0x24.
+With the option on, the 98-family supplement attempts to override
+`portcls.sys!PcNewInterruptSync`. An XP driver can call
+`IInterruptSync::CallSynchronizedRoutine` before `Connect` to access its
+device under a lock. The two Windows 98 PortCls versions pass a null
+interrupt to `KeSynchronizeExecution`; Millennium Edition invokes the
+callback through an uninitialized record. The public PortCls interface
+gives no way to replace this one method on a native object. The supplement
+uses the native factory and substitutes a copy of its eight-entry
+interface table only when slot 3 starts with a fixed, relocation-free
+prefix from one of the three media images. The two Windows 98 images
+share a prefix. The saved native table's slot 4, `GetKInterrupt`,
+determines whether the object is connected.
 
-The VxD loads PortCls with KEEP_INIT from the system driver directories,
-matching any already resident handle, and resolves its factory before
-registering the new table. The alias uses ordinal base 0x100, above
-the native export ranges on all three systems. The VxD passes the factory
-address to the initialized supplement, registers the table last (record
-0039, section 2), and keeps
-both images resident for the life of the registration. If setup fails
-it gives back its references and logs one line. This registration is
-private to the 98-family VxD and is outside the WDM level completeness
-check and the Windows 2000 stub lists.
+The Windows 98 DDK's `VXDLDR.H` (record 0039, section 2) documents
+`_PELDR_LoadModuleEx` and `_PELDR_LoadModule2`. The latter can report
+unresolved imports during a load attempt. The loader interface provides
+no import-directory reader for an unloaded image. The VxD therefore
+takes references in dependency order: KS.SYS, DRMK.SYS when present,
+then PORTCLS.SYS. It tries SYSTEM32\\DRIVERS and then SYSTEM, using
+KEEP_INIT and matching the handle of any already resident module.
+DRMK.SYS imports KS.SYS. PORTCLS.SYS imports KS.SYS on all three media
+images and DRMK.SYS on Millennium Edition. If neither folder opens
+DRMK.SYS, the VxD lets the PortCls load decide whether it was required.
+Other loader errors stop setup if neither folder supplies a matching
+module.
+
+The VxD resolves the native factory before publishing the alias. Its
+ordinal base of 0x100 is above all three native export ranges. The alias
+assumes the loader gives a registered table precedence over a name
+exported by the resident PORTCLS.SYS image itself. The guest must read
+the bound address to determine precedence. If the image wins, the
+native name stays bound. The VxD logs the native and registered
+addresses on success. It logs the failed operation and the loader
+return code where available, then releases its references in reverse
+order on failure. On success the references remain pinned for the life
+of the registration, including on opted-in boots without an audio
+device. The registration is private to the 98-family VxD and is outside
+the WDM level completeness check and the Windows 2000 stub lists.
+
+This section extends the opt-in exceptions in record 0039, sections 3.1
+and 3.6, and supersedes the single-override wording of question 516 below.
+`IoIsWdmVersionAvailable` remains the only override in the kernel
+routine lookup list of record 0039, section 3.4.
 
 The supplement keeps one nonpaged copy per native interface table for
 the life of the system. If it cannot allocate a needed copy, it releases
 the newly created object and returns insufficient resources. A connected
 object calls the saved native slot with its original arguments. Before
-connection the callback runs at DISPATCH_LEVEL under the supplement's
-spin lock, with the original object and context and its status returned;
-above DISPATCH_LEVEL the method returns STATUS_UNSUCCESSFUL. The Windows
-2000 DDK's `portcls.h` gives the interface order and arguments, the x86
-driver build uses stdcall for the factory and callback, and `ntddk.h`
-gives the spin-lock IRQL contract. The system's own drivers that bind
-to the alias see the same factory and connected behavior, and their
-unconnected calls now run as on XP. Objects from unrecognized builds
-keep their native tables.
+connection the callback runs at DISPATCH_LEVEL under one supplement
+spin lock. This avoids relying on a private object lock or allocating
+per-object state. The lock serializes callbacks across PortCls objects
+and does not serialize with Connect or RegisterServiceRoutine. Nested
+unconnected calls on different objects would deadlock. The ES1370
+callback is a device register accessor and does not make a nested
+synchronized call. The supplement passes through the callback status
+as a design choice. The native Millennium Edition unconnected path
+returns STATUS_SUCCESS, and the XP return behavior is unread. Above
+DISPATCH_LEVEL the supplement's unconnected method returns
+STATUS_UNSUCCESSFUL. Objects from unrecognized builds keep their
+native tables.
 
-Host tests exercise the forwarded arguments, unconnected calls at and
-below DISPATCH_LEVEL, refusal above it, unknown bodies, and sharing of a
-copy across instances. When WKW120_PORTCLS_MEDIA points to the supplied
-media directory, the tests compare the prefixes at RVA 0x1940 (98 first edition), 0x1DF0 (Second Edition), and
-0x263E (Millennium Edition). The VxD test checks opt-in, reference
-ownership and registration failure. Guest acceptance is that the
-unchanged XP ES1370 driver passes its first synchronized call and
-starts on each of the three systems. With the option off, a guest check
-confirms that the stock PortCls binding is kept.
+The build uses the C declaration in `src/kernel/msvc/portcls.h`,
+drawn from mingw-w64's `portcls.h` with WDK 7.1 method order, as that
+header records. The x86 build uses stdcall for the factory and callback.
+The Windows 2000 DDK's `ntddk.h` gives the spin-lock IRQL contract.
+
+Host tests cover the factory, native GetKInterrupt, the byte-match
+path, unconnected calls at and below DISPATCH_LEVEL, refusal above it,
+and sharing a copy across instances. Optional media checks read the
+prefixes at RVA 0x1940, 0x1DF0 and 0x263E, respectively, verify that
+the relocation fixups leave them intact, and verify vtable slot 3 at
+RVA 0x6BB4, 0xBC4C and 0xA7FC, respectively. The VxD test covers opt-in,
+dependency order, matched resident handles, diagnostics and reverse
+release on failure.
+
+On each of the three 98-family guests with the option on, capture the
+VxD's registration or failure log at Device_Init. Compare the XP ES1370
+driver's bound factory with the native and registered addresses from
+that log, then read its first synchronized call and start. Acceptance
+requires successful dependency loading and registration, binding to
+the registered address, and a successful first synchronized call and
+start. With the option off, confirm that the VxD skips PortCls setup
+and the stock binding is kept.
 
 ## 5. What stays
 

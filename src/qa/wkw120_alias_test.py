@@ -47,7 +47,28 @@ class BootAliases(unittest.TestCase):
 
 
 class PortClsMedia(unittest.TestCase):
-    def check_prefix(self, edition, rva, prefix):
+    def highlow_fixups(self, data, opt, offset):
+        reloc_rva, reloc_size = struct.unpack_from("<II", data, opt + 96 + 5 * 8)
+        self.assertNotEqual(reloc_rva, 0)
+        self.assertGreaterEqual(reloc_size, 8)
+        at = offset(reloc_rva, reloc_size)
+        end = at + reloc_size
+        fixups = set()
+        while at < end:
+            self.assertGreaterEqual(end - at, 8)
+            page, size = struct.unpack_from("<II", data, at)
+            self.assertGreaterEqual(size, 8)
+            self.assertEqual(size % 2, 0)
+            self.assertLessEqual(size, end - at)
+            for (entry,) in struct.iter_unpack("<H", data[at + 8:at + size]):
+                kind = entry >> 12
+                self.assertIn(kind, (0, 3))  # IMAGE_REL_BASED_ABSOLUTE or HIGHLOW.
+                if kind == 3:
+                    fixups.add(page + (entry & 0xFFF))
+            at += size
+        return fixups
+
+    def check_prefix(self, edition, rva, slot, prefix):
         root = os.environ.get("WKW120_PORTCLS_MEDIA")
         if not root:
             self.skipTest("WKW120_PORTCLS_MEDIA is unset")
@@ -63,6 +84,13 @@ class PortClsMedia(unittest.TestCase):
         opt, _, offset = image_layout(data)
         start = offset(rva, len(expected))
         self.assertEqual(data[start:start + len(expected)], expected)
+        fixups = self.highlow_fixups(data, opt, offset)
+        self.assertFalse(any(r < rva + len(expected) and r + 4 > rva for r in fixups))
+
+        image_base = struct.unpack_from("<I", data, opt + 28)[0]
+        method = struct.unpack_from("<I", data, offset(slot, 4))[0]
+        self.assertEqual(method, image_base + rva)
+        self.assertIn(slot, fixups)
         self.assertIn("PcNewInterruptSync", image_exports(data))
 
         export_rva = struct.unpack_from("<I", data, opt + 96)[0]
@@ -70,13 +98,13 @@ class PortClsMedia(unittest.TestCase):
         self.assertLessEqual(base + count, 0x100)
 
     def test_98_fe_prefix(self):
-        self.check_prefix("98fe", 0x1940, "W120InterruptSync98Prefix")
+        self.check_prefix("98fe", 0x1940, 0x6BB4, "W120InterruptSync98Prefix")
 
     def test_98_se_prefix(self):
-        self.check_prefix("98se", 0x1DF0, "W120InterruptSync98Prefix")
+        self.check_prefix("98se", 0x1DF0, 0xBC4C, "W120InterruptSync98Prefix")
 
     def test_me_prefix(self):
-        self.check_prefix("me", 0x263E, "W120InterruptSyncMePrefix")
+        self.check_prefix("me", 0x263E, 0xA7FC, "W120InterruptSyncMePrefix")
 
 
 if __name__ == "__main__":

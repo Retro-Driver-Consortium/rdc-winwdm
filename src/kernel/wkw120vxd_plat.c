@@ -34,13 +34,16 @@ long WK_CDECL WkW120RegSetValueEx(unsigned long key, const char *name, unsigned 
 long WK_CDECL WkW120RegFlushKey(unsigned long key);
 
 /* VMM.H: HEAPZEROINIT; VXDLDR.H: PELDR_LOADFLAG_KEEP_INIT and
- * PELDR_ERR_IMAGE_UNDEFINEDIMPORT (0039, section 2; 0041, section 5). */
+ * PELDR_ERR_FILE_UNABLETOOPEN and PELDR_ERR_IMAGE_UNDEFINEDIMPORT
+ * (0039, section 2; 0041, section 5). */
 #define WKW120_HEAP_ZEROINIT 1UL     /* VMM.H, HEAPZEROINIT */
 #define WKW120_PELDR_KEEP_INIT 4UL
 #define WKW120_PELDR_UNDEFINEDIMPORT (-9L)
 #define WKW120_PELDR_UNDEFINEDDLL (-12L)
 
 #ifndef WK_N51_VXD
+#define WKW120_PELDR_UNABLETOOPEN (-3L)
+
 /* The kit's settings key and its values (0042, sections 4.1 and 4.5). */
 #define WKW120_HKEY_LOCAL_MACHINE 0x80000002UL   /* VMM.H */
 #define WKW120_KEY "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit"
@@ -146,33 +149,75 @@ static int wkLibraryPath(char *out, const char *file)
 }
 
 #ifndef WK_N51_VXD
-/* The class library is owned by the system. Match the resident handle
- * before borrowing an address from any separately mapped file (0041, 4.9). */
-static unsigned long wkLoadSystemClass(unsigned long resident, const char *file)
+static void wkDebugHex(unsigned long value)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    char hex[11] = "0x00000000";
+    int i;
+    for (i = 9; i >= 2; --i) {
+        hex[i] = digits[value & 15];
+        value >>= 4;
+    }
+    WkW120Debug(hex);
+}
+
+static void wkPortClsFailure(const char *operation, const char *target, long rc)
+{
+    WkW120Debug("WKW120: ");
+    WkW120Debug(operation);
+    WkW120Debug(" ");
+    WkW120Debug(target);
+    WkW120Debug(" failed, rc=");
+    wkDebugHex((unsigned long)rc);
+    WkW120Debug("\r\n");
+}
+
+static void wkReleaseClass(unsigned long module, const char *file, int report)
+{
+    long rc = WkW120PeldrFreeModule(module, 0);
+    if (rc && report) wkPortClsFailure("_PELDR_FreeModule", file, rc);
+}
+
+/* Match the resident handle so a KEEP_INIT reference pins the image
+ * that native imports use (0041, 4.9). The PortCls caller also needs
+ * to distinguish a missing optional file from a failed bind. */
+static unsigned long wkLoadSystemClass(unsigned long resident, const char *file, int *absent)
 {
     static const char *const folders[] = { "SYSTEM32\\DRIVERS\\", "SYSTEM\\" };
     char path[280];
     const char *dir = WkW120ConfigDirectory();
     unsigned long length = 0;
     unsigned i;
-    if (!dir || !dir[0]) return 0;
-    while (dir[length]) ++length;
-    if (length >= sizeof(path) - 32) return 0;
+    int unableToOpen = 1;
+
+    if (absent) *absent = 0;
+    if (dir) while (dir[length]) ++length;
+    if (!length || length >= sizeof(path) - 32) {
+        if (absent) wkPortClsFailure("building system path for", file, 0);
+        return 0;
+    }
     for (i = 0; i < sizeof(folders) / sizeof(folders[0]); ++i) {
         const char *src = dir;
         char *dst = path;
         unsigned long module = 0;
+        long rc;
         while (*src) *dst++ = *src++;
         if (dst[-1] != '\\') *dst++ = '\\';
         src = folders[i];
         while (*src) *dst++ = *src++;
         src = file;
         while ((*dst++ = *src++) != 0) {}
-        if (WkW120PeldrLoadModuleEx(&module, path, 0, WKW120_PELDR_KEEP_INIT) != 0 || !module)
-            continue;
-        if (!resident || resident == module) return module;
-        WkW120PeldrFreeModule(module, 0);
+        rc = WkW120PeldrLoadModuleEx(&module, path, 0, WKW120_PELDR_KEEP_INIT);
+        if (rc == 0 && module) {
+            if (!resident || resident == module) return module;
+            if (absent) wkPortClsFailure("matching resident handle for", path, rc);
+            wkReleaseClass(module, path, absent != 0);
+        } else if (absent) {
+            wkPortClsFailure("_PELDR_LoadModuleEx", path, rc);
+        }
+        if (rc != WKW120_PELDR_UNABLETOOPEN) unableToOpen = 0;
     }
+    if (absent) *absent = !resident && unableToOpen;
     return 0;
 }
 
@@ -189,7 +234,7 @@ static void wkAddUsbdAlias(int option)
     if (wkUsbdTable) return;
     resident = WkW120PeldrGetModuleHandle("usbd.sys");
     if (resident && WkW120PeldrGetProcAddress(resident, names[0], 0)) return;
-    native = wkLoadSystemClass(resident, "USBD.SYS");
+    native = wkLoadSystemClass(resident, "USBD.SYS", 0);
     if (!native) return;
     if (WkW120PeldrGetProcAddress(native, names[0], 0) ||
         !wkLibraryPath(path, "WKDUSBD.SYS")) goto release;
@@ -220,44 +265,83 @@ release:
     WkW120PeldrFreeModule(native, 0);
 }
 
-/* The native address must be captured before the override is visible.
- * Pin both modules for as long as the registered table can be called. */
+/* Resolve the native factory before the alias is visible. Keep every
+ * reference for as long as the registered address can be called. */
 static void wkAddPortClsAlias(int option)
 {
-    static const char moduleName[] = "portcls.sys";
+    static const char *const files[] = { "KS.SYS", "DRMK.SYS", "PORTCLS.SYS" };
+    static const char *const modules[] = { "ks.sys", "drmk.sys", "portcls.sys" };
     static const char *names[] = { "PcNewInterruptSync" };
     static const unsigned short ordinals[] = { 0 };
     static void *addresses[1];
     typedef long (WKW120_STDCALL *SET_FACTORY)(void *);
     SET_FACTORY setFactory;
-    unsigned long native = 0, supplement = 0, table = 0;
+    unsigned long classes[3] = { 0, 0, 0 }, supplement = 0, table = 0;
+    unsigned long loaded = 0;
     void *factory;
     char path[280];
+    long rc;
+    int absent;
 
     if (!option || wkPortClsTable) return;
-    native = wkLoadSystemClass(WkW120PeldrGetModuleHandle(moduleName), "PORTCLS.SYS");
-    if (!native) goto failed;
-    factory = WkW120PeldrGetProcAddress(native, names[0], 0);
-    if (!factory || !wkLibraryPath(path, WKW120_SUPPLEMENT)) goto failed;
-    if (WkW120PeldrLoadModuleEx(&supplement, path, 0, WKW120_PELDR_KEEP_INIT) != 0)
+    while (loaded < sizeof(files) / sizeof(files[0])) {
+        classes[loaded] = wkLoadSystemClass(WkW120PeldrGetModuleHandle(modules[loaded]),
+            files[loaded], &absent);
+        if (!classes[loaded] && !(loaded == 1 && absent)) goto failed;
+        ++loaded;
+    }
+
+    factory = WkW120PeldrGetProcAddress(classes[2], names[0], 0);
+    if (!factory) {
+        wkPortClsFailure("_PELDR_GetProcAddress", "PORTCLS.SYS!PcNewInterruptSync", 0);
+        goto failed;
+    }
+    if (!wkLibraryPath(path, WKW120_SUPPLEMENT)) {
+        wkPortClsFailure("building supplement path for", WKW120_SUPPLEMENT, 0);
+        goto failed;
+    }
+    rc = WkW120PeldrLoadModuleEx(&supplement, path, 0, WKW120_PELDR_KEEP_INIT);
+    if (rc != 0 || !supplement) {
+        wkPortClsFailure("_PELDR_LoadModuleEx", path, rc);
         supplement = 0;
-    if (!supplement) goto failed;
+        goto failed;
+    }
     setFactory = (SET_FACTORY)WkW120PeldrGetProcAddress(supplement, "WkW120SetPortClsFactory", 0);
+    if (!setFactory) {
+        wkPortClsFailure("_PELDR_GetProcAddress", "WKW120.SYS!WkW120SetPortClsFactory", 0);
+        goto failed;
+    }
     addresses[0] = WkW120PeldrGetProcAddress(supplement, "W120_PcNewInterruptSync", 0);
-    if (!setFactory || !addresses[0] || setFactory(factory) != 0) goto failed;
+    if (!addresses[0]) {
+        wkPortClsFailure("_PELDR_GetProcAddress", "WKW120.SYS!W120_PcNewInterruptSync", 0);
+        goto failed;
+    }
+    rc = setFactory(factory);
+    if (rc != 0) {
+        wkPortClsFailure("WkW120SetPortClsFactory", WKW120_SUPPLEMENT, rc);
+        goto failed;
+    }
 
     /* All three native export ordinal ranges end below 0x100 (0042, 4.12). */
-    if (WkW120PeldrAddExportTable(&table, moduleName, 1, 1, 0x100, names, ordinals, addresses, 0) == 0 &&
-        table) {
+    rc = WkW120PeldrAddExportTable(&table, modules[2], 1, 1, 0x100, names, ordinals, addresses, 0);
+    if (rc == 0 && table) {
         wkPortClsTable = table;
-        WkW120Debug("WKW120: PortCls interrupt synchronization alias registered\r\n");
+        WkW120Debug("WKW120: PortCls interrupt synchronization alias registered, native=");
+        wkDebugHex((unsigned long)factory);
+        WkW120Debug(" registered=");
+        wkDebugHex((unsigned long)addresses[0]);
+        WkW120Debug("\r\n");
         return;
     }
+    wkPortClsFailure("_PELDR_AddExportTable", files[2], rc);
     setFactory(0);
 failed:
     addresses[0] = 0;
-    if (supplement) WkW120PeldrFreeModule(supplement, 0);
-    if (native) WkW120PeldrFreeModule(native, 0);
+    if (supplement) wkReleaseClass(supplement, WKW120_SUPPLEMENT, 1);
+    while (loaded) {
+        --loaded;
+        if (classes[loaded]) wkReleaseClass(classes[loaded], files[loaded], 1);
+    }
     WkW120Debug("WKW120: PortCls interrupt synchronization alias registration failed\r\n");
 }
 #endif

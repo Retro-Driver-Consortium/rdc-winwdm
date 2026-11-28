@@ -26,7 +26,7 @@ static long loadAnswer, loadExAnswer, addAnswer;
 static int adds, bridgeEnabled, keepTable, haveEntry;
 static const char *workingDetector;
 static int usbdTest, usbdAdds, usbdFailAdd;
-static unsigned long usbdResident, usbdDrivers, usbdSystem, usbdFreed[4];
+static unsigned long usbdResident, usbdDrivers, usbdSystem, freedModules[4];
 static int usbdUndecorated, usbdDecorated, usbdFallback;
 static void *usbdAddress;
 static int decoratedRoutine, fallbackRoutine;
@@ -35,6 +35,9 @@ static int portClsFailSetter, portClsMissingShim, portClsSets, portClsLookups;
 static int portClsFactory, portClsShim;
 static void *portClsFactorySet;
 static unsigned long portClsResident, portClsDrivers, portClsSystem, portClsSupplement;
+static unsigned long ksModule, drmModule, ksResident, drmResident;
+static long drmLoadFailure;
+static const char *portClsPaths[8];
 
 static long portClsSetFactory(void *factory)
 {
@@ -57,12 +60,23 @@ long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file, u
     *module = 1;
     if (portClsTest) {
         CHECK(flags == 4 && list == 0);
-        if (!strcmp(file, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\PORTCLS.SYS")) *module = portClsDrivers;
-        else if (!strcmp(file, "C:\\WINDOWS\\SYSTEM\\PORTCLS.SYS")) *module = portClsSystem;
-        else {
-            CHECK(!strcmp(file, "C:\\WINDOWS\\SYSTEM\\WKW120\\WKW120.SYS"));
-            *module = portClsSupplement;
-        }
+        static const char *const paths[] = {
+            "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\KS.SYS", "C:\\WINDOWS\\SYSTEM\\KS.SYS",
+            "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\DRMK.SYS", "C:\\WINDOWS\\SYSTEM\\DRMK.SYS",
+            "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\PORTCLS.SYS", "C:\\WINDOWS\\SYSTEM\\PORTCLS.SYS",
+            "C:\\WINDOWS\\SYSTEM\\WKW120\\WKW120.SYS"
+        };
+        unsigned long modules[] = { ksModule, 0, drmModule, 0,
+            portClsDrivers, portClsSystem, portClsSupplement };
+        unsigned i;
+        for (i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i)
+            if (!strcmp(file, paths[i])) break;
+        CHECK(i < sizeof(paths) / sizeof(paths[0]) && loadExs <= 8);
+        if (i == sizeof(paths) / sizeof(paths[0]) || loadExs > 8) return -1;
+        portClsPaths[loadExs - 1] = paths[i];
+        *module = modules[i];
+        if (i == 2 && !*module) return drmLoadFailure;
+        if (i == 3) return -3;
     } else if (usbdTest) {
         if (strstr(file, "SYSTEM32")) *module = usbdDrivers;
         else if (strstr(file, "USBD.SYS")) *module = usbdSystem;
@@ -75,9 +89,11 @@ long WK_CDECL WkW120PeldrLoadModule(unsigned long *module, const char *file, uns
 { (void)list; ++loads; strcpy(loaded, file); *module = 2; return loadAnswer; }
 unsigned long WK_CDECL WkW120PeldrGetModuleHandle(const char *name)
 {
-    if (!strcmp(name, "portcls.sys")) {
-        CHECK(portClsTest);
+    if (portClsTest) {
         ++portClsLookups;
+        if (!strcmp(name, "ks.sys")) return ksResident;
+        if (!strcmp(name, "drmk.sys")) return drmResident;
+        CHECK(!strcmp(name, "portcls.sys"));
         return portClsResident;
     }
     CHECK(!strcmp(name, "usbd.sys"));
@@ -86,7 +102,7 @@ unsigned long WK_CDECL WkW120PeldrGetModuleHandle(const char *name)
 long WK_CDECL WkW120PeldrFreeModule(unsigned long module, unsigned long list)
 {
     (void)list;
-    if ((usbdTest || portClsTest) && frees < (int)(sizeof(usbdFreed) / sizeof(usbdFreed[0]))) usbdFreed[frees] = module;
+    if ((usbdTest || portClsTest) && frees < (int)(sizeof(freedModules) / sizeof(freedModules[0]))) freedModules[frees] = module;
     ++frees;
     return 0;
 }
@@ -124,7 +140,7 @@ long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module
         CHECK(portClsFactorySet == &portClsFactory);
         CHECK(functions == 1 && names == 1 && ordinalBase == 0x100 && !list && ordinals[0] == 0);
         CHECK(!strcmp(nameList[0], "PcNewInterruptSync") && addresses[0] == &portClsShim);
-        if (portClsFailAdd) return -1;
+        if (portClsFailAdd) return portClsFailAdd < 0 ? -10 : 0;
         *table = 6;
         return 0;
     }
@@ -153,7 +169,7 @@ static int regOpens, regCloses, regQueries, regSets, regDeletes, regFlushes;
 static int haveApproximate, haveLevels;
 static unsigned long approximateType, approximateData, approximateSize;
 static unsigned long levelsType, levelsData, levelsSize;
-static char logBuf[256];
+static char logBuf[2048];
 void WK_CDECL WkW120Debug(const char *text) { strcat(logBuf, text); }
 
 long WK_CDECL WkW120RegOpenKey(unsigned long key, const char *subkey, unsigned long *result)
@@ -433,7 +449,7 @@ static void usbdTests(void)
     usbdSystem = usbdResident = 3;
     usbdDecorated = 1;
     wkAddUsbdAlias(0);
-    CHECK(loadExs == 2 && frees == 1 && usbdFreed[0] == 1 && usbdAdds == 1);
+    CHECK(loadExs == 2 && frees == 1 && freedModules[0] == 1 && usbdAdds == 1);
     CHECK(usbdAddress == &decoratedRoutine);
 
     resetUsbd();
@@ -441,7 +457,7 @@ static void usbdTests(void)
     usbdDecorated = 1;
     loadAnswer = 0;
     wkAddUsbdAlias(0);
-    CHECK(usbdAdds == 0 && frees == 2 && usbdFreed[0] == 2 && usbdFreed[1] == 1);
+    CHECK(usbdAdds == 0 && frees == 2 && freedModules[0] == 2 && freedModules[1] == 1);
 
     resetUsbd();
     usbdDrivers = 1;
@@ -462,7 +478,7 @@ static void usbdTests(void)
     usbdFallback = usbdFailAdd = 1;
     wkAddUsbdAlias(1);
     CHECK(usbdAdds == 1 && wkUsbdTable == 0 && frees == 2);
-    CHECK(usbdFreed[0] == 4 && usbdFreed[1] == 1);
+    CHECK(freedModules[0] == 4 && freedModules[1] == 1);
 
     usbdTest = 0;
 }
@@ -478,6 +494,10 @@ static void resetPortCls(void)
     portClsResident = portClsDrivers = 2;
     portClsSystem = 3;
     portClsSupplement = 4;
+    ksModule = ksResident = 7;
+    drmModule = drmResident = 8;
+    drmLoadFailure = -3;
+    memset(portClsPaths, 0, sizeof(portClsPaths));
 }
 
 static void portClsTests(void)
@@ -489,44 +509,80 @@ static void portClsTests(void)
 
     portClsResident = 3;
     wkAddPortClsAlias(1);
-    CHECK(portClsLookups == 1 && loadExs == 3 && frees == 1 && usbdFreed[0] == 2);
+    CHECK(portClsLookups == 3 && loadExs == 5 && frees == 1 && freedModules[0] == 2);
+    CHECK(!strcmp(portClsPaths[0], "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\KS.SYS"));
+    CHECK(!strcmp(portClsPaths[1], "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\DRMK.SYS"));
+    CHECK(!strcmp(portClsPaths[2], "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\PORTCLS.SYS"));
+    CHECK(!strcmp(portClsPaths[3], "C:\\WINDOWS\\SYSTEM\\PORTCLS.SYS"));
+    CHECK(!strcmp(portClsPaths[4], "C:\\WINDOWS\\SYSTEM\\WKW120\\WKW120.SYS"));
     CHECK(portClsAdds == 1 && portClsSets == 1 && wkPortClsTable == 6);
-    CHECK(strstr(logBuf, "alias registered") != NULL);
+    CHECK(strstr(logBuf, "alias registered, native=0x") && strstr(logBuf, " registered=0x"));
     wkAddPortClsAlias(1);
-    CHECK(portClsLookups == 1 && loadExs == 3 && portClsAdds == 1);
+    CHECK(portClsLookups == 3 && loadExs == 5 && portClsAdds == 1);
+
+    resetPortCls();
+    drmModule = drmResident = 0;
+    wkAddPortClsAlias(1);
+    CHECK(loadExs == 5 && !frees && wkPortClsTable == 6);
+    CHECK(strstr(logBuf, "DRMK.SYS failed, rc=0xFFFFFFFD") != NULL);
+
+    resetPortCls();
+    ksModule = 0;
+    wkAddPortClsAlias(1);
+    CHECK(portClsLookups == 1 && loadExs == 2 && !frees && !portClsAdds);
+    CHECK(strstr(logBuf, "KS.SYS failed, rc=0xFFFFFFF4") != NULL);
+
+    resetPortCls();
+    drmModule = drmResident = 0;
+    drmLoadFailure = -12;
+    wkAddPortClsAlias(1);
+    CHECK(portClsLookups == 2 && loadExs == 3 && frees == 1 && freedModules[0] == 7);
+    CHECK(!portClsAdds && strstr(logBuf, "DRMK.SYS failed, rc=0xFFFFFFF4"));
 
     resetPortCls();
     portClsResident = portClsDrivers = portClsSystem = 0;
     wkAddPortClsAlias(1);
-    CHECK(loadExs == 2 && !frees && !portClsAdds && !portClsSets && !wkPortClsTable);
-    CHECK(!strcmp(logBuf, "WKW120: PortCls interrupt synchronization alias registration failed\r\n"));
+    CHECK(loadExs == 4 && frees == 2 && freedModules[0] == 8 && freedModules[1] == 7);
+    CHECK(!portClsAdds && !portClsSets && !wkPortClsTable);
+    CHECK(strstr(logBuf, "PORTCLS.SYS failed, rc=0xFFFFFFF4") != NULL);
 
     resetPortCls();
     portClsMissingFactory = 1;
     wkAddPortClsAlias(1);
-    CHECK(loadExs == 1 && frees == 1 && usbdFreed[0] == 2 && !portClsAdds && !portClsSets);
+    CHECK(loadExs == 3 && frees == 3 && freedModules[0] == 2 && !portClsAdds && !portClsSets);
+    CHECK(strstr(logBuf, "_PELDR_GetProcAddress PORTCLS.SYS!PcNewInterruptSync") != NULL);
 
     resetPortCls();
     portClsSupplement = 0;
     wkAddPortClsAlias(1);
-    CHECK(loadExs == 2 && frees == 1 && usbdFreed[0] == 2 && !portClsAdds && !portClsSets);
+    CHECK(loadExs == 4 && frees == 3 && freedModules[0] == 2 && !portClsAdds && !portClsSets);
+    CHECK(strstr(logBuf, "WKW120.SYS failed, rc=0xFFFFFFF4") != NULL);
 
     resetPortCls();
     portClsMissingShim = 1;
     wkAddPortClsAlias(1);
-    CHECK(frees == 2 && usbdFreed[0] == 4 && usbdFreed[1] == 2 && !portClsAdds && !portClsSets);
+    CHECK(frees == 4 && freedModules[0] == 4 && freedModules[1] == 2 && !portClsAdds && !portClsSets);
 
     resetPortCls();
     portClsFailSetter = 1;
     wkAddPortClsAlias(1);
-    CHECK(frees == 2 && !portClsAdds && portClsSets == 1 && !wkPortClsTable);
+    CHECK(frees == 4 && !portClsAdds && portClsSets == 1 && !wkPortClsTable);
+    CHECK(strstr(logBuf, "WkW120SetPortClsFactory WKW120.SYS failed, rc=0xFFFFFFFF") != NULL);
+
+    resetPortCls();
+    portClsFailAdd = -1;
+    wkAddPortClsAlias(1);
+    CHECK(frees == 4 && freedModules[0] == 4 && freedModules[1] == 2 &&
+        freedModules[2] == 8 && freedModules[3] == 7);
+    CHECK(portClsSets == 2 && portClsAdds == 1 && !portClsFactorySet && !wkPortClsTable);
+    CHECK(strstr(logBuf, "_PELDR_AddExportTable PORTCLS.SYS failed, rc=0xFFFFFFF6") != NULL);
+    CHECK(strstr(logBuf, "alias registration failed") != NULL);
 
     resetPortCls();
     portClsFailAdd = 1;
     wkAddPortClsAlias(1);
-    CHECK(frees == 2 && usbdFreed[0] == 4 && usbdFreed[1] == 2);
-    CHECK(portClsSets == 2 && portClsAdds == 1 && !portClsFactorySet && !wkPortClsTable);
-    CHECK(!strcmp(logBuf, "WKW120: PortCls interrupt synchronization alias registration failed\r\n"));
+    CHECK(frees == 4 && portClsSets == 2 && !portClsFactorySet && !wkPortClsTable);
+    CHECK(strstr(logBuf, "_PELDR_AddExportTable PORTCLS.SYS failed, rc=0x00000000") != NULL);
     portClsTest = 0;
 }
 
