@@ -1,7 +1,7 @@
 /* AVStream x86 export map (XP DDK 5.1.2600.1106, inc/crt/ks.h and
  * lib/wxp/i386/ks.lib, design record 0050). Rows are grouped by the state
  * they use. The step is the first implementation of that state. Until
- * then the hosted loader refuses the name and the standalone image
+ * then hosted loaders refuse the name and the early NT standalone image
  * exports a diagnostic stub.
  *
  * Copyright (c) 2026 Retro Driver Consortium.

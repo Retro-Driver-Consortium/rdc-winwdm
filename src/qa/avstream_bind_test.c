@@ -41,6 +41,7 @@ static WH_MODULE loadedKs = { .Name = "ks.sys" };
 static unsigned moduleLookups, exportLookups, tableLookups;
 static char diagnosis[128];
 static const ULONG ksAddress = 0x12345678;
+static const ULONG initializeAddress = 0x23456789;
 
 static WH_MODULE *WhFindModule(const char *name)
 {
@@ -52,15 +53,18 @@ static WH_MODULE *WhFindModule(const char *name)
 static PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEAN byOrdinal)
 {
     (void)ordinal;
-    assert(module == &loadedKs && !byOrdinal && !strcmp(name, "KsInitializeDriver"));
+    assert(module == &loadedKs && !byOrdinal && !strcmp(name, "KsStreamPointerClone"));
     ++exportLookups;
     return (PVOID)(ULONG_PTR)ksAddress;
 }
 
 static PVOID WhResolveImport(const char *dll, const char *name)
 {
-    assert(!WhStrICmp(dll, "ks.sys") && !strcmp(name, "KsCreatePin"));
+    assert(!WhStrICmp(dll, "ks.sys"));
     ++tableLookups;
+    if (!strcmp(name, "KsInitializeDriver"))
+        return (PVOID)(ULONG_PTR)initializeAddress;
+    assert(!strcmp(name, "KsCreatePin"));
     return (PVOID)(ULONG_PTR)ksAddress;
 }
 
@@ -108,12 +112,16 @@ typedef struct {
     char dll[sizeof("KS.SYS")];
     struct {
         USHORT hint;
-        char name[sizeof("KsInitializeDriver")];
+        char name[sizeof("KsStreamPointerClone")];
     } deferred;
     struct {
         USHORT hint;
         char name[sizeof("KsCreatePin")];
     } legacy;
+    struct {
+        USHORT hint;
+        char name[sizeof("KsInitializeDriver")];
+    } implemented;
 } TEST_IMAGE;
 
 static void checkLink(void)
@@ -127,8 +135,9 @@ static void checkLink(void)
         .lookup = {offsetof(TEST_IMAGE, deferred), offsetof(TEST_IMAGE, legacy)},
         .iat = {offsetof(TEST_IMAGE, deferred), offsetof(TEST_IMAGE, legacy)},
         .dll = "KS.SYS",
-        .deferred = { .name = "KsInitializeDriver" },
+        .deferred = { .name = "KsStreamPointerClone" },
         .legacy = { .name = "KsCreatePin" },
+        .implemented = { .name = "KsInitializeDriver" },
     };
     WH_MODULE driver = { .Name = "camera.sys", .Base = (PUCHAR)&image };
     PIMAGE_DATA_DIRECTORY dir = &image.nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
@@ -138,7 +147,7 @@ static void checkLink(void)
     /* The deferred import is the sole miss. The linker diagnoses it, keeps
      * its IAT slot untouched, and continues to resolve the legacy import. */
     assert(link(&driver, &image.nt, NULL) == STATUS_PROCEDURE_NOT_FOUND);
-    assert(!strcmp(diagnosis, "host: camera.sys: unavailable KS.SYS!KsInitializeDriver (AVStream step 2)\n"));
+    assert(!strcmp(diagnosis, "host: camera.sys: unavailable KS.SYS!KsStreamPointerClone (AVStream step 3)\n"));
     assert(image.iat[0] == offsetof(TEST_IMAGE, deferred) && image.iat[1] == ksAddress);
     assert(!moduleLookups && !exportLookups && tableLookups == 1);
 
@@ -149,13 +158,20 @@ static void checkLink(void)
     assert(link(&driver, &image.nt, NULL) == STATUS_SUCCESS);
     assert(image.iat[0] == ksAddress && !diagnosis[0]);
     assert(!moduleLookups && !exportLookups && tableLookups == 2);
+
+    /* Replacing the deferred import with a step 2 name binds both imports. */
+    image.lookup[0] = image.iat[0] = offsetof(TEST_IMAGE, implemented);
+    image.lookup[1] = image.iat[1] = offsetof(TEST_IMAGE, legacy);
+    assert(link(&driver, &image.nt, NULL) == STATUS_SUCCESS);
+    assert(image.iat[0] == initializeAddress && image.iat[1] == ksAddress && !diagnosis[0]);
+    assert(!moduleLookups && !exportLookups && tableLookups == 4);
 }
 
 int main(void)
 {
-    assert(WkAvsDeferredStep("KsInitializeDriver") == 2);
-    assert(WkAvsDeferredStep("KsGetObjectFromFileObject") == 2);
-    assert(WkAvsDeferredStep("_KsEdit") == 2);
+    assert(WkAvsDeferredStep("KsInitializeDriver") == 0);
+    assert(WkAvsDeferredStep("KsGetObjectFromFileObject") == 0);
+    assert(WkAvsDeferredStep("_KsEdit") == 0);
     assert(WkAvsDeferredStep("KsStreamPointerAdvanceOffsetsAndUnlock") == 3);
     assert(WkAvsDeferredStep("KsPinGetReferenceClockInterface") == 3);
     assert(WkAvsDeferredStep("KsCreatePin") == 0);
@@ -164,7 +180,13 @@ int main(void)
     assert(WkAvsDeferredStep("ksInitializeDriver") == 0);
     assert(WkAvsDeferredStep("KsEdit") == 0);
     assert(WkAvsDeferredStep("") == 0);
+#define WK_AVS_AVAILABLE_2 0
+#define WK_AVS_AVAILABLE_3 3
+#define WK_AVS_EXPORT(owner, step, name, bytes, type, args, failure) \
+    assert(WkAvsDeferredStep(#name) == WK_AVS_AVAILABLE_##step);
+#include "../kernel/ks_avstream_exports.inc"
+#undef WK_AVS_EXPORT
     checkLink();
-    puts("avstream_bind_test: exact names, linker refusal and diagnosis, and legacy binding passed");
+    puts("avstream_bind_test: exact names, step 3 refusal, and step 2 and legacy binding passed");
     return 0;
 }

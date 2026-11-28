@@ -12,7 +12,7 @@ CHECK_TESTS += build/portcls_dispatch_test build/portcls_midi_test
 # and 0025, sections 3.6).
 CHECK_SELFTESTS += qa/standin_names.py
 
-MSVC_IMAGES += build/STREAM.SYS build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/KS.SYS build/USBD.SYS build/WKHID.SYS build/WKPCINT.SYS build/WKKS.SYS
+MSVC_IMAGES += build/STREAM.SYS build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/WIN95/KS.SYS build/KS.SYS build/USBD.SYS build/WKHID.SYS build/WKPCINT.SYS build/WKKS.SYS
 
 build/USB/USBD.SYS: build/USBD.SYS
 	mkdir -p build/USB
@@ -71,3 +71,15 @@ build/avstream_bind_test: qa/avstream_bind_test.c host/hload.c host/hmodules.h h
     kernel/wkpe.h kernel/wkcc.h kernel/wdmmodhook.h kernel/wdmpages.h \
     kernel/ks_avstream_bind.c kernel/ks_avstream_bind.h kernel/ks_avstream_exports.inc | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< kernel/ks_avstream_bind.c -o $@
+
+# The production AVStream object and dispatch paths over the deterministic
+# stream test kernel, including its fault injection and checked locks.
+AVS_TEST_SOURCES = $(wildcard kernel/ks_avstream_*.c)
+AVS_TEST_SOURCES := $(filter-out kernel/ks_avstream_stubs.c kernel/ks_avstream_bind.c,$(AVS_TEST_SOURCES))
+CHECK_TESTS += build/avstream_objects_test
+build/avstream_objects_test: qa/avstream_objects_test.c qa/avstream_kern.c qa/stream_kern.c $(AVS_TEST_SOURCES) \
+    kernel/ks_connect.c kernel/ks_property.c kernel/ks_avstream_private.h kernel/ks_avstream.h \
+    kernel/ks_avstream_exports.inc kernel/nt_legacy.h \
+    qa/stream_kern_host/ntddk.h qa/stream_kern_host/ks.h qa/stream_kern_host/kern.h | build
+	$(CC) -DWK_AVS_TEST -DWK_PCLIB -Iqa/stream_kern_host -Ikernel -std=c11 -fshort-wchar \
+	    -Wall -Wextra -Werror -Wno-missing-braces -O2 $(filter %.c,$^) -o $@
