@@ -112,7 +112,7 @@ Each is also a question of `docs/roadmap.md`, under the same number.
 
 ## 9. Open points
 
-- The individual names' behaviour in a guest remains unread (section 6).
+- The guest reading linked the Windows 95 PortCls library. The individual names' behaviour in a guest and the full stage-2 regression (task 3.2-R) remain unread (section 6).
 - Whether a driver of this project, or the PortCls stand-in on Windows 95, depends on any answer of section 3 is not read here.
-- The Windows 95 `PORTCLS.SYS` (section 3.6): the guest rig staged the library beside `WINWDM.386`, where the Explorer installer places it (design record 0031, section 3.4). This repository gives no WDM audio client on Windows 95. Client access to the PortCls driver's filters and device removal remain unread. `README.md`, whose "PortCls on native NT" names the NT image's four names, does not describe it, its wording being the maintainers'.
+- The Windows 95 `PORTCLS.SYS` (section 3.6): the guest rig staged the library beside `WINWDM.386`, where the Explorer installer places it (design record 0031, section 3.4). This repository gives no WDM audio client on Windows 95. Client access to the PortCls driver's filters, audio playback, capture and device removal remain unread. `README.md`, whose "PortCls on native NT" names the NT image's four names, does not describe it, its wording being the maintainers'.
 - `scripts/gap/winwdm.py` of rdc-usb-windows does not read `WkFileExports`, and will not read `WkSyncExports` either until it is told of the table: its counts for Windows 95 stay higher than the second stage's until then (section 2). That script is rdc-usb-windows', not changed here.

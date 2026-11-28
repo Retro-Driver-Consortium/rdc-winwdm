@@ -28,8 +28,8 @@ The eight names are `PcInitializeAdapterDriver`, `PcAddAdapterDevice`,
 and `PcRequestNewPowerState`. The earlier missing-import log names
 them individually. The passing map resolved all imports of the same
 `rdcuuac1.sys` file. This reads the library mapping, linking and
-driver start required by 5.1-R. Audio playback and capture were outside
-the checks.
+driver start required by 5.1-R. Audio playback, capture and device
+removal were outside the checks.
 
 | File | Source | SHA-256 in the passing run |
 |---|---|---|
