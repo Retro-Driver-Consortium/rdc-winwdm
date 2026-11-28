@@ -51,6 +51,8 @@ if wpa:
     if missing: sys.exit("build_gui: --wpa: not built: "+", ".join(missing))
 
 platforms=(("QAINFO","nt","wcc386"),) if qa_info else (("WIN3","windows","wcc"), ("NT3","nt","wcc386"))
+if "--nt3-only" in sys.argv and not qa_info:
+    platforms=platforms[1:]
 for platform, target, cc in platforms:
     win16=platform=="WIN3"
     dest=out/platform; dest.mkdir(exist_ok=True)
