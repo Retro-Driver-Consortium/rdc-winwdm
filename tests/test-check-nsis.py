@@ -103,6 +103,7 @@ class Approximate(unittest.TestCase):
         supplement = ('  ${ElseIf} ${IsWin98}\n  ${OrIf} ${IsWinME}\n'
                       '    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 1\n'
                       '    File "../build/WKW120.VXD"\n'
+                      '    File "../build/W120/WKW1209.SYS"\n'
                       '    WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"\n')
         section = 'Section /o "Report WDM 1.20 (approximate)" SecWdm120\n'
         section += '  ${If} ${IsWin95}\n    WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"\n'
@@ -113,6 +114,7 @@ class Approximate(unittest.TestCase):
                  '  StrCmp $0 1 0 skept\n'
                  '  DeleteRegValue HKLM "${W120VXD}" "StaticVxD"\n'
                  '  Delete /REBOOTOK "$SYSDIR\\WKW120\\WKW120.SYS"\n'
+                 '  Delete /REBOOTOK "$SYSDIR\\WKW120\\WKW1209.SYS"\n'
                  '  Delete /REBOOTOK "$SYSDIR\\WKW120\\WKD*.SYS"\n'
                  '  RMDir /REBOOTOK "$SYSDIR\\WKW120"\n'
                  '  skept:\n')
@@ -226,8 +228,8 @@ class Supplement2000(unittest.TestCase):
             '    IntCmp $0 100 wdm120_record_ok wdm120_record_unread 0\n',
             '    IntCmp $0 100 wdm120_record_ok wdm120_scan_done 0\n')))
         self.assertTrue(cn.supplement2000_source(text.replace(
-            '    IntCmp $0 103 wdm120_record_ok wdm120_record_ok wdm120_record_unread\n',
-            '    IntCmp $0 103 wdm120_record_ok wdm120_record_ok wdm120_record_ok\n')))
+            '    IntCmp $0 104 wdm120_record_ok wdm120_record_ok wdm120_record_unread\n',
+            '    IntCmp $0 104 wdm120_record_ok wdm120_record_ok wdm120_record_ok\n')))
         self.assertTrue(cn.supplement2000_source(text.replace(
             "    ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 placed' $0\n", '')))
         self.assertTrue(cn.supplement2000_source(text.replace(
@@ -247,8 +249,8 @@ class Supplement2000(unittest.TestCase):
         self.assertIn("setup does not hold the kit's mark before it places the 2000 stubs", cn.supplement2000_source(
             text.replace("    ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 mark' $0\n", '')))
         told = ('    MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs are installed.')
-        moved = text.replace('    StrCpy $Wdm120Moved "3"\n    Goto w2k_placed\n',
-                             '    StrCpy $Wdm120Moved "3"\n' + told + ' run wdm120 adopt SERVICE." /SD IDOK\n    Goto w2k_placed\n')
+        moved = text.replace('    StrCpy $Wdm120Moved "4"\n    Goto w2k_placed\n',
+                             '    StrCpy $Wdm120Moved "4"\n' + told + ' run wdm120 adopt SERVICE." /SD IDOK\n    Goto w2k_placed\n')
         self.assertIn("setup tells the user to adopt before it gives back the kit's mark", cn.supplement2000_source(moved))
         self.assertIn("setup's cleanup does not give back the kit's mark after the files", cn.supplement2000_source(
             text.replace('  StrCmp $Wdm120Held "1" 0 w120_clean_end\n    ClearErrors\n    DeleteRegKey HKLM "${W120MARK}"\n',
