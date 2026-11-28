@@ -528,12 +528,13 @@ static void outputTests(void)
     CHECK(modMessage(1, MODM_LONGDATA, slot, (DWORD_PTR)&c, sizeof(c)) == MMSYSERR_NOERROR);
     EnterCriticalSection(&host.lock);
     host.removed = TRUE;
-    if (host.pending) fakeComplete(ERROR_DEVICE_NOT_CONNECTED);
+    if (host.pending) fakeComplete(0xc00002b6UL); /* STATUS_DEVICE_REMOVED */
     LeaveCriticalSection(&host.lock);
     CHECK(waitForCallbacks(6));
     CHECK(host.call[4].msg == MOM_DONE && host.call[4].data == (DWORD_PTR)&b &&
           host.call[5].msg == MOM_DONE && host.call[5].data == (DWORD_PTR)&c);
     CHECK(modMessage(1, MODM_DATA, slot, 0xf8, 0) == MMSYSERR_NOTENABLED);
+    CHECK(modMessage(1, MODM_RESET, slot, 0, 0) == MMSYSERR_NOTENABLED);
     CHECK(modMessage(1, MODM_CLOSE, slot, 0, 0) == MMSYSERR_NOERROR);
     CHECK(host.callbackCount == 7 && host.call[6].msg == MOM_CLOSE && !host.pin);
     checkRouting(&client, flags);
@@ -715,6 +716,47 @@ static void timeoutTests(void)
     }
 }
 
+static void waveRemovalTests(void)
+{
+    STREAM s = {0};
+    WAVEHDR headers[2] = {{0}, {0}};
+    WAVEHDR late = {0};
+    DWORD user = 0;
+    unsigned i, callbacks = host.callbackCount;
+
+    InitializeCriticalSection(&s.Lock);
+    s.Wake = CreateEvent(NULL, FALSE, FALSE, NULL);
+    s.Packet[0].Ov.hEvent = CreateEvent(NULL, TRUE, TRUE, NULL);
+    s.Packet[0].Ov.Internal = 0xc00002b6UL; /* STATUS_DEVICE_REMOVED */
+    s.Packet[0].Busy = TRUE;
+    for (i = 0; i < 2; ++i)
+        CHECK(enqueue(&s, &headers[i]) == MMSYSERR_NOERROR);
+
+    s.Thread = CreateThread(NULL, 0, worker, &s, 0, NULL);
+    CHECK(s.Thread != NULL);
+    if (s.Thread) {
+        CHECK(waitForCallbacks(callbacks + 2));
+        CHECK(enqueue(&s, &late) == MMSYSERR_NOTENABLED && !(late.dwFlags & WHDR_INQUEUE));
+        s.Exit = TRUE;
+        SetEvent(s.Wake);
+        CHECK(WaitForSingleObject(s.Thread, 3000) == WAIT_OBJECT_0);
+        CloseHandle(s.Thread);
+        CHECK(s.Removed && !s.Head && !s.Packet[0].Busy);
+        CHECK(host.callbackCount == callbacks + 2 && host.call[callbacks].msg == WOM_DONE &&
+              host.call[callbacks + 1].msg == WOM_DONE);
+        for (i = 0; i < 2; ++i) CHECK(headers[i].dwFlags == WHDR_DONE);
+    }
+    CloseHandle(s.Wake);
+    CloseHandle(s.Packet[0].Ov.hEvent);
+    DeleteCriticalSection(&s.Lock);
+
+    nOut = 1;
+    lstrcpy(outs[0].Key, "0");
+    interfaces[0].enabled = 0;
+    CHECK(openStream(FALSE, 0, &user, NULL, 0) == MMSYSERR_NOTENABLED && !user);
+    interfaces[0].enabled = 1;
+}
+
 static void transportTests(void)
 {
     MIDI_OPEN open = {0};
@@ -780,6 +822,7 @@ static void transportTests(void)
     CHECK(DriverProc(0, NULL, DRV_FREE_, 0, 0) == 1);
     CHECK(!midiEnumerated);
     CHECK(modMessage(0, MODM_GETNUMDEVS, 0, 0, 0) == 2 && host.starts == 2 && !midiEndpoint(0, 0)->Stale);
+    waveRemovalTests();
     LibMain(NULL, DLL_PROCESS_DETACH, NULL);
     CloseHandle(host.submitted);
     CloseHandle(host.callbacks);

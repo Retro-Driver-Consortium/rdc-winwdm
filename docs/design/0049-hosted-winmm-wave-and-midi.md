@@ -40,6 +40,37 @@ A stream owns its pin, filter, worker, events, outstanding I/O and buffer queue.
 - Input decodes channel and system messages, running status and interleaved real-time bytes. Return complete packed messages as MIM_DATA and report malformed messages through MIM_ERROR. Copy SysEx bytes across queued MIDIHDRs and return a full buffer or a completed SysEx through MIM_LONGDATA. An interrupted SysEx returns its partial buffer through MIM_LONGERROR. With no queued buffer, discard the remainder of that SysEx until it ends. STOP returns a partially filled input buffer and retains unused headers. RESET also returns unused headers.
 - PREPARE and UNPREPARE follow WinMM's default handling where the driver returns `MMSYSERR_NOTSUPPORTED`. `MODM_OPEN` with `MIDI_IO_COOKED` returns `MMSYSERR_NOTSUPPORTED` before allocation or callback. `MODM_STOP`, `MODM_PAUSE`, `MODM_RESTART`, `MODM_STRMDATA` and `MODM_PROPERTIES` return `MMSYSERR_NOTSUPPORTED` without changing the immediate-output queue or stream state. `MODM_GETPOS` also returns `MMSYSERR_NOTSUPPORTED` and leaves the caller's `MMTIME` untouched because the immediate-output path has no playback cursor. KS write retirement counts transport bytes and does not provide the stream position requested by this message. Microsoft documents the public stream query as [midiStreamPosition](https://learn.microsoft.com/en-us/windows/win32/multimedia/midi-streams). DirectMusic, volume and patch caching are outside the chosen MIDI port interface.
 
+### Hosted NT surprise removal
+
+**Amendment status: proposed, pending independent agreement.**
+
+On NT 4.0 under QEMU, removing a hosted USB audio function with wave and
+MIDI handles open left the KS aliases enabled and the WinMM clients waiting
+while WDMHOST deferred final removal. A miniport can handle surprise
+removal itself and defer forwarding it to PortCls so its open handles can
+still close.
+
+After sending surprise removal, WDMHOST marks the hosted PortCls adapter
+removed, drains the open pins and disables the node's hosted interface
+aliases through the normal interface-state path. Pin queue admission and
+retirement are synchronized under the pin lock so an in-flight submission
+either drains with the queue or completes with STATUS_DEVICE_REMOVED.
+New creates and control requests fail with that status. Cleanup and close
+continue to release their objects and WDMHOST sends final removal after
+the last handle closes. This amendment applies to the NT host.
+
+WDMWAVE treats a failed MIDI stream request as a gone pin, retires its
+pending I/O and returns queued headers once. A reset on a gone pin can
+return MMSYSERR_NOTENABLED and the handle can still close. Wave retires
+pending I/O and returns queued headers on removal. Opening an in-range
+stale wave or MIDI ID returns MMSYSERR_NOTENABLED.
+
+Exercise queue admission and retirement on both sides of the removal
+transition, including a pending capture request and a partial MIDI write.
+Repeat the open-handle removal and replug reading on NT 3.51 and NT 4.0.
+Check that queued headers return once, that close runs even after reset
+reports the device gone, and that an open on the stale ID fails.
+
 ### Hosted PortCls service notifications
 
 The one-CPU NT 3.51 QEMU loopback faulted in the MIDI render update

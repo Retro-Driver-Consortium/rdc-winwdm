@@ -11,6 +11,7 @@ typedef struct DQ_START {
     KSPIN_LOCK StartIoLock;
     ULONG StartIoCount, StartIoKey;
     UCHAR StartIoFlags;
+    PVOID PortCls;
 } DQ_START;
 /* The caller holds the list lock. Device lifetime protects a returned
  * record after that lock is released. */
@@ -34,5 +35,7 @@ static __inline BOOLEAN WhStartLayout(ULONG extension, PULONG offset, PULONG byt
     return TRUE;
 }
 void WhStartRecord(PDEVICE_OBJECT device, DQ_START *record);
+void WhRecordPortCls(PDEVICE_OBJECT device, PVOID adapter);
+PVOID WhFindPortCls(PDEVICE_OBJECT device);
 void WhForgetStartRecord(PDEVICE_OBJECT device);
 #endif

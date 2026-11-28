@@ -14,6 +14,7 @@ typedef int NTSTATUS;
 #define NT_SUCCESS(status) ((status) >= 0)
 enum { PC_PORT_MIDI, PC_PORT_WAVEPCI };
 #define STATUS_SHARING_VIOLATION ((NTSTATUS)0xc0000043UL)
+#define STATUS_DEVICE_REMOVED ((NTSTATUS)0xc00002b6UL)
 enum { STATUS_SUCCESS, STATUS_UNSUCCESSFUL = -2, STATUS_CANCELLED = -3 };
 
 typedef struct {
@@ -32,8 +33,8 @@ typedef struct { unsigned Kind; } Port;
 typedef struct {
     Port *Port;
     LIST_ENTRY Packets;
-    unsigned MidiSub;
-    int Capture, MidiTimed;
+    unsigned MidiSub, Queued, MapCount;
+    int Capture, MidiTimed, Removed;
 } PC_PIN;
 
 static void RemoveEntryList(LIST_ENTRY *entry)
@@ -49,6 +50,8 @@ static void InsertTailList(LIST_ENTRY *head, LIST_ENTRY *entry)
     head->Blink->Flink = entry;
     head->Blink = entry;
 }
+
+static int IsListEmpty(const LIST_ENTRY *head) { return head->Flink == head; }
 
 static void MmUnmapLockedPages(void *system, void *mdl) { (void)system; (void)mdl; }
 static void MmUnlockPages(void *mdl) { (void)mdl; }
@@ -85,6 +88,47 @@ static void checkRetire(unsigned kind, int capture, int head, NTSTATUS status, i
     assert(done.Flink == &irp.Tail.Overlay.ListEntry && info.Packets == 0 && info.Status == status);
     assert(pin.MidiSub == (reset ? 0u : 3u) && pin.MidiTimed == !reset);
     assert(header.DataUsed == (capture ? (kind == PC_PORT_WAVEPCI ? 4u : 5u) : 0u));
+}
+
+static void checkRemoval(int capture, int removedBeforeQueue)
+{
+    Port port = {PC_PORT_MIDI};
+    PC_PIN pin = {0};
+    LIST_ENTRY done = {&done, &done};
+    Header headers[2] = {{0}, {0}};
+    PC_IRP info = {capture, 2, STATUS_SUCCESS};
+    IRP irp = {0};
+    PC_PACKET packets[2] = {0};
+    unsigned i;
+
+    pin.Port = &port;
+    pin.Packets.Flink = pin.Packets.Blink = &pin.Packets;
+    pin.Capture = capture;
+    pin.MidiSub = 3;
+    pin.MidiTimed = 1;
+    pin.Removed = removedBeforeQueue;
+    irp.Tail.Overlay.DriverContext[0] = &info;
+    for (i = 0; i < 2; ++i) {
+        packets[i].Irp = &irp;
+        packets[i].Header = &headers[i];
+        packets[i].Length = 8;
+        packets[i].Offset = i ? 0 : 5;
+        queuePacket(&pin, &packets[i], &done, STATUS_SUCCESS);
+        if (!removedBeforeQueue || !i) assert(IsListEmpty(&done));
+    }
+    if (!removedBeforeQueue) {
+        assert(info.Packets == 2 && !IsListEmpty(&pin.Packets));
+        pin.Removed = 1;
+        retireAllPackets(&pin, &done, STATUS_DEVICE_REMOVED);
+    }
+    assert(IsListEmpty(&pin.Packets) && info.Packets == 0);
+    assert(info.Status == STATUS_DEVICE_REMOVED);
+    assert(done.Flink == &irp.Tail.Overlay.ListEntry && done.Blink == done.Flink);
+    assert(headers[0].DataUsed == (capture ? 5u : 0u) && !headers[1].DataUsed);
+    if (!capture) assert(!pin.MidiSub && !pin.MidiTimed);
+    RemoveEntryList(done.Flink);
+    retireAllPackets(&pin, &done, STATUS_DEVICE_REMOVED);
+    assert(IsListEmpty(&done));
 }
 
 typedef long LONG;
@@ -269,10 +313,13 @@ int main(void)
     checkRetire(PC_PORT_MIDI, 0, 1, STATUS_SUCCESS, 0);
     checkRetire(PC_PORT_MIDI, 1, 1, STATUS_CANCELLED, 0);
     checkRetire(PC_PORT_WAVEPCI, 1, 1, STATUS_CANCELLED, 0);
+    checkRemoval(0, 0);
+    checkRemoval(1, 0);
+    checkRemoval(0, 1);
     checkWriteNotification(1, 0);
     checkWriteNotification(0, 0);
     checkWriteNotification(0, 1);
     checkDelayedNotification();
-    puts("PortCls MIDI: 11 cases passed (2 admission, 5 retirement, 4 notification).");
+    puts("PortCls MIDI: 14 cases passed (2 admission, 5 retirement, 3 removal, 4 notification).");
     return 0;
 }
