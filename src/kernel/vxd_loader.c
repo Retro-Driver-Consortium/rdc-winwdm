@@ -29,7 +29,7 @@
 #include "wdmsd.h"
 #include "vxd_seh.h"
 #include "wdmmodhook.h"
-#include "vxd_modlib.h"
+#include "vxd_libinit.h"
 
 #ifndef IMAGE_REL_BASED_ABSOLUTE
 #define IMAGE_REL_BASED_ABSOLUTE 0
@@ -350,17 +350,15 @@ static long libMap(void *context, const unsigned char *bytes, unsigned long size
 
 static void libUnmap(void *context, unsigned long pages) { (void)context; returnImage(pages); }
 
-typedef NTSTATUS (NTAPI *DLL_INITIALIZE)(PUNICODE_STRING);
-
 /* The host's own key in the form stage 2 gives a driver whose devnode has no
  * software key: relative to HKEY_LOCAL_MACHINE, no \Registry prefix (record
  * 0004, section 3.15, R1; record 0020, section 3.5). */
-static long libInitialize(void *context, void *routine)
+static long libInitialize(void *context, const WK_LIBRARY *library, void *routine)
 {
     (void)context;
     if (!libraryRegistryPath.Buffer)
         RtlInitUnicodeString(&libraryRegistryPath, L"System\\CurrentControlSet\\Services\\WinWdm");
-    return ((DLL_INITIALIZE)routine)(&libraryRegistryPath);
+    return WkLibInitialize(library, (DLL_INITIALIZE)routine, &libraryRegistryPath, WkLibExport);
 }
 
 static void libLog(void *context, const char *library, const char *what)

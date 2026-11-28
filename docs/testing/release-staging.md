@@ -4,6 +4,8 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 What was run for roadmap task 0.11: `src/installer/release.py`, as the commit that removes `bin/` holds it, on a stand-in build tree, and the checks that do not need a build. Host-only; not visible in a guest. Each case was run once: single readings. No real build was made; `src/qa/check_media.py`, which reads the loader headers of a real build, was not run and is unchanged.
 
+The results below record the earlier package with WIN3. Release 1 omits WIN3 under the question 304 follow-up. The current staging self-test exercises release 1 with and without WIN3 development outputs.
+
 ## 1. On what
 
 A copy of the branch's tracked files, run under Linux with Python 3.14.4, GNU Make 4.4.1 and GCC 15.2.0. The stand-in build tree: every file `release.py` stages, under `src/build` as the Makefile writes them, each holding its own name as its bytes ("NEW " and the path), not a built image.

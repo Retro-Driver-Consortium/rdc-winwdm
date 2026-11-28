@@ -78,6 +78,15 @@ static int messageCount;
 
 static BOOL failGroup, failService;
 static int optionSaved, optionFail, optionDeleteFail;
+#ifdef _WIN32
+#define TEST_ARP_KEY "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit"
+#define TEST_ARP_HANDLE ((HKEY)3)
+static DWORD osVersion;
+static const char *windowsDir;
+static int arpExists, arpHandleOpen, arpCreates, arpWrites, arpDeletes;
+static int arpCreateFails, arpFailWrite, arpDeleteFails;
+static char arpDisplay[PATH_CAP], arpCommand[PATH_CAP];
+#endif
 BOOL WkApproximateChoice(BOOL install)
 {
     if (optionFail || (!install && optionDeleteFail)) return FALSE;
@@ -210,6 +219,13 @@ static void reset(void)
     fsFileCount=0; fsDirCount=0;
     removedCount=0; goneCount=0; messageCount=0;
     failGroup=FALSE; failService=FALSE;
+#ifdef _WIN32
+    osVersion=0x3303UL;
+    windowsDir="C:\\WINDOWS";
+    arpExists=0; arpHandleOpen=0; arpCreates=0; arpWrites=0; arpDeletes=0;
+    arpCreateFails=0; arpFailWrite=0; arpDeleteFails=0;
+    arpDisplay[0]=0; arpCommand[0]=0;
+#endif
     failWriteName[0]=0; failMkdirName[0]=0; shortWriteName[0]=0;
     failRemoveName[0]=0; failMoveName[0]=0;
     appearWhen[0]=0; appearFile[0]=0;
@@ -383,10 +399,46 @@ unsigned _dos_findclose(struct find_t *item)
 /* The Windows names, on the fake disk. */
 UINT GetWindowsDirectory(char *dir,UINT cap)
 {
+#ifdef _WIN32
+    if (strlen(windowsDir)>=cap) return 0;
+    strcpy(dir,windowsDir);
+    return (UINT)strlen(dir);
+#else
     if (cap<10) return 0;
     strcpy(dir,"C:\\WINDOWS");
     return 10;
+#endif
 }
+
+#ifdef _WIN32
+DWORD GetVersion(void)
+{
+    return osVersion;
+}
+
+LONG RegCreateKeyA(HKEY root,const char *key,HKEY *out)
+{
+    check(root==HKEY_LOCAL_MACHINE && samePath(key,TEST_ARP_KEY),"create the machine's WdmKit uninstall key");
+    ++arpCreates;
+    if (arpCreateFails) return ERROR_ACCESS_DENIED;
+    arpExists=1; arpHandleOpen=1;
+    *out=TEST_ARP_HANDLE;
+    return ERROR_SUCCESS;
+}
+
+LONG RegSetValueExA(HKEY h,const char *name,DWORD reserved,DWORD type,
+                    const BYTE *data,DWORD size)
+{
+    check(h==TEST_ARP_HANDLE && arpHandleOpen,"write to the open uninstall key");
+    check(reserved==0 && type==REG_SZ && size==strlen((const char *)data)+1,
+          "write a terminated REG_SZ value");
+    if (++arpWrites==arpFailWrite) return ERROR_ACCESS_DENIED;
+    if (!strcmp(name,"DisplayName")) logPath(arpDisplay,(const char *)data);
+    else if (!strcmp(name,"UninstallString")) logPath(arpCommand,(const char *)data);
+    else check(0,"write a recognized Add/Remove Programs value");
+    return ERROR_SUCCESS;
+}
+#endif
 
 DWORD GetModuleFileName(HINSTANCE app,char *file,DWORD cap)
 {
@@ -541,9 +593,20 @@ LONG RegEnumKeyExA(HKEY h,DWORD index,char *name,DWORD *n,DWORD *res,DWORD *cls,
     if (h==(HKEY)1 && index==0 && regPresent) { logPath(name,"configs"); if (n) *n=7; return ERROR_SUCCESS; }
     return ERROR_NO_MORE_ITEMS;
 }
+#endif
 
+#ifdef _WIN32
 LONG RegDeleteKeyA(HKEY root,const char *key)
 {
+    if (root==HKEY_LOCAL_MACHINE && samePath(key,TEST_ARP_KEY)) {
+        check(!arpHandleOpen,"close the uninstall key before deleting it");
+        ++arpDeletes;
+        if (arpDeleteFails) return ERROR_ACCESS_DENIED;
+        if (!arpExists) return ERROR_FILE_NOT_FOUND;
+        arpExists=0; arpDisplay[0]=0; arpCommand[0]=0;
+        return ERROR_SUCCESS;
+    }
+#ifdef WK_WPA
     char full[PATH_CAP];
     const char *base = regBase(root);
     (void)key;
@@ -552,11 +615,18 @@ LONG RegDeleteKeyA(HKEY root,const char *key)
     if (regDeleteFails) return ERROR_ACCESS_DENIED;
     regPresent = 0;
     return ERROR_SUCCESS;
+#else
+    check(0,"delete only the WdmKit uninstall key");
+    return ERROR_FILE_NOT_FOUND;
+#endif
 }
 
 LONG RegCloseKey(HKEY h)
 {
-    (void)h;
+    if (h==TEST_ARP_HANDLE) {
+        check(arpHandleOpen,"close the uninstall key once");
+        arpHandleOpen=0;
+    }
     return ERROR_SUCCESS;
 }
 #endif
@@ -1068,9 +1138,83 @@ static void optionCases(void)
     check(WkUninstall(0),"marker cleanup can be retried");
 #endif
 }
+#ifdef _WIN32
+static void caseArpVersions(void)
+{
+    reset();
+    check(runInstall(FALSE,FALSE) && WkUninstall(0),"NT 3.51 install and uninstall succeed");
+    check(!arpCreates && !arpWrites && !arpDeletes,"NT 3.51 never touches the ARP entry");
+
+    reset();
+    osVersion=0xC0000004UL;
+    check(runInstall(FALSE,FALSE) && WkUninstall(0),"the host cycle succeeds with a Windows 95 version");
+    check(!arpCreates && !arpWrites && !arpDeletes,"Windows 95 never touches the NT wizard's ARP entry");
+
+    reset();
+    osVersion=0x00040004UL;
+    windowsDir="C:\\Windows NT";
+    check(runInstall(FALSE,FALSE),"NT 4.0 install succeeds");
+    check(arpExists && !arpHandleOpen && arpWrites==2,"NT 4.0 publishes the entry and closes the key");
+    check(!strcmp(arpDisplay,"WINWDM"),"the display name is WINWDM");
+    check(!strcmp(arpCommand,"\"C:\\Windows NT\\WINWDM\\UNINST.EXE\""),
+          "the command invokes the installed uninstaller with the path quoted");
+    check(WkUninstall(0) && !arpExists && arpDeletes==1,"NT 4.0 uninstall removes the entry");
+
+    reset();
+    osVersion=5;
+    check(runInstall(FALSE,FALSE) && arpExists,"later NT versions publish the entry");
+    arpExists=0;
+    check(WkUninstall(0) && arpDeletes==1,"uninstall accepts an absent entry");
+}
+
+static void caseArpRollback(void)
+{
+    int write;
+    reset();
+    osVersion=4; arpCreateFails=1;
+    check(!runInstall(FALSE,FALSE),"a registry open failure fails setup");
+    check(!arpDeletes && !findDir(KITDIR) && driverCalls==2 && groupCalls==2,
+          "a failed open rolls back files, service and group without deleting a key");
+    for (write=1;write<=2;++write) {
+        reset();
+        osVersion=4; arpFailWrite=write;
+        check(!runInstall(FALSE,FALSE),"a registry write failure fails setup");
+        check(!arpExists && !arpHandleOpen && arpDeletes==1,"rollback deletes the incomplete key");
+        check(!findDir(KITDIR) && driverCalls==2 && groupCalls==2,
+              "registry failure rolls back files, service and group");
+    }
+
+    reset();
+    osVersion=4; arpFailWrite=2; arpDeleteFails=1;
+    check(!runInstall(FALSE,FALSE),"a failed registry rollback fails setup");
+    check(arpExists && findFile(KITDIR "\\UNINST.EXE") && findFile(KITDIR "\\KIT.ID"),
+          "a failed registry rollback retains the uninstaller and marker");
+    arpDeleteFails=0;
+    check(WkUninstall(0) && !arpExists,"uninstall retries registry rollback");
+}
+
+static void caseArpRemovalRetry(void)
+{
+    reset();
+    osVersion=4;
+    check(runInstall(FALSE,FALSE) && arpExists,"install publishes the entry");
+    arpDeleteFails=1;
+    check(!WkUninstall(0),"a registry deletion failure fails uninstall");
+    check(arpExists && findFile(KITDIR "\\UNINST.EXE") && findFile(KITDIR "\\KIT.ID"),
+          "a failed deletion retains the entry, uninstaller and marker");
+    arpDeleteFails=0;
+    check(WkUninstall(0) && !arpExists && !findDir(KITDIR),"retry completes uninstall");
+}
+#endif
+
 int main(void)
 {
     optionCases();
+#ifdef _WIN32
+    runCase("Add/Remove Programs by NT version",caseArpVersions);
+    runCase("Add/Remove Programs install rollback",caseArpRollback);
+    runCase("Add/Remove Programs removal retry",caseArpRemovalRetry);
+#endif
     runCase("kit copy fails",caseKitCopyFails);
     runCase("marker fails",caseMarkerFails);
     runCase("registration fails",caseRegistrationFails);

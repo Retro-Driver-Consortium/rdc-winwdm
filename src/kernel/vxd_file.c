@@ -60,6 +60,9 @@ typedef struct _WK_FILE_REQUEST {
     BOOLEAN Refused;                   /* not called: no worker */
     WK_FILE_CALL Call;
     ULONG Carry;
+    LONG (*NativeRoutine)(PVOID);
+    PVOID NativeContext;
+    LONG NativeResult;
     KEVENT Done;
     KDPC Dpc;
     BOOLEAN Delete;
@@ -69,6 +72,7 @@ typedef struct _WK_FILE_REQUEST {
 #define REQUEST_CALL      0            /* one call, waited for */
 #define REQUEST_END_WRITE 1            /* the size, then a write there, as one (section 3.4) */
 #define REQUEST_CLOSE     2            /* nobody waits: the worker frees it */
+#define REQUEST_NATIVE    3            /* another VMM service, waited for */
 
 /* A file object of this module's: the FILE_OBJECT is what every user sees.
  * Every handle to a file object is made here. */
@@ -155,6 +159,8 @@ static VOID serve(VOID)
                 request->Call.Edx = size.Eax;
                 request->Carry = WkPlatFileCall(&request->Call);
             }
+        } else if (request->Kind == REQUEST_NATIVE) {
+            request->NativeResult = request->NativeRoutine(request->NativeContext);
         } else
             request->Carry = WkPlatFileCall(&request->Call);
         if (request->Kind == REQUEST_CLOSE) {
@@ -223,21 +229,38 @@ static VOID queueRequest(WK_FILE_REQUEST *request)
     WkPlatFileWorkerWake();
 }
 
-/* One request for a WINWDM thread, waited for. FALSE when there is no
- * worker or it was refused; otherwise *carry is the carry flag. */
+static BOOLEAN waitRequest(WK_FILE_REQUEST *request)
+{
+    if (workerState == WORKER_NONE) return FALSE;
+    WvKeInitializeEvent(&request->Done, NotificationEvent, FALSE);
+    WvKeInitializeDpc(&request->Dpc, requestDone, request);
+    queueRequest(request);
+    while (!request->Done.Header.SignalState)
+        WvKeWaitForSingleObject(&request->Done, Executive, KernelMode, FALSE, NULL);
+    return !request->Refused;
+}
+
+BOOLEAN WkFileCallNative(LONG (*routine)(PVOID), PVOID context, PLONG result)
+{
+    WK_FILE_REQUEST request;
+    if (workerState != WORKER_RUNNING || WkIrql != PASSIVE_LEVEL || !WkSchedInThread()) return FALSE;
+    zero(&request, sizeof(request));
+    request.Kind = REQUEST_NATIVE;
+    request.NativeRoutine = routine;
+    request.NativeContext = context;
+    if (!waitRequest(&request)) return FALSE;
+    *result = request.NativeResult;
+    return TRUE;
+}
+
+/* One IFSMgr request for a WINWDM thread, waited for. */
 static BOOLEAN callAs(UCHAR kind, WK_FILE_CALL *registers, ULONG *carry)
 {
     WK_FILE_REQUEST request;
-    if (workerState == WORKER_NONE) return FALSE;
     zero(&request, sizeof(request));
     request.Kind = kind;
     request.Call = *registers;
-    WvKeInitializeEvent(&request.Done, NotificationEvent, FALSE);
-    WvKeInitializeDpc(&request.Dpc, requestDone, &request);
-    queueRequest(&request);
-    while (!request.Done.Header.SignalState)
-        WvKeWaitForSingleObject(&request.Done, Executive, KernelMode, FALSE, NULL);
-    if (request.Refused) return FALSE;
+    if (!waitRequest(&request)) return FALSE;
     *registers = request.Call;
     *carry = request.Carry;
     return TRUE;

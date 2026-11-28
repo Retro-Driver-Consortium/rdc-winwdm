@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. It is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Questions 239 to 241, 282 to 284 and 293 to 300 are decided by the recommended option under the maintainers' standing instruction and recorded as delegated (section 6), not as the maintainers' pick; questions 294 and 298 replace the answers of questions 241 and 283 for the NDIS files and of question 282 for the Win16 wizard.
+**Status:** agreed under the maintainers' decision on proposed design records (roadmap question 11), on the maintainers' component choice in task 7.4 (section 2) and the independent review's agreement. Questions 239 to 241, 282 to 284 and 293 to 300 are decided by the recommended option under the maintainers' standing instruction and recorded as delegated (section 6), not as the maintainers' pick; questions 294 and 298 replace the answers of questions 241 and 283 for the NDIS files and of question 282 for the Win16 wizard.
 
 ## 1. What this record is
 

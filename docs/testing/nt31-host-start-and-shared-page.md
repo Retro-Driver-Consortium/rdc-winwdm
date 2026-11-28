@@ -56,7 +56,7 @@ The USB bridge tests provide no AVStream guest coverage.
 
 Roadmap question 20 and design record 0003, section 3.7, call for
 reading the kernel's own page. Task 4.6-R lists
-`ww-next8-ntall-shareduser` as a reading still owed. WDMHOST supplies a
+`ww-next8-ntall-shareduser` for this check. WDMHOST supplies a
 `PsGetVersion` fallback for hosted imports. Hosted code reads the kernel's
 native shared page directly. The original WKSHARE disassembly reads 0xffdf026c and
 0xffdf0270, the Windows 2000 DDK x86 offsets. The NT 3.1 and 3.50
@@ -65,4 +65,8 @@ captures read zero at both offsets. The NT 4.0 capture reads 4.0.
 WKSHARE now logs the raw pair beside the result of `PsGetVersion`.
 The host test runs the actual probe entry with simulated NT 3.1, 3.50,
 3.51 and 4.0 values, including a mismatch to check that the reported
-version cannot mask the raw reading. The corrected guest runs are owed.
+version cannot mask the raw reading. The corrected QEMU runs
+`rel1r-4.6r-nt31-shared-r3` and `rel1r-4.6r-nt35-shared-r3` each
+read 0.0 from the raw fields. `PsGetVersion` returned 3.10 and 3.50,
+respectively. The [release 1 guest readings](release-1-guest-readings.md#46-r---nt-hosted-hid-and-host-load)
+record these results.

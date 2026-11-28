@@ -556,3 +556,140 @@ and minor 0 select a minimum characteristics length of `60h`,
 and the call continues into registration at that length or above.
 An unrecognized version or too-short characteristics block returns
 `C0010005h` (`NDIS_STATUS_BAD_CHARACTERISTICS`).
+
+## 16. WKN51 native DMA alignment and fixture imports
+
+This records the DMA-alignment build before routed cancellation. MSVC 6.0 built both Windows 2000 stubs, the Windows 98 Second Edition
+and Me libraries, the WKN51 VxD and the NDIS 5.1 WKWLTEST fixture.
+All six images passed their import lists. The WKN51 host tests passed:
+351 stub checks, 18 Second Edition library checks, 20 Me library checks,
+and 691 VxD checks, over fake native NDIS and PE loader services.
+Section 18 gives the counts for the later routed build.
+The stub's routine lookup returned the DMA alignment supplement, and the
+VxD omitted it when the corresponding native detector succeeded.
+The export aliases passed against the XP inventory. The fixture's
+imports were resolved against the supplement tables and six system
+catalogs. Removing the version entry failed each simulated bind.
+Altered copies also caught a wrong DMA requirement and an incorrect
+detector cache index.
+
+The Windows-host attempt at the full suite stopped during compilation:
+the native compiler lacks POSIX headers needed by several harnesses.
+The NDIS package self-test passed. Two desktop installer assertions
+also failed in a baseline check, in the approximate 98-family block
+and the Windows 2000 uninstall record test. The per-driver version
+setting and the remaining work of question 474 have no guest reading.
+
+## 17. Routed 98 SE and Me stub and native packet size
+
+The routed test build compiles the same characteristics translation and
+adapter wrappers as the Windows 2000 stub. The two host builds of
+`wkn51_test.c` check the native 5.0 registration block, the initial AC
+event, surprise removal before native dispatch, rundown, timer contexts
+and the version returned through routine lookup. The 9x build also
+checks the Net class path and delegates native names to a fake PE
+loader. The routed version is 5.1 for DWORD 1 and 5.0 by default.
+
+The fake allocator returns a shuffled order from a preallocated block.
+The size tests check the measured stride, unequal spacing, unequal
+out-of-band offsets, a reserve outside the offset's range, allocation
+failure and release of every live descriptor. The library tests exercise
+the same query with the 98 SE and Me variants. The altered copies check
+the reserve layout, resolver forwarding, registration translation,
+registry decoding, report gating, timer context and event delivery.
+
+The MSVC 6.0 build produces both 2000 stubs, the 98 SE and Me libraries,
+the 9x VxD and routed stub, and both WKWLTEST fixtures. The import
+allowlists pass for these eight images. The native imports of the 9x
+stub pass both system catalogs. Its private resolver import matches the
+VxD's generated table and detector. The 5.1 fixture checks the timer
+and packet-size entries by routine lookup and logs its results at
+debug port E9h. No guest was run. Native 9x driver entry and teardown
+ordering and the packet-pool result on each host remain guest readings.
+
+## 18. Routed version, protocol send cancellation and transport callbacks
+
+`make check` runs both forms of `wkn51_test.c` over fake native NDIS.
+The Windows 2000 and Windows 98 SE/Me forms checked the boot-time default,
+the value decoder with fake type, length and data, and the version import
+and routine address. The 9x form checked relative and machine-prefixed Net
+paths with and without their leading separator. The fake PE loader checked
+the bound companion by module, name and ordinal without a native module
+handle. The host suites bypass the real Zw registry and file calls in
+DriverEntry. Their failure statuses and actual path resolution still need
+guest readings. The shared
+9x library retained its 5.0 answer. `hostctl_test` checked both registry
+paths used by the setter and rejected invalid instance and service names.
+
+The two bindings used the same cancel ID. Two A:X sends aborted, while
+A:Y and B:X completed successfully. A native send still awaiting
+dispatch returned an abort without entering the miniport. The tests
+also exercised cancellation during a serialized send, a native resource
+retry for both single and batch sends, release while native NDIS owns
+a pending send, duplicate dispatch, completion on the wrong adapter,
+a repeated completion, and the XP cancel slot on both shadows.
+Fake AC and battery notifications reached two live adapters; the routed
+9x test checked both an orderly remove and the surprise-before-halt
+fallback. The native descriptor and its slot
+retained their own values. `wkn51vxd_alter.py` caught changes to the
+binding check, ID check, token, cancellation transitions, completion
+mapping and rundown, version and the 9x resolver. Its catalog checks
+also rejected an altered catalog that claimed native TDI deregistration.
+
+MSVC 6.0 built both WKWLTEST variants and all WKN51 images. Open Watcom 2
+built the fixture's `WKWLCANC.EXE` and HOSTCTL. Their import lists passed.
+GCC and Clang each passed 574 NT stub checks, 705 routed 9x stub
+checks, 835 VxD checks, 84 Second Edition and 86 Me library checks,
+and 86,975 HOSTCTL checks. The full Clang run retained the USB bridge
+and VMM hosted I/O failures also reproduced on the merged dev revision. No guests ran. Native entry, both setting values,
+traffic, surprise removal and the two-binding `WKWLCANC` run on each
+target still need guest readings.
+
+## 19. Routed send retirement and Net adoption
+
+The fake native NDIS runs leave sends pending across surprise removal
+and a direct halt. Their completions are left with native NDIS.
+Tests confirm that an old miniport completion cannot complete a native
+packet after surprise retirement, that another adapter's pending send
+survives, and that the same native descriptor can be prepared again.
+After halt a caller can still release its shadow without retaining
+the native descriptor or adapter. Unload frees an unsubmitted shadow
+and a native-queued send that never reached any miniport. The resource
+retry case also checks that cancellation cannot mark a send between
+resource refusal and resubmission.
+
+The fixture cleanup test exercises five-second open, send and close
+timeouts, late completion and a failed close. NDIS-owned state survives
+a timeout. A pending close prevents deregistration and the binding
+handle is used for close only once. HOSTCTL's fake Net registry tests
+include both present and absent DeviceVxDs, refusal of a multi-driver
+value or missing companion, and rollback after every adopt and release
+write. Altered copies exercise retirement, ignored late completion,
+the cancellation guard, the 9x pool-query refusal, fixture waits, and
+Net adoption and release.
+
+MSVC 6.0, NASM and JWlink rebuilt the driver images and both WKWLTEST
+fixtures. Open Watcom 2 built HOSTCTL, WKWLCANC and the NT3 package with
+NDIS and WPA enabled. The package import check passed, including 104
+imports each for Setup and Uninstall. All four NSIS payload checks
+passed. The Windows 98 SE and Me media in [the catalog record](ndis-51-catalogs.md)
+were read offline by extracting ADVAPI32.DLL and KERNEL32.DLL with
+7-Zip starting from WIN98/WIN98_21.CAB and WIN9X/WIN_10.CAB respectively.
+Comparing the HOSTCTL imports against `src/qa/check_nt_imports.py`'s
+PE export reader found all 17 ADVAPI32 and all 39 KERNEL32 names on both.
+The SE DLL hashes in that order are
+`1a6494bab31de2fb76833a3b604ebff95a5d9cd1f16cb1574712b66c8165f09c` and
+`9c8d574f84bfbbb6521dac54d0bfaf7a4c8fee07e468525cdb9da7db418e6c7e`.
+The Me DLL hashes are
+`8ceb4cbb0fa61810b22ce683d9cb6bbc948ff63c0e4b6d4f4c505cdb36c1df69` and
+`8fa6c29b7977af9f1b6c350de0fcd40be6da8e8a5ddefe6ea61dde76eb9888ff`.
+
+GCC 15.2 passed `make check`. GCC and Clang 21.1 each passed 637 NT
+stub checks, 774 routed 9x stub checks, 835 VxD checks, 84 Second
+Edition and 86 Me library checks, 26 fixture cleanup checks, and
+87,047 HOSTCTL checks. The Clang USB bridge and VMM hosted I/O suite
+failures also occurred on the dev baseline at `c635de9d`.
+No guests were run. Native adoption, unplug and orderly-stop
+discrimination, live power changes, and cancellation remain guest
+readings. The fixture reports DMA alignment for comparison with
+the expected x86 value of 1.

@@ -64,9 +64,9 @@ SetCompressor zlib
 !ifdef WITH_NDIS
 !ifdef WITH_WPA
 ; Draft wording, as are the WPA section and its descriptions.
-!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. The Wi-Fi box adds the WPA supplicant only with NDIS. Report WDM 1.20 (approximate), on Windows 95, 98, Me, NT 4.0 and 2000, is off by default."
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it for hosted adapters on Windows 95 and NT 4.0, or for the NDIS 5.1 supplement on Windows 98 Second Edition, Me and 2000. The Wi-Fi box adds the WPA supplicant only with NDIS. Report WDM 1.20 (approximate), on Windows 95, 98, Me, NT 4.0 and 2000, is off by default."
 !else
-!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. Report WDM 1.20 (approximate), on Windows 95, 98, Me, NT 4.0 and 2000, is off by default."
+!define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. The NDIS layer is optional and is not selected by default. Choose it for hosted adapters on Windows 95 and NT 4.0, or for the NDIS 5.1 supplement on Windows 98 Second Edition, Me and 2000. Report WDM 1.20 (approximate), on Windows 95, 98, Me, NT 4.0 and 2000, is off by default."
 !endif
 !else
 !define MUI_COMPONENTSPAGE_TEXT_TOP "WDM is always installed. Report WDM 1.20 (approximate), on Windows 95, 98, Me, NT 4.0 and 2000, is off by default: point to it to read what it does."
@@ -215,7 +215,7 @@ Section "WDM software driver and WINWDM Info"
     StrCmp $0 0 +2
       Goto rollback
   ${Else}
-    !insertmacro TargetDriver WIN3 386
+    !insertmacro TargetDriver . 386
     ; The Windows 95 PortCls library, found by WINWDM.386 in its own folder.
     File "../build/WIN95/PORTCLS.SYS"
     IfErrors failed
@@ -406,7 +406,7 @@ Section /o "NDIS layer (optional)" SecNdis
           Goto ndis_failed
       ${EndIf}
     ndis51_noadopt:
-    MessageBox MB_OK|MB_ICONINFORMATION "The NDIS 5.1 loader stubs are installed. For each NDIS 5.1 miniport, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" ndis51 adopt SERVICE, using the miniport's service name." /SD IDOK
+    MessageBox MB_OK|MB_ICONINFORMATION "The NDIS 5.1 loader stubs are installed. For each NDIS 5.1 miniport, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" ndis51 adopt SERVICE, using the miniport's service name. Reporting defaults to 5.0. Run ndis51 version SERVICE 1 with HOSTCTL to enable the 5.1 answer and restart." /SD IDOK
   ${ElseIf} ${IsNT}
     MessageBox MB_OK|MB_ICONINFORMATION "To use a hosted network adapter, add it in Control Panel, Network, Adapters: Add, Have Disk, and give the folder $INSTDIR\NDIS." /SD IDOK
   ${Else}
@@ -441,6 +441,10 @@ Section /o "NDIS layer (optional)" SecNdis
     IfErrors ndis_failed
     File "../build/N51/WKN51M.SYS"
     IfErrors ndis_failed
+    File "../build/N51/WKN51R.SYS"
+    IfErrors ndis_failed
+    File "../build/HOSTCTL.EXE"
+    IfErrors ndis_failed
     File "../build/N51/detect/WKD*.SYS"
     IfErrors ndis_failed
     WriteRegStr HKLM "${N51VXD}" "StaticVxD" "$SYSDIR\WKN51\WKN51.VXD"
@@ -448,9 +452,12 @@ Section /o "NDIS layer (optional)" SecNdis
     SetOverwrite lastused
     SetOutPath "$INSTDIR"
     SetRebootFlag true
-    Goto ndis_done
+    Goto ndis51_vxd_ready
   ndis51_registered:
-    StrCmp $1 1 ndis_done ndis_unavailable
+    StrCmp $1 1 ndis51_vxd_ready ndis_unavailable
+  ndis51_vxd_ready:
+    MessageBox MB_OK|MB_ICONINFORMATION "The shared NDIS supplement and the per-driver loader stub are installed in $SYSDIR\WKN51. For per-driver adoption and version reporting, follow the Windows 98 Second Edition and Me instructions in the NDIS guide." /SD IDOK
+    Goto ndis_done
   ndis_failed:
     SetOverwrite lastused
     SetOutPath "$INSTDIR"
@@ -694,6 +701,8 @@ Function NdisCleanup
     Delete "$SYSDIR\WKN51\WKN51.VXD"
     Delete "$SYSDIR\WKN51\WKN51L.SYS"
     Delete "$SYSDIR\WKN51\WKN51M.SYS"
+    Delete "$SYSDIR\WKN51\WKN51R.SYS"
+    Delete "$SYSDIR\WKN51\HOSTCTL.EXE"
     Delete "$SYSDIR\WKN51\WKD*.SYS"
     RMDir "$SYSDIR\WKN51"
     IfFileExists "$SYSDIR\WKN51\." ndis51_clean_done
@@ -1328,6 +1337,8 @@ Section "Uninstall"
     Delete /REBOOTOK "$SYSDIR\WKN51\WKN51.VXD"
     Delete /REBOOTOK "$SYSDIR\WKN51\WKN51L.SYS"
     Delete /REBOOTOK "$SYSDIR\WKN51\WKN51M.SYS"
+    Delete /REBOOTOK "$SYSDIR\WKN51\WKN51R.SYS"
+    Delete /REBOOTOK "$SYSDIR\WKN51\HOSTCTL.EXE"
     Delete /REBOOTOK "$SYSDIR\WKN51\WKD*.SYS"
     RMDir /REBOOTOK "$SYSDIR\WKN51"
   ${EndIf}

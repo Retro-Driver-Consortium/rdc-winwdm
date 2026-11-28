@@ -8,7 +8,7 @@ from pathlib import Path
 
 from mkdetect import image
 
-EXPORTS = (
+ORIGINAL_EXPORTS = (
     ("NdisAllocateFromBlockPool", "allocateBlock", 4),
     ("NdisCancelSendPackets", "cancelSend", 8),
     ("NdisCopyFromPacketToPacketSafe", "copyPackets", 28),
@@ -28,6 +28,13 @@ EXPORTS = (
     ("NdisSetPacketStatus", "setStatus", 16),
 )
 GATES = ("NdisMRegisterDevice", "NdisQueryBufferSafe")
+ADDED_EXPORTS = (("NdisMGetDmaAlignment", "dmaAlignment", 4),
+                 ("WkN51NativeProbe", "resolveNative", 12),
+                 ("NdisPacketSize", "packetSize", 4))
+EXPORTS = tuple(sorted(ORIGINAL_EXPORTS + ADDED_EXPORTS))
+# Retain the original detector file names when Setup refreshes the kit.
+DETECTORS = (tuple(row[0] for row in ORIGINAL_EXPORTS) + GATES +
+             tuple(row[0] for row in ADDED_EXPORTS))
 
 
 def generate(directory):
@@ -37,7 +44,9 @@ def generate(directory):
     rows = ["#include \"wkw120vxd.h\"", "",
             "static const WKW120_NAME names[] = {"]
     exports = ["EXPORTS"]
-    for number, (name, symbol, width) in enumerate(EXPORTS, 1):
+    numbers = {name: number for number, name in enumerate(DETECTORS, 1)}
+    for name, symbol, width in EXPORTS:
+        number = numbers[name]
         rows.append(f'    {{ "{name}", {number}, 0, -1 }},')
         exports.append(f"    {name}=_{symbol}@{width}")
     rows.extend(("};", "const WKW120_ENTRY WkW120Entries[] = {",
@@ -45,15 +54,17 @@ def generate(directory):
                  "      sizeof(names) / sizeof(names[0]) }",
                  "};", "const unsigned short WkW120EntryCount = 1;"))
     header = (f"#define WKN51_EXPORT_COUNT {len(EXPORTS)}",
-              f"#define WKN51_NATIVE_NDIS {len(EXPORTS) + 1}",
-              f"#define WKN51_SAFE_QUERY {len(EXPORTS) + 2}")
+              f"#define WKN51_DETECTOR_COUNT {len(DETECTORS)}",
+              f"#define WKN51_NATIVE_NDIS {numbers[GATES[0]]}",
+              f"#define WKN51_SAFE_QUERY {numbers[GATES[1]]}")
     exports.extend(("    WkN51Initialize=_WkN51Initialize@0",
+                    "    WkN51PowerSource=_WkN51PowerSource@4",
+                    "    WkN51SetNativeLookup=_WkN51SetNativeLookup@4",
                     "    WkW120SetRegistered=_WkW120SetRegistered@8"))
     for file, lines in (("wkn51names.c", rows), ("wkn51detect.h", header),
                         ("wkn51l.def", exports)):
         (directory / file).write_bytes(("\r\n".join(lines) + "\r\n").encode("ascii"))
-    names = tuple(row[0] for row in EXPORTS) + GATES
-    for number, name in enumerate(names, 1):
+    for name, number in numbers.items():
         (detect / f"WKD{number:05d}.SYS").write_bytes(image("ndis.sys", name))
 
 

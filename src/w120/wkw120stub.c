@@ -22,9 +22,9 @@
 #include "../kernel/wkavs9x.h"
 __declspec(dllimport) const WK_AVS_9X_API *WK_CDECL WkAvs9xApi(unsigned abi);
 #else
-/* The kernel's exported data (design record 0042, section 4.5): the pointer
- * to the Safe Mode word, not the word itself. */
-extern __declspec(dllimport) PULONG InitSafeBootMode;
+/* The Windows 2000 RTM export is the Safe Mode word itself. The kernel
+ * writes 1, 2 or 3 directly to the slot at the export RVA. */
+extern __declspec(dllimport) ULONG InitSafeBootMode;
 
 /* The supplement's private exports (design record 0042, section 4.9),
  * imported undecorated from its import library: declared __cdecl so that the
@@ -331,7 +331,7 @@ static int bindAvs(PUCHAR file, ULONG fileSize, PUCHAR image, ULONG imageSize,
 #ifdef WKW120_9X
     if (bind.Indeterminate) return ret;
 #else
-    if (*InitSafeBootMode) return ret;
+    if (InitSafeBootMode) return ret;
 #endif
 
     /* Rebuild every IAT slot from the original image. Native addresses
@@ -409,7 +409,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
 #else
     /* The Safe Mode rule: the option is off whatever the setting (design
      * record 0042, section 4.5). */
-    if (*InitSafeBootMode) opted = 0;
+    if (InitSafeBootMode) opted = 0;
     else opted = WkW120Option();
 
     /* The supplement's private interfaces, before its initialization; a
@@ -431,7 +431,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
 #ifdef WKW120_9X
     count = 0;
 #else
-    count = Wk120Resolvers(resolvers, !*InitSafeBootMode && Wk120OptionInForce());
+    count = Wk120Resolvers(resolvers, !InitSafeBootMode && Wk120OptionInForce());
 #endif
 #ifdef WKW120_AVS
     if (bindAvs(file, fileSize, state->image, imageBytes, resolvers, count, &result, state) != WKPB_OK) goto failed;

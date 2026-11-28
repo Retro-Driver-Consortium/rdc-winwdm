@@ -2477,12 +2477,60 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
     return WK_CR_SUCCESS;
 }
 
-WK_CONFIGRET WkPnpNewDevnode(WK_DEVNODE devnode, unsigned long loadType)
+/* Query by name independently of type: a malformed DeviceVxDs is still a
+ * binding, and a malformed hardware DevLoader must mask the software one. */
+static WK_CONFIGRET readDevloaderKey(WK_DEVNODE devnode, unsigned long which, char *loader, ULONG capacity)
+{
+    char path[256], probe;
+    WK_HKEY key;
+    ULONG type, bytes = sizeof(probe);
+    LONG error;
+    WK_CONFIGRET r = WK_CR_FAILURE;
+
+    path[0] = path[sizeof(path) - 1] = 0;
+    if (WkTree->GetDevNodeKey(devnode, NULL, path, sizeof(path), which) != WK_CR_SUCCESS ||
+            path[sizeof(path) - 1] || !path[0] ||
+            WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, path, &key) != WK_ERROR_SUCCESS)
+        return WK_CR_FAILURE;
+    error = WkPlatRegQueryValue(key, "DeviceVxDs", &type, &probe, &bytes);
+    if (error == WK_ERROR_FILE_NOT_FOUND) {
+        if (!loader) r = WK_CR_SUCCESS;
+        else {
+            bytes = capacity;
+            error = WkPlatRegQueryValue(key, "DevLoader", &type, loader, &bytes);
+            if (error == WK_ERROR_FILE_NOT_FOUND) r = WK_CR_NO_SUCH_VALUE;
+            else if (error == WK_ERROR_SUCCESS && type == WK_REG_SZ && bytes == capacity &&
+                    !loader[capacity - 1] && same(loader, "*WDMKIT"))
+                r = WK_CR_SUCCESS;
+        }
+    }
+    return WkPlatRegCloseKey(key) == WK_ERROR_SUCCESS ? r : WK_CR_FAILURE;
+}
+
+static BOOLEAN selfDevloaderPremark(WK_DEVNODE devnode, unsigned long status)
 {
     WK_NODE *node;
+    char loader[sizeof("*WDMKIT")];
+    WK_CONFIGRET r;
+
+    if (status & (WK_DN_STARTED | WK_DN_DISABLEABLE | WK_DN_REMOVABLE)) return FALSE;
+    for (node = nodes; node; node = node->Next)
+        if (node->Devnode == devnode && node->NativeRemoveOwed) return FALSE;
+
+    r = readDevloaderKey(devnode, WK_CM_REGISTRY_HARDWARE, loader, sizeof(loader));
+    if (r == WK_CR_NO_SUCH_VALUE)
+        return readDevloaderKey(devnode, WK_CM_REGISTRY_SOFTWARE, loader, sizeof(loader)) == WK_CR_SUCCESS;
+    return r == WK_CR_SUCCESS &&
+        readDevloaderKey(devnode, WK_CM_REGISTRY_SOFTWARE, NULL, 0) == WK_CR_SUCCESS;
+}
+
+WK_CONFIGRET WkPnpNewDevnode(WK_DEVNODE devnode, unsigned long loadType)
+{
+    WK_NODE *node = NULL;
     char driver[WK_NAME_CHARS], id[200];
     unsigned long bytes = sizeof(driver), status = 0, problem = 0;
     WK_CONFIGRET r;
+    BOOLEAN premarkDispatch;
     if (loadType != WK_DLVXD_LOAD_DEVLOADER && loadType != WK_DLVXD_LOAD_DRIVER) return WK_CR_DEFAULT;
     id[0] = 0;
     r = WkTree->GetDeviceID(devnode, id, sizeof(id), 0);
@@ -2495,13 +2543,35 @@ WK_CONFIGRET WkPnpNewDevnode(WK_DEVNODE devnode, unsigned long loadType)
         return WK_CR_FAILURE;
     }
     driver[sizeof(driver) - 1] = 0;
-    /* Never two drivers on one devnode (record 0004, section 3.11). */
-    if (cmStartResult(id, "CM_Get_DevNode_Status",
-            WkTree->GetDevNodeStatus(&status, &problem, devnode, 0)) == WK_CR_SUCCESS && (status & WK_DN_DRIVER_LOADED)) {
+    premarkDispatch = loadType == WK_DLVXD_LOAD_DEVLOADER && WkTree->GetVersion &&
+        WkTree->GetVersion() >= 0x040a;  /* CONFIGMG 4.10, CONFIGMG.H */
+    r = cmStartResult(id, "CM_Get_DevNode_Status",
+        WkTree->GetDevNodeStatus(&status, &problem, devnode, 0));
+    if (premarkDispatch) {
+        if (r != WK_CR_SUCCESS) return WK_CR_FAILURE;
+        node = nodeOfDevnode(devnode);
+    }
+    if (r == WK_CR_SUCCESS && (status & WK_DN_DRIVER_LOADED)) {
+        if (premarkDispatch && WkTree->GetDriverRef) {
+            unsigned long refData = ~0UL;
+            /* Accept a premark only if the public service succeeds and
+             * writes zero before registration (record 0004, section 3.11). */
+            r = WkTree->GetDriverRef(devnode, &refData, 0);
+            plog("%s: CONFIGMG loaded-node reference query %lx, ref %lx", id, r, refData);
+            if (r == WK_CR_SUCCESS) {
+                if (node && node->State != NODE_NEW && refData == (unsigned long)(ULONG_PTR)node)
+                    return WK_CR_SUCCESS;
+                if (!refData && (!node || node->State == NODE_NEW) && selfDevloaderPremark(devnode, status))
+                    goto registerDriver;
+            }
+        }
         plog("%s: already has a driver, left alone", id);
         return WK_CR_FAILURE;
     }
-    node = nodeOfDevnode(devnode);
+    if (premarkDispatch && node && node->State != NODE_NEW) return WK_CR_SUCCESS;
+
+registerDriver:
+    if (!premarkDispatch) node = nodeOfDevnode(devnode);
     if (!node)
         for (node = nodes; node; node = node->Next)
             if (node->State != NODE_REMOVED && node->Parent && !node->Devnode && same(node->DeviceId, id)) break;
@@ -2522,6 +2592,7 @@ WK_CONFIGRET WkPnpNewDevnode(WK_DEVNODE devnode, unsigned long loadType)
     plog("%s: %s, %s%s, Register_Device_Driver %lx", id, driver,
         node->Parent ? "child" : (node->PciKnown ? "PCI" : "not PCI"),
         WkVxdLoaded("NTKERN  ") ? ", NTKERN present" : "", r);
+    if (premarkDispatch && r != WK_CR_SUCCESS && node->State == NODE_OWNED) node->State = NODE_NEW;
     return r;
 }
 

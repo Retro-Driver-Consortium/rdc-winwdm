@@ -62,6 +62,7 @@ vxd-0003!0008   VPICD_Physically_Mask
 vxd-0003!0009   VPICD_Physically_Unmask
 vxd-0003!0011   VPICD_Force_Default_Behavior
 vxd-002a!0013   _VWIN32_CreateRing0Thread, VWIN32's twentieth
+vxd-0033!0000   _CONFIGMG_Get_Version
 vxd-0033!0002   _CONFIGMG_Locate_DevNode
 vxd-0033!0003   _CONFIGMG_Get_Parent
 vxd-0033!0004   _CONFIGMG_Get_Child
@@ -79,5 +80,6 @@ vxd-0033!003b   _CONFIGMG_Get_Alloc_Log_Conf
 vxd-0033!003d   _CONFIGMG_Get_DevNode_Key
 vxd-0033!003e   _CONFIGMG_Read_Registry_Value
 vxd-0033!003f   _CONFIGMG_Write_Registry_Value
+vxd-0033!0048   _CONFIGMG_Get_Device_Driver_Private_DWord
 vxd-0033!004e   _CONFIGMG_Call_At_Appy_Time (the gateway's removal, design record 0029)
 vxd-0040!0032   IFSMgr_Ring0_FileIO

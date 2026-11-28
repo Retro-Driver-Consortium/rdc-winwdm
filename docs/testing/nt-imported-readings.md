@@ -44,6 +44,6 @@ The tree's section "WDM driver host (WDMHOST.SYS)", on QEMU 8.2.2 with TCG, `-cp
 | NT 3.50 SP3 | not run | "The disk copy did not boot under QEMU 8.2.2 before WINWDM was involved." | |
 | NT 3.51 | not in the section | | |
 
-## 3. What is left of task 4.1
+## 3. Readings since the import
 
-The host on NT 3.50 and 3.51 with the imported tree's audio drivers, which the tree did not read, waits for the combined guest round. Since the import the host has been read on NT 3.5 and 3.51 in this repository's own records, with other drivers: `docs/testing/wdmhost-bus-drivers.md` (`WKBUS.SYS` and rdc-usb-windows' `rdcuxhci.sys`) and `docs/testing/wdm-110-surface.md` (`WKW110.SYS`).
+The [release 1 guest readings](release-1-guest-readings.md#41-r---nt-350-and-351-audio-playback-and-capture) record passing QEMU readings of `ICHAUD.SYS` and `ES1370MP.SYS` under the host on NT 3.50 and 3.51, with WinMM playback and capture through `WDMWAVE.DLL`. Since the import the host has been read on NT 3.5 and 3.51 in this repository's own records, with other drivers: `docs/testing/wdmhost-bus-drivers.md` (`WKBUS.SYS` and rdc-usb-windows' `rdcuxhci.sys`) and `docs/testing/wdm-110-surface.md` (`WKW110.SYS`).

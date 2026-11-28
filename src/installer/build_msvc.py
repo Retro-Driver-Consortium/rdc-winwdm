@@ -32,7 +32,7 @@ GROUP is one of:
               the link maps), the probe image pldrprobe/WINWDM.386
               (WK_PELDR_PROBE, design record 0039, step 0, with
               pldrprobe-check over the link maps) and the SDK's
-              winwdm-vmm.lib: the C objects by
+              winwdm-vmm.lib and the QA-only WKCMSS.VXD. The C objects are built by
               MSVC 6.0, laid out by coff_res.py, the assembly by NASM, linked
               by JWlink (--jwlink, else WK_JWLINK)
     wkw120vxd WKW120.VXD, the static VxD that registers WKW120.SYS's WDM 1.20
@@ -294,7 +294,7 @@ class Build:
                     external = line.split('@', 1)[0]
                 rows.append((external, internal, data))
         rows.sort(key=lambda r: r[0].encode('ascii'))
-        # Append the new KS names after the established legacy ordinals.
+        # Append extra names after the established legacy ordinals.
         rows.extend(sorted(extra, key=lambda r: r[0].encode('ascii')))
         path = os.path.join(self.obj, name)
         with open(path, 'w', encoding='ascii', newline='\r\n') as f:
@@ -745,7 +745,9 @@ class Build:
         hal.lib; its exports from src/ndis/wkndis.def under the names GNU ld
         gives them with --kill-at (stdcall names undecorated, WkNdisAnchor as
         DATA, NdisWriteErrorLogEntry cdecl, DllInitialize among them). The
-        image is held to scripts/imports/wkndis.sys.allow by make imports."""
+        private Windows 95 WkNdisSetBootLevels export follows the existing
+        ordinals (record 0006, section 13.4). The image is held to
+        scripts/imports/wkndis.sys.allow by make imports."""
         for top in (self.obj, self.logs):
             os.makedirs(os.path.join(top, 'ndis'), exist_ok=True)
         objs = [self.cc('ndis/wkndis', 'ndis/wkndis.c', self.ddk()),
@@ -770,7 +772,8 @@ class Build:
         # backends; the 2000 DDK's library predates its declaration.
         w2k.append(self.import_lib('ndis51-kernel', 'ntoskrnl.exe',
                                   ['KeGetRecommendedSharedDataAlignment@0'], undecorate=True))
-        self.link_exports('WKNDIS.SYS', objs, w2k, self.exports_def('ndis/wkndis.def', 'wkndis-msvc.def'))
+        self.link_exports('WKNDIS.SYS', objs, w2k, self.exports_def(
+            'ndis/wkndis.def', 'wkndis-msvc.def', [('WkNdisSetBootLevels', 'WkNdisSetBootLevels@8', '')]))
         self.group_ndis95()
         self.group_ndis_nt()
         self.group_wpap()
@@ -843,6 +846,11 @@ class Build:
             obj = self.cc('n51/' + image[:-4], 'ndis/wkn51.c', self.ddk(['-DWK51_9X'] + flag))
             self.check_compiled()
             check_no_discardable(self.link(os.path.join('N51', image), [obj] + common, libs, extra))
+        route = self.cc('n51/route', 'ndis/wkn51.c', self.ddk(['-DWK51_ROUTE_9X']))
+        binder = self.cc('n51/binder', 'kernel/pebind.c', self.ddk())
+        native = self.import_lib('n51/native', 'ndis.sys', ['WkN51NativeProbe@12'], undecorate=True)
+        self.check_compiled()
+        self.link(os.path.join('N51', 'WKN51R.SYS'), [route, binder] + common, libs + [native])
         flags = self.driver([NO_COMDAT, '-DWK_N51_VXD', '-I' + out,
                              '-I' + os.path.join(self.src, 'kernel')])
         names = self.cc('n51/names', os.path.join(out, 'wkn51names.c'), flags)
@@ -1247,8 +1255,8 @@ class Build:
 
     def group_vmm(self):
         """WINWDM.386, the W1xx.386 targets, build/fsdiag/WINWDM.386, the test
-        images build/kitload/WINWDM.386 and build/pldrprobe/WINWDM.386 and the SDK's
-        winwdm-vmm.lib (src/mk/v95.mk, src/mk/w3x.mk)."""
+        images build/kitload/WINWDM.386, build/pldrprobe/WINWDM.386 and WKCMSS.VXD,
+        and the SDK's winwdm-vmm.lib (src/mk/v95.mk, src/mk/w3x.mk)."""
         self.vmm_tools()
         for top in (self.obj, self.logs):
             for sub in ('fsdiag', 'host', 'kitload', 'pldrprobe', 'cmtrace'):
@@ -1338,6 +1346,17 @@ class Build:
         self.lib('winwdm-vmm.lib', [os.path.join(self.obj, 'bitmap.obj')] +
                  [os.path.join(self.obj, n + '.res.obj') for n in ('vxd_csq', 'vxd_remove_lock', 'vxd_irp')])
 
+        self.cmss_vxd()
+
+    def cmss_vxd(self):
+        core = self.cc('cmss_core', 'qa/cmss_vxd.c', self.driver([NO_COMDAT]))
+        self.asm('cmss_vxd', 'qa/cmss_vxd.asm')
+        self.check_compiled()
+        self.res(core)
+        self.run('WKCMSS.VXD', [self.jwlink,
+                               '@' + os.path.join(self.src, 'qa', 'cmss_vxd.lnk'),
+                               'name', os.path.join(self.out, 'WKCMSS.VXD')])
+
     def group_wkw120vxd(self):
         """WKW120.VXD, the static VxD that registers WKW120.SYS's WDM 1.20 names
         (design records 0039, 0041 and 0042, section 4.9; src/mk/w120.mk):
@@ -1402,7 +1421,7 @@ class Build:
         libs = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ndis.lib', 'ntoskrnl.lib')]
         if ndis51:
             libs.append(self.import_lib('wkwltest/version', 'ndis.sys',
-                                        ['NdisGetVersion@0'], undecorate=True))
+                                        ['NdisGetVersion@0', 'NdisGetRoutineAddress@4'], undecorate=True))
         self.link(image, objs, libs)
 
     def group_wpavxd(self):

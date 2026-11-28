@@ -25,8 +25,12 @@ static int failures, checks;
 static long outstanding;
 PVOID WkPoolAllocate(SIZE_T bytes) { PVOID p = calloc(1, bytes ? bytes : 1); if (p) ++outstanding; return p; }
 VOID WkPoolFree(PVOID address) { if (address) { --outstanding; free(address); } }
-static int logged;
-VOID WkPlatDebug(PCSTR text) { (void)text; ++logged; }
+static int logged, mismatches;
+VOID WkPlatDebug(PCSTR text)
+{
+    ++logged;
+    if (strstr(text, "NdisMaxLevel read-back did not match")) ++mismatches;
+}
 
 /* The section as the VMM would give it: entries of one name in order. */
 static const char *entries[8];
@@ -104,40 +108,83 @@ PCSTR WkVmm31ProfileNext(PCSTR previous, PCSTR key)
      * deleting its value fails, 4 the key is there and the value is not, 5 the key is made and setting
      * its value fails. */
 static int regMode;
+static BOOLEAN lockedRegistry, nativeOffered, inNative, inHosted;
+BOOLEAN WkSchedInThread(VOID) { return inHosted; }
+static unsigned nativeAttempts;
+BOOLEAN WkFileCallNative(LONG (*routine)(PVOID), PVOID context, PLONG result)
+{
+    ++nativeAttempts;
+    if (!nativeOffered) return FALSE;
+    inNative = TRUE;
+    *result = routine(context);
+    inNative = FALSE;
+    return TRUE;
+}
 static char regPath[96], regValue[32];
 static ULONG regType, regData, regBytes;
+static ULONG storedCap, storedIgnore, ignoreType = WK_INI31_TYPE_DWORD;
+static LONG capReadError, ignoreReadError;
+static BOOLEAN ignorePresent, staleReadback;
+static BOOLEAN lockRefused(void) { return lockedRegistry && !inNative; }
 LONG WkVmmRegOpenKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result)
 {
     (void)key; called("RegOpenKey"); *result = 0x95;
     strncpy(regPath, subkey, sizeof(regPath) - 1);
+    if (lockRefused()) return WK_ERROR_LOCK_FAILED;
     return regMode == 1 || regMode == 3 || regMode == 4 ? 0 : regMode == 2 ? 2 : 1001;
 }
 LONG WkVmmRegCreateKey(WK_HKEY key, PCSTR subkey, WK_HKEY *result)
 {
     (void)key; called("RegCreateKey"); *result = 0x96;
     strncpy(regPath, subkey, sizeof(regPath) - 1);
+    if (lockRefused()) return WK_ERROR_LOCK_FAILED;
     return regMode == 1 || regMode == 5 ? 0 : 1002;
 }
-LONG WkVmmRegFlushKey(WK_HKEY key) { (void)key; called("RegFlushKey"); return 0; }
-LONG WkVmmRegCloseKey(WK_HKEY key) { (void)key; called("RegCloseKey"); return regMode ? 0 : 1003; }
-LONG WkVmmRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars) { (void)key; (void)index; (void)name; (void)chars; called("RegEnumKey"); return 1004; }
+LONG WkVmmRegFlushKey(WK_HKEY key) { (void)key; called("RegFlushKey"); return lockRefused() ? WK_ERROR_LOCK_FAILED : 0; }
+LONG WkVmmRegCloseKey(WK_HKEY key)
+{
+    (void)key; called("RegCloseKey");
+    if (lockRefused()) return WK_ERROR_LOCK_FAILED;
+    return regMode ? 0 : 1003;
+}
+LONG WkVmmRegEnumKey(WK_HKEY key, ULONG index, PSTR name, ULONG chars) { (void)key; (void)index; (void)name; (void)chars; called("RegEnumKey"); return lockRefused() ? WK_ERROR_LOCK_FAILED : 1004; }
 LONG WkVmmRegDeleteValue(WK_HKEY key, PCSTR name)
 {
     (void)key; called("RegDeleteValue");
     strncpy(regValue, name, sizeof(regValue) - 1);
-    return regMode == 1 ? 0 : regMode == 4 ? 2 : 1005;
+    if (lockRefused()) return WK_ERROR_LOCK_FAILED;
+    if (regMode == 1) {
+        storedCap = 0;
+        return 0;
+    }
+    return regMode == 4 ? 2 : 1005;
 }
-LONG WkVmmRegDeleteKey(WK_HKEY key, PCSTR subkey) { (void)key; (void)subkey; called("RegDeleteKey"); return 1006; }
+LONG WkVmmRegDeleteKey(WK_HKEY key, PCSTR subkey) { (void)key; (void)subkey; called("RegDeleteKey"); return lockRefused() ? WK_ERROR_LOCK_FAILED : 1006; }
 LONG WkVmmRegEnumValue(WK_HKEY key, ULONG index, PSTR name, PULONG nameChars, PULONG reserved,
     PULONG type, PVOID data, PULONG bytes)
 {
     (void)key; (void)index; (void)name; (void)nameChars; (void)type; (void)data; (void)bytes;
-    called("RegEnumValue"); CHECK(reserved == NULL); return 1007;
+    called("RegEnumValue"); CHECK(reserved == NULL); return lockRefused() ? WK_ERROR_LOCK_FAILED : 1007;
 }
 LONG WkVmmRegQueryValueEx(WK_HKEY key, PCSTR name, PULONG reserved, PULONG type, PVOID data, PULONG bytes)
 {
-    (void)key; (void)name; (void)type; (void)data; (void)bytes;
-    called("RegQueryValueEx"); CHECK(reserved == NULL); return 1008;
+    called("RegQueryValueEx"); CHECK(reserved == NULL);
+    if (lockRefused()) return WK_ERROR_LOCK_FAILED;
+    if (regMode != 1 && regMode != 4) return 1008;
+    CHECK((key == 0x95 || key == 0x96) && *bytes == 4);
+    if (!strcmp(name, "IgnoreLevels")) {
+        if (ignoreReadError) return ignoreReadError;
+        if (!ignorePresent) return WK_ERROR_FILE_NOT_FOUND;
+        *type = ignoreType;
+        *(ULONG *)data = storedIgnore;
+    } else {
+        CHECK(!strcmp(name, "NdisMaxLevel"));
+        if (capReadError) return capReadError;
+        if (!storedCap && !staleReadback) return WK_ERROR_FILE_NOT_FOUND;
+        *type = WK_INI31_TYPE_DWORD;
+        *(ULONG *)data = staleReadback ? 0x501 : storedCap;
+    }
+    return WK_ERROR_SUCCESS;
 }
 LONG WkVmmRegSetValueEx(WK_HKEY key, PCSTR name, ULONG reserved, ULONG type, const VOID *data, ULONG bytes)
 {
@@ -145,7 +192,12 @@ LONG WkVmmRegSetValueEx(WK_HKEY key, PCSTR name, ULONG reserved, ULONG type, con
     called("RegSetValueEx"); CHECK(reserved == 0);
     strncpy(regValue, name, sizeof(regValue) - 1);
     regType = type; regBytes = bytes; regData = bytes == 4 ? *(const ULONG *)data : 0;
-    return regMode == 1 ? 0 : 1009;
+    if (lockRefused()) return WK_ERROR_LOCK_FAILED;
+    if (regMode == 1) {
+        storedCap = regData;
+        return 0;
+    }
+    return 1009;
 }
 
 /* The pages of VMM 4.x. */
@@ -382,7 +434,8 @@ static void caps(void)
     CHECK(WkPlat31Start() == WK_PLATFORM_95);
     forget();
     WkPlat31PublishCaps();
-    CHECK(callCount == 3 && !strcmp(calls[0], "RegCreateKey") && !strcmp(calls[1], "RegSetValueEx") && !strcmp(calls[2], "RegCloseKey"));
+    CHECK(callCount == 5 && !strcmp(calls[0], "RegCreateKey") && !strcmp(calls[1], "RegSetValueEx") &&
+          callsOf("RegQueryValueEx") == 2 && !strcmp(calls[4], "RegCloseKey"));
     CHECK(!strcmp(regPath, "System\\CurrentControlSet\\Services\\WinWdm") && !strcmp(regValue, "NdisMaxLevel"));
     CHECK(regType == 4 && regBytes == 4 && regData == 0x501);
     forget();
@@ -395,7 +448,8 @@ static void caps(void)
     CHECK(WkPlat31Start() == WK_PLATFORM_95);
     forget();
     WkPlat31PublishCaps();
-    CHECK(callCount == 3 && !strcmp(calls[0], "RegOpenKey") && !strcmp(calls[1], "RegDeleteValue") && !strcmp(calls[2], "RegCloseKey"));
+    CHECK(callCount == 5 && !strcmp(calls[0], "RegOpenKey") && !strcmp(calls[1], "RegDeleteValue") &&
+          callsOf("RegQueryValueEx") == 2 && !strcmp(calls[4], "RegCloseKey"));
     CHECK(!strcmp(regValue, "NdisMaxLevel") && callsOf("RegCreateKey") == 0);
     WkPlat31Exit();
     /* Not set and no key: nothing made, nothing deleted. */
@@ -405,6 +459,55 @@ static void caps(void)
     forget();
     WkPlat31PublishCaps();
     CHECK(callCount == 1 && !strcmp(calls[0], "RegOpenKey"));
+    WkPlat31Exit();
+    /* An unexpected VMM open result is preserved and logged with the path. */
+    regMode = 0;
+    WkPlat31TestReset();
+    CHECK(WkPlat31Start() == WK_PLATFORM_95);
+    forget(); logged = 0;
+    CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &k) == 1001);
+    CHECK(callsOf("RegOpenKey") == 1 && logged == 5);
+
+    /* Retail's hosted call refuses the lock. The same path and an owned
+     * key handle work on a native VMM thread. A missing key stays missing. */
+    lockedRegistry = TRUE;
+    nativeOffered = TRUE;
+    inHosted = TRUE;
+    nativeAttempts = 0;
+    regMode = 1;
+    {
+        ULONG type = 0, bytes = 4, value = 0, chars = 8;
+        char name[8];
+        storedCap = 0x500;
+        CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &k) == WK_ERROR_SUCCESS);
+        CHECK(WkPlatRegQueryValue(k, "NdisMaxLevel", &type, &value, &bytes) == WK_ERROR_SUCCESS);
+        CHECK(type == WK_INI31_TYPE_DWORD && bytes == 4 && value == 0x500);
+        CHECK(WkPlatRegCloseKey(k) == WK_ERROR_SUCCESS && nativeAttempts == 3);
+        regMode = 2;
+        CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &k) == WK_ERROR_FILE_NOT_FOUND);
+        CHECK(nativeAttempts == 4);
+        nativeOffered = FALSE;
+        CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &k) == WK_ERROR_LOCK_FAILED);
+        CHECK(nativeAttempts == 5);
+        CHECK(WkPlatRegCreateKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &k) == WK_ERROR_LOCK_FAILED);
+        CHECK(WkPlatRegSetValue(k, "NdisMaxLevel", WK_INI31_TYPE_DWORD, &value, 4) == WK_ERROR_LOCK_FAILED);
+        CHECK(WkPlatRegDeleteValue(k, "NdisMaxLevel") == WK_ERROR_LOCK_FAILED);
+        CHECK(WkPlatRegDeleteKey(k, "Child") == WK_ERROR_LOCK_FAILED);
+        CHECK(WkPlatRegEnumKey(k, 0, name, sizeof(name)) == WK_ERROR_LOCK_FAILED);
+        CHECK(WkPlatRegEnumValue(k, 0, name, &chars, &type, &value, &bytes) == WK_ERROR_LOCK_FAILED);
+        CHECK(WkPlatRegFlushKey(k) == WK_ERROR_LOCK_FAILED && nativeAttempts == 12);
+        nativeOffered = TRUE;
+        regMode = 1;
+        CHECK(WkPlatRegCreateKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &k) == WK_ERROR_SUCCESS && k == 0x96);
+        CHECK(WkPlatRegSetValue(k, "NdisMaxLevel", WK_INI31_TYPE_DWORD, &value, 4) == WK_ERROR_SUCCESS);
+        CHECK(WkPlatRegDeleteValue(k, "NdisMaxLevel") == WK_ERROR_SUCCESS);
+        CHECK(WkPlatRegDeleteKey(k, "Child") == 1006);
+        CHECK(WkPlatRegEnumKey(k, 0, name, sizeof(name)) == 1004);
+        CHECK(WkPlatRegEnumValue(k, 0, name, &chars, &type, &value, &bytes) == 1007);
+        CHECK(WkPlatRegFlushKey(k) == WK_ERROR_SUCCESS && nativeAttempts == 19);
+    }
+    lockedRegistry = inHosted = FALSE;
+    regMode = 0;
     WkPlat31Exit();
     /* The registry refuses the key: logged, the level setting stays as read, and it is asked again
      * (the next devnode, Init_Complete) until it is given. */
@@ -418,7 +521,7 @@ static void caps(void)
     CHECK(callsOf("RegCreateKey") == 2 && logged == 2);
     regMode = 1;
     WkPlat31PublishCaps();
-    CHECK(callsOf("RegCreateKey") == 3 && callsOf("RegSetValueEx") == 1 && logged == 2);
+    CHECK(callsOf("RegCreateKey") == 3 && callsOf("RegSetValueEx") == 1 && logged == 3);
     WkPlat31PublishCaps();
     CHECK(callsOf("RegCreateKey") == 3);
     WkPlat31Exit();
@@ -433,7 +536,7 @@ static void caps(void)
     CHECK(callsOf("RegSetValueEx") == 2 && callsOf("RegCloseKey") == 2 && logged == 2);
     regMode = 1;
     WkPlat31PublishCaps();
-    CHECK(callsOf("RegSetValueEx") == 3 && logged == 2);
+    CHECK(callsOf("RegSetValueEx") == 3 && logged == 3);
     WkPlat31PublishCaps();
     CHECK(callsOf("RegSetValueEx") == 3);
     WkPlat31Exit();
@@ -458,6 +561,7 @@ static void caps(void)
     CHECK(callsOf("RegDeleteValue") == 2 && logged == 2);
     WkPlat31Exit();
     regMode = 4;
+    storedCap = 0;
     WkPlat31TestReset();
     CHECK(WkPlat31Start() == WK_PLATFORM_95);
     forget(); logged = 0;
@@ -471,6 +575,82 @@ static void caps(void)
     forget();
     WkPlat31PublishCaps();
     CHECK(callCount == 0);
+
+    /* Retail: the native control path can read the key before the hosted
+     * loader runs. A registry failure keeps the parsed cap and does not enable the override. */
+    {
+        ULONG cap, ignore;
+        version = 0x0400;
+        capNdisText = "5.0";
+        regMode = 1;
+        ignorePresent = TRUE;
+        storedIgnore = 1;
+        WkPlat31TestReset();
+        CHECK(WkPlat31Start() == WK_PLATFORM_95);
+        WkPlat95BootNdisLevels(&cap, &ignore);
+        CHECK(cap == 0x500 && ignore == 0);
+        mismatches = 0;
+        staleReadback = TRUE;
+        WkPlat31PublishCaps();
+        WkPlat95BootNdisLevels(&cap, &ignore);
+        CHECK(cap == 0x500 && ignore == 0 && storedCap == 0x500 && mismatches == 1);
+        staleReadback = FALSE;
+        capReadError = WK_ERROR_LOCK_FAILED;
+        nativeAttempts = 0;
+        nativeOffered = FALSE;
+        WkPlat31PublishCaps();
+        WkPlat95BootNdisLevels(&cap, &ignore);
+        CHECK(cap == 0x500 && ignore == 0);
+        CHECK(mismatches == 2 && nativeAttempts == 0);
+        capReadError = 0;
+        ignoreReadError = WK_ERROR_GEN_FAILURE;
+        WkPlat31PublishCaps();
+        WkPlat95BootNdisLevels(&cap, &ignore);
+        CHECK(cap == 0x500 && ignore == 0);
+        ignoreReadError = 0;
+        regMode = 0;                 /* host key cannot be created */
+        WkPlat31PublishCaps();
+        WkPlat95BootNdisLevels(&cap, &ignore);
+        CHECK(cap == 0x500 && ignore == 0);
+        regMode = 5;
+        storedCap = 0x501;
+        WkPlat31PublishCaps();
+        WkPlat95BootNdisLevels(&cap, &ignore);
+        CHECK(cap == 0x500 && ignore == 0 && storedCap == 0x501);
+        regMode = 1;
+        WkPlat31PublishCaps();
+        WkPlat95BootNdisLevels(&cap, &ignore);
+        CHECK(cap == 0x500 && ignore == 1);
+        storedIgnore = 0;
+        WkPlat31PublishCaps();
+        WkPlat95BootNdisLevels(&cap, &ignore);
+        CHECK(cap == 0x500 && ignore == 1);
+        WkPlat31Exit();
+
+        capNdisText = NULL;
+        regMode = 3;                 /* stale value survives the failed delete */
+        WkPlat31TestReset();
+        CHECK(WkPlat31Start() == WK_PLATFORM_95);
+        WkPlat31PublishCaps();
+        WkPlat95BootNdisLevels(&cap, &ignore);
+        CHECK(cap == 0 && ignore == 0 && storedCap == 0x500);
+        regMode = 1;
+        WkPlat31PublishCaps();
+        WkPlat95BootNdisLevels(&cap, &ignore);
+        CHECK(cap == 0 && ignore == 0 && storedCap == 0);
+        WkPlat31Exit();
+
+        capNdisText = "5.0";
+        ignoreType = 1;
+        storedIgnore = 1;
+        WkPlat31TestReset();
+        CHECK(WkPlat31Start() == WK_PLATFORM_95);
+        WkPlat31PublishCaps();
+        WkPlat95BootNdisLevels(&cap, &ignore);
+        CHECK(cap == 0x500 && ignore == 0);
+        WkPlat31Exit();
+        ignorePresent = FALSE;
+    }
 
     /* Windows 3.x: into the settings, where WKNDIS.SYS's registry reads find it; the VMM's registry is not touched. */
     version = 0x030A; regMode = 0; capNdisText = "5.0"; sectionCount = 0;
