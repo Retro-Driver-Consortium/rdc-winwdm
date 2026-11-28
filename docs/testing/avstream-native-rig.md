@@ -11,19 +11,15 @@ on port 1 of an emulated PIIX3 UHCI controller through usbredir. Each
 guest uses its own USB host controller and hub drivers. The rig
 uses private qcow2 overlays over read-only bases.
 
-The QA setup is built from the desktop setup source with the WDM
-1.20 component selected by default for the silent guest install.
-This follows the supplement installation method in the
-[XP driver readings](wdm-120-xp-drivers.md). The guest rig generates
-a camera INF for the single emulated device ID and stages the
-unchanged tester-supplied image on the guest media. The base images,
-installer, camera image, and simulator remain local inputs.
+The guest rig generates a camera INF for the single emulated device ID
+and stages the unchanged tester-supplied image on a private disk. The
+base images, boot floppy, camera image, and simulator remain local inputs.
 
 | Guest | Job | Configuration to read |
 |---|---|---|
-| Windows 2000 RTM | `avs-9x-w2k-1` | Register the demand-start AVSUVC service while the camera is disconnected. `HOSTCTL wdm120 adopt AVSUVC` selects `WKW120A.SYS`. The stub tries native KS and retries with the project's complete private KS group when a required native name is absent. The inventory identifies five missing names. |
-| Windows 98 Second Edition | `avs-9x-98se-1` | Reboot with the supplement, then attach the camera. Its test INF sets `*NTKERN`, `WKW1209.SYS`, and `Parameters\WkW120Image` for the native devnode. The original image is staged under `SYSTEM`. The expected binding is the complete private KS group through VXDLDR. |
-| Windows Millennium Edition | `avs-9x-me-1` | Reboot with the supplement, then attach the camera. The INF selects the original XP image through `*NTKERN`. The expected binding is native KS and the supplement for kernel gaps. |
+| Windows 2000 RTM | `avs-9x-w2k-4` | Stage the demand-start AVSUVC service with the adopted settings for `WKW120A.SYS` and the original image. The stub tries native KS and retries with the project's complete private KS group when a required native name is absent. The inventory identifies five missing names. |
+| Windows 98 Second Edition | `avs-9x-98se-4` | Import the test devnode and supplement settings before the graphical boot. The test node uses `*NTKERN`, `WKW1209.SYS`, and `Parameters\WkW120Image`. The loader is staged under `SYSTEM` and `SYSTEM32\DRIVERS` and the original image under `SYSTEM`. The expected binding is the complete private KS group through VXDLDR. |
+| Windows Millennium Edition | `avs-9x-me-4` | Import the test devnode and supplement settings before the graphical boot. The devnode selects the original XP image through `*NTKERN`. The expected binding is native KS and the supplement for kernel gaps. |
 | Windows 98 First Edition | Prepared for offline preflight | Uses the same test INF and private-group qualification procedure as Second Edition. |
 
 The first three QEMU runs all reported `FAIL setup and camera INF`
@@ -52,7 +48,7 @@ The second runs ended at three different stages:
 | `avs-9x-98se-2` | After the USB Root Hub progress box, the rig requested PREP and then sent Enter repeatedly to the generic Add New Hardware Wizard. The saved screens show `Please wait while Windows searches for Plug and Play devices...` with Cancel focused, followed by the earlier search page or a device list containing Plug and Play BIOS and Standard PCI Graphics Adapter (VGA). The log ends with `PREP.RUN: absent`. |
 | `avs-9x-me-2` | Setup passed and the camera enumerated on UHCI. The saved copy prompt says `The file 'USBVIDEO.SYS' was not found.` and continued to show `C:\WINDOWS\OPTIONS\INSTALL` while the watcher reported typing other directories. SetupAPI selected `oemavs.inf` and SETUPLOG.TXT lists the camera under `[Not configured]`. The capture client reported `no more matching native camera capture interfaces`. |
 
-The third runs use the installer-selected HOSTCTL path, explicit
+The third runs used the installer-selected HOSTCTL path, explicit
 setup and service stages in PREP.RUN, and a screen on a failed marker.
 The QA installer makes the supplement section required and writes its
 Windows 2000 placement decisions to SETUP.TXT. The Windows 98 family
@@ -61,10 +57,36 @@ batch verifies the destination is free and stages the loader image in
 the loader and installs the capture interface. The private leg also
 stages the original camera image under SYSTEM for its stub.
 
-The rig dismisses the saved 98 SE generic scan wizard by its caption
-and position and leaves the hardware installation progress boxes alone.
-It confirms the classic Run dialog before typing a batch and checks
-the dialog again before submitting the command.
+All three third runs exited 1 before obtaining a capture interface:
+
+| Job | Saved QEMU screen and log |
+|---|---|
+| `avs-9x-w2k-3` | The timeout screen shows the classic `Run` dialog with `cmd.exe` selected. The rig repeatedly logged `Run dialog focus not confirmed for PREP.BAT` and ended with `PREP.RUN: absent`. Its focus check rejected the actual dialog. |
+| `avs-9x-98se-3` | `PREP.OK: PASS` was followed by a `New Hardware Found` window naming `AVStream test camera`. `READ.OK: FAIL` and `no more matching native camera capture interfaces` followed. The supplement reported `WKW120: USBD configuration alias registered`. The probe entry and binding messages were absent. The disk had the INF and class loader settings. The stub was present in `SYSTEM32\DRIVERS` and the supplement directory. The reading stopped before a witnessed stub entry. |
+| `avs-9x-me-3` | `PREP.OK: PASS` was followed by `Error: 0E : 0028 : 00017010`, then `Cmdninst has caused an error in USER.EXE.` SetupAPI logged `Interfaces installed.` and SETUPLOG.TXT left the USB instance under `[Not configured]`. The rig ended with `READ.RUN: absent`. The screens establish the failure during camera setup. They do not locate its cause inside the driver or the operating system. |
+
+The unattended preparation follows the offline FAT staging in the
+[XP driver readings](wdm-120-xp-drivers.md) and the DOS registry import
+in the stream installer rig. A private raw seed holds the binaries,
+INF, and startup batch. The rig verifies their bytes and creates a
+qcow2 overlay for the guest. Windows 2000 also gets automatic logon,
+RunOnce, the supplement option and the adopted demand-start service
+written into its offline hives. Its batch publishes the local INF
+through SetupAPI and exports the service configuration before attachment.
+
+The Windows 98 family boots the DOS setup floppy first. AUTOEXEC
+imports the supplement and camera class/devnode keys and RunOnce into
+the offline hives, then exports the keys for verification. The known
+`INST_0` camera receives its native loader settings before enumeration.
+On Me this is intended to avoid the interactive class installation path
+that faulted in the third reading. The runtime outcome remains open.
+
+On Windows startup, RunOnce launches a batch without keyboard or mouse
+input. The batch writes its progress to `PREP.RUN`, `READ.RUN` and
+`REMOVED.RUN` on the floppy. The host attaches the camera after the
+batch publishes `PREP.OK` and issues removal after `READ.OK`. The batch
+waits for a matching interface before starting capture and requires a
+successful SetupAPI scan without the interface after removal.
 
 `AVSTEST /native` enumerates the system's capture interfaces through
 SetupAPI and selects the simulated camera's USB instance. On Windows
@@ -85,14 +107,14 @@ A bind and entry followed by that refusal is evidence for those
 stages only.
 
 `avstream_native_read.py selftest` checks the native INF variants,
-batch paths and staging order, frame verdict, desktop recognition and
-queue job IDs. The offline
-preparation path builds the media, checks their directory entries
-and hashes, and creates the private overlay. The live path requires the queue's owner, job ID and port.
+batch staging order, registry settings, frame verdict and queue job IDs.
+Offline preparation checks the staged file bytes, DOS input media or
+Windows 2000 hive settings, and the private overlay. The live path
+requires the queue's owner, job ID and port.
 Each run keeps `inputs.json`, `result.json`, guest setup and capture
 logs, the supplement's debug-port output on the 98 family, and the
-USB model's protocol observations. Windows 2000 service adoption
-and capture do not independently log the selected KS provider in
+USB model's protocol observations. Windows 2000 records the staged
+service configuration. Its selected KS provider remains unread by
 this rig. Removal here follows the lifecycle test with the pin
 closed. Removal with a pending read, power transitions, clean
 missing-group controls, a native KS audio control, and a second
