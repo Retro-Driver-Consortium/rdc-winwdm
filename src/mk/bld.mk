@@ -38,7 +38,7 @@ nsis-check:
 # to its list in scripts/imports, the PE images, the VMM images (LE) and the
 # Win16 program (NE); imports-package does the same for the programs and the
 # installer that the package target builds. check-imports, run by check,
-# reads the reader's cases and every NE program and LE VMM image the build
+# reads the reader's cases and the listed NE, LE and PE images the build
 # has made under build/, holding each to its list; each image the build has
 # not made is printed and not read, since a host with no Open Watcom or no
 # Windows build host has none. It reads the images the build has made and
@@ -52,7 +52,9 @@ tree-check:
 	python3 -I -B ../scripts/check-kits.py
 NE_LE_IMAGES = build/W16CHECK.EXE build/WIN95/WDMWAV16.DRV build/WIN3/SETUP.EXE build/WIN3/INFO.EXE build/WIN3/UNINST.EXE \
     $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/cmtrace/WINWDM.386 build/WKW120.VXD build/N51/WKN51.VXD \
-    $(patsubst build/%,build/WIN3/%,$(VMM_IMAGES))
+    $(patsubst build/%,build/WIN3/%,$(VMM_IMAGES)) \
+    build/WKCLASS.SYS build/WKMISS.SYS build/WKNOTIFY.SYS build/WKSHARE.SYS build/WKSTOP.SYS \
+    build/WKUSBD.SYS build/WKLVREG.EXE build/QAINFO/INFO.EXE build/PMCHECK.EXE build/GATETEST.EXE
 IMPORT_IMAGES = $(NT_IMAGES) $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/cmtrace/WINWDM.386 build/WKCMPOW.SYS build/CMSHUT.EXE build/W16CHECK.EXE \
     build/PORTCLS.SYS build/WIN95/PORTCLS.SYS build/WIN95/KS.SYS build/KS.SYS build/USBD.SYS build/STREAM.SYS build/WKSTRML.SYS build/WDMHOST.SYS build/WKSCSIT.SYS build/WKNDIS.SYS build/W120/WKW120.SYS build/HOSTCTL.EXE \
     build/WDMWAVE.DLL build/WIN95/WDMWAV16.DRV build/WAVETEST.EXE build/KITCHK.EXE build/STRMTEST.EXE build/AVSTEST.EXE

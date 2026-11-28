@@ -1,0 +1,3 @@
+# wkshare.sys.allow: release 1 guest QA only (scripts/check-imports.py).
+
+ntoskrnl.exe!DbgPrint

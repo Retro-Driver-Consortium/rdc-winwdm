@@ -196,6 +196,18 @@ static void layout(HWND window,HDC dc,BOOL draw)
     top=paragraph(dc,left,pad,right,title,RGB(0,0,128),draw)+pad;
     SelectObject(dc,GetStockObject(SYSTEM_FONT));
     top=paragraph(dc,left,top,right,line,RGB(0,0,0),draw);
+#ifdef WK_INFO_QA
+    if (draw) {
+        DWORD written, length=(DWORD)lstrlen(line);
+        HANDLE report=CreateFile("C:\\WDMQA\\INFO.TXT",GENERIC_WRITE,FILE_SHARE_READ,
+                                 NULL,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
+        if (report!=INVALID_HANDLE_VALUE) {
+            BOOL saved=WriteFile(report,line,length,&written,NULL) && written==length;
+            CloseHandle(report);
+            if (saved) PostMessage(window,WM_CLOSE,0,0);
+        }
+    }
+#endif
     if (choose) {
         if (!draw) {
             MoveWindow(targetBox,left,top,right-left,bodyHeight*(WK_TARGET_COUNT+2)+12,TRUE);

@@ -17,10 +17,27 @@ From the WINWDM directory in the provisioned cloud workspace, run `sh src/instal
 The kernel images (`WINWDM.SYS` and the `W1xx.SYS` targets, `WDMHOST.SYS`, `PORTCLS.SYS`, `KS.SYS`, `USBD.SYS`, the NDIS 5 miniport host `WKNDIS.SYS` and its translators `WKNDIS95.SYS`, `WKNDIS3.SYS` and `WKNDIS31.SYS`, `WINWDM.386` and the `W1xx.386` targets), the Windows 95 class library `PORTCLS.SYS` (`WIN95/PORTCLS.SYS`) and the test drivers are built first, on Windows, with MSVC 6.0 and the DDKs, by one script:
 
 ```
-python src/installer/build_msvc.py --msvc <MSVC 6.0> --w2kddk <Windows 2000 DDK> --nt4ddk <NT 4.0 DDK>/ddk --nasm <nasm.exe> --jwlink <JWlink.exe> --watcom <Open Watcom 2> nt class host tests selftest vmm ndis ndis51vxd w32
+python src/installer/build_msvc.py --msvc <MSVC 6.0> --w2kddk <Windows 2000 DDK> --nt4ddk <NT 4.0 DDK>/ddk --nasm <nasm.exe> --jwlink <JWlink.exe> --watcom <Open Watcom 2> nt class host tests rel1probes selftest vmm ndis ndis51vxd w32
 ```
 
-With no group the script builds them all and, last, `w32`: every program that Open Watcom 2 builds (`--watcom`, `WATCOM` or `tools/watcom`), by the rules of `src/mk/gui.mk` through `src/installer/build_w32.py` (the run time of `src/rt` in both word sizes; the Win32 programs of `gui.mk`, `HOSTCTL.EXE` and `WDMWAVE.DLL` among them; the Win16 `W16CHECK.EXE` and `WIN95/WDMWAV16.DRV` with its INF; Setup, Info and Uninstall of `src/build/WIN3` (Win16) and of `src/build/NT3`, which `build_w32.py` writes through `src/installer/build_gui.py` beside the kernel images and, with no kernel images there, are not built), and copies `WKBUS.INF` and `WKFILT.INF` (from `src/qa`) and `RUN-LEVEL.TXT`, `RUN-NOTIFY.TXT` and `RUN-NOTIFY31.TXT` (from `docs/testing/reported-levels/run-level.txt` and `docs/testing/wdm-110-notify/run-notify.txt` and `run-notify31.txt`) into `src/build`, for the guest rounds.
+With no group the script runs the whole-build sequence listed in `build_msvc.py`, including `rel1probes` and `w32`. The `w32` group builds every program that Open Watcom 2 builds (`--watcom`, `WATCOM` or `tools/watcom`), by the rules of `src/mk/gui.mk` through `src/installer/build_w32.py` (the run time of `src/rt` in both word sizes; the Win32 programs of `gui.mk`, `WKLVREG.EXE`, `HOSTCTL.EXE` and `WDMWAVE.DLL` among them; the Win16 `W16CHECK.EXE` and `WIN95/WDMWAV16.DRV` with its INF; Setup, Info and Uninstall of `src/build/WIN3` (Win16) and of `src/build/NT3`, which `build_w32.py` writes through `src/installer/build_gui.py` beside the kernel images and, with no kernel images there, are not built), and copies `WKBUS.INF` and `WKFILT.INF` (from `src/qa`) and `RUN-LEVEL.TXT`, `RUN-NOTIFY.TXT` and `RUN-NOTIFY31.TXT` (from `docs/testing/reported-levels/run-level.txt` and `docs/testing/wdm-110-notify/run-notify.txt` and `run-notify31.txt`) into `src/build`, for the guest rounds.
+
+For the 1.4-R Windows 95 notification reading, the `w32` group stages
+`build/WKNOTIFY.REG`. On the disposable guest, attach QEMU's PCI test device
+at 00:05.0, place `WINWDM.386` in `C:\WINDOWS\WINWDM` and `WKNOTIFY.SYS`
+in `C:\WINDOWS\SYSTEM32\DRIVERS`, then import the registry fixture before
+starting Windows. It sets the test devnode's software key with `DevLoader`
+and `NTMPDriver`.
+
+Run `build_msvc.py info-probe` separately with Open Watcom and NASM to
+produce `build/QAINFO.EXE` for the root of the 0.10-R test floppy.
+For the 7.4-R NT 3.x wizard cycle, run
+`python src/installer/build_gui.py --qa-ndis-cycle` after both the kernel
+and runtime builds. Put the resulting `build/NT3` and `build/FAIL` folders
+on the floppy beside `PMCHECK.EXE`. The second folder omits `WKNDIS.SYS`
+to exercise rollback. For Windows 2000 adoption, the `w32` group stages
+`build/WK51SVC.INF` for use beside the `wkwltest51` group's
+`build/ndis51/WKWLTEST.SYS`.
 
 Each kit may be given instead by `WK_MSVC6`, `WK_W2KDDK`, `WK_NT4DDK`, `WK_NASM` and `WK_JWLINK`, and when neither is given the script looks in `tools/` (`MSVC600` or `msvc6`, `ntddk`, `nt4ddk`, `nasm/nasm.exe`, `jwlink/jwlink.exe`; `watcom` for Open Watcom 2's `WATCOM`), where a folder may be a link; a missing kit stops the script. The kits: MSVC 6.0 (`cl` 12.00.8804), the Windows 2000 DDK 5.00.2195, the Windows NT 4.0 DDK 4.00.1381, NASM 3.02 for Windows and JWlink 1.9beta 13 built for Windows with Open Watcom 2 from https://github.com/JWasm/JWlink at commit `0613199039ec83adab3a9422523eabb991b7131b`, with line 80 of `c/libr.c` changed from `unsigned long` to `size_t`; `docs/references/README.md` gives their hashes. The script writes the images into `src/build` under the names Make uses, the test image `src/build/kitload/WINWDM.386` among them; when Make runs on another host, copy that folder there before the next step. Make builds none of these images: a target that needs one that is missing stops with a message naming the script.
 
