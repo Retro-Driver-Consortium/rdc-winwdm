@@ -54,6 +54,8 @@ CAPTURE_BATCH = rf"""A:\AVSTEST.EXE /driver usbvideo /frames {FRAMES} > A:\CAPTU
 if errorlevel 1 goto failed
 A:\AVSTEST.EXE /driver usbvideo /frames {FRAMES} /lifecycle > A:\CYCLE.TXT
 if errorlevel 1 goto failed
+A:\AVSTEST.EXE /driver usbvideo /frames {FRAMES} > A:\REOPEN.TXT
+if errorlevel 1 goto failed
 """
 
 UNPLUG_BATCH = r"""A:\AVSTEST.EXE /driver usbvideo /unplug-ready A:\READY.TXT > A:\UNPLUG.TXT
@@ -197,6 +199,15 @@ def selected_capture_link(client, debug):
     return None
 
 
+def streaming_alternates_released(events):
+    # The camera's VideoStreaming interface is 1. CAPTURE, both runs in
+    # CYCLE, and REOPEN must each select bandwidth and then give it back.
+    active = [event["alternate"] != 0 for event in events
+              if event["event"] == "alternate" and event["interface"] == 1]
+    first = next((i for i, selected in enumerate(active) if selected), len(active))
+    return active[first:] == [True, False] * 4
+
+
 def unplug_witness(client, debug, session):
     # Tie the pending read and removal to the camera and interface in this boot.
     link = selected_capture_link(client, debug)
@@ -219,11 +230,13 @@ def witnesses(run):
     guest = run / "nt"
     files = guest / "floppy"
     debug = read(guest / "debugcon.log")
-    client, cycle = (read(files / name) for name in ("CAPTURE.TXT", "CYCLE.TXT"))
+    client, cycle, reopen = (read(files / name) for name in ("CAPTURE.TXT", "CYCLE.TXT", "REOPEN.TXT"))
     unplug = run / "unplug"
     unplug_files = unplug / "floppy"
     events = [json.loads(line) for line in read(run / "uvcsim.jsonl").splitlines() if line]
     proof, samples = capture_witness(client, events)
+    reopened, reopen_samples = capture_witness(reopen, events)
+    capture_link = selected_capture_link(client, debug)
     node = re.search(r"^host: node (\d+) usbvideo start device -> 0$", debug, re.M | re.I)
     usb = re.search(r"^host: usbvideo on USB device (\d+) \(046d:094c\) -> 0$", debug, re.M | re.I)
     checks = {
@@ -232,7 +245,7 @@ def witnesses(run):
         "USBVIDEO imports linked and DriverEntry passed": bool(
             re.search(r"^host: usbvideo DriverEntry -> 0$", debug, re.M | re.I)),
         "simulated camera bound and capture interface enabled": bool(node and usb and enabled_capture_links(debug)),
-        "AVSTEST selected the enabled capture interface": selected_capture_link(client, debug) is not None,
+        "AVSTEST selected the enabled capture interface": capture_link is not None,
         "camera connected with UVC 1.0": any(
             event["event"] == "connected" and event.get("uvc") == "100" for event in events),
         "UVC negotiation and isochronous stream": {"connected", "probe", "commit", "frame", "stream_start"}
@@ -241,6 +254,10 @@ def witnesses(run):
         "cancel, STOP, restart and pending close passed": all(line in cycle for line in (
             "PASS cancel on issuing thread exit", "PASS STOP with another thread's read pending",
             "PASS read after restart", "PASS close from another thread", f"AVSTEST: PASS {FRAMES} of {FRAMES} frames")),
+        "same-boot reopen returned complete changing frames": bool(
+            reopened and capture_link and
+            selected_capture_link(cycle, debug) == selected_capture_link(reopen, debug) == capture_link),
+        "streaming alternate released after each capture": streaming_alternates_released(events),
         "unplug batch passed": read(unplug_files / "STATUS.TXT").strip() == "PASS",
         "pending read cancelled at camera removal": unplug_witness(
             read(unplug_files / "UNPLUG.TXT"), read(unplug / "debugcon.log"), read(unplug / "session.log")),
@@ -248,7 +265,7 @@ def witnesses(run):
     bridge = sorted(set(re.findall(r"^host: WINUSB bridge: (.*)$",
                                    debug + "\n" + read(unplug / "debugcon.log"), re.M)))
     refused = [line for line in bridge if line.startswith("refused ")]
-    return {"checks": checks, "capture": samples, "bridge_observations": bridge,
+    return {"checks": checks, "capture": samples, "reopen": reopen_samples, "bridge_observations": bridge,
             "v4_iso_refusals": refused if checks["WINUSB client v4 registered"] else []}
 
 
@@ -271,6 +288,15 @@ def selftest():
     for index, (log, events, expected) in enumerate(cases, 1):
         if capture_witness(log, events)[0] != expected:
             raise AssertionError(f"camera capture evidence case {index} failed")
+    for alternates, expected in (
+        ([0, 1, 0, 1, 0, 1, 0, 1, 0], True),
+        ([0, 1, 0, 1, 0, 1], False),
+        ([0, 1, 0, 1, 0, 1, 1, 0], False),
+        ([0, 1, 0, 1, 0, 1, 0, 1], False),
+    ):
+        events = [{"event": "alternate", "interface": 1, "alternate": alt} for alt in alternates]
+        if streaming_alternates_released(events) != expected:
+            raise AssertionError(f"camera alternate lifecycle {alternates} failed")
     debug = (
         r"host: interface 6994ad05-93ef-11d0-a3cc-00a0c9223196 \DosDevices\WDMIF0 -> \Device\WdmPdo64\GLOBAL"
         "\n" r"host: interface \DosDevices\WDMIF0 enabled (0)"
@@ -305,7 +331,7 @@ def selftest():
     for index, (log, host, qmp, expected) in enumerate(removal_cases, 1):
         if unplug_witness(log, host, qmp) != expected:
             raise AssertionError(f"camera removal evidence case {index} failed")
-    print(f"camera evidence: {len(cases)} frame checks, interface checks and {len(removal_cases)} removal checks passed")
+    print(f"camera evidence: {len(cases)} frame checks, alternate lifecycle and interface checks, and {len(removal_cases)} removal checks passed")
     return 0
 
 
@@ -351,8 +377,8 @@ def main():
             result["winusb_installed"] = installed
             if installed:
                 capture_rc = camera_run(a, harness, libs, camera, overlay)
-                # The pending-close test can leave the camera streaming.
-                # Start unplug from a fresh overlay and simulator.
+                # Start removal with a fresh overlay and simulator so its
+                # result is independent of the capture lifecycle.
                 try:
                     unplug_rc = camera_run(a, harness, libs, unplug, overlay, unplug=True)
                 finally:

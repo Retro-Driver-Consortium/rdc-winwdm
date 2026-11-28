@@ -206,8 +206,24 @@ The retry runs capture and lifecycle in one guest and pending-read
 removal in a fresh guest overlay with a fresh camera model. This isolates
 the unplug test from the streaming state left by the earlier pending-close
 check. The removal witness matches the capture link, USB device and host
-node within the unplug guest. The same-boot ACQUIRE failure after
-pending close remains unresolved. The jobs are `avs-55-nt40-6` and `avs-55-nt351-3`.
+node within the unplug guest. The split retry jobs are
+`avs-55-nt40-6` and `avs-55-nt351-3`.
+
+The AVStream close path omitted the ACQUIRE-to-STOP callback when the
+client closed in ACQUIRE. The simulator left interface 1 on alternate 1
+at 192 bytes per microframe and continued producing isochronous frames.
+The next pin reached UVC probe before failing, with no subsequent commit
+or alternate selection. [Design record 0054](../design/0054-avstream-pin-stop-on-close.md)
+adds the missing state descent. The NT batch now runs a third AVSTEST
+process after CYCLE in the same boot. Its guest reading is pending.
+
+The host regression failed on the original close path because the STOP
+callback never ran. With the state descent, the synthetic and fake WINUSB
+v4 pin tests both capture, cancel a pending read, close, and capture
+again on a new pin. After each close the tests check the allocation,
+IRP, MDL, work item and pin instance counts. The v4 case also checks iso
+cancellation, alternate zero, reservation release, and rejection of the
+old pipe handle through the production URB handler.
 
 ## Evidence in each run folder
 
@@ -227,6 +243,12 @@ pending close remains unresolved. The jobs are `avs-55-nt40-6` and `avs-55-nt351
 - `nt/floppy/CYCLE.TXT` must show `PASS cancel on issuing thread exit`,
   `PASS STOP with another thread's read pending`, `PASS read after restart`,
   and `PASS close from another thread`.
+- `nt/floppy/REOPEN.TXT` must identify the same enabled capture link and
+  pass the full eight-frame check with complete, changing payloads.
+  The simulator must record a nonzero VideoStreaming alternate followed
+  by alternate zero for CAPTURE, CYCLE's first run, CYCLE's restart and
+  REOPEN, in that order. `result.json` records the reopen samples and the
+  two verdicts independently.
 - `unplug/session.log` records the pending-read marker and QMP `device_del`
   for the simulated camera. AVSTEST creates the marker after verifying
   that a read remains pending in ACQUIRE. `unplug/floppy/UNPLUG.TXT` must show
