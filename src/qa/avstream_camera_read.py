@@ -41,18 +41,22 @@ if errorlevel 1 goto failed
 if not exist "%SystemRoot%\System32\Drivers\WINUSBNT.SYS" goto failed
 """
 
-CAPTURE_BATCH = rf"""@echo off
+CAMERA_SETUP = r"""@echo off
 A:\HOSTCTL.EXE install usbvideo A:\USBVIDEO.SYS "USB\VID_046D&PID_094C" > A:\INST.TXT
 if errorlevel 1 goto failed
 A:\HOSTCTL.EXE start > A:\START.TXT
 if errorlevel 1 goto failed
 A:\HOSTCTL.EXE hold NUL 20 > nul
 A:\HOSTCTL.EXE usb > A:\USB.TXT
-A:\AVSTEST.EXE /driver usbvideo /frames {FRAMES} > A:\CAPTURE.TXT
+"""
+
+CAPTURE_BATCH = rf"""A:\AVSTEST.EXE /driver usbvideo /frames {FRAMES} > A:\CAPTURE.TXT
 if errorlevel 1 goto failed
 A:\AVSTEST.EXE /driver usbvideo /frames {FRAMES} /lifecycle > A:\CYCLE.TXT
 if errorlevel 1 goto failed
-A:\AVSTEST.EXE /driver usbvideo /unplug-ready A:\READY.TXT > A:\UNPLUG.TXT
+"""
+
+UNPLUG_BATCH = r"""A:\AVSTEST.EXE /driver usbvideo /unplug-ready A:\READY.TXT > A:\UNPLUG.TXT
 if errorlevel 1 goto failed
 A:\HOSTCTL.EXE hold NUL 10 > nul
 A:\HOSTCTL.EXE tree > A:\TREE.TXT
@@ -86,7 +90,7 @@ def media(floppy, run, name, batch, files):
     return image
 
 
-def boot(a, harness, libs, image, stage, base, extra, *, keep=False, unplug=False):
+def boot(a, harness, libs, image, stage, base, extra, *, port, keep=False, unplug=False):
     class CameraRun(harness.Run):
         unplugged = False
 
@@ -114,19 +118,22 @@ def boot(a, harness, libs, image, stage, base, extra, *, keep=False, unplug=Fals
 
     args = SimpleNamespace(system=a.system, shell="auto", run=str(a.run / stage),
                            base=str(base), floppy=str(image), max_cpu=0, cdrom=None,
-                           port=a.port, extra=extra, boot_wait=60, user="Administrator",
+                           port=port, extra=extra, boot_wait=60, user="Administrator",
                            command=r"a:\run", done="DONE.TXT", timeout=180, after=5,
                            time_scale=harness.SYSTEMS[a.system][3], shutdown=True, keep_overlay=keep)
     return CameraRun(args, *libs).go()
 
 
-def capture(a, harness, libs, image, overlay):
-    port = a.port + 1
-    log_path = a.run / "uvcsim.log"
+def camera_run(a, harness, libs, image, overlay, *, unplug=False):
+    # Separate listeners avoid rebinding a recently closed port on Windows.
+    qmp_port = a.port + (2 if unplug else 0)
+    sim_port = qmp_port + 1
+    stage, log_name = ("unplug", "unplug-uvcsim") if unplug else ("nt", "uvcsim")
+    log_path = a.run / f"{log_name}.log"
     with log_path.open("wb") as log:
         model = subprocess.Popen([sys.executable, "-I", "-B", "-u", str(a.prior / "UVCSIM.PY"),
-                                  "--speed", "high", "--uvc", UVC_PROFILE, "--port", str(port),
-                                  "--log", str(a.run / "uvcsim.jsonl")], stdin=subprocess.DEVNULL,
+                                  "--speed", "high", "--uvc", UVC_PROFILE, "--port", str(sim_port),
+                                  "--log", str(a.run / f"{log_name}.jsonl")], stdin=subprocess.DEVNULL,
                                  stdout=log, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 10
@@ -134,10 +141,10 @@ def capture(a, harness, libs, image, overlay):
                 if model.poll() is not None or time.monotonic() >= deadline:
                     raise RuntimeError("camera simulator did not listen")
                 time.sleep(0.1)
-            return boot(a, harness, libs, image, "nt", overlay, CONTROLLER + [
-                "-chardev", f"socket,id=uvc,host=127.0.0.1,port={port}",
+            return boot(a, harness, libs, image, stage, overlay, CONTROLLER + [
+                "-chardev", f"socket,id=uvc,host=127.0.0.1,port={sim_port}",
                 "-device", "usb-redir,id=camera,chardev=uvc,bus=xh.0,port=1",
-            ], unplug=True)
+            ], port=qmp_port, unplug=unplug)
         finally:
             try:
                 model.wait(timeout=5)
@@ -183,26 +190,49 @@ def enabled_capture_links(debug):
         rf"^host: interface \\DosDevices\\{link} enabled \(0\)$", debug, re.M | re.I)}
 
 
+def selected_capture_link(client, debug):
+    link = re.search(r"^interface \S+ driver usbvideo path .*?(WDMIF\d+)$", client, re.M | re.I)
+    if link and link[1].upper() in enabled_capture_links(debug):
+        return link[1].upper()
+    return None
+
+
+def unplug_witness(client, debug, session):
+    # Tie the pending read and removal to the camera and interface in this boot.
+    link = selected_capture_link(client, debug)
+    node = re.search(r"^host: node (\d+) usbvideo start device -> 0$", debug, re.M | re.I)
+    usb = re.search(r"^host: usbvideo on USB device (\d+) \(046d:094c\) -> 0$", debug, re.M | re.I)
+    return bool(
+        link and node and usb and
+        "AVSTEST read pending in ACQUIRE; unplugging the simulated camera" in session and
+        "QMP accepted device_del for camera" in session and
+        "PASS pending read cancelled on removal: status c0000120 bytes 0" in client and
+        "AVSTEST: PASS unplug" in client and
+        re.search(rf"^host: interface \\DosDevices\\{link} disabled \(0\)$", debug, re.M | re.I) and
+        all(line in debug.splitlines() for line in (
+            f"host: USB device {usb[1]} removed",
+            f"host: node {node[1]} surprise removal -> 0",
+            f"host: node {node[1]} remove -> 0")))
+
+
 def witnesses(run):
     guest = run / "nt"
     files = guest / "floppy"
     debug = read(guest / "debugcon.log")
-    client, cycle, unplug = (read(files / name) for name in ("CAPTURE.TXT", "CYCLE.TXT", "UNPLUG.TXT"))
+    client, cycle = (read(files / name) for name in ("CAPTURE.TXT", "CYCLE.TXT"))
+    unplug = run / "unplug"
+    unplug_files = unplug / "floppy"
     events = [json.loads(line) for line in read(run / "uvcsim.jsonl").splitlines() if line]
     proof, samples = capture_witness(client, events)
-    link = re.search(r"^interface \S+ driver usbvideo path .*?(WDMIF\d+)$", client, re.M | re.I)
-    enabled = enabled_capture_links(debug)
-    selected = bool(link and link[1].upper() in enabled)
     node = re.search(r"^host: node (\d+) usbvideo start device -> 0$", debug, re.M | re.I)
     usb = re.search(r"^host: usbvideo on USB device (\d+) \(046d:094c\) -> 0$", debug, re.M | re.I)
-    # Require a QMP request during the read and the departure of the very same PDO.
     checks = {
         "camera batch passed": read(files / "STATUS.TXT").strip() == "PASS",
         "WINUSB client v4 registered": "WINUSB client interface version 4, register -> 0" in debug,
         "USBVIDEO imports linked and DriverEntry passed": bool(
             re.search(r"^host: usbvideo DriverEntry -> 0$", debug, re.M | re.I)),
-        "simulated camera bound and capture interface enabled": bool(node and usb and enabled),
-        "AVSTEST selected the enabled capture interface": selected,
+        "simulated camera bound and capture interface enabled": bool(node and usb and enabled_capture_links(debug)),
+        "AVSTEST selected the enabled capture interface": selected_capture_link(client, debug) is not None,
         "camera connected with UVC 1.0": any(
             event["event"] == "connected" and event.get("uvc") == "100" for event in events),
         "UVC negotiation and isochronous stream": {"connected", "probe", "commit", "frame", "stream_start"}
@@ -211,14 +241,12 @@ def witnesses(run):
         "cancel, STOP, restart and pending close passed": all(line in cycle for line in (
             "PASS cancel on issuing thread exit", "PASS STOP with another thread's read pending",
             "PASS read after restart", "PASS close from another thread", f"AVSTEST: PASS {FRAMES} of {FRAMES} frames")),
-        "pending read cancelled at camera removal": bool(
-            "QMP accepted device_del for camera" in read(guest / "session.log") and
-            "PASS pending read cancelled on removal: status c0000120 bytes 0" in unplug and
-            "AVSTEST: PASS unplug" in unplug and usb and node and selected and
-            f"host: USB device {usb[1]} removed" in debug and f"{link[1]} disabled (0)" in debug and
-            f"host: node {node[1]} surprise removal -> 0" in debug and f"host: node {node[1]} remove -> 0" in debug),
+        "unplug batch passed": read(unplug_files / "STATUS.TXT").strip() == "PASS",
+        "pending read cancelled at camera removal": unplug_witness(
+            read(unplug_files / "UNPLUG.TXT"), read(unplug / "debugcon.log"), read(unplug / "session.log")),
     }
-    bridge = sorted(set(re.findall(r"^host: WINUSB bridge: (.*)$", debug, re.M)))
+    bridge = sorted(set(re.findall(r"^host: WINUSB bridge: (.*)$",
+                                   debug + "\n" + read(unplug / "debugcon.log"), re.M)))
     refused = [line for line in bridge if line.startswith("refused ")]
     return {"checks": checks, "capture": samples, "bridge_observations": bridge,
             "v4_iso_refusals": refused if checks["WINUSB client v4 registered"] else []}
@@ -251,7 +279,33 @@ def selftest():
     )
     if enabled_capture_links(debug) != {"WDMIF1"} or enabled_capture_links(debug.rsplit("\n", 1)[0]):
         raise AssertionError("capture category registration and successful enablement are both required")
-    print(f"camera capture evidence: {len(cases)} frame checks and interface checks passed")
+    unplug_client = (
+        r"interface 1 driver usbvideo path \\.\WDMIF1"
+        "\nPASS pending read cancelled on removal: status c0000120 bytes 0"
+        "\nAVSTEST: PASS unplug"
+    )
+    unplug_debug = debug + "\n" + "\n".join([
+        "host: node 0 usbvideo start device -> 0",
+        "host: usbvideo on USB device 1 (046d:094c) -> 0",
+        "host: USB device 1 removed",
+        r"host: interface \DosDevices\WDMIF1 disabled (0)",
+        "host: node 0 surprise removal -> 0",
+        "host: node 0 remove -> 0",
+    ])
+    session = "AVSTEST read pending in ACQUIRE; unplugging the simulated camera\nQMP accepted device_del for camera"
+    removal_cases = (
+        (unplug_client, unplug_debug, session, True),
+        (unplug_client.replace("WDMIF1", "WDMIF0"), unplug_debug, session, False),
+        (unplug_client, unplug_debug.replace("WDMIF1 disabled", "WDMIF0 disabled"), session, False),
+        (unplug_client, unplug_debug.replace("device 1 removed", "device 2 removed"), session, False),
+        (unplug_client, unplug_debug.replace("node 0 remove", "node 1 remove"), session, False),
+        (unplug_client, unplug_debug, session.splitlines()[1], False),
+        ("FAIL set state 1 error 1450\nAVSTEST: FAIL unplug", unplug_debug, session, False),
+    )
+    for index, (log, host, qmp, expected) in enumerate(removal_cases, 1):
+        if unplug_witness(log, host, qmp) != expected:
+            raise AssertionError(f"camera removal evidence case {index} failed")
+    print(f"camera evidence: {len(cases)} frame checks, interface checks and {len(removal_cases)} removal checks passed")
     return 0
 
 
@@ -287,17 +341,23 @@ def main():
         libs = harness.load_libs(str(a.rig / "nt"))
         install = media(libs[0], a.run, "usbinst-files", INSTALL_BATCH + END_BATCH,
                         [files[name] for name in INSTALL])
-        camera = media(libs[0], a.run, "camera-files", CAPTURE_BATCH + END_BATCH,
-                       [files[name] for name in CAPTURE + ("USBVIDEO.SYS",)])
+        camera_files = [files[name] for name in CAPTURE + ("USBVIDEO.SYS",)]
+        camera = media(libs[0], a.run, "camera-files", CAMERA_SETUP + CAPTURE_BATCH + END_BATCH, camera_files)
+        unplug = media(libs[0], a.run, "unplug-files", CAMERA_SETUP + UNPLUG_BATCH + END_BATCH, camera_files)
         result["exit"] = 0
         if not a.prepare:
-            rc = boot(a, harness, libs, install, "install", a.base, CONTROLLER, keep=True)
+            rc = boot(a, harness, libs, install, "install", a.base, CONTROLLER, port=a.port, keep=True)
             installed = rc == 0 and read(a.run / "install" / "floppy" / "STATUS.TXT").strip() == "PASS"
             result["winusb_installed"] = installed
             if installed:
-                rc = capture(a, harness, libs, camera, overlay)
-                result.update(witnesses(a.run))
-                result["exit"] = rc or (0 if all(result["checks"].values()) else 1)
+                capture_rc = camera_run(a, harness, libs, camera, overlay)
+                # The pending-close test can leave the camera streaming.
+                # Start unplug from a fresh overlay and simulator.
+                try:
+                    unplug_rc = camera_run(a, harness, libs, unplug, overlay, unplug=True)
+                finally:
+                    result.update(witnesses(a.run))
+                result["exit"] = capture_rc or unplug_rc or (0 if all(result["checks"].values()) else 1)
             else:
                 result["exit"] = rc or 1
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:

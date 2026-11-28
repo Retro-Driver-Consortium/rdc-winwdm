@@ -5,15 +5,17 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 Task 5.5-R, [design record 0050, sections 5 and 7](../design/0050-avstream.md),
 covers these single QEMU readings on NT 4.0 and NT 3.51. The first
 reading on each system failed at driver entry. The NT 4.0 retries reached
-USB start with UVC 1.1 and isochronous streaming with UVC 1.0. The NT 3.51
-UVC 1.0 reading remains pending.
+USB start with UVC 1.1, then passed capture and lifecycle checks with
+UVC 1.0 in a single reading. Removal with a read pending remains open.
+The NT 3.51 camera reading with the updated rig is pending.
 
 ## Inputs and setup
 
 Use the NT bases, `harness.py`, its NT helpers, `USBINST.EXE`, `WINUSBNT.SYS`
 and `UVCSIM.PY` of the 5.3-R stream rigs. The reader pins their SHA-256
-hashes. Install WINUSB in a fresh overlay and boot a second overlay backed
-by the first. The guest gets a single xHCI controller and a simulated
+hashes. Install WINUSB in a fresh overlay. Boot each camera leg in its
+own overlay backed by that installation and start a fresh simulator for
+each leg. The guest gets a single xHCI controller and a simulated
 high-speed camera on its first port through QEMU usbredir. Run the pinned
 simulator with `--uvc 1.0` for the XP camera driver. This profile advertises
 `bcdUVC 0x0100` and uses a 26-byte probe and commit. The earlier runs
@@ -41,8 +43,10 @@ The reader records the hashes of the package, camera, bases and prior
 rig inputs in each result.
 
 Use `python -I -B src/qa/avstream_camera_read.py --help` for the reader's
-arguments. The queue wrapper passes the job's QMP port. The simulator
-uses the next port. The jobs use the local machine because the matching
+arguments. The queue wrapper passes the job's base port. Install and
+capture use it for QMP. The unplug guest uses the base plus two, and
+each simulator uses the port after its guest's QMP port. The jobs use
+the local machine because the matching
 bases, prior rig and test input are available there and this run uses no
 remote staging. `--prepare` creates and checks the floppy inputs without
 booting a guest.
@@ -157,13 +161,53 @@ set a minimum header size, and the host returns `STATUS_INVALID_BUFFER_SIZE`
 for a shorter header. This is consistent with Win32 error 1784. The log
 lacks the underlying NT status and the pin's minimum header size.
 
-The next job submits the 112-byte video header, including the 64-byte
+The next job submitted the 112-byte video header, including the 64-byte
 extension described by the XP DDK's `inc/wxp/ksmedia.h`. The synthetic
 client still uses the base header. The host fixture checks refusal of a
 short header and completion with both an extended header and a frame.
 The tracing host logs the requested and required header sizes so a
 recurring rejection can be located, and records queuing, pin processing
 and final status for accepted requests.
+
+## NT 4.0 capture and lifecycle with extended video headers
+
+In the single QEMU reading `avs-55-nt40-5`, XP `usbvideo.sys` ran under
+WDMHOST and its AVStream layer with the simulated UVC 1.0 camera. The
+guest debug console logged `host: WINUSB client interface version 4, register -> 0`,
+`host: node 0 usbvideo start device -> 0`, and
+`host: interface \DosDevices\WDMIF1 enabled (0)`. It logged capture
+requests with `header bytes 112 pin minimum 112`.
+
+`CAPTURE.TXT` ended with `AVSTEST: PASS 8 of 8 frames`. All eight frames
+were 160 x 120 YUY2 with 38400 bytes each. Checksums changed across all
+seven consecutive frame pairs. The client printed no valid presentation
+timestamps. `CYCLE.TXT` passed cancellation on issuing thread exit,
+STOP with another thread's read pending, a read after restart, and
+close from another thread. The logs recorded no bridge frame-time
+observations or v4 isochronous refusals.
+
+The overall job exited 1. `UNPLUG.TXT` ended with:
+
+```text
+setting state 1
+FAIL set state 1 error 1450
+closing capture pin
+AVSTEST: FAIL unplug
+```
+
+The ACQUIRE request failed before AVSTEST could queue the read or write
+the marker. The session recorded no QMP unplug. The simulator recorded
+the first two streams stopping with `"why": "stop_iso_stream"`. The third
+stream began at lifecycle restart and ran until the simulator disconnected
+at guest shutdown. The logs establish the order of events. They leave
+the internal cause of the ACQUIRE failure unconfirmed.
+
+The retry runs capture and lifecycle in one guest and pending-read
+removal in a fresh guest overlay with a fresh camera model. This isolates
+the unplug test from the streaming state left by the earlier pending-close
+check. The removal witness matches the capture link, USB device and host
+node within the unplug guest. The same-boot ACQUIRE failure after
+pending close remains unresolved. The jobs are `avs-55-nt40-6` and `avs-55-nt351-3`.
 
 ## Evidence in each run folder
 
@@ -183,15 +227,16 @@ and final status for accepted requests.
 - `nt/floppy/CYCLE.TXT` must show `PASS cancel on issuing thread exit`,
   `PASS STOP with another thread's read pending`, `PASS read after restart`,
   and `PASS close from another thread`.
-- `nt/session.log` records the pending-read marker and QMP `device_del`
+- `unplug/session.log` records the pending-read marker and QMP `device_del`
   for the simulated camera. AVSTEST creates the marker after verifying
-  that a read remains pending in ACQUIRE. `nt/floppy/UNPLUG.TXT` must show
+  that a read remains pending in ACQUIRE. `unplug/floppy/UNPLUG.TXT` must show
   `PASS pending read cancelled on removal: status c0000120 bytes 0` and
   `AVSTEST: PASS unplug`. The host log must show the same USB device depart,
   the capture link disabled and surprise and final removal of the same node.
+  `unplug-uvcsim.jsonl` records the simulated camera events for this leg.
 
-When the camera stage fails, the guest batch ends the leg at the failed
-stage. Record any actual v4 refusal from `nt/debugcon.log` and
+A guest batch ends its leg at the failed stage. Record any actual v4
+refusal from `nt/debugcon.log` or `unplug/debugcon.log` and
 `v4_iso_refusals` in `result.json`. A frame-time query or an early refusal
 can be followed by successful capture if the driver falls back. Compare
 the guest and simulator traces before attributing a failure to the bridge.
