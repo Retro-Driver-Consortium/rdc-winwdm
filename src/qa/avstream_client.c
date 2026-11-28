@@ -7,11 +7,13 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <windows.h>
+#include <setupapi.h>
 #include <stddef.h>
 #include "wkrt.h"
 #include "avstream_pattern.h"
 #include "gate_video_client.h"
 
+#define NATIVE_CAMERA_ID "USB\\VID_046D&PID_094C"
 #define HOST_KEY "System\\CurrentControlSet\\Services\\WDMHOST\\Interfaces"
 #define IOCTL_KS_PROPERTY CTL_CODE(0x2f, 0, METHOD_NEITHER, FILE_ANY_ACCESS)
 #define IOCTL_KS_READ_STREAM CTL_CODE(0x2f, 5, METHOD_NEITHER, FILE_READ_ACCESS)
@@ -74,6 +76,8 @@ typedef struct { ULONG Count, Flags, Compression[3], Weight; FRAMING_ITEM Item[1
 typedef struct { USHORT Length, MaximumLength; PWSTR Buffer; } NT_STRING;
 typedef struct { ULONG Length; HANDLE Root; NT_STRING *Name; ULONG Attributes; void *Security, *Qos; } NT_ATTRIBUTES;
 typedef struct { LONG Status; ULONG Information; } NT_IO_STATUS;
+/* XP DDK inc/crt/ks.h, user-mode KsCreatePin. */
+typedef DWORD (WINAPI *KS_CREATE_PIN)(HANDLE, PIN_CONNECT *, ACCESS_MASK, PHANDLE);
 typedef LONG (WINAPI *NT_CREATE_FILE)(PHANDLE, ACCESS_MASK, NT_ATTRIBUTES *, NT_IO_STATUS *,
                                       PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, void *, ULONG);
 
@@ -102,11 +106,12 @@ typedef union { LONGLONG Align; BYTE Bytes[CONTROL_BYTES]; } CONTROL_BUFFER;
 typedef struct {
     const char *Driver, *Path, *Output;
     ULONG Frames, Pin, Range;
-    BOOL Synthetic, Lifecycle, ExitActive;
+    BOOL Synthetic, Lifecycle, ExitActive, Native;
 } OPTIONS;
 typedef struct {
     HANDLE Filter, Pin;
     NT_CREATE_FILE CreateFile;
+    KS_CREATE_PIN CreatePin;
     DWORD NextInterface;
     char VideoPath[WK_GATE_NAME_CHARS];
 } CAPTURE;
@@ -141,6 +146,85 @@ static BOOL regValue(HKEY key, const char *name, DWORD type, void *data, DWORD s
         gotType == type && (type == REG_SZ ? got > 0 && ((char *)data)[got - 1] == 0 : got == size);
 }
 
+/* Use SetupAPI only on the native test path. NT 3.x and 4.0 can
+ * continue to run the client with the hosted interface registry. */
+static BOOL nativePath(DWORD *next, char *path, size_t capacity)
+{
+    HMODULE api = LoadLibraryA("SETUPAPI.DLL");
+    HDEVINFO (WINAPI *get)(const GUID *, PCSTR, HWND, DWORD);
+    BOOL (WINAPI *enumerate)(HDEVINFO, PSP_DEVINFO_DATA, const GUID *, DWORD, PSP_DEVICE_INTERFACE_DATA);
+    BOOL (WINAPI *detail)(HDEVINFO, PSP_DEVICE_INTERFACE_DATA, PSP_DEVICE_INTERFACE_DETAIL_DATA_A,
+                          DWORD, PDWORD, PSP_DEVINFO_DATA);
+    BOOL (WINAPI *instance)(HDEVINFO, PSP_DEVINFO_DATA, PSTR, DWORD, PDWORD);
+    BOOL (WINAPI *destroy)(HDEVINFO);
+    HDEVINFO list;
+    SP_DEVICE_INTERFACE_DATA iface;
+    SP_DEVINFO_DATA device;
+    union { DWORD Align; BYTE Bytes[1024]; } buffer;
+    SP_DEVICE_INTERFACE_DETAIL_DATA_A *data = (SP_DEVICE_INTERFACE_DETAIL_DATA_A *)buffer.Bytes;
+    char id[MAX_PATH];
+    BOOL found = FALSE;
+    size_t prefix = sizeof(NATIVE_CAMERA_ID) - 1;
+
+    if (!api) {
+        printf("FAIL load SetupAPI error %lu\n", GetLastError());
+        return FALSE;
+    }
+    get = (void *)GetProcAddress(api, "SetupDiGetClassDevsA");
+    enumerate = (void *)GetProcAddress(api, "SetupDiEnumDeviceInterfaces");
+    if (!enumerate) enumerate = (void *)GetProcAddress(api, "SetupDiEnumInterfaceDevice");
+    detail = (void *)GetProcAddress(api, "SetupDiGetDeviceInterfaceDetailA");
+    if (!detail) detail = (void *)GetProcAddress(api, "SetupDiGetInterfaceDeviceDetailA");
+    instance = (void *)GetProcAddress(api, "SetupDiGetDeviceInstanceIdA");
+    destroy = (void *)GetProcAddress(api, "SetupDiDestroyDeviceInfoList");
+    if (!get || !enumerate || !detail || !instance || !destroy) {
+        printf("FAIL native SetupAPI interface functions unavailable\n");
+        goto done;
+    }
+    list = get(&captureCategory, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    if (list == INVALID_HANDLE_VALUE) {
+        printf("FAIL query native capture interfaces error %lu\n", GetLastError());
+        goto done;
+    }
+    iface.cbSize = sizeof(iface);
+    while (enumerate(list, NULL, &captureCategory, *next, &iface)) {
+        ++*next;
+        device.cbSize = sizeof(device);
+        data->cbSize = sizeof(*data);
+        if (!detail(list, &iface, data, sizeof(buffer), NULL, &device) ||
+            !instance(list, &device, id, sizeof(id), NULL)) {
+            printf("FAIL query native capture interface detail error %lu\n", GetLastError());
+            continue;
+        }
+        if (strnicmp(id, NATIVE_CAMERA_ID, prefix) || (id[prefix] != '\\' && id[prefix] != '&'))
+            continue;
+        if (strlen(data->DevicePath) >= capacity) continue;
+        strcpy(path, data->DevicePath);
+        printf("native capture devnode %s path %s\n", id, path);
+        found = TRUE;
+        break;
+    }
+    destroy(list);
+done:
+    FreeLibrary(api);
+    return found;
+}
+
+static int stageInf(const char *path)
+{
+    HMODULE api = LoadLibraryA("SETUPAPI.DLL");
+    BOOL (WINAPI *copy)(PCSTR, PCSTR, DWORD, DWORD, PSTR, DWORD, PDWORD, PSTR *);
+    DWORD error = ERROR_PROC_NOT_FOUND;
+    if (api) {
+        copy = (void *)GetProcAddress(api, "SetupCopyOEMInfA");
+        if (copy)
+            error = copy(path, NULL, SPOST_PATH, 0, NULL, 0, NULL, NULL) ? 0 : GetLastError();
+        FreeLibrary(api);
+    }
+    printf("native camera INF stage error %lu\n", error);
+    return error != 0;
+}
+
 static BOOL ntOpen(CAPTURE *capture, const OPTIONS *options)
 {
     HKEY list, entry;
@@ -150,10 +234,27 @@ static BOOL ntOpen(CAPTURE *capture, const OPTIONS *options)
     char key[64], path[MAX_PATH], driver[64];
     const char *selected = options->Path;
 
+    if (GetVersion() & 0x80000000UL) {
+        /* Keep KSUSER loaded through process exit for later pin opens. */
+        HMODULE ks = GetModuleHandleA("KSUSER.DLL");
+        if (!ks) ks = LoadLibraryA("KSUSER.DLL");
+        if (ks) capture->CreatePin = (KS_CREATE_PIN)GetProcAddress(ks, "KsCreatePin");
+        if (!capture->CreatePin) {
+            printf("FAIL native KSUSER KsCreatePin unavailable\n");
+            return FALSE;
+        }
+    }
     if (ntdll) capture->CreateFile = (NT_CREATE_FILE)GetProcAddress(ntdll, "NtCreateFile");
-    if (!capture->CreateFile) {
+    if (!capture->CreateFile && !capture->CreatePin) {
         printf("FAIL NtCreateFile unavailable\n");
         return FALSE;
+    }
+    if (options->Native) {
+        if (!nativePath(&capture->NextInterface, path, sizeof(path))) {
+            printf("no more matching native camera capture interfaces\n");
+            return FALSE;
+        }
+        selected = path;
     }
     if (!selected) {
         if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, HOST_KEY, 0, KEY_READ, &list)) {
@@ -212,6 +313,18 @@ static BOOL ntConnect(CAPTURE *capture, ULONG id, const DATA_FORMAT *selected)
     memcpy(name, pinName, prefix);
     memcpy((BYTE *)name + prefix, &connect, sizeof(connect));
     memcpy((BYTE *)name + prefix + sizeof(connect), selected, selected->FormatSize);
+    if (capture->CreatePin) {
+        static union { LONGLONG Align; BYTE Bytes[sizeof(PIN_CONNECT) + CONTROL_BYTES]; } request;
+        DWORD error;
+        memcpy(request.Bytes, &connect, sizeof(connect));
+        memcpy(request.Bytes + sizeof(connect), selected, selected->FormatSize);
+        error = capture->CreatePin(capture->Filter, (PIN_CONNECT *)request.Bytes,
+                                   GENERIC_READ | GENERIC_WRITE, &capture->Pin);
+        if (!error) return TRUE;
+        printf("FAIL open native pin %lu error %lu\n", id, error);
+        capture->Pin = NULL;
+        return FALSE;
+    }
     u.Length = u.MaximumLength = (USHORT)(prefix + sizeof(connect) + ((selected->FormatSize + 1) & ~1UL));
     if (selected->FormatSize & 1) ((BYTE *)name)[u.Length - 1] = 0;
     u.Buffer = name;
@@ -939,7 +1052,8 @@ static BOOL arguments(OPTIONS *options, int argc, char **argv)
     int i;
     for (i = 1; i < argc; ++i) {
         arg = argv[i];
-        if (!stricmp(arg, "/synthetic")) options->Synthetic = TRUE;
+        if (!stricmp(arg, "/native")) options->Native = TRUE;
+        else if (!stricmp(arg, "/synthetic")) options->Synthetic = TRUE;
         else if (!stricmp(arg, "/lifecycle")) options->Lifecycle = TRUE;
         else if (!stricmp(arg, "/exit-active")) options->ExitActive = TRUE;
         else {
@@ -957,6 +1071,7 @@ static BOOL arguments(OPTIONS *options, int argc, char **argv)
         }
     }
     return !(options->Driver && options->Path) &&
+        !(options->Native && (options->Driver || options->Path)) &&
         !(options->ExitActive && (options->Lifecycle || options->Output));
 }
 
@@ -966,21 +1081,26 @@ int main(int argc, char **argv)
     const TRANSPORT *transport;
     ULONG frames = 0;
     BOOL ok;
+    if (argc == 3 && !stricmp(argv[1], "/stage-inf")) return stageInf(argv[2]);
     memset(&options, 0, sizeof(options));
     options.Frames = 8;
     options.Pin = options.Range = ~0UL;
     if (!arguments(&options, argc, argv)) {
-        printf("Usage: AVSTEST [/driver NAME | /path LINK] [/pin N] [/format N] [/frames N]\n"
+        printf("Usage: AVSTEST [/driver NAME | /path LINK | /native] [/pin N] [/format N] [/frames N]\n"
                "               [/out FILE] [/synthetic] [/lifecycle | /exit-active]\n");
         return 2;
     }
     {
         DWORD version = GetVersion();
         transport = (version & 0x8000ffffUL) == 0x80000004UL ? &win95Transport : &ntTransport;
-        if ((version & 0x80000000UL) && !transport->Gateway) {
+        if ((version & 0x80000000UL) && !transport->Gateway && !options.Native && !options.Path) {
             printf("AVSTEST: FAIL native Win9x capture transport unavailable\n");
             return 1;
         }
+    }
+    if (transport->Gateway && options.Native) {
+        printf("AVSTEST: /native requires Windows 98, Me or NT-based native WDM\n");
+        return 2;
     }
     if (transport->Gateway && !WkVideoProbe()) {
         printf("AVSTEST: FAIL WDMKIT video transport unavailable\n");

@@ -1,5 +1,5 @@
 # AVSTEST.EXE, the raw KS capture test client for design record 0050.
-# NtCreateFile is resolved at run time.
+# NtCreateFile and the native SetupAPI and KSUSER calls are resolved at run time.
 
 advapi32.dll!RegCloseKey
 advapi32.dll!RegEnumKeyA
@@ -12,6 +12,7 @@ kernel32.dll!CreateThread
 kernel32.dll!DeviceIoControl
 kernel32.dll!EnterCriticalSection
 kernel32.dll!ExitProcess
+kernel32.dll!FreeLibrary
 kernel32.dll!GetCommandLineA
 kernel32.dll!GetLastError
 kernel32.dll!GetModuleHandleA
@@ -21,6 +22,7 @@ kernel32.dll!GetStdHandle
 kernel32.dll!GetVersion
 kernel32.dll!InitializeCriticalSection
 kernel32.dll!LeaveCriticalSection
+kernel32.dll!LoadLibraryA
 kernel32.dll!ReadFile
 kernel32.dll!SetEvent
 kernel32.dll!SetFilePointer
