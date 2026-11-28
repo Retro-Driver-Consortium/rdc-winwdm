@@ -521,6 +521,24 @@ loadable VxD reported error 2 on both the relative and full device
 paths. Neither desktop launch reached the probe, so the live
 registration return remains unread.
 
+In a separate adapter run, the Network control panel reached Have Disk
+and reported completion of adapter selection. After restart with
+QEMU's USB Ethernet device attached, the guest reached the desktop.
+Both boots had empty debug logs, and the second boot had an empty
+serial log. The harness exited 3.
+
+Two further single QEMU readings used the slower emulated clock
+and a minimal miniport that calls `NdisMRegisterMiniport` with
+major 5 and minor 0. In the desktop reading, the probe VxD's
+descriptor included the Win9x version and extended fields. Both
+relative and absolute device opens returned Win32 error 2, and the
+debug log was empty. In the static reading, the probe VxD was listed
+in `SYSTEM.INI`, logged early initialization if reached, and was
+set to call the native loader after Kernel32 initialization. The
+last screen was black with a cursor, and the debug log contained
+neither an initialization marker nor a registration result. Both
+harness runs exited 3. The live major-5 registration remains open.
+
 An offline inspection used the First Edition `NDIS.VXD` identified
 by its SHA-256 in [the catalog record](ndis-51-catalogs.md). Its
 `NDIS.SYS` table passes 261 name pointers to the PE loader. Using
