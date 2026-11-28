@@ -23,7 +23,7 @@
 # and registers export tables (option WK_PELDR_PROBE; test builds only),
 # and the two test images it loads, WKPRBSYS.SYS and WKPRBIMP.SYS
 # (qa/pldrprobe_img.c, the tests group).
-MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/WKPRBSYS.SYS build/WKPRBIMP.SYS     build/WKLOADT.SYS build/WKGATE.SYS build/WKEDUPNP.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
+MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/WKPRBSYS.SYS build/WKPRBIMP.SYS     build/WKLOADT.SYS build/WKGATE.SYS build/WKSTRML.SYS build/WKEDUPNP.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
 # The APM and shutdown reading of design record 0038.
 MSVC_IMAGES += build/cmtrace/WINWDM.386 build/WKCMPOW.SYS
 fsdiag: build/fsdiag/WINWDM.386
@@ -78,9 +78,13 @@ build/edu_pnp_test: qa/edu_pnp_test.c qa/edu_pnp_core.c qa/edu_pnp_core.h qa/vmm
 # The gateway for Win32 programs (docs/design/0029-vmm-win32-gateway.md,
 # section 5): its release build and its WK_KIT_LOAD build.
 VMM_GATE_SOURCES = qa/vmm_gate_test.c kernel/vxd_gate.c kernel/vxd_file.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c
-build/vmm_gate_test: $(VMM_GATE_SOURCES) kernel/vxd_host.h include/wk_gate.h include/protocol.h qa/vmm_gate_host/ntddk.h qa/vmm_file_host/ntddk.h | build
+VMM_GATE_HEADERS = kernel/vxd_gate_video.inc qa/vmm_gate_video_test.inc qa/vmm_gate_host/ks.h qa/vmm_gate_host/ksmedia.h
+VMM2_TESTS += build/vmm_gate_video_test
+build/vmm_gate_video_test: $(VMM_GATE_SOURCES) $(VMM_GATE_HEADERS) qa/stream_pin_property.h qa/stream_pattern.h kernel/vxd_host.h include/wk_gate.h include/protocol.h qa/vmm_gate_host/ntddk.h qa/vmm_file_host/ntddk.h | build
+	$(VMM2_HOST_CC) -DWK_GATE_VIDEO_TEST -Iqa/vmm_gate_host $(filter %.c,$^) -o $@
+build/vmm_gate_test: $(VMM_GATE_SOURCES) $(VMM_GATE_HEADERS) kernel/vxd_host.h include/wk_gate.h include/protocol.h qa/vmm_gate_host/ntddk.h qa/vmm_file_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_gate_host $(filter %.c,$^) -o $@
-build/vmm_gate_load_test: $(VMM_GATE_SOURCES) kernel/vxd_host.h include/wk_gate.h include/protocol.h qa/vmm_gate_host/ntddk.h qa/vmm_file_host/ntddk.h | build
+build/vmm_gate_load_test: $(VMM_GATE_SOURCES) $(VMM_GATE_HEADERS) kernel/vxd_host.h include/wk_gate.h include/protocol.h qa/vmm_gate_host/ntddk.h qa/vmm_file_host/ntddk.h | build
 	$(VMM2_HOST_CC) -DWK_KIT_LOAD -Iqa/vmm_gate_host $(filter %.c,$^) -o $@
 # Files for hosted drivers (docs/design/0008-vmm-file-services.md, section 5).
 build/vmm_file_test: qa/vmm_file_test.c kernel/vxd_file.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_file_host/ntddk.h | build
@@ -110,7 +114,7 @@ build/vmm_seh_test: qa/vmm_seh_test.c kernel/vxd_seh.c kernel/vxd_seh.h | build
 build/vmm_modlib_test: qa/vmm_modlib_test.c kernel/vxd_modlib.h | build
 	$(VMM2_HOST_CC) $(filter %.c,$^) -o $@
 
-build/vmm_file_test build/vmm_gate_test build/vmm_gate_load_test: kernel/wdmfile.h
+build/vmm_file_test build/vmm_gate_test build/vmm_gate_load_test build/vmm_gate_video_test: kernel/wdmfile.h
 # One shutdown deadline and identified runtime fields (record 0040, steps 8, 10).
 CHECK_TESTS += build/wdm_shutdown_test
 CHECK_SELFTESTS += qa/vmm_entry_test.py

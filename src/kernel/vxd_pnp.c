@@ -3014,12 +3014,12 @@ static VOID NTAPI ioRequestDeviceEject(PDEVICE_OBJECT pdo) { (void)pdo; }
 /* An enabled interface whose link without its \??\ is name: found by its
  * own entry, so that its PDO and reference string come from what the
  * driver registered, not from the name's spelling (section 3.2). */
-NTSTATUS WkPnpGateResolve(PCSTR name, PDEVICE_OBJECT *pdo, PCSTR *reference)
+NTSTATUS WkPnpGateResolve(PCSTR name, const VOID *category, PDEVICE_OBJECT *pdo, PCSTR *reference)
 {
     WK_INTERFACE *entry;
     for (entry = interfaces; entry; entry = entry->Next) {
         ULONG chars = entry->Link.Length / sizeof(WCHAR), i;
-        if (!entry->Enabled || !entry->Pdo || chars < 4) continue;
+        if (!entry->Enabled || !entry->Pdo || chars < 4 || (category && !sameGuid(&entry->Class, category))) continue;
         for (i = 0; i + 4 < chars; ++i) {
             WCHAR w = entry->Link.Buffer[i + 4];
             if (!name[i] || w >= 0x80 || lower(name[i]) != lower((char)w)) break;

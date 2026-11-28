@@ -1144,6 +1144,26 @@ NTSTATUS WkFileOpenDevice(PDEVICE_OBJECT device, PCUNICODE_STRING fileName, ULON
     return status;
 }
 
+/* A record 0053 file uses UserMode, including teardown, and has no
+ * synchronous option. The relative file holds the parent until CLOSE. */
+NTSTATUS WkFileOpenVideo(PDEVICE_OBJECT device, PFILE_OBJECT parent, PCUNICODE_STRING name,
+    ULONG access, VOID (*closed)(PVOID), PVOID context, PFILE_OBJECT *result)
+{
+    static const UNICODE_STRING none = { 0, 0, NULL };
+    WK_FILE *file;
+    ULONG_PTR information;
+    NTSTATUS status;
+    if (!mayWait()) return STATUS_INVALID_DEVICE_STATE;
+    status = openHostedFile(device, (WK_FILE *)parent, name ? name : &none, access | SYNCHRONIZE, 0,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, 0, NULL, UserMode, &information, &file);
+    if (!NT_SUCCESS(status)) return status;
+    file->Closed = closed;
+    file->ClosedContext = context;
+    file->Mode = UserMode;
+    *result = &file->File;
+    return status;
+}
+
 NTSTATUS WkFileOpenPin(PFILE_OBJECT filter, PCUNICODE_STRING name, PFILE_OBJECT *pin)
 {
     WK_FILE *related = (WK_FILE *)filter, *opened = NULL;

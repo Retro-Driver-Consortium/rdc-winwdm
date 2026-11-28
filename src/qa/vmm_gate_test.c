@@ -24,6 +24,10 @@ PVOID WkLoaderLookup(const char *module, const char *name) { (void)module; (void
 #include "vxd_vmm.h"
 #include "protocol.h"
 #include "wk_gate.h"
+#ifdef WK_GATE_VIDEO_TEST
+#include <ks.h>
+#include <ksmedia.h>
+#endif
 
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -118,7 +122,7 @@ VOID NTAPI WvMmBuildMdlForNonPagedPool(PMDL mdl) { mdl->MappedSystemVa = mdl->St
 #define R_WRITE   2
 #define R_SYSTEM  4
 typedef struct { ULONG_PTR Start, Bytes; int Flags; } RANGE;
-static RANGE ranges[16];
+static RANGE ranges[64];
 static int locks, rangeChecks;
 /* Run once at the next range check: another thread of the program while
  * the caller's page lock blocks. */
@@ -127,7 +131,7 @@ static int lockHookAfter;               /* 0: the next check; n: the n-th from n
 static void layOut(const void *p, size_t n, int flags)
 {
     int i;
-    for (i = 0; i < 16; ++i)
+    for (i = 0; i < 64; ++i)
         if (!ranges[i].Bytes || ranges[i].Start == (ULONG_PTR)p) {
             ranges[i].Start = (ULONG_PTR)p;
             ranges[i].Bytes = n;
@@ -147,7 +151,7 @@ BOOLEAN WkPlatCallerLock(ULONG_PTR address, ULONG bytes, BOOLEAN write)
     }
     if (!bytes) return TRUE;
     if (address + bytes < address) return FALSE;
-    for (i = 0; i < 16; ++i) {
+    for (i = 0; i < 64; ++i) {
         RANGE *r = &ranges[i];
         if (r->Bytes && address >= r->Start && address + bytes <= r->Start + r->Bytes) {
             if (!(r->Flags & R_PRESENT) || (r->Flags & R_SYSTEM) || (write && !(r->Flags & R_WRITE))) return FALSE;
@@ -201,8 +205,9 @@ VOID WkPlatSemaphoreWait(ULONG s)
 static PDEVICE_OBJECT deviceA;
 static const char *ifaceName = "WDMIF#{3ABF6F2D-71C4-462A-8A92-1E6861E6AF27}#001\\pinref";
 static int ifaceEnabled = 1;
-NTSTATUS WkPnpGateResolve(PCSTR name, PDEVICE_OBJECT *pdo, PCSTR *reference)
+NTSTATUS WkPnpGateResolve(PCSTR name, const VOID *category, PDEVICE_OBJECT *pdo, PCSTR *reference)
 {
+    (void)category;
     if (!ifaceEnabled || strcasecmp(name, ifaceName)) return STATUS_OBJECT_NAME_NOT_FOUND;
     WkObjectReference(deviceA);
     *pdo = deviceA;
@@ -275,6 +280,14 @@ static void unhold(PIRP irp)
     for (i = 0; i < heldCount; ++i)
         if (held[i] == irp) { held[i] = held[--heldCount]; return; }
 }
+#ifdef WK_GATE_VIDEO_TEST
+static ULONG videoMode, videoSampleSize = 614400;
+static ULONG videoProperties, videoDispatches;
+static BOOLEAN videoCleanupHolds;
+static VOID videoModelComplete(PIRP irp, NTSTATUS status, ULONG invalid);
+static void videoDispatchClose(void);
+#endif
+
 static void finish(PIRP irp, NTSTATUS status, ULONG_PTR information)
 {
     irp->IoStatus.Status = status;
@@ -327,6 +340,9 @@ static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT device, PIRP irp)
         ++cleanups;
         seenCleanupMode = irp->RequestorMode;
         /* What the file still holds is cancelled, as NT drivers do. */
+#ifdef WK_GATE_VIDEO_TEST
+        if (!videoCleanupHolds)
+#endif
         for (i = heldCount; i-- > 0;)
             if (IoGetCurrentIrpStackLocation(held[i])->FileObject == s->FileObject) completeHeld((int)i, STATUS_CANCELLED, 0);
         finish(irp, STATUS_SUCCESS, 0);
@@ -359,6 +375,41 @@ static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT device, PIRP irp)
         return STATUS_SUCCESS;
     }
     switch (seenCode) {
+#ifdef WK_GATE_VIDEO_TEST
+    case IOCTL_KS_PROPERTY: {
+        KSPROPERTY *property = seenType3;
+        ++videoProperties;
+        CHECK(seenMode == KernelMode && !seenSystem && !seenMdl && property && !((ULONG_PTR)property & 7));
+        if (property->Flags == KSPROPERTY_TYPE_SET) {
+            CHECK(in == sizeof(*property) && out == sizeof(ULONG) && *(ULONG *)seenUserBuffer == KSSTATE_RUN);
+            *(ULONG *)seenUserBuffer = 0x55555555; /* nothing copied back even if the driver writes */
+        } else if (out >= sizeof(ULONG)) {
+            CHECK(*(ULONG *)seenUserBuffer == 0);
+            *(ULONG *)seenUserBuffer = 0x13572468;
+        } else {
+            if (!out) CHECK(!seenUserBuffer);
+            finish(irp, STATUS_BUFFER_OVERFLOW, sizeof(ULONG));
+            return STATUS_BUFFER_OVERFLOW;
+        }
+        finish(irp, STATUS_SUCCESS, sizeof(ULONG));
+        return STATUS_SUCCESS;
+    }
+    case IOCTL_KS_READ_STREAM: {
+        KSSTREAM_HEADER *h = seenUserBuffer;
+        ++videoDispatches;
+        CHECK(seenMode == KernelMode && !seenSystem && !seenType3 && !seenMdl && !in &&
+              h && h->Data && h->PresentationTime.Numerator == 1 && h->PresentationTime.Denominator == 1);
+        if (videoMode == 0) {
+            videoModelComplete(irp, STATUS_SUCCESS, 0);
+            return STATUS_SUCCESS;
+        }
+        held[heldCount++] = irp;
+        IoMarkIrpPending(irp);
+        if (videoMode == 1 || videoMode == 3) IoSetCancelRoutine(irp, cancelHeld);
+        if (videoMode == 3) videoDispatchClose();
+        return STATUS_PENDING;
+    }
+#endif
     case C_ECHO:
     case C_READ:
     case C_WRITE: {
@@ -535,6 +586,10 @@ static void counted(UNICODE_STRING *s, const char *text, WCHAR *buffer)
 }
 
 typedef NTSTATUS (NTAPI *CREATE_LINK)(PUNICODE_STRING, PUNICODE_STRING);
+
+#ifdef WK_GATE_VIDEO_TEST
+#include "vmm_gate_video_test.inc"
+#endif
 
 int main(void)
 {
@@ -908,6 +963,26 @@ int main(void)
         strcpy((char *)list, "ROOT\\SYSTEM\\0000");
         CHECK(gate(WK_GATE_REMOVE, 0x99, list, (ULONG)strlen((char *)list) + 1, &configRet, 4) == 2 && removeCalls == 3);
     }
+
+#ifdef WK_GATE_VIDEO_TEST
+    testVideo();
+#else
+    {
+        static const ULONG codes[] = {
+            WK_GATE_VIDEO_VERSION, WK_GATE_VIDEO_OPEN_FILTER, WK_GATE_VIDEO_OPEN_PIN,
+            WK_GATE_VIDEO_PROPERTY, WK_GATE_VIDEO_SUBMIT, WK_GATE_VIDEO_WAIT,
+            WK_GATE_VIDEO_DRAIN, WK_GATE_VIDEO_CANCEL, WK_GATE_VIDEO_RELEASE
+        };
+        WK_GATE_VIDEO_INFO reply;
+        ULONG i;
+        memset(&reply, 0xa5, sizeof(reply));
+        layOut(&reply, sizeof(reply), R_PRESENT | R_WRITE);
+        for (i = 0; i < sizeof(codes) / sizeof(codes[0]); ++i) {
+            CHECK(gate(codes[i], 1, NULL, 0, &reply, sizeof(reply)) == 50 && !lastReturned);
+        }
+        CHECK(reply.Version == 0xa5a5a5a5U);
+    }
+#endif
 
     /* 64 slots: the 65th refused; a slot whose file the driver still holds
      * stays counted after its close until its CLOSE. */

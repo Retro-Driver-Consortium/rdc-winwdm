@@ -408,7 +408,7 @@ class Build:
 
     # src/mk/nt.mk's HOST_SOURCES and HOST_REUSED.
     HOST_SOURCES = ['hmain', 'hmsihlpr', 'hlog', 'hload', 'hexport', 'hdriver', 'hkernel', 'hkernel2', 'hkernel3', 'hbus',
-                    'htree', 'hrundown', 'hpnp', 'hdma', 'hwdm', 'hio120', 'hreg', 'hfile', 'husb', 'husb_urb', 'hksusb', 'hport',
+                    'htree', 'hrundown', 'hpnp', 'hpnp_pdo', 'hdma', 'hwdm', 'hio120', 'hreg', 'hfile', 'husb', 'husb_urb', 'hksusb', 'hport',
                     'pcadapter', 'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert', 'hstrlockc']
     HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',
                    'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl', 'wdmsd', 'wdmcpu', 'csq', 'irp']
@@ -545,6 +545,7 @@ class Build:
         # and off, and its kernel client (design record 0033, section 8, step 6).
         o['WKSTRM'] = [d('wkstrm', 'qa/stream_mini.c')]
         o['WKSTRMU'] = [d('wkstrmu', 'qa/stream_mini.c', '-DWK_STRM_UNSYNC')]
+        o['WKSTRML'] = [d('wkstrml', 'qa/stream_mini.c', '-DWK_STRM_LARGE')]
         o['WKSTRMC'] = [d('wkstrmc', 'qa/stream_kclient.c')]
         # The test images of the probe of design record 0039, step 0
         # (qa/pldrprobe.c loads them with VXDLDR's PE loader).
@@ -605,6 +606,7 @@ class Build:
             # as STREAM.SYS exports them.
             ('WKSTRM', [ks_memory], lib('stream.lib', 'ntoskrnl.lib', 'hal.lib')),
             ('WKSTRMU', [ks_memory], lib('stream.lib', 'ntoskrnl.lib', 'hal.lib')),
+            ('WKSTRML', [ks_memory], lib('stream.lib', 'ntoskrnl.lib', 'hal.lib')),
             ('WKSTRMC', [ks_memory], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKPRBSYS', prbsys, []), ('WKPRBIMP', prbimp, []),
         ]
@@ -1247,8 +1249,10 @@ class Build:
                    for part in ('pnp', 'plat')]
         # WK_IOCTL_LOAD only in the test image kitload/WINWDM.386 (design
         # record 0029, section 8: test builds only; src/mk/v95.mk, kitload).
-        kit = [self.cc(os.path.join('kitload', n), s, vmm('-DWK_KIT_LOAD'))
-               for n, s in (('vxd_loader', 'kernel/vxd_loader.c'), ('vxd2_gate', 'kernel/vxd_gate.c'))]
+        kit = [self.cc('kitload/vxd_loader', 'kernel/vxd_loader.c', vmm('-DWK_KIT_LOAD'))]
+        # Record 0053's capability is test-only until the guest ownership readings pass.
+        kit.append(self.cc(os.path.join('kitload', 'vxd2_gate'), 'kernel/vxd_gate.c',
+                           vmm('-DWK_KIT_LOAD', '-DWK_GATE_VIDEO_TEST')))
         # The probe of design record 0039, step 0, only in the probe image
         # pldrprobe/WINWDM.386 (src/mk/v95.mk, pldrprobe).
         probe = self.cc(os.path.join('pldrprobe', 'pldrprobe'), 'qa/pldrprobe.c', drv())

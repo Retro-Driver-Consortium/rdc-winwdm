@@ -1282,12 +1282,12 @@ static void gatewayCalls(void)
           needed == (ULONG)((l1.Length / 2 - 4 + 1) + (l2.Length / 2 - 4 + 1) + 1));
     /* Resolved by its entry, without case; the disabled one not. */
     for (i = 0; name[i]; ++i) if (name[i] >= 'A' && name[i] <= 'Z') name[i] = (char)(name[i] + 32);
-    CHECK(WkPnpGateResolve(name, &found, &reference) == STATUS_SUCCESS && found == pdo && !strcmp(reference, "pin"));
+    CHECK(WkPnpGateResolve(name, NULL, &found, &reference) == STATUS_SUCCESS && found == pdo && !strcmp(reference, "pin"));
     if (found) WkObjectDereference(found);
     for (i = 0; i + 4 < l1.Length / 2u; ++i) name[i] = (char)l1.Buffer[i + 4];
     name[i] = 0;
-    CHECK(WkPnpGateResolve(name, &found, &reference) == STATUS_OBJECT_NAME_NOT_FOUND);
-    CHECK(WkPnpGateResolve("WDMIF#nothing", &found, &reference) == STATUS_OBJECT_NAME_NOT_FOUND);
+    CHECK(WkPnpGateResolve(name, NULL, &found, &reference) == STATUS_OBJECT_NAME_NOT_FOUND);
+    CHECK(WkPnpGateResolve("WDMIF#nothing", NULL, &found, &reference) == STATUS_OBJECT_NAME_NOT_FOUND);
     /* The nodes: the controller with its id, the child with its parent's. */
     n = WkPnpGateNodes(NULL, 0);
     CHECK(n >= 2 && n <= 16 && WkPnpGateNodes(nodes, 16) == n);

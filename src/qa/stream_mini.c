@@ -82,8 +82,14 @@ typedef struct {
     ULONG DataFaults;                   /* the MDL's address not the header's Data */
 } DEVX;
 
+#ifdef WK_STRM_LARGE
+#define FRAME_BYTES WKSP_LARGE_FRAME_BYTES
+#else
+#define FRAME_BYTES WKSP_FRAME_BYTES
+#endif
+
 static KSDATARANGE range = { {
-    sizeof(KSDATARANGE), 0, WKSP_FRAME_BYTES, 0,
+    sizeof(KSDATARANGE), 0, FRAME_BYTES, 0,
     { WKSP_MAJOR_GUID }, { WKSP_SUB_GUID }, { STATIC_KSDATAFORMAT_SPECIFIER_NONE }
 } };
 static PKSDATAFORMAT formats[] = { &range };
@@ -160,7 +166,7 @@ static NTSTATUS fill(DEVX *x, STRX *s, PHW_STREAM_REQUEST_BLOCK srb)
     ULONG i;
     for (i = 0; i < srb->NumberOfBuffers; ++i) {
         PKSSTREAM_HEADER h = &srb->CommandData.DataBufferArray[i];
-        ULONG n = h->FrameExtent < WKSP_FRAME_BYTES ? h->FrameExtent : WKSP_FRAME_BYTES;
+        ULONG n = h->FrameExtent < FRAME_BYTES ? h->FrameExtent : FRAME_BYTES;
         PUCHAR p;
         PVOID mapped;
         h->DataUsed = 0;

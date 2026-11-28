@@ -198,16 +198,20 @@ build/GATETEST.EXE: qa/gate_client.c include/wk_gate.h | build
 	$(W32CC) -i=include -fo=build/gate_client.obj $<
 	$(W32_CON) name $@ option map=build/GATETEST.map file build/gate_client.obj library $(RT32)
 
-# The NT client of STREAM.SYS's guest readings (WKSTRM.SYS, qa/stream_mini.c;
+# The Win32 client of STREAM.SYS's guest readings (WKSTRM.SYS, qa/stream_mini.c;
 # design record 0033, section 8, step 6), and the host test of the frame
 # pattern and sentinels it and the minidriver share (qa/stream_pattern.h).
-build/STRMTEST.EXE: qa/stream_client.c qa/stream_pattern.h | build
-	$(W32CC) -wx -we -fo=build/stream_client.obj $<
-	$(W32_CON) name $@ option map=build/STRMTEST.map file build/stream_client.obj library $(RT32),advapi32
+GATE_VIDEO_CLIENT = qa/gate_video_client.h include/wk_gate.h
+build/gate_video_client.obj: qa/gate_video_client.c $(GATE_VIDEO_CLIENT) | build
+	$(W32CC) -wx -we -fo=$@ $<
 
-build/AVSTEST.EXE: qa/avstream_client.c qa/avstream_pattern.h | build
+build/STRMTEST.EXE: qa/stream_client.c qa/stream_pattern.h qa/stream_pin_property.h $(GATE_VIDEO_CLIENT) build/gate_video_client.obj | build
+	$(W32CC) -wx -we -fo=build/stream_client.obj $<
+	$(W32_CON) name $@ option map=build/STRMTEST.map file build/stream_client.obj,build/gate_video_client.obj library $(RT32),advapi32
+
+build/AVSTEST.EXE: qa/avstream_client.c qa/avstream_pattern.h $(GATE_VIDEO_CLIENT) build/gate_video_client.obj | build
 	$(W32CC) -wx -we -fo=build/avstream_client.obj $<
-	$(W32_CON) name $@ option map=build/AVSTEST.map file build/avstream_client.obj library $(RT32),advapi32
+	$(W32_CON) name $@ option map=build/AVSTEST.map file build/avstream_client.obj,build/gate_video_client.obj library $(RT32),advapi32
 
 # Requests an orderly Windows 95 shutdown for the pending-IRP reading.
 build/CMSHUT.EXE: qa/cm_shutdown.c $(RT32) $(RT_GUI32) | build
