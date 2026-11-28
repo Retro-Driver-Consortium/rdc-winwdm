@@ -255,3 +255,49 @@ kernel group before CONFIGMG. Both level queries later reported
 import were refused with -9 at both probe callbacks. The mark
 was present at `Device_Init` and absent at
 `Kernel32_Initialized`.
+
+### Corrected branch build
+
+The branch VxD SHA-256 was
+`8b2c5f3533f97b871919d06c4c9b0f1d1729342c2212e6f6d2275c9cf4d00d3a`.
+The corrected SYS image SHA-256 was
+`873e5f9f391ea95264bfb404c411c3004024e1200edd211fbf2538151f29a74b`.
+Single supplemented cold starts on each of the three systems
+mapped the library and bound all seven kernel names in the XP
+USBSTOR import-gap group. The probe ran at `Device_Init` order
+`0x16210001`, before CONFIGMG at `0x16400000`. That establishes
+when the supplement's names are available to a boot devnode.
+On each system the mark was set at that probe and absent at
+`Kernel32_Initialized`. Static and lookup queries agreed on 1.00
+on both Windows 98 editions and 1.05 on Me. The six question 502
+names were still refused with -9. The separate remove-lock probe
+bound on First Edition and was refused on Second Edition and Me.
+
+The corrected library does not supply the data import
+`NTOSKRNL.EXE!MmHighestUserAddress` or the class-library import
+`USBD.SYS!USBD_CreateConfigurationRequestEx`. Neither is one of
+the six question 502 holds. The complete USBSTOR image returned
+-9 naming `MmHighestUserAddress` on all three systems. The
+First Edition media USBD image explicitly retained in the PE
+probe accepted `_USBD_CreateConfigurationRequestEx@8` and
+refused the undecorated import. The Second Edition media probe gave the same two results. The Me media USBD image
+accepted the undecorated import in a separate probe.
+
+The ES1370 binary by itself returned -12 at the probe when
+`portcls.sys` was absent from the loader's loaded modules.
+First Edition's `KS.SYS` and `PORTCLS.SYS` from the matching
+media, mapped temporarily from the fixture directory, allowed
+it to map with return 0. Second Edition's installed
+`PORTCLS.SYS` mapped and allowed the same complete PE to map.
+Me's native PortCls image additionally needs
+`drmk.sys!DrmGetContentRights`. On a single Me boot without
+added devices, loading the same-edition `KS.SYS`, `DRMK.SYS`
+and `PORTCLS.SYS` from the fixture let the full XP ES1370
+image map with return 0. These are native class providers
+outside the supplement, and the probe does not run the PE
+entry point. The first First Edition hardware leg discovered
+neither device. A second inspection through SetupAPI enumerated
+23 present devnodes and again found neither target. Me's direct
+registry-edit legs reverted to the native drivers after restart.
+The Second Edition USB leg saw the target before restart with
+problem 28 and did not reach the post-restart desktop report.

@@ -115,3 +115,10 @@ the supplement names at `Device_Init`. A probe loaded
 `ExFreePoolWithTag` after that callback and before CONFIGMG.
 The static and lookup queries answered the system's 1.05 and
 the recovery mark was removed. See record 0041, section 3.2.
+
+The branch build also bound new names before CONFIGMG on
+First Edition and Second Edition. On all three systems its
+temporary mark was removed and the static and lookup queries
+gave the same native level. The question 502 holds were in
+force with the supplement active. The full XP driver and
+devnode readings are in `wdm-120-xp-drivers.md`.

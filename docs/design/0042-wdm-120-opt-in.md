@@ -20,7 +20,7 @@ Record 0040, section 5.2, designed and built the NT option. This record designs 
 - **The supplement** (records 0039 and 0041): `WKW120.SYS`, registered on the 98 family by `WKW120.VXD` for the names detected absent, never over a system name; on 2000 bound by the stubs `WKW120L.SYS` and `WKW120U.SYS` for an adopted driver. `docs/testing/wdm-120-surface/native.csv` gives each absent name's state on each system; the names recorded `none` are 50 on 98 first edition, 46 on Second Edition and Millennium Edition, 26 on 2000 (0041, section 9).
 - **What the probe read** (record 0039, section 2): on the 98 family a table registered later wins over the system's for the same name, so the supplement can register a name over the system's; and `NTKERN.VXD`'s tables are in by a static VxD's `Device_Init` at `UNDEFINED_INIT_ORDER`.
 
-**Not read:** no guest for this record. Each fact owed to a guest is named.
+Each fact still owed to a guest is named. The 98-family boot, mark and level readings are in `docs/testing/wdm-120-xp-drivers.md` (section 4.11 below).
 
 ## 3. Windows 95 (`WINWDM.386`)
 
