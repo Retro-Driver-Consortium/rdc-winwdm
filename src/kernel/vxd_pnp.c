@@ -166,6 +166,7 @@ static volatile BOOLEAN nativeDiscoveryDue;
 static volatile ULONG driverRegistrationDepth;
 #define NATIVE_ENUM_RETRY_MS 1000
 #define NATIVE_DISCOVERY_MS 250
+#define DEFERRED_START_REGISTRATION_DEPTH 2
 #define CONFIG_START_WAIT_MS 30000
 
 static BOOLEAN within(const WK_NODE *node, const WK_NODE *top);
@@ -2738,7 +2739,7 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
         /* A nested CONFIGMG registration can hold the file worker's
          * context until we return (record 0059). */
         if (WkTree->CallAtAppyTime && filesReady && !WkSchedInPass() &&
-            nativePnp.State != NATIVE_RUNNING && driverRegistrationDepth < 2) {
+            nativePnp.State != NATIVE_RUNNING && driverRegistrationDepth < DEFERRED_START_REGISTRATION_DEPTH) {
             status = runSync(node->Enumerator ? REQUEST_START_PULL : REQUEST_START,
                 node, node->StartGeneration);
             if (!NT_SUCCESS(status)) return WK_CR_FAILURE;
@@ -2873,7 +2874,7 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
     /* The local tree calls us from its relations worker. Native CONFIGMG
      * can pull a fresh answer outside the pass, including during registration. */
     if (WkTree->CallAtAppyTime && !WkSchedInPass() &&
-        nativePnp.State != NATIVE_RUNNING && driverRegistrationDepth < 2)
+        nativePnp.State != NATIVE_RUNNING && driverRegistrationDepth < DEFERRED_START_REGISTRATION_DEPTH)
         pulled = NT_SUCCESS(runSync(REQUEST_RELATIONS, owner, TRUE));
     for (node = nodes; node != owner && !shutdownBegun &&
             owner->Devnode == parent && owner->State == NODE_STARTED; node = node->Next) {
