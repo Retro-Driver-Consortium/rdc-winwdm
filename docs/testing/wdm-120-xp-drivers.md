@@ -295,9 +295,58 @@ added devices, loading the same-edition `KS.SYS`, `DRMK.SYS`
 and `PORTCLS.SYS` from the fixture let the full XP ES1370
 image map with return 0. These are native class providers
 outside the supplement, and the probe does not run the PE
-entry point. The first First Edition hardware leg discovered
+entry point. The first supplemented First Edition hardware leg discovered
 neither device. A second inspection through SetupAPI enumerated
 23 present devnodes and again found neither target. Me's direct
 registry-edit legs reverted to the native drivers after restart.
 The Second Edition USB leg saw the target before restart with
 problem 28 and did not reach the post-restart desktop report.
+
+
+### Device installation and function
+
+A First Edition retry with a Pentium II and 96 MB again found
+neither emulated target among 23 devices before the requested
+restart. It produced an early supplement probe on the next
+boot but did not reach the desktop report. The First Edition
+successful PE maps with the native class images retained were
+separate map-only readings.
+
+On Second Edition the audio-only retry selected the test INF.
+Both the class installer and the direct setup installation
+call returned `ERROR_FILE_NOT_FOUND` (2). An earlier
+post-restart desktop report showed the ES1370 still with
+problem 28 and no XP driver start. The combined leg and the
+audio-only retry reached the kernel's later PE probe but
+did not produce post-restart devnode or function reports.
+The file the installation attempt needed was not identified.
+
+On Me the delayed test INF installation succeeded. On the
+next cold boot the supplement again mapped and bound its
+new names before CONFIGMG. Windows raised error 06 before
+the later level probe or desktop report. An emulator trace
+recorded a ring-zero invalid-opcode exception at linear
+address `0xC150FEC4`; the first bytes at that address were
+`FF FF FF FF`. A separate trace recorded the exception at
+`0xC150DE24`. The calling path to those bytes was not
+identified. There is no XP audio start or function reading
+from those boots. The separate Me PE and level readings above
+completed with the same supplement build.
+
+The status below is for the unchanged XP driver images. The
+level refers to the OS's WDM query. "Class libraries" means a
+native PE map with the matching class dependencies retained,
+without a call to the target's entry point.
+
+| System | Driver | Without supplement: PE / start / function / level | With corrected supplement: PE / start / function / level |
+|---|---|---|---|
+| 98 FE | USBSTOR | -9 / unread / unread / 1.00 | -9, `MmHighestUserAddress` / no target devnode / unread / 1.00 |
+| 98 FE | ES1370MP | -9 / unread / unread / 1.00 | Mapped with class libraries / no target devnode / unread / 1.00 |
+| 98 SE | USBSTOR | -9 / unread / unread / 1.00 | -9, `MmHighestUserAddress` / no verified XP start / unread / 1.00 |
+| 98 SE | ES1370MP | -9 / unread / unread / 1.00 | Mapped with class libraries / fixture install refused / unread / 1.00 |
+| Me | USBSTOR | -9 / unread / unread / 1.05 | -9, `MmHighestUserAddress` / native driver selected on restart / unread / 1.05 |
+| Me | ES1370MP | -9 / unread / unread / 1.05 | Mapped with class libraries / error 06 during boot / unread / 1.05 |
+
+The USB read by the native Me driver remains a control.
+No leg verified a read and write through XP USBSTOR or playback
+and capture through XP ES1370MP. Task 1.5-R remains open.
