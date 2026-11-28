@@ -9,10 +9,12 @@ rdc-usb-function-drivers.
 ## 1. Evidence
 
 On Windows 95 OSR2 the same WINWDM and storage images created a GenDisk
-devnode in the xHCI fault control (debug log lines 446 and 465) and did
-not create one in the stick run (line 144 recorded success without an
-enumerator callback). In the fault control, storage driver registration
-returned at line 826, after the disk devnode and IOS boot-complete event.
+devnode in the xHCI fault control (split211-reg-95-osr2-fault,
+run-debugcon.log lines 446 and 465). The stick run
+(split211-reg-95-osr2-msc-stick, run-debugcon.log line 144) logged a
+successful request without an enumerator callback. In the fault control,
+storage driver registration returned at line 826, after the disk devnode
+and IOS boot-complete event.
 Waiting for registration to return before publishing a child can
 therefore leave CONFIGMG waiting on the very child that is withheld.
 
@@ -24,7 +26,7 @@ with deferred handle validation. INC32/CONFIGMG.H, SHA-256
 defines CM_REENUMERATE_NORMAL as zero. A successful submission does
 not establish that CONFIG_ENUMERATE was delivered.
 
-In the Windows 95 OSR2 trace of the synchronous START, the storage
+In the Windows 95 OSR2 trace w95-trace4, the storage
 driver's START callback ran inside its own driver registration, with
 the hub's registration still active. The callback waited 30 seconds
 and failed. Both registrations then returned. The storage image load
@@ -64,9 +66,10 @@ This leaves both registrations able to return, then the worker queries
 BusRelations and uses the ordinary appy request when children are owed.
 The count covers registrations only. Reentry from other CONFIGMG calls
 and other synchronous notifications has no proof from this trace.
-At depth one the trace shows a successful registry key lookup inside
-CONFIG_START (run-debugcon.log lines 49-50 and 114-115), so that path
-keeps its synchronous wait.
+At depth one the root hub completes synchronous START during its own
+registration (w95-trace4, run-debugcon.log lines 107-126). The image was
+already loaded. The path keeps its synchronous wait; a depth-one START
+requiring a fresh image load is still owed a guest reading.
 
 CONFIGMG may deliver CONFIG_ENUMERATE after START. The callback asks
 the PnP worker for BusRelations and publishes the resulting child
@@ -88,9 +91,10 @@ from the worker's answer without waiting on the worker again. The
 callback arms the volatile discovery deadline before setting the volatile
 due flag and waking the worker. The worker clears the due flag before
 scanning and sets it again for a future deadline. Registration depth is
-also volatile across callbacks. These are observations of the cooperative
-VMM scheduler's state. The existing handle and started-state checks
-determine whether a callback can publish against the saved owner.
+also volatile across callbacks. On the cooperative scheduler these
+volatile fields carry the deadline and wakeup between the callback and the
+worker. The existing handle and started-state checks govern publication
+against the saved owner.
 
 A later CONFIG_ENUMERATE on an already-started bus may have no discovery
 fallback armed. If its pull times out and completes late with only new
