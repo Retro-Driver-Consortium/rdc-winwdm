@@ -508,8 +508,10 @@ slower boot reached the VxD's first debug marker. The normal-clock
 boot displayed the NDIS protection error and the slower boot ended
 on a blank screen. Neither recorded a registration return. A
 desktop launch reached user mode at the slower clock and reported
-error 2 while opening the probe VxD. The debug log had no probe
-output.
+error 2 while opening the probe VxD. A retry with a dynamically
+loadable VxD reported error 2 on both the relative and full device
+paths. Neither desktop launch reached the probe, so the live
+registration return remains unread.
 
 An offline inspection used the First Edition `NDIS.VXD` identified
 by its SHA-256 in [the catalog record](ndis-51-catalogs.md). Its
