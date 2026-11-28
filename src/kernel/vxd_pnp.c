@@ -411,33 +411,54 @@ static WK_IMAGE *refuse(WK_IMAGE *image, NTSTATUS status)
     return image;
 }
 
-/* The devnode's software key, relative to HKEY_LOCAL_MACHINE. Where
- * CM_Get_DevNode_Key fails for it (a hypothesis about Windows 95 retail that
- * record 0051 says a reading is to settle), the devnode's Driver value, <class>\<instance>, names it under the
- * setup classes. Only on the tree that holds filter lists. */
+/* The Windows 95 DDK names Enum\<device ID> as the instance key. At
+ * Init_Complete retail CONFIGMG can report Driver missing even though
+ * that value is in this key (record 0051). Open only the existing key. */
+static BOOLEAN readEnumDriver(WK_NODE *node, char *driver, ULONG size)
+{
+    char path[sizeof(node->DeviceId) + sizeof("Enum\\") - 1] = "Enum\\";
+    WK_HKEY key;
+    ULONG type = 0, bytes = size;
+    LONG error;
+    char *id = path + sizeof("Enum\\") - 1;
+
+    if (WkTree->GetDeviceID(node->Devnode, id, sizeof(node->DeviceId), 0) != WK_CR_SUCCESS || !id[0])
+        return FALSE;
+    if (WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, path, &key) != WK_ERROR_SUCCESS)
+        return FALSE;
+    error = WkPlatRegQueryValue(key, "Driver", &type, driver, &bytes);
+    WkPlatRegCloseKey(key);
+    return error == WK_ERROR_SUCCESS && type == WK_REG_SZ && bytes > 1 && bytes <= size &&
+        driver[bytes - 1] == 0 && length(driver) == bytes - 1;
+}
+
+/* The devnode's software key, relative to HKEY_LOCAL_MACHINE. The
+ * fallback looks up the existing Driver link on the Windows 95 tree. */
 static BOOLEAN softwareKey(WK_NODE *node, char *key, ULONG size)
 {
     char driver[100];
     unsigned long bytes = sizeof(driver);
     ULONG i, separators = 0;
-    WK_CONFIGRET result;
+    WK_CONFIGRET result, keyResult;
     if (!node->Devnode) {
         plog("%s: software key: no devnode", node->DeviceId);
         return FALSE;
     }
-    result = WkTree->GetDevNodeKey(node->Devnode, NULL, key, size, WK_CM_REGISTRY_SOFTWARE);
-    if (result == WK_CR_SUCCESS) {
+    keyResult = WkTree->GetDevNodeKey(node->Devnode, NULL, key, size, WK_CM_REGISTRY_SOFTWARE);
+    if (keyResult == WK_CR_SUCCESS) {
         key[size - 1] = 0;
         return TRUE;
     }
-    plog("%s: software key: CM_Get_DevNode_Key %08lx", node->DeviceId, (ULONG)result);
+    plog("%s: software key: CM_Get_DevNode_Key %08lx", node->DeviceId, (ULONG)keyResult);
     if (!WkTree->DeviceFilters) return FALSE;
     driver[0] = 0;
     result = WkTree->ReadRegistryValue(node->Devnode, NULL, "Driver", WK_REG_SZ, driver, &bytes,
         WK_CM_REGISTRY_HARDWARE);
     if (result != WK_CR_SUCCESS) {
         plog("%s: software key: CM_Read_Registry_Value Driver %08lx", node->DeviceId, (ULONG)result);
-        return FALSE;
+        if (keyResult != WK_CR_NO_REGISTRY_HANDLE || result != WK_CR_NO_SUCH_VALUE ||
+                !readEnumDriver(node, driver, sizeof(driver)))
+            return FALSE;
     }
     driver[sizeof(driver) - 1] = 0;
     /* <class>\<instance>: one separator, neither part empty. */

@@ -65,6 +65,25 @@ is `System\CurrentControlSet\Services\Class\` and the devnode's `Driver`
 value, which must be `<class>\<instance>`: one separator and neither part
 empty. Without such a value there is no software key.
 
+The retail 3.5-R enumdump-r2 emulator reading showed both staged Driver
+values under the exact PCI instance IDs reported by CONFIGMG, and both
+existing USB software keys. The devloader had already read NTMPDriver and
+registered both nodes. At Init_Complete CONFIGMG returned
+CR_NO_REGISTRY_HANDLE for the software key and CR_NO_SUCH_VALUE for Driver.
+The dump establishes the registry paths and the failed lookups. The cause
+inside CONFIGMG is unknown.
+
+For that pair of return codes, read the same Driver value directly from
+the instance key, with the existing VMM registry services. The Windows 95
+DDK describes the instance ID as the registry path relative to Enum
+([Interaction of Plug and Play Components](https://techshelps.github.io/MSDN/WIN95DDK/HTML/S247D.HTM)).
+Use the exact ID supplied by CONFIGMG, read only an existing key and a
+complete REG_SZ, and apply the same Driver path validation. No setup key
+or binding is created by this lookup. The lifecycle test models the
+retail return codes, checks the exact instance and software paths, and
+exercises missing and malformed data. The production fallback still
+needs a retail guest reading.
+
 Reuse the VMM image cache, import resolver, and first devnode software
 `RegistryPath` for every hosted image. Existing ownership rules, the
 Windows 3.x tree, image lifetime, and resource and power IRP routing

@@ -313,8 +313,20 @@ CONFIGMG trace image. The live PCI devnode had no software key
 value on its hardware key (CR_NO_SUCH_VALUE, 0x25). The probe's
 AddDevice failed when it tried to read its configuration. The rig
 now stages Enum entries under both PCI ID spellings. The retail
-`-r5` reruns are pending. The xHCI configuration, shutdown and
-restart to MS-DOS, and OSR2 hosted reboot trace remain owed.
+`-r5` reruns still failed to start the stacks. The original retail
+enumdump job exited before boot because the runner rejected its case.
+The single retail emulator rerun `rel1r-3.5r-rtm-enumdump-r2` exported
+`ENUMPCI.REG` (lines 105-121), with `Driver` at both exact short-form
+instance paths, and `USBCLASS.REG`, with both software keys and their
+`Mode` values. The debug log shows that the devloader read `NTMPDriver`
+and registered both PCI nodes (lines 4-5). After `Init_Complete`, the
+same log shows both CONFIGMG errors and failed `AddDevice` calls
+(lines 9-28). The OSR2 enumdump job reported a successful export. Its
+export files were not available with the local artifacts.
+
+The direct Enum lookup in record 0051 awaits the retail `-r6` readings.
+The xHCI configuration, shutdown and restart to MS-DOS, and OSR2
+hosted reboot trace remain owed.
 
 ## 4.1-R - NT 3.50 audio removal
 

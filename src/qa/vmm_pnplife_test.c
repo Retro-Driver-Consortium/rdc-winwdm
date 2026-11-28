@@ -56,7 +56,11 @@ BOOLEAN WkRegReadString(HANDLE handle, PCSTR name, PCHAR out, ULONG bytes)
 static const char classPath[] = "System\\CurrentControlSet\\Services\\Class\\MODEL";
 static const char *filterValues[4];
 static unsigned filterBytes[4];
-static int classOpens, classCloses, noNodeKey;
+static int classOpens, classCloses;
+static WK_CONFIGRET nodeKeyError;
+static const char *enumDriver;
+static ULONG enumDriverBytes, enumDriverType;
+static int enumOpens, enumCloses;
 static LONG openError;    /* what opening the class key returns, when set */
 static const char *nodeDriver;    /* a Driver value every devnode has, when set */
 static ULONG filterType[4] = { 7, 7, 7, 7 };   /* REG_MULTI_SZ, as an INF's 0x00010000 writes it */
@@ -75,7 +79,13 @@ static LONG filterValue(unsigned index, void *buffer, unsigned long *length)
 
 LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR key, WK_HKEY *handle)
 {
-    CHECK(parent == WK_HKEY_LOCAL_MACHINE && !strcmp(key, classPath));
+    CHECK(parent == WK_HKEY_LOCAL_MACHINE);
+    if (!strcmp(key, "Enum\\MODEL\\FILTERS\\19")) {
+        *handle = 124;
+        ++enumOpens;
+        return WK_ERROR_SUCCESS;
+    }
+    CHECK(!strcmp(key, classPath));
     if (openError) return openError;
     if (!filterValues[1] && !filterValues[3]) return WK_ERROR_FILE_NOT_FOUND;
     *handle = 123;
@@ -87,6 +97,15 @@ LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULON
 {
     unsigned long length = *bytes;
     LONG result;
+    if (key == 124) {
+        CHECK(!strcmp(name, "Driver"));
+        if (!enumDriver) return WK_ERROR_FILE_NOT_FOUND;
+        if (*bytes < enumDriverBytes) return WK_ERROR_MORE_DATA;
+        memcpy(data, enumDriver, enumDriverBytes);
+        *bytes = enumDriverBytes;
+        *type = enumDriverType;
+        return WK_ERROR_SUCCESS;
+    }
     CHECK(key == 123 && (!strcmp(name, "LowerFilters") || !strcmp(name, "UpperFilters")));
     result = filterValue(!strcmp(name, "LowerFilters") ? 1 : 3, data, &length);
     *type = filterType[!strcmp(name, "LowerFilters") ? 1 : 3];
@@ -96,6 +115,10 @@ LONG WkPlatRegQueryValue(WK_HKEY key, PCSTR name, PULONG type, PVOID data, PULON
 
 LONG WkPlatRegCloseKey(WK_HKEY key)
 {
+    if (key == 124) {
+        ++enumCloses;
+        return WK_ERROR_SUCCESS;
+    }
     CHECK(key == 123);
     ++classCloses;
     return WK_ERROR_SUCCESS;
@@ -621,7 +644,7 @@ WK_CONFIGRET WkCmGetDevNodeKey(WK_DEVNODE devnode, const char *subkey, char *buf
     unsigned long length, unsigned long flags)
 {
     (void)devnode; (void)subkey; (void)flags;
-    if (noNodeKey) return WK_CR_FAILURE;
+    if (nodeKeyError) return nodeKeyError;
     strncpy(buffer, "System\\CurrentControlSet\\Services\\Class\\MODEL\\0000", length);
     return WK_CR_SUCCESS;
 }
@@ -1058,7 +1081,7 @@ static NTSTATUS NTAPI filterAdd(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
 
 static NTSTATUS NTAPI filterEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
 {
-    CHECK(noNodeKey || path->Length == strlen(classPath) * sizeof(WCHAR) + 5 * sizeof(WCHAR));
+    CHECK(nodeKeyError || path->Length == strlen(classPath) * sizeof(WCHAR) + 5 * sizeof(WCHAR));
     char role = (char)driver->DriverName.Buffer[8];
     if (role == 'h') return STATUS_UNSUCCESSFUL;
     if (role != 'g') driver->DriverExtension->AddDevice = filterAdd;
@@ -2526,7 +2549,7 @@ static void deviceFilterCases(void)
     /* The controller of retail Windows 95: CM_Get_DevNode_Key fails for its
      * software key, so it has no class key, and starts with no class filters. */
     node = filterNode("MODEL\\FILTERS\\1");
-    noNodeKey = 1;
+    nodeKeyError = WK_CR_FAILURE;
     opens = classOpens;
     filterStart(node);
     CHECK(!strcmp(addOrder, "F") && classOpens == opens);
@@ -2542,7 +2565,7 @@ static void deviceFilterCases(void)
     filterStart(node);
     CHECK(!strcmp(addOrder, "cF") && filterStarts == starts + 1 && classOpens == opens);
     filterEnd(node);
-    noNodeKey = 0;
+    nodeKeyError = WK_CR_SUCCESS;
 
     /* Retail Windows 95 gives a root-enumerated devnode no software key: the
      * driver key is the class named by its Driver value, and a device with
@@ -2554,7 +2577,7 @@ static void deviceFilterCases(void)
         node = filterNode("MODEL\\FILTERS\\15");
         filterValues[0] = classOne;
         filterBytes[0] = sizeof(classOne);
-        noNodeKey = 1;
+        nodeKeyError = WK_CR_FAILURE;
         nodeDriver = "MODEL\\9900";
         filterStart(node);
         CHECK(!strcmp(addOrder, "cF"));
@@ -2565,10 +2588,50 @@ static void deviceFilterCases(void)
         CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
         nodeDriver = NULL;
         CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
-        noNodeKey = 0;
+        nodeKeyError = WK_CR_SUCCESS;
         keyPath[0] = 0;
         CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_NOT_IMPLEMENTED);
         CHECK(!strcmp(keyPath, "System\\CurrentControlSet\\Services\\Class\\MODEL\\0000"));
+        filterEnd(node);
+    }
+
+    /* The retail trace: CM cannot see Driver, but Enum still contains it. */
+    {
+        static const char link[] = "MODEL\\9900";
+        NTSTATUS (NTAPI *open)(PDEVICE_OBJECT, ULONG, ACCESS_MASK, PHANDLE) =
+            (NTSTATUS (NTAPI *)(PDEVICE_OBJECT, ULONG, ACCESS_MASK, PHANDLE))WkLoaderLookupTest("IoOpenDeviceRegistryKey");
+        HANDLE key;
+
+        node = filterNode("MODEL\\FILTERS\\19");
+        nodeKeyError = WK_CR_NO_REGISTRY_HANDLE;
+        enumDriver = link;
+        enumDriverBytes = sizeof(link);
+        enumDriverType = 1;    /* REG_SZ */
+        filterValues[1] = classOne;
+        filterBytes[1] = sizeof(classOne);
+        filterStart(node);
+        CHECK(!strcmp(addOrder, "cF") && enumOpens > 0 && enumOpens == enumCloses);
+        opens = enumOpens;
+        keyPath[0] = 0;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_NOT_IMPLEMENTED);
+        CHECK(!strcmp(keyPath, "System\\CurrentControlSet\\Services\\Class\\MODEL\\9900"));
+        CHECK(enumOpens == opens + 1);
+        nodeKeyError = WK_CR_FAILURE;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        CHECK(enumOpens == opens + 1);
+        nodeKeyError = WK_CR_NO_REGISTRY_HANDLE;
+        enumDriverType = 3;    /* REG_BINARY */
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        enumDriverType = 1;
+        enumDriverBytes = sizeof(link) - 1;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        enumDriver = "..\\0000";
+        enumDriverBytes = sizeof("..\\0000");
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        enumDriver = NULL;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        CHECK(enumOpens == enumCloses);
+        nodeKeyError = WK_CR_SUCCESS;
         filterEnd(node);
     }
 
@@ -2766,7 +2829,7 @@ static void deviceFilterCases(void)
         HANDLE key;
         unsigned i;
         node = filterNode("MODEL\\FILTERS\\18");
-        noNodeKey = 1;
+        nodeKeyError = WK_CR_FAILURE;
         filterValues[0] = classOne;     /* a filter, so that filterPdo is the node's PDO */
         filterBytes[0] = sizeof(classOne);
         filterStart(node);
@@ -2792,7 +2855,7 @@ static void deviceFilterCases(void)
             WkTree = &WkTreeCm95;
         }
         nodeDriver = NULL;
-        noNodeKey = 0;
+        nodeKeyError = WK_CR_SUCCESS;
         filterEnd(node);
     }
 }
