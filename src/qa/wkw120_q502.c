@@ -33,28 +33,42 @@ static void value(const char *label, ULONG n)
 #define TARGET "KeReadStateEvent"
 #define PUBLIC L"KeReadStateEvent"
 
-static BOOLEAN probe(PVOID target)
+static BOOLEAN eventState(BOOLEAN atDispatch)
 {
-    KEVENT event;
+    KEVENT notification, synchronization;
     LARGE_INTEGER zero;
+    KIRQL old = PASSIVE_LEVEL, level;
     LONG initial, signaled, reset, beforeSet, beforeReset;
     NTSTATUS initialWait, signaledWait, resetWait, consumedWait;
     LONG syncFirst, syncSecond, syncConsumed;
 
-    (void)target;
-
     zero.QuadPart = 0;
-    KeInitializeEvent(&event, NotificationEvent, FALSE);
-    value("notification-type", event.Header.Type);
-    initial = KeReadStateEvent(&event);
-    initialWait = KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, &zero);
-    beforeSet = KeSetEvent(&event, IO_NO_INCREMENT, FALSE);
-    signaled = KeReadStateEvent(&event);
+    KeInitializeEvent(&notification, NotificationEvent, FALSE);
+    KeInitializeEvent(&synchronization, SynchronizationEvent, TRUE);
+    value("event-state-requested-irql", atDispatch ? DISPATCH_LEVEL : PASSIVE_LEVEL);
+    if (atDispatch)
+        KeRaiseIrql(DISPATCH_LEVEL, &old);
+    level = KeGetCurrentIrql();
+
+    initial = KeReadStateEvent(&notification);
+    initialWait = KeWaitForSingleObject(&notification, Executive, KernelMode, FALSE, &zero);
+    beforeSet = KeSetEvent(&notification, IO_NO_INCREMENT, FALSE);
+    signaled = KeReadStateEvent(&notification);
     /* Waiting on a notification event leaves its signal set. */
-    signaledWait = KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, &zero);
-    beforeReset = KeResetEvent(&event);
-    reset = KeReadStateEvent(&event);
-    resetWait = KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, &zero);
+    signaledWait = KeWaitForSingleObject(&notification, Executive, KernelMode, FALSE, &zero);
+    beforeReset = KeResetEvent(&notification);
+    reset = KeReadStateEvent(&notification);
+    resetWait = KeWaitForSingleObject(&notification, Executive, KernelMode, FALSE, &zero);
+    syncFirst = KeReadStateEvent(&synchronization);
+    syncSecond = KeReadStateEvent(&synchronization);
+    consumedWait = KeWaitForSingleObject(&synchronization, Executive, KernelMode, FALSE, &zero);
+    syncConsumed = KeReadStateEvent(&synchronization);
+
+    if (atDispatch)
+        KeLowerIrql(old);
+    value("event-state-irql", level);
+    value("notification-type", notification.Header.Type);
+    value("synchronization-type", synchronization.Header.Type);
     value("initial", initial);
     value("before-set", beforeSet);
     value("signaled", signaled);
@@ -63,21 +77,29 @@ static BOOLEAN probe(PVOID target)
     value("initial-native-wait", initialWait);
     value("signaled-native-wait", signaledWait);
     value("reset-native-wait", resetWait);
-    KeInitializeEvent(&event, SynchronizationEvent, TRUE);
-    value("synchronization-type", event.Header.Type);
-    syncFirst = KeReadStateEvent(&event);
-    syncSecond = KeReadStateEvent(&event);
-    consumedWait = KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, &zero);
-    syncConsumed = KeReadStateEvent(&event);
     value("sync-first-read", syncFirst);
     value("sync-second-read", syncSecond);
     value("sync-native-wait", consumedWait);
     value("sync-consumed", syncConsumed);
-    return initial == 0 && beforeSet == 0 && signaled == 1 &&
+    return level == (atDispatch ? DISPATCH_LEVEL : PASSIVE_LEVEL) &&
+        notification.Header.Type == NotificationEvent &&
+        synchronization.Header.Type == SynchronizationEvent &&
+        initial == 0 && beforeSet == 0 && signaled == 1 &&
         beforeReset == 1 && reset == 0 && initialWait == STATUS_TIMEOUT &&
         signaledWait == STATUS_SUCCESS && resetWait == STATUS_TIMEOUT &&
         syncFirst == 1 && syncSecond == 1 && consumedWait == STATUS_SUCCESS && syncConsumed == 0;
 }
+
+static BOOLEAN probe(PVOID target)
+{
+    BOOLEAN passive, dispatch;
+
+    (void)target;
+    passive = eventState(FALSE);
+    dispatch = eventState(TRUE);
+    return passive && dispatch;
+}
+
 #elif Q502_CASE == 2
 #define TARGET "KeRemoveByKeyDeviceQueueIfBusy"
 #define HELD L"KeRemoveByKeyDeviceQueueIfBusy"
@@ -187,7 +209,9 @@ static BOOLEAN probe(PVOID target)
 #endif
 typedef PKEVENT (NTAPI *CREATE_EVENT)(PUNICODE_STRING, PHANDLE);
 
-/* The 2000 DDK declares this in ntifs.h (design record 0041, section 4.2). */
+typedef LONG (NTAPI *READ_STATE)(PRKEVENT);
+
+/* The 2000 DDK omits this declaration. See WDK 7.1 inc/ddk/ntifs.h. */
 NTSTATUS NTAPI ZwCreateEvent(PHANDLE handle, ACCESS_MASK access,
     POBJECT_ATTRIBUTES attributes, EVENT_TYPE type, BOOLEAN state);
 
@@ -213,7 +237,7 @@ static void diagnoseNativeOpen(PUNICODE_STRING name)
     value("native-close-event", ZwClose(handle));
 }
 
-static BOOLEAN probe(PVOID target)
+static BOOLEAN probe(PVOID target, LOOKUP lookup)
 {
     CREATE_EVENT create = (CREATE_EVENT)target;
     UNICODE_STRING name;
@@ -221,10 +245,16 @@ static BOOLEAN probe(PVOID target)
     PKEVENT event, reopened;
     LARGE_INTEGER zero;
     NTSTATUS closedFirst, closedSecond, resetWait, firstWait, secondWait;
-    LONG initial;
+    READ_STATE readState;
+    LONG initial, signaled, reset, set;
     BOOLEAN ok = FALSE;
 
     zero.QuadPart = 0;
+    RtlInitUnicodeString(&name, L"KeReadStateEvent");
+    readState = (READ_STATE)lookup(&name);
+    value("public-event-state", readState != NULL);
+    if (!readState)
+        return FALSE;
     RtlInitUnicodeString(&name, EVENT_NAME);
     event = create(&name, &first);
     value("first-object", event != NULL);
@@ -235,7 +265,10 @@ static BOOLEAN probe(PVOID target)
         return FALSE;
     }
 
+    signaled = readState(event);
     initial = KeResetEvent(event);
+    value("named-type", event->Header.Type);
+    value("named-read-signaled", signaled);
     value("initial-signaled", initial);
     reopened = create(&name, &second);
     value("second-object", reopened != NULL);
@@ -249,15 +282,20 @@ static BOOLEAN probe(PVOID target)
         value("close-first", closedFirst);
         if (NT_SUCCESS(closedFirst)) {
             first = NULL;
+            reset = readState(reopened);
             resetWait = KeWaitForSingleObject(reopened, Executive, KernelMode, FALSE, &zero);
             KeSetEvent(reopened, IO_NO_INCREMENT, FALSE);
+            set = readState(reopened);
             firstWait = KeWaitForSingleObject(reopened, Executive, KernelMode, FALSE, &zero);
             secondWait = KeWaitForSingleObject(reopened, Executive, KernelMode, FALSE, &zero);
+            value("named-read-reset", reset);
+            value("named-read-after-set", set);
             value("wait-after-reopen", resetWait);
             value("wait-after-set", firstWait);
             value("wait-again", secondWait);
-            ok = initial == 1 && resetWait == STATUS_TIMEOUT && firstWait == STATUS_SUCCESS &&
-                secondWait == SECOND_WAIT;
+            ok = reopened->Header.Type == EVENT_TYPE_NATIVE && signaled == 1 &&
+                initial == 1 && reset == 0 && set == 1 && resetWait == STATUS_TIMEOUT &&
+                firstWait == STATUS_SUCCESS && secondWait == SECOND_WAIT;
         }
     }
     if (second && reopened && second != first) {
@@ -395,7 +433,11 @@ int __cdecl WkQ502Run(PVOID target, LOOKUP lookup, REPORT emit)
     if (!ok)
         return 0;
     report("Q502 BEGIN " TARGET "\r\n");
+#if Q502_CASE == 4 || Q502_CASE == 5
+    ok = probe(target, lookup);
+#else
     ok = probe(target);
+#endif
     report(ok ? "Q502 PASS " TARGET "\r\n" : "Q502 FAIL " TARGET "\r\n");
     return ok;
 }

@@ -124,9 +124,11 @@ These names operate on native objects through the system's exported routines and
   kit-declared type field. All signal-state access is through documented
   calls. The zero timeout and `Wait=FALSE` allow callers at or below
   DISPATCH_LEVEL ([KeWaitForSingleObject][wait-ddi], [KeSetEvent][set-ddi]).
-  Between the consuming wait and restoration, another waiter can briefly
-  miss an auto-reset event's signal. The table records this limit as
-  `partial`. Registration is enabled on the three systems by the
+  Between the consuming wait and restoration, a waiter can miss an
+  auto-reset event's signal or be released by the restore. The restore
+  can undo a concurrent `KeClearEvent` or `KeResetEvent`, and a concurrent
+  `KeResetEvent` can report a clear prior state. The table records this
+  form as `partial`. Registration is enabled on the three systems by the
   maintainers' decision while the q502 guest readings are pending.
 - `KeRemoveByKeyDeviceQueueIfBusy` on the 98 family: the queue's `Busy` (98 `WDM.H`, 5184) read at DISPATCH_LEVEL, then the system's `KeRemoveByKeyDeviceQueue` (5306), which on one processor nothing can come between; on 2000 the packet start group (section 4.4).
 - `IoReuseIrp`: `kernel/irp.c`'s form, `IoInitializeIrp` (98 `WDM.H`, 9240) with the packet's `AllocationFlags` (8159) kept. That `NTKERN.VXD` keeps a packet's origin there and nowhere `IoInitializeIrp` clears is not read.

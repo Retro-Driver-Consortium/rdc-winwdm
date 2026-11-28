@@ -59,7 +59,7 @@ NTOSKRNL.EXE,KeGetRecommendedSharedDataAlignment,portable,-,kernel/wdmsvc.c,exac
 NTOSKRNL.EXE,KeLeaveCriticalRegion,system-object,-,-,none,-,-,-,with KeEnterCriticalRegion (question 499),kernel/wkw120opt.c
 NTOSKRNL.EXE,KeQueryPriorityThread,system-object,-,-,none,none,none,-,the thread's priority is the system's; a set and restore by KeSetPriorityThread is not one step (question 499),kernel/wkw120opt.c
 NTOSKRNL.EXE,KeQueryRuntimeThread,hard,-,-,none,none,none,none,the thread's times are the system's; no kit gives a query a driver may call (question 500),kernel/wkw120opt.c
-NTOSKRNL.EXE,KeReadStateEvent,system-object,KeWaitForSingleObject KeSetEvent,kernel/wkw120.c,partial,partial,partial,-,zero-time wait and synchronization-event restore using the kit's Type; another waiter can briefly miss the signal; registered and awaiting guest readings (question 502),-
+NTOSKRNL.EXE,KeReadStateEvent,system-object,KeWaitForSingleObject KeSetEvent,kernel/wkw120.c,partial,partial,partial,-,zero-time wait and synchronization-event restore using the kit's Type; a concurrent waiter can miss or consume the restored signal and a clear or reset can be undone; registered and awaiting guest readings (question 502),-
 NTOSKRNL.EXE,KeRegisterBugCheckCallback,system-object,-,-,none,none,none,-,"the callbacks are called by the system's bug check, which nothing exported reaches (question 499)",kernel/wkw120opt.c
 NTOSKRNL.EXE,KeReleaseInterruptSpinLock,system-object,KefReleaseSpinLockFromDpcLevel hal:KfLowerIrql,kernel/wkw120.c,none,none,none,exact,with KeAcquireInterruptSpinLock,kernel/wkw120opt.c
 NTOSKRNL.EXE,KeReleaseSpinLockFromDpcLevel,portable,KefReleaseSpinLockFromDpcLevel,kernel/wkw120.c,exact,exact,exact,-,the stdcall form of the system's fastcall routine,-

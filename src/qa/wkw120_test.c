@@ -1745,9 +1745,9 @@ int main(void)
     startRecord();
     asDefault();
     deleteValue();
+    nativeEventState();
     verifySuite();
     mapSpecifyCache();
-    nativeEventState();
     events();
     forwardSync();
     sdLock();
