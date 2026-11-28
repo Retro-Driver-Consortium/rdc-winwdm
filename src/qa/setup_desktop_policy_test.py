@@ -39,6 +39,7 @@ CASES = [
     ("NT4", "/WDM=1.00 /WDM=1.30", None),
     ("WIN98", "", ("1.00", "", "0x100", "", "0|0|0|0")),
     ("WIN98", "/WDM=1.20", None),
+    ("WIN98", "/WDM120", None),
     ("WIN98", "/NDIS /NDISLEVEL=5.0", None),
     ("WIN98", "/NDIS", None),
     ("WIN98", "/WPA", ("1.00", "", "0x100", "", "1|0|1|0")),
@@ -53,12 +54,16 @@ CASES = [
     ("WINME", "/WPA /WDM=1.05", ("1.05", "5.0", "0x105", "0x500", "1|0|1|0")),
     ("WINME", "/WDM=1.20", None),
     ("WINME", "/NDISLEVEL=5.0", None),
+    ("WIN2000", "", ("1.10", "5.0", "0x110", "0x500", "0|0|0|0")),
+    ("WIN2000", "/WDM120 /WDM=1.20", None),
     ("WIN2000", "/WDM=1.10 /NDISLEVEL=5.0", None),
     ("WIN2000", "/WPA", ("1.10", "5.0", "0x110", "0x500", "1|0|1|0")),
     ("WIN2000", "/WDM=1.20", ("1.20", "5.0", "0x120", "0x500", "1|0|0|1")),
     ("WIN2000", "/NDIS51=SERVICE /NDISLEVEL=5.0", ("1.10", "5.0", "0x110", "0x500", "1|1|0|0")),
     ("WIN2000", "/NDIS /NDISLEVEL=5.1", None),
 ]
+
+NATIVE_SYSTEMS = {"WIN98", "WIN98SE", "WINME", "WIN2000"}
 
 # The six radios are in WDM then NDIS order. Each digit encodes
 # enabled (2) and checked (1). Captions are read from the controls.
@@ -79,6 +84,14 @@ PAGE_CASES = [
     ("WINME", "", "030030", ["", " (default)", "", "", " (default)", ""], ""),
     ("WIN2000", "", "003230", ["", "", " (default)", " - approximate", " (default)", ""], ""),
 ]
+
+# Exact text from the page's native, WDM reason and NDIS reason/note labels.
+NATIVE_CAPTIONS = {
+    "WIN98": "This system: WDM 1.00 (Windows 98), NDIS 4.1 (Windows NT 4.0 SP3/98)",
+    "WIN98SE": "This system: WDM 1.00 (Windows 98), NDIS 5.0 (Windows 98 SE/Me/2000)",
+    "WINME": "This system: WDM 1.05 (Windows Me), NDIS 5.0 (Windows 98 SE/Me/2000)",
+    "WIN2000": "This system: WDM 1.10 (Windows 2000), NDIS 5.0 (Windows 98 SE/Me/2000)",
+}
 
 PROGRAM = r'''Unicode false
 SetCompressor zlib
@@ -102,6 +115,9 @@ Var Ndis51Kept
 Var Ndis51VxdWritten
 Var NdisStarted
 Var Ndis51Service
+Var TestNativeLabel
+Var TestWdmReason
+Var TestNdisReason
 Page custom TargetPage TargetLeave
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
@@ -111,6 +127,7 @@ Section /o "WPA" SecWpa
 SectionEnd
 Section /o "WDM 1.20" SecWdm120
 SectionEnd
+@BASE_SECTION@
 Section
   Call PlanNativeAddon
   StrCpy $1 0
@@ -184,6 +201,11 @@ Function ProbePage
   !insertmacro WriteCaption $Wdm3
   !insertmacro WriteCaption $Ndis0
   !insertmacro WriteCaption $Ndis1
+  ${If} $NativeWdm != ""
+    !insertmacro WriteCaption $TestNativeLabel
+    !insertmacro WriteCaption $TestWdmReason
+    !insertmacro WriteCaption $TestNdisReason
+  ${EndIf}
   ${If} $LevelSystem == "WIN95R2"
     ${NSD_Uncheck} $ApproxBox
     Push $ApproxBox
@@ -215,7 +237,18 @@ def policy_program():
     probe = "Call DetectLevelSystem"
     if probe not in init:
         raise RuntimeError("Missing DESKTOP system probe")
-    program = PROGRAM + init.replace(probe, "Call TestSystem")
+    # Execute the real base section up to the first install operation.
+    # Substitute a scratch marker for the entire file/registry install body.
+    base = source.split('Section "-WINWDM base"\n', 1)[1].split("\nSectionEnd", 1)[0]
+    preamble, marker, _ = base.partition('\n  StrCpy $INSTDIR "$WINDIR\\WINWDM"')
+    if not marker:
+        raise RuntimeError("Missing DESKTOP base install path")
+    base_section = r"""Section "-WINWDM base"
+""" + preamble + r"""
+  FileOpen $0 "$EXEDIR\base-install.txt" w
+  FileClose $0
+SectionEnd"""
+    program = PROGRAM.replace("@BASE_SECTION@", base_section) + init.replace(probe, "Call TestSystem")
     program += '''
 Function TestSystem
   ${GetParameters} $0
@@ -249,21 +282,35 @@ def on_windows(makensis):
         show = "  nsDialogs::Show\n"
         if levels.count(show) != 1:
             raise RuntimeError("Missing DESKTOP level page show")
-        # The real page has built and enabled its controls at this point.
-        # Inspect them before nsDialogs enters the interactive message loop.
+        # Retain the HWNDs of the real labels in the scratch build.
+        for anchor, handle in (
+            ('"$NativeText"\n  Pop $0', "$TestNativeLabel"),
+            ('  Pop $0\n  ${If} $NdisReason', "$TestWdmReason"),
+            ('  Pop $0\n  Call LevelAvailability', "$TestNdisReason"),
+        ):
+            if levels.count(anchor) != 1:
+                raise RuntimeError(f"Missing or ambiguous DESKTOP label: {handle}")
+            levels = levels.replace(anchor, anchor.replace("Pop $0", "Pop " + handle))
+        # Inspect all controls before nsDialogs enters its message loop.
         (scratch / "setup_levels.nsh").write_text(
             levels.replace(show, "  Call ProbePage\n" + show), encoding="ascii")
         (scratch / "plan.nsi").write_text(policy_program(), encoding="ascii")
         subprocess.run([makensis, "/V2", "plan.nsi"], cwd=scratch, env=environment, check=True)
         output = scratch / "plan.txt"
+        base_install = scratch / "base-install.txt"
         for system, switches, expected in CASES:
             output.unlink(missing_ok=True)
+            base_install.unlink(missing_ok=True)
             args = [str(scratch / "plan.exe"), "/S", "/TESTOS=" + system, *switches.split()]
             run = subprocess.run(args, cwd=scratch, env=environment, timeout=15)
             result = output.read_text(encoding="ascii") if output.is_file() else None
             want = (2, None) if expected is None else (0, "|".join(expected))
             if (run.returncode, result) != want:
                 raise RuntimeError(f"{system} {switches}: got {(run.returncode, result)}, expected {want}")
+            want_base = expected is not None and (
+                system not in NATIVE_SYSTEMS or expected[-1].startswith("1|"))
+            if base_install.is_file() != want_base:
+                raise RuntimeError(f"{system} {switches}: wrong base install result")
         print(f"DESKTOP Setup policy: {len(CASES)} runtime cases passed")
         rollback_cases = (
             ("WIN98SE", ["/NDIS"], "0", False),
@@ -293,6 +340,20 @@ def on_windows(makensis):
             args = [str(scratch / "plan.exe"), "/TESTOS=" + system, *switches.split()]
             subprocess.run(args, cwd=scratch, env=environment, timeout=15, check=True)
             want = [states, *(label + suffix for label, suffix in zip(PAGE_LABELS, suffixes))]
+            if system in NATIVE_SYSTEMS:
+                wdm_reason = ("WDM 1.20: pending WDM 1.20 readings (questions 502/503). "
+                              "Other greyed WDM levels differ from the native level.")
+                ndis_note = "pending NDIS 5.1 completion."
+                if system == "WIN98":
+                    ndis_note = ("NDIS 4.1 is the default. 5.0: pending NDIS 5.0 readings. "
+                                 "5.1 is unavailable.")
+                if system == "WIN2000":
+                    wdm_reason = ("Other greyed WDM levels differ from the native level. Warning: "
+                                  "WDM 1.20 supplies limited functions for drivers that use the supplement.")
+                ndis_note += " Native defaults need no WINWDM components."
+                if "/NDIS" in switches:
+                    ndis_note += " WKN51 adds limited 5.1 driver support."
+                want.extend((NATIVE_CAPTIONS[system], wdm_reason, ndis_note))
             if after_toggle:
                 want.append(after_toggle)
             result = output.read_text(encoding="ascii").splitlines()

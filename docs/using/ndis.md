@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-The wording is a draft for the maintainers. What the optional NDIS layer installs on Windows 95 and Windows NT 3.1 to 4.0, how a network adapter of it is added to the system's network settings, the values its drivers read, and how it is removed. The design is design records 0030 and 0031; this page says what to do.
+The wording is a draft for the maintainers. What the optional NDIS layer installs, how a network adapter of it is added to the system's network settings, the values its drivers read, and how it is removed. The design is design records 0030 and 0031; this page says what to do.
 
 The NDIS layer lets an NDIS 5 network driver run beside the system's own NDIS: `WKNDIS.SYS` hosts the NDIS 5 driver, and a translator presents each adapter it drives to the system as an ordinary network adapter, which the system's protocols, TCP/IP among them, bind to as to any other. The NDIS 5 driver itself, for example a USB network adapter's, is not part of WINWDM: it is installed with the USB stack that drives the adapter (on NT, through the driver host `WDMHOST.SYS`; see `HOSTCTL.EXE` in `README.md`).
 
@@ -12,13 +12,15 @@ The NDIS layer lets an NDIS 5 network driver run beside the system's own NDIS: `
 
 ## Installing it
 
-Setup offers the NDIS layer on its components page, not selected by default. Tick it to install it; WDM is installed either way. `DESKTOP\SETUP.EXE /S /NDIS` installs it without the pages. It cannot be added later: remove the kit and install it again with the box ticked.
+The NDIS layer starts unticked on the components page where it is offered. On Windows 95 and NT 3.1 to 4.0, Setup installs the base WINWDM driver in either case. Windows 98, Me and 2000 already supply WDM, and their defaults install no WINWDM components. Tick the NDIS box or run `DESKTOP\SETUP.EXE /S /NDIS` to install the network component where it is offered. To add it to an existing kit, remove the kit and install it again with the box ticked.
 
 | System | What Setup puts where |
 |---|---|
 | Windows NT 3.1 to 4.0 with Program Manager (`NT3\SETUP.EXE`) or NT 4.0 with Explorer (`DESKTOP\SETUP.EXE`) | `WKNDIS.SYS` in `System32\Drivers`; `OEMSETUP.INF`, `WKNDIS3.SYS` and `WKNDIS31.SYS` in the `NDIS` folder of the kit folder (`WINWDM` in the Windows folder) |
 | Windows 95 (`DESKTOP\SETUP.EXE`) | `WKNDIS.SYS` beside `WINWDM.386` in the kit folder; `WKNDIS95.INF` and `WKNDIS95.SYS` in its `NDIS` folder |
-| Windows 98 and later | nothing: these systems run NDIS 5 drivers themselves |
+| Windows 98 First Edition (DESKTOP) | The system supplies NDIS 4.1. Setup disables the NDIS layer pending NDIS 5.0 readings. |
+| Windows 98 Second Edition and Me (DESKTOP) | With NDIS selected, `WKN51.VXD` and its libraries in the system folder's `WKN51` folder, alongside the system's NDIS 5.0. |
+| Windows 2000 (DESKTOP) | With NDIS selected, `WKN51.SYS` and `WKN51U.SYS` in `System32\Drivers`, alongside the system's NDIS 5.0. Adopt each driver through HOSTCTL as described below. |
 
 On NT, Setup does not install the NDIS layer if a `WKNDIS.SYS` is already in `System32\Drivers`: it says so, and that file is left as it is. Delete it by hand if it is left from an earlier kit, then run Setup again.
 
@@ -72,7 +74,7 @@ Windows 2000 loads NDIS drivers itself, with its own NDIS 5.0, and refuses a dri
 - `WkNdis51OriginalImagePath` in the service's `Parameters` subkey: the original `ImagePath`, with its original type, kept for the undo.
 - `WkNdis51Image` (REG_SZ) in the service's `Parameters` subkey: the file name of the driver's own `.SYS` in `System32\Drivers`, as its INF installed it, for example `rtwlanu.sys`; a name with no folder.
 
-Restart Windows. To undo it, run `HOSTCTL ndis51 release SERVICE` and restart Windows. HOSTCTL restores the saved `ImagePath` and deletes both `Parameters` values; it refuses when no original path is saved. If a registry write fails, HOSTCTL rolls back the earlier writes. As a fallback, set the values above by hand, preserving the original path and its type in `WkNdis51OriginalImagePath` before changing `ImagePath`; to undo by hand, restore that saved path and type and delete both `Parameters` values. A driver the loader cannot bind (it calls a function neither Windows 2000 nor the loader has) does not start, as any driver that fails its start; the loader's debug output names the function it could not find. The installer's NDIS component places the stubs and adopts a miniport named on its command line: `SETUP.EXE /S /NDIS /NDIS51=SERVICE` adopts `SERVICE` after placing the stubs. The uninstaller releases that miniport and asks `HOSTCTL ndis51 inuse` whether any adopted miniport is left (exit 0 when none is, 1 when some remain, 2 when the services cannot be read), and removes the stubs only when none is left, keeping the whole kit otherwise; a miniport already released by hand counts as released. Release each adopted miniport with `HOSTCTL ndis51 release SERVICE` and remove the kit again, and do not adopt a miniport while the kit is being removed: a miniport adopted then could lose its stubs. On Windows 98 and Me the layer is not yet available.
+Restart Windows. To undo it, run `HOSTCTL ndis51 release SERVICE` and restart Windows. HOSTCTL restores the saved `ImagePath` and deletes both `Parameters` values; it refuses when no original path is saved. If a registry write fails, HOSTCTL rolls back the earlier writes. As a fallback, set the values above by hand, preserving the original path and its type in `WkNdis51OriginalImagePath` before changing `ImagePath`; to undo by hand, restore that saved path and type and delete both `Parameters` values. A driver the loader cannot bind (it calls a function neither Windows 2000 nor the loader has) does not start, as any driver that fails its start; the loader's debug output names the function it could not find. The installer's NDIS component places the stubs and adopts a miniport named on its command line: `SETUP.EXE /S /NDIS /NDIS51=SERVICE` adopts `SERVICE` after placing the stubs. The uninstaller releases that miniport and asks `HOSTCTL ndis51 inuse` whether any adopted miniport is left (exit 0 when none is, 1 when some remain, 2 when the services cannot be read), and removes the stubs only when none is left, keeping the whole kit otherwise; a miniport already released by hand counts as released. Release each adopted miniport with `HOSTCTL ndis51 release SERVICE` and remove the kit again, and do not adopt a miniport while the kit is being removed: a miniport adopted then could lose its stubs. On Windows 98 Second Edition and Me, Setup offers the VxD compatibility layer listed above. The HOSTCTL adoption steps apply to Windows 2000.
 
 ## Removing it
 

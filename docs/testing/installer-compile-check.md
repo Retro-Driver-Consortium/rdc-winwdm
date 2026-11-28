@@ -143,15 +143,27 @@ and removal remain to be read.
 
 ## 8. Reported-level page and storage host checks
 
-On a Windows host, the DESKTOP policy harness ran 34 switch and component
-cases and seven page cases with simulated Windows identities. The page
-probe read the enabled state, selection and caption of each radio button
-from the controls created by Setup. On the Windows 95 OSR2 path, clearing
-the approximate opt-in cleared the 1.20 choice and page leave resolved
-WDM 1.00.
+On a Windows host, the DESKTOP policy harness ran 42 switch and component
+cases, six add-on rollback cases and seven page cases with simulated
+Windows identities. At the native defaults on Windows 98 First Edition,
+98 Second Edition, Me and 2000, no optional section was selected and the
+base section returned before installation. The harness used a scratch
+marker at the entrance to the install body. `/WDM120` was refused on
+First Edition and with `/WDM=1.20` on Windows 2000. The explicit 1.20
+selection on Windows 2000 succeeded without `/WDM120`.
+
+The page probe read the radio states and captions from the controls
+created by Setup, and on native hosts also read the native caption, the
+disabled-option reasons and the note about native defaults. On the
+Windows 95 OSR2 path, clearing the approximate opt-in cleared the 1.20
+choice and page leave resolved WDM 1.00.
+
+The NT3 C policy test used simulated NT 3.1, 3.51 and NT 4.0 version
+results, including SP2, SP3 and SP6a. It verified the native caption,
+defaults, availability and switch resolution.
 
 The C storage test compiled the NT3 Setup and HOSTCTL writers and ran them
 against a simulated registry under WSL. It checked the pending and service
 key paths, DWORD sizes and values, preservation and clearing, invalid
-pending values, and rollback on a refused write. Both tests run from
+pending values, and rollback on a refused write. These tests run from
 `make check`. Guest wizard and live registry readings remain open.

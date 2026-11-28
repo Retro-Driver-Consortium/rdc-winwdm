@@ -8,6 +8,39 @@
 typedef struct { unsigned value; const char *version, *label; } WK_SETUP_LEVEL;
 #include "setup_level_data.h"
 
+typedef struct {
+    const char *native, *wdmStates, *ndisStates;
+    unsigned wdmDefault, ndisDefault;
+} WK_SETUP_POLICY;
+
+#define WK_SETUP_ROW(system) { WK_NATIVE_##system, WK_WDM_STATES_##system, \
+                               WK_NDIS_STATES_##system, WK_DEFAULT_WDM_##system, \
+                               WK_DEFAULT_NDIS_##system }
+
+static __inline int WkSetupIsNt4(unsigned long version)
+{
+    return (version & 0x8000ffffUL) == 4;
+}
+
+static __inline const WK_SETUP_POLICY *WkSetupNtPolicy(unsigned long version,
+                                                       const char *servicePack)
+{
+    static const WK_SETUP_POLICY nt3 = WK_SETUP_ROW(NT3);
+    static const WK_SETUP_POLICY nt4 = WK_SETUP_ROW(NT4);
+    static const WK_SETUP_POLICY nt4sp3 = WK_SETUP_ROW(NT4SP3);
+    const char *prefix = "Service Pack ";
+    unsigned pack = 0;
+    if (!WkSetupIsNt4(version)) return &nt3;
+    while (*prefix)
+        if (*servicePack++ != *prefix++) return &nt4;
+    while (*servicePack >= '0' && *servicePack <= '9') {
+        pack = pack * 10 + (*servicePack++ - '0');
+        if (pack >= 3) return &nt4sp3;
+    }
+    return &nt4;
+}
+#undef WK_SETUP_ROW
+
 #define WK_WDM_CHOICES (sizeof(setupWdm)/sizeof(setupWdm[0]))
 #define WK_NDIS_CHOICES (sizeof(setupNdis)/sizeof(setupNdis[0]))
 
@@ -47,7 +80,8 @@ static __inline unsigned WkSetupLevel(const char *arg, const WK_SETUP_LEVEL *opt
 
 /* WinMain receives the arguments without the executable name. Resolve
  * levels after the component switches so their order is immaterial. */
-static __inline int WkSetupParse(const char *cmd, WK_SETUP_CHOICES *choices, int haveNdis)
+static __inline int WkSetupParse(const char *cmd, WK_SETUP_CHOICES *choices, int haveNdis,
+                                 const WK_SETUP_POLICY *policy)
 {
     const char *end;
     char arg[32], wdm[32], ndis[32];
@@ -79,11 +113,11 @@ static __inline int WkSetupParse(const char *cmd, WK_SETUP_CHOICES *choices, int
     if (!valid) return 0;
     if (wdm[0]) {
         choices->wdm = WkSetupLevel(wdm, setupWdm, WK_WDM_CHOICES,
-                                    WK_WDM_STATES_NT3, choices->approximate);
+                                    policy->wdmStates, choices->approximate);
         if (!choices->wdm) return 0;
     }
     if (ndis[0]) {
-        choices->ndis = WkSetupLevel(ndis, setupNdis, WK_NDIS_CHOICES, WK_NDIS_STATES_NT3, 0);
+        choices->ndis = WkSetupLevel(ndis, setupNdis, WK_NDIS_CHOICES, policy->ndisStates, 0);
         if (!choices->ndis || !choices->network) return 0;
     }
     return 1;

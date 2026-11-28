@@ -40,6 +40,7 @@ kernel32.dll!GetFileAttributesA
 kernel32.dll!GetLastError
 kernel32.dll!GetModuleFileNameA
 kernel32.dll!GetModuleHandleA
+kernel32.dll!GetProcAddress
 kernel32.dll!GetStdHandle
 kernel32.dll!GetTempFileNameA
 kernel32.dll!GetTempPathA

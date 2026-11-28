@@ -26,6 +26,23 @@
 #define BOX_NDIS_LEVEL 140
 static HWND wdmRadio[WK_WDM_CHOICES], ndisRadio[WK_NDIS_CHOICES];
 static WK_SETUP_CHOICES levels;
+static const WK_SETUP_POLICY *levelPolicy;
+
+static const WK_SETUP_POLICY *detectLevelPolicy(void)
+{
+    typedef BOOL (WINAPI *GET_VERSION_EX)(OSVERSIONINFOA *);
+    DWORD version=GetVersion();
+    OSVERSIONINFOA info;
+    GET_VERSION_EX query;
+
+    if (WkSetupIsNt4(version)) {
+        /* Resolve the service pack query without adding an NT 3.1 import. */
+        query=(GET_VERSION_EX)GetProcAddress(GetModuleHandle("KERNEL32.DLL"),"GetVersionExA");
+        info.dwOSVersionInfoSize=sizeof(info);
+        if (query && query(&info)) return WkSetupNtPolicy(version,info.szCSDVersion);
+    }
+    return WkSetupNtPolicy(version,"");
+}
 #ifdef WK_NDIS
 #define SETUP_NDIS 1
 #else
@@ -119,8 +136,8 @@ static int placeLevels(HWND *buttons,const WK_SETUP_LEVEL *options,unsigned coun
 static BOOL installChoices(HWND w)
 {
     unsigned i;
-    unsigned wdm=levels.wdm ? levels.wdm : WK_DEFAULT_WDM_NT3;
-    unsigned ndis=ndisChoice() ? (levels.ndis ? levels.ndis : WK_DEFAULT_NDIS_NT3) : 0;
+    unsigned wdm=levels.wdm ? levels.wdm : levelPolicy->wdmDefault;
+    unsigned ndis=ndisChoice() ? (levels.ndis ? levels.ndis : levelPolicy->ndisDefault) : 0;
     for (i=0;i<WK_TARGET_COUNT;++i)
         if (WkTargets[i].version==wdm)
             return WkInstall(w,i,ndisChoice(),wpaChoice(),approximateChoice(),wdm,ndis,levels.silent);
@@ -198,7 +215,7 @@ static void layout(HWND window,HDC dc,BOOL draw)
             "Enable approximate WDM only if a driver needs it.";
     } else if (page==PAGE_TARGET) {
         title="Reported levels";
-        line=WK_NATIVE_NT3;
+        line=levelPolicy->native;
         detail=approximateChoice() ?
             "Warning: WDM 1.20 can fail to map reserved memory. WDM 1.00 can trigger Windows 98 driver paths." :
             "WDM 1.20 needs the approximate opt-in on the previous page. WDM 1.00 can trigger Windows 98 driver paths.";
@@ -248,10 +265,10 @@ static void layout(HWND window,HDC dc,BOOL draw)
     if (!draw) {
         BOOL choose=page==PAGE_TARGET && !completed;
         top=placeLevels(wdmRadio,setupWdm,WK_WDM_CHOICES,&levels.wdm,
-                        WK_DEFAULT_WDM_NT3,WK_WDM_STATES_NT3,approximateChoice(),
+                        levelPolicy->wdmDefault,levelPolicy->wdmStates,approximateChoice(),
                         left,top,right-left,choose);
         top=placeLevels(ndisRadio,setupNdis,WK_NDIS_CHOICES,&levels.ndis,
-                        WK_DEFAULT_NDIS_NT3,WK_NDIS_STATES_NT3,FALSE,
+                        levelPolicy->ndisDefault,levelPolicy->ndisStates,FALSE,
                         left,top,right-left,choose);
     } else if (page==PAGE_TARGET && !completed) {
         top+=(bodyHeight+3)*(WK_WDM_CHOICES+WK_NDIS_CHOICES);
@@ -596,7 +613,8 @@ int PASCAL WinMain(HINSTANCE h,HINSTANCE prev,LPSTR cmd,int show)
 #elif defined(WK_INFO) && defined(_WIN32)
     if (cmd && *cmd) return (int)WkVendorCommand(cmd);
 #elif defined(_WIN32) && !defined(WK_INFO)
-    if (cmd && !WkSetupParse(cmd,&levels,SETUP_NDIS)) {
+    levelPolicy=detectLevelPolicy();
+    if (cmd && !WkSetupParse(cmd,&levels,SETUP_NDIS,levelPolicy)) {
         if (!levels.silent) MessageBox(NULL,"Invalid or unavailable reported level or Setup switch.",KIT_TITLE,MB_OK|MB_ICONEXCLAMATION);
         return 2;
     }
