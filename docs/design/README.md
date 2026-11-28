@@ -63,4 +63,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0051](0051-vmm-device-filters.md) | Windows 95 hosted WDM device filters | proposed | 3.3-R |
 | [0052](0052-dispatcher-zeroed-objects.md) | Dispatcher objects in zeroed memory | proposed | 3.3-R |
 | [0053](0053-gateway-stream-pins.md) | Stream pins through the Windows 95 gateway | agreed | 5.3-R |
-| [0055](0055-hosted-zwloaddriver.md) | Native driver loading from hosted images | proposed | none |
+| [0055](0055-hosted-zwloaddriver.md) | Native driver loading from hosted images | agreed | none; a storage front-end fix in rdc-usb-function-drivers |

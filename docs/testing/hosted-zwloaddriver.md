@@ -9,7 +9,8 @@ binding through `WkWdmExports`.
 
 ## 1. Host and inputs
 
-The host checks read the sources at the commit containing this record.
+The host checks read the sources of branch `wt/fdstor-zwload` at
+`9510b888`, the commit that first contained this record.
 `make check` and the VMM WDM test ran on Ubuntu 26.04.1 LTS under WSL 2,
 with GCC 15.2.0, GNU Make 4.4.1, Python 3.14.4 and i686 MinGW-w64 GCC
 13-win32 for the layout check. The sampled-kernel check ran with Python

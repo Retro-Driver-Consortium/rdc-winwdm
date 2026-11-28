@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as it stands.
 
 **Roadmap:** none. This binding supports a storage front-end fix in
 rdc-usb-function-drivers. The WINWDM roadmap has no task for the late storage attachment.
@@ -55,5 +55,5 @@ comparison, and Windows 95 shared-image binding and IOS attachment.
 
 ## 4. Open points and questions
 
-The design is proposed and the guest readings are owed. There are no
+The design is agreed and the guest readings are owed. There are no
 open roadmap questions for this binding.
