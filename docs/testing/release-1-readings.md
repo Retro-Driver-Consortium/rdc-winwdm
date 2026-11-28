@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-This list covers the readings moved into release 1 by the [maintainers' decision](../roadmap.md#decided) and the final-round readings still owed for the same tasks. The [roadmap](../roadmap.md) gives the final-round leg names. [Untested in release 1](untested-release-1.md) records other outstanding readings and gaps in coverage. The [test plan](test-plan.md#3-the-readings-per-kind) lists the readings by kind.
+This list covers the readings moved into release 1 by the [maintainers' decision](../roadmap.md#decided) and the final-round readings still owed for the same tasks. The [roadmap](../roadmap.md) gives the final-round leg names. [Untested in release 1](untested-release-1.md) records other outstanding readings and gaps in coverage, including the release-blocking stream class checks for task 5.3-R. The [test plan](test-plan.md#3-the-readings-per-kind) lists the readings by kind.
 
 | Item | Systems | What it checks | Status |
 |---|---|---|---|
@@ -24,8 +24,8 @@ This list covers the readings moved into release 1 by the [maintainers' decision
 | 1.6-R | Windows NT 3.1, 3.50, 3.51 and 4.0 | Use `HOSTCTL maxlevel` and the level test images to check that the service-key `WdmMaxLevel` lowers the reported WDM level, invalid or above-level values are ignored, and clearing the cap restores the default. | owed |
 | 1.6-R | Windows 95 retail and OSR2 | Set `WdmMaxLevel` in `[WINWDM]` of `SYSTEM.INI` and use a hosted WDM level probe to check the default and any lower supported level, and confirm invalid or above-level values are ignored. | owed |
 | 1.6-R | Windows 95 retail and OSR2, Windows NT 3.1, 3.50, 3.51 and 4.0 | With `WKNDIS.SYS` and `WKWLTEST.SYS`, check `NdisGetVersion` and 5.1 registration with the default and with `NdisMaxLevel` set to 5.0, then clear the cap and check that the default returns. Set it through `[WINWDM]` on Windows 95 and `HOSTCTL maxlevel` on NT. | owed |
-| 3.2-R | Windows 95 OSR2 | Run `rdcuxhci.sys` under the larger stage-2 `WINWDM.386` and check root-hub and device enumeration (`ww7-osr2-xhci-stage2`). | owed |
-| 3.2-R | Windows 95 retail and OSR2 | Start `rdcuxhci.sys` under `WINWDM.386`, check resources, interrupts and USB enumeration, use a USB keyboard through its class driver, then check device removal, stop and restart, and clean shutdown. | owed |
+| 3.2-R | Windows 95 OSR2 | Repeat the full stage-2 regression from [vmm-stage-2.md](vmm-stage-2.md), section 4.6, with the larger `WINWDM.386` (`ww7-osr2-xhci-stage2`). Start `rdcuxhci.sys` and check root-hub and device enumeration and VPICD interrupt delivery. | owed |
+| 3.2-R | Windows 95 retail and OSR2 | Start `rdcuxhci.sys` under `WINWDM.386` and check resources. On retail also check interrupts and USB enumeration. On both editions, use a USB keyboard through its class driver and check device removal, stop and restart, and clean shutdown. | owed |
 | 3.3-R | Windows 95 retail and OSR2 | Load an unchanged WDM 1.0 driver from outside the project under `WINWDM.386`. Record the image and device, import resolution, `DriverEntry`, `AddDevice`, `IRP_MN_START_DEVICE` and a device operation. | owed |
 | 3.5-R | Windows 95 OSR2 | Run `rdcuxhci.sys` and a USB device on QEMU with an APM BIOS. Stand by and resume, logging CONFIGMG calls, context, order and stacks told. Shut down and restart to MS-DOS, checking that every stack is told, the shutdown pass ends and the clock advances. | owed |
 | 3.5-R | Windows 95 retail and OSR2 | Use `WINWDM.386` with `rdcuxhci.sys`, a USB device and an APM BIOS. Record CONFIGMG calls, context, stack order and recovery for a vetoed sleep, suspend and resume, and critical suspend, including any missing notification. Repeat standby, resume, shutdown and restart to MS-DOS on retail. | owed |
@@ -35,7 +35,7 @@ This list covers the readings moved into release 1 by the [maintainers' decision
 | 4.3-R | Windows NT 3.1, 3.50, 3.51 and 4.0 | Load an unchanged WDM 1.0 driver from outside the project under `WDMHOST.SYS`. Record the image and device, import resolution, `DriverEntry`, `AddDevice`, `IRP_MN_START_DEVICE` and a device operation. | owed |
 | 4.4-R | Windows NT 4.0 | Run the four boots of record 0026 with `winusbnt.sys`, `rdcuxhci.sys` and an EHCI controller. Check that each controller is driven by one stack, and read a mouse through each stack in the split case (`ww-next8-nt40-winusb-beside`). | owed |
 | 4.4-R | Windows NT 3.1, 3.50 and 3.51 | Repeat record 0026's four boots with `winusbnt.sys`, `rdcuxhci.sys` and an EHCI controller. Check the host log and controller ownership in each boot and read a mouse through each stack in the split case. | owed |
-| 4.6-R | Windows NT 3.1 and 4.0 | Start `rdcuehci.sys` under `WDMHOST.SYS` and check controller start and device enumeration. | owed |
+| 4.6-R | Windows NT 3.1 and 4.0 | Check controller start and device enumeration with `rdcuehci.sys` under `WDMHOST.SYS` in `ww-next8-nt31-ehci` and `ww-next8-nt40-ehci`. The [NT 4.0 X4 audio run](hosted-nt-real-usb-audio.md) records a separate start and enumeration. | owed |
 | 4.6-R | Windows NT 3.1, 3.50 and 4.0 | Start `rdcucm.sys` as a bridge's upper filter and check that it attaches to the bridge and starts. | owed |
 | 4.6-R | Windows NT 3.1, 3.50 and 3.51 | Start the rebuilt host files and check that the host loads and its tree can be read. | owed |
 | 4.6-R | Windows NT 3.1, 3.50, 3.51 and 4.0 | Read `SharedUserData->NtMajorVersion` from a hosted driver and compare it with the guest's major version. | owed |
@@ -55,4 +55,4 @@ This list covers the readings moved into release 1 by the [maintainers' decision
 | 7.4-R | Windows 95 retail | Add `WKNDIS95.SYS` using the new hardware wizard and the kit's `WKNDIS95.INF`. Check that it starts and passes traffic. | owed |
 | 7.4-R | Windows 2000 RTM | Run the desktop NDIS component with `/NDIS51=SERVICE`. Check the loader stubs are placed, the named test miniport is adopted, and uninstall releases it. | owed |
 
-[NDIS final-round readings](ndis-final-round-readings.md) records translator start and traffic under tasks 6.2-R, 6.3-R, 6.4-R and 6.7 on Windows NT 3.1, 3.51 and 4.0, and translator start and initial traffic on Windows 95 OSR2. On OSR2 each run lost one reply in the initial 8,000-byte ping set. The first run failed the adapter-return check and the second saw the adapter return, then stalled after replugging before the post-replug traffic check. Adapter return and post-replug traffic are still owed under task 6.7. The installer rows above cover the remaining task 7.4-R checks.
+See [the NDIS coverage gaps](untested-release-1.md#ndis) for the outstanding translator and traffic checks. The installer rows above cover task 7.4-R.

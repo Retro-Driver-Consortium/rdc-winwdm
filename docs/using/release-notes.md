@@ -42,7 +42,7 @@ See [Release 1 readings owed](../testing/release-1-readings.md) for the owed rea
 
 The item below is a release-1 requirement that the maintainers made a blocker of the release. It is not deferred to release 2; this text will be updated when it is finished.
 
-- **The stream class's release requirements are not complete yet.** `STREAM.SYS` is built and merged; its outstanding readings and packaging verification remain release-blocking (`docs/design/0033-stream-class-library.md`; `docs/roadmap.md`, tasks 5.3 and 5.3-R; `docs/testing/untested-release-1.md`).
+- **The stream class remains a release blocker.** The outstanding guest readings and packaging checks are tracked under task 5.3-R. See the [roadmap](../roadmap.md#phase-5---the-class-modules) and the [stream class final-round readings](../testing/stream-class-final-round-readings.md).
 
 ### Limits of the code
 

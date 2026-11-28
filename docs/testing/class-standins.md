@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-What was read for design record 0024, section 3.6 (the driver host's `usbd.sys` table given `USBD_CalculateUsbBandwidth` and `USBD_Debug_LogEntry`), and design record 0025, section 3.6 (the Windows 95 `PORTCLS.SYS`, the host's PortCls as a library for `WINWDM.386`). Built and host-tested on branch `wt/stand`, from `dev` at `e928631`; not read in a guest (section 5). The plan of design record 0031, section 3.4, changes no code and has no test.
+What was read for design record 0024, section 3.6 (the driver host's `usbd.sys` table given `USBD_CalculateUsbBandwidth` and `USBD_Debug_LogEntry`), and design record 0025, section 3.6 (the Windows 95 `PORTCLS.SYS`, the host's PortCls as a library for `WINWDM.386`). Built and host-tested on branch `wt/stand`, from `dev` at `e928631`. A single Windows 95 OSR2 QEMU emulator reading covered PortCls library mapping, import linking and driver start (section 5). The plan of design record 0031, section 3.4, changes no code and has no test.
 
 ## 1. What it ran on
 
@@ -53,9 +53,17 @@ Each copy is the branch's `src` and `scripts` with one change, run against the t
 
 All eleven altered copies failed their test; the two unaltered ones passed.
 
-## 5. Not read in a guest
+## 5. Guest readings
 
-Nothing here was run in a guest. Listed for the release rounds, not taken; neither is release-blocking, since no driver of the first release imports the two `usbd.sys` names from the host's table and `rdcuuac1.sys`'s own list holds it to Windows 98 Second Edition:
-
-- **NT 4.0, then 3.51:** a hosted driver importing `USBD_CalculateUsbBandwidth` and `USBD_Debug_LogEntry`, with no `usbd.sys` file: the table's line logged, no name unresolved, the bandwidth answered (record 0024, section 5's reading with no file).
-- **Windows 95 OSR2:** `WIN95/PORTCLS.SYS` copied by hand into `WINWDM.386`'s folder and `rdcuuac1.sys` started for an emulated USB audio device: the library loaded, its eight names linked, `AddDevice` and the start answered, then the device removed.
+- **NT 4.0, then 3.51:** the guest reading of the host's `usbd.sys`
+  table is still owed. With no `usbd.sys` file, a hosted driver is to
+  import `USBD_CalculateUsbBandwidth` and `USBD_Debug_LogEntry`, log use
+  of the table, resolve both names and get the bandwidth answer (record
+  0024, section 5). The reading is outside the release blockers because
+  no driver of the first release imports these two names from the table.
+- **Windows 95 OSR2:** a single QEMU emulator reading mapped
+  `PORTCLS.SYS` from `WINWDM.386`'s folder, linked the eight PortCls
+  imports of `rdcuuac1.sys` and started the USB audio interface
+  (task 5.1-R, [PortCls library reading](portcls-library-reading.md)).
+  Playback, capture and device removal remain unread
+  ([untested in release 1](untested-release-1.md)).
