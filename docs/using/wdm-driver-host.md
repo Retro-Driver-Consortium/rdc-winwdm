@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Moved from README.md: the sections "WDM driver host on native NT" (with "WinMM programs: WDMWAVE.DLL" and "USB drivers through WINUSB") and "WDM driver images on Windows 95 and 98 (first stage)". The wording is unchanged; it is a draft for the maintainers.
+Moved from README.md: the sections "WDM driver host on native NT" (with "WinMM programs: WDMWAVE.DLL" and "USB drivers through WINUSB") and "WDM driver images on Windows 95 and 98 (first stage)". The wording is unchanged. Wording approval is recorded in roadmap question 566.
 
 ## WDM driver host on native NT
 
@@ -38,6 +38,23 @@ NT 3.1's `DRIVER_OBJECT` has 22 dispatch entries (up to `IRP_MJ_SET_SECURITY`); 
 ### The device tree: HOSTCTL tree
 
 `HOSTCTL tree` prints the host's device tree, one line for each device the host knows, as the host's control device answers it to a program (`\\.\WDMHOST`, `DeviceIoControl` code `0x00222410`, no input, the text in the output): two blanks for each level below a root, the node's number (what `HOSTCTL eject`, `restart` and `rescan` take), its state (`added`, `started`, `stopped`, `surprise`, `removed`, `failed`, `no-driver`), its function driver's service or `-`, `lower:` and `upper:` with each filter's, `(removal held)` while a removal waits for open handles, the device id, its instance id in brackets, and the device object's name (a character outside `21h` to `7Eh` written as `?`). Then, where the host has them, `class:` with the device's class name and `guid:` with its class GUID, as a driver gets them from `IoGetDeviceProperty` (the values the INF that installed its driver gave, or `MEDIA` and its GUID for a multimedia PCI function whose INF settings name no class), and `caps:` with its capability word in eight hexadecimal digits, the bits of `cfgmgr32.h`'s `CM_DEVCAP_` values (`4` removable, `80` safe to remove without warning; `src/include/wkdevcap.h`). A program reading the lines takes the words of the form `<name>:<value>` after the device object's name, and passes over a name it does not know.
+
+Draft wording for the maintainers.
+
+The eject, restart and rescan commands need write access to WDMHOST.
+Use a HOSTCTL and WDMHOST from the same build for these commands.
+
+### Hosted PCI USB controllers
+
+Draft wording for the maintainers.
+
+Run `HOSTCTL controllers` to list PCI USB controllers known to WDMHOST and
+its recorded `\Device\ScsiPortN` objects. `HOSTCTL controllers /machine`
+outputs tab-separated ASCII records for programs. Port associations show
+the live device tree origin observed when the port was created. A shared
+provider's port may serve devices across controllers and appears with its
+association unavailable. See [design record 0056](../design/0056-host-controller-inventory.md)
+for the public device control, field layout, output format and association limits.
 
 ### USB drivers through WINUSB
 

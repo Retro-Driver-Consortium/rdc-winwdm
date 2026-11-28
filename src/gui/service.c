@@ -51,7 +51,7 @@ BOOL WkService(const char *path, BOOL install)
     return ok;
 }
 
-/* Setup's choice, not the driver's service. Draft UI: record 0040, 5.2.
+/* Setup's choice, not the driver's service. UI: record 0040, 5.2. Wording approval: roadmap question 566.
  * Refuse an existing value, so rollback never removes someone else's value. */
 BOOL WkApproximateChoice(BOOL install)
 {
@@ -75,4 +75,46 @@ BOOL WkApproximateChoice(BOOL install)
     }
     RegCloseKey(key);
     return result==ERROR_SUCCESS;
+}
+
+/* NT3 Setup leaves the host unregistered. HOSTCTL applies these settings
+ * when it creates the service. Preserve settings already staged by a kit. */
+static const char pendingLevels[]="Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit";
+static const char *const levelNames[]={"WdmMaxLevel","NdisMaxLevel"};
+
+BOOL WkSaveLevels(unsigned wdm, unsigned ndis)
+{
+    HKEY key;
+    DWORD wdmValue=wdm, ndisValue=ndis;
+    LONG result;
+    unsigned i;
+    if (RegCreateKeyA(HKEY_LOCAL_MACHINE,pendingLevels,&key)!=ERROR_SUCCESS) return FALSE;
+    for (i=0;i<2;++i) {
+        DWORD value, bytes=4;
+        if (RegQueryValueExA(key,levelNames[i],NULL,NULL,(BYTE *)&value,&bytes)!=ERROR_FILE_NOT_FOUND) {
+            RegCloseKey(key);
+            return FALSE;
+        }
+    }
+    result=RegSetValueExA(key,levelNames[0],0,REG_DWORD,(BYTE *)&wdmValue,4);
+    if (result==ERROR_SUCCESS && ndis) {
+        result=RegSetValueExA(key,levelNames[1],0,REG_DWORD,(BYTE *)&ndisValue,4);
+        if (result!=ERROR_SUCCESS) RegDeleteValueA(key,levelNames[0]);
+    }
+    RegCloseKey(key);
+    return result==ERROR_SUCCESS;
+}
+
+BOOL WkClearPendingLevels(void)
+{
+    HKEY key;
+    LONG result, other;
+    result=RegOpenKeyA(HKEY_LOCAL_MACHINE,pendingLevels,&key);
+    if (result==ERROR_FILE_NOT_FOUND) return TRUE;
+    if (result!=ERROR_SUCCESS) return FALSE;
+    result=RegDeleteValueA(key,levelNames[0]);
+    other=RegDeleteValueA(key,levelNames[1]);
+    RegCloseKey(key);
+    return (result==ERROR_SUCCESS || result==ERROR_FILE_NOT_FOUND) &&
+           (other==ERROR_SUCCESS || other==ERROR_FILE_NOT_FOUND);
 }

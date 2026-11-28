@@ -16,7 +16,10 @@ int WkActiveTarget(void);
 #endif
 BOOL WkKernelReady(void);
 BOOL WkPciCheck(void);
-BOOL WkInstall(HWND owner, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate);
+BOOL WkInstall(HWND owner, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate,
+               unsigned wdmLevel, unsigned ndisLevel, BOOL silent);
+BOOL WkSaveLevels(unsigned wdm, unsigned ndis);
+BOOL WkClearPendingLevels(void);
 BOOL WkUninstall(HWND owner);
 LRESULT WkDdeMessage(HWND w, UINT msg, WPARAM wp, LPARAM lp);
 BOOL WkEditVxd(const char *driverPath, BOOL install);

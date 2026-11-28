@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-The wording is a draft for the maintainers. WINWDM provides AVStream
+Wording approval is recorded in roadmap question 566. WINWDM provides AVStream
 capture services for selected x86 Windows XP minidrivers. The first
 target is the unmodified Windows XP SP3 `usbvideo.sys` for USB Video
 Class (UVC) cameras. Supply the driver and an INF for the video function

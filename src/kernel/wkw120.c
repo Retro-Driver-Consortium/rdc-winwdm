@@ -474,10 +474,18 @@ static VOID NTAPI W120_KeFlushWriteBuffer(void)
 #endif
 }
 
-/* 4.2: the kit's DISPATCHER_HEADER SignalState. */
+/* Record 0041, section 4.2: the zero timeout permits DISPATCH_LEVEL. */
 static LONG NTAPI W120_KeReadStateEvent(PRKEVENT event)
 {
-    return event->Header.SignalState;
+    LARGE_INTEGER zero;
+
+    zero.QuadPart = 0;
+    if (KeWaitForSingleObject(event, Executive, KernelMode, FALSE, &zero) != STATUS_SUCCESS)
+        return 0;
+    /* Restore a consumed synchronization signal. An already signaled
+     * notification event stays signaled. */
+    KeSetEvent(event, IO_NO_INCREMENT, FALSE);
+    return 1;
 }
 
 /* 4.1: the build's freestanding memset. */

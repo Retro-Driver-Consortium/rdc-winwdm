@@ -4,8 +4,8 @@
 ; 3.3 and 3.13; question 490). In the form of the Windows 98 DDK's packet
 ; sample's INF (src/net/ndis3/packet/vxd/VPACKET.INF): class NetTrans, an
 ; NDIS 3.1 protocol bound below to ndis3, loaded by NDIS.VXD from the
-; DeviceVxDs value; no installer DLL of its own. The strings are drafts for
-; the maintainers.
+; DeviceVxDs value; no installer DLL of its own. String wording approval:
+; roadmap question 566.
 ;
 ; Copyright (c) 2026 Retro Driver Consortium.
 ; SPDX-License-Identifier: GPL-2.0-or-later

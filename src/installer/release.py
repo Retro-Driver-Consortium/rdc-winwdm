@@ -23,7 +23,7 @@ parser.add_argument("destination", type=Path, nargs="?", help="optional ZIP outp
 args = parser.parse_args()
 outputs = [Path(name) for name in ("winwdm.lib", "winwdm-vmm.lib", "KITCHK.EXE")]
 wizards = ("SETUP.EXE", "INFO.EXE", "UNINST.EXE")
-targets = ("WINWDM", "W100", "W105", "W110", "W120", "W130")
+targets = ("W100", "W105", "W110", "W120")
 outputs += [Path("NT3") / name for name in wizards]
 outputs += [Path("NT3") / (stem + ".SYS") for stem in targets]
 # The NT 3.x wizard's optional NDIS component copies these from its own folder
@@ -63,7 +63,8 @@ retired = project / "bin" / "WIN3"
 if retired.is_symlink() or retired.exists():
     if retired.resolve() != retired or not retired.is_dir():
         raise SystemExit("release.py: remove the old WIN3 staging path: " + str(retired))
-    old_names = set(wizards) | {stem + ".386" for stem in targets}
+    old_targets = ("WINWDM", "W100", "W105", "W110", "W120", "W130")
+    old_names = set(wizards) | {stem + ".386" for stem in old_targets}
     old_files = list(retired.iterdir())
     if any(path.name not in old_names or not path.is_file() for path in old_files):
         raise SystemExit("release.py: unexpected files in the old WIN3 staging folder: " + str(retired))

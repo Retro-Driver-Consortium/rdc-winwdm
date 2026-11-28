@@ -168,7 +168,9 @@ typedef enum { BusQueryDeviceID, BusQueryHardwareIDs, BusQueryCompatibleIDs, Bus
 typedef enum { DeviceTextDescription, DeviceTextLocationInformation } DEVICE_TEXT_TYPE;
 
 typedef struct { PDRIVER_ADD_DEVICE AddDevice; } DRIVER_EXTENSION, *PDRIVER_EXTENSION;
+typedef VOID (*PDRIVER_UNLOAD)(struct _DRIVER_OBJECT *driver);
 typedef struct _DRIVER_OBJECT {
+    PDRIVER_UNLOAD DriverUnload;
     PDRIVER_EXTENSION DriverExtension;
     PDRIVER_DISPATCH MajorFunction[IRP_MJ_MAXIMUM_FUNCTION + 1];
 } DRIVER_OBJECT, *PDRIVER_OBJECT;

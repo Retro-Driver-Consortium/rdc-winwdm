@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Roadmap task 0.9. Each name the build puts in a release, whether it is meant to stand where a system file stands, and what is read of the target systems' own files. The names stand as the imported tree has them, with no RDC prefix (question 3; `AGENTS.md`, "Names"); this record checks them, it does not rename them. The wording is a draft.
+Roadmap task 0.9. Each name the build puts in a release, whether it is meant to stand where a system file stands, and what is read of the target systems' own files. The names stand as the imported tree has them, with no RDC prefix (question 3; `AGENTS.md`, "Names"); this record checks them, it does not rename them. Wording approval is recorded in roadmap question 566.
 
 ## 1. What was read
 

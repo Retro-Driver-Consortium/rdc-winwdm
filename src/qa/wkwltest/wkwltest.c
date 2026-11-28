@@ -76,6 +76,14 @@ static WKWL_SET_TIMER_EX setTimerEx;
 #define WKWL_POWER_PROFILE 5        /* NdisDevicePnPEventPowerProfileChanged */
 #endif
 
+#ifdef WKWLTEST_FE
+__declspec(dllimport) UINT NdisGetVersion(VOID);
+/* Exercise the loader's function export instead of the DDK macro. */
+#undef NdisBufferLength
+__declspec(dllimport) ULONG NdisBufferLength(PNDIS_BUFFER);
+static NDIS_HANDLE feWrapper;
+#endif
+
 #define WKWL_TAG        'LWKW'
 #define WKWL_RX         4
 #define WKWL_TX         8
@@ -102,6 +110,9 @@ typedef struct {
 
 typedef struct _WKWL_ADAPTER {
     NDIS_HANDLE Handle;
+#ifdef WKWLTEST_FE
+    NDIS_HANDLE FeControl;
+#endif
     PDEVICE_OBJECT Pdo, Fdo, Next;
     CCHAR StackSize;
     NDIS_SPIN_LOCK Lock;
@@ -677,6 +688,33 @@ static ULONG autoJoin(NDIS_HANDLE wrapperContext)
 }
 #endif
 
+#ifdef WKWLTEST_FE
+static NTSTATUS NTAPI feControl(PDEVICE_OBJECT device, PIRP irp)
+{
+    UCHAR major = IoGetCurrentIrpStackLocation(irp)->MajorFunction;
+    (void)device;
+    say("FE control major", major);
+    irp->IoStatus.Status = STATUS_SUCCESS;
+    irp->IoStatus.Information = 0;
+    IoCompleteRequest(irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+static NDIS_STATUS registerFeControl(WKWL_ADAPTER *adapter)
+{
+    NDIS_STRING name = NDIS_STRING_CONST("\\Device\\WKN50TEST");
+    NDIS_STRING link = NDIS_STRING_CONST("\\DosDevices\\WKN50TEST");
+    PDRIVER_DISPATCH table[IRP_MJ_MAXIMUM_FUNCTION + 1];
+    PDEVICE_OBJECT device;
+    zero(table, sizeof(table));
+    table[IRP_MJ_CREATE] = feControl;
+    table[IRP_MJ_CLOSE] = feControl;
+    table[IRP_MJ_CLEANUP] = feControl;
+    table[IRP_MJ_READ] = feControl;
+    return NdisMRegisterDevice(feWrapper, &name, &link, table, &device, &adapter->FeControl);
+}
+#endif
+
 static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDIUM media, UINT mediaCount,
                               NDIS_HANDLE handle, NDIS_HANDLE wrapperContext)
 {
@@ -734,6 +772,14 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
     /* A test knob (the INF's AutoJoin, 0 by default): network AutoJoin - 1
      * of wkwlpure.c's table joined at once, for a reading with no supplicant. */
     if (join) WkwlAutoJoin(&a->Radio, join - 1);
+#ifdef WKWLTEST_FE
+    st = registerFeControl(a);
+    say("FE control registration", (ULONG)st);
+    if (!NT_SUCCESS(st)) {
+        release(a, FALSE);
+        return NDIS_STATUS_FAILURE;
+    }
+#endif
     for (i = 0; i < WKWL_RX; ++i) submitRx(a, &a->Rx[i]);
     /* The first run of the timer (the HELLO frame, an AutoJoin's connection)
      * comes after MiniportInitialize has returned, not during it. */
@@ -847,6 +893,9 @@ static VOID halt(NDIS_HANDLE context)
     /* The last completion set the event under the lock: it has let it go. */
     NdisAcquireSpinLock(&a->Lock);
     NdisReleaseSpinLock(&a->Lock);
+#ifdef WKWLTEST_FE
+    say("FE control deregistration", NdisMDeregisterDevice(a->FeControl));
+#endif
     release(a, abandoned);
 }
 
@@ -915,6 +964,12 @@ static NDIS_STATUS send(NDIS_HANDLE context, PNDIS_PACKET packet, UINT flags)
     }
     while (b && n < total) {
         NdisQueryBuffer(b, &va, &length);
+#ifdef WKWLTEST_FE
+        if (length != NdisBufferLength(b)) {
+            dropTx(a, io);
+            return NDIS_STATUS_FAILURE;
+        }
+#endif
         if (length > total - n) length = total - n;
         copy(io->Buffer + n, va, length);
         n += length;
@@ -982,6 +1037,10 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
 #endif
     NdisMInitializeWrapper(&wrapper, driver, path, NULL);
     if (!wrapper) return STATUS_UNSUCCESSFUL;
+#ifdef WKWLTEST_FE
+    feWrapper = wrapper;
+    say("FE supplement version", NdisGetVersion());
+#endif
 #ifdef WKWLTEST_51
     if (packetSize) {
         say("packet size (0)", packetSize(0));

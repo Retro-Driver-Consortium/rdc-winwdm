@@ -127,7 +127,7 @@ VOID WkPlat31ReadCaps(WK_PROFILE_FIRST first)
     text = first(WK_PLAT31_SECTION, WK_PLAT31_WDM_CAP_KEY);
     wdmLevel = WkVerCapFromText(WKVC_WDM, WkPlat31WdmImplemented(wdmOptedIn), text, &notes);
     if (notes & WKVC_NOTE_NOT_UNDERSTOOD) {
-        WkPlatDebug("WINWDM: [WINWDM] WdmMaxLevel is not 1.0, 1.10 or 1.20, ignored: ");
+        WkPlatDebug("WINWDM: [WINWDM] WdmMaxLevel is not 1.0, 1.05, 1.10 or 1.20, ignored: ");
         WkPlatDebug(text);
         WkPlatDebug("\r\n");
     } else if (notes & WKVC_NOTE_ABOVE) {

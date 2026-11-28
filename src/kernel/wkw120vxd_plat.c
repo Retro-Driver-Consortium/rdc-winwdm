@@ -293,31 +293,56 @@ static void wkN51Log(const char *message, const char *name)
 
 /* Capture every answer before loading a library that the core can
  * register. Unknown is fatal for this table, including its platform gate. */
-static const char *wkN51Library(const char *common)
+static int wkN51Prepare(WKW120_ENTRY *entry, int *firstEdition)
 {
     long native = wkReadDetection(WKN51_NATIVE_NDIS);
     long safe;
     unsigned short i;
-    if (native != 1) {
-        wkN51Log(native == 0 ? "native gate absent: " : "native gate could not be determined: ",
-            "NdisMRegisterDevice");
-        return (const char *)0;
+    if (native < 0) {
+        wkN51Log("native gate could not be determined: ", "NdisMRegisterDevice");
+        return 0;
     }
     safe = wkReadDetection(WKN51_SAFE_QUERY);
     if (safe < 0) {
         wkN51Log("detector failed: ", "NdisQueryBufferSafe");
-        return (const char *)0;
+        return 0;
     }
-    for (i = 0; i < WKN51_EXPORT_COUNT; ++i) {
-        unsigned short detector = WkW120Entries[0].Names[i].Detect;
-        long answer = wkReadDetection(detector);
+    if (!native) {
+        long miniport = wkReadDetection(WKN50_MINIPORT);
+        long imDevice = wkReadDetection(WKN50_IM_DEVICE);
+        if (miniport < 0 || imDevice < 0) {
+            wkN51Log("detector failed (could not be determined): ",
+                miniport < 0 ? "NdisMRegisterMiniport" : "NdisIMRegisterDevice");
+            return 0;
+        }
+        if (!miniport || !imDevice) {
+            wkN51Log("native gate absent: ", !miniport ? "NdisMRegisterMiniport" : "NdisIMRegisterDevice");
+            return 0;
+        }
+        if (safe) {
+            wkN51Log("unexpected native gate present: ", "NdisQueryBufferSafe");
+            return 0;
+        }
+        *entry = WkN50Entry;
+        *firstEdition = 1;
+    } else if (safe) {
+        entry->Library = "WKN51M.SYS";
+    }
+    for (i = 0; i < entry->Count; ++i) {
+        unsigned short detector = entry->Names[i].Detect;
+        long answer = detector == WKN51_NATIVE_NDIS ? native : wkReadDetection(detector);
         if (answer < 0) {
-            wkN51Log("detector failed: ", WkW120Entries[0].Names[i].Name);
-            return (const char *)0;
+            wkN51Log("detector failed: ", entry->Names[i].Name);
+            return 0;
+        }
+        /* A native deregistration routine cannot consume our handle. */
+        if (!native && detector == WKN50_DEREGISTER && answer) {
+            wkN51Log("control pair differs from First Edition: ", entry->Names[i].Name);
+            return 0;
         }
         wkN51Detection[detector - 1] = (signed char)answer;
     }
-    return safe ? "WKN51M.SYS" : common;
+    return 1;
 }
 #endif
 
@@ -327,8 +352,9 @@ static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
 #ifdef WK_N51_VXD
     long rc;
     WK51_SET_LOOKUP setLookup;
-#endif
+#else
     (void)ctx;
+#endif
     if (!wkLibraryPath(path, file)) {
         WkW120Debug("WKW120: the Windows folder is not known; nothing loaded\r\n");
         return -1;
@@ -336,6 +362,7 @@ static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
 #ifdef WK_N51_VXD
     rc = WkW120PeldrLoadModuleEx(module, path, 0, WKW120_PELDR_KEEP_INIT);
     if (rc || !*module) return rc ? rc : -1;
+    if (*(const int *)ctx) return 0;
     setLookup = (WK51_SET_LOOKUP)WkW120PeldrGetProcAddress(*module, "WkN51SetNativeLookup", 0);
     if (!setLookup || !WkW120PeldrGetProcAddress(*module, WKW120_SET_REGISTERED, 0)) {
         if (WkW120PeldrFreeModule(*module, 0) != 0)
@@ -394,7 +421,12 @@ static long WK_CDECL wkAddTable(void *ctx, unsigned long *table, const char *mod
     const char **nameList, const unsigned short *ordinals, void **addresses)
 {
     long rc;
+#ifdef WK_N51_VXD
+    /* The FE native array occupies ordinals 1 through 261. */
+    if (*(const int *)ctx) ordinalBase = 0x1000;
+#else
     (void)ctx;
+#endif
     rc = WkW120PeldrAddExportTable(table, module, functions, names, ordinalBase,
         nameList, ordinals, addresses, 0);
 #ifdef WK_N51_VXD
@@ -624,12 +656,15 @@ static void wkInstallAvsProbe(void)
 
 void WK_CDECL WkW120VxdDeviceInit(void)
 {
-#ifndef WK_N51_VXD
+#ifdef WK_N51_VXD
+    WKW120_ENTRY entry = WkW120Entries[0];
+    int firstEdition = 0;
+#else
     int option = 0;
 #endif
     const WKW120_LOADER loader = {
 #ifdef WK_N51_VXD
-        (void *)0,
+        &firstEdition,
 #else
         &option,
 #endif
@@ -638,10 +673,8 @@ void WK_CDECL WkW120VxdDeviceInit(void)
     };
 #ifdef WK_N51_VXD
     /* Give the core the selected name so its load errors name the file it tried. */
-    WKW120_ENTRY entry = WkW120Entries[0];
     wkN51Power = 0;
-    entry.Library = wkN51Library(entry.Library);
-    if (!entry.Library) return;
+    if (!wkN51Prepare(&entry, &firstEdition)) return;
     wkN51Log("selected library: ", entry.Library);
     WkW120VxdRun(&loader, &entry, 1);
     if (wkN51Power) {

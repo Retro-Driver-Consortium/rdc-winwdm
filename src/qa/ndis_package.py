@@ -243,16 +243,13 @@ def check_supplicant_gates(t, fail):
     # kit's NDIS layer is required only there; on 98, ME and 2000 the door is
     # its own file in the kit's NDIS folder and only the kit is required. The
     # standalone setup's gate, the desktop component's gate and the desktop's
-    # /WPA option must skip the NDIS-layer check on 98, ME and 2000 and keep
-    # it under ElseIf for NT and Windows 95, never a bare IsNT (which takes
-    # 2000) or a bare Else (which takes 98 and ME); the selection callback
-    # clears WPA only where the NDIS layer is required.
+    # /WPA option must skip the NDIS-layer check on 98, Me and 2000.
+    # The selection callback clears WPA only where the NDIS layer is required.
     wpa = nsi_block(t["wpasetup"], "kit_found:", "ready:")
     nsi = nsi_block(t["nsi"], 'Section /o "WPA and WPA2', "wpa_ready:")
     option = nsi_block(t["nsi"], "Function WpaOption", "FunctionEnd")
     for name, gate, jump in (("wpasetup.nsi", wpa, "Goto ready"),
-                             ("desktop.nsi", nsi, "Goto wpa_ready"),
-                             ("desktop.nsi WpaOption", option, "Goto select")):
+                             ("desktop.nsi", nsi, "Goto wpa_ready")):
         if not has(gate, "${If}", "${IsWin98}", "${OrIf}", "${IsWinME}",
                    "${OrIf}", "${IsWin2000}", jump):
             fail("%s: 98, ME and 2000 do not skip the NDIS-layer check" % name)
@@ -264,6 +261,11 @@ def check_supplicant_gates(t, fail):
             fail("%s: the NDIS layer is required on 2000 (bare IsNT)" % name)
         if has(gate, "${Else}", "IfFileExists"):
             fail("%s: the NDIS layer is required on 98 and ME (bare Else)" % name)
+    if not has(option, "${If}", '$NativeWdm != ""', "Goto select", "${EndIf}"):
+        fail("desktop.nsi WpaOption: native WDM systems must skip the NDIS-layer check")
+    if not has(option, "${If}", "${IsNT}", "IfFileExists", r'"$2\NDIS\OEMSETUP.INF"', "select",
+               "${ElseIf}", "${IsWin95}", "IfFileExists", r'"$2\NDIS\WKNDIS95.INF"', "select", "${EndIf}"):
+        fail("desktop.nsi WpaOption: legacy systems must check for their own NDIS layer")
     change = nsi_block(t["nsi"], "Function .onSelChange", "FunctionEnd")
     if not has(change, "${If}", "${IsWin98}", "${OrIf}", "${IsWinME}",
                "${OrIf}", "${IsWin2000}", "Goto"):
@@ -328,6 +330,10 @@ def check_installers(t, fail):
         fail("desktop.nsi: the adopted miniport is not recorded for the uninstaller")
     if 'ndis51 release "$Ndis51Service"' not in adopt:
         fail("desktop.nsi: a failed record does not undo the adoption")
+    if not has(adopt, '${If}', '$NdisRouteOffered', '==', '1',
+               'StrCpy', '$Ndis51Tool', r'"$INSTDIR\HOST\HOSTCTL.EXE"',
+               'Call', 'WriteRoutedNdisVersion', 'IfErrors', 'ndis51_undo'):
+        fail("desktop.nsi: the adopted service must receive its gated report choice")
     # The uninstaller releases the recorded miniport before anything is
     # deleted, and a release that fails for a miniport still adopted keeps the
     # kit. A miniport already released by hand leaves no WkNdis51Image under
@@ -382,13 +388,16 @@ def check_installers(t, fail):
     if re.search(r"Rename\s+/REBOOTOK", section):
         fail("desktop.nsi: a Rename with /REBOOTOK may replace a host")
     native = nsi_block(section, "ndis51_vxd:", "ndis_failed:")
-    if packed(native) != {"WKN51.VXD", "WKN51L.SYS", "WKN51M.SYS", "WKN51R.SYS", "HOSTCTL.EXE", "WKD*.SYS"}:
+    if packed(native) != {"WKN51.VXD", "WKN50F.SYS", "WKN51L.SYS", "WKN51M.SYS", "WKN51R.SYS", "HOSTCTL.EXE", "WKD*.SYS"}:
         fail("desktop.nsi: the native NDIS layer payload is incomplete")
     if not has(section, "${ElseIf}", "${IsWinME}", "Goto", "ndis51_vxd"):
         fail("desktop.nsi: Me does not select the native layer")
-    if not has(section, "${ElseIf}", "${IsWin98}", "${AndIf}", "${AtLeastBuild}",
-               "2222", "Goto", "ndis51_vxd"):
-        fail("desktop.nsi: the Windows 98 section is not limited to Second Edition or later")
+    win98 = nsi_block(section, "${ElseIf} ${IsWin98}", "${ElseIfNot}")
+    if not has(win98, "StrCmp", "$LevelSystem", '"WIN98SE"', "ndis51_vxd",
+               "StrCmp", "$NdisValue", '"0x500"', "0", "ndis_unavailable",
+               "StrCpy", "$0", "$NdisStates", "1",
+               "StrCmp", "$0", '"O"', "ndis51_vxd", "ndis_unavailable"):
+        fail("desktop.nsi: First Edition must use its reading gate")
     gate = nsi_block(native, "ndis51_vxd:", "ndis51_copy:")
     path = r'"$SYSDIR\WKN51\WKN51.VXD"'
     if not has(gate, "ClearErrors", "ReadRegDWORD", "$1", "HKLM", '"${ARP}"', '"Ndis51Vxd"',
@@ -405,9 +414,18 @@ def check_installers(t, fail):
         fail("desktop.nsi: native repair requires ownership, and fresh copies require a new mark")
     if not has(native, "ndis51_registered:", "StrCmp", "$1", "1", "ndis51_vxd_ready", "ndis_unavailable"):
         fail("desktop.nsi: Setup must treat a matching owned registration as installed")
+    if "WriteRoutedNdisVersion" in native or "ndis51 version" in native:
+        fail("desktop.nsi: 98 SE and Me reporting must be set after adoption with the installed kit")
+    if "Goto ndis_installed" not in native:
+        fail("desktop.nsi: the installed native provider must keep the kit registration")
     copies = nsi_block(native, "ndis51_copy:", "ndis51_registered:")
     if packed(copies) != packed(native) or packed(gate):
         fail("desktop.nsi: the ownership mark must precede all native copies")
+    fe = nsi_block(copies, '${If} $LevelSystem == "WIN98"', "${Else}")
+    se = nsi_block(copies, "${Else}", "${EndIf}")
+    if packed(fe) != {"WKN50F.SYS"} or packed(se) != {
+            "WKN51L.SYS", "WKN51M.SYS", "WKN51R.SYS", "HOSTCTL.EXE"}:
+        fail("desktop.nsi: each edition must copy only its own NDIS library and tools")
     if not has(copies, "SetOutPath", r'"$SYSDIR\WKN51"', "IfErrors", "ndis_failed"):
         fail("desktop.nsi: the native output folder error must stop setup")
     if not has(copies, 'File', '"../build/N51/detect/WKD*.SYS"', 'IfErrors', 'ndis_failed',
@@ -455,7 +473,7 @@ def check_host(t, fail):
         fail("desktop.nsi: a stale host-service mark is not taken back before registering")
     if 'WriteRegStr HKLM "${ARP}" "HostService" "1"' not in nsi:
         fail("desktop.nsi: a host service this kit made is not marked in the ARP key")
-    install = nsi_block(nsi, 'Section "WDM software driver and WINWDM Info"', "SectionEnd")
+    install = nsi_block(nsi, 'Section "-WINWDM base"', "SectionEnd")
     if 'WriteRegStr HKLM "${ARP}" "HostService" "1"\r\n    IfErrors rollback' not in install:
         fail("desktop.nsi: a failed host-service mark write does not roll back the made service")
     if 'ExecWait \'"$INSTDIR\\NTSVC.EXE" install\' $0\r\n    IfErrors rollback' not in install:
@@ -536,9 +554,13 @@ ALTERED = (
     ("the desktop's 2000 skip dropped", "nsi", '  ${OrIf} ${IsWin2000}\r\n    Goto wpa_ready\r\n', "\r\n"),
     ("the desktop's NT check under bare IsNT", "nsi", '  ${ElseIf} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" wpa_ready\r\n', '  ${If} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" wpa_ready\r\n'),
     ("the desktop's 95 check under bare Else", "nsi", '  ${ElseIf} ${IsWin95}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" wpa_ready\r\n', '  ${Else}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" wpa_ready\r\n'),
-    ("the desktop WpaOption's 2000 skip dropped", "nsi", '    ${OrIf} ${IsWin2000}\r\n      Goto select\r\n', "\r\n"),
-    ("the desktop WpaOption's NT check under bare IsNT", "nsi", '    ${ElseIf} ${IsNT}\r\n      IfFileExists "$2\\NDIS\\OEMSETUP.INF" select\r\n', '    ${If} ${IsNT}\r\n      IfFileExists "$2\\NDIS\\OEMSETUP.INF" select\r\n'),
-    ("the desktop WpaOption's 95 check under bare Else", "nsi", '    ${ElseIf} ${IsWin95}\r\n      IfFileExists "$2\\NDIS\\WKNDIS95.INF" select\r\n', '    ${Else}\r\n      IfFileExists "$2\\NDIS\\WKNDIS95.INF" select\r\n'),
+    ("the desktop WpaOption's native skip dropped", "nsi", '    ${If} $NativeWdm != ""\r\n      Goto select\r\n    ${EndIf}\r\n', ""),
+    ("the desktop WpaOption checks for the NT INF on Windows 95", "nsi",
+     '    ${If} ${IsNT}\r\n      IfFileExists "$2\\NDIS\\OEMSETUP.INF" select\r\n',
+     '    ${If} ${IsWin95}\r\n      IfFileExists "$2\\NDIS\\OEMSETUP.INF" select\r\n'),
+    ("the desktop WpaOption's 95 check under bare Else", "nsi",
+     '    ${ElseIf} ${IsWin95}\r\n      IfFileExists "$2\\NDIS\\WKNDIS95.INF" select\r\n',
+     '    ${Else}\r\n      IfFileExists "$2\\NDIS\\WKNDIS95.INF" select\r\n'),
     ("the 2000 door's guard by its file", "wpasetup", '    StrCpy $1 0\r\n    door_loop:', '    IfFileExists "$SYSDIR\\drivers\\WKNWPAP.SYS" door_installed\r\n    StrCpy $1 0\r\n    door_loop:'),
     ("the 2000 door's class read error taken as clear", "wpasetup", '      IfErrors door_installed\r\n      StrCmp $2 "" door_clear', '      IfErrors door_clear\r\n      StrCmp $2 "" door_clear'),
     ("the 2000 door's ComponentId not matched", "wpasetup", 'StrCmp $3 "WKNWPAP" door_installed', 'StrCmp $3 "WKNWPAP" door_clear'),
@@ -563,9 +585,25 @@ ALTERED = (
     ("a stale host-service mark not taken back", "nsi", 'DeleteRegValue HKLM "${ARP}" "HostService"', ''),
     ("the made service not recorded", "nsi", 'StrCpy $HostMade "1"', 'StrCpy $HostMade "0"'),
     ("the Me library omitted", "nsi", '    File "../build/N51/WKN51M.SYS"\r\n', ""),
-    ("the 9x adoption tool omitted", "nsi", '    File "../build/HOSTCTL.EXE"\r\n    IfErrors ndis_failed\r\n', ""),
+    ("the First Edition reading gate is bypassed", "nsi",
+     'StrCmp $0 "O" ndis51_vxd ndis_unavailable', "Goto ndis51_vxd"),
+    ("the First Edition library is omitted", "nsi", '      File "../build/N51/WKN50F.SYS"\r\n', ""),
+    ("the First Edition library is installed on SE and Me", "nsi",
+     '    ${If} $LevelSystem == "WIN98"\r\n      File "../build/N51/WKN50F.SYS"',
+     '    ${If} $LevelSystem == "WIN98SE"\r\n      File "../build/N51/WKN50F.SYS"'),
+    ("the First Edition payload installs at the native default", "nsi",
+     'StrCmp $NdisValue "0x500" 0 ndis_unavailable', ""),
+    ("the First Edition library is left at rollback", "nsi",
+     '    Delete "$SYSDIR\\WKN51\\WKN50F.SYS"\r\n', ""),
+    ("the First Edition library is left at removal", "nsi",
+     '    Delete /REBOOTOK "$SYSDIR\\WKN51\\WKN50F.SYS"\r\n', ""),
+    ("the 9x adoption tool omitted", "nsi", '      File "../build/HOSTCTL.EXE"\r\n      IfErrors ndis_failed\r\n', ""),
+    ("the adopted service's version is skipped", "nsi",
+     "          Call WriteRoutedNdisVersion\r\n", ""),
+    ("the Net instance's version is set during Setup", "nsi",
+     "  ndis51_vxd_ready:\r\n",
+     "  ndis51_vxd_ready:\r\n    Call WriteRoutedNdisVersion\r\n"),
     ("the 9x adoption stub omitted", "nsi", '    File "../build/N51/WKN51R.SYS"\r\n', ""),
-    ("native layer selected on First Edition", "nsi", "${AtLeastBuild} 2222", "${AtLeastBuild} 1998"),
     ("the native layer lacks an ownership mark", "nsi", '"Ndis51Vxd" 1', '"Ndis51Vxd" 0'),
     ("native VxD ownership is ignored", "nsi", 'StrCmp $0 "$SYSDIR\\WKN51\\WKN51.VXD" ndis51_vxd_unregister',
      'Goto ndis51_vxd_unregister'),
@@ -579,7 +617,7 @@ ALTERED = (
      '  ndis51_copy:\r\n    WriteRegDWORD HKLM "${ARP}" "Ndis51Vxd" 1\r\n'
      '    IfErrors ndis_unavailable\r\n    StrCpy $Ndis51VxdWritten "1"'),
     ("a native copy error is ignored", "nsi",
-     '    File "../build/N51/WKN51L.SYS"\r\n    IfErrors ndis_failed',
+     '      File "../build/N51/WKN51L.SYS"\r\n      IfErrors ndis_failed',
      '    File "../build/N51/WKN51L.SYS"'),
     ("rollback drops the native mark while the folder remains", "nsi",
      '    IfFileExists "$SYSDIR\\WKN51\\." ndis51_clean_done\r\n', ""),
