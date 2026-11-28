@@ -380,70 +380,24 @@ static BOOLEAN trySatisfy(WK_THREAD *thread)
 }
 
 /* After an object became signalled: wake whom it satisfies, in order. */
-/* The scheduler keeps no formatter of its own: text and hex words. */
-static char *putText(char *at, PCSTR text)
+/* A dispatcher object the driver never initialised: a Windows 98 driver
+ * (ftserial.sys) sets an event that lies in zeroed memory, which that
+ * system's kernel takes as an object without waiters. Its wait list is
+ * empty: the list is made at the first use (a zeroed header is a
+ * notification event, as KeInitializeEvent would make). */
+static VOID ensureList(DISPATCHER_HEADER *object)
 {
-    while (*text) *at++ = *text++;
-    return at;
-}
-
-static char *putWord(char *at, ULONG value)
-{
-    static const char hex[] = "0123456789abcdef";
-    ULONG n = 8;
-    *at++ = ' ';
-    while (n) { --n; *at++ = hex[(value >> (n * 4)) & 15]; }
-    return at;
-}
-
-/* A wait list that holds something that is no wait block of this object:
- * the object is not one that was initialised, or its memory has been
- * reused since. Log what is known, empty the list and go on, where the
- * wake would fault on a thread pointer that is none. */
-static VOID badWaitList(DISPATCHER_HEADER *object, WK_WAIT_BLOCK *block)
-{
-    char line[160], *at;
-    PULONG words = (PULONG)object;
-    PULONG b = (PULONG)block;
-    ULONG i;
-    at = putText(line, "WINWDM: a wait list holds no wait block: object");
-    at = putWord(at, (ULONG)(ULONG_PTR)object);
-    at = putText(at, " header");
-    for (i = 0; i < 4; ++i) at = putWord(at, words[i]);
-    at = putText(at, " entry");
-    at = putWord(at, (ULONG)(ULONG_PTR)block);
-    at = putText(at, " holds");
-    for (i = 0; i < 4; ++i) at = putWord(at, b[i]);
-    at = putText(at, "\r\n");
-    *at = 0;
-    WkPlatDebug(line);
-    at = putText(line, "WINWDM: signalled by thread");
-    at = putWord(at, (ULONG)(ULONG_PTR)current);
-    at = putText(at, " routine");
-    at = putWord(at, (ULONG)(ULONG_PTR)(current ? (PVOID)current->Routine : NULL));
-    at = putText(at, " pass");
-    at = putWord(at, (ULONG)inPass);
-    at = putText(at, " irql");
-    at = putWord(at, (ULONG)WkIrql);
-    if (((ULONG_PTR)object & 0xfffUL) >= 16) {
-        at = putText(at, " before the object");
-        for (i = 4; i; --i) at = putWord(at, words[-(LONG)i]);
-    }
-    at = putText(at, "\r\n");
-    *at = 0;
-    WkPlatDebug(line);
-    listInit(&object->WaitListHead);
+    if (!object->WaitListHead.Flink || !object->WaitListHead.Blink)
+        listInit(&object->WaitListHead);
 }
 
 static VOID signalObject(DISPATCHER_HEADER *object)
 {
-    PLIST_ENTRY entry = object->WaitListHead.Flink;
+    PLIST_ENTRY entry;
+    ensureList(object);
+    entry = object->WaitListHead.Flink;
     while (entry != &object->WaitListHead && object->SignalState > 0) {
         WK_WAIT_BLOCK *block = CONTAINER(entry, WK_WAIT_BLOCK, Entry);
-        if (block->Object != object) {
-            badWaitList(object, block);
-            return;
-        }
         entry = entry->Flink;
         if (trySatisfy(block->Thread))
             entry = object->WaitListHead.Flink;   /* the list changed */
@@ -550,8 +504,10 @@ static NTSTATUS waitObjects(ULONG count, DISPATCHER_HEADER **objects, BOOLEAN al
         }
         return STATUS_TIMEOUT;
     }
-    for (i = 0; i < count; ++i)
+    for (i = 0; i < count; ++i) {
+        ensureList(objects[i]);
         listInsertTail(&objects[i]->WaitListHead, &thread->Blocks[i].Entry);
+    }
     if (timeout)
         armTimer(&thread->Timeout, dueToInterruptTime(timeout->QuadPart));
     return block(thread);

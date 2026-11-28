@@ -28,8 +28,7 @@ VOID WkPlatRequestPass(VOID) { ++passRequests; }
 VOID WkPlatArmTimer(ULONG ms) { armedMs = ms; }
 ULONG WkPlatDisable(VOID) { ULONG t = (ULONG)masked; masked = 1; ++maskDepth; return t; }
 VOID WkPlatRestore(ULONG t) { masked = (int)t; }
-static int debugLines;
-VOID WkPlatDebug(PCSTR text) { (void)text; ++debugLines; }
+VOID WkPlatDebug(PCSTR text) { (void)text; }
 
 typedef struct { ucontext_t uc; void *stack; } CONTEXT_;
 static long contextsOut;
@@ -721,20 +720,17 @@ int main(void)
         CHECK(contextsOut == before);
     }
 
-    /* An object whose wait list holds what is no wait block of it (its
-     * memory reused, never initialised): reported and emptied, the set
-     * answered, no fault on a thread pointer that is none. */
+    /* An event in zeroed memory, never initialised (ftserial.sys sets one
+     * after AddDevice): set without a fault, then waited on by a thread. */
     {
-        KEVENT junk;
-        ULONG notBlock[8] = { 0xc90f9eUL, 0, 0x8cc0016UL, 0, 0, 0, 0, 0 };
-        int lines = debugLines;
-        WvKeInitializeEvent(&junk, NotificationEvent, FALSE);
-        junk.Header.WaitListHead.Flink = junk.Header.WaitListHead.Blink = (PLIST_ENTRY)notBlock;
-        CHECK(WvKeSetEvent(&junk, 0, FALSE) == 0);
-        CHECK(debugLines == lines + 2);
-        CHECK(junk.Header.WaitListHead.Flink == &junk.Header.WaitListHead);
-        CHECK(WvKeSetEvent(&junk, 0, FALSE) == 1);
-        CHECK(debugLines == lines + 2);
+        static KEVENT zeroed;
+        memset(&zeroed, 0, sizeof(zeroed));
+        CHECK(WvKeSetEvent(&zeroed, 0, FALSE) == 0);
+        CHECK(zeroed.Header.SignalState == 1);
+        CHECK(zeroed.Header.WaitListHead.Flink == &zeroed.Header.WaitListHead);
+        memset(&zeroed, 0, sizeof(zeroed));
+        CHECK(WvKeWaitForSingleObject(&zeroed, Executive, KernelMode, FALSE, &(LARGE_INTEGER){ .QuadPart = 0 }) == STATUS_TIMEOUT);
+        CHECK(zeroed.Header.WaitListHead.Flink == NULL || zeroed.Header.WaitListHead.Flink == &zeroed.Header.WaitListHead);
     }
 
     CHECK(blocksOut == 0);
