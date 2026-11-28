@@ -18,7 +18,9 @@ Setup offers the NDIS layer on its components page, not selected by default. Tic
 |---|---|
 | Windows NT 3.1 to 4.0 with Program Manager (`NT3\SETUP.EXE`) or NT 4.0 with Explorer (`DESKTOP\SETUP.EXE`) | `WKNDIS.SYS` in `System32\Drivers`; `OEMSETUP.INF`, `WKNDIS3.SYS` and `WKNDIS31.SYS` in the `NDIS` folder of the kit folder (`WINWDM` in the Windows folder) |
 | Windows 95 (`DESKTOP\SETUP.EXE`) | `WKNDIS.SYS` beside `WINWDM.386` in the kit folder; `WKNDIS95.INF` and `WKNDIS95.SYS` in its `NDIS` folder |
-| Windows 98 and later | nothing: these systems run NDIS 5 drivers themselves |
+| Windows 98 Second Edition and Me (`DESKTOP\SETUP.EXE`) | The shared 5.1 supplement and the routed stub in the Windows `SYSTEM\WKN51` folder: `WKN51.VXD`, `WKN51L.SYS`, `WKN51M.SYS`, `WKN51R.SYS` and the detectors |
+| Windows 2000 (`DESKTOP\SETUP.EXE`) | `WKN51.SYS` and `WKN51U.SYS` in `System32\Drivers` for per-service adoption |
+| Windows 98 First Edition and Windows XP or later | No NDIS supplement |
 
 On NT, Setup does not install the NDIS layer if a `WKNDIS.SYS` is already in `System32\Drivers`: it says so, and that file is left as it is. Delete it by hand if it is left from an earlier kit, then run Setup again.
 
@@ -60,13 +62,69 @@ Some NDIS 5 drivers, wireless ones especially, read firmware or tables from file
 
 ## NDIS 5.1 drivers on Windows 2000
 
-Windows 2000 loads NDIS drivers itself, with its own NDIS 5.0, and refuses a driver built for Windows XP that registers NDIS 5.1 or calls an NDIS 5.1 function that Windows 2000 lacks. Such a driver can be loaded through the layer's loader instead, which gives it the 5.1 functions and passes everything else to Windows 2000's own NDIS. The driver's own files and INF are not changed. Install the driver with its own INF first. Setup with the NDIS layer ticked places the stubs on Windows 2000, `WKN51.SYS` and `WKN51U.SYS`, into `System32\Drivers`, never over a file already there; otherwise copy them there by hand. Run `HOSTCTL ndis51 adopt SERVICE`, using the driver's service name. HOSTCTL reads the driver's PE import table and selects `WKN51U.SYS` when it imports `usbd.sys`, otherwise `WKN51.SYS`; it refuses if the selected stub is missing or the service is already adopted. It writes these values of the service's key, `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\<the driver's service>`:
+Windows 2000 loads NDIS drivers itself, with its own NDIS 5.0, and refuses a driver built for Windows XP that registers NDIS 5.1 or calls an NDIS 5.1 function that Windows 2000 lacks. The layer can load a connectionless driver through its stub and register it with native NDIS as 5.0. A driver whose imports cannot be resolved fails to load. The driver's own files and INF are not changed. Install the driver with its own INF first. Setup with the NDIS layer ticked places the stubs on Windows 2000, `WKN51.SYS` and `WKN51U.SYS`, into `System32\Drivers`, never over a file already there; otherwise copy them there by hand. Run `HOSTCTL ndis51 adopt SERVICE`, using the driver's service name. HOSTCTL reads the driver's PE import table and selects `WKN51U.SYS` when it imports `usbd.sys`, otherwise `WKN51.SYS`; it refuses if the selected stub is missing or the service is already adopted. It writes these values of the service's key, `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\<the driver's service>`:
 
 - `ImagePath` (REG_EXPAND_SZ): `System32\Drivers\WKN51U.SYS` for a USB network driver (one that uses `USBD.SYS`), `System32\Drivers\WKN51.SYS` for any other; copy that file into `System32\Drivers`.
 - `WkNdis51OriginalImagePath` in the service's `Parameters` subkey: the original `ImagePath`, with its original type, kept for the undo.
 - `WkNdis51Image` (REG_SZ) in the service's `Parameters` subkey: the file name of the driver's own `.SYS` in `System32\Drivers`, as its INF installed it, for example `rtwlanu.sys`; a name with no folder.
 
-Restart Windows. To undo it, run `HOSTCTL ndis51 release SERVICE` and restart Windows. HOSTCTL restores the saved `ImagePath` and deletes both `Parameters` values; it refuses when no original path is saved. If a registry write fails, HOSTCTL rolls back the earlier writes. As a fallback, set the values above by hand, preserving the original path and its type in `WkNdis51OriginalImagePath` before changing `ImagePath`; to undo by hand, restore that saved path and type and delete both `Parameters` values. A driver the loader cannot bind (it calls a function neither Windows 2000 nor the loader has) does not start, as any driver that fails its start; the loader's debug output names the function it could not find. The installer's NDIS component places the stubs and adopts a miniport named on its command line: `SETUP.EXE /S /NDIS /NDIS51=SERVICE` adopts `SERVICE` after placing the stubs. The uninstaller releases that miniport and asks `HOSTCTL ndis51 inuse` whether any adopted miniport is left (exit 0 when none is, 1 when some remain, 2 when the services cannot be read), and removes the stubs only when none is left, keeping the whole kit otherwise; a miniport already released by hand counts as released. Release each adopted miniport with `HOSTCTL ndis51 release SERVICE` and remove the kit again, and do not adopt a miniport while the kit is being removed: a miniport adopted then could lose its stubs. On Windows 98 and Me the layer is not yet available.
+A routed driver reports NDIS 5.0 by default. To select 5.1, run `HOSTCTL ndis51 version SERVICE 1` on Windows 2000 or `HOSTCTL ndis51 version NNNN 1` for an adopted Net class instance on 98 Second Edition or Me. Use `0` to select 5.0 again. The command writes `WkNdis51ReportVersion` (REG_DWORD) in the service's `Parameters` or in `HKLM\System\CurrentControlSet\Services\Class\Net\NNNN` respectively. Restart Windows to apply the setting.
+
+Restart Windows. To undo adoption and reset the version, run
+`HOSTCTL ndis51 version SERVICE 0` before
+`HOSTCTL ndis51 release SERVICE` and restart Windows. The version value
+persists across release and readoption. HOSTCTL restores the saved
+`ImagePath` and deletes `WkNdis51OriginalImagePath` and
+`WkNdis51Image` from `Parameters`; it refuses when no original path is saved. If a registry write fails, HOSTCTL rolls back the earlier writes. As a fallback, set the values above by hand, preserving the original path and its type in `WkNdis51OriginalImagePath` before changing `ImagePath`; to undo by hand, restore that saved path and type and delete the two adoption values. Delete `WkNdis51ReportVersion` as well to return to the default. A driver the loader cannot bind (it calls a function neither Windows 2000 nor the loader has) does not start, as any driver that fails its start; the loader's debug output names the function it could not find. The installer's NDIS component places the stubs and adopts a miniport named on its command line: `SETUP.EXE /S /NDIS /NDIS51=SERVICE` adopts `SERVICE` after placing the stubs. The uninstaller releases that miniport and asks `HOSTCTL ndis51 inuse` whether any adopted miniport is left (exit 0 when none is, 1 when some remain, 2 when the services cannot be read), and removes the stubs only when none is left, keeping the whole kit otherwise; a miniport already released by hand counts as released. Release each adopted miniport with `HOSTCTL ndis51 release SERVICE` and remove the kit again, and do not adopt a miniport while the kit is being removed: a miniport adopted then could lose its stubs.
+
+## NDIS 5.1 drivers on Windows 98 Second Edition and Me
+
+The shared supplement adds missing imports to the system's loader and
+reports 5.0. A driver on this path must register as 5.0. To use the
+routed path, install the optional NDIS layer and restart Windows.
+
+1. Install the driver with its vendor INF. Use the adapter's `Driver`
+   value under `HKEY_LOCAL_MACHINE\Enum` to find
+   `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\Net\NNNN`.
+   Use its four-digit instance number in the commands below.
+2. On the build machine, run
+   `python -B src/installer/wkn51probe.py DRIVER.SYS OUTPUT_DIRECTORY`
+   from the source tree with the miniport image in place of `DRIVER.SYS`.
+   Copy the resulting `DRIVER.SYS.W51.SYS` companion beside that image
+   in the Windows `SYSTEM` directory. Regenerate the companion for a
+   new driver revision.
+3. Copy `SYSTEM\WKN51\WKN51R.SYS` to `SYSTEM\WK51NNNN.SYS`,
+   using the actual four-digit instance number and an unused filename.
+   From `SYSTEM\WKN51`, run `HOSTCTL ndis51 adopt NNNN`. HOSTCTL checks
+   the three files and writes `NTMPDriver`, `DeviceVxDs` and
+   `WkNdis51Image` (REG_SZ) in the Net key. The driver must use one
+   native SYS file. HOSTCTL saves its original values as
+   `WkNdis51OriginalDriver` and, where present, `WkNdis51OriginalVxDs`.
+4. To select 5.1, run `HOSTCTL ndis51 version NNNN 1`. Zero or a
+   missing value selects 5.0. Restart Windows.
+
+To undo adoption, run `HOSTCTL ndis51 version NNNN 0` to reset the
+persistent choice, then `HOSTCTL ndis51 release NNNN` to restore the
+original driver values and remove the saved adoption values. Restart,
+then remove the per-instance stub copy and its generated companion.
+Undo adoption before removing the kit on these systems.
+
+Routed 98 Second Edition and Me miniports receive an initial AC or
+battery profile. Later changes depend on VPOWERD notifications.
+Removal reporting is best effort. If Windows halts the adapter
+without an orderly-stop indication, the wrapper may report a surprise
+removal. The 5.1 handler receives power-profile and surprise-removal
+events only.
+
+On all three routed systems, packet cancellation requires a cooperating
+protocol and miniport using WKN51's routed `NdisSend` and completion
+entry points. Prepared shadows require single-packet protocol
+submission. Miniports receive a separate opaque cancellation token
+per packet and must accept it in place of the original protocol ID.
+Shared-table and ordinary native packets have no WKN51 cancel ID.
+Drivers importing `NdisDeregisterTdiCallBack` cannot load through
+this layer. On 98 Second Edition and Me the same applies to
+`NdisGetPoolFromPacket`.
 
 ## Removing it
 

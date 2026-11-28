@@ -1,0 +1,9 @@
+# WKCMSS.VXD: Windows 95 CONFIGMG stop/start reading.
+vxd-0033!0002   _CONFIGMG_Locate_DevNode
+vxd-0033!0004   _CONFIGMG_Get_Child
+vxd-0033!0005   _CONFIGMG_Get_Sibling
+vxd-0033!0007   _CONFIGMG_Get_Device_ID
+vxd-0033!0036   _CONFIGMG_Get_DevNode_Status
+vxd-0033!0040   _CONFIGMG_Disable_DevNode
+vxd-0033!0041   _CONFIGMG_Enable_DevNode
+vxd-0033!004e   _CONFIGMG_Call_At_Appy_Time

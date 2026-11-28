@@ -54,9 +54,8 @@ static int optPresent = 1;
 static int optKeyPresent = 1;
 
 #ifndef WKW120_9X
-/* The kernel's Safe Mode pointer and the word it points at. */
-static ULONG initSafeBootModeValue;
-PULONG InitSafeBootMode = &initSafeBootModeValue;
+/* Match the data export of the Windows 2000 kernel. */
+ULONG InitSafeBootMode;
 
 /* The supplement's private exports, recording the order they are called. */
 static PVOID setLookupArg;
@@ -508,7 +507,7 @@ static void fresh(void)
     optData[0] = 1; optData[1] = optData[2] = optData[3] = 0;
     optPresent = 1;
     optKeyPresent = 1;
-    *InitSafeBootMode = 0;
+    InitSafeBootMode = 0;
     supplementFrozen = 0;
 #endif
     dbgCalls = 0;
@@ -532,6 +531,7 @@ static void dropMapping(void)
 
 static void optionAndSafeModeCases(void)
 {
+    ULONG mode;
     int before = allocations;
     puts("option_read_and_safe_mode_turn_it_off");
     fresh();
@@ -568,10 +568,12 @@ static void optionAndSafeModeCases(void)
     CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
     dropMapping();
     /* Safe Mode turns the option off whatever the setting. */
-    fresh(); *InitSafeBootMode = 1;
-    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
-    CHECK(bindCount == 3 && !bindOption);
-    dropMapping();
+    for (mode = 1; mode <= 3; ++mode) {
+        fresh(); InitSafeBootMode = mode;
+        CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && setOptionsArg == 0);
+        CHECK(bindCount == 3 && !bindOption);
+        dropMapping();
+    }
     CHECK(allocations == before);
 }
 
@@ -770,7 +772,7 @@ static void avsGroupCases(void)
     CHECK(!targetCalls && !imageBuffer && activeLeases == 0 && strstr(lastDbg, "KsGetParent"));
 #else
     bindKsNames[0] = "KsGetParent";
-    *InitSafeBootMode = 1;
+    InitSafeBootMode = 1;
     CHECK(DriverEntry(&object, &path) == STATUS_DRIVER_UNABLE_TO_LOAD && avsBinds == 1);
     CHECK(!targetCalls && !imageBuffer && !bindOption);
 #endif

@@ -78,7 +78,7 @@ confirms the names from section 2 without using the string-run heuristic.
 
 Neither table contains any of the 22 additions in
 [the NDIS 5.1 inventory](wdm-120-ndis51-gap.md#5-ndis-51). Under
-design record 0044, section 3.2, the layer supplies these 17:
+the original design record 0044, section 3.2, the layer supplied these 17:
 `NdisAllocateFromBlockPool`, `NdisCancelSendPackets`,
 `NdisCopyFromPacketToPacketSafe`, `NdisCreateBlockPool`,
 `NdisDestroyBlockPool`, `NdisFreeToBlockPool`,
@@ -87,8 +87,10 @@ design record 0044, section 3.2, the layer supplies these 17:
 `NdisGetSharedDataAlignment`, `NdisGetVersion`,
 `NdisIMGetCurrentPacketStack`, `NdisIMNotifyPnPEvent`,
 `NdisQueryPendingIOCount`, `NdisSetPacketCancelId` and
-`NdisSetPacketStatus`. The five withheld names are
-`NdisDeregisterTdiCallBack`, `NdisGetPoolFromPacket`,
-`NdisMGetDmaAlignment`, `NdisPacketSize` and `NdisSetTimerEx`.
+`NdisSetPacketStatus`. Question 474 adds `NdisMGetDmaAlignment` and `NdisPacketSize` to that
+shared table, for 19 of the 22 additions. The routed stub also supplies
+`NdisSetTimerEx` on 98 SE and Me. The Windows 2000 stub also
+supplies `NdisGetPoolFromPacket`, which both 9x paths refuse. All paths leave
+`NdisDeregisterTdiCallBack` unresolved.
 `NdisQueryBufferSafe` is in Me's table. Both contain `NdisQueryBuffer`
 and `NdisMRegisterMiniport`; registration remains with the system.

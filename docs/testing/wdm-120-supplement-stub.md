@@ -16,11 +16,13 @@ What was written for the WDM 1.20 loader stub on Windows 2000 (design record 003
 
 `src/qa/wkw120stub_test.c`, the host test over a fake 2000, in `make check`.
 
+The Windows 2000 RTM kernel read offline from the guest fixture was ntoskrnl.exe version 5.00.2195.1 (SHA-256 a89254608f243574e99210afc103d0e3f272d91a1277f8e4599e47343a042769). With this file, `dumpbin /headers /exports ntoskrnl.exe` locates `InitSafeBootMode` at RVA 0x69424, in .data. `dumpbin /disasm ntoskrnl.exe` shows instructions at 0x54B27F, 0x54B877 and 0x54B89A writing the values 1, 2 and 3 directly to 0x469424. The previous stub loaded the slot's contents and dereferenced them. In normal mode that second load addressed zero before the supplement was initialized. The corrected stub reads the DWORD from the imported slot. The host test models that data export.
+
 ## 2. The host test
 
 `build/wkw120stub_test`, over a fake 2000, each case as one check run:
 
-- The Safe Mode rule: `*InitSafeBootMode` nonzero gives `WkW120SetOptions(0)` whatever the setting.
+- The Safe Mode rule: `InitSafeBootMode` nonzero gives `WkW120SetOptions(0)` whatever the setting.
 - The option read: `WdmApproximate` REG_DWORD 1 opts in; REG_DWORD 0 and 2, a REG_SZ, a REG_BINARY of four bytes, an absent value and an absent key are off.
 - `WkW120SetSystemLookup` before `WkW120SetOptions` before `WkW120Initialize`, and a failed `WkW120Initialize` ending `DriverEntry` with nothing mapped and the file unread.
 - The resolver order: the option table a resolver after the supplement's only with the option in force in the supplement, none without it or in Safe Mode, and a second adopted driver bound by the setting the supplement froze at the first's load whatever the registry says by then, both ways; an override name answered by the supplement though the system has it, a system name, a supplement name absent from the system, and a name no resolver answers refused with its module and name logged.
@@ -35,12 +37,12 @@ What was written for the WDM 1.20 loader stub on Windows 2000 (design record 003
 
 ## 3. Altered copies
 
-Each is a copy of `src` with the one change, its test built and run under WSL with a 60 s bound; caught when the run fails.
+Each is a copy of `src` with the one change, its test built and run under WSL with a 60 s bound; caught when its build or run fails.
 
 | The change | Test | Caught |
 |---|---|---|
 | Safe Mode not turning the option off | `wkw120stub_test` | yes |
-| `InitSafeBootMode` read as a value | `wkw120stub_test` | yes |
+| `InitSafeBootMode` declared as a pointer | `wkw120stub_test` | yes |
 | the option's wrong type or size taken | `wkw120stub_test` | yes |
 | the options given after the initialization | `wkw120stub_test` | yes |
 | the target's failure keeping the mapping | `wkw120stub_test` | yes |

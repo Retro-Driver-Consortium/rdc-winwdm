@@ -38,7 +38,7 @@ editions, `INST.TXT` also listed `INFO.EXE` in the WINWDM folder,
 the installed image, and there was no `POSTUN.REG` export for that
 key. The jobs left full install-set comparison, folder cleanup and
 cleanup of other settings unchecked. The retail INFOCHK reading
-confirmed window startup. The retail installed target text is owed.
+confirmed window startup.
 
 On NT 3.50, `rel1r-0.10r-nt35-pci-r2` passed the NT3 Setup and
 Uninstall cycle for all six WDM selections (1.00, 1.05, 1.10, 1.20,
@@ -57,14 +57,17 @@ Setup and Uninstall selections. The installed kernel matched each
 selection, the live PCI diagnostic passed and the cycle cleaned up
 between selections. The Info job `rel1r-0.10r-nt31-info-target`
 produced no `TARGETS.TXT` because the launch command used a wait
-switch unsupported on NT 3.1. The replacement launch polls for the
-result. The `rel1r-0.10r-nt31-info-target-r2` result is still owed.
+switch unsupported on NT 3.1. The polling attempt
+`rel1r-0.10r-nt31-info-target-r2` also produced no Info verdict
+because the harness did not report PMCHECK's early exit. The
+console rerun `rel1r-0.10r-nt31-info-target-r4` passed on all six
+selections. Info showed each selected target, the installed kernel
+matched and the live PCI diagnostic passed.
 
 On NT 3.51, `rel1r-0.10r-nt351-info-target` also captured Info
 displaying each of the six selected targets in `TARGETS.TXT`. Its
 Setup, kernel match, live PCI diagnostic and Uninstall cycle passed
-with the older `ww-next6` kit on NT3-INFO.IMG. This is provisional
-for release 1.
+with the older `ww-next6` kit on NT3-INFO.IMG.
 
 The jobs `rel1r-0.10r-nt351-info-target-r2`,
 `rel1r-0.10r-nt351-nt3cycle-r2` and `rel1r-0.10r-nt40-nt3cycle-r2`
@@ -72,18 +75,34 @@ reported `Target selection cycle FAIL`. The `probes-full` kit
 opened the optional components page, which PMCHECK's `/cycle` and
 `/infocycle` do not drive. NT3-CURRENT-KIT.IMG and NT3-INFO-KIT.IMG
 were rebuilt from the plain `probes27-msvc` kit with the 20,480-byte
-`SETUP.EXE`. Results are owed from `rel1r-0.10r-nt351-info-target-r3`,
+`SETUP.EXE`. The components page still appeared in
+`rel1r-0.10r-nt351-info-target-r3`,
 `rel1r-0.10r-nt351-nt3cycle-r3` and `rel1r-0.10r-nt40-nt3cycle-r3`.
+The probe stopped before target selection.
+
+On the current plain kit, `rel1r-0.10r-nt351-info-target-r4` passed.
+Setup selected all six targets, Info showed each selection, and
+the installed kernel matched each selection and the live PCI
+diagnostic passed.
+The separate cycle `rel1r-0.10r-nt351-nt3cycle-r4` stopped before
+target selection. Its console rerun `rel1r-0.10r-nt351-nt3cycle-r5`
+passed the six-target cycle with the same kernel and live PCI
+checks. Final removal after the last target remains to be checked
+on NT 3.1 and 3.51.
 
 On NT 4.0, `rel1r-0.10r-nt40-info-target` installed the NT3 wizard's
 1.00 selection and created the WINWDM program group. `KITCHK.TXT`
 reported a missing or incomplete Add/Remove Programs entry and the
-cycle stopped. That build of the NT3 wizard did not write the
-`Uninstall\WdmKit` entry that KITCHK expected on NT 4.0.
+cycle stopped. KITCHK expects the `Uninstall\WdmKit` entry with
+`DisplayName` set to WINWDM on NT 4.0. The earlier NT3 wizard did
+not write it.
 [Design record 0054](../design/0054-nt-wizard-add-remove-programs.md)
-records the decision to register the entry on NT 4.0 and later. The
-NT 4.0 wizard and Info target cycles with the rebuilt kit are owed,
-including the KITCHK entry check.
+records the decision to register the entry on NT 4.0 and later.
+The rebuilt-kit jobs `rel1r-0.10r-nt40-info-target-r5` and
+`rel1r-0.10r-nt40-nt3cycle-r5` passed the installed-kernel, live PCI
+and Add/Remove checks for target 1.00. Info showed 1.00 in the Info
+job. Both cycles stopped after selecting 1.05, before recording a
+successful check for that target.
 
 On Windows 95, `rel1r-0.10r-rtm-info-target` and
 `rel1r-0.10r-osr2-info-target` reported empty Info text
@@ -91,9 +110,9 @@ On Windows 95, `rel1r-0.10r-rtm-info-target` and
 `rel1r-0.10r-osr2-info-target-r2` jobs reported the same result.
 The screenshots showed Windows still starting when the launch
 keystrokes were sent. With the harness waiting 270 seconds,
+`rel1r-0.10r-rtm-info-target-r3` and
 `rel1r-0.10r-osr2-info-target-r3` passed. Info displayed
-`Active WDM target 6.0`, matching the staged image. The retail
-installed target text is owed from `rel1r-0.10r-rtm-info-target-r3`.
+`Active WDM target 6.0` on both editions, matching the staged image.
 The full KITCHK checks and the NT 4.0 `NTSVC.EXE`, `HOSTCTL tree`
 and `WAVETEST play` rows remain open.
 
@@ -201,9 +220,14 @@ default, 1.10 with `WdmApproximate=1`, and 1.0 after adding
 under the opt-in and kept the default 1.0 with an above-level cap.
 The Windows 95 NDIS jobs `rel1r-1.6r-rtm-ndis` and
 `rel1r-1.6r-osr2-ndis` staged WKNDIS.SYS outside the loader's
-library directory. The rig was corrected and those readings are
-still owed. The original NT 3.1 override and NDIS jobs stopped with
-`STOP 0x0D`; see [the host fix](#46-r---nt-hosted-hid-and-host-load).
+library directory. With the corrected rig, `rel1r-1.6r-osr2-ndis-r2`
+passed the default, capped and cleared version and registration
+checks. `rel1r-1.6r-rtm-ndis-r2` passed the default phase, but still
+reported and accepted 5.1 with the 5.0 cap. The USB URB returned
+`C0000010`, and WKWLTEST returned `C0010006` (adapter not found).
+The cleared phase was not run. The original NT 3.1 override and NDIS
+jobs stopped with `STOP 0x0D`. See
+[the host fix](#46-r---nt-hosted-hid-and-host-load).
 
 ## 3.2-R - Windows 95 USB keyboard and removal
 
@@ -308,8 +332,9 @@ standby without WINWDM installed (`run-debugcon.log` lines 2 to 5).
 On normal suspend it showed the same event 2 and two state 4
 reports (lines 6 to 8), with no state 2 within 300 seconds.
 The `run-final.png` captures from both legs show the same garbled
-text-mode display. The separate retail control's queue log
-(`rel1r-3.5r-rtm-bare-r1.log`, lines 5 to 6) reports that standby
+text-mode display. The separate retail control,
+`rel1r-3.5r-rtm-bare-r1`, reports in its queue log
+(`rel1r-3.5r-rtm-bare-r1.log`, lines 5 to 6) that standby
 reached BIOS state 1 and normal suspend failed to reach BIOS state 2
 without WINWDM.
 
@@ -338,26 +363,39 @@ now stages Enum entries under both PCI ID spellings. The retail
 `-r5` reruns are pending. The xHCI configuration, shutdown and
 restart to MS-DOS, and OSR2 hosted reboot trace remain owed.
 
-## 4.1-R - NT 3.50 audio removal
+## 4.1-R - NT 3.50 and 3.51 audio playback and capture
 
 The NT 3.50 USB audio job `rel1r-4.1r-nt35-uhci-r3` passed
 playback, capture, MIDI loopback, stop and the removal hold check
 (`guest/com1.log`, lines 104-130). The earlier USB audio hold
 failure in `rel1r-4.1r-nt35-uhci-r2` is resolved.
 
-On NT 3.50, `rel1r-4.1r-nt35-ichaud-r2` and
-`rel1r-4.1r-nt35-es1370-r2` started the respective PCI drivers
-under WDMHOST and completed WinMM playback and capture through
-WDMWAVE.DLL. Both capture jobs returned all 960,000 expected bytes
-with the QEMU backend supplying silence. Both playback jobs
-completed and wrote sample data. The ICHAUD output was checked for
-nonzero samples. The ES1370 output file was recorded without decoding
-its samples. The rig marked the playback checks failed because QEMU
-left the WAV lengths unset at forced exit. The guest evidence reads
-the playback and capture paths. Clean rig verdicts and the NT 3.51
-capture readings are owed. In the earlier NT 3.51 jobs
-`rel1r-4.1r-nt351-ichaud` and `rel1r-4.1r-nt351-es1370`,
-the WAV backend provided no capture input.
+All four PCI audio jobs below passed. Each started the named driver
+under WDMHOST. WinMM playback through WDMWAVE.DLL produced audio
+samples in QEMU's WAV backend. WinMM capture through WDMWAVE.DLL
+filled the entire capture buffer with the silence supplied by QEMU's
+`none` backend. Each queue log records the three passes at lines
+14-16.
+
+| Guest | Driver | Job |
+|---|---|---|
+| NT 3.50 | `ICHAUD.SYS` | `rel1r-4.1r-nt35-ichaud-r3` |
+| NT 3.50 | `ES1370MP.SYS` | `rel1r-4.1r-nt35-es1370-r3` |
+| NT 3.51 | `ICHAUD.SYS` | `rel1r-4.1r-nt351-ichaud-r3` |
+| NT 3.51 | `ES1370MP.SYS` | `rel1r-4.1r-nt351-es1370-r3` |
+
+The earliest NT 3.51 jobs (`rel1r-4.1r-nt351-ichaud` and
+`rel1r-4.1r-nt351-es1370`) used the WAV backend for capture, which
+provided no input. The four `-r2` jobs, including
+`rel1r-4.1r-nt35-ichaud-r2` and `rel1r-4.1r-nt35-es1370-r2`,
+completed both WinMM phases with the capture backend changed. Their playback verdicts failed
+because the harness expected finalized WAV lengths after QEMU was
+forcibly stopped. The NT 3.50 capture jobs each returned all 960,000 expected bytes.
+The ICHAUD playback output was checked for nonzero samples. The
+ES1370 playback file was recorded for that run without decoding
+its samples. The combined hosted PCI verdict also failed.
+The corrected WAV check and the combined verdict passed on all
+four reruns.
 
 ## 4.3-R - NT USBSTOR
 
@@ -403,21 +441,26 @@ hub in `TREE.TXT`.
 
 | Guest | Job | Reading |
 |---|---|---|
+| NT 3.1 | `rel1r-4.6r-nt31-ehci-r3` | With the corrected host, EHCI started and enumerated the QEMU USB mouse. |
 | NT 4.0 | `rel1r-4.6r-nt40-ehci-r2` | EHCI controller started and enumerated the QEMU USB mouse with the root hub bound by the INF. |
 | NT 4.0 | `rel1r-4.6r-nt40-bootdisk` | With `BootDiskWaitMs=25000` and the USB boot disk absent, the cold boot logged `host: USB boot disk timeout (25023 ms)`. |
 | NT 4.0 | `rel1r-4.6r-nt40-class` | `WKCLASS` read class `WinWdmProbe` and GUID `{2A41F1CF-1210-40AD-9B58-574B434C4153}`, matching its INF. |
 | NT 4.0 | `rel1r-4.6r-nt40-usbd-table` | With USBD.SYS absent, the host supplied both imports. `USBD_CalculateUsbBandwidth` returned 196 and `USBD_Debug_LogEntry` returned to the probe. |
-| NT 3.50 | `rel1r-4.6r-nt35-usbd-order-r2` | USBSTOR resolved USBD imports from the supplied file when present and from the host table when absent. |
+| NT 3.1, 3.50, 3.51 and 4.0 | `rel1r-4.6r-nt31-usbd-order-r3`, `rel1r-4.6r-nt35-usbd-order-r2`, `rel1r-4.6r-nt351-usbd-order-r2`, `rel1r-4.6r-nt40-usbd-order-r2` | USBSTOR resolved USBD imports from the supplied file when present and from the host table when absent. |
 | NT 3.50, 3.51 and 4.0 | `rel1r-4.6r-nt35-missing-dep`, `rel1r-4.6r-nt351-missing-dep`, `rel1r-4.6r-nt40-missing-dep` | The host diagnosed the missing WKABSENT.SYS dependency and the unresolved import. |
 
 `SharedUserData->NtMajorVersion` matched the guest on NT 4.0
 (`rel1r-4.6r-nt40-shared`). The probe read 0.0 where the version
 fields are absent on NT 3.1, 3.50 and 3.51
 (`rel1r-4.6r-nt31-shared-r3`, `rel1r-4.6r-nt35-shared`,
-`rel1r-4.6r-nt351-shared`). The NT 3.1 rerun reported 3.10 from
-`PsGetVersion`. For the maintainers, under
-[question 20](../roadmap.md#open-questions), should the host
-supply these fields, or should the row record their absence?
+`rel1r-4.6r-nt35-shared-r3` and `rel1r-4.6r-nt351-shared`).
+The NT 3.1 and NT 3.50 reruns also verified that `PsGetVersion`
+returned 3.10 and 3.50, respectively.
+[Question 20](../roadmap.md#open-questions) records option (a) as
+taken under delegation. It calls for asking rdc-usb-windows to
+use `PsGetVersion` or `RtlGetVersion` for the NT 6.2 check where
+the fields are absent. These runs exercised WKSHARE's version
+query. The rdc-usb-windows caller change remains unverified.
 
 NT 3.1 hit `STOP 0x0D` (MUTEX_LEVEL_NUMBER_VIOLATION) in
 `rel1r-1.6r-nt31-ndis`, `rel1r-1.6r-nt31-override`,
@@ -429,9 +472,8 @@ the fixed host image. The shared-page rerun is recorded above.
 The NT 3.1 override and NDIS reruns passed, as recorded under
 [1.6-R](#16-r---hostctl-level-caps).
 
-The NT 3.1 EHCI and missing-dependency checks, the NT 3.1, 3.51
-and 4.0 USBD file-precedence checks, the bridge upper filter and
-the xHCI HID and live input checks remain owed.
+The NT 3.1 missing-dependency check with the corrected host, the
+bridge upper filter and the xHCI HID and live input checks remain owed.
 
 ## 7.4-R - NT 3.50 OEM option
 
@@ -445,11 +487,20 @@ showed the installed kit and driver. After silent removal, only
 the uninstaller itself remained in the kit folder, and WINWDM.SYS
 was gone from the system drivers folder.
 
-On NT 3.51, `rel1r-7.4r-nt351-nt3-wizard` used the
-`probes-full` NT3 build. The wizard defaulted to NDIS off,
+The original NT 3.1 and 3.50 wizard jobs
+(`rel1r-7.4r-nt31-nt3-wizard`, `rel1r-7.4r-nt35-nt3-wizard`)
+used an unsupported wait switch and produced no verdict. The
+NT 3.1 attempt `rel1r-7.4r-nt31-nt3-wizard-r2` also produced no
+verdict because the replacement launch command exceeded its
+floppy allocation.
+
+On NT 3.1 (`rel1r-7.4r-nt31-nt3-wizard-r3`), NT 3.50
+(`rel1r-7.4r-nt35-nt3-wizard-r2`) and NT 3.51
+(`rel1r-7.4r-nt351-nt3-wizard`), the wizard defaulted to NDIS off,
 installed and cleaned up the expected files with NDIS off and on,
-and rolled back on a forced NDIS copy failure. The adapter
-addition and removal checks are separate and remain owed.
+and rolled back on a forced NDIS copy failure. The NT 3.51 run
+used the `probes-full` NT3 build. Adapter addition and removal
+remain owed.
 
 The Windows 95 desktop option jobs
 `rel1r-7.4r-rtm-desktop-options` and
@@ -474,9 +525,12 @@ NTSVC.EXE and the HOST directory. The cleanup check failed because
 the uninstall command returned before removal completed. The harness
 now passes `_?=` with the kit directory so it can wait for removal.
 
-The prepared reruns `rel1r-7.4r-rtm-desktop-options-r3`,
+The reruns `rel1r-7.4r-rtm-desktop-options-r3`,
 `rel1r-7.4r-osr2-desktop-options-r3` and
-`rel1r-7.4r-nt40-desktop-options-r3` remain owed.
+`rel1r-7.4r-nt40-desktop-options-r3` passed silent NDIS off and on,
+file cleanup and forced-copy rollback. The `-r4` runs repeated the
+pass on both Windows 95 editions. The interactive components and
+default checks and the adapter steps remain owed.
 
 The Windows 2000 RTM QEMU run `rel1r-7.4r-w2k-ndis51-adopt` passed
 the stub presence checks. Line 1 of `adopt/guest/floppy/ADOPT.TXT`
@@ -506,8 +560,3 @@ matches `BEFORE.REG` except for the empty Parameters key left when
 HOSTCTL removes its adoption values. `IMAGE.TXT` reports that the
 installed `WKWLTEST.SYS` matches the seeded binary byte for byte.
 `DONE.TXT` and the run log both report PASS.
-
-The NT 3.1 and 3.50 wizard jobs
-(`rel1r-7.4r-nt31-nt3-wizard`, `rel1r-7.4r-nt35-nt3-wizard`)
-produced no verdict because their launch command used an unsupported
-wait switch. The corrected rig is pending a rerun.

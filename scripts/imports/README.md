@@ -12,7 +12,7 @@ The lists cover the x86 PE images of the release (`src/Makefile`; the imported `
 
 `make imports` also reads the capture test tool `AVSTEST.EXE` (design record 0050, step 5) and the power test images `WKCMPOW.SYS` and `CMSHUT.EXE`. It reads `WKSCSIT.SYS`, the hosted USBSTOR disk probe, against the Windows 98 first edition WDM 1.0 export catalog. Other QA-built PE test programs outside `make imports` include `QAAGENT.EXE` and `RTTEST.EXE`. Four more images outside the target have lists for `STREAM.SYS`'s readings (design record 0033, section 8, step 6): `WKSTRM.SYS`, `WKSTRMU.SYS` and `WKSTRMC.SYS`, whose `ntoskrnl.exe` and `hal.dll` rows are each a name of `WINWDM.386`'s tables, and `STRMTEST.EXE`. `make imports` does not read those four; they are read by naming them to `scripts/check-imports.py`.
 
-`make check-imports` also reads the release 1 QA images when present: `WKCLASS.SYS`, `WKMISS.SYS`, `WKNOTIFY.SYS`, `WKSHARE.SYS`, `WKSTOP.SYS`, `WKUSBD.SYS`, `WKLVREG.EXE`, `QAINFO/INFO.EXE`, `PMCHECK.EXE` and `GATETEST.EXE`.
+`make check-imports` also reads the release 1 QA images when present: `WKCLASS.SYS`, `WKMISS.SYS`, `WKNOTIFY.SYS`, `WKSHARE.SYS`, `WKSTOP.SYS`, `WKUSBD.SYS`, `WKLVREG.EXE`, `QAINFO/INFO.EXE`, `PMCHECK.EXE` and `GATETEST.EXE`. It also reads `WKCMSS.VXD` and `CMSS.EXE`, the CONFIGMG stop/start fixtures outside the release.
 
 ## Format
 

@@ -438,8 +438,6 @@ typedef struct { unsigned char Bytes[4]; } WK51_ARGS_NdisMRemoveMiniport;
 __declspec(dllimport) void __stdcall NdisMRemoveMiniport(WK51_ARGS_NdisMRemoveMiniport);
 typedef struct { unsigned char Bytes[12]; } WK51_ARGS_NdisMResetComplete;
 __declspec(dllimport) void __stdcall NdisMResetComplete(WK51_ARGS_NdisMResetComplete);
-typedef struct { unsigned char Bytes[12]; } WK51_ARGS_NdisMSendComplete;
-__declspec(dllimport) void __stdcall NdisMSendComplete(WK51_ARGS_NdisMSendComplete);
 typedef struct { unsigned char Bytes[4]; } WK51_ARGS_NdisMSendResourcesAvailable;
 __declspec(dllimport) void __stdcall NdisMSendResourcesAvailable(WK51_ARGS_NdisMSendResourcesAvailable);
 typedef struct { unsigned char Bytes[8]; } WK51_ARGS_NdisMSetInformationComplete;
@@ -548,8 +546,6 @@ typedef struct { unsigned char Bytes[8]; } WK51_ARGS_NdisReturnPackets;
 __declspec(dllimport) void __stdcall NdisReturnPackets(WK51_ARGS_NdisReturnPackets);
 typedef struct { unsigned char Bytes[4]; } WK51_ARGS_NdisScheduleWorkItem;
 __declspec(dllimport) void __stdcall NdisScheduleWorkItem(WK51_ARGS_NdisScheduleWorkItem);
-typedef struct { unsigned char Bytes[12]; } WK51_ARGS_NdisSend;
-__declspec(dllimport) void __stdcall NdisSend(WK51_ARGS_NdisSend);
 typedef struct { unsigned char Bytes[12]; } WK51_ARGS_NdisSendPackets;
 __declspec(dllimport) void __stdcall NdisSendPackets(WK51_ARGS_NdisSendPackets);
 typedef struct { unsigned char Bytes[4]; } WK51_ARGS_NdisSetEvent;
@@ -831,7 +827,6 @@ const WKPB_ENTRY Wk51SystemNdis[] = {
     { "NdisMRegisterUnloadHandler", (void *)&NdisMRegisterUnloadHandler },
     { "NdisMRemoveMiniport", (void *)&NdisMRemoveMiniport },
     { "NdisMResetComplete", (void *)&NdisMResetComplete },
-    { "NdisMSendComplete", (void *)&NdisMSendComplete },
     { "NdisMSendResourcesAvailable", (void *)&NdisMSendResourcesAvailable },
     { "NdisMSetInformationComplete", (void *)&NdisMSetInformationComplete },
     { "NdisMSetMiniportSecondary", (void *)&NdisMSetMiniportSecondary },
@@ -886,7 +881,6 @@ const WKPB_ENTRY Wk51SystemNdis[] = {
     { "NdisResetEvent", (void *)&NdisResetEvent },
     { "NdisReturnPackets", (void *)&NdisReturnPackets },
     { "NdisScheduleWorkItem", (void *)&NdisScheduleWorkItem },
-    { "NdisSend", (void *)&NdisSend },
     { "NdisSendPackets", (void *)&NdisSendPackets },
     { "NdisSetEvent", (void *)&NdisSetEvent },
     { "NdisSetPacketPoolProtocolId", (void *)&NdisSetPacketPoolProtocolId },

@@ -35,6 +35,14 @@ At both commits, `make check` exited 0 and `make imports` checked 38
 images with 0 failures. These counts are for the boot-start changes.
 The later 1,003-check run below includes the USB disk wait.
 
+## Boot image open diagnostics
+
+`make check` ran `hpure_test` with 1009 checks and zero failures. The provider lookup cases pair file-open name and path failures with the two absent-device statuses. They also cover an absent provider after an unrelated file-open failure and distinguish other lookup failures, including access denied and insufficient resources. An altered copy with the boot-start diagnostic classification disabled failed both missing-volume cases.
+
+A host-side harness compiled the file read and provider fallback from `hload.c` with stubs for NT I/O and logging. Six reads exercised the file-first path, both absent-device statuses with one diagnostic between them, an unexpected probe failure with its status logged, a provider that opened without the image, and a subsequent successful provider read.
+
+The MSVC 6.0 host build passed and its 116 imports matched the allowlist. The debug output, per-driver registry results, and recovery through a later kernel request are still to be read in a guest.
+
 ## Boot-start emulator readings (record 0035, section 5)
 
 The installed NT 3.51 and 4.0 systems booted from USB behind xHCI in
