@@ -1,0 +1,5 @@
+# wkusbd.sys.allow: release 1 guest QA only (scripts/check-imports.py).
+
+ntoskrnl.exe!DbgPrint
+usbd.sys!USBD_CalculateUsbBandwidth
+usbd.sys!USBD_Debug_LogEntry

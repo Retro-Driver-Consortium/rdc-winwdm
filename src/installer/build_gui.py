@@ -33,6 +33,7 @@ def run(*args, cwd=root, env=None):
 # from its own folder (section 3.5; question 294).
 ndis="--ndis" in sys.argv or "--wpa" in sys.argv
 wpa="--wpa" in sys.argv
+qa_info="--qa-info" in sys.argv
 NDIS_STAGED=(("WKNDIS.SYS",out/"WKNDIS.SYS"),("WKNDIS3.SYS",out/"WKNDIS3.SYS"),
              ("WKNDIS31.SYS",out/"WKNDIS31.SYS"),("OEMSETUP.INF",root/"ndis"/"oemsetup.inf"))
 # The supplicant programs (record 0036, section 3.13), staged beside NT3's
@@ -46,11 +47,13 @@ if wpa:
     missing=[str(path) for name,path in WPA_STAGED if not path.is_file()]
     if missing: sys.exit("build_gui: --wpa: not built: "+", ".join(missing))
 
-for platform, target, cc in (("WIN3", "windows", "wcc"), ("NT3","nt","wcc386")):
+platforms=(("QAINFO","nt","wcc386"),) if qa_info else (("WIN3","windows","wcc"), ("NT3","nt","wcc386"))
+for platform, target, cc in platforms:
     win16=platform=="WIN3"
     dest=out/platform; dest.mkdir(exist_ok=True)
     env=dict(os.environ,INCLUDE=os.pathsep.join(map(str,[watcom/"h"/("win" if win16 else "nt"),watcom/"h"])))
-    for role in ("INFO","SETUP","UNINST") + (() if win16 else ("NTSVC",)):
+    roles=("INFO",) if qa_info else ("INFO","SETUP","UNINST") + (() if win16 else ("NTSVC",))
+    for role in roles:
         objdir=out/"obj"/platform/role; objdir.mkdir(parents=True,exist_ok=True)
         sources=["gui","probe","target"]
         if not win16 and role=="INFO": sources.append("vendor")
@@ -59,6 +62,7 @@ for platform, target, cc in (("WIN3", "windows", "wcc"), ("NT3","nt","wcc386")):
         define={"INFO":"WK_INFO","UNINST":"WK_REMOVE"}.get(role,"WK_SETUP")
         defines=["-d"+define] + (["-dWK_NDIS"] if ndis and not win16 else []) + \
             (["-dWK_WPA"] if wpa and not win16 else [])
+        if qa_info: defines.append("-dWK_INFO_QA")
         objects=[]
         for src in sources:
             obj=objdir/(src+".obj"); objects.append(obj)
@@ -81,6 +85,7 @@ for platform, target, cc in (("WIN3", "windows", "wcc"), ("NT3","nt","wcc386")):
             res=objdir/"gui.res"
             run("wrc","-q","-r","-bt="+target,"-d"+define,"-fo="+str(res),"resources/gui.rc",env=env)
             run("wrc","-q","-bt="+target,*(["-30"] if win16 else []),str(res),str(exe),env=env)
+    if qa_info: continue
     driver="WINWDM.386" if win16 else "WINWDM.SYS"
     for stem in ("WINWDM","W100","W105","W110","W120","W130"):
         image=stem+Path(driver).suffix

@@ -69,6 +69,7 @@ PROGRAMS = [('HOSTCTL', 'qa/hostctl.c', 'hostctl', [], ['advapi32'], True),
             ('WAVETEST', 'qa/wave_client.c', 'wave_client', [], ['winmm'], True),
             ('UNTEST', 'qa/desktop_remove.c', 'desktop_remove', [], [], False),
             ('PMCHECK', 'qa/program_manager_check.c', 'program_manager_check', ['-i=include'], [], False),
+            ('WKLVREG', 'qa/level_registry.c', 'level_registry', RT_WARN, ['advapi32'], True),
             ('HDALOAD', 'qa/wdmhda_load.c', 'wdmhda_load', [], [], False),
             ('W9DEVS', 'qa/win9x_devices.c', 'win9x_devices', [], [], False),
             ('ICHWAVE', 'qa/ich_wave.c', 'ich_wave', [], ['winmm'], False),
@@ -86,6 +87,7 @@ COPIES = [('WKBUS.INF', 'src/qa/wkbus.inf'),
           ('WKFILT.INF', 'src/qa/wkfilt.inf'),
           ('WKSTRM.INF', 'src/qa/wkstrm.inf'),
           ('WKSCSIT.INF', 'src/qa/wkscsit.inf'),
+          ('WKCLASS.INF', 'src/qa/wkclass.inf'),
           ('RUN-LEVEL.TXT', 'docs/testing/reported-levels/run-level.txt'),
           ('RUN-NOTIFY.TXT', 'docs/testing/wdm-110-notify/run-notify.txt'),
           ('RUN-NOTIFY31.TXT', 'docs/testing/wdm-110-notify/run-notify31.txt')]
@@ -280,6 +282,13 @@ class W32:
     def all(self):
         """Every program, in the order of the whole build."""
         return self.programs() + self.win16() + self.gui() + self.wpa_programs()
+
+    def info_probe(self):
+        """Instrumented INFO.EXE used only by the target-selection reading."""
+        self.runtime()
+        self.run('build_qa_info', [sys.executable, '-I', '-B', 'installer/build_gui.py',
+                                   '--out', self.out, '--qa-info'])
+        return os.path.join(self.out, 'QAINFO', 'INFO.EXE')
 
     def copies(self):
         root = os.path.dirname(self.src)

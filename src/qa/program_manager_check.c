@@ -12,6 +12,38 @@ static const TARGET targets[] = { WK_WDM_TARGETS(WK_ROW) };
 static char kit[MAX_PATH];
 static FILE *logFile;
 
+/* The QA build records the exact string passed to DrawText by Info. */
+static int checkInfo(const char *version)
+{
+    static const char path[]="C:\\WDMQA\\INFO.TXT";
+    char expected[72], actual[72];
+    STARTUPINFOA startup;
+    PROCESS_INFORMATION child;
+    DWORD code=1;
+    BOOL matched=FALSE;
+    FILE *report;
+    DeleteFileA(path);
+    memset(&startup,0,sizeof(startup));
+    startup.cb=sizeof(startup);
+    if (!CreateProcessA("A:\\QAINFO.EXE",NULL,NULL,NULL,FALSE,0,NULL,NULL,&startup,&child)) return 0;
+    if (WaitForSingleObject(child.hProcess,30000UL)!=WAIT_OBJECT_0) {
+        TerminateProcess(child.hProcess,1);
+    } else if (GetExitCodeProcess(child.hProcess,&code) && !code) {
+        report=fopen(path,"rb");
+        if (report) {
+            size_t bytes=fread(actual,1,sizeof(actual)-1,report);
+            actual[bytes]=0;
+            sprintf(expected,"Active WDM target %s",version);
+            matched=!strcmp(actual,expected);
+            fprintf(logFile,"Info painted: %s\n",actual);
+            fclose(report);
+        }
+    }
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+    return matched;
+}
+
 static HWND waitForButton(const char *title, const char *caption)
 {
     DWORD start=GetTickCount();
@@ -122,13 +154,13 @@ static int installAndTest(int choice)
 int PASCAL WinMain(HINSTANCE app,HINSTANCE previous,LPSTR args,int show)
 {
     char marker[MAX_PATH];
-    int i,ok=1;
+    int i,ok=1,info=!lstrcmpiA(args,"/infocycle");
     DWORD length=GetWindowsDirectoryA(kit,sizeof(kit));
     (void)app;(void)previous;(void)show;
     if (!length || length>sizeof(kit)-26) return 2;
     strcat(kit,"\\WINWDM");
     if (!lstrcmpiA(args,"/remove")) return removeThroughWizard() ? 0 : 1;
-    if (lstrcmpiA(args,"/cycle")) return 2;
+    if (!info && lstrcmpiA(args,"/cycle")) return 2;
     sprintf(marker,"%s\\KIT.ID",kit);
     if (GetFileAttributesA(marker)!=(DWORD)-1) return 2;
     CreateDirectoryA("C:\\WDMQA",NULL);
@@ -137,6 +169,7 @@ int PASCAL WinMain(HINSTANCE app,HINSTANCE previous,LPSTR args,int show)
     if (!logFile) return 2;
     for (i=0;ok && i<WK_TARGET_COUNT;++i) {
         ok=installAndTest(i);
+        if (ok && info) ok=checkInfo(targets[i].label);
         if (ok) {
             fputs("Installed kernel matches the selected image. Live PCI diagnostic passed.\n",logFile);
             if (i+1<WK_TARGET_COUNT) ok=removeThroughWizard();
