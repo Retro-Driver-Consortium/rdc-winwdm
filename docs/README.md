@@ -5,7 +5,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 The documents of this repository:
 
 - [Building](build.md): the build, the PCI test device and QEMU
-- [Using WINWDM](using/install.md): installing, the source interface and the WDM driver host, with [the NDIS layer](using/ndis.md) and the other pages of `using/`
+- [Using WINWDM](using/install.md): installing, the source interface and the WDM driver host, with [the NDIS layer](using/ndis.md), [AVStream capture drivers](using/avstream.md) and the other pages of `using/`
 - [Roadmap](roadmap.md): release 1, the phases and tasks, the decisions and the open questions; [Roadmap, release 2](roadmap-release-2.md): the tasks of release 2 and later
 - [Design records](design/README.md)
 - [Test records](testing/README.md)
