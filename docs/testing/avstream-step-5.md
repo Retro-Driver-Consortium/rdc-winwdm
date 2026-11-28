@@ -92,3 +92,15 @@ an invalid frame count with exit 2 and a missing filter path with exit 1.
 
 The NT guest readings, including process exit with active I/O, synthetic
 capture, camera capture and removal, are owed under section 7 of record 0050.
+
+## Windows 95 OSR2 WDMKIT reading
+
+The single local QEMU emulator reading `avs-c-osr2-avs-1` passed with
+`WKAVST.SYS` bound through the hosted `KS.SYS` and the QA WDMKIT image.
+`AVSTEST.EXE /synthetic /lifecycle /frames 6` checked six patterned
+frames, the capture states, cancellation of one of two held requests,
+capture after STOP and restart, and pin instance recovery after the
+filter handle closed before the pin. The job exited 0. The
+[gateway test record](gateway-stream-pins.md#windows-95-osr2-synthetic-avstream)
+records the build, guest, and proving lines. The OSR2 camera reading and
+the other guest legs in record 0050 section 7 remain owed.
