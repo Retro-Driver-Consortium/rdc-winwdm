@@ -440,6 +440,58 @@ observed the camera in the USB inventory before device_del and absent
 after it.
 [QEMU QMP device_del contract](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html#command-device-del)
 
+## Fourteenth QEMU readings
+
+Each job is a single emulator reading of `72816255` on native UHCI.
+Both before snapshots contain `Port 1, Speed 12 Mb/s, Product USB
+Redirection Device, ID: camera`. Both after snapshots omit that
+device and both queue logs say `QMP confirmed camera gone from QEMU
+USB bus`. Windows 98 and Me send REMOVE_DEVICE alone on physical
+unplug. [Windows remove IRP order](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/understanding-when-remove-irps-are-issued)
+
+| Guest | Last removal steps | Capture lifecycle |
+|---|---|---|
+| `avs-9x-98se-14` | `AVStream: REMOVE_DEVICE dispatch entered`, then `AVStream: interface disable NTSTATUS=0x00000000` after each of `0x6994ad05` (video) and `0x65e8773d` (capture). The lower REMOVE return and post-detach scan are unobserved. The timeout screen says `A fatal exception 0E has occurred at 0028:C00312EE.` | `PASS CancelIo on issuing thread`, `PASS STOP with another thread's read pending`, `PASS read after restart`, `PASS close from another thread`. |
+| `avs-9x-me-14` | `WKW120: native REMOVE_DEVICE dispatch entered`. Native KS dispatch return, interface disable and the post-detach scan are unobserved. The timeout screen says `Error: 0E : 0028 : C0030BA2`. | `FAIL expected cancellation, status 00000000 bytes 0` and `Win32 overlapped completion error 0`. The client logged `capture pin closed` and `capture filter closed`. |
+
+Both runs ended with `FAIL waiting for DONE.TXT: timed out after 155s`.
+The traces bound the failing intervals but do not identify the faulting
+routine. Both read eight changing frames.
+
+## Sixteenth rig
+
+The private provider disables its interfaces and retires outstanding
+reads with STATUS_DEVICE_REMOVED and zero bytes. It closes the file
+instances before the minidriver's Remove callback and keeps the
+factories and their object bags valid until that callback returns.
+The provider then frees the factories and detaches from the lower
+stack. [KSFILTERFACTORY lifetime](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/ns-ks-_ksfilterfactory)
+
+For an adopted driver bound to native KS, the supplement attaches a
+filter above the native device. The filter forwards the original
+stream IRP and observes its completion while native KS owns the
+queue. An empty successful completion with the IRP cancel flag set
+returns STATUS_CANCELLED. During detach, the filter stops admitting
+reads, asks native KS to cancel pending reads and returns them with
+STATUS_DEVICE_REMOVED and zero bytes. It disables the active capture
+interfaces of that PDO before passing surprise or final removal to
+native KS. Native KS owns final factory and interface cleanup. Windows
+98 and Me issue final removal alone on physical unplug.
+[IoGetDeviceInterfaces](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-iogetdeviceinterfaces)
+[Windows remove IRP order](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/understanding-when-remove-irps-are-issued)
+
+The host fixture exercises both bindings with the pin closed and
+with a pending read. The native fixture covers surprise followed by
+final removal, cancellation that completes inline, and a cancelled
+read that the provider finishes during final removal. The native
+binding trace also brackets the minidriver's Remove callback.
+
+The capture client keeps its byte-count storage alive for the
+lifetime of each overlapped request. A failed issuing-thread
+cancellation verdict still fails the lifecycle check, even if STOP,
+restart and pending close pass.
+[Win32 DeviceIoControl contract](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-deviceiocontrol)
+
 ## Running the rig
 
 Before the camera is attached, the Windows 98 and Me watcher answers

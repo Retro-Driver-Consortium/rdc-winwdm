@@ -204,6 +204,10 @@ static NTSTATUS finishStream(AVS_REQUEST *request, NTSTATUS status)
     PFNKSPINIRPCOMPLETION callback;
     KIRQL old;
     ULONG i;
+    WkAvsLock(&pin->Device->Control);
+    if (pin->Device->Removing || pin->Device->Surprise) status = STATUS_DEVICE_REMOVED;
+    WkAvsUnlock(&pin->Device->Control);
+    if (!NT_SUCCESS(status)) request->Inner->IoStatus.Information = 0;
     if (NT_SUCCESS(status) && stream->Write) {
         for (i = 0; i < stream->Count; ++i)
             request->Inner->IoStatus.Information += stream->Frames[i].LeadingIn;

@@ -1109,12 +1109,20 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
         WkAvsUnlock(&device->Control);
 
         quiesce(device);
+        if (minor == IRP_MN_REMOVE_DEVICE) WkAvsTrace("AVStream: REMOVE_DEVICE quiesced\r\n");
         if (d) {
             if (minor == IRP_MN_STOP_DEVICE && d->Stop) d->Stop(ks, irp);
             if (minor == IRP_MN_SURPRISE_REMOVAL && d->SurpriseRemoval) d->SurpriseRemoval(ks, irp);
         }
         if (minor != IRP_MN_STOP_DEVICE) cleanDevice(device);
         rundown(device, AvsDrain);
+        /* KSFILTERFACTORY's PnP lifetime includes the device Remove
+         * callback. The interfaces and file instances are already closed. */
+        if (minor == IRP_MN_REMOVE_DEVICE && d && d->Remove) {
+            WkAvsTrace("AVStream: minidriver Remove entered\r\n");
+            d->Remove(ks, irp);
+            WkAvsTrace("AVStream: minidriver Remove returned\r\n");
+        }
         WkAvsLock(&device->Control);
         for (factory = KsGetFirstChild(device); factory; factory = next) {
             next = KsGetNextSibling(factory);
@@ -1125,8 +1133,8 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
         }
         WkAvsUnlock(&device->Control);
         if (minor == IRP_MN_REMOVE_DEVICE) {
-            if (d && d->Remove) d->Remove(ks, irp);
             WkAvsDrainBag(device);
+            WkAvsTrace("AVStream: removal bags drained\r\n");
         }
         if (minor != IRP_MN_STOP_DEVICE) {
             KIRQL old;
@@ -1136,6 +1144,7 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
             KeWaitForSingleObject(&device->PassIdle, Executive, KernelMode, FALSE, NULL);
         }
         irp->IoStatus.Status = STATUS_SUCCESS;
+        if (minor == IRP_MN_REMOVE_DEVICE) WkAvsTrace("AVStream: lower REMOVE_DEVICE entered\r\n");
         status = lowerSync(ks->NextDeviceObject, irp, FALSE);
         if (minor == IRP_MN_SURPRISE_REMOVAL)
             WkAvsTraceValue("AVStream: lower SURPRISE_REMOVAL NTSTATUS=0x", status);

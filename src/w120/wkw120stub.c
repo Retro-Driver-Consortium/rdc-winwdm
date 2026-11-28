@@ -76,9 +76,9 @@ typedef struct WK120_STATE {
 #ifdef WKW120_9X
     const WK_AVS_9X_API *api;
     unsigned long leases[WK_AVS_9X_LEASES];
+    int nativeKs;
 #endif
 #ifdef WK120_TRACE_NATIVE_PNP
-    int nativeKs;
     PDRIVER_ADD_DEVICE nativeAddDevice;
     PDRIVER_DISPATCH nativePnp;
 #endif
@@ -87,6 +87,7 @@ typedef struct WK120_STATE {
     KSPIN_LOCK startLock;
     WK120_START_SCOPE *starts;
     PFNKSDEVICEPNPSTART targetStart;
+    PFNKSDEVICEIRPVOID targetRemove;
     KSDEVICE_DESCRIPTOR descriptor;
     KSDEVICE_DISPATCH dispatch;
 #endif
@@ -422,20 +423,37 @@ static NTSTATUS NTAPI Wk120FixtureStart(PKSDEVICE device, PIRP irp,
     return status;
 }
 
+static VOID NTAPI Wk120FixtureRemove(PKSDEVICE device, PIRP irp)
+{
+    WK120_STATE *state = Wk120Get(device->FunctionalDeviceObject->DriverObject);
+    state->api->Log("WKW120: native KS Remove callback entered\r\n");
+    state->targetRemove(device, irp);
+    state->api->Log("WKW120: native KS Remove callback returned\r\n");
+}
+
 static NTSTATUS NTAPI Wk120FixtureInitialize(PDRIVER_OBJECT driver, PUNICODE_STRING path,
                                           const KSDEVICE_DESCRIPTOR *descriptor)
 {
     WK120_STATE *state = Wk120Get(driver);
     if (state && descriptor && (!descriptor->Version || descriptor->Version == KSDEVICE_DESCRIPTOR_VERSION) &&
-        descriptor->Dispatch && descriptor->Dispatch->Start && Wk120NativeAcquire && Wk120NativeRelease) {
-        const WK_AVS_START_OPS *ops = state->api->PrivateKs("WkAvsFixtureStartOps");
-        if (!ops) return STATUS_NOT_SUPPORTED;
-        ops->InitializeLock(&state->startLock);
-        state->startOps = ops;
+        descriptor->Dispatch) {
         copy(&state->descriptor, descriptor, sizeof(state->descriptor));
-        copy(&state->dispatch, descriptor->Dispatch, sizeof(state->dispatch));
-        state->targetStart = state->dispatch.Start;
-        state->dispatch.Start = Wk120FixtureStart;
+        /* XP DDK ks.h adds QueryInterface at version 0x100. */
+        zero(&state->dispatch, sizeof(state->dispatch));
+        copy(&state->dispatch, descriptor->Dispatch, descriptor->Version ?
+             sizeof(state->dispatch) : FIELD_OFFSET(KSDEVICE_DISPATCH, QueryInterface));
+        if (state->dispatch.Start && Wk120NativeAcquire && Wk120NativeRelease) {
+            const WK_AVS_START_OPS *ops = state->api->PrivateKs("WkAvsFixtureStartOps");
+            if (!ops) return STATUS_NOT_SUPPORTED;
+            ops->InitializeLock(&state->startLock);
+            state->startOps = ops;
+            state->targetStart = state->dispatch.Start;
+            state->dispatch.Start = Wk120FixtureStart;
+        }
+        if (state->dispatch.Remove) {
+            state->targetRemove = state->dispatch.Remove;
+            state->dispatch.Remove = Wk120FixtureRemove;
+        }
         state->descriptor.Dispatch = &state->dispatch;
         descriptor = &state->descriptor;
     }
@@ -581,7 +599,7 @@ static int bindAvs(PUCHAR file, ULONG fileSize, PUCHAR image, ULONG imageSize,
 #endif
     ret = WkPbBind(file, fileSize, image, imageSize, (ULONG_PTR)image, resolvers, count + 1, result);
     if (ret == WKPB_OK) {
-#ifdef WK120_TRACE_NATIVE_PNP
+#ifdef WKW120_9X
         state->nativeKs = 1;
 #endif
 #ifdef WKW120_9X
@@ -730,6 +748,14 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
 #endif
 #ifdef WK120_TRACE_NATIVE_PNP
     if (state->nativeKs) Wk120TraceNativePnp(d, state);
+#endif
+#ifdef WKW120_9X
+    if (state->nativeKs) {
+        typedef NTSTATUS (NTAPI *INSTALL_FILTER)(PDRIVER_OBJECT);
+        INSTALL_FILTER install = (INSTALL_FILTER)state->api->PrivateKs("WkAvsInstallNativeFilter");
+        if (!install || !NT_SUCCESS(install(d)))
+            state->api->Log("WKW120: native KS read filter unavailable\r\n");
+    }
 #endif
 
     /* A NULL unload stays NULL and the mapping is kept. */

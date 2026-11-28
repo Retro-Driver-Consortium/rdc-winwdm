@@ -981,6 +981,7 @@ class Build:
             '__imp__IoDisconnectInterrupt@4',
             '__imp__IoFreeIrp@4',
             '__imp__IoFreeMdl@4',
+            '__imp__IoGetDeviceInterfaces@16',
             '__imp__IoGetDriverObjectExtension@8',
             '__imp__IoGetRelatedDeviceObject@4',
             '__imp__IoInitializeIrp@12',

@@ -132,6 +132,7 @@ typedef struct {
     WK_VIDEO_READ_HANDLE Video;
     VIDEO_HEADER Sample;
     ULONG HeaderBytes;
+    DWORD SubmitBytes;
     BYTE *Data;
     BOOL Issued;
 } READ;
@@ -577,15 +578,17 @@ static DWORD ntControl(HANDLE handle, const void *input, ULONG inBytes, void *ou
 
 static BOOL ntSubmit(HANDLE pin, READ *read)
 {
-    DWORD got, error;
+    DWORD error;
 
+    read->SubmitBytes = 0;
     memset(&read->Ov, 0, sizeof(read->Ov));
     read->Ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
     if (!read->Ov.hEvent) {
         printf("FAIL create read event error %lu\n", GetLastError());
         return FALSE;
     }
-    if (DeviceIoControl(pin, IOCTL_KS_READ_STREAM, NULL, 0, &read->Sample, read->HeaderBytes, &got, &read->Ov) ||
+    if (DeviceIoControl(pin, IOCTL_KS_READ_STREAM, NULL, 0, &read->Sample, read->HeaderBytes,
+                        &read->SubmitBytes, &read->Ov) ||
         (error = GetLastError()) == ERROR_IO_PENDING) {
         read->Issued = TRUE;
         return TRUE;
@@ -995,7 +998,8 @@ static BOOL drainCancelled(const TRANSPORT *transport, READ *read, HANDLE pin)
     status = transport->Wait(read, &got);
     if (status == STATUS_CANCELLED && got == 0) return TRUE;
     printf("FAIL expected cancellation, status %08lx bytes %lu\n", (ULONG)status, got);
-    if (pin) printf("Win32 overlapped completion error %lu\n", error);
+    if (pin) printf("Win32 overlapped completion error %lu, submission bytes %lu\n",
+                    error, read->SubmitBytes);
     return FALSE;
 }
 
@@ -1092,7 +1096,7 @@ static BOOL lifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *read, 
     CANCEL_IO cancel = NULL;
     HANDLE thread;
     DWORD id;
-    BOOL ok = FALSE, pending;
+    BOOL ok = FALSE, pending, cancelled = TRUE;
     unsigned test;
 
     if (native9x) {
@@ -1140,7 +1144,11 @@ static BOOL lifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *read, 
         }
         if (worker.Release) CloseHandle(worker.Release);
         if (worker.Ready) CloseHandle(worker.Ready);
-        if (!ok) return FALSE;
+        if (!ok) {
+            if (test != 0 || !native9x || read->Issued) return FALSE;
+            cancelled = FALSE;
+            continue;
+        }
         if (test == 0) printf("%s\n", cancel ? "PASS CancelIo on issuing thread" :
                               "PASS cancel on issuing thread exit");
         else printf("PASS %s\n", test == 1 ? "STOP with another thread's read pending" :
@@ -1153,7 +1161,7 @@ static BOOL lifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *read, 
             printf("PASS read after restart\n");
         }
     }
-    return TRUE;
+    return cancelled;
 }
 
 typedef struct {

@@ -12,6 +12,7 @@
 
 extern unsigned AvsIrps, AvsFailIrpAt, AvsReferences, AvsCacheWrites, AvsMapFaultAt;
 extern BOOLEAN AvsSemaphoreLimit;
+PVOID NTAPI WkW120AvsAddress(const char *name);
 static BOOLEAN use9xMapper;
 BOOLEAN WkW120AvsUses9xMapper(VOID) { return use9xMapper; }
 static PDRIVER_OBJECT lowerDriver, driver;
@@ -23,6 +24,8 @@ static unsigned filterCloses, pinCloses, propertyCalls, methodCalls, eventRemove
 static unsigned sequence, pinClosedAt, filterClosedAt;
 static unsigned postStarts, queryStops, queryRemoves, queryPowers, setPowers, sleeps, wakes;
 static unsigned disconnects, removes;
+static PKSFILTERFACTORY removingFactory;
+static ULONG factoryFrees;
 static BOOLEAN pendProperty, earlyProperty;
 static PKEVENT eventRemoveGate;
 static const KSDATARANGE *retryRanges[2];
@@ -126,7 +129,11 @@ static VOID NTAPI factoryWake(PKSFILTERFACTORY factory, DEVICE_POWER_STATE state
 static VOID NTAPI removeDevice(PKSDEVICE d, PIRP irp)
 {
     assert(d == device && d->FunctionalDeviceObject == fdo);
-    assert(!fdo->Deleted && pdo->AttachedDevice == fdo && !KsGetFirstChild(d));
+    assert(!fdo->Deleted && pdo->AttachedDevice == fdo && !K_InterfacesOn());
+    if (removingFactory) {
+        assert(KsGetFirstChild(d) == removingFactory && !KsGetFirstChild(removingFactory));
+        assert(!factoryFrees && *(ULONG *)removingFactory->Context == 42);
+    }
     assert(IoGetCurrentIrpStackLocation(irp)->MinorFunction == IRP_MN_REMOVE_DEVICE);
     ++removes;
 }
@@ -1262,6 +1269,192 @@ static PIRP streamIo(PFILE_OBJECT pin, BOOLEAN write, PVOID headers, ULONG bytes
 {
     return ioctl(pin, write ? IOCTL_KS_WRITE_STREAM : IOCTL_KS_READ_STREAM, NULL, 0, headers, bytes, mode);
 }
+
+static VOID NTAPI freeRemovingFactoryItem(PVOID item)
+{
+    assert(*(ULONG *)item == 42);
+    ++factoryFrees;
+    WkAvsFree(item);
+}
+
+static VOID removeNativePrivate(BOOLEAN holdRead)
+{
+    FILE_OBJECT filter, pin;
+    WCHAR name[128];
+    UCHAR data[16];
+    KSSTREAM_HEADER sample = {.Size = sizeof(sample), .Data = data, .FrameExtent = sizeof(data)};
+    PIRP read = NULL;
+    ULONG *item;
+    unsigned removed = removes, closed = pinCloses;
+
+    beginStarted();
+    use9xMapper = TRUE;
+    removingFactory = KsGetFirstChild(device);
+    item = WkAvsAlloc(sizeof(*item));
+    assert(item);
+    *item = 42;
+    removingFactory->Context = item;
+    factoryFrees = 0;
+    assert(KsAddItemToObjectBag(removingFactory->Bag, item, freeRemovingFactoryItem) == STATUS_SUCCESS);
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    setupPin(&pin, &filter, name);
+    expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_SUCCESS, 0);
+    if (holdRead) {
+        setState(&pin, KSSTATE_ACQUIRE);
+        read = streamIo(&pin, FALSE, &sample, sizeof(sample), UserMode);
+        assert(!read->Completed);
+    } else {
+        expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+        expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    }
+    expect(send(IRP_MJ_PNP, IRP_MN_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
+    if (read) expect(read, STATUS_DEVICE_REMOVED, 0);
+    assert(!pin.FsContext && !filter.FsContext);
+    assert(fdo->Deleted && removes == removed + 1 && pinCloses == closed + 1 && factoryFrees == 1);
+    removingFactory = NULL;
+    use9xMapper = FALSE;
+    end();
+}
+
+static PDEVICE_OBJECT nativeFdo;
+static PIRP nativeReadIrp;
+static ULONG nativeSurprises, nativeRemoves;
+static BOOLEAN nativeCompletesOnRemove;
+static PFILE_OBJECT nativePin;
+static UNICODE_STRING nativeLink;
+static const GUID nativeCapture = {0x65e8773d, 0x8f56, 0x11d0, {0xa3,0xb9,0x00,0xa0,0xc9,0x22,0x31,0x96}};
+
+static VOID NTAPI cancelNativeKsRead(PDEVICE_OBJECT dev, PIRP irp)
+{
+    (void)dev;
+    assert(nativeReadIrp == irp);
+    nativeReadIrp = NULL;
+    IoReleaseCancelSpinLock(irp->CancelIrql);
+    /* Model the empty successful completion seen after CancelIo on Me. */
+    irp->IoStatus.Information = 0;
+    WkAvsComplete(irp, STATUS_SUCCESS);
+}
+
+static NTSTATUS NTAPI nativeKsFile(PDEVICE_OBJECT dev, PIRP irp)
+{
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    assert(dev == nativeFdo && stack->FileObject);
+    if (stack->MajorFunction == IRP_MJ_CREATE) {
+        assert(!nativePin);
+        nativePin = stack->FileObject;
+    } else {
+        assert(nativePin == stack->FileObject && !nativeReadIrp);
+        nativePin = NULL;
+    }
+    return WkAvsComplete(irp, STATUS_SUCCESS);
+}
+
+static NTSTATUS NTAPI nativeKsRead(PDEVICE_OBJECT dev, PIRP irp)
+{
+    assert(dev == nativeFdo && !nativeReadIrp && nativePin);
+    assert(IoGetCurrentIrpStackLocation(irp)->FileObject == nativePin);
+    nativeReadIrp = irp;
+    if (!nativeCompletesOnRemove) IoSetCancelRoutine(irp, cancelNativeKsRead);
+    IoMarkIrpPending(irp);
+    return STATUS_PENDING;
+}
+
+static NTSTATUS NTAPI nativeKsPnp(PDEVICE_OBJECT dev, PIRP irp)
+{
+    UCHAR minor = IoGetCurrentIrpStackLocation(irp)->MinorFunction;
+    assert(dev == nativeFdo);
+    if (minor == IRP_MN_START_DEVICE) {
+        assert(IoRegisterDeviceInterface(pdo, &nativeCapture, NULL, &nativeLink) == STATUS_SUCCESS);
+        assert(IoSetDeviceInterfaceState(&nativeLink, TRUE) == STATUS_SUCCESS);
+    }
+    if (minor == IRP_MN_SURPRISE_REMOVAL || minor == IRP_MN_REMOVE_DEVICE) {
+        assert(!K_InterfacesOn());
+        if (nativeCompletesOnRemove) {
+            PIRP read = nativeReadIrp;
+            assert(read && read->Cancel);
+            nativeReadIrp = NULL;
+            read->IoStatus.Information = 16;
+            WkAvsComplete(read, STATUS_UNSUCCESSFUL);
+        }
+        assert(!nativeReadIrp);
+        if (minor == IRP_MN_SURPRISE_REMOVAL) ++nativeSurprises;
+        else {
+            ++nativeRemoves;
+            nativePin = NULL;
+            RtlFreeUnicodeString(&nativeLink);
+            IoDetachDevice(pdo);
+        }
+    }
+    IoSkipCurrentIrpStackLocation(irp);
+    return IoCallDriver(pdo, irp);
+}
+
+static NTSTATUS NTAPI nativeKsAdd(PDRIVER_OBJECT d, PDEVICE_OBJECT physical)
+{
+    nativeFdo = K_NewPdo(d);
+    assert(IoAttachDeviceToDeviceStack(nativeFdo, physical) == physical);
+    return STATUS_SUCCESS;
+}
+
+static PIRP sendNativeRead(PFILE_OBJECT file)
+{
+    PIRP read = K_NewIrp();
+    PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(read);
+    stack->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+    stack->FileObject = file;
+    stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_KS_READ_STREAM;
+    assert(K_Send(fdo, read) == STATUS_PENDING && !read->Completed);
+    return read;
+}
+
+static VOID nativeKsBinding(BOOLEAN holdRead, BOOLEAN surprise, BOOLEAN delayed)
+{
+    typedef NTSTATUS (NTAPI *INSTALL_FILTER)(PDRIVER_OBJECT);
+    INSTALL_FILTER install = (INSTALL_FILTER)WkW120AvsAddress("WkAvsInstallNativeFilter");
+    FILE_OBJECT pin = {0};
+    PIRP read;
+
+    K_Init();
+    assert(install);
+    nativeSurprises = nativeRemoves = 0;
+    nativeCompletesOnRemove = FALSE;
+    lowerDriver = K_NewDriver();
+    lowerDriver->MajorFunction[IRP_MJ_PNP] = lower;
+    driver = K_NewDriver();
+    pdo = K_NewPdo(lowerDriver);
+    driver->DriverExtension->AddDevice = nativeKsAdd;
+    driver->MajorFunction[IRP_MJ_PNP] = nativeKsPnp;
+    driver->MajorFunction[IRP_MJ_CREATE] = driver->MajorFunction[IRP_MJ_CLOSE] = nativeKsFile;
+    driver->MajorFunction[IRP_MJ_DEVICE_CONTROL] = nativeKsRead;
+    assert(install(driver) == STATUS_SUCCESS);
+    assert(driver->DriverExtension->AddDevice(driver, pdo) == STATUS_SUCCESS);
+    fdo = nativeFdo->AttachedDevice;
+    assert(pdo->AttachedDevice == nativeFdo && fdo && fdo->AttachedTo == nativeFdo);
+    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    assert(K_InterfacesOn() == 1);
+
+    expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_SUCCESS, 0);
+    read = sendNativeRead(&pin);
+    K_CancelIrp(read);
+    expect(read, STATUS_CANCELLED, 0);
+    nativeCompletesOnRemove = delayed;
+    read = holdRead ? sendNativeRead(&pin) : NULL;
+    if (!holdRead) expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+    if (surprise) {
+        expect(send(IRP_MJ_PNP, IRP_MN_SURPRISE_REMOVAL, NULL), STATUS_SUCCESS, 0);
+        assert(nativeSurprises == 1 && !nativeRemoves && !K_InterfacesOn() && !fdo->Deleted);
+        if (read) expect(read, STATUS_DEVICE_REMOVED, 0);
+        read = NULL;
+    }
+    expect(send(IRP_MJ_PNP, IRP_MN_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
+    if (read) expect(read, STATUS_DEVICE_REMOVED, 0);
+    assert(nativeSurprises == surprise && nativeRemoves == 1 && fdo->Deleted);
+    assert(!nativePin && !nativeReadIrp && !nativeFdo->AttachedDevice && !pdo->AttachedDevice);
+    IoDeleteDevice(nativeFdo);
+    end();
+}
+
 
 static VOID openEditedPin(PFILE_OBJECT filter, PFILE_OBJECT pin, WCHAR *path, const KSPIN_DESCRIPTOR_EX *desc)
 {
@@ -2637,7 +2830,7 @@ static VOID usbLifetime(BOOLEAN surprise)
     assert(K_Ended(removal));
     expect(removalIrp, STATUS_SUCCESS, 0);
     if (surprise) expect(queuedWake, STATUS_DELETE_PENDING, 0);
-    expect(callbackRead, STATUS_CANCELLED, 0);
+    expect(callbackRead, STATUS_DEVICE_REMOVED, 0);
     pathIs(surprise ? "gxX" : "grR");
     expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
     expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
@@ -2777,6 +2970,12 @@ int main(void)
     formatRetry();
     connectedControls();
     removal();
+    removeNativePrivate(FALSE);
+    removeNativePrivate(TRUE);
+    nativeKsBinding(FALSE, FALSE, FALSE);
+    nativeKsBinding(TRUE, FALSE, FALSE);
+    nativeKsBinding(TRUE, TRUE, FALSE);
+    nativeKsBinding(TRUE, FALSE, TRUE);
     streamPointers();
     countedVideo();
     captureTransport();

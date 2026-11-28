@@ -165,7 +165,7 @@ PVOID MmGetSystemRoutineAddress(PUNICODE_STRING u)
 
 #ifdef WKW120_9X
 static int activeLeases, indeterminateKs, unloadLeases;
-static int addTraces, startTraces, surpriseTraces, removeTraces;
+static int addTraces, startTraces, surpriseTraces, removeTraces, removeCallbacks, removeReturns;
 
 static int WK_CDECL resolve9x(const char *module, const char *name, unsigned long *leases, void **out)
 {
@@ -206,6 +206,8 @@ static void WK_CDECL log9x(const char *line)
     if (!strcmp(line, "WKW120: native START dispatch entered\r\n")) ++startTraces;
     if (!strcmp(line, "WKW120: native SURPRISE_REMOVAL dispatch entered\r\n")) ++surpriseTraces;
     if (!strcmp(line, "WKW120: native REMOVE_DEVICE dispatch entered\r\n")) ++removeTraces;
+    if (!strcmp(line, "WKW120: native KS Remove callback entered\r\n")) ++removeCallbacks;
+    if (!strcmp(line, "WKW120: native KS Remove callback returned\r\n")) ++removeReturns;
 }
 
 const WK_AVS_9X_API *WK_CDECL WkAvs9xApi(unsigned abi)
@@ -538,6 +540,7 @@ static void fresh(void)
     CHECK(activeLeases == 0);
     indeterminateKs = unloadLeases = 0;
     addTraces = startTraces = surpriseTraces = removeTraces = 0;
+    removeCallbacks = removeReturns = 0;
     targetAdd = NULL;
     targetPnp = NULL;
 #else
@@ -911,6 +914,30 @@ static NTSTATUS NTAPI fakeKsStart(PKSDEVICE device, PIRP irp,
     return STATUS_UNSUCCESSFUL;
 }
 
+static int targetRemoves;
+
+static VOID NTAPI fakeKsRemove(PKSDEVICE device, PIRP irp)
+{
+    CHECK(device == &nativeKsDevice && irp == &nativeIrp);
+    CHECK(irp->MinorFunction == IRP_MN_REMOVE_DEVICE && removeCallbacks == 1 && !removeReturns);
+    ++targetRemoves;
+}
+
+static NTSTATUS fakeKsRemovePnp(PDEVICE_OBJECT device, PIRP irp)
+{
+    CHECK(device == &nativeDevice && irp == &nativeIrp);
+    CHECK(irp->MinorFunction == IRP_MN_REMOVE_DEVICE && !surpriseTraces && removeTraces == 1);
+    nativeDescriptor->Dispatch->Remove(&nativeKsDevice, irp);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI fakeKsQuery(PKSDEVICE device, PIRP irp)
+{
+    (void)device;
+    (void)irp;
+    return STATUS_NOT_SUPPORTED;
+}
+
 static NTSTATUS __stdcall fakeKsFactory(PDEVICE_OBJECT device, const VOID *descriptor,
     PWSTR reference, PVOID security, ULONG flags, WK120_KS_FACTORY_POWER sleep,
     WK120_KS_FACTORY_POWER wake, PVOID *factory)
@@ -923,9 +950,11 @@ static NTSTATUS __stdcall fakeKsFactory(PDEVICE_OBJECT device, const VOID *descr
 
 static void nativeKsTraceCases(void)
 {
-    KSDEVICE_DISPATCH dispatch = { .Start = fakeKsStart };
+    KSDEVICE_DISPATCH dispatch = { .Start = fakeKsStart, .Remove = fakeKsRemove };
     KSDEVICE_DESCRIPTOR descriptor = { .Dispatch = &dispatch };
-    WK_AVS_9X_API provider = { .PrivateKs = fakeStartOps };
+    WK_AVS_9X_API provider = { .PrivateKs = fakeStartOps, .Log = log9x };
+    size_t legacyBytes = offsetof(KSDEVICE_DISPATCH, QueryInterface);
+    void *legacyDispatch = malloc(legacyBytes);
     WK120_STATE *state;
     WK120_KS_DEVICE_LOCK lock;
     WK120_KS_INITIALIZE initialize;
@@ -949,11 +978,27 @@ static void nativeKsTraceCases(void)
     CHECK(initialize(&object, &path, &descriptor) == STATUS_SUCCESS);
     CHECK(nativeDescriptor != &descriptor && nativeDescriptor->Dispatch != &dispatch);
     CHECK(nativeDescriptor->Dispatch->Start == Wk120FixtureStart && dispatch.Start == fakeKsStart);
+    CHECK(nativeDescriptor->Dispatch->Remove == Wk120FixtureRemove && dispatch.Remove == fakeKsRemove);
     CHECK(nativeDescriptor->Dispatch->Start(&nativeKsDevice, &nativeIrp, &object, &nativeDevice) == STATUS_UNSUCCESSFUL);
     CHECK(ksLockCalls == 6 && !Wk120Get(&object)->starts);
     Wk120TraceAcquire(&nativeKsDevice);
     Wk120TraceRelease(&nativeKsDevice);
     CHECK(ksLockCalls == 8);
+    object.MajorFunction[IRP_MJ_PNP] = fakeKsRemovePnp;
+    Wk120TraceNativePnp(&object, state);
+    targetRemoves = removeTraces = removeCallbacks = removeReturns = 0;
+    nativeIrp.MinorFunction = IRP_MN_REMOVE_DEVICE;
+    CHECK(object.MajorFunction[IRP_MJ_PNP](&nativeDevice, &nativeIrp) == STATUS_SUCCESS);
+    CHECK(removeTraces == 1 && removeCallbacks == 1 && removeReturns == 1 && targetRemoves == 1);
+    if (legacyDispatch) {
+        memcpy(legacyDispatch, &dispatch, legacyBytes);
+        descriptor.Dispatch = legacyDispatch;
+        Wk120Get(&object)->dispatch.QueryInterface = fakeKsQuery;
+        CHECK(initialize(&object, &path, &descriptor) == STATUS_SUCCESS &&
+              !nativeDescriptor->Dispatch->QueryInterface);
+        free(legacyDispatch);
+        descriptor.Dispatch = &dispatch;
+    } else CHECK(legacyDispatch);
     descriptor.Version = KSDEVICE_DESCRIPTOR_VERSION_2;
     CHECK(initialize(&object, &path, &descriptor) == STATUS_SUCCESS && nativeDescriptor == &descriptor);
     create = (WK120_KS_FACTORY)Wk120NativeKsAddress("KS.SYS", "KsCreateFilterFactory", (PVOID)fakeKsFactory);
