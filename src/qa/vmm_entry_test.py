@@ -47,7 +47,7 @@ ROUTES = {
     "vxd_hio.c": {"WvIofCallDriver", "WvIofCompleteRequest", "ioCancelIrp", "powerDone", "timedLate"},
     "vxd_irq.c": {"WkIrqDispatch", "keSynchronizeExecution"},
     "vxd_obj.c": {"WkObjectDereference", "exNotifyCallback", "bugCheckCallbacks"},
-    "vxd_pnp.c": {"startNode", "asyncChange"},
+    "vxd_pnp.c": {"addImage", "asyncChange"},
     "vxd_sched.c": {"runDpcs", "threadEntry", "workThread", "ioWorkItemRun", "gatewayEntry", "WkSchedEntry"},
     "vxd_wdm.c": {"ioStartPacket", "startNextNow", "timerTick"},
     "vxd_worker.c": {"IoCancelIrp"},
@@ -108,8 +108,8 @@ def check(src=SRC):
     remove = body(pnp, "removeNode")
     assert remove.index("removeNode(child, surprise)") < remove.index("retireNodeAudio(node);")
     branches = remove.split("retireNodeAudio(node);")
-    assert len(branches) == 3 and "IRP_MN_REMOVE_DEVICE" not in branches[0]
-    assert all("IRP_MN_REMOVE_DEVICE" in branch for branch in branches[1:])
+    assert len(branches) == 2 and "IRP_MN_REMOVE_DEVICE" not in branches[0]
+    assert "IRP_MN_REMOVE_DEVICE" in branches[1]
     assert remove.rindex("retireNodeAudio(node);") < remove.index("nodeInterfacesGone(node)")
     assert "node->RemoveOwed || node->AudioRemoving" in body(pnp, "WkPnpAudioFilter")
     host = (src / "host/hmain.c").read_text()
@@ -161,7 +161,7 @@ def check(src=SRC):
         assert not re.search(r"->\w+\s*\(", code), (path.name, "unlisted callback file")
     # DriverEntry is a cast invocation rather than a member call.
     assert "((PDRIVER_INITIALIZE)entry)" in body(pnp, "loadImage")
-    assert "loadImage(" in body(pnp, "startNode")
+    assert "loadImage(" in body(pnp, "addImage") and "assembleStack(" in body(pnp, "startNode")
 
 
 if __name__ == "__main__":
