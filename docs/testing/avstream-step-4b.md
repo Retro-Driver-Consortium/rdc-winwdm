@@ -54,13 +54,24 @@ UHCI functions. Start with NT 4.0, then
 repeat on NT 3.51. Use a fresh guest image or overlay for each run.
 Stage the matching WDMHOST and WINUSB provider and the tester's XP SP3
 x86 usbvideo.sys identified in the stage 4 record. Start WINUSB before
-WDMHOST connects to its client device. Verify that WINUSB owns the EHCI
-controller and that WDMHOST has discovered the new table before camera
-attachment. Install a tester binding for the video function
-`USB\VID_046D&PID_094C&MI_00` after verifying its IDs, and a test capture
-client that opens the hosted KS filter and reports completed frame data.
-A fixture or driver for the audio function can check the independent
-`USB\VID_046D&PID_094C&MI_02` path.
+WDMHOST connects to its client device. Use the IAD capture above to
+identify the tester's USB\VID_046D&PID_094C&MI_00 binding. Stage it before
+function registration so WDMHOST has a video match for its callback.
+Use a test capture client that opens the hosted KS filter and reports
+completed frame data.
+A fixture or driver for USB\VID_046D&PID_094C&MI_02 can check the independent
+audio path. Verify the IDs returned by each PDO.
+
+Use both attachment orders. In the first, keep the camera disconnected
+until WINUSB owns EHCI and WDMHOST has registered using the full v5 table.
+In the second, attach the camera to WINUSB-owned EHCI before WDMHOST
+registers. Verify that native/legacy ownership continues without a
+function PDO when registration completes. Detach, let ordinary
+departure finish, and reconnect on the same EHCI path. Verify that the
+new attachment has both function PDOs and is inaccessible through the
+legacy API, including with a v4 client. Record the ownership transitions
+and exercise unrelated legacy audio, storage and network traffic with
+the extended host.
 
 Use the QMP `usb-host` attachment method from the real Sound Blaster X4
 rig. Its guest uses hosted EHCI and disables winusbnt, so use its
@@ -77,11 +88,11 @@ named `hc.0`, issue:
 {"execute":"device_add","arguments":{"driver":"usb-host","id":"brio","bus":"hc.0","port":"1","vendorid":1133,"productid":2380,"pcap":"brio-usb.pcap"}}
 ```
 
-Confirm 480 Mb/s with QEMU `info usb`. Record the QMP arguments and
-USB listing. The X4 rig used libusbK and `isobufs=16` on the host, and
-its `device_del` run crashed the host libusb DLL. Record the host
-binding and isochronous buffer settings used for the Brio. Record
-detach as unread if the backend prevents a clean removal leg.
+Confirm 480 Mb/s with QEMU `info usb`, with EHCI still owning the port.
+Record the QMP arguments and USB listing. The X4 rig used libusbK and
+`isobufs=16` on the host, and its `device_del` run crashed the host libusb DLL.
+Record the host binding and isochronous buffer settings used for the
+Brio. Record detach as unread if the backend prevents a clean removal leg.
 
 The guest reading should capture:
 
@@ -96,12 +107,12 @@ The guest reading should capture:
 - Stop, with pending transfers drained and video streaming alternate
   zero selected, and a fresh stream on restart. Exercise host-only
   reset separately from endpoint stall clearing. Exercise port reset
-  with both functions present, verifying restoration of configurations
-  and handles, then port cycle with fresh PDO identities. If possible,
-  unplug during capture and verify completion and departure of both
-  functions.
-- Keep the component hashes, host-system events, guest serial and
-  controller logs, QEMU logs and the USB packet capture beside the
-  verdict.
+  with both functions present, verifying restoration of configuration,
+  alternates and handles and completion of the old pending URBs. Then
+  cycle the port and verify fresh PDO identities. If possible, unplug
+  during capture and verify completion and departure of both functions.
+- Keep the component revisions and hashes, negotiated table version and
+  size, host-system events, guest serial and controller logs, QEMU logs
+  and the USB packet capture beside the verdict.
 
 No physical Brio guest reading is recorded here.
