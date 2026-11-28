@@ -14,14 +14,14 @@
     "5.1": "Windows XP"
   },
   "gates": {
-    "WDM98": ["greyed", "pending WDM 1.20 readings (questions 502/503)"],
-    "NDIS98FE": ["greyed", "pending NDIS 5.0 readings"],
+    "WDM98": ["greyed", "pending WDM 1.20 fixes and readings (502/503)"],
+    "NDIS98FE": ["greyed", "pending a First Edition provider"],
     "NDIS51": ["greyed", "pending NDIS 5.1 completion"]
   },
   "gate_requirements": {
-    "WDM98": "Read the WKW120 supplement on FE, SE and Me (questions 502/503). Setup already selects WKW120 when offered.",
-    "NDIS98FE": "Supply an FE provider without the SE VxD's NdisMRegisterDevice dependency, read FE registration and missing imports (0044, task 6.10-R), and stage, install and remove that payload in the WIN98 branch of SecNdis. Setup currently refuses that branch.",
-    "NDIS51": "Complete WKN51 reporting in the 98 SE/Me VxD libraries and the 2000 loader. Have them read a WKN51-owned setting, and write 0x501 for 5.1 or 0x500 for 5.0 in Setup with rollback and removal. Read both choices and verify the native report is unchanged."
+    "WDM98": "Resolve the question 502 event-state, named-event and registry failures and read the WKW120 supplement on FE, SE and Me (questions 502/503). Setup selects WKW120 when offered.",
+    "NDIS98FE": "Native 5.0 registration passed (task 6.10-R). Supply a provider without the SE VxD's NdisMRegisterDevice dependency, supply or refuse FE's missing imports (0044 section 3.3), and read provider startup and miniport binding and registration on FE. Stage the FE payload and route WIN98 in SecNdis to it with ownership, rollback and removal. Setup currently refuses that branch.",
+    "NDIS51": "Read routed WKN51 reporting on 98 SE/Me and 2000 with the two choices and verify native drivers are unaffected. Setup already uses HOSTCTL ndis51 version to write WkNdis51ReportVersion for the named driver. On 98 SE/Me the Net instance must already be adopted as in record 0044. On 2000 Setup adopts the named service."
   },
   "systems": {
     "WIN95":   ["",     "3.1",  "1.00", "5.1", "OAAA",  "OO"],

@@ -4,6 +4,7 @@
 
 """Compile and run the DESKTOP Setup policy with simulated system identities."""
 
+import json
 import os
 from pathlib import Path
 import re
@@ -14,6 +15,8 @@ import tempfile
 
 SRC = Path(__file__).resolve().parents[1]
 INSTALLER = SRC / "installer"
+sys.path.insert(0, str(INSTALLER))
+import gen_levels
 
 # Outcomes are the resolved version strings and packed values, plus the plan
 # and selected component flags. None means .onInit rejected the request.
@@ -114,7 +117,6 @@ Var Wdm120Placed
 Var Ndis51Kept
 Var Ndis51VxdWritten
 Var NdisStarted
-Var Ndis51Service
 Var TestNativeLabel
 Var TestWdmReason
 Var TestNdisReason
@@ -129,6 +131,10 @@ Section /o "WDM 1.20" SecWdm120
 SectionEnd
 @BASE_SECTION@
 Section
+  ${If} $NdisRouteOffered == 1
+  ${AndIf} $Ndis51Service != ""
+    Call WriteRoutedNdisVersion
+  ${EndIf}
   Call PlanNativeAddon
   StrCpy $1 0
   StrCpy $2 0
@@ -192,6 +198,15 @@ PAGE_PROBE = r'''
 !macroend
 
 Function ProbePage
+  ${If} $NdisRouteTarget != ""
+    ; Select 5.1 as if the user had used the page, then run the real leave handler.
+    ${NSD_Uncheck} $Ndis0
+    ${NSD_Check} $Ndis1
+    ${NSD_SetText} $NdisRouteTarget "ADAPTER"
+    Call TargetLeave
+    Call WriteRoutedNdisVersion
+    Quit
+  ${EndIf}
   FileOpen $R0 "$EXEDIR\page.txt" w
   !insertmacro ReadRadios
   FileWrite $R0 "$3$\r$\n"
@@ -286,14 +301,22 @@ def on_windows(makensis):
         for anchor, handle in (
             ('"$NativeText"\n  Pop $0', "$TestNativeLabel"),
             ('  Pop $0\n  ${If} $NdisReason', "$TestWdmReason"),
-            ('  Pop $0\n  Call LevelAvailability', "$TestNdisReason"),
+            ('    Pop $0\n  ${EndIf}\n  StrCpy $NdisRouteTarget', "$TestNdisReason"),
         ):
             if levels.count(anchor) != 1:
                 raise RuntimeError(f"Missing or ambiguous DESKTOP label: {handle}")
             levels = levels.replace(anchor, anchor.replace("Pop $0", "Pop " + handle))
         # Inspect all controls before nsDialogs enters its message loop.
+        # Observe the real command arguments without opening any registry keys.
+        command = """  ExecWait '"$Ndis51Tool" ndis51 version "$Ndis51Service" $1' $0"""
+        if levels.count(command) != 1:
+            raise RuntimeError("Missing or ambiguous routed version command")
+        trace = r'''  FileOpen $0 "$EXEDIR\routed.txt" w
+  FileWrite $0 "$Ndis51Service|$1"
+  FileClose $0
+  StrCpy $0 0'''
         (scratch / "setup_levels.nsh").write_text(
-            levels.replace(show, "  Call ProbePage\n" + show), encoding="ascii")
+            levels.replace(show, "  Call ProbePage\n" + show).replace(command, trace), encoding="ascii")
         (scratch / "plan.nsi").write_text(policy_program(), encoding="ascii")
         subprocess.run([makensis, "/V2", "plan.nsi"], cwd=scratch, env=environment, check=True)
         output = scratch / "plan.txt"
@@ -341,11 +364,11 @@ def on_windows(makensis):
             subprocess.run(args, cwd=scratch, env=environment, timeout=15, check=True)
             want = [states, *(label + suffix for label, suffix in zip(PAGE_LABELS, suffixes))]
             if system in NATIVE_SYSTEMS:
-                wdm_reason = ("WDM 1.20: pending WDM 1.20 readings (questions 502/503). "
+                wdm_reason = ("WDM 1.20: pending WDM 1.20 fixes and readings (502/503). "
                               "Other greyed WDM levels differ from the native level.")
                 ndis_note = "pending NDIS 5.1 completion."
                 if system == "WIN98":
-                    ndis_note = ("NDIS 4.1 is the default. 5.0: pending NDIS 5.0 readings. "
+                    ndis_note = ("NDIS 4.1 is the default. 5.0: pending a First Edition provider. "
                                  "5.1 is unavailable.")
                 if system == "WIN2000":
                     wdm_reason = ("Other greyed WDM levels differ from the native level. Warning: "
@@ -360,6 +383,35 @@ def on_windows(makensis):
             if result != want:
                 raise RuntimeError(f"{system} page: got {result}, expected {want}")
         print(f"DESKTOP Setup page: {len(PAGE_CASES)} runtime cases passed")
+
+        # Recompile with only the NDIS51 table gate opened.
+        policy = json.loads((INSTALLER / "levels.json").read_text(encoding="ascii"))
+        policy["gates"]["NDIS51"][0] = "offered"
+        generated = gen_levels.render(policy)[INSTALLER / "setup_level_data.nsh"]
+        (scratch / "setup_level_data.nsh").write_text("\n".join(generated) + "\n", encoding="ascii")
+        subprocess.run([makensis, "/V2", "plan.nsi"], cwd=scratch, env=environment, check=True)
+        flip_cases = (
+            ("WIN98SE", "/NDIS51=0007 /NDISLEVEL=5.1", 0, "0007|1"),
+            ("WINME", "/NDIS51=0042 /NDISLEVEL=5.0", 0, "0042|0"),
+            ("WIN2000", "/NDIS51=SERVICE /NDISLEVEL=5.1", 0, "SERVICE|1"),
+            ("WIN2000", "/NDIS /NDISLEVEL=5.1", 2, None),
+            ("WIN98", "/NDIS51=0007 /NDISLEVEL=5.0", 2, None),
+            ("WIN98SE", "", 0, None),
+        )
+        route = scratch / "routed.txt"
+        for system, switches, status, expected in flip_cases:
+            route.unlink(missing_ok=True)
+            args = [str(scratch / "plan.exe"), "/S", "/TESTOS=" + system, *switches.split()]
+            run = subprocess.run(args, cwd=scratch, env=environment, timeout=15)
+            result = route.read_text(encoding="ascii") if route.is_file() else None
+            if (run.returncode, result) != (status, expected):
+                raise RuntimeError(f"{system} {switches}: wrong routed version result: {result}")
+        route.unlink(missing_ok=True)
+        args = [str(scratch / "plan.exe"), "/TESTOS=WIN2000", "/NDIS"]
+        subprocess.run(args, cwd=scratch, env=environment, timeout=15, check=True)
+        if route.read_text(encoding="ascii") != "ADAPTER|1":
+            raise RuntimeError("Selecting NDIS 5.1 on the page did not set the report")
+        print(f"DESKTOP Setup NDIS51 gate: {len(flip_cases)} switch cases and one page case passed")
 
 
 def main():

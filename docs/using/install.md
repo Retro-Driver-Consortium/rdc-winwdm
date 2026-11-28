@@ -20,7 +20,7 @@ DESKTOP and NT3 Setup show the system's native levels and mark the fully support
 | --- | --- | --- |
 | Windows 95 retail and OSR2 | 1.00 (default); 1.05, 1.10 and 1.20 with the approximate opt-in | Optional layer: 5.0 or 5.1 (default) |
 | NT 3.1, 3.50, 3.51 and 4.0 | 1.00, 1.05, 1.10 (default); 1.20 with the approximate opt-in | Optional layer: 5.0 or 5.1 (default) |
-| Windows 98 First Edition | Native 1.00 (default) | Native 4.1; NDIS 5 choices unavailable |
+| Windows 98 First Edition | Native 1.00 (default) | Native 4.1; 5.0 pending a First Edition provider and readings; 5.1 unavailable |
 | Windows 98 Second Edition | Native 1.00 (default) | Native 5.0 (default); 5.1 reporting unavailable |
 | Windows Me | Native 1.05 (default) | Native 5.0 (default); 5.1 reporting unavailable |
 | Windows 2000 | Native 1.10 (default); approximate 1.20 for adopted drivers | Native 5.0 (default); 5.1 reporting unavailable |
@@ -35,7 +35,7 @@ DESKTOP installs and registers WDMHOST on NT 4.0. NT3 stages its choices for `HO
 
 WINWDM Info shows the installed diagnostic image target. The maximum settings apply to levels reported by the hosting components.
 
-The experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and their `WIN3` installer return in release 2.
+The experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and their `WIN3` installer return in release 2 (maintainers; roadmap question 304).
 
 Use an administrator account on NT. The wizard installs into the WINWDM directory under Windows. On Windows 9x, restart Windows before opening Info. The **Refresh** button issues another live kernel request. The two icon sizes (16 and 32 pixels) and the wizard illustration use the 16-color VGA palette. The removal icon draws a red cross over the application icon.
 

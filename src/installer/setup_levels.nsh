@@ -29,6 +29,10 @@ Var WdmRequested
 Var NdisRequested
 Var NdisOptionRequested
 Var NdisAdoptRequested
+Var Ndis51Service
+Var NdisRouteOffered
+Var NdisRouteTarget
+Var Ndis51Tool
 
 !macro CheckLevel kind index version number label
   ${If} $Level${kind}Input == "${version}"
@@ -201,8 +205,42 @@ Function ResolveLevels
   StrCpy $NdisValue ""
   StrCpy $LevelWdmInput $Target
   StrCpy $LevelNdisInput $NdisLevel
+  StrCpy $NdisRouteOffered 0
+  StrCpy $0 $NdisStates 1 1
+  ${If} $NativeNdis == "5.0"
+  ${AndIf} $0 == "O"
+    StrCpy $NdisRouteOffered 1
+  ${EndIf}
   !insertmacro WdmLevels CheckLevel
   !insertmacro NdisLevels CheckLevel
+FunctionEnd
+
+; An embedded quote could change which arguments reach HOSTCTL.
+Function ValidateNdisTarget
+  ClearErrors
+  StrCpy $0 0
+  next:
+    StrCpy $1 $Ndis51Service 1 $0
+    StrCmp $1 "" done
+    StrCmp $1 '"' invalid
+    IntOp $0 $0 + 1
+    Goto next
+  invalid:
+    SetErrors
+  done:
+FunctionEnd
+
+Function WriteRoutedNdisVersion
+  StrCpy $1 0
+  StrCmp $NdisValue 0x501 0 +2
+    StrCpy $1 1
+  ClearErrors
+  ExecWait '"$Ndis51Tool" ndis51 version "$Ndis51Service" $1' $0
+  IfErrors failed
+  StrCmp $0 0 done
+  failed:
+    SetErrors
+  done:
 FunctionEnd
 
 Function LevelAvailability
@@ -279,8 +317,26 @@ Function TargetPage
       StrCpy $0 "$0 WKN51 adds limited 5.1 driver support."
     ${EndIf}
   ${EndIf}
-  ${NSD_CreateLabel} 0 120u 100% 20u "$0"
-  Pop $0
+  ${If} $NdisRouteOffered != 1
+  ${OrIf} $NdisEnabled != 1
+    ${NSD_CreateLabel} 0 120u 100% 20u "$0"
+    Pop $0
+  ${EndIf}
+  StrCpy $NdisRouteTarget ""
+  ${If} $NdisRouteOffered == 1
+  ${AndIf} $NdisEnabled == 1
+    ${NSD_CreateLabel} 0 118u 100% 9u "NDIS 5.1 requires a target driver below."
+    Pop $0
+    ${If} $LevelSystem == "WIN2000"
+      StrCpy $0 "Service name:"
+    ${Else}
+      StrCpy $0 "Adopted Net instance (four digits):"
+    ${EndIf}
+    ${NSD_CreateLabel} 0 130u 60% 10u "$0"
+    Pop $0
+    ${NSD_CreateText} 62% 129u 38% 12u "$Ndis51Service"
+    Pop $NdisRouteTarget
+  ${EndIf}
   Call LevelAvailability
   nsDialogs::Show
 FunctionEnd
@@ -293,6 +349,18 @@ Function TargetLeave
   StrCpy $Target $LevelWdmInput
   StrCpy $NdisLevel $LevelNdisInput
   Call ResolveLevels
+  ${If} $NdisRouteTarget != ""
+    ${NSD_GetText} $NdisRouteTarget $Ndis51Service
+    ${If} $NdisValue == "0x501"
+    ${AndIf} $Ndis51Service == ""
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Enter the target driver for the NDIS 5.1 report."
+      Abort
+    ${EndIf}
+    Call ValidateNdisTarget
+    IfErrors 0 +3
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Enter the target name without quotation marks."
+      Abort
+  ${EndIf}
   Call ApplyLevelComponents
 FunctionEnd
 !macroend

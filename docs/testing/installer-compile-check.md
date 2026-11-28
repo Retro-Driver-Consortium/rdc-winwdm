@@ -171,3 +171,24 @@ against a simulated registry under WSL. It checked the pending and service
 key paths, DWORD sizes and values, preservation and clearing, invalid
 pending values, and rollback on a refused write. These tests run from
 `make check`. Guest wizard and live registry readings remain open.
+
+## 9. Routed NDIS reporting gate
+
+The Windows host policy harness ran from `make check` under WSL. It
+covered 42 policy, six add-on rollback and seven page cases, including
+WPA alone on Windows 98 First Edition, Second Edition, Me and 2000.
+First Edition refused the disabled NDIS component and its 5.0 switch.
+
+The harness also compiled a scratch installer with only the NDIS51 gate
+open. Six switch cases and one page case checked the arguments passed to
+HOSTCTL for 5.0 and 5.1, the target requirement and the absence of writes
+at the native default. The harness recorded the command arguments in a
+scratch file in place of running HOSTCTL. Altered-source checks caught
+either native install path dropping the version command.
+
+With the routed WKN51 payload built, Windows makensis compiled all four
+installer variants. `make nsis-check` matched 6, 250, 286 and 288 File
+entries respectively for standalone WPA, plain DESKTOP, DESKTOP with
+NDIS, and DESKTOP with NDIS and WPA. The NDIS builds include the 9x
+per-driver loader and its HOSTCTL. The three release gates remain closed.
+Guest installation and the resulting per-driver settings remain to be read.

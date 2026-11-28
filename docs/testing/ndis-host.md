@@ -542,7 +542,7 @@ in `SYSTEM.INI`, logged early initialization if reached, and was
 set to call the native loader after Kernel32 initialization. The
 last screen was black with a cursor, and the debug log contained
 neither an initialization marker nor a registration result. Both
-harness runs exited 3. The live major-5 registration remains open.
+harness runs exited 3.
 
 An offline inspection used the First Edition `NDIS.VXD` identified
 by its SHA-256 in [the catalog record](ndis-51-catalogs.md). Its
@@ -556,6 +556,14 @@ and minor 0 select a minimum characteristics length of `60h`,
 and the call continues into registration at that length or above.
 An unrecognized version or too-short characteristics block returns
 `C0010005h` (`NDIS_STATUS_BAD_CHARACTERISTICS`).
+
+A later single QEMU reading for task 6.10-R ran the native
+`NdisMRegisterMiniport` probe on Windows 98 First Edition. The call with
+major 5, minor 0 and a `60h`-byte characteristics block returned
+`00000000` (`NDIS_STATUS_SUCCESS`). The probe used native NDIS.
+First Edition still lacks `NdisMRegisterDevice`, which the existing WKN51
+VxD requires before publishing its supplemental exports. Starting a
+First Edition provider and reading miniport binding through it remain open.
 
 ## 16. WKN51 native DMA alignment and fixture imports
 
