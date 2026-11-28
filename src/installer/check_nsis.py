@@ -742,8 +742,8 @@ def dummy_inputs(build):
     for script in ("desktop.nsi", "wpasetup.nsi"):
         text = open(os.path.join(HERE, script), encoding="ascii").read()
         names.update(re.findall(r'"\.\./build/([^"$]+)"', text))
-    for folder, ext in (("NT3", "SYS"), ("WIN3", "386")):
-        names.update(folder + "/" + stem + "." + ext
+    for prefix, ext in (("NT3/", "SYS"), ("", "386")):
+        names.update(prefix + stem + "." + ext
                      for stem in ("WINWDM", "W100", "W105", "W110", "W120", "W130"))
     # A wildcard File line packs every detector image of WKW120.VXD (design
     # record 0041, section 6): one stand-in per name of the VxD's list.

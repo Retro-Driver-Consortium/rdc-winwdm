@@ -197,7 +197,7 @@ Section "-WINWDM base"
       Goto rollback
   ${Else}
     File "../build/NT3/INFO.EXE"
-    !insertmacro TargetDriver WIN3 386
+    !insertmacro TargetDriver . 386
     ; The Windows 95 PortCls library, found by WINWDM.386 in its own folder.
     File "../build/WIN95/PORTCLS.SYS"
     IfErrors failed

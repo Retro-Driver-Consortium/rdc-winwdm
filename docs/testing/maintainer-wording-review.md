@@ -8,17 +8,19 @@ A collection, not a test record: every user-visible place this repository marks 
 
 **What the status column means.** Open: a draft the repository says is not approved. Accepted as drafted: a maintainer's acceptance is recorded. Applied: a delegated decision has put the drafted wording in place, which is still called a draft. Proposal: record 0006 calls the NDIS names proposals rather than drafts.
 
-The rule behind the list is `AGENTS.md:77`: the wizards, Info, the installers and `README.md` are the maintainers' wording, and new user-visible strings are drafts until approved.
+The rule behind the list is `AGENTS.md:81`: the wizards, Info, the installers and `README.md` are the maintainers' wording, and new user-visible strings are drafts until approved.
 
 ## 1. The user pages under `docs/using`
 
 | Where | What it is | Draft text, briefly | Marked by | Status |
 |---|---|---|---|---|
+| `README.md:16` | Installer summary | `NT3` (NT 3.1 to 4.0 with Program Manager) | the draft marker in `README.md:74` | Open |
+| `README.md:74` and `docs/using/install.md:5` | NT 4.0 Program Manager installation and removal | Run `NT3\SETUP.EXE`. Remove WINWDM from the program group or through Control Panel's Add/Remove Programs. | the draft marker on each page | Open |
 | `docs/using/ndis.md:5` | The NDIS layer page: what Setup installs, adding an adapter, the values read, removal | "The wording is a draft for the maintainers." | task 7.4 (`docs/roadmap.md:215`, "the wording is a draft"); design record 0031, section 5 (`docs/design/0031-desktop-installer-components.md:87`) | Open |
 | `docs/using/vmm-gateway.md:5` | The gateway for Win32 programs on Windows 95, `\\.\WDMKIT` | "A draft for the maintainers (accepted as drafted, for wording)." | the page's own line; design record 0029 | Accepted as drafted, for wording |
 | `docs/using/vmm-libraries.md:5` | Libraries for drivers hosted by `WINWDM.386` | "A draft for the maintainers: the wording is not approved." | design record 0020, section 3.3 (`docs/design/0020-vmm-module-lookup.md:45`) | Open |
-| `docs/using/win3x-driver-host.md:5` | The experimental driver host on Windows 3.1 and Windows for Workgroups 3.11 | "The wording is a draft until the maintainers approve it." | question 304 (the experimental host); `AGENTS.md:77` | Open |
-| `docs/using/release-notes.md:5` | The release notes page, including the Windows 95 OSR2 large-ping limitation | "Their wording is a draft until the maintainers approve it." | the page's own line; `AGENTS.md:77`; no question is named | Open |
+| `docs/using/win3x-driver-host.md:5` | The experimental driver host on Windows 3.1 and Windows for Workgroups 3.11 | "The wording is a draft until the maintainers approve it." | question 304 follow-up (release 2 scope); `AGENTS.md:81` | Open |
+| `docs/using/release-notes.md:5` | The release notes page, including the large-ping limitation on Windows 95 OSR2 and the normal APM suspend limitation on Windows 95 retail and OSR2 | "Their wording is a draft until the maintainers approve it." | the page's own line; `AGENTS.md:81`; no question is named | Open |
 | `docs/using/wdmhost-keys.md:5` | The registry keys `WDMHOST.SYS` reads, and the level settings | "The wording is accepted as drafted (maintainers; roadmap task 4.5)." | task 4.5 (`docs/roadmap.md:159`); `docs/testing/ticks-sweep.md:9-16`, which lists `WdmLevel` and record 0006's level settings among the clauses it accepted | Accepted as drafted |
 
 ## 2. Installer and wizard strings
@@ -44,10 +46,12 @@ Design record 0031, section 5, marks "the installer's wording" as a whole as a d
 | `src/gui/gui.c:123-126` | The NT 3.x wizard's components page | "Choose components"; "WDM is always installed."; select NDIS only when the adapter needs it, and enable approximate WDM only if a driver needs it. | design record 0031, section 3.2 ("The wizard's wording is the same draft as desktop.nsi's") | Open |
 | `src/gui/gui.c:260` | The wizard's component checkbox | "NDIS layer (optional)" | design record 0031, sections 3.2 and 5 | Open |
 | `src/gui/gui.c:109-140` | The wizard's pages and completion text | "Install the kernel driver and WINWDM Info."; "The driver and WINWDM Info are installed."; restart Windows first if prompted. | design record 0031, sections 3.2 and 5 | Open |
-| `src/gui/install.c:183-185` | The wizard's after-install NDIS message | "To use a hosted network adapter, add it in Control Panel, Network: Add Adapter, <Other>, and give the folder ..." | design record 0031, section 3.5; the source line's own comment, "the wording is a draft"; question 296 | Open |
-| `src/gui/install.c:102` | The wizard's host-already-present message | "WKNDIS.SYS is already in the system's DRIVERS folder. Remove it, then run Setup again." | question 295; design record 0031, section 3.5 | Open |
-| `src/gui/install.c:104`, `:114-134`, `:192-249` | The wizard's other messages | "Setup could not finish..."; "The kit is already installed..."; "Setup needs an empty WINWDM folder under Windows." | design record 0031, sections 3.2 and 5 | Open |
-| `src/installer/DISK.TXT:1-33`, staged as `README.TXT` | The text beside the edition folders | "There is no installation disk: copy the folder for this computer..."; "Choose the WDM target in Setup: 1.00, ..." | question 167 (`docs/roadmap.md:326`, "the wording a draft"); question 133 | Open |
+| `src/gui/install.c:346-349` | The wizard's after-install NDIS message | "To use a hosted network adapter, add it in Control Panel, Network: Add Adapter, <Other>, and give the folder ..." | design record 0031, section 3.5; the source line's own comment, "the wording is a draft"; question 296 | Open |
+| `src/gui/install.c:204` | The wizard's host-already-present message | "WKNDIS.SYS is already in the system's DRIVERS folder. Remove it, then run Setup again." | question 295; design record 0031, section 3.5 | Open |
+| `src/gui/install.c:206`, `:237-260`, `:356-465` | The wizard's other messages | "Setup could not finish..."; "The kit is already installed..."; "Setup needs an empty WINWDM folder under Windows." | design record 0031, sections 3.2 and 5 | Open |
+| `src/gui/install.c:361` | Setup rollback could not delete the Add/Remove Programs entry | "Could not remove the Add/Remove Programs entry. Run Uninstall to retry." | the source comment | Open |
+| `src/gui/install.c:458` | Uninstall could not delete the Add/Remove Programs entry | "Could not remove the Add/Remove Programs entry. Retry the removal." | the source comment | Open |
+| `src/installer/DISK.TXT:1-37`, staged as `README.TXT` | The text beside the edition folders | "There is no installation disk: copy the folder for this computer..."; "Choose the WDM target in Setup: 1.00, ..."; NT 4.0 with Program Manager uses `NT3\SETUP.EXE` and can also remove WINWDM through Add/Remove Programs. | question 167 (`docs/roadmap.md:326`, "the wording a draft"); question 133 | Open |
 
 ## 3. INF strings and the Windows 95 device description
 
@@ -88,9 +92,9 @@ Design record 0031, section 5, marks "the installer's wording" as a whole as a d
 | `README.md:26` | The Install section's opening | "There is no installation disk. The kit comes from a release archive or from a build, never from the source tree." | task 0.11 (`docs/roadmap.md:87`, "its wording accepted as drafted (maintainers)") | Accepted as drafted |
 | `README.md:36` | The NDIS paragraph of Install | "On Windows 95 and Windows NT 3.1 to 4.0, `NT3\SETUP.EXE` and `DESKTOP\SETUP.EXE` also offer the NDIS layer..." | design record 0031, section 5 (`:87`, "the new paragraph of `README.md`'s install section"); task 7.4 | Open |
 | `README.md:118` | The runtime sentence in License | "The Windows applications are built with Open Watcom's compilers and linker and link none of its library." | question 131 (`docs/roadmap.md:303`, "the wording a draft") | Applied; the drafted sentence is in place, not since approved |
-| `README.md:3`, `README.md:118`; the notice line of each tracked Markdown document | The contributors wording in the copyright and licence lines | "Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1." | `docs/roadmap.md:33` and `:237`; `AGENTS.md:87` ("a draft wording"); `docs/legal-provenance.md:27` | Open |
-| The notice line of each tracked Markdown document (line 3 of the file) | The document notice line | "Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md." | `AGENTS.md:87` ("the wording is a draft"); `docs/roadmap.md:33` and `:237`; question 26 | Open |
-| `src/mmdrv/wdmwave.c:15-16` | The notice of a new source file, the form every new source file takes | "Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1." | `AGENTS.md:87`; `docs/roadmap.md:247` ("the sentence is a draft") | Open |
+| `README.md:3`, `README.md:118`; the notice line of each tracked Markdown document | The contributors wording in the copyright and licence lines | "Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1." | `docs/roadmap.md:33` and `:237`; `AGENTS.md:91` ("a draft wording"); `docs/legal-provenance.md:27` | Open |
+| The notice line of each tracked Markdown document (line 3 of the file) | The document notice line | "Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md." | `AGENTS.md:91` ("the wording is a draft"); `docs/roadmap.md:33` and `:237`; question 26 | Open |
+| `src/mmdrv/wdmwave.c:15-16` | The notice of a new source file, the form every new source file takes | "Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1." | `AGENTS.md:91`; `docs/roadmap.md:247` ("the sentence is a draft") | Open |
 | `LICENSE-docs.md:50` | The credit form for reuse of the documentation | "rdc-winwdm by the Retro Driver Consortium (contributors ages2001 and yeokm1), licensed under CC BY 4.0" | `LICENSE-docs.md:50` itself; questions 7 and 10 (`docs/roadmap.md:33`) | Open |
 
 ## 6. Draft-marked text outside the user documents
@@ -108,7 +112,7 @@ These were found by the same search and are not user-visible wording drafts:
 - "drafter" and "drafted in English" in `licenses/Open-Watcom.txt`: the licence's own text.
 - The "draft" list kind of design record 0032 (section 1): a shared-list format, and this tree keeps no such list.
 - The design records' "proposed" status and `AGENTS.md`'s "proposed" rules: a record or rule awaiting agreement, not a wording draft, except where quoted above.
-- `README.md`'s descriptions and lists of the bitmap routines, the class modules and the driver host (lines 43-51, 75-85, 93-120): no draft marker. They are the maintainers' wording under `AGENTS.md:77`, but are not marked as drafts.
+- `README.md`'s descriptions and lists of the bitmap routines, the class modules and the driver host (lines 43-51, 75-85, 93-120): no draft marker. They are the maintainers' wording under `AGENTS.md:81`, but are not marked as drafts.
 - `README.md`'s "PortCls on native NT" wording: design record 0025, section 3.6, calls it the maintainers' wording (`docs/design/0025-vmm-stage-2-names.md:116`), without calling it a draft.
 - The one "Build on Linux" sentence `docs/roadmap.md:383` (question 245) leaves to the maintainers' wording: it is not called a draft.
 - `src/installer/QEMUAUD.INF` and the QA INFs under `src/qa`: test media, with no draft marker.

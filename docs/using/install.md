@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-The wording is a draft for the maintainers.
+Moved from README.md, where it was the section "Install". The installation wording is a draft for the maintainers.
 
 ## Install
 
@@ -10,11 +10,11 @@ There is no installation disk. The kit comes from a release archive or from a bu
 
 | Windows guest | Installer to run | Access after installation |
 | --- | --- | --- |
-| Windows 3.1 or Windows for Workgroups 3.11 in 386 enhanced mode (`WIN3`, experimental) | `WIN3\SETUP.EXE` | Open the WINWDM group in Program Manager for Info and Uninstall. |
 | Windows NT 3.1, 3.50 or 3.51 with Program Manager (`NT3`) | `NT3\SETUP.EXE` | Open the WINWDM group for Info and Uninstall. |
+| Windows NT 4.0 with Program Manager (`NT3`) | `NT3\SETUP.EXE` | Open the WINWDM group for Info. To remove the kit, run Uninstall from the group or select WINWDM in Control Panel's Add/Remove Programs. |
 | Windows 95, 98, Me, NT 4.0 or 2000 with Explorer (`DESKTOP`) | `DESKTOP\SETUP.EXE` | On 95 and NT 4.0, open WINWDM Info on the desktop. Remove installed components through Control Panel, Add/Remove Programs. |
 
-DESKTOP and NT3 Setup show the system's native levels and mark the fully supported defaults. WIN3 Setup installs its WDM 1.00 target directly.
+DESKTOP and NT3 Setup show the system's native levels and mark the fully supported defaults.
 
 | System | WDM choices | NDIS choices |
 | --- | --- | --- |
@@ -35,7 +35,9 @@ DESKTOP installs and registers WDMHOST on NT 4.0. NT3 stages its choices for `HO
 
 WINWDM Info shows the installed diagnostic image target. The maximum settings apply to levels reported by the hosting components.
 
-Use an administrator account on NT. The wizard installs into the WINWDM directory under Windows. On Windows 3.x and 9x, restart Windows before opening Info. The **Refresh** button issues another live kernel request. The two icon sizes (16 and 32 pixels) and the wizard illustration use the 16-color VGA palette. The removal icon draws a red cross over the application icon.
+The experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and their `WIN3` installer return in release 2.
+
+Use an administrator account on NT. The wizard installs into the WINWDM directory under Windows. On Windows 9x, restart Windows before opening Info. The **Refresh** button issues another live kernel request. The two icon sizes (16 and 32 pixels) and the wizard illustration use the 16-color VGA palette. The removal icon draws a red cross over the application icon.
 
 ### Loading a SYS on native NT
 
