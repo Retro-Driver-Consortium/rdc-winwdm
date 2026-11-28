@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), as it stood when it came to `dev`, the independent review held before it came agreeing: it came with its code as commit `4d4248d`, whose message says "an independent review found no remaining defect", and the prior agreed change (`c329bf9`) by the merge `3306873`, whose message says "an independent review found no defect". A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Section 3.9.1 is agreed under the same blanket decision, an independent review agreeing with the section as commit `ef28df4` left it. Its technical choices were taken by the recommended option and are recorded as delegated (section 9), not as the maintainers' picks; the maintainers' own decisions it follows are quoted in section 2.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), as it stood when it came to `dev`, the independent review held before it came agreeing: it came with its code as commit `4d4248d`, whose message says "an independent review found no remaining defect", and the prior agreed change (`c329bf9`) by the merge `3306873`, whose message says "an independent review found no defect". A later change is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Section 3.9.1 is agreed under the same blanket decision, an independent review agreeing with the section as commit `ef28df4` left it. The resident devloader amendment in section 3.11 is agreed under the same blanket decision. Two independent reviews of the amendment against the resident devloader implementation through commit `855f5f5` agreed or found no blocking defect. Its technical choices were taken by the recommended option and are recorded as delegated (section 9), not as the maintainers' picks; the maintainers' own decisions it follows are quoted in section 2.
 
 ## 1. What this record is
 
@@ -246,10 +246,16 @@ enumerator. The test checks that the replug pass issues no parent
 reenumeration and that the old devnode retires before native parent
 reenumeration and a successful same-ID replacement start.
 
-The normal and forced-delay Windows 95 OSR2 serial runs are recorded in
-`docs/testing/vmm-stage-2.md`, section 5. The remaining guest readings
-are owed on Windows 95 OSR2 and retail, and on Windows 98 and Me when
-exercising the WINWDM CONFIGMG backend. Trace submission
+The earlier Windows 95 OSR2 serial runs are recorded in
+[section 5 of the stage-2 test record](../testing/vmm-stage-2.md#5-removal-after-the-scheduler-pass).
+The Windows 98 SE and Me normal and forced-delay QEMU legs for the
+WINWDM CONFIGMG backend have been read and passed the automated checks.
+The OSR2 forced-delay regression passed and the OSR2 normal regression
+has no recorded result. See [section 6 of the test record](../testing/vmm-stage-2.md#6-resident-devloader-premark-on-windows-98-se-and-me).
+The automated readings cover FTDI removal, same-ID replug and gateway
+removal, with gateway busy and scheduler progress during the forced hold.
+The following checks still need guest evidence where the automated runs
+did not cover them, along with the Windows 95 retail reading. Trace submission
 after the scheduler pass, child-first native removal without UI,
 scheduler progress during the call (including inline appy delivery from
 the global event), and reenumeration to a fresh devnode and stack start
@@ -271,6 +277,65 @@ At start each stack is told system S0 (`IRP_MN_SET_POWER`, `PowerSystemWorking`;
 ### 3.11 Beside Microsoft's NTKERN
 
 On Windows 95 with the USB supplement, Microsoft's `NTKERN.VXD` hosts the devnodes whose `DevLoader` names `*NTKERN`; stage 2 hosts the devnodes that name `*WDMKIT` (maintainers: "Bypass: own loader (Recommended)"). So that the two never load one driver: stage 2 takes a devnode only when CONFIGMG gives it through `PNP_NEW_DEVNODE`, never by walking the tree; and it refuses a devnode that already has a driver registered (`CM_Get_DevNode_Status`, `DN_DRIVER_LOADED`). `NTKERN`'s presence (`Get_DDB`) is logged with each devnode taken. A driver file that both loaders host on different devnodes is two separate images, one in each loader's memory; each loader's copy keeps its own state. What stage 2 does not do: it registers nothing with `VXDLDR` and adds nothing to `NTKERN`'s exports; the alternative of extending `NTKERN` (filling its missing names) is not taken.
+
+#### Amendment: resident devloader dispatch on Windows 98 SE and Me
+
+A Windows 98 SE emulator debugger reading saw CONFIGMG set
+`DN_DRIVER_LOADED` before dispatch to the resident WDMKIT devloader,
+while the node still had the default handler and zero driver reference
+data. A one-shot debugger probe reached successful registration.
+The baseline and the subsequent normal lifecycle reading of 337f6f7
+are recorded in [the stage-2 test record](../testing/vmm-stage-2.md).
+
+Apply the exception to `DLVXD_LOAD_DEVLOADER` when the runtime CONFIGMG
+version is at least 040Ah (4.10). The Windows 95 DDK's `CONFIGMG.INC`
+defines `CONFIGMG_VERSION` as 0400h. The Windows 98 SE DDK's `CONFIGMG.H`
+defines it as 040Ah when `WIN40COMPAT` is clear and reads the version
+from AX as major and minor bytes. These DDK values are the basis for
+expecting the gate to leave the Windows 95 path in use. The OSR2 run log
+does not report the raw version returned by the service. Both DDKs'
+`CONFIGMG.INC` list `_CONFIGMG_Get_Version` at slot 0000 and
+`_CONFIGMG_Get_Device_Driver_Private_DWord` at slot 0048. The devnode
+status bits come from the Windows 98 SE DDK's `CFG.H`. See the
+[DDK references](../references/README.md#the-windows-98-second-edition-ddk-for-the-vmm-backends-second-stage).
+
+Use CONFIGMG's instance and software key paths. Query `DeviceVxDs`
+in both keys with a real one-byte buffer and the registry service's
+returned type. Only value-not-found establishes absence. A value of
+any type or any ambiguous result refuses the premark. Use the hardware
+`DevLoader` value when present, falling back to the software value
+only when the hardware value is absent. Require an exact, terminated,
+case-insensitive `REG_SZ` value of `*WDMKIT`.
+
+Refuse a started, disableable or removable node or one with native
+removal owed. The public driver-reference service must succeed before
+registration and write zero. A failed query, an unwritten output or a
+nonzero foreign reference leaves the existing binding alone. The design
+allows for a registered static driver to have a zero reference. The
+load type and current
+registry values provide an inference about CONFIGMG's dispatch, subject
+to the registry remaining stable since its lookup. A foreign static
+registration with zero reference, no explicit binding and no status
+markers can look the same. Debugger-observed node offsets are specific
+to the guest build and have no role in the production decision.
+
+On this path a failed status query refuses the node. A repeated callback
+with the loaded bit set succeeds only when CONFIGMG returns WINWDM's
+reference for the node. With the bit clear an already owned node retains
+its handler. If registration fails while the node is still in its
+initial owned state, return it to `NODE_NEW` so a callback can retry.
+Below CONFIGMG 4.10 and on the other dispatch paths, the original
+status guard and registration behavior apply. All paths still require `NTMPDriver`
+and register with the existing flags.
+
+The host lifecycle test covers the version boundary, typed and ambiguous
+registry bindings in both keys, status and reference failures, native
+removal owed, registration failure and retry, repeat dispatch, and
+`CONFIG_START`. The normal and forced-delay QEMU readings on Windows
+98 SE and Me saw a successful zero-reference query in the marked
+controller's callback before successful registration and start. FTDI
+replug and gateway removal passed in all four runs
+([test record, section 6](../testing/vmm-stage-2.md#6-resident-devloader-premark-on-windows-98-se-and-me)).
 
 ### 3.12 Interfaces for Win32 programs
 

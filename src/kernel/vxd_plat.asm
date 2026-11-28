@@ -78,6 +78,13 @@ VXDCALL _WkVmmAllocateGdtSelector, 00010076h, 3 ; _Allocate_GDT_Selector(DescDWO
 VXDCALL _WkVmmFreeGdtSelector, 00010077h, 2    ; _Free_GDT_Selector(selector, flags)
 
 ; ------------------------------------------------------- CONFIGMG, cdecl
+; CONFIGMG.H's Get_Version wrapper reads the version from AX.
+global _WkCmGetVersion
+_WkCmGetVersion:
+    VMMINT 00330000h                    ; _CONFIGMG_Get_Version
+    movzx eax, ax
+    ret
+
 VXDCALL _WkCmLocateDevNode, 00330002h, 3  ; _CONFIGMG_Locate_DevNode
 VXDCALL _WkCmGetParent, 00330003h, 3  ; _CONFIGMG_Get_Parent
 VXDCALL _WkCmGetChild, 00330004h, 3  ; _CONFIGMG_Get_Child
@@ -95,6 +102,7 @@ VXDCALL _WkCmGetAllocLogConf, 0033003Bh, 3  ; _CONFIGMG_Get_Alloc_Log_Conf
 VXDCALL _WkCmGetDevNodeKey, 0033003Dh, 5  ; _CONFIGMG_Get_DevNode_Key
 VXDCALL _WkCmReadRegistryValue, 0033003Eh, 7  ; _CONFIGMG_Read_Registry_Value
 VXDCALL _WkCmWriteRegistryValue, 0033003Fh, 7  ; _CONFIGMG_Write_Registry_Value
+VXDCALL _WkCmGetDriverRef, 00330048h, 3     ; _CONFIGMG_Get_Device_Driver_Private_DWord
 VXDCALL _WkCmCallAtAppyTime, 0033004Eh, 3  ; _CONFIGMG_Call_At_Appy_Time
 
 ; ---------------------------------------------- VMM, register interfaces
