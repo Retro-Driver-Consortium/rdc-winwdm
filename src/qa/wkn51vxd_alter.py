@@ -46,7 +46,7 @@ ALTERED = (
     ("retry the DOS alias on unrelated loader errors",
      "rc == WKN51_PELDR_UNABLETOOPEN &&", "rc &&"),
     ("allow a directory change in the alias",
-     r"c == '\\' || c == '/' || c == ':'", r"c == '/' || c == ':'"),
+     r"c <= 32 || c > 126 || c == '\\' ||", "c <= 32 || c > 126 ||"),
     ("allow wildcard companion lookups",
      "if (c == '*' || c == '?' ||", "if (c == '?' ||"),
     ("ignore AC notifications", "function == 7 &&", "function == 8 &&"),
