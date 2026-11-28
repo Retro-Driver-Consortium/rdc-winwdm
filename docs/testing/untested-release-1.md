@@ -10,6 +10,7 @@ This list records gaps in release 1 coverage, including Windows 3.x work deferre
 - Structured exceptions on the VMM backend: the VMM's own faults and the narrowed load check (steps 7 and 8 of record 0007) were read on Windows 95 OSR2.1 only. The retail repeat is listed in the [owed readings](release-1-readings.md). A physical machine, VMM services beyond the six in section 3 of the test record, a SafeSEH table on a guest, stage 1's loader with an image that holds them, and a handler of another VxD's while an interrupt is taken with another selector in FS were not read (task 1.4; `docs/testing/vmm-seh-load-check.md`, section 12).
 - Audio playback, capture and device removal through the PortCls library on Windows 95 OSR2 remain unread. The passing run covered library mapping, import linking and driver start (task 5.1-R, [PortCls library reading](portcls-library-reading.md)).
 - On Windows 95 OSR2, the Explorer installer placed `STREAM.SYS` beside `WINWDM.386`. The stage 2 checks after restarting with that copy are owed. Pin creation, state changes, frame reads, cancellation and device removal with outstanding reads remain unread (task 5.3-R, [stream class final-round readings](stream-class-final-round-readings.md)).
+- The proposed AVStream readings in task 5.5-R cover Windows 95 OSR2. Windows 95 retail is outside that guest matrix (record 0050, section 7).
 
 ### Windows 3.1 and Windows for Workgroups 3.11 (experimental)
 
@@ -29,6 +30,7 @@ These readings stay in release 2. Roadmap questions 246 and 304 cover the experi
 - The class name, class GUID and capability word at the end of each line of the driver host's tree (`HOSTCTL tree`), and the capability word in the gateway's node list, were not tried on Windows NT 3.1, 3.50, 3.51, 4.0 or Windows 95 (design record 0034; tasks 4.6 and 3.4; `treeclass-nt40-tree`, `treeclass-osr2-nodes`).
 - Preservation of an existing `STREAM.SYS` by `HOSTCTL install` remains unread on Windows NT 4.0 and 3.51. Explorer installer staging of the `HOST` folder remains unread on NT 3.51 (task 5.3-R, [stream class final-round readings](stream-class-final-round-readings.md)).
 - Stream class removal with outstanding reads remains unread on Windows NT 4.0 and 3.51. The NT 4.0 reading of `uvcm2.sys` with the simulated camera also remains unread ([stream class final-round readings](stream-class-final-round-readings.md), design record 0033, section 8).
+- The proposed AVStream readings in task 5.5-R use a synthetic stream on NT 3.1 and 3.50. The XP USB camera capture legs are NT 3.51 and 4.0 (record 0050, section 7).
 
 ### NDIS
 

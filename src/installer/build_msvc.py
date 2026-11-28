@@ -250,7 +250,7 @@ class Build:
         self.lib('winwdm.lib', sdk)
 
 
-    def exports_def(self, source, name):
+    def exports_def(self, source, name, extra=()):
         """The .def link reads, written from a .def of src for GNU ld (design record
         0028, section 4.7): each row External=Internal @ordinal, the external
         name the GCC image exports (the @N taken off where --kill-at takes it
@@ -274,6 +274,8 @@ class Build:
                     external = line.split('@', 1)[0]
                 rows.append((external, internal, data))
         rows.sort(key=lambda r: r[0].encode('ascii'))
+        # Append the new KS names after the established legacy ordinals.
+        rows.extend(sorted(extra, key=lambda r: r[0].encode('ascii')))
         path = os.path.join(self.obj, name)
         with open(path, 'w', encoding='ascii', newline='\r\n') as f:
             f.write('EXPORTS\n')
@@ -294,13 +296,22 @@ class Build:
         finish_image(path)
         return path
 
+    def avstream_exports(self):
+        with open(os.path.join(self.src, 'kernel', 'ks_avstream_exports.inc'), encoding='ascii') as f:
+            for line in f:
+                if line.startswith('WK_AVS_EXPORT('):
+                    _, _, name, size, _ = line[len('WK_AVS_EXPORT('):].split(',', 4)
+                    yield name.strip(), '%s@%d' % (name.strip(), int(size)), ''
+
     def group_class(self):
         """PORTCLS.SYS, KS.SYS and USBD.SYS (src/mk/ref.mk)."""
         nt4 = lambda *n: [os.path.join(self.nt4lib, x) for x in n]
         ks_memory = self.cc('ks_memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET']))
         ks = [self.cc('ks_property', 'kernel/ks_property.c', self.ddk()),
               self.cc('ks_connect', 'kernel/ks_connect.c', self.ddk()),
-              self.cc('ks_intersection', 'kernel/ks_intersection.c', self.ddk())]
+              self.cc('ks_intersection', 'kernel/ks_intersection.c', self.ddk()),
+              self.cc('ks_avstream_stubs', 'kernel/ks_avstream_stubs.c', self.ddk())]
+        self.cc('avstream_abi', 'qa/avstream_abi.c', self.ddk())
         usbd = [self.cc('usbd_legacy', 'kernel/usbd_legacy.c', self.ddk())]
         portcls = [self.cc('portcls', 'kernel/portcls.c', self.ddk()),
                    self.cc('portcls_resources', 'kernel/portcls_resources.c', self.ddk())]
@@ -308,7 +319,7 @@ class Build:
         self.link_exports('PORTCLS.SYS', portcls + [ks_memory], nt4('ntoskrnl.lib', 'hal.lib'),
                           self.exports_def('kernel/portcls.def', 'portcls-msvc.def'))
         self.link_exports('KS.SYS', ks + [ks_memory], nt4('ntoskrnl.lib'),
-                          self.exports_def('kernel/ks.def', 'ks-msvc.def'))
+                          self.exports_def('kernel/ks.def', 'ks-msvc.def', self.avstream_exports()))
         self.link_exports('USBD.SYS', usbd + [ks_memory], nt4('ntoskrnl.lib'),
                           self.exports_def('kernel/usbd.def', 'usbd-msvc.def'))
         self.group_win95_portcls(portcls + [ks_memory])
@@ -363,7 +374,7 @@ class Build:
     HOST_SOURCES = ['hmain', 'hmsihlpr', 'hlog', 'hload', 'hexport', 'hdriver', 'hkernel', 'hkernel2', 'hkernel3', 'hbus',
                     'htree', 'hrundown', 'hpnp', 'hdma', 'hwdm', 'hio120', 'hreg', 'hfile', 'husb', 'hksusb', 'hport',
                     'pcadapter', 'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert', 'hstrlockc']
-    HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',
+    HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection', 'ks_avstream_bind',
                    'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl', 'wdmsd', 'wdmcpu', 'csq', 'irp']
 
     def group_host(self):

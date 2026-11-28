@@ -121,6 +121,23 @@ Roadmap task 5.3: `STREAM.SYS`, the stream class as a library (design record 003
 - **usb-wdm-free**, https://github.com/yeokm1/usb-wdm-free, commit `8f8ad83c33aa0f3f916b4b37bfa3caf1bdbee30b`, its `LICENSE` the text of the GNU General Public License version 2: the import tables of its images and the sources of `src/video/uvc98` named in record 0033, section 2, read for how its minidrivers use the class; nothing of it is adapted.
 - **ReactOS 0.4.16**, the version and commit of "ReactOS 0.4.16: files that may be adapted", above: its `drivers/wdm/audio/legacy/stream`, whose files say "COPYRIGHT: See COPYING in the top level directory", stays reading only; only its `stream.spec` (the exported names and their conventions) was read, and nothing of it is adapted.
 
+## AVStream
+
+Roadmap task 5.5 and design record 0050 use the Microsoft images in [the AVStream inventory](testing/avstream-inventory.md) as read-only test inputs. The inventory gives the releases, media, cabinets, expanded file identities and hashes, and the commands for reading them. The publisher's commercial media are supplied by the tester. The two CSVs contain module names, symbol names and export-presence facts. No image, header, sample code or cabinet is tracked. The XP SP3 media's expanded `I386/USBVIDEO.IN_` (`usbvideo.inf`, SHA-256 `a55056c7bc4a92f26e68cf4b4e5534c7d194f519f616d8ed5e08c7780f7b5b45`) was read for the USB video class match only.
+
+| Member of Windows XP DDK 5.1.2600.1106 | SHA-256 | Facts used for the design |
+|---|---|---|
+| `inc/crt/ks.h` | `d03135b9db63a4afb1d24d09076dfb393fbe01310ef8d69dcefabc688d8d7e2c` | AVStream object and descriptor layouts, callable names, callback forms, flags and KS request structures |
+| `inc/wxp/ksmedia.h` | `739b6aa3f8667bcf5bde43969a8a4a4552faa957b2ab30e8fc430f905e25553d` | Capture categories, video format and control identifiers |
+| `lib/wxp/i386/ks.lib` | `fb56af6eddd446aef9481e81070209417c08b06a4b51bb47a52777541339299e` | The x86 library's imported names and their linkage forms |
+
+The kit's source and archive hashes are in [the reference list](references/README.md), "The stream class". The publisher's documentation cited in record 0050 gives the UVC driver's processing model and the KS dispatch, stream-pointer, locking and buffer contracts. The pages were read for facts, and no copies are kept in the tree. Any declarations used by the implementation will have their own provenance entries.
+
+| Use in Step 1 | Interface facts |
+|---|---|
+| `src/kernel/ks_avstream.h` and `src/qa/avstream_abi.c` | XP `inc/crt/ks.h`: x86 objects, descriptors, dispatch and automation tables, stream pointer and process layouts, callback forms. The Windows 2000 DDK's `inc/ks.h` provides the common KS types, whose layouts the target checks also read. |
+| `src/kernel/ks_avstream_exports.inc` | XP `inc/crt/ks.h`: return and parameter types. XP `lib/wxp/i386/ks.lib`: exported spellings and decorated x86 stack sizes. The ownership groups, refusal policy and stub bodies are this project's. |
+
 ## The supplicant
 
 Roadmap task 6.9: wpa_supplicant, its notices kept and its provenance recorded here when it comes in (roadmap question 18).
