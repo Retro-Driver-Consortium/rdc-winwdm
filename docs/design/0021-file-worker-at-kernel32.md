@@ -40,6 +40,27 @@ On Windows 95, `WkImageFileOpen`, `WkImageFileSize`, `WkImageFileRead` and `WkIm
 
 **What it does not cover.** A hosted driver that opens a file of the system's in its `DriverEntry` or start, at the system's start, waits in the Plug and Play thread until the worker runs after `Kernel32_Initialized`; meanwhile CONFIGMG's requests to that thread can be withdrawn as above. No driver of the scope is known to do so (inferred, as record 0008, section 3.2, infers it).
 
+#### Native worker readiness and Windows 95 boot starts
+
+Amendment status: proposed, awaiting independent review. This is the
+lane's decision, pending maintainers' confirmation.
+
+The worker publishes readiness as it first enters its service loop,
+before it waits on the semaphore. That transition wakes the hosted PnP
+thread even when the file queue is empty. The thread then requeues each
+eligible deferred start once, as specified in record 0004, section 3.9.
+A start deferred after the readiness notification has raced with its
+lookup is still eligible for replay. The worker does not run PnP,
+select filters or call driver entry points.
+
+On replay, the hosted PnP thread can use the existing native-worker
+registry retry in its normal registry wrappers. Refused creation wakes
+the PnP thread to retire pending starts. A deferral deadline also wakes
+it if the worker never runs. Cancellation or expiry retires that
+attempt even if the worker subsequently enters its service loop. The
+file worker's creation schedule and other registry calls retain their
+existing behavior.
+
 ## 4. What changes, what stays
 
 Changed: `src/kernel/vxd.asm` (control message 0031h), `src/kernel/vxd_plat.c` (`WkPlatFileWorkerOffered`, `WkPlatFileWorkerStart` with a synchronous create, the worker's loop serving first, `WkStage2Kernel32Initialized`; `WkPlatFileFailed` taken out), `src/kernel/vxd_plat.asm` (the failure thunk taken out), `src/kernel/vxd_file.c` (`WkFileStart` asks, `WkFileKernel32` makes, the made state, image reads through the worker only once it runs), `src/kernel/vxd_host.h`, `src/kernel/vxd_vmm.h`, and the host test `src/qa/vmm_file_test.c`. What stays: every name, request and answer of record 0008 once the worker runs; Windows 3.x.

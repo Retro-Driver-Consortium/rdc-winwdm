@@ -270,6 +270,57 @@ allows the new stack to start. Also exercise gateway removal before and
 during a queued native callback. On OSR2 confirm network traffic
 resumes after replug and, separately, that UHCI serial I/O resumes.
 
+#### Windows 95 boot starts deferred for the software key
+
+Amendment status: proposed, awaiting independent review. This is the
+lane's decision, pending maintainers' confirmation.
+
+A Windows 95 CONFIG_START continues to return after queuing the start.
+When the hosted PnP thread resolves the software key for first stack
+assembly, it defers the start only if the lookup returns ERROR_LOCK_FAILED
+and the native worker was not serving requests when the lookup began.
+The deferral happens before DriverEntry, filter selection and AddDevice.
+The PnP thread leaves the request pending without holding a CONFIGMG
+waiter. Successful lookups, permanent key errors on the initial path,
+other hosts and restarts of an existing stack follow their normal paths.
+
+Keep one deferred start per owned devnode and start generation. A
+duplicate CONFIG_START for the same live request updates its resource
+assignment without scheduling a second replay. When the worker first
+serves requests, it wakes the hosted PnP thread. That thread requeues
+the pending start once through its ordinary serialized request flow.
+At replay, verify that CONFIGMG still names the same owned devnode and
+device instance, that the start is current, and that shutdown has not
+begun. Reread its allocated logical configuration from CONFIGMG and use
+that assignment for the replay. Accept an empty assignment only when
+CONFIGMG reports that no allocated configuration exists and the node
+needs no assigned resources. An invalid handle, a changed identity, or
+a failure to validate resources ends the pending attempt before use.
+
+An accepted stop or preremove cancels the deferred start. Removal
+also cancels pending starts for the affected subtree. Shutdown discards
+all deferred starts and suppresses replay. A query on its own does not
+cancel a deferred start. A later, distinct CONFIG_START can make a new
+attempt on a still-owned node. A queued replay carries the start
+generation and is discarded if that generation has been cancelled or
+replaced.
+
+If no worker is offered, creation fails, or the worker does not enter its
+service loop within a bounded deferral interval, the PnP thread clears the
+pending start and records a terminal start failure. A retry that cannot
+resolve the key also ends the attempt. The start leaves no assembled
+stack in these cases. CONFIGMG has already received its asynchronous
+answer. Log the failure on the hosted node and do not retry it
+automatically.
+
+Exercise deferral without a CONFIGMG waiter, one replay from the hosted
+PnP thread, stop/removal/shutdown cancellation, stale node and resource
+checks, worker creation failure and expiry, software-key retry failure,
+and unaffected startup. Use the four Windows 95 retail CONFIGMG power
+legs to verify the recovered Enum binding and Mode for both nodes,
+successful AddDevice and START_DEVICE, and each requested power outcome.
+Use OSR2 to check normal startup ordering.
+
 ### 3.10 Power and shutdown
 
 At start each stack is told system S0 (`IRP_MN_SET_POWER`, `PowerSystemWorking`; `src/kernel/vxd_pnp.c`, after `IRP_MN_QUERY_PNP_DEVICE_STATE`); no device power IRP is sent: a started device is taken to be in D0 (as on NT, where no D0 IRP follows a start either: from NT's documented power model, not read in a kit's help file here), and a driver that owns its stack's power policy asks for a device state itself (`PoRequestPowerIrp`). The readings of `docs/testing/vmm-stage-2.md`, section 4.1, started `rdcuxhci.sys` so. (This sentence once said "system S0 and device D0"; the code never sent D0.) At CONFIGMG's `CONFIG_SHUTDOWN` or `System_Exit`, whichever comes first, once, each started stack, children first, is sent `IRP_MN_SET_POWER` for `PowerSystemShutdown`, so a host controller driver halts its controller and hands it back, as Windows 98 SE does; the VxD drives passes until the IRPs complete or 5 seconds pass. `PoRequestPowerIrp` builds the device power IRP and sends it from the work thread, never inline, and calls the requester's completion; `PoStartNextPowerIrp` has nothing to release on one processor; `PoSetPowerState` records the state and returns the previous one.
