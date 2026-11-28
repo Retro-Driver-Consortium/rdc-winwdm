@@ -180,27 +180,39 @@ The main and control runs each used fresh QEMU overlays of Windows 2000
 Professional 5.00.2195 without a service pack. The pinned base image's
 SHA-256 was `84c23f8def5e8737c678e4d8372f09096ad87aef3cadb377cde098d29479d4fd`.
 Both stubs and `HOSTCTL.EXE` came from rdc-winwdm
-`30c472c528932a80936c85760713eb802df2460a`. The rig checked the stubs'
-static imports against the RTM exports before booting.
+`30c472c528932a80936c85760713eb802df2460a`. The
+[build-time import check](ndis-host.md#11-ndis-51-on-windows-2000-the-loader-stub)
+checked the stubs' imports against the tracked Windows 2000 export
+catalogs, including RTM. Before booting, the rig verified the staged
+files against `SHA256.txt` and checked PE import module names. It
+required `NDIS.SYS` in every staged driver and `USBD.SYS` only in
+`WKN51U.SYS` and the control fixture.
 
 The native `NDIS.SYS` lacks `NdisGetVersion`. SetupAPI first bound
 the NDIS 5.0 WKWLTEST build. The rig then disabled the device, replaced
-the fixture with the instrumented NDIS 5.1 build, adopted the service
-with `HOSTCTL ndis51 adopt WKWLTEST`, and restarted the device.
+the fixture with the instrumented NDIS 5.1 image named in the rig's
+`SHA256.txt` (`pkg/main/WKWLTEST.SYS` or `pkg/ctl/WKWLTEST.SYS`),
+adopted the service with `HOSTCTL ndis51 adopt WKWLTEST`, and restarted
+the device. See the [RTM fixture build record](ndis-51-test-miniport.md#windows-2000-rtm-rig-fixtures).
 
-All three phases verified build 5.00.2195, the selected stub loaded
-after adoption and restart, `NdisGetVersion 00050000` followed by
-`register 5.1 00000000`, the AC power profile (`00000001`), four
-replies from `10.0.2.2` through the USB adapter, and two independently
-initialized miniport timers with the same nonzero DPC routine address.
+Both run logs report PASS labels. The common pass criteria in
+`rig/run_rtm.py` were the expected RTM build, the selected stub loaded
+after adoption and restart, the expected `NdisGetVersion` response
+followed by successful NDIS 5.1 registration, the AC power profile,
+the expected ping replies through the USB adapter, and matching nonzero
+DPC routine addresses for two independently initialized miniport timers.
+The phase-specific criteria below also passed. The per-phase
+`serial.log`, `debugcon.log` and `checks.json` for these runs were
+unavailable for this record.
 
 | Run log and phase | Result |
 |---|---|
-| `wwrel4-wkwl-2krtm-3.log`, shutdown | 7 of 7 passed with `WKN51.SYS`. The live adapter logged `AdapterShutdownHandler 00000000` after the orderly shutdown request. |
-| `wwrel4-wkwl-2krtm-3.log`, surprise removal | 7 of 7 passed with `WKN51.SYS`. The adapter logged `surprise removal 00000000` once after QMP `device_del`. |
-| `wwrel4-wkwl-2krtm-ctl-3.log`, USBD control | 8 of 8 passed with `WKN51U.SYS`. Windows `USBD.SYS` was loaded and the adopted fixture called its imported `USBD_ParseConfigurationDescriptorEx` successfully. The live adapter logged its shutdown callback after the orderly shutdown request. |
+| `wwrel4-wkwl-2krtm-3.log`, shutdown | 7 of 7 passed with `WKN51.SYS`. The live adapter shutdown criterion required the shutdown callback after the orderly shutdown request. |
+| `wwrel4-wkwl-2krtm-3.log`, surprise removal | 7 of 7 passed with `WKN51.SYS`. The surprise-removal criterion required exactly one callback marker after QMP `device_del`. |
+| `wwrel4-wkwl-2krtm-ctl-3.log`, USBD control | 8 of 8 passed with `WKN51U.SYS`. The control required Windows `USBD.SYS` in the loaded module list, a successful call to the imported `USBD_ParseConfigurationDescriptorEx`, and the live adapter shutdown callback after the orderly shutdown request. |
 
-Each phase was a single emulator reading.
+Each phase was a single emulator reading. Whether NDIS calls the
+miniport's halt handler after surprise removal remains unread.
 
 ### Readings owed for 6.10-R
 

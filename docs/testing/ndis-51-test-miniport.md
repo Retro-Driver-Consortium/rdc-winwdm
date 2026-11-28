@@ -75,4 +75,38 @@ without a retry at reported 5.1), the radio (1039 checks), the Windows
 2000 stub (350), the 5.1 helper routines (1344) and the PE binder (47).
 The WKNDIS
 kernel harness requires the POSIX process and memory mapping headers
-absent from the local MinGW toolchain. Guest readings are owed by 6.10-R.
+absent from the local MinGW toolchain. See the
+[guest readings and outstanding checks](ndis-final-round-readings.md#ndis-51-610-r)
+for task 6.10-R.
+
+## Windows 2000 RTM rig fixtures
+
+The rig's `SHA256.txt` identifies the two instrumented NDIS 5.1 images.
+
+| Rig path | SHA-256 |
+| --- | --- |
+| `pkg/main/WKWLTEST.SYS` | `0c7cc14d0d3ccd852bc6ffd40f0ea354005a21a00245345003f178866b6a790b` |
+| `pkg/ctl/WKWLTEST.SYS` | `c122cef4c0c28a56278264ac0e4013c7fac357793a77c4d00791c22f2e93fcbe` |
+
+Both were built from the scratch export of rdc-winwdm commit
+`c29685f14cc691648c618d40bda636d393b1ee1f` after applying the scratch
+`instrument.py` (SHA-256
+`1c08e315615681a0a6f119a267c5fdef0474118a479438548820dc519f39137a`).
+The script modified `src/qa/wkwltest/wkwltest.c` and
+`src/installer/build_msvc.py` in the export. The patched files had
+SHA-256 `9e05fb9f92664357b12a2b5960e5de0bf98f0d3791075efbb73a405c1e49700c`
+and `c5112146aee2527928702bfb8f652a7945f55b40234a2c7b55e8812519f17a79`,
+respectively.
+
+The fixture adds a second `NDIS_MINIPORT_TIMER` to the adapter, initializes
+it immediately after the first with the same handle, callback and context,
+and prints each timer's `Dpc.DeferredRoutine` as `miniport timer 1 DPC`
+and `miniport timer 2 DPC`. Both images use the MSVC 6.0 script's
+`wkwltest51` group. For the control build, `WKWLTEST_USBD_CONTROL=1`
+adds the same-named define and links the Windows 2000 DDK's
+`libfre/i386/usbd.lib`. Before CDC selection, the control calls
+`USBD_ParseConfigurationDescriptorEx` with the retrieved configuration
+descriptor as both the configuration and start position, and `-1` for
+each of the five interface filters. It prints `USBD descriptor call`
+with the result of comparing the return value to NULL. The tracked
+build group alone lacks this instrumentation.
