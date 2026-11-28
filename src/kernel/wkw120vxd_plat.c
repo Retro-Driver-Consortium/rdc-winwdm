@@ -149,18 +149,35 @@ static void WK_CDECL wkFree(void *ctx, void *address)
 static signed char wkN51Detection[WKN51_EXPORT_COUNT];
 static long wkReadDetection(unsigned short number);
 
+static void wkN51Log(const char *message, const char *name)
+{
+    WkW120Debug("WKN51: ");
+    WkW120Debug(message);
+    WkW120Debug(name);
+    WkW120Debug("\r\n");
+}
+
 /* Capture every answer before loading a library that the core can
  * register. Unknown is fatal for this table, including its platform gate. */
 static const char *wkN51Library(const char *common)
 {
     long safe;
     unsigned short i;
-    if (wkReadDetection(WKN51_NATIVE_NDIS) != 1) return (const char *)0;
+    if (wkReadDetection(WKN51_NATIVE_NDIS) != 1) {
+        wkN51Log("native gate did not bind: ", "NdisMRegisterDevice");
+        return (const char *)0;
+    }
     safe = wkReadDetection(WKN51_SAFE_QUERY);
-    if (safe < 0) return (const char *)0;
+    if (safe < 0) {
+        wkN51Log("detector failed: ", "NdisQueryBufferSafe");
+        return (const char *)0;
+    }
     for (i = 0; i < WKN51_EXPORT_COUNT; ++i) {
         long answer = wkReadDetection(WkW120Entries[0].Names[i].Detect);
-        if (answer < 0) return (const char *)0;
+        if (answer < 0) {
+            wkN51Log("detector failed: ", WkW120Entries[0].Names[i].Name);
+            return (const char *)0;
+        }
         wkN51Detection[i] = (signed char)answer;
     }
     return safe ? "WKN51M.SYS" : common;
@@ -177,6 +194,7 @@ static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
 #ifdef WK_N51_VXD
     file = wkN51Library(file);
     if (!file) return -1;
+    wkN51Log("selected library: ", file);
 #endif
     if (!wkLibraryPath(path, file)) {
         WkW120Debug("WKW120: the Windows folder is not known; nothing loaded\r\n");
@@ -186,7 +204,8 @@ static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
     rc = WkW120PeldrLoadModuleEx(module, path, 0, WKW120_PELDR_KEEP_INIT);
     if (rc || !*module) return rc ? rc : -1;
     if (!WkW120PeldrGetProcAddress(*module, WKW120_SET_REGISTERED, 0)) {
-        WkW120PeldrFreeModule(*module, 0);
+        if (WkW120PeldrFreeModule(*module, 0) != 0)
+            wkN51Log("could not release library: ", file);
         *module = 0;
         return -1;
     }
@@ -212,7 +231,11 @@ static long wkReadDetection(unsigned short number)
     if (rc == WKW120_PELDR_UNDEFINEDIMPORT) return 0;   /* absent */
     if (rc != 0) return -1;                             /* cannot tell: kept out */
 #ifdef WK_N51_VXD
-    if (!module || WkW120PeldrFreeModule(module, 0) != 0) return -1;
+    if (!module) return -1;
+    if (WkW120PeldrFreeModule(module, 0) != 0) {
+        wkN51Log("could not release detector: ", path);
+        return -1;
+    }
 #else
     WkW120PeldrFreeModule(module, 0);
 #endif

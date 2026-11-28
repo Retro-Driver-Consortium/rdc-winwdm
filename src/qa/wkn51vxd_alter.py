@@ -14,10 +14,10 @@ SRC = Path(__file__).resolve().parents[1]
 ALTERED = (
     ("skip native gate", "if (wkReadDetection(WKN51_NATIVE_NDIS) != 1)", "if (wkReadDetection(WKN51_NATIVE_NDIS) > 1)"),
     ("choose common buffer mapper on Me", 'safe ? "WKN51M.SYS" : common', "safe ? common : common"),
-    ("allow an unknown detector", "if (answer < 0) return (const char *)0;", "if (answer < 0) answer = 0;"),
+    ("allow an unknown detector", "if (answer < 0) {", "if (answer < -1) {"),
     ("keep a native name", "return wkN51Detection[number - 1];", "return 0;"),
-    ("ignore detector release failure", "if (!module || WkW120PeldrFreeModule(module, 0) != 0) return -1;",
-     "if (!module) return -1;"),
+    ("ignore detector release failure", "if (WkW120PeldrFreeModule(module, 0) != 0) {",
+     "if (WkW120PeldrFreeModule(module, 0) > 0) {"),
 )
 
 

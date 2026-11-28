@@ -15,8 +15,9 @@ static unsigned checks, failures;
 static long detectors[WKN51_SAFE_QUERY + 1];
 static unsigned loads, libraries, released, initialized, added, published;
 static unsigned publishedCount;
-static int missingExport, missingPublish, failFree, failLoad, failAdd, skipSecond;
+static int missingExport, missingPublish, failFree, failLibraryFree, failLoad, failAdd, skipSecond;
 static char library[260];
+static char logText[2048];
 static int address;
 
 static long WKW120_STDCALL initialize(void)
@@ -74,7 +75,7 @@ long WK_CDECL WkW120PeldrFreeModule(unsigned long module, unsigned long list)
 {
     CHECK(!list && (module == 10 || module == 20));
     if (module == 20) ++released;
-    return failFree ? -1 : 0;
+    return (module == 20 ? failLibraryFree : failFree) ? -1 : 0;
 }
 
 void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name, unsigned long list)
@@ -116,7 +117,11 @@ long WK_CDECL WkW120PeldrRemoveExportTable(unsigned long table, unsigned long li
 }
 
 const char *WK_CDECL WkW120ConfigDirectory(void) { return "C:\\WINDOWS"; }
-void WK_CDECL WkW120Debug(const char *message) { (void)message; }
+void WK_CDECL WkW120Debug(const char *message)
+{
+    size_t used = strlen(logText);
+    snprintf(logText + used, sizeof(logText) - used, "%s", message);
+}
 void WK_CDECL WkW120VxdDeviceInit(void);
 
 static void reset(void)
@@ -125,8 +130,8 @@ static void reset(void)
     for (i = 1; i <= WKN51_SAFE_QUERY; ++i) detectors[i] = -9;
     detectors[WKN51_NATIVE_NDIS] = 0;
     loads = libraries = released = initialized = added = published = publishedCount = 0;
-    skipSecond = missingExport = missingPublish = failFree = failLoad = failAdd = 0;
-    library[0] = 0;
+    skipSecond = missingExport = missingPublish = failFree = failLibraryFree = failLoad = failAdd = 0;
+    library[0] = logText[0] = 0;
 }
 
 int main(void)
@@ -134,6 +139,7 @@ int main(void)
     reset();
     WkW120VxdDeviceInit();
     CHECK(!strcmp(library, "C:\\WINDOWS\\SYSTEM\\WKN51\\WKN51L.SYS"));
+    CHECK(strstr(logText, "WKN51: selected library: WKN51L.SYS"));
     CHECK(loads == WKN51_SAFE_QUERY && libraries == 1 && initialized == 1);
     CHECK(added == 1 && published == 1 && publishedCount == WKN51_EXPORT_COUNT && !released);
 
@@ -143,26 +149,31 @@ int main(void)
     skipSecond = 1;
     WkW120VxdDeviceInit();
     CHECK(!strcmp(library, "C:\\WINDOWS\\SYSTEM\\WKN51\\WKN51M.SYS"));
+    CHECK(strstr(logText, "WKN51: selected library: WKN51M.SYS"));
     CHECK(added == 1 && published == 1 && publishedCount == WKN51_EXPORT_COUNT - 1);
 
     reset();
     detectors[WKN51_NATIVE_NDIS] = -9;
     WkW120VxdDeviceInit();
+    CHECK(strstr(logText, "WKN51: native gate did not bind: NdisMRegisterDevice"));
     CHECK(loads == 1 && !libraries && !added);
 
     reset();
     detectors[WKN51_SAFE_QUERY] = -12;
     WkW120VxdDeviceInit();
     CHECK(loads == 2 && !libraries && !added);
+    CHECK(strstr(logText, "WKN51: detector failed: NdisQueryBufferSafe"));
 
     reset();
     detectors[2] = -12;
     WkW120VxdDeviceInit();
     CHECK(loads == 4 && !libraries && !added);
+    CHECK(strstr(logText, "WKN51: detector failed: NdisCancelSendPackets"));
 
     reset();
     failFree = 1;
     WkW120VxdDeviceInit();
+    CHECK(strstr(logText, "WKN51: could not release detector: ") && strstr(logText, "WKD00018.SYS"));
     CHECK(loads == 1 && !libraries && !added);
 
     reset();
@@ -174,6 +185,12 @@ int main(void)
     missingPublish = 1;
     WkW120VxdDeviceInit();
     CHECK(libraries == 1 && !initialized && !added && released == 1);
+
+    reset();
+    missingPublish = failLibraryFree = 1;
+    WkW120VxdDeviceInit();
+    CHECK(!added && released == 1);
+    CHECK(strstr(logText, "WKN51: could not release library: WKN51L.SYS"));
 
     reset();
     missingExport = 1;
