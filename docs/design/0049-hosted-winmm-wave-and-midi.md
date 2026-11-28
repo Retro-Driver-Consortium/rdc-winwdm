@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; maintainers: "Yes, covers rdc-winwdm (Recommended)", roadmap question 11), with independent review advising agreement. Questions 552 and 553 are decided under the maintainers' standing instruction on the drafting agent's advice.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; maintainers: "Yes, covers rdc-winwdm (Recommended)", roadmap question 11), with independent review advising agreement, including the hosted PortCls service notification amendment recorded in section 6. Questions 552 and 553 are decided under the maintainers' standing instruction on the drafting agent's advice.
 
 ## 1. Scope and sources
 
@@ -39,6 +39,61 @@ A stream owns its pin, filter, worker, events, outstanding I/O and buffer queue.
 - Output short messages use the low-order packed bytes and the encoded MIDI message length. Long messages queue the prepared MIDIHDR and consume its concatenated bytes in order, using bounded KS writes. Clear INQUEUE, set DONE and issue exactly one MOM_DONE after the last fragment retires or reset returns the header. For `MODM_RESET`, suspend submissions, cancel and retire in-flight writes, and return every queued long header exactly once. Track sounding notes by channel and note from dispatched messages, including notes possibly delivered by a canceled write. On a live pin send a Note Off for each tracked sounding note and damper/sustain off (CC 0x40, value zero) on each of the 16 channels. RESET never inserts EOX. Clear the note and packet state and resume immediate output on a live pin. The hosted port discards the partial-event cursor when a canceled write retires. The reset message contract is described in Microsoft's [MODM_RESET](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/modm-reset).
 - Input decodes channel and system messages, running status and interleaved real-time bytes. Return complete packed messages as MIM_DATA and report malformed messages through MIM_ERROR. Copy SysEx bytes across queued MIDIHDRs and return a full buffer or a completed SysEx through MIM_LONGDATA. An interrupted SysEx returns its partial buffer through MIM_LONGERROR. With no queued buffer, discard the remainder of that SysEx until it ends. STOP returns a partially filled input buffer and retains unused headers. RESET also returns unused headers.
 - PREPARE and UNPREPARE follow WinMM's default handling where the driver returns `MMSYSERR_NOTSUPPORTED`. `MODM_OPEN` with `MIDI_IO_COOKED` returns `MMSYSERR_NOTSUPPORTED` before allocation or callback. `MODM_STOP`, `MODM_PAUSE`, `MODM_RESTART`, `MODM_STRMDATA` and `MODM_PROPERTIES` return `MMSYSERR_NOTSUPPORTED` without changing the immediate-output queue or stream state. `MODM_GETPOS` also returns `MMSYSERR_NOTSUPPORTED` and leaves the caller's `MMTIME` untouched because the immediate-output path has no playback cursor. KS write retirement counts transport bytes and does not provide the stream position requested by this message. Microsoft documents the public stream query as [midiStreamPosition](https://learn.microsoft.com/en-us/windows/win32/multimedia/midi-streams). DirectMusic, volume and patch caching are outside the chosen MIDI port interface.
+
+### Hosted PortCls service notifications
+
+The one-CPU NT 3.51 QEMU loopback faulted in the MIDI render update
+when it accessed the packet after the miniport's Write. The inferred
+sequence is that Write notified inline and a nested update retired the
+outer call's packet. The outer update held the pin spin lock at
+DISPATCH_LEVEL. On the uniprocessor HAL that acquire relies on raising
+IRQL for exclusion. A synchronous callback is already running on the same
+CPU at that level and can enter the nested update. `src/kernel/nt_legacy.h`
+undefines the DDK's alias and declares the stdcall `KeAcquireSpinLock`.
+WDMHOST imports `hal.dll!KeAcquireSpinLock` as listed in
+`scripts/imports/wdmhost.sys.allow`. The
+[HAL reading](../testing/hosted-nt-midi.md#portcls-service-notification-reentry)
+confirms that this entry point raises IRQL and saves the previous IRQL
+without accessing the pin's lock word. See
+Microsoft's [Multiprocessor-Safe](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/multiprocessor-safe)
+description of IRQL-based exclusion.
+
+Use the documented [service group DPC](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/service-sink-and-service-group-objects)
+for every immediate request, including requests at or below DISPATCH_LEVEL.
+The request path uses interlocked state and the Windows 2000 DDK
+`wdm.h` DPC interface so it can also be called from an ISR. Each
+group coalesces requests before its first pass and remembers one pending
+pass while callbacks are running. After the callbacks return, arm a
+private one-shot timer for that follow-up. Use a relative due time of
+10 ms plus one clock increment from KeQueryTimeIncrement to allow for
+[early expiry of relative timers](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/timer-accuracy).
+Requests coalesce while the timer is outstanding. Each callback-driven
+follow-up needs a fresh timer expiry, so a miniport that repeatedly
+notifies without progress cannot keep the DPC queue draining by
+reinserting itself.
+Keep a group reference from the initial queue through every follow-up
+and its timer, dropping it when the chain goes idle.
+
+The caller-facing delayed-service timer submits through the same
+dispatcher. A caller that uses it must retain a group reference until
+the timer is canceled and its callback is quiescent or has completed.
+Snapshot the group's members under its lock and call them at
+DISPATCH_LEVEL outside it. Member Release must be safe at DISPATCH_LEVEL
+for a snapshot or a group's final release. Keep the existing pin locks,
+packet handling and polling timers.
+
+All group-serviced miniport and stream callbacks use the dispatcher.
+The direct pin-timer updates and direct WavePci mapping notifications
+retain their existing paths. Topology has no Notify method.
+This change applies to the service group shared by WDMHOST and the
+Windows 95 PortCls library.
+
+In the PortCls MIDI host test, have a fake Write notify twice while an
+update holds a packet, then verify one retirement and one deferred pass.
+Cover coalescing before dispatch, timer expiry, repeated notifications
+from a Write making no progress, and the final release by a DPC. Rebuild
+and check the imports of WDMHOST and the Windows 95 library. Rerun the
+NT 3.51 and NT 4.0 QEMU duplex wave and MIDI loopback and removal.
 
 ### Installation and build
 
@@ -166,3 +221,4 @@ own zeroed audio removal state.
 - Finding 7 rejected. Microsoft's Windows 95 architecture guide places both Win16 and Win32 applications in the System VM. Separate Win32 address spaces do not imply separate VMs. DOS applications can have separate VMs.
 - Finding 9's Windows 98 SE example does not establish a Windows 95 binding for a presentation devnode without an NT miniport. The unsupported top-level Driver value was removed.
 - The DDK defines MODM_GETPOS for midiOutGetPosition. The immediate-output path keeps no playback cursor and returns MMSYSERR_NOTSUPPORTED as described in section 2.
+- Independent review agreed to the hosted PortCls service notification dispatcher with the crash explanation clarified. The amendment records the one-CPU pin-lock behavior, bounds repeated follow-ups with a timer and states the delayed-service and member-release contracts.

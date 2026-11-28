@@ -29,7 +29,7 @@ build/FEAUDIO/QEMUAUD.INF: installer/QEMUAUD.INF | build
 build/portcls_dispatch_test: qa/portcls_dispatch_test.c kernel/portcls_dispatch.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
-build/portcls_midi_test: qa/portcls_midi_test.c host/pcpacket.h | build
+build/portcls_midi_test: qa/portcls_midi_test.c host/pcpacket.h host/pcservice.h kernel/wkcc.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
 # STREAM.SYS's core, the stream class's queues, synchronization, timers and
