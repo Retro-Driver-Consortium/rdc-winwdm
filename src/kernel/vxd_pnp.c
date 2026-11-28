@@ -2459,7 +2459,7 @@ static NTSTATUS serveKind(UCHAR kind, WK_NODE *node, ULONG argument, BOOLEAN def
     switch (kind) {
     case REQUEST_START:
     case REQUEST_START_PULL:
-        startNode(node, argument, FALSE, deferred, kind == REQUEST_START_PULL);
+        startNode(node, argument, FALSE, deferred, (BOOLEAN)(kind == REQUEST_START_PULL));
         return node->State == NODE_STARTED || node->DeferredStart != START_UNDEFERRED ?
             STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
     case REQUEST_REPLAY_START:
@@ -2749,7 +2749,7 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
          * context until we return (record 0059). */
         if (WkTree->CallAtAppyTime && filesReady && !WkSchedInPass() &&
             nativePnp.State != NATIVE_RUNNING && driverRegistrationDepth < DEFERRED_START_REGISTRATION_DEPTH) {
-            status = runSync(node->Enumerator ? REQUEST_START_PULL : REQUEST_START,
+            status = runSync((UCHAR)(node->Enumerator ? REQUEST_START_PULL : REQUEST_START),
                 node, node->StartGeneration);
             if (!NT_SUCCESS(status)) return WK_CR_FAILURE;
             if (node->Enumerator && node->Devnode == devnode && node->State == NODE_STARTED)
