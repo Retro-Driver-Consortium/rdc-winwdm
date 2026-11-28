@@ -518,6 +518,10 @@ static void testVideo(void)
     CHECK(videoSubmitTest(VIDEO_SIZE, 1, 0, &otherToken) == 0);
     passes(4);
     CHECK(heldCount == 2 && videoWaitTest(readToken, 20) == 1460 && videoCount[0] == 0);
+#ifdef WK_KIT_LOAD
+    CHECK(videoWaitTest(readToken, WK_GATE_VIDEO_MAX_WAIT) == 1460 && videoCount[0] == 0);
+    CHECK(!strcmp(lastLog, "WINWDM video gateway: long WAIT returned 1460 and released its reference\r\n"));
+#endif
     wantedTime = clockMs + 31000;
     waitHook = videoTimeoutHook;
     CHECK(videoWaitTest(readToken, 60000) == 0 && videoNestedChecks == 1 && clockMs >= wantedTime);
@@ -618,6 +622,9 @@ static void testVideo(void)
     closes = 0;
     waitHook = videoExitHook;   /* VWIN32 delivers per-handle exit notices */
     CHECK(videoWaitTest(readToken, 60000) == 995 && !videoCount[0]);
+#ifdef WK_KIT_LOAD
+    CHECK(!strcmp(lastLog, "WINWDM video gateway: long WAIT returned 995 and released its reference\r\n"));
+#endif
     passes(4);
     CHECK(started && (ULONG)cleanups == before + 2 && closes == 0 && WkGateRequestsInFlight() == 1);
     completeHeld(0, STATUS_CANCELLED, 0);

@@ -6,9 +6,9 @@
  * absent ranges, the Plug and Play manager's calls for the gateway as a
  * model, and a model driver with a link and an interface.
  *
- * Built twice by make check: as a release build of the module, and with
- * WK_KIT_LOAD, the option of the test image of make kitload; the two differ
- * only in WK_IOCTL_LOAD's answer (record 0029, section 8).
+ * make check builds the release model, the WK_KIT_LOAD model with only the
+ * load route enabled (record 0029, section 8), and the model with both the
+ * load route and video operations enabled, as in the QA image (record 0053).
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later

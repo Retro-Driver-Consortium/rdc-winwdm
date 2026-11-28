@@ -10,7 +10,11 @@ The model in `make check` links the record 0053 gateway with the hosted I/O mana
 
 The model sends the requests produced by STRMTEST's pin property builder through the gateway. The class receives CTYPES as a bare KSPROPERTY and CINSTANCES as a KSP_PIN. The gateway refuses CTYPES with a pin tail, an unreadable input and nonzero Reserved fields in KSP_PIN, KSDATARANGE and KSDATAFORMAT. It accepts the fixture's private major format with SPECIFIER_NONE.
 
-The final `make check` run passed. The supported gateway model ran 582 checks, and the release and `WK_KIT_LOAD` gateway models ran 163 checks each, all with zero failures.
+The final `make check` run passed. The supported gateway model runs with
+both `WK_KIT_LOAD` and `WK_GATE_VIDEO_TEST`, compiling the QA diagnostics
+and verifying the long WAIT messages for timeout (1460) and close-driven
+abort (995). It ran 586 checks. The release and load-only gateway models
+ran 163 checks each. All three had zero failures.
 
 The capture cases check private header and frame addresses, basic and extended scalar metadata, invalid completion lengths and frame results, and the 614400-byte sample drained in three chunks. A three-header basic request and a four-header extended request both complete, drain in order with distinct metadata and payloads, and are accepted. The four-header request uses the full 44-byte SUBMIT input. A DRAIN output remapped read-only after the entry check is refused at copy-out with its sentinels intact. A refused count-page write after a chunk copy also leaves the cursor at the same offset for retry. The scheduler cases cover a WAIT held past the ordinary 30-second watchdog, a timeout followed by completion, separate wait and copy ownership, cancellation before dispatch and after dispatch, cancellation claimed during entry to dispatch, a close before an open copies its input, closed bindings and late driver completion. The tests replenish the charged frame bytes and request places, exercise the seventh read and eighth ordinary place, and force the generation through carry and retirement. The process-exit case models VWIN32's per-handle notices and a WAIT that returns. The host model has no VWIN32 ring-0 thread unwind.
 
@@ -19,7 +23,7 @@ The image and repository checks also passed.
 | Check | Result |
 |---|---|
 | MSVC and Open Watcom builds | VMM release and QA images, test drivers, STRMTEST.EXE and AVSTEST.EXE built |
-| `make imports` | 52 images checked, zero failures |
+| `make imports` | 53 images checked, including WKAVST.SYS, zero failures |
 | `make imports-package` | 24 images checked, zero failures |
 | `make nsis-check` | Standalone WPA and three desktop installer variants compiled and their payloads matched the build |
 | `scripts/check-text.py` and `scripts/check-lists.py` | Both passed |
@@ -42,9 +46,12 @@ WINWDM PnP: WKAVST.SYS: DriverEntry returned 00000000
 selected pin 0, format 0 (4 by 1, 24-bit uncompressed video). The client
 checked the frame pattern and timing on six 12-byte samples. It set ACQUIRE,
 PAUSE and RUN for capture, then held two reads, cancelled one and returned
-the other on STOP. It checked another sample after restart and reopened the
-pin after confirming that the pin instance count returned to zero. The
-serial log records the lifecycle checks.
+the other on STOP. It checked another sample after restart and closed the
+pin. On a freshly opened filter, `PIN_CINSTANCES` reported a positive
+`PossibleCount` and a `CurrentCount` of zero, the initial per-filter
+count. The successful `Connect` on that filter shows that a new pin
+could be opened after filter-before-pin close. The serial log records
+the lifecycle checks.
 
 ```text
 filter close started before capture on its pin
