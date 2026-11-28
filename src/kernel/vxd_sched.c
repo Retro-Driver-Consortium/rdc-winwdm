@@ -379,10 +379,39 @@ static BOOLEAN trySatisfy(WK_THREAD *thread)
     return FALSE;
 }
 
+/* A dispatcher object whose wait list has no head at all, both links NULL:
+ * an event in memory that was zeroed and not initialised (ftserial.sys
+ * sets one). Design record 0052: such an object is taken as one without
+ * waiters and its list is made at its first signal or wait; its Type 0 is
+ * taken as a notification event. */
+static VOID ensureList(DISPATCHER_HEADER *object)
+{
+    if (!object->WaitListHead.Flink && !object->WaitListHead.Blink)
+        listInit(&object->WaitListHead);
+}
+
+/* After ensureList: whether the list can be used, that is both links are
+ * set and each end is the head or a wait block of this object. A list that
+ * is not is neither walked nor added to (record 0052). */
+static BOOLEAN listUsable(DISPATCHER_HEADER *object)
+{
+    PLIST_ENTRY head = &object->WaitListHead;
+    if (!head->Flink || !head->Blink) return FALSE;
+    if (head->Flink != head && CONTAINER(head->Flink, WK_WAIT_BLOCK, Entry)->Object != object) return FALSE;
+    if (head->Blink != head && CONTAINER(head->Blink, WK_WAIT_BLOCK, Entry)->Object != object) return FALSE;
+    return TRUE;
+}
+
 /* After an object became signalled: wake whom it satisfies, in order. */
 static VOID signalObject(DISPATCHER_HEADER *object)
 {
-    PLIST_ENTRY entry = object->WaitListHead.Flink;
+    PLIST_ENTRY entry;
+    ensureList(object);
+    if (!listUsable(object)) {
+        WkPlatDebug("WINWDM: a wait list is not usable, nothing woken from it\r\n");
+        return;
+    }
+    entry = object->WaitListHead.Flink;
     while (entry != &object->WaitListHead && object->SignalState > 0) {
         WK_WAIT_BLOCK *block = CONTAINER(entry, WK_WAIT_BLOCK, Entry);
         entry = entry->Flink;
@@ -490,6 +519,20 @@ static NTSTATUS waitObjects(ULONG count, DISPATCHER_HEADER **objects, BOOLEAN al
             thread->Blocks = thread->Inline;
         }
         return STATUS_TIMEOUT;
+    }
+    for (i = 0; i < count; ++i) {
+        ensureList(objects[i]);
+        if (!listUsable(objects[i])) {
+            /* Refused before any block is queued: nothing is left behind. */
+            WkPlatDebug("WINWDM: a wait refused, the wait list is not usable\r\n");
+            thread->State = THREAD_RUNNING;
+            thread->WaitCount = 0;
+            if (thread->Blocks != thread->Inline) {
+                WkPoolFree(thread->Blocks);
+                thread->Blocks = thread->Inline;
+            }
+            return STATUS_INVALID_PARAMETER;
+        }
     }
     for (i = 0; i < count; ++i)
         listInsertTail(&objects[i]->WaitListHead, &thread->Blocks[i].Entry);
