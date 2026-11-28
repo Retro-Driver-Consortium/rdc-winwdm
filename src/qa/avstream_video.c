@@ -9,6 +9,13 @@
 #include "../kernel/ks_avstream.h"
 #include "avstream_video.h"
 
+/* Four pixels make one RGB24 DIB row. */
+const CAPTURE_FORMAT WkAvsVideoFormat = {
+    {sizeof(CAPTURE_FORMAT), 0, AVS_VIDEO_BYTES, 0,
+     {AVS_VIDEO_GUID}, {AVS_RGB24_GUID}, {AVS_VIDEOINFO_GUID}},
+    {0}, {0}, 0, 0, AVS_VIDEO_INTERVAL, 40, 4, 1, 1, 24, 0, AVS_VIDEO_BYTES, 0, 0, 0, 0
+};
+
 NTSTATUS NTAPI WkAvsVideoProcess(PKSPIN pin)
 {
     AVS_VIDEO *video = pin->Context;

@@ -755,6 +755,10 @@ static ULONG videoWait(WK_DIOC *p, const WK_GATE_WAIT_IN *q)
         sleep = TRUE;
     }
     WkPlatRestore(lock);
+#if defined(WK_KIT_LOAD) && defined(WK_GATE_VIDEO_TEST)
+    if (sleep && q->WaitMs == WK_GATE_VIDEO_MAX_WAIT)
+        WkPlatDebug("WINWDM video gateway: long WAIT blocked\r\n");
+#endif
     if (sleep) WkPlatSemaphoreWait(r->Semaphore);
     lock = WkPlatDisable();
     if (sleep) {
@@ -780,6 +784,17 @@ static ULONG videoWait(WK_DIOC *p, const WK_GATE_WAIT_IN *q)
     r->Waiter = FALSE;
     if (r->Released) WvKeSetEvent(&videoEvent, 0, FALSE);
     WkPlatRestore(lock);
+#if defined(WK_KIT_LOAD) && defined(WK_GATE_VIDEO_TEST)
+    if (sleep && q->WaitMs == WK_GATE_VIDEO_MAX_WAIT) {
+        if (error == ERROR_OPERATION_ABORTED_)
+            WkPlatDebug("WINWDM video gateway: long WAIT returned 995 and released its reference\r\n");
+        else if (error == VIDEO_TIMEOUT)
+            WkPlatDebug("WINWDM video gateway: long WAIT returned 1460 and released its reference\r\n");
+        else if (error == 1167)
+            WkPlatDebug("WINWDM video gateway: long WAIT returned 1167 and released its reference\r\n");
+        else WkPlatDebug("WINWDM video gateway: long WAIT returned another result and released its reference\r\n");
+    }
+#endif
     return error;
 }
 

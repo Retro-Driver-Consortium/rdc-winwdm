@@ -256,9 +256,10 @@ Each is also a question of `docs/roadmap.md`, under the same number; each is dec
   restart. The preservation follow-ups verified that NT 4.0 and 3.51
   kept and loaded an existing copy after `HOSTCTL install`. Removal with
   outstanding reads passed on NT 4.0, NT 3.51 and Windows 95 OSR2, and the
-  NT 4.0 simulated camera reading passed. Task 5.3-R clause c remains open
-  for Windows 95 Win32 pin creation, state changes, frame reads, cancellation
-  and pin close through the gateway described in step 6.
+  NT 4.0 simulated camera reading passed. The Windows 95 OSR2 QEMU
+  emulator job `avs-c-osr2-strm-3` read Win32 pin creation, state changes,
+  frame reads, cancellation and pin close through the QA gateway in
+  step 6 and completed task 5.3-R clause c.
   See the [stream class final-round readings](../testing/stream-class-final-round-readings.md).
 - rdc-usb-class-drivers' record 0044 and its question 219 (the stand-in placed in that repository, NT 3.1 to 4.0 and Windows 95 not served until it exists): to be brought up to date there.
 - Windows 3.x: with the VMM backend's libraries there (record 0020, section 8), release 2.

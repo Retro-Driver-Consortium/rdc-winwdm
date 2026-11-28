@@ -3,8 +3,8 @@
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 This step implements the NT part of sections 5 and 6 of [design record
-0050](../design/0050-avstream.md). AVSTEST reserves a slot for the Windows
-95 WDMKIT transport, which follows the implementation of design record 0053.
+0050](../design/0050-avstream.md). The Windows 95 OSR2 reading below uses
+the AVSTEST WDMKIT transport from design record 0053.
 
 ## Capture client
 
@@ -68,6 +68,13 @@ exercise:
   that mappings, file contexts and object references drain. It exercises
   the I/O handed to the driver by NT.
 
+The `guestVideoBinding` case starts the synthetic guest driver's
+production binding, enables its capture interface, intersects its format
+and creates the pin in UserMode. A KernelMode read stays held in ACQUIRE
+and completes after PAUSE and RUN. The fixture checks the sample length,
+timestamp, byte pattern and guards, then cleans up and closes the pin and
+filter.
+
 ## Build and packaging
 
 The Win32 target uses Open Watcom 2 and the runtime from `src/rt`. From the
@@ -92,3 +99,15 @@ an invalid frame count with exit 2 and a missing filter path with exit 1.
 
 The NT guest readings, including process exit with active I/O, synthetic
 capture, camera capture and removal, are owed under section 7 of record 0050.
+
+## Windows 95 OSR2 WDMKIT reading
+
+The single local QEMU emulator reading `avs-c-osr2-avs-1` passed with
+`WKAVST.SYS` bound through the hosted `KS.SYS` and the QA WDMKIT image.
+`AVSTEST.EXE /synthetic /lifecycle /frames 6` checked six patterned
+frames, the capture states, cancellation of one of two held requests,
+capture after STOP and restart, and a successful pin `Connect` on a
+freshly opened filter after filter-before-pin close. The job exited 0. The
+[gateway test record](gateway-stream-pins.md#windows-95-osr2-synthetic-avstream)
+records the build, guest, and proving lines. The OSR2 camera reading and
+the other guest legs in record 0050 section 7 remain owed.

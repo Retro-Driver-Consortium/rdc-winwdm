@@ -340,6 +340,17 @@ static ULONG getState(HANDLE pin)
     return state;
 }
 
+static ULONG waitForNoInstances(HANDLE filter)
+{
+    ULONG attempts = gateway ? 100 : 1, instances;
+    do {
+        instances = openInstances(filter);
+        if (!instances || !gateway) break;
+        Sleep(20);
+    } while (--attempts);
+    return instances;
+}
+
 /* The filter and a running pin; FALSE (each closed) when either fails. */
 static BOOL runningPin(HANDLE *filter, HANDLE *pin, ULONG state)
 {
@@ -348,6 +359,8 @@ static BOOL runningPin(HANDLE *filter, HANDLE *pin, ULONG state)
     char d[48];
     *filter = openFilter();
     if (*filter == INVALID_HANDLE_VALUE) return FALSE;
+    /* An earlier gateway close may still be in the close worker. */
+    if (gateway) waitForNoInstances(*filter);
     ourRange(&f);
     status = createPin(*filter, &f, pin);
     if (status < 0) {
@@ -734,12 +747,7 @@ static void testFilterFirst(void)
     filter = openFilter();
     if (filter == INVALID_HANDLE_VALUE) return;
     {
-        ULONG attempts = gateway ? 100 : 1, instances;
-        do {
-            instances = openInstances(filter);
-            if (!instances || !gateway) break;
-            Sleep(20);
-        } while (--attempts);
+        ULONG instances = waitForNoInstances(filter);
         sprintf(d, "%lu", instances);
         result(instances == 0, "pin 0's instances after both closed", d);
     }
@@ -774,6 +782,9 @@ static void testPending(void)
     for (i = 0; i < 4; ++i) {
         LONG status = await(i, 10000);
         if (status == ST_PENDING) result(0, "a held read given back by a stop", "not answered in 10 s");
+        else if (gateway) result((status == (LONG)(0x80000000UL | ERROR_INVALID_DATA) || status == ST_CANCELLED) &&
+            !reads[i].Ov.InternalHigh && !header(&reads[i], 0)->DataUsed,
+            "the gateway discarded the sample returned by STOP", "");
         else checkRead(i, status, 0, NULL, "a held read given back by a stop");
     }
     /* Made in the stop state: answered at once, with no data. */
@@ -805,13 +816,29 @@ static void testPending(void)
     }
     closeCapture(pin);
     awaitAll(gateway ? WK_GATE_VIDEO_MAX_READS : 8, ST_SUCCESS, ST_CANCELLED, "the pin closed with reads held while running");
-    sprintf(d, "%lu", openInstances(filter));
-    result(openInstances(filter) == 0, "pin 0's instances after the closes", d);
+    i = waitForNoInstances(filter);
+    sprintf(d, "%lu", i);
+    result(i == 0, "pin 0's instances after the closes", d);
     closeCapture(filter);
 }
 
 /* WKBUS's test-only control withdraws a child through BusRelations. An
  * orderly eject would be vetoed while this filter is open. */
+static BOOL waitOwned(const WK_VIDEO_WAIT_CALL *call)
+{
+    WK_GATE_WAIT_OUT reply;
+    ULONG attempt;
+    if (WaitForSingleObject(call->Entered, 10000) != WAIT_OBJECT_0) return FALSE;
+    /* WAIT rejects a second waiter while the first owns the request. */
+    for (attempt = 0; attempt < 100; ++attempt) {
+        DWORD error = WkVideoPoll(&call->Read, 0, call->Count, &reply);
+        if (error == ERROR_BUSY) return TRUE;
+        if (error != ERROR_TIMEOUT) return FALSE;
+        Sleep(20);
+    }
+    return FALSE;
+}
+
 static void testRemove(void)
 {
     HANDLE filter, pin, bus;
@@ -843,26 +870,28 @@ static void testRemove(void)
         closeCapture(filter);
         return;
     }
-    for (i = 0; i < count; ++i) {
+    for (i = 0; i < (gateway ? 1 : count); ++i) {
         prepare(i, 1, WKSP_FRAME_BYTES, 300 + i);
         submit(pin, i);
     }
-    Sleep(200);
-    for (i = 0; i < count; ++i) {
-        if (gateway ? await(i, 0) == ST_PENDING :
-            WaitForSingleObject(reads[i].Ov.hEvent, 0) == WAIT_TIMEOUT) ++pending;
-    }
-    sprintf(detail, "%lu of %lu", pending, count);
-    result(pending == count, "reads pending before bus withdrawal", detail);
     if (gateway) {
         blocked.Read = reads[0].Video;
         blocked.Count = 1;
         blocked.Entered = CreateEvent(NULL, TRUE, FALSE, NULL);
         blocked.Error = ERROR_TIMEOUT;
         if (blocked.Entered) waiter = CreateThread(NULL, 0, WkVideoWaitThread, &blocked, 0, &waiterId);
-        result(waiter && WaitForSingleObject(blocked.Entered, 10000) == WAIT_OBJECT_0, "start blocked WAIT", "");
+        if (waiter && waitOwned(&blocked)) ++pending;
+        prepare(1, 1, WKSP_FRAME_BYTES, 301);
+        if (submit(pin, 1) && await(1, 0) == ST_PENDING) ++pending;
+        result(pending == 2, "one WAIT blocked and a second read queued", "");
         Sleep(200);
+    } else {
+        Sleep(200);
+        for (i = 0; i < count; ++i)
+            if (WaitForSingleObject(reads[i].Ov.hEvent, 0) == WAIT_TIMEOUT) ++pending;
     }
+    sprintf(detail, "%lu of %lu", pending, count);
+    result(pending == count, "reads pending before bus withdrawal", detail);
     withdrew = DeviceIoControl(bus, 0x222008, &child, sizeof(child), NULL, 0, &got, NULL);
     result(withdrew, "test bus withdrew child 2", "");
     if (gateway) DeviceIoControl(bus, WK_GATE_CLOSE, NULL, 0, NULL, 0, &got, NULL);
@@ -882,8 +911,13 @@ static void testRemove(void)
         sprintf(detail, "%lu of %lu, pin and filter still open", removed, count);
         result(removed == count, "reads completed STATUS_DEVICE_REMOVED with no sample", detail);
     }
-    closeCapture(pin);
-    closeCapture(filter);
+    if (gateway) {
+        result(closeCapture(pin), "removed pin closed", "");
+        result(closeCapture(filter), "removed filter closed", "");
+    } else {
+        closeCapture(pin);
+        closeCapture(filter);
+    }
 }
 
 /* Take the 160x120 YUY2 range the driver advertises through the hosted
@@ -1169,11 +1203,49 @@ static void testLarge(void)
     if (buffer) VirtualFree(buffer, 0, MEM_RELEASE);
 }
 
+static BOOL aliasChild(const WK_GATE_TOKEN *first)
+{
+    STARTUPINFO startup;
+    PROCESS_INFORMATION child;
+    char exe[MAX_PATH], command[MAX_PATH + WK_GATE_NAME_CHARS + 64];
+    DWORD code;
+    BOOL ok;
+    if (!GetModuleFileName(NULL, exe, sizeof(exe))) return FALSE;
+    memset(&startup, 0, sizeof(startup));
+    startup.cb = sizeof(startup);
+    sprintf(command, "\"%s\" /path \"%s\" alias-child %lu %lu %lu", exe, filterPath,
+            first->Slot, first->GenerationLow, first->GenerationHigh);
+    if (!CreateProcess(NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &child)) return FALSE;
+    ok = WaitForSingleObject(child.hProcess, 15000) == WAIT_OBJECT_0 &&
+         GetExitCodeProcess(child.hProcess, &code) && !code;
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+    return ok;
+}
+
+static int checkParentBinding(const char *slot, const char *low, const char *high)
+{
+    WK_GATE_TOKEN own, foreign;
+    HANDLE filter;
+    BOOL ok;
+    if (!gateway) return 2;
+    foreign.Slot = strtoul(slot, NULL, 10);
+    foreign.GenerationLow = strtoul(low, NULL, 10);
+    foreign.GenerationHigh = strtoul(high, NULL, 10);
+    if (!foreign.Slot || foreign.Slot > WK_GATE_MAX_HANDLES) return 2;
+    filter = openFilter();
+    if (filter == INVALID_HANDLE_VALUE) return 1;
+    ok = WkVideoBindingToken(filter, &own) && !WkVideoCheckFilterBinding(filter, &own) &&
+         WkVideoCheckFilterBinding(filter, &foreign) == ERROR_INVALID_HANDLE;
+    closeCapture(filter);
+    return ok ? 0 : 1;
+}
+
 static void testAlias(void)
 {
-    HANDLE a, b, duplicate;
+    HANDLE a, b, duplicate, old;
     WK_GATE_TOKEN first, second;
-    DWORD error;
+    DWORD error, attempt;
     char detail[80];
     if (!gateway) {
         result(0, "aliasing test requires the WDMKIT transport", "");
@@ -1194,6 +1266,8 @@ static void testAlias(void)
            WkVideoCheckFilterBinding(a, &second) == ERROR_INVALID_HANDLE &&
            WkVideoCheckFilterBinding(b, &first) == ERROR_INVALID_HANDLE,
            "two live WDMKIT handles use distinct bindings", "");
+    result(aliasChild(&first) && !WkVideoCheckFilterBinding(a, &first),
+           "two live processes keep their own WDMKIT bindings", "");
     if (DuplicateHandle(GetCurrentProcess(), a, GetCurrentProcess(), &duplicate, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
         error = WkVideoCheckFilterBinding(duplicate, &first);
         sprintf(detail, "original %08lx duplicate %08lx property error %lu", (ULONG)a, (ULONG)duplicate, error);
@@ -1202,22 +1276,52 @@ static void testAlias(void)
         result(!WkVideoCheckFilterBinding(a, &first), "closing duplicate leaves original usable", "");
     } else {
         sprintf(detail, "DuplicateHandle error %lu", GetLastError());
-        printf("duplicate handle unavailable (%s)\n", detail);
+        result(0, "duplicate handle unavailable", detail);
     }
+    old = b;
     closeCapture(b);
-    b = openFilter();
-    if (b != INVALID_HANDLE_VALUE)
-        result(WkVideoCheckFilterBinding(b, &second) == ERROR_INVALID_HANDLE,
-               "old token refused on the reopened handle", "");
+    for (attempt = 0; attempt < 16; ++attempt) {
+        b = openFilter();
+        if (b == old || b == INVALID_HANDLE_VALUE) break;
+        closeCapture(b);
+        b = INVALID_HANDLE_VALUE;
+        Sleep(20);
+    }
+    sprintf(detail, "original %08lx reopened %08lx", (ULONG)old, (ULONG)b);
+    result(b == old && WkVideoCheckFilterBinding(b, &second) == ERROR_INVALID_HANDLE,
+           "old token refused on the reused handle number", detail);
 closeBoth:
     if (b != INVALID_HANDLE_VALUE) closeCapture(b);
     closeCapture(a);
+}
+
+static void testRecovery(void)
+{
+    HANDLE filter, pin;
+    WK_GATE_TOKEN filterToken, pinToken;
+    ULONG i, held = 0, next = 0xffffffffUL;
+    if (!gateway || !runningPin(&filter, &pin, KSSTATE_PAUSE)) return;
+    if (WkVideoBindingToken(filter, &filterToken) && WkVideoBindingToken(pin, &pinToken))
+        printf("STRMTEST: recovery filter slot %lu pin slot %lu\n", filterToken.Slot, pinToken.Slot);
+    for (i = 0; i < WK_GATE_VIDEO_MAX_READS; ++i) {
+        prepare(i, 1, WKSP_FRAME_BYTES, 400 + i);
+        if (submit(pin, i) && await(i, 0) == ST_PENDING) ++held;
+    }
+    result(held == WK_GATE_VIDEO_MAX_READS, "all seven gateway read places available to a new client", "");
+    if (setState(pin, KSSTATE_RUN)) {
+        for (i = 0; i < WK_GATE_VIDEO_MAX_READS; ++i)
+            checkRead(i, await(i, 10000), 1, &next, "patterned sample on a recovered read place");
+    }
+    stopPin(pin);
+    closeCapture(pin);
+    closeCapture(filter);
 }
 
 static void testBlockedExit(void)
 {
     HANDLE filter, pin, waiter;
     WK_VIDEO_WAIT_CALL call;
+    WK_GATE_TOKEN filterToken, pinToken;
     DWORD id;
     if (!gateway) {
         result(0, "blocked exit requires the WDMKIT transport", "");
@@ -1230,8 +1334,9 @@ static void testBlockedExit(void)
         call.Count = 1;
         call.Entered = CreateEvent(NULL, TRUE, FALSE, NULL);
         waiter = call.Entered ? CreateThread(NULL, 0, WkVideoWaitThread, &call, 0, &id) : NULL;
-        if (waiter && WaitForSingleObject(call.Entered, 10000) == WAIT_OBJECT_0 &&
-            WaitForSingleObject(waiter, 200) == WAIT_TIMEOUT) {
+        if (waiter && waitOwned(&call) && WkVideoBindingToken(filter, &filterToken) &&
+            WkVideoBindingToken(pin, &pinToken)) {
+            printf("STRMTEST: exit filter slot %lu pin slot %lu\n", filterToken.Slot, pinToken.Slot);
             printf("STRMTEST: exiting with WAIT blocked and pin and filter open\n");
             ExitProcess(0);
         }
@@ -1304,7 +1409,14 @@ int main(int argc, char **argv)
                     driverName[0] ? driverName : "wkstrm*", HOST_KEY);
         return 1;
     }
+    if (argc - first == 4 && !stricmp(argv[first], "alias-child"))
+        return checkParentBinding(argv[first + 1], argv[first + 2], argv[first + 3]);
     for (i = first; i < argc; ++i) {
+        if (!stricmp(argv[i], "recover")) {
+            testRecovery();
+            named = 1;
+            continue;
+        }
         if (!stricmp(argv[i], "large")) {
             testLarge();
             named = 1;

@@ -703,7 +703,8 @@ static BOOL videoLifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *r
     }
     for (attempt = 0; attempt < 100; ++attempt) {
         if (!pinQuery(transport, capture->Filter, PIN_CINSTANCES, pin, counts, sizeof(counts), &got) &&
-            got == sizeof(counts) && !counts[1]) {
+            got == sizeof(counts) && counts[0] && !counts[1] &&
+            transport->Connect(capture, pin, (const DATA_FORMAT *)format.Bytes)) {
             printf("PASS pin instance count recovered after filter-before-pin close\n");
             return TRUE;
         }
@@ -854,6 +855,10 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
         }
         capture.Filter = NULL;
         if (WaitForSingleObject(filterClose.Entered, WAIT_MS) != WAIT_OBJECT_0) timedOut("filter close start");
+        if (transport->Gateway) {
+            if (WaitForSingleObject(closer, WAIT_MS) != WAIT_OBJECT_0) timedOut("WDMKIT filter close");
+            if (!filterClose.Closed) goto finish;
+        }
         printf("filter close started before capture on its pin\n");
     }
     if (!setState(transport, capture.Pin, KS_ACQUIRE)) goto finish;
