@@ -32,6 +32,7 @@
 /* The frame: two pages and a part, so that a frame crosses page bounds at
  * every offset a client puts it at. */
 #define WKSP_FRAME_BYTES 9000UL
+#define WKSP_LARGE_FRAME_BYTES 614400UL
 /* The sentinel bytes a client puts on each side of a buffer. */
 #define WKSP_GUARD_BYTES 32UL
 /* No byte is bad: the answer of wkspCheck and wkspGuardCheck. */

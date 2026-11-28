@@ -10,6 +10,7 @@ kernel32.dll!CreateEventA
 kernel32.dll!CreateFileA
 kernel32.dll!CreateThread
 kernel32.dll!DeviceIoControl
+kernel32.dll!EnterCriticalSection
 kernel32.dll!ExitProcess
 kernel32.dll!GetCommandLineA
 kernel32.dll!GetLastError
@@ -18,9 +19,13 @@ kernel32.dll!GetOverlappedResult
 kernel32.dll!GetProcAddress
 kernel32.dll!GetStdHandle
 kernel32.dll!GetVersion
+kernel32.dll!InitializeCriticalSection
+kernel32.dll!LeaveCriticalSection
 kernel32.dll!ReadFile
 kernel32.dll!SetEvent
 kernel32.dll!SetFilePointer
+kernel32.dll!SetLastError
+kernel32.dll!Sleep
 kernel32.dll!VirtualAlloc
 kernel32.dll!VirtualFree
 kernel32.dll!WaitForSingleObject

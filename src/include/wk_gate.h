@@ -98,4 +98,94 @@ typedef struct {
     unsigned long Needed;
 } WK_GATE_NODES_REPLY;
 
+/* Record 0053. Fixed-width wire fields, including on a 64-bit test host.
+ * Signed 64-bit scalars travel as two little-endian words. */
+#define WK_GATE_VIDEO_VERSION      (WK_GATE_BASE + 0x18UL)
+#define WK_GATE_VIDEO_OPEN_FILTER  (WK_GATE_BASE + 0x1CUL)
+#define WK_GATE_VIDEO_OPEN_PIN     (WK_GATE_BASE + 0x20UL)
+#define WK_GATE_VIDEO_PROPERTY     (WK_GATE_BASE + 0x24UL)
+#define WK_GATE_VIDEO_SUBMIT       (WK_GATE_BASE + 0x28UL)
+#define WK_GATE_VIDEO_WAIT         (WK_GATE_BASE + 0x2CUL)
+#define WK_GATE_VIDEO_DRAIN        (WK_GATE_BASE + 0x30UL)
+#define WK_GATE_VIDEO_CANCEL       (WK_GATE_BASE + 0x34UL)
+#define WK_GATE_VIDEO_RELEASE      (WK_GATE_BASE + 0x38UL)
+
+#define WK_GATE_VIDEO_LEVEL        2U
+#define WK_GATE_VIDEO_CAPTURE      1U
+#define WK_GATE_VIDEO_MAX_CONNECT  4096U
+#define WK_GATE_VIDEO_MAX_HEADERS  4U
+#define WK_GATE_VIDEO_MAX_FRAME    1048576U
+#define WK_GATE_VIDEO_MAX_REQUEST  2097152U
+#define WK_GATE_VIDEO_MAX_LIVE     4194304U
+#define WK_GATE_VIDEO_MAX_READS    7U
+#define WK_GATE_VIDEO_MAX_WAIT     60000U
+
+typedef unsigned int WK_GATE_U32;
+
+typedef struct {
+    WK_GATE_U32 Version, Capabilities, MaxControlBytes, MaxHeaders, MaxFrameBytes;
+    WK_GATE_U32 MaxRequestFrameBytes, MaxLiveFrameBytes, MaxReadRequests, MaxWaitMs;
+} WK_GATE_VIDEO_INFO;
+
+#define WK_GATE_VIDEO_CAPABLE(info, bytes) \
+    ((bytes) == sizeof(WK_GATE_VIDEO_INFO) && (info).Version == WK_GATE_VIDEO_LEVEL && \
+     ((info).Capabilities & WK_GATE_VIDEO_CAPTURE))
+
+typedef struct { WK_GATE_U32 Version, Bytes; } WK_GATE_VIDEO_HEADER;
+typedef struct { WK_GATE_U32 Slot, GenerationLow, GenerationHigh; } WK_GATE_TOKEN;
+
+typedef struct {
+    WK_GATE_VIDEO_HEADER Header;
+    WK_GATE_U32 Access, NameBytes;
+} WK_GATE_FILTER_IN;
+
+typedef struct {
+    WK_GATE_VIDEO_HEADER Header;
+    WK_GATE_TOKEN Filter;
+    WK_GATE_U32 Access, ConnectBytes;
+} WK_GATE_PIN_IN;
+
+typedef struct {
+    WK_GATE_VIDEO_HEADER Header;
+    WK_GATE_TOKEN Binding;
+    WK_GATE_U32 PropertyBytes, DataBytes;
+} WK_GATE_PROPERTY_IN;
+
+typedef struct {
+    WK_GATE_VIDEO_HEADER Header;
+    WK_GATE_TOKEN Pin;
+    WK_GATE_U32 HeaderKind, Count;
+} WK_GATE_SUBMIT_IN;
+
+typedef struct {
+    WK_GATE_VIDEO_HEADER Header;
+    WK_GATE_TOKEN Pin, Read;
+} WK_GATE_READ_IN;
+
+typedef struct {
+    WK_GATE_READ_IN Request;
+    WK_GATE_U32 WaitMs;
+} WK_GATE_WAIT_IN;
+
+typedef struct {
+    WK_GATE_READ_IN Request;
+    WK_GATE_U32 HeaderIndex, Offset, Length;
+} WK_GATE_DRAIN_IN;
+
+typedef struct {
+    WK_GATE_READ_IN Request;
+    WK_GATE_U32 Disposition;
+} WK_GATE_RELEASE_IN;
+
+typedef struct {
+    WK_GATE_U32 DataUsed, TypeSpecificFlags, OptionsFlags;
+    WK_GATE_U32 PresentationTime[2], Numerator, Denominator, Duration[2];
+    WK_GATE_U32 FrameFlags, PictureNumber[2], DropCount[2];
+} WK_GATE_SAMPLE;
+
+typedef struct {
+    WK_GATE_U32 Count;
+    WK_GATE_SAMPLE Samples[WK_GATE_VIDEO_MAX_HEADERS];
+} WK_GATE_WAIT_OUT;
+
 #endif

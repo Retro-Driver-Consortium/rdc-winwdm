@@ -226,6 +226,11 @@ LONG NTAPI WvKeSetEvent(PRKEVENT event, KPRIORITY increment, BOOLEAN wait);
 VOID NTAPI WvKeClearEvent(PRKEVENT event);
 NTSTATUS NTAPI WvKeWaitForSingleObject(PVOID object, KWAIT_REASON reason,
     KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER timeout);
+struct _KTIMER;
+VOID NTAPI WvKeInitializeTimer(struct _KTIMER *timer);
+BOOLEAN NTAPI WvKeSetTimer(struct _KTIMER *timer, LARGE_INTEGER due, PRKDPC dpc);
+BOOLEAN NTAPI WvKeCancelTimer(struct _KTIMER *timer);
+BOOLEAN NTAPI WvKeRemoveQueueDpc(PRKDPC dpc);
 VOID NTAPI WvKeInitializeDpc(PRKDPC dpc, PKDEFERRED_ROUTINE routine, PVOID context);
 BOOLEAN NTAPI WvKeInsertQueueDpc(PRKDPC dpc, PVOID argument1, PVOID argument2);
 VOID NTAPI WvExQueueWorkItem(PWORK_QUEUE_ITEM item, WORK_QUEUE_TYPE type);
@@ -469,7 +474,7 @@ VOID WkPnpInvalidateRelations(PDEVICE_OBJECT pdo, DEVICE_RELATION_TYPE type);
  * removed (list NULL to count); returns how many there are. Remove: the
  * node of that device id removed through CONFIGMG's query and removal;
  * *configRet CONFIGMG's answer. */
-NTSTATUS WkPnpGateResolve(PCSTR name, PDEVICE_OBJECT *pdo, PCSTR *reference);
+NTSTATUS WkPnpGateResolve(PCSTR name, const VOID *category, PDEVICE_OBJECT *pdo, PCSTR *reference);
 NTSTATUS WkPnpGateInterfaces(const VOID *guid, ULONG flags, PCHAR list, ULONG bytes, PULONG needed);
 ULONG WkPnpGateNodes(PVOID list, ULONG count);
 NTSTATUS WkPnpGateRemove(PCSTR deviceId, PULONG configRet);
@@ -513,6 +518,8 @@ NTSTATUS WkFileOpenDevice(PDEVICE_OBJECT device, PCUNICODE_STRING fileName, ULON
     VOID (*closed)(PVOID context), PVOID context, PVOID *file, PULONG granted);
 struct _FILE_OBJECT;
 NTSTATUS WkFileOpenPin(struct _FILE_OBJECT *filter, PCUNICODE_STRING name, struct _FILE_OBJECT **pin);
+NTSTATUS WkFileOpenVideo(PDEVICE_OBJECT device, struct _FILE_OBJECT *parent, PCUNICODE_STRING name,
+    ULONG access, VOID (*closed)(PVOID), PVOID context, struct _FILE_OBJECT **result);
 VOID WkFileCleanupDevice(PVOID file);   /* a FILE_OBJECT WkFileOpenDevice gave */
 BOOLEAN NTAPI WvIoCancelIrp(PIRP irp);
 
