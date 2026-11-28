@@ -3,9 +3,9 @@
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 Wording approval is recorded in roadmap question 566. The hosted NT
-camera and YUY2 additions are draft wording. WINWDM provides AVStream
-capture services for selected x86 Windows XP minidrivers. The first
-target is the unmodified Windows XP SP3 `usbvideo.sys` for USB Video
+camera, YUY2 and updated compatibility limits are draft wording.
+WINWDM provides AVStream capture services for selected x86 Windows XP
+minidrivers. The first target is the unmodified Windows XP SP3 `usbvideo.sys` for USB Video
 Class (UVC) cameras. Supply the driver and an INF for the video function
 from your own media. The kit supplies the compatibility code.
 
@@ -24,10 +24,13 @@ HOSTCTL list
 ```
 
 For a USB camera, use a controller owned by the RDC USB Windows
-controller driver under WDMHOST. For a composite camera, bind the
-video function by its function ID so other functions, such as the
-microphone, can bind independently. See the
-[driver host guide](wdm-driver-host.md).
+controller driver under WDMHOST, with WINUSB and USBNT absent. For a
+composite camera, bind the video function by its function ID so other
+functions, such as the microphone, can bind independently. The
+Logitech Brio 100 uses `rdcuehci.sys` on the hosted EHCI controller.
+On NT 3.51, closing the capture pin can hang after frames have arrived.
+See the [driver host guide](wdm-driver-host.md) and
+[design record 0050, section 3.5](../design/0050-avstream.md#35-usb-plug-and-play-and-power).
 
 ## Windows 95
 
@@ -45,36 +48,39 @@ pins, pass selected KS properties and copy bounded system-memory frames.
 The release images refuse the video operations pending enablement under
 [roadmap question 323](../roadmap.md#open-questions). With a release image,
 `AVSTEST.EXE` reports `WDMKIT video transport unavailable`. The
-[gateway test record](../testing/gateway-stream-pins.md#guest-readings-owed)
-lists the required guest readings.
+[gateway test record](../testing/gateway-stream-pins.md#windows-95-osr2-synthetic-avstream)
+describes the Windows 95 OSR2 synthetic capture path.
 
 ## Windows 98, 98 Second Edition, Me and 2000
 
-Select **Report WDM 1.20 (approximate)** in `DESKTOP\SETUP.EXE` to place
-the supplement. Use the system's native USB device stack and an INF for
-the camera's video function. The supplement uses the system's exports
-where it can. An adopted driver with a missing KS import can use the
-supplement's private AVStream provider only when it supplies the
-driver's entire KS import group.
+Use the system's native USB device stack and an INF for the camera's
+video function. The supplement uses the system's exports where it can.
+An adopted driver with a missing KS import can use the supplement's
+private AVStream provider when it supplies the entire KS import group.
+The desktop installer offers the supplement on Windows 2000. It keeps
+the WDM 1.20 option unavailable on Windows 98 and Me.
 
-- **Windows 98 and 98 Second Edition.** Setup stages `WKW1209.SYS` and
-  detector images in `SYSTEM\WKW120`. For a qualification setup, a test
-  INF directs the selected devnode's `*NTKERN` loader to `WKW1209.SYS`
+- **Windows 98 Second Edition.** The qualification path uses a test INF
+  that directs the selected devnode's `*NTKERN` loader to `WKW1209.SYS`
   and sets `Parameters\WkW120Image` (REG_SZ) to the original driver's
-  basename at the registry path NTKERN passes to the driver. Routine
-  camera installation awaits qualification of that loader. The staged
-  private path accepts kernel buffers and refuses user-mode buffers.
-  See [the native supplement record](../testing/avstream-step-6.md#qualification-and-limits).
-- **Windows Me.** Install the minidriver on its native camera devnode.
-  The intended binding uses Me's native KS for `usbvideo.sys` when all
-  the names it needs are present and the supplement for WDM gaps.
-  Win32 capture on Me needs a native KS client. `AVSTEST.EXE` reports
-  `native Win9x capture transport unavailable` on Me.
-- **Windows 2000.** Install the driver on the native device stack, then
-  run `HOSTCTL wdm120 adopt usbvideo` from the kit's `HOST` folder before
-  loading the driver. Substitute the installed service name if it
-  differs. The command selects `WKW120A.SYS` for the camera's KS and
-  USBD imports. Open its native capture link with `AVSTEST /path LINK`.
+  basename at the registry path NTKERN passes to the driver. The staged
+  private path outside the qualification build accepts kernel buffers
+  only. Detaching the camera can fault. Windows 98 First Edition camera
+  setup is also a qualification path. See the
+  [native supplement record](../testing/avstream-step-6.md#qualification-and-limits).
+- **Windows Me.** The qualification path uses the native camera devnode
+  and Me's native KS for `usbvideo.sys`, with the supplement for WDM gaps.
+  Detaching the camera can fault, and a pending read can complete
+  successfully with zero bytes when the issuing thread attempts to cancel
+  it. To open a native capture interface in the test client, use
+  `AVSTEST /native` or `AVSTEST /path LINK`.
+- **Windows 2000.** Select **Report WDM 1.20 (approximate)** in
+  `DESKTOP\SETUP.EXE` to place the supplement. Install the driver on the
+  native device stack, then run `HOSTCTL wdm120 adopt usbvideo` from the
+  kit's `HOST` folder before loading the driver. Substitute the installed
+  service name if it differs. The command selects `WKW120A.SYS` for the
+  camera's KS and USBD imports. Open its native capture link with
+  `AVSTEST /path LINK`.
   To restore the service's original loader, stop the driver and run
   `HOSTCTL wdm120 release usbvideo`.
 
@@ -111,9 +117,6 @@ Run it separately from `/lifecycle` and `/out`. See
 
 ## Compatibility limits
 
-- Hosted NT camera capture uses the RDC USB Windows controller driver
-  and hosted USB stack, with neither WINUSB nor USBNT installed.
-  See [design record 0050, section 3.5](../design/0050-avstream.md#35-usb-plug-and-play-and-power).
 - The host reference clock reports its actual tick resolution. State
   changes and scheduling can be coarser than on XP, including explicit
   processing attempts that run as queued work.
@@ -127,4 +130,5 @@ Run it separately from `/lifecycle` and `/out`. See
   with arbitrary XP minidrivers are outside the capture scope.
 
 [Design record 0050](../design/0050-avstream.md) describes the supported
-contracts and the guest qualification matrix.
+contracts. The [release 1 coverage list](../testing/untested-release-1.md)
+links to the guest readings and lists the remaining gaps.

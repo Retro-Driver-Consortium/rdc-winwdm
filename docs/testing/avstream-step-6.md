@@ -91,26 +91,47 @@ frame around `MmProbeAndLockPages` and `MmMapLockedPagesSpecifyCache`. The
 mapping uses `BugCheckOnFailure=FALSE`. The native event path catches the
 exception raised by an over-limit `KeReleaseSemaphore`. These contracts use
 the Windows 2000 DDK `ntddk.h` and `ntstatus.h` and the XP DDK streaming
-contracts cited in design record 0050. Capture on the private 98-family path
-currently accepts kernel buffers and refuses user buffers pending a reading
-of the `MDL_MAPPING_CAN_FAIL` mapping form from record 0041, section 4.7.
+contracts cited in design record 0050. The private 98-family path
+accepts kernel buffers only outside the qualification build. With
+`WK_AVS_QEMU_MAP98=1`, the qualification build uses the
+`MDL_MAPPING_CAN_FAIL` mapping form in [record 0041, section 4.7](../design/0041-wdm-120-supplement-names.md#47-single-names).
+The [Windows 98 Second Edition capture readings](avstream-native-rig.md#running-the-rig)
+exercised this path from user mode. A guest reading that forces the
+native mapping to fail is still owed. Record the NULL result and
+restoration of the caller's `MDL_MAPPING_CAN_FAIL` bit.
 
 The 98-family setup leaves all devnodes on their current loaders. For the
 qualification reading, a test INF must direct the chosen test devnode's
 `*NTKERN` loader to `WKW1209.SYS` and supply the original tester image's
 basename as `Parameters\WkW120Image` (REG_SZ) under the path NTKERN passes
-at entry. Confirm in a guest that NTKERN accepts the stub's
-`\SystemRoot\System32\Drivers\<name>` path for the target image installed
-under Windows 9x's `SYSTEM` directory, and that the stub can read
-`WkW120Image` from the registry path supplied at entry. Also confirm
-VXDLDR address lookup from DriverEntry, native AddDevice attachment, and
-release of the detector handles and the mapping after removal and unload.
-Use the probe's bind, DriverEntry and unload messages and record the
-actual device stack. Automatic adoption on 98 FE and SE remains open.
+at entry. The Second Edition rig exercised the stub on its test devnode and
+bound the private KS group. For routine adoption on 98 FE and SE, record
+the image path NTKERN accepts, the registry lookup at entry, VXDLDR
+resolution and the native AddDevice stack. Verify that the detector
+handles and image mapping are released after removal and unload.
+Windows 98 First Edition still owes a camera reading.
 
-These are host checks and file readings. Guest capture and native debug
-readings remain open for all four targets, including Me's native callback
-behavior, the 98-family probe and 2000's service adoption and rundown. The
-private provider inherits the queue, clock and allocator limits in design
-record 0050, section 7. A second video capture input awaits the first
-camera reading.
+## Native guest capture readings
+
+The [native rig record](avstream-native-rig.md) records these QEMU
+readings with XP `usbvideo.sys` and a simulated UVC 1.0 camera.
+
+- Windows 2000 RTM (`avs-9x-w2k-12`, single reading) used the adopted
+  service and complete private KS group. It passed eight changing
+  frames, the capture lifecycle and interface withdrawal after detach
+  with the pin closed. Adopted-service unload and mapping rundown
+  remain owed.
+- Windows 98 Second Edition (`avs-9x-98se-14`, single reading) used the
+  private KS group. It captured eight changing frames and passed
+  issuing-thread cancellation, STOP with a read pending, restart and
+  pending close. Detach and guest-side interface withdrawal remain open.
+- Windows Me (`avs-9x-me-14`, single reading) used native KS. It captured
+  eight changing frames. Issuing-thread cancellation failed, leaving
+  STOP with a pending read, restart and pending close unread in that
+  run. Detach and guest-side interface withdrawal remain open.
+
+The [release 1 untested list](untested-release-1.md#windows-98-me-and-2000)
+records the remaining task 5.5-R readings, including removal with a
+pending read and a second capture driver if available. The private
+provider inherits the queue, clock and allocator limits in design
+record 0050, section 7.
