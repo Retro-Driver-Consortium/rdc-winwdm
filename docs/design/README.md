@@ -23,7 +23,7 @@ A record carries no date, copies no code of another project, names no review too
 | [0001](0001-winwdm-as-found.md) | WINWDM as found | agreed | 0.2 |
 | [0002](0002-ndis-beside-the-system.md) | NDIS 5 miniports beside each system's NDIS | agreed (its decisions the maintainers') | 6.1, 6.8 |
 | [0003](0003-wdmhost-bus-drivers.md) | WDMHOST.SYS as the host of bus drivers on NT 3.1 to 4.0 | agreed | 4.4, 4.5, 4.6 |
-| [0004](0004-vmm-stage-2.md) | The VMM backend's second stage: WDM driver binaries on Windows 95 | agreed | 3.2 |
+| [0004](0004-vmm-stage-2.md) | The VMM backend's second stage: WDM driver binaries on Windows 95 | agreed, including the resident devloader amendment | 3.2 |
 | [0005](0005-wdm-110-surface.md) | The WDM 1.10 import surface on both backends | agreed | 1.4 |
 | [0006](0006-reported-levels.md) | The WDM and NDIS levels WINWDM reports, and an override of them | agreed; NT implementation and readings in section 12 | 1.6 |
 | [0007](0007-vmm-structured-exceptions.md) | Structured exceptions in hosted drivers on the VMM backend | sections 1 to 3 agreed; sections 4 and 4a carried on for the first release, proposed | 1.4 |
@@ -63,3 +63,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0051](0051-vmm-device-filters.md) | Windows 95 hosted WDM device filters | proposed | 3.3-R |
 | [0052](0052-dispatcher-zeroed-objects.md) | Dispatcher objects in zeroed memory | proposed | 3.3-R |
 | [0053](0053-gateway-stream-pins.md) | Stream pins through the Windows 95 gateway | agreed | 5.3-R |
+| [0054](0054-nt-wizard-add-remove-programs.md) | Add/Remove Programs entry for the NT wizard | proposed | 0.10-R |

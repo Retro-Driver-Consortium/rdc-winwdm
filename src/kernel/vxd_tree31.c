@@ -323,6 +323,8 @@ const WK_TREE WkTree31 = {
     queryRemoveSubTree,
     NULL,
     0,
+    NULL,
+    NULL,
 };
 
 /* --------------------------------------------- handing a node over */

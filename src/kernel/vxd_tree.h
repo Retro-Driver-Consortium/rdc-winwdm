@@ -40,6 +40,9 @@ typedef struct WK_TREE {
     /* Nonzero where the tree's registry holds device and class filter lists
      * (design record 0051): Windows 95's CONFIGMG. */
     unsigned char DeviceFilters;
+    /* Native CONFIGMG devloader dispatch (record 0004, section 3.11). */
+    unsigned long (WK_CDECL *GetVersion)(VOID);
+    WK_CONFIGRET (WK_CDECL *GetDriverRef)(WK_DEVNODE devnode, unsigned long *refData, unsigned long flags);
 } WK_TREE;
 
 /* CONFIGMG's, the tree of Windows 95 (vxd_cm95.c). */

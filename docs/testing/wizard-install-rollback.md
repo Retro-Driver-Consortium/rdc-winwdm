@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Roadmap task 7.4, the `src/gui` wizards' optional NDIS component: the failure paths of Setup's install and of its rollback, and the uninstaller's handling of the NDIS host, read by `src/qa/install_rollback_test.c` on the build host. Sections 2 to 4 were run first, when the component copied three images into the kit's `NDIS` folder; section 6 is the run after it was changed to place each file where its loader looks (design record 0031, section 3.5; questions 294, 295 and 298), and supersedes the case counts before it. It is a host test of the source, not a run of the wizards: nothing was linked into a wizard, installed or run in a guest (section 5).
+Roadmap task 7.4, the `src/gui` wizards' optional NDIS component: the failure paths of Setup's install and of its rollback, and the uninstaller's handling of the NDIS host, read by `src/qa/install_rollback_test.c` on the build host. Sections 2 to 4 were run first, when the component copied three images into the kit's `NDIS` folder; section 6 is the run after it was changed to place each file where its loader looks (design record 0031, section 3.5; questions 294, 295 and 298), and supersedes the case counts before it. Section 7 covers the NT wizard's Add/Remove Programs entry (task 0.10-R, design record 0054). The host tests exercise the source. Section 5 lists the limits of the earlier reading.
 
 ## 1. What it ran on
 
@@ -82,3 +82,25 @@ Eight altered copies of `install.c`, each compiled with the `WK_NDIS` Win32 test
 | the rollback goes on after the host's removal fails (the early return dropped) | rollback, host in use |
 
 Single runs, host only: nothing was installed or uninstalled in a guest, and section 5's limits stand; the fake disk also has no `DRIVERS` folder of a system's own, no read-only system folder, and no move across volumes.
+
+## 7. Add/Remove Programs on NT 4.0 and later (task 0.10-R, design record 0054)
+
+The four configurations of the install rollback host test were built with
+the Makefile's flags under WSL. The rebuilt tests passed 7 cases for Win16
+and 10, 22 and 32 for Win32 plain, with NDIS and with NDIS and WPA,
+respectively. In each Win32 configuration, the fake registry recorded no
+Add/Remove Programs calls on NT 3.51 or with a
+Windows 95 version value. On NT 4.0 it recorded two terminated strings,
+including the quoted uninstaller path under a Windows directory with a
+space, and deletion on uninstall. A later NT version also registered
+the entry, and an absent key did not prevent uninstall. An injected failure opening the key or writing either
+value rolled back the kit. Failed key deletion retained the kit for
+uninstall and the retry succeeded. An altered copy with the NT-family
+check removed failed the Windows 95 assertion.
+
+The plain NT kit built through `build_msvc.py` with MSVC 6.0 and Open
+Watcom 2. The import check passed for all ten kit files and the three
+probes. For the plain Setup and Uninstall executables, the check used
+copies of their package lists with the four WPA-only imports removed:
+`RegEnumKeyExA`, `RegOpenKeyExA`, `GetExitCodeProcess` and
+`WaitForSingleObject`. The NT 4.0 emulator readings are pending.
