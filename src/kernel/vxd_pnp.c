@@ -1237,7 +1237,8 @@ static VOID relations(WK_NODE *node)
     }
     if (!shutdownBegun && changed && node->Devnode) {
         if (removed && WkTree->CallAtAppyTime) oweNativeEnum(node);
-        else reenumerateNode(node);
+        else if (!WkTree->CallAtAppyTime || !node->NativeEnumAttempts ||
+            !nativeDescendantOwed(node)) reenumerateNode(node);
     }
 }
 
@@ -2074,6 +2075,10 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
         status = runSync(REQUEST_QUERY, node, subFunction == WK_CONFIG_TEST_CAN_REMOVE ? QUERY_REMOVE : QUERY_STOP);
         return NT_SUCCESS(status) ? WK_CR_SUCCESS : WK_CR_REMOVE_VETOED;
     case WK_CONFIG_PREREMOVE: case WK_CONFIG_PREREMOVE2:
+        plog("%s: CONFIGMG preremove %lu subfunction %lu", node->DeviceId, function, subFunction);
+        /* Keep hosted stacks started so the shutdown pass can reach them. */
+        if (subFunction == WK_CONFIG_REMOVE_SHUTDOWN || subFunction == WK_CONFIG_REMOVE_REBOOT)
+            return WK_CR_SUCCESS;
         status = runSync(REQUEST_PREREMOVE, node, 0);
         return NT_SUCCESS(status) ? WK_CR_SUCCESS : WK_CR_REMOVE_VETOED;
     case WK_CONFIG_TEST_FAILED:

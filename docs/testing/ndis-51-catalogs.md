@@ -21,7 +21,7 @@ The 2000 `HAL.DLL` is the uniprocessor HAL of `HAL.DL_`; the media carry six oth
 ## 2. How each list was read
 
 - **Windows 2000:** the named exports of each file's PE export directory, by a reader written for this reading and not tracked, of the form of `src/qa/check_nt_imports.py`'s `exports`. A forwarded export is listed by its name; `NDIS.SYS` has six (`NdisCompareAnsiString`, `NdisCompareUnicodeString`, `NdisEqualString`, `NdisInitAnsiString`, `NdisInitUnicodeString`, `NdisInterlockedAddLargeInterger`, to `NTOSKRNL`). Exports by ordinal only are not listed.
-- **Windows 98 and Me string runs (`ndis.exp` and `ntkern.exp`).** `NDIS.VXD` and `NTKERN.VXD` are LE VxDs and have no PE export directory. Each file holds one run of names separated by NUL bytes; the list is that run, as record 0030 read Windows 95's (its section 3.7). `NDIS.VXD`'s run starts at `NdisAcquireSpinLock` (file offsets 246BCh, 26508h and 24418h on first edition, second edition and Me); four names of TCP/IP's registration that end the run on 98 (`IPAddInterface`, `IPDelInterface`, `IPRegisterARP`, `IPDeregisterARP`) are left out. `NTKERN.VXD`'s run, from `DbgBreakPoint` to `IoUnregisterPlugPlayNotification`, holds `ntoskrnl.exe` and `hal.dll` names and C run-time helpers together and is followed by the strings `ntoskrnl.exe`, `hal.dll` and `ntpnp.sys`; the four names prefixed `WMIDRV.` (the same names unprefixed are kept) and the module name `VPRINTF.VXD` are left out. A name in a run shows that the table holds it, not that the system's loader answers it; the order and the ordinals of the tables were not decoded.
+- **Windows 98 and Me string runs (`ndis.exp` and `ntkern.exp`).** `NDIS.VXD` and `NTKERN.VXD` are LE VxDs and have no PE export directory. Each file holds one run of names separated by NUL bytes; the list is that run, as record 0030 read Windows 95's (its section 3.7). `NDIS.VXD`'s run starts at `NdisAcquireSpinLock` (file offsets 246BCh, 26508h and 24418h on first edition, second edition and Me); four names of TCP/IP's registration that end the run on 98 (`IPAddInterface`, `IPDelInterface`, `IPRegisterARP`, `IPDeregisterARP`) are left out. `NTKERN.VXD`'s run, from `DbgBreakPoint` to `IoUnregisterPlugPlayNotification`, holds `ntoskrnl.exe` and `hal.dll` names and C run-time helpers together and is followed by the strings `ntoskrnl.exe`, `hal.dll` and `ntpnp.sys`; the four names prefixed `WMIDRV.` (the same names unprefixed are kept) and the module name `VPRINTF.VXD` are left out. A name in a run shows that the table holds it, not that the system's loader answers it; the string-run reading did not decode table order or ordinals. Section 5 records the later decoding of the Windows 98 Second Edition and Me NDIS registration arrays.
 - **Windows 98 and Me module catalogs (`ntoskrnl.exp` and `hal.exp`).** These lists are projections of `docs/gap-analysis/wdm9x.csv` in rdc-usb-windows at commit `2a11a8e14abe78f5cc057148170753436e867d18`, Git blob `36904c256dd1d50307f95aa684bbff4fbd6f777f` (design record 0041, section 2). The import check uses these catalogs in preference to the inferred `ntkern.exp` list.
 - **The VxD loader's calls:** each `NDIS.VXD` and `NTKERN.VXD` was scanned for `int 20h` followed by a dword of device 0027h, the VxD loader, the service taken by the order of the Windows 98 DDK's `inc/win98/VXDLDR.H` (design record 0044, section 2). The scan reads bytes; it does not read the images' fixups as `scripts/check-imports.py` does, and is single.
 
@@ -49,4 +49,46 @@ Second edition's `NDIS.VXD` adds 16 names to first edition's and drops none: the
 
 ## 4. Not read
 
-No list was read on a running system; whether the systems answer each name is not read. The 2000 HALs other than the uniprocessor one, exports by ordinal only, and the meaning of each table's order are not read.
+These catalog readings used files on the build host. Whether each name resolves on a running system remains open, as do the other Windows 2000 HALs, exports by ordinal only, and the meaning of each table's order.
+
+## 5. Windows 98 Second Edition and Me registration arrays
+
+A build-host reading of the two `NDIS.VXD` files in section 1 confirmed
+their SHA-256s and decoded the name arrays referenced by the call sites
+that pass `NDIS.SYS`. The direct-call scan in `vxd_export_tables.py tables`
+prints no row for these two images. Use its `le_modules` and `LE` readers
+instead, which apply the internal LE pointer fixups. The locations below
+are object-relative hexadecimal offsets. The module operand is the
+fixup on the immediate pointer to `NDIS.SYS` in the call's argument
+sequence. The same sequence gives the arrays, the two equal counts and
+ordinal base 1.
+
+| System | Module operand (object:offset) | Array object | Name pointers | Ordinal indices | Address pointers | Count |
+|---|---|---|---|---|---|---|
+| Windows 98 Second Edition | 7:035D | 6 | 1A40 | 1814 | 1EA4 | 277 |
+| Windows Me | 6:03CA | 5 | 1B98 | 1978 | 1FD8 | 272 |
+
+For array object `k`, use `base = k * image.BASE`. For each index `i`
+from 0 through count minus 1, read the name with
+`image.cstr(image.dword(base + name_offset + 4*i))`. Both pointer arrays
+have a fixup at each index. The little-endian 16-bit indices in each
+ordinal array cover 0 through count minus 1. Sorting each name array
+produced an exact match for that system's tracked `ndis.exp`. This
+confirms the names from section 2 without using the string-run heuristic.
+
+Neither table contains any of the 22 additions in
+[the NDIS 5.1 inventory](wdm-120-ndis51-gap.md#5-ndis-51). Under
+design record 0044, section 3.2, the layer supplies these 17:
+`NdisAllocateFromBlockPool`, `NdisCancelSendPackets`,
+`NdisCopyFromPacketToPacketSafe`, `NdisCreateBlockPool`,
+`NdisDestroyBlockPool`, `NdisFreeToBlockPool`,
+`NdisGeneratePartialCancelId`, `NdisGetFirstBufferFromPacketSafe`,
+`NdisGetPacketCancelId`, `NdisGetRoutineAddress`,
+`NdisGetSharedDataAlignment`, `NdisGetVersion`,
+`NdisIMGetCurrentPacketStack`, `NdisIMNotifyPnPEvent`,
+`NdisQueryPendingIOCount`, `NdisSetPacketCancelId` and
+`NdisSetPacketStatus`. The five withheld names are
+`NdisDeregisterTdiCallBack`, `NdisGetPoolFromPacket`,
+`NdisMGetDmaAlignment`, `NdisPacketSize` and `NdisSetTimerEx`.
+`NdisQueryBufferSafe` is in Me's table. Both contain `NdisQueryBuffer`
+and `NdisMRegisterMiniport`; registration remains with the system.

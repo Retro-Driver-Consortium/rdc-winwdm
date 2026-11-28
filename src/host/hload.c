@@ -2,10 +2,13 @@
  * cannot link (NT 3.1 rejects 32-byte section alignment; NT 3.1 - 4.0 lack
  * many WDM imports). The image is mapped into non-paged pool, relocated and
  * linked against the loaded system modules and the host's export tables. */
+#ifndef WH_LINK_HOST_TEST
 #include "host.h"
+#endif
 #include "hmodules.h"
 #include "htree.h"
 #include "hpure.h"
+#ifndef WH_LINK_HOST_TEST
 #include "../include/wkvercap.h"
 #include "../include/wk_boot.h"
 
@@ -850,6 +853,7 @@ static NTSTATUS loadDependency(const char *dll, PCUNICODE_STRING from, BOOLEAN d
     linkNotes = notes;
     return status;
 }
+#endif
 
 /* Each name of an import descriptor whose module gives none, logged as the
  * linker logs a name not found, so that a missing dependency's names are
@@ -898,7 +902,10 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
         PULONG iat = (PULONG)(base + d->FirstThunk);
         WH_MODULE *target = NULL;
         BOOLEAN fileFirst = WhDepFileFirst(dll) && WhHookedModule(dll) == NULL;
-        BOOLEAN virtualModule = !WhStrICmp(dll, "portcls.sys") || !WhStrICmp(dll, "ks.sys") ||
+        /* Hosted NT takes KS from WDMHOST alone (records 0024 and 0050).
+         * A loaded KS image cannot supply a deferred AVStream routine. */
+        BOOLEAN ksModule = !WhStrICmp(dll, "ks.sys");
+        BOOLEAN virtualModule = !WhStrICmp(dll, "portcls.sys") || ksModule ||
                                 !WhStrICmp(dll, "ntoskrnl.exe") || !WhStrICmp(dll, "hal.dll") ||
                                 WhHookedModule(dll) != NULL;
         BOOLEAN seh3;
@@ -977,6 +984,7 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
     return missing ? STATUS_PROCEDURE_NOT_FOUND : STATUS_SUCCESS;
 }
 
+#ifndef WH_LINK_HOST_TEST
 static NTSTATUS loadImage(PCUNICODE_STRING path, const char *name, WH_MODULE **out,
     BOOLEAN fresh)
 {
@@ -1080,3 +1088,4 @@ PVOID WhNdisLookup(const char *name)
     }
     return host ? WhModuleExport(host, name, 0, FALSE) : NULL;
 }
+#endif

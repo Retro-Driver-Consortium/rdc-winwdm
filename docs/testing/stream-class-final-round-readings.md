@@ -1,0 +1,229 @@
+# Stream class final-round guest readings
+
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+Each run below is a single QEMU emulator reading for roadmap task 5.3-R
+and [design record 0033](../design/0033-stream-class-library.md), section 8,
+steps 5 to 7. The first final-round runs used overlays of the rig's
+Windows NT 4.0, Windows NT 3.51 and Windows 95 OSR2 bases. The NT harness resolves
+`qemu-system-i386` on the local rig's PATH, and the OSR2 wrapper specifies
+the same executable. Its `--version` reports QEMU 11.1.0, commit
+`e470268ff4`. The OSR2 base has SHA-256
+`61da28e6123dafedb79430a635afa5fd291c366306f51c5e0552beb2aea74d50`.
+
+## Build and staging
+
+The final-round NT and Windows 95 rig manifests (`PACKAGE-RC.txt`) name
+rdc-winwdm commit `566ea05bf13b5ae064741acdfa4201ee6f555a08` for the
+unsigned release candidate. The build used MSVC 6.0 for the drivers and
+Open Watcom 2 for the Win32 programs. The NT wrapper staged
+`WDMHOST.SYS`, `HOSTCTL.EXE`, `STREAM.SYS`, `WKSTRM.INF`, the selected
+minidriver and `STRMTEST.EXE` together on a floppy. The hashes below are
+from the wrapper and the extracted floppy files for the NT runs, and
+from `result.json` for the Windows 95 run.
+
+| File | SHA-256 | Rig |
+|---|---|---|
+| `WDMHOST.SYS` | `ebf3af98619e0fda8240c4e3402f40745b58a69596c3b5e9533b4b067978d6e1` | NT |
+| `HOSTCTL.EXE` | `a57000256a69cee6360ec794e3e5bcc0673622c5157fe3b80ff11f4f492e9bbb` | NT |
+| `STREAM.SYS` | `8a600f9e8d3bb44c706342a12e2b138725c84734d0825b294ac1e484bf1cedd8` | NT and OSR2 |
+| `WKSTRM.SYS` | `08de2d8c5436ddcaecfc5eebd3583fae8e52c624c32f3bff8621141eb6d81d2d` | NT and OSR2 |
+| `WKSTRMU.SYS` | `b274bd11293bb505b26a95a79eded7a8858263cadcd4092973010dff09c30387` | NT |
+| `WKSTRM.INF` | `f98e27c817712fca7553b653a308a3757e9eac8f96a01959e563df1328bfe86c` | NT |
+| `STRMTEST.EXE` | `87f6633557bec372f320215956c64a0c9359a8b4a1463ac9384f92eb93079ad7` | NT |
+| `WINWDM.386` | `d40067fae52a3408db1605d26972a639ff356e75bc5fb7972ebd4c79537ed7d3` | OSR2 |
+| `WKSTRMC.SYS` | `c5c752a7f46366290a0d1ccf6d0db7e214092c923389f71c2a971872792673e2` | OSR2 |
+| `GATETEST.EXE` | `912df3f6300a449c640935959cc931881355811f0b5b69d8a3e3c92dfdc44571` | OSR2 |
+
+## Windows NT 4.0 and Windows NT 3.51
+
+On each OS the wrapper ran each minidriver on QEMU's PCI `edu` device
+(1234:11E8, slot 6). `WKSTRM.SYS` uses class synchronization and
+`WKSTRMU.SYS` turns it off. The NT 3.51 rig selected a Pentium with APIC
+for these legs because QEMU's `edu` requires MSI support in the machine.
+All four queue jobs exited 0. The client output is in `A.TXT` or `B.TXT`
+from the floppy. The last two columns give the minidriver's uninitialize
+counts from `AEJECT.TXT` or `BEJECT.TXT` and `debugcon.log`.
+
+| System | Queue ID | Client output | Checks | Failed | Ticks | Frames |
+|---|---|---|---:|---:|---:|---:|
+| NT 4.0 | `final.final.frigs.ww-nt40-strm` | `A.TXT` | 59 | 0 | 494 | 41 |
+| NT 4.0 | `final.final.frigs.ww-nt40-strmu` | `B.TXT` | 59 | 0 | 494 | 41 |
+| NT 3.51 | `final.final.frigs.ww-nt351-strm` | `A.TXT` | 57 | 0 | 660 | 43 |
+| NT 3.51 | `final.final.frigs.ww-nt351-strmu` | `B.TXT` | 57 | 0 | 641 | 44 |
+
+In all four readings the driver started, `Low` ran at IRQL 0 and
+`LowToHigh` at IRQL 2, and `SRB_INITIALIZE_DEVICE` completed. The
+client opened the capture filter via its WDMIF link, read its pin
+properties and intersections, and exercised pin creation, state
+changes and patterned reads with unaligned headers and frames,
+including sentinel checks and reads with two headers. It read after
+closing the filter handle before the pin's, and checked stop and pin
+close with held reads. NT 3.51 covered the older MDL mapping path and
+cancel on thread exit. It reported that `CancelIo` was unavailable.
+The two additional NT 4.0 checks were a read held while paused and
+its cancellation by `CancelIo`.
+
+For each reading, both client threads made 100 bad-buffer reads.
+Every read returned the Win32 `ERROR_INVALID_USER_BUFFER` for
+`STATUS_INVALID_USER_BUFFER`, and a valid read succeeded afterwards.
+The test cycles through decommitted, reserved-only, read-only and
+kernel-range frame addresses, and a decommitted header array. The
+debug console showed that `STREAM.SYS` linked `MmProbeAndLockPages` to
+the host's routine and logged failed probes with
+`did not lock (c0000005); returned not locked` (160 such entries in
+each final-round debug console). On NT 4.0 this reads
+the locking path sought by `streamb-nt40-badbuf` through STRMTEST's
+two client threads. The [NT 4.0 follow-up](#windows-nt-40) provides the
+trace of overlap in the host routine's failure path.
+
+After the client closed its handles, `HOSTCTL eject 0` reported
+`eject 0: status 00000000`. Each log has query remove and remove
+returning zero, and zero overlaps, IRQL faults, MDL faults and data
+faults in the uninitialize counts. The session logs reached shutdown.
+These ejects read removal after client close.
+
+The earlier rig readings below used the batch build at rdc-winwdm
+`da9f749b545c6363125595f134360a7fbc42cbaa` (source under `src` equal to
+`5dc2edda29453fe72e9c71f22b06a3fe9069e1b9`, per its `PACKAGE.txt`).
+`STREAM.SYS` and both minidriver hashes match the table above.
+Their `WDMHOST.SYS` was
+`9b57e35531f29ffe9ee655b113672746a873f87b8269ce22cc493fe47fb616b6`
+and `STRMTEST.EXE` was
+`bcfd711063c2ac1a4fcc9a7cc39069eabe431c43908c6298daa3ac206125d102`.
+Each was a single emulator reading. The floppy and debug console give
+these counts, with both bad-buffer threads passing and eject status zero.
+
+| Rig ID | Checks | Failed | Ticks | Frames |
+|---|---:|---:|---:|---:|
+| `frigs-ww-nt40-strm-sd2` | 59 | 0 | 496 | 41 |
+| `frigs-ww-nt40-strmu-sd1` | 59 | 0 | 497 | 41 |
+| `frigs-ww-nt351-strm-sd4` | 57 | 0 | 632 | 44 |
+
+## Windows 95 OSR2
+
+`final.final.frigs.osr2-strm95` exited 0 with all 14 rig checks passing
+(`result.json`). The rig put `STREAM.SYS` beside `WINWDM.386`.
+Stage 2 started `WKSTRM.SYS` on `edu` with all 15 imports resolved,
+loaded the library and called its `DllInitialize` successfully.
+`run-debugcon.log` shows the SRB sequence, the `Low` and `LowToHigh`
+routines at IRQL 0 and 2, successful `SRB_INITIALIZE_DEVICE`, and the
+running timer.
+
+`WKSTRMC.SYS` started on QEMU's `pci-testdev` (1B36:0005, slot 7).
+It found the capture interface, opened the filter with
+`IoGetDeviceObjectPointer`, and logged `WKSTRMC: 12 checks, 0 failed`.
+Its checks included pin properties, data ranges, format intersections
+(match, size query and no match), and topology categories. Removing
+`edu` through the gateway returned `remove: done, CONFIGRET 0` in
+`run-serial.log`, and the node disappeared. The minidriver reported
+21 ticks, 0 frames, and zero overlaps, IRQL faults, MDL faults and
+data faults at uninitialize.
+
+The Windows 95 client covers the filter and its advertised pins. Pin
+creation, states, frame reads and cancellation on Windows 95 remain
+outside this reading, as described in record 0033, section 8, step 6.
+
+## Follow-up for probe overlap and installer placement
+
+Each follow-up below is a single QEMU emulator reading. The first NT 4.0
+and OSR2 follow-ups used rdc-winwdm commit
+`30d84c07949ae6c02ae7565b2c0f3ae0624b00a2`. The OSR2 retry used the
+same installer, client and library images with the restart change from
+commit `c0a50900e564943c0f8ce2ff8540ec6504b98ff0`. Both guests ran the
+Explorer installer silently. Their `result.json` files give these hashes.
+
+| File | SHA-256 |
+|---|---|
+| `SETUP.EXE` | `533a17982c9725946af0153417ca9a7b2f7e6f20a2f16075dde3b5d564ddc188` |
+| `STRMTEST.EXE` | `3df75a96d3b9bdabc25c7b810df64fcefc0edaa048311ff93077fb3174c23a80` |
+| `STREAM.REF` (built `STREAM.SYS`) | `8a600f9e8d3bb44c706342a12e2b138725c84734d0825b294ac1e484bf1cedd8` |
+
+### Windows NT 4.0
+
+`avs-53r-nt40-1` exited 0 with all ten rig checks passing. Its base
+SHA-256 was
+`433b8135de12e9e717a23c75768c57a5adb09ab1049972fc24070d7cd7196010`.
+The run used `WKSTRM.SYS` on `edu` and the host build with the
+stream locking trace enabled. `debugcon.log` showed the host's locking
+routine returning from failed probes with two distinct client threads
+in its failure path at once.
+
+```text
+host: stream.sys: 2 concurrent failed probes, threads 80538ac0 and 80521020
+```
+
+`A.TXT` recorded all 100 bad-buffer reads refused on each thread, a
+successful read after them, and a passing client run.
+
+```text
+PASS thread 1: 100 reads with bad buffers: 0 not refused ERROR_INVALID_USER_BUFFER (first: kind 0, error 0)
+PASS thread 0: 100 reads with bad buffers: 0 not refused ERROR_INVALID_USER_BUFFER (first: kind 0, error 0)
+PASS a read after the bad buffers: status 00000000, 48 bytes, frame 0
+STRMTEST: 59 checks, 0 failed
+```
+
+`STAGE.TXT` showed both byte comparisons against `STREAM.REF` passing.
+The batch checked that the drivers-folder file was absent after the
+installer ran and before `HOSTCTL install`. The client closed before
+the test device was ejected successfully.
+
+```text
+PASS Explorer installer placed WINWDM\HOST\STREAM.SYS
+PASS HOSTCTL placed System32\Drivers\STREAM.SYS
+```
+
+### Windows 95 OSR2
+
+`avs-53r-osr2-1` verified the installed library against `STREAM.REF`
+once with `STRMTEST.EXE /installed`. `install-serial.log` reported
+`PASS Explorer installer placed STREAM.SYS beside WINWDM.386` and
+`##INSTALLDONE##`.
+
+`install-final.png` showed the shutdown confirmation for the DOS box.
+The rig stopped the guest while the dialog was open. `run-final.png`
+showed Windows waiting at the ScanDisk prompt after the unclean stop.
+The run boot timed out after 360 seconds and the job exited 2 with empty
+run serial and debug logs.
+
+`avs-53r-osr2-2` exited 0 with all 16 rig checks passing on the same
+OSR2 base. The install batch checked that `STREAM.SYS` and `WINWDM.386`
+were absent before setup. `STRMTEST.EXE /installed` reported PASS once
+after comparing the installed library byte for byte with `STREAM.REF`.
+The install boot then waited for the guest's restart before the rig
+booted the same disk with the test PCI devices attached.
+
+| Log | Evidence |
+|---|---|
+| `install-serial.log` | `PASS Explorer installer placed STREAM.SYS beside WINWDM.386` followed by `##INSTALLDONE##` |
+| `host.log` | `install boot: guest completed its restart` |
+| `run-debugcon.log` | `WINWDM: stage 2 started` and `WINWDM loader: library STREAM.SYS loaded, DllInitialize succeeded` |
+| `run-debugcon.log` | `WKSTRM: Low routine at IRQL 0`, `WKSTRM: LowToHigh routine at IRQL 2` and `WKSTRM: SRB_INITIALIZE_DEVICE completed` |
+| `run-debugcon.log` | `WKSTRMC: 12 checks, 0 failed` |
+| `run-serial.log` | `remove: done, CONFIGRET 0` followed by a node list with only the kernel client and `##GATEDONE##` |
+
+The stage 2 boot loaded the installer-placed library and resolved all
+15 `WKSTRM.SYS` imports. `WKSTRMC.SYS` opened the capture filter and
+checked its pin properties and format intersections. At removal the
+minidriver reported 20 ticks, 0 frames and zero overlaps, IRQL faults,
+MDL faults and data faults.
+
+## Packaging and other coverage limits
+
+The first four NT runs used floppy files and the `INST.TXT` logs show
+`HOSTCTL install` placing `STREAM.SYS` in `System32\Drivers`. The
+follow-up on NT 4.0 exercised the Explorer installer's `HOST` staging
+and the missing-file placement from that folder. Preservation of an
+existing copy and loading it afterwards remain unread on NT 4.0 and
+3.51. Task 5.3-R remains open for that step 7 check. The NT 3.51 runs
+used floppy-staged kit files. The
+[installation instructions](../using/install.md#install) list the
+Program Manager installer for NT 3.51 and the Explorer installer for
+NT 4.0. The OSR2 retry verified Explorer installer placement and stage
+2 use of that copy. Task 5.3, step 7 records the package and installer
+host checks.
+
+Removal with outstanding reads remains unread on all three guests.
+Windows 95 pin creation, state changes, frame reads, cancellation and
+pin close await the gateway change described in step 6. The separate
+NT 4.0 reading of `uvcm2.sys` with the simulated camera remains owed.

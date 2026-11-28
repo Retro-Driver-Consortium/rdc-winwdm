@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; maintainers: "Yes, covers rdc-winwdm (Recommended)", roadmap question 11), with independent review advising agreement, including the hosted PortCls service notification amendment recorded in section 6. Questions 552 and 553 are decided under the maintainers' standing instruction on the drafting agent's advice.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; maintainers: "Yes, covers rdc-winwdm (Recommended)", roadmap question 11), with independent review advising agreement, including the hosted PortCls service notification and hosted NT surprise removal amendments recorded in section 6. Questions 552 and 553 are decided under the maintainers' standing instruction on the drafting agent's advice.
 
 ## 1. Scope and sources
 
@@ -12,7 +12,7 @@ Sources read are rdc-winwdm at `22b9875` (`src/mmdrv/wdmwave.c`, `src/qa/hostctl
 
 Windows 95 sources read for this amendment include the [Programmer's Guide to Microsoft Windows 95](https://www.bitsavers.org/pdf/microsoft/windows_95/Programmers_Guide_to_Microsoft_Windows_95_1995.pdf), article 1, pages 6-7, the DDK's [module-definition file](https://techshelps.github.io/MSDN/WIN95DDK/HTML/S2AE1.HTM), [INF install sections](https://techshelps.github.io/MSDN/WIN95DDK/HTML/S23C6.HTM) and [software device installation](https://techshelps.github.io/MSDN/WIN95DDK/HTML/S2AD0.HTM), and Microsoft KB Q180578. The DDK 4.00 disc archive and SHA-256 are in `docs/legal-provenance.md`, "NDIS". Member hashes are in `docs/references/README.md`, "NDIS". The [Windows 95 reading](../testing/winmm95.md) identifies the Win16 ABI, INF and VMM files and records their hashes. The [Windows 3.0 DDK Virtual Device Adaptation Guide](https://www.pcjs.org/documents/books/mspl13/win/w3ddkvxd/), sections 19.3 and 19.6.3, documents the selector and page services used to specify the proposed validation.
 
-The NT MIDI part is implemented. Its build and host checks are recorded in [Hosted NT WinMM MIDI host checks](../testing/hosted-nt-midi.md). The Windows 95 part is implemented with guest enablement gated as described below. Its build and host checks are recorded in the [Windows 95 reading](../testing/winmm95.md). The NT 3.1 MIDI slot behavior, the Windows 95 static WDMKIT binding and legacy registration, Win16 callback context and client-exit cleanup, and the end-to-end hosted wave and MIDI paths remain unread in guests.
+The NT MIDI part is implemented. Its build and host checks are recorded in [Hosted NT WinMM wave and MIDI checks](../testing/hosted-nt-midi.md). The Windows 95 part is implemented with guest enablement gated as described below. Its build and host checks are recorded in the [Windows 95 reading](../testing/winmm95.md). The NT 3.51 and NT 4.0 QEMU xHCI duplex readings are recorded in the NT testing record. The NT 3.1 MIDI slot behavior, NT 3.50, native MIDI hardware coexistence, and the Windows 95 guest readings remain owed.
 
 ### What stays
 
@@ -39,6 +39,40 @@ A stream owns its pin, filter, worker, events, outstanding I/O and buffer queue.
 - Output short messages use the low-order packed bytes and the encoded MIDI message length. Long messages queue the prepared MIDIHDR and consume its concatenated bytes in order, using bounded KS writes. Clear INQUEUE, set DONE and issue exactly one MOM_DONE after the last fragment retires or reset returns the header. For `MODM_RESET`, suspend submissions, cancel and retire in-flight writes, and return every queued long header exactly once. Track sounding notes by channel and note from dispatched messages, including notes possibly delivered by a canceled write. On a live pin send a Note Off for each tracked sounding note and damper/sustain off (CC 0x40, value zero) on each of the 16 channels. RESET never inserts EOX. Clear the note and packet state and resume immediate output on a live pin. The hosted port discards the partial-event cursor when a canceled write retires. The reset message contract is described in Microsoft's [MODM_RESET](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/modm-reset).
 - Input decodes channel and system messages, running status and interleaved real-time bytes. Return complete packed messages as MIM_DATA and report malformed messages through MIM_ERROR. Copy SysEx bytes across queued MIDIHDRs and return a full buffer or a completed SysEx through MIM_LONGDATA. An interrupted SysEx returns its partial buffer through MIM_LONGERROR. With no queued buffer, discard the remainder of that SysEx until it ends. STOP returns a partially filled input buffer and retains unused headers. RESET also returns unused headers.
 - PREPARE and UNPREPARE follow WinMM's default handling where the driver returns `MMSYSERR_NOTSUPPORTED`. `MODM_OPEN` with `MIDI_IO_COOKED` returns `MMSYSERR_NOTSUPPORTED` before allocation or callback. `MODM_STOP`, `MODM_PAUSE`, `MODM_RESTART`, `MODM_STRMDATA` and `MODM_PROPERTIES` return `MMSYSERR_NOTSUPPORTED` without changing the immediate-output queue or stream state. `MODM_GETPOS` also returns `MMSYSERR_NOTSUPPORTED` and leaves the caller's `MMTIME` untouched because the immediate-output path has no playback cursor. KS write retirement counts transport bytes and does not provide the stream position requested by this message. Microsoft documents the public stream query as [midiStreamPosition](https://learn.microsoft.com/en-us/windows/win32/multimedia/midi-streams). DirectMusic, volume and patch caching are outside the chosen MIDI port interface.
+
+### Hosted NT surprise removal
+
+**Amendment status: agreed under the maintainers' blanket decision, with independent review advising agreement (section 6).**
+
+On NT 4.0 under QEMU, removing a hosted USB audio function with wave and
+MIDI handles open left the KS aliases enabled and the WinMM clients waiting
+while WDMHOST deferred final removal. The upstream USB audio driver
+rdcuaud handles surprise removal itself and defers forwarding it to
+PortCls so its open handles can still close.
+
+After sending surprise removal, WDMHOST marks the hosted PortCls adapter
+removed, disables the node's hosted interface aliases through the normal
+interface-state path and drains the open pins. Pin queue admission and
+retirement are synchronized under the pin lock so an in-flight submission
+either drains with the queue or completes with STATUS_DEVICE_REMOVED.
+New creates and control requests fail with that status. Cleanup and close
+continue to release their objects and WDMHOST sends final removal after
+the last handle closes. This amendment applies to the NT host.
+
+WDMWAVE signals removal through errors and buffer completions. A failed
+MIDI stream request retires pending I/O and returns queued headers once.
+MIDI reset can return MMSYSERR_NOTENABLED, and the handle can still close.
+Wave reset returns MMSYSERR_NOERROR. When a wave stream sees a failed
+request, it retires pending I/O and returns queued headers. An idle
+render stream has no request pending and can encounter the failure on a
+later submission. Opening an in-range stale wave or MIDI ID returns
+MMSYSERR_NOTENABLED.
+
+Exercise queue admission and retirement on both sides of the removal
+transition, including a pending capture request and a partial MIDI write.
+Repeat the open-handle removal and replug reading on NT 3.51 and NT 4.0.
+Check that queued headers return once, that close runs even after MIDI
+reset returns MMSYSERR_NOTENABLED, and that an open on the stale ID fails.
 
 ### Hosted PortCls service notifications
 
@@ -207,9 +241,9 @@ own zeroed audio removal state.
 ## 4. Verification and order
 
 1. Implement NT discovery, KS packets, WinMM dispatch and HOSTCTL registration. Host tests cover mixed and malformed ranges, aliases and nonstandard references, names, counts, bad device IDs and size-limited W caps, short lengths, split capture, running status, timestamps and real-time bytes inside SysEx. Use a fake transport for long-output fragmentation and exactly-once completion, busy and successful output/input close, reset with queued and in-flight headers, Note Off and damper-off output with no EOX, removal, cooked-open rejection and the return values and lack of side effects for STOP, PAUSE, RESTART and GETPOS. Test Drivers32 logic against a fake profile store for an occupied primary slot, failed writes, repeated install, restoration, and independent wave/MIDI removal. Exercise MIDI-only demand start, a stale or replaced pin followed by a live ID, shared DriverProc lifetime with two slots, and desktop rollback preserving preexisting registrations and uninstall ordering with restoration failures. Build the W32 group and run export, import, host, text and list checks.
-2. In QEMU on NT 3.1 test primary and numbered MIDI slots with a native MIDI device, observe which slots WinMM enumerates and verify restoration before enabling a primary-slot takeover. Read NT 3.1, 3.50, 3.51 and 4.0 with hosted filters for slot coexistence, separate removal while the other slot is in use, port names, short in/out, long SysEx both ways, start-relative timestamps, reset with work in flight, and removal/replug. Run wave playback and capture regressions using the same DLL. These readings are owed.
+2. In QEMU on NT 3.1 test primary and numbered MIDI slots with a native MIDI device, observe which slots WinMM enumerates and verify restoration before enabling a primary-slot takeover. Read NT 3.1, 3.50, 3.51 and 4.0 with hosted filters for slot coexistence, separate removal while the other slot is in use, port names, short in/out, long SysEx both ways, start-relative timestamps, reset with work in flight, and removal/replug. Run wave playback and capture regressions using the same DLL. The [NT testing record](../testing/hosted-nt-midi.md#nt-351-and-nt-40-emulator-readings) covers the NT 3.51 and NT 4.0 QEMU xHCI duplex readings. NT 3.1, NT 3.50, and native MIDI hardware coexistence remain owed.
 3. Build and test the Windows 95 Win16 driver, PM API and INF. Host tests cover the shared KS packet contract, call sizes and version, invalid handles, VM and V86 rejection, selector bounds and copy access, completion and cancellation ownership, NT and Win16 resampling equivalence, Win16 position carry and wrap, and wave format validation, exact and fallback intersection, unsupported formats, render and capture conversion, and frame and timestamp accounting across packets. Check both INF sections and exercise install/removal against fake Setup and profile operations for the devnode and SYSTEM.INI modes, including occupied aliases, partial failure, rollback and preservation of native entries. Test per-direction counts, frozen IDs and stale pins with aliased filters, both capability call layouts, dispatch and busy-close returns, and locked-file removal including retry and restart. Verify actual registration, one module load and final free for both classes, removal across restart, timer callbacks with only Win32 clients, burst timestamps across packets and poll ticks, completion-to-callback latency, and the Win16 ABI in RTM and OSR2 guests. Test ordinary exit and forced termination with buffers queued for both client types, confirm pins and buffers are retired and callbacks to departed clients cease, and check that a second client's stream continues. That client-exit reading gates Windows 95 enablement, including the whole legacy registration in ordinary desktop Setup.
-4. Run the Windows 95 RTM, OSR2 and OSR2.5 emulator legs with Win16 and Win32 clients for hosted wave playback and capture and the MIDI cases above, including coexistence and removal. Task 5.1-R owes the OSR2 PortCls library load and start reading. The Windows 95 legs of rdc-usb-function-drivers task 7.12-R owe the live hosted wave and MIDI filter and end-to-end readings on the upstream matrix. Verify pin creation against those filters for the applicable guests. Coordinate the filter setup and WinMM readings on that matrix. The Windows 95 legs stay owed for release 1.
+4. Run the Windows 95 RTM, OSR2 and OSR2.5 emulator legs with Win16 and Win32 clients for hosted wave playback and capture and the MIDI cases above, including coexistence and removal. Task 5.1-R read the OSR2 PortCls library load and start (docs/testing/portcls-library-reading.md); playback and capture through it stay owed. The Windows 95 legs of rdc-usb-function-drivers task 7.12-R owe the live hosted wave and MIDI filter and end-to-end readings on the upstream matrix. Verify pin creation against those filters for the applicable guests. Coordinate the filter setup and WinMM readings on that matrix. The Windows 95 legs stay owed for release 1.
 
 ## 5. Delegated decisions
 
@@ -222,3 +256,4 @@ own zeroed audio removal state.
 - Finding 9's Windows 98 SE example does not establish a Windows 95 binding for a presentation devnode without an NT miniport. The unsupported top-level Driver value was removed.
 - The DDK defines MODM_GETPOS for midiOutGetPosition. The immediate-output path keeps no playback cursor and returns MMSYSERR_NOTSUPPORTED as described in section 2.
 - Independent review agreed to the hosted PortCls service notification dispatcher with the crash explanation clarified. The amendment records the one-CPU pin-lock behavior, bounds repeated follow-ups with a timer and states the delayed-service and member-release contracts.
+- Independent review agreed to the hosted NT surprise removal amendment. The host withdraws the aliases and drains the pins after marking the adapter removed, and final removal waits for open handles to close.

@@ -22,6 +22,7 @@ hal.dll!KeReleaseSpinLock
 hal.dll!KeStallExecutionProcessor
 hal.dll!READ_PORT_UCHAR
 hal.dll!WRITE_PORT_UCHAR
+ntoskrnl.exe!DbgPrint
 ntoskrnl.exe!ExAllocatePool
 ntoskrnl.exe!ExAllocatePoolWithQuota
 ntoskrnl.exe!ExFreePool
@@ -36,6 +37,7 @@ ntoskrnl.exe!IoBuildAsynchronousFsdRequest
 ntoskrnl.exe!IoBuildDeviceIoControlRequest
 ntoskrnl.exe!IoBuildSynchronousFsdRequest
 ntoskrnl.exe!IoCallDriver
+ntoskrnl.exe!IoCancelIrp
 ntoskrnl.exe!IoCompleteRequest
 ntoskrnl.exe!IoConnectInterrupt
 ntoskrnl.exe!IoCreateDevice
@@ -61,13 +63,16 @@ ntoskrnl.exe!KeCancelTimer
 ntoskrnl.exe!KeGetCurrentThread
 ntoskrnl.exe!KeInitializeDpc
 ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeInitializeMutex
 ntoskrnl.exe!KeInitializeSemaphore
 ntoskrnl.exe!KeInitializeTimer
 ntoskrnl.exe!KeInsertQueueDpc
 ntoskrnl.exe!KeNumberProcessors
 ntoskrnl.exe!KeQuerySystemTime
+ntoskrnl.exe!KeQueryTickCount
 ntoskrnl.exe!KeQueryTimeIncrement
 ntoskrnl.exe!KeReadStateEvent
+ntoskrnl.exe!KeReleaseMutex
 ntoskrnl.exe!KeReleaseSemaphore
 ntoskrnl.exe!KeReleaseSpinLockFromDpcLevel
 ntoskrnl.exe!KeRemoveQueueDpc
@@ -92,9 +97,12 @@ ntoskrnl.exe!PsTerminateSystemThread
 ntoskrnl.exe!RtlAppendUnicodeStringToString
 ntoskrnl.exe!RtlCompareMemory
 ntoskrnl.exe!RtlEqualUnicodeString
+ntoskrnl.exe!RtlExtendedIntegerMultiply
+ntoskrnl.exe!RtlFreeUnicodeString
 ntoskrnl.exe!RtlInitUnicodeString
 ntoskrnl.exe!RtlQueryRegistryValues
 ntoskrnl.exe!RtlUnwind
+ntoskrnl.exe!SeAccessCheck
 ntoskrnl.exe!ZwClose
 ntoskrnl.exe!ZwCreateFile
 ntoskrnl.exe!ZwCreateKey

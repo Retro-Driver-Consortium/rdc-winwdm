@@ -724,6 +724,14 @@ def dummy_inputs(build):
         names.add("detect/WKDUSBD.SYS")
         names.update("detect/WKD%05d.SYS" % e["detect"] for e in wkw120list.names() if e["detect"])
         patterns.discard("detect/WKD*.SYS")
+    if "N51/detect/WKD*.SYS" in patterns:
+        sys.path.insert(0, HERE)
+        try:
+            from wkn51list import EXPORTS, GATES
+        finally:
+            sys.path.pop(0)
+        names.update("N51/detect/WKD%05d.SYS" % n for n in range(1, len(EXPORTS) + len(GATES) + 1))
+        patterns.discard("N51/detect/WKD*.SYS")
     if patterns:
         fail("no stand-ins for %s" % ", ".join(sorted(patterns)))
     for name in sorted(names):

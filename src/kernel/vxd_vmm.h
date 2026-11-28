@@ -59,6 +59,8 @@ typedef unsigned long WK_CONFIGRET;
 #define WK_CONFIG_READY         0x0F
 #define WK_CONFIG_TEST_CAN_STOP   0
 #define WK_CONFIG_TEST_CAN_REMOVE 1
+#define WK_CONFIG_REMOVE_SHUTDOWN 1
+#define WK_CONFIG_REMOVE_REBOOT   2
 /* CONFIG_APM's subfunctions on Windows 95 (its DDK's CONFIGMG.H; Windows
  * 98's CONFIGMG sends others with the same numbers), and its veto. */
 #define WK_CONFIG_APM_TEST_STANDBY            0UL

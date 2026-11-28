@@ -100,6 +100,7 @@ Roadmap tasks 6.2 to 6.8: the NDIS 5 miniport host, its translators to each syst
 
 - **The Windows 2000 DDK's `inc/ddk/ndis.h`**, SHA-256 `085a281a519d69c4ca890b00f44379365ff15e0931a2d0a851365a19bb61f483`, of the kit `docs/references/README.md` records: the NDIS 5.0 structures and constants.
 - **The Windows XP DDK's `inc/ddk/wxp/ndis.h` and the `ndis.lib`s of the Windows XP DDK and WDK 7.1**, of the kits `docs/references/README.md` records, each file's SHA-256 in record 0030, section 2: NDIS 5.1's miniport characteristics, the forms of its handlers and the values of its PnP events and power profiles, and which library carries each name (record 0030, section 3.4e). The two NDIS 5.1 pages of the documentation archived on Microsoft Learn that the record cites are web pages, identified by their addresses in `docs/references/README.md`, "NDIS".
+- **The Windows XP DDK's `src/network/ndis/e100bex/net557ex.inf`**, kit 5.1.2600.1106 (`docs/references/README.md`), SHA-256 `b6234e8ed6e6d381b3d19cbaa119eee62d8c1f9df1a3fcc9f382933c1f2a22a1`: the Win9x `NDIS` version values and the `Ndi\Install` binding's copy section used by the fixture in `src/qa/wkwltest/wkwltest.inf` (task 6.10, `docs/testing/ndis-host.md`, section 14). The sample itself is untracked.
 - **usb-wdm-free**, https://github.com/yeokm1/usb-wdm-free, commit `8f8ad83c33aa0f3f916b4b37bfa3caf1bdbee30b`, its `LICENSE` the text of the GNU General Public License version 2: `src/net/cdcnet/imports-ndis5.txt` (SHA-256 `62e1649198010d6376957c1bd337ce57ba8e88952e8750983f8c12bf481f6cc4`), the import names of its NDIS 5.0 miniport, and its built `out/net/cdcnet/ndis5/free/cdcnet.sys` (SHA-256 `4acbe0bfe311cebb16027c75142c957449cc8928ba68acbbc6f47ac673d53b51`), the offsets it calls through.
 - **RLTKLAN 1.1**, the archive `RLTKLAN-1.1-final.zip` the maintainers placed (SHA-256 `b3f7bbdb48a1a6443f727d126bb1e23de0c186996b2c5b415a734b053adcf9dc`; its project, https://github.com/ages2001/RLTKLAN, says it has moved into WINLAN), its `LICENSE` (SHA-256 `d53a45709b29ebc5f1c59d5f3a3ae508ed13aa5f44235b9ea55183fd009b6bab`) stating "GPL-2.0-only": the statements of its `README.MD`, `build/build.sh` and `src/w9xshim.c` on what each system's NDIS takes, and the import lists of `build/ndis5/ndis.def`, `build/ndis3/ndis.def` and `build/ndisnt31/ndis.def`, each file's SHA-256 in record 0030, section 2. No code of it is adapted.
 - **RLTKLAN 1.1, for the NT translators** (record 0030, section 3.7a), the same archive: the offset of the Ethernet filter in a miniport's block that its `src/rxbind.c` (SHA-256 `8a648f986480b3c411396aca1430e880ce6afceed104ca031cea82f8b0de8488`) reads on NT 3.50 to 4.0; and the `ntoskrnl.exe` import lists `build/ndis3/ntos.def` (SHA-256 `a80203122f2479516364e8d3e17c87a8f0ecd85d1600dd3972a2232a17986087`) and `build/ndisnt31/ntos.def` (SHA-256 `2c69f6b21eea800e28988ab9a7274428258e4708d1bc6c6be184488cb9a1404d`). Facts only; no code of it is adapted.
@@ -120,6 +121,32 @@ Roadmap task 5.3: `STREAM.SYS`, the stream class as a library (design record 003
 - **The Windows XP DDK** (2600.1106), identified by the hashes of its archive and disc image in `docs/references/README.md`, "The stream class": `help/stream.chm`, the stream class's documentation, quoted for what the class does; `help/kmarch.chm`, the kernel-mode architecture, quoted for the rules of device power requests.
 - **usb-wdm-free**, https://github.com/yeokm1/usb-wdm-free, commit `8f8ad83c33aa0f3f916b4b37bfa3caf1bdbee30b`, its `LICENSE` the text of the GNU General Public License version 2: the import tables of its images and the sources of `src/video/uvc98` named in record 0033, section 2, read for how its minidrivers use the class; nothing of it is adapted.
 - **ReactOS 0.4.16**, the version and commit of "ReactOS 0.4.16: files that may be adapted", above: its `drivers/wdm/audio/legacy/stream`, whose files say "COPYRIGHT: See COPYING in the top level directory", stays reading only; only its `stream.spec` (the exported names and their conventions) was read, and nothing of it is adapted.
+
+## AVStream
+
+Roadmap task 5.5 and design record 0050 use the Microsoft images in [the AVStream inventory](testing/avstream-inventory.md) as read-only test inputs. The inventory gives the releases, media, cabinets, expanded file identities and hashes, and the commands for reading them. The publisher's commercial media are supplied by the tester. The two CSVs contain module names, symbol names and export-presence facts. No image, header, sample code or cabinet is tracked. The XP SP3 media's expanded `I386/USBVIDEO.IN_` (`usbvideo.inf`, SHA-256 `a55056c7bc4a92f26e68cf4b4e5534c7d194f519f616d8ed5e08c7780f7b5b45`) was read for the USB video class match only.
+
+| Member of Windows XP DDK 5.1.2600.1106 | SHA-256 | Facts used for the design |
+|---|---|---|
+| `inc/crt/ks.h` | `d03135b9db63a4afb1d24d09076dfb393fbe01310ef8d69dcefabc688d8d7e2c` | AVStream object and descriptor layouts, callable names, callback forms, flags and KS request structures |
+| `inc/wxp/ksmedia.h` | `739b6aa3f8667bcf5bde43969a8a4a4552faa957b2ab30e8fc430f905e25553d` | Capture categories, video format and control identifiers |
+| `lib/wxp/i386/ks.lib` | `fb56af6eddd446aef9481e81070209417c08b06a4b51bb47a52777541339299e` | The x86 library's imported names and their linkage forms |
+
+The kit's source and archive hashes are in [the reference list](references/README.md), "The stream class". The publisher's documentation cited in record 0050 gives the UVC driver's processing model and the KS dispatch, stream-pointer, locking and buffer contracts. The pages were read for facts, and no copies are kept in the tree. Any declarations used by the implementation will have their own provenance entries.
+
+| Use in Step 1 | Interface facts |
+|---|---|
+| `src/kernel/ks_avstream.h` and `src/qa/avstream_abi.c` | XP `inc/crt/ks.h`: x86 objects, descriptors, dispatch and automation tables, stream pointer and process layouts, callback forms. The Windows 2000 DDK's `inc/ks.h` provides the common KS types, whose layouts the target checks also read. |
+| `src/kernel/ks_avstream_exports.inc` | XP `inc/crt/ks.h`: return and parameter types. XP `lib/wxp/i386/ks.lib`: exported spellings and decorated x86 stack sizes. The ownership groups, refusal policy and stub bodies are this project's. |
+
+The AVStream factory cache writes version 2 "FilterData" for use with the
+Windows SDK's filter mapper contract. [IAMFilterData::CreateFilterData](https://learn.microsoft.com/en-us/windows/win32/api/fil_data/nf-fil_data-iamfilterdata-createfilterdata).
+The byte layout and relative offsets were checked against Wine, repository
+https://github.com/wine-mirror/wine, commit
+`6a4bd25bb98dd0a840bef4a5ee8e8f4e07f3a987`,
+`dlls/quartz/filtermapper.c`, SHA-256
+`44abdf4d7ea2597d9044a38b54873131637e9be803e83ddcc9853e0ca5e7edb7`.
+The read supplied the record field order, signatures and offsets.
 
 ## The supplicant
 

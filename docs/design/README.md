@@ -47,7 +47,7 @@ A record carries no date, copies no code of another project, names no review too
 | [0035](0035-host-at-the-system-start.md) | The driver host at the system's start: hosted images from a boot provider where no file opens, a request to host the drivers not yet hosted, a bounded wait for the tree, a boot start | proposed | 4.6 |
 | [0036](0036-wpa-supplicant.md) | The WPA and WPA2 supplicant | agreed | 6.9 (6.6, 6.8 in part) |
 | [0037](0037-published-pci-functions.md) | Published PCI functions and the buses behind a walked bridge: the driver host's side of PCI hot plug on NT 3.1 to 4.0 | agreed | 4.7 |
-| [0038](0038-windows-95-sleep-and-shutdown-pass.md) | APM standby and suspend on Windows 95, and a shutdown pass that ends | agreed | 3.5, 4.6 |
+| [0038](0038-windows-95-sleep-and-shutdown-pass.md) | APM standby and suspend on Windows 95, and a shutdown pass that ends | agreed | 3.5, 3.5-R, 4.6, 6.10-R |
 | [0039](0039-wdm-120-beside-a-native-wdm.md) | WDM 1.20 beside a system's own WDM: Windows 98, 98 Second Edition, Millennium Edition and 2000 | agreed | 1.5 |
 | [0040](0040-wdm-120-remaining-names.md) | WDM 1.20: the remaining names on WINWDM.386 and WDMHOST.SYS | agreed | 1.5 |
 | [0041](0041-wdm-120-supplement-names.md) | WDM 1.20 supplement names: what WKW120.SYS gives on Windows 98, 98 Second Edition, Millennium Edition and 2000 | agreed | 1.5 |
@@ -59,3 +59,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0047](0047-hosted-driver-unload.md) | Hosted driver unload after final removal | proposed | 544 to 549 |
 | [0048](0048-host-shutdown-order.md) | Keep hosted storage live and notify other stacks early | agreed | 541 to 543, 550 to 551 |
 | [0049](0049-hosted-winmm-wave-and-midi.md) | WinMM wave and MIDI over hosted KS filters | proposed | 5.4 |
+| [0050](0050-avstream.md) | AVStream for XP capture minidrivers | proposed | 5.5 |

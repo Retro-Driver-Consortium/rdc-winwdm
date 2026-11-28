@@ -189,7 +189,48 @@ runs.
   A write while the adapter was away, bytes received before removal,
   and Windows shutdown were unread.
 
-The remaining guest readings are owed. In the delayed-appy case, leave the
+At `ef28df4`, running `pnplife-final.exe` without arguments on Windows
+passed all 1,025 lifecycle checks. The harness uses Windows fibers for
+POSIX contexts and invokes the same executable with the case name for
+each isolated case in place of fork. Rebuilding both copies with MinGW GCC and running
+`pnplife-recheck.exe` reproduced the results. The mutant differs only
+in the removal of the new relations-pass gate. It exited 1 with one
+failed check out of 1,025, the isolated late-appy same-ID replug case. Three assertions in that case observed the extra
+parent reenumeration before native removal retired the old devnode.
+
+Two single QEMU runs read the ordering change on Windows 95 OSR2 with
+the UHCI FTDI serial fixture:
+
+- `wwrel4-r0004-osr2-delayed-3` passed all 12 rig checks. The delayed
+  WINWDM.386 SHA-256 was
+  `13e1065274930dc1aeae4d49f29db4545613b93e795517c47565e052cd00d126`.
+  The diagnostic held the native slot before submission for 30,002
+  guest ms. Scheduler passes, timers, DPCs and thread slices advanced
+  and the gateway returned error 170 (busy). The same-ID FTDI PDO
+  appeared during the hold without eager parent registration or
+  reenumeration. Native removal ran after the pass, retired the old
+  handle without UI, and was followed by parent reenumeration and a
+  successful replacement start. COM3 reopened and echoed 4,096 bytes
+  at each of 9,600 and 115,200 baud. A later gateway query and removal
+  completed outside the pass without UI.
+- `wwrel4-r0004-osr2-normal-3` passed the serial and PnP checks,
+  including native removal, replacement start, COM3 reopening and
+  the gateway control. The log reports 26 passing checks across the
+  serial/PnP harness (8) and the separate network rider (18). The sole
+  top-level failure was the separate OSR2 USB network rider and
+  post-replug traffic check. Within that rider,
+  the pre-replug 8,000-byte ping batch returned 99 of 100 replies.
+  The recreated adapter had its MSTCP binding, the post-replug batch
+  completed, and all 100 post-replug 32-byte pings returned. The rider
+  has its own USB network replug investigation.
+
+The Windows 98 Second Edition and Me legs remain owed. In the attempted
+QEMU runs WINWDM reached the xHCI loader callback and read NTMPDriver,
+but CONFIGMG already reported DN_DRIVER_LOADED on the controller.
+WINWDM left the controller alone, so these runs did not reach the
+hosted PnP checks.
+
+For a real delayed appy delivery, leave the
 device installation wizard open beyond three seconds, unplug and replug
 the same device, and verify that closing the wizard lets appy remove
 the retired devnode and lets the replacement start. On Windows 95 retail

@@ -4,7 +4,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 **Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record once its detector coverage, its mapping bit, its dependency count and what a driver gets from partial and absent names were mended. Questions 497 to 507, 509 to 511 and 554 are decided by the recommended option under the maintainers' standing instruction; question 508 is the maintainers' (section 11).
 
-An independent review agreed with the boot import revisions in sections 3.1 and 3.2 (questions 509 and 510). An independent review agreed with the data export in section 4.8 (question 511) and the USBD alias in section 4.9 (question 554).
+An independent review agreed with the boot import revisions in sections 3.1 and 3.2 (questions 509 and 510). An independent review agreed with the data export in section 4.8 (question 511) and the USBD alias in section 4.9 (question 560).
 
 **Roadmap:** task 1.5 (WDM 1.20), its part on the systems with a WDM of their own (design record 0039).
 
@@ -194,7 +194,7 @@ import on all three systems and compare the result with
 USBSTOR bindings before and after registration. The USBD spelling
 requires its own loader reading before adding a class-library table.
 
-### 4.9 An additional USBD spelling on the 98 family (question 554)
+### 4.9 An additional USBD spelling on the 98 family (question 560)
 
 The XP DDK 5.1.2600.1106 `inc/ddk/wdm/wxp/usbdlib.h` declares
 `USBD_CreateConfigurationRequestEx` with two arguments at line 368

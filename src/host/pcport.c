@@ -324,6 +324,7 @@ static void midiServicePins(PC_PORT *p)
 static VOID NTAPI portSinkService(PSERVICESINK iface)
 {
     PC_PORT *p = PC_PORT_FROM_SINK(iface);
+    if (p->Device && p->Device->Removed) return;
     if (p->Kind == PC_PORT_WAVEPCI && p->Miniport) ((PMINIPORTWAVEPCI)p->Miniport)->lpVtbl->Service(p->Miniport);
     if (p->Kind == PC_PORT_MIDI && p->Miniport) {
         ((PMINIPORTMIDI)p->Miniport)->lpVtbl->Service(p->Miniport);
@@ -531,6 +532,9 @@ NTSTATUS PcPinCreate(PC_FILTER *filter, PIRP irp, PFILE_OBJECT file)
     }
     port->Instances[pin->PinId]++;
     portAddRef((PPORT)port);
+#ifndef WK_PCLIB
+    InsertTailList(&port->Device->Pins, &pin->DeviceLink);
+#endif
     file->FsContext = pin;
     file->FsContext2 = NULL;
     return STATUS_SUCCESS;
@@ -557,6 +561,9 @@ NTSTATUS PcObjectClose(PIRP irp, PFILE_OBJECT file)
         PcAllocatorClose(file->FsContext);
     } else if (type == PC_OBJ_PIN) {
         PC_PIN *pin = file->FsContext;
+#ifndef WK_PCLIB
+        RemoveEntryList(&pin->DeviceLink);
+#endif
         setState(pin, KSSTATE_STOP);
         cancelPackets(pin, STATUS_CANCELLED);
         pin->TimerArmed = FALSE;
@@ -617,7 +624,10 @@ void PcObjectCleanup(PFILE_OBJECT file)
 
 /* Completes stream IRPs whose packets have all been retired: the headers
  * (with DataUsed for capture) go back to the caller's buffer. */
-static void finishIrps(LIST_ENTRY *done)
+#ifdef WK_PCLIB
+static
+#endif
+void PcFinishStreamIrps(LIST_ENTRY *done)
 {
     while (!IsListEmpty(done)) {
         LIST_ENTRY *e;
@@ -654,11 +664,9 @@ static void cancelPackets(PC_PIN *pin, NTSTATUS status)
     KIRQL old;
     InitializeListHead(&done);
     KeAcquireSpinLock(&pin->Lock, &old);
-    while (!IsListEmpty(&pin->Packets))
-        retirePacket(pin, CONTAINING_RECORD(pin->Packets.Flink, PC_PACKET, Link), &done, status);
-    pin->MapCount = 0;
+    retireAllPackets(pin, &done, status);
     KeReleaseSpinLock(&pin->Lock, old);
-    finishIrps(&done);
+    PcFinishStreamIrps(&done);
 }
 
 /* Cancel routine of a queued stream IRP: packets the miniport holds no
@@ -700,7 +708,7 @@ static void cancelIrpPackets(PC_PIN *pin, PIRP irp)
         else p->Offset = p->Length;
     }
     KeReleaseSpinLock(&pin->Lock, old);
-    finishIrps(&done);
+    PcFinishStreamIrps(&done);
 }
 
 static VOID NTAPI cancelStream(PDEVICE_OBJECT device, PIRP irp)
@@ -739,7 +747,7 @@ static NTSTATUS NTAPI pciGetMapping(PPORTWAVEPCISTREAM iface, PVOID tag, PPHYSIC
     NTSTATUS status = STATUS_NOT_FOUND;
     if (pin->Closed) return STATUS_NOT_FOUND;
     KeAcquireSpinLock(&pin->Lock, &old);
-    if (pin->MapCount < PC_MAX_MAPPINGS)
+    if (!pin->Removed && pin->MapCount < PC_MAX_MAPPINGS)
         for (e = pin->Packets.Flink; e != &pin->Packets; e = e->Flink) {
             PC_PACKET *p = CONTAINING_RECORD(e, PC_PACKET, Link);
             ULONG position, within, chunk, frame;
@@ -789,7 +797,7 @@ static NTSTATUS NTAPI pciReleaseMapping(PPORTWAVEPCISTREAM iface, PVOID tag)
             break;
         }
     KeReleaseSpinLock(&pin->Lock, old);
-    finishIrps(&done);
+    PcFinishStreamIrps(&done);
     return status;
 }
 
@@ -810,7 +818,7 @@ static NTSTATUS NTAPI pciTerminatePacket(PPORTWAVEPCISTREAM iface)
         }
     }
     KeReleaseSpinLock(&pin->Lock, old);
-    finishIrps(&done);
+    PcFinishStreamIrps(&done);
     return STATUS_SUCCESS;
 }
 
@@ -821,7 +829,7 @@ static const IPortWavePciStreamVtbl pciStreamVtbl = {
 static void mappingAvailable(PC_PIN *pin)
 {
     KIRQL old;
-    if (pin->Port->Kind != PC_PORT_WAVEPCI || pin->State < KSSTATE_PAUSE) return;
+    if (pin->Removed || pin->Port->Kind != PC_PORT_WAVEPCI || pin->State < KSSTATE_PAUSE) return;
     KeRaiseIrql(DISPATCH_LEVEL, &old);
     ((PMINIPORTWAVEPCISTREAM)pin->Stream)->lpVtbl->MappingAvailable(pin->Stream);
     KeLowerIrql(old);
@@ -845,6 +853,7 @@ static void midiUpdate(PC_PIN *pin)
     if (pin->Closed || !s || pin->State != KSSTATE_RUN) return;
     InitializeListHead(&done);
     KeAcquireSpinLock(&pin->Lock, &old);
+    if (pin->Removed) { KeReleaseSpinLock(&pin->Lock, old); return; }
     KeQuerySystemTime(&t);
     now = (ULONGLONG)t.QuadPart;
     if (pin->Capture) {
@@ -909,7 +918,7 @@ static void midiUpdate(PC_PIN *pin)
         }
     }
     KeReleaseSpinLock(&pin->Lock, old);
-    finishIrps(&done);
+    PcFinishStreamIrps(&done);
 }
 
 /* --------------------------------------------------- WaveCyclic transport */
@@ -921,13 +930,14 @@ static void cyclicUpdate(PC_PIN *pin)
     LIST_ENTRY done, *e;
     ULONG position = 0, played, guard, space;
     KIRQL old;
-    if (pin->State < KSSTATE_PAUSE || (!rt && !pin->Dma) || !pin->Buffer) return;
+    if (pin->Removed || pin->State < KSSTATE_PAUSE || (!rt && !pin->Dma) || !pin->Buffer) return;
     /* Both the 10 ms timer DPC and a client's write call this routine. The
      * hardware position is read under the pin lock: a position read at
      * PASSIVE_LEVEL and used after the DPC had stored a newer one looked
      * like almost a whole buffer played, which completed packets early and
      * let later writes overwrite data the hardware had not played yet. */
     KeAcquireSpinLock(&pin->Lock, &old);
+    if (pin->Removed) { KeReleaseSpinLock(&pin->Lock, old); return; }
     if (!rt) {
         /* Miniports may shrink the buffer to whole notification frames. */
         ULONG size = pin->Dma->lpVtbl->BufferSize(pin->Dma);
@@ -977,7 +987,7 @@ static void cyclicUpdate(PC_PIN *pin)
             recorded -= n;
         }
         KeReleaseSpinLock(&pin->Lock, old);
-        finishIrps(&done);
+        PcFinishStreamIrps(&done);
         return;
     }
     played = position >= pin->LastPosition ? position - pin->LastPosition : pin->BufferSize - pin->LastPosition + position;
@@ -1049,7 +1059,7 @@ static void cyclicUpdate(PC_PIN *pin)
         retirePacket(pin, p, &done, STATUS_SUCCESS);
     }
     KeReleaseSpinLock(&pin->Lock, old);
-    finishIrps(&done);
+    PcFinishStreamIrps(&done);
 }
 
 ULONG PcPinByteRate(PC_PIN *pin)
@@ -1078,6 +1088,7 @@ static VOID NTAPI pinTimer(PKDPC dpc, PVOID context, PVOID a, PVOID b)
     PC_PIN *pin = context;
     LARGE_INTEGER due;
     (void)dpc; (void)a; (void)b;
+    if (pin->Removed) return;
     if (pin->Port->Kind == PC_PORT_MIDI) midiUpdate(pin);
     else {
         if (pin->Port->Kind != PC_PORT_WAVEPCI) cyclicUpdate(pin);
@@ -1098,7 +1109,7 @@ static ULONG NTAPI pinSinkRelease(PSERVICESINK iface) { return (ULONG)WhInterloc
 static VOID NTAPI pinSinkService(PSERVICESINK iface)
 {
     PC_PIN *pin = PC_PIN_FROM_SINK(iface);
-    if (pin->Closed) return;
+    if (pin->Closed || pin->Removed) return;
     if (pin->Port->Kind == PC_PORT_WAVEPCI) ((PMINIPORTWAVEPCISTREAM)pin->Stream)->lpVtbl->Service(pin->Stream);
     else if (pin->Port->Kind == PC_PORT_MIDI) midiUpdate(pin);
     else cyclicUpdate(pin);
@@ -1168,6 +1179,39 @@ static NTSTATUS setState(PC_PIN *pin, KSSTATE target)
     }
     return status;
 }
+
+#ifndef WK_PCLIB
+/* FilesLock keeps close from destroying a stream during mapping revocation. */
+void PcDrainRemovedPins(PC_DEVICE *dev, LIST_ENTRY *done)
+{
+    LIST_ENTRY *entry;
+    for (entry = dev->Pins.Flink; entry != &dev->Pins; entry = entry->Flink) {
+        PC_PIN *pin = CONTAINING_RECORD(entry, PC_PIN, DeviceLink);
+        PVOID first = NULL, last = NULL;
+        BOOLEAN mapped;
+        KIRQL old;
+        KeAcquireSpinLock(&pin->Lock, &old);
+        pin->Removed = TRUE;
+        pin->TimerArmed = FALSE;
+        mapped = pin->MapCount != 0;
+        if (mapped) {
+            first = pin->Map[0].Tag;
+            last = pin->Map[pin->MapCount - 1].Tag;
+        }
+        KeReleaseSpinLock(&pin->Lock, old);
+        KeCancelTimer(&pin->Timer);
+        if (mapped) {
+            ULONG revoked = 0;
+            KeRaiseIrql(DISPATCH_LEVEL, &old);
+            ((PMINIPORTWAVEPCISTREAM)pin->Stream)->lpVtbl->RevokeMappings(pin->Stream, first, last, &revoked);
+            KeLowerIrql(old);
+        }
+        KeAcquireSpinLock(&pin->Lock, &old);
+        retireAllPackets(pin, done, STATUS_DEVICE_REMOVED);
+        KeReleaseSpinLock(&pin->Lock, old);
+    }
+}
+#endif
 
 /* --------------------------------------------------------------- stream I/O */
 
@@ -1246,20 +1290,17 @@ static NTSTATUS streamIo(PC_PIN *pin, PIRP irp, PIO_STACK_LOCATION s, BOOLEAN wr
     for (i = 0; i < count && !packets[i]->Length; ++i) ;
     queued = i < count;                         /* FALSE: only empty packets, completed below */
     cancelled = FALSE;
-    if (queued) {
+    InitializeListHead(&done);
+    KeAcquireSpinLock(&pin->Lock, &old);
+    if (queued && !pin->Removed) {
         (void)IoSetCancelRoutine(irp, cancelStream);
         /* Cancelled before the routine was set: IoCancelIrp did not call it. */
         if (irp->Cancel && IoSetCancelRoutine(irp, NULL)) cancelled = TRUE;
     }
-    InitializeListHead(&done);
-    KeAcquireSpinLock(&pin->Lock, &old);
-    for (i = 0; i < count; ++i) {
-        InsertTailList(&pin->Packets, &packets[i]->Link);
-        pin->Queued += packets[i]->Length;
-        if (!packets[i]->Length || cancelled) retirePacket(pin, packets[i], &done, cancelled ? STATUS_CANCELLED : STATUS_SUCCESS);
-    }
+    for (i = 0; i < count; ++i)
+        queuePacket(pin, packets[i], &done, cancelled ? STATUS_CANCELLED : STATUS_SUCCESS);
     KeReleaseSpinLock(&pin->Lock, old);
-    finishIrps(&done);
+    PcFinishStreamIrps(&done);
     if (pin->Port->Kind == PC_PORT_WAVEPCI) mappingAvailable(pin);
     else if (pin->Port->Kind == PC_PORT_MIDI) midiUpdate(pin);
     else if (pin->State >= KSSTATE_PAUSE) cyclicUpdate(pin);

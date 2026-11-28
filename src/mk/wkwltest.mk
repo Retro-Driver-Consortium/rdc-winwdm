@@ -4,6 +4,7 @@
 # Test miniport radio: design record 0036 section 5;
 # docs/testing/wpa-test-miniport.md.
 CHECK_TESTS += build/wkwlpure_test build/wkwlreg51_test
+CHECK_SELFTESTS += qa/wkwltest/wkwl_inf_test.py
 # check-imports (run by check) holds the image to its list and to the
 # export catalogs its systems line names, once build_msvc.py has made it.
 NE_LE_IMAGES += build/WKWLTEST.SYS build/ndis51/WKWLTEST.SYS
