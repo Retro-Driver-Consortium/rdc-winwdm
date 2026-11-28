@@ -201,12 +201,13 @@ static NTSTATUS finishStream(AVS_REQUEST *request, NTSTATUS status)
 {
     AVS_STREAM *stream = request->Stream;
     AVS_OBJECT *pin = request->Object;
+    AVS_OBJECT *device = pin->Device;
     PFNKSPINIRPCOMPLETION callback;
     KIRQL old;
     ULONG i;
-    WkAvsLock(&pin->Device->Control);
-    if (pin->Device->Removing || pin->Device->Surprise) status = STATUS_DEVICE_REMOVED;
-    WkAvsUnlock(&pin->Device->Control);
+    KeAcquireSpinLock(&device->RemovalLock, &old);
+    if (device->Removing || device->Surprise) status = STATUS_DEVICE_REMOVED;
+    KeReleaseSpinLock(&device->RemovalLock, old);
     if (!NT_SUCCESS(status)) request->Inner->IoStatus.Information = 0;
     if (NT_SUCCESS(status) && stream->Write) {
         for (i = 0; i < stream->Count; ++i)

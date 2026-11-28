@@ -204,6 +204,7 @@ static AVS_OBJECT *newObject(AVS_TYPE type, AVS_OBJECT *parent)
         KeInitializeMutex(&object->BagLock, 0);
         KeInitializeMutex(&object->Transition, 0);
         KeInitializeSpinLock(&object->PowerLock);
+        KeInitializeSpinLock(&object->RemovalLock);
         InitializeListHead(&object->PowerQueue);
         KeInitializeEvent(&object->PowerReady, SynchronizationEvent, FALSE);
         KeInitializeEvent(&object->PowerIdle, NotificationEvent, FALSE);
@@ -1021,14 +1022,19 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
     ks = &device->Public.Device;
     d = ks->Descriptor->Dispatch;
     if (minor == IRP_MN_REMOVE_DEVICE || minor == IRP_MN_SURPRISE_REMOVAL) {
+        KIRQL old;
         WkAvsLock(&device->Control);
         if (device->Removing || (device->Surprise && minor == IRP_MN_SURPRISE_REMOVAL)) {
             WkAvsUnlock(&device->Control);
             WkAvsDereference(device);
             return WkAvsComplete(irp, STATUS_DELETE_PENDING);
         }
+        /* Control serializes PnP and admission. Stream completion needs
+         * this one-way state without waiting for the device mutex. */
+        KeAcquireSpinLock(&device->RemovalLock, &old);
         if (minor == IRP_MN_REMOVE_DEVICE) device->Removing = TRUE;
         else device->Surprise = TRUE;
+        KeReleaseSpinLock(&device->RemovalLock, old);
         updateProcessing(device);
         WkAvsUnlock(&device->Control);
     }

@@ -181,6 +181,9 @@ static VOID disarmCancel(AVS_REQUEST *request)
     IoReleaseCancelSpinLock(old);
 }
 
+/* Request teardown can take the filter mutex and unmap buffers. It runs
+ * at PASSIVE_LEVEL on the dispatching thread or in finishWork. The IRP
+ * completion routine only records completion and schedules the worker. */
 static NTSTATUS finish(AVS_REQUEST *request, NTSTATUS status)
 {
     PIRP outer = request->Outer;
