@@ -6,11 +6,12 @@
  *   STRMTEST [/driver NAME] [TEST ...]
  *   STRMTEST /installed STREAM.SYS STREAM.REF
  *   STRMTEST /seed STREAM.SYS STREAM.REF
+ *   STRMTEST /different STREAM.SYS STREAM.REF
  *
  * /installed compares the installed library with the package image on
  * Windows 95, where the NT filter and pin tests cannot run. /seed copies
  * the reference to a new file and verifies the copy for the preservation
- * reading.
+ * reading. /different verifies that two nonempty files differ.
  *
  * The filter is the first enabled interface of KSCATEGORY_CAPTURE that the
  * host lists under its Interfaces key (as WDMWAVE.DLL finds its filters)
@@ -941,27 +942,32 @@ static void testBad(void)
 }
 
 
-/* /installed takes full paths so the reading checks the specific file
- * chosen by the installer rather than one found by a search. */
-static int testInstalled(const char *path, const char *reference)
+/* Full paths identify the specific files selected for the reading. */
+static int testLibrary(const char *path, const char *reference, BOOL expectDifferent)
 {
     BYTE actual[1024], expected[1024];
-    DWORD got, want, total = 0;
-    int ok = 0;
+    DWORD got, want;
+    BOOL readBoth = FALSE, ok = FALSE;
     HANDLE installed = CreateFile(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     HANDLE source = CreateFile(reference, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     if (installed != INVALID_HANDLE_VALUE && source != INVALID_HANDLE_VALUE) {
         while (ReadFile(installed, actual, sizeof(actual), &got, NULL) &&
-               ReadFile(source, expected, sizeof(expected), &want, NULL) &&
-               got == want && !memcmp(actual, expected, got)) {
-            if (!got) { ok = total != 0; break; }
-            total += got;
+               ReadFile(source, expected, sizeof(expected), &want, NULL)) {
+            if (got && want) readBoth = TRUE;
+            if (got != want || memcmp(actual, expected, got)) {
+                ok = readBoth && expectDifferent;
+                break;
+            }
+            if (!got) { ok = readBoth && !expectDifferent; break; }
         }
     }
     if (source != INVALID_HANDLE_VALUE) CloseHandle(source);
     if (installed != INVALID_HANDLE_VALUE) CloseHandle(installed);
-    printf("STRMTEST: %s %s %s the package image\n", ok ? "PASS" : "FAIL", path,
-           ok ? "matches" : "could not be matched to");
+    if (expectDifferent)
+        printf("STRMTEST: %s %s differs from %s\n", ok ? "PASS" : "FAIL", path, reference);
+    else
+        printf("STRMTEST: %s %s %s the package image\n", ok ? "PASS" : "FAIL", path,
+               ok ? "matches" : "could not be matched to");
     return ok ? 0 : 1;
 }
 
@@ -986,11 +992,11 @@ int main(int argc, char **argv)
             printf("STRMTEST: FAIL seed %s, error %lu\n", argv[2], GetLastError());
             return 1;
         }
-        return testInstalled(argv[2], argv[3]);
+        return testLibrary(argv[2], argv[3], FALSE);
     }
-    if (argc > 1 && !stricmp(argv[1], "/installed")) {
-        if (argc == 4) return testInstalled(argv[2], argv[3]);
-        printf("STRMTEST: /installed needs the installed file and reference paths\n");
+    if (argc > 1 && (!stricmp(argv[1], "/installed") || !stricmp(argv[1], "/different"))) {
+        if (argc == 4) return testLibrary(argv[2], argv[3], !stricmp(argv[1], "/different"));
+        printf("STRMTEST: %s needs the installed file and reference paths\n", argv[1]);
         return 2;
     }
     InitializeCriticalSection(&printLock);

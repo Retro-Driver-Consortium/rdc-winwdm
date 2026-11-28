@@ -1076,17 +1076,22 @@ static NTSTATUS ctlStatus(char *out, ULONG capacity, PULONG used)
 static NTSTATUS ctlChildPdo(PIRP irp, ULONG n)
 {
     PDEVICE_OBJECT pdo = NULL;
+    BUS_EXT *bus = NULL;
     ULONG i;
     if (n < 1 || n > MAX_CHILD) return STATUS_INVALID_PARAMETER;
     lock();
-    for (i = 0; i < sizeof(gBus) / sizeof(gBus[0]) && !pdo; ++i) {
-        BUS_EXT *b;
+    for (i = 0; i < sizeof(gBus) / sizeof(gBus[0]); ++i) {
         if (!gBus[i]) continue;
-        b = gBus[i]->DeviceExtension;
-        if (b->Child[n] && !((CHILD_EXT *)b->Child[n]->DeviceExtension)->Missing) {
-            pdo = b->Child[n];
-            ObReferenceObject(pdo);
+        /* The singleton control device cannot distinguish between buses. */
+        if (bus) {
+            unlock();
+            return STATUS_INVALID_DEVICE_STATE;
         }
+        bus = gBus[i]->DeviceExtension;
+    }
+    if (bus && bus->Child[n] && !((CHILD_EXT *)bus->Child[n]->DeviceExtension)->Missing) {
+        pdo = bus->Child[n];
+        ObReferenceObject(pdo);
     }
     unlock();
     if (!pdo) return STATUS_NO_SUCH_DEVICE;

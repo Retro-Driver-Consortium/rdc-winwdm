@@ -528,10 +528,12 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
         isoPipe = WhIsoEndpoint((unsigned int)ep);
         /* Submit order is the only timeline the v4 interface exposes.
          * Take the position before calling SubmitIso, which can complete
-         * inline. Reserve refused submissions too so a loss leaves a gap. */
+         * inline. Keep the reservation ordered with submission, without
+         * spinning on a completion that resubmits on this endpoint. A
+         * failed SubmitIso leaves its reserved position as a gap. */
         if (WK_XCHG(&u->Iso[isoPipe].Submitting, 1)) {
             ExFreePool(w);
-            urb->UrbHeader.Status = usbdStatus(UC_ERR_BUSY);
+            urb->UrbHeader.Status = USBD_STATUS_ERROR_BUSY;
             return STATUS_DEVICE_BUSY;
         }
         w->IsoStartFrame = u->Iso[isoPipe].NextFrame;
@@ -564,7 +566,7 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
         } else {
             WK_FETCH_ADD(&w->Refs, -1);            /* the cancel routine holds the other reference */
         }
-        urb->UrbHeader.Status = usbdStatus(r);
+        urb->UrbHeader.Status = n && r == UC_ERR_BUSY ? USBD_STATUS_ERROR_BUSY : usbdStatus(r);
         irp->IoStatus.Status = r == UC_ERR_BUSY ? STATUS_DEVICE_BUSY : ntStatus(r);
         IoCompleteRequest(irp, IO_NO_INCREMENT);
     }

@@ -36,6 +36,8 @@ set DRIVERS=%SystemRoot%\System32\Drivers
 echo Seed the library> A:\SETUP.TXT
 A:\STRMTEST.EXE /seed "%DRIVERS%\STREAM.SYS" A:\EXIST.REF >> A:\SETUP.TXT
 if errorlevel 1 goto failed
+A:\STRMTEST.EXE /different "%DRIVERS%\STREAM.SYS" A:\STREAM.SYS >> A:\SETUP.TXT
+if errorlevel 1 goto failed
 echo PASS preseed differs from STREAM.SYS beside HOSTCTL> A:\STAGE.TXT
 A:\HOSTCTL.EXE install wkbus A:\WKBUS.SYS "PCI\VEN_1234&DEV_11E8" > A:\INST.TXT
 if errorlevel 1 goto failed
@@ -175,19 +177,12 @@ def child_instance(parent, child):
 
 def osr2_registry(rig):
     cls = "RDCUSTRM"
-    config = [
-        "REGEDIT4", "",
-        r"[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\WDMKIT]",
-        r'"StaticVxD"="C:\\WINDOWS\\WINWDM\\WINWDM.386"', "",
-        rf"[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\{cls}]",
-        '@="RDC stream test class"', '"Icon"="-20"', "",
-    ]
-    for index, image in enumerate(("WKBUS.SYS", "WKSTRMC.SYS", "WKSTRM.SYS")):
-        config += rig.cls_key(cls, index, image)
-    config += rig.node(rig.EDU_ID, "Stream removal bus", rig.EDU + "&SUBSYS_11001AF4&REV_10," + rig.EDU,
-                       rig.EDU, cls, cls + r"\0000")
-    config += rig.node(rig.TESTDEV_ID, "Stream kernel client", rig.TESTDEV + "&SUBSYS_11001AF4&REV_00," + rig.TESTDEV,
-                       rig.TESTDEV, cls, cls + r"\0001")
+    registry = rig.setup_reg("strm95")
+    original = "\n".join(rig.cls_key(cls, 0, "WKSTRM.SYS")) + "\n"
+    if registry.count(original) != 1:
+        raise ValueError("stream rig class slot 0000 no longer loads WKSTRM.SYS")
+    replacement = "\n".join(rig.cls_key(cls, 0, "WKBUS.SYS") + rig.cls_key(cls, 2, "WKSTRM.SYS")) + "\n"
+    config = registry.replace(original, replacement, 1).splitlines()
     for number, driver in ((1, 0), (2, 2)):
         child = child_instance(rig.EDU_ID, number)
         config += rig.node(child, f"Stream removal child {number}", child.rsplit("\\", 1)[0],
