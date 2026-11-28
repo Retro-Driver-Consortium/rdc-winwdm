@@ -820,3 +820,23 @@ because the guest output had no default gateway. Me with DWORD 1
 did not start its live batch. The three legs that ran the
 cancellation probe reached control CREATE and logged C0000001
 before the packet completion markers.
+
+The follow-up QEMU jobs `wkn51-98se-off-u2`, `wkn51-98se-on-u2`,
+`wkn51-me-off-u2` and `wkn51-me-on-u2` used the companion changes from
+`c1ba3a5d` and the trace fixture from `df4dcc75`. Each was a single
+fresh-overlay reading. The fixture attached after Startup. The live
+batch allowed the adapter to settle after hotplug, renewed DHCP and
+read the resulting address. Each guest held 10.0.2.15, matching a
+DHCP ACK to the fixture's MAC, and received four ping replies from
+10.0.2.2. The routed driver logged successful native send returns,
+and the fixture logged Ethernet receive indications and completions.
+Each guest logged one surprise removal before Halt. The device
+reattached through QMP and the native binding and private files were
+restored or cleaned up after restart.
+
+All four CREATE calls reached the probe. The native NDIS layer
+rejected its 3.0 protocol characteristics with C0010004h before the
+first native protocol open. The fixture's 5.0 retry in `99e06ac3`
+passed the host cases for the selected version, block size and
+failure propagation under GCC and Clang. The guest cancellation
+results are recorded separately below as they complete.
