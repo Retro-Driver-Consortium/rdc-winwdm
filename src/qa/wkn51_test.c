@@ -16,6 +16,7 @@
 #include WK51_SOURCE
 
 static int checks, failures, allocations, registrations, deregistrations;
+static int failFast;
 static int profiles, surprises, halted, forwarded, completed, traffic, timerN;
 static unsigned expectedProfile = 1;
 static WORK_QUEUE_ITEM *queuedWork;
@@ -42,7 +43,7 @@ static unsigned probeCount, probeCancels, probeCompletions;
 static ULONG probeStatus;
 static PVOID probeBinding, probeId;
 static int testSending, cancelInSend, returnResources, synchronousSend;
-#define CHECK(x) do { __atomic_add_fetch(&checks, 1, __ATOMIC_RELAXED); if (!(x)) { __atomic_add_fetch(&failures, 1, __ATOMIC_RELAXED); printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
+#define CHECK(x) do { __atomic_add_fetch(&checks, 1, __ATOMIC_RELAXED); if (!(x)) { __atomic_add_fetch(&failures, 1, __ATOMIC_RELAXED); printf("FAIL line %d: %s\n", __LINE__, #x); if (failFast) exit(1); } } while (0)
 #include "wkn51packet_host.h"
 static VOID callback(void) { assert(!locked); }
 VOID KeInitializeSpinLock(KSPIN_LOCK *l) { *l = 0; }
@@ -610,6 +611,9 @@ static VOID cancellationCases(void)
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
+    /* Altered-copy tests stop at the failed invariant before they can
+     * dereference a descriptor that the deliberate defect invalidated. */
+    failFast = getenv("WK51_TEST_FAIL_FAST") != NULL;
     registrationCases(); lifecycleCases(); removalCases(); concurrentCases(); forwardingCases(); timerCases(); resolverAndAttributesCases(); supplementCases();
     packetSizeCases(); cancellationCases(); powerCases();
 #ifdef WK51_ROUTE_9X

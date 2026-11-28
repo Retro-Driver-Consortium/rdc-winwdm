@@ -590,11 +590,13 @@ static ULONG WK51_API send(PVOID c, WKN_PACKET *packet, unsigned flags)
     if (a) {
         if (ok) {
             WK51_SEND *s;
+            BOOLEAN refused;
             r = WK51_OK;
             s = beginSend(a, packet, &r);
+            refused = !s && r == WK51_FAILURE;
             if (s) r = endSend(a, s, chars.SendHandler(c, &s->Miniport.Packet, flags), FALSE);
             else if (r == WK51_OK) r = chars.SendHandler(c, packet, flags);
-            if ((r == WK51_ABORTED || r == WK51_FAILURE) && !s && (a->Attributes & WK51_DESERIALIZE)) {
+            if ((r == WK51_ABORTED || refused) && (a->Attributes & WK51_DESERIALIZE)) {
                 NdisMSendComplete(a->Handle, packet, r);
                 r = WK51_PENDING;
             }
@@ -1145,6 +1147,13 @@ static int netInstance(PUNICODE_STRING path, PWSTR canonical)
 }
 #endif
 #ifndef WK51_TEST
+#ifdef WK51_ROUTE_9X
+static BOOLEAN tryOtherPath(NTSTATUS status)
+{
+    return (BOOLEAN)(status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND ||
+        status == STATUS_OBJECT_PATH_SYNTAX_BAD || status == STATUS_INVALID_PARAMETER);
+}
+#endif
 /* Only a filename is accepted: adoption cannot redirect this privileged
  * load outside the documented system drivers folder. */
 static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
@@ -1159,18 +1168,16 @@ static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
     FILE_STANDARD_INFORMATION info;
 #ifdef WK51_ROUTE_9X
     static const WCHAR prefix[] = L"\\SystemRoot\\System\\";
+    static const unsigned keyStarts[] = { 0, 17, 18 }; /* machine, \System, System */
     WCHAR key[80];
     char companion[264];
     UNICODE_STRING canonical;
     if (!netInstance(path, key)) return STATUS_DRIVER_UNABLE_TO_LOAD;
-    RtlInitUnicodeString(&canonical, key);
-    InitializeObjectAttributes(&oa, &canonical, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    status = ZwOpenKey(&service, KEY_READ, &oa);
-    if (status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND ||
-        status == STATUS_OBJECT_PATH_SYNTAX_BAD || status == STATUS_INVALID_PARAMETER) {
-        /* Some NTKERN callers supply the CONFIGMG form. */
-        InitializeObjectAttributes(&oa, path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    for (i = 0; i < sizeof(keyStarts) / sizeof(*keyStarts); ++i) {
+        RtlInitUnicodeString(&canonical, key + keyStarts[i]);
+        InitializeObjectAttributes(&oa, &canonical, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
         status = ZwOpenKey(&service, KEY_READ, &oa);
+        if (!tryOtherPath(status)) break;
     }
 #else
     static const WCHAR prefix[] = L"\\SystemRoot\\System32\\Drivers\\";
@@ -1219,8 +1226,7 @@ static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
     status = ZwCreateFile(&handle, GENERIC_READ | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL,
         FILE_SHARE_READ, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
 #ifdef WK51_ROUTE_9X
-    if (status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND ||
-        status == STATUS_OBJECT_PATH_SYNTAX_BAD || status == STATUS_INVALID_PARAMETER) {
+    if (tryOtherPath(status)) {
         const char *dir = WkN51NativeProbe(WK51_NATIVE_DIRECTORY, NULL, NULL);
         if (!dosSystemPath(filename, sizeof(filename) / sizeof(*filename), dir, (PWSTR)v->Data, n))
             goto done;

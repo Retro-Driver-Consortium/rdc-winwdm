@@ -564,6 +564,7 @@ and Me libraries, the WKN51 VxD and the NDIS 5.1 WKWLTEST fixture.
 All six images passed their import lists. The WKN51 host tests passed:
 351 stub checks, 18 Second Edition library checks, 20 Me library checks,
 and 691 VxD checks, over fake native NDIS and PE loader services.
+Section 18 gives the counts for the later routed build.
 The stub's routine lookup returned the DMA alignment supplement, and the
 VxD omitted it when the corresponding native detector succeeded.
 The export aliases passed against the XP inventory. The fixture's
@@ -637,8 +638,9 @@ also rejected an altered catalog that claimed native TDI deregistration.
 
 MSVC 6.0 built both WKWLTEST variants and all WKN51 images. Open Watcom 2
 built the fixture's `WKWLCANC.EXE` and HOSTCTL. Their import lists passed.
-Both GCC and Clang passed the WKN51 and HOSTCTL suites. The full Clang
-run retained the USB bridge and VMM hosted I/O failures seen on the
-base revision. No guests ran. Native entry, both setting values,
+GCC and Clang each passed 574 NT stub checks, 705 routed 9x stub
+checks, 835 VxD checks, 84 Second Edition and 86 Me library checks,
+and 86,975 HOSTCTL checks. The full Clang run retained the USB bridge
+and VMM hosted I/O failures also reproduced on the merged dev revision. No guests ran. Native entry, both setting values,
 traffic, surprise removal and the two-binding `WKWLCANC` run on each
 target still need guest readings.

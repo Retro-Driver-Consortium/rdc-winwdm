@@ -195,7 +195,7 @@ static NDIS_STATUS runProbe(PNDIS_STRING name, NDIS_HANDLE adapter)
             say("native send completion timed out", i);
             result = NDIS_STATUS_FAILURE;
             /* Native NDIS still owns the descriptor and the binding. */
-            NdisWaitEvent(&s->Done, 0);
+            while (!NdisWaitEvent(&s->Done, 5000)) { }
         }
         say(labels[i], (ULONG)s->Status);
         if (s->Completions != 1 || s->Status != (i < 2 ? NDIS_STATUS_REQUEST_ABORTED : NDIS_STATUS_SUCCESS))

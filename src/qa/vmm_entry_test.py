@@ -139,7 +139,7 @@ def check(src=SRC):
         members -= {"GetDevNodeKey", "GetDeviceID", "GetParent", "GetChild", "GetSibling",
                     "GetAllocLogConf", "ReadRegistryValue", "WriteRegistryValue",
                     "RegisterDeviceDriver", "RegisterEnumerator", "ReenumerateDevNode",
-                    "CreateDevNode", "SetupDevNode", "GetDevNodeStatus", "RemoveSubTree",
+                    "CreateDevNode", "SetupDevNode", "GetDevNodeStatus", "GetVersion", "GetDriverRef", "RemoveSubTree",
                     "QueryRemoveSubTree", "CallAtAppyTime", "LocateDevNode", "Allocate", "Free", "Lock", "Unlock",
                     "Reference", "Dereference", "Now", "Signal", "Wait", "Ended", "Log"}
         calls = {n for n in bare if re.search(r"(?<![\w*])\b" + n + r"\s*\(", text)}

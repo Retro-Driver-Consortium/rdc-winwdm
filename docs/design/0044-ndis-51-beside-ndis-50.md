@@ -67,7 +67,9 @@ driver's imports without publishing overrides of native names. Unrouted
 drivers continue to use the existing native load and supplement table.
 The version override, including its address from `NdisGetRoutineAddress`,
 uses the same per-image setting for both the bound import and the routine
-address. Native and shared-table callers retain their 5.0 answer.
+address. The shared-table path retains 5.0. Unrouted 2000 callers
+see the native exports available on their service pack. RTM and SP1
+lack the version query.
 
 `HOSTCTL ndis51 version SERVICE|NNNN 0|1` writes
 `WkNdis51ReportVersion` (REG_DWORD) for a driver that is already adopted.
@@ -177,6 +179,10 @@ native binding of the companion.
   section 5, and the six `scripts/imports/systems/*/ndis.exp` catalogs.
 - The routed 98 SE and Me timer path uses `NdisSetTimer` for both
   timer types, as the Me and XP DDKs' `NdisMSetTimer` macros do.
+- Surprise removal and power profile changes are the two documented
+  events for this miniport callback. Orderly query, cancel and remove
+  requests remain with native NDIS.
+  [NDIS 5.1 MiniportPnPEventNotify reference](https://learn.microsoft.com/en-us/previous-versions/windows/hardware/network/ff550487%28v%3Dvs.85%29).
 - The Windows 2000 DDK's `ntddk.h` and driver reference document
   `\Callback\PowerState` and `PO_CB_AC_STATUS`. The routed stub
   opens the system callback if it exists and delivers AC and battery
@@ -282,7 +288,7 @@ New: the separate static `WKN51.VXD` reusing record 0039's table loader, `WKN51L
 ## 5. How it will be tested
 
 - **Host tests** (`make check`): `src/qa/pebind_test.c`: images made in memory bound with resolvers in order, the first answer taken, a missing name failing with its module and name, ordinals, relocations moved by the distance, a bad relocation type, a site outside the image, a section past the file and a directory outside the image refused. The stub over a fake NDIS 5.0 and a fake driver object: 5.0 characteristics registered for a 5.1 miniport, each supplied connectionless handler wrapped, optional NULL slots preserved, initialize and halt handled as section 3.4 specifies, and a registration containing a connection-oriented handler refused; the entry made before the miniport's initialize, its attributes and a shutdown handler registered and deregistered during the initialize noted, a failed initialize leaving no entry and no registration, two adapters each with their entry; the power profile told after a successful initialize only; the 5.1 shutdown handler registered only where the miniport registered none, and deregistered at the halt; the surprise removal told before NDIS's entry for an adapter that asked it, once over two IRPs, not for one that did not, and not for a halting one; with a send handler of the miniport's already running on another processor when the surprise removal comes, the event called only after it returns, and a send, query, set, reset and hang check given meanwhile answered by the stub without entering the miniport, the sends failed by each of the three forms (a serialized `SendHandler`, a serialized `SendPacketsHandler`, a deserialized miniport's); a miniport with only `SendHandler`, one with `SendPacketsHandler`, and one with optional handlers absent, each registered with exactly its own slots; one with a connection-oriented handler refused; a halt waiting for an event in progress; a restart telling the profile again; the timer classification by the DPC's routine, an ordinary timer's deferred context and a miniport timer's context each written and the system's DPC routine left; every other IRP passed unchanged; the unload calling the kept routine before freeing the image. The 98 and Me table over a fake VxD loader: the `NdisMRegisterDevice` gate, the `NdisQueryBufferSafe` choice between the common and Me libraries, an unknown or unreleased detector leaving the table out, the kept names sorted and published, and a present name left out. Missing exports and a failed add release the library. The installer checks cover the edition gate, payload, ownership and per-copy failure branches. The names of section 3.2 over the pure tests of record 0043 and a fake system NDIS. Both 9x library builds read only published names and use their respective buffer mappers, including priority and a failed mapping on Me. `check-imports.py`'s cases gain a list naming systems: a row in every catalog passes, a row missing from one fails, a module with no catalog in a named system fails, `ntkern.exp` taken for both its modules. Altered copies of each rule show the tests catch a change.
-- **Round 1 host cases:** native single-send and batch resource retries,
+- **Routed send and event host cases:** native single-send and batch resource retries,
   early shadow release and duplicate submission, fake AC/DC transitions
   for two adapters, the 9x surprise event before halt, Net path
   normalization, and PE loader companion bindings for names and ordinals

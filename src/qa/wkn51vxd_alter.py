@@ -253,7 +253,8 @@ def check_altered(original, source, exe, command, altered):
             raise RuntimeError(f"{label}: expected one original")
         source.write_text(original.replace(old, new, 1) if old else original, encoding="ascii")
         subprocess.run(command, check=True)
-        trial = subprocess.run([str(exe)], capture_output=True, timeout=60)
+        trial = subprocess.run([str(exe)], capture_output=True, timeout=60,
+                               env=dict(os.environ, WK51_TEST_FAIL_FAST="1"))
         if trial.returncode != bool(old):
             print(trial.stdout.decode("ascii", errors="replace"), end="")
             raise RuntimeError(f"{label}: unexpected exit {trial.returncode}")
