@@ -147,6 +147,8 @@ class Build:
         self.watcom = os.path.abspath(args.watcom) if args.watcom else None
         self.keep_going = args.keep_going
         self.stream_lock_trace = args.stream_lock_trace
+        self.usb_bridge_trace = getattr(args, 'usb_bridge_trace', False)
+        self.avstream_trace = args.avstream_trace
         self.failed = []
         self.logs = os.path.join(self.out, 'msvc-logs')
         self.obj = os.path.join(self.out, 'msvc-obj')
@@ -415,7 +417,7 @@ class Build:
 
     # src/mk/nt.mk's HOST_SOURCES and HOST_REUSED.
     HOST_SOURCES = ['hmain', 'hmsihlpr', 'hlog', 'hload', 'hexport', 'hdriver', 'hkernel', 'hkernel2', 'hkernel3', 'hbus',
-                    'htree', 'hrundown', 'hpnp', 'hpnp_pdo', 'hdma', 'hwdm', 'hio120', 'hreg', 'hfile', 'husb', 'husb_urb', 'hksusb', 'hport',
+                    'htree', 'hrundown', 'hpnp', 'hpnp_pdo', 'hdma', 'hwdm', 'hio120', 'hreg', 'hfile', 'husb', 'husb_urb', 'husb_comp', 'hksusb', 'hport',
                     'pcadapter', 'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert', 'hstrlockc']
     HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',
                    'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl', 'wdmsd', 'wdmcpu', 'csq', 'irp']
@@ -425,11 +427,16 @@ class Build:
         for top in (self.obj, self.logs):
             os.makedirs(os.path.join(top, 'host'), exist_ok=True)
         host = self.nt(['-DWK_HOST'])
-        objs = [self.cc('host/' + n, 'host/%s.c' % n,
-                        host + ['-DWK_STRLOCK_TRACE'] if n == 'hstrlockc' and self.stream_lock_trace else host)
+        usb_traces = (['-DWK_USB_BRIDGE_TRACE'] if self.usb_bridge_trace else [])
+        avstream_trace = ['-DWK_AVSTREAM_TRACE'] if self.avstream_trace else []
+        traces = {'hstrlockc': ['-DWK_STRLOCK_TRACE'] if self.stream_lock_trace else [],
+                  'husb_urb': usb_traces + avstream_trace,
+                  'husb_comp': avstream_trace}
+        objs = [self.cc('host/' + n, 'host/%s.c' % n, host + traces.get(n, []))
                 for n in self.HOST_SOURCES]
         objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, host) for n in self.HOST_REUSED]
-        objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, host) for n in self.AVSTREAM_SOURCES]
+        avstream = host + avstream_trace
+        objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, avstream) for n in self.AVSTREAM_SOURCES]
         objs.append(self.cc('host/hmathc', 'host/hmathc.c', self.driver()))
         # The bitmap routines and the export table over them, with no DDK header (kernel/wdmext.c).
         objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, self.driver()) for n in ('bitmap', 'wdmext')]
@@ -1545,6 +1552,8 @@ def main(argv):
     p.add_argument('--nasm', default=os.environ.get('WK_NASM') or tools_file('nasm/nasm.exe'))
     p.add_argument('--jwlink', default=os.environ.get('WK_JWLINK') or tools_file('jwlink/jwlink.exe'))
     p.add_argument('--stream-lock-trace', action='store_true', help='trace overlapping failed stream probes in WDMHOST.SYS')
+    p.add_argument('--usb-bridge-trace', action='store_true', help='trace USB scheduling limitations in WDMHOST.SYS')
+    p.add_argument('--avstream-trace', action='store_true', help='trace capture requests, USB transfers and pin teardown in WDMHOST.SYS')
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
     p.add_argument('--watcom', default=os.environ.get('WATCOM') or tools_kit(['watcom'], 'h/stdio.h'))
     p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'wkw120vxd', 'ndis', 'wpavxd', 'w32',

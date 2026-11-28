@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record and its step 6 implementation as of commit `17e23da`, with the findings addressed. The guest readings (section 7) remain open. Questions 554 to 559 take the recommended options under the maintainers' standing overnight instruction, for the maintainers to confirm (section 8).
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record and its step 6 implementation as of commit `17e23da`, with the findings addressed. An independent review agreed with the version-zero descriptor handling in section 3.1 as of commit `dc073ec` and identified the version-2 compatibility rule applied in that section. The guest readings (section 7) remain open. Questions 554 to 559 take the recommended options under the maintainers' standing overnight instruction, for the maintainers to confirm (section 8).
 
 **Roadmap:** tasks 5.5 and 5.5-R, release 1.
 
@@ -27,7 +27,14 @@ The legacy KS helpers, PortCls, `WDMWAVE.DLL` and the Stream Class library of re
 
 Put the new AVStream sources with the KS sources in `src/kernel`. Use one implementation of object, queue and dispatch semantics, built into the hosted NT KS table and the Windows 95 KS library with the suitable WDM primitives. Extend the standalone export build from the same sources on eligible hosts that have no KS provider. Give the Windows 95 image the library initialization and import list that its loader takes. Preserve the five legacy exports and reuse their connect, property and intersection logic where the contracts agree. Build the native-WDM supplement from the same portable parts behind a different WDM adapter (section 4). The native adapter receives real system WDM objects.
 
-`KsInitializeDriver` attaches the device descriptor to the incoming driver object and installs the default AddDevice, IRP and unload entries from the XP contract. AddDevice makes the FDO, attaches to the supplied PDO's stack, and records the next lower device and the original PDO in a `KSDEVICE`. Publish categories and reference strings only once start and factory creation succeed. Support descriptor-supplied factories and dynamic `KsCreateFilterFactory` calls, including rollback if a callback or interface publication fails.
+`KsInitializeDriver` attaches the device descriptor to the incoming driver object and installs the default AddDevice, IRP and unload entries from the XP contract. AddDevice makes the FDO, attaches to the supplied PDO's stack, and records the next lower device and the original PDO in a `KSDEVICE`. The XP DDK `inc/crt/ks.h` also defines version zero for descriptors predating the `QueryInterface` callback. Accept that version and dispatch only the callbacks present in its table. Publish categories and reference strings only once start and factory creation succeed. Support descriptor-supplied factories and dynamic `KsCreateFilterFactory` calls, including rollback if a callback or interface publication fails.
+
+The later WDK `ks.h` adds `KSDEVICE_DESCRIPTOR_VERSION_2` (`0x110`).
+Accept it using the XP descriptor prefix and treat the later flags as zero,
+as earlier AVStream does. Keep accepting versions zero and `0x100` and
+reject unknown versions. The host fixture starts a version-2 device with
+nonzero flags and verifies its normal factory publication and removal.
+[KSDEVICE_DESCRIPTOR](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/ns-ks-_ksdevice_descriptor)
 
 - A `KSDEVICE` owns its filter factories and the WDM stack attachment. A `KSFILTERFACTORY` owns the published identity and descriptor, and creates filter instances. A `KSFILTER` owns the instance's topology, application-facing automation and pin factories derived from its descriptor. A `KSPIN` is a pin instance with an agreed connection format, state, request queue and processing gate. Publish the x86 descriptor, object, `Context` and bag fields with the XP layout. Keep internal references and type tags in private allocations reached from objects the class owns.
 - Associate a filter, pin or clock with the file object that opened it. Use type-checked file/IRP lookup and explicit parent, child and sibling links. `KsGetDevice`, `KsGetFilterFromIrp`, `KsGetPinFromIrp` and the `KsPin*`, `KsFilter*` and `KsDevice*` helpers share this representation. Pass through callback context and status. Pin instances hold references to their filters, so closing a filter handle before its pins cannot free the filter. Count instances while holding the control mutex.
@@ -37,6 +44,8 @@ Put the new AVStream sources with the KS sources in `src/kernel`. Use one implem
 ### 3.2 Opens, properties, methods and events
 
 `IRP_MJ_CREATE` on a published filter reference resolves its factory, calls the filter create dispatch and installs the file context only on success. A relative pin create uses the parent filter and the standard KS pin connect and format bytes. Validate sizes, interface and medium, direction, pin instance count and format before calling the minidriver's pin create and format dispatch in the DDK order. Pin data ranges enumerate from the descriptor, and data intersection goes through the descriptor's handler when present. The class checks the returned format and keeps it for the lifetime of the connection. On pin open and on a data-format change, a SetDataFormat callback returning STATUS_NO_MATCH moves the search to the next compatible range. A live pin keeps its full descriptor stride. Dynamic pin factory creation validates the stride and copies the supplied base descriptor into a zero-filled slot. [PFNKSPINSETDATAFORMAT](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/nc-ks-pfnkspinsetdataformat), [KSFILTER_DESCRIPTOR](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/ns-ks-_ksfilter_descriptor). `IRP_MJ_CLEANUP` closes admission and cancels work for the file. `IRP_MJ_CLOSE` releases the file's reference once cleanup and callbacks drain. Preserve separate filter and pin lifetime if they close out of order.
+[Record 0058](0058-avstream-pin-stop-on-close.md) specifies the live pin's
+descent to STOP and its rundown before disconnect and close.
 
 Dispatch `IOCTL_KS_PROPERTY`, `IOCTL_KS_METHOD` and the enable/disable-event IOCTLs on the resolved object. Capture user buffers in the originating context before allowing a handler to pend a request. Validate the set GUID, ID, flags, item sizes and node index before dispatching. Walk each automation table at its declared stride. Merge inherited and instance tables with the XP precedence and support separate GET, SET, basic support and size-only answers. Serve the standard pin, connection, topology and clock sets and route camera and node controls through the minidriver's tables. Preserve pending IRPs and the handler's `IoStatus.Information`. Event entries hold references to the registration and target. Support the imported default add handler, generation and removal, including cleanup of registrations during close and removal and a race with generation. Answer event set support for a known set independently of its event IDs. Route the original event registration pointer through the disable IOCTL's input buffer when an IKsControl client disables one registration. Return a referenced interface from `KsPinGetConnectedFilterInterface` where a connection provides it, or the documented failure when no peer provides the requested interface. [IKsControl::KsEvent](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/nf-ks-ikscontrol-ksevent), [IOCTL_KS_DISABLE_EVENT](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/ni-ks-ioctl_ks_disable_event).
 
@@ -71,11 +80,51 @@ Honor `KSALLOCATOR_FRAMING_EX` from the descriptor or its runtime edit. Publish 
 
 ### 3.5 USB, Plug and Play and power
 
-Use the camera's real hosted USB PDO. On Windows 95 stage 2 starts the camera over the controller and hub stack assigned to WINWDM. The camera's `IOCTL_INTERNAL_USB_SUBMIT_URB` and other internal USB controls go down that stack. On NT the same requests reach the assigned hosted USB stack or `src/host/husb.c`'s USB PDO bridge to WINUSB. The bridge's version 4 isochronous path is required where that camera mode uses it. Use its per-packet status and lengths and detect the running bridge version; validate any needed start-frame or packet limits against the chosen mode. Record 0024 determines `USBD.SYS` helper lookup on those hosts. On 98, Me and 2000, route URBs through the native hub and selected controller stack. Keep one controller owner. The AVStream layer neither parses UVC payloads nor submits on a second USB stack.
+Use the camera's real hosted USB PDO. On Windows 95 stage 2 starts the camera over the controller and hub stack assigned to WINWDM. The camera's `IOCTL_INTERNAL_USB_SUBMIT_URB` and other internal USB controls go down that stack. On NT these requests reach the hosted USB stack. The camera-through-WINUSB leg is not applicable (maintainers: "anyone using WDMHOST or RDC USB Windows will not have WINUSB or USBNT installed"). The historical bridge design is recorded in [record 0026, section 7](0026-winusb-beside-the-host.md#7-version-5-client-interface-for-hosted-video-capture). Record 0024 determines `USBD.SYS` helper lookup on those hosts. On 98, Me and 2000, route URBs through the native hub and selected controller stack. Keep one controller owner. The AVStream layer neither parses UVC payloads nor submits on a second USB stack.
 
-Read the actual Brio descriptors and the lower stack's IDs before selecting the binding. The XP package matches USB video class 0E. Verify which stack exposes the video function of the composite device and how the video control and streaming interfaces are grouped. A tester INF may bind a verified video-function ID using existing host installation. A whole-device VID/PID match alone cannot establish safe ownership of other functions. If the NT bridge or the Windows 95 USB stack lacks the required function PDO or transport, add or coordinate the missing USB support as an explicit prerequisite with tests. Verify supported alternate settings, speed, bandwidth, class probe/commit, pipelining and cancel before treating any negotiated camera mode as usable.
+Read the actual Brio descriptors and the lower stack's IDs before selecting the binding. The XP package matches USB video class 0E. Verify which stack exposes the video function of the composite device and how the video control and streaming interfaces are grouped. A tester INF may bind a verified video-function ID using existing host installation. A whole-device VID/PID match alone cannot establish safe ownership of other functions. If the hosted NT or Windows 95 USB stack lacks the required function PDO or transport, add or coordinate the missing USB support as an explicit prerequisite with tests. Verify supported alternate settings, speed, bandwidth, class probe/commit, pipelining and cancel before treating any negotiated camera mode as usable.
 
 Run WDM start after the lower stack succeeds, then invoke the AVStream start callback and enable successful factories. Hold the device control mutex during Start, PostStart, QueryStop, QueryRemove, QueryPower, SetPower and factory sleep and wake callbacks. Route the XP DDK's query/cancel stop and remove, surprise removal, stop, removal and power callbacks in their documented order with lower-stack forwarding and completion. Serialize transitions and keep the device alive across pending power and PnP IRPs. Quiesce scheduling before dropping state or power, cancel outstanding frame requests, let the minidriver stop and drain URBs, and disable interfaces on stop or removal. Reject new I/O during removal, finish admitted I/O once and release attachments only after callbacks and references drain. Close each open file instance from its deepest child up, including instances of unpublished factories. Wait for pending creates to roll back and for any close already in progress. Drain event registrations and pending close callbacks before calling the device Remove callback. Read restart, powered-down I/O and surprise removal separately. A host unable to notify removal of its USB PDO needs that support before this leg passes. [Device Mutex in AVStream](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/device-mutex-in-avstream).
+
+### 3.6 Composite USB functions on hosted NT (proposed)
+
+When an RDC UHCI, OHCI or EHCI device PDO reports `USB\COMPOSITE` and no
+whole-device driver or filter claims it, WDMHOST reads configuration zero and
+creates a child PDO for each IAD and each unassociated interface. The child
+keeps its original interface numbers and sees a configuration descriptor with
+only its interfaces and their alternates. Use the function ID builder from
+record 0026, section 7, and the device revision from the USB device descriptor.
+The RDC device PDO remains the transport for each child. The WINUSB bridge
+and the Windows 95 and native WDM paths keep their own enumeration.
+
+Select the physical configuration once before binding the function drivers.
+A child's configuration selection uses the parent's configuration handle and
+selects only interfaces and alternates in the child's descriptor. An
+unconfigure request leaves the physical configuration selected for siblings.
+Forward transfer IRPs, their cancellation, and USB bus interface queries to
+the physical PDO. WDMHOST removes the function stacks before removing that
+PDO, and each child keeps the referenced transport alive through retirement.
+Reject a configuration before publishing the split if two different
+interfaces describe the same endpoint address in any alternate. Alternates
+of one interface may reuse their endpoint addresses. The split shares one
+physical USB device, so each endpoint address needs an unambiguous owner.
+See the configuration descriptor description in the
+[OpenUSBDI specification](https://www.usb.org/sites/default/files/usbdi10.pdf).
+
+For the interface-recipient descriptor URBs, match the target against USB
+setup wIndex, which the RDC controller takes from LanguageId. Index instead
+selects the descriptor in wValue. See XP DDK 5.1.2600.1106, `inc/wxp/usbdi.h`
+and `inc/ddk/wdm/wxp/usbdlib.h`, and rdc-usb-windows commit `218924bc`,
+`src/wdm/ehci/usbdi.c`, the GET_DESCRIPTOR and SET_DESCRIPTOR cases.
+
+The layout follows the Windows 2000 DDK's `usbdi.h` and `usb100.h`. See
+[USB interface collections](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/support-for-interface-collections),
+[USB interfaces without collections](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/enumeration-of-interfaces-not-grouped-in-collections)
+and [configuration selection](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/how-to-select-a-configuration-for-a-usb-device).
+Host tests cover IADs, unassociated interfaces, function IDs, descriptor
+views, shared configuration, interface descriptor routing, endpoint address
+collisions, selection limits and removal. The
+physical Brio on NT 4.0 and NT 3.51 is the guest reading for this path.
 
 ## 4. Beside native WDM (question 557)
 
@@ -132,7 +181,7 @@ On Windows 95 use the shared WDMKIT video operation set in
 bounds, lifetime and enablement checks for the AVStream and STREAM.SYS
 clients.
 
-The client lists capture pins and formats, intersects the requested format, requests allocator framing, and sets ACQUIRE, PAUSE and RUN. Queue bounded reads, save the negotiated format and frame bytes to a requested file, and report sizes, timestamps, frame count and status. For the synthetic driver check the expected pattern. For the camera validate format, extents, frame boundaries and actual changing scene data. The reading covers cancel while waiting, STOP with requests pending, restarting, filter close before pin close and device removal. Acceptance uses the KS client directly. DirectShow, KSProxy and a viewer are outside this task.
+The client lists capture pins and formats, intersects the requested format, requests allocator framing, and sets ACQUIRE, PAUSE and RUN. Query the size of each pin's data range list before allocating its buffer. An undersized request returns the full list size with STATUS_BUFFER_OVERFLOW, which NT exposes as ERROR_MORE_DATA. For the NT Brio reading, AVSTEST's `/camera` selects the supported YUY2 format with the fewest pixels, or the smallest MJPEG format if there is no usable YUY2 format. It prints the negotiated compression and dimensions. `/yuy2 WIDTH HEIGHT` selects an exact offered YUY2 mode. Queue bounded reads, save the negotiated format and frame bytes to a requested file, and report sizes, timestamps, frame count and status. For the synthetic driver check the expected pattern. For the camera validate format, extents, frame boundaries and changes in the payload checksum. YUY2 is checked for the exact byte count and MJPEG for a nonempty payload within the negotiated buffer. The reading covers cancel while waiting, STOP with requests pending, restarting, filter close before pin close and device removal. Acceptance uses the KS client directly. DirectShow, KSProxy and a viewer are outside this task.
 
 ## 6. Implementation steps and host checks
 
@@ -147,7 +196,13 @@ Kernel images use MSVC 6.0 and the existing DDK and import-library choices in re
 
 ## 7. Guest readings owed and limits (question 559)
 
-On QEMU, record a synthetic patterned stream and the unmodified XP camera driver with a UVC device on Windows 95 OSR2, NT 4.0 and NT 3.51. The named physical input is the Logitech Brio 100 (`USB\VID_046D&PID_094C`) on passthrough. Call a QEMU passthrough run an emulator reading with a real USB device and identify its controller, interface, mode and rates. Record a deterministic emulated UVC input separately if used. On 98 SE, Me and 2000 run the same camera and client with the supplement, recording which provider satisfied each group. Read 98 first edition as well before claiming compatibility there. Exercise the synthetic path on NT 3.1 and NT 3.50 for the claimed hosted range. Use XP as a native control if a camera mode or callback sequence needs a reference.
+On QEMU, record a synthetic patterned stream and the unmodified XP camera driver with a UVC device on Windows 95 OSR2, NT 4.0 and NT 3.51. The named physical input is the Logitech Brio 100 (`USB\VID_046D&PID_094C`) on passthrough. Call a QEMU passthrough run an emulator reading with a real USB device and identify its controller, interface, mode and rates.
+
+On NT, use WDMHOST with the RDC USB Windows controller driver `rdcuehci.sys`
+owning QEMU's ICH9 EHCI controller and pass the Brio through using
+`usb-host`. Bind the video function by its function ID. The NT
+camera-through-WINUSB leg is not applicable (section 3.5). Record a
+deterministic emulated UVC input separately if used. On 98 SE, Me and 2000 run the same camera and client with the supplement, recording which provider satisfied each group. Read 98 first edition as well before claiming compatibility there. Exercise the synthetic path on NT 3.1 and NT 3.50 for the claimed hosted range. Use XP as a native control if a camera mode or callback sequence needs a reference.
 
 For each camera run record the bind result, import resolution, published interface, negotiated format and alternate setting, multiple valid frames, timestamp behavior, cancel, STOP and restart, pending close and unplug. Test idle and active power transitions where supported. Verify a system KS client, such as an existing audio filter, still works with the native supplement present. On 98 SE and 2000 read both successful binding and clean refusal with a required group missing, and on Me verify that no KS export is added for the camera when all its names are present. Record a separate result for any available second capture driver with matching hardware or emulator model. Record single runs as single. The planned release 1 matrix leaves Windows 95 retail and camera capture on NT 3.1 and 3.50 unread (task 5.5-R and [the release 1 untested list](../testing/untested-release-1.md)).
 

@@ -482,9 +482,11 @@ static NTSTATUS pdoQueryId(WH_PDO *pdo, BUS_QUERY_ID_TYPE type, ULONG_PTR *out)
     PWCHAR text = NULL;
     switch (type) {
     case BusQueryDeviceID: {
-        SIZE_T n = WhWcsLen(pdo->HardwareIds) + 1;
+        PCWSTR id = pdo->HardwareIds;
+        SIZE_T n = WhWcsLen(id) + 1;
+        if (pdo->UsbFunction) { id += n; n = WhWcsLen(id) + 1; }
         text = ExAllocatePool(PagedPool, n * sizeof(WCHAR));
-        if (text) WhWcsCopy(text, pdo->HardwareIds, n);
+        if (text) WhWcsCopy(text, id, n);
         break;
     }
     case BusQueryHardwareIDs: text = dupMulti(pdo->HardwareIds); break;
@@ -508,7 +510,11 @@ static NTSTATUS pdoPnp(WH_PDO *pdo, PIRP irp, PIO_STACK_LOCATION s)
     switch (s->MinorFunction) {
     case IRP_MN_START_DEVICE: {
         USHORT command;
-        if (pdo->UsbId) { WhPnpSetStarted(pdo, TRUE); status = STATUS_SUCCESS; break; }
+        if (WhPdoIsUsb(pdo)) {
+            WhPnpSetStarted(pdo, TRUE);
+            status = STATUS_SUCCESS;
+            break;
+        }
         WhPciRead(pdo, &command, 4, 2);
         /* I/O, memory and bus master; a published function, whose I/O BARs
          * nothing placed, memory and bus master alone (record 0037). */
@@ -519,10 +525,15 @@ static NTSTATUS pdoPnp(WH_PDO *pdo, PIRP irp, PIO_STACK_LOCATION s)
         break;
     }
     case IRP_MN_QUERY_STOP_DEVICE: case IRP_MN_CANCEL_STOP_DEVICE: case IRP_MN_QUERY_REMOVE_DEVICE:
-    case IRP_MN_CANCEL_REMOVE_DEVICE: case IRP_MN_SURPRISE_REMOVAL:
+    case IRP_MN_CANCEL_REMOVE_DEVICE:
+        status = STATUS_SUCCESS;
+        break;
+    case IRP_MN_SURPRISE_REMOVAL:
+        if (pdo->UsbFunction) WhUsbCompositeOnline(pdo, FALSE);
         status = STATUS_SUCCESS;
         break;
     case IRP_MN_STOP_DEVICE: case IRP_MN_REMOVE_DEVICE:
+        if (pdo->UsbFunction) WhUsbCompositeOnline(pdo, FALSE);
         WhPnpSetStarted(pdo, FALSE);
         status = STATUS_SUCCESS;
         break;
@@ -541,6 +552,9 @@ static NTSTATUS pdoPnp(WH_PDO *pdo, PIRP irp, PIO_STACK_LOCATION s)
         if (pdo->UsbId) {                              /* a USB device: removable, its WINUSB id */
             c->Removable = c->SurpriseRemovalOK = TRUE;
             c->Address = c->UINumber = pdo->UsbId;
+        } else if (pdo->UsbFunction) {
+            c->Removable = c->SurpriseRemovalOK = TRUE;
+            c->Address = c->UINumber = pdo->Function;
         }
         for (i = 0; i < POWER_SYSTEM_MAXIMUM; ++i) c->DeviceState[i] = PowerDeviceD3;
         c->DeviceState[PowerSystemWorking] = PowerDeviceD0;
@@ -557,7 +571,7 @@ static NTSTATUS pdoPnp(WH_PDO *pdo, PIRP irp, PIO_STACK_LOCATION s)
         static const WCHAR text[] = L"PCI device", usbText[] = L"USB device";
         PWCHAR copy = ExAllocatePool(PagedPool, sizeof(text));
         if (!copy) { status = STATUS_INSUFFICIENT_RESOURCES; break; }
-        WhCopy(copy, pdo->UsbId ? usbText : text, sizeof(text));
+        WhCopy(copy, WhPdoIsUsb(pdo) ? usbText : text, sizeof(text));
         irp->IoStatus.Information = (ULONG_PTR)copy;
         status = STATUS_SUCCESS;
         break;
@@ -597,8 +611,8 @@ static NTSTATUS pdoPnp(WH_PDO *pdo, PIRP irp, PIO_STACK_LOCATION s)
     case IRP_MN_QUERY_BUS_INFORMATION: {
         PPNP_BUS_INFORMATION b = ExAllocatePool(PagedPool, sizeof(*b));
         if (!b) { status = STATUS_INSUFFICIENT_RESOURCES; break; }
-        b->BusTypeGuid = pdo->UsbId ? busTypeUsb : busTypePci;
-        b->LegacyBusType = pdo->UsbId ? PNPBus : PCIBus;
+        b->BusTypeGuid = WhPdoIsUsb(pdo) ? busTypeUsb : busTypePci;
+        b->LegacyBusType = WhPdoIsUsb(pdo) ? PNPBus : PCIBus;
         b->BusNumber = pdo->Bus;
         irp->IoStatus.Information = (ULONG_PTR)b;
         status = STATUS_SUCCESS;
@@ -606,7 +620,7 @@ static NTSTATUS pdoPnp(WH_PDO *pdo, PIRP irp, PIO_STACK_LOCATION s)
     }
     case IRP_MN_READ_CONFIG: case IRP_MN_WRITE_CONFIG: {
         ULONG n = 0;
-        if (!pdo->UsbId && s->Parameters.ReadWriteConfig.WhichSpace == PCI_WHICHSPACE_CONFIG)
+        if (!WhPdoIsUsb(pdo) && s->Parameters.ReadWriteConfig.WhichSpace == PCI_WHICHSPACE_CONFIG)
             n = s->MinorFunction == IRP_MN_READ_CONFIG ?
                 WhPciRead(pdo, s->Parameters.ReadWriteConfig.Buffer, s->Parameters.ReadWriteConfig.Offset, s->Parameters.ReadWriteConfig.Length) :
                 WhPciWrite(pdo, s->Parameters.ReadWriteConfig.Buffer, s->Parameters.ReadWriteConfig.Offset, s->Parameters.ReadWriteConfig.Length);
@@ -631,6 +645,8 @@ NTSTATUS NTAPI WhPdoDispatch(PDEVICE_OBJECT device, PIRP irp)
     NTSTATUS status;
     switch (s->MajorFunction) {
     case IRP_MJ_PNP:
+        if (pdo->UsbFunction && s->MinorFunction == IRP_MN_QUERY_INTERFACE)
+            return WhUsbCompositeDispatch(pdo, irp);
         status = pdoPnp(pdo, irp, s);
         break;
     case IRP_MJ_POWER:
@@ -649,6 +665,7 @@ NTSTATUS NTAPI WhPdoDispatch(PDEVICE_OBJECT device, PIRP irp)
         status = STATUS_SUCCESS;
         break;
     case IRP_MJ_INTERNAL_DEVICE_CONTROL:
+        if (pdo->UsbFunction) return WhUsbCompositeDispatch(pdo, irp);
         if (pdo->UsbId) return WhUsbInternalControl(pdo, irp);     /* URBs: completes the IRP */
         /* A bridge's publication requests (design record 0037); any other
          * request, or any other PDO, as before. */
@@ -704,7 +721,7 @@ ULONG WhNodeClass(WH_NODE *n, PWCHAR name, PWCHAR guid)
 {
     ULONG have = 0;
     HANDLE key = NULL;
-    BOOLEAN haveName, haveGuid, hostPci = n->HostPdo && !n->HostPdo->UsbId;
+    BOOLEAN haveName, haveGuid, hostPci = n->HostPdo && !WhPdoIsUsb(n->HostPdo);
     unsigned baseClass = n->HostPdo ? n->HostPdo->Config[0x0b] : 0;
     if (!n->AddRegDriver || !n->AddRegId[0] || !NT_SUCCESS(WhOpenAddReg(n->AddRegDriver, n->AddRegId, NULL, &key))) key = NULL;
     haveName = classValue(key, L"Class", name);
@@ -801,7 +818,7 @@ static NTSTATUS propertyOf(WH_NODE *n, DEVICE_REGISTRY_PROPERTY property, ULONG 
 {
     WH_PDO *pdo = n->HostPdo;
     ULONG value;
-    if (!pdo) return childProperty(n, property, length, buffer, result);
+    if (!pdo || pdo->UsbFunction) return childProperty(n, property, length, buffer, result);
     switch (property) {
     case DevicePropertyDeviceDescription: case DevicePropertyFriendlyName:
         return giveText(buffer, length, result, L"PCI device on the WINWDM host");
@@ -2434,6 +2451,10 @@ void WhPubRun(void)
 void WhPubNodeFreed(WH_PDO *pdo, struct WH_NODE *node)
 {
     KIRQL old;
+    if (pdo->UsbFunction) {
+        WhUsbCompositeRetire(pdo);
+        return;
+    }
     if (pdo->UsbId) {
         WhUsbRetire(pdo);
         return;

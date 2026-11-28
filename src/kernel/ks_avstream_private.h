@@ -11,6 +11,13 @@
 #include <ks.h>
 #include "ks_avstream.h"
 
+#ifdef WK_AVSTREAM_TRACE
+void WhLog(const char *format, ...);
+#define AVS_TRACE(args) WhLog args
+#else
+#define AVS_TRACE(args) ((void)0)
+#endif
+
 #if defined(WK_AVS_VMM) || defined(WK_AVS_NATIVE)
 #undef KeAcquireSpinLock
 #undef KeReleaseSpinLock
@@ -198,6 +205,7 @@ AVS_REQUEST *WkAvsNewRequest(AVS_OBJECT *, PIRP, AVS_FINISH);
 NTSTATUS WkAvsReturnRequest(AVS_REQUEST *, NTSTATUS);
 BOOLEAN WkAvsAdmit(AVS_REQUEST *);
 BOOLEAN WkAvsDeviceReady(AVS_OBJECT *);
+VOID WkAvsControlDone(AVS_OBJECT *);
 VOID WkAvsCreateDone(AVS_OBJECT *);
 NTSTATUS WkAvsCapture(AVS_REQUEST *);
 #ifdef WK_AVS_NATIVE_TEST

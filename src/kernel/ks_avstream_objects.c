@@ -108,7 +108,13 @@ LONG WkAvsAdjustRef(PKSPIN_LOCK lock, PLONG refs, LONG delta)
     return value;
 }
 
-VOID WkAvsFree(PVOID p) { if (p) ExFreePool(p); }
+VOID WkAvsFree(PVOID p)
+{
+    if (!p) return;
+    AVS_TRACE(("host: AVStream ExFreePool %p\n", p));
+    ExFreePool(p);
+    AVS_TRACE(("host: AVStream ExFreePool returned\n"));
+}
 VOID WkAvsLock(PKMUTEX m) { KeWaitForSingleObject(m, Executive, KernelMode, FALSE, NULL); }
 VOID WkAvsUnlock(PKMUTEX m) { KeReleaseMutex(m, FALSE); }
 
@@ -150,15 +156,24 @@ static VOID NTAPI freeObject(PVOID context)
     AVS_OBJECT *object = context, *parent;
     ULONG i;
     parent = object->Parent;
+    AVS_TRACE(("host: AVStream free object %p type %u parent %p\n", object, (ULONG)object->Type, parent));
     WkAvsDrainBag(object);
-    if (object->Peer) ObDereferenceObject(object->Peer);
+    if (object->Peer) {
+        AVS_TRACE(("host: AVStream dereference peer %p\n", object->Peer));
+        ObDereferenceObject(object->Peer);
+        AVS_TRACE(("host: AVStream peer released\n"));
+    }
     WkAvsFree(object->Connect);
     WkAvsFree(object->PinDescriptorStorage);
     WkAvsFreeRequest(object->CloseReserve);
     if (object->Type == AvsPin) WkAvsFree(object->Public.Pin.ConnectionFormat);
     if (object->Type == AvsAllocator) WkAvsCloseAllocator(object);
     for (i = 0; i < object->LinkCount; ++i)
-        if (object->Links[i].Buffer) RtlFreeUnicodeString(&object->Links[i]);
+        if (object->Links[i].Buffer) {
+            AVS_TRACE(("host: AVStream free link buffer %p\n", object->Links[i].Buffer));
+            RtlFreeUnicodeString(&object->Links[i]);
+            AVS_TRACE(("host: AVStream link buffer freed\n"));
+        }
     WkAvsFree(object->Links);
     WkAvsFree(object->Reference.Buffer);
     WkAvsFree(object->CreateItem.SecurityDescriptor);
@@ -243,6 +258,7 @@ VOID WkAvsScheduleClose(AVS_OBJECT *object)
     AVS_REQUEST *close = object->DelayedClose;
     if (!close || object->Active || !IsListEmpty(&object->Children)) return;
     object->DelayedClose = NULL;
+    AVS_TRACE(("host: AVStream schedule close object %p request %p\n", object, close));
     ExInitializeWorkItem(&object->CloseWork, deferredClose, close);
     ExQueueWorkItem(&object->CloseWork, DelayedWorkQueue);
 }
@@ -668,7 +684,9 @@ NTSTATUS NTAPI KsInitializeDriver(PDRIVER_OBJECT driver, PUNICODE_STRING path,
     (void)path;
     if (!driver || !driver->DriverExtension) return STATUS_INVALID_PARAMETER;
     if (!descriptor) descriptor = &defaultDevice;
-    if (descriptor->Version != KSDEVICE_DESCRIPTOR_VERSION ||
+    /* Record 0050: zero predates QueryInterface and the XP path ignores version-2 flags. */
+    if ((descriptor->Version != 0 && descriptor->Version != KSDEVICE_DESCRIPTOR_VERSION &&
+         descriptor->Version != KSDEVICE_DESCRIPTOR_VERSION_2) ||
         !WkAvsArray(descriptor->FilterDescriptors, descriptor->FilterDescriptorsCount,
                     sizeof(PVOID), sizeof(PVOID))) return STATUS_INVALID_PARAMETER;
     status = AvsAllocateDriver(driver, (PVOID)KsInitializeDriver, sizeof(*extension), (PVOID *)&extension);
@@ -798,6 +816,13 @@ VOID WkAvsCreateDone(AVS_OBJECT *device)
 {
     WkAvsLock(&device->Control);
     if (!--device->Creates) KeSetEvent(&device->CreateIdle, IO_NO_INCREMENT, FALSE);
+    WkAvsUnlock(&device->Control);
+}
+
+VOID WkAvsControlDone(AVS_OBJECT *device)
+{
+    WkAvsLock(&device->Control);
+    if (!--device->Controls) KeSetEvent(&device->ControlIdle, IO_NO_INCREMENT, FALSE);
     WkAvsUnlock(&device->Control);
 }
 
@@ -1396,16 +1421,20 @@ static VOID setFileContext(AVS_OBJECT *object, PFILE_OBJECT file, BOOLEAN opened
     KeReleaseSpinLock(&ext->Lock, old);
 }
 
-static NTSTATUS finishRollback(AVS_REQUEST *request, NTSTATUS status)
+static VOID discardCreate(AVS_OBJECT *object)
 {
-    AVS_OBJECT *object = request->Object;
-    (void)status;
     WkAvsDrainBag(object);
     WkAvsLock(&object->Device->Control);
     WkAvsLock(&object->Filter->Control);
     unlinkChild(object);
     WkAvsUnlock(&object->Filter->Control);
     WkAvsUnlock(&object->Device->Control);
+}
+
+static NTSTATUS finishRollback(AVS_REQUEST *request, NTSTATUS status)
+{
+    (void)status;
+    discardCreate(request->Object);
     request->Inner->IoStatus.Information = 0;
     return request->RollbackStatus;
 }
@@ -1436,26 +1465,22 @@ static NTSTATUS finishCreate(AVS_REQUEST *request, NTSTATUS status)
         WkAvsReference(object); /* file ownership */
         object->File = request->File;
         setFileContext(object, request->File, TRUE);
-    } else {
-        if (object->Created && (object->Type == AvsPin || object->Type == AvsFilter)) {
-            AVS_REQUEST *rollback = object->CloseReserve;
-            object->CloseReserve = NULL;
-            WkAvsBindRequest(rollback, object, request->Outer, finishRollback);
-            IoGetCurrentIrpStackLocation(rollback->Inner)->MajorFunction = IRP_MJ_CLOSE;
-            rollback->RollbackStatus = status;
-            rollback->CreateRundown = request->CreateRundown;
-            request->CreateRundown = FALSE;
-            IoMarkIrpPending(request->Outer);
-            ExInitializeWorkItem(&object->CloseWork, deferredClose, rollback);
-            ExQueueWorkItem(&object->CloseWork, DelayedWorkQueue);
-            status = STATUS_PENDING;
-        } else {
-            WkAvsDrainBag(object);
-            unlinkChild(object);
-        }
+    } else if (object->Created && (object->Type == AvsPin || object->Type == AvsFilter)) {
+        AVS_REQUEST *rollback = object->CloseReserve;
+        object->CloseReserve = NULL;
+        WkAvsBindRequest(rollback, object, request->Outer, finishRollback);
+        IoGetCurrentIrpStackLocation(rollback->Inner)->MajorFunction = IRP_MJ_CLOSE;
+        rollback->RollbackStatus = status;
+        rollback->CreateRundown = request->CreateRundown;
+        request->CreateRundown = FALSE;
+        IoMarkIrpPending(request->Outer);
+        ExInitializeWorkItem(&object->CloseWork, deferredClose, rollback);
+        ExQueueWorkItem(&object->CloseWork, DelayedWorkQueue);
+        status = STATUS_PENDING;
     }
     WkAvsUnlock(&object->Filter->Control);
     WkAvsUnlock(&d->Control);
+    if (!NT_SUCCESS(status)) discardCreate(object);
     return status;
 }
 
@@ -1638,12 +1663,16 @@ static NTSTATUS NTAPI dispatchCreate(PDEVICE_OBJECT fdo, PIRP irp)
 
 static VOID cleanFile(AVS_OBJECT *object)
 {
+    AVS_TRACE(("host: AVStream clean object %p waiting for filter control\n", object));
     WkAvsLock(&object->Filter->Control);
     object->Cleaning = TRUE;
     WkAvsUnlock(&object->Filter->Control);
     WkAvsCloseClock(object);
+    AVS_TRACE(("host: AVStream remove events object %p\n", object));
     WkAvsRemoveEvents(object);
+    AVS_TRACE(("host: AVStream flush queue object %p\n", object));
     WkAvsCancelRequests(object);
+    AVS_TRACE(("host: AVStream flush queue returned object %p\n", object));
 }
 
 /* Removing a factory unpublishes it while its filters can stay open.
@@ -1693,50 +1722,123 @@ static VOID cleanDevice(AVS_OBJECT *device)
 
 static NTSTATUS NTAPI dispatchCleanup(PDEVICE_OBJECT fdo, PIRP irp)
 {
-    AVS_OBJECT *object = referenceFile(fdo, irp);
+    AVS_OBJECT *object;
+    AVS_TRACE(("host: AVStream cleanup dispatch enter FDO %p IRP %p file %p\n",
+               fdo, irp, IoGetCurrentIrpStackLocation(irp)->FileObject));
+    object = referenceFile(fdo, irp);
     if (object) {
         cleanFile(object);
         WkAvsDereference(object);
     }
+    AVS_TRACE(("host: AVStream cleanup dispatch completing IRP %p\n", irp));
     return WkAvsComplete(irp, STATUS_SUCCESS);
 }
 
 static NTSTATUS finishClose(AVS_REQUEST *request, NTSTATUS status)
 {
     AVS_OBJECT *object = request->Object;
+    /* Close has returned and its request still owns the pin and its storage.
+     * Run bag callbacks before unlinking and outside device and filter control. */
+    AVS_TRACE(("host: AVStream finish close object %p request %p status %08lx\n",
+               object, request, (ULONG)status));
     WkAvsDrainBag(object);
+    AVS_TRACE(("host: AVStream close object %p waiting for device control\n", object));
     WkAvsLock(&object->Device->Control);
+    AVS_TRACE(("host: AVStream close object %p waiting for filter control to unlink\n", object));
     WkAvsLock(&object->Filter->Control);
+    AVS_TRACE(("host: AVStream close object %p unlink file %p\n", object, request->File));
     setFileContext(object, request->File, FALSE);
     object->File = NULL;
     unlinkChild(object);
     WkAvsUnlock(&object->Filter->Control);
     WkAvsUnlock(&object->Device->Control);
+    AVS_TRACE(("host: AVStream close object %p release file reference\n", object));
     WkAvsDereference(object); /* file ownership */
+    AVS_TRACE(("host: AVStream finish close exit request %p\n", request));
     return status;
+}
+
+/* With file admission closed and active work drained, release the
+ * minidriver's streaming resources before disconnecting the pin
+ * (design record 0058). */
+static VOID stopClosingPin(AVS_OBJECT *object)
+{
+    PKSPIN pin = &object->Public.Pin;
+    const KSPIN_DISPATCH *d = pin->Descriptor->Dispatch;
+    while (pin->DeviceState > KSSTATE_STOP) {
+        KSSTATE previous = pin->DeviceState, next = (KSSTATE)(previous - 1);
+        NTSTATUS status = STATUS_SUCCESS;
+        if (d && d->SetDeviceState) {
+            AVS_TRACE(("host: AVStream close SetDeviceState %p pin %p %u -> %u\n",
+                       (PVOID)d->SetDeviceState, pin, (ULONG)previous, (ULONG)next));
+            status = d->SetDeviceState(pin, next, previous);
+            AVS_TRACE(("host: AVStream close SetDeviceState returned pin %p status %08lx\n",
+                       pin, (ULONG)status));
+        }
+        if (!NT_SUCCESS(status) || status == STATUS_PENDING) {
+            AVS_TRACE(("host: AVStream close pin %p state %u -> %u failed %08lx\n",
+                       pin, (ULONG)previous, (ULONG)next, (ULONG)status));
+            break;
+        }
+        pin->DeviceState = pin->ClientState = next;
+        AVS_TRACE(("host: AVStream close set clock state pin %p state %u\n", pin, (ULONG)next));
+        WkAvsClockState(object, next);
+        AVS_TRACE(("host: AVStream close clock state set pin %p\n", pin));
+    }
 }
 
 static NTSTATUS invokeClose(AVS_REQUEST *request)
 {
     AVS_OBJECT *object = request->Object;
+    AVS_OBJECT *device = object->Device;
     NTSTATUS status = STATUS_SUCCESS;
+    BOOLEAN stop = FALSE;
     KIRQL old;
+    AVS_TRACE(("host: AVStream invoke close object %p request %p waiting for events\n", object, request));
     /* The last generator can signal rundown just before leaving EventLock. */
     KeWaitForSingleObject(&object->EventsIdle, Executive, KernelMode, FALSE, NULL);
     KeAcquireSpinLock(&object->EventLock, &old);
     KeReleaseSpinLock(&object->EventLock, old);
+    /* Admit the descent before quiesce closes the gate. Control rundown
+     * protects the callback even after releasing the device mutex. */
+    if (object->Type == AvsPin) {
+        AVS_TRACE(("host: AVStream invoke close object %p waiting for device control\n", object));
+        WkAvsLock(&device->Control);
+        stop = device->Public.Device.Started && !device->Quiescing && !device->Removing && !device->Surprise;
+        if (stop && !device->Controls++) KeResetEvent(&device->ControlIdle);
+        WkAvsUnlock(&device->Control);
+    }
+    AVS_TRACE(("host: AVStream invoke close object %p waiting for filter control\n", object));
     WkAvsLock(&object->Filter->Control);
+    if (stop) {
+        stopClosingPin(object);
+        /* Control rundown takes the device mutex. Drop filter control
+         * first to keep the device-then-filter lock order. */
+        WkAvsUnlock(&object->Filter->Control);
+        WkAvsControlDone(device);
+        WkAvsLock(&object->Filter->Control);
+    }
     if (object->Type == AvsPin) {
         PKSPIN pin = &object->Public.Pin;
         const KSPIN_DISPATCH *d = pin->Descriptor->Dispatch;
-        if (d && d->Disconnect && object->Connected) d->Disconnect(pin);
-        if (d && d->Close) status = d->Close(pin, request->Inner);
+        if (d && d->Disconnect && object->Connected) {
+            AVS_TRACE(("host: AVStream close Disconnect %p pin %p\n", (PVOID)d->Disconnect, pin));
+            d->Disconnect(pin);
+            AVS_TRACE(("host: AVStream close Disconnect returned pin %p\n", pin));
+        }
+        if (d && d->Close) {
+            AVS_TRACE(("host: AVStream close Close %p pin %p IRP %p\n",
+                       (PVOID)d->Close, pin, request->Inner));
+            status = d->Close(pin, request->Inner);
+            AVS_TRACE(("host: AVStream close Close returned pin %p status %08lx\n", pin, (ULONG)status));
+        }
     } else if (object->Type == AvsFilter) {
         PKSFILTER filter = &object->Public.Filter;
         const KSFILTER_DISPATCH *d = filter->Descriptor->Dispatch;
         if (d && d->Close) status = d->Close(filter, request->Inner);
     } else if (object->Type == AvsAllocator) WkAvsCloseAllocator(object);
     WkAvsUnlock(&object->Filter->Control);
+    AVS_TRACE(("host: AVStream invoke close returning request %p status %08lx\n", request, (ULONG)status));
     return WkAvsReturnRequest(request, status);
 }
 
@@ -1747,30 +1849,50 @@ static VOID NTAPI deferredClose(PVOID context)
 
 static NTSTATUS NTAPI dispatchClose(PDEVICE_OBJECT fdo, PIRP irp)
 {
-    AVS_OBJECT *object = referenceFile(fdo, irp);
+    AVS_OBJECT *object;
     AVS_REQUEST *request;
-    if (!object) return WkAvsComplete(irp, STATUS_SUCCESS);
+    NTSTATUS status;
+    AVS_TRACE(("host: AVStream close dispatch enter FDO %p IRP %p file %p\n",
+               fdo, irp, IoGetCurrentIrpStackLocation(irp)->FileObject));
+    object = referenceFile(fdo, irp);
+    if (!object) {
+        AVS_TRACE(("host: AVStream close dispatch completing IRP %p with no object\n", irp));
+        status = WkAvsComplete(irp, STATUS_SUCCESS);
+        AVS_TRACE(("host: AVStream close dispatch exit status %08lx\n", (ULONG)status));
+        return status;
+    }
     cleanFile(object);
+    AVS_TRACE(("host: AVStream close dispatch object %p waiting for filter control\n", object));
     WkAvsLock(&object->Filter->Control);
     request = object->CloseReserve;
     if (!request) {
         WkAvsUnlock(&object->Filter->Control);
+        AVS_TRACE(("host: AVStream close dispatch object %p waiting for unlink\n", object));
         KeWaitForSingleObject(&object->Unlinked, Executive, KernelMode, FALSE, NULL);
         WkAvsDereference(object);
-        return WkAvsComplete(irp, STATUS_SUCCESS);
+        AVS_TRACE(("host: AVStream close dispatch completing IRP %p after unlink\n", irp));
+        status = WkAvsComplete(irp, STATUS_SUCCESS);
+        AVS_TRACE(("host: AVStream close dispatch exit status %08lx\n", (ULONG)status));
+        return status;
     }
     object->CloseReserve = NULL;
+    AVS_TRACE(("host: AVStream close bind object %p request %p IRP %p\n", object, request, irp));
     WkAvsBindRequest(request, object, irp, finishClose);
     if (object->Active || !IsListEmpty(&object->Children)) {
         object->DelayedClose = request;
         IoMarkIrpPending(irp);
+        AVS_TRACE(("host: AVStream close dispatch deferred object %p request %p active %u children %u\n",
+                   object, request, (ULONG)object->Active, (ULONG)!IsListEmpty(&object->Children)));
         WkAvsUnlock(&object->Filter->Control);
         WkAvsDereference(object);
+        AVS_TRACE(("host: AVStream close dispatch exit pending\n"));
         return STATUS_PENDING;
     }
     WkAvsUnlock(&object->Filter->Control);
     WkAvsDereference(object);
-    return invokeClose(request);
+    status = invokeClose(request);
+    AVS_TRACE(("host: AVStream close dispatch exit status %08lx\n", (ULONG)status));
+    return status;
 }
 
 static NTSTATUS NTAPI dispatchControl(PDEVICE_OBJECT fdo, PIRP irp)

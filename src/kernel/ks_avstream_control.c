@@ -213,9 +213,19 @@ static NTSTATUS pinProperty(AVS_REQUEST *request, PKSPROPERTY property)
     }
     {
         KSP_PIN one = *selector;
+        NTSTATUS status;
         one.Property = requestId;
         one.PinId = 0;
-        return KsPinPropertyHandler(irp, &one.Property, request->Output, 1, &basic);
+        status = KsPinPropertyHandler(irp, &one.Property, request->Output, 1, &basic);
+        if (status == STATUS_BUFFER_TOO_SMALL && requestId.Id == KSPROPERTY_PIN_DATARANGES) {
+            PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+            /* The range list does not fit. Query the legacy helper for the
+             * full packed size without writing any part of the list. */
+            stack->Parameters.DeviceIoControl.OutputBufferLength = 0;
+            status = KsPinPropertyHandler(irp, &one.Property, NULL, 1, &basic);
+            stack->Parameters.DeviceIoControl.OutputBufferLength = request->OutLength;
+        }
+        return status;
     }
 }
 

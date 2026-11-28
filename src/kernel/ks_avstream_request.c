@@ -8,16 +8,28 @@
 NTSTATUS WkAvsComplete(PIRP irp, NTSTATUS status)
 {
     irp->IoStatus.Status = status;
+    AVS_TRACE(("host: AVStream complete IRP %p status %08lx\n", irp, (ULONG)status));
     IoCompleteRequest(irp, IO_NO_INCREMENT);
+    AVS_TRACE(("host: AVStream IoCompleteRequest returned\n"));
     return status;
 }
 
 VOID WkAvsUnmap(PMDL mdl, PVOID mapped)
 {
     if (!mdl) return;
-    if (mapped) MmUnmapLockedPages(mapped, mdl);
-    if (mdl->MdlFlags & MDL_PAGES_LOCKED) MmUnlockPages(mdl);
+    if (mapped) {
+        AVS_TRACE(("host: AVStream MmUnmapLockedPages map %p MDL %p\n", mapped, mdl));
+        MmUnmapLockedPages(mapped, mdl);
+        AVS_TRACE(("host: AVStream MmUnmapLockedPages returned MDL %p\n", mdl));
+    }
+    if (mdl->MdlFlags & MDL_PAGES_LOCKED) {
+        AVS_TRACE(("host: AVStream MmUnlockPages MDL %p\n", mdl));
+        MmUnlockPages(mdl);
+        AVS_TRACE(("host: AVStream MmUnlockPages returned MDL %p\n", mdl));
+    }
+    AVS_TRACE(("host: AVStream IoFreeMdl MDL %p\n", mdl));
     IoFreeMdl(mdl);
+    AVS_TRACE(("host: AVStream IoFreeMdl returned\n"));
 }
 
 #if defined(WK_AVS_NATIVE) && !defined(WK_AVS_TEST)
@@ -163,11 +175,15 @@ AVS_REQUEST *WkAvsAllocateRequest(VOID)
 VOID WkAvsFreeRequest(AVS_REQUEST *request)
 {
     if (!request) return;
+    AVS_TRACE(("host: AVStream free request %p object %p inner IRP %p\n",
+               request, request->Object, request->Inner));
     WkAvsFreeStream(request);
     WkAvsUnmap(request->OutMdl, request->OutMap);
     WkAvsFree(request->Output);
     WkAvsFree(request->Input);
+    AVS_TRACE(("host: AVStream IoFreeIrp inner IRP %p request %p\n", request->Inner, request));
     IoFreeIrp(request->Inner);
+    AVS_TRACE(("host: AVStream IoFreeIrp returned request %p\n", request));
     WkAvsFree(request);
 }
 
@@ -175,10 +191,12 @@ static VOID disarmCancel(AVS_REQUEST *request)
 {
     KIRQL old;
     if (!request->CancelArmed) return;
+    AVS_TRACE(("host: AVStream disarm cancel request %p outer IRP %p\n", request, request->Outer));
     IoAcquireCancelSpinLock(&old);
     IoSetCancelRoutine(request->Outer, NULL);
     request->Outer->Tail.Overlay.DriverContext[0] = NULL;
     IoReleaseCancelSpinLock(old);
+    AVS_TRACE(("host: AVStream cancel disarmed request %p\n", request));
 }
 
 static NTSTATUS finish(AVS_REQUEST *request, NTSTATUS status)
@@ -193,16 +211,12 @@ static NTSTATUS finish(AVS_REQUEST *request, NTSTATUS status)
     controlling = request->ControlRundown;
     WkAvsFreeRequest(request);
     if (creating) WkAvsCreateDone(object->Device);
-    if (controlling) {
-        AVS_OBJECT *device = object->Device;
-        WkAvsLock(&device->Control);
-        if (!--device->Controls) KeSetEvent(&device->ControlIdle, IO_NO_INCREMENT, FALSE);
-        WkAvsUnlock(&device->Control);
-    }
+    if (controlling) WkAvsControlDone(object->Device);
     if (streaming) {
         if (outer && status != STATUS_PENDING) WkAvsComplete(outer, status);
         WkAvsStreamReturned(object);
     }
+    AVS_TRACE(("host: AVStream finish request release object %p\n", object));
     WkAvsDereference(object);
     return streaming || !outer || status == STATUS_PENDING ? status : WkAvsComplete(outer, status);
 }
@@ -210,6 +224,7 @@ static NTSTATUS finish(AVS_REQUEST *request, NTSTATUS status)
 static VOID NTAPI finishWork(PVOID context)
 {
     AVS_REQUEST *request = context;
+    AVS_TRACE(("host: AVStream finish worker request %p inner IRP %p\n", request, request->Inner));
     finish(request, request->Inner->IoStatus.Status);
 }
 
@@ -292,7 +307,11 @@ AVS_REQUEST *WkAvsRequestFromIrp(PIRP irp)
 
 VOID NTAPI KsCompletePendingRequest(PIRP irp)
 {
-    if (irp && WkAvsRequestFromIrp(irp)) IoCompleteRequest(irp, IO_NO_INCREMENT);
+    if (irp && WkAvsRequestFromIrp(irp)) {
+        AVS_TRACE(("host: AVStream complete inner IRP %p\n", irp));
+        IoCompleteRequest(irp, IO_NO_INCREMENT);
+        AVS_TRACE(("host: AVStream inner IoCompleteRequest returned\n"));
+    }
 }
 
 NTSTATUS WkAvsReturnRequest(AVS_REQUEST *request, NTSTATUS status)
@@ -300,7 +319,9 @@ NTSTATUS WkAvsReturnRequest(AVS_REQUEST *request, NTSTATUS status)
     KIRQL old;
     BOOLEAN queue = FALSE, asynchronous;
     KeAcquireSpinLock(&request->Lock, &old);
-    asynchronous = status == STATUS_PENDING || request->CancelRunning;
+    /* Even a synchronous handler result can own mappings and callbacks
+     * whose teardown must run on a passive thread. */
+    asynchronous = status == STATUS_PENDING || request->CancelRunning || old != PASSIVE_LEVEL;
     if (asynchronous) {
         if (request->Outer) IoMarkIrpPending(request->Outer);
         if (status != STATUS_PENDING && !request->Completed) {
@@ -343,13 +364,26 @@ BOOLEAN WkAvsAdmit(AVS_REQUEST *request)
 
 NTSTATUS WkAvsFinishControl(AVS_REQUEST *request, NTSTATUS status)
 {
+    static const GUID pinSet = { STATIC_KSPROPSETID_Pin };
     AVS_OBJECT *object = request->Object;
-    ULONG_PTR bytes = request->Inner->IoStatus.Information;
+    PIRP irp = request->Inner;
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(request->Outer);
+    ULONG_PTR bytes = irp->IoStatus.Information;
     if (request->Registration) status = WkAvsFinishEvent(request, status);
+    if (status == STATUS_BUFFER_TOO_SMALL && bytes > request->OutLength &&
+        object->Type == AvsFilter && stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_KS_PROPERTY &&
+        request->Input && stack->Parameters.DeviceIoControl.InputBufferLength >= sizeof(KSP_PIN)) {
+        const KSPROPERTY *p = request->Input;
+        /* Carry a minidriver's range list size through the NT I/O manager
+         * as a warning. No list bytes are available to copy. */
+        if (p->Flags == KSPROPERTY_TYPE_GET && WkAvsGuid(&p->Set, &pinSet) &&
+            (p->Id == KSPROPERTY_PIN_DATARANGES || p->Id == KSPROPERTY_PIN_CONSTRAINEDDATARANGES))
+            status = STATUS_BUFFER_OVERFLOW;
+    }
     if (request->OutAddress && NT_SUCCESS(status)) {
         if (bytes > request->OutLength) {
             status = STATUS_INVALID_BUFFER_SIZE;
-            request->Inner->IoStatus.Information = 0;
+            irp->IoStatus.Information = 0;
         } else if (bytes) RtlCopyMemory(request->OutAddress, request->Output, bytes);
     }
     WkAvsLock(&object->Filter->Control);
@@ -366,8 +400,11 @@ static VOID cancelInner(AVS_REQUEST *request)
 {
     BOOLEAN queue;
     KIRQL old;
+    AVS_TRACE(("host: AVStream cancel request %p inner IRP %p routine %p\n",
+               request, request->Inner, (PVOID)request->Cancel));
     if (request->Cancel) request->Cancel(request);
     else IoCancelIrp(request->Inner);
+    AVS_TRACE(("host: AVStream cancellation returned request %p\n", request));
     KeAcquireSpinLock(&request->Lock, &old);
     request->CancelRunning = FALSE;
     queue = ready(request);

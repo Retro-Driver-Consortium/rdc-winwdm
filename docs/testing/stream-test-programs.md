@@ -42,10 +42,14 @@ state changes, frame reads, cancellation and eject after client close.
 On Windows 95 OSR2, stage 2 started `WKSTRM.SYS` with `STREAM.SYS` loaded
 from `WINWDM.386`'s folder. The run covered `Low`, `LowToHigh`, the timer,
 the SRB sequence, `WKSTRMC.SYS`'s filter and pin property checks, and
-device removal. The logs and results are in the
-[stream class final-round readings](stream-class-final-round-readings.md).
+device removal.
 
-Pin creation, state changes, frame reads and cancellation on Windows 95
-remain unread. Removal with outstanding reads remains unread on all
-three guests. The class's handling of a kernel caller's read is covered
-by the host test (record 0033, section 8, step 3).
+The single Windows 95 OSR2 QEMU reading `avs-c-osr2-strm-3` exercised
+Win32 pin creation, state changes, frame reads, cancellation, restart
+and close through the QA WDMKIT gateway. Single QEMU readings also
+verified removal with outstanding reads on NT 4.0, NT 3.51 and Windows
+95 OSR2. The [stream class final-round readings](stream-class-final-round-readings.md)
+collect these logs, including the Win32 gateway reading recorded in
+`8c277a1`.
+The class's handling of a kernel caller's read is covered by the host
+test (record 0033, section 8, step 3).

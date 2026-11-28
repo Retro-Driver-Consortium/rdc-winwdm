@@ -2,7 +2,8 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Wording approval is recorded in roadmap question 566. WINWDM provides AVStream
+Wording approval is recorded in roadmap question 566. The hosted NT
+camera and YUY2 additions are draft wording. WINWDM provides AVStream
 capture services for selected x86 Windows XP minidrivers. The first
 target is the unmodified Windows XP SP3 `usbvideo.sys` for USB Video
 Class (UVC) cameras. Supply the driver and an INF for the video function
@@ -22,19 +23,11 @@ HOSTCTL start
 HOSTCTL list
 ```
 
-The device must be on a controller assigned to the chosen USB stack.
-For a composite camera, bind the video function by its function ID so
-other functions, such as the microphone, can bind independently.
-Through the NT WINUSB bridge, capture from a real UVC camera such as the
-Logitech Brio 100 requires WINUSB client interface version 5. The
-WINWDM host implements its side of the version 5 bridge. The matching
-WINUSB provider is still pending. Version 4 offers ASAP isochronous
-transfers on whole-device attachments. The Brio needs a separate
-video-function device object and USB frame scheduling. Follow the
-controller ownership rules in
-[record 0026](../design/0026-winusb-beside-the-host.md). See
-[the version 5 bridge record](../testing/avstream-step-4b.md) and
-[the driver host guide](wdm-driver-host.md) for details.
+For a USB camera, use a controller owned by the RDC USB Windows
+controller driver under WDMHOST. For a composite camera, bind the
+video function by its function ID so other functions, such as the
+microphone, can bind independently. See the
+[driver host guide](wdm-driver-host.md).
 
 ## Windows 95
 
@@ -97,7 +90,7 @@ usable video pin. Use `/driver` for the name registered with HOSTCTL
 or `/path` for an explicit capture filter link.
 
 ```text
-AVSTEST /driver USBVIDEO /frames 8 /out FRAME.BIN
+AVSTEST /driver USBVIDEO /yuy2 160 120 /frames 8 /out FRAME.BIN
 AVSTEST /path "\\.\WDMIF1" /pin 0 /format 0 /frames 8
 ```
 
@@ -108,6 +101,7 @@ valid presentation times. `/out` saves the first frame following its
 negotiated `KSDATAFORMAT` and format extension. The first four bytes
 hold the little-endian `FormatSize` field. It gives the total size of
 the format record in bytes and therefore the frame's offset in the file.
+Use `/yuy2 WIDTH HEIGHT` to select an exact offered YUY2 frame size.
 
 `/synthetic` checks the project's counted test pattern. `/lifecycle`
 exercises read cancellation, STOP and restart, and close with a read
@@ -117,6 +111,9 @@ Run it separately from `/lifecycle` and `/out`. See
 
 ## Compatibility limits
 
+- Hosted NT camera capture uses the RDC USB Windows controller driver
+  and hosted USB stack, with neither WINUSB nor USBNT installed.
+  See [design record 0050, section 3.5](../design/0050-avstream.md#35-usb-plug-and-play-and-power).
 - The host reference clock reports its actual tick resolution. State
   changes and scheduling can be coarser than on XP, including explicit
   processing attempts that run as queued work.
