@@ -29,7 +29,7 @@ The WIN3 installer and experimental host return in release 2. Roadmap question 2
 
 ### Windows NT 3.1 to 4.0
 
-- Task 4.10-R still owes the guest readings of the WDMHOST controller inventory, including port association, shared ports and removal or restart (design record 0056).
+- Task 4.10-R still owes the guest readings of the WDMHOST controller inventory, including v2 disk numbers and SCSI addresses, port association, shared ports and removal or restart (design record 0056).
 
 - The class name, class GUID and capability word at the end of each line of the driver host's tree (`HOSTCTL tree`), and the capability word in the gateway's node list, were not tried on Windows NT 3.1, 3.50, 3.51, 4.0 or Windows 95 (design record 0034; tasks 4.6 and 3.4; `treeclass-nt40-tree`, `treeclass-osr2-nodes`).
 - The NT 3.51 stream class readings used floppy-staged kit files. They cover preservation and loading of an existing `STREAM.SYS` after `HOSTCTL install` and removal with reads outstanding, as do the NT 4.0 readings. A separate NT 4.0 emulator run read changing frames from the simulated camera. The NT 3.51 Program Manager installer path is outside these readings ([stream class final-round readings](stream-class-final-round-readings.md)).

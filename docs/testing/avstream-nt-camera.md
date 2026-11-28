@@ -220,7 +220,7 @@ The AVStream close path omitted the ACQUIRE-to-STOP callback when the
 client closed in ACQUIRE. The simulator left interface 1 on alternate 1
 at 192 bytes per microframe and continued producing isochronous frames.
 The next pin reached UVC probe before failing, with no subsequent commit
-or alternate selection. [Design record 0057](../design/0057-avstream-pin-stop-on-close.md)
+or alternate selection. [Design record 0058](../design/0058-avstream-pin-stop-on-close.md)
 adds the missing state descent. The NT batch now runs a third AVSTEST
 process after CYCLE in the same boot. The NT 4.0 results below include
 this same-boot reopen check.

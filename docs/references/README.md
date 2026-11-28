@@ -44,6 +44,38 @@ from the Windows 95 DDK (see [provenance](../legal-provenance.md#ndis)).
 Its SHA-256 is `29b832e30e186d4f5c51151c078ba0b84836bc40b06449ea27e3b0b07b2ab07c`.
 It gives `CONFIGMG_VERSION` as 0400h and the CONFIGMG service table.
 
+### Reporting a deferred start failure
+
+The Windows 95 DDK's INC32/CONFIGMG.H (SHA-256
+842f909f1adaa0cc7ec7532481d580cdfbe071a4d9857a37abea2c9701a3abc4)
+and INC32/CONFIGMG.INC omit a public problem-code setter.
+They declare _CONFIGMG_Set_Private_Problem at index 50h, with a driver
+reference value instead of a CM_PROB_ argument. DOCS/PROGUIDE/PNP.DOC
+(SHA-256 5f350a4e3bb2777155745f188fc006a0bc72d6805ea592c708fe41634a039157)
+describes the installer callback that receives the private reference
+and says the service leaves the devnode enabled.
+
+The Windows 98 SE DDK's INC_WIN98_CONFIGMG.INC lists
+_CONFIGMG_Set_DevNode_Problem at index 7Ah, in the 4.1 service group.
+INC_WIN98_CONFIGMG.H declares a DEVNODE followed by the ULONG problem
+and flags. INC_WIN98_CFGMGR32.H defines normal flags as zero, retaining
+an existing problem, and override as one. INC_WIN98_CFG.H labels code
+0Ah (CM_PROB_FAILED_START) Windows 95 only. Native CONFIGMG on Windows
+98 SE returned that code after a failed WDM start in the QEMU reading
+identified in [record 0057](../design/0057-async-start-problem.md).
+
+The CONFIGMG.VXD service counts below were read from the device
+descriptor at the given file offset, using DDB_Service_Table_Size at
+offset 34h from INC_WIN98_VMM.H. Index 7Ah requires a count above 7Ah.
+
+| Installation media | DDB file offset | Service count | CONFIGMG.VXD SHA-256 |
+|---|---|---|---|
+| Windows 95 retail (4.00.950) | 1D9Ch | 5Bh | 05b092cd693b79c1f52e9b29370fdf4471504f23ed7895fcbe5a20bea9122ef4 |
+| Windows 95 OSR2 (4.00.1111) | 1DB4h | 6Dh | 7a52ddb1f73e2b0b711413543371dc46e848ac5f73870c0c1c23b1c339414851 |
+| Windows 98 FE (4.10.1998) | 2FF0h | 7Ch | 14e5da851af083fc44655616aeb2e792451ce905dd8e4ce5c61a940064e23fc0 |
+| Windows 98 SE (4.10.2222) | 31F4h | 7Dh | 568f800c9633f1ebaf48204fe2c5e6b5cffaee25f00191b9c29e762a0e154162 |
+
+
 Design record 0005 reads which names a WDM driver can import from two kits' import libraries, and the calling forms of those names from the first kit's `wdm.h`. Facts are taken; nothing is tracked or copied.
 
 | File | Kit | SHA-256 | Taken from it |

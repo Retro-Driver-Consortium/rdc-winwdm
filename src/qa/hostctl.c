@@ -1376,10 +1376,18 @@ static int hostFail(HANDLE h, const char *what)
     return fail(what);
 }
 
+static unsigned long hostInventoryQuery(void *context, unsigned long code,
+    void *buffer, unsigned long capacity, unsigned long *received)
+{
+    return DeviceIoControl((HANDLE)context, code, NULL, 0, buffer, capacity, received, NULL) ?
+        ERROR_SUCCESS : GetLastError();
+}
+
 static int hostControllers(int argc, char **argv)
 {
-    WK_HOST_INV_HEADER first, *snapshot = &first;
-    DWORD capacity = sizeof(first), got, error;
+    WK_HOST_INV_HEADER_V2 first;
+    WK_HOST_INV_HEADER *snapshot = &first.Prefix;
+    DWORD capacity = sizeof(first), got, error, code = WK_IOCTL_HOST_CONTROLLERS_V2;
     HANDLE h;
     int attempt, result = 1;
     int machine = argc == 3 && !stricmp(argv[2], "/machine");
@@ -1393,13 +1401,18 @@ static int hostControllers(int argc, char **argv)
         return 1;
     }
     for (attempt = 0; attempt < 5; ++attempt) {
-        if (!DeviceIoControl(h, WK_IOCTL_HOST_CONTROLLERS, NULL, 0, snapshot, capacity, &got, NULL)) {
-            error = GetLastError();
+        error = hcInventoryQuery(hostInventoryQuery, h, &code, snapshot, capacity, &got);
+        if (error) {
             fprintf(stderr, "controllers: query failed, error %lu\n", error);
             break;
         }
         switch (hcInventoryCheck(snapshot, got, capacity)) {
         case HC_INV_FULL:
+            if (snapshot->Version != (code == WK_IOCTL_HOST_CONTROLLERS_V2 ?
+                WK_HOST_INV_VERSION_2 : WK_HOST_INV_VERSION)) {
+                fprintf(stderr, "controllers: invalid inventory version\n");
+                goto done;
+            }
             result = hcInventoryPrint(stdout, snapshot, machine) ? 0 : 1;
             goto done;
         case HC_INV_BAD:
@@ -1407,7 +1420,7 @@ static int hostControllers(int argc, char **argv)
             goto done;
         }
         capacity = snapshot->Size;
-        if (snapshot != &first) free(snapshot);
+        if (snapshot != &first.Prefix) free(snapshot);
         snapshot = malloc(capacity);
         if (!snapshot) {
             fprintf(stderr, "controllers: cannot allocate inventory buffer\n");
@@ -1416,7 +1429,7 @@ static int hostControllers(int argc, char **argv)
     }
     if (attempt == 5) fprintf(stderr, "controllers: inventory size kept changing\n");
 done:
-    if (snapshot != &first) free(snapshot);
+    if (snapshot != &first.Prefix) free(snapshot);
     CloseHandle(h);
     return result;
 }

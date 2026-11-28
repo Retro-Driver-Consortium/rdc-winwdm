@@ -150,7 +150,7 @@ def check(src=SRC):
                     "RegisterDeviceDriver", "RegisterEnumerator", "ReenumerateDevNode",
                     "CreateDevNode", "SetupDevNode", "GetDevNodeStatus", "RemoveSubTree",
                     "QueryRemoveSubTree", "CallAtAppyTime", "LocateDevNode", "GetVersion", "GetDriverRef",
-                    "Allocate", "Free", "Lock", "Unlock",
+                    "SetDevNodeProblem", "Allocate", "Free", "Lock", "Unlock",
                     "Reference", "Dereference", "Now", "Signal", "Wait", "Ended", "Log"}
         calls = {n for n in bare if re.search(r"(?<![\w*])\b" + n + r"\s*\(", text)}
         assert members | calls == expected, (name, "unlisted indirect call", (members | calls) ^ expected)

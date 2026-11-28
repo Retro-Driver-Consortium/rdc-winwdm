@@ -1759,7 +1759,8 @@ static NTSTATUS finishClose(AVS_REQUEST *request, NTSTATUS status)
 }
 
 /* With file admission closed and active work drained, release the
- * minidriver's streaming resources before disconnecting the pin. */
+ * minidriver's streaming resources before disconnecting the pin
+ * (design record 0058). */
 static VOID stopClosingPin(AVS_OBJECT *object)
 {
     PKSPIN pin = &object->Public.Pin;

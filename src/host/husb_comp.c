@@ -249,7 +249,9 @@ static NTSTATUS createFunction(WH_NODE *parent, const UC_DEVINFO *dev, const UC_
         }
     }
 #endif
-    /* Use the same passive guard as the USB bridge on NT 3.1. */
+    /* NT 3.1 rejects a level-zero KMUTEX at the thread's initial mutex
+     * level. A synchronization event serializes these passive-level
+     * selects and retirement without the mutex level check. */
     KeInitializeEvent(&f->Select, SynchronizationEvent, TRUE);
     ObReferenceObjectByPointer(f->Target, 0, NULL, KernelMode);
     device->StackSize = (CCHAR)(f->Target->StackSize + 1);

@@ -2,9 +2,9 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' decision on proposed design records (roadmap question 11), on the independent reviews' agreement with the record as it stands.
+**Status:** agreed under the maintainers' decision on proposed design records (roadmap question 11), on the independent reviews' agreement with version 1. Version 2 is proposed, pending independent review.
 
-**Roadmap:** tasks 4.10 and 4.10-R, questions 567 to 569.
+**Roadmap:** tasks 4.10 and 4.10-R, questions 567 to 572.
 
 ## Sources
 
@@ -25,7 +25,7 @@ buffer, device control lengths, and the IRP I/O status block. The host's
 PnP lock uses a synchronization event and KeWaitForSingleObject with
 a relative timeout, as declared in the same header.
 
-## Interface
+## Version 1 interface
 
 Open `\\.\WDMHOST` for GENERIC_READ and send
 `WK_IOCTL_HOST_CONTROLLERS` (`0x00226430`, FILE_DEVICE_UNKNOWN,
@@ -98,7 +98,7 @@ the PDO cache without the PnP lock. The count, row fill and port
 association use the staged rows. If the staging allocation fails, the
 query returns STATUS_INSUFFICIENT_RESOURCES and zero bytes. The tree
 spin lock protects the name list while the host counts and fills port
-rows. The query asks no hardware, calls no hosted driver and writes no
+rows. The version 1 query asks no hardware, calls no hosted driver and writes no
 registry data.
 
 The name record captures the current START_DEVICE node when the node's
@@ -136,7 +136,8 @@ Build the NT images and check their imports. In the guest reading,
 query Windows NT 3.1, 3.50, 3.51 and 4.0 on QEMU with hosted PCI USB,
 multiple controllers, a UAS function, a shared port and removal/restart.
 Reconcile disk-side SCSI addresses with live port rows and confirm
-that shared ports stay unassociated. On one guest, verify that a
+the v1 port row for a shared port created in DriverEntry has unknown
+node fields. For v2, compare its disk rows with each registered slot. On one guest, verify that a
 non-administrator with a read handle can query the inventory but cannot
 send the three node requests. Check that the former request codes fail,
 that HOSTCTL can send the new requests with a write handle and that an
@@ -151,3 +152,123 @@ inventory query times out while PnP holds its lock for over one second.
   observed origin, keeping shared ports unassociated.
 - 569. Command: human output plus `/machine` TSV (Recommended), or human
   output alone. Take both.
+
+## Version 2
+
+The deployed v1 client requires Size to end at the last port row. Use
+WK_IOCTL_HOST_CONTROLLERS_V2 (0x00226434, function 0x90D, buffered,
+read access, no input) for the third array. Keep the existing request
+and v1 wire reply. The v2 reply has Version 2 and appends DiskCount
+and DiskSize to the header (40 bytes). Its controller and port rows
+keep their v1 strides and contents. The disk rows follow the port
+array, with 28-byte rows of seven 32-bit words, in this order:
+ControllerNode, StorageNode, PortNumber, PathId, TargetId, Lun and
+DiskNumber. The stable prefix and short-reply rules apply to both
+requests. A v2 client falls back to v1 on an unsupported request.
+Machine output appends DiskCount to the v2 H line and emits D rows in
+wire order. V1 output keeps its existing columns.
+
+Read the NT class disk's own address, using the canonical whole-disk
+name \Device\HarddiskN\Partition0 and IOCTL_SCSI_GET_ADDRESS. The
+NT 4.0 DDK src/storage/inc/NTDDSCSI.H and Windows 2000 DDK 5.00.2195
+ntddscsi.h declare the IOCTL and its eight-byte SCSI_ADDRESS. The documented metadata request is directed
+to a class device and returns the port, path, target and LUN. The
+same kit's ntddk.h declares IoGetDeviceObjectPointer, the IRP builder
+and IoCallDriver. Open for FILE_READ_ATTRIBUTES to avoid mounting a
+file system. When the class driver answers GET_ADDRESS itself, the
+reply gives its cached address information.
+The DDK's CONFIGURATION_INFORMATION defines DiskCount as the count of
+hard disks so far. Device type, flags and driver name use the DDK's DEVICE_OBJECT
+and DRIVER_OBJECT declarations. Verify the object's name using the
+object manager's ObQueryNameString export, which the host also uses
+for registry names. The NT export catalogs cover both new imports.
+A SCSI port or its unit objects alone can supply addresses. The
+class object's name supplies the native disk ordinal. The address contract
+is described in [IOCTL_SCSI_GET_ADDRESS](https://learn.microsoft.com/windows-hardware/drivers/ddi/ntddscsi/ni-ntddscsi-ioctl_scsi_get_address).
+
+Scan at PASSIVE_LEVEL only, up to the configuration's DiskCount
+capped at 256 ordinals, including gaps. Scan only when the host has a
+live, uniquely numbered port with a registered unit or a known dedicated
+origin and a number representable by SCSI_ADDRESS. Skip the scan if ScsiPortCount exceeds the address
+range. Flag 4 reports either scan limit. Hold the PnP and spin locks
+only while taking the topology snapshots. One CriticalWorkQueue item
+at a time performs the scan. WDMHOST PnP work uses DelayedWorkQueue. The caller waits up to one second for this
+work and returns STATUS_DEVICE_BUSY on timeout. After dispatch returns,
+a pending class IRP gets a 100 ms completion wait. On timeout the worker
+requests cancellation and omits that ordinal. The nonpaged request,
+IRP and referenced file remain owned until completion and the worker
+have both released them. Later scans skip an ordinal with an outstanding
+request. The scan stays busy until the worker finishes. Opens, dispatch
+and cancel routines can themselves block. The Windows 2000 DDK's
+ntddk.h declares IoAllocateIrp, IoSetCompletionRoutine, IoCancelIrp
+and ExQueueWorkItem. Query only the native Disk or ScsiDisk base object
+with the exact canonical
+name, no verify-volume flag and no attached filter. The software open
+and address request need readings on the stock NT class drivers.
+Take the existing timed PnP wait to snapshot live origins before and
+after the scan. Suppress duplicate disk addresses and discard rows on
+changed ownership, a registration change during the shared-port scan,
+or retirement of the port number. The original port rows describe all
+recorded ports, including shared ports with unknown ancestry. Omit
+disk rows when the class object is unavailable, the address fails
+or is incomplete, or the live controller and storage origin is
+unavailable. A disk count limit, filtered disk, unavailable name or
+class response may leave disks unreported. A port retired by WDMHOST
+is ineligible for the remainder of the boot, since a native disk
+object may retain its former address. The join uses this boot's
+current observations. A creation origin establishes controller ownership
+only for the known dedicated `rdcuas.sys` provider. The image name is
+the hosted loader's normalized basename and its START_DEVICE creation
+must be observed. A port that publishes shared units uses only the
+per-unit join even if it has a creation origin. A disk row supplies
+no persistent media identity. The class device may not exist for a unit
+that arrived after the legacy
+class driver's enumeration.
+
+Read one full and one 32-byte v2 response with multiple disks and
+controllers. Check the client and driver compatibility pairs, retry
+and capacity handling, formatting and stale/ambiguous associations
+on the host. On each target NT, compare the disk number and address
+with the class disk's own observations, including gaps, two LUNs,
+shared ports, port reuse, and arrival/removal. Record any class
+driver that refuses or forwards the address query. Task 4.10-R checks
+that the FILE_READ_ATTRIBUTES open of Partition0 mounts no file system
+and reads no media, that the class driver itself answers GET_ADDRESS on
+NT 3.1, 3.50 and 3.51, and that ordinal gaps do not hide later disks
+within the scan limit.
+
+### Version 2 questions and answers
+
+- 570. Which transport? A separate v2 request with a third array and v1
+  fallback (Recommended), or a stride that embeds variable disk
+  data in each v1 port row. Take the separate request.
+- 571. Which source supplies the disk identity? The class name and its
+  own SCSI address joined to a live observed port (Recommended), or
+  private class extensions or inferred disk ordinals. Take the
+  class identity and require a unique live port.
+- 572. Which disks print? Human disk lines and D records in /machine
+  (Recommended), or human output alone. Take both.
+- Which ownership evidence covers the shared port? Take the recommended
+  per-unit registration by the provider, with ownership checked against
+  its hosted function device. Keep observed creation origin for known
+  dedicated UAS ports. Walking a disk's lower stack cannot identify a
+  unit when the provider exposes only one port object for all slots.
+
+### Shared port registration
+
+`WK_IOCTL_HOST_STORAGE_UNIT_V1` (0x00222438) is a kernel-only buffered
+internal device control on `\Device\WdmHost`, following the host's
+internal control and optional routine-discovery conventions. It takes
+one port device pointer as input and returns exactly one native pointer
+to the version 1 update routine for a recorded shared port. The optional
+call supplies the provider's function and port device objects, path,
+target, LUN and publish/withdraw operation.
+WDMHOST finds the node by its live function attachment captured from
+AddDevice and verifies that the same driver owns the recorded port.
+The update uses the tree lock alone and makes no calls into the provider.
+The provider makes the call within its slot lifetime. WDMHOST clears
+records on port deletion and stack removal. The table is capped at 256
+registrations. A registered slot describes the current function under the
+class ordinal. A subsequent device using that slot can have different
+media. Ineligible and conflicting associations produce no disk row. Shared slot addresses come from the class's cached inquiry address.
+A request forwarded to the shared port has no unit address of its own.
