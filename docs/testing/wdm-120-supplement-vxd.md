@@ -106,3 +106,12 @@ to `WMIDRV.sys` until a later callback. The library now omits four
 unused WMI forwarders and the VxD still registers before CONFIGMG.
 See record 0041, section 3.1, and `wdm-120-xp-drivers.md` for
 the loader readings and the unchanged level gate.
+
+A subsequent Me trace mapped the library after exclusion of the
+WMI forwarders and halted during initialization at a call using
+an import cell outside the descriptor arrays. With the corrected
+link, a single Me boot completed initialization and registered
+the supplement names at `Device_Init`. A probe loaded
+`ExFreePoolWithTag` after that callback and before CONFIGMG.
+The static and lookup queries answered the system's 1.05 and
+the recovery mark was removed. See record 0041, section 3.2.

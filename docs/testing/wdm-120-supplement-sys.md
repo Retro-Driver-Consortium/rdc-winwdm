@@ -129,3 +129,16 @@ those four names on those systems. The linked library held to the
 updated allow list has 397 imports. Restoring
 `IoWMIAllocateInstanceIds` in an altered generator makes its
 self-test fail. See `wdm-120-xp-drivers.md`.
+
+## Import address table coverage
+
+With the WMI imports excluded, the first traced call to
+`KeInitializeEvent` reached an IAT slot the loader did not bind.
+The build now links the generated import libraries alone.
+Weak aliases link the C compiler's decorated declarations to
+the import cells and thunks used by the common lookup table.
+The image's IAT coverage, matching lookup and IAT entries and
+terminators, and single descriptor per module are checked by
+`mkw120sys.py --check-image`. Altered host fixtures and the
+original image fail this check. See design record 0041,
+section 3.2, and `wdm-120-xp-drivers.md`.

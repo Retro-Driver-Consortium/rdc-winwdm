@@ -216,3 +216,42 @@ from the supplement's boot imports. The linked image passes the
 397-name import allow list. The original image fails that check
 on the four WMI imports. A copy of the generator with one WMI
 import restored fails its self-test at 398 pairs.
+
+### Import address table
+
+A single Me cold restart with the WMI forwarders removed mapped
+the library, resolved its private exports and finished detection.
+It then reported a Windows protection error while initializing
+`WKW120`. The traced library reached the call to initialize its
+shutdown event and did not return from it.
+
+In that instrumented image, the linker map places the generated
+`__imp__KeInitializeEvent` at RVA `0x8964`, within the
+`ntoskrnl.exe` import descriptor's IAT range. The decorated
+`__imp__KeInitializeEvent@12` used by the C call is at
+`0x8db8`, past the `hal.dll` array's terminator and before
+the `HAL.dll` array. Its file value is `0xafa0`, the
+hint/name RVA for `KeInitializeEvent`. The PE loader resolves
+only the thunk arrays reached through the import descriptors.
+The C call thus used a cell outside the loader's IAT coverage.
+The original image has the same defect at different RVAs, with
+43 populated cells between its two HAL descriptors.
+
+Record 0041, section 3.2, gives both call spellings the same
+loader-bound import cell by linking only the generated import
+libraries. The new linked-image check requires matching
+lookup and IAT entries and full coverage of the IAT directory.
+The original image is refused at the gap at RVA `0x7db4`.
+Synthetic altered images with a gap, a mismatched cell or
+terminator, or a repeated module are also refused. The library,
+VxD and both 2000 stubs pass their individual import allow lists.
+
+A single Me cold start with the corrected link and trace output
+reached the end of initialization, registered the tables and
+published their names. The early probe at order `0x16210001`
+bound `ExFreePoolWithTag` and the six other names in the USBSTOR
+kernel group before CONFIGMG. Both level queries later reported
+1.05. The six question 502 imports and the separate remove-lock
+import were refused with -9 at both probe callbacks. The mark
+was present at `Device_Init` and absent at
+`Kernel32_Initialized`.
