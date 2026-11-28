@@ -125,6 +125,8 @@ device. Resume waits for lower D0 success before notifying the
 minidriver, restoring pins and reopening admission. Hosted system sleep
 and wake notify the lower system stack before requesting D3 or D0.
 The worker waits for the device IRP as part of the same hosted transition.
+If it cannot allocate the device IRP, it fails the system request before
+forwarding it and leaves the current system and device states in place.
 A failed device wake leaves the device closed while the successful lower
 system notification still succeeds. A repeated working-state notification
 can retry the wake. The power thread can wait while the VMM executive
@@ -159,16 +161,19 @@ The Windows build ran with the shared build lock. The hosted NT and
 Windows 95 KS paths were built with MSVC 6.0, the Windows 2000 headers and
 NT 4.0 import libraries. The x86 USB ABI assertions compiled against the
 DDK headers. The same assertions checked the fixture's host-sized
-layouts for the class request and isochronous URB fields.
+layouts for the raw control, class request and isochronous URB fields.
+The Windows 2000 DDK's `usbdi.h` places `SetupPacket` after `UrbLink`
+and `hca`, at x86 offset 72.
 
 The Linux host's USB fixture drove the production bridge with a fake
 WINUSB client. It exercised device and configuration descriptors, speed,
-class IN and OUT setup packets, short and failed controls, multi-interface
-configuration selection, failed
+raw control setup packet decoding, class IN and OUT setup packets, short
+and failed controls, multi-interface configuration selection, failed
 configuration and alternate selection with rollback, and pipe handle
 invalidation after selecting the idle alternate. It checked first
-submission at PASSIVE_LEVEL, retry after a failed first submission,
-two in-flight isochronous URBs completed out of order, uneven packet
+submission at PASSIVE_LEVEL, the URB status for elevated-IRQL rejection,
+retry after a failed first submission, two in-flight isochronous URBs
+completed out of order, uneven packet
 offsets and lengths, and short, failed and zero-byte packets. Cancel,
 abort and the legacy reset, stall, frame and port answers were also
 checked. Disconnect before and after PDO publication, reuse of an ID
@@ -181,6 +186,9 @@ PnP paths, and pending start and pin create during removal. It exercised
 surprise and final removal with processing held and pending work
 cancelled, including an already queued wake. A failed device wake left
 admission closed while completing the system notification successfully.
+An injected device IRP allocation failure left the system request unforwarded.
+A lower system power failure released the reserved device IRP. Both failures
+left the system and device working with the pending stream request intact.
 
 `make check` passed, including its import check of 25 images.
 `make imports` passed for 44 images and `make imports-package` passed for

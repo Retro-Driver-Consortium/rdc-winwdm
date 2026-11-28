@@ -1187,6 +1187,9 @@ static NTSTATUS powerJob(AVS_OBJECT *device, PIRP irp)
     NTSTATUS status = STATUS_SUCCESS;
     SYSTEM_POWER_STATE system;
     BOOLEAN isDevice = s->Parameters.Power.Type == DevicePowerState;
+#if defined(WK_AVS_VMM) || defined(WK_HOST) || defined(WK_AVS_TEST)
+    PIRP child = NULL;
+#endif
     WkAvsLock(&device->Control);
     if (device->Removing || device->Surprise) status = STATUS_DELETE_PENDING;
     WkAvsUnlock(&device->Control);
@@ -1203,32 +1206,37 @@ static NTSTATUS powerJob(AVS_OBJECT *device, PIRP irp)
     }
     if (s->MinorFunction == IRP_MN_SET_POWER || s->MinorFunction == IRP_MN_QUERY_POWER)
         irp->IoStatus.Status = STATUS_SUCCESS;
-    status = lowerSync(ks->NextDeviceObject, irp, TRUE);
-    if (!NT_SUCCESS(status) || s->MinorFunction != IRP_MN_SET_POWER) return status;
+    if (s->MinorFunction != IRP_MN_SET_POWER) return lowerSync(ks->NextDeviceObject, irp, TRUE);
     system = s->Parameters.Power.State.SystemState;
 #if defined(WK_AVS_VMM) || defined(WK_HOST) || defined(WK_AVS_TEST)
-    /* As in WDM system set-power completion, request device power after
-     * lower system notification. A device failure leaves admission governed
-     * by the actual D-state and cannot fail the system notification. */
-    if (ks->Started && ks->DevicePowerState != (system == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3)) {
-        PDEVICE_OBJECT lower = ks->NextDeviceObject;
-        PIRP child = IoAllocateIrp((CCHAR)(lower->StackSize + 1), FALSE);
-        PIO_STACK_LOCATION power;
-        if (!child) {
-            ks->SystemPowerState = system;
-            return STATUS_SUCCESS;
+    {
+        DEVICE_POWER_STATE target = system == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
+        if (ks->Started && ks->DevicePowerState != target) {
+            PIO_STACK_LOCATION power;
+            /* Reserve the device IRP before forwarding system power so an
+             * allocation failure leaves both stacks in their current state. */
+            child = IoAllocateIrp((CCHAR)(ks->NextDeviceObject->StackSize + 1), FALSE);
+            if (!child) return STATUS_INSUFFICIENT_RESOURCES;
+            IoSetNextIrpStackLocation(child);
+            power = IoGetCurrentIrpStackLocation(child);
+            power->MajorFunction = IRP_MJ_POWER;
+            power->MinorFunction = IRP_MN_SET_POWER;
+            power->Parameters.Power.Type = DevicePowerState;
+            power->Parameters.Power.State.DeviceState = target;
+            power->Parameters.Power.ShutdownType = s->Parameters.Power.ShutdownType;
         }
-        IoSetNextIrpStackLocation(child);
-        power = IoGetCurrentIrpStackLocation(child);
-        power->MajorFunction = IRP_MJ_POWER;
-        power->MinorFunction = IRP_MN_SET_POWER;
-        power->Parameters.Power.Type = DevicePowerState;
-        power->Parameters.Power.State.DeviceState = system == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
-        power->Parameters.Power.ShutdownType = s->Parameters.Power.ShutdownType;
-        devicePower(device, child);
+    }
+#endif
+    status = lowerSync(ks->NextDeviceObject, irp, TRUE);
+#if defined(WK_AVS_VMM) || defined(WK_HOST) || defined(WK_AVS_TEST)
+    if (child) {
+        /* Device power follows successful lower system notification. Admission
+         * follows the actual D-state even if the device request fails. */
+        if (NT_SUCCESS(status)) devicePower(device, child);
         IoFreeIrp(child);
     }
 #endif
+    if (!NT_SUCCESS(status)) return status;
     ks->SystemPowerState = system;
     return STATUS_SUCCESS;
 }

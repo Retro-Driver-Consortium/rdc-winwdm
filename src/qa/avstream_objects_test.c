@@ -1902,7 +1902,7 @@ static char pathLog[64];
 static ULONG pathLength;
 static PIRP heldPower, removalIrp, callbackRead;
 static KEVENT processEntered, processReleased;
-static BOOLEAN holdProcess, holdPower, failPower;
+static BOOLEAN holdProcess, holdPower, failPower, failSystemPower;
 static UCHAR failPnp = 0xff;
 static const ULONG probeToken = 42;
 
@@ -1951,8 +1951,10 @@ static NTSTATUS pathLower(PDEVICE_OBJECT dev, PIRP irp)
         break;
     case IRP_MJ_POWER:
         assert(stack->MinorFunction == IRP_MN_SET_POWER);
-        if (stack->Parameters.Power.Type == SystemPowerState) pathStep('Y');
-        else if (stack->Parameters.Power.State.DeviceState == PowerDeviceD3) pathStep('D');
+        if (stack->Parameters.Power.Type == SystemPowerState) {
+            pathStep('Y');
+            if (failSystemPower) return WkAvsComplete(irp, STATUS_UNSUCCESSFUL);
+        } else if (stack->Parameters.Power.State.DeviceState == PowerDeviceD3) pathStep('D');
         else {
             assert(stack->Parameters.Power.State.DeviceState == PowerDeviceD0);
             pathStep('W');
@@ -2172,6 +2174,18 @@ static VOID usbLifetime(BOOLEAN surprise)
 
     irp = streamIo(&pin, FALSE, &sample, sizeof(sample), KernelMode);
     power.SystemState = PowerSystemSleeping1;
+    {
+        unsigned liveIrps = AvsIrps;
+        AvsFailIrpAt = 1;
+        expect(sendPathPower(SystemPowerState, power), STATUS_INSUFFICIENT_RESOURCES, 0);
+        pathIs("");
+        failSystemPower = TRUE;
+        expect(sendPathPower(SystemPowerState, power), STATUS_UNSUCCESSFUL, 0);
+        failSystemPower = FALSE;
+        pathIs("Y");
+        assert(!AvsFailIrpAt && AvsIrps == liveIrps && !irp->Completed);
+        assert(device->SystemPowerState == PowerSystemWorking && device->DevicePowerState == PowerDeviceD0);
+    }
     expect(sendPathPower(SystemPowerState, power), STATUS_SUCCESS, 0);
     expect(irp, STATUS_CANCELLED, 0);
     pathIs("YpdUD");

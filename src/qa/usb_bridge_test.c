@@ -154,6 +154,10 @@ static int control(ULONG id, UCHAR type, UCHAR request, USHORT value, USHORT ind
         if (mode == 1) return -1;
     } else if (type == 2 && request == USB_REQUEST_CLEAR_FEATURE) {
         assert(type == 2 && index == 0x81 && !value && !length);
+    } else if (type == 0xc0 && request == 0x5b) {
+        assert(value == 0x1234 && index == 0x5678 && length == 4);
+        memset(data, 0x5a, 2);
+        length = 2;
     } else if (type == 0x21) {
         assert(request == 1 && value == 0x0200 && index == 1 && length == 26);
         assert(((UCHAR *)data)[18] == 0x5a);
@@ -313,6 +317,23 @@ static VOID descriptors(void)
     }
 }
 
+static VOID rawControl(void)
+{
+    static const UCHAR setup[] = {0xc0, 0x5b, 0x34, 0x12, 0x78, 0x56, 4, 0};
+    URB urb = {0};
+    struct _URB_CONTROL_TRANSFER *request = &urb.UrbControlTransfer;
+    UCHAR bytes[4] = {0};
+    request->Hdr.Function = URB_FUNCTION_CONTROL_TRANSFER;
+    request->Hdr.Length = sizeof(*request);
+    request->TransferFlags = USBD_TRANSFER_DIRECTION_IN | USBD_SHORT_TRANSFER_OK;
+    request->TransferBuffer = bytes;
+    request->TransferBufferLength = sizeof(bytes);
+    memcpy(request->SetupPacket, setup, sizeof(setup));
+    expect(submit(&urb, STATUS_SUCCESS), STATUS_SUCCESS);
+    assert(request->Hdr.Status == USBD_STATUS_SUCCESS && request->TransferBufferLength == 2);
+    assert(bytes[0] == 0x5a && bytes[1] == 0x5a && !bytes[2] && !bytes[3]);
+}
+
 static VOID classControl(void)
 {
     URB urb = {0};
@@ -389,14 +410,14 @@ static VOID isoTransfer(USBD_PIPE_HANDLE pipe)
     KeRaiseIrql(DISPATCH_LEVEL, &old);
     expect(submit(&urb, STATUS_INVALID_DEVICE_STATE), STATUS_INVALID_DEVICE_STATE);
     KeLowerIrql(old);
-    assert(!submissions);
+    assert(t->Hdr.Status == USBD_STATUS_REQUEST_FAILED && !submissions);
     mode = 4;
     expect(submit(&urb, STATUS_PENDING), STATUS_DEVICE_BUSY);
     startIso(&urb, pipe, data);
     KeRaiseIrql(DISPATCH_LEVEL, &old);
     expect(submit(&urb, STATUS_INVALID_DEVICE_STATE), STATUS_INVALID_DEVICE_STATE);
     KeLowerIrql(old);
-    assert(submissions == 1);
+    assert(t->Hdr.Status == USBD_STATUS_REQUEST_FAILED && submissions == 1);
     mode = 2;
     startIso(&urb, pipe, data);
     expect(submit(&urb, STATUS_PENDING), STATUS_SUCCESS);
@@ -481,6 +502,7 @@ static VOID isoTransfer(USBD_PIPE_HANDLE pipe)
     KeRaiseIrql(DISPATCH_LEVEL, &old);
     expect(submit(&urb, STATUS_INVALID_DEVICE_STATE), STATUS_INVALID_DEVICE_STATE);
     KeLowerIrql(old);
+    assert(t->Hdr.Status == USBD_STATUS_REQUEST_FAILED);
 }
 
 static VOID busInterface(void)
@@ -628,6 +650,7 @@ int main(void)
     busInterface();
     pipe = configure();
     descriptors();
+    rawControl();
     classControl();
     isoTransfer(pipe);
     configurationRollback();
@@ -660,6 +683,6 @@ int main(void)
     assert(!K_PoolLive() && !K_Violations && !K_SpinLocksHeld());
     K_FreeDevices();
     K_Shutdown();
-    puts("usb_bridge_test: class controls, alternate settings, isochronous IN and cancel passed");
+    puts("usb_bridge_test: raw and class controls, alternate settings, isochronous IN and cancel passed");
     return 0;
 }
