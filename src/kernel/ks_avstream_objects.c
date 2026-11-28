@@ -1718,6 +1718,27 @@ static NTSTATUS finishClose(AVS_REQUEST *request, NTSTATUS status)
     return status;
 }
 
+/* With file admission closed and active work drained, release the
+ * minidriver's streaming resources before disconnecting the pin. */
+static VOID stopClosingPin(AVS_OBJECT *object)
+{
+    PKSPIN pin = &object->Public.Pin;
+    const KSPIN_DISPATCH *d = pin->Descriptor->Dispatch;
+    AVS_OBJECT *device = object->Device;
+    if (!device->Public.Device.Started || device->Removing || device->Surprise) return;
+    while (pin->DeviceState > KSSTATE_STOP) {
+        KSSTATE previous = pin->DeviceState, next = (KSSTATE)(previous - 1);
+        NTSTATUS status = d && d->SetDeviceState ? d->SetDeviceState(pin, next, previous) : STATUS_SUCCESS;
+        if (!NT_SUCCESS(status) || status == STATUS_PENDING) {
+            AVS_TRACE(("host: AVStream close pin %p state %u -> %u failed %08lx\n",
+                       pin, (ULONG)previous, (ULONG)next, (ULONG)status));
+            break;
+        }
+        pin->DeviceState = pin->ClientState = next;
+        WkAvsClockState(object, next);
+    }
+}
+
 static NTSTATUS invokeClose(AVS_REQUEST *request)
 {
     AVS_OBJECT *object = request->Object;
@@ -1727,10 +1748,14 @@ static NTSTATUS invokeClose(AVS_REQUEST *request)
     KeWaitForSingleObject(&object->EventsIdle, Executive, KernelMode, FALSE, NULL);
     KeAcquireSpinLock(&object->EventLock, &old);
     KeReleaseSpinLock(&object->EventLock, old);
+    /* Serialize the state callbacks with PnP stop and removal admission. */
+    if (object->Type == AvsPin) WkAvsLock(&object->Device->Control);
     WkAvsLock(&object->Filter->Control);
     if (object->Type == AvsPin) {
         PKSPIN pin = &object->Public.Pin;
         const KSPIN_DISPATCH *d = pin->Descriptor->Dispatch;
+        stopClosingPin(object);
+        WkAvsUnlock(&object->Device->Control);
         if (d && d->Disconnect && object->Connected) d->Disconnect(pin);
         if (d && d->Close) status = d->Close(pin, request->Inner);
     } else if (object->Type == AvsFilter) {

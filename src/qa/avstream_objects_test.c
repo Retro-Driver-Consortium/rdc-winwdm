@@ -6,7 +6,10 @@
 #include "../kernel/ks_avstream_private.h"
 #include "kern.h"
 #include "avstream_video.h"
-#include "usb_bridge_host/usbioctl.h"
+#include "usb_bridge_host/bridge.h"
+#include "../host/husb_bridge.h"
+#include <usb.h>
+#include <usbioctl.h>
 #include <assert.h>
 #include <stdio.h>
 
@@ -2579,8 +2582,293 @@ static VOID usbLifetime(BOOLEAN surprise)
     pathIs(surprise ? "rR" : "");
 }
 
+/* A v4 provider with one isochronous reservation behind the real USB PDO
+ * URB handler. The configured device remains present across pin closes. */
+static struct {
+    WH_USBDEV Usb;
+    WH_PDO Pdo;
+    USBD_CONFIGURATION_HANDLE Config;
+    USBD_PIPE_HANDLE Pipe;
+    UC_XFER *Transfer;
+    URB Iso;
+    PIRP Irp;
+    UCHAR Data[192];
+    unsigned Alternate, Reservations, Calls, Transfers;
+} reopenUsb;
+
+static struct {
+    AVS_VIDEO Video;
+    PVOID Frame;
+    unsigned Stops, Closes;
+    BOOLEAN Usb;
+} reopenPin;
+
+BOOLEAN WhUsbAcquire(WH_USBDEV *usb, BOOLEAN function)
+{
+    assert(!usb && !function);
+    ++reopenUsb.Calls;
+    return TRUE;
+}
+
+void WhUsbRelease(BOOLEAN function)
+{
+    assert(!function && reopenUsb.Calls);
+    --reopenUsb.Calls;
+}
+
+void WhUsbTransferStart(BOOLEAN function)
+{
+    assert(!function && !reopenUsb.Transfers);
+    ++reopenUsb.Transfers;
+}
+
+void WhUsbTransferDone(BOOLEAN function)
+{
+    assert(!function && reopenUsb.Transfers == 1);
+    --reopenUsb.Transfers;
+}
+
+static int reopenUsbControl(ULONG id, UCHAR type, UCHAR request, USHORT value, USHORT index,
+                            PVOID data, USHORT length, ULONG timeout, PULONG actual)
+{
+    assert(id == reopenUsb.Usb.Id && !data && !length && timeout && KeGetCurrentIrql() == PASSIVE_LEVEL);
+    *actual = 0;
+    if (request == USB_REQUEST_SET_CONFIGURATION) {
+        assert(!type && !index && value <= 1 && !reopenUsb.Reservations);
+        return 0;
+    }
+    assert(type == 1 && request == USB_REQUEST_SET_INTERFACE && index == 0 && value <= 1);
+    if (value && reopenUsb.Reservations) return UC_ERR_NOMEM;
+    assert(!reopenUsb.Transfer);
+    reopenUsb.Alternate = reopenUsb.Reservations = value;
+    return 0;
+}
+
+static int reopenUsbSubmit(UC_XFER *transfer, UC_ISO_PACKET *packets, ULONG count)
+{
+    assert(reopenUsb.Reservations == 1 && !reopenUsb.Transfer && transfer->Endpoint == 0x81);
+    assert(count == 1 && packets[0].Length == sizeof(reopenUsb.Data));
+    reopenUsb.Transfer = transfer;
+    return 0;
+}
+
+static int reopenUsbAbort(ULONG id, UCHAR endpoint)
+{
+    UC_XFER *transfer = reopenUsb.Transfer;
+    assert(id == reopenUsb.Usb.Id && endpoint == 0x81 && transfer);
+    reopenUsb.Transfer = NULL;
+    transfer->Status = UC_ERR_CANCELLED;
+    transfer->Complete(transfer);
+    return 0;
+}
+
+static const WINUSB_DEV_IF reopenBridge = {
+    .Version = 4, .Size = FIELD_OFFSET(WINUSB_DEV_IF, RegisterFunctions),
+    .Control = reopenUsbControl, .SubmitIso = reopenUsbSubmit, .Abort = reopenUsbAbort
+};
+const WINUSB_DEV_IF *WhUsbInterface = &reopenBridge;
+BOOLEAN WhUsbIso = TRUE;
+
+static NTSTATUS reopenUsbLower(PDEVICE_OBJECT lower, PIRP irp)
+{
+    assert(lower == pdo);
+    return WhUsbInternalControl(&reopenUsb.Pdo, irp);
+}
+
+static PIRP reopenUrb(PURB urb)
+{
+    PIRP irp = K_NewIrp();
+    PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
+    stack->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
+    stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_INTERNAL_USB_SUBMIT_URB;
+    stack->Parameters.Others.Argument1 = urb;
+    K_Send(pdo, irp);
+    return irp;
+}
+
+static VOID reopenUsbConfiguration(BOOLEAN select)
+{
+    static UCHAR configuration[] = {
+        9, 2, 34, 0, 1, 1, 0, 0x80, 1,
+        9, 4, 0, 0, 0, 0x0e, 2, 0, 0,
+        9, 4, 0, 1, 1, 0x0e, 2, 0, 0,
+        7, 5, 0x81, 1, 192, 0, 1
+    };
+    URB urb = {0};
+    struct _URB_SELECT_CONFIGURATION *request = &urb.UrbSelectConfiguration;
+    request->Hdr.Function = URB_FUNCTION_SELECT_CONFIGURATION;
+    request->Hdr.Length = FIELD_OFFSET(struct _URB_SELECT_CONFIGURATION, Interface);
+    if (select) {
+        reopenUsb.Pdo.Self = pdo;
+        reopenUsb.Pdo.Usb = &reopenUsb.Usb;
+        reopenUsb.Usb.Pdo = &reopenUsb.Pdo;
+        reopenUsb.Usb.Id = 1;
+        reopenUsb.Usb.Speed = UC_SPEED_HIGH;
+        KeInitializeMutex(&reopenUsb.Usb.Control, 0);
+        KeInitializeSpinLock(&reopenUsb.Usb.PipeLock);
+        lowerDriver->MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = reopenUsbLower;
+        request->ConfigurationDescriptor = (PUSB_CONFIGURATION_DESCRIPTOR)configuration;
+        request->Interface.Length = FIELD_OFFSET(USBD_INTERFACE_INFORMATION, Pipes);
+        request->Hdr.Length += request->Interface.Length;
+    }
+    expect(reopenUrb(&urb), STATUS_SUCCESS, 0);
+    reopenUsb.Config = request->ConfigurationHandle;
+    assert(!!reopenUsb.Config == select);
+}
+
+static NTSTATUS reopenUsbAlternate(UCHAR alternate)
+{
+    URB urb = {0};
+    struct _URB_SELECT_INTERFACE *request = &urb.UrbSelectInterface;
+    PIRP irp;
+    NTSTATUS status;
+    request->Hdr.Function = URB_FUNCTION_SELECT_INTERFACE;
+    request->Interface.Length = alternate ? sizeof(request->Interface) : FIELD_OFFSET(USBD_INTERFACE_INFORMATION, Pipes);
+    request->Hdr.Length = FIELD_OFFSET(struct _URB_SELECT_INTERFACE, Interface) + request->Interface.Length;
+    request->ConfigurationHandle = reopenUsb.Config;
+    request->Interface.AlternateSetting = alternate;
+    irp = reopenUrb(&urb);
+    status = irp->IoStatus.Status;
+    expect(irp, status, 0);
+    if (NT_SUCCESS(status)) reopenUsb.Pipe = request->Interface.Pipes[0].PipeHandle;
+    return status;
+}
+
+static VOID reopenUsbRun(VOID)
+{
+    struct _URB_ISOCH_TRANSFER *request = &reopenUsb.Iso.UrbIsochronousTransfer;
+    memset(request, 0, sizeof(*request));
+    request->Hdr.Function = URB_FUNCTION_ISOCH_TRANSFER;
+    request->Hdr.Length = sizeof(*request);
+    request->PipeHandle = reopenUsb.Pipe;
+    request->TransferFlags = USBD_TRANSFER_DIRECTION_IN | USBD_START_ISO_TRANSFER_ASAP;
+    request->TransferBuffer = reopenUsb.Data;
+    request->TransferBufferLength = sizeof(reopenUsb.Data);
+    request->NumberOfPackets = 1;
+    reopenUsb.Irp = reopenUrb(&reopenUsb.Iso);
+    assert(reopenUsb.Transfer && !reopenUsb.Irp->Completed);
+}
+
+static VOID reopenUsbStop(VOID)
+{
+    URB urb = {0};
+    urb.UrbPipeRequest.Hdr.Function = URB_FUNCTION_ABORT_PIPE;
+    urb.UrbPipeRequest.Hdr.Length = sizeof(urb.UrbPipeRequest);
+    urb.UrbPipeRequest.PipeHandle = reopenUsb.Pipe;
+    expect(reopenUrb(&urb), STATUS_SUCCESS, 0);
+    expect(reopenUsb.Irp, STATUS_CANCELLED, 0);
+    reopenUsb.Irp = NULL;
+    assert(reopenUsbAlternate(0) == STATUS_SUCCESS);
+    /* The bridge must reject the old handle even with the device still open. */
+    expect(reopenUrb(&urb), STATUS_INVALID_PARAMETER, 0);
+}
+
+static NTSTATUS NTAPI reopenState(PKSPIN pin, KSSTATE next, KSSTATE previous)
+{
+    assert(pin->DeviceState == previous && KeGetCurrentIrql() == PASSIVE_LEVEL && !K_SpinLocksHeld());
+    assert(WkAvsObject(pin)->Filter->Control.Owner == K_ThreadCurrent());
+    assert(next == previous + 1 || next + 1 == previous);
+    if (previous == KSSTATE_STOP) {
+        if (reopenPin.Usb) {
+            NTSTATUS status = reopenUsbAlternate(1);
+            if (!NT_SUCCESS(status)) return status;
+        } else if (reopenPin.Frame) return STATUS_INSUFFICIENT_RESOURCES;
+        assert(!reopenPin.Frame);
+        reopenPin.Frame = ExAllocatePool(NonPagedPool, AVS_VIDEO_BYTES);
+        assert(reopenPin.Frame);
+    } else if (next == KSSTATE_RUN && reopenPin.Usb) reopenUsbRun();
+    else if (next == KSSTATE_STOP) {
+        if (reopenPin.Usb) reopenUsbStop();
+        ExFreePool(reopenPin.Frame);
+        reopenPin.Frame = NULL;
+        ++reopenPin.Stops;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI reopenClose(PKSPIN pin, PIRP irp)
+{
+    (void)irp;
+    assert(pin->DeviceState == KSSTATE_STOP && pin->ClientState == KSSTATE_STOP);
+    assert(reopenPin.Stops == reopenPin.Closes + 1 && !reopenPin.Frame);
+    ++reopenPin.Closes;
+    return STATUS_SUCCESS;
+}
+
+static VOID captureReopen(BOOLEAN usb)
+{
+    static const KSPIN_DISPATCH callbacks = {
+        .Process = WkAvsVideoProcess, .SetDeviceState = reopenState, .Close = reopenClose
+    };
+    KSPIN_DESCRIPTOR_EX desc = pins[0];
+    FILE_OBJECT filter, pin;
+    WCHAR path[128];
+    ULONG id;
+    UCHAR data[AVS_VIDEO_BYTES];
+    KSSTREAM_HEADER sample = {.Size = sizeof(sample), .Data = data, .FrameExtent = sizeof(data)};
+    unsigned i;
+    long pool, workItems;
+    unsigned refs, irps;
+    memset(&reopenPin, 0, sizeof(reopenPin));
+    memset(&reopenUsb, 0, sizeof(reopenUsb));
+    reopenPin.Usb = usb;
+    desc.Dispatch = &callbacks;
+    desc.Flags = KSPIN_FLAG_PROCESS_IN_RUN_STATE_ONLY;
+    beginStarted();
+    if (usb) reopenUsbConfiguration(TRUE);
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    assert(KsFilterCreatePinFactory(filter.FsContext, &desc, &id) == STATUS_SUCCESS);
+    pool = K_PoolLive();
+    workItems = K_WorkItemsLive();
+    refs = AvsReferences;
+    irps = AvsIrps;
+    for (i = 0; i < 2; ++i) {
+        PIRP read;
+        PKSPIN live;
+        setupPinTo(&pin, &filter, path, id, NULL, &range);
+        expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_SUCCESS, 0);
+        live = pin.FsContext;
+        live->Context = &reopenPin.Video;
+        setState(&pin, KSSTATE_ACQUIRE);
+        sample.DataUsed = 0;
+        read = streamIo(&pin, FALSE, &sample, sizeof(sample), UserMode);
+        assert(!read->Completed);
+        setState(&pin, KSSTATE_PAUSE);
+        setState(&pin, KSSTATE_RUN);
+        K_Settle();
+        expect(read, STATUS_SUCCESS, sizeof(sample));
+        assert(sample.DataUsed == sizeof(data));
+        if (usb) {
+            setState(&pin, KSSTATE_PAUSE);
+            setState(&pin, KSSTATE_ACQUIRE);
+        }
+        read = streamIo(&pin, FALSE, &sample, sizeof(sample), UserMode);
+        assert(!read->Completed);
+        expect(send(IRP_MJ_CLEANUP, 0, &pin), STATUS_SUCCESS, 0);
+        K_Settle();
+        expect(read, STATUS_CANCELLED, 0);
+        read = send(IRP_MJ_CLOSE, 0, &pin);
+        K_Settle();
+        expect(read, STATUS_SUCCESS, 0);
+        assert(!pin.FsContext && reopenPin.Closes == i + 1);
+        assert(!KsFilterGetChildPinCount(filter.FsContext, id));
+        assert(reopenPin.Stops == i + 1 && !reopenPin.Frame);
+        assert(!reopenUsb.Alternate && !reopenUsb.Reservations && !reopenUsb.Irp && !reopenUsb.Transfer &&
+               !reopenUsb.Calls && !reopenUsb.Transfers && !reopenUsb.Pipe && !reopenUsb.Usb.Pipes[17].Token);
+        assert(K_PoolLive() == pool && K_WorkItemsLive() == workItems);
+        assert(AvsReferences == refs && AvsIrps == irps);
+        assert(!K_MdlLive() && !K_MdlLocked() && !K_MdlMapped());
+    }
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    if (usb) reopenUsbConfiguration(FALSE);
+    end();
+}
+
 int main(void)
 {
+    captureReopen(TRUE);
+    captureReopen(FALSE);
     legacyDeviceDescriptor();
     versionTwoDeviceDescriptor();
     faults();
