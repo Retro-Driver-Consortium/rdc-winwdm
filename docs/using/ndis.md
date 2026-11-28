@@ -99,7 +99,11 @@ routed path, install the optional NDIS layer and restart Windows.
    from the source tree with the miniport image in place of `DRIVER.SYS`.
    Copy the resulting `DRIVER.SYS.W51.SYS` companion beside that image
    in the Windows `SYSTEM` directory. Regenerate the companion for a
-   new driver revision.
+   new driver revision. If the generator reports "routed miniports
+   must import NDIS functions by name", the image imports from
+   `ndis.sys` by ordinal and cannot use routed adoption. Stop before
+   running HOSTCTL. The generator prints the error on the build
+   machine. HOSTCTL checks the companion file's presence.
 3. Copy `SYSTEM\WKN51\WKN51R.SYS` to `SYSTEM\WK51NNNN.SYS`,
    using the actual four-digit instance number and an unused filename.
    From `SYSTEM\WKN51`, run `HOSTCTL ndis51 adopt NNNN`. HOSTCTL checks

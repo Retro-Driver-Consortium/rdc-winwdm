@@ -698,22 +698,24 @@ static VOID WK51_API sends(PVOID c, WKN_PACKET **packets, unsigned n)
         ExFreePool(entries);
     } else for (i = 0; i < n; ++i) {
         ULONG status = a && ok ? WK51_RESOURCES : WK51_FAILURE;
-        if (deserialized) {
-            WK51_SEND *s;
+        WK51_SEND *s = NULL;
+        BOOLEAN put = FALSE;
+        if ((a && ok) || deserialized) {
             KIRQL old;
-            BOOLEAN put = FALSE;
-            /* Native NDIS is about to return the descriptor to its owner.
-             * The completion can itself resubmit or release the shadow. */
             KeAcquireSpinLock(&lock, &old);
             for (s = routedSends; s && s->Native != packets[i]; s = s->Next) { }
             if (s && s->State == QUEUED) {
+                if (status == WK51_RESOURCES && s->Cancelled) status = WK51_ABORTED;
                 if (status != WK51_RESOURCES) s->State = COMPLETED;
-                put = endOwnership(s);
+                /* Keep the reference through a callback that can resubmit
+                 * or release the shadow as soon as ownership ends. */
+                if (deserialized || status == WK51_ABORTED) put = endOwnership(s);
             }
             KeReleaseSpinLock(&lock, old);
-            NdisMSendComplete(a->Handle, packets[i], status);
-            if (put) putSend(s);
-        } else packetStatus(packets[i], status);
+        }
+        if (deserialized) NdisMSendComplete(a->Handle, packets[i], status);
+        else packetStatus(packets[i], status);
+        if (put) putSend(s);
     }
     if (a) drop(a, ok);
 }
