@@ -341,6 +341,11 @@ typedef struct {
     char NdisAddress[40];               /* WkNdisAddress as written, and its branch */
     unsigned long NdisFlags;
     int NdisWrites;
+    unsigned long Status;
+    const char *DevLoader[2];
+    const char *DeviceVxDs;
+    int LoaderReadFails, DriverRefReadFails, NoNtDriver;
+    unsigned Registrations;
 } DEVNODE_;
 static int ndisChild;                    /* the model child answers WKNDIS\ADAPTER's ids */
 static int childInstalled;               /* its node has a Driver value in its hardware key */
@@ -524,6 +529,7 @@ WK_CONFIGRET WkCmRegisterDeviceDriver(WK_DEVNODE devnode, WK_CMCONFIGHANDLER han
     unsigned long refData, unsigned long flags)
 {
     (void)flags;
+    ++dn(devnode)->Registrations;
     dn(devnode)->Handler = handler;
     dn(devnode)->Ref = refData;
     return WK_CR_SUCCESS;
@@ -563,8 +569,27 @@ WK_CONFIGRET WkCmGetAllocLogConf(WK_CMCONFIG *c, WK_DEVNODE devnode, unsigned lo
 WK_CONFIGRET WkCmReadRegistryValue(WK_DEVNODE devnode, const char *subkey, const char *name,
     unsigned long type, void *buffer, unsigned long *length, unsigned long flags)
 {
-    (void)devnode; (void)subkey; (void)type; (void)flags;
+    DEVNODE_ *d = dn(devnode);
+    (void)subkey; (void)type;
+    if (!strcmp(name, "DevLoader") || !strcmp(name, "DeviceVxDs")) {
+        const char *value;
+        unsigned long bytes;
+        CHECK(d && !subkey && type == 1 && flags <= WK_CM_REGISTRY_SOFTWARE);
+        if (!strcmp(name, "DevLoader")) {
+            if (d->LoaderReadFails && flags == WK_CM_REGISTRY_HARDWARE) return WK_CR_FAILURE;
+            value = d->DevLoader[flags];
+        } else {
+            value = flags == WK_CM_REGISTRY_SOFTWARE ? d->DeviceVxDs : NULL;
+        }
+        if (!value) return WK_CR_NO_SUCH_VALUE;
+        bytes = (unsigned long)strlen(value) + 1;
+        if (buffer && *length < bytes) return WK_CR_BUFFER_SMALL;
+        if (buffer) memcpy(buffer, value, bytes);
+        *length = bytes;
+        return WK_CR_SUCCESS;
+    }
     if (!strcmp(name, "NTMPDriver")) {
+        if (d && d->NoNtDriver) return WK_CR_NO_SUCH_VALUE;
         strncpy(buffer, driverFile, *length);
         *length = (unsigned long)strlen(driverFile) + 1;
         return WK_CR_SUCCESS;
@@ -628,9 +653,16 @@ WK_CONFIGRET WkCmGetDevNodeKey(WK_DEVNODE devnode, const char *subkey, char *buf
 WK_CONFIGRET WkCmGetDevNodeStatus(unsigned long *status, unsigned long *problem,
     WK_DEVNODE devnode, unsigned long flags)
 {
-    (void)devnode; (void)flags;
-    *status = 0;
+    (void)flags;
+    *status = dn(devnode)->Status;
     *problem = 0;
+    return WK_CR_SUCCESS;
+}
+WK_CONFIGRET WkCmGetDriverRef(WK_DEVNODE devnode, unsigned long *refData, unsigned long flags)
+{
+    CHECK(flags == 0);
+    if (dn(devnode)->DriverRefReadFails) return WK_CR_FAILURE;
+    *refData = dn(devnode)->Ref;
     return WK_CR_SUCCESS;
 }
 
@@ -2797,6 +2829,82 @@ static void deviceFilterCases(void)
     }
 }
 
+static WK_CONFIGRET foreignConfig(unsigned long function, unsigned long subFunction,
+    WK_DEVNODE devnode, unsigned long refData, unsigned long flags)
+{
+    (void)function; (void)subFunction; (void)devnode; (void)refData; (void)flags;
+    return WK_CR_DEFAULT;
+}
+
+static void devloaderPremark(void)
+{
+    WK_DEVNODE node = newDevnode("PCI\\VEN_1234&DEV_0001\\BUS_00&DEV_05&FUNC_00", 0);
+    DEVNODE_ *d = dn(node);
+    unsigned long ownRef;
+
+    d->Status = WK_DN_DRIVER_LOADED;
+    d->DevLoader[WK_CM_REGISTRY_SOFTWARE] = "*wdmkit";
+    d->DevLoader[WK_CM_REGISTRY_HARDWARE] = "*NTKERN";
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_FAILURE);
+    d->DevLoader[WK_CM_REGISTRY_HARDWARE] = NULL;
+    d->LoaderReadFails = 1;
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_FAILURE);
+    d->LoaderReadFails = 0;
+    d->DriverRefReadFails = 1;
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_FAILURE);
+    d->DriverRefReadFails = 0;
+
+    d->DeviceVxDs = "FOREIGN.VXD";
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_FAILURE);
+    d->DeviceVxDs = NULL;
+    d->Handler = foreignConfig;
+    d->Ref = 99;
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_FAILURE);
+    d->Ref = 0;
+    d->Status |= WK_DN_DISABLEABLE;
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_FAILURE);
+    d->Status = WK_DN_DRIVER_LOADED | WK_DN_STARTED;
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_FAILURE);
+    CHECK(d->Handler == foreignConfig && d->Registrations == 0);
+    d->Handler = NULL;
+    d->Status = WK_DN_DRIVER_LOADED;
+
+    d->NoNtDriver = 1;
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_FAILURE);
+    d->NoNtDriver = 0;
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DRIVER) == WK_CR_FAILURE);
+    CHECK(d->Registrations == 0);
+
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    if (!d->Handler) { CHECK(d->Handler != NULL); return; }
+    ownRef = d->Ref;
+    d->Status |= WK_DN_DISABLEABLE | WK_DN_REMOVABLE;
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(d->Registrations == 1 && d->Ref == ownRef);
+    d->Ref = 99;
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_FAILURE);
+    CHECK(d->Registrations == 1 && d->Ref == 99);
+    d->Ref = ownRef;
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    WkPnpInitComplete();
+    drain();
+    CHECK(maps == 1 && entries == 1 && fdoCount == 1);
+    if (fdoCount) CHECK(ext(fdos[0])->Counts[IRP_MN_START_DEVICE] == 1);
+
+    node = newDevnode("MODEL\\SECOND\\0", 0);
+    d = dn(node);
+    d->Status = WK_DN_DRIVER_LOADED;
+    d->DevLoader[WK_CM_REGISTRY_SOFTWARE] = "*NTKERN";
+    d->DevLoader[WK_CM_REGISTRY_HARDWARE] = "*WDMKIT";
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(d->Registrations == 1);
+
+    node = newDevnode("MODEL\\LOADDRIVER\\0", 0);
+    d = dn(node);
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DRIVER) == WK_CR_SUCCESS);
+    CHECK(d->Handler && d->Registrations == 1);
+}
+
 int main(void)
 {
     WK_DEVNODE a, b, childA, childB;
@@ -2813,6 +2921,8 @@ int main(void)
     WkSchedInitialize();
     WkPnpInitialize();
     drain();
+
+    inChild(devloaderPremark, "resident devloader premark and ownership");
 
     /* PNP_NEW_DEVNODE, CONFIG_START before Init_Complete: the start waits
      * for the file system; at Init_Complete the image is loaded once. */
@@ -3379,7 +3489,7 @@ int main(void)
         printf("FAIL: %d of %d Plug and Play lifecycle checks\n", failures, checks);
         return 1;
     }
-    printf("PASS: %d Plug and Play lifecycle checks: start deferred to Init_Complete and one DriverEntry, "
+    printf("PASS: %d Plug and Play lifecycle checks: resident devloader ownership, start deferred to Init_Complete and one DriverEntry, "
            "a child's devnode through the enumerator, a WKNDIS\\ADAPTER node's WkNdisAddress written once it is installed, a vetoed and an agreed stop, a restart without AddDevice, "
            "children kept on a failed relations answer, a refusal inside a pass, a vetoed removal cancelled "
            "children first, a stale relations request dropped, removal children first with the PDO's name gone, "

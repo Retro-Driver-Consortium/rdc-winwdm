@@ -78,6 +78,7 @@ vxd-0033!0036   _CONFIGMG_Get_DevNode_Status
 vxd-0033!003b   _CONFIGMG_Get_Alloc_Log_Conf
 vxd-0033!003d   _CONFIGMG_Get_DevNode_Key
 vxd-0033!003e   _CONFIGMG_Read_Registry_Value
+vxd-0033!0048   _CONFIGMG_Get_Device_Driver_Private_DWord
 vxd-0033!003f   _CONFIGMG_Write_Registry_Value
 vxd-0033!004e   _CONFIGMG_Call_At_Appy_Time (the gateway's removal, design record 0029)
 vxd-0040!0032   IFSMgr_Ring0_FileIO

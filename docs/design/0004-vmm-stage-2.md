@@ -272,6 +272,45 @@ At start each stack is told system S0 (`IRP_MN_SET_POWER`, `PowerSystemWorking`;
 
 On Windows 95 with the USB supplement, Microsoft's `NTKERN.VXD` hosts the devnodes whose `DevLoader` names `*NTKERN`; stage 2 hosts the devnodes that name `*WDMKIT` (maintainers: "Bypass: own loader (Recommended)"). So that the two never load one driver: stage 2 takes a devnode only when CONFIGMG gives it through `PNP_NEW_DEVNODE`, never by walking the tree; and it refuses a devnode that already has a driver registered (`CM_Get_DevNode_Status`, `DN_DRIVER_LOADED`). `NTKERN`'s presence (`Get_DDB`) is logged with each devnode taken. A driver file that both loaders host on different devnodes is two separate images, one in each loader's memory; each loader's copy keeps its own state. What stage 2 does not do: it registers nothing with `VXDLDR` and adds nothing to `NTKERN`'s exports; the alternative of extending `NTKERN` (filling its missing names) is not taken.
 
+#### Proposed amendment: resident devloader dispatch on Windows 98 SE and Me
+
+The r0004 Windows 98 SE emulator debugger reading followed CONFIGMG's
+native `DLVXD_LOAD_DEVLOADER` dispatch to the resident WDMKIT VxD.
+CONFIGMG set `DN_DRIVER_LOADED` after reading the effective `DevLoader`
+and before dispatch, while the node still had the default configuration
+handler and zero driver reference data. A single debugger probe that
+continued past WINWDM's rejection reached a successful
+`CONFIGMG_Register_Device_Driver` call. The node offsets observed in the
+debugger are specific to that guest build.
+
+Permit this premark only on the CONFIGMG tree in the directed WDMKIT
+devloader callback. Read the instance hardware key's `DevLoader` first,
+falling back to the selected software key only for a missing value.
+Require a single case-insensitive `*WDMKIT` value. Refuse a started,
+disableable or removable node, any explicit `DeviceVxDs` binding, and a
+nonzero driver reference or a failed reference query. Use the public
+`CONFIGMG_Get_Device_Driver_Private_DWord` service for the reference.
+The Windows 98 SE DDK's `CONFIGMG.INC` names that service at slot 0048,
+and `CFGMGR32.H` defines the status bits. Microsoft KB 247251 specifies
+the static, disableable and removable registration modes. The service
+contract in Microsoft patent US5748980, table 3, describes the reference
+value as zero before registration and as the reference passed to the
+configuration handler afterward. The guard uses the directed dispatch
+as well as the binding checks, since zero reference data is also legal
+for a registered driver.
+
+A repeated devloader callback for a node WINWDM already registered
+succeeds without replacing its handler. Keep the software-key
+`NTMPDriver` requirement, the registration flags and the registration
+path with a clear loaded bit, including Windows 95's usual dispatch.
+Keep the separate load-driver path's loaded-bit guard.
+
+Exercise the loaded-bit callback, registration and `CONFIG_START` in
+the PnP lifecycle host test, including a duplicate callback, hardware
+and software precedence, a foreign binding and the load-driver path.
+Read the normal and forced-delay variants on the 98 SE and Me r0004
+emulator fixtures.
+
 ### 3.12 Interfaces for Win32 programs
 
 `IoRegisterDeviceInterface` gives a link name `\??\WDMIF#<class guid>#<n>`, kept with its state in stage 2's name space and listed under `HKLM\System\CurrentControlSet\Control\WinWdm\Interfaces`. A Win32 program opens `\\.\WDMKIT` and asks the VxD, through `DeviceIoControl`, to open a link or an interface by name; the VxD sends `IRP_MJ_CREATE` to the device and returns a handle of its own, through which the program's later controls become `IRP_MJ_DEVICE_CONTROL` IRPs (buffered and direct, the caller's buffers locked with `_LinPageLock` for direct I/O) and its close becomes `IRP_MJ_CLEANUP` and `IRP_MJ_CLOSE`. The caller's thread waits on a VMM semaphore while a WINWDM thread runs the IRP. A program that opens a device's link with `CreateFile` directly, as on Windows 98, needs that call changed: question 41. The gateway is designed by record 0029 (proposed), which says how each control becomes an IRP, which names a program can reach and what the program changes; where the two differ (record 0029 copies direct I/O through system buffers rather than locking the caller's pages), record 0029 holds.

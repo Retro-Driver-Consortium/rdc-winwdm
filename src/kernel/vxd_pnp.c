@@ -2406,12 +2406,44 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
     return WK_CR_SUCCESS;
 }
 
+static BOOLEAN selfDevloaderPremark(WK_DEVNODE devnode, unsigned long status)
+{
+    WK_NODE *node;
+    char loader[sizeof("*WDMKIT")];
+    unsigned long bytes = sizeof(loader);
+    WK_CONFIGRET r;
+
+    if (status & (WK_DN_STARTED | WK_DN_DISABLEABLE | WK_DN_REMOVABLE)) return FALSE;
+    for (node = nodes; node; node = node->Next)
+        if (node->Devnode == devnode && node->NativeRemoveOwed) return FALSE;
+
+    /* An instance value takes precedence over the software-key value.
+     * An unreadable instance value leaves the effective loader ambiguous. */
+    r = WkTree->ReadRegistryValue(devnode, NULL, "DevLoader", WK_REG_SZ,
+        loader, &bytes, WK_CM_REGISTRY_HARDWARE);
+    if (r == WK_CR_NO_SUCH_VALUE) {
+        bytes = sizeof(loader);
+        r = WkTree->ReadRegistryValue(devnode, NULL, "DevLoader", WK_REG_SZ,
+            loader, &bytes, WK_CM_REGISTRY_SOFTWARE);
+    }
+    if (r != WK_CR_SUCCESS || bytes != sizeof(loader) ||
+            loader[sizeof(loader) - 1] || !same(loader, "*WDMKIT")) return FALSE;
+
+    bytes = 0;
+    if (WkTree->ReadRegistryValue(devnode, NULL, "DeviceVxDs", WK_REG_SZ,
+            NULL, &bytes, WK_CM_REGISTRY_HARDWARE) != WK_CR_NO_SUCH_VALUE) return FALSE;
+    bytes = 0;
+    return WkTree->ReadRegistryValue(devnode, NULL, "DeviceVxDs", WK_REG_SZ,
+        NULL, &bytes, WK_CM_REGISTRY_SOFTWARE) == WK_CR_NO_SUCH_VALUE;
+}
+
 WK_CONFIGRET WkPnpNewDevnode(WK_DEVNODE devnode, unsigned long loadType)
 {
     WK_NODE *node;
     char driver[WK_NAME_CHARS], id[200];
     unsigned long bytes = sizeof(driver), status = 0, problem = 0;
     WK_CONFIGRET r;
+    BOOLEAN nativeDevloader = loadType == WK_DLVXD_LOAD_DEVLOADER && WkTree == &WkTreeCm95;
     if (loadType != WK_DLVXD_LOAD_DEVLOADER && loadType != WK_DLVXD_LOAD_DRIVER) return WK_CR_DEFAULT;
     id[0] = 0;
     WkTree->GetDeviceID(devnode, id, sizeof(id), 0);
@@ -2421,12 +2453,25 @@ WK_CONFIGRET WkPnpNewDevnode(WK_DEVNODE devnode, unsigned long loadType)
         return WK_CR_FAILURE;
     }
     driver[sizeof(driver) - 1] = 0;
-    /* Never two drivers on one devnode (record 0004, section 3.11). */
-    if (WkTree->GetDevNodeStatus(&status, &problem, devnode, 0) == WK_CR_SUCCESS && (status & WK_DN_DRIVER_LOADED)) {
+    node = nodeOfDevnode(devnode);
+    r = WkTree->GetDevNodeStatus(&status, &problem, devnode, 0);
+    if (nativeDevloader && r != WK_CR_SUCCESS) return WK_CR_FAILURE;
+    if (r == WK_CR_SUCCESS && (status & WK_DN_DRIVER_LOADED)) {
+        unsigned long refData = 0;
+        /* Only the directed native devloader entry can see CONFIGMG's
+         * premark before a binding exists (record 0004, section 3.11). */
+        if (nativeDevloader && WkCmGetDriverRef(devnode, &refData, 0) == WK_CR_SUCCESS) {
+            if (node && node->State != NODE_NEW && refData == (unsigned long)(ULONG_PTR)node)
+                return WK_CR_SUCCESS;
+            if (!refData && (!node || node->State == NODE_NEW) && selfDevloaderPremark(devnode, status))
+                goto registerDriver;
+        }
         plog("%s: already has a driver, left alone", id);
         return WK_CR_FAILURE;
     }
-    node = nodeOfDevnode(devnode);
+    if (nativeDevloader && node && node->State != NODE_NEW) return WK_CR_SUCCESS;
+
+registerDriver:
     if (!node)
         for (node = nodes; node; node = node->Next)
             if (node->State != NODE_REMOVED && node->Parent && !node->Devnode && same(node->DeviceId, id)) break;
@@ -2447,6 +2492,7 @@ WK_CONFIGRET WkPnpNewDevnode(WK_DEVNODE devnode, unsigned long loadType)
     plog("%s: %s, %s%s, Register_Device_Driver %lx", id, driver,
         node->Parent ? "child" : (node->PciKnown ? "PCI" : "not PCI"),
         WkVxdLoaded("NTKERN  ") ? ", NTKERN present" : "", r);
+    if (r != WK_CR_SUCCESS && node->State == NODE_OWNED) node->State = NODE_NEW;
     return r;
 }
 

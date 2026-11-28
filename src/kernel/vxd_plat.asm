@@ -95,6 +95,7 @@ VXDCALL _WkCmGetAllocLogConf, 0033003Bh, 3  ; _CONFIGMG_Get_Alloc_Log_Conf
 VXDCALL _WkCmGetDevNodeKey, 0033003Dh, 5  ; _CONFIGMG_Get_DevNode_Key
 VXDCALL _WkCmReadRegistryValue, 0033003Eh, 7  ; _CONFIGMG_Read_Registry_Value
 VXDCALL _WkCmWriteRegistryValue, 0033003Fh, 7  ; _CONFIGMG_Write_Registry_Value
+VXDCALL _WkCmGetDriverRef, 00330048h, 3     ; _CONFIGMG_Get_Device_Driver_Private_DWord
 VXDCALL _WkCmCallAtAppyTime, 0033004Eh, 3  ; _CONFIGMG_Call_At_Appy_Time
 
 ; ---------------------------------------------- VMM, register interfaces
