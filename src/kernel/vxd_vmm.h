@@ -92,6 +92,8 @@ typedef unsigned long WK_CONFIGRET;
 #define WK_DN_DRIVER_LOADED     0x00000002UL
 #define WK_DN_STARTED           0x00000008UL
 #define WK_DN_HAS_PROBLEM       0x00000400UL
+#define WK_DN_DISABLEABLE       0x00002000UL
+#define WK_DN_REMOVABLE         0x00004000UL
 #define WK_CM_PROB_FAILED_START 0x0000000AUL
 
 /* CMCONFIG, the allocated configuration of a devnode. */
@@ -151,6 +153,8 @@ WK_CONFIGRET WK_CDECL WkCmGetDevNodeKey(WK_DEVNODE devnode, const char *subkey, 
     unsigned long length, unsigned long flags);
 WK_CONFIGRET WK_CDECL WkCmGetDevNodeStatus(unsigned long *status, unsigned long *problem,
     WK_DEVNODE devnode, unsigned long flags);
+unsigned long WK_CDECL WkCmGetVersion(VOID);
+WK_CONFIGRET WK_CDECL WkCmGetDriverRef(WK_DEVNODE devnode, unsigned long *refData, unsigned long flags);
 WK_CONFIGRET WK_CDECL WkCmSetupDevNode(WK_DEVNODE devnode, unsigned long flags);
 WK_CONFIGRET WK_CDECL WkCmReenumerateDevNode(WK_DEVNODE devnode, unsigned long flags);
 

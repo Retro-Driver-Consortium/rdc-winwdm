@@ -16,7 +16,7 @@ Setup offers the NDIS layer on its components page, not selected by default. Tic
 
 | System | What Setup puts where |
 |---|---|
-| Windows NT 4.0 (`DESKTOP\SETUP.EXE`) and NT 3.1, 3.50, 3.51 (`NT3\SETUP.EXE`) | `WKNDIS.SYS` in `System32\Drivers`; `OEMSETUP.INF`, `WKNDIS3.SYS` and `WKNDIS31.SYS` in the `NDIS` folder of the kit folder (`WINWDM` in the Windows folder) |
+| Windows NT 3.1 to 4.0 with Program Manager (`NT3\SETUP.EXE`) or NT 4.0 with Explorer (`DESKTOP\SETUP.EXE`) | `WKNDIS.SYS` in `System32\Drivers`; `OEMSETUP.INF`, `WKNDIS3.SYS` and `WKNDIS31.SYS` in the `NDIS` folder of the kit folder (`WINWDM` in the Windows folder) |
 | Windows 95 (`DESKTOP\SETUP.EXE`) | `WKNDIS.SYS` beside `WINWDM.386` in the kit folder; `WKNDIS95.INF` and `WKNDIS95.SYS` in its `NDIS` folder |
 | Windows 98 and later | nothing: these systems run NDIS 5 drivers themselves |
 

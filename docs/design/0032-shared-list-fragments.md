@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. It is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). It decides no roadmap question: the maintainers' instruction to split the shared lists is its whole remit, and the choices below are the form that instruction takes. It is rdc-usb-windows's design record 0059, rdc-usb-core's design record 0062, the same layout and the same script, here; the script's head comment names this tree's check and its Markdown lists. Its one departure from theirs is the gather's journal (section 5), added here so that a gather interrupted part way can be finished rather than applied twice.
+**Status:** agreed under the maintainers' decision on proposed design records (roadmap question 11), an independent review having checked the fragment directives, lane order and gather transaction against the implementation and host tests. It decides no roadmap question: the maintainers' instruction to split the shared lists is its whole remit, and the choices below are the form that instruction takes. It is rdc-usb-windows's design record 0059, rdc-usb-core's design record 0062, the same layout and the same script, here; the script's head comment names this tree's check and its Markdown lists. Its one departure from theirs is the gather's journal (section 5), added here so that a gather interrupted part way can be finished rather than applied twice.
 
 **Roadmap:** none; a change of how work is done, for every lane. The maintainers asked for it in these words: "Split shared lists".
 

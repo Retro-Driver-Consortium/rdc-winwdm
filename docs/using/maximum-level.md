@@ -9,7 +9,7 @@ The wording is a draft for the maintainers. Setup offers an approximate WDM opti
 | Part | System | Reports by default | Asked through |
 |---|---|---|---|
 | The driver host, `WDMHOST.SYS` | Windows NT 3.1, 3.50, 3.51 and 4.0 | WDM 1.10 | `IoIsWdmVersionAvailable` |
-| `WINWDM.386` | Windows 95, and Windows 3.1 and Windows for Workgroups 3.11 (experimental) | WDM 1.0, or 1.20 with the option | `IoIsWdmVersionAvailable` |
+| `WINWDM.386` | Windows 95 | WDM 1.0, or 1.20 with the option | `IoIsWdmVersionAvailable` |
 | The NDIS layer, `WKNDIS.SYS` | the same systems, where it is installed | NDIS 5.0 | the version a network driver registers |
 
 A part reports a version only once it supports it. NDIS 5.1 is not reported by any part of this release, and WDM 1.20 only with the approximate option, on the driver host on NT and on `WINWDM.386` on Windows 95 ("The approximate WDM option" below).
@@ -43,7 +43,7 @@ Or with `HOSTCTL`: `HOSTCTL maxlevel wdm 1.0`, `HOSTCTL maxlevel ndis 5.0`, `HOS
 
 The maximum is a ceiling over the per-driver and system-wide `WdmLevel` values of `docs/using/wdmhost-keys.md`: a `WdmLevel` above it is lowered to it, one below it stands.
 
-### Windows 95, and Windows 3.1 and Windows for Workgroups 3.11
+### Windows 95
 
 The values are lines of the `[WINWDM]` section of `SYSTEM.INI`, read when Windows starts, given as the version:
 
@@ -53,10 +53,10 @@ WdmMaxLevel=1.0
 NdisMaxLevel=5.0
 ```
 
-The number the registry takes (`0x110`) is accepted as well. `WINWDM.386` must be named in `[386Enh]` (`device=<folder>\WINWDM.386`); Setup does that on Windows 95. The section is the one that holds the `Entry=` lines of `docs/using/win3x-driver-host.md`; these two lines are not `Entry` lines and are read separately.
+The number the registry takes (`0x110`) is accepted as well. `WINWDM.386` must be named in `[386Enh]` (`device=<folder>\WINWDM.386`); Setup does that on Windows 95. The Windows 3.x host and its settings are planned for [release 2](win3x-driver-host.md).
 
 - **WDM:** these systems report 1.0 by default, and with the option `[WINWDM] WdmApproximate=1` (below) 1.20 is reported; `WdmMaxLevel` then lowers it. Without the option nothing is below 1.0, so no value lowers the answer, and `1.10` and `1.20` are above what is reported and are ignored, with a line on the debug port (0E9h).
-- **NDIS:** on each start, `WINWDM.386` gives `NdisMaxLevel` to the NDIS layer through the key `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\WinWdm` (a value of that name, on Windows 95 in the registry, on Windows 3.x in the settings kept in memory), and takes away a value left there by an earlier start when `SYSTEM.INI` has none. Make the setting in `SYSTEM.INI` and not in that key.
+- **NDIS:** on each start, `WINWDM.386` gives `NdisMaxLevel` to the NDIS layer through the key `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\WinWdm` (a registry value of that name), and takes away a value left there by an earlier start when `SYSTEM.INI` has none. Make the setting in `SYSTEM.INI` and not in that key.
 
 ## What it does to NDIS
 

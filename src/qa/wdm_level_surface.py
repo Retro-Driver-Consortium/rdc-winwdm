@@ -926,6 +926,25 @@ def selftest():
         assert shared_links(t.src, t.SHARED) == []
         assert build_links(t.src) == {"vmm": {"kernel/vxd_syn.c", "kernel/wdmsyn.c"},
                                       "host": {"kernel/wdmsyn.c", "kernel/bitmap.c"}}, build_links(t.src)
+
+        # Resolve native driver loading with the real host tables and synthetic
+        # kernel exports, including the failure when the kernel lacks the name.
+        exports = t.root / "exports"
+        full = "ntoskrnl.exe!ZwLoadDriver"
+        checks = 0
+        for names, expected in ((["ZwLoadDriver"], "system"), ([], None)):
+            for system in host_resolve.SYSTEMS:
+                _pe_exports(exports / system / "NTOSKRNL.EXE", names)
+                _pe_exports(exports / system / "HAL.DLL", [])
+            where = host_resolve.resolve(exports, [full])
+            for system in host_resolve.SYSTEMS:
+                assert where[system][full] == expected, (system, where[system])
+                checks += 1
+        assert "ZwLoadDriver" not in host_names(opted=True)
+        checks += 1
+        assert "ZwLoadDriver" in vmm_names()
+        checks += 1
+        print("ZwLoadDriver: %d hosted import surface checks passed" % checks)
     finally:
         t.close()
     # The tree's own SHARED agrees with its build.

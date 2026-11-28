@@ -24,6 +24,8 @@ const WK_TREE WkTreeCm95 = {
     WkCmQueryRemoveSubTree,
     WkCmCallAtAppyTime,
     1,
+    WkCmGetVersion,
+    WkCmGetDriverRef,
 };
 
 const WK_TREE *WkTree = &WkTreeCm95;
