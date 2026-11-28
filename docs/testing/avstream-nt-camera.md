@@ -7,8 +7,10 @@ covers these single QEMU readings on NT 4.0 and NT 3.51. The first
 reading on each system failed at driver entry. In the split UVC 1.0
 retry, NT 4.0 passed capture, lifecycle and pending-read removal. NT 3.51
 delivered eight changing frames before stopping in pin close, and its
-separate removal leg passed. Readings with the pin close fixes and the
-same-boot reopen check are pending.
+separate removal leg passed. In the NT 4.0 bisection, the variant that
+reverted the bag callback change passed all four checks, including
+same-boot reopen. Readings with the stack-restoring callback thunk are
+pending.
 
 ## Inputs and setup
 
@@ -278,9 +280,28 @@ The single NT 3.51 QEMU emulator reading `avs-55-nt351-3` exited 3.
 is `closing capture pin`. The guest stopped during pin close in the
 object-bag free path, before the capture verdict or CYCLE. The separate
 removal leg passed, cancelling the pending read with status `c0000120`
-and zero bytes. Commit `9fce1ee` fixes the host's `PFNKSFREE` calling
-convention. The previous `NTAPI` declaration expected `__stdcall`.
-The host now calls the minidriver's free callback as `__cdecl`.
+and zero bytes. The host at that point called `PFNKSFREE` as `__stdcall`.
+Commit `9fce1ee` switched the call to `__cdecl` and changed bag detachment
+and teardown ordering.
+
+## NT 4.0 pin close bisection
+
+The single NT 4.0 QEMU emulator reading `avs-55-nt40-a1` reverted
+`9fce1ee` (`1c599a08`). It exited 0 and passed capture, cycle, same-boot
+reopen and removal. The single reading `avs-55-nt40-b1` kept `9fce1ee`
+and reverted the stop-on-close change `5b9b504` (`b5acc561`). It exited
+3 after `nt/floppy/CAPTURE.TXT` reached `closing capture pin`. The
+NT 4.0 reading `avs-55-nt40-7` with both changes also stopped there.
+
+The XP DDK 5.1.2600.1106 `inc/crt/ks.h` leaves `PFNKSFREE` unqualified.
+A cdecl minidriver callback leaves its argument on the stack. A
+stdcall callback such as `ExFreePool` removes it. On x86 either fixed
+assumption can leave the stack pointer off by four bytes. The revised
+host calls through a thunk that restores the stack pointer after either
+callback returns. Detachment under the bag mutex and the teardown order
+from `9fce1ee` are preserved. The x86 host fixture checks stack balance
+and one call per item with both conventions. The guest retests are
+`avs-55-nt40-8` and `avs-55-nt351-5`.
 
 ## Evidence in each run folder
 

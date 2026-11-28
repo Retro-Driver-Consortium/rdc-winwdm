@@ -675,6 +675,52 @@ static VOID __cdecl freeBagItem(PVOID data)
     ExFreePool(data);
 }
 
+#ifdef WK_AVS_TEST_X86
+static VOID __attribute__((stdcall)) freeBagItemStdcall(PVOID data)
+{
+    freeBagItem(data);
+}
+
+static VOID bagCallbackConventions(VOID)
+{
+    static const PFNKSFREE routines[] = {freeBagItem, (PFNKSFREE)freeBagItemStdcall};
+    FILE_OBJECT filter;
+    KSOBJECT_BAG bag;
+    unsigned i;
+
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    bag = ((PKSFILTER)filter.FsContext)->Bag;
+    for (i = 0; i < sizeof(routines) / sizeof(routines[0]); ++i) {
+        unsigned removed = 0, drained = 0;
+        ULONG left;
+        ULONG_PTR before, after;
+        BAG_TEST_ITEM *first = ExAllocatePool(PagedPool, sizeof(*first));
+        BAG_TEST_ITEM *last = ExAllocatePool(PagedPool, sizeof(*last));
+
+        assert(first && last);
+        *first = (BAG_TEST_ITEM){bag, NULL, pinCloses, &removed};
+        *last = (BAG_TEST_ITEM){bag, NULL, pinCloses, &drained};
+        assert(KsAddItemToObjectBag(bag, first, routines[i]) == STATUS_SUCCESS);
+        assert(KsAddItemToObjectBag(bag, last, routines[i]) == STATUS_SUCCESS);
+
+        __asm__ volatile ("movl %%esp, %0" : "=r"(before) : : "memory");
+        left = KsRemoveItemFromObjectBag(bag, first, TRUE);
+        __asm__ volatile ("movl %%esp, %0" : "=r"(after) : : "memory");
+        assert(before == after && left == 1 && removed == 1 && !drained);
+
+        __asm__ volatile ("movl %%esp, %0" : "=r"(before) : : "memory");
+        WkAvsDrainBag(WkAvsObject(bag));
+        __asm__ volatile ("movl %%esp, %0" : "=r"(after) : : "memory");
+        assert(before == after && removed == 1 && drained == 1);
+    }
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+    puts("avstream_objects_test: cdecl and stdcall bag callbacks preserved ESP");
+}
+#endif
+
 static PVOID addBagItem(KSOBJECT_BAG bag, PKSPIN pin, unsigned closes, unsigned *frees)
 {
     BAG_TEST_ITEM *item = ExAllocatePool(PagedPool, sizeof(*item));
@@ -2988,6 +3034,9 @@ int main(void)
     versionTwoDeviceDescriptor();
     faults();
     lifecycle();
+#ifdef WK_AVS_TEST_X86
+    bagCallbackConventions();
+#endif
     pinBagClose(FALSE);
     pinBagClose(TRUE);
     failedPinBagCreate();

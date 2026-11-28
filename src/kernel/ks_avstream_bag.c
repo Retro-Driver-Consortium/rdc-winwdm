@@ -79,6 +79,46 @@ static ULONG detachItem(AVS_ITEM_REF *ref)
     return shared->Refs;
 }
 
+/* XP DDK 5.1.2600.1106 inc/crt/ks.h leaves PFNKSFREE unqualified.
+ * ExFreePool pops the argument, while a cdecl callback leaves it on the
+ * stack. Both preserve EBP, so it can anchor the thunk's stack frame. */
+#if defined(_MSC_VER) && defined(_M_IX86)
+static __declspec(naked) VOID __cdecl freeBagItem(PFNKSFREE routine, PVOID item)
+{
+    (void)routine;
+    (void)item;
+    __asm {
+        push ebp
+        mov ebp, esp
+        push dword ptr [ebp + 12]
+        call dword ptr [ebp + 8]
+        mov esp, ebp
+        pop ebp
+        ret
+    }
+}
+#elif defined(__GNUC__) && defined(__i386__)
+static __attribute__((cdecl, naked)) VOID freeBagItem(
+    PFNKSFREE routine __attribute__((unused)), PVOID item __attribute__((unused)))
+{
+    /* Align the stack before the call for GCC's i386 host ABI. */
+    __asm__("pushl %ebp\n\t"
+            "movl %esp, %ebp\n\t"
+            "andl $-16, %esp\n\t"
+            "subl $12, %esp\n\t"
+            "pushl 12(%ebp)\n\t"
+            "call *8(%ebp)\n\t"
+            "movl %ebp, %esp\n\t"
+            "popl %ebp\n\t"
+            "ret");
+}
+#else
+static VOID freeBagItem(PFNKSFREE routine, PVOID item)
+{
+    routine(item);
+}
+#endif
+
 static VOID releaseItem(AVS_ITEM_REF *ref, ULONG left, BOOLEAN freeItem)
 {
     AVS_ITEM *shared = left ? NULL : ref->Shared;
@@ -87,7 +127,7 @@ static VOID releaseItem(AVS_ITEM_REF *ref, ULONG left, BOOLEAN freeItem)
      * The minidriver can call back into the bag APIs. */
     if (shared) {
         if (freeItem) {
-            if (shared->Free) shared->Free(shared->Item);
+            if (shared->Free) freeBagItem(shared->Free, shared->Item);
             else WkAvsFree(shared->Item);
         }
         WkAvsFree(shared);
