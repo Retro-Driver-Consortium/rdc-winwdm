@@ -281,8 +281,32 @@ mapping call used for each locked frame. The Windows 95 DDK's
 addition to `PC_WRITEABLE`. It now passes `PC_WRITEABLE` alone for
 each already-locked page, and the client logs early dispatch and
 unexpected completion statuses. The VMM platform host test checks the
-flags, page numbers and rollback after a failed commit. The OSR2
-removal reading remains owed.
+flags, page numbers and rollback after a failed commit.
+
+The local retry `avs-53s-osr2-3` was a single Windows 95 OSR2 QEMU
+reading and exited 0. The staging manifest names rdc-winwdm commit
+`bfca36da84780ca00017de09f0eb66726692f23e`. The run's `result.json`
+records the hashes of `WINWDM.386`, `STREAM.SYS`, `WKSTRMC.SYS`,
+`WKSTRM.SYS` and `WKBUS.SYS` and the same OSR2 base hash as above.
+
+The kernel client selected WKBUS child 2, opened its pin and paused it.
+All four reads were still pending when the test bus withdrew the child.
+`run-debugcon.log` shows surprise removal, final removal of that child
+and the result for the reads while both client handles were open.
+
+```text
+WKSTRMC: PASS reads pending before bus withdrawal: status 00000103, 4 of 4 reads
+WKSTRMC: PASS test bus withdrew child 2: status 00000000, 0 bytes
+WKSTRM: surprise removal with 4 reads held
+WINWDM PnP: WKBUS\CHILD2\D9E02504&2: SURPRISE_REMOVAL 00000000
+WINWDM PnP: WKBUS\CHILD2\D9E02504&2: REMOVE_DEVICE 00000000
+WKSTRMC: PASS reads completed STATUS_DEVICE_REMOVED with handles open: status c00002b6, 4 of 4 reads
+WKSTRMC: 19 checks, 0 failed
+```
+
+The minidriver reported zero overlaps, IRQL faults, MDL faults and data
+faults at uninitialization. This completes the Windows 95 OSR2 removal
+reading for clause b of task 5.3-R.
 
 ## Packaging and other coverage limits
 
@@ -297,7 +321,7 @@ NT 4.0. The OSR2 retry verified Explorer installer placement and stage
 2 use of that copy. Task 5.3, step 7 records the package and installer
 host checks.
 
-Task 5.3-R remains open for OSR2 removal with outstanding kernel reads
-and the Windows 95 Win32 pin lifecycle. Win32 pin creation, state
-changes, frame reads, cancellation and pin close await implementation
-and guest reading of [record 0051](../design/0051-gateway-stream-pins.md).
+Task 5.3-R remains open for clause c. Windows 95 Win32 pin creation,
+state changes, frame reads, cancellation and pin close await
+implementation and guest reading of
+[the record 0051 gateway](../design/0051-gateway-stream-pins.md).
