@@ -263,6 +263,7 @@ NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, U
                        UCHAR proto, PVOID usb, PDEVICE_OBJECT *out);
 /* husb.c */
 NTSTATUS WhUsbInternalControl(WH_PDO *pdo, PIRP irp);
+NTSTATUS WhUsbQueryInterface(WH_PDO *pdo, PIO_STACK_LOCATION stack, NTSTATUS unhandled);
 NTSTATUS NTAPI WhPdoDispatch(PDEVICE_OBJECT device, PIRP irp);
 WH_PDO *WhPdoFromDevice(PDEVICE_OBJECT device);
 NTSTATUS WhSendPnp(PDEVICE_OBJECT top, UCHAR minor, PVOID arg1, PVOID arg2, ULONG_PTR *information);

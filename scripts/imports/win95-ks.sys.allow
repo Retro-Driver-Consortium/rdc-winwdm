@@ -61,6 +61,8 @@ ntoskrnl.exe!ObReferenceObjectByHandle
 ntoskrnl.exe!ObReferenceObjectByPointer
 ntoskrnl.exe!PoCallDriver
 ntoskrnl.exe!PoStartNextPowerIrp
+ntoskrnl.exe!PsCreateSystemThread
+ntoskrnl.exe!PsTerminateSystemThread
 ntoskrnl.exe!RtlCompareMemory
 ntoskrnl.exe!RtlEqualUnicodeString
 ntoskrnl.exe!RtlExtendedIntegerMultiply

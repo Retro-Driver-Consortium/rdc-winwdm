@@ -570,7 +570,8 @@ static NTSTATUS pdoPnp(WH_PDO *pdo, PIRP irp, PIO_STACK_LOCATION s)
         break;
     }
     case IRP_MN_QUERY_INTERFACE:
-        if (!pdo->UsbId && IsEqualGUID(s->Parameters.QueryInterface.InterfaceType, &busInterfaceStandard) &&
+        if (pdo->UsbId) return WhUsbQueryInterface(pdo, s, status);
+        if (IsEqualGUID(s->Parameters.QueryInterface.InterfaceType, &busInterfaceStandard) &&
             s->Parameters.QueryInterface.Size >= sizeof(BUS_INTERFACE_STANDARD)) {
             PBUS_INTERFACE_STANDARD b = (PBUS_INTERFACE_STANDARD)s->Parameters.QueryInterface.Interface;
             b->Size = sizeof(*b);
@@ -2494,14 +2495,16 @@ void WhPubRun(void)
 }
 
 /* From WhNodeRelease, at the node's last reference, up to DISPATCH_LEVEL:
- * the published PDO free to take again (record 0037, section 3.1). */
+ * release its association with a published function or a WINUSB PDO. */
 void WhPubNodeFreed(WH_PDO *pdo, struct WH_NODE *node)
 {
     KIRQL old;
     KeAcquireSpinLock(&publicationLock, &old);
-    if (pdo->Pub.Published && pdo->Node == node) {
-        pdo->Node = NULL;
-        WhPubStep(&pdo->Pub, WH_PUB_RELEASED, &pubQueued);
+    if (pdo->Node == node) {
+        if (pdo->Pub.Published) {
+            pdo->Node = NULL;
+            WhPubStep(&pdo->Pub, WH_PUB_RELEASED, &pubQueued);
+        } else if (pdo->UsbId) pdo->Node = NULL;
     }
     KeReleaseSpinLock(&publicationLock, old);
 }

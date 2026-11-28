@@ -137,11 +137,20 @@ static NTSTATUS finish(AVS_REQUEST *request, NTSTATUS status)
 {
     PIRP outer = request->Outer;
     AVS_OBJECT *object = request->Object;
-    BOOLEAN streaming = request->StreamCompleting;
+    BOOLEAN streaming = request->StreamCompleting, creating, controlling;
     disarmCancel(request);
     if (request->Finish) status = request->Finish(request, status);
     if (status != STATUS_PENDING) outer->IoStatus.Information = request->Inner->IoStatus.Information;
+    creating = request->CreateRundown;
+    controlling = request->ControlRundown;
     WkAvsFreeRequest(request);
+    if (creating) WkAvsCreateDone(object->Device);
+    if (controlling) {
+        AVS_OBJECT *device = object->Device;
+        WkAvsLock(&device->Control);
+        if (!--device->Controls) KeSetEvent(&device->ControlIdle, IO_NO_INCREMENT, FALSE);
+        WkAvsUnlock(&device->Control);
+    }
     if (status != STATUS_PENDING) WkAvsComplete(outer, status);
     if (streaming) WkAvsStreamReturned(object);
     WkAvsDereference(object);
@@ -250,8 +259,13 @@ BOOLEAN WkAvsAdmit(AVS_REQUEST *request)
     BOOLEAN admit;
     WkAvsLock(&object->Device->Control);
     WkAvsLock(&object->Filter->Control);
-    admit = !object->Cleaning && !object->Device->Removing && object->Device->Public.Device.Started;
+    admit = !object->Cleaning && WkAvsDeviceReady(object->Device);
     if (admit) {
+        if (!request->Stream) {
+            AVS_OBJECT *device = object->Device;
+            request->ControlRundown = TRUE;
+            if (!device->Controls++) KeResetEvent(&device->ControlIdle);
+        }
         if (!object->Active++) KeResetEvent(&object->Idle);
         InsertTailList(&object->Requests, &request->Link);
     }

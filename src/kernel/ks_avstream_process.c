@@ -205,7 +205,7 @@ static BOOLEAN runFilter(AVS_OBJECT *filter, PFNKSFILTERPROCESS process)
     ULONG i;
     if (!snapshot) return FALSE;
     WkAvsLock(&filter->Control);
-    ready = !filter->Cleaning && filter->Device->Public.Device.Started && !filter->Device->Removing &&
+    ready = !filter->Cleaning &&
             buildIndex(filter, snapshot);
     WkAvsUnlock(&filter->Control);
     if (ready) {
@@ -241,8 +241,7 @@ static BOOLEAN runPin(AVS_OBJECT *pin)
     WkAvsLock(&pin->Filter->Control);
     dispatch = publicPin->Descriptor->Dispatch;
     flags = publicPin->Descriptor->Flags;
-    ready = dispatch && dispatch->Process && pin->Device->Public.Device.Started &&
-            !pin->Device->Removing && eligibleState(pin) && WkAvsHasFrames(pin) && captureGate(pin);
+    ready = dispatch && dispatch->Process && eligibleState(pin) && WkAvsHasFrames(pin) && captureGate(pin);
     if (ready) hold(pin);
     WkAvsUnlock(&pin->Filter->Control);
     if (!ready) return FALSE;
@@ -269,6 +268,23 @@ static ULONG processFlags(AVS_OBJECT *object)
            object->Public.Filter.Descriptor->Flags;
 }
 
+static BOOLEAN runProcessing(AVS_OBJECT *object)
+{
+    AVS_OBJECT *device = object->Device;
+    BOOLEAN admitted, progress;
+    KIRQL old;
+    KeAcquireSpinLock(&device->PowerLock, &old);
+    admitted = device->ProcessingOpen;
+    if (admitted && !device->ProcessingCalls++) KeResetEvent(&device->ProcessingIdle);
+    KeReleaseSpinLock(&device->PowerLock, old);
+    if (!admitted) return FALSE;
+    progress = object->Type == AvsPin ? runPin(object) : runFilter(object, filterProcess(object));
+    KeAcquireSpinLock(&device->PowerLock, &old);
+    if (!--device->ProcessingCalls) KeSetEvent(&device->ProcessingIdle, IO_NO_INCREMENT, FALSE);
+    KeReleaseSpinLock(&device->PowerLock, old);
+    return progress;
+}
+
 static VOID NTAPI processWork(PVOID context)
 {
     AVS_OBJECT *object = context;
@@ -280,7 +296,7 @@ static VOID NTAPI processWork(PVOID context)
         KeAcquireSpinLock(&object->StreamLock, &old);
         object->ProcessAgain = FALSE;
         KeReleaseSpinLock(&object->StreamLock, old);
-        progress = object->Type == AvsPin ? runPin(object) : runFilter(object, filterProcess(object));
+        progress = runProcessing(object);
         KeAcquireSpinLock(&object->StreamLock, &old);
         again = progress || (object->ProcessAgain && !retried);
         retried = !progress;

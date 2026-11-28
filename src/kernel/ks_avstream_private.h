@@ -57,6 +57,7 @@ struct AVS_OBJECT {
     AVS_TYPE Type;
     LONG Refs;
     KSPIN_LOCK RefLock;
+    WORK_QUEUE_ITEM FreeWork;
     AVS_OBJECT *Parent;
     AVS_OBJECT *Device;
     AVS_OBJECT *Filter;
@@ -77,6 +78,17 @@ struct AVS_OBJECT {
     BOOLEAN Enabled;
     BOOLEAN Removing;
     BOOLEAN Starting;
+    BOOLEAN Quiescing, Surprise, QueryStop, QueryRemove;
+    BOOLEAN RundownSeen;
+    ULONG ProcessingCalls, Creates, Controls;
+    KEVENT ProcessingIdle, CreateIdle, ControlIdle, StartIdle;
+    KMUTEX Transition;
+    KSPIN_LOCK PowerLock;
+    LIST_ENTRY PowerQueue;
+    KEVENT PowerReady, PowerIdle, PassIdle;
+    ULONG PassCalls;
+    BOOLEAN PassClosed;
+    BOOLEAN PowerExit, ProcessingOpen;
     BOOLEAN AddedDuringStart;
     BOOLEAN EventsClosed;
     ULONGLONG EventSequence;
@@ -149,6 +161,7 @@ struct AVS_REQUEST {
     AVS_STREAM *Stream;
     VOID (*Cancel)(AVS_REQUEST *);
     BOOLEAN StreamCompleting;
+    BOOLEAN CreateRundown, ControlRundown;
 };
 
 PVOID WkAvsAlloc(ULONG size);
@@ -172,6 +185,8 @@ VOID WkAvsBindRequest(AVS_REQUEST *, AVS_OBJECT *, PIRP, AVS_FINISH);
 AVS_REQUEST *WkAvsNewRequest(AVS_OBJECT *, PIRP, AVS_FINISH);
 NTSTATUS WkAvsReturnRequest(AVS_REQUEST *, NTSTATUS);
 BOOLEAN WkAvsAdmit(AVS_REQUEST *);
+BOOLEAN WkAvsDeviceReady(AVS_OBJECT *);
+VOID WkAvsCreateDone(AVS_OBJECT *);
 NTSTATUS WkAvsCapture(AVS_REQUEST *);
 NTSTATUS WkAvsMap(PVOID, ULONG, KPROCESSOR_MODE, LOCK_OPERATION, PMDL *, PVOID *, PVOID *);
 VOID WkAvsUnmap(PMDL, PVOID);
