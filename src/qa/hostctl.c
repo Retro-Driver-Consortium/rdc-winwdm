@@ -87,6 +87,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "hostctl_lib.h"
+#include "hostctl_inventory.h"
 #include "hostctl_midi_profile.h"
 
 #include "../include/wkvercap.h"
@@ -1376,6 +1377,51 @@ static int hostFail(HANDLE h, const char *what)
     return fail(what);
 }
 
+static int hostControllers(int argc, char **argv)
+{
+    WK_HOST_INV_HEADER first, *snapshot = &first;
+    DWORD capacity = sizeof(first), got, error;
+    HANDLE h;
+    int attempt, result = 1;
+    int machine = argc == 3 && !stricmp(argv[2], "/machine");
+    if (argc != 2 && !machine) {
+        fprintf(stderr, "usage: HOSTCTL controllers [/machine]\n");
+        return 2;
+    }
+    h = openHost();
+    if (h == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "controllers: cannot open WDMHOST, error %lu\n", GetLastError());
+        return 1;
+    }
+    for (attempt = 0; attempt < 5; ++attempt) {
+        if (!DeviceIoControl(h, WK_IOCTL_HOST_CONTROLLERS, NULL, 0, snapshot, capacity, &got, NULL)) {
+            error = GetLastError();
+            fprintf(stderr, "controllers: query failed, error %lu\n", error);
+            break;
+        }
+        switch (hcInventoryCheck(snapshot, got, capacity)) {
+        case HC_INV_FULL:
+            result = hcInventoryPrint(stdout, snapshot, machine) ? 0 : 1;
+            goto done;
+        case HC_INV_BAD:
+            fprintf(stderr, "controllers: invalid inventory reply\n");
+            goto done;
+        }
+        capacity = snapshot->Size;
+        if (snapshot != &first) free(snapshot);
+        snapshot = malloc(capacity);
+        if (!snapshot) {
+            fprintf(stderr, "controllers: cannot allocate inventory buffer\n");
+            break;
+        }
+    }
+    if (attempt == 5) fprintf(stderr, "controllers: inventory size kept changing\n");
+done:
+    if (snapshot != &first) free(snapshot);
+    CloseHandle(h);
+    return result;
+}
+
 /* Prints the text the host returns for a request without input. */
 static int hostText(DWORD code, const char *what)
 {
@@ -2548,6 +2594,7 @@ static int usage(void)
            "HOSTCTL install|remove|start|boot|log|list|play|record|wave|selftest|usb|usbtest|kstest|midi\n"
            "HOSTCTL midi install|remove | midi [reference]\n"
            "HOSTCTL host register|unregister   the host's service alone, without a driver\n"
+           "HOSTCTL controllers [/machine]\n"
            "HOSTCTL tree | eject N | restart N | rescan [N] | log /saved\n"
            "  tree        the host's device tree; N is a node number it prints\n"
            "  eject N     remove node N; restart N: stop and start it again\n"
@@ -2576,6 +2623,7 @@ int main(int argc, char **argv)
     if (!stricmp(argv[1], "log") && argc > 2 && !stricmp(argv[2], "/saved")) return hostText(WH_IOCTL_SAVEDLOG, "saved log");
     if (!stricmp(argv[1], "log")) { printLog(); return 0; }
     if (!stricmp(argv[1], "tree")) return hostText(WH_IOCTL_TREE, "tree");
+    if (!stricmp(argv[1], "controllers")) return hostControllers(argc, argv);
     if (!stricmp(argv[1], "level") && argc > 3) return setLevel(argv[2], argv[3]);
     if (!stricmp(argv[1], "level")) return hostText(WH_IOCTL_LEVELS, "level");
     if (!stricmp(argv[1], "wdm120")) return wdm120(argc, argv);

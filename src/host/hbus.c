@@ -27,6 +27,7 @@
 #include "hshutdown.h"
 #include "hpure.h"
 #include "hrundown.h"
+#include "hinventory.h"
 #include "../kernel/wdmsvc.h"
 #include "../kernel/wdmnotify.h"
 #include "../include/wkdevcap.h"
@@ -64,8 +65,11 @@ typedef struct WH_NAME {
     struct WH_NAME *Next;
     PDEVICE_OBJECT Device;
     WCHAR Name[48];
+    ULONG PortNumber, StorageNode;
 } WH_NAME;
 static WH_NAME *names;
+static BOOLEAN portRecordLost;         /* under treeLock */
+static WH_NODE *inventoryStarting;    /* read only by the PnP owner */
 
 static VOID NTAPI pnpWorker(PVOID context);
 
@@ -272,9 +276,24 @@ static VOID NTAPI pnpWorker(PVOID context)
 void WhRecordDeviceName(PDEVICE_OBJECT device, PCWSTR name)
 {
     WH_NAME *n = WhAlloc(NonPagedPool, sizeof(*n));
+    ULONG port = WK_HOST_INV_UNKNOWN;
     KIRQL old;
-    if (!n) return;
+    if (device->DeviceType == FILE_DEVICE_CONTROLLER)
+        port = WhInventoryPortNumber(WhIdSuffix(name, "\\device\\scsiport"));
+    if (!n) {
+        if (port != WK_HOST_INV_UNKNOWN) {
+            KeAcquireSpinLock(&treeLock, &old);
+            portRecordLost = TRUE;
+            KeReleaseSpinLock(&treeLock, old);
+        }
+        return;
+    }
     n->Device = device;
+    n->PortNumber = port;
+    n->StorageNode = WK_HOST_INV_UNKNOWN;
+    if (port != WK_HOST_INV_UNKNOWN && WhPnpHeldByMe() && inventoryStarting &&
+        inventoryStarting->Function && inventoryStarting->Function->Object == device->DriverObject)
+        n->StorageNode = inventoryStarting->Number;
     WhWcsCopy(n->Name, name, 48);
     KeAcquireSpinLock(&treeLock, &old);
     n->Next = names;
@@ -334,7 +353,11 @@ VOID NTAPI WhIoDeleteDevice(PDEVICE_OBJECT device)
     if (device->AttachedDevice) {
         KIRQL old;
         ULONG i;
+        WH_NAME *name;
         KeAcquireSpinLock(&treeLock, &old);
+        /* Do not advertise a port after its owner has requested deletion. */
+        for (name = names; name; name = name->Next)
+            if (name->Device == device) { name->PortNumber = WK_HOST_INV_UNKNOWN; break; }
         for (i = 0; i < WH_DEFERRED_MAX && deferred[i]; ++i) ;
         if (i < WH_DEFERRED_MAX) deferred[i] = device;
         KeReleaseSpinLock(&treeLock, old);
@@ -864,6 +887,13 @@ static NTSTATUS finalRemove(WH_NODE *n)
     NTSTATUS status;
     BOOLEAN completed, pending;
     KIRQL treeIrql;
+    WH_NAME *name;
+    /* A retained port must not acquire a new origin when this node restarts
+     * with a new stack and the same node number. */
+    KeAcquireSpinLock(&treeLock, &treeIrql);
+    for (name = names; name; name = name->Next)
+        if (name->StorageNode == n->Number) name->StorageNode = WK_HOST_INV_UNKNOWN;
+    KeReleaseSpinLock(&treeLock, treeIrql);
     KeAcquireSpinLock(&WhGlobalLock, &old);
     bus = WhDriverFromObject(n->Pdo->DriverObject);
     if (bus) WhUnloadHold(&bus->Rundown.PendingIrps, &bus->Rundown.IrpsUnknown);
@@ -988,7 +1018,9 @@ NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST transl
     caps.Version = 1;
     caps.Address = caps.UINumber = (ULONG)-1;
     if (NT_SUCCESS(WhSendPnp(n->Pdo, IRP_MN_QUERY_CAPABILITIES, &caps, NULL, NULL))) { n->Caps = caps; n->HaveCaps = TRUE; }
+    inventoryStarting = n;
     status = WhSendPnp(n->Pdo, IRP_MN_START_DEVICE, raw, translated, NULL);
+    inventoryStarting = NULL;
     WhLog("host: node %u %S start device -> %x\n", n->Number, n->Function ? n->Function->Service : L"(raw)", status);
     if (WhBootStorageStarted(n->DeviceId,
                              n->Function && WK_LOAD(&n->Function->BootScsiPort),
@@ -1624,6 +1656,92 @@ static void putNumber(TEXT *t, ULONG v)
 }
 
 static ULONG depth(WH_NODE *n) { ULONG k = 0; while ((n = n->Parent) != NULL) ++k; return k; }
+
+/* Both the cached PCI walk and the current nodes are stable under the PnP
+ * lock. A live PDO at a reused location supersedes the cached identity. */
+static ULONG inventoryLocation(WH_PDO *pdo)
+{
+    return (pdo->Bus << 8) | (pdo->Slot << 3) | pdo->Function;
+}
+
+static ULONG inventoryControllers(WK_HOST_INV_CONTROLLER *rows)
+{
+    WH_NODE *n;
+    ULONG count = 0, i, location;
+    const UCHAR *config;
+    for (n = allNodes; n; n = n->NextAll) {
+        WH_PDO *pdo = n->HostPdo;
+        if (pdo && !pdo->UsbId && WhInventoryIsUsb(pdo->Config)) {
+            ULONG state = n->State + 1;
+            if (state == WK_HOST_USB_STARTED && !n->Function) state = WK_HOST_USB_NODRIVER;
+            if (rows) WhInventoryController(&rows[count], inventoryLocation(pdo), pdo->Config, n->Number, state);
+            ++count;
+        }
+    }
+    for (i = 0; WhPciInventoryAt(i, &location, &config); ++i) {
+        if (!WhInventoryIsUsb(config)) continue;
+        for (n = allNodes; n; n = n->NextAll)
+            if (n->HostPdo && !n->HostPdo->UsbId && inventoryLocation(n->HostPdo) == location) break;
+        if (!n) {
+            if (rows) WhInventoryController(&rows[count], location, config, WK_HOST_INV_UNKNOWN, WK_HOST_USB_UNCLAIMED);
+            ++count;
+        }
+    }
+    return count;
+}
+
+static ULONG inventoryPortController(ULONG storageNode)
+{
+    WH_NODE *n;
+    if (storageNode == WK_HOST_INV_UNKNOWN) return WK_HOST_INV_UNKNOWN;
+    for (n = allNodes; n && n->Number != storageNode; n = n->NextAll) ;
+    for (; n; n = n->Parent) {
+        if (n->State != WH_NODE_STARTED || n->Wait) break;
+        if (n->HostPdo && !n->HostPdo->UsbId && WhInventoryIsUsb(n->HostPdo->Config))
+            return n->Function ? n->Number : WK_HOST_INV_UNKNOWN;
+    }
+    return WK_HOST_INV_UNKNOWN;
+}
+
+NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written)
+{
+    ULONG controllers, ports = 0, flags;
+    unsigned int bytes;
+    WH_NAME *name;
+    KIRQL old;
+    int reply;
+
+    *written = 0;
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL || WhPnpHeldByMe()) return STATUS_INVALID_DEVICE_STATE;
+    if (capacity < sizeof(WK_HOST_INV_HEADER)) return STATUS_BUFFER_TOO_SMALL;
+
+    WhPnpLock();
+    controllers = inventoryControllers(NULL);
+    flags = WhPciInventoryOverflow() ? WK_HOST_INV_PCI_OVERFLOW : 0;
+    KeAcquireSpinLock(&treeLock, &old);
+    if (portRecordLost) flags |= WK_HOST_INV_PORT_RECORD_LOST;
+    for (name = names; name; name = name->Next)
+        if (name->PortNumber != WK_HOST_INV_UNKNOWN) ++ports;
+    reply = WhInventoryReply(buffer, capacity, controllers, ports, flags, &bytes);
+    if (reply == WH_INV_REPLY_FULL) {
+        WK_HOST_INV_PORT *row = (WK_HOST_INV_PORT *)((PUCHAR)buffer + sizeof(WK_HOST_INV_HEADER) +
+            controllers * sizeof(WK_HOST_INV_CONTROLLER));
+        for (name = names; name; name = name->Next) {
+            if (name->PortNumber == WK_HOST_INV_UNKNOWN) continue;
+            row->ControllerNode = inventoryPortController(name->StorageNode);
+            row->StorageNode = row->ControllerNode == WK_HOST_INV_UNKNOWN ? WK_HOST_INV_UNKNOWN : name->StorageNode;
+            row->PortNumber = name->PortNumber;
+            row->PathId = row->TargetId = row->Lun = row->DiskNumber = WK_HOST_INV_UNKNOWN;
+            ++row;
+        }
+    }
+    KeReleaseSpinLock(&treeLock, old);
+    if (reply == WH_INV_REPLY_FULL)
+        inventoryControllers((WK_HOST_INV_CONTROLLER *)((PUCHAR)buffer + sizeof(WK_HOST_INV_HEADER)));
+    WhPnpUnlock();
+    *written = bytes;
+    return reply == WH_INV_REPLY_INVALID ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS;
+}
 
 ULONG WhTreeText(PCHAR buffer, ULONG capacity)
 {

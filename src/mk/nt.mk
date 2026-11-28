@@ -12,6 +12,10 @@ CHECK_TESTS += build/hiso_test
 build/hiso_test: qa/hiso_test.c host/hiso.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
+CHECK_TESTS += build/hostinv_test
+build/hostinv_test: qa/hostinv_test.c qa/hostctl_inventory.h host/hinventory.h include/wkhostinv.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/hostinv_test.c -o $@
+
 CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test build/wdmext_test build/hmath_test build/usbd_legacy_test build/vercap_test build/haffinity_test build/hmsihlpr_test build/hunload_test
 
 # The SDK's NT library (winwdm.lib, record 0028, question 177), the driver
