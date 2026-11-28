@@ -42,14 +42,20 @@ OSR2 desktop cycle are owed.
 
 ## 1.3-R - VMM file services
 
-On Windows 95 OSR2, `rel1r-1.3r-osr2-ide-r3` logged the creation
-of the file worker requested at `Kernel32_Initialized`, followed
-by a mapped `WKFS.SYS` and successful `DriverEntry`. The serial
-log reported 24,576 bytes, matching the staged image, and 13 imports
-with none missing. The driver opened its test file, wrote and reread
-Z, queried a size of one byte, closed the file and opened its
-own device by name. The log did not name `_VWIN32_CreateRing0Thread`.
-The worker and hosted file-service readings on retail are owed.
+Windows 95 retail (`rel1r-1.3r-rtm-ide`) and OSR2
+(`rel1r-1.3r-osr2-ide-r3`) each logged the creation of the file
+worker at `Kernel32_Initialized`, followed by a mapped `WKFS.SYS`
+and successful `DriverEntry` (`run-debugcon.log`, lines 6-10).
+Each serial log reported 24,576 bytes, matching the staged image,
+and 13 imports with none missing (`run-serial.log`, lines 2-3).
+On each system the driver created `\SystemRoot\REL1R.DAT`, wrote
+and reread Z, queried a size of one byte, closed the file and opened
+its own device `\Device\Rel1rFile` by name (`run-debugcon.log`,
+lines 11-16).
+
+The worker startup is consistent with the success path through
+`_VWIN32_CreateRing0Thread` in record 0021, section 3.2. A direct
+check of that VWIN32 service on retail remains owed.
 
 ## 1.4-R - VMM structured exceptions
 
@@ -111,23 +117,33 @@ WinMM readings on NT 3.50 and 3.51 are still owed.
 
 ## 4.3-R - NT 4.0 USBSTOR start
 
-In `rel1r-4.3r-nt40-uhci-usbstor-r2` the NT 4.0 queue log
-recorded USBSTOR under `WDMHOST.SYS` reaching `START_DEVICE`
-with status zero. The image and device details, import resolution,
-`DriverEntry`, AddDevice and a storage read or write remain to
-be recorded for this task. NT 3.1, 3.50 and 3.51 remain owed.
+On NT 4.0, `rel1r-4.3r-nt40-uhci-usbstor-r2` loaded
+`\SystemRoot\System32\drivers\usbstor.sys` under `WDMHOST.SYS`.
+The host's own routines resolved the `USBD.SYS` imports when
+the file was absent. USBSTOR mapped 24,576 bytes and returned
+zero from `DriverEntry` (`guest/debugcon.log`, lines 13-18).
+
+The QEMU USB hard drive (`USB\VID_46F4&PID_0001`) enumerated
+on UHCI. `AddDevice` and `IRP_MN_START_DEVICE` returned zero,
+and USBSTOR reported a child disk PDO with no hosted function
+driver (`guest/debugcon.log`, lines 74-86). A storage read or write
+remains owed on NT 4.0. NT 3.1, 3.50 and 3.51 remain owed.
 
 ## 4.6-R - NT hosted HID and host load
 
-In `rel1r-4.6r-nt31-uhci` and `rel1r-4.6r-nt35-uhci`,
-the keyboard (0627:0001) enumerated, the HID class module and
-`rdcuhdu.sys` mapped, the device started with one collection, and the
-device was removed. Both jobs used `rdcuehci.sys` in UHCI mode.
+In `rel1r-4.6r-nt31-uhci`, `rel1r-4.6r-nt35-uhci` and
+`rel1r-4.6r-nt40-uhci`, the keyboard (0627:0001) enumerated,
+the HID class module and `rdcuhdu.sys` mapped, and the device
+started with one collection. The guest debug logs recorded its
+removal. All three jobs used `rdcuehci.sys` in UHCI mode.
 Live input and the `rdcuxhci.sys` configuration remain owed.
 
 The NT 3.1, 3.50 and 3.51 HOSTCTL cap jobs listed under 1.6-R
-also showed `WDMHOST.SYS` loaded and running. The HOSTCTL tree
-check remains owed.
+showed `WDMHOST.SYS` loaded and running. The NT 3.1 and 3.50
+HID jobs also captured `HOSTCTL tree` output in `TREE.TXT`.
+Each tree showed five started nodes: two UHCI controllers, their
+two root hubs and the keyboard below one hub. The tree check
+remains owed on NT 3.51.
 
 ## 7.4-R - NT 3.50 OEM option
 
