@@ -1237,7 +1237,8 @@ static VOID relations(WK_NODE *node)
     }
     if (!shutdownBegun && changed && node->Devnode) {
         if (removed && WkTree->CallAtAppyTime) oweNativeEnum(node);
-        else reenumerateNode(node);
+        else if (!WkTree->CallAtAppyTime || !node->NativeEnumAttempts ||
+            !nativeDescendantOwed(node)) reenumerateNode(node);
     }
 }
 

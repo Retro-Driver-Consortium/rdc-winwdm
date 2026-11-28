@@ -1977,10 +1977,18 @@ static void unplugAndReplug(void)
     startReplacement(replacement);
 }
 
+static void enumerateUnplugRoot(void)
+{
+    dn(unplugRoot)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, unplugRoot, 0);
+}
+
 static void checkStaleReplug(void)
 {
-    int duplicates = alreadyDevnodes;
+    int duplicates;
     replugSameId();
+    duplicates = alreadyDevnodes;
+    /* CONFIGMG can still call the enumerator while removal is owed. */
+    enumerateUnplugRoot();
     CHECK(alreadyDevnodes == duplicates + 1);
     CHECK(childOf(unplugRoot) == unplugChild);
     CHECK(config_(unplugChild, WK_CONFIG_START, 0) == WK_CR_FAILURE);
@@ -2017,6 +2025,8 @@ static void unplugRemovalFails(void)
 static void unplugDeliveryDelayed(void)
 {
     int i, attempts = appyAttempts, removals = removeAttempts;
+    int registers = registerEnumerators, enums = reenumerations;
+    int relations = ext(unplugFdo)->Counts[IRP_MN_QUERY_DEVICE_RELATIONS];
     WK_DEVNODE replacement;
     submitUnplug();
     for (i = 0; i < 4; ++i) {
@@ -2026,10 +2036,17 @@ static void unplugDeliveryDelayed(void)
         CHECK(appyCount == 1 && appyAttempts == attempts + 1);
     }
     CHECK(removeAttempts == removals);
-    checkStaleReplug();
+    replugSameId();
+    CHECK(ext(unplugFdo)->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == relations + 2);
+    CHECK(registerEnumerators == registers && reenumerations == enums);
+    CHECK(childOf(unplugRoot) == unplugChild);
+    CHECK(ext(ext(unplugFdo)->Child)->Counts[IRP_MN_START_DEVICE] == 0);
     CHECK(config_(unplugRoot, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_STOP) == WK_CR_SUCCESS);
-    drain();
+    deliverAppy();
     CHECK(removeAttempts == removals + 1 && dn(unplugChild)->Removed && !appyCount);
+    CHECK(reenumerations == enums);
+    drain();
+    CHECK(reenumerations == enums + 1);
     replacement = childOf(unplugRoot);
     CHECK(replacement != unplugChild);
     startReplacement(replacement);
@@ -2098,6 +2115,7 @@ static void unplugHandleRecycled(void)
     dn(unplugChild)->Removed = 1;
     recycleDevnode = unplugChild;
     replugSameId();
+    enumerateUnplugRoot();
     CHECK(!recycleDevnode && childOf(unplugRoot) == unplugChild);
     startReplacement(unplugChild);
     CHECK(removeAttempts == removals && !dn(unplugChild)->Removed);

@@ -52,10 +52,18 @@ completion timing, allocations, interface publication and worker dispatch.
 `KsCompletePendingRequest` for minidriver callbacks. The Windows 95 library
 exports `DllInitialize` and checks all 58 imports against WINWDM's loader
 tables. Setup places that library in the Windows 95 kit directory beside
-`WINWDM.386`. The early NT standalone image keeps the five legacy KS
-exports and the 19 diagnostic stubs assigned to step 3. Early NT provides
-AVStream's WDM stack through WDMHOST. The standalone image runs on the
-native NT driver model and cannot initialize a WDM miniport there.
+`WINWDM.386`. The early NT standalone image exports the five legacy KS
+names, the step 2 names and helper, and the 19 diagnostic stubs assigned to
+step 3. Early NT provides AVStream's WDM stack through WDMHOST. The
+standalone image runs on the native NT driver model and cannot initialize a
+WDM miniport there.
+
+The hosted binding fixture checks every catalog name against its availability
+step. The loader refuses `KsStreamPointerClone` with an AVStream step 3
+diagnostic, leaves its import address slot untouched, and binds the following
+legacy `KsCreatePin` import. The fixture also checks that `KsInitializeDriver`
+now binds through the host table with no diagnostic. All cases bypass the
+mock loaded `ks.sys`.
 
 `make imports` held 40 images to their allow lists. `make imports-package`
 held 22 to theirs. A direct comparison with the NT system catalogs in the

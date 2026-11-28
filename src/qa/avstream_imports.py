@@ -27,7 +27,7 @@ from standin_names import def_exports, table
 SRC = Path(__file__).resolve().parents[1]
 INVENTORY = SRC.parent / "docs" / "testing" / "avstream-surface"
 MAP = SRC / "kernel" / "ks_avstream_exports.inc"
-MAP_ROW = re.compile(r"^WK_AVS_EXPORT\(\w+, ([23]), (\w+), (\d+),", re.M)
+MAP_ROW = re.compile(r"^WK_AVS_EXPORT\(\w+, ([1-6]), (\w+), (\d+),", re.M)
 CAMERA_COUNTS = {"ks.sys": 35, "ntoskrnl.exe": 50, "hal.dll": 2, "usbd.sys": 3}
 
 
