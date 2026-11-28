@@ -500,6 +500,35 @@ static VOID registryPathCases(void)
         CHECK(!companionAlias(alias, i, name));
     }
     {
+        const WCHAR alias[] = { 'W','K','W','L','T','E','~','1','.','S','Y','S',0 };
+        union {
+            KEY_VALUE_PARTIAL_INFORMATION Value;
+            UCHAR Bytes[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(alias) + 1];
+        } result;
+        ULONG header = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data);
+        ULONG returned = header + sizeof(alias);
+        char name[24] = "WKWLTEST.SYS.W51.SYS";
+        CHECK(selectCompanionAlias(STATUS_OBJECT_NAME_NOT_FOUND, NULL, 0, 0, name));
+        CHECK(!strcmp(name, "WKWLTEST.SYS.W51.SYS"));
+        CHECK(!selectCompanionAlias((NTSTATUS)WK51_FAILURE, NULL, 0, 0, name));
+        result.Value.Type = REG_SZ;
+        result.Value.DataLength = sizeof(alias);
+        memcpy(result.Bytes + header, alias, sizeof(alias));
+        CHECK(selectCompanionAlias(STATUS_SUCCESS, &result.Value, returned, sizeof(result), name));
+        CHECK(!strcmp(name, "WKWLTE~1.SYS"));
+        CHECK(!selectCompanionAlias(STATUS_SUCCESS, &result.Value, returned, returned - 1, name));
+        CHECK(!selectCompanionAlias(STATUS_SUCCESS, &result.Value, header - 1, sizeof(result), name));
+        CHECK(!selectCompanionAlias(STATUS_SUCCESS, &result.Value, returned - 1, sizeof(result), name));
+        result.Value.DataLength = sizeof(alias) + 1;
+        CHECK(!selectCompanionAlias(STATUS_SUCCESS, &result.Value, returned + 1, sizeof(result), name));
+        result.Value.DataLength = sizeof(alias);
+        result.Value.Type = REG_DWORD;
+        CHECK(!selectCompanionAlias(STATUS_SUCCESS, &result.Value, returned, sizeof(result), name));
+        result.Value.Type = REG_SZ;
+        result.Bytes[returned - sizeof(WCHAR)] = 'x';
+        CHECK(!selectCompanionAlias(STATUS_SUCCESS, &result.Value, returned, sizeof(result), name));
+    }
+    {
         static const char expected[] = "\\DosDevices\\D:\\WIN98\\SYSTEM\\N.SYS";
         const WCHAR leaf[] = { 'N', '.', 'S', 'Y', 'S', 0 };
         CHECK(dosSystemPath(canonical, 80, "D:\\WIN98", leaf, 6));

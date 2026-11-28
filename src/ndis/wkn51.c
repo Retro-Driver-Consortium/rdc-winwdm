@@ -58,6 +58,9 @@ static PVOID powerRegistration;
 #endif
 #ifdef WK51_ROUTE_9X
 static PVOID nativeLease;
+#ifndef WK51_TEST
+static void routeStatus(const char *step, ULONG value);
+#endif
 #endif
 
 typedef struct WK51_ADAPTER {
@@ -352,6 +355,9 @@ static VOID WK51_API routeSend(PULONG status, PVOID binding, WKN_PACKET *packet)
     NdisSend(status, binding, native);
     if (s) {
         BOOLEAN put = FALSE;
+#if defined(WK51_ROUTE_9X) && !defined(WK51_TEST)
+        routeStatus("prepared native send", *status);
+#endif
         if (*status != WK51_PENDING) {
             KeAcquireSpinLock(&lock, &old);
             if (s->State == QUEUED) {
@@ -439,6 +445,12 @@ static VOID WK51_API routeSendComplete(PVOID handle, WKN_PACKET *packet, ULONG s
         packet = s->Native;
     }
     KeReleaseSpinLock(&lock, old);
+#if defined(WK51_ROUTE_9X) && !defined(WK51_TEST)
+    {
+        static LONG traces;
+        if ((ULONG)NdisInterlockedIncrement(&traces) <= 24) routeStatus("send complete", status);
+    }
+#endif
     NdisMSendComplete(handle, packet, status);
     if (put) putSend(s);
 }
@@ -657,6 +669,12 @@ static ULONG WK51_API send(PVOID c, WKN_PACKET *packet, unsigned flags)
         else if (a->Attributes & WK51_DESERIALIZE) { NdisMSendComplete(a->Handle, packet, WK51_FAILURE); r = WK51_PENDING; }
         drop(a, ok);
     }
+#if defined(WK51_ROUTE_9X) && !defined(WK51_TEST)
+    {
+        static LONG traces;
+        if ((ULONG)NdisInterlockedIncrement(&traces) <= 24) routeStatus("miniport send return", r);
+    }
+#endif
     /* Without an adapter entry there is no NDIS handle for a completion. */
     return r;
 }
@@ -1235,6 +1253,17 @@ static int companionAlias(const WCHAR *value, unsigned n, char *name)
     copy(name, leaf, n);
     return 1;
 }
+
+static int selectCompanionAlias(NTSTATUS status, const KEY_VALUE_PARTIAL_INFORMATION *value,
+                                ULONG returned, ULONG capacity, char *name)
+{
+    ULONG header = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data);
+    if (status == STATUS_OBJECT_NAME_NOT_FOUND) return 1;
+    return NT_SUCCESS(status) && returned <= capacity && returned >= header &&
+        value->Type == REG_SZ && !(value->DataLength % sizeof(WCHAR)) &&
+        value->DataLength <= returned - header &&
+        companionAlias((const WCHAR *)value->Data, value->DataLength / sizeof(WCHAR), name);
+}
 #endif
 #ifndef WK51_TEST
 #ifdef WK51_ROUTE_9X
@@ -1400,12 +1429,7 @@ static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
         aliasStatus = ZwQueryValueKey(parameters, &name, KeyValuePartialInformation,
             value, sizeof(value), &returned);
         routeStatus("companion alias query", aliasStatus);
-        if (aliasStatus != STATUS_OBJECT_NAME_NOT_FOUND &&
-            (!NT_SUCCESS(aliasStatus) || returned > sizeof(value) ||
-             returned < FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) ||
-             v->Type != REG_SZ || (v->DataLength % sizeof(WCHAR)) ||
-             v->DataLength > returned - FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) ||
-             !companionAlias((PWSTR)v->Data, v->DataLength / sizeof(WCHAR), companion))) {
+        if (!selectCompanionAlias(aliasStatus, v, returned, sizeof(value), companion)) {
             status = STATUS_DRIVER_UNABLE_TO_LOAD;
             goto done;
         }

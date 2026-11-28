@@ -107,7 +107,8 @@ routed path, install the optional NDIS layer and restart Windows.
 3. Copy `SYSTEM\WKN51\WKN51R.SYS` to `SYSTEM\WK51NNNN.SYS`,
    using the actual four-digit instance number and an unused filename.
    From `SYSTEM\WKN51`, run `HOSTCTL ndis51 adopt NNNN`. HOSTCTL checks
-   the three files and writes `NTMPDriver`, `DeviceVxDs`,
+   the three files and requires a DOS 8.3 name for the companion so
+   the PE loader can open it. HOSTCTL writes `NTMPDriver`, `DeviceVxDs`,
    `WkNdis51Image` and the companion's short name in
    `WkNdis51Companion` (REG_SZ) in the Net key. The driver must use one
    native SYS file. HOSTCTL saves its original values as

@@ -53,7 +53,14 @@ VOID ExQueueWorkItem(WORK_QUEUE_ITEM *, int);
 #define IRP_MN_SURPRISE_REMOVAL 0x17
 #define IO_NO_INCREMENT 0
 #define STATUS_SUCCESS 0
+#define STATUS_OBJECT_NAME_NOT_FOUND ((NTSTATUS)0xc0000034)
+#define NT_SUCCESS(status) ((status) >= 0)
+#define REG_SZ 1
 #define REG_DWORD 4
+typedef struct {
+    uint32_t TitleIndex, Type, DataLength;
+    UCHAR Data[1];
+} KEY_VALUE_PARTIAL_INFORMATION;
 #define TRUE 1
 #define FALSE 0
 #define NonPagedPool 0

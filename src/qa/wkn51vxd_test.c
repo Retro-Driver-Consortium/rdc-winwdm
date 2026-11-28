@@ -18,7 +18,7 @@ static unsigned publishedCount;
 static unsigned skipIndex;
 static const WKW120_ENTRY *expected;
 static int missingExport, missingPublish, failFree, failLibraryFree, failLoad, failAdd, skipSecond;
-static char library[260];
+static char library[260], companionPath[300];
 static char logText[2048];
 static int address;
 
@@ -49,7 +49,7 @@ static void WKW120_STDCALL setLookup(void *(WK_CDECL *lookup)(unsigned, void *, 
     nativeLookup = lookup;
 }
 
-static void probeAfterInit(void)
+static void probeAfterInit(const char *expectedDirectory)
 {
     const char *directory;
     void *lease;
@@ -58,9 +58,10 @@ static void probeAfterInit(void)
     initDirectoryAvailable = 0;
     memset(initDirectory, 0, sizeof(initDirectory));
     directory = nativeLookup(WK51_NATIVE_DIRECTORY, NULL, NULL);
-    CHECK(directory && !strcmp(directory, "C:\\WINDOWS"));
+    CHECK(directory && !strcmp(directory, expectedDirectory));
     lease = nativeLookup(WK51_NATIVE_OPEN, NULL, "DRIVER.SYS.W51.SYS");
     CHECK(lease != NULL);
+    CHECK(!strcmp(companionPath, "C:\\WINDOWS\\SYSTEM\\DRIVER.SYS.W51.SYS"));
     CHECK(nativeLookup(WK51_NATIVE_FIND, lease, "ndis.sys!NativeOnly") == &address);
     CHECK(nativeLookup(WK51_NATIVE_FIND, lease, "usbd.sys!#22") == &address);
     CHECK(nativeLookup(WK51_NATIVE_FIND, lease, "unknown.sys!NativeOnly") == NULL);
@@ -103,7 +104,9 @@ long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file,
     unsigned long list, unsigned long flags)
 {
     CHECK(!list && flags == 4);
-    if (!strcmp(file, "C:\\WINDOWS\\SYSTEM\\DRIVER.SYS.W51.SYS")) {
+    if (strstr(file, "DRIVER.SYS.W51.SYS")) {
+        CHECK(strlen(file) < sizeof(companionPath));
+        snprintf(companionPath, sizeof(companionPath), "%s", file);
         *module = 21;
         return 0;
     }
@@ -210,14 +213,18 @@ static void reset(void)
     powerHandler = NULL;
     skipIndex = 1;
     expected = &WkW120Entries[0];
-    library[0] = logText[0] = 0;
+    library[0] = companionPath[0] = logText[0] = 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    const char *directory = argc == 2 ? argv[1] : "C:\\WINDOWS";
     reset();
+    CHECK(strlen(directory) < sizeof(initDirectory));
+    if (strlen(directory) >= sizeof(initDirectory)) return 1;
+    strcpy(initDirectory, directory);
     WkW120VxdDeviceInit();
-    probeAfterInit();
+    probeAfterInit(directory);
     CHECK(!strcmp(library, "C:\\WINDOWS\\SYSTEM\\WKN51\\WKN51L.SYS"));
     CHECK(strstr(logText, "WKN51: selected library: WKN51L.SYS"));
     CHECK(loads == WKN51_EXPORT_COUNT + 2 && libraries == 1 && initialized == 1);

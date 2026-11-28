@@ -660,11 +660,13 @@ static int HcNdis51Net(const HcAdoption *ops, int (*shortName)(const char *, cha
         strcat(path, hcNetCompanion);
         if (!ops->exists(ops->context, path)) return 0;
         length = shortName(path, (char *)companion->data, 13);
+        *why = "cannot form a DOS name for the companion";
         if (length <= 0 || !WkN51DosCompanion((char *)companion->data, (unsigned)length)) return 0;
         companion->data[length] = 0;
         companion->present = 1;
         companion->type = 1;
         companion->size = (unsigned long)length + 1;
+        *why = "original image, companion or private stub missing from SYSTEM";
         strcpy(path, system); strcat(path, "\\"); strcat(path, stubName);
         if (!ops->exists(ops->context, path)) return 0;
         after[HC_NET_IMAGE] = after[HC_NET_SAVED_DRIVER] = before[HC_NET_DRIVER];

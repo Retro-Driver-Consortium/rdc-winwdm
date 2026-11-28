@@ -796,3 +796,27 @@ is the last step that can make fixture initialization return failure.
 
 Record the fixture, provider and Setup hashes and the relevant log
 lines for task 6.10-R before changing the shipping Setup gate.
+
+
+## 22. DOS companion loading on Windows 98 SE and Me
+
+The QEMU jobs `wkn51-98se-off-t5`, `wkn51-98se-on-t5`,
+`wkn51-me-off-t5` and `wkn51-me-on-t5` used the routed stub and
+HOSTCTL from `0bc0f6da`. Each was a single reading on a fresh overlay.
+In the routed debug console, the Net class path matched and the
+original image opened under `\SystemRoot\System`. The alias query
+succeeded and WKN51.VXD opened `WKWLTE~1.SYS` under Windows SYSTEM.
+The companion bind and the fixture entry call returned success.
+The fixture reported 5.0 for DWORD 0 and 5.1 for DWORD 1 through
+both version queries. On all four legs the fixture registered 5.1
+through the stub and reported packet sizes 80h and 90h for reserves
+0 and 13. The DOS fallback for opening the original driver was
+exercised by the host tests.
+
+The live readings were incomplete. The 98 SE legs did not complete
+DHCP or ping. Me with DWORD 0 completed four pings and held the
+address seen in its DHCP ACK. The rig's DHCP check rejected this
+because the guest output had no default gateway. Me with DWORD 1
+did not start its live batch. The three legs that ran the
+cancellation probe reached control CREATE and logged C0000001
+before the packet completion markers.

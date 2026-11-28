@@ -898,18 +898,17 @@ static int netAdoptionWrite(void *context, int which, const HcValue *v)
 
 static int netShortCompanion(const char *path, char *leaf, unsigned capacity)
 {
-    typedef DWORD (WINAPI *SHORTPATH)(LPCSTR, LPSTR, DWORD);
-    SHORTPATH shortPath = (SHORTPATH)GetProcAddress(GetModuleHandle("KERNEL32.DLL"), "GetShortPathNameA");
-    char shortFull[MAX_PATH];
+    WIN32_FIND_DATAA file;
+    HANDLE search;
     const char *name;
-    DWORD length;
-    if (!shortPath) return 0;
-    length = shortPath(path, shortFull, sizeof(shortFull));
-    if (!length || length >= sizeof(shortFull)) return 0;
-    name = strrchr(shortFull, '\\');
-    if (!name) return 0;
-    ++name;
-    length -= (DWORD)(name - shortFull);
+    size_t length;
+    /* HOSTCTL also loads on NT 3.1. FindFirstFileA supplies the DOS leaf
+     * without adding a dependency on GetShortPathNameA. */
+    search = FindFirstFileA(path, &file);
+    if (search == INVALID_HANDLE_VALUE) return 0;
+    FindClose(search);
+    name = file.cAlternateFileName[0] ? file.cAlternateFileName : file.cFileName;
+    length = strlen(name);
     if (length >= capacity) return 0;
     memcpy(leaf, name, length + 1);
     return (int)length;

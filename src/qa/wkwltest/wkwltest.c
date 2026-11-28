@@ -163,6 +163,14 @@ static void say(const char *what, ULONG value)
 #ifdef WKWLTEST_51
 #include "wkwlreg51.h"
 #include "wkwlcancel.h"
+
+static void traceFrame(const char *step, ULONG length, unsigned *remaining)
+{
+    if (*remaining) {
+        --*remaining;
+        say(step, length);
+    }
+}
 #else
 #define registrationAttributes 0
 #endif
@@ -550,6 +558,9 @@ static VOID timer(PVOID s1, PVOID context, PVOID s2, PVOID s3)
     BOOLEAN indicated = FALSE, status = FALSE;
     WKWL_IO *io;
     ULONG ev, n;
+#ifdef WKWLTEST_51
+    static unsigned receiveTraces = 24, completeTraces = 12, dropTraces = 12;
+#endif
     (void)s1;
     (void)s2;
     (void)s3;
@@ -577,12 +588,18 @@ static VOID timer(PVOID s1, PVOID context, PVOID s2, PVOID s3)
         } else if (NT_SUCCESS(io->Status)) {
             a->RxErrors = 0;
             if (WkwlFrameIn(&a->Radio, io->Buffer, io->Length) == WKWL_IN_INDICATE) {
+#ifdef WKWLTEST_51
+                traceFrame("receive indicate", io->Length, &receiveTraces);
+#endif
                 a->Frame = io->Buffer;
                 a->FrameLength = io->Length;
                 NdisMEthIndicateReceive(a->Handle, a, io->Buffer, 14, io->Buffer + 14, io->Length - 14, io->Length - 14);
                 a->Frame = NULL;
                 indicated = TRUE;
             }
+#ifdef WKWLTEST_51
+            else traceFrame("receive filtered", io->Length, &dropTraces);
+#endif
         } else {
             ++a->Radio.RcvError;
             if (++a->RxErrors >= WKWL_RX_ERRORS) {
@@ -594,7 +611,12 @@ static VOID timer(PVOID s1, PVOID context, PVOID s2, PVOID s3)
         }
         submitRx(a, io);
     }
-    if (indicated) NdisMEthIndicateReceiveComplete(a->Handle);
+    if (indicated) {
+        NdisMEthIndicateReceiveComplete(a->Handle);
+#ifdef WKWLTEST_51
+        traceFrame("receive complete", 0, &completeTraces);
+#endif
+    }
     ev = WkwlTakeEvents(&a->Radio);
     if (ev & WKWL_EV_DISCONNECT) {
         NdisMIndicateStatus(a->Handle, NDIS_STATUS_MEDIA_DISCONNECT, NULL, 0);
@@ -828,6 +850,10 @@ static VOID halt(NDIS_HANDLE context)
     WKWL_ADAPTER *a = (WKWL_ADAPTER *)context;
     BOOLEAN wait, cancelled, set, running, abandoned = FALSE;
     ULONG i, ms, busy, missed = 0;
+#ifdef WKWLTEST_51
+    say("Halt entered", 0);
+#endif
+
     NdisAcquireSpinLock(&a->Lock);
     a->Halting = TRUE;
     NdisReleaseSpinLock(&a->Lock);
@@ -942,12 +968,16 @@ static NDIS_STATUS send(NDIS_HANDLE context, PNDIS_PACKET packet, UINT flags)
     ULONG n = 0;
     WKWL_IO *io;
 #ifdef WKWLTEST_51
+    static unsigned sendTraces = 24;
     NDIS_STATUS probeResult;
     if (holdProbePacket(a->Handle, packet, &probeResult)) return probeResult;
     probeAdapter(a->Handle);
 #endif
     (void)flags;
     NdisQueryPacket(packet, NULL, &count, &b, &total);
+#ifdef WKWLTEST_51
+    traceFrame("miniport send", total, &sendTraces);
+#endif
     if (total < 14 || total > 1514) {
         ++a->Radio.XmitError;
         return NDIS_STATUS_INVALID_PACKET;
