@@ -9,6 +9,7 @@
 #include "host.h"
 #endif
 #include "husb_bridge.h"
+#include "hiso.h"
 #ifdef _MSC_VER
 #include <usbdi.h>
 #else
@@ -179,17 +180,50 @@ static VOID publishPipes(WH_USBDEV *u, PUSBD_INTERFACE_INFORMATION info)
     KeAcquireSpinLock(&u->PipeLock, &old);
     for (i = 0; i < info->NumberOfPipes; ++i) {
         PUSBD_PIPE_INFORMATION pipe = &info->Pipes[i];
-        ULONG slot = (pipe->EndpointAddress & 15) | ((pipe->EndpointAddress & 0x80) >> 3);
+        ULONG slot = WhIsoEndpoint(pipe->EndpointAddress);
         ULONG serial = (ULONG)WK_ADD_FETCH(&pipeSequence, 1);
         ULONG token = 0x80000000UL | (serial << 5) | slot;
         WH_USB_PIPE *active = &u->Pipes[slot];
         active->Interface = info->InterfaceNumber;
         active->MaximumPacket = pipe->MaximumPacketSize;
         active->Type = (UCHAR)pipe->PipeType;
+        active->Interval = pipe->Interval;
         active->Submitted = FALSE;
         active->Token = token;
         pipe->PipeHandle = (USBD_PIPE_HANDLE)(ULONG_PTR)token;
     }
+    KeReleaseSpinLock(&u->PipeLock, old);
+}
+
+static NTSTATUS reserveIsoFrame(WH_USBDEV *u, ULONG token, PULONG frame)
+{
+    WH_USB_PIPE *pipe = &u->Pipes[token & 31];
+    NTSTATUS status = STATUS_SUCCESS;
+    KIRQL old;
+    KeAcquireSpinLock(&u->PipeLock, &old);
+    if (pipe->Token != token) status = STATUS_INVALID_PARAMETER;
+    else if (pipe->IsoSubmitting) status = STATUS_DEVICE_BUSY;
+    else {
+        /* Serialize through SubmitIso without waiting on a reentrant caller. */
+        pipe->IsoSubmitting = TRUE;
+        *frame = pipe->NextIsoFrame;
+    }
+    KeReleaseSpinLock(&u->PipeLock, old);
+    return status;
+}
+
+static VOID releaseSubmission(WH_USBDEV *u, ULONG token, BOOLEAN iso, ULONG frames, BOOLEAN accepted)
+{
+    WH_USB_PIPE *pipe = &u->Pipes[token & 31];
+    KIRQL old;
+    KeAcquireSpinLock(&u->PipeLock, &old);
+    if (iso) {
+        /* Endpoint positions survive pipe reselection. A rejected SubmitIso
+         * still consumes its position in submission order. */
+        pipe->NextIsoFrame += frames;
+        pipe->IsoSubmitting = FALSE;
+    }
+    if (accepted && pipe->Token == token) pipe->Submitted = TRUE;
     KeReleaseSpinLock(&u->PipeLock, old);
 }
 
@@ -484,9 +518,10 @@ typedef struct {
     UC_XFER X;
     PIRP Irp;
     PURB Urb;
-    BOOLEAN Submitting, Done, Cancelled, CancelQueued;
+    BOOLEAN Submitting, Done, Cancelled, CancelQueued, IsoAccepted;
     WORK_QUEUE_ITEM CancelWork;
     ULONG IsoCount;
+    ULONG IsoStartFrame;
     UC_ISO_PACKET Iso[1];
 } WH_XFER;
 
@@ -512,15 +547,15 @@ static VOID finishXfer(WH_XFER *w)
             else ++errors;
         }
         t->ErrorCount = errors;
+        if (w->IsoAccepted) t->StartFrame = w->IsoStartFrame;
         if (in) t->TransferBufferLength = bytes;
-        /* The v4 interface has no frame number to return for ASAP. */
-        if (!result && errors == w->IsoCount) {
+        if (result == UC_ERR_BUSY) urb->UrbHeader.Status = USBD_STATUS_ERROR_BUSY;
+        else if (!result && errors == w->IsoCount) {
             urb->UrbHeader.Status = USBD_STATUS_ISOCH_REQUEST_FAILED;
             status = STATUS_UNSUCCESSFUL;
         }
     } else urb->UrbBulkOrInterruptTransfer.TransferBufferLength = result == 0 ? x->Actual : 0;
     irp->IoStatus.Status = status;
-    irp->IoStatus.Information = 0;
     ExFreePool(w);
     IoCompleteRequest(irp, IO_NO_INCREMENT);
 }
@@ -574,6 +609,8 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
     PVOID data;
     WH_XFER *w;
     WH_USB_PIPE pipe;
+    NTSTATUS status;
+    ULONG frames = 0;
     KIRQL old;
     BOOLEAN finish, queue;
     urb->UrbHeader.Status = USBD_STATUS_INVALID_PARAMETER;
@@ -622,6 +659,15 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
         w->Iso[i].Actual = 0;
         w->Iso[i].Status = 0;
     }
+    if (iso) {
+        status = reserveIsoFrame(u, pipe.Token, &w->IsoStartFrame);
+        if (!NT_SUCCESS(status)) {
+            ExFreePool(w);
+            if (status == STATUS_DEVICE_BUSY) urb->UrbHeader.Status = USBD_STATUS_ERROR_BUSY;
+            return status;
+        }
+        frames = WhIsoFrameSpan(u->Speed, pipe.Interval, n);
+    }
     w->X.Id = u->Id;
     w->X.Endpoint = (UCHAR)ep;
     w->X.Buf = data;
@@ -634,6 +680,7 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
     IoAcquireCancelSpinLock(&old);
     if (irp->Cancel) {
         IoReleaseCancelSpinLock(old);
+        if (iso) releaseSubmission(u, pipe.Token, TRUE, 0, FALSE);
         w->Cancelled = TRUE;
         finishXfer(w);
         return STATUS_CANCELLED;
@@ -643,14 +690,11 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
     IoSetCancelRoutine(irp, cancelXfer);
     IoReleaseCancelSpinLock(old);
     result = n ? WhUsbInterface->SubmitIso(&w->X, w->Iso, n) : WhUsbInterface->Submit(&w->X);
-    if (!result && !pipe.Submitted) {
-        WH_USB_PIPE *active = &u->Pipes[pipe.Token & 31];
-        KeAcquireSpinLock(&u->PipeLock, &old);
-        if (active->Token == pipe.Token) active->Submitted = TRUE;
-        KeReleaseSpinLock(&u->PipeLock, old);
-    }
+    if (iso || (!result && !pipe.Submitted))
+        releaseSubmission(u, pipe.Token, (BOOLEAN)(iso != NULL), frames, (BOOLEAN)(result == 0));
     IoAcquireCancelSpinLock(&old);
     w->Submitting = FALSE;
+    w->IsoAccepted = (BOOLEAN)(iso != NULL && result == 0);
     if (result) {
         w->X.Status = result;
         w->Done = TRUE;
@@ -703,6 +747,7 @@ NTSTATUS WhUsbInternalControl(WH_PDO *pdo, PIRP irp)
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
     WH_USBDEV *u = pdo->Usb;
     NTSTATUS status;
+    irp->IoStatus.Information = 0;
     switch (s->Parameters.DeviceIoControl.IoControlCode) {
     case IOCTL_INTERNAL_USB_SUBMIT_URB: {
         PURB urb = (PURB)s->Parameters.Others.Argument1;
@@ -710,6 +755,7 @@ NTSTATUS WhUsbInternalControl(WH_PDO *pdo, PIRP irp)
         if (urb->UrbHeader.Function == URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER ||
             urb->UrbHeader.Function == URB_FUNCTION_ISOCH_TRANSFER) {
             status = bulkTransfer(u, irp, urb);
+            /* The transfer path also completes IRPs cancelled before queuing. */
             if (status == STATUS_PENDING || status == STATUS_CANCELLED) return status;
             break;
         }
@@ -739,7 +785,6 @@ NTSTATUS WhUsbInternalControl(WH_PDO *pdo, PIRP irp)
         break;
     }
     irp->IoStatus.Status = status;
-    irp->IoStatus.Information = 0;
     IoCompleteRequest(irp, IO_NO_INCREMENT);
     return status;
 }

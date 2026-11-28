@@ -54,9 +54,10 @@ typedef struct {
 /* An active Windows pipe handle names one selection of an endpoint. */
 typedef struct {
     ULONG Token;
+    ULONG NextIsoFrame;
     USHORT MaximumPacket;
-    UCHAR Interface, Type;
-    BOOLEAN Submitted;
+    UCHAR Interface, Type, Interval;
+    BOOLEAN Submitted, IsoSubmitting;
 } WH_USB_PIPE;
 
 typedef struct {

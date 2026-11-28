@@ -4,7 +4,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 This step implements the NT part of sections 5 and 6 of [design record
 0050](../design/0050-avstream.md). AVSTEST reserves a slot for the Windows
-95 WDMKIT transport, which follows the implementation of design record 0051.
+95 WDMKIT transport, which follows the implementation of design record 0053.
 
 ## Capture client
 

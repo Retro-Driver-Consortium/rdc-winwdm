@@ -123,7 +123,11 @@ static int readDescriptor(ULONG id, UCHAR type, UCHAR index, PVOID buffer, ULONG
 static ULONG submissions, cancellations, controls, aborts, configurations, selectedValue;
 static unsigned mode;
 static USBD_CONFIGURATION_HANDLE selected;
-static USB_ENDPOINT_DESCRIPTOR endpoint = {7, 5, 0x81, 1, 0x1380, 1};
+static USB_ENDPOINT_DESCRIPTOR endpoint = {7, 5, 0x81, 1, 0x1380, 2};
+static PURB contendingIso;
+
+static NTSTATUS send(PIRP irp, ULONG code, PVOID argument);
+static VOID expect(PIRP irp, NTSTATUS status);
 
 static int control(ULONG id, UCHAR type, UCHAR request, USHORT value, USHORT index, PVOID data,
                    USHORT length, ULONG timeout, PULONG actual)
@@ -192,6 +196,15 @@ static int submitIso(UC_XFER *x, UC_ISO_PACKET *list, ULONG n)
     assert(n == 3 && list[0].Offset == 4 && list[0].Length == 12 &&
            list[1].Offset == 16 && list[1].Length == 19 && list[2].Offset == 35 && list[2].Length == 13);
     ++submissions;
+    if (contendingIso) {
+        PURB urb = contendingIso;
+        PIRP irp = K_NewIrp();
+        contendingIso = NULL;
+        IoSetNextIrpStackLocation(irp);
+        assert(send(irp, IOCTL_INTERNAL_USB_SUBMIT_URB, urb) == STATUS_DEVICE_BUSY);
+        assert(!irp->MarkedPending && urb->UrbHeader.Status == USBD_STATUS_ERROR_BUSY);
+        expect(irp, STATUS_DEVICE_BUSY);
+    }
     if (mode == 4) return UC_ERR_BUSY;
     if (active) {
         assert(!secondActive && KeGetCurrentIrql() == DISPATCH_LEVEL);
@@ -234,6 +247,7 @@ static const WINUSB_DEV_IF bridge = {.Version = 4, .Size = sizeof(bridge), .Cont
 static NTSTATUS send(PIRP irp, ULONG code, PVOID argument)
 {
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
+    irp->IoStatus.Information = 123;
     s->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
     s->Parameters.DeviceIoControl.IoControlCode = code;
     s->Parameters.Others.Argument1 = argument;
@@ -405,6 +419,15 @@ static VOID isoTransfer(USBD_PIPE_HANDLE pipe)
     startIso(&urb, pipe, data);
     --t->Hdr.Length;
     expect(submit(&urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+    startIso(&urb, pipe, data);
+    t->TransferBufferLength = 0;
+    expect(submit(&urb, STATUS_INVALID_PARAMETER), STATUS_INVALID_PARAMETER);
+    assert(t->Hdr.Status == USBD_STATUS_INVALID_PARAMETER);
+    startIso(&urb, pipe, data);
+    usb.Gone = TRUE;
+    expect(submit(&urb, STATUS_DEVICE_NOT_CONNECTED), STATUS_DEVICE_NOT_CONNECTED);
+    assert(t->Hdr.Status == USBD_STATUS_DEV_NOT_RESPONDING);
+    usb.Gone = FALSE;
     assert(!submissions);
     startIso(&urb, pipe, data);
     KeRaiseIrql(DISPATCH_LEVEL, &old);
@@ -412,15 +435,30 @@ static VOID isoTransfer(USBD_PIPE_HANDLE pipe)
     KeLowerIrql(old);
     assert(t->Hdr.Status == USBD_STATUS_REQUEST_FAILED && !submissions);
     mode = 4;
+    t->StartFrame = 99;
     expect(submit(&urb, STATUS_PENDING), STATUS_DEVICE_BUSY);
+    assert(t->Hdr.Status == USBD_STATUS_ERROR_BUSY && t->StartFrame == 99);
     startIso(&urb, pipe, data);
     KeRaiseIrql(DISPATCH_LEVEL, &old);
     expect(submit(&urb, STATUS_INVALID_DEVICE_STATE), STATUS_INVALID_DEVICE_STATE);
     KeLowerIrql(old);
     assert(t->Hdr.Status == USBD_STATUS_REQUEST_FAILED && submissions == 1);
+
+    t->StartFrame = 99;
+    irp = K_NewIrp();
+    IoSetNextIrpStackLocation(irp);
+    K_CancelIrp(irp);
+    assert(send(irp, IOCTL_INTERNAL_USB_SUBMIT_URB, &urb) == STATUS_CANCELLED);
+    assert(!irp->MarkedPending && submissions == 1);
+    expect(irp, STATUS_CANCELLED);
+    assert(t->Hdr.Status == USBD_STATUS_CANCELED && t->StartFrame == 99);
+
     mode = 2;
     startIso(&urb, pipe, data);
+    startIso(&request, pipe, other);
+    contendingIso = &request;
     expect(submit(&urb, STATUS_PENDING), STATUS_SUCCESS);
+    assert(!contendingIso && submissions == 2 && t->StartFrame == 6);
     assert(t->ErrorCount == 1 && t->TransferBufferLength == 6);
     assert(t->IsoPacket[0].Length == 6 && t->IsoPacket[0].Status == USBD_STATUS_SUCCESS);
     assert(t->IsoPacket[1].Offset == 16 && t->IsoPacket[1].Length == 0 && t->IsoPacket[1].Status == ISO_ERROR);
@@ -442,12 +480,13 @@ static VOID isoTransfer(USBD_PIPE_HANDLE pipe)
         completeIso(FALSE);
         expect(second, STATUS_SUCCESS);
         assert(!irp->Completed && request.UrbIsochronousTransfer.ErrorCount == 1);
+        assert(request.UrbIsochronousTransfer.StartFrame == 18);
         active = first;
         packets = firstPackets;
     }
     completeIso(TRUE);
     expect(irp, STATUS_UNSUCCESSFUL);
-    assert(t->ErrorCount == 3 && t->Hdr.Status == USBD_STATUS_ISOCH_REQUEST_FAILED);
+    assert(t->ErrorCount == 3 && t->Hdr.Status == USBD_STATUS_ISOCH_REQUEST_FAILED && t->StartFrame == 12);
     startIso(&urb, pipe, data);
     mode = 3;
     irp = submit(&urb, STATUS_PENDING);
@@ -457,6 +496,7 @@ static VOID isoTransfer(USBD_PIPE_HANDLE pipe)
     startIso(&urb, pipe, data);
     mode = 4;
     expect(submit(&urb, STATUS_PENDING), STATUS_DEVICE_BUSY);
+    assert(t->Hdr.Status == USBD_STATUS_ERROR_BUSY);
     mode = 0;
     startIso(&urb, pipe, data);
     irp = submit(&urb, STATUS_PENDING);
@@ -465,7 +505,7 @@ static VOID isoTransfer(USBD_PIPE_HANDLE pipe)
     assert(!irp->Completed);
     K_Settle();
     expect(irp, STATUS_CANCELLED);
-    assert(cancellations == 1);
+    assert(cancellations == 1 && t->StartFrame == 36);
     startIso(&urb, pipe, data);
     irp = submit(&urb, STATUS_PENDING);
     memset(&request, 0, sizeof(request));
@@ -503,6 +543,10 @@ static VOID isoTransfer(USBD_PIPE_HANDLE pipe)
     expect(submit(&urb, STATUS_INVALID_DEVICE_STATE), STATUS_INVALID_DEVICE_STATE);
     KeLowerIrql(old);
     assert(t->Hdr.Status == USBD_STATUS_REQUEST_FAILED);
+    mode = 2;
+    expect(submit(&urb, STATUS_PENDING), STATUS_SUCCESS);
+    assert(t->StartFrame == 48);
+    mode = 0;
 }
 
 static VOID busInterface(void)

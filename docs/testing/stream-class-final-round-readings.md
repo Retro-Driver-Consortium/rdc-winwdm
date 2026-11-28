@@ -208,14 +208,113 @@ checked its pin properties and format intersections. At removal the
 minidriver reported 20 ticks, 0 frames and zero overlaps, IRQL faults,
 MDL faults and data faults.
 
+## NT preservation and removal
+
+`avs-53s-nt40-2` and `avs-53s-nt351-2` each exited 0 on a single
+QEMU overlay using the package staged from rdc-winwdm commit
+`41d592a651e4411d2747e6d3bc10eeb8c990f651`. The
+seeded library was the package image with a marker appended. The
+wrapper checked that their hashes differed before staging. The preseed
+SHA-256 was `632b24b4963ac9ca5e5ff13fd8ad6a21e29d42d3b996a303f55dd85591d9fd82`.
+On both guests `INST.TXT` reported that `STREAM.SYS is already in`
+the drivers folder and `is left as it is`. The following lines were
+present on both guests.
+
+| Log | Evidence |
+|---|---|
+| `STAGE.TXT` | `PASS HOSTCTL kept preseed byte for byte` and `PASS STREAM.SYS still matches preseed after load` |
+| `debugcon.log` | `host: loaded STREAM.SYS from \SystemRoot\System32\drivers\STREAM.SYS (45092 file bytes)` |
+| `CLIENT.TXT` | `PASS reads pending before bus withdrawal: 4 of 4` and `PASS test bus withdrew child 2` |
+| `debugcon.log` | `WKSTRM: surprise removal with 4 reads held`, `host: node 2 surprise removal -> 0`, and `host: node 2 remove -> 0` |
+| `CLIENT.TXT` | `PASS reads completed STATUS_DEVICE_REMOVED: 4 of 4, pin and filter still open` |
+
+The minidriver uninitialized after 474 ticks on NT 4.0 and 570 ticks
+on NT 3.51. Both reported zero frames, overlaps, IRQL faults, MDL
+faults and data faults. This reads preservation and removal with
+outstanding reads on both NT guests.
+
+## NT 4.0 simulated camera
+
+`avs-53s-camera-2` exited 0 in a single QEMU reading with the same
+host package and the separately staged camera inputs named with their
+hashes in `result.json`. The guest loaded `STREAM.SYS` from the drivers
+folder. `debugcon.log` reported `host: WINUSB client interface version 4, register -> 0`
+and `host: uvcm2 on USB device 1 (046d:094c) -> 0`. The simulator's
+`uvcsim.jsonl` records the YUY2 160x120 commit with a 38400-byte frame
+size, then `iso_stream` starting on endpoint 129 with status 0 and
+32 packets per URB. Its full frames used 214 packets each.
+`CLIENT.TXT` recorded the application results below. The client checked
+the full payload length and that each frame after the first differed
+from its predecessor.
+
+```text
+PASS camera YUY2 160x120 intersection and pin open
+PASS camera frame read: 1 of 3, 38400 payload bytes, 112 header bytes
+PASS camera frame read: 2 of 3, 38400 payload bytes, 112 header bytes
+PASS camera frame read: 3 of 3, 38400 payload bytes, 112 header bytes
+STRMTEST: 4 checks, 0 failed
+```
+
+## OSR2 removal with outstanding kernel reads
+
+`avs-53s-osr2-2` was a single QEMU reading that ended at the guest
+boot limit and exited 2. `run-debugcon.log` identifies the selected
+child and shows that its pin opened and paused. All four reads were
+already complete before the removal gate could withdraw the child.
+
+```text
+WKSTRMC: PASS child 2 capture interface selected: status 00000000, 0 bytes
+WKSTRMC: PASS relative pin opened for removal: status 00000000, 0 bytes
+WKSTRMC: PASS pin paused for removal: status 00000000, 0 bytes
+WKSTRMC: FAIL minidriver held reads before bus withdrawal: status 00000000, 0 of 4 reads
+WKSTRMC: FAIL reads pending before bus withdrawal: status 00000103, 0 of 4 reads
+WKSTRMC: FAIL reads completed STATUS_DEVICE_REMOVED with handles open: status c00002b6, 0 of 4 reads
+WKSTRMC: 18 checks, 3 failed
+```
+
+The counts identify a failure before the minidriver held any read. The
+client logged the expected read status in its summary and omitted
+individual dispatch and completion statuses. One candidate is the VMM
+mapping call used for each locked frame. The Windows 95 DDK's
+`KERNEL.DOC`, `_PageCommitPhys`, lists `PC_INCR`, `PC_USER` and
+`PC_WRITEABLE` for this service. The mapping passed `PC_FIXED` in
+addition to `PC_WRITEABLE`. It now passes `PC_WRITEABLE` alone for
+each already-locked page, and the client logs early dispatch and
+unexpected completion statuses. The VMM platform host test checks the
+flags, page numbers and rollback after a failed commit.
+
+The local retry `avs-53s-osr2-3` was a single Windows 95 OSR2 QEMU
+reading and exited 0. The source for the staged OSR2 package is
+available at rdc-winwdm commit
+`da1ede90bb4679a459c6ef83c57818d30af9a752`. The run's `result.json`
+records the hashes of `WINWDM.386`, `STREAM.SYS`, `WKSTRMC.SYS`,
+`WKSTRM.SYS` and `WKBUS.SYS` and the same OSR2 base hash as above.
+
+The kernel client selected WKBUS child 2, opened its pin and paused it.
+All four reads were still pending when the test bus withdrew the child.
+`run-debugcon.log` shows surprise removal, final removal of that child
+and the result for the reads while both client handles were open.
+
+```text
+WKSTRMC: PASS reads pending before bus withdrawal: status 00000103, 4 of 4 reads
+WKSTRMC: PASS test bus withdrew child 2: status 00000000, 0 bytes
+WKSTRM: surprise removal with 4 reads held
+WINWDM PnP: WKBUS\CHILD2\D9E02504&2: SURPRISE_REMOVAL 00000000
+WINWDM PnP: WKBUS\CHILD2\D9E02504&2: REMOVE_DEVICE 00000000
+WKSTRMC: PASS reads completed STATUS_DEVICE_REMOVED with handles open: status c00002b6, 4 of 4 reads
+WKSTRMC: 19 checks, 0 failed
+```
+
+The minidriver reported zero overlaps, IRQL faults, MDL faults and data
+faults at uninitialization. This completes the Windows 95 OSR2 removal
+reading for clause b of task 5.3-R.
+
 ## Packaging and other coverage limits
 
 The first four NT runs used floppy files and the `INST.TXT` logs show
 `HOSTCTL install` placing `STREAM.SYS` in `System32\Drivers`. The
 follow-up on NT 4.0 exercised the Explorer installer's `HOST` staging
-and the missing-file placement from that folder. Preservation of an
-existing copy and loading it afterwards remain unread on NT 4.0 and
-3.51. Task 5.3-R remains open for that step 7 check. The NT 3.51 runs
+and the missing-file placement from that folder. The NT 3.51 runs
 used floppy-staged kit files. The
 [installation instructions](../using/install.md#install) list the
 Program Manager installer for NT 3.51 and the Explorer installer for
@@ -223,7 +322,7 @@ NT 4.0. The OSR2 retry verified Explorer installer placement and stage
 2 use of that copy. Task 5.3, step 7 records the package and installer
 host checks.
 
-Removal with outstanding reads remains unread on all three guests.
-Windows 95 pin creation, state changes, frame reads, cancellation and
-pin close await the gateway change described in step 6. The separate
-NT 4.0 reading of `uvcm2.sys` with the simulated camera remains owed.
+Task 5.3-R remains open for clause c. Windows 95 Win32 pin creation,
+state changes, frame reads, cancellation and pin close await
+implementation and guest reading of
+[the record 0053 gateway](../design/0053-gateway-stream-pins.md).

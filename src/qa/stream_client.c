@@ -5,9 +5,13 @@
  *
  *   STRMTEST [/driver NAME] [TEST ...]
  *   STRMTEST /installed STREAM.SYS STREAM.REF
+ *   STRMTEST /seed STREAM.SYS STREAM.REF
+ *   STRMTEST /different STREAM.SYS STREAM.REF
  *
  * /installed compares the installed library with the package image on
- * Windows 95, where the NT filter and pin tests cannot run.
+ * Windows 95, where the NT filter and pin tests cannot run. /seed copies
+ * the reference to a new file and verifies the copy for the preservation
+ * reading. /different verifies that two nonempty files differ.
  *
  * The filter is the first enabled interface of KSCATEGORY_CAPTURE that the
  * host lists under its Interfaces key (as WDMWAVE.DLL finds its filters)
@@ -42,6 +46,10 @@
  *                half, and a header array in memory decommitted, each
  *                refused
  *                STATUS_INVALID_USER_BUFFER, and a read filled after
+ * Named modes outside that default suite:
+ *   remove      withdraw WKBUS child 2 with four reads outstanding on a
+ *               paused pin and check that they end with STATUS_DEVICE_REMOVED
+ *   camera      negotiate YUY2 160x120 and read three changing full frames
  * Each check prints PASS or FAIL and a line of detail; the last line counts
  * them. Exit 0 when every check passed. A read's storage is never used again
  * while the read is pending: one not answered 10 seconds after it is needed
@@ -107,6 +115,7 @@ static const WCHAR pinName[] = L"{146F1A80-4791-11D0-A5D6-28DB04C10000}\\";
 #define KSSTATE_RUN 3
 #define ST_SUCCESS 0L
 #define ST_PENDING 0x00000103L
+#define ST_DEVICE_REMOVED ((LONG)0xC00002B6UL)
 #define ST_CANCELLED ((LONG)0xC0000120L)
 #define ST_INVALID_USER_BUFFER ((LONG)0xC00000E8L)
 #define ERR_INVALID_USER_BUFFER 1784UL
@@ -243,26 +252,30 @@ static void ourRange(KSDATAFORMAT *r)
 /* ------------------------------------------------------------- the pin */
 
 /* A pin of pin 0 made relative to the filter, with the format given. */
+#define MAX_CONNECT_FORMAT 512
 static LONG createPin(HANDLE filter, const KSDATAFORMAT *format, HANDLE *pin)
 {
-    struct { KSPIN_CONNECT c; KSDATAFORMAT f; } connect;
-    BYTE name[sizeof(pinName) + sizeof(connect) + 2];
+    KSPIN_CONNECT connect;
+    BYTE name[sizeof(pinName) + sizeof(connect) + MAX_CONNECT_FORMAT + 2];
+    ULONG prefix = sizeof(pinName) - sizeof(WCHAR);
     USTRING u;
     OBJATTR oa;
     IOSB io;
     LONG status;
     *pin = NULL;
     if (!ntCreateFile) return -1;
+    if (format->FormatSize < sizeof(*format) || format->FormatSize > MAX_CONNECT_FORMAT) return -1;
     memset(&connect, 0, sizeof(connect));
-    connect.c.Interface.Set = KSINTERFACESETID_Standard;
-    connect.c.Medium.Set = KSMEDIUMSETID_Standard;
-    connect.c.PinId = 0;
-    connect.c.Priority.PriorityClass = 0x40000000;
-    connect.c.Priority.PrioritySubClass = 1;
-    connect.f = *format;
-    memcpy(name, pinName, sizeof(pinName) - 2);
-    memcpy(name + sizeof(pinName) - 2, &connect, sizeof(connect));
-    u.Length = u.MaximumLength = (USHORT)((sizeof(pinName) - 2 + sizeof(connect) + 1) & ~1u);
+    connect.Interface.Set = KSINTERFACESETID_Standard;
+    connect.Medium.Set = KSMEDIUMSETID_Standard;
+    connect.PinId = 0;
+    connect.Priority.PriorityClass = 0x40000000;
+    connect.Priority.PrioritySubClass = 1;
+    memset(name, 0, sizeof(name));
+    memcpy(name, pinName, prefix);
+    memcpy(name + prefix, &connect, sizeof(connect));
+    memcpy(name + prefix + sizeof(connect), format, format->FormatSize);
+    u.Length = u.MaximumLength = (USHORT)((prefix + sizeof(connect) + format->FormatSize + 1) & ~1u);
     u.Buffer = (PWSTR)name;
     memset(&oa, 0, sizeof(oa));
     oa.Length = sizeof(oa);
@@ -704,6 +717,141 @@ static void testPending(void)
     CloseHandle(filter);
 }
 
+/* WKBUS's test-only control withdraws a child through BusRelations. An
+ * orderly eject would be vetoed while this filter is open. */
+static void testRemove(void)
+{
+    HANDLE filter, pin, bus;
+    DWORD got, i, pending = 0, removed = 0;
+    ULONG child = 2;
+    BOOL withdrew;
+    char detail[80];
+    if (!runningPin(&filter, &pin, KSSTATE_PAUSE)) return;
+    bus = CreateFile("\\\\.\\WKBUSCTL", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (bus == INVALID_HANDLE_VALUE) {
+        result(0, "open the test bus control", "");
+        CloseHandle(pin);
+        CloseHandle(filter);
+        return;
+    }
+    for (i = 0; i < 4; ++i) {
+        prepare(i, 1, WKSP_FRAME_BYTES, 300 + i);
+        submit(pin, i);
+    }
+    Sleep(200);
+    for (i = 0; i < 4; ++i)
+        if (WaitForSingleObject(reads[i].Ov.hEvent, 0) == WAIT_TIMEOUT) ++pending;
+    sprintf(detail, "%lu of 4", pending);
+    result(pending == 4, "reads pending before bus withdrawal", detail);
+    withdrew = DeviceIoControl(bus, 0x222008, &child, sizeof(child), NULL, 0, &got, NULL);
+    result(withdrew, "test bus withdrew child 2", "");
+    CloseHandle(bus);
+    if (withdrew) {
+        for (i = 0; i < 4; ++i)
+            if (await(i, 10000) == ST_DEVICE_REMOVED) ++removed;
+        sprintf(detail, "%lu of 4, pin and filter still open", removed);
+        result(removed == 4, "reads completed STATUS_DEVICE_REMOVED", detail);
+    }
+    CloseHandle(pin);
+    CloseHandle(filter);
+}
+
+/* Take the 160x120 YUY2 range the driver advertises through the hosted
+ * filter, then use its own intersection to build the pin's connect format. */
+#define CAMERA_BYTES (160UL * 120 * 2)
+static BOOL cameraFormat(HANDLE filter, KSDATAFORMAT *format)
+{
+    static BYTE ranges[16384];
+    struct { KSP_PIN Pin; KSMULTIPLE_ITEM List; BYTE Range[MAX_CONNECT_FORMAT]; } query;
+    static const GUID yuy2 = {0x32595559, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71}};
+    KSMULTIPLE_ITEM *list = (KSMULTIPLE_ITEM *)ranges;
+    ULONG offset = sizeof(*list), i;
+    DWORD got, error;
+    if (!pinProperty(filter, 0, PIN_DATARANGES, ranges, sizeof(ranges), &got, &error) ||
+        got < sizeof(*list) || got > sizeof(ranges) || list->Size < sizeof(*list) || list->Size > got) return FALSE;
+    for (i = 0; i < list->Count && offset <= list->Size; ++i) {
+        KSDATAFORMAT *range = (KSDATAFORMAT *)(ranges + offset);
+        ULONG size;
+        if (list->Size - offset < sizeof(*range)) break;
+        size = range->FormatSize;
+        if (size < sizeof(*range) || size > list->Size - offset) break;
+        if (size <= sizeof(query.Range) && range->SampleSize == CAMERA_BYTES && sameGuid(&range->SubFormat, &yuy2)) {
+            memset(&query, 0, sizeof(query));
+            query.List.Size = sizeof(query.List) + size;
+            query.List.Count = 1;
+            memcpy(query.Range, range, size);
+            return property(filter, &KSPROPSETID_Pin, PIN_DATAINTERSECTION, KSPROPERTY_TYPE_GET,
+                            &query, sizeof(query.Pin) + query.List.Size, format, MAX_CONNECT_FORMAT, &got, &error) &&
+                   got >= sizeof(*format) && got <= MAX_CONNECT_FORMAT && format->FormatSize >= sizeof(*format) &&
+                   format->FormatSize <= got && format->SampleSize == CAMERA_BYTES &&
+                   sameGuid(&format->SubFormat, &yuy2);
+        }
+        offset += (size + 7) & ~7UL;
+    }
+    return FALSE;
+}
+
+static void testCamera(void)
+{
+    /* Windows 2000 DDK inc/ksmedia.h: KS_FRAME_INFO follows KSSTREAM_HEADER. */
+    struct {
+        KSSTREAM_HEADER Header;
+        ULONG ExtendedHeaderSize, Flags;
+        LONGLONG Picture, Drops;
+        HANDLE DirectDraw, Surface;
+        RECT DrawRect;
+        ULONG Reserved[4];
+    } rx;
+    static BYTE frame[CAMERA_BYTES], previous[CAMERA_BYTES];
+    union { KSDATAFORMAT Format; BYTE Bytes[MAX_CONNECT_FORMAT]; } format;
+    HANDLE filter = openFilter(), pin = NULL;
+    ULONG i;
+    if (filter == INVALID_HANDLE_VALUE) return;
+    if (!cameraFormat(filter, &format.Format) || createPin(filter, &format.Format, &pin) < 0) {
+        result(0, "camera YUY2 160x120 intersection and pin open", "");
+        goto done;
+    }
+    result(1, "camera YUY2 160x120 intersection and pin open", "");
+    if (!setState(pin, KSSTATE_ACQUIRE) || !setState(pin, KSSTATE_PAUSE) || !setState(pin, KSSTATE_RUN)) goto done;
+    for (i = 0; i < 3; ++i) {
+        OVERLAPPED ov;
+        DWORD got = 0;
+        BOOL ok;
+        char detail[96];
+        memset(&ov, 0, sizeof(ov));
+        memset(&rx, 0, sizeof(rx));
+        ov.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+        if (!ov.hEvent) {
+            result(0, "allocate the camera read event", "");
+            break;
+        }
+        rx.Header.Size = sizeof(rx);
+        rx.Header.FrameExtent = sizeof(frame);
+        rx.Header.Data = frame;
+        rx.Header.PresentationTime.Numerator = rx.Header.PresentationTime.Denominator = 1;
+        rx.ExtendedHeaderSize = sizeof(rx) - sizeof(rx.Header);
+        ok = DeviceIoControl(pin, IOCTL_KS_READ_STREAM, NULL, 0, &rx, sizeof(rx), &got, &ov);
+        if (!ok && GetLastError() == ERROR_IO_PENDING) {
+            if (WaitForSingleObject(ov.hEvent, 15000) != WAIT_OBJECT_0) {
+                result(0, "camera frame read", "still pending after 15 s");
+                ExitProcess(1);
+            }
+            ok = GetOverlappedResult(pin, &ov, &got, FALSE);
+        }
+        CloseHandle(ov.hEvent);
+        ok = ok && got == sizeof(rx) && rx.Header.DataUsed == sizeof(frame) &&
+             (!i || memcmp(frame, previous, sizeof(frame)));
+        sprintf(detail, "%lu of 3, %lu payload bytes, %lu header bytes", i+1, rx.Header.DataUsed, got);
+        result(ok, "camera frame read", detail);
+        if (!ok) break;
+        memcpy(previous, frame, sizeof(frame));
+    }
+    stopPin(pin);
+done:
+    if (pin) CloseHandle(pin);
+    CloseHandle(filter);
+}
+
 /* ------------------------------------------------------------- bad buffers */
 
 /* decommitted: committed and then decommitted, its range kept reserved so
@@ -794,27 +942,32 @@ static void testBad(void)
 }
 
 
-/* /installed takes full paths so the reading checks the specific file
- * chosen by the installer rather than one found by a search. */
-static int testInstalled(const char *path, const char *reference)
+/* Full paths identify the specific files selected for the reading. */
+static int testLibrary(const char *path, const char *reference, BOOL expectDifferent)
 {
     BYTE actual[1024], expected[1024];
-    DWORD got, want, total = 0;
-    int ok = 0;
+    DWORD got, want;
+    BOOL readBoth = FALSE, ok = FALSE;
     HANDLE installed = CreateFile(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     HANDLE source = CreateFile(reference, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     if (installed != INVALID_HANDLE_VALUE && source != INVALID_HANDLE_VALUE) {
         while (ReadFile(installed, actual, sizeof(actual), &got, NULL) &&
-               ReadFile(source, expected, sizeof(expected), &want, NULL) &&
-               got == want && !memcmp(actual, expected, got)) {
-            if (!got) { ok = total != 0; break; }
-            total += got;
+               ReadFile(source, expected, sizeof(expected), &want, NULL)) {
+            if (got && want) readBoth = TRUE;
+            if (got != want || memcmp(actual, expected, got)) {
+                ok = readBoth && expectDifferent;
+                break;
+            }
+            if (!got) { ok = readBoth && !expectDifferent; break; }
         }
     }
     if (source != INVALID_HANDLE_VALUE) CloseHandle(source);
     if (installed != INVALID_HANDLE_VALUE) CloseHandle(installed);
-    printf("STRMTEST: %s %s %s the package image\n", ok ? "PASS" : "FAIL", path,
-           ok ? "matches" : "could not be matched to");
+    if (expectDifferent)
+        printf("STRMTEST: %s %s differs from %s\n", ok ? "PASS" : "FAIL", path, reference);
+    else
+        printf("STRMTEST: %s %s %s the package image\n", ok ? "PASS" : "FAIL", path,
+               ok ? "matches" : "could not be matched to");
     return ok ? 0 : 1;
 }
 
@@ -830,9 +983,20 @@ int main(int argc, char **argv)
 {
     int i, named = 0, first = 1;
     unsigned t;
-    if (argc > 1 && !stricmp(argv[1], "/installed")) {
-        if (argc == 4) return testInstalled(argv[2], argv[3]);
-        printf("STRMTEST: /installed needs the installed file and reference paths\n");
+    if (argc > 1 && !stricmp(argv[1], "/seed")) {
+        if (argc != 4) {
+            printf("STRMTEST: /seed needs the destination and reference paths\n");
+            return 2;
+        }
+        if (!CopyFile(argv[3], argv[2], TRUE)) {
+            printf("STRMTEST: FAIL seed %s, error %lu\n", argv[2], GetLastError());
+            return 1;
+        }
+        return testLibrary(argv[2], argv[3], FALSE);
+    }
+    if (argc > 1 && (!stricmp(argv[1], "/installed") || !stricmp(argv[1], "/different"))) {
+        if (argc == 4) return testLibrary(argv[2], argv[3], !stricmp(argv[1], "/different"));
+        printf("STRMTEST: %s needs the installed file and reference paths\n", argv[1]);
         return 2;
     }
     InitializeCriticalSection(&printLock);
@@ -852,6 +1016,16 @@ int main(int argc, char **argv)
         return 1;
     }
     for (i = first; i < argc; ++i) {
+        if (!stricmp(argv[i], "camera")) {
+            testCamera();
+            named = 1;
+            continue;
+        }
+        if (!stricmp(argv[i], "remove")) {
+            testRemove();
+            named = 1;
+            continue;
+        }
         for (t = 0; t < TESTS; ++t)
             if (!stricmp(argv[i], tests[t].Name)) break;
         if (t == TESTS) { printf("STRMTEST: no test %s\n", argv[i]); return 2; }

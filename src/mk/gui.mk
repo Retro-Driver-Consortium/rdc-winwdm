@@ -219,7 +219,7 @@ build/REBOOT95.EXE: qa/stream_reboot95.c | build
 	$(W32CC) -wx -we -fo=build/stream_reboot95.obj $<
 	$(W32_WIN) name $@ option map=build/REBOOT95.map file build/stream_reboot95.obj library $(RT32)
 
-CHECK_SELFTESTS += qa/stream_install_read.py
+CHECK_SELFTESTS += qa/stream_install_read.py qa/stream_remaining_read.py
 CHECK_TESTS += build/stream_pattern_test
 build/stream_pattern_test: qa/stream_pattern_test.c qa/stream_pattern.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/stream_pattern_test.c -o $@
