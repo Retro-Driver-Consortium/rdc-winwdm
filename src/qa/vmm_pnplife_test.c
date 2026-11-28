@@ -599,6 +599,7 @@ WK_CONFIGRET WkCmRegisterDeviceDriver(WK_DEVNODE devnode, WK_CMCONFIGHANDLER han
     return WK_CR_SUCCESS;
 }
 static int registerEnumerators, reenumerations;
+static int queueNormalEnum, queuedEnums, synchronousEnums;
 WK_CONFIGRET WkCmRegisterEnumerator(WK_DEVNODE devnode, WK_CMENUMHANDLER handler, unsigned long flags)
 {
     (void)flags;
@@ -610,8 +611,15 @@ static WK_DEVNODE heldEnum;
 static WK_DEVNODE crossRoot;            /* a devnode whose driver the re-enumeration calls inline */
 WK_CONFIGRET WkCmReenumerateDevNode(WK_DEVNODE devnode, unsigned long flags)
 {
-    (void)flags;
     ++reenumerations;
+    CHECK(flags == WK_CM_REENUMERATE_NORMAL || flags == WK_CM_REENUMERATE_SYNCHRONOUS);
+    if (flags == WK_CM_REENUMERATE_SYNCHRONOUS) {
+        CHECK(inAppy && !WkSchedInPass());
+        ++synchronousEnums;
+    } else if (queueNormalEnum) {
+        ++queuedEnums;
+        return WK_CR_SUCCESS;
+    }
     if (dn(devnode)->Enumerator && devnode != heldEnum)
         dn(devnode)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, devnode, 0);
     if (crossRoot && crossRoot != devnode) {
@@ -1994,8 +2002,12 @@ static void publicationAfterRegistration(void)
 {
     int registers = registerEnumerators, enums = reenumerations, created;
     WK_DEVNODE child;
+    int synchronous = synchronousEnums;
+    queueNormalEnum = 1;
     queuePublication();
+    CHECK(synchronousEnums == synchronous && !childOf(publishingParent));
     drain();
+    CHECK(synchronousEnums == synchronous + 1 && queuedEnums == 0);
     child = childOf(publishingParent);
     CHECK(child && registerEnumerators == registers + 1 && reenumerations == enums + 1);
     created = devnodeCount;
@@ -2005,6 +2017,25 @@ static void publicationAfterRegistration(void)
     drain();
     CHECK(devnodeCount == created && childOf(publishingParent) == child);
     CHECK(registerEnumerators == registers + 1 && reenumerations == enums + 1 && !appyCount);
+}
+
+static void publicationLateRelations(void)
+{
+    WK_DEVNODE parent = newDevnode("ROOT\\LATEPUBLICATION", 0);
+    int synchronous = synchronousEnums, enums = reenumerations;
+    queueNormalEnum = 1;
+    CHECK(WkPnpNewDevnode(parent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(config_(parent, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    WkSchedPass();
+    CHECK(reenumerations == enums && !childOf(parent));
+    WkPnpSubmitNative();
+    CHECK(appyCount == 1 && !childOf(parent));
+    CHECK(WkCmReenumerateDevNode(parent, WK_CM_REENUMERATE_NORMAL) == WK_CR_SUCCESS);
+    CHECK(queuedEnums == 1 && !childOf(parent));
+    deliverAppy();
+    CHECK(synchronousEnums == synchronous + 1 && childOf(parent));
+    drain();
+    CHECK(reenumerations == enums + 2 && !appyCount);
 }
 
 static void publicationRegistrationFailed(void)
@@ -2158,6 +2189,11 @@ static void shutdownBusy(void)
 {
     WK_DEVNODE y;
     PDEVICE_OBJECT fy;
+    WK_TREE local = WkTreeCm95;
+    /* The local tree still calls back on the scheduler thread. Native
+     * CONFIGMG publication runs in its own appy slot. */
+    local.CallAtAppyTime = NULL;
+    WkTree = &local;
     ext(fS[0])->HoldRemove = 1;
     crossRoot = sS;
     y = newDevnode("PCI\\VEN_1234&DEV_0001\\BUS_00&DEV_1E&FUNC_00", 0);
@@ -2172,6 +2208,7 @@ static void shutdownBusy(void)
     CHECK(ext(fA[0])->Shutdowns == 1 && ext(fy)->Shutdowns == 0 && ext(fS[0])->Shutdowns == 0 && ext(fS[1])->Shutdowns == 0);
     WkPnpContain();
     CHECK(contained[0x1E] && contained[deviceOf(sS)] && !contained[deviceOf(sA)]);
+    WkTree = &WkTreeCm95;
 }
 
 /* A notification callback that waits: every root left out and contained. */
@@ -3320,6 +3357,7 @@ int main(void)
     CHECK(ext(ra->Child)->Counts[IRP_MN_START_DEVICE] == 1);
 
     inChild(publicationAfterRegistration, "with BusRelations before driver registration returns");
+    inChild(publicationLateRelations, "with BusRelations after driver registration returns");
     inChild(publicationRegistrationFailed, "with BusRelations during a failed registration");
     inChild(publicationAfterReregistration, "with publication pending across re-registration");
     inChild(publicationEarlyCallback, "with CONFIG_ENUMERATE before driver registration returns");

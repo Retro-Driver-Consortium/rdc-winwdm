@@ -86,6 +86,7 @@ typedef unsigned long WK_CONFIGRET;
 #define WK_CM_CREATE_DEVNODE_NORMAL              0x00000000UL
 #define WK_CM_SETUP_DEVNODE_READY                0x00000000UL
 #define WK_CM_REENUMERATE_NORMAL                 0x00000000UL
+#define WK_CM_REENUMERATE_SYNCHRONOUS            0x00000001UL
 #define WK_CM_GET_ALLOC_LOG_CONF_ALLOC           0x00000000UL
 
 /* Devnode status bits and problems. */

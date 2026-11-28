@@ -1449,19 +1449,25 @@ WK_CONFIGRET __cdecl WkSehEnumThunk(unsigned long function, unsigned long subFun
 static WK_CONFIGRET reenumerateNode(WK_NODE *node)
 {
     WK_CONFIGRET result, registration = WK_CR_SUCCESS;
+    unsigned long flags = WK_CM_REENUMERATE_NORMAL;
     if (!node->DriverRegistered) return WK_CR_FAILURE;
+    /* Flag zero only queues CONFIGMG work. For publication the appy
+     * slot lets CONFIGMG deliver the callback outside a scheduler pass. */
+    if (WkTree->CallAtAppyTime && childPublicationPending(node))
+        flags = WK_CM_REENUMERATE_SYNCHRONOUS;
     if (!node->Enumerator) {
         registration = WkTree->RegisterEnumerator(node->Devnode, enumHandler, WK_CM_REGISTER_ENUMERATOR_SOFTWARE);
         node->Enumerator = registration == WK_CR_SUCCESS;
         plog("%s: Register_Enumerator %lx", node->DeviceId, registration);
+        if (registration != WK_CR_SUCCESS) return registration;
     }
 #ifdef WK_CM_TRACE
-    plog("%s: Reenumerate_DevNode enter parent %lx pass %u thread %u irql %u",
-        node->DeviceId, node->Devnode, WkSchedInPass(), WkSchedInThread(), WkIrql);
+    plog("%s: Reenumerate_DevNode enter parent %lx flags %lx pass %u thread %u irql %u",
+        node->DeviceId, node->Devnode, flags, WkSchedInPass(), WkSchedInThread(), WkIrql);
 #endif
-    result = WkTree->ReenumerateDevNode(node->Devnode, WK_CM_REENUMERATE_NORMAL);
+    result = WkTree->ReenumerateDevNode(node->Devnode, flags);
     plog("%s: Reenumerate_DevNode %lx", node->DeviceId, result);
-    return result == WK_CR_SUCCESS ? registration : result;
+    return result;
 }
 
 static WK_NODE *childOfPdo(WK_NODE *parent, PDEVICE_OBJECT pdo)
@@ -1526,9 +1532,9 @@ static VOID relations(WK_NODE *node)
         if (WkTree->CallAtAppyTime && (removed || nativeDescendantOwed(node)))
             oweNativeEnum(node);
         else if (!node->NativeEnumAttempts) {
-            /* CONFIG_START can run while CM_Register_Device_Driver is on
-             * the stack. Keep the child set until registration commits. */
-            if (node->DriverRegistered) reenumerateNode(node);
+            /* CONFIG_START can run during registration. Native publication
+             * also needs appy time after registration has committed. */
+            if (node->DriverRegistered && !WkTree->CallAtAppyTime) reenumerateNode(node);
             else {
                 oweNativeEnum(node);
                 node->NativeEnumPublicationOnly = !removed;
