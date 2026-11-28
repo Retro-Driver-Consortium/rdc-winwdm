@@ -300,12 +300,32 @@ CONFIGMG trace build of WINWDM.386 (SHA-256 prefix
 The corresponding OSR2 `-r3` jobs reproduced those APM paths.
 Normal suspend stalled on the later recovery step, including in
 `rel1r-3.5r-osr2-suspend-r4`, `rel1r-3.5r-osr2-veto-r4` and
-`rel1r-3.5r-osr2-critical-r4`. The controls
-`rel1r-3.5r-osr2-bare-r1` and `rel1r-3.5r-rtm-bare-r1`
-ran without WINWDM. Each reached BIOS state 1 on standby but
-stalled on normal suspend before reaching state 2. Record 0038's
-standby and critical paths are read on OSR2. Its normal-suspend
-TEST_SUSPEND/SUSPEND path remains owed in a setup that reaches it.
+`rel1r-3.5r-osr2-critical-r4`. In `rel1r-3.5r-osr2-suspend-r4`,
+`run-debugcon.log` lines 68 to 70 show APM event 2 followed by two
+state 4 reports and no `CONFIG_APM 1` callback. The single OSR2
+control, `rel1r-3.5r-osr2-bare-r1`, reached BIOS state 1 on
+standby without WINWDM installed (`run-debugcon.log` lines 2 to 5).
+On normal suspend it showed the same event 2 and two state 4
+reports (lines 6 to 8), with no state 2 within 300 seconds.
+The `run-final.png` captures from both legs show the same garbled
+text-mode display. The separate retail control's queue log
+(`rel1r-3.5r-rtm-bare-r1.log`, lines 5 to 6) reports that standby
+reached BIOS state 1 and normal suspend failed to reach BIOS state 2
+without WINWDM.
+
+The OSR2 normal-suspend row reads as Windows 95 behaviour in this
+QEMU configuration ([issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md)).
+For the APM part of record 0038, WINWDM's guest evidence covers
+standby and resume (`CONFIG_APM 0/4/6`) in
+`rel1r-3.5r-osr2-suspend-r2` and `rel1r-3.5r-osr2-suspend-r4`,
+veto (`CONFIG_APM 0` returned `18`) in `rel1r-3.5r-osr2-veto-r2`,
+and critical resume (`CONFIG_APM 8` with nothing asleep) in
+`rel1r-3.5r-osr2-critical-r2`.
+The normal-suspend callbacks remain unread in a guest:
+`TEST_SUSPEND` (1), `TEST_SUSPEND_FAILED` (3),
+`TEST_SUSPEND_SUCCEEDED` (5) and `RESUME_SUSPEND` (7).
+The [record 0038 host tests](windows-95-sleep-and-shutdown.md)
+exercised the S3 translation with a CONFIGMG stand-in.
 
 The retail jobs `rel1r-3.5r-rtm-veto-r4`,
 `rel1r-3.5r-rtm-noanswer-r4`, `rel1r-3.5r-rtm-suspend-r4`

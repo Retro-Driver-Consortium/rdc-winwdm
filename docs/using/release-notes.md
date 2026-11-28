@@ -52,6 +52,10 @@ See [Release 1 readings owed](../testing/release-1-readings.md) for the owed rea
 - **Large pings on Windows 95 OSR2.** With a hosted CDC-ECM adapter through `WKNDIS95.SYS`, one or more requests in a burst of 100 pings with 8000-byte payloads can time out before unplugging and reconnecting the adapter.
 - **WINUSB and hosted drivers together.** Installing, enabling or starting WINUSB while hosted drivers drive controllers can give a controller to both stacks. WINUSB's settings are honoured only when the host starts before WINUSB (`docs/using/wdmhost-keys.md`).
 
+### Windows 95 behaviour
+
+- **Normal APM suspend on Windows 95 retail and OSR2.** Windows can stall while entering normal system suspend under QEMU with an APM BIOS and emulated VGA, including on a system without WINWDM. See [issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md).
+
 ## Release 2
 
 The maintainers placed these beyond the first release (`docs/roadmap.md`, "Decided"). The unfinished release-1 requirement above is not among them; moving it would take a recorded decision of the maintainers.
