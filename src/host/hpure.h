@@ -567,11 +567,20 @@ static __inline int WhBootName(const unsigned short *path, unsigned long chars, 
     return 1;
 }
 
-/* Only boot-start hosting needs a provider before the volume is mounted
- * (design record 0035, section 5). Do not probe for other start types. */
-static __inline int WhBootStartAllowed(unsigned long start, int (*providerPresent)(void))
+enum { WH_BOOT_PROVIDER_ABSENT, WH_BOOT_PROVIDER_NEEDED, WH_BOOT_PROVIDER_ERROR };
+
+/* The failed device open is distinct from a provider that opened but did
+ * not have the requested image. A missing file or path may mean the system
+ * volume is not ready, so give boot-start guidance only for that pair. */
+static __inline int WhBootProviderOpenFailure(unsigned long fileStatus, unsigned long providerStatus)
 {
-    return start != 0 || providerPresent();
+    /* STATUS_OBJECT_NAME_NOT_FOUND or STATUS_NO_SUCH_DEVICE */
+    if (providerStatus != 0xC0000034UL && providerStatus != 0xC000000EUL)
+        return WH_BOOT_PROVIDER_ERROR;
+    /* STATUS_OBJECT_NAME_NOT_FOUND or STATUS_OBJECT_PATH_NOT_FOUND */
+    if (fileStatus == 0xC0000034UL || fileStatus == 0xC000003AUL)
+        return WH_BOOT_PROVIDER_NEEDED;
+    return WH_BOOT_PROVIDER_ABSENT;
 }
 
 /* Whether the host's wait for its tree has ended (design record 0035,

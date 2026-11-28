@@ -364,20 +364,25 @@ PVOID WhSystemRoutine(const char *name)
     return p;
 }
 
-static NTSTATUS openBootProvider(PFILE_OBJECT *fileObject, PDEVICE_OBJECT *provider)
+static void reportBootProviderOpen(NTSTATUS fileStatus, NTSTATUS providerStatus)
 {
-    UNICODE_STRING name;
-    RtlInitUnicodeString(&name, WK_BOOT_PROVIDER_NAME);
-    return IoGetDeviceObjectPointer(&name, FILE_READ_ATTRIBUTES, fileObject, provider);
-}
-
-int WhBootProviderPresent(void)
-{
-    PFILE_OBJECT fileObject;
-    PDEVICE_OBJECT provider;
-    if (!NT_SUCCESS(openBootProvider(&fileObject, &provider))) return 0;
-    ObDereferenceObject(fileObject);
-    return 1;
+    static BOOLEAN warned;
+    KIRQL old;
+    BOOLEAN say;
+    switch (WhBootProviderOpenFailure((ULONG)fileStatus, (ULONG)providerStatus)) {
+    case WH_BOOT_PROVIDER_ERROR:
+        WhLog("host: boot image provider open failed (%x)\n", providerStatus);
+        break;
+    case WH_BOOT_PROVIDER_NEEDED:
+        KeAcquireSpinLock(&WhGlobalLock, &old);
+        say = !warned;
+        warned = TRUE;
+        KeReleaseSpinLock(&WhGlobalLock, old);
+        if (say)
+            WhLog("host: WDMHOST boot start needs a boot image provider when the hosted image path is unavailable. "
+                  "Use Start=1 or supply a provider. Later load requests are honoured.\n");
+        break;
+    }
 }
 
 /* A file that does not open, asked of a boot provider by its base name
@@ -385,8 +390,10 @@ int WhBootProviderPresent(void)
  * memory for a start at which no file opens. PASSIVE_LEVEL, no lock held.
  * STATUS_SUCCESS with a pool copy of the bytes, as a file's are read; else
  * a failure, which the caller replaces with the file's own. */
-static NTSTATUS bootImage(PCUNICODE_STRING path, PVOID *data, ULONG *size)
+static NTSTATUS bootImage(PCUNICODE_STRING path, PVOID *data, ULONG *size,
+    NTSTATUS openStatus)
 {
+    UNICODE_STRING name;
     PFILE_OBJECT fileObject;
     PDEVICE_OBJECT provider;
     WK_BOOT_IMAGE request;
@@ -399,8 +406,12 @@ static NTSTATUS bootImage(PCUNICODE_STRING path, PVOID *data, ULONG *size)
         return STATUS_OBJECT_NAME_INVALID;
     request.Base = NULL;
     request.Size = 0;
-    status = openBootProvider(&fileObject, &provider);
-    if (!NT_SUCCESS(status)) return status;
+    RtlInitUnicodeString(&name, WK_BOOT_PROVIDER_NAME);
+    status = IoGetDeviceObjectPointer(&name, FILE_READ_ATTRIBUTES, &fileObject, &provider);
+    if (!NT_SUCCESS(status)) {
+        reportBootProviderOpen(openStatus, status);
+        return status;
+    }
     KeInitializeEvent(&done, NotificationEvent, FALSE);
     irp = IoBuildDeviceIoControlRequest(WK_BOOT_IOCTL_IMAGE, provider, &request, sizeof(request), NULL, 0, TRUE, &done, &io);
     if (!irp) status = STATUS_INSUFFICIENT_RESOURCES;
@@ -437,7 +448,7 @@ NTSTATUS WhReadFile(PCUNICODE_STRING path, PVOID *data, ULONG *size)
                           FILE_SHARE_READ, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
     /* Only where the file does not open: a system with files and no
      * provider reads as before. */
-    if (!NT_SUCCESS(status)) return NT_SUCCESS(bootImage(path, data, size)) ? STATUS_SUCCESS : status;
+    if (!NT_SUCCESS(status)) return NT_SUCCESS(bootImage(path, data, size, status)) ? STATUS_SUCCESS : status;
     status = ZwQueryInformationFile(file, &io, &info, sizeof(info), FileStandardInformation);
     if (NT_SUCCESS(status) && (info.EndOfFile.HighPart || info.EndOfFile.LowPart > 64 * 1024 * 1024))
         status = STATUS_FILE_TOO_LARGE;

@@ -194,7 +194,6 @@ PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEA
 PVOID WhSystemRoutine(const char *name);
 NTSTATUS WhLoadImage(PCUNICODE_STRING path, const char *baseName, WH_MODULE **out);
 NTSTATUS WhLoadFreshImage(PCUNICODE_STRING path, const char *baseName, WH_MODULE **out);
-int WhBootProviderPresent(void);
 NTSTATUS WhReadFile(PCUNICODE_STRING path, PVOID *data, ULONG *size);
 /* The override of the level an image is told (design record 0006): read the
  * host key's values once at the start, choose for each image before it is

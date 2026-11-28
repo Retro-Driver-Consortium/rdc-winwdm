@@ -476,10 +476,10 @@ void WhReloadDrivers(void)
     wakeReloads();
 }
 
-static ULONG bootValue(HANDLE root, PCWSTR name, ULONG fallback)
+static ULONG bootValue(HANDLE root, PCWSTR name)
 {
     ULONG value = 0, bytes = 4, type;
-    if (!NT_SUCCESS(WhQueryValue(root, name, &type, &value, &bytes)) || type != REG_DWORD || bytes != 4) return fallback;
+    if (!NT_SUCCESS(WhQueryValue(root, name, &type, &value, &bytes)) || type != REG_DWORD || bytes != 4) return 0;
     return value;
 }
 
@@ -530,15 +530,15 @@ static void bootDiskWait(ULONG preset)
 /* The ordinary tree policy only sees work the host knows about. */
 static void bootWait(HANDLE root)
 {
-    ULONG disk = WhBootDiskBudget(bootValue(root, L"BootDiskWaitMs", 0));
+    ULONG disk = WhBootDiskBudget(bootValue(root, L"BootDiskWaitMs"));
     ULONG quiet, total;
     ULONG now = 0, last = 0, made, seen, step;
     BOOLEAN pending;
     KEVENT never;
     LARGE_INTEGER began, frequency, wait;
     if (disk) { bootDiskWait(disk); return; }
-    quiet = bootValue(root, L"BootQuietMs", 0);
-    total = bootValue(root, L"BootWaitMs", 0);
+    quiet = bootValue(root, L"BootQuietMs");
+    total = bootValue(root, L"BootWaitMs");
     if (!quiet || !total) return;
     KeInitializeEvent(&never, NotificationEvent, FALSE);
     began = KeQueryPerformanceCounter(&frequency);
@@ -684,11 +684,7 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     deleteTree(root, L"Interfaces");
     WhLevelBegin(root);
     WhMsiReady();
-    /* Leave the registered drivers for a later kernel request (W2).
-     * Missing or invalid Start data does not establish a boot start. */
-    if (!WhBootStartAllowed(bootValue(root, L"Start", 1), WhBootProviderPresent)) {
-        WhLog("host: WDMHOST Start=0 needs a boot image provider; use Start=1\n");
-    } else if (NT_SUCCESS(WhOpenKey(&drivers, root, L"Drivers", FALSE))) {
+    if (NT_SUCCESS(WhOpenKey(&drivers, root, L"Drivers", FALSE))) {
         for (index = 0;; ++index) {
             UCHAR buffer[sizeof(KEY_BASIC_INFORMATION) + 2 * WH_MAX_NAME];
             KEY_BASIC_INFORMATION *info = (KEY_BASIC_INFORMATION *)buffer;
