@@ -68,3 +68,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0056](0056-host-controller-inventory.md) | Hosted PCI USB controller inventory | agreed | 4.10 |
 | [0057](0057-async-start-problem.md) | Report deferred CONFIG_START failures to CONFIGMG | proposed | none |
 | [0058](0058-avstream-pin-stop-on-close.md) | Stop AVStream pins during close | agreed | 5.5-R |
+| [0059](0059-hosted-child-publication.md) | Enumerate hosted children through CONFIGMG | proposed | none; storage guest reading is task 5.3-R in rdc-usb-function-drivers |

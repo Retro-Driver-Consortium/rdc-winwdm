@@ -291,3 +291,76 @@ was not logged.
 
 Section 5 lists the outstanding interactive timing and parent-restart
 checks. The forced hold exercises the interval before native submission.
+
+## Windows 95 OSR2 storage child enumeration
+
+A saved QEMU xHCI storage reading with WINWDM from commit
+`979c50d469025bf2eed4ab220b8dcfb63df07c04` shows the USB function
+start, one GenDisk PDO in BusRelations and a successful CONFIGMG
+reenumeration request. The result of Create_DevNode and the IOS
+port driver's entry are both absent. A fault-injection control
+using the same WINWDM image reached both and read the disk before
+injection. The function-driver record is
+`docs/testing/storage-upper-side-95.md`, "The storage batch's
+launch during child installation".
+
+The `cmtrace/WINWDM.386` diagnostic image records the reenumeration
+call with the parent handle and scheduler context. It records the
+enumerator's arguments, parent lookup and normal completion, and
+prints the child's Create_DevNode entry and immediate return.
+The latter precedes any lookup of a devnode that already exists.
+Compare the parent handle to tell a callback for the USB function
+from callbacks for its controller and hub.
+
+A single traced QEMU xHCI reading on a clean OSR2 base with the
+default IDE CD-ROM records the hub's driver registration return at
+run-debugcon.log:46, its enumeration request at lines 52-54 and its
+CONFIG_ENUMERATE at line 56. The hub created the USB storage function
+at lines 58-60. The storage stack started at line 150 and reported its
+disk PDO at lines 159-166. The enumerator registration and request at
+lines 167-169 succeeded on the storage function's devnode. The log has
+no driver registration return or CONFIG_ENUMERATE for that function.
+In the separate split211-reg-95-osr2-fault control, run-debugcon.log:465,826
+shows disk creation before the driver registration return. This demonstrates
+delivery in the same window. The reason for the traced omission remains
+open, and a shipping guest reading must establish whether the current
+protocol restores attachment.
+
+Record 0059 lets CONFIGMG pull BusRelations and publish children during
+driver registration. CONFIG_START reports the hosted start result when
+it can wait safely. At nested registration depth the callback defers
+startup so driver registration can return. If CONFIGMG does not complete
+publication, the worker can discover children after the deadline and
+request ordinary reenumeration at appy time, with bounded retries.
+
+At commit 78363aa9 the host PnP lifecycle suite passed 1,549 checks per
+build with tracing disabled and enabled. The eleven isolated cases at
+that commit exercised the then-current registration gate and publication
+retry handling. The previous code from commit `b38bf97d` failed all eleven cases with
+the same tests. The full host check ran 105 test binaries and 27
+scripted self-tests, checked 36 images, and passed the import reader's
+88 self-test cases.
+
+A single OSR2 QEMU stick reading with the earlier registration gate and
+default IDE CD-ROM (fdstor-95-osr2-msc-fix2) shows a successful hub
+registration at run-debugcon.log:36. The storage stack completes
+START_DEVICE at line 127, capabilities, PnP state and S0 at lines
+129-132, and BusRelations with the GenDisk PDO at lines 135-145.
+The storage registration result and the native GenDisk devnode are
+absent. Registration completed late in the separate fault control.
+
+In the earlier traced stick leg, the ancestor callbacks for functions
+0 and 1 exit with CR_DEFAULT. The old exit marker was on the
+CONFIG_ENUMERATE path, so its absence after those calls cannot locate
+a stall. The device's CONFIG_START queues WDM startup and returns.
+The lifecycle test delivers ancestor FILTER and START and the
+child's START during fake registration, then runs the worker after
+that call returned. The model cannot reproduce the OSR2 stall.
+
+The next diagnostic image records every enumerator and device callback
+entry and C exit, start queue and wake, synchronous PnP dispatch and
+wait, hardware key lookup, native appy delivery, and the raw return
+from CM_Register_Device_Driver before the usual summary. The trace
+is owed on OSR2 with the default IDE CD-ROM. A shipping reading then
+needs the disk devnode, the IOS attachment and drive, both compares,
+and pull and replug on one boot.
