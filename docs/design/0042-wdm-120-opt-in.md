@@ -161,6 +161,12 @@ registration, then the static and lookup levels and the mark at
 lookup on the 98 family. They are native names and do not enter
 the question 502 gates or the opted-in completeness test.
 
+Record 0041, section 3.2 and question 510, also makes the native
+imports used by initialization share the common lookup slots.
+The loader must bind those slots before the VxD calls
+`WkW120Initialize`. The option order and mark lifetime stay as
+described in sections 4.5 and 4.9.
+
 ## 5. What stays
 
 Without the option, every system as records 0006, 0039, 0040 and 0041 have it: no system name replaced on the 98 family, the system's level answered, the names recorded `none` refused. NT 3.1 to 4.0's option as record 0040 built it. Windows 3.x untouched.

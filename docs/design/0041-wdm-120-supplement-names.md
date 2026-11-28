@@ -4,7 +4,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 **Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record once its detector coverage, its mapping bit, its dependency count and what a driver gets from partial and absent names were mended. Questions 497 to 507 are decided by the recommended option under the maintainers' standing instruction; question 508 is the maintainers' (section 11).
 
-An independent review agreed with the boot import revision in section 3.1 (question 509).
+An independent review agreed with the boot import revisions in sections 3.1 and 3.2 (questions 509 and 510).
 
 **Roadmap:** task 1.5 (WDM 1.20), its part on the systems with a WDM of their own (design record 0039).
 
@@ -27,7 +27,7 @@ It keeps record 0039's rule that no layout of a system object is read that the s
 
 **Not read:** no guest for this record. Each fact owed to a guest is named with the name that waits on it.
 
-## 3. The import set, and one image (questions 497, 498, 509)
+## 3. The import set, and one image (questions 497, 498, 509, 510)
 
 The catalogs of section 2 list 401 pairs all seven systems have, under `ntoskrnl.exe` (364) and `hal.dll` (37). The boot import set is the subset in section 3.1. Every name the table's supplied rows call (`Over`) is in it, 43 names in all, which `table` checks and fails on otherwise. The calling conventions are the XP header's on all four, and the semantics the table relies on are those of names the four share. So one import set and one ABI serve the four, the condition record 0039, question 423, put on one image.
 
@@ -66,6 +66,33 @@ imports against the updated allow list. A cold start on each
 98-family guest must show a supplied name binding after the VxD's
 callback and before CONFIGMG, and the normal opt-in level and
 recovery mark handling of record 0042.
+
+### 3.2 A single import address table for each module
+
+After the WMI forwarders were removed, a cold Me start mapped
+`WKW120.SYS` and reached its initializer, then halted at the
+first call to `KeInitializeEvent`. The linker took the generated
+common-table import and the C declaration's decorated import from
+different libraries. The decorated call read an IAT slot beyond
+the import descriptors' thunk arrays. The loader left its initial
+hint/name RVA in the slot. See
+`docs/testing/wdm-120-xp-drivers.md`, "Import address table".
+
+Link `WKW120.SYS` with its two generated import libraries alone.
+Weak COFF aliases connect the compiler's stdcall and fastcall
+spellings to the same IAT cells and import thunks the common table
+uses. This is a link-time alias. The C declaration still governs
+the calling convention. The 2000 stubs retain their import choices.
+The native routines still come from the system's tables.
+
+The linked-image check for this library reads its PE32 import
+descriptors, lookup entries and IAT directory. It requires one
+descriptor per module ignoring case, matching unbound IAT and
+lookup entries, and full coverage of the IAT directory including
+terminators. A host fixture with an orphan slot or a mismatched
+lookup entry fails. The import allow list continues to check the
+import names. Reread map, initialization, registration and devnode
+starts in all three 98-family guests.
 
 ## 4. The names, by group
 
@@ -199,4 +226,6 @@ The checks `table` makes, each failing the operation: a kinds row for every pair
 
 - **509: common imports at boot** (section 3.1). (a) Exclude the four native WMI forwarders from the supplement's boot imports and keep registration at `Device_Init`; (b) defer registration until the full import set binds. **Recommended: (a)** because boot devnodes can need the exports before CONFIGMG initializes. **Decided** under the maintainers' standing instruction: (a); delegated.
 
-Questions 510 and 511 of this record's numbers are not used.
+- **510: one import address table per module** (section 3.2). (a) Link the supplement with the generated import libraries alone and alias the C declarations to the same slots; (b) keep the second provider of import-library symbols. **Recommended: (a)** because the loader must bind every slot the initializer and the supplement can call. **Decided** under the maintainers' standing instruction: (a); delegated.
+
+Question 511 of this record's numbers is not used.
