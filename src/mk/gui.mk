@@ -46,7 +46,7 @@ CHECK_TESTS += build/rt_test
 RT_PROGRAMS = build/KITCHK.EXE build/UNTEST.EXE build/PMCHECK.EXE build/HDALOAD.EXE build/W9DEVS.EXE \
     build/ICHWAVE.EXE build/PCTEST.EXE build/VENDTEST.EXE build/NTCHECK.EXE build/W16CHECK.EXE build/HOSTCTL.EXE \
     build/WDMWAVE.DLL build/WIN95/WDMWAV16.DRV build/LOADTEST.EXE build/WAVETEST.EXE build/QAAGENT.EXE build/RTTEST.EXE build/GATETEST.EXE \
-    build/STRMTEST.EXE build/REBOOT95.EXE
+    build/STRMTEST.EXE build/CMSHUT.EXE build/REBOOT95.EXE
 # Setup, Info and Uninstall as the package builds them (without the NSIS
 # installer, so that a build host with no NSIS can check them).
 .PHONY: gui
@@ -204,6 +204,11 @@ build/GATETEST.EXE: qa/gate_client.c include/wk_gate.h | build
 build/STRMTEST.EXE: qa/stream_client.c qa/stream_pattern.h | build
 	$(W32CC) -wx -we -fo=build/stream_client.obj $<
 	$(W32_CON) name $@ option map=build/STRMTEST.map file build/stream_client.obj library $(RT32),advapi32
+
+# Requests an orderly Windows 95 shutdown for the pending-IRP reading.
+build/CMSHUT.EXE: qa/cm_shutdown.c $(RT32) $(RT_GUI32) | build
+	$(W32CC) -wx -we -fo=build/cm_shutdown.obj $<
+	$(W32_WIN) name $@ option map=build/CMSHUT.map file build/cm_shutdown.obj library $(RT32)
 
 # Restarts the OSR2 guest after its stream library placement check.
 build/REBOOT95.EXE: qa/stream_reboot95.c | build

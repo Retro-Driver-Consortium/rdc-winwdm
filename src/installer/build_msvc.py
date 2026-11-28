@@ -490,6 +490,7 @@ class Build:
         o['WKW110V'] = [d('wkw110v', 'qa/wdm110_test.c', '-DWK_VMM_NAMES')]
         o['WKLOADT'] = [d('wkloadt', 'qa/vmm_load_test.c')]
         o['WKGATE'] = [d('wkgate', 'qa/gate_drv.c')]
+        o['WKCMPOW'] = [d('wkcmpow', 'qa/cm_power.c')]
         o['WKEDUPNP'] = [d('edupnp_core', 'qa/edu_pnp_core.c'), d('edupnp', 'qa/edu_pnp.c')]
         o['WKSEHT'] = [d('wkseht', 'qa/seh_test.c')]
         # Compiled with __try, importing _except_handler3 (design record 0007).
@@ -551,6 +552,7 @@ class Build:
             # The timer's 64-bit due time: MSVC calls _allmul.
             ('WKGATE', helpers, lib('ntoskrnl.lib')),
             ('WKEDUPNP', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKCMPOW', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHT', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHC', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSEHF', [], lib('ntoskrnl.lib', 'hal.lib')),
@@ -1018,7 +1020,7 @@ class Build:
         winwdm-vmm.lib (src/mk/v95.mk, src/mk/w3x.mk)."""
         self.vmm_tools()
         for top in (self.obj, self.logs):
-            for sub in ('fsdiag', 'host', 'kitload', 'pldrprobe'):
+            for sub in ('fsdiag', 'host', 'kitload', 'pldrprobe', 'cmtrace'):
                 os.makedirs(os.path.join(top, sub), exist_ok=True)
         # No COMDAT sections for JWlink (design record 0028, section 4.3).
         # _BLDR_: the 2000 DDK's ntddk.h declares every kernel and HAL routine
@@ -1040,6 +1042,10 @@ class Build:
         res.append(self.cc('vxd_wdmext', 'kernel/wdmext.c', drv()))
         res.append(self.cc('vxd_wdmcpu', 'kernel/wdmcpu.c', drv()))
         fs_plat = self.cc(os.path.join('fsdiag', 'vxd2_plat'), 'kernel/vxd_plat.c', vmm('-DWK_FS_COUNT'))
+        # CONFIGMG call, context and shutdown timing for record 0038's guest readings.
+        cmtrace = [self.cc(os.path.join('cmtrace', 'vxd2_' + part),
+                           'kernel/vxd_' + part + '.c', vmm('-DWK_CM_TRACE'))
+                   for part in ('pnp', 'plat')]
         # WK_IOCTL_LOAD only in the test image kitload/WINWDM.386 (design
         # record 0029, section 8: test builds only; src/mk/v95.mk, kitload).
         kit = [self.cc(os.path.join('kitload', n), s, vmm('-DWK_KIT_LOAD'))
@@ -1054,7 +1060,7 @@ class Build:
         targets = dict((tid, self.cc('target' + tid, 'kernel/target.c', drv('-DWK_TARGET_INDEX=WK_INDEX_' + tid)))
                        for tid, image in images)
         self.check_compiled()
-        for o in res + [fs_plat, probe] + kit:
+        for o in res + [fs_plat, probe] + kit + cmtrace:
             self.res(o)
         # The target object too, which GCC's rule links as it is: MSVC 6.0 keeps
         # target.c's table of versions in .rdata, which JWlink would make an
@@ -1088,6 +1094,10 @@ class Build:
                                                    ('vxd2_gate.res.obj', 'kitload/vxd2_gate.res.obj')])
         self.jwlink_vxd('kitload/WINWDM.386', kl, targets['600'])
         self.kitload_check([image for tid, image in images])
+        cm = self.vmm_lnk('vxd-msvc-cmtrace.lnk',
+                          [('vxd2_' + part + '.res.obj', 'cmtrace/vxd2_' + part + '.res.obj')
+                           for part in ('pnp', 'plat')])
+        self.jwlink_vxd('cmtrace/WINWDM.386', cm, targets['600'])
         pl = self.vmm_lnk('vxd-msvc-pldrprobe.lnk', [('vxd.obj', 'pldrprobe/vxd.obj')],
                           ['pldrprobe/pldrprobe.res.obj'])
         self.jwlink_vxd('pldrprobe/WINWDM.386', pl, targets['600'])
