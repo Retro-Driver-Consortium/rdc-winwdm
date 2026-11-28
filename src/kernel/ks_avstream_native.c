@@ -108,6 +108,8 @@ NTSTATUS FASTCALL WkAvsUhciCall(PDEVICE_OBJECT lower, PIRP irp)
     RtlZeroMemory(&bus, sizeof(bus));
     status = uhciQuery(lower, stack, &bus);
     if (status == STATUS_NOT_SUPPORTED || status == STATUS_NOINTERFACE) {
+        /* IRP_MN_QUERY_INTERFACE transfers one reference on success.
+         * The callbacks account for any additional consumer references. */
         status = ObReferenceObjectByPointer(lower, 0, NULL, KernelMode);
         if (NT_SUCCESS(status)) {
             bus.Context = lower;

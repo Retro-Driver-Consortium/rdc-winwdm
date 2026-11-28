@@ -2948,15 +2948,21 @@ static VOID nativeUhciQuery(VOID)
     queryUsb(&usbBus, 1, &bus, STATUS_SUCCESS);
     assert(AvsReferences == 1 && bus.Context == pdo && !bus.IsHighSpeed(bus.Context));
     assert(bus.QueryTime(bus.Context, NULL) == STATUS_NOT_SUPPORTED);
+    bus.Dereference(bus.Context);
+    assert(!AvsReferences);
+    queryUsb(&usbBus, 1, &bus, STATUS_SUCCESS);
+    assert(AvsReferences == 1);
     bus.Reference(bus.Context);
     assert(AvsReferences == 2);
     bus.Dereference(bus.Context);
+    assert(AvsReferences == 1);
     bus.Dereference(bus.Context);
+    assert(!AvsReferences);
     usbQueryStatus = STATUS_INVALID_DEVICE_REQUEST;
     queryUsb(&usbBus, 1, &bus, STATUS_INVALID_DEVICE_REQUEST);
     AvsFailIrpAt = 1;
     queryUsb(&usbBus, 1, &bus, STATUS_INSUFFICIENT_RESOURCES);
-    assert(usbQueries == 7 && !usbReferences);
+    assert(usbQueries == 8 && !usbReferences);
     end();
     puts("avstream_objects_test: native USBDI pass-through, V0 adaptation and UHCI fallback passed");
 }

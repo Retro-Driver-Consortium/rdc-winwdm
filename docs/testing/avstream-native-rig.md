@@ -199,7 +199,14 @@ status, size and version. A valid version 1 answer passes through. A
 version 0 answer keeps the system's context and callbacks and adds the
 full-speed answer for the fixture. A stack that declines the query
 receives a fixture interface with the known USB link speed and
-reference-counted device context. Bus time, bandwidth and direct
+reference-counted device context. A successful query transfers one
+reference, and an explicit InterfaceReference requires its own matching
+InterfaceDereference. The host fixture checks both balances. The adopted
+camera's reference calls and their relationship to the detach faults
+remain unverified.
+[IRP_MN_QUERY_INTERFACE](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/irp-mn-query-interface)
+
+Bus time, bandwidth and direct
 isochronous OUT are unavailable on this fallback. All URBs continue
 through the installed USB stack. The adapter is enabled only in the
 rig build and the capture checks still require the active interface and
