@@ -461,6 +461,9 @@ success. The following cold start still gave exception 06, at
 but enumerated no ES1370 target. It gives no comparison of
 audio function. The Second Edition audio setup restart gave
 exception 0E at `0028:A6840FED`, before the devnode check.
+A retry that attached audio after supplement setup reached the
+wizard with the XP INF selected. Its display was corrupted and
+it did not progress to the fixture report.
 
 With more enumeration restarts allowed and both targets
 attached after supplement setup, First Edition's wizard
@@ -480,6 +483,25 @@ The original USB fixture had no mapper filter. The error
 occurred after the alias and PE map passed, and before the
 fixture could report XP devnode start or file I/O.
 
+For the retry, the fixture's device software key set the
+bulk transport flag to 1, and its hardware install section
+set `UpperFilters` to `NTMAP.SYS`, following the native
+mapper pairing. The Second Edition media file SHA-256 is
+`6e453d9645a3b674c112a7c7770e5788f3d336e154f20b4f1808991186c53c04`.
+The supplement was installed before the emulated UHCI controller
+and storage target were attached. The fixture selected its XP
+USBSTOR INF and SetupAPI returned success.
+
+On the single measured cold restart, the supplement bound
+both USBD spellings and the full XP PE before CONFIGMG.
+The target was started with problem 0, and its installed
+devnode named `XPSTOR.SYS` under `*ntkern`. The test read the
+known marker, wrote and closed a new file, and reopened it
+and verified the payload byte for byte. It saw the marker and
+successful readback at drive letters D and F on the same
+emulated USB device. The static and lookup level probes
+agreed on WDM 1.00.
+
 On Me, the USB fixture preserved the native `USBNTMAP.SYS`
 upper filter and installed the XP INF successfully. The next
 cold boot reached the late probe, and XP USBSTOR mapped with
@@ -497,11 +519,12 @@ without a call to the target's entry point.
 |---|---|---|---|
 | 98 FE | USBSTOR | -9 / unread / unread / 1.00 | Mapped / no verified XP start / unread / 1.00 |
 | 98 FE | ES1370MP | -9 / unread / unread / 1.00 | Mapped with class libraries / target found, wizard fault 0E / unread / 1.00 |
-| 98 SE | USBSTOR | -9 / unread / unread / 1.00 | Mapped / no verified XP start / unread / 1.00 |
+| 98 SE | USBSTOR | -9 / unread / unread / 1.00 | Mapped / started, problem 0 / read and verified write / 1.00 |
 | 98 SE | ES1370MP | -9 / unread / unread / 1.00 | Mapped with class libraries / INF installed, start unread / unread / 1.00 |
 | Me | USBSTOR | -9 / unread / unread / 1.05 | Mapped with class libraries / INF installed, start unread / unread / 1.05 |
 | Me | ES1370MP | -9 / unread / unread / 1.05 | Mapped with class libraries / fault 06, isolation fault 0E / unread / 1.05 |
 
 The USB read by the native Me driver remains a control.
-No leg verified a read and write through XP USBSTOR or playback
-and capture through XP ES1370MP. Task 1.5-R remains open.
+The Second Edition leg verified USB file read and write through XP
+USBSTOR. The other USB I/O and the XP ES1370MP playback and capture
+still require a reading. Task 1.5-R remains open.
