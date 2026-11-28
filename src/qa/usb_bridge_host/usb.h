@@ -1,6 +1,6 @@
 /* USB transport types from the Windows 2000 DDK usbdi.h and usb100.h.
- * Descriptors keep wire packing. URB test records use host-sized pointers
- * and omit unused members since the fixture tests behavior.
+ * Descriptors keep wire packing. URBs preserve the DDK field order and
+ * alignment with host-sized pointers.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -147,6 +147,7 @@ struct _URB_SELECT_CONFIGURATION {
 #define URB_FUNCTION_GET_CURRENT_FRAME_NUMBER 7
 #define URB_FUNCTION_SYNC_RESET_PIPE_AND_CLEAR_STALL 0x001e
 #define URB_FUNCTION_SYNC_RESET_PIPE 0x0030
+#define URB_FUNCTION_SYNC_CLEAR_STALL 0x0031
 
 struct _URB_SELECT_INTERFACE {
     struct _URB_HEADER Hdr;
@@ -159,45 +160,90 @@ struct _URB_PIPE_REQUEST {
     USBD_PIPE_HANDLE PipeHandle;
 };
 
-#define TRANSFER_MEMBERS \
-    struct _URB_HEADER Hdr; \
-    USBD_PIPE_HANDLE PipeHandle; \
-    ULONG TransferFlags, TransferBufferLength; \
+struct _URB_HCD_AREA {
+    PVOID HcdEndpoint;
+    PIRP HcdIrp;
+    LIST_ENTRY HcdListEntry, HcdListEntry2;
+    PVOID HcdCurrentIoFlushPointer, HcdExtension;
+};
+
+#define URB_TRANSFER_BUFFER \
+    ULONG TransferBufferLength; \
     PVOID TransferBuffer; \
     PMDL TransferBufferMDL
 
-struct _URB_BULK_OR_INTERRUPT_TRANSFER { TRANSFER_MEMBERS; };
-struct _URB_CONTROL_TRANSFER { TRANSFER_MEMBERS; UCHAR SetupPacket[8]; };
+#define URB_TRANSFER_LINK \
+    union _URB *UrbLink; \
+    struct _URB_HCD_AREA hca
+
+#define URB_PIPE_TRANSFER \
+    struct _URB_HEADER Hdr; \
+    USBD_PIPE_HANDLE PipeHandle; \
+    ULONG TransferFlags; \
+    URB_TRANSFER_BUFFER; \
+    URB_TRANSFER_LINK
+
+#define URB_DEFAULT_CONTROL(flags) \
+    struct _URB_HEADER Hdr; \
+    PVOID Reserved; \
+    ULONG flags; \
+    URB_TRANSFER_BUFFER; \
+    URB_TRANSFER_LINK
+
+struct _URB_BULK_OR_INTERRUPT_TRANSFER { URB_PIPE_TRANSFER; };
+struct _URB_CONTROL_TRANSFER { URB_PIPE_TRANSFER; UCHAR SetupPacket[8]; };
 struct _URB_CONTROL_VENDOR_OR_CLASS_REQUEST {
-    TRANSFER_MEMBERS;
-    UCHAR Request, RequestTypeReservedBits;
-    USHORT Value, Index;
+    URB_DEFAULT_CONTROL(TransferFlags);
+    UCHAR RequestTypeReservedBits, Request;
+    USHORT Value, Index, Reserved1;
 };
 struct _URB_CONTROL_DESCRIPTOR_REQUEST {
-    TRANSFER_MEMBERS;
+    URB_DEFAULT_CONTROL(Reserved0);
+    USHORT Reserved1;
     UCHAR Index, DescriptorType;
-    USHORT LanguageId;
+    USHORT LanguageId, Reserved2;
 };
-struct _URB_CONTROL_GET_STATUS_REQUEST { TRANSFER_MEMBERS; USHORT Index; };
-struct _URB_CONTROL_GET_CONFIGURATION_REQUEST { TRANSFER_MEMBERS; };
-struct _URB_CONTROL_GET_INTERFACE_REQUEST { TRANSFER_MEMBERS; USHORT Interface; };
+struct _URB_CONTROL_GET_STATUS_REQUEST {
+    URB_DEFAULT_CONTROL(Reserved0);
+    UCHAR Reserved1[4];
+    USHORT Index, Reserved2;
+};
+struct _URB_CONTROL_GET_CONFIGURATION_REQUEST {
+    URB_DEFAULT_CONTROL(Reserved0);
+    UCHAR Reserved1[8];
+};
+struct _URB_CONTROL_GET_INTERFACE_REQUEST {
+    URB_DEFAULT_CONTROL(Reserved0);
+    UCHAR Reserved1[4];
+    USHORT Interface, Reserved2;
+};
 struct _URB_CONTROL_FEATURE_REQUEST {
     struct _URB_HEADER Hdr;
-    USHORT FeatureSelector, Index;
+    UCHAR Reserved[20];
+    URB_TRANSFER_LINK;
+    USHORT Reserved0, FeatureSelector, Index, Reserved1;
+};
+struct _URB_GET_CURRENT_FRAME_NUMBER {
+    struct _URB_HEADER Hdr;
+    ULONG FrameNumber;
 };
 typedef struct { ULONG Offset, Length; USBD_STATUS Status; } USBD_ISO_PACKET_DESCRIPTOR;
 struct _URB_ISOCH_TRANSFER {
-    TRANSFER_MEMBERS;
+    URB_PIPE_TRANSFER;
     ULONG StartFrame, NumberOfPackets, ErrorCount;
-    USBD_ISO_PACKET_DESCRIPTOR IsoPacket[8];
+    USBD_ISO_PACKET_DESCRIPTOR IsoPacket[1];
 };
-#undef TRANSFER_MEMBERS
+#undef URB_TRANSFER_BUFFER
+#undef URB_TRANSFER_LINK
+#undef URB_PIPE_TRANSFER
+#undef URB_DEFAULT_CONTROL
 
-typedef union {
+typedef union _URB {
     struct _URB_HEADER UrbHeader;
     struct _URB_SELECT_CONFIGURATION UrbSelectConfiguration;
     struct _URB_SELECT_INTERFACE UrbSelectInterface;
     struct _URB_PIPE_REQUEST UrbPipeRequest;
+    struct _URB_GET_CURRENT_FRAME_NUMBER UrbGetCurrentFrameNumber;
     struct _URB_BULK_OR_INTERRUPT_TRANSFER UrbBulkOrInterruptTransfer;
     struct _URB_CONTROL_TRANSFER UrbControlTransfer;
     struct _URB_CONTROL_VENDOR_OR_CLASS_REQUEST UrbControlVendorClassRequest;
@@ -207,5 +253,9 @@ typedef union {
     struct _URB_CONTROL_GET_INTERFACE_REQUEST UrbControlGetInterfaceRequest;
     struct _URB_CONTROL_FEATURE_REQUEST UrbControlFeatureRequest;
     struct _URB_ISOCH_TRANSFER UrbIsochronousTransfer;
+    struct {
+        struct _URB_ISOCH_TRANSFER Transfer;
+        USBD_ISO_PACKET_DESCRIPTOR AdditionalPackets[2];
+    } IsoStorage;
 } URB, *PURB;
 #endif

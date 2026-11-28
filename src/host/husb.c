@@ -20,10 +20,15 @@
  * transfers through SubmitIso when WINUSB has it (client interface 4).
  *
  * The WINUSB client layouts are in husb_bridge.h. */
+#ifdef WK_HUSB_TEST
+#include "../qa/usb_bridge_host/bridge.h"
+#else
 #include "host.h"
 #include "htree.h"
+#endif
 #include "husb_bridge.h"
 
+#ifndef WK_HUSB_TEST
 typedef struct {
     ULONG Kind, Number;
     void *Self;
@@ -31,6 +36,7 @@ typedef struct {
     const WINUSB_DEV_IF *If;
 } WINUSB_DEV_EXT;
 #define WINUSB_DEV_EXT_MAGIC 0x56444E55UL
+#endif
 
 /* What HOSTCTL usb receives for each device (WH_IOCTL_USB). */
 typedef struct {
@@ -46,11 +52,15 @@ typedef struct {
 #define WH_USB_MAX 16
 const WINUSB_DEV_IF *WhUsbInterface;
 BOOLEAN WhUsbIso;                         /* WINUSB has SubmitIso (version 4) */
+#ifndef WK_HUSB_TEST
 static PFILE_OBJECT usbFile;
+static BOOLEAN usbRegistered;
+#endif
 static WH_USB_DEVICE usbDevices[WH_USB_MAX];
+/* Kept out of WH_USB_DEVICE, whose layout is part of HOSTCTL's interface. */
+static ULONG usbGeneration[WH_USB_MAX], nextGeneration;
 static ULONG usbCount;
 static KSPIN_LOCK usbLock;
-static BOOLEAN usbRegistered;
 
 static void hex4(char *out, ULONG v)
 {
@@ -103,43 +113,60 @@ static WH_DRIVER *driverOf(const char *service)
     return NULL;
 }
 
-/* A device a hosted driver's INF lists: its physical device object and stack (once). */
-static void startHosted(WH_USB_DEVICE *d)
+/* usbLock is held. Id alone is insufficient if an arrival replaced the
+ * device while the worker was outside the lock reading descriptors. */
+static ULONG findArrival(ULONG id, ULONG generation)
 {
-    WH_DRIVER *driver = driverOf(d->Match);
-    WH_USBDEV *u;
+    ULONG i;
+    for (i = 0; i < usbCount; ++i)
+        if (usbDevices[i].Id == id && usbGeneration[i] == generation) break;
+    return i;
+}
+
+BOOLEAN WhUsbPublish(WH_PDO *pdo, ULONG generation)
+{
+    WH_USBDEV *usb = pdo->Usb;
+    ULONG slot;
+    BOOLEAN present;
     KIRQL old;
-    PDEVICE_OBJECT pdo = NULL;
-    ULONG i, slot = WH_USB_MAX;
-    if (!driver || !driver->CanAdd) return;
-    u = WhAlloc(NonPagedPool, sizeof(*u));
-    if (!u) return;
-    WhZero(u, sizeof(*u));
-    u->Id = d->Id;
-    u->Speed = d->Speed;
-    KeInitializeMutex(&u->Control, 0);
-    KeInitializeSpinLock(&u->PipeLock);
     KeAcquireSpinLock(&usbLock, &old);
-    for (i = 0; i < WH_USB_MAX; ++i) {
-        if (usbHosted[i] && usbHosted[i]->Id == d->Id) break;
-        if (!usbHosted[i] && slot == WH_USB_MAX) slot = i;
-    }
-    if (i == WH_USB_MAX && slot != WH_USB_MAX)
-        for (i = 0; i < usbCount; ++i) {
-            if (usbDevices[i].Id != d->Id) continue;
-            usbHosted[slot] = u;
-            break;
-        }
+    for (slot = 0; slot < WH_USB_MAX && usbHosted[slot]; ++slot) ;
+    present = slot < WH_USB_MAX && findArrival(usb->Id, generation) < usbCount;
+    if (present) usbHosted[slot] = usb;
+    else usb->Gone = TRUE;
     KeReleaseSpinLock(&usbLock, old);
-    if (slot == WH_USB_MAX || usbHosted[slot] != u) { WhFree(u); return; }
-    WhPnpStartUsb(driver, d->Id, d->Vid, d->Pid, d->BcdDevice, d->Class, d->SubClass, d->Protocol, u, &pdo);
-    u->Pdo = pdo ? WhPdoFromDevice(pdo) : NULL;
-    if (!u->Pdo) {
-        KeAcquireSpinLock(&usbLock, &old);
-        usbHosted[slot] = NULL;
-        KeReleaseSpinLock(&usbLock, old);
-        WhFree(u);
-    }
+    return present;
+}
+
+static VOID NTAPI retireUsbPdo(PVOID context)
+{
+    WH_USBDEV *usb = context;
+    WH_PDO *pdo = usb->Pdo;
+    UNICODE_STRING link;
+    /* Select can have an outstanding endpoint-zero request. Its descriptor
+     * copy belongs to the PDO until that request has returned. */
+    KeWaitForSingleObject(&usb->Control, Executive, KernelMode, FALSE, NULL);
+    WhFree(usb->Config);
+    usb->Config = NULL;
+    KeReleaseMutex(&usb->Control, FALSE);
+    RtlInitUnicodeString(&link, pdo->Link);
+    IoDeleteSymbolicLink(&link);
+    WhIoDeleteDevice(pdo->Self);
+}
+
+void WhUsbRetire(WH_PDO *pdo)
+{
+    WH_USBDEV *usb = pdo->Usb;
+    KIRQL old;
+    ULONG slot;
+    KeAcquireSpinLock(&usbLock, &old);
+    usb->Gone = TRUE;
+    for (slot = 0; slot < WH_USB_MAX; ++slot)
+        if (usbHosted[slot] == usb) usbHosted[slot] = NULL;
+    KeReleaseSpinLock(&usbLock, old);
+    pdo->Node = NULL;
+    ExInitializeWorkItem(&usb->RetireWork, retireUsbPdo, usb);
+    ExQueueWorkItem(&usb->RetireWork, DelayedWorkQueue);
 }
 
 /* The descriptor and status reads of new devices run in a system worker thread: WINUSB's
@@ -161,7 +188,7 @@ static VOID NTAPI readDevices(PVOID context)
 {
     (void)context;
     for (;;) {
-        ULONG i, j;
+        ULONG i, generation;
         WH_USB_DEVICE d;
         WH_USBDEV *gone = NULL;
         UCHAR descriptor[18];
@@ -172,20 +199,16 @@ static VOID NTAPI readDevices(PVOID context)
         for (i = 0; i < WH_USB_MAX; ++i)
             if (usbHosted[i] && usbHosted[i]->Gone) {
                 gone = usbHosted[i];
+                ObReferenceObjectByPointer(gone->Pdo->Self, 0, NULL, KernelMode);
                 usbHosted[i] = NULL;
                 break;
             }
         if (gone) {
             KeReleaseSpinLock(&usbLock, old);
             WhPnpLock();
-            if (gone->Pdo && gone->Pdo->Node) WhNodeDepart(gone->Pdo->Node);
+            if (gone->Pdo->Node) WhNodeDepart(gone->Pdo->Node);
             WhPnpUnlock();
-            /* A host PDO is retained with its gone marker. An in-flight
-             * select can finish before we release its descriptor copy. */
-            KeWaitForSingleObject(&gone->Control, Executive, KernelMode, FALSE, NULL);
-            WhFree(gone->Config);
-            gone->Config = NULL;
-            KeReleaseMutex(&gone->Control, FALSE);
+            ObDereferenceObject(gone->Pdo->Self);
             continue;
         }
         for (i = 0; i < usbCount && usbDevices[i].DescriptorStatus != 0xfd; ++i) ;
@@ -195,6 +218,7 @@ static VOID NTAPI readDevices(PVOID context)
             break;
         }
         d = usbDevices[i];
+        generation = usbGeneration[i];
         KeReleaseSpinLock(&usbLock, old);
         WhZero(descriptor, sizeof(descriptor));
         d.DescriptorStatus = (UCHAR)-WhUsbInterface->GetDescriptor(d.Id, 1, 0, descriptor, sizeof(descriptor), &actual);
@@ -204,15 +228,20 @@ static VOID NTAPI readDevices(PVOID context)
             d.Configurations = descriptor[17];
             if ((USHORT)(descriptor[8] | descriptor[9] << 8) != d.Vid) d.DescriptorStatus = 0xfe;
         } else if (!d.DescriptorStatus) d.DescriptorStatus = 0xff;
-        d.DeviceStatus = WhUsbInterface->Control(d.Id, 0x80, 0, 0, 0, &status, 2, 1000, &actual) == 0 ? status : ~0UL;
+        d.DeviceStatus = WhUsbInterface->Control(d.Id, 0x80, 0, 0, 0, &status, 2, 1000, &actual) == 0 ? status : ~(ULONG)0;
         matchDriver(&d);
-        if (d.Match[0]) startHosted(&d);
         WhLog("host: USB device %u %04x:%04x class %02x (%s), descriptor %u, bcdUSB %x%s%s\n", d.Id, d.Vid, d.Pid,
               d.Class, d.Product, d.DescriptorStatus, d.BcdUsb, d.Match[0] ? ", matches " : "", d.Match);
         KeAcquireSpinLock(&usbLock, &old);
-        for (j = 0; j < usbCount; ++j)
-            if (usbDevices[j].Id == d.Id) { usbDevices[j] = d; break; }
+        i = findArrival(d.Id, generation);
+        if (i < usbCount) usbDevices[i] = d;
         KeReleaseSpinLock(&usbLock, old);
+        if (d.Match[0]) {
+            WH_DRIVER *driver = driverOf(d.Match);
+            if (driver && driver->CanAdd)
+                WhPnpStartUsb(driver, d.Id, d.Vid, d.Pid, d.BcdDevice, d.Class,
+                              d.SubClass, d.Protocol, d.Speed, generation);
+        }
     }
 }
 
@@ -230,10 +259,13 @@ static void UC_CALL arrival(void *context, const UC_DEVINFO *info)
     d.Class = info->Class; d.SubClass = info->SubClass; d.Protocol = info->Protocol; d.Speed = info->Speed;
     d.NumInterfaces = info->NumInterfaces;
     d.DescriptorStatus = 0xfd;                  /* not read yet */
-    d.DeviceStatus = ~0UL;
+    d.DeviceStatus = ~(ULONG)0;
     for (i = 0; i < sizeof(d.Product) - 1 && info->Product[i]; ++i) d.Product[i] = info->Product[i];
     KeAcquireSpinLock(&usbLock, &old);
-    if (usbCount < WH_USB_MAX) usbDevices[usbCount++] = d;
+    if (usbCount < WH_USB_MAX) {
+        usbDevices[usbCount] = d;
+        usbGeneration[usbCount++] = ++nextGeneration;
+    }
     queue = claimUsbWork();
     KeReleaseSpinLock(&usbLock, old);
     if (queue) ExQueueWorkItem(&usbWork, DelayedWorkQueue);
@@ -247,7 +279,12 @@ static void UC_CALL removal(void *context, ULONG id)
     (void)context;
     KeAcquireSpinLock(&usbLock, &old);
     for (i = 0; i < usbCount; ++i)
-        if (usbDevices[i].Id == id) { usbDevices[i] = usbDevices[--usbCount]; break; }
+        if (usbDevices[i].Id == id) {
+            --usbCount;
+            usbDevices[i] = usbDevices[usbCount];
+            usbGeneration[i] = usbGeneration[usbCount];
+            break;
+        }
     for (i = 0; i < WH_USB_MAX; ++i)
         if (usbHosted[i] && usbHosted[i]->Id == id) usbHosted[i]->Gone = TRUE;   /* URBs fail from now on */
     queue = claimUsbWork();
@@ -258,6 +295,15 @@ static void UC_CALL removal(void *context, ULONG id)
 
 static const UC_CLIENT client = { NULL, arrival, removal };
 
+#ifdef WK_HUSB_TEST
+void WhUsbTestStart(const WINUSB_DEV_IF *bridge)
+{
+    KeInitializeSpinLock(&usbLock);
+    ExInitializeWorkItem(&usbWork, readDevices, NULL);
+    WhUsbInterface = bridge;
+    bridge->Register(&client);
+}
+#else
 /* Connects to WINUSB when its device exists; returns quietly otherwise. */
 NTSTATUS WhUsbBridgeStart(void)
 {
@@ -364,6 +410,8 @@ void WhWinUsbRead(struct WH_WINUSB *w)
               "installed to start, or its key not readable",
               w->DisableControllers, w->DisableTbt);
 }
+
+#endif
 
 /* WH_IOCTL_USB: the device list. */
 ULONG WhUsbList(PVOID buffer, ULONG capacity)

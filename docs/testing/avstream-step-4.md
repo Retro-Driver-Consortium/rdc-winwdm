@@ -84,7 +84,11 @@ the assigned stack. Its USBD.SYS lookup follows record 0024 and requires a
 file that supplies the three imports. The hosted NT KS takes the same
 path to its assigned stack. For a WINUSB bridge PDO, the host's built-in
 USBD table supplies all three helpers when a USBD.SYS file is absent.
-The standalone USBD.SYS also exports them. The class leaves UVC request
+The standalone USBD.SYS also exports them. The AVStream lifetime
+paths covered here are those of `WDMHOST.SYS` and `WIN95/KS.SYS`. On
+standalone early NT, `KS.SYS` exports `KsInitializeDriver` but returns
+`STATUS_NOT_SUPPORTED` for AVStream minidriver registration. Early native NT
+has no WDM PDO and interface provider. The NT lifecycle leg uses WDMHOST. The class leaves UVC request
 contents and video payloads to the minidriver and its USB stack.
 [USBD.SYS library selection](../design/0024-usbd-file-before-table.md).
 
@@ -103,19 +107,29 @@ packet lengths and the count and statuses of failed packets. Cancellation
 can cross submission or completion and still returns the IRP once. The
 bridge sends the existing NT PnP departure sequence from a worker when
 WINUSB reports a disconnect. The PnP manager can defer final removal for
-open handles. [WDM isochronous transfer contract](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/usb/ns-usb-_urb_isoch_transfer),
+open handles. Each arrival is published only while its generation is
+present. USB PDOs use separate names outside the PCI reservation table.
+At final node release, a worker deletes the PDO and its symbolic link.
+USBDI interface references and queued control requests keep the PDO
+extension alive while they use it. [WDM isochronous transfer contract](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/usb/ns-usb-_urb_isoch_transfer),
 [High-speed pipe capacities](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/transfer-data-to-isochronous-endpoints).
 
 AVStream closes file and processing admission before teardown, cancels
 pending work and waits for processing callbacks to leave. It calls the
 minidriver while the lower attachment is usable for draining transfers.
-Start and restart follow lower start. Downward device power pauses
-running pins and invokes the minidriver before powering down the lower
+Start and restart follow lower start. A lower query or cancel failure is
+returned to PnP and clears the matching local query state. Removal closes
+admission before waiting for queued power or pending start to drain.
+Downward device power pauses running pins and invokes the minidriver before powering down the lower
 device. Resume waits for lower D0 success before notifying the
 minidriver, restoring pins and reopening admission. Hosted system sleep
-and wake request D3 and D0 respectively through the assigned lower
-stack. The power thread can wait while the VMM executive processes
-minidriver work and USB completions.
+and wake notify the lower system stack before requesting D3 or D0.
+The worker waits for the device IRP as part of the same hosted transition.
+A failed device wake leaves the device closed while the successful lower
+system notification still succeeds. A repeated working-state notification
+can retry the wake. The power thread can wait while the VMM executive
+processes minidriver work and USB completions.
+[WDM system power policy](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/handling-a-system-set-power-irp-in-a-device-power-policy-owner),
 [WDM device power order](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/handling-irp-mn-set-power-for-device-power-states),
 [AVStream power and pin state](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/power-and-state-changes-in-avstream),
 [AVStream PnP callbacks](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/nc-ks-pfnksdeviceirpvoid).
@@ -125,9 +139,9 @@ minidriver work and USB completions.
 | Path | Missing operation or reading |
 |---|---|
 | NT WINUSB bridge | The bridge enumerates whole devices and has no video-function PDO for the Brio composite device. It needs function enumeration, IDs and ownership for interfaces 0-1, independent of the audio function. This change does not add a camera INF or a whole-device match. |
-| NT WINUSB bridge | Version 4 SubmitIso provides ASAP transfers only, with up to 256 packets, 256 KiB and the selected endpoint's packet capacity per URB. It cannot report the actual ASAP start frame or the current USB frame. It rejects explicit frame scheduling and current-frame requests. Verify the XP driver's selected mode and its framing and pipelining against these limits. |
-| NT WINUSB bridge | Abort and reset-and-clear are available through Abort and endpoint CLEAR_FEATURE. Version 4 has no controller-side reset-only, port reset or port cycle operation. The synthetic port status reflects bridge presence. Device power IRPs update the hosted PDO's state. USB bus suspend and resume on the WINUSB controller remain to be qualified. |
-| Windows 95 and hosted NT hub stacks | Verify the video-function PDO ID and controller ownership in each assigned stack. Read Probe and Commit, alternate setting, speed, bandwidth, multiple in-flight isochronous IN transfers, abort/reset, unplug and power in the target guest. The host fixtures exercise the shared AVStream path and the NT bridge translation with a fake client. They do not establish the assigned hub's operation. |
+| NT WINUSB bridge | Version 4 SubmitIso provides ASAP transfers only, with up to 256 packets, 256 KiB and the selected endpoint's packet capacity per URB. It cannot report the actual ASAP start frame or the current USB frame. Explicit frame scheduling is rejected. Legacy current-frame URBs return the placeholder zero. The bridge requires the first accepted submission per selected pipe at PASSIVE_LEVEL. Verify the XP driver's scheduling, framing and pipelining against these limits. |
+| NT WINUSB bridge | Abort and reset-and-clear are available through Abort and endpoint CLEAR_FEATURE. The existing reset-only answer calls endpoint abort and acknowledges success. Port reset and cycle acknowledge a present device. Frame zero, reset acknowledgements and synthetic port status are compatibility answers. The WINUSB interface supplies no actual frame counter, port reset or port cycle operation. Device power IRPs update the hosted PDO's state. USB bus suspend and resume on the WINUSB controller remain to be qualified. |
+| Windows 95 and hosted NT hub stacks | Verify the video-function PDO ID and controller ownership in each assigned stack. Read Probe and Commit, alternate setting, including idle alternate selection on stop, speed, bandwidth, multiple in-flight isochronous IN transfers, abort/reset, unplug and power in the target guest. The host fixtures exercise the shared AVStream path and the NT bridge translation with a fake client. They do not establish the assigned hub's operation. |
 
 The function-PDO test must enumerate both Brio functions on the assigned
 stack, record their hardware and compatible IDs, select the video
@@ -141,34 +155,42 @@ No camera startup or capture reading was taken on the target guests.
 
 ## Verification
 
-The build ran with the shared build lock on Windows. MSVC 6.0 and the
-Windows 2000 headers and NT 4.0 import libraries built the hosted NT and
-Windows 95 KS paths. The release and test prerequisites were built with
-the normal kit settings from the build guide. The final class and host
-images were rebuilt with `python -B src/installer/build_msvc.py class host`.
+The Windows build ran with the shared build lock. The hosted NT and
+Windows 95 KS paths were built with MSVC 6.0, the Windows 2000 headers and
+NT 4.0 import libraries. The x86 USB ABI assertions compiled against the
+DDK headers. The same assertions checked the fixture's host-sized
+layouts for the class request and isochronous URB fields.
 
-`make check` passed on the Linux host. The USB bridge fixture used the
-production NT PDO handlers with a fake WINUSB table and test kernel.
-It exercised USBDI speed lookup, configuration and alternate settings,
-stale pipes, class IN and OUT control, allowed and rejected short control
-results, failed controls, partial and failed isochronous IN, abort,
-reset-and-clear and cancellation during submission and completion. The
-AVStream fixture sent the USB IOCTL and bus-interface query to the
-assigned lower device and covered start, query/cancel, stop and restart,
-cancellation of admitted control and stream requests, surprise and final
-removal with a processing callback held, and system suspend and resume.
-It also verified that a failed or pending lower wake did not reopen I/O.
-The import check that runs with `make check` read 24 images with zero
-failures.
+The Linux host's USB fixture drove the production bridge with a fake
+WINUSB client. It exercised device and configuration descriptors, speed,
+class IN and OUT setup packets, short and failed controls, multi-interface
+configuration selection, failed
+configuration and alternate selection with rollback, and pipe handle
+invalidation after selecting the idle alternate. It checked first
+submission at PASSIVE_LEVEL, retry after a failed first submission,
+two in-flight isochronous URBs completed out of order, uneven packet
+offsets and lengths, and short, failed and zero-byte packets. Cancel,
+abort and the legacy reset, stall, frame and port answers were also
+checked. Disconnect before and after PDO publication, reuse of an ID
+during descriptor reads and 70 further arrival/departure cycles were
+exercised with fake PDO allocation and departure.
 
-`make imports` passed for 40 images. `make imports-package` passed for
-22. `make nsis-check` passed with every packaged file matching its build
-input, including all 165 files in the largest variant. The Windows 95 KS
-image resolves all 70 of its imports against
-WINWDM's export surface. The NT camera import gate, run as in the step 1
-record, resolved 90 of 90 names on NT 3.1, 3.50, 3.51 and 4.00 with the
-built-in USBD table and again with the standalone USBD.SYS file. Each
-catalog also supplies IoCancelIrp, PsCreateSystemThread and
-PsTerminateSystemThread. `check-text.py`, `check-lists.py` and
-`check-kits.py` passed. [Build guide](../build.md),
+The Linux AVStream fixture verified internal USB control and bus
+interface routing, start and restart, failed query and cancel in both
+PnP paths, and pending start and pin create during removal. It exercised
+surprise and final removal with processing held and pending work
+cancelled, including an already queued wake. A failed device wake left
+admission closed while completing the system notification successfully.
+
+`make check` passed, including its import check of 25 images.
+`make imports` passed for 44 images and `make imports-package` passed for
+22. The imported power thread routines were present in WDMHOST.SYS and
+WIN95/KS.SYS. The standalone KS.SYS had neither power thread import.
+`check-text.py` and `check-lists.py` passed.
+
+Guest readings still owed include selection of the idle alternate by
+the real minidriver at stop, negotiated probe and commit, composite
+function IDs and ownership, and pipelining through an assigned hub or
+WINUSB controller. The host fixture covers their bridge mechanics where
+described above. [Build guide](../build.md),
 [Step 1 catalog inputs](avstream-step-1.md#camera-imports).

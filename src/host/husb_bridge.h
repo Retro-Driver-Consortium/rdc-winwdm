@@ -56,6 +56,7 @@ typedef struct {
     ULONG Token;
     USHORT MaximumPacket;
     UCHAR Interface, Type;
+    BOOLEAN Submitted;
 } WH_USB_PIPE;
 
 typedef struct {
@@ -67,7 +68,10 @@ typedef struct {
     WH_USB_PIPE Pipes[32];
     PVOID Config;      /* the selected configuration (a copy) */
     WH_PDO *Pdo;
+    WORK_QUEUE_ITEM RetireWork;
 } WH_USBDEV;
+BOOLEAN WhUsbPublish(WH_PDO *pdo, ULONG generation);
+void WhUsbRetire(WH_PDO *pdo);
 extern const WINUSB_DEV_IF *WhUsbInterface;
 extern BOOLEAN WhUsbIso;
 

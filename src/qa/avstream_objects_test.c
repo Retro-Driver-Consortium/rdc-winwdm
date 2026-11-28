@@ -358,11 +358,17 @@ static PIRP ioctl(PFILE_OBJECT file, ULONG code, PVOID input, ULONG inSize,
     return irp;
 }
 
-static VOID expect(PIRP irp, NTSTATUS status, ULONG size)
+static VOID expectAt(int line, PIRP irp, NTSTATUS status, ULONG size)
 {
+    if (irp->Completed != 1 || irp->IoStatus.Status != status || irp->IoStatus.Information != size)
+        fprintf(stderr, "line %d completed %u status %x expected %x info %lu expected %lu\n",
+                line, irp->Completed, (unsigned)irp->IoStatus.Status, (unsigned)status,
+                (unsigned long)irp->IoStatus.Information, (unsigned long)size);
     assert(irp->Completed == 1 && irp->IoStatus.Status == status && irp->IoStatus.Information == size);
     K_FreeIrp(irp);
 }
+
+#define expect(...) expectAt(__LINE__, __VA_ARGS__)
 
 static VOID completePending(NTSTATUS status, ULONG bytes)
 {
@@ -825,7 +831,8 @@ static VOID sendPower(UCHAR minor, DEVICE_POWER_STATE state)
     stack->MinorFunction = minor;
     stack->Parameters.Power.Type = DevicePowerState;
     stack->Parameters.Power.State.DeviceState = state;
-    assert(K_Send(fdo, irp) == STATUS_SUCCESS);
+    assert(K_Send(fdo, irp) == STATUS_PENDING);
+    K_Settle();
     expect(irp, STATUS_SUCCESS, 0);
 }
 
@@ -1896,6 +1903,7 @@ static ULONG pathLength;
 static PIRP heldPower, removalIrp, callbackRead;
 static KEVENT processEntered, processReleased;
 static BOOLEAN holdProcess, holdPower, failPower;
+static UCHAR failPnp = 0xff;
 static const ULONG probeToken = 42;
 
 static VOID pathStep(char step)
@@ -1939,6 +1947,7 @@ static NTSTATUS pathLower(PDEVICE_OBJECT dev, PIRP irp)
         case IRP_MN_SURPRISE_REMOVAL: pathStep('X'); break;
         case IRP_MN_REMOVE_DEVICE: pathStep('R'); break;
         }
+        if (stack->MinorFunction == failPnp) return WkAvsComplete(irp, STATUS_UNSUCCESSFUL);
         break;
     case IRP_MJ_POWER:
         assert(stack->MinorFunction == IRP_MN_SET_POWER);
@@ -1995,12 +2004,14 @@ static NTSTATUS NTAPI pathQueryRemove(PKSDEVICE d, PIRP irp)
 static VOID NTAPI pathCancelStop(PKSDEVICE d, PIRP irp)
 {
     assert(d == device && irp);
+    assert(IoGetCurrentIrpStackLocation(irp)->MinorFunction == IRP_MN_CANCEL_STOP_DEVICE);
     pathStep('c');
 }
 
 static VOID NTAPI pathCancelRemove(PKSDEVICE d, PIRP irp)
 {
     assert(d == device && irp);
+    assert(IoGetCurrentIrpStackLocation(irp)->MinorFunction == IRP_MN_CANCEL_REMOVE_DEVICE);
     pathStep('f');
 }
 
@@ -2052,7 +2063,7 @@ static NTSTATUS NTAPI pathProcess(PKSPIN pin)
     return WkAvsVideoProcess(pin);
 }
 
-static PIRP sendPower(POWER_STATE_TYPE type, POWER_STATE state)
+static PIRP sendPathPower(POWER_STATE_TYPE type, POWER_STATE state)
 {
     PIRP irp = K_NewIrp();
     PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
@@ -2091,7 +2102,7 @@ static VOID usbLifetime(BOOLEAN surprise)
     KSSTREAM_HEADER sample = {.Size = sizeof(sample), .Data = data, .FrameExtent = sizeof(data)};
     const KSIDENTIFIER prop = {.Set = custom, .Id = 0, .Flags = KSPROPERTY_TYPE_GET};
     ULONG propertyResult = 0;
-    PIRP irp, control;
+    PIRP irp, control, queuedWake, firstWake;
     POWER_STATE power;
     KT *removal;
     descriptor.Dispatch = &callbacks;
@@ -2126,6 +2137,27 @@ static VOID usbLifetime(BOOLEAN surprise)
     expect(send(IRP_MJ_PNP, IRP_MN_QUERY_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
     expect(send(IRP_MJ_PNP, IRP_MN_CANCEL_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
     pathIs("qQCceEFf");
+    {
+        static const UCHAR queries[] = {IRP_MN_QUERY_STOP_DEVICE, IRP_MN_QUERY_REMOVE_DEVICE};
+        static const UCHAR cancels[] = {IRP_MN_CANCEL_STOP_DEVICE, IRP_MN_CANCEL_REMOVE_DEVICE};
+        FILE_OBJECT reopened;
+        ULONG i;
+        for (i = 0; i < sizeof(queries); ++i) {
+            failPnp = queries[i];
+            expect(send(IRP_MJ_PNP, queries[i], NULL), STATUS_UNSUCCESSFUL, 0);
+            setupFilter(&reopened, L"GLOBAL");
+            expect(send(IRP_MJ_CREATE, 0, &reopened), STATUS_SUCCESS, 0);
+            expect(send(IRP_MJ_CLOSE, 0, &reopened), STATUS_SUCCESS, 0);
+            failPnp = cancels[i];
+            expect(send(IRP_MJ_PNP, queries[i], NULL), STATUS_SUCCESS, 0);
+            expect(send(IRP_MJ_CREATE, 0, &reopened), STATUS_DEVICE_NOT_READY, 0);
+            expect(send(IRP_MJ_PNP, cancels[i], NULL), STATUS_UNSUCCESSFUL, 0);
+            expect(send(IRP_MJ_CREATE, 0, &reopened), STATUS_SUCCESS, 0);
+            expect(send(IRP_MJ_CLOSE, 0, &reopened), STATUS_SUCCESS, 0);
+        }
+        failPnp = 0xff;
+        pathIs("qQcqQCceEfeEFf");
+    }
 
     irp = streamIo(&pin, FALSE, &sample, sizeof(sample), KernelMode);
     expect(send(IRP_MJ_PNP, IRP_MN_STOP_DEVICE, NULL), STATUS_SUCCESS, 0);
@@ -2140,20 +2172,25 @@ static VOID usbLifetime(BOOLEAN surprise)
 
     irp = streamIo(&pin, FALSE, &sample, sizeof(sample), KernelMode);
     power.SystemState = PowerSystemSleeping1;
-    expect(sendPower(SystemPowerState, power), STATUS_SUCCESS, 0);
+    expect(sendPathPower(SystemPowerState, power), STATUS_SUCCESS, 0);
     expect(irp, STATUS_CANCELLED, 0);
     pathIs("YpdUD");
     assert(device->DevicePowerState == PowerDeviceD3);
     expect(streamIo(&pin, FALSE, &sample, sizeof(sample), KernelMode), STATUS_DELETE_PENDING, 0);
     power.DeviceState = PowerDeviceD0;
     failPower = TRUE;
-    expect(sendPower(DevicePowerState, power), STATUS_UNSUCCESSFUL, 0);
+    expect(sendPathPower(DevicePowerState, power), STATUS_UNSUCCESSFUL, 0);
     failPower = FALSE;
     pathIs("W");
     assert(device->DevicePowerState == PowerDeviceD3);
-    holdPower = TRUE;
     power.SystemState = PowerSystemWorking;
-    irp = sendPower(SystemPowerState, power);
+    failPower = TRUE;
+    expect(sendPathPower(SystemPowerState, power), STATUS_SUCCESS, 0);
+    assert(device->DevicePowerState == PowerDeviceD3 && device->SystemPowerState == PowerSystemWorking);
+    pathIs("YW");
+    failPower = FALSE;
+    holdPower = TRUE;
+    irp = sendPathPower(SystemPowerState, power);
     assert(heldPower && !irp->Completed && device->DevicePowerState == PowerDeviceD3);
     pathIs("YW");
     expect(streamIo(&pin, FALSE, &sample, sizeof(sample), KernelMode), STATUS_DELETE_PENDING, 0);
@@ -2176,17 +2213,32 @@ static VOID usbLifetime(BOOLEAN surprise)
     KsPinAttemptProcessing(pin.FsContext, TRUE);
     KeWaitForSingleObject(&processEntered, Executive, KernelMode, FALSE, NULL);
     removalIrp = NULL;
+    power.DeviceState = PowerDeviceD0;
+    holdPower = TRUE;
+    firstWake = sendPathPower(DevicePowerState, power);
+    assert(heldPower && !firstWake->Completed);
+    queuedWake = sendPathPower(DevicePowerState, power);
+    assert(!queuedWake->Completed);
     removal = K_Spawn("PnP teardown", removeDuringProcess, &minor);
     K_Settle();
-    assert(!K_Ended(removal) && !fdo->Deleted && !K_InterfacesOn());
+    assert(!K_Ended(removal) && !fdo->Deleted && !queuedWake->Completed);
+    pathIs("bW");
+    lower(pdo, heldPower);
+    heldPower = NULL;
+    holdPower = FALSE;
+    K_Settle();
+    assert(!K_Ended(removal) && !K_InterfacesOn());
+    expect(firstWake, STATUS_SUCCESS, 0);
+    if (!surprise) expect(queuedWake, STATUS_DELETE_PENDING, 0);
     expect(control, STATUS_CANCELLED, 0);
-    pathIs("b");
+    pathIs("");
     expect(streamIo(&pin, FALSE, &sample, sizeof(sample), KernelMode), STATUS_DELETE_PENDING, 0);
     KeSetEvent(&processReleased, IO_NO_INCREMENT, FALSE);
     K_Settle();
     holdProcess = FALSE;
     assert(K_Ended(removal));
     expect(removalIrp, STATUS_SUCCESS, 0);
+    if (surprise) expect(queuedWake, STATUS_DELETE_PENDING, 0);
     expect(callbackRead, STATUS_CANCELLED, 0);
     pathIs(surprise ? "gxX" : "grR");
     expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);

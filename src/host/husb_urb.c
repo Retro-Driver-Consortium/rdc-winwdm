@@ -26,11 +26,24 @@
 #ifndef URB_FUNCTION_SYNC_CLEAR_STALL
 #define URB_FUNCTION_SYNC_CLEAR_STALL 0x0031
 #endif
-#ifndef USBD_STATUS_ISOCH_REQUEST_FAILED
-#define USBD_STATUS_ISOCH_REQUEST_FAILED ((USBD_STATUS)0xC0000B00L)
-#endif
 #ifndef USBD_STATUS_ISO_TD_ERROR
 #define USBD_STATUS_ISO_TD_ERROR ((USBD_STATUS)0xC0030000L)
+#endif
+
+/* Windows 2000 usbdi.h x86 offsets, with the corresponding offsets for
+ * the host fixture's native pointer alignment. */
+#if defined(_MSC_VER) || defined(WK_HUSB_TEST)
+#define WH_USB_OFFSET(tag, field, x86, wide) \
+    typedef char WH_USB_ ## field[FIELD_OFFSET(struct tag, field) == (sizeof(PVOID) == 4 ? x86 : wide) ? 1 : -1]
+WH_USB_OFFSET(_URB_CONTROL_VENDOR_OR_CLASS_REQUEST, RequestTypeReservedBits, 72, 128);
+WH_USB_OFFSET(_URB_CONTROL_VENDOR_OR_CLASS_REQUEST, Request, 73, 129);
+WH_USB_OFFSET(_URB_CONTROL_VENDOR_OR_CLASS_REQUEST, Value, 74, 130);
+WH_USB_OFFSET(_URB_CONTROL_VENDOR_OR_CLASS_REQUEST, Index, 76, 132);
+WH_USB_OFFSET(_URB_ISOCH_TRANSFER, StartFrame, 72, 128);
+WH_USB_OFFSET(_URB_ISOCH_TRANSFER, NumberOfPackets, 76, 132);
+WH_USB_OFFSET(_URB_ISOCH_TRANSFER, ErrorCount, 80, 136);
+WH_USB_OFFSET(_URB_ISOCH_TRANSFER, IsoPacket, 84, 140);
+#undef WH_USB_OFFSET
 #endif
 
 /* XP DDK 5.1.2600.1106, inc/ddk/wdm/wxp/usbbusif.h. The 2000
@@ -53,8 +66,18 @@ typedef struct {
 typedef char WH_USBDI_V1_SIZE[sizeof(WH_USBDI_V1) == 0x24 ? 1 : -1];
 #endif
 
-/* The host retains USB PDO state for the session, including after unplug. */
-static VOID NTAPI busReference(PVOID context) { (void)context; }
+/* The interface keeps its context alive even after the PDO leaves the tree. */
+static VOID NTAPI busReference(PVOID context)
+{
+    WH_USBDEV *u = context;
+    ObReferenceObjectByPointer(u->Pdo->Self, 0, NULL, KernelMode);
+}
+
+static VOID NTAPI busDereference(PVOID context)
+{
+    WH_USBDEV *u = context;
+    ObDereferenceObject(u->Pdo->Self);
+}
 
 static VOID NTAPI busVersion(PVOID context, PUSBD_VERSION_INFORMATION version, PULONG capabilities)
 {
@@ -113,7 +136,7 @@ NTSTATUS WhUsbQueryInterface(WH_PDO *pdo, PIO_STACK_LOCATION stack, NTSTATUS unh
     bus->Version = version;
     bus->BusContext = u;
     bus->InterfaceReference = busReference;
-    bus->InterfaceDereference = busReference;
+    bus->InterfaceDereference = busDereference;
     bus->GetUSBDIVersion = busVersion;
     bus->QueryBusTime = busTime;
     bus->SubmitIsoOutUrb = busIsoOut;
@@ -162,6 +185,7 @@ static VOID publishPipes(WH_USBDEV *u, PUSBD_INTERFACE_INFORMATION info)
         active->Interface = info->InterfaceNumber;
         active->MaximumPacket = pipe->MaximumPacketSize;
         active->Type = (UCHAR)pipe->PipeType;
+        active->Submitted = FALSE;
         active->Token = token;
         pipe->PipeHandle = (USBD_PIPE_HANDLE)(ULONG_PTR)token;
     }
@@ -423,11 +447,9 @@ static NTSTATUS urbPassive(WH_USBDEV *u, PURB urb)
         if (urb->UrbHeader.Length < sizeof(urb->UrbPipeRequest)) return STATUS_INVALID_PARAMETER;
         ep = pipeEndpoint(u, urb->UrbPipeRequest.PipeHandle, &pipe);
         if (ep < 0) return STATUS_INVALID_PARAMETER;
-        {
-            int result = u->Gone ? UC_ERR_NODEV : WhUsbInterface->Abort(u->Id, (UCHAR)ep);
-            urb->UrbHeader.Status = usbdStatus(result);
-            return ntStatus(result);
-        }
+        if (!u->Gone) WhUsbInterface->Abort(u->Id, (UCHAR)ep);
+        urb->UrbHeader.Status = USBD_STATUS_SUCCESS;
+        return STATUS_SUCCESS;
     }
     case URB_FUNCTION_SYNC_RESET_PIPE_AND_CLEAR_STALL: case URB_FUNCTION_SYNC_RESET_PIPE:
     case URB_FUNCTION_SYNC_CLEAR_STALL: {
@@ -437,13 +459,19 @@ static NTSTATUS urbPassive(WH_USBDEV *u, PURB urb)
         if (urb->UrbHeader.Length < sizeof(urb->UrbPipeRequest)) return STATUS_INVALID_PARAMETER;
         ep = pipeEndpoint(u, urb->UrbPipeRequest.PipeHandle, &pipe);
         if (ep < 0) return STATUS_INVALID_PARAMETER;
-        if (f == URB_FUNCTION_SYNC_RESET_PIPE) break;
-        if (f == URB_FUNCTION_SYNC_RESET_PIPE_AND_CLEAR_STALL && !u->Gone) {
-            int result = WhUsbInterface->Abort(u->Id, (UCHAR)ep);
-            if (result) { urb->UrbHeader.Status = usbdStatus(result); return ntStatus(result); }
+        if (!u->Gone) WhUsbInterface->Abort(u->Id, (UCHAR)ep);
+        if (f == URB_FUNCTION_SYNC_RESET_PIPE) {
+            urb->UrbHeader.Status = USBD_STATUS_SUCCESS;
+            return STATUS_SUCCESS;
         }
         return control(u, urb, 0x02, USB_REQUEST_CLEAR_FEATURE, USB_FEATURE_ENDPOINT_STALL, (USHORT)ep, NULL, NULL, &zero);
     }
+    case URB_FUNCTION_GET_CURRENT_FRAME_NUMBER:
+        if (urb->UrbHeader.Length < sizeof(urb->UrbGetCurrentFrameNumber)) return STATUS_INVALID_PARAMETER;
+        /* Preserve the legacy placeholder for hosted clients of the bridge. */
+        urb->UrbGetCurrentFrameNumber.FrameNumber = 0;
+        urb->UrbHeader.Status = USBD_STATUS_SUCCESS;
+        return STATUS_SUCCESS;
     }
     urb->UrbHeader.Status = USBD_STATUS_INVALID_URB_FUNCTION;
     return STATUS_NOT_SUPPORTED;
@@ -572,6 +600,9 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
                (pipe.Type != UsbdPipeTypeBulk && pipe.Type != UsbdPipeTypeInterrupt)))
         return STATUS_INVALID_PARAMETER;
     if (u->Gone) { urb->UrbHeader.Status = USBD_STATUS_DEV_NOT_RESPONDING; return STATUS_DEVICE_NOT_CONNECTED; }
+    /* WINUSB's v3/v4 client contract permits elevated IRQL only after the
+     * first accepted submission on this endpoint. A new pipe starts cold. */
+    if (!pipe.Submitted && KeGetCurrentIrql() != PASSIVE_LEVEL) return STATUS_INVALID_DEVICE_STATE;
     w = WhAlloc(NonPagedPool, sizeof(*w) + (n ? n - 1 : 0) * sizeof(UC_ISO_PACKET));
     if (!w) return STATUS_INSUFFICIENT_RESOURCES;
     WhZero(w, sizeof(*w));
@@ -608,6 +639,12 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
     IoSetCancelRoutine(irp, cancelXfer);
     IoReleaseCancelSpinLock(old);
     result = n ? WhUsbInterface->SubmitIso(&w->X, w->Iso, n) : WhUsbInterface->Submit(&w->X);
+    if (!result && !pipe.Submitted) {
+        WH_USB_PIPE *active = &u->Pipes[pipe.Token & 31];
+        KeAcquireSpinLock(&u->PipeLock, &old);
+        if (active->Token == pipe.Token) active->Submitted = TRUE;
+        KeReleaseSpinLock(&u->PipeLock, old);
+    }
     IoAcquireCancelSpinLock(&old);
     w->Submitting = FALSE;
     if (result) {
@@ -652,6 +689,7 @@ static VOID NTAPI urbWorker(PVOID context)
         w->Irp->IoStatus.Status = STATUS_CANCELLED;
     } else w->Irp->IoStatus.Status = controlUrb(w->Usb, w->Urb);
     IoCompleteRequest(w->Irp, IO_NO_INCREMENT);
+    ObDereferenceObject(w->Usb->Pdo->Self);
     ExFreePool(w);
 }
 
@@ -675,6 +713,7 @@ NTSTATUS WhUsbInternalControl(WH_PDO *pdo, PIRP irp)
             WH_URBWORK *w = WhAlloc(NonPagedPool, sizeof(*w));
             if (!w) { status = STATUS_INSUFFICIENT_RESOURCES; break; }
             w->Usb = u; w->Irp = irp; w->Urb = urb;
+            ObReferenceObjectByPointer(pdo->Self, 0, NULL, KernelMode);
             IoMarkIrpPending(irp);
             ExInitializeWorkItem(&w->Work, urbWorker, w);
             ExQueueWorkItem(&w->Work, DelayedWorkQueue);
@@ -689,7 +728,7 @@ NTSTATUS WhUsbInternalControl(WH_PDO *pdo, PIRP irp)
         status = STATUS_SUCCESS;
         break;
     case IOCTL_INTERNAL_USB_RESET_PORT: case IOCTL_INTERNAL_USB_CYCLE_PORT:
-        status = u && !u->Gone ? STATUS_NOT_SUPPORTED : STATUS_DEVICE_NOT_CONNECTED;
+        status = u && !u->Gone ? STATUS_SUCCESS : STATUS_DEVICE_NOT_CONNECTED;
         break;
     default:
         status = STATUS_NOT_SUPPORTED;
