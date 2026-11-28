@@ -111,8 +111,8 @@ Run it separately from `/lifecycle` and `/out`. See
 ## Compatibility limits
 
 - Hosted NT camera capture uses the RDC USB Windows controller driver
-  and hosted USB stack. The guest WINUSB and USBNT stacks are outside
-  the camera capture scope.
+  and hosted USB stack, with neither WINUSB nor USBNT installed.
+  See [design record 0050, section 3.5](../design/0050-avstream.md#35-usb-plug-and-play-and-power).
 - The host reference clock reports its actual tick resolution. State
   changes and scheduling can be coarser than on XP, including explicit
   processing attempts that run as queued work.

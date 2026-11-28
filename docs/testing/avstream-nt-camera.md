@@ -2,18 +2,21 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Task 5.5-R, [design record 0050, sections 5 and 7](../design/0050-avstream.md),
-covers these single QEMU readings on NT 4.0 and NT 3.51. The first
-reading on each system failed at driver entry. In the split UVC 1.0
-retry, NT 4.0 passed capture, lifecycle and pending-read removal. NT 3.51
-delivered eight changing frames before stopping in pin close, and its
-separate removal leg passed. In the NT 4.0 bisection, the variant that
-reverted the bag callback change passed all four checks, including
-same-boot reopen. With the stack-restoring callback thunk, NT 4.0
-passed all 13 checks. The NT 3.51 retest after `492dea7` awaits
-`avs-55-nt351-6`.
+Task 5.5-R covers these QEMU readings on NT 4.0 and NT 3.51.
+NT 4.0 passed every recorded check with the simulated UVC 1.0 camera
+in `avs-55-nt40-8` and `avs-55-nt40-9`, and with the physical Logitech
+Brio 100 in `avs-brio-nt40-6`. On NT 3.51, both cameras delivered
+eight changing frames before pin close stopped. The simulated camera's
+separate pending-read removal legs passed. See
+[design record 0050, sections 5 and 7](../design/0050-avstream.md).
 
-## Inputs and setup
+The simulated-camera runs below are historical WINUSB bridge readings.
+The qualification path uses the hosted RDC USB stack. Camera capture
+through WINUSB is not applicable (maintainers: "anyone using WDMHOST or RDC USB Windows will not have WINUSB or USBNT installed").
+See [design record 0050, section 3.5](../design/0050-avstream.md#35-usb-plug-and-play-and-power)
+and [design record 0026, section 7](../design/0026-winusb-beside-the-host.md#7-version-5-client-interface-for-hosted-video-capture).
+
+## Simulated camera inputs and setup
 
 Use the NT bases, `harness.py`, its NT helpers, `USBINST.EXE`, `WINUSBNT.SYS`
 and `UVCSIM.PY` of the 5.3-R stream rigs. The reader pins their SHA-256
@@ -219,7 +222,8 @@ at 192 bytes per microframe and continued producing isochronous frames.
 The next pin reached UVC probe before failing, with no subsequent commit
 or alternate selection. [Design record 0054](../design/0054-avstream-pin-stop-on-close.md)
 adds the missing state descent. The NT batch now runs a third AVSTEST
-process after CYCLE in the same boot. Its guest reading is pending.
+process after CYCLE in the same boot. The NT 4.0 results below include
+this same-boot reopen check.
 
 The host regression failed on the original close path because the STOP
 callback never ran. With the state descent, the synthetic and fake WINUSB
@@ -304,11 +308,12 @@ from `9fce1ee` are preserved. The x86 host fixture checks stack balance
 and one call per item with both conventions. The guest retests are
 `avs-55-nt40-8` and `avs-55-nt351-5`.
 
-## NT 4.0 reading with the stack-restoring callback thunk
+## NT 4.0 simulated camera passes
 
 The single NT 4.0 QEMU emulator reading `avs-55-nt40-8` used
-the build from `e49771cb` and exited 0. All 13 checks in
-`result.json` passed.
+the build from `e49771cb` and exited 0. The single retest
+`avs-55-nt40-9` after `492dea7` also exited 0. Both passed all
+13 checks in `result.json`.
 
 - "camera batch passed"
 - "WINUSB client v4 registered"
@@ -323,6 +328,8 @@ the build from `e49771cb` and exited 0. All 13 checks in
 - "streaming alternate released after each capture"
 - "unplug batch passed"
 - "pending read cancelled at camera removal"
+
+Both runs recorded the following PASS lines.
 
 `nt/floppy/CAPTURE.TXT`
 
@@ -455,7 +462,87 @@ the advertised alternates, this is alternate 9 (1984 bytes) or lower.
 Read the selected alternate, submitted length and completion before
 judging whether the MJPEG trial avoided the limit.
 
-## Evidence in each run folder
+### NT 4.0 real camera pass
+
+`avs-brio-nt40-6` was a single QEMU emulator reading with a real USB
+device on NT 4.0. The x86 release `rdcuehci.sys` owned the emulated
+ICH9 EHCI controller. QEMU `usb-host` attached the physical Logitech
+Brio 100 (046d:094c) to EHCI port 1 at 480 Mb/s with `isobufs=16` and
+`isobsize=128`. WDMHOST split the composite device and bound its
+`USB\VID_046D&PID_094C&MI_00` video function to Windows XP
+`usbvideo.sys`.
+
+The run used rdc-winwdm `b6aa3ead` and the rdc-usb-windows image built
+from `6aa322fa7a93febb9b19621b7516a509e947157c`. The `rdcuehci.sys`
+SHA-256 recorded in `result.json` was
+`9d664f0904902a2b2dd908032475ce5bdb14ef71e3a1c056fb1846b01491f4ed`.
+The large isochronous URB fix needed for this camera is merged into
+rdc-usb-windows `dev` as `0aa2a0f7`.
+
+CAPTURE, CYCLE and same-boot REOPEN all opened `WDMIF10` and selected
+pin 0, format 2 (160 x 120 YUY2, 16 bits per pixel, 38400 bytes per
+frame). The host trace records VideoStreaming interface 1, alternate
+11, with isochronous IN endpoint 0x81 at 3060 bytes per microframe.
+Each stage returned eight frames with changing checksums across all
+seven consecutive pairs. The client reported no valid presentation
+timestamps.
+
+All 13 checks in `result.json` passed.
+
+- "QMP Brio port 1 high speed"
+- "rdcuehci started ICH9 EHCI"
+- "rdcuehci enumerated the Brio at high speed"
+- "guest WINUSB bridge absent"
+- "XP driver entry completed"
+- "video function started"
+- "STOP, restart and pending close passed"
+- "guest batch passed"
+- "CAPTURE returned eight valid changing frames and closed"
+- "CYCLE returned eight valid changing frames and closed"
+- "REOPEN returned eight valid changing frames and closed"
+- "same negotiated format in all stages"
+- "same enabled capture interface in all stages"
+
+`CAPTURE.TXT`
+
+```text
+AVSTEST: PASS 8 of 8 frames
+```
+
+`CYCLE.TXT`
+
+```text
+PASS cancel on issuing thread exit
+PASS STOP with another thread's read pending
+PASS read after restart
+PASS close from another thread
+AVSTEST: PASS 8 of 8 frames
+```
+
+`REOPEN.TXT`
+
+```text
+AVSTEST: PASS 8 of 8 frames
+```
+
+## NT 3.51 pin close remains open
+
+The simulated-camera runs `avs-55-nt351-6` and `avs-55-nt351-7` and the
+real Brio run `avs-brio-nt351-6` were single QEMU readings. All three
+returned eight 38400-byte YUY2 frames at 160 x 120, with changing
+checksums across seven consecutive pairs. The capture stage stopped at
+`closing capture pin`, before the capture verdict, CYCLE or REOPEN.
+Both simulated runs exited 3 and passed pending-read cancellation in
+their separate removal guests.
+
+The earlier `avs-55-nt351-3` reading stopped in the object-bag free
+path. In `avs-55-nt351-7` and `avs-brio-nt351-6`, the text traces
+show the pin Close callback returning success and final close entering
+the bag drain. Several bag frees returned. Both traces end at a bag
+free call with routine `801144ac`, with no matching return logged.
+The cause of the NT 3.51 pin close fault remains open.
+
+## Simulated camera evidence in each run folder
 
 - `result.json` gives the selected simulator profile, package hashes,
   per-check booleans, sample byte
