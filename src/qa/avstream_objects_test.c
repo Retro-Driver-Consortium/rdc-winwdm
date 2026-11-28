@@ -16,7 +16,13 @@ static PIRP pending;
 static NTSTATUS addStatus, startStatus, filterStatus, pinStatus, formatStatus, closeStatus, pinCloseStatus;
 static unsigned filterCloses, pinCloses, propertyCalls, methodCalls, eventRemoves, intersectionCalls;
 static unsigned sequence, pinClosedAt, filterClosedAt;
+static unsigned postStarts, queryStops, queryRemoves, queryPowers, setPowers, sleeps, wakes;
+static unsigned disconnects, removes;
 static BOOLEAN pendProperty, earlyProperty;
+static PKEVENT eventRemoveGate;
+static const KSDATARANGE *retryRanges[2];
+static unsigned formatCalls;
+static NTSTATUS finalFormatStatus;
 static PKSEVENT_ENTRY eventEntry;
 static const GUID custom = {0xf1ab8031, 0x513a, 0x4ab3, {1,2,3,4,5,6,7,8}};
 static const GUID pinSet = {STATIC_KSPROPSETID_Pin};
@@ -49,10 +55,82 @@ static NTSTATUS maybePend(PIRP irp, NTSTATUS status)
     return status;
 }
 
+static VOID assertDeviceMutex(PKSDEVICE d)
+{
+    PKMUTEX mutex = &WkAvsObject(d)->Control;
+    assert(d == device && !d->FunctionalDeviceObject->Deleted);
+    assert(mutex->Owner == K_ThreadCurrent() && mutex->Depth && !K_SpinLocksHeld());
+}
+
+static NTSTATUS NTAPI postStart(PKSDEVICE d)
+{
+    assertDeviceMutex(d);
+    ++postStarts;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI queryStop(PKSDEVICE d, PIRP irp)
+{
+    assertDeviceMutex(d);
+    assert(IoGetCurrentIrpStackLocation(irp)->MinorFunction == IRP_MN_QUERY_STOP_DEVICE);
+    ++queryStops;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI queryRemove(PKSDEVICE d, PIRP irp)
+{
+    assertDeviceMutex(d);
+    assert(IoGetCurrentIrpStackLocation(irp)->MinorFunction == IRP_MN_QUERY_REMOVE_DEVICE);
+    ++queryRemoves;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI queryPower(PKSDEVICE d, PIRP irp, DEVICE_POWER_STATE next, DEVICE_POWER_STATE old,
+                                  SYSTEM_POWER_STATE system, SYSTEM_POWER_STATE previous, POWER_ACTION action)
+{
+    assertDeviceMutex(d);
+    assert(IoGetCurrentIrpStackLocation(irp)->MinorFunction == IRP_MN_QUERY_POWER);
+    assert(next == PowerDeviceD3 && old == PowerDeviceD0);
+    (void)system; (void)previous; (void)action;
+    ++queryPowers;
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI setPower(PKSDEVICE d, PIRP irp, DEVICE_POWER_STATE next, DEVICE_POWER_STATE old)
+{
+    assertDeviceMutex(d);
+    assert(IoGetCurrentIrpStackLocation(irp)->MinorFunction == IRP_MN_SET_POWER);
+    assert((next == PowerDeviceD3 && old == PowerDeviceD0) || (next == PowerDeviceD0 && old == PowerDeviceD3));
+    ++setPowers;
+}
+
+static VOID NTAPI factorySleep(PKSFILTERFACTORY factory, DEVICE_POWER_STATE state)
+{
+    assertDeviceMutex(KsGetDevice(factory));
+    assert(state == PowerDeviceD3);
+    ++sleeps;
+}
+
+static VOID NTAPI factoryWake(PKSFILTERFACTORY factory, DEVICE_POWER_STATE state)
+{
+    assertDeviceMutex(KsGetDevice(factory));
+    assert(state == PowerDeviceD0);
+    ++wakes;
+}
+
+static VOID NTAPI removeDevice(PKSDEVICE d, PIRP irp)
+{
+    assert(d == device && d->FunctionalDeviceObject == fdo);
+    assert(!fdo->Deleted && pdo->AttachedDevice == fdo && !KsGetFirstChild(d));
+    assert(IoGetCurrentIrpStackLocation(irp)->MinorFunction == IRP_MN_REMOVE_DEVICE);
+    ++removes;
+}
+
 static NTSTATUS NTAPI start(PKSDEVICE d, PIRP irp, PCM_RESOURCE_LIST t, PCM_RESOURCE_LIST u)
 {
     (void)t; (void)u;
-    assert(d == device && !d->Started && !K_InterfacesOn());
+    assertDeviceMutex(d);
+    assert(!d->Started && !K_InterfacesOn());
     return maybePend(irp, startStatus);
 }
 
@@ -68,7 +146,7 @@ static NTSTATUS NTAPI filterCreate(PKSFILTER filter, PIRP irp)
 static NTSTATUS NTAPI filterClose(PKSFILTER filter, PIRP irp)
 {
     assert(filter->Context == &custom && KsGetFilterFromIrp(irp) == filter);
-    assert(KsGetFirstChild(filter) == NULL);
+    assert(KsGetFirstChild(filter) == NULL && !fdo->Deleted && pdo->AttachedDevice == fdo);
     ++filterCloses;
     filterClosedAt = ++sequence;
     return maybePend(irp, closeStatus);
@@ -80,6 +158,12 @@ static NTSTATUS NTAPI setFormat(PKSPIN pin, PKSDATAFORMAT old, PKSMULTIPLE_ITEM 
     (void)old; (void)oldAttrs; (void)attributes;
     assert(range && pin->ConnectionFormat && pin->ConnectionFormat->FormatSize >= sizeof(*range));
     pin->Context = (PVOID)&custom;
+    if (retryRanges[0]) {
+        assert(formatCalls < 2 && range == retryRanges[formatCalls++]);
+        if (formatCalls == 1)
+            return formatStatus;
+        return finalFormatStatus;
+    }
     return formatStatus;
 }
 
@@ -91,10 +175,23 @@ static NTSTATUS NTAPI pinCreate(PKSPIN pin, PIRP irp)
     return maybePend(irp, pinStatus);
 }
 
+static NTSTATUS NTAPI pinConnect(PKSPIN pin)
+{
+    assert(KsGetDevice(pin) == device && !fdo->Deleted);
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI pinDisconnect(PKSPIN pin)
+{
+    assert(KsGetDevice(pin) == device && !fdo->Deleted && pdo->AttachedDevice == fdo);
+    ++disconnects;
+}
+
 static NTSTATUS NTAPI pinClose(PKSPIN pin, PIRP irp)
 {
     assert(pin->Context == &custom && KsGetPinFromIrp(irp) == pin);
     assert(KsPinGetParentFilter(pin)->Context == &custom);
+    assert(!fdo->Deleted && pdo->AttachedDevice == fdo);
     ++pinCloses;
     pinClosedAt = ++sequence;
     return maybePend(irp, pinCloseStatus);
@@ -156,6 +253,8 @@ static NTSTATUS eventAdd(PIRP irp, PKSEVENTDATA data, PKSEVENT_ENTRY e)
 static VOID eventRemove(PFILE_OBJECT file, PKSEVENT_ENTRY entry)
 {
     assert(file == entry->FileObject && !K_SpinLocksHeld() && KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (eventRemoveGate) KeWaitForSingleObject(eventRemoveGate, Executive, KernelMode, FALSE, NULL);
+    assert(!fdo->Deleted && pdo->AttachedDevice == fdo);
     ++eventRemoves;
 }
 
@@ -186,8 +285,12 @@ static const KSPROPERTY_SET propertiesSet[] = {{ &custom, 2, &properties[0].Item
 static const KSPROPERTY_SET inheritedSet[] = {{ &custom, 2, inherited, 0, NULL }};
 static const KSMETHOD_ITEM methods[] = {{9, method, sizeof(KSIDENTIFIER), sizeof(ULONG), NULL, 3}};
 static const KSMETHOD_SET methodsSet[] = {{&custom, 1, methods, 0, NULL}};
-static const KSEVENT_ITEM events[] = {{1, sizeof(KSEVENTDATA), 16, eventAdd, eventRemove, NULL}};
-static const KSEVENT_SET eventsSet[] = {{&custom, 1, events}};
+static const KSEVENT_ITEM events[] = {
+    {1, sizeof(KSEVENTDATA), 16, eventAdd, eventRemove, NULL},
+    {2, AVS_MAX_BUFFER, 0, eventAdd, eventRemove, NULL},
+    {3, sizeof(KSEVENTDATA), AVS_MAX_BUFFER, eventAdd, eventRemove, NULL}
+};
+static const KSEVENT_SET eventsSet[] = {{&custom, sizeof(events) / sizeof(events[0]), events}};
 static const KSAUTOMATION_TABLE automation = {
     1, sizeof(LONG_ITEM), propertiesSet, 1, sizeof(KSMETHOD_ITEM), methodsSet,
     1, sizeof(KSEVENT_ITEM), eventsSet, NULL
@@ -195,9 +298,14 @@ static const KSAUTOMATION_TABLE automation = {
 static const KSAUTOMATION_TABLE inheritedAutomation = {
     1, sizeof(KSPROPERTY_ITEM), inheritedSet, 0, 0, NULL, 0, 0, NULL, NULL
 };
-static const KSDEVICE_DISPATCH deviceDispatch = {.Add = add, .Start = start};
+static const KSDEVICE_DISPATCH deviceDispatch = {
+    .Add = add, .Start = start, .PostStart = postStart, .QueryStop = queryStop,
+    .QueryRemove = queryRemove, .Remove = removeDevice, .QueryPower = queryPower, .SetPower = setPower
+};
 static const KSFILTER_DISPATCH filterDispatch = {.Create = filterCreate, .Close = filterClose};
-static const KSPIN_DISPATCH pinDispatch = {.Create = pinCreate, .Close = pinClose, .SetDataFormat = setFormat};
+static const KSPIN_DISPATCH pinDispatch = {
+    .Create = pinCreate, .Close = pinClose, .Connect = pinConnect, .Disconnect = pinDisconnect, .SetDataFormat = setFormat
+};
 static const KSNODE_DESCRIPTOR nodes[] = {{&automation, &custom, &custom, NULL}};
 static KSDATARANGE range = {.FormatSize = sizeof(range)};
 static PKSDATARANGE ranges[] = {&range};
@@ -275,6 +383,7 @@ static VOID begin(VOID)
     assert(!AvsReferences && !AvsIrps);
     lowerDriver = K_NewDriver();
     lowerDriver->MajorFunction[IRP_MJ_PNP] = lower;
+    lowerDriver->MajorFunction[IRP_MJ_POWER] = lower;
     driver = K_NewDriver();
     pdo = K_NewPdo(lowerDriver);
     fdo = NULL;
@@ -302,7 +411,7 @@ static VOID beginStarted(VOID)
 static VOID end(VOID)
 {
     if (fdo) {
-        expect(send(IRP_MJ_PNP, IRP_MN_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
+        if (!fdo->Deleted) expect(send(IRP_MJ_PNP, IRP_MN_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
         assert(fdo->Deleted && !pdo->AttachedDevice);
     }
     K_Settle();
@@ -322,7 +431,8 @@ static VOID setupFilter(PFILE_OBJECT file, PCWSTR name)
 }
 
 typedef struct { KSPIN_CONNECT Connect; KSDATAFORMAT Format; } OPEN_DATA;
-static VOID setupPin(PFILE_OBJECT file, PFILE_OBJECT parent, WCHAR *name)
+static VOID setupPinTo(PFILE_OBJECT file, PFILE_OBJECT parent, WCHAR *name,
+                       ULONG id, PFILE_OBJECT peer, const KSDATAFORMAT *format)
 {
     static const WCHAR prefix[] = KSSTRING_Pin L"\\";
     static const KSPIN_INTERFACE interface = {{STATIC_KSINTERFACESETID_Standard, 0, 0}};
@@ -331,7 +441,9 @@ static VOID setupPin(PFILE_OBJECT file, PFILE_OBJECT parent, WCHAR *name)
     memset(&data, 0, sizeof(data));
     data.Connect.Interface = interface;
     data.Connect.Medium = medium;
-    data.Format = range;
+    data.Connect.PinId = id;
+    data.Connect.PinToHandle = peer;
+    data.Format = *format;
     memcpy(name, prefix, sizeof(prefix) - sizeof(WCHAR));
     memcpy((UCHAR *)name + sizeof(prefix) - sizeof(WCHAR), &data, sizeof(data));
     memset(file, 0, sizeof(*file));
@@ -339,6 +451,11 @@ static VOID setupPin(PFILE_OBJECT file, PFILE_OBJECT parent, WCHAR *name)
     file->RelatedFileObject = parent;
     file->FileName.Buffer = name;
     file->FileName.Length = file->FileName.MaximumLength = sizeof(prefix) - sizeof(WCHAR) + sizeof(data);
+}
+
+static VOID setupPin(PFILE_OBJECT file, PFILE_OBJECT parent, WCHAR *name)
+{
+    setupPinTo(file, parent, name, 0, NULL, &range);
 }
 
 static VOID faults(VOID)
@@ -389,7 +506,7 @@ static VOID faults(VOID)
         filterStatus = STATUS_SUCCESS;
         expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
         setupPin(&pin, &filter, name);
-        for (i = 1; i <= 6; ++i) {
+        for (i = 1; i <= 7; ++i) {
             K_FailAllocAt = i;
             expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_INSUFFICIENT_RESOURCES, 0);
             assert(!pin.FsContext && KsFilterGetChildPinCount(filter.FsContext, 0) == 0);
@@ -696,6 +813,325 @@ static VOID workRundown(VOID)
     end();
 }
 
+static VOID sendPower(UCHAR minor, DEVICE_POWER_STATE state)
+{
+    PIRP irp = K_NewIrp();
+    PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
+    stack->MajorFunction = IRP_MJ_POWER;
+    stack->MinorFunction = minor;
+    stack->Parameters.Power.Type = DevicePowerState;
+    stack->Parameters.Power.State.DeviceState = state;
+    assert(K_Send(fdo, irp) == STATUS_SUCCESS);
+    expect(irp, STATUS_SUCCESS, 0);
+}
+
+static VOID deviceMutex(VOID)
+{
+    PKSFILTERFACTORY factory;
+    unsigned starts = postStarts;
+    beginStarted();
+    assert(postStarts == starts + 1);
+    assert(KsCreateFilterFactory(fdo, &filterDescriptor, L"power", NULL, 0,
+                                 factorySleep, factoryWake, &factory) == STATUS_SUCCESS);
+    expect(send(IRP_MJ_PNP, IRP_MN_QUERY_STOP_DEVICE, NULL), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_PNP, IRP_MN_QUERY_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
+    sendPower(IRP_MN_QUERY_POWER, PowerDeviceD3);
+    sendPower(IRP_MN_SET_POWER, PowerDeviceD3);
+    sendPower(IRP_MN_SET_POWER, PowerDeviceD0);
+    assert(queryStops == 1 && queryRemoves == 1 && queryPowers == 1 && setPowers == 2 && sleeps == 1 && wakes == 1);
+    end();
+}
+
+typedef struct {
+    KSPIN_DESCRIPTOR_EX Base;
+    ULONG Tail[2];
+} EXTENDED_PIN;
+
+static VOID pinDescriptors(VOID)
+{
+    EXTENDED_PIN extended = {.Base = pins[0], .Tail = {0x417, 0x261}};
+    KSFILTER_DESCRIPTOR descriptor = filterDescriptor;
+    KSFILTER_DESCRIPTOR malformed = filterDescriptor;
+    PKSFILTERFACTORY factory;
+    FILE_OBJECT filter, pin;
+    WCHAR name[128];
+    ULONG id = 0x42;
+
+    beginStarted();
+    malformed.PinDescriptors = NULL;
+    malformed.PinDescriptorsCount = 0;
+    malformed.PinDescriptorSize = sizeof(KSPIN_DESCRIPTOR_EX) / 2;
+    assert(KsCreateFilterFactory(fdo, &malformed, L"small", NULL, 0, NULL, NULL, &factory) == STATUS_SUCCESS);
+    setupFilter(&filter, L"small");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    assert(KsFilterCreatePinFactory(filter.FsContext, pins, &id) == STATUS_INVALID_PARAMETER && id == 0x42);
+    assert(((PKSFILTER)filter.FsContext)->Descriptor == &malformed);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+
+    descriptor.PinDescriptors = &extended.Base;
+    descriptor.PinDescriptorSize = sizeof(extended);
+    assert(KsCreateFilterFactory(fdo, &descriptor, L"extended", NULL, 0, NULL, NULL, &factory) == STATUS_SUCCESS);
+    setupFilter(&filter, L"extended");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    setupPin(&pin, &filter, name);
+    expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_SUCCESS, 0);
+    const EXTENDED_PIN *live = (const EXTENDED_PIN *)((PKSPIN)pin.FsContext)->Descriptor;
+    assert(live != &extended && live->Tail[0] == extended.Tail[0] && live->Tail[1] == extended.Tail[1]);
+    assert(KsFilterCreatePinFactory(filter.FsContext, pins, &id) == STATUS_SUCCESS && id == 1);
+    assert(live->Tail[1] == 0x261);
+    const EXTENDED_PIN *table = (const EXTENDED_PIN *)((PKSFILTER)filter.FsContext)->Descriptor->PinDescriptors;
+    assert(table[0].Tail[0] == 0x417 && !table[1].Tail[0] && !table[1].Tail[1]);
+    assert(KsFilterCreatePinFactory(filter.FsContext, &table[1].Base, &id) == STATUS_SUCCESS && id == 2);
+    expect(send(IRP_MJ_CLOSE, 0, &pin), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+}
+
+static VOID formatRetry(VOID)
+{
+    KSDATARANGE first = range, other = range, second = range;
+    PKSDATARANGE matching[] = {&first, &other, &second};
+    KSPIN_DESCRIPTOR_EX pinDescriptor = pins[0];
+    KSFILTER_DESCRIPTOR descriptor = filterDescriptor;
+    PKSFILTERFACTORY factory;
+    FILE_OBJECT filter, file;
+    WCHAR name[128];
+    KSIDENTIFIER id = {.Set = connectionSet, .Id = KSPROPERTY_CONNECTION_DATAFORMAT, .Flags = KSPROPERTY_TYPE_SET};
+    PKSPIN pin;
+    PKSDATAFORMAT prior;
+
+    first.MajorFormat = second.MajorFormat = custom;
+    other.MajorFormat = pinSet;
+    pinDescriptor.PinDescriptor.DataRanges = matching;
+    pinDescriptor.PinDescriptor.DataRangesCount = sizeof(matching) / sizeof(matching[0]);
+    descriptor.PinDescriptors = &pinDescriptor;
+    beginStarted();
+    assert(KsCreateFilterFactory(fdo, &descriptor, L"ranges", NULL, 0, NULL, NULL, &factory) == STATUS_SUCCESS);
+    setupFilter(&filter, L"ranges");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    setupPinTo(&file, &filter, name, 0, NULL, &first);
+    retryRanges[0] = &first;
+    retryRanges[1] = &second;
+    formatCalls = 0;
+    formatStatus = STATUS_NO_MATCH;
+    finalFormatStatus = STATUS_SUCCESS;
+    expect(send(IRP_MJ_CREATE, 0, &file), STATUS_SUCCESS, 0);
+    assert(formatCalls == 2);
+    pin = file.FsContext;
+    prior = pin->ConnectionFormat;
+    first.SampleSize = 8;
+    formatCalls = 0;
+    formatStatus = STATUS_UNSUCCESSFUL;
+    expect(ioctl(&file, IOCTL_KS_PROPERTY, &id, sizeof(id), &first, sizeof(first), KernelMode), STATUS_UNSUCCESSFUL, 0);
+    assert(formatCalls == 1 && pin->ConnectionFormat == prior);
+    formatCalls = 0;
+    formatStatus = finalFormatStatus = STATUS_NO_MATCH;
+    expect(ioctl(&file, IOCTL_KS_PROPERTY, &id, sizeof(id), &first, sizeof(first), KernelMode), STATUS_NO_MATCH, 0);
+    assert(formatCalls == 2 && pin->ConnectionFormat == prior);
+    formatCalls = 0;
+    finalFormatStatus = STATUS_SUCCESS;
+    expect(ioctl(&file, IOCTL_KS_PROPERTY, &id, sizeof(id), &first, sizeof(first), KernelMode), STATUS_SUCCESS, 0);
+    assert(formatCalls == 2 && pin->ConnectionFormat->SampleSize == 8);
+    retryRanges[0] = NULL;
+    expect(send(IRP_MJ_CLOSE, 0, &file), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+}
+
+/* IKsControl's vtable order and IID are from XP DDK 5.1.2600.1106 inc/crt/ks.h. */
+typedef struct TEST_CONTROL TEST_CONTROL;
+typedef NTSTATUS (NTAPI *TEST_CONTROL_CALL)(TEST_CONTROL *, PKSIDENTIFIER, ULONG, PVOID, ULONG, PULONG);
+struct TEST_CONTROL {
+    const struct {
+        NTSTATUS (NTAPI *QueryInterface)(TEST_CONTROL *, const GUID *, PVOID *);
+        ULONG (NTAPI *AddRef)(TEST_CONTROL *);
+        ULONG (NTAPI *Release)(TEST_CONTROL *);
+        TEST_CONTROL_CALL Property, Method, Event;
+    } *Vtbl;
+};
+
+static VOID connectedControls(VOID)
+{
+    static const GUID iid = {0x28f54685, 0x06fd, 0x11d2, {0xb2,0x7a,0,0xa0,0xc9,0x22,0x31,0x96}};
+    static const GUID zero = {0};
+    FILE_OBJECT filter, source, sink;
+    WCHAR sourceName[128], sinkName[128];
+    KSPIN_DESCRIPTOR_EX sourceDescriptor = pins[0];
+    TEST_CONTROL *pinControl, *filterControl;
+    PVOID iface;
+    ULONG pinId, result, bytes;
+    GUID listed;
+    KEVENT a, b;
+    KSEVENTDATA one = {.NotificationType = KSEVENTF_EVENT_HANDLE};
+    KSEVENTDATA two = {.NotificationType = KSEVENTF_EVENT_HANDLE};
+    KSIDENTIFIER id = {.Set = custom, .Flags = KSPROPERTY_TYPE_GET};
+    static UCHAR oversized[AVS_MAX_BUFFER];
+    unsigned removed = eventRemoves;
+
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    sourceDescriptor.PinDescriptor.Communication = KSPIN_COMMUNICATION_SOURCE;
+    sourceDescriptor.PinDescriptor.DataFlow = KSPIN_DATAFLOW_IN;
+    assert(KsFilterCreatePinFactory(filter.FsContext, &sourceDescriptor, &pinId) == STATUS_SUCCESS);
+    setupPin(&sink, &filter, sinkName);
+    expect(send(IRP_MJ_CREATE, 0, &sink), STATUS_SUCCESS, 0);
+    setupPinTo(&source, &filter, sourceName, pinId, &sink, &range);
+    expect(send(IRP_MJ_CREATE, 0, &source), STATUS_SUCCESS, 0);
+    assert(KsPinGetConnectedPinInterface(source.FsContext, &iid, &iface) == STATUS_SUCCESS);
+    pinControl = iface;
+    assert(KsPinGetConnectedFilterInterface(source.FsContext, &iid, &iface) == STATUS_SUCCESS);
+    filterControl = iface;
+    result = 0;
+    assert(pinControl->Vtbl->Property(pinControl, &id, sizeof(id), &result, sizeof(result), &bytes) == STATUS_SUCCESS);
+    assert(result == 0x1721 && bytes == sizeof(result));
+    id.Id = 9;
+    id.Flags = KSMETHOD_TYPE_SEND;
+    result = 3;
+    assert(filterControl->Vtbl->Method(filterControl, &id, sizeof(id), &result, sizeof(result), &bytes) == STATUS_SUCCESS);
+    assert(result == 7 && bytes == sizeof(result));
+
+    id.Flags = KSEVENT_TYPE_SETSUPPORT;
+    assert(filterControl->Vtbl->Event(filterControl, &id, sizeof(id), NULL, 0, &bytes) == STATUS_SUCCESS && !bytes);
+    id.Set = pinSet;
+    assert(filterControl->Vtbl->Event(filterControl, &id, sizeof(id), NULL, 0, &bytes) == STATUS_NOT_FOUND);
+    id.Set = zero;
+    assert(filterControl->Vtbl->Event(filterControl, &id, sizeof(id), &listed, sizeof(listed), &bytes) == STATUS_SUCCESS);
+    assert(bytes == sizeof(listed) && WkAvsGuid(&listed, &custom));
+    id.Set = custom;
+    id.Id = 1;
+    id.Flags = KSEVENT_TYPE_BASICSUPPORT;
+    result = 0;
+    assert(pinControl->Vtbl->Event(pinControl, &id, sizeof(id), &result, sizeof(result), &bytes) == STATUS_SUCCESS);
+    assert(bytes == sizeof(result) && (result & KSEVENT_TYPE_ENABLE));
+
+    KeInitializeEvent(&a, NotificationEvent, FALSE);
+    KeInitializeEvent(&b, NotificationEvent, FALSE);
+    one.EventHandle.Event = &a;
+    two.EventHandle.Event = &b;
+    id.Set = custom;
+    id.Flags = KSEVENT_TYPE_ENABLE;
+    id.Id = 2;
+    assert(pinControl->Vtbl->Event(pinControl, &id, sizeof(id), oversized, sizeof(oversized), &bytes) ==
+           STATUS_INVALID_BUFFER_SIZE && !bytes);
+    id.Id = 3;
+    assert(pinControl->Vtbl->Event(pinControl, &id, sizeof(id), &one, sizeof(one), &bytes) ==
+           STATUS_INVALID_BUFFER_SIZE && !bytes);
+    id.Id = 1;
+    assert(pinControl->Vtbl->Event(pinControl, &id, sizeof(id), &one, sizeof(one), &bytes) == STATUS_SUCCESS);
+    assert(pinControl->Vtbl->Event(pinControl, &id, sizeof(id), &two, sizeof(two), &bytes) == STATUS_SUCCESS);
+    assert(pinControl->Vtbl->Event(pinControl, NULL, 0, &one, sizeof(one), &bytes) == STATUS_SUCCESS && !bytes);
+    KsGenerateEvents(sink.FsContext, &custom, 1, 0, NULL, NULL, NULL);
+    assert(!a.State && b.State && eventRemoves == removed + 1);
+
+    assert(pinControl->Vtbl->Release(pinControl) == 0);
+    assert(filterControl->Vtbl->Release(filterControl) == 0);
+    expect(send(IRP_MJ_CLOSE, 0, &source), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &sink), STATUS_SUCCESS, 0);
+    assert(eventRemoves == removed + 2);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    end();
+}
+
+static VOID removeOnThread(PVOID unused)
+{
+    (void)unused;
+    expect(send(IRP_MJ_PNP, IRP_MN_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
+}
+
+static VOID closeOnThread(PVOID file)
+{
+    expect(send(IRP_MJ_CLOSE, 0, file), STATUS_SUCCESS, 0);
+}
+
+static VOID removal(VOID)
+{
+    FILE_OBJECT filter, pin;
+    WCHAR name[128];
+    KEVENT target, gate;
+    KSEVENTDATA event = {.NotificationType = KSEVENTF_EVENT_HANDLE};
+    KSIDENTIFIER id = {.Set = custom, .Id = 1, .Flags = KSEVENT_TYPE_ONESHOT};
+    KT *remover, *closer;
+    PIRP request;
+    PKSFILTERFACTORY factory;
+    ULONG value = 0;
+    unsigned filters = filterCloses, pinsClosed = pinCloses, disconnected = disconnects;
+    unsigned removed = removes, retired = eventRemoves;
+
+    beginStarted();
+    assert(KsCreateFilterFactory(fdo, &filterDescriptor, L"retired", NULL, 0, NULL, NULL, &factory) == STATUS_SUCCESS);
+    setupFilter(&filter, L"retired");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    setupPin(&pin, &filter, name);
+    expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_SUCCESS, 0);
+    assert(KsFreeObjectCreateItemsByContext(device, factory) == STATUS_SUCCESS);
+    KeInitializeEvent(&target, NotificationEvent, FALSE);
+    KeInitializeEvent(&gate, NotificationEvent, FALSE);
+    event.EventHandle.Event = &target;
+    expect(ioctl(&pin, IOCTL_KS_ENABLE_EVENT, &id, sizeof(id), &event, sizeof(event), KernelMode), STATUS_SUCCESS, 0);
+    eventRemoveGate = &gate;
+    assert(KsGenerateEvent(eventEntry) == STATUS_SUCCESS && target.State);
+
+    id.Id = 0;
+    id.Flags = KSPROPERTY_TYPE_GET;
+    pendProperty = TRUE;
+    request = ioctl(&pin, IOCTL_KS_PROPERTY, &id, sizeof(id), &value, sizeof(value), UserMode);
+    assert(pending && !request->Completed);
+    pendProperty = FALSE;
+    pinCloseStatus = STATUS_PENDING;
+    remover = K_Spawn("device remove", removeOnThread, NULL);
+    K_Settle();
+    expect(request, STATUS_CANCELLED, 0);
+    assert(!K_Ended(remover) && !fdo->Deleted && !K_InterfacesOn());
+    assert(pinCloses == pinsClosed && eventRemoves == retired && removes == removed && !K_MdlLive());
+    expect(ioctl(&pin, IOCTL_KS_PROPERTY, &id, sizeof(id), &value, sizeof(value), KernelMode), STATUS_DELETE_PENDING, 0);
+    KeSetEvent(&gate, 0, FALSE);
+    K_Settle();
+    eventRemoveGate = NULL;
+    assert(eventRemoves == retired + 1 && disconnects == disconnected + 1 && pinCloses == pinsClosed + 1);
+    assert(pending && !K_Ended(remover) && !fdo->Deleted && filterCloses == filters);
+    closer = K_Spawn("file close", closeOnThread, &pin);
+    K_Settle();
+    assert(!K_Ended(closer) && pinCloses == pinsClosed + 1);
+    completePending(STATUS_SUCCESS, 0);
+    assert(K_Ended(closer) && K_Ended(remover) && fdo->Deleted && !pdo->AttachedDevice);
+    assert(removes == removed + 1 && filterCloses == filters + 1 && pinClosedAt < filterClosedAt);
+    assert(!pin.FsContext && !pin.FsContext2 && !filter.FsContext && !filter.FsContext2);
+    expect(send(IRP_MJ_CLEANUP, 0, &filter), STATUS_SUCCESS, 0);
+    expect(send(IRP_MJ_CLOSE, 0, &filter), STATUS_SUCCESS, 0);
+    assert(filterCloses == filters + 1);
+    end();
+
+    beginStarted();
+    setupFilter(&filter, L"GLOBAL");
+    expect(send(IRP_MJ_CREATE, 0, &filter), STATUS_SUCCESS, 0);
+    setupPin(&pin, &filter, name);
+    pinStatus = pinCloseStatus = STATUS_PENDING;
+    request = send(IRP_MJ_CREATE, 0, &pin);
+    remover = K_Spawn("device remove", removeOnThread, NULL);
+    K_Settle();
+    assert(pending && !request->Completed && !K_Ended(remover) && !fdo->Deleted);
+    completePending(STATUS_SUCCESS, 0);
+    assert(pending && !request->Completed && !K_Ended(remover) && !fdo->Deleted);
+    completePending(STATUS_SUCCESS, 0);
+    expect(request, STATUS_DELETE_PENDING, 0);
+    assert(K_Ended(remover) && !pin.FsContext && !filter.FsContext && fdo->Deleted);
+    end();
+
+    begin();
+    attach();
+    startStatus = STATUS_PENDING;
+    request = send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL);
+    filters = postStarts;
+    remover = K_Spawn("device remove", removeOnThread, NULL);
+    K_Settle();
+    assert(pending && !request->Completed && !K_Ended(remover) && !fdo->Deleted);
+    completePending(STATUS_SUCCESS, 0);
+    expect(request, STATUS_DELETE_PENDING, 0);
+    assert(K_Ended(remover) && fdo->Deleted && postStarts == filters);
+    end();
+}
+
 int main(void)
 {
     faults();
@@ -703,6 +1139,11 @@ int main(void)
     controls();
     eventRundown();
     workRundown();
-    puts("avstream_objects_test: rollback, callbacks, pin limits, automation, events and workers passed");
+    deviceMutex();
+    pinDescriptors();
+    formatRetry();
+    connectedControls();
+    removal();
+    puts("avstream_objects_test: lifetimes, callbacks, descriptors, formats, controls, events and workers passed");
     return 0;
 }

@@ -305,7 +305,6 @@ static NTSTATUS callItem(AVS_REQUEST *req, PKSIDENTIFIER id, AVS_KIND kind,
     PIRP irp = req->Inner;
     ULONG op = id->Flags & ~KSPROPERTY_TYPE_TOPOLOGY;
     PFNKSHANDLER handler = NULL;
-    if (op == KSPROPERTY_TYPE_SETSUPPORT) return STATUS_SUCCESS;
     if (!entry) return STATUS_NOT_FOUND;
     irp->Tail.Overlay.DriverContext[0] = (PVOID)set->Set;
     irp->Tail.Overlay.DriverContext[3] = (PVOID)entry;
@@ -401,8 +400,12 @@ NTSTATUS WkAvsAutomation(AVS_REQUEST *request)
         goto unlock;
     }
     found = findSet(&view, kind, &id->Set, &set);
+    if (found && op == KSPROPERTY_TYPE_SETSUPPORT) {
+        status = STATUS_SUCCESS;
+        goto unlock;
+    }
     if (found) item = findItem(&set, view.Stride, id->Id);
-    if (item || (found && op == KSPROPERTY_TYPE_SETSUPPORT)) {
+    if (item) {
         WkAvsUnlock(&filter->Control);
         if (global) WkAvsUnlock(&object->Device->Control);
         return callItem(request, id, kind, &set, item, input);

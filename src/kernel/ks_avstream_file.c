@@ -191,7 +191,10 @@ static NTSTATUS NTAPI controlMethod(AVS_CONTROL *self, PKSIDENTIFIER id, ULONG i
 static NTSTATUS NTAPI controlEvent(AVS_CONTROL *self, PKSIDENTIFIER id, ULONG input,
                                    PVOID data, ULONG bytes, PULONG returned)
 {
-    return KsSynchronousIoControlDevice(self->File, KernelMode, id ? IOCTL_KS_ENABLE_EVENT : IOCTL_KS_DISABLE_EVENT,
+    if (!id)
+        return KsSynchronousIoControlDevice(self->File, KernelMode, IOCTL_KS_DISABLE_EVENT,
+                                            data, bytes, NULL, 0, returned);
+    return KsSynchronousIoControlDevice(self->File, KernelMode, IOCTL_KS_ENABLE_EVENT,
                                         id, input, data, bytes, returned);
 }
 

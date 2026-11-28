@@ -82,6 +82,10 @@ NTSTATUS WkAvsCapture(AVS_REQUEST *request)
         if (code == IOCTL_KS_PROPERTY && input >= sizeof(KSPROPERTY)) {
             PKSPROPERTY property = request->Input;
             readOnly = (property->Flags & KSPROPERTY_TYPE_SET) != 0;
+        } else if (code == IOCTL_KS_ENABLE_EVENT && input >= sizeof(KSIDENTIFIER)) {
+            PKSIDENTIFIER event = request->Input;
+            ULONG op = event->Flags & ~KSEVENT_TYPE_TOPOLOGY;
+            readOnly = op != KSEVENT_TYPE_SETSUPPORT && op != KSEVENT_TYPE_BASICSUPPORT;
         }
         request->Output = WkAvsAlloc(output);
         if (!request->Output) return STATUS_INSUFFICIENT_RESOURCES;
@@ -134,10 +138,10 @@ static NTSTATUS finish(AVS_REQUEST *request, NTSTATUS status)
     AVS_OBJECT *object = request->Object;
     disarmCancel(request);
     if (request->Finish) status = request->Finish(request, status);
-    if (status != STATUS_PENDING) outer->IoStatus.Information = request->Inner->IoStatus.Information;
+    if (outer && status != STATUS_PENDING) outer->IoStatus.Information = request->Inner->IoStatus.Information;
     WkAvsFreeRequest(request);
     WkAvsDereference(object);
-    return status == STATUS_PENDING ? status : WkAvsComplete(outer, status);
+    return !outer || status == STATUS_PENDING ? status : WkAvsComplete(outer, status);
 }
 
 static VOID NTAPI finishWork(PVOID context)
@@ -172,24 +176,41 @@ static NTSTATUS NTAPI innerDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
-VOID WkAvsBindRequest(AVS_REQUEST *request, AVS_OBJECT *object, PIRP irp, AVS_FINISH done)
+static VOID bindRequest(AVS_REQUEST *request, AVS_OBJECT *object, AVS_FINISH done)
 {
     PIRP inner = request->Inner;
     PIO_STACK_LOCATION next = IoGetNextIrpStackLocation(inner);
-    *next = *IoGetCurrentIrpStackLocation(irp);
     next->Control = 0;
     IoSetCompletionRoutine(inner, innerDone, request, TRUE, TRUE, TRUE);
     IoSetNextIrpStackLocation(inner);
-    inner->RequestorMode = irp->RequestorMode;
-    inner->Tail.Overlay.Thread = irp->Tail.Overlay.Thread;
     inner->Tail.Overlay.OriginalFileObject = next->FileObject;
     inner->IoStatus.Status = STATUS_SUCCESS;
     request->Object = object;
-    request->Outer = irp;
     request->File = next->FileObject;
     request->Finish = done;
     ExInitializeWorkItem(&request->Work, finishWork, request);
     WkAvsReference(object);
+}
+
+VOID WkAvsBindRequest(AVS_REQUEST *request, AVS_OBJECT *object, PIRP irp, AVS_FINISH done)
+{
+    PIRP inner = request->Inner;
+    *IoGetNextIrpStackLocation(inner) = *IoGetCurrentIrpStackLocation(irp);
+    inner->RequestorMode = irp->RequestorMode;
+    inner->Tail.Overlay.Thread = irp->Tail.Overlay.Thread;
+    request->Outer = irp;
+    bindRequest(request, object, done);
+}
+
+VOID WkAvsBindInternalClose(AVS_REQUEST *request, AVS_OBJECT *object, AVS_FINISH done)
+{
+    PIRP inner = request->Inner;
+    PIO_STACK_LOCATION next = IoGetNextIrpStackLocation(inner);
+    next->MajorFunction = IRP_MJ_CLOSE;
+    next->FileObject = object->File;
+    next->DeviceObject = object->Device->Public.Device.FunctionalDeviceObject;
+    inner->RequestorMode = KernelMode;
+    bindRequest(request, object, done);
 }
 
 AVS_REQUEST *WkAvsNewRequest(AVS_OBJECT *object, PIRP irp, AVS_FINISH done)
@@ -218,7 +239,7 @@ NTSTATUS WkAvsReturnRequest(AVS_REQUEST *request, NTSTATUS status)
     KeAcquireSpinLock(&request->Lock, &old);
     asynchronous = status == STATUS_PENDING || request->CancelRunning;
     if (asynchronous) {
-        IoMarkIrpPending(request->Outer);
+        if (request->Outer) IoMarkIrpPending(request->Outer);
         if (status != STATUS_PENDING && !request->Completed) {
             request->Inner->IoStatus.Status = status;
             request->Completed = TRUE;
