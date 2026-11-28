@@ -53,6 +53,7 @@ typedef struct _WK_NODE {
     struct _WK_NODE *Next;
     struct _WK_NODE *Parent;
     WK_DEVNODE Devnode;
+    WK_DEVNODE StartProblemDevnode;    /* the handle for which we set code 10 */
     PDEVICE_OBJECT Pdo;
     BOOLEAN OwnPdo;
     BOOLEAN Present;
@@ -1037,7 +1038,50 @@ static BOOLEAN undoAssembly(WK_NODE *node)
     return WvIoGetAttachedDevice(node->Pdo) == node->Pdo && !pdoDeleted(node);
 }
 
-static VOID startNode(WK_NODE *node)
+static VOID finishStart(WK_NODE *node, BOOLEAN started, BOOLEAN deferred)
+{
+    WK_DEVNODE devnode = node->Devnode;
+    WK_CONFIGRET result = WK_CR_INVALID_API;
+    unsigned long status, problem;
+
+    if (node->State == NODE_REMOVED || node->RemoveOwed) return;
+    if (!started) {
+        node->StartPending = FALSE;
+        node->State = NODE_FAILED;
+        if (!deferred) return;
+        if (devnode && WkTree->SetDevNodeProblem) {
+            BOOLEAN problemFree = WkTree->GetDevNodeStatus(&status, &problem, devnode, 0)
+                == WK_CR_SUCCESS && !(status & WK_DN_HAS_PROBLEM);
+            result = WkTree->SetDevNodeProblem(devnode, WK_CM_PROB_FAILED_START,
+                WK_CM_SET_DEVNODE_PROBLEM_NORMAL);
+            if (result == WK_CR_SUCCESS && problemFree) node->StartProblemDevnode = devnode;
+        }
+        if (result == WK_CR_INVALID_API)
+            plog("%s: deferred start failed, CONFIGMG problem reporting unavailable", node->DeviceId);
+        else if (result != WK_CR_SUCCESS)
+            plog("%s: deferred start failed, Set_DevNode_Problem returned %08lx", node->DeviceId, result);
+        return;
+    }
+
+    if (!devnode || node->StartProblemDevnode != devnode || !WkTree->SetDevNodeProblem) return;
+    result = WkTree->GetDevNodeStatus(&status, &problem, devnode, 0);
+    if (result != WK_CR_SUCCESS) {
+        plog("%s: restarted, Get_DevNode_Status returned %08lx", node->DeviceId, result);
+        return;
+    }
+    /* CONFIGMG may already have cleared or replaced the problem. */
+    if ((status & WK_DN_HAS_PROBLEM) && problem == WK_CM_PROB_FAILED_START) {
+        result = WkTree->SetDevNodeProblem(devnode, WK_CM_PROB_NONE,
+            WK_CM_SET_DEVNODE_PROBLEM_OVERRIDE);
+        if (result != WK_CR_SUCCESS) {
+            plog("%s: restarted, clearing start problem returned %08lx", node->DeviceId, result);
+            return;
+        }
+    }
+    node->StartProblemDevnode = 0;
+}
+
+static VOID startNode(WK_NODE *node, BOOLEAN deferred)
 {
     NTSTATUS status;
     ULONG raw, translated;
@@ -1049,23 +1093,23 @@ static VOID startNode(WK_NODE *node)
     }
     node->StartPending = FALSE;
     if (!node->Pdo && !createOwnPdo(node)) {
-        node->State = NODE_FAILED;
+        finishStart(node, FALSE, deferred);
         return;
     }
     readDescription(node);
     /* A restart reuses the stack, including its filters. */
     if (pdoDeleted(node)) {
-        node->State = NODE_FAILED;
+        finishStart(node, FALSE, deferred);
         return;
     }
     if (!node->Added) {
         if (!undoAssembly(node)) {
-            node->State = NODE_FAILED;
+            finishStart(node, FALSE, deferred);
             return;
         }
         if (!assembleStack(node)) {
             undoAssembly(node);
-            node->State = NODE_FAILED;
+            finishStart(node, FALSE, deferred);
             return;
         }
         node->Added = TRUE;
@@ -1097,7 +1141,7 @@ static VOID startNode(WK_NODE *node)
         if (!rawList || !translatedList) {
             WkPoolFree(rawList);
             WkPoolFree(translatedList);
-            node->State = NODE_FAILED;
+            finishStart(node, FALSE, deferred);
             return;
         }
         WkPnpBuildResources(&node->Config, node->Bus, FALSE, rawList, raw);
@@ -1130,10 +1174,11 @@ static VOID startNode(WK_NODE *node)
     if (NT_SUCCESS(status)) plog("%s: started stack number %lu", node->DeviceId, node->Number);
 #endif
     if (!NT_SUCCESS(status)) {
-        node->State = NODE_FAILED;
+        finishStart(node, FALSE, deferred);
         return;
     }
     node->State = NODE_STARTED;
+    finishStart(node, TRUE, deferred);
     if (node->NativeEnumAttempts) nativeWorkDue = TRUE;
     if (!node->Parent && node->PciKnown && node->OwnPdo) {
         WkPciRead(node->Bus, node->Device, node->Function, 4, &node->StartCommand, 2);
@@ -2066,10 +2111,10 @@ VOID WkPnpContain(VOID)
 
 static PVOID pnpThreadObject;          /* the PnP thread, for runSync's identity check */
 
-static NTSTATUS serveKind(UCHAR kind, WK_NODE *node, ULONG argument)
+static NTSTATUS serveKind(UCHAR kind, WK_NODE *node, ULONG argument, BOOLEAN deferred)
 {
     switch (kind) {
-    case REQUEST_START: startNode(node); return STATUS_SUCCESS;
+    case REQUEST_START: startNode(node, deferred); return STATUS_SUCCESS;
     case REQUEST_RELATIONS: relations(node); return STATUS_SUCCESS;
     case REQUEST_STOP: return stopNode(node);
     case REQUEST_REMOVE: return removeRequested(node);
@@ -2084,12 +2129,12 @@ static NTSTATUS serveKind(UCHAR kind, WK_NODE *node, ULONG argument)
 /* Each request marks the root of its node busy while it runs, an inline one
  * within another included, so that a shutdown leaves out what it may still
  * touch (record 0038, section 3.3). */
-static NTSTATUS serve(UCHAR kind, WK_NODE *node, ULONG argument)
+static NTSTATUS serve(UCHAR kind, WK_NODE *node, ULONG argument, BOOLEAN deferred)
 {
     WK_NODE *root = node ? rootOf(node) : NULL;
     NTSTATUS status;
     if (root) ++root->Busy;
-    status = serveKind(kind, node, argument);
+    status = serveKind(kind, node, argument, deferred);
     if (root) --root->Busy;
     return status;
 }
@@ -2135,7 +2180,7 @@ static VOID NTAPI pnpThread(PVOID context)
                     }
                     owed->RemoveOwed = FALSE;
                     owed->HeldRemove = irp;
-                    plog("%s: owed removal served, %08lx", owed->DeviceId, serve(REQUEST_REMOVE, owed, 0));
+                    plog("%s: owed removal served, %08lx", owed->DeviceId, serve(REQUEST_REMOVE, owed, 0, TRUE));
                     if (owed->HeldRemove) {          /* not used: the node had gone otherwise */
                         WvIoFreeIrp(owed->HeldRemove);
                         owed->HeldRemove = NULL;
@@ -2180,7 +2225,7 @@ static VOID NTAPI pnpThread(PVOID context)
         }
         serving = request->Sync;
         servingAny = TRUE;
-        status = serve(request->Kind, request->Node, request->Argument);
+        status = serve(request->Kind, request->Node, request->Argument, (BOOLEAN)(request->Sync == NULL));
         servingAny = FALSE;
         serving = NULL;
         if (request->Sync) {
@@ -2217,7 +2262,7 @@ static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
     ULONG token;
     if (shutdownBegun) return STATUS_CANCELLED;   /* record 0038, section 3.3 */
     if (nativePnp.State == NATIVE_RUNNING) return STATUS_DEVICE_BUSY;
-    if (pnpThreadObject && WkSchedCurrentThread() == pnpThreadObject) return serve(kind, node, argument);
+    if (pnpThreadObject && WkSchedCurrentThread() == pnpThreadObject) return serve(kind, node, argument, FALSE);
     if (WkSchedInPass()) {
         plog("%s: request %u refused inside a pass", node ? node->DeviceId : "-", kind);
         return STATUS_DEVICE_BUSY;
@@ -2287,8 +2332,7 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
     case WK_CONFIG_START:
         zero(&node->Config, sizeof(node->Config));
         if (!node->Parent) WkTree->GetAllocLogConf(&node->Config, devnode, WK_CM_GET_ALLOC_LOG_CONF_ALLOC);
-        queue(REQUEST_START, node);
-        return WK_CR_SUCCESS;
+        return queueWithResult(REQUEST_START, node, 0, NULL) ? WK_CR_SUCCESS : WK_CR_OUT_OF_MEMORY;
     case WK_CONFIG_TEST:
         /* The stack decides: a refused query vetoes CONFIGMG's stop or removal. */
         status = runSync(REQUEST_QUERY, node, subFunction == WK_CONFIG_TEST_CAN_REMOVE ? QUERY_REMOVE : QUERY_STOP);
@@ -2551,7 +2595,9 @@ VOID WkPnpInitComplete(VOID)
     filesReady = TRUE;
     plog("Init_Complete: %lu devnode(s) owned", nodeCount);
     for (node = nodes; node; node = node->Next)
-        if (node->StartPending) queue(REQUEST_START, node);
+        if (node->StartPending && node->State != NODE_REMOVED &&
+            !queueWithResult(REQUEST_START, node, 0, NULL))
+            finishStart(node, FALSE, TRUE);
 }
 
 /* System_Exit: the shutdown begun if CONFIG_SHUTDOWN did not, and waited

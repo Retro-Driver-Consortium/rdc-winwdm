@@ -473,6 +473,12 @@ VOID WkPlatSemaphoreSignal(ULONG semaphore) { WkVmmSignalSemaphoreNoSwitch(semap
 /* ------------------------------------------ the file worker (0008, 3.2) */
 
 #define DDB_SERVICE_TABLE_SIZE 0x34    /* VxD_Desc_Block's DDB_Service_Table_Size */
+
+BOOLEAN WkVxdHasService(PCSTR paddedName, ULONG index)
+{
+    PUCHAR ddb = (PUCHAR)(ULONG_PTR)ddbOf(paddedName);
+    return ddb && *(PULONG)(ddb + DDB_SERVICE_TABLE_SIZE) > index;
+}
 #define VWIN32_CREATE_RING0_THREAD 0x13 /* _VWIN32_CreateRing0Thread's index (VWIN32.H) */
 
 static volatile ULONG fileSemaphore;
@@ -495,9 +501,7 @@ VOID WK_CDECL WkPlatFileWorkerLoop(VOID)
  * nothing of VWIN32's is called there (record 0021, section 3.1). */
 BOOLEAN WkPlatFileWorkerOffered(VOID)
 {
-    char name[8] = { 'V', 'W', 'I', 'N', '3', '2', ' ', ' ' };
-    PUCHAR ddb = (PUCHAR)(ULONG_PTR)ddbOf(name);
-    if (!ddb || *(PULONG)(ddb + DDB_SERVICE_TABLE_SIZE) <= VWIN32_CREATE_RING0_THREAD) {
+    if (!WkVxdHasService("VWIN32  ", VWIN32_CREATE_RING0_THREAD)) {
         WkPlatDebug("WINWDM: VWIN32 has no _VWIN32_CreateRing0Thread\r\n");
         return FALSE;
     }

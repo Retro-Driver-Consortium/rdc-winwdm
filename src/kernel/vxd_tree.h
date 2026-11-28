@@ -43,6 +43,8 @@ typedef struct WK_TREE {
     /* Native CONFIGMG devloader dispatch (record 0004, section 3.11). */
     unsigned long (WK_CDECL *GetVersion)(VOID);
     WK_CONFIGRET (WK_CDECL *GetDriverRef)(WK_DEVNODE devnode, unsigned long *refData, unsigned long flags);
+    /* Report a deferred start failure (record 0057). */
+    WK_CONFIGRET (WK_CDECL *SetDevNodeProblem)(WK_DEVNODE devnode, unsigned long problem, unsigned long flags);
 } WK_TREE;
 
 /* CONFIGMG's, the tree of Windows 95 (vxd_cm95.c). */

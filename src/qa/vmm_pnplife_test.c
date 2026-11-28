@@ -63,7 +63,7 @@ typedef struct {
     char NdisAddress[40];               /* WkNdisAddress as written, and its branch */
     unsigned long NdisFlags;
     int NdisWrites;
-    unsigned long Status;
+    unsigned long Status, Problem;
     const char *DevLoader[2];
     unsigned long DevLoaderType[2], DeviceVxDsType[2];
     int PremarkRegistry, LoaderReadFails, DeviceVxDsReadFails, StatusReadFails;
@@ -73,6 +73,9 @@ typedef struct {
 
 static DEVNODE_ *dn(WK_DEVNODE handle);
 static unsigned long cmVersion = 0x0400;
+static ULONG cmServiceCount = 0x5B;
+static unsigned problemCalls;
+static WK_CONFIGRET problemResult;
 static unsigned bindingOpens, bindingCloses;
 
 unsigned long WkCmGetVersion(VOID) { return cmVersion; }
@@ -696,9 +699,29 @@ WK_CONFIGRET WkCmGetDevNodeStatus(unsigned long *status, unsigned long *problem,
     (void)flags;
     if (dn(devnode)->StatusReadFails) return WK_CR_FAILURE;
     *status = dn(devnode)->Status;
-    *problem = 0;
+    *problem = dn(devnode)->Problem;
     return WK_CR_SUCCESS;
 }
+BOOLEAN WkVxdHasService(PCSTR paddedName, ULONG index)
+{
+    CHECK(!memcmp(paddedName, "CONFIGMG", 8) && index == 0x7A);
+    return cmServiceCount > index;
+}
+
+WK_CONFIGRET WkCmSetDevNodeProblem(WK_DEVNODE devnode, unsigned long problem, unsigned long flags)
+{
+    DEVNODE_ *d = dn(devnode);
+    CHECK(d && !d->Removed && ((problem == 10 && flags == 0) || (problem == 0 && flags == 1)));
+    ++problemCalls;
+    if (problemResult) return problemResult;
+    if (d && (!d->Problem || flags == 1)) {
+        d->Problem = problem;
+        if (problem) d->Status |= WK_DN_HAS_PROBLEM;
+        else d->Status &= ~WK_DN_HAS_PROBLEM;
+    }
+    return WK_CR_SUCCESS;
+}
+
 WK_CONFIGRET WkCmGetDriverRef(WK_DEVNODE devnode, unsigned long *refData, unsigned long flags)
 {
     DEVNODE_ *d = dn(devnode);
@@ -3034,6 +3057,90 @@ static void devloaderWin95(void)
     CHECK(d->Registrations == 2 && d->DriverRefReads == 0 && bindingOpens == 0);
 }
 
+static void startQueueFailures(void)
+{
+    WK_DEVNODE node = newDevnode("MODEL\\STARTPROB\\QUEUE", 0);
+    cmServiceCount = 0x7C;
+    CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    poolFailAt = 1;
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_OUT_OF_MEMORY);
+    CHECK(problemCalls == 0);
+
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(problemCalls == 0 && entries == 0);
+    poolFailAt = 1;
+    WkPnpInitComplete();
+    drain();
+    CHECK(problemCalls == 1 && dn(node)->Problem == 10 && entries == 0);
+    WkPnpInitComplete();
+    drain();
+    CHECK(problemCalls == 1 && entries == 0);
+}
+
+static void deferredStartProblems(void)
+{
+    static const char missing[] = "missing.sys\0";
+    static const char filter[] = "afilter.sys\0";
+    WK_DEVNODE node = filterNode("MODEL\\STARTPROB\\ASSEMBLY");
+    WK_DEVNODE other = filterNode("MODEL\\STARTPROB\\IRP");
+    unsigned long status, problem;
+    cmServiceCount = 0x7C;
+    filterValues[0] = missing;
+    filterBytes[0] = sizeof(missing);
+
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    CHECK(problemCalls == 0);
+    drain();
+    CHECK(problemCalls == 1 && dn(node)->Problem == 10 && !dn(other)->Problem);
+
+    filterValues[0] = filter;
+    filterBytes[0] = sizeof(filter);
+    failFilterStart = 1;
+    CHECK(config_(other, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(problemCalls == 2 && filterStarts == 1);
+    CHECK(WkCmGetDevNodeStatus(&status, &problem, other, 0) == WK_CR_SUCCESS);
+    CHECK((status & WK_DN_HAS_PROBLEM) && problem == 10);
+
+    failFilterStart = 0;
+    CHECK(config_(other, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(problemCalls == 3 && filterStarts == 2);
+    CHECK(WkCmGetDevNodeStatus(&status, &problem, other, 0) == WK_CR_SUCCESS);
+    CHECK(!(status & WK_DN_HAS_PROBLEM) && problem == 0);
+    CHECK(dn(node)->Problem == 10 && (dn(node)->Status & WK_DN_HAS_PROBLEM));
+
+    /* The native manager may replace a problem between attempts. */
+    dn(node)->Problem = 2;
+    filterPdo = NULL;
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(problemCalls == 3 && filterStarts == 3);
+    CHECK(WkCmGetDevNodeStatus(&status, &problem, node, 0) == WK_CR_SUCCESS);
+    CHECK((status & WK_DN_HAS_PROBLEM) && problem == 2);
+}
+
+static void deferredStartProblemFallback(void)
+{
+    static const char missing[] = "missing.sys\0";
+    WK_DEVNODE node = filterNode("MODEL\\STARTPROB\\FALLBACK");
+    filterValues[0] = missing;
+    filterBytes[0] = sizeof(missing);
+    cmServiceCount = 0x6D;
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(problemCalls == 0 && !dn(node)->Problem);
+    CHECK(strstr(debugText, "deferred start failed, CONFIGMG problem reporting unavailable"));
+
+    cmServiceCount = 0x7D;
+    problemResult = WK_CR_FAILURE;
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(problemCalls == 1 && !dn(node)->Problem);
+    CHECK(strstr(debugText, "deferred start failed, Set_DevNode_Problem returned 00000013"));
+}
+
 int main(void)
 {
     WK_DEVNODE a, b, childA, childB;
@@ -3053,6 +3160,7 @@ int main(void)
 
     inChild(devloaderPremark, "resident devloader premark and ownership");
     inChild(devloaderWin95, "Windows 95 devloader dispatch");
+    inChild(startQueueFailures, "with start request allocation failures");
 
     /* PNP_NEW_DEVNODE, CONFIG_START before Init_Complete: the start waits
      * for the file system; at Init_Complete the image is loaded once. */
@@ -3073,6 +3181,8 @@ int main(void)
     CHECK(pdoName("\\Device\\WinWdmPdo001", &resolved) && resolved == ra->Lower);
 
     inChild(deviceFilters, "with device and class filters");
+    inChild(deferredStartProblems, "with CONFIGMG reporting deferred start problems");
+    inChild(deferredStartProblemFallback, "with missing or refusing CONFIGMG problem service");
     inChild(deviceFilterCases, "with filter lists of each type, no class key and failing filters");
 
     /* Relations: the root's child gets a devnode through the enumerator,

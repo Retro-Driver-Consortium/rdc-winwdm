@@ -1,7 +1,7 @@
 ; Stage 2 of the VMM backend (design record 0004): the Windows 95
 ; platform's thunks to the VMM and its VxDs. Service numbers are those of
 ; the Windows 98 SE DDK's tables with only WIN40SERVICES defined (CONFIGMG's
-; within version 4.0), each named beside its call.
+; within version 4.0 except the guarded problem setter, record 0057).
 ;
 ; The cdecl services are reached by a call of their own (VXDCALL,
 ; vxd_seh.inc), which copies the C caller's arguments below the switch of FS
@@ -104,6 +104,7 @@ VXDCALL _WkCmReadRegistryValue, 0033003Eh, 7  ; _CONFIGMG_Read_Registry_Value
 VXDCALL _WkCmWriteRegistryValue, 0033003Fh, 7  ; _CONFIGMG_Write_Registry_Value
 VXDCALL _WkCmGetDriverRef, 00330048h, 3     ; _CONFIGMG_Get_Device_Driver_Private_DWord
 VXDCALL _WkCmCallAtAppyTime, 0033004Eh, 3  ; _CONFIGMG_Call_At_Appy_Time
+VXDCALL _WkCmSetDevNodeProblem, 0033007Ah, 3 ; _CONFIGMG_Set_DevNode_Problem (guarded in vxd_cm95.c)
 
 ; ---------------------------------------------- VMM, register interfaces
 global _WkVmmPageAllocate, _WkVmmSystemTime, _WkVmmScheduleEvent, _WkVmmCancelEvent
