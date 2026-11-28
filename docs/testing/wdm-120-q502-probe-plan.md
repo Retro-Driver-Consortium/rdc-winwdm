@@ -1,0 +1,47 @@
+# WDM 1.20 supplement: question 502 guest probe plan
+
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+Task 1.5-R, design record 0041, section 4.2. The preceding
+[XP driver readings](wdm-120-xp-drivers.md) established that the six
+imports remained held with WKW120 active. These probes are prepared for
+Windows 98 First Edition, Second Edition and Millennium Edition. Guest
+results are pending.
+
+The scratch rig reuses the xp98 base images, XPDATA.SYS and the
+Kernel32_Initialized VXDLDR probe route. It reuses the silent, preselected
+WDM 1.20 setup from the 1.5-R rig. Each case starts on a separate copy
+of the base and takes a clean restart after setup. The loader maps
+XPDATA.SYS and calls it to confirm that the registered
+MmHighestUserAddress import reads 0x7FFFFFFF. It looks up the selected
+routine directly in the active WKW120.SYS PE export table. The probe
+checks that this instance of the library published the same data cell
+value and that its public routine lookup still withholds the selected
+name. The loader and probe leave the registration flags in force.
+The tests run at PASSIVE_LEVEL except the device queue calls, which
+run at DISPATCH_LEVEL.
+
+| Case | Required observations |
+|---|---|
+| KeReadStateEvent | Native initialization, set and reset give the supplement reads 0, 1 and 0. Native set and reset report the prior states 0 and 1. |
+| KeRemoveByKeyDeviceQueueIfBusy | The first call on an idle native queue returns NULL and leaves it idle. Native insertion makes it busy and queues keys out of order. Supplemental removal selects the first key at or above the request, wraps to the smallest key, and clears each removed entry's Inserted flag. Removing from the busy empty queue clears Busy. A repeat returns NULL with Busy clear. |
+| IoReuseIrp | A one-slot native allocation and a four-slot quota-charged allocation retain their original AllocationFlags, size and stack count. Reuse resets the current stack location, clears the populated slot, status information and cancel flag, and applies the requested status. Both calls are followed by native IoFreeIrp. |
+| IoCreateNotificationEvent | The first named open is signaled. The probe resets it and reopens the same name. The two handles refer to the same event, and after closing the first handle a zero-time wait through the remaining object times out. Setting the event then allows two consecutive successful waits. |
+| IoCreateSynchronizationEvent | The named reopen follows the same sequence. After setting the event, the first zero-time wait consumes the signal and the second times out. |
+| ZwDeleteValueKey | A fresh test key has two deletion targets and a control DWORD. The probe calls native RtlDeleteRegistryValue with RTL_REGISTRY_HANDLE and verifies deletion through the open handle. It calls the WKW120 wrapper on the second value and verifies its removal and preservation of the control. It deletes and closes the fixture key. |
+
+The driver source is src/qa/wkw120_q502.c. The scratch rig builds one
+driver per case with MSVC 6.0 and the Windows 2000 DDK declarations
+(ntddk.h, documented structures and calling conventions). Every probe
+import was checked against the three native export catalogs in
+scripts/imports/systems. The loader uses the same VXDLDR service ABI as
+the production WKW120 VxD, as documented in the
+[supplement VxD record](wdm-120-supplement-vxd.md).
+
+A reading requires an ordered debug transcript with successful public
+and private registration controls, the routine's behavior result and
+the loader's completion line. The queue legs retain the debug, serial
+and emulator logs in each run folder. Separate jobs preserve the
+other cases when a guest stalls or a probe fails. The jobs prepared in
+RERUN46 are unsubmitted. Question 502 and the separate remove-lock
+checks remain open.
