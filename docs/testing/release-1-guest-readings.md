@@ -149,6 +149,14 @@ filter build (`rel1r-3.3r-osr2-uhci-ftdi-r5`) faulted after
 build (`rel1r-3.3r-rtm-uhci-ftdi-r5`) stopped before USB
 enumeration when it could not open the controller's setup class.
 
+Diagnostic runs, not readings: the legs `rel1r-3.3r-osr2-uhci-ftdi-r8`
+and `rel1r-3.3r-rtm-uhci-ftdi-r8` ran a diagnostic `WINWDM.386` (SHA-256
+`66d7cbfac8b5538450739a575959da9ed134a159157adb7266c151060d39411b`) that
+logs a wait list holding no wait block. Both legs passed. Each logged the
+line once, right after `AddDevice`: an object whose header words were 0, 1,
+0 and 0 and whose entry was address 0. The change that followed (record
+0052) has not been run in a guest.
+
 ## 4.1-R - NT 3.50 audio removal
 
 The NT 3.50 USB audio job `rel1r-4.1r-nt35-uhci-r3` passed

@@ -134,6 +134,7 @@ Note on the fault-stack dump (task 3.3-R, record 0007 step 7). The fatal
 line is followed by up to sixteen words of the stack
 (`WkSehFaultStackWords`, `WINWDM: fault stack +offset value`), read only
 within the page at ESP and below the stack's known base. `vmm_seh_test`
-holds six checks of the bound (page end, base 0, base at or below ESP, the
-sixteen-word cap). This is host-tested only; no guest has read the dump
+holds six checks of the bound (the sixteen-word cap with no known
+base, the page end, a base above ESP that limits the count, a base at ESP,
+a base below ESP). This is host-tested only; no guest has read the dump
 since it was added.

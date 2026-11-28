@@ -398,6 +398,22 @@ static VOID zeroedWaiter(PVOID ctx)
     zeroedStatus = WvKeWaitForSingleObject(&zeroed, Executive, KernelMode, FALSE, NULL);
 }
 
+static KEVENT zeroedGood;
+static NTSTATUS zeroedMultiStatus;
+static ULONG zeroedMultiCount;
+static KEVENT zeroedMany[5];
+static VOID zeroedMultiWaiter(PVOID ctx)
+{
+    PVOID objects[5];
+    ULONG i;
+    (void)ctx;
+    objects[0] = &zeroedGood;
+    for (i = 1; i < 5; ++i) objects[i] = &zeroedMany[i];
+    objects[1] = &zeroed;
+    zeroedMultiStatus = CALL(WAIT_MULTIPLE, "KeWaitForMultipleObjects")(zeroedMultiCount, objects, WaitAny, Executive,
+        KernelMode, FALSE, NULL, NULL);
+}
+
 static int terminated;
 static VOID ender(PVOID ctx)
 {
@@ -782,6 +798,29 @@ int main(void)
         WkSchedPass();
         CHECK(zeroedStatus == STATUS_INVALID_PARAMETER);
         CHECK(zeroed.Header.WaitListHead.Flink == &foreign[0] && zeroed.Header.WaitListHead.Blink == &foreign[0]);
+        /* A wait on a good and an unusable object: refused, the good list as it was. */
+        memset(&zeroed, 0, sizeof(zeroed));
+        zeroed.Header.WaitListHead.Blink = &zeroed.Header.WaitListHead;
+        WvKeInitializeEvent(&zeroedGood, NotificationEvent, FALSE);
+        zeroedMultiStatus = STATUS_PENDING;
+        zeroedMultiCount = 2;
+        WkSchedCreateThread(zeroedMultiWaiter, NULL, NULL);
+        WkSchedPass();
+        CHECK(zeroedMultiStatus == STATUS_INVALID_PARAMETER);
+        CHECK(zeroedGood.Header.WaitListHead.Flink == &zeroedGood.Header.WaitListHead);
+        /* The same on five objects: the pooled wait blocks are given back. */
+        {
+            ULONG i;
+            long before = blocksOut;
+            for (i = 0; i < 5; ++i) WvKeInitializeEvent(&zeroedMany[i], NotificationEvent, FALSE);
+            zeroedMultiStatus = STATUS_PENDING;
+            zeroedMultiCount = 5;
+            WkSchedCreateThread(zeroedMultiWaiter, NULL, NULL);
+            WkSchedPass();
+            CHECK(zeroedMultiStatus == STATUS_INVALID_PARAMETER);
+            CHECK(blocksOut == before);
+            for (i = 0; i < 5; ++i) CHECK(i == 1 || zeroedMany[i].Header.WaitListHead.Flink == &zeroedMany[i].Header.WaitListHead);
+        }
         /* A queued waiter, then the head loses Blink: the set wakes nobody. */
         memset(&zeroed, 0, sizeof(zeroed));
         zeroedStatus = STATUS_PENDING;
