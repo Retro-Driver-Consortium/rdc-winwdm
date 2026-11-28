@@ -47,7 +47,14 @@ The step that holds the Open Watcom programs to their import lists follows on th
 python scripts/check-imports.py src/build/W16CHECK.EXE src/build/WIN3/SETUP.EXE src/build/WIN3/INFO.EXE src/build/WIN3/UNINST.EXE src/build/HOSTCTL.EXE src/build/KITCHK.EXE src/build/WAVETEST.EXE src/build/WDMWAVE.DLL src/build/NT3/SETUP.EXE src/build/NT3/INFO.EXE src/build/NT3/UNINST.EXE src/build/NT3/NTSVC.EXE
 ```
 
-Every line must read `ok` and the last `0 failed`; a program over its list in `scripts/imports` stops the build (`scripts/imports/README.md` says how a list is drafted and when a row may be added). `make check` on the Linux host then reads the NE and LE images in the copied `src/build` again (`check-imports`), which needs no Open Watcom there.
+The audit defaults to the plain `w32` build. After `build_gui.py --ndis` or
+`--qa-ndis-cycle`, repeat the command with `--nt3-variant ndis` before the
+image paths. For the cycle, also name the four executables in
+`src/build/FAIL`. After `build_gui.py --nt3-only --ndis --wpa`, repeat
+with `--nt3-variant wpa`. `make imports-package` selects that variant
+for its own build.
+
+Every line must read `ok` and the last `0 failed`; an unexpected import or a missing listed import stops the audit (`scripts/imports/README.md` says how a list is drafted and when a row may be added). `make check` on the Linux host then reads the NE and LE images in the copied `src/build` again (`check-imports`), which needs no Open Watcom there.
 
 Then, on Linux, install GNU Make 4.3 or later, a host C compiler, Python 3, the i686 MinGW-w64 GCC (for one compile-only check of the NDIS layouts), NASM, Open Watcom v2 for Linux, ANSI NSIS 3.11 and mtools. Add the tool binaries to PATH. Set `WATCOM` to the Open Watcom installation root. Pillow is needed only to redraw the included artwork.
 

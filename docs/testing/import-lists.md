@@ -166,3 +166,25 @@ The NT 3.1 CD copy used for the reported failure was also read directly. Its nam
 `ndis_package.py selftest` passed, including eight new altered copies that inject each forbidden NDIS lock name into each of `wkn31mac.c` and `wkntrnt.c`; each was rejected. The existing 66 altered copies also remained rejected. Native builds of `wkntr_test` and `wkndis_test` could not complete because their POSIX APIs are unavailable, and `wkn95_test` failed on the native host's pointer/long width differences; none was changed to accommodate that host. The WSL run of these targets, the whole MSVC build, the linked image's imports and a new NT 3.1 guest load remain outstanding.
 
 `python scripts/check-text.py`: passed, 1292 files, ASCII with CRLF; `python scripts/check-lists.py`: passed, 41 ticked tasks and every task number once; `git diff --check`: passed.
+
+## 10. NT 3.x wizard build variants
+
+Single host readings for design record 0060. MSVC 6.0 built the kernel
+images, and Open Watcom 2 on Windows built the plain wizards through
+`build_msvc.py w32`. The NDIS, WPA and cycle builds used
+`build_gui.py --nt3-only` with `--ndis`, `--ndis --wpa` and
+`--qa-ndis-cycle`, respectively. The Watcom audit in the build guide
+passed 12 images each for plain, NDIS and WPA, and 16 for the NDIS cycle
+including its four copies in `FAIL`.
+
+The counts for Setup, Info, Uninstall and NTSVC were 99, 81, 97 and 28
+for plain and NDIS, and 103, 82, 102 and 28 for WPA. Checking the three
+plain wizards against the WPA lists failed on missing imports.
+Checking the three WPA wizards against the plain lists failed on
+unexpected imports. The checker also rejected an absent WPA list
+when the plain list was present, and rejected an invalid variant.
+All 95 reader self-test cases passed. On Linux, make imports-package
+built the WPA package with Open Watcom 2 and audited 21 images, with
+zero failures. The documented info-probe build had 83 imports. Its
+separate QAINFO list had stale rows for GetWindowRect, IsWindowVisible
+and SendMessageA, which the build did not import. No guest was run.
