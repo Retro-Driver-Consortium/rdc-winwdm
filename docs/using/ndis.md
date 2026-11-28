@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-The wording is a draft for the maintainers. What the optional NDIS layer installs, how a network adapter of it is added to the system's network settings, the values its drivers read, and how it is removed. The design is design records 0030 and 0031; this page says what to do.
+Wording approval is recorded in roadmap question 566. What the optional NDIS layer installs, how a network adapter of it is added to the system's network settings, the values its drivers read, and how it is removed. The design is design records 0030 and 0031; this page says what to do.
 
 The NDIS layer lets an NDIS 5 network driver run beside the system's own NDIS: `WKNDIS.SYS` hosts the NDIS 5 driver, and a translator presents each adapter it drives to the system as an ordinary network adapter, which the system's protocols, TCP/IP among them, bind to as to any other. The NDIS 5 driver itself, for example a USB network adapter's, is not part of WINWDM: it is installed with the USB stack that drives the adapter (on NT, through the driver host `WDMHOST.SYS`; see `HOSTCTL.EXE` in `README.md`).
 
@@ -142,7 +142,7 @@ the descriptor strides differ.
 
 Remove the WINWDM network adapters in the network settings first (NT: Control Panel, Network, the adapter, Remove; Windows 95: Device Manager or the Network control panel), then remove the kit. Removing the kit deletes the files Setup put in place, `WKNDIS.SYS` in `System32\Drivers` on NT included, but not what the network settings installed from the `NDIS` folder. An NT adapter left in the network settings after the kit is removed does not start, after waiting `WaitSeconds` at each start of the system.
 
-## WPA supplicant (draft wording)
+## WPA supplicant (wording approval in roadmap question 566)
 
 On Windows 95 and NT 4.0, a kit built with the supplicant offers
 "WPA and WPA2 for Wi-Fi (optional)" below the NDIS box. It starts unticked

@@ -4,6 +4,8 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 Roadmap task 0.8. For each system WINWDM targets: what is read on it, on what, and what is already recorded. A plan is not a result: the "Recorded in" column names the record that holds a reading, and "to read" means none is recorded in this repository yet. The release scope is the maintainers' (`docs/roadmap.md`, "Decided"): the NT 3.1 to 4.0 and Windows 95 rows are in the first release; the Windows 3.0 and 3.1x rows are release 2 (maintainers: "Out, release 2 (Recommended)", host rows of Phase 2). The wording of this plan is a draft.
 
+Roadmap question 566 records approval of the plan's wording.
+
 ## 1. What every reading is
 
 Every guest reading so far is on QEMU (`AGENTS.md`, "How work is done": a reading on an emulator is called that; a single reading is called single). No reading on a real machine is recorded here, and none is required: emulator readings may close a hardware exit when the task line says so (question 44). The guests are overlays on read-only base images; a base is never written.

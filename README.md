@@ -71,7 +71,7 @@ On Windows 95 and Windows NT 3.1 to 4.0, WKNDIS.SYS hosts NDIS 5 miniports besid
 
 ## Installation
 
-The installer summary and the NT 4.0 Program Manager installation and removal wording are drafts for the maintainers.
+Approval of the inventoried installer summary and NT 4.0 Program Manager installation and removal wording is recorded in roadmap question 566.
 
 There is no installation disk. The kit comes from a release archive or from a build, never from the source tree: installers and SDK archives are in a release archive's `bin/`, or in the `bin/` a build stages, and the source tree holds none. Copy the folder for the Windows guest, with everything in it, to the guest by any means, and run its installer there. What each release held is recorded in [releases](releases/).
 

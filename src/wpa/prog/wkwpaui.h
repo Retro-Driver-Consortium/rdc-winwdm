@@ -1,8 +1,8 @@
 /* wkwpaui.h - what WKWPASVC.EXE and WKWPA.EXE share that needs no window
  * and no system call: the checks of a key, the text commands the window
  * sends to the supplicant (record 0036, sections 3.6 to 3.8) and the parsing
- * of the replies, the wording of the window (every string a draft for the
- * maintainers, AGENTS.md), the allow-list of commands the service forwards,
+ * of the replies, the wording of the window (wording approval in
+ * roadmap question 566), the allow-list of commands the service forwards,
  * and the ring of events the service keeps for the window.
  *
  * Plain C, no windows.h, so that the programs and the build host's test
@@ -184,7 +184,7 @@ typedef struct WkUiStatus {
  * empty) gives state UNKNOWN. */
 void WkUiParseStatus(const char *reply, WkUiStatus *status);
 
-/* ---- wording (drafts) -------------------------------------------------------- */
+/* ---- wording -------------------------------------------------------- */
 
 const char *WkUiSecurityName(int security);
 /* "WPA2-Personal", "WPA-Personal", "WEP", "Open", "WPA3 (cannot be joined with this adapter)",

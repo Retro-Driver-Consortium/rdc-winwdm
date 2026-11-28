@@ -2,7 +2,7 @@
 ; (design record 0036, section 5; docs/testing/wpa-test-miniport.md), on QEMU's
 ; usb-net (0525:A4A2), for Windows 98 Second Edition, ME and 2000, whose own
 ; NDIS loads it. Its Windows 95 form, hosted by WKNDIS.SYS, is wkwltest95.inf.
-; A test build only, never part of a release. Its strings are drafts.
+; A test build only, never part of a release. Wording approval: roadmap question 566.
 ;
 ; Copyright (c) 2026 Retro Driver Consortium.
 ; SPDX-License-Identifier: GPL-2.0-or-later

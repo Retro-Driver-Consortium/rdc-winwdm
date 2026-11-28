@@ -4,8 +4,8 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 Design record 0036, sections 3.6, 3.8 and 3.13: the desktop component and
 standalone setup for Windows 95 and NT 4.0. Host-only, not read in a
-guest. R10 of that record still owes the guest reading. All new installer
-and user-guide wording is a draft.
+guest. R10 of that record still owes the guest reading. Approval of the inventoried installer and user-guide wording is recorded
+in roadmap question 566.
 
 ## What changed
 

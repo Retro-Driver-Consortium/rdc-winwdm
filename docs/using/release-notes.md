@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-The release notes of WINWDM, the first release from this repository. Their wording is a draft until the maintainers approve it (`AGENTS.md`: user-visible texts are the maintainers' wording). The notes describe the package. Test records are in `docs/testing/`.
+The release notes of WINWDM, the first release from this repository. Wording approval is recorded in roadmap question 566. The notes describe the package. Test records are in `docs/testing/`.
 
 ## What this is
 
