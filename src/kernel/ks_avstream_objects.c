@@ -668,7 +668,8 @@ NTSTATUS NTAPI KsInitializeDriver(PDRIVER_OBJECT driver, PUNICODE_STRING path,
     (void)path;
     if (!driver || !driver->DriverExtension) return STATUS_INVALID_PARAMETER;
     if (!descriptor) descriptor = &defaultDevice;
-    if (descriptor->Version != KSDEVICE_DESCRIPTOR_VERSION ||
+    /* XP DDK ks.h allows version zero for dispatch tables without QueryInterface. */
+    if ((descriptor->Version != 0 && descriptor->Version != KSDEVICE_DESCRIPTOR_VERSION) ||
         !WkAvsArray(descriptor->FilterDescriptors, descriptor->FilterDescriptorsCount,
                     sizeof(PVOID), sizeof(PVOID))) return STATUS_INVALID_PARAMETER;
     status = AvsAllocateDriver(driver, (PVOID)KsInitializeDriver, sizeof(*extension), (PVOID *)&extension);

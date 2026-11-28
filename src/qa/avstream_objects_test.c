@@ -440,6 +440,20 @@ static VOID end(VOID)
     K_Shutdown();
 }
 
+static VOID legacyDeviceDescriptor(VOID)
+{
+    const KSDEVICE_DESCRIPTOR descriptor = { &deviceDispatch, 0, NULL, 0 };
+    unsigned previousPostStarts = postStarts;
+
+    beginWithDescriptor(&descriptor);
+    assert(driver->DriverExtension->AddDevice(driver, pdo) == STATUS_SUCCESS);
+    fdo = pdo->AttachedDevice;
+    assert(fdo && device && device->Descriptor == &descriptor && !KsGetFirstChild(device));
+    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    assert(device->Started && postStarts == previousPostStarts + 1 && !K_InterfacesOn());
+    end();
+}
+
 static VOID setupFilter(PFILE_OBJECT file, PCWSTR name)
 {
     memset(file, 0, sizeof(*file));
@@ -2528,6 +2542,7 @@ static VOID usbLifetime(BOOLEAN surprise)
 
 int main(void)
 {
+    legacyDeviceDescriptor();
     faults();
     lifecycle();
     controls();

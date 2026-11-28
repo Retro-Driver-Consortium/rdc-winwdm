@@ -4,7 +4,8 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 Task 5.5-R, [design record 0050, sections 5 and 7](../design/0050-avstream.md),
 covers these two single QEMU readings on NT 4.0 and NT 3.51. The rig is
-prepared for `avs-55-nt40-1` and `avs-55-nt351-1`. Guest results are pending.
+used for `avs-55-nt40-1` and `avs-55-nt351-1`. The first NT 4.0 reading
+failed. The NT 3.51 and NT 4.0 retry results are pending.
 
 ## Inputs and setup
 
@@ -39,6 +40,33 @@ uses the next port. The jobs use the local machine because the matching
 bases, prior rig and test input are available there and this run uses no
 remote staging. `--prepare` creates and checks the floppy inputs without
 booting a guest.
+
+## First NT 4.0 reading
+
+`avs-55-nt40-1` ended with exit 1. The guest debug console logged
+`host: usbvideo DriverEntry -> c000000d` and then
+`host: WINUSB client interface version 4, register -> 0`. The host log
+in `nt/floppy/USB.TXT` reported `host: NT 4.00, 0 hosted device(s)`
+after matching USB device `046d:094c` to `usbvideo`. `CAPTURE.TXT` gave
+`FAIL open WDMHOST Interfaces key` and `AVSTEST: FAIL 0 of 8 frames`.
+The simulator recorded `"event": "configuration", "simulated": true, "value": 1`
+and disconnected with `"frames": 0` and `"streams": 0`. `result.json`
+recorded `"bridge_observations": []` and `"v4_iso_refusals": []`.
+
+The inventory's XP SP3 image has preferred base `0x10000`. Run
+`objdump -d usbvideo.sys --start-address=0x2af86 --stop-address=0x2afdf`
+and `objdump -p usbvideo.sys` against that tester input. The entry
+routine returns the status from the `KsInitializeDriver` import at
+`0x2966c`, passing the descriptor at `0x2988c`. Run
+`objdump -s usbvideo.sys --start-address=0x2988c --stop-address=0x2989c`
+to read its fields. At offset 12 the descriptor version is zero, and
+it specifies zero static filter descriptors. `KsInitializeDriver`
+accepted only version `0x100`, so it rejected the class initialization
+with `STATUS_INVALID_PARAMETER` before the bridge could submit camera
+URBs. The XP DDK `inc/crt/ks.h` documents version zero. The fix accepts
+it, and the host fixture exercises AddDevice, Start and removal with a
+version-zero descriptor and no static factories. `avs-55-nt40-2`
+reuses the same simulated camera and WINUSB client v4 inputs.
 
 ## Evidence in each run folder
 
