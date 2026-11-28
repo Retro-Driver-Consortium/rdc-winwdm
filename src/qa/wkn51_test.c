@@ -336,7 +336,12 @@ static VOID supplementCases(void)
     PVOID pool, p, q; WK51_CHARS c = sample(); unsigned char bytes[16], target[16]; unsigned done, length, total; PVOID va; PMDL first;
     MDL source = { NULL, sizeof(bytes), bytes }, dest = { NULL, sizeof(target), target };
     WKN_PACKET sp, dp; WCHAR name[] = { 'S','y','s','t','e','m','O','n','l','y' }; UNICODE_STRING u = { sizeof(name), sizeof(name), name };
+    WCHAR dmaName[] = { 'N','d','i','s','M','G','e','t','D','m','a','A','l','i','g','n','m','e','n','t' };
+    UNICODE_STRING dma = { sizeof(dmaName), sizeof(dmaName), dmaName };
+    ULONG (WK51_API *queryAlignment)(PVOID);
     puts("supplement_pool_cancel_packet_safe_copy_lookup_and_unload_order"); begin(&c);
+    queryAlignment = (ULONG (WK51_API *)(PVOID))routineAddress(&dma);
+    CHECK(queryAlignment && queryAlignment(&handles[0]) == 1);
     pool = createPool(32, 0, 1, NULL); CHECK(pool); p = allocateBlock(pool); CHECK(p); freeBlock(p); q = allocateBlock(pool); CHECK(q == p); freeBlock(q); destroyPool(pool); CHECK(!pools);
     CHECK(!createPool(1, 0, 1, NULL)); CHECK(partialId() && version() == 0x50000 && alignment() == 64);
     memset(&sp, 0, sizeof(sp)); memset(&dp, 0, sizeof(dp)); sp.Private.Head = &source; dp.Private.Head = &dest;

@@ -14,6 +14,7 @@
 #define __stdcall
 #endif
 #define VOID void
+#define HalGetDmaAlignmentRequirement() 1L
 typedef void *PVOID;
 typedef unsigned char UCHAR, *PUCHAR, BOOLEAN, *PBOOLEAN, KIRQL;
 typedef unsigned short USHORT, WCHAR, *PWSTR;

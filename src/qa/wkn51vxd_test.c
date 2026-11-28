@@ -12,9 +12,10 @@
 static unsigned checks, failures;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
 
-static long detectors[WKN51_SAFE_QUERY + 1];
+static long detectors[WKN51_DETECTOR_COUNT + 1];
 static unsigned loads, libraries, released, initialized, added, published;
 static unsigned publishedCount;
+static unsigned skipIndex;
 static int missingExport, missingPublish, failFree, failLibraryFree, failLoad, failAdd, skipSecond;
 static char library[260];
 static char logText[2048];
@@ -66,7 +67,7 @@ long WK_CDECL WkW120PeldrLoadModule(unsigned long *module, const char *file, uns
     const char prefix[] = "C:\\WINDOWS\\SYSTEM\\WKN51\\WKD";
     ++loads;
     CHECK(!list && !strncmp(file, prefix, sizeof(prefix) - 1));
-    if (sscanf(file + sizeof(prefix) - 1, "%u", &n) != 1 || !n || n > WKN51_SAFE_QUERY) return -1;
+    if (sscanf(file + sizeof(prefix) - 1, "%u", &n) != 1 || !n || n > WKN51_DETECTOR_COUNT) return -1;
     if (!detectors[n]) *module = 10;
     return detectors[n];
 }
@@ -98,7 +99,7 @@ long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module
     CHECK(functions == names && names == WKN51_EXPORT_COUNT - (unsigned)skipSecond);
     CHECK(base == 1 && !list);
     for (i = 0; i < names; ++i) {
-        unsigned expect = i + (skipSecond && i >= 1);
+        unsigned expect = i + (skipSecond && i >= skipIndex);
         CHECK(expect < WKN51_EXPORT_COUNT && !strcmp(nameList[i], WkW120Entries[0].Names[expect].Name));
         CHECK(!i || strcmp(nameList[i - 1], nameList[i]) < 0);
         CHECK(ordinals[i] == i && addresses[i] == &address);
@@ -127,10 +128,11 @@ void WK_CDECL WkW120VxdDeviceInit(void);
 static void reset(void)
 {
     unsigned i;
-    for (i = 1; i <= WKN51_SAFE_QUERY; ++i) detectors[i] = -9;
+    for (i = 1; i <= WKN51_DETECTOR_COUNT; ++i) detectors[i] = -9;
     detectors[WKN51_NATIVE_NDIS] = 0;
     loads = libraries = released = initialized = added = published = publishedCount = 0;
     skipSecond = missingExport = missingPublish = failFree = failLibraryFree = failLoad = failAdd = 0;
+    skipIndex = 1;
     library[0] = logText[0] = 0;
 }
 
@@ -140,7 +142,7 @@ int main(void)
     WkW120VxdDeviceInit();
     CHECK(!strcmp(library, "C:\\WINDOWS\\SYSTEM\\WKN51\\WKN51L.SYS"));
     CHECK(strstr(logText, "WKN51: selected library: WKN51L.SYS"));
-    CHECK(loads == WKN51_SAFE_QUERY && libraries == 1 && initialized == 1);
+    CHECK(loads == WKN51_DETECTOR_COUNT && libraries == 1 && initialized == 1);
     CHECK(added == 1 && published == 1 && publishedCount == WKN51_EXPORT_COUNT && !released);
 
     reset();
@@ -151,6 +153,18 @@ int main(void)
     CHECK(!strcmp(library, "C:\\WINDOWS\\SYSTEM\\WKN51\\WKN51M.SYS"));
     CHECK(strstr(logText, "WKN51: selected library: WKN51M.SYS"));
     CHECK(added == 1 && published == 1 && publishedCount == WKN51_EXPORT_COUNT - 1);
+
+    reset();
+    for (skipIndex = 0; skipIndex < WKN51_EXPORT_COUNT; ++skipIndex)
+        if (!strcmp(WkW120Entries[0].Names[skipIndex].Name, "NdisMGetDmaAlignment")) break;
+    CHECK(skipIndex < WKN51_EXPORT_COUNT);
+    if (skipIndex < WKN51_EXPORT_COUNT) {
+        CHECK(WkW120Entries[0].Names[skipIndex].Detect == 20);
+        detectors[20] = 0;
+        skipSecond = 1;
+        WkW120VxdDeviceInit();
+        CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT - 1);
+    }
 
     reset();
     detectors[WKN51_NATIVE_NDIS] = -9;

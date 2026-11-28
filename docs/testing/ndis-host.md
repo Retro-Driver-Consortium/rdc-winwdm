@@ -556,3 +556,25 @@ and minor 0 select a minimum characteristics length of `60h`,
 and the call continues into registration at that length or above.
 An unrecognized version or too-short characteristics block returns
 `C0010005h` (`NDIS_STATUS_BAD_CHARACTERISTICS`).
+
+## 16. WKN51 native DMA alignment and fixture imports
+
+MSVC 6.0 built both Windows 2000 stubs, the Windows 98 Second Edition
+and Me libraries, the WKN51 VxD and the NDIS 5.1 WKWLTEST fixture.
+All six images passed their import lists. The WKN51 host tests passed:
+351 stub checks, 18 Second Edition library checks, 20 Me library checks,
+and 691 VxD checks, over fake native NDIS and PE loader services.
+The stub's routine lookup returned the DMA alignment supplement, and the
+VxD omitted it when the corresponding native detector succeeded.
+The export aliases passed against the XP inventory. The fixture's
+imports were resolved against the supplement tables and six system
+catalogs. Removing the version entry failed each simulated bind.
+Altered copies also caught a wrong DMA requirement and an incorrect
+detector cache index.
+
+The Windows-host attempt at the full suite stopped during compilation:
+the native compiler lacks POSIX headers needed by several harnesses.
+The NDIS package self-test passed. Two desktop installer assertions
+also failed in a baseline check, in the approximate 98-family block
+and the Windows 2000 uninstall record test. The per-driver version
+setting and the remaining work of question 474 have no guest reading.

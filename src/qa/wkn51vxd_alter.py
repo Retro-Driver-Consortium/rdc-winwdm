@@ -5,6 +5,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
 """
 import csv
 import os
+import re
+import runpy
 import shlex
 import subprocess
 import sys
@@ -18,6 +20,8 @@ ALTERED = (
      'native <= 0 ? "native gate absent: "'),
     ("choose common buffer mapper on Me", 'safe ? "WKN51M.SYS" : common', "safe ? common : common"),
     ("allow an unknown detector", "if (answer < 0) {", "if (answer < -1) {"),
+    ("cache by export order", "wkN51Detection[detector - 1] = (signed char)answer;",
+     "wkN51Detection[i] = (signed char)answer;"),
     ("keep a native name", "return wkN51Detection[number - 1];", "return 0;"),
     ("ignore detector release failure", "if (WkW120PeldrFreeModule(module, 0) != 0) {",
      "if (WkW120PeldrFreeModule(module, 0) > 0) {"),
@@ -25,6 +29,7 @@ ALTERED = (
 
 
 LIBRARY_ALTERED = (
+    ("use shared-data alignment for DMA", "return HalGetDmaAlignmentRequirement();", "return alignment();"),
     ("omit lock initialization", "KeInitializeSpinLock(&lock);\n    return 0;", "return 0;"),
     ("retain the old publication", "published = names;", "if (!published) published = names;"),
     ("include the first unpublished name", "i < publishedCount;", "i < publishedCount + (published != NULL);"),
@@ -60,6 +65,7 @@ LIBRARY_ENTRY_POINTS = {
     "NdisGetVersion": "version",
     "NdisIMGetCurrentPacketStack": "packetStack",
     "NdisIMNotifyPnPEvent": "notify",
+    "NdisMGetDmaAlignment": "dmaAlignment",
     "NdisQueryPendingIOCount": "pending",
     "NdisSetPacketCancelId": "setCancel",
     "NdisSetPacketStatus": "setStatus",
@@ -90,6 +96,50 @@ def check_definition(path):
     print(f"wkn51 export definition: {len(expected) - 1} aliases, {len(altered)} altered copies caught")
 
 
+def check_fixture_imports(root, stub):
+    # The fixture's PE imports are held to this list by check-imports.
+    scripts = SRC.parent / "scripts"
+    lists = scripts / "imports"
+    imports = runpy.run_path(str(scripts / "check-imports.py"))
+    native = imports["disk_catalog"](lists)
+    fixture = imports["parse_list"]((lists / "ndis51-wkwltest.sys.allow").read_text(encoding="ascii"))
+    old_names = set(re.findall(r'^    \{ "([^"]+)",', (SRC / "ndis/wkn51sys.c").read_text(
+        encoding="ascii").split("Wk51SystemNdis[] = {", 1)[1].split("};", 1)[0], re.MULTILINE))
+    stub_names = set(re.findall(r'\bE\("([^"]+)"', stub))
+    detectors = root / "detect"
+    for number, name in ((18, "NdisMRegisterDevice"), (19, "NdisQueryBufferSafe"),
+                         (20, "NdisMGetDmaAlignment")):
+        image = detectors / f"WKD{number:05d}.SYS"
+        if imports["imports"](image.read_bytes()) != {("ndis.sys", name)}:
+            raise RuntimeError(f"{image.name} does not detect {name}")
+
+    def check(system, supplements):
+        def catalog(platform, file):
+            names = native(platform, file)
+            if file != "ndis.exp":
+                return names
+            if platform.startswith("w2k-"):
+                # WKN51 resolves only the native names represented by
+                # imports of the stub itself, then adds its own routines.
+                names = names & old_names
+            return names | supplements
+
+        imports["check_systems"](fixture, [system], catalog)
+
+    targets = {system: set(LIBRARY_ENTRY_POINTS) for system in ("w98se", "me")}
+    targets.update(dict.fromkeys(("w2k-rtm", "w2k-sp1", "w2k-sp3", "w2k-sp4"), stub_names))
+    for system, supplements in targets.items():
+        check(system, supplements)
+        try:
+            check(system, supplements - {"NdisGetVersion"})
+        except imports["Fault"] as error:
+            if str(error) != f"{system} lacks ndis.sys!NdisGetVersion":
+                raise
+        else:
+            raise RuntimeError(f"{system} accepted the fixture without the version override")
+    print("WKN51 fixture imports: six system catalogs, six altered tables refused")
+
+
 def check_altered(original, source, exe, command, altered):
     for label, old, new in (("unaltered", "", ""),) + altered:
         if old and original.count(old) != 1:
@@ -110,6 +160,7 @@ def main():
         root = Path(tmp)
         subprocess.run([sys.executable, "-B", str(SRC / "installer/wkn51list.py"), str(root)], check=True)
         check_definition(root / "wkn51l.def")
+        check_fixture_imports(root, library)
         source = root / "altered.c"
         exe = root / ("test.exe" if os.name == "nt" else "test")
         command = compiler + [

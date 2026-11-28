@@ -401,6 +401,13 @@ WK51_LIBRARY VOID WK51_API setStatus(WKN_PACKET *p, ULONG s, PVOID h, ULONG code
 static PVOID WK51_API packetPool(WKN_PACKET *p) { return p->Private.Pool; }
 #endif
 WK51_LIBRARY ULONG WK51_API alignment(VOID) { return 64; }
+/* The Me and Windows 2000 DDKs define the predecessor NdisGetCacheFillSize
+ * as HalGetDmaAlignmentRequirement, which is 1 on these x86 hosts. */
+WK51_LIBRARY ULONG WK51_API dmaAlignment(PVOID adapter)
+{
+    (void)adapter;
+    return HalGetDmaAlignmentRequirement();
+}
 WK51_LIBRARY ULONG WK51_API version(VOID) { return 0x00050000; }
 static VOID queryBuffer(PMDL buffer, PVOID *address, unsigned *length, unsigned priority)
 {
@@ -506,7 +513,7 @@ const WKPB_ENTRY Wk51Supplement[] = {
     E("NdisIMNotifyPnPEvent", notify), E("NdisSetPacketStatus", setStatus),
     E("NdisGetFirstBufferFromPacketSafe", firstBuffer), E("NdisCopyFromPacketToPacketSafe", copyPackets),
     E("NdisGetPoolFromPacket", packetPool), E("NdisSetTimerEx", Wk51SetTimerEx),
-    E("NdisGetSharedDataAlignment", alignment)
+    E("NdisGetSharedDataAlignment", alignment), E("NdisMGetDmaAlignment", dmaAlignment)
 };
 const unsigned long Wk51SupplementCount = sizeof(Wk51Supplement) / sizeof(Wk51Supplement[0]);
 

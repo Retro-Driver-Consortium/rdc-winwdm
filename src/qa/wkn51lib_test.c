@@ -12,6 +12,7 @@
 
 long WK51_API WkN51Initialize(void);
 void WK51_API WkW120SetRegistered(const WKW120_REGISTERED *, unsigned long);
+ULONG WK51_API dmaAlignment(PVOID);
 PVOID WK51_API routineAddress(PUNICODE_STRING);
 VOID WK51_API firstBuffer(WKN_PACKET *, PMDL *, PVOID *, unsigned *, unsigned *, unsigned);
 VOID WK51_API copyPackets(WKN_PACKET *, unsigned, unsigned, WKN_PACKET *, unsigned, unsigned *, unsigned);
@@ -129,6 +130,8 @@ int main(void)
 {
     checkPublication();
     checkMapping();
+    CHECK(dmaAlignment(NULL) == 1);
+    CHECK(dmaAlignment(&checks) == 1);
 #ifdef WK51_QUERY_SAFE
     printf("wkn51 library (safe mapper): %u checks, %u failures\n", checks, failures);
 #else

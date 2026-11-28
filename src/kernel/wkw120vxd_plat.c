@@ -225,7 +225,7 @@ static void WK_CDECL wkFree(void *ctx, void *address)
 #ifdef WK_N51_VXD
 #include "wkn51detect.h"
 
-static signed char wkN51Detection[WKN51_EXPORT_COUNT];
+static signed char wkN51Detection[WKN51_DETECTOR_COUNT];
 static long wkReadDetection(unsigned short number);
 
 static void wkN51Log(const char *message, const char *name)
@@ -254,12 +254,13 @@ static const char *wkN51Library(const char *common)
         return (const char *)0;
     }
     for (i = 0; i < WKN51_EXPORT_COUNT; ++i) {
-        long answer = wkReadDetection(WkW120Entries[0].Names[i].Detect);
+        unsigned short detector = WkW120Entries[0].Names[i].Detect;
+        long answer = wkReadDetection(detector);
         if (answer < 0) {
             wkN51Log("detector failed: ", WkW120Entries[0].Names[i].Name);
             return (const char *)0;
         }
-        wkN51Detection[i] = (signed char)answer;
+        wkN51Detection[detector - 1] = (signed char)answer;
     }
     return safe ? "WKN51M.SYS" : common;
 }
@@ -322,7 +323,7 @@ static long WK_CDECL wkDetect(void *ctx, unsigned short number)
 {
     (void)ctx;
 #ifdef WK_N51_VXD
-    if (!number || number > WKN51_EXPORT_COUNT) return -1;
+    if (!number || number > WKN51_DETECTOR_COUNT) return -1;
     return wkN51Detection[number - 1];
 #else
     return wkReadDetection(number);

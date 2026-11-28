@@ -49,12 +49,66 @@ The 22 names of 5.1 (`docs/testing/wdm-120-ndis51-gap.md`, section 5), and the t
 | `NdisPacketSize` | refused: it is the system allocator's size, which no held source gives (question 463) | refused, for the same reason |
 | `NdisSetTimerEx` | refused: a timer of the system's `NdisMInitializeTimer` cannot be told from an ordinary one there, the layer not standing in front of that system name (question 461) | own (question 471): the stub's `NdisMInitializeTimer` calls the system's and then reads the routine of the timer's DPC, `NDIS_MINIPORT_TIMER.Dpc.DeferredRoutine` (the Windows 2000 DDK's `ndis.h` gives the structure: `KTIMER Timer`, `KDPC Dpc`, `MiniportTimerFunction`, `MiniportTimerContext`, `Miniport`, `NextTimer`), as the routine every miniport timer shares; at `NdisSetTimerEx`, a timer whose DPC has that routine is a miniport timer, its `MiniportTimerContext` written and the system's `NdisMSetTimer` called, and any other is an ordinary `NDIS_TIMER` (`KTIMER Timer`, `KDPC Dpc`), its DPC's `DeferredContext` written and the system's `NdisSetTimer` called; the sampling promise of record 0043, section 3.1, the system's DPC routine never written. That every miniport timer of 2000's NDIS shares one DPC routine is assumed, as the host's own do, and read in task 6.10-R |
 | `NdisGetSharedDataAlignment` | own: 64, as WINWDM answers (record 0043) | own: the system's `KeGetRecommendedSharedDataAlignment` is not in 2000's `ntoskrnl.exp`, so 64 likewise |
-| `NdisMGetDmaAlignment`, `NdisDeregisterTdiCallBack` | refused: the system gives a miniport DMA, whose alignment the layer cannot read, and `NdisRegisterTdiCallBack`, which the layer does not stand in front of, so a deregistration of the layer's would not undo it | the same |
+| `NdisMGetDmaAlignment` | own: the legacy x86 HAL's DMA alignment requirement (question 474) | the same |
+| `NdisDeregisterTdiCallBack` | refused: the system owns the matching `NdisRegisterTdiCallBack` registration | the same |
 | `NdisGetVersion` | own: 5.0 (question 464) | own: 5.0 (question 469) |
 | `NdisGetRoutineAddress` | own: the layer's names only (question 465) | own: the layer's names, then the system's names the stub reaches by its own imports (section 3.4) |
 | `NdisMRegisterMiniport`, `NdisMSetAttributesEx`, `NdisMRegisterAdapterShutdownHandler`, `NdisMDeregisterAdapterShutdownHandler`, `NdisMInitializeTimer` | system (no name shadowed, question 461) | own, in front of the system's (section 3.4) |
 
 **Inline forms** (question 462): in the XP DDK's `ndis.h`, `NdisSetPacketCancelId` and `NdisGetPacketCancelId` are macros over slot 8 of the packet's extension (`NDIS_SET_PACKET_CANCEL_ID` and `NDIS_GET_PACKET_CANCEL_ID`) whatever `BINARY_COMPATIBLE` says, their function declarations being commented out there; so a miniport built with that header reaches slot 8 directly, not by an import. Slot 8 of an NDIS 5.0 packet is `NdisInternalExtension1`, "Internal NDIS use only" (the Windows 2000 DDK's `ndis.h`). The layer's exports serve only a binary that imports the names, as one built with a later kit might; a miniport that reaches slot 8 by the macros writes or reads a field of the system's, the layer cannot see it, and it is not served safely. So no miniport is supported on these systems on the strength of the layer alone: one whose code touches the cancel id on packets the system gives it is excluded, and that a given miniport does not, or does so only in its `CancelSendPacketsHandler`, which these systems never call, is a fact to read in its image (its disassembly, as record 0030, section 3.4e, read the Realtek images') before it is named supported.
+
+#### 3.2.1 Per-driver NDIS 5.1 (question 474)
+
+The opt-in target is an NDIS 5.1 answer for routed drivers, with every
+translated 5.1 registration submitted to native NDIS as 5.0. The default
+is 5.0. A separate 98 SE and Me adoption path must resolve the routed
+driver's imports without publishing overrides of native names. Unrouted
+drivers continue to use the existing native load and supplement table.
+The version override, including its address from `NdisGetRoutineAddress`,
+must use the same per-image setting. It can advertise 5.1 only after the
+routed interface satisfies the contract below.
+
+The planned setting is `WkNdis51ReportVersion` (REG_DWORD). HOSTCTL
+writes it under `HKLM\System\CurrentControlSet\Services\<service>\Parameters`
+on 2000. On 98 SE and Me, adoption writes it in the adopted Net class
+instance under `HKLM\System\CurrentControlSet\Services\Class\Net`.
+Only 1 enables 5.1. Missing, malformed and zero values select 5.0.
+
+- `NdisMGetDmaAlignment` uses the legacy x86 DMA alignment requirement.
+  The Me and Windows 2000 DDK `ndis.h` headers define the predecessor
+  `NdisGetCacheFillSize` in terms of `HalGetDmaAlignmentRequirement`.
+  The Windows 2000 DDK `ntddk.h` defines that macro as 1 on x86. This is
+  the system requirement. Device-specific constraints remain the
+  miniport's responsibility. No private miniport block is read.
+- `NdisPacketSize` must return the native allocator's descriptor size
+  for the requested protocol reserve, including native layout and
+  rounding. Section 3.2's refusal remains until that rule is established
+  for the supported systems.
+- The XP DDK `ndis.h` declares `NdisCancelSendPackets` with a protocol
+  binding handle. `MiniportCancelSendPackets` is the callback registered
+  in the characteristics. There is no `NdisMCancelSendPackets` export.
+  Full cancellation needs per-binding ownership, exactly one completion
+  per send, and safe handling of both native-queued and miniport-queued
+  sends. Imported cancel-ID functions can use layer-owned state. The
+  XP inline forms require compatible packets at the native boundary
+  because slot 8 is reserved by NDIS 5.0. A side table alone cannot
+  handle an inline access. The existing limits remain until the packet
+  and binding boundary is established.
+- The WDK 7.1 XP import library adds `NdisDeregisterTdiCallBack` with no
+  arguments. It needs ownership of the matching registration and must
+  leave no native callback pointing into an unloaded image. The original
+  XP DDK library does not export the deregistration name.
+- The routed 98 SE and Me timer path must distinguish miniport and
+  ordinary timers through their initialization. Registration and event
+  delivery must retain the 5.1 handlers, including surprise removal
+  before native teardown, using the lifecycle rules in section 3.4.
+  The 2000 stub already delivers the initial profile and surprise removal.
+
+Host tests must read the setting on and off for routed drivers, retain
+the native answer for unrouted drivers, inspect the translated block,
+and exercise cancellation, timers and events with fake native NDIS.
+Guest readings must exercise the same version matrix, traffic, removal,
+and cancellation through the adopted path on all three systems.
 
 ### 3.3 Windows 98 and Me: the names added to `ndis.sys`
 
@@ -119,13 +173,13 @@ A pure unit, `src/kernel/pebind.c` with `pebind.h`, written once and host-tested
 
 ### 3.7 What cannot pass
 
-- **98 second edition and Me:** no 5.1 handler is called (the registration is the system's); a 5.1 miniport that does not register 5.0 on refusal does not run; the cancel ids are not kept, and a miniport that reaches them by macro is not served safely; `NdisPacketSize`, `NdisGetPoolFromPacket`, `NdisSetTimerEx`, `NdisMGetDmaAlignment` and `NdisDeregisterTdiCallBack` are refused. **98 first edition:** not served (question 472).
-- **2000:** the power profile is AC always and no change is told; the system's NDIS reports 5.0 and so does the stub; the cancel ids, `NdisPacketSize`, `NdisMGetDmaAlignment` and `NdisDeregisterTdiCallBack` as on 98; traffic given to a surprise-removed adapter is failed by the stub, not by the system.
+- **98 second edition and Me:** no 5.1 handler is called (the registration is the system's); a 5.1 miniport that does not register 5.0 on refusal does not run; the cancel ids are not kept, and a miniport that reaches them by macro is not served safely; `NdisPacketSize`, `NdisGetPoolFromPacket`, `NdisSetTimerEx` and `NdisDeregisterTdiCallBack` are refused. **98 first edition:** not served (question 472).
+- **2000:** the power profile is AC always and no change is told; the system's NDIS reports 5.0 and so does the stub; the cancel ids, `NdisPacketSize` and `NdisDeregisterTdiCallBack` as on 98; traffic given to a surprise-removed adapter is failed by the stub, not by the system.
 - **All:** the 802.11 OIDs reach the miniport from whatever asks the system's NDIS; the systems' own protocols ask none, and the supplicant's protocol asks them (record 0036). No WMI mapping of 5.1's 802.11 GUIDs is given.
 
 ## 4. What changes, what stays
 
-New: the separate static `WKN51.VXD` reusing record 0039's table loader, `WKN51L.SYS`, `WKN51M.SYS` and 19 detectors for 98 Second Edition and Me, and their optional desktop NDIS installation path (section 3.3.1); `WKN51.SYS` and `WKN51U.SYS` for 2000; import lists for the VxD and libraries; `src/kernel/pebind.c`; the catalogs under `scripts/imports/systems/` and the check's `# systems:` line; `docs/testing/ndis-51-catalogs.md`; `docs/using/ndis.md`'s values for 2000. Unchanged: every system file, the systems' NDIS, the vendor's images and INFs, `WKNDIS.SYS` and its translators.
+New: the separate static `WKN51.VXD` reusing record 0039's table loader, `WKN51L.SYS`, `WKN51M.SYS` and 20 detectors for 98 Second Edition and Me, and their optional desktop NDIS installation path (section 3.3.1); `WKN51.SYS` and `WKN51U.SYS` for 2000; import lists for the VxD and libraries; `src/kernel/pebind.c`; the catalogs under `scripts/imports/systems/` and the check's `# systems:` line; `docs/testing/ndis-51-catalogs.md`; `docs/using/ndis.md`'s values for 2000. Unchanged: every system file, the systems' NDIS, the vendor's images and INFs, `WKNDIS.SYS` and its translators.
 
 ## 5. How it will be tested
 
@@ -137,9 +191,14 @@ New: the separate static `WKN51.VXD` reusing record 0039's table loader, `WKN51L
 
 Questions 460 to 473, each decided by its recommended option under the maintainers' standing instruction, delegated: an export table on 98 second edition and Me behind a gate, a loader stub on 2000 (460); no system name shadowed, the layer not set up where absence cannot be shown (461); cancel ids not kept on the systems' packets, the macro forms excluded and to be read in each image named supported (462); `NdisPacketSize` refused, and `NdisGetPoolFromPacket` on 98 and Me (463); `NdisGetVersion` 5.0 on 98 and Me (464); `NdisGetRoutineAddress` over the layer's names on 98 and Me (465); a miniport adopted by its service's image path and a value naming its file, under the stub built with or without `usbd.sys` by its imports (466); the binder, the resolvers in record 0039's order, and the image freed after the kept unload (467); registration translated on 2000, an adapter entry from before the initialize, each handler the miniport gave admitted, its NULL slots kept NULL, and the traffic of a removing adapter answered by the stub in the form of each handler, and the PnP entry of the miniport's driver object wrapped for the surprise removal (468); `NdisGetVersion` 5.0 under the stub, the layer not implementing all of 5.1 (469); the system catalogs tracked and held by the import check (470); `NdisSetTimerEx` on 2000 by the miniport timers' DPC routine, refused on 98 and Me (471); 98 first edition not served until read (472); a separate late static VxD with native import detectors on 98 Second Edition and Me (473, the roadmap fragment cited above).
 
+Question 474 selects opt-in per-driver reporting and retains the 5.0
+default. Section 3.2.1 records the decision and its implementation
+requirements. The DMA alignment supplement is supplied on all three
+systems. The other requirements remain open.
+
 ## 7. Open points
 
 - The 98 Second Edition and Me registration arrays and the production PE import binding have been read (testing records `ndis-51-catalogs.md`, section 5, and `ndis-host.md`, sections 12 and 14). The native miniport registered as 5.0 and exchanged DHCP traffic on both systems (testing record `ndis-host.md`, section 14).
 - First Edition's major-5 version and length checks were inspected offline. A live call and its return are still owed (`docs/testing/ndis-host.md`, section 15).
 - How the installer offers the adoption on 2000 is designed with task 7.4.
-- Questions 474 to 479 are kept for this record.
+- Questions 475 to 479 are kept for this record.
