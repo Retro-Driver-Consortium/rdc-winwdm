@@ -2,13 +2,13 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-The wording is a draft until the maintainers approve it (`AGENTS.md`: user-visible texts are the maintainers' wording). The host is in the first release as an experimental driver host (roadmap question 304); what was tried, and where, is in `docs/testing/vmm-win3x.md`, section 9, and `docs/testing/untested-release-1.md`.
+The wording is a draft until the maintainers approve it (`AGENTS.md`: user-visible texts are the maintainers' wording). The experimental host and its `WIN3` installer return in release 2 (roadmap question 304 follow-up). This page describes the development build.
 
 ## What it does
 
 In 386 enhanced mode, `WINWDM.386` starts WDM drivers for PCI devices. Windows 3.x has no registry and no Configuration Manager, so the devices and their drivers are named in a section `[WINWDM]` of `SYSTEM.INI`, which `WINWDM.386` reads when Windows starts (design record 0009, section 3.4). When Windows has finished starting, `WINWDM.386` looks at the PCI devices, reads the driver files named for them from `<Windows folder>\SYSTEM`, and starts them. A driver's writes to its settings are kept until Windows ends; nothing is written back to `SYSTEM.INI`.
 
-It does not make a USB device usable by Windows 3.x or its programs: nothing in this release connects a hosted driver to Windows 3.x's keyboard, mouse, disks or network, and no program can open a hosted driver. Setup does not write the `[WINWDM]` section. Windows 3.0 and the standard Windows 3.11 are not part of this release.
+It does not make a USB device usable by Windows 3.x or its programs: the experimental host has no connection from a hosted driver to Windows 3.x's keyboard, mouse, disks or network, and no program can open a hosted driver. Setup does not write the `[WINWDM]` section. Windows 3.0 and the standard Windows 3.11 are also planned for release 2.
 
 ## The settings
 

@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. It is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Its sources are the maintainers' answer to question 121 (maintainers: "FE NTKERN + SE DDK (Recommended)"). Question 122 is decided by the recommended option under the maintainers' standing instruction and recorded as delegated (section 6), not as the maintainers' pick.
+**Status:** agreed under the maintainers' decision on proposed design records (roadmap question 11), on the source selection in the maintainers' answer to question 121 (maintainers: "FE NTKERN + SE DDK (Recommended)") and the independent review's agreement. Question 122 is decided by the recommended option under the maintainers' standing instruction and recorded as delegated (section 6), not as the maintainers' pick.
 
 ## 1. What this record is
 

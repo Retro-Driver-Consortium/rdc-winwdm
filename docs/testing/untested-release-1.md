@@ -13,15 +13,16 @@ This list records gaps in release 1 coverage, including Windows 3.x work deferre
 - The proposed AVStream readings in task 5.5-R cover Windows 95 OSR2. Windows 95 retail is outside that guest matrix (record 0050, section 7).
 - Task 3.5-R's normal-suspend callbacks remain unread in a guest. The OSR2 normal-suspend row records the Windows 95 stall in QEMU ([issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md)). The [guest readings](release-1-guest-readings.md#35-r---windows-95-apm-and-shutdown) cover standby/resume, veto and critical resume with the hosted test stacks. The xHCI readings, shutdown and restart to MS-DOS on both editions, the OSR2 hosted reboot trace, and the retail hosted APM and pending-shutdown readings remain owed.
 
-### Windows 3.1 and Windows for Workgroups 3.11 (experimental)
+### Windows 3.x (release 2)
 
-- The driver host on Windows 3.1 and Windows for Workgroups 3.11 is experimental. It was tried in an emulator only, where test drivers and the package's USB controller driver started and the controller driver found a USB device. No driver for a USB device was tried, and nothing in this release makes a USB device usable by Windows 3.x or its programs.
+- The driver host on Windows 3.1 and Windows for Workgroups 3.11 is experimental. It was tried in an emulator only, where test drivers and the package's USB controller driver started and the controller driver found a USB device. The emulator readings covered controller enumeration. A driver for a USB device and its integration with Windows 3.x programs remain outside those readings.
 - The devices a driver is given are named by lines added to `SYSTEM.INI` by hand; Setup does not write them.
 - The standard Windows 3.11 was not tried. Windows 3.0 ended by itself after its drivers had started, and is not part of this release.
 
-These readings stay in release 2. Roadmap questions 246 and 304 cover the experimental host and the deferred Windows 3.x setup. The [maintainers' release 1 guest readings decision](../roadmap.md#decided) records the placement of the Windows 3.x notification and level readings.
+The WIN3 installer and experimental host return in release 2. Roadmap question 246 and the question 304 follow-up cover the release scope. The [maintainers' release 1 guest readings decision](../roadmap.md#decided) records the placement of the Windows 3.x notification and level readings.
 
 - 2.2-R: The Windows 3.0 exit, including a boot without `WINWDM.386`, the standard Windows 3.11, and `PageUseAlign` after VMM initialization.
+- 2.3: Start unchanged WDM 1.0 binaries on each Windows 3.x target. See the [release 2 task](../roadmap-release-2.md#phase-2---windows-30-and-31x-in-386-enhanced-mode).
 - 0.10-R: `WIN3` Setup, Info and Uninstall and the `W16CHECK.EXE` install and live checks on Windows 3.0 and 3.1 in 386 enhanced mode and Windows for Workgroups 3.11 (record 0023, section 8.3). This includes Setup's `SYSTEM.INI` edits and the `/cleanup` path.
 - 1.4-R: Windows 3.x target device notification.
 - 1.6-R: `[WINWDM]` in `SYSTEM.INI` for `WdmMaxLevel` and `NdisMaxLevel`, and the NDIS host's reading of the cap on Windows 3.x.

@@ -215,7 +215,7 @@ Section "WDM software driver and WINWDM Info"
     StrCmp $0 0 +2
       Goto rollback
   ${Else}
-    !insertmacro TargetDriver WIN3 386
+    !insertmacro TargetDriver . 386
     ; The Windows 95 PortCls library, found by WINWDM.386 in its own folder.
     File "../build/WIN95/PORTCLS.SYS"
     IfErrors failed
