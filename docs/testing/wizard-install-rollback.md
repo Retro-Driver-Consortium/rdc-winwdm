@@ -86,8 +86,10 @@ Single runs, host only: nothing was installed or uninstalled in a guest, and sec
 ## 7. Add/Remove Programs on NT 4.0 and later (task 0.10-R, design record 0054)
 
 The four configurations of the install rollback host test were built with
-the Makefile's flags under WSL. In each Win32 configuration, the fake
-registry recorded no Add/Remove Programs calls on NT 3.51 or with a
+the Makefile's flags under WSL. The rebuilt tests passed 7 cases for Win16
+and 10, 22 and 32 for Win32 plain, with NDIS and with NDIS and WPA,
+respectively. In each Win32 configuration, the fake registry recorded no
+Add/Remove Programs calls on NT 3.51 or with a
 Windows 95 version value. On NT 4.0 it recorded two terminated strings,
 including the quoted uninstaller path under a Windows directory with a
 space, and deletion on uninstall. A later NT version also registered

@@ -8,12 +8,13 @@ A collection, not a test record: every user-visible place this repository marks 
 
 **What the status column means.** Open: a draft the repository says is not approved. Accepted as drafted: a maintainer's acceptance is recorded. Applied: a delegated decision has put the drafted wording in place, which is still called a draft. Proposal: record 0006 calls the NDIS names proposals rather than drafts.
 
-The rule behind the list is `AGENTS.md:77`: the wizards, Info, the installers and `README.md` are the maintainers' wording, and new user-visible strings are drafts until approved.
+The rule behind the list is `AGENTS.md:81`: the wizards, Info, the installers and `README.md` are the maintainers' wording, and new user-visible strings are drafts until approved.
 
 ## 1. The user pages under `docs/using`
 
 | Where | What it is | Draft text, briefly | Marked by | Status |
 |---|---|---|---|---|
+| `README.md:16` | Installer summary | `NT3` (NT 3.1 to 4.0 with Program Manager) | the draft marker in `README.md:72` | Open |
 | `README.md:72` and `docs/using/install.md:5` | NT 4.0 Program Manager installation and removal | Run `NT3\SETUP.EXE`. Remove WINWDM from the program group or through Control Panel's Add/Remove Programs. | the draft marker on each page | Open |
 | `docs/using/ndis.md:5` | The NDIS layer page: what Setup installs, adding an adapter, the values read, removal | "The wording is a draft for the maintainers." | task 7.4 (`docs/roadmap.md:215`, "the wording is a draft"); design record 0031, section 5 (`docs/design/0031-desktop-installer-components.md:87`) | Open |
 | `docs/using/vmm-gateway.md:5` | The gateway for Win32 programs on Windows 95, `\\.\WDMKIT` | "A draft for the maintainers (accepted as drafted, for wording)." | the page's own line; design record 0029 | Accepted as drafted, for wording |
@@ -52,7 +53,7 @@ Design record 0031, section 5, marks "the installer's wording" as a whole as a d
 | `src/gui/install.c:206`, `:237-260`, `:356-465` | The wizard's other messages | "Setup could not finish..."; "The kit is already installed..."; "Setup needs an empty WINWDM folder under Windows." | design record 0031, sections 3.2 and 5 | Open |
 | `src/gui/install.c:361` | Setup rollback could not delete the Add/Remove Programs entry | "Could not remove the Add/Remove Programs entry. Run Uninstall to retry." | the source comment | Open |
 | `src/gui/install.c:458` | Uninstall could not delete the Add/Remove Programs entry | "Could not remove the Add/Remove Programs entry. Retry the removal." | the source comment | Open |
-| `src/installer/DISK.TXT:1-33`, staged as `README.TXT` | The text beside the edition folders | "There is no installation disk: copy the folder for this computer..."; "Choose the WDM target in Setup: 1.00, ..." | question 167 (`docs/roadmap.md:326`, "the wording a draft"); question 133 | Open |
+| `src/installer/DISK.TXT:1-37`, staged as `README.TXT` | The text beside the edition folders | "There is no installation disk: copy the folder for this computer..."; "Choose the WDM target in Setup: 1.00, ..."; NT 4.0 with Program Manager uses `NT3\SETUP.EXE` and can also remove WINWDM through Add/Remove Programs. | question 167 (`docs/roadmap.md:326`, "the wording a draft"); question 133 | Open |
 
 ## 3. INF strings and the Windows 95 device description
 

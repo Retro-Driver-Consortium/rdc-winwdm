@@ -13,7 +13,7 @@ Supported:
 - **NT backend:** a native x86 PE driver (`WINWDM.SYS`). **Enhanced-mode backend:** the same function-driver source linked into a Windows VxD (`WINWDM.386`); the current Win9x installer uses the VxD backend
 - **WDM driver host on NT 3.1 to 4.0:** `WDMHOST.SYS` with its own PortCls and Kernel Streaming, `HOSTCTL.EXE` and the WinMM wave driver `WDMWAVE.DLL`; and hosted USB drivers through WINUSB's NT driver
 - **NDIS:** an NDIS 5 miniport host (`WKNDIS.SYS`) beside the system's own NDIS 3.0 to 4.0, installed only when ticked. The target is NDIS 5.1 with 5.0 first (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"), and a WPA and WPA2 supplicant is planned with it (maintainers: "Plan it now")
-- **Installers:** a wizard for each of `WIN3` (Windows 3.x), `NT3` (NT 3.1 to 3.51 with Program Manager) and `DESKTOP` (Windows 95, 98 FE and NT 4.0 with Explorer)
+- **Installers:** a wizard for each of `WIN3` (Windows 3.x), `NT3` (NT 3.1 to 4.0 with Program Manager) and `DESKTOP` (Windows 95, 98 FE and NT 4.0 with Explorer)
 
 Independent hardware drivers may require interrupts, DMA, memory management, bus and class drivers, system-wide Plug and Play and power coordination, or additional kernel APIs. Full WDM 6.0 compatibility remains open, and loading independent, unmodified manufacturer WDM binaries on the requested legacy systems remains a release requirement. [Microsoft WDM version table](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable)
 
@@ -69,7 +69,7 @@ On Windows 95 and Windows NT 3.1 to 4.0, WKNDIS.SYS hosts NDIS 5 miniports besid
 
 ## Installation
 
-The NT 4.0 Program Manager installation and removal wording is a draft for the maintainers.
+The installer summary and the NT 4.0 Program Manager installation and removal wording are drafts for the maintainers.
 
 There is no installation disk. The kit comes from a release archive or from a build, never from the source tree: installers and SDK archives are in a release archive's `bin/`, or in the `bin/` a build stages, and the source tree holds none. Copy the folder for the Windows guest, with everything in it, to the guest by any means, and run its installer there. What each release held is recorded in [releases](releases/).
 
