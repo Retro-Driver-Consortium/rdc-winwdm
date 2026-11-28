@@ -13,7 +13,8 @@ writes, into build/W120/:
                   convention
   wkw120.def      the export directory: each name as Name=W120X_<Name>, the
                   private exports WkW120Initialize, WkW120SetOptions,
-                  WkW120SetRegistered and WkW120SetSystemLookup by their
+                  WkW120SetRegistered, WkW120SetSystemLookup and
+                  WkW120AvsAddress by their
                   decorated names, and no ordinals, so that the 2000 stub's
                   import library binds every name by name
   wkw120tab.c     _W120Target, the table of (name, Form, In2000, Approx,
@@ -58,7 +59,7 @@ written files, and each refusal.
 The linked image is held to the list (design record 0042, section 4.6):
 --check-image reads the export directory of the WKW120.SYS the build
 linked and refuses it unless its names are exactly wkw120-exports.txt's and
-the four private exports, so that a name a binding set needs cannot be
+the private exports, so that a name a binding set needs cannot be
 missing from the image while the generated table has it.
 
 Usage, from src/:
@@ -118,7 +119,7 @@ OVERRIDE_EXTRA = frozenset((
 ))
 
 # The private exports, in the order they are written and exported.
-PRIVATE = (("WkW120Initialize", 0), ("WkW120SetOptions", 4),
+PRIVATE = (("WkW120AvsAddress", 4), ("WkW120Initialize", 0), ("WkW120SetOptions", 4),
            ("WkW120SetRegistered", 8), ("WkW120SetSystemLookup", 4))
 
 # The trees whose names are served by a form of wkw120.c (design record 0041,

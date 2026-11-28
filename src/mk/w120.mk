@@ -20,7 +20,7 @@ CHECK_SELFTESTS += qa/native_surface.py
 # The generator of WKW120.SYS's tables (design record 0041, section 10).
 CHECK_SELFTESTS += installer/mkw120sys.py
 # The generator of the 2000 stub's import tables (design record 0039, section 3.2).
-CHECK_SELFTESTS += installer/mkw120stub.py
+CHECK_SELFTESTS += installer/mkw120stub.py installer/mkavstream.py
 # The per-name native table of design record 0041: the tracked native.csv
 # held to the kinds table it was generated from (no catalog is read here).
 .PHONY: nativecheck
@@ -53,8 +53,12 @@ CHECK_TESTS += build/wkw120vxd_test
 build/wkw120vxd_test: qa/wkw120vxd_test.c kernel/wkw120vxd.c kernel/wkw120vxd.h kernel/wkcc.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Ikernel $(filter %.c,$^) -o $@
 CHECK_TESTS += build/wkw120plat_test
-build/wkw120plat_test: qa/wkw120plat_test.c kernel/wkw120vxd_plat.c kernel/wkw120vxd.h kernel/wkcc.h include/wkvercap.h | build
-	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Ikernel -Iinclude qa/wkw120plat_test.c -o $@
+build/wkw120plat_test: qa/wkw120plat_test.c kernel/wkw120vxd_plat.c kernel/wkw120vxd.c kernel/wkw120vxd.h \
+    kernel/wkavs9x.h kernel/wkcc.h include/wkvercap.h installer/mkavstream.py installer/mkdetect.py \
+    ../docs/testing/avstream-surface/demand.csv | build
+	python3 -I -B installer/mkavstream.py probe9x build/wkavs9x_names.h build/avstream-probe-test
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -DWK_AVS_9X -Ikernel -Iinclude -Ibuild \
+	    qa/wkw120plat_test.c kernel/wkw120vxd.c -o $@
 
 # Shared registry notification lifetime and set-file class rules (0040, 3.4-3.5, 4.6).
 CHECK_TESTS += build/regcb_test build/fileclass_test
@@ -80,8 +84,8 @@ build/wkw120opt_test: qa/wkw120opt_test.c kernel/wkw120opt.c kernel/wkw120opt.h 
 # The Windows 2000 loader stubs (design record 0039, sections 3.2 and 3.4),
 # built by installer/build_msvc.py (group w120); held to their import lists by
 # make imports (mk/bld.mk).
-MSVC_IMAGES += build/W120/WKW120L.SYS build/W120/WKW120U.SYS
-imports: build/W120/WKW120L.SYS build/W120/WKW120U.SYS
+MSVC_IMAGES += build/W120/WKW120L.SYS build/W120/WKW120U.SYS build/W120/WKW120A.SYS build/W120/WKW1209.SYS
+imports: build/W120/WKW120L.SYS build/W120/WKW120U.SYS build/W120/WKW120A.SYS build/W120/WKW1209.SYS
 
 # The stub over a fake 2000 (design record 0039, section 8): the Safe Mode
 # rule, the option, the supplement's private interfaces, the resolver order,
@@ -89,3 +93,7 @@ imports: build/W120/WKW120L.SYS build/W120/WKW120U.SYS
 CHECK_TESTS += build/wkw120stub_test
 build/wkw120stub_test: qa/wkw120stub_test.c qa/wkw120stub_host.h w120/wkw120stub.c kernel/pebind.h kernel/wkw120ask.h include/wkvercap.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWKW120_TEST qa/wkw120stub_test.c -o $@
+
+CHECK_TESTS += build/avstream_stub_test
+build/avstream_stub_test: qa/wkw120stub_test.c qa/wkw120stub_host.h w120/wkw120stub.c kernel/pebind.h kernel/wkw120ask.h include/wkvercap.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWKW120_TEST -DWKW120_AVS $< -o $@

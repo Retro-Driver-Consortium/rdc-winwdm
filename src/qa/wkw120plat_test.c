@@ -22,23 +22,52 @@ static const char *configDir;
 static unsigned long heapFlags, loadFlags, loadList;
 static char loaded[300];
 static int loads, loadExs, frees;
-static long loadAnswer;
+static long loadAnswer, loadExAnswer, addAnswer;
+static int adds, bridgeEnabled, keepTable, haveEntry;
+static const char *workingDetector;
 
 #include "../kernel/wkw120vxd.h"
 void *WK_CDECL WkW120HeapAllocate(unsigned long bytes, unsigned long flags)
 { heapFlags = flags; return calloc(1, bytes); }
 void WK_CDECL WkW120HeapFree(void *address, unsigned long flags) { (void)flags; free(address); }
 long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file, unsigned long list, unsigned long flags)
-{ ++loadExs; strcpy(loaded, file); loadList = list; loadFlags = flags; *module = 1; return 0; }
+{
+    ++loadExs;
+    strcpy(loaded, file);
+    loadList = list;
+    loadFlags = flags;
+    *module = 1;
+    return strstr(file, "WKD") && (!workingDetector || strcmp(file, workingDetector)) ? loadExAnswer : 0;
+}
 long WK_CDECL WkW120PeldrLoadModule(unsigned long *module, const char *file, unsigned long list)
 { (void)list; ++loads; strcpy(loaded, file); *module = 2; return loadAnswer; }
 long WK_CDECL WkW120PeldrFreeModule(unsigned long module, unsigned long list) { (void)module; (void)list; ++frees; return 0; }
+static void *WKW120_STDCALL provider(const char *name)
+{ return !strcmp(name, "KsGetParent") ? (void *)0xC0001780UL : NULL; }
+static long WKW120_STDCALL initialize(void) { return 0; }
+static void *WK_CDECL addressEntry(void) { return (void *)0xC0001120UL; }
+void *(WK_CDECL *WK_CDECL WkW120PeldrGetEntryPoint(unsigned long module))(void)
+{ return module == 1 && haveEntry ? addressEntry : NULL; }
 void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name, unsigned long list)
-{ (void)module; (void)name; (void)list; return 0; }
+{
+    (void)module; (void)list;
+    if (!bridgeEnabled) return NULL;
+    if (!strcmp(name, "WkW120AvsAddress")) return (void *)provider;
+    if (!strcmp(name, "WkW120Initialize")) return (void *)initialize;
+    return NULL;
+}
 long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module,
     unsigned long functions, unsigned long names, unsigned long ordinalBase,
     const char **nameList, const unsigned short *ordinals, void **addresses, unsigned long list)
-{ (void)table; (void)module; (void)functions; (void)names; (void)ordinalBase; (void)nameList; (void)ordinals; (void)addresses; (void)list; return 0; }
+{
+    (void)list;
+    ++adds;
+    CHECK(!strcmp(module, "wkavs9x.sys"));
+    CHECK(functions == 1 && names == 1 && ordinalBase == 1);
+    CHECK(!strcmp(nameList[0], "WkAvs9xApi") && ordinals[0] == 0 && addresses[0]);
+    if (keepTable) *table = 2;
+    return addAnswer;
+}
 long WK_CDECL WkW120PeldrRemoveExportTable(unsigned long table, unsigned long list) { (void)table; (void)list; return 0; }
 const char *WK_CDECL WkW120ConfigDirectory(void) { return configDir; }
 
@@ -100,8 +129,6 @@ long WK_CDECL WkW120RegFlushKey(unsigned long key) { (void)key; ++regFlushes; re
 
 const WKW120_ENTRY WkW120Entries[1];
 const unsigned short WkW120EntryCount = 0;
-void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entries, unsigned short count)
-{ (void)loader; (void)entries; (void)count; }
 
 #define WkW120VxdDeviceInit WkW120VxdDeviceInitUnderTest
 #include "../kernel/wkw120vxd_plat.c"
@@ -110,7 +137,11 @@ static void fresh(const char *dir)
 {
     configDir = dir;
     wkFolderReady = 0; wkFolderOk = 0;
-    loads = loadExs = frees = 0; loaded[0] = 0; loadAnswer = 0;
+    loads = loadExs = frees = adds = 0;
+    bridgeEnabled = keepTable = haveEntry = 0;
+    workingDetector = NULL;
+    loaded[0] = logBuf[0] = 0;
+    loadAnswer = loadExAnswer = addAnswer = 0;
 }
 
 static void regReset(void)
@@ -207,6 +238,70 @@ static void markFailureTests(void)
     CHECK(regSets == 0 && regFlushes == 0 && wkMarkDelete == 0);
 }
 
+static void probeCases(void)
+{
+    unsigned long leases[WK_AVS_9X_LEASES] = {0};
+    void *address = NULL;
+    const WK_AVS_9X_API *api;
+
+    fresh("C:\\WINDOWS");
+    bridgeEnabled = 1;
+    wkInstallAvsProbe(); /* The bridge name already has a provider. */
+    CHECK(loads == 1 && adds == 0 && frees == 2);
+    fresh("C:\\WINDOWS");
+    bridgeEnabled = 1;
+    loadAnswer = -2;      /* Indeterminate detection also keeps it out. */
+    wkInstallAvsProbe();
+    CHECK(loads == 1 && adds == 0 && frees == 1);
+    fresh("C:\\WINDOWS");
+    bridgeEnabled = 1;
+    loadAnswer = -9;
+    addAnswer = -1;
+    wkInstallAvsProbe();
+    CHECK(loads == 1 && adds == 1 && frees == 1 && strstr(logBuf, "table of wkavs9x.sys"));
+    fresh("C:\\WINDOWS");
+    bridgeEnabled = 1;
+    loadAnswer = -9;
+    keepTable = 1;
+    wkInstallAvsProbe();
+    CHECK(loads == 1 && adds == 1 && !frees);
+    CHECK(!wkAvsApi(WK_AVS_9X_ABI + 1));
+    api = wkAvsApi(WK_AVS_9X_ABI);
+    CHECK(api && api->PrivateKs("KsGetParent") == (void *)0xC0001780UL);
+
+    loadExAnswer = -9;
+    CHECK(api->Resolve("ks.sys", "KsGetParent", leases, &address) == 0 && !address);
+    loadExAnswer = -2;
+    CHECK(api->Resolve("ks.sys", "KsGetParent", leases, &address) == -1 && !address);
+    CHECK(api->Resolve("ks.sys", "KsUnknown", leases, &address) == -1 && !address);
+    loadExAnswer = 0;
+    CHECK(api->Resolve("ks.sys", "KsGenerateEvent", leases, &address) == -1 && !address); /* no entry */
+    haveEntry = 1;
+    CHECK(api->Resolve("KS.SYS", "KsGenerateEvent", leases, &address) == 1 &&
+          address == (void *)0xC0001120UL);
+    CHECK(loadExs == 4 && loadFlags == WKW120_PELDR_KEEP_INIT);
+    api->Release(leases);
+    CHECK(frees == 1);
+    api->Release(leases);
+    CHECK(frees == 1);
+    {
+        unsigned i;
+        char path[280];
+        for (i = 0; i < sizeof(wkAvsNames) / sizeof(wkAvsNames[0]); ++i)
+            if (!strcmp(wkAvsNames[i].Name, "USBD_ParseDescriptors")) break;
+        CHECK(i < sizeof(wkAvsNames) / sizeof(wkAvsNames[0]) && wkAvsNames[i].Alias);
+        CHECK(wkDetectorPath(path, wkAvsNames[i].Alias));
+        workingDetector = path;
+        loadExAnswer = -9;
+        CHECK(api->Resolve("usbd.sys", "USBD_ParseDescriptors", leases, &address) == 1);
+        CHECK(address == (void *)0xC0001120UL && !strcmp(loaded, path));
+        CHECK(loadExs == 6);
+        api->Release(leases);
+        CHECK(frees == 2);
+        workingDetector = NULL;
+    }
+}
+
 int main(void)
 {
     unsigned long module = 0;
@@ -245,6 +340,7 @@ int main(void)
     markFoundTests();
     markWrittenTests();
     markFailureTests();
+    probeCases();
 
     if (failures) { printf("FAIL: %d of %d WKW120.VXD adapter checks\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.VXD adapter checks: zeroed heap, the paths under SYSTEM\\WKW120 with and without\n"

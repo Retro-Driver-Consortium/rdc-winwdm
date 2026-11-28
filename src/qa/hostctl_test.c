@@ -229,9 +229,11 @@ static void wdm120PlacedCases(void)
     CHECK(HcWdm120Placed(1, &rec, &cnt) == HC_PLACED_NONE);
     CHECK(HcWdm120Placed(-1, &rec, &cnt) == HC_PLACED_UNSURE);
     CHECK(HcWdm120Placed(0, &rec, &cnt) == HC_PLACED_BASE + 3);
+    cnt.value = 4;
+    CHECK(HcWdm120Placed(0, &rec, &cnt) == HC_PLACED_BASE + 4);
     cnt.value = 0;
     CHECK(HcWdm120Placed(0, &rec, &cnt) == HC_PLACED_BASE);
-    cnt.value = 4;
+    cnt.value = 5;
     CHECK(HcWdm120Placed(0, &rec, &cnt) == HC_PLACED_UNSURE);
     cnt.value = 1;
     d = rec; d.found = 0;
@@ -738,7 +740,7 @@ static void source(const char *path)
     CHECK(strstr(text, "HcWdm120(&ops, drivers, release, &why)") != NULL);
     CHECK(strstr(text, "RegQueryValueEx(k->parameters, \"WkW120Image\"") != NULL);
     CHECK(strstr(text, "HcWdm120Key(GetVersion() & 0xff, &key)") != NULL);
-    CHECK(strstr(text, "HcForeignImport(data, size, allowed, 3, out, outCap)") != NULL);
+    CHECK(strstr(text, "HcForeignImport(data, size, allowed, sizeof(allowed) / sizeof(allowed[0]), out, outCap)") != NULL);
     CHECK(strstr(text, "HcHostInstall(&hostOps, drivers, sourceDir)") != NULL);  /* install refreshes the image and makes the service */
     CHECK(strstr(text, "HcHostRegister(&hostOps, drivers, sourceDir)") != NULL); /* host register checks the service first */
     CHECK(strstr(text, "HcHostExit(") != NULL);                                 /* the command maps its result to an exit code */
@@ -976,7 +978,7 @@ static int wdmForeign(void *context, const char *path, char *out, int outCap)
 {
     WdmAdopt *a = (WdmAdopt *)context;
     CHECK(!strcmp(path, a->expected));
-    if (!a->foreignModule[0]) return 0;
+    if (!a->foreignModule[0]) return HcImportsModule(a->image.bytes, a->image.size, "ks.sys") ? 2 : 0;
     snprintf(out, (size_t)outCap, "%s", a->foreignModule);
     return 1;
 }
@@ -1136,6 +1138,21 @@ static void wdm120Adoption(void)
     strcpy(a.foreignModule, "stream.sys");
     CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
     CHECK(!strcmp(why, "the driver image imports stream.sys, which is not supported"));
+
+    /* A KS and USB camera selects the AVStream stub and releases in the same transaction. */
+    {
+        static const char *modules[] = { "ntoskrnl.exe", "KS.SYS", "USBD.SYS" };
+        wdmInit(&a, "System32\\Drivers\\vendor.sys", 1, 1);
+        build(&a.image, modules, 3);
+        strcpy(a.stub, DRIVERS "\\WKW120A.SYS");
+        CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 1);
+        CHECK(!strcmp((char *)a.values[0].data, "System32\\Drivers\\WKW120A.SYS"));
+        CHECK(HcWdm120(&wdmOps, DRIVERS, 1, &why) == 1);
+        CHECK(!strcmp((char *)a.values[0].data, "System32\\Drivers\\vendor.sys"));
+        wdmInit(&a, "System32\\Drivers\\vendor.sys", 0, 1);
+        build(&a.image, modules, 2);
+        CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    }
 
     /* The chosen stub or the supplement is missing. */
     wdmInit(&a, "System32\\Drivers\\vendor.sys", 1, 1);
@@ -1405,6 +1422,9 @@ static void wdm120InUse(void)
     s.paths[0] = "\\SystemRoot\\System32\\Drivers\\WKW120L.SYS";
     s.paths[1] = "system32\\drivers\\wkw120u.sys";
     s.params[0] = s.params[1] = 0;
+    r = runWdm120InUse(&s, names, sizeof(names), what, sizeof(what));
+    CHECK(r == HC_INUSE_FOUND && !strcmp(names, "half usb"));
+    s.paths[1] = "system32\\drivers\\wkw120a.sys";
     r = runWdm120InUse(&s, names, sizeof(names), what, sizeof(what));
     CHECK(r == HC_INUSE_FOUND && !strcmp(names, "half usb"));
 

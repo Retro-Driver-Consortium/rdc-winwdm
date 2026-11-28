@@ -722,11 +722,11 @@ static int adoptionImports(void *context, const char *path)
 }
 
 /* The module rule (record 0039, section 3.2): the target may import only
- * ntoskrnl.exe, hal.dll and usbd.sys; the first import outside that set is
+ * ntoskrnl.exe, hal.dll, usbd.sys and ks.sys; the first import outside that set is
  * named. */
 static int adoptionForeign(void *context, const char *path, char *out, int outCap)
 {
-    static const char *const allowed[] = { "ntoskrnl.exe", "hal.dll", "usbd.sys" };
+    static const char *const allowed[] = { "ntoskrnl.exe", "hal.dll", "usbd.sys", "ks.sys" };
     HANDLE h;
     DWORD size, got = 0;
     unsigned char *data;
@@ -736,8 +736,10 @@ static int adoptionForeign(void *context, const char *path, char *out, int outCa
     if (h == INVALID_HANDLE_VALUE) return -1;
     size = GetFileSize(h, NULL);
     if (size != 0xFFFFFFFF && size < 0x1000000 && (data = (unsigned char *)malloc(size ? size : 1)) != NULL) {
-        if (ReadFile(h, data, size, &got, NULL) && got == size)
-            result = HcForeignImport(data, size, allowed, 3, out, outCap);
+        if (ReadFile(h, data, size, &got, NULL) && got == size) {
+            result = HcForeignImport(data, size, allowed, sizeof(allowed) / sizeof(allowed[0]), out, outCap);
+            if (result == 0 && HcImportsModule(data, size, "ks.sys") == 1) result = 2;
+        }
         free(data);
     }
     CloseHandle(h);

@@ -441,6 +441,8 @@ static PVOID portableForm(const char *name)
 /* The checks                                                          */
 /* ------------------------------------------------------------------ */
 
+static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name);
+
 static void everyName(void)
 {
     ULONG i;
@@ -456,7 +458,7 @@ static void everyName(void)
             CHECK(W120Target[i] == approxForm(WkW120Table[i].Name));
     /* On 2000 too, the stub's lookup given. */
     WkW120State = 0;
-    WkW120SetSystemLookup((PVOID)0x1);
+    WkW120SetSystemLookup((PVOID)fakeSystemLookup);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     for (i = 0; i < WkW120Count; ++i)
         CHECK(W120Target[i] != NULL);
@@ -543,7 +545,6 @@ static void child(int (*run)(ULONG, int, int), ULONG options, int registerLevel,
     }
 }
 
-static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name);
 
 /* The 2000 path: the stub's lookup given, the option as given, the 2000
  * set complete or not. */
@@ -1032,20 +1033,20 @@ static void verifySuite(void)
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(!suite(1));                    /* Enterprise: no ProductSuite on 98 */
     WkW120State = 0;
-    WkW120SetSystemLookup((PVOID)0x1);
+    WkW120SetSystemLookup((PVOID)fakeSystemLookup);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(suite(1) && !suite(0));        /* Enterprise present, Small Business not */
     /* A value that is not a multi-string is not read. */
     queryType = 1;                       /* REG_SZ */
     WkW120State = 0;
-    WkW120SetSystemLookup((PVOID)0x1);
+    WkW120SetSystemLookup((PVOID)fakeSystemLookup);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(!suite(1));
     queryType = REG_MULTI_SZ;
     /* A length past the buffer the value was read into is not read. */
     suiteClaimed = 4096;
     WkW120State = 0;
-    WkW120SetSystemLookup((PVOID)0x1);
+    WkW120SetSystemLookup((PVOID)fakeSystemLookup);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(!suite(1));
     suiteClaimed = 0;

@@ -11,7 +11,7 @@
 #include <ks.h>
 #include "ks_avstream.h"
 
-#ifdef WK_AVS_VMM
+#if defined(WK_AVS_VMM) || defined(WK_AVS_NATIVE)
 #undef KeAcquireSpinLock
 #undef KeReleaseSpinLock
 #define KeAcquireSpinLock(lock, old) (*(old) = KfAcquireSpinLock(lock))
@@ -179,6 +179,10 @@ AVS_REQUEST *WkAvsNewRequest(AVS_OBJECT *, PIRP, AVS_FINISH);
 NTSTATUS WkAvsReturnRequest(AVS_REQUEST *, NTSTATUS);
 BOOLEAN WkAvsAdmit(AVS_REQUEST *);
 NTSTATUS WkAvsCapture(AVS_REQUEST *);
+#ifdef WK_AVS_NATIVE_TEST
+NTSTATUS WkAvsTestNativeMap(PMDL, KPROCESSOR_MODE, LOCK_OPERATION, PVOID *);
+NTSTATUS WkAvsTestNativeSemaphore(PVOID, KPRIORITY, LONG);
+#endif
 NTSTATUS WkAvsMap(PVOID, ULONG, KPROCESSOR_MODE, LOCK_OPERATION, PMDL *, PVOID *, PVOID *);
 VOID WkAvsUnmap(PMDL, PVOID);
 NTSTATUS WkAvsFinishControl(AVS_REQUEST *, NTSTATUS);

@@ -16,7 +16,7 @@ WPA_PACKAGE = build/WPADET.EXE build/WKWPA.EXE build/WKWPASVC.EXE build/DESKTOP/
 .PHONY: package
 package: kernel sdk build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SYS build/WIN95/PORTCLS.SYS build/WIN95/KS.SYS \
     build/FEAUDIO/QEMUAUD.INF build/WDMHOST.SYS build/HOSTCTL.EXE build/WDMWAVE.DLL build/WAVETEST.EXE build/STREAM.SYS \
-    build/WIN95/WDMWAV16.DRV build/WIN95/WDMWAV16.INF $(NDIS_PACKAGE) $(WPA_PACKAGE)
+    build/WIN95/WDMWAV16.DRV build/WIN95/WDMWAV16.INF $(NDIS_PACKAGE) $(WPA_PACKAGE) build/W120/WKW120A.SYS build/W120/WKW1209.SYS
 	python3 installer/build_gui.py --ndis --wpa
 	mkdir -p build/DESKTOP
 	makensis -V2 -DWITH_NDIS -DWITH_WPA installer/desktop.nsi
@@ -60,7 +60,7 @@ imports: $(IMPORT_IMAGES)
 	python3 -I -B ../scripts/check-imports.py $^
 imports-package: package
 	python3 -I -B ../scripts/check-imports.py $(patsubst %,build/NT3/%,$(notdir $(NT_IMAGES)) SETUP.EXE INFO.EXE UNINST.EXE NTSVC.EXE) \
-	    $(patsubst %,build/WIN3/%,$(notdir $(VMM_IMAGES)) SETUP.EXE INFO.EXE UNINST.EXE) build/DESKTOP/SETUP.EXE build/WIN95/WDMWAV16.DRV build/WIN95/KS.SYS
+	    $(patsubst %,build/WIN3/%,$(notdir $(VMM_IMAGES)) SETUP.EXE INFO.EXE UNINST.EXE) build/DESKTOP/SETUP.EXE build/WIN95/WDMWAV16.DRV build/WIN95/KS.SYS build/W120/WKW120A.SYS build/W120/WKW1209.SYS
 check-imports:
 	@images="$(wildcard $(NE_LE_IMAGES))"; missing="$(filter-out $(wildcard $(NE_LE_IMAGES)),$(NE_LE_IMAGES))"; \
 	if [ -n "$$missing" ]; then echo "check-imports: not built, not read: $$missing"; fi; \

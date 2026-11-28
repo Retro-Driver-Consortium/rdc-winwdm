@@ -845,6 +845,9 @@ class Build:
                 self.cc('W120/csq', 'kernel/csq.c', self.nt()),
                 self.cc('W120/remove_lock', 'kernel/remove_lock.c', self.ddk(ntddk_fi)),
                 self.cc('W120/hmathc', 'host/hmathc.c', self.driver())]
+        avs = self.ddk(['-DWK_AVS_NATIVE', '-DWK_PCLIB'])
+        objs += [self.cc('W120/' + n, 'kernel/%s.c' % n, avs) for n in
+                 ('ks_property', 'ks_connect', 'ks_intersection', 'ks_avstream_native') + self.AVSTREAM_SOURCES]
         self.check_compiled()
         objs.append(self.asm('W120/wkw120x', 'build/W120/wkw120x.asm'))
         objs.append(self.asm('W120/wkw120imp', 'build/W120/wkw120imp.asm'))
@@ -870,7 +873,7 @@ class Build:
                  os.path.join(self.src, 'installer', 'mkw120sys.py'), '--out', out, '--check-image', path])
         self.group_w120stub()
 
-    def wkw120stub_aliases(self, usb):
+    def wkw120stub_aliases(self, usb, avs):
         # The usbd cdecl and decorated names, connected as the NDIS 5.1
         # stub's aliases are (COFF weak aliases, without /alternatename), from
         # the generated file's import-alias comments.
@@ -882,6 +885,8 @@ class Build:
         # through these aliases (record 0042, section 4.9).
         aliases += [('__imp__' + n, '__imp_' + n) for n in
                     ('WkW120Initialize', 'WkW120SetOptions', 'WkW120SetSystemLookup')]
+        if avs:
+            aliases.append(('__imp__WkW120AvsAddress', '__imp_WkW120AvsAddress'))
         strings = bytearray(b'\0\0\0\0')
         symbols = bytearray()
         def symbol(name, storage, aux):
@@ -903,25 +908,38 @@ class Build:
         return path
 
     def group_w120stub(self):
-        """The Windows 2000 loader stubs (design record 0039, sections 3.2 and
-        3.4): WKW120L.SYS (no usbd.sys) and WKW120U.SYS (-DWKW120_USBD). The
-        generated import tables are tracked; the build never regenerates them.
-        Each links the binder, the stub, and the import library of WKW120.SYS
-        (its .def's -implib), the U build usbd.lib as well."""
+        """Loader stubs (records 0039 and 0050): the L build uses kernel
+        and HAL, the U build adds USBD and the A build adds KS as well.
+        The 98-family probe uses the VxD's private VXDLDR bridge."""
         for top in (self.obj, self.logs):
             os.makedirs(os.path.join(top, 'W120'), exist_ok=True)
         shared = [self.cc('W120/pebind120', 'kernel/pebind.c', self.ddk())]
-        for suffix, flags in (('l', []), ('u', ['-DWKW120_USBD'])):
+        import mkavstream
+        ks_names = mkavstream.common()
+        ks_table = os.path.join(self.obj, 'W120', 'wkw120stubks.c')
+        mkavstream.write_table(ks_table, ks_names)
+        ks_lib = self.import_lib('W120/wkw120-ks', 'ks.sys', ks_names)
+        for suffix, flags in (('l', []), ('u', ['-DWKW120_USBD']),
+                              ('a', ['-DWKW120_USBD', '-DWKW120_AVS'])):
             objs = [self.cc('W120/wkw120stub' + suffix, 'w120/wkw120stub.c', self.ddk(flags)),
                     self.cc('W120/wkw120stubsys' + suffix, 'w120/wkw120stubsys.c', self.ddk(flags))]
-            objs.append(self.wkw120stub_aliases(suffix == 'u'))
+            objs.append(self.wkw120stub_aliases(suffix != 'l', suffix == 'a'))
             libs = [os.path.join(self.out, 'W120', 'WKW120.lib'),
                     os.path.join(self.w2k, 'libfre', 'i386', 'ntoskrnl.lib'),
                     os.path.join(self.w2k, 'libfre', 'i386', 'hal.lib')]
-            if suffix == 'u':
+            if suffix != 'l':
                 libs.append(os.path.join(self.w2k, 'libfre', 'i386', 'usbd.lib'))
+            if suffix == 'a':
+                objs.append(self.cc('W120/wkw120stubks', ks_table, self.ddk(['-Ikernel'])))
+                libs.append(ks_lib)
             self.check_compiled()
             self.link(os.path.join('W120', 'WKW120' + suffix.upper() + '.SYS'), objs + shared, libs)
+
+        probe = self.cc('W120/wkw120stub9', 'w120/wkw120stub.c',
+                        self.ddk(['-DWKW120_AVS', '-DWKW120_9X']))
+        bridge = self.import_lib('W120/wkw120-bridge', 'wkavs9x.sys', ['WkAvs9xApi'])
+        self.check_compiled()
+        self.link(os.path.join('W120', 'WKW1209.SYS'), [probe] + shared, [bridge] + libs[1:3])
 
     def group_ndis95(self):
         """WKNDIS95.SYS, the translator for Windows 95 (design record 0030,
@@ -1170,7 +1188,11 @@ class Build:
         gen = os.path.join(self.obj, 'wkw120names.c')
         self.run('wkw120list', [sys.executable, '-I', '-B',
                                 os.path.join(self.src, 'installer', 'wkw120list.py'), gen])
-        flags = self.driver([NO_COMDAT, '-I' + os.path.join(self.src, 'kernel')])
+        self.run('mkavstream-probes', [sys.executable, '-I', '-B',
+            os.path.join(self.src, 'installer', 'mkavstream.py'), 'probe9x',
+            os.path.join(self.obj, 'wkavs9x_names.h'), os.path.join(self.out, 'detect')])
+        flags = self.driver([NO_COMDAT, '-DWK_AVS_9X', '-I' + self.obj,
+                             '-I' + os.path.join(self.src, 'kernel')])
         names = self.cc('wkw120names', gen, flags)
         core = self.cc('wkw120core', 'kernel/wkw120vxd.c', flags)
         plat = self.cc('wkw120plat', 'kernel/wkw120vxd_plat.c', flags)

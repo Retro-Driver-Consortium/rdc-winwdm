@@ -101,6 +101,21 @@ const WKPB_ENTRY Wk120Option[] = {
 };
 const unsigned long Wk120OptionCount = 1;
 
+#ifdef WKW120_AVS
+const WKPB_ENTRY Wk120SystemKs[] = {
+    { "KsInitializeDriver", (PVOID)0x1101 },
+    { "KsGenerateEvent", (PVOID)0x1102 },
+};
+const unsigned long Wk120SystemKsCount = 2;
+PVOID WkW120AvsAddress(const char *name)
+{
+    if (!strcmp(name, "KsInitializeDriver")) return (PVOID)0x2201;
+    if (!strcmp(name, "KsGenerateEvent")) return (PVOID)0x2202;
+    if (!strcmp(name, "KsGetParent")) return (PVOID)0x2203;
+    return NULL;
+}
+#endif
+
 /* The system's lookup as 2000 has it: a name it lacks that sorts before
  * hal.dll's first name, ExAcquireFastMutex, faults in its search. */
 static int systemLookups, systemFaults;
@@ -261,11 +276,20 @@ unsigned long WkPbImageSize(const unsigned char *file, unsigned long fileSize)
 }
 static unsigned bindCount;
 static int bindOption;                  /* the option table given to the binder */
+#ifdef WKW120_AVS
+static const char *bindKsNames[4];
+static PVOID boundKs[4];
+static int avsBinds;
+#endif
 int WkPbBind(const unsigned char *file, unsigned long fileSize, unsigned char *image,
     unsigned long imageSize, unsigned long imageBase, const WKPB_RESOLVER *resolvers, unsigned count,
     WKPB_RESULT *result)
 {
     (void)file; (void)fileSize; (void)imageSize; (void)imageBase;
+#ifdef WKW120_AVS
+    const WKPB_RESOLVER *ks = &resolvers[--count];
+    unsigned i;
+#endif
     bindCount = count;
     bindOption = count == 4 && resolvers[3].Table == Wk120Option;
     imageBuffer = image;
@@ -279,6 +303,25 @@ int WkPbBind(const unsigned char *file, unsigned long fileSize, unsigned char *i
         copyCut(result->Name, sizeof(result->Name), bindName);
         result->Ordinal = bindOrdinal;
     }
+#ifdef WKW120_AVS
+    ++avsBinds;
+    memset(boundKs, 0, sizeof(boundKs));
+    for (i = 0; i < sizeof(bindKsNames) / sizeof(bindKsNames[0]) && bindKsNames[i]; ++i) {
+        const char *name = bindKsNames[i];
+        if (ks->Callback) boundKs[i] = ks->Callback(ks->Context, "KS.SYS", name, 0);
+        else {
+            unsigned long j;
+            CHECK(!strcmp(ks->Module, "ks.sys"));
+            for (j = 0; j < ks->Count; ++j)
+                if (!strcmp(ks->Table[j].Name, name)) boundKs[i] = ks->Table[j].Address;
+        }
+        if (!boundKs[i]) {
+            copyCut(result->Module, sizeof(result->Module), "KS.SYS");
+            copyCut(result->Name, sizeof(result->Name), name);
+            return result->Status = WKPB_UNRESOLVED;
+        }
+    }
+#endif
     return bindResult;
 }
 
@@ -400,6 +443,10 @@ static void fresh(void)
     registryOpened = 0;
     Wk120TestEntryRva = 0x1000;
     supplementFrozen = 0;
+#ifdef WKW120_AVS
+    avsBinds = 0;
+    memset(bindKsNames, 0, sizeof(bindKsNames));
+#endif
     clearExtensions();
 }
 
@@ -579,6 +626,54 @@ static void reloadCases(void)
     CHECK(imageBuffer == NULL);
 }
 
+#ifdef WKW120_AVS
+static void avsGroupCases(void)
+{
+    puts("a complete native KS group stays native, a partial one binds privately or refuses");
+    fresh();
+    bindKsNames[0] = "KsInitializeDriver";
+    bindKsNames[1] = "KsGenerateEvent";
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && avsBinds == 1 && targetCalls == 1);
+    CHECK(boundKs[0] == (PVOID)0x1101 && boundKs[1] == (PVOID)0x1102);
+    dropMapping();
+
+    fresh();
+    bindKsNames[0] = "KsInitializeDriver";
+    bindKsNames[1] = "KsGenerateEvent";
+    bindKsNames[2] = "KsGetParent";
+    targetUnload = targetUnloadFn;
+    CHECK(DriverEntry(&object, &path) == STATUS_SUCCESS && avsBinds == 2 && targetCalls == 1);
+    CHECK(boundKs[0] == (PVOID)0x2201 && boundKs[1] == (PVOID)0x2202 && boundKs[2] == (PVOID)0x2203);
+    object.DriverUnload(&object);
+    CHECK(targetUnloadCalls == 1 && !imageBuffer);
+
+    fresh();
+    bindKsNames[0] = "KsInitializeDriver";
+    bindKsNames[1] = "KsGetParent";
+    bindKsNames[2] = "KsUnknown";
+    CHECK(DriverEntry(&object, &path) == STATUS_DRIVER_UNABLE_TO_LOAD && avsBinds == 2);
+    CHECK(!targetCalls && !imageBuffer && strstr(lastDbg, "KsUnknown"));
+
+    fresh();
+    bindKsNames[0] = "KsGetParent";
+    CHECK(DriverEntry(&object, &path) == STATUS_DRIVER_UNABLE_TO_LOAD && avsBinds == 2);
+    CHECK(!targetCalls && !imageBuffer && strstr(lastDbg, "KsInitializeDriver"));
+
+    fresh();
+    bindKsNames[0] = "KsGetParent";
+    *InitSafeBootMode = 1;
+    CHECK(DriverEntry(&object, &path) == STATUS_DRIVER_UNABLE_TO_LOAD && avsBinds == 1);
+    CHECK(!targetCalls && !imageBuffer && !bindOption);
+
+    fresh();
+    bindResult = WKPB_UNRESOLVED;
+    strcpy(bindModule, "ks.sys");
+    bindOrdinal = 12;
+    CHECK(DriverEntry(&object, &path) == STATUS_DRIVER_UNABLE_TO_LOAD && avsBinds == 1);
+    CHECK(!targetCalls && !imageBuffer);
+}
+#endif
+
 int main(void)
 {
     resolverCases();
@@ -590,6 +685,9 @@ int main(void)
     twoDriverObjectsCases();
     frozenOptionCases();
     reloadCases();
+#ifdef WKW120_AVS
+    avsGroupCases();
+#endif
     CHECK(allocations == 0);
     if (failures) { printf("wkw120stub_test: %d checks, %d failures\n", checks, failures); return 1; }
     printf("wkw120stub_test: %d checks passed\n", checks);
