@@ -287,7 +287,9 @@ new cases to catch these alterations.
 ## 11. NDIS 5.1 on Windows 2000: the loader stub
 
 What was run for the Windows 2000 loader stub of design record 0044,
-section 5. Host only, single readings; not run in a guest; task 6.10-R.
+section 5. The host checks below are single readings. See the
+[Windows 2000 RTM guest reading](ndis-final-round-readings.md#windows-2000-rtm-loader-stub)
+for task 6.10-R.
 
 The lane's `make check` on the build host's Linux subsystem (`make -C src
 check`, GCC) exited 0, every test passing, including:
@@ -349,12 +351,11 @@ are caught by those explicit failures, not by elapsed time alone. The
 other altered tests exited 1. No alteration was missed, and no test was
 added for these readings.
 
-**Not read:** that Windows 2000's NDIS sets `IRP_MJ_PNP` at registration
-and halts after a surprise removal; that its miniport timers share one
-DPC routine; and that the system loads `USBD.SYS` as the stub's export
-driver. Those are assumptions of design record 0044, section 5, still
-owed a guest reading in task 6.10-R. The fake system gives those behaviours
-to the stub and cannot establish them on Windows 2000.
+The Windows 2000 RTM guest checks passed for a shared miniport timer DPC,
+a successful call to a Windows `USBD.SYS` export through `WKN51U.SYS`,
+and delivery of the surprise-removal callback. The guest reading leaves
+open when NDIS sets `IRP_MJ_PNP` and whether it calls the miniport's halt
+handler after surprise removal.
 
 ## 12. Windows 98 Second Edition and Me: export table gate
 
