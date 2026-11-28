@@ -1,6 +1,10 @@
 # WKWLTEST.SYS's NDIS 5.1 test variant (build/ndis51, task 6.11).
 # NdisGetVersion is supplied by the layer. The other names are the subset
 # of the original WKWLTEST.SYS imports used with AutoJoin fixed at build time.
+# The w98se and me catalogs describe the system alone, where NdisGetVersion
+# is absent. The whole-list catalog check applies to the Windows 2000 systems
+# below. The fixture's binding through the layer on w98se and me is read in
+# docs/testing/ndis-host.md, section 14.
 # systems: w2k-sp3 w2k-sp4
 ndis.sys!NDIS_BUFFER_TO_SPAN_PAGES
 ndis.sys!NdisAcquireSpinLock

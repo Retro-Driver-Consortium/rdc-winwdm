@@ -32,7 +32,7 @@ python scripts/check-imports.py src/build/W16CHECK.EXE src/build/WIN3/SETUP.EXE 
 
 Every line must read `ok` and the last `0 failed`; a program over its list in `scripts/imports` stops the build (`scripts/imports/README.md` says how a list is drafted and when a row may be added). `make check` on the Linux host then reads the NE and LE images in the copied `src/build` again (`check-imports`), which needs no Open Watcom there.
 
-Then, on Linux, install GNU Make, a host C compiler, Python 3, the i686 MinGW-w64 GCC (for one compile-only check of the NDIS layouts), NASM, Open Watcom v2 for Linux, ANSI NSIS 3.11 and mtools. Add the tool binaries to PATH. Set `WATCOM` to the Open Watcom installation root. Pillow is needed only to redraw the included artwork.
+Then, on Linux, install GNU Make 4.3 or later, a host C compiler, Python 3, the i686 MinGW-w64 GCC (for one compile-only check of the NDIS layouts), NASM, Open Watcom v2 for Linux, ANSI NSIS 3.11 and mtools. Add the tool binaries to PATH. Set `WATCOM` to the Open Watcom installation root. Pillow is needed only to redraw the included artwork.
 
 ```sh
 cd src
