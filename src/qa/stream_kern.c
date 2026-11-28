@@ -362,7 +362,7 @@ LONG KeSetEvent(PKEVENT ev, LONG increment, BOOLEAN wait)
 {
     LONG old;
     (void)increment; (void)wait;
-    if (ev->Magic != K_MAGIC_EVENT) { K_Violation("an event set before it was initialized or after its memory was freed"); return 0; }
+    if (ev->Magic != K_MAGIC_EVENT && ev->Magic != K_MAGIC_MUTEX) { K_Violation("an event set before it was initialized or after its memory was freed"); return 0; }
     preemptPoint();
     old = ev->State;
     if (ev->Type == SynchronizationEvent) {
@@ -380,17 +380,20 @@ LONG KeSetEvent(PKEVENT ev, LONG increment, BOOLEAN wait)
 NTSTATUS KeWaitForSingleObject(PVOID object, KWAIT_REASON reason, KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER timeout)
 {
     PKEVENT ev = object;
+    PKMUTEX mutex = ev->Magic == K_MAGIC_MUTEX ? object : NULL;
     (void)reason; (void)mode; (void)alertable; (void)timeout;
-    if (ev->Magic != K_MAGIC_EVENT) { K_Violation("a wait on an event not initialized or freed"); return STATUS_UNSUCCESSFUL; }
+    if (mutex && mutex->Owner == current) { ++mutex->Depth; return STATUS_SUCCESS; }
+    if (ev->Magic != K_MAGIC_EVENT && !mutex) { K_Violation("a wait on an event not initialized or freed"); return STATUS_UNSUCCESSFUL; }
     if (current->Irql >= DISPATCH_LEVEL) K_Violation("a wait at IRQL %u in thread %s", current->Irql, current->Name);
     while (!ev->State && !current->Granted) {
         current->WaitOn = ev;
         if (!stepAny()) { current->WaitOn = NULL; deadlock("a wait on an event"); }
-        if (ev->Magic != K_MAGIC_EVENT) { current->WaitOn = NULL; K_Violation("an event freed while waited on"); return STATUS_UNSUCCESSFUL; }
+        if (ev->Magic != K_MAGIC_EVENT && !mutex) { current->WaitOn = NULL; K_Violation("an event freed while waited on"); return STATUS_UNSUCCESSFUL; }
     }
     current->WaitOn = NULL;
     if (current->Granted) current->Granted = 0;
     else if (ev->Type == SynchronizationEvent) ev->State = 0;
+    if (mutex) { mutex->Owner = current; mutex->Depth = 1; }
     return STATUS_SUCCESS;
 }
 
@@ -733,6 +736,7 @@ NTSTATUS IoCreateDevice(PDRIVER_OBJECT driver, ULONG extSize, PUNICODE_STRING na
     d = calloc(1, sizeof(*d));
     d->Magic = 0x44455631UL;
     d->DriverObject = driver;
+    d->StackSize = K_IRP_STACK - 1;
     d->DeviceExtension = calloc(1, extSize ? extSize : 1);
     d->DeviceType = type;
     d->Flags = DO_DEVICE_INITIALIZING;
@@ -782,6 +786,8 @@ PIRP K_NewIrp(void)
     static int ids;
     PIRP irp = calloc(1, sizeof(*irp));
     irp->Magic = 0x49525031UL;
+    irp->CurrentLocation = K_IRP_STACK;
+    irp->StackCount = K_IRP_STACK - 1;
     irp->Tail.Overlay.CurrentStackLocation = &irp->Stack[0];
     irp->Id = ++ids;
     return irp;
@@ -793,6 +799,7 @@ NTSTATUS IofCallDriver(PDEVICE_OBJECT device, PIRP irp)
     PIO_STACK_LOCATION loc;
     PDRIVER_DISPATCH f;
     if (current->Irql > DISPATCH_LEVEL) K_Violation("IoCallDriver above DISPATCH_LEVEL");
+    --irp->CurrentLocation;
     loc = ++irp->Tail.Overlay.CurrentStackLocation;
     if (loc >= irp->Stack + K_IRP_STACK) { K_Violation("an IRP sent deeper than its stack"); return STATUS_UNSUCCESSFUL; }
     /* A location the caller marked pending and then skipped: the pending mark goes to the driver below. */
@@ -821,10 +828,13 @@ void IofCompleteRequest(PIRP irp, CCHAR boost)
             ++irp->Completed;
             irp->CompletedBy = current;
             irp->MdlAtCompletion = irp->MdlAddress;
+            if (irp->UserIosb) *irp->UserIosb = irp->IoStatus;
+            if (irp->UserEvent) KeSetEvent(irp->UserEvent, 0, FALSE);
             if (K_OnTopComplete) K_OnTopComplete(irp);
             irp->Tail.Overlay.DriverContext[0] = (PVOID)(ULONG_PTR)0xDEADDEAD00000000ULL;
             return;
         }
+        ++irp->CurrentLocation;
         loc->CompletionRoutine = NULL;
         irp->Tail.Overlay.CurrentStackLocation = loc - 1;
         if (r) {
@@ -845,6 +855,12 @@ PDRIVER_CANCEL IoSetCancelRoutine(PIRP irp, PDRIVER_CANCEL routine)
     return old;
 }
 static int cancelLockHeld;
+void IoAcquireCancelSpinLock(PKIRQL old)
+{
+    if (cancelLockHeld) K_Violation("the cancel lock acquired twice");
+    cancelLockHeld = 1;
+    KeRaiseIrql(DISPATCH_LEVEL, old);
+}
 void IoReleaseCancelSpinLock(KIRQL irql)
 {
     if (!cancelLockHeld) K_Violation("the cancel lock let go though it was not held");

@@ -18,6 +18,8 @@
 #include <string.h>
 
 #define NTAPI
+#define NTKERNELAPI
+#define FIELD_OFFSET(type, field) offsetof(type, field)
 #define FASTCALL
 #define __stdcall
 #define __cdecl
@@ -34,11 +36,12 @@ typedef unsigned char UCHAR, *PUCHAR, BOOLEAN, *PBOOLEAN, KIRQL, *PKIRQL;
 typedef char CHAR, CCHAR, *PCHAR;
 typedef int16_t SHORT, CSHORT;
 typedef uint16_t USHORT, *PUSHORT;
-typedef wchar_t WCHAR, *PWSTR;
+typedef wchar_t WCHAR, *PWSTR, *PWCHAR;
 typedef const wchar_t *PCWSTR;
+typedef PVOID PSECURITY_DESCRIPTOR, POBJECT_TYPE, PEPROCESS;
 typedef uint32_t ULONG, *PULONG;
-typedef int32_t LONG, *PLONG, NTSTATUS;
-typedef int64_t LONGLONG;
+typedef int32_t LONG, *PLONG, NTSTATUS, KPRIORITY;
+typedef int64_t LONGLONG, *PLONGLONG;
 typedef uint64_t ULONGLONG;
 typedef uintptr_t ULONG_PTR, SIZE_T;
 typedef PVOID HANDLE, *PHANDLE;
@@ -50,10 +53,15 @@ typedef union _LARGE_INTEGER {
     LONGLONG QuadPart;
 } LARGE_INTEGER, *PLARGE_INTEGER, PHYSICAL_ADDRESS;
 
+ULONG KeQueryTimeIncrement(void);
+VOID KeQuerySystemTime(PLARGE_INTEGER time);
+LARGE_INTEGER RtlExtendedIntegerMultiply(LARGE_INTEGER number, LONG multiplier);
+
 typedef struct _GUID { uint32_t Data1; uint16_t Data2, Data3; uint8_t Data4[8]; } GUID;
 #define IsEqualGUID(a, b) (memcmp((a), (b), sizeof(GUID)) == 0)
 
 typedef struct _UNICODE_STRING { USHORT Length, MaximumLength; PWSTR Buffer; } UNICODE_STRING, *PUNICODE_STRING;
+typedef const UNICODE_STRING *PCUNICODE_STRING;
 
 #define TRUE 1
 #define FALSE 0
@@ -63,11 +71,19 @@ typedef struct _UNICODE_STRING { USHORT Length, MaximumLength; PWSTR Buffer; } U
 #define KernelMode 0
 #define UserMode 1
 
+#define MAXULONG UINT32_MAX
+#define STATUS_NAME_TOO_LONG ((NTSTATUS)0xC0000106L)
+#define STATUS_OBJECT_NAME_INVALID ((NTSTATUS)0xC0000033L)
+#define STATUS_INTEGER_OVERFLOW ((NTSTATUS)0xC0000095L)
+#define STATUS_NOINTERFACE ((NTSTATUS)0xC00002B9L)
+#define STATUS_ACCESS_DENIED ((NTSTATUS)0xC0000022L)
 #define STATUS_SUCCESS ((NTSTATUS)0x00000000L)
 #define STATUS_PENDING ((NTSTATUS)0x00000103L)
 #define STATUS_BUFFER_OVERFLOW ((NTSTATUS)0x80000005L)
 #define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001L)
 #define STATUS_NOT_IMPLEMENTED ((NTSTATUS)0xC0000002L)
+#define STATUS_ACCESS_VIOLATION ((NTSTATUS)0xC0000005L)
+#define STATUS_SEMAPHORE_LIMIT_EXCEEDED ((NTSTATUS)0xC0000047L)
 #define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000DL)
 #define STATUS_NO_SUCH_DEVICE ((NTSTATUS)0xC000000EL)
 #define STATUS_INVALID_DEVICE_REQUEST ((NTSTATUS)0xC0000010L)
@@ -96,8 +112,8 @@ typedef struct _UNICODE_STRING { USHORT Length, MaximumLength; PWSTR Buffer; } U
 typedef enum { NonPagedPool, PagedPool } POOL_TYPE;
 typedef enum { NotificationEvent, SynchronizationEvent } EVENT_TYPE;
 typedef enum { Executive } KWAIT_REASON;
-typedef enum { IoReadAccess, IoWriteAccess } LOCK_OPERATION;
-typedef enum { DelayedWorkQueue, CriticalWorkQueue } WORK_QUEUE_TYPE;
+typedef enum { IoReadAccess, IoWriteAccess, IoModifyAccess } LOCK_OPERATION;
+typedef enum { DelayedWorkQueue, CriticalWorkQueue, HyperCriticalWorkQueue, MaximumWorkQueue } WORK_QUEUE_TYPE;
 typedef enum { Internal = 0, Isa = 1, PCIBus = 5 } INTERFACE_TYPE;
 typedef enum { LevelSensitive, Latched } KINTERRUPT_MODE;
 
@@ -127,12 +143,20 @@ static inline PLIST_ENTRY RemoveHeadList(PLIST_ENTRY h)
 
 /* ---------------------------------------------------------- kernel objects */
 
+#define K_MAGIC_MUTEX 0x4b4d5458UL
 #define K_MAGIC_LOCK  0x4b4c4f43UL
 #define K_MAGIC_EVENT 0x4b455654UL
 #define K_MAGIC_TIMER 0x4b54494dUL
 #define K_MAGIC_DPC   0x4b445043UL
 
 typedef struct _KSPIN_LOCK { ULONG Magic; PVOID Owner; int Held; } KSPIN_LOCK, *PKSPIN_LOCK;
+typedef struct _KMUTEX {
+    ULONG Magic;
+    LONG Type;
+    LONG State;
+    PVOID Owner;
+    ULONG Depth;
+} KMUTEX, *PKMUTEX;
 typedef struct _KEVENT { ULONG Magic; LONG Type; LONG State; } KEVENT, *PKEVENT;
 
 struct _KDPC;
@@ -181,6 +205,7 @@ LONG InterlockedDecrement(volatile LONG *v);
 LONG InterlockedExchange(volatile LONG *v, LONG value);
 
 PVOID ExAllocatePoolWithTag(POOL_TYPE type, SIZE_T bytes, ULONG tag);
+#define ExAllocatePool(type, bytes) ExAllocatePoolWithTag(type, bytes, 0)
 void ExFreePool(PVOID p);
 #define RtlZeroMemory(p, n) memset((p), 0, (n))
 #define RtlCopyMemory(d, s, n) memcpy((d), (s), (n))
@@ -193,6 +218,8 @@ void RtlFreeUnicodeString(PUNICODE_STRING s);
 /* ---------------------------------------------------------- the I/O manager */
 
 #define IRP_MJ_CREATE 0x00
+#define IRP_MJ_READ 0x03
+#define IRP_MJ_WRITE 0x04
 #define IRP_MJ_CLOSE 0x02
 #define IRP_MJ_DEVICE_CONTROL 0x0e
 #define IRP_MJ_CLEANUP 0x12
@@ -203,11 +230,13 @@ void RtlFreeUnicodeString(PUNICODE_STRING s);
 
 #define IRP_MN_START_DEVICE 0x00
 #define IRP_MN_QUERY_REMOVE_DEVICE 0x01
+#define IRP_MN_QUERY_INTERFACE 0x08
 #define IRP_MN_REMOVE_DEVICE 0x02
 #define IRP_MN_STOP_DEVICE 0x04
 #define IRP_MN_QUERY_STOP_DEVICE 0x05
 #define IRP_MN_SURPRISE_REMOVAL 0x17
 #define IRP_MN_SET_POWER 0x02
+#define IRP_MN_QUERY_POWER 0x03
 
 #define FILE_DEVICE_KS 0x2f
 #define DO_DIRECT_IO 0x10
@@ -217,7 +246,7 @@ void RtlFreeUnicodeString(PUNICODE_STRING s);
 #define MDL_MAPPED_TO_SYSTEM_VA 0x01
 #define MDL_PAGES_LOCKED 0x02
 
-typedef struct _IO_STATUS_BLOCK { NTSTATUS Status; ULONG_PTR Information; } IO_STATUS_BLOCK;
+typedef struct _IO_STATUS_BLOCK { NTSTATUS Status; ULONG_PTR Information; } IO_STATUS_BLOCK, *PIO_STATUS_BLOCK;
 
 typedef struct _MDL {
     struct _MDL *Next;
@@ -241,7 +270,7 @@ typedef NTSTATUS (*PDRIVER_ADD_DEVICE)(struct _DRIVER_OBJECT *driver, struct _DE
 typedef VOID (*PDRIVER_CANCEL)(struct _DEVICE_OBJECT *device, struct _IRP *irp);
 typedef VOID (*PKSTART_ROUTINE)(PVOID context);
 
-typedef enum { PowerSystemUnspecified = 0 } SYSTEM_POWER_STATE;
+typedef enum { PowerSystemUnspecified = 0, PowerSystemWorking, PowerSystemSleeping1 } SYSTEM_POWER_STATE;
 typedef enum { PowerDeviceUnspecified = 0, PowerDeviceD0 = 1, PowerDeviceD1, PowerDeviceD2, PowerDeviceD3 } DEVICE_POWER_STATE;
 typedef enum { SystemPowerState, DevicePowerState } POWER_STATE_TYPE;
 typedef union _POWER_STATE { SYSTEM_POWER_STATE SystemState; DEVICE_POWER_STATE DeviceState; } POWER_STATE;
@@ -272,8 +301,13 @@ typedef struct _CM_FULL_RESOURCE_DESCRIPTOR {
 } CM_FULL_RESOURCE_DESCRIPTOR;
 typedef struct _CM_RESOURCE_LIST { ULONG Count; CM_FULL_RESOURCE_DESCRIPTOR List[1]; } CM_RESOURCE_LIST, *PCM_RESOURCE_LIST;
 
+typedef ULONG FILE_INFORMATION_CLASS;
+typedef ULONG POWER_ACTION;
+typedef PVOID PDEVICE_CAPABILITIES;
 typedef struct _FILE_OBJECT {
-    PVOID FsContext;
+    PVOID FsContext, FsContext2;
+    ULONG Flags, References;
+    LARGE_INTEGER CurrentByteOffset;
     UNICODE_STRING FileName;
     struct _FILE_OBJECT *RelatedFileObject;
     struct _DEVICE_OBJECT *DeviceObject;
@@ -283,8 +317,12 @@ typedef struct _IO_STACK_LOCATION {
     UCHAR MajorFunction, MinorFunction, Flags, Control;
     union {
         struct { ULONG OutputBufferLength, InputBufferLength, IoControlCode; PVOID Type3InputBuffer; } DeviceIoControl;
+        struct { PVOID Argument1; } Others;
+        struct { const GUID *InterfaceType; USHORT Size, Version; PVOID Interface, InterfaceSpecificData; } QueryInterface;
         struct { PVOID AllocatedResources; PCM_RESOURCE_LIST AllocatedResourcesTranslated; } StartDevice;
-        struct { ULONG SystemContext; POWER_STATE_TYPE Type; POWER_STATE State; } Power;
+        struct { ULONG SystemContext; POWER_STATE_TYPE Type; POWER_STATE State; POWER_ACTION ShutdownType; } Power;
+        struct { ULONG Length; FILE_INFORMATION_CLASS FileInformationClass; } QueryFile;
+        struct { ULONG Length, Key; LARGE_INTEGER ByteOffset; } Read, Write;
     } Parameters;
     struct _DEVICE_OBJECT *DeviceObject;
     PFILE_OBJECT FileObject;
@@ -295,7 +333,12 @@ typedef struct _IO_STACK_LOCATION {
 #define K_IRP_STACK 6
 typedef struct _IRP {
     ULONG Magic;
+    CCHAR CurrentLocation, StackCount;
     IO_STATUS_BLOCK IoStatus;
+    union { PVOID SystemBuffer; } AssociatedIrp;
+    union { struct { PVOID UserApcContext; } AsynchronousParameters; } Overlay;
+    PKEVENT UserEvent;
+    PIO_STATUS_BLOCK UserIosb;
     KPROCESSOR_MODE RequestorMode;
     BOOLEAN PendingReturned;
     volatile BOOLEAN Cancel;
@@ -307,6 +350,8 @@ typedef struct _IRP {
         struct {
             PVOID DriverContext[4];
             LIST_ENTRY ListEntry;
+            PKTHREAD Thread;
+            PFILE_OBJECT OriginalFileObject;
             PIO_STACK_LOCATION CurrentStackLocation;
         } Overlay;
     } Tail;
@@ -325,7 +370,8 @@ typedef struct _DEVICE_OBJECT {
     ULONG Magic;
     struct _DRIVER_OBJECT *DriverObject;
     PVOID DeviceExtension;
-    ULONG Flags, DeviceType;
+    ULONG Flags, DeviceType, References;
+    CCHAR StackSize;
     struct _DEVICE_OBJECT *AttachedDevice, *AttachedTo;
     int Deleted;
     struct _DEVICE_OBJECT *NextAll;
@@ -340,12 +386,20 @@ typedef struct _DRIVER_OBJECT {
     PVOID Exts;
 } DRIVER_OBJECT, *PDRIVER_OBJECT;
 
+typedef struct _WORK_QUEUE_ITEM {
+    LIST_ENTRY Link;
+    VOID (*WorkerRoutine)(PVOID);
+    PVOID Parameter;
+} WORK_QUEUE_ITEM, *PWORK_QUEUE_ITEM;
+#define ExInitializeWorkItem(item, routine, context) \
+    do { (item)->Link.Flink = NULL; (item)->WorkerRoutine = (routine); (item)->Parameter = (context); } while (0)
 typedef struct _IO_WORKITEM *PIO_WORKITEM;
 typedef VOID (*PIO_WORKITEM_ROUTINE)(PDEVICE_OBJECT device, PVOID context);
 
 #define IoGetCurrentIrpStackLocation(irp) ((irp)->Tail.Overlay.CurrentStackLocation)
 #define IoGetNextIrpStackLocation(irp) ((irp)->Tail.Overlay.CurrentStackLocation + 1)
-#define IoSkipCurrentIrpStackLocation(irp) ((irp)->Tail.Overlay.CurrentStackLocation--)
+#define IoSkipCurrentIrpStackLocation(irp) ((void)(++(irp)->CurrentLocation), (void)((irp)->Tail.Overlay.CurrentStackLocation--))
+#define IoSetNextIrpStackLocation(irp) ((void)(--(irp)->CurrentLocation), (void)((irp)->Tail.Overlay.CurrentStackLocation++))
 #define IoMarkIrpPending(irp) ((irp)->MarkedPending = 1, IoGetCurrentIrpStackLocation(irp)->Control |= 1)
 #define IoSetCompletionRoutine(irp, routine, context, ok, err, cancel) \
     do { PIO_STACK_LOCATION k_s = IoGetNextIrpStackLocation(irp); k_s->CompletionRoutine = (routine); k_s->Context = (context); (void)(ok); (void)(err); (void)(cancel); } while (0)
@@ -359,6 +413,7 @@ typedef VOID (*PIO_WORKITEM_ROUTINE)(PDEVICE_OBJECT device, PVOID context);
 NTSTATUS IofCallDriver(PDEVICE_OBJECT device, PIRP irp);
 void IofCompleteRequest(PIRP irp, CCHAR boost);
 PDRIVER_CANCEL IoSetCancelRoutine(PIRP irp, PDRIVER_CANCEL routine);
+void IoAcquireCancelSpinLock(PKIRQL irql);
 void IoReleaseCancelSpinLock(KIRQL irql);
 NTSTATUS IoAllocateDriverObjectExtension(PDRIVER_OBJECT driver, PVOID key, ULONG size, PVOID *extension);
 PVOID IoGetDriverObjectExtension(PDRIVER_OBJECT driver, PVOID key);
@@ -375,6 +430,46 @@ void IoFreeWorkItem(PIO_WORKITEM item);
 void IoQueueWorkItem(PIO_WORKITEM item, PIO_WORKITEM_ROUTINE routine, WORK_QUEUE_TYPE type, PVOID context);
 PMDL IoAllocateMdl(PVOID va, ULONG length, BOOLEAN secondary, BOOLEAN chargeQuota, PIRP irp);
 void IoFreeMdl(PMDL mdl);
+extern POBJECT_TYPE *IoFileObjectType, *ExEventObjectType, *ExSemaphoreObjectType;
+#define FILE_DEVICE_KS 0x2f
+#define EVENT_MODIFY_STATE 2
+#define SEMAPHORE_MODIFY_STATE 2
+#define FO_SYNCHRONOUS_IO 2
+#define KEY_SET_VALUE 2
+#define REG_BINARY 3
+#define IRP_MJ_QUERY_INFORMATION 5
+#define IRP_MJ_INTERNAL_DEVICE_CONTROL 15
+#define IRP_MN_CANCEL_STOP_DEVICE 6
+#define IRP_MN_CANCEL_REMOVE_DEVICE 3
+#define OBJ_CASE_INSENSITIVE 0x40
+#define FILE_ATTRIBUTE_NORMAL 0x80
+#define FILE_OPEN 1
+typedef struct { HANDLE RootDirectory; PUNICODE_STRING ObjectName; } OBJECT_ATTRIBUTES;
+#define InitializeObjectAttributes(a,n,f,r,s) \
+    do { (a)->RootDirectory = (r); (a)->ObjectName = (n); (void)(f); (void)(s); } while (0)
+#define PsGetCurrentThread() KeGetCurrentThread()
+#define RtlCompareMemory(a,b,n) ((SIZE_T)(memcmp((a), (b), (n)) == 0 ? (n) : 0))
+NTSTATUS ObReferenceObjectByHandle(HANDLE, ACCESS_MASK, POBJECT_TYPE, KPROCESSOR_MODE, PVOID *, PVOID);
+NTSTATUS ObReferenceObjectByPointer(PVOID, ACCESS_MASK, POBJECT_TYPE, KPROCESSOR_MODE);
+LONG ObDereferenceObject(PVOID);
+NTSTATUS ZwCreateFile(PHANDLE, ACCESS_MASK, OBJECT_ATTRIBUTES *, PIO_STATUS_BLOCK, PVOID, ULONG,
+                      ULONG, ULONG, ULONG, PVOID, ULONG);
+NTSTATUS IoOpenDeviceInterfaceRegistryKey(PUNICODE_STRING, ACCESS_MASK, PHANDLE);
+NTSTATUS ZwSetValueKey(HANDLE, PUNICODE_STRING, ULONG, ULONG, PVOID, ULONG);
+PIRP IoAllocateIrp(CCHAR, BOOLEAN);
+VOID IoFreeIrp(PIRP);
+BOOLEAN IoCancelIrp(PIRP);
+PDEVICE_OBJECT IoGetRelatedDeviceObject(PFILE_OBJECT);
+PIRP IoBuildSynchronousFsdRequest(ULONG, PDEVICE_OBJECT, PVOID, ULONG, PLARGE_INTEGER,
+                                  PKEVENT, PIO_STATUS_BLOCK);
+PIRP IoBuildDeviceIoControlRequest(ULONG, PDEVICE_OBJECT, PVOID, ULONG, PVOID, ULONG,
+                                    BOOLEAN, PKEVENT, PIO_STATUS_BLOCK);
+VOID KeInitializeMutex(PKMUTEX, ULONG);
+LONG KeReleaseMutex(PKMUTEX, BOOLEAN);
+LONG KeReleaseSemaphore(PVOID, KPRIORITY, LONG, BOOLEAN);
+VOID KeClearEvent(PKEVENT);
+LONG KeResetEvent(PKEVENT);
+VOID ExQueueWorkItem(PWORK_QUEUE_ITEM, WORK_QUEUE_TYPE);
 void MmProbeAndLockPages(PMDL mdl, KPROCESSOR_MODE mode, LOCK_OPERATION operation);
 void MmUnlockPages(PMDL mdl);
 PVOID MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode);

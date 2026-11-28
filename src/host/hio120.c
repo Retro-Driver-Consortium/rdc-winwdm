@@ -36,6 +36,18 @@ static DQ_START *dqExtra(PDEVICE_OBJECT device)
     KeReleaseSpinLock(&startsLock, old);
     return p;
 }
+void WhRecordPortCls(PDEVICE_OBJECT device, PVOID adapter)
+{
+    DQ_START *record = dqExtra(device);
+    if (record) record->PortCls = adapter;
+}
+
+PVOID WhFindPortCls(PDEVICE_OBJECT device)
+{
+    DQ_START *record = dqExtra(device);
+    return record ? record->PortCls : NULL;
+}
+
 static KIRQL dqRaise(VOID) { KIRQL old; KeRaiseIrql(DISPATCH_LEVEL, &old); return old; }
 static VOID dqLower(KIRQL old) { KeLowerIrql(old); }
 static ULONG dqQueueLock(PKDEVICE_QUEUE q, BOOLEAN raise)

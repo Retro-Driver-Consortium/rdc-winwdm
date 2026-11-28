@@ -16,6 +16,9 @@ ULONG NTAPI USBD_CalculateUsbBandwidth(ULONG maxPacketSize, UCHAR endpointType, 
 VOID NTAPI USBD_Debug_LogEntry(CHAR *name, ULONG info1, ULONG info2, ULONG info3);
 VOID NTAPI USBD_GetUSBDIVersion(PUSBD_VERSION_INFORMATION info);
 
+PURB NTAPI USBD_CreateConfigurationRequestEx(PUSB_CONFIGURATION_DESCRIPTOR config,
+                                               PUSBD_INTERFACE_LIST_ENTRY list);
+
 static int checks, failures, allocations;
 
 PVOID ExAllocatePool(POOL_TYPE pool, size_t bytes)
@@ -48,6 +51,36 @@ static void bandwidth(ULONG packet, UCHAR type, BOOLEAN low, unsigned long want)
     expect(what, USBD_CalculateUsbBandwidth(packet, type, low), want);
 }
 
+static void configurationRequest(void)
+{
+    struct {
+        USB_CONFIGURATION_DESCRIPTOR config;
+        USB_INTERFACE_DESCRIPTOR interface;
+    } descriptor = {
+        { sizeof(USB_CONFIGURATION_DESCRIPTOR), USB_CONFIGURATION_DESCRIPTOR_TYPE,
+          sizeof(descriptor), 1, 1, 0, 0x80, 50 },
+        { sizeof(USB_INTERFACE_DESCRIPTOR), USB_INTERFACE_DESCRIPTOR_TYPE,
+          0, 0, 1, 8, 6, 0x50, 0 }
+    };
+    USBD_INTERFACE_LIST_ENTRY list[2] = { { &descriptor.interface, NULL }, { NULL, NULL } };
+    PURB urb = USBD_CreateConfigurationRequestEx(&descriptor.config, list);
+
+    expect("configuration URB allocated", urb != NULL, 1);
+    if (urb) {
+        expect("select configuration", urb->UrbHeader.Function, URB_FUNCTION_SELECT_CONFIGURATION);
+        expect("configuration descriptor kept", urb->UrbSelectConfiguration.ConfigurationDescriptor ==
+               &descriptor.config, 1);
+        expect("interface points into URB", list[0].Interface == &urb->UrbSelectConfiguration.Interface, 1);
+        expect("pipe count", urb->UrbSelectConfiguration.Interface.NumberOfPipes, 1);
+        expect("default transfer size", urb->UrbSelectConfiguration.Interface.Pipes[0].MaximumTransferSize, 4096);
+        expect("one caller-owned allocation", allocations, 1);
+        ExFreePool(urb);
+    }
+    descriptor.config.wTotalLength = sizeof(descriptor.config);
+    expect("out-of-range interface rejected",
+           USBD_CreateConfigurationRequestEx(&descriptor.config, list) == NULL, 1);
+}
+
 int main(void)
 {
     USBD_VERSION_INFORMATION version = { 0, 0 };
@@ -78,12 +111,13 @@ int main(void)
     expect("USBDI version", version.USBDI_Version, 0x300);
     expect("USB version", version.Supported_USB_Version, 0x110);
     USBD_GetUSBDIVersion(NULL);
+    configurationRequest();
     expect("pool blocks left", (unsigned long)allocations, 0);
 
     if (failures) {
         printf("FAIL: %d of %d USBD checks\n", failures, checks);
         return 1;
     }
-    printf("PASS: %d USBD checks of the host's table (design record 0024, section 3.6)\n", checks);
+    printf("PASS: %d USBD routine checks\n", checks);
     return 0;
 }

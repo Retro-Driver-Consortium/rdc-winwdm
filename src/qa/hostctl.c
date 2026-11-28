@@ -25,6 +25,9 @@
  *                            several /inf options may be given; the hardware
  *                            IDs of all of them are recorded
  *   HOSTCTL remove NAME
+ *                            remove the driver's imported INF settings and
+ *                            registration at next host start; exit 1 on a
+ *                            registry error, 2 for an invalid name
  *   HOSTCTL host register    register the host's service alone, the service
  *                            made or found first and WDMHOST.SYS copied to
  *                            System32\Drivers only when made; exit 0 made the
@@ -719,11 +722,11 @@ static int adoptionImports(void *context, const char *path)
 }
 
 /* The module rule (record 0039, section 3.2): the target may import only
- * ntoskrnl.exe, hal.dll and usbd.sys; the first import outside that set is
+ * ntoskrnl.exe, hal.dll, usbd.sys and ks.sys; the first import outside that set is
  * named. */
 static int adoptionForeign(void *context, const char *path, char *out, int outCap)
 {
-    static const char *const allowed[] = { "ntoskrnl.exe", "hal.dll", "usbd.sys" };
+    static const char *const allowed[] = { "ntoskrnl.exe", "hal.dll", "usbd.sys", "ks.sys" };
     HANDLE h;
     DWORD size, got = 0;
     unsigned char *data;
@@ -733,8 +736,10 @@ static int adoptionForeign(void *context, const char *path, char *out, int outCa
     if (h == INVALID_HANDLE_VALUE) return -1;
     size = GetFileSize(h, NULL);
     if (size != 0xFFFFFFFF && size < 0x1000000 && (data = (unsigned char *)malloc(size ? size : 1)) != NULL) {
-        if (ReadFile(h, data, size, &got, NULL) && got == size)
-            result = HcForeignImport(data, size, allowed, 3, out, outCap);
+        if (ReadFile(h, data, size, &got, NULL) && got == size) {
+            result = HcForeignImport(data, size, allowed, sizeof(allowed) / sizeof(allowed[0]), out, outCap);
+            if (result == 0 && HcImportsModule(data, size, "ks.sys") == 1) result = 2;
+        }
         free(data);
     }
     CloseHandle(h);
@@ -1234,11 +1239,28 @@ static int hostUnregister(int argc, char **argv)
     return 1;
 }
 
+#include "hostctl_remove.h"
+
 static int removeDriver(const char *name)
 {
-    char key[256];
-    sprintf(key, HOST_KEY "\\Drivers\\%s", name);
-    if (RegDeleteKey(HKEY_LOCAL_MACHINE, key)) return fail("RegDeleteKey");
+    static const char prefix[] = HOST_KEY "\\Drivers\\";
+    char key[sizeof(prefix) + 255 + sizeof("\\AddReg") - 1];
+    LONG result;
+    if (!*name || strlen(name) > 255 || strchr(name, '\\')) {
+        printf("remove: NAME must be 1 to 255 characters without a backslash\n");
+        return 2;
+    }
+    sprintf(key, "%s%s\\AddReg", prefix, name);
+    result = removeInfKey(HKEY_LOCAL_MACHINE, key);
+    if (result == ERROR_SUCCESS) {
+        key[strlen(prefix) + strlen(name)] = 0;
+        result = RegDeleteKey(HKEY_LOCAL_MACHINE, key);
+    }
+    if (result != ERROR_SUCCESS) {
+        printf("remove: cannot remove registry key or its INF settings: %s, error %ld\n",
+               key, result);
+        return 1;
+    }
     printf("removed %s (takes effect at the next host start)\n", name);
     return 0;
 }

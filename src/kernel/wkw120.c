@@ -3,8 +3,8 @@
  * record 0039, sections 3.3 and 3.4; design record 0041, sections 3, 4.1,
  * 4.2, 4.6 and 4.7; design record 0042, section 4.9).
  *
- * One image for the four systems, its import set the common pairs of record
- * 0041, section 3. Its exports are jump thunks generated from native.csv
+ * One image for the four systems, its boot import set from record
+ * 0041, section 3.1. Its exports are jump thunks generated from native.csv
  * (build/W120/wkw120x.asm) over _W120Target, which WkW120Initialize fills
  * from the generated table (build/W120/wkw120tab.c): each name either a
  * form of this file (WkW120Forms) or a name looked up in the portable files'
@@ -30,6 +30,11 @@
 #include "wkcc.h"
 #include "wkw120opt.h"
 #include "wkw120ask.h"
+
+/* VMM.H's MAXPRIVATELADDR, the 98-family application's address ceiling.
+ * The loader binds the address of this cell, as XP's x86 ntddk.h declares
+ * for MmHighestUserAddress (design record 0041, section 4.8). */
+PVOID const WkW120HighestUserAddress = (PVOID)0x7fffffffUL;
 
 /* The tag of the pool this image takes. */
 #define WK_W120_TAG 0x6b4b7731UL
@@ -674,6 +679,35 @@ static BOOLEAN WkW120StrEq(const char *a, const char *b)
         ++b;
     }
     return *a == *b;
+}
+
+/* The 2000 stub records the native lookup before initialization.
+ * These names sort above the unsafe binary-search range (0039, 3.4). */
+static PVOID WkW120AvsMapAddress;
+static PVOID WkW120AvsAccessCheckAddress;
+
+PVOID WkW120AvsSafeMapRoutine(VOID)
+{
+    return WkW120AvsMapAddress;
+}
+
+PVOID WkW120AvsAccessCheckRoutine(VOID)
+{
+    return WkW120AvsAccessCheckAddress;
+}
+
+static VOID WkW120InitAvsRoutines(PVOID lookup)
+{
+    static const WCHAR mapName[] = {
+        'M','m','M','a','p','L','o','c','k','e','d','P','a','g','e','s','S','p','e','c','i','f','y','C','a','c','h','e',0
+    };
+    static const WCHAR accessName[] = { 'S','e','A','c','c','e','s','s','C','h','e','c','k',0 };
+    UNICODE_STRING name;
+    PVOID (NTAPI *system)(PUNICODE_STRING) = (PVOID (NTAPI *)(PUNICODE_STRING))lookup;
+    RtlInitUnicodeString(&name, mapName);
+    WkW120AvsMapAddress = system(&name);
+    RtlInitUnicodeString(&name, accessName);
+    WkW120AvsAccessCheckAddress = system(&name);
 }
 
 static PVOID WkW120LookupCommon(PCUNICODE_STRING name)
@@ -1607,8 +1641,12 @@ NTSTATUS NTAPI WkW120Initialize(void)
         for (i = 0; i < WkW120Count; ++i)
             W120Target[i] = WkW120Choose(&WkW120Table[i], family98);
     }
-    if (systemLookup)
+    WkW120AvsMapAddress = NULL;
+    WkW120AvsAccessCheckAddress = NULL;
+    if (systemLookup) {
+        WkW120InitAvsRoutines(systemLookup);
         WkW120ReadProductSuite();
+    }
     WkW120OptInitialize((BOOLEAN)(systemLookup == NULL), options);
     WkW120Opted = options & 1;
     KeInitializeSpinLock(&WkW120SlistLock);

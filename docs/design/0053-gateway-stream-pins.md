@@ -1,4 +1,4 @@
-# 0051. Windows 95 gateway for stream pins and AVStream video
+# 0053. Windows 95 gateway for stream pins and AVStream video
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
@@ -69,7 +69,7 @@ CLOSE invalidates the binding and its tokens under the slot lock, marks each rea
 
 ## 7. Questions
 
-- **560. Which record owns the protocol?** (a) Keep a separate shared gateway record, linked from 0050 section 5 and 0033. (b) Make the gateway a section of 0050. **Recommended: (a).** The gateway has its own dependencies and serves two classes.
-- **561. Which buffer and version contract?** (a) Probe video level 2 independently and marshal private KernelMode property and read IRPs with bounded drain. (b) Bump the legacy reply and expose caller pointers in general controls. **Recommended: (a).** This preserves discovery for existing programs and keeps driver memory ownership explicit.
-- **562. Which lifetime model?** (a) Separate binding and request tokens, a timed wait, per-request cancellation and release after all chunks. (b) A pin-wide cancel and one long blocking control. **Recommended: (a).** Several requests can remain in flight and close can wake them without another admission.
-- **563. When is capture enabled?** (a) After the level 1 handle-identity and process-exit conditions and the new blocked-read checks pass. (b) As soon as the synthetic capture leg works. **Recommended: (a).** A successful stream does not prove cleanup or ownership.
+- **561. Which record owns the protocol?** (a) Keep a separate shared gateway record, linked from 0050 section 5 and 0033. (b) Make the gateway a section of 0050. **Recommended: (a).** The gateway has its own dependencies and serves two classes.
+- **562. Which buffer and version contract?** (a) Probe video level 2 independently and marshal private KernelMode property and read IRPs with bounded drain. (b) Bump the legacy reply and expose caller pointers in general controls. **Recommended: (a).** This preserves discovery for existing programs and keeps driver memory ownership explicit.
+- **563. Which lifetime model?** (a) Separate binding and request tokens, a timed wait, per-request cancellation and release after all chunks. (b) A pin-wide cancel and one long blocking control. **Recommended: (a).** Several requests can remain in flight and close can wake them without another admission.
+- **564. When is capture enabled?** (a) After the level 1 handle-identity and process-exit conditions and the new blocked-read checks pass. (b) As soon as the synthetic capture leg works. **Recommended: (a).** A successful stream does not prove cleanup or ownership.

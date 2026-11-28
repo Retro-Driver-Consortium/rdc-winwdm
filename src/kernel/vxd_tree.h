@@ -37,6 +37,9 @@ typedef struct WK_TREE {
     WK_CONFIGRET (WK_CDECL *QueryRemoveSubTree)(WK_DEVNODE devnode, unsigned long flags);
     /* Where the removal is made (section 3.6): NULL, in the caller's thread. */
     WK_CONFIGRET (WK_CDECL *CallAtAppyTime)(WK_CMAPPYHANDLER handler, unsigned long refData, unsigned long flags);
+    /* Nonzero where the tree's registry holds device and class filter lists
+     * (design record 0051): Windows 95's CONFIGMG. */
+    unsigned char DeviceFilters;
 } WK_TREE;
 
 /* CONFIGMG's, the tree of Windows 95 (vxd_cm95.c). */

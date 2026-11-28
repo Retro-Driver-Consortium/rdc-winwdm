@@ -325,4 +325,4 @@ host checks.
 Task 5.3-R remains open for clause c. Windows 95 Win32 pin creation,
 state changes, frame reads, cancellation and pin close await
 implementation and guest reading of
-[the record 0051 gateway](../design/0051-gateway-stream-pins.md).
+[the record 0053 gateway](../design/0053-gateway-stream-pins.md).

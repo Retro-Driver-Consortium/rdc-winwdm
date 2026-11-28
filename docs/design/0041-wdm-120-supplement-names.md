@@ -2,7 +2,9 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record once its detector coverage, its mapping bit, its dependency count and what a driver gets from partial and absent names were mended. Questions 497 to 507 are decided by the recommended option under the maintainers' standing instruction; question 508 is the maintainers' (section 11).
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record once its detector coverage, its mapping bit, its dependency count and what a driver gets from partial and absent names were mended. Questions 497 to 507, 509 to 511 and 560 are decided by the recommended option under the maintainers' standing instruction; question 508 is the maintainers' (section 11).
+
+An independent review agreed with the boot import revisions in sections 3.1 and 3.2 (questions 509 and 510). An independent review agreed with the data export in section 4.8 (question 511) and the USBD alias in section 4.9 (question 560).
 
 **Roadmap:** task 1.5 (WDM 1.20), its part on the systems with a WDM of their own (design record 0039).
 
@@ -23,15 +25,74 @@ It keeps record 0039's rule that no layout of a system object is read that the s
 - **Facts of the kits this record rests on.** The 98 kit's `WDM.H` declares `PKINTERRUPT` only as a pointer to an undeclared structure (38), and the 2000 kit's `wdm.h` the same (79); it declares `ERESOURCE` only as `struct _ERESOURCE` in a fast I/O prototype (7591), and the Millennium Edition's header the same (8188), where the XP header declares its fields (8763); the 98 header has no `IO_REMOVE_LOCK` and no `KeEnterCriticalRegion`, the Millennium Edition's has both (`IO_REMOVE_LOCK_COMMON_BLOCK`, 10199; `KeEnterCriticalRegion`, 5853); the 2000 `ntddk.h` writes `KeEnterCriticalRegion` as a decrement of the thread's `KernelApcDisable` (9583) but declares `KTHREAD` only as a pointer (75), so no kit of the four gives the field's place. The 98 header declares `DISPATCHER_HEADER` with `SignalState` (5143 to 5149), `KDEVICE_QUEUE` with `Lock` and `Busy` (5179 to 5185), the IRP's `AllocationFlags` (8159), `IoConnectInterrupt`'s `SpinLock OPTIONAL` (8960, 8964), `RtlDeleteRegistryValue` (798) and `RTL_REGISTRY_HANDLE` (816), and `SLIST_HEADER` (85); the 2000 header the same (`KDEVICE_QUEUE`, 5619; `RTL_REGISTRY_HANDLE`, 917; `AllocationFlags`, 8779; `IoConnectInterrupt`, 9626 and 9630). A declaration in a kit is not an export: the 98 header declares `KeQueryPriorityThread` (5419), `IoRequestDeviceEject` (10224) and `PoSetSystemState` (10466), and the catalog shows 98 first edition registering none of them.
 - **This repository** on `wt/wdm120`: the portable files the table names (`kernel/bitmap.c`, `csq.c`, `wdmrtl.c`, `wdmsd.c`, `wdmsvc.c`, `wdmext.c`, `devqueue.c`, `remove_lock.c`, `irp.c`, `wdmpages.h`), `kernel/wdmcpu.c` as record 0040, section 3.3, designs it, and one new file, `kernel/wkw120.c`, for the supplement's own code over the system's names; records 0039 and 0040, and record 0044 (proposed, on wt/ndis51) for the binder and the shared VxD.
 
-**Not read:** no guest for this record. Each fact owed to a guest is named with the name that waits on it.
+Each fact still owed to a guest is named with the name that waits on it. The boot import readings are in sections 3.1 and 3.2 and `docs/testing/wdm-120-xp-drivers.md`.
 
-## 3. The import set, and one image (questions 497, 498)
+## 3. The import set, and one image (questions 497, 498, 509, 510)
 
-The supplement imports only pairs all seven systems have: 401 under `ntoskrnl.exe` (364) and `hal.dll` (37) by the catalogs of section 2, the common set. Every name the table's supplied rows call (`Over`) is in it, 43 names in all, which `table` checks and fails on otherwise. The calling conventions are the XP header's on all four, and the semantics the table relies on are those of names the four share. So one import set and one ABI serve the four, the condition record 0039, question 423, put on one image.
+The catalogs of section 2 list 401 pairs all seven systems have, under `ntoskrnl.exe` (364) and `hal.dll` (37). The boot import set is the subset in section 3.1. The catalog check in `native_surface.py table` requires every `Over` name among the 401 common pairs. The catalog-free `verify` check compares the tracked `Over` values to the kinds table. The image generator `mkw120sys.py` requires the supplied rows' dependencies in the reduced boot set, 43 names in all. The calling conventions are the XP header's on all four, and the semantics the table relies on are those of names the four share. So one import set and one ABI serve the four, the condition record 0039, question 423, put on one image.
 
 - **The pointer 0039 left open.** On 2000 the supplement's `MmGetSystemRoutineAddress` calls the system's through a private pointer (0039, section 3.4), a name the 98 family lacks, so it cannot be a static import of one image. The stub, which imports `MmGetSystemRoutineAddress` itself (its own list is 2000's), gives it to the supplement by a second private export, `VOID __stdcall WkW120SetSystemLookup(PVOID)`, called before `WkW120Initialize`; it is in no table list (section 7) and never registered. On the 98 family no one calls it, and the supplement answers from its own tables.
-- **The import set is the whole common set**, not only the 43 names called: 0039, section 3.4, answers `MmGetSystemRoutineAddress` on the 98 family first from the system's names the supplement imports, so each common pair imported is a pair the lookup can answer. The allow list `scripts/imports/wkw120.sys.allow` is then the common set, generated (a further operation of `native_surface.py` in the step that builds the image) and held by `scripts/check-imports.py` and record 0044's `# systems:` line to the catalogs (0039, question 426). Until the module-qualified 98-family catalogs of 0039's step 1 exist, the 98 side of the set is `wdm9x.csv`'s.
-- **Names some systems have.** A name the running system has but outside the common set (on Millennium Edition `IoAllocateWorkItem`, for one) answers NULL at run time though a static import of it binds: 0039's stated limit, which is why the table has `MmGetSystemRoutineAddress` partial. The detector images (section 6) bind each listed name the system has; the VxD could read each bound address from the detector's own import table before freeing it and give the supplement a third table, of the listed names present (question 498, (b)). That would make the lookup answer every listed name the system has: the listed names are the supplied ones (section 7), so a 1.20 name supplied on no 98-family system, `PoRegisterSystemState` and `PoUnregisterSystemState` among them, has no detector and would still answer NULL. Writing `PoSetSystemState` over the system's pair on Second Edition and Millennium Edition (section 4.5) would further need two lookup-only entries, detectors of the pair that are never registered, and their tests; (b) as question 498 words it includes them.
+- **The import set includes names used only for lookup:** 0039, section 3.4, answers `MmGetSystemRoutineAddress` on the 98 family first from the system's names the supplement imports, so each common pair imported is a pair the lookup can answer. The allow list `scripts/imports/wkw120.sys.allow` holds the linked image to the boot import names. Its `# systems:` line checks every pair against all seven module-qualified catalogs, as decided in question 426. The 98-family catalogs are projections of the same `wdm9x.csv` used in the common catalog calculation, and the Windows 2000 catalogs are read from the corresponding exports (see `scripts/imports/systems/README.md`). Question 509 narrows question 497's original import set to the boot subset.
+- **Names some systems have.** A name the running system has but outside the boot import set (on Millennium Edition `IoAllocateWorkItem`, for one) answers NULL at run time though a static import of it binds: 0039's stated limit, which is why the table has `MmGetSystemRoutineAddress` partial. The detector images (section 6) bind each listed name the system has; the VxD could read each bound address from the detector's own import table before freeing it and give the supplement a third table, of the listed names present (question 498, (b)). That would make the lookup answer every listed name the system has: the listed names are the supplied ones (section 7), so a 1.20 name supplied on no 98-family system, `PoRegisterSystemState` and `PoUnregisterSystemState` among them, has no detector and would still answer NULL. Writing `PoSetSystemState` over the system's pair on Second Edition and Millennium Edition (section 4.5) would further need two lookup-only entries, detectors of the pair that are never registered, and their tests; (b) as question 498 words it includes them.
+
+### 3.1 Common imports available at Device_Init
+
+On single cold starts on Windows 98 first edition, Second Edition and
+Millennium Edition, `_PELDR_LoadModule2` named `WMIDRV.sys` and
+`IoWMIAllocateInstanceIds` with `PELDR_ERR_IMAGE_UNDEFINEDDLL` (-12).
+The system's `ntoskrnl.exe` table forwards that import to `WMIDRV.sys`.
+Single imports under `ntoskrnl.exe` and `hal.dll` bound at the same
+callback. The same supplement image mapped at
+`Kernel32_Initialized`. See
+`docs/testing/wdm-120-xp-drivers.md`, "Supplement startup".
+
+Keep the VxD at `Device_Init` before CONFIGMG so its added names can be
+bound by boot devnodes. Keep the 401 catalog pairs as input. Exclude
+the four WMI forwarders `IoWMIAllocateInstanceIds`,
+`IoWMIRegistrationControl`, `IoWMISuggestInstanceName` and
+`IoWMIWriteEvent` from the generated native import table and
+import libraries. No supplement implementation calls them. The
+397 remaining pairs (360 kernel and 37 HAL) serve one image for all
+four systems. The 98-family supplement lookup answers NULL for those
+four. Native static imports still bind through the system at the
+system's own load point. On 2000 the supplied lookup still uses
+the system lookup pointer. An expansion of the 98-family lookup
+uses a separate design under question 498.
+
+The generator checks the reduced import set and refuses a supplied
+name that depends on an excluded pair. Its self-test exercises the
+tracked catalog and the exclusion. Check the linked image's
+imports against the updated allow list. A cold start on each
+98-family guest must show a supplied name binding after the VxD's
+callback and before CONFIGMG, and the normal opt-in level and
+recovery mark handling of record 0042.
+
+### 3.2 A single import address table for each module
+
+After the WMI forwarders were removed, a cold Me start mapped
+`WKW120.SYS` and reached its initializer, then halted at the
+first call to `KeInitializeEvent`. The linker took the generated
+common-table import and the C declaration's decorated import from
+different libraries. The decorated call read an IAT slot beyond
+the import descriptors' thunk arrays. The loader left its initial
+hint/name RVA in the slot. See
+`docs/testing/wdm-120-xp-drivers.md`, "Import address table".
+
+Link `WKW120.SYS` with its two generated import libraries alone.
+Weak COFF aliases connect the compiler's stdcall and fastcall
+spellings to the same IAT cells and import thunks the common table
+uses. This is a link-time alias. The C declaration still governs
+the calling convention. The 2000 stubs retain their import choices.
+The native routines still come from the system's tables.
+
+The linked-image check for this library reads its PE32 import
+descriptors, lookup entries and IAT directory. It requires one
+descriptor per module ignoring case, matching unbound IAT and
+lookup entries, and full coverage of the IAT directory including
+terminators. A host fixture with an orphan slot or a mismatched
+lookup entry fails. The import allow list continues to check the
+import names. Reread map, initialization, registration and devnode
+starts in all three 98-family guests.
 
 ## 4. The names, by group
 
@@ -98,6 +159,112 @@ Where a system has some names of a group and lacks another, the absent one must 
 - `ExVerifySuite` (question 506): on the 98 family FALSE, exact, no product suite existing there; on 2000 the `ProductSuite` value of the registry's `ProductOptions` key, read once by `WkW120Initialize` at PASSIVE_LEVEL (the stub calls it from `DriverEntry`), each string mapped to its `SUITE_TYPE` (XP `ntdef.h`, `inc/ddk/wxp/ntdef.h`, SHA-256 `777e3439f3e12008bd863d19586889b80dc32bf7b671a7a91efb5cf9f315a217`, 1507; the routine at XP `wdm.h`, 9049), the strings as 2000 writes them being an inference read in the guest readings.
 - `MmMapLockedPagesSpecifyCache` on the 98 family (question 507): `MmCached` by the system's `MmMapLockedPages` (98 `WDM.H`, 6875), the form XP's `MmGetSystemAddressForMdlSafe` asks for (XP `wdm.h`, 9890 to 9898); another cache type answered NULL, which the contract allows when `BugCheckOnFailure` is FALSE (9707). With `BugCheckOnFailure` FALSE a failed map must answer NULL. The Millennium Edition's kit tells WDM 1.0 drivers to get that from `MmMapLockedPages` by setting the MDL's `MDL_MAPPING_CAN_FAIL` around the call and providing synchronization (`inc/win_me/wdm.h`, 7562 to 7564); the supplement does so: it sets the bit only where the caller's flags lack it and, after the call, clears that bit alone when it set it, keeping every flag the mapper changed (`MDL_MAPPED_TO_SYSTEM_VA` among them) and the bit when the caller had it; the MDL being the caller's, whose mapping by two threads at once is the caller's error as it is for `MmMapLockedPages`. That `NTKERN.VXD` honours the bit, answering NULL where it would otherwise fail the system, is not read: a guest reading owed (a map made to fail, the answer NULL and the bit put back as the caller had it). Partial on every cache type, the `MmCached` path included, until that reading is recorded.
 
+### 4.8 The XP USBSTOR data import (question 511)
+
+The XP DDK 5.1.2600.1106 x86 declaration of
+`MmHighestUserAddress` is `extern NTKERNELAPI PVOID`
+(`inc/ddk/wxp/ntddk.h`, lines 9290 to 9295,
+SHA-256 `c33710ea20379bc2c57770b7bb8fb7fc924a2756eb1ee9624cb8fa8efebbdb86`).
+Windows 2000 provides the data itself. The 98 family has no native
+export at the sampled starts. Its application ceiling is the end
+of the VMM private arena, `MAXPRIVATELADDR` at `0x7FFFFFFF`
+(`inc/win_me/vmm.h`, line 3041, SHA-256
+`e8864dda0ce651169ad706a468b470ae9c56a9ed59d50eacf0bbc4be15c0a17d`).
+The ceiling is an address-space bound. It does not test whether an
+individual user buffer is accessible or writable.
+
+Initialize one resident, read-only pointer-sized variable in the
+supplement to that value. Export its address as PE data and register the address
+under `ntoskrnl.exe` only when the detector reports the native name
+absent. Preserve Windows 2000's native binding and the 2000 stub's
+existing binding sets. This is a supplemental import outside the XP
+WDK routine inventory and recorded separately in
+[the XP driver compatibility surface](../testing/wdm-120-surface/xp-driver-compat.csv).
+Its detector follows the existing numbered detectors. As a default
+binding in the kernel table it participates in the opted-in
+completeness check. An unreadable detector or a missing binding keeps
+the supplement from publishing its 1.20 level answer.
+
+The host check reads the generated export declaration and the
+linked export RVA to distinguish a data cell from a code thunk or
+pointer-to-pointer. The registration test covers the native name present and absent.
+The guest probe must bind and dereference the
+import on all three systems and compare the result with
+`GetSystemInfo`'s maximum application address. Compare the XP
+USBSTOR bindings before and after registration. The USBD spelling
+requires its own loader reading before adding a class-library table.
+
+### 4.9 An additional USBD spelling on the 98 family (question 560)
+
+The XP DDK 5.1.2600.1106 `inc/ddk/wdm/wxp/usbdlib.h` declares
+`USBD_CreateConfigurationRequestEx` with two arguments at line 368
+(SHA-256 `2d58daadb8f145dea56e2bfa1767cbf05b8e2420cd58c81dacd96b103e2bebbc`).
+The two Windows 98 media libraries export its stdcall spelling
+`_USBD_CreateConfigurationRequestEx@8`. Me and Windows 2000 export
+the undecorated name in the Me media export table and the tracked
+Windows 2000 `usbd.exp` catalogs. A single Second Edition emulator start with
+the installed native library retained, a temporary supplemental
+table and the data cell of section 4.8 bound both spellings and
+mapped the unchanged XP USBSTOR image before CONFIGMG. The later
+probe refused the undecorated name after the temporary table was
+removed. See `docs/testing/wdm-120-xp-drivers.md`.
+
+At the same `Device_Init`, after the kernel and HAL tables, ask
+`_PELDR_GetModuleHandle` for the resident `usbd.sys`. Keep an
+already resident undecorated binding. Otherwise acquire a native
+module reference from `SYSTEM32\DRIVERS` or `SYSTEM`, in that
+order. If the resident handle was known, accept only a reference
+with that same handle and release a mismatched mapping before
+trying the next path. Without a resident handle, a successful
+`SYSTEM32\DRIVERS` mapping wins. Try `SYSTEM` only on mapping failure. Resolve both spellings
+on the referenced module. If the undecorated spelling already
+exists, leave it to the system and release the acquired reference.
+In addition, require the normal single-import detector to report
+the undecorated name absent through the loader's combined view
+while the original module is retained. The test on Second Edition
+confirmed that the two tables are both consulted. The supplement
+keeps the native provider resident after adding the alias.
+
+With the decorated target alone, register its address under the
+undecorated name in an additional `usbd.sys` table. The native
+decorated binding stays in the native table. A successful
+registration retains the module reference for the rest of the boot,
+as with the supplement's kernel tables. Its table token prevents
+a repeat registration on re-entry. If registration fails, no
+table is left and the acquired reference is released. If no native
+module maps, the result is unknown and the VxD adds nothing that
+boot. The Me native library depends on KS, so an early probe can
+reach that case. When the native loader binds Me's class image
+later, it can use the native undecorated export without help from
+this VxD.
+
+If the original resident native provider is positively identified,
+its retained mapping has neither spelling, and the native import
+probe also refuses the undecorated name, the effective
+approximation option permits the existing
+`USBD_CreateConfigurationRequestEx` in `kernel/usbd_legacy.c`.
+The function is x86 stdcall and takes two pointer arguments, the
+configuration descriptor and the caller's terminated interface
+list. It returns a caller-freed URB from the system pool and fills
+the associated interface pointers and default transfer sizes. The
+VxD obtains and retains the mapping of the supplement that owns
+this constructor and the native module on a successful addition.
+It releases both references if it cannot bind or register the
+entry. The case is separate from the XP WDK routine inventory and
+the WDM level gate. The 2000 stub keeps its current rules.
+
+The fake loader tests native priority, a mismatched mapping with
+the resident image in the second path, decorated aliasing, path preference, an
+unavailable native module with no table or retained reference,
+both option states with both spellings absent, a repeated call
+after successful registration, and failed registration releasing
+both the native and any fallback-owner references. The existing
+URB tests exercise caller release of the request. Read both
+spellings and the full XP image on both Windows 98 editions with
+native USBD retained and the table present, and Me before and
+after its native USBD dependency becomes available. Read the USB
+devnode start and file I/O separately.
+
 ## 5. What a driver importing a name not supplied sees
 
 - **On the 98 family:** the name is in no table, so `VXDLDR` refuses the image with `PELDR_ERR_IMAGE_UNDEFINEDIMPORT` (`VXDLDR.H`, 272), as `WKPRBIMP.SYS` was refused in 0039's readings, and `NTKERN.VXD` fails the devnode's load as it does today for any missing name; the device shows the configuration manager's load failure. Nothing of the supplement's is involved, so the user documents say which names are not supplied and that a driver importing one does not load (0039, section 6).
@@ -109,7 +276,7 @@ Record 0039, section 3.6, finds a name absent by loading a small image that impo
 
 - **How they are built:** one tiny PE per name of the VxD's lists, generated at build time by a script of the build's (`src/installer/mkdetect.py`, freestanding Python, no compiler or linker), from the same list the VxD's tables are generated from, so that the two cannot disagree. Each image: the MZ and PE headers and one section table entry in the first 512 bytes, one section of 512 bytes holding the import directory, the lookup and address tables, the hint and name and the module name (`ntoskrnl.exe` or `hal.dll`), a file alignment of 512 and a section alignment of 4096, no code, its entry point 0 (it is never run, and the VxD calls no entry), its subsystem and characteristics those of the probe's test images, which `VXDLDR` loaded (0039, section 2). Its name is `WKD` and a number of five digits, `.SYS`, an 8.3 name, the VxD's list carrying each number beside its name. The script's self-test parses each image it wrote back, by a reader of its own, and `make check` runs it.
 - **Where:** `System\WKW120\` beside `WKW120.SYS`, written by the installer; the VxD loads each by `_PELDR_LoadModule` at `Device_Init` before any table of its own is registered, frees it, and records present or absent.
-- **The size cost:** 75 names in the 98 lists today (74 under `ntoskrnl.exe`, 1 under `hal.dll`, section 7), so 75 files of 1024 bytes, 75 KB, and on a FAT32 volume with 4 KB clusters 300 KB of the disk; 75 loads and frees at each start, whose time is read in the guest readings. A name recorded `none` on all three 98-family systems has no image and is in no list, since nothing would be registered for it.
+- **The size cost:** The initial list had 75 default names (74 under `ntoskrnl.exe`, one under `hal.dll`). Record 0042 added 50 option detectors. Sections 4.8 and 4.9 add one data detector and one class-library detector. The build now writes 127 files of 1024 bytes, or 508 KiB on a FAT32 volume with 4 KiB clusters. The VxD skips option detectors when the option is off and probes the class spelling only after a native provider maps. The detection time is owed to a guest reading.
 
 ## 7. The VxD's table list
 
@@ -139,12 +306,12 @@ Six of the names the 98 family is to have exactly wait on the readings of questi
 
 What a driver gets, by the states of the names it imports from those the system lacks: a name recorded `none` is not registered or bound, so a driver importing one does not load (section 5). A name recorded `partial` binds, and the driver runs with that name's stated limit; that is binding, not exact execution. Exact execution, record 0039, section 6's rule, needs every name the driver imports present natively or supplied exactly. That partial names bind by default, each limit stated in the user documents, is this record's proposal (question 499 keeps `none` for the names whose partial form would answer something false); how the opt-in of question 508 widens it is designed apart.
 
-The checks `table` makes, each failing the operation: a kinds row for every pair some system lacks and for no other; `-` exactly where the system has the name (2000: all four builds); a state of `exact`, `partial` or `none` elsewhere; a kind of the three; `Tree` `-` exactly where nothing is supplied; a why; every `Over` name in the common set.
+The checks `table` makes, each failing the operation: a kinds row for every pair some system lacks and for no other; `-` exactly where the system has the name (2000: all four builds); a state of `exact`, `partial` or `none` elsewhere; a kind of the three; `Tree` `-` exactly where nothing is supplied; a why; every `Over` name in the 401-pair common catalog. The image generator separately checks supplied rows against the boot subset (section 3).
 
 ## 10. How it is tested
 
 - **Host tests:** `native_surface.py`'s self-test (in `make check`): the table over a synthetic surface, catalogs and kinds, its counts, its CRLF output and a row's columns, and each check refusing an altered kinds table (a row missing, one too many, `-` where absent, a state where present, an `Over` name some system lacks or none has, a `Tree` with nothing supplied and none with a name supplied, a bad kind, a bad state, a row with a field too many from an unquoted comma), and `verify` refusing a state that differs and a row missing; `nativecheck`, `verify` over the tracked files. For the code: each routine of `WKW120.SYS` not already in the backends' suites, built for the host over a fake system giving the `Over` names: the S-list forms as calls of the system's `ExInterlocked` forms on one header; the work items with the device object's reference count; the completion context; the asynchronous report; `KeRemoveByKeyDeviceQueueIfBusy` busy and idle; `ZwDeleteValueKey`'s copy of an unterminated name; `ExVerifySuite`'s strings; `MmMapLockedPagesSpecifyCache`'s cache types, its `MDL_MAPPING_CAN_FAIL` set for the call only where the caller lacks it and cleared after it only then, a successful map's `MDL_MAPPED_TO_SYSTEM_VA` kept, the bit kept where the caller had it, and a failed map answered NULL; the stub's groups over a fake 2000 (record 0040's host tests run on the supplement's forms, and an adopted driver's binding taking the group while another driver's does not); `WkW120SetSystemLookup` before and without the initializer.
-- **Image checks:** `mkdetect.py`'s self-test; the VxD's lists against `native.csv` and the library's exports; `WKW120.SYS`'s imports against the generated allow list, and the list against the catalogs (0039, question 426).
+- **Image checks:** `mkdetect.py`'s self-test; the VxD's lists against `native.csv` and the library's exports; `WKW120.SYS`'s imports against the generated allow list, and the generator's boot subset against the common catalog (sections 3 and 3.1). The allow-list check compares names in the linked image.
 - **The VxD over a fake loader** (0039, section 8): the detections choosing the names registered, a flagged name of question 502 detected and not registered, `IoReleaseRemoveLockAndWaitEx` registered on a fake 98 first edition and not on a fake Second Edition.
 - **Guest readings**, not taken in this lane: on each 98-family system, a failed map by `MmMapLockedPagesSpecifyCache` answered NULL (question 507), the facts of question 502 (an event's `SignalState`, `AllocationFlags` kept by a reuse, a named event opened twice, `RtlDeleteRegistryValue` by handle), the facts of question 505, the detectors' time at a start, a driver importing a name recorded `none` refused by `VXDLDR`; on 2000, the `ProductSuite` strings, an adopted driver's interrupt, packet start, error log and MDL groups, and an install refused for a name recorded `none`.
 
@@ -163,4 +330,10 @@ The checks `table` makes, each failing the operation: a kinds row for every pair
 - **507: `MmMapLockedPagesSpecifyCache` on the 98 family** (section 4.7). (a) Partial: `MmCached` by `MmMapLockedPages` with `MDL_MAPPING_CAN_FAIL` set around the call as the Millennium Edition's kit describes, another type NULL, the NULL on a failed map owed to a guest reading; (b) not supplied. **Recommended: (a)**: every driver built for XP that maps an MDL by `MmGetSystemAddressForMdlSafe` asks for `MmCached`; the other types are refused with an answer the contract allows, and the failure case is stated as unread.
 - **508: the level on 2000** (section 8). (a) The supplement's `IoIsWdmVersionAvailable` keeping the system's 1.10 while any of the 52 names is not exact, as record 0039, section 6, has it; (b) 1.20 under a user option, as the maintainers decided for NT 3.1 to 4.0 (record 0040, section 5.1). **Recommended: (a)**, the rule of record 0006; (b) is the maintainers' to take, and is asked of them. **Answered** (the maintainers' answer, given to the lane through main): (b), widened to all four systems. By default each reports its own level: Windows 98 and 98 Second Edition 1.0, Millennium Edition 1.05, Windows 2000 1.10. Opting in supplies the partial and approximate names and reports 1.20, and the option's text says they are approximate. The approximations of the names this record does not supply, and the opt-in's form on the 98 family, are still to be designed. On the 98 family the opt-in needs the supplement's `IoIsWdmVersionAvailable` registered over the system's, which the probe shows a later table can do (record 0039, section 2). Record 0039, section 6, keeps the system's answer only by default.
 
-Questions 509 to 511 of this record's numbers are not used.
+- **509: common imports at boot** (section 3.1). (a) Exclude the four native WMI forwarders from the supplement's boot imports and keep registration at `Device_Init`; (b) defer registration until the full import set binds. **Recommended: (a)** because boot devnodes can need the exports before CONFIGMG initializes. **Decided** under the maintainers' standing instruction: (a); delegated.
+
+- **510: one import address table per module** (section 3.2). (a) Link the supplement with the generated import libraries alone and alias the C declarations to the same slots; (b) keep the second provider of import-library symbols. **Recommended: (a)** because the loader must bind every slot the initializer and the supplement can call. **Decided** under the maintainers' standing instruction: (a); delegated.
+
+- **511: XP USBSTOR data import** (section 4.8). (a) Supply the 98-family private application address ceiling as a data cell when the native name is absent; (b) use the XP value on every host; (c) omit the import. **Recommended: (a)** because the ceiling describes the running system and a caller imports the address of the cell. **Decided** under the maintainers' standing instruction: (a); delegated.
+
+- **560: USBD spelling on the 98 family** (section 4.9). (a) Add the undecorated name beside an installed native provider only if that name is absent, using its decorated address or the opt-in URB builder if neither spelling exists; (b) register the approximation at once without checking the library; (c) change the system file. **Recommended: (a)** because it preserves the system's class library and existing names and keeps the target resident. **Decided** under the maintainers' standing instruction: (a); delegated.

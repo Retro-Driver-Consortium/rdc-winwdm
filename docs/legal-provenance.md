@@ -48,18 +48,39 @@ How each part sits beside GPL-2.0-or-later is the maintainers' to judge; on the 
 ## Declarations and facts taken from other projects
 
 - **`src/host/pcwavert.h`:** "The WaveRT interfaces of portcls.h, which declares them only for NTDDI_VISTA and later (the host is built for 0x0500): lines 1745-1979 of mingw-w64 portcls.h." (its lines 1 and 2). The mingw-w64 version those lines were read at is not named.
-- **`src/host/husb.c`:** "The structure layouts below follow winusbcli.h of WINUSB (GPL-2.0, same author), version 3." (its lines 22 and 23). WINUSB's repository and commit are not named. The "same author" is ages2001, WINUSB's author (maintainers: "Yes, ages2001"; put to them as: "rdc-winwdm husb.c follows winusbcli.h of WINUSB, 'same author'. Is WINUSB's author (the 'same author') ages2001?").
+- **`src/host/husb_bridge.h`:** WINUSB 1.4-pre's `src/nt/src/winusbcli.h`
+  gives the version 3 and 4 table, device and transfer layouts, speed and
+  status values, and the IRQL rules for submission. The reference is the
+  maintainers' source snapshot of [ages2001/WINusb](https://github.com/ages2001/WINusb).
+  The source archive SHA-256 is
+  `85d362e9413a0ec8b0910a1dcce116162b80a3064b040764b2ee474f162d4a1a`.
+  The archive has no commit metadata. Header SHA-256
+  `bc8806707f0a4c5d3967d709e3eed41855565ecb215b671e5d3460d8d2d9f415`.
+- **`src/host/husb_urb.c` and `src/qa/usb_bridge_host/`:** The fixture
+  uses the field order and alignment of the Windows 2000 DDK 5.00.2195
+  USB declarations, with host-sized pointers. Sources are
+  `inc/usbdi.h` (SHA-256 `9bae54984cb0a16e61f5310fb943cb899729f948ca0ed680ee12aff655e4736f`),
+  `inc/usb100.h` (SHA-256 `41775b5c2254165157a99e85c9f7688d74db34bf2c7451d41e78b36a67d693d8`)
+  and `inc/usbioctl.h` (SHA-256 `242e96e45f7a6a0086968d9cadd1a68b36ce8a99a0734f2c44e1694c5603c8a1`).
+  Retrieve `WIN2KDDK.EXE` (SHA-256
+  `e81728f182a278fc749abe32a366ae6726f15ca5f2c9e43912672707a4df2213`)
+  from the [WDK and DDK archive releases](https://github.com/KunYi/WDK_DDKArchive/releases).
+  The PDO's USBDI v1 layout, GUID and callback signatures follow XP DDK
+  5.1.2600.1106 `inc/ddk/wdm/wxp/usbbusif.h` (SHA-256
+  `8cae3a0e0ee2852550de87d9e4f144b7606735335ed70425a4a729759fae429c`).
+  `USBD_STATUS_ISOCH_REQUEST_FAILED` comes from the Windows 2000 DDK's
+  `usbdi.h`.
 - **The WDM version constants** come from Microsoft's `wdm.h` of the Microsoft.Windows.WDK.x64 10.0.28000.2526 package (`README.md`, first paragraph, and "Build on Linux"); the header itself is not tracked.
 - **`src/kernel/msvc/punknown.h`** (the MSVC build only; design record 0028, section 6): the kernel-mode `IUnknown` declarations of WDK 7.1.0's `inc/ddk/punknown.h` (SHA-256 `9dbcee2e4e97c609605429fb52ec47265eeefca937155ea5942e39e5d840bdd1`; the kit as `docs/references/README.md` names it): `IID_IUnknown` with that header's byte order (C0 in the third byte of `Data4`), the `IUnknown` interface's three methods in their order, `PUNKNOWN` and `PFNCREATEINSTANCE`. Declarations only; no other text of the header is taken.
 - **`src/include/wdm_csq.h` and `src/include/wdm_interrupt.h`** (when the DDK lacks them; design record 0028, section 6): the layouts of `IO_CSQ`, `IO_CSQ_IRP_CONTEXT`, the cancel-safe queue's callback types and `IO_TYPE_CSQ*`, and of `IO_CONNECT_INTERRUPT_FULLY_SPECIFIED_PARAMETERS`, `IO_CONNECT_INTERRUPT_PARAMETERS` (its fully specified form only), `IO_DISCONNECT_INTERRUPT_PARAMETERS`, `CONNECT_FULLY_SPECIFIED` and `CONNECT_MESSAGE_BASED`, from WDK 7.1.0's `inc/ddk/wdm.h` (SHA-256 `f9765604e76bdb36b3456b11ec5a22db4be09dbb5154563390aa0440781e148d`). `src/kernel/wkddk.h` takes `STATUS_CONTINUE_COMPLETION`'s value from the same header.
 - **`src/kernel/msvc/portcls.h`** (the MSVC build only; design record 0028, section 6): the PortCls declarations of mingw-w64's `ddk/portcls.h` as that header gives them to C, from the copy the GCC build compiles against (the Ubuntu package `mingw-w64-i686-dev` 13.0.0-2ubuntu1, SHA-256 `4d0c185e70e9fdc0ee8916e5623175ceaaa3affcaf1529b7dfc8481845d2591b`), whose header names ReactOS Kernel Streaming and Andrew Greenwood and says "This file is in the public domain.", the file's notice naming him as its original author, and which the stanza of `licenses/MinGW-w64.txt` listing `mingw-w64-headers/ddk/include/ddk/portcls.h` states as public domain; its C++ branches, `IMP_` macros, `PC_IMPLEMENTATION` blocks and the blocks for Windows XP and later left out. The method order of each interface was checked against WDK 7.1.0's `inc/ddk/portcls.h` (SHA-256 `17dba726435b41fe118290c1ababb3c774e45604a1f07c10584d982c73de1380`; `docs/testing/kernel-images-msvc.md`, section 6). The layouts of `DRMFORWARD` and `DRMRIGHTS` are WDK 7.1.0's `inc/ddk/drmk.h`'s (SHA-256 `94cb4cd0b7f1372581ce8244874568f94c222fb987e541110b062997c7727792`); mingw-w64's `ddk/drmk.h`, which names ReactOS and an author and states no licence, and which that stanza does not list, is not taken from.
-- **The driver host's names from later DDKs** (the MSVC build only; design record 0028, section 6): in `src/kernel/wkddk.h`, `STATUS_DEBUGGER_INACTIVE` and `STATUS_FILE_TOO_LARGE` from WDK 7.1.0's `inc/api/ntstatus.h` (SHA-256 `aee943620b6fb54d21366d8861233bf17b38160197fe019b4d244a3c490f94c2`), and `CmResourceTypeMemoryLarge`, `POWER_SYSTEM_MAXIMUM`, the values of `DevicePropertyInstallState` and `DevicePropertyRemovalPolicy`, the layouts of `KSPIN_LOCK_QUEUE` and `KLOCK_QUEUE_HANDLE` and the x86 names `SLIST_ENTRY`, `_SLIST_ENTRY` and `PSLIST_ENTRY` from its `inc/ddk/wdm.h` (SHA-256 `f9765604e76bdb36b3456b11ec5a22db4be09dbb5154563390aa0440781e148d`); in `src/host/hdma.c`, the layout of Windows XP's `DMA_OPERATIONS` from the same `wdm.h`; in `src/host/host.h`, the declarations of `ZwDeleteValueKey` (`wdm.h`) and `PsInitialSystemProcess` (`inc/ddk/ntddk.h`, SHA-256 `5e2f8a81e82ae74bbbafaaf4e0ab9712e123d13ee751e4dee55c0941eff1e39c`); in `src/host/husb.c`, `URB_FUNCTION_SYNC_RESET_PIPE_AND_CLEAR_STALL`, `URB_FUNCTION_SYNC_RESET_PIPE`, `URB_FUNCTION_SYNC_CLEAR_STALL` and `USBD_STATUS_ISO_TD_ERROR` from `inc/api/usb.h` (SHA-256 `6080d4df69b38f4b105aef0a04a4829fae386c7e46807aa8e7ca3bf4b18fd3fd`). Values, layouts and declarations only. In `src/qa/ks_pin_io.c` (the MSVC build only), the declaration of `ZwDeviceIoControlFile` from WDK 7.1.0's `inc/ddk/ntifs.h` (SHA-256 `e550436a26e8df53460434778a26073dcfab00b462c7f426fb40bcc4217e3fc2`).
+- **The driver host's names from later DDKs** (the MSVC build only; design record 0028, section 6): in `src/kernel/wkddk.h`, `STATUS_DEBUGGER_INACTIVE` and `STATUS_FILE_TOO_LARGE` from WDK 7.1.0's `inc/api/ntstatus.h` (SHA-256 `aee943620b6fb54d21366d8861233bf17b38160197fe019b4d244a3c490f94c2`), and `CmResourceTypeMemoryLarge`, `POWER_SYSTEM_MAXIMUM`, the values of `DevicePropertyInstallState` and `DevicePropertyRemovalPolicy`, the layouts of `KSPIN_LOCK_QUEUE` and `KLOCK_QUEUE_HANDLE` and the x86 names `SLIST_ENTRY`, `_SLIST_ENTRY` and `PSLIST_ENTRY` from its `inc/ddk/wdm.h` (SHA-256 `f9765604e76bdb36b3456b11ec5a22db4be09dbb5154563390aa0440781e148d`); in `src/host/hdma.c`, the layout of Windows XP's `DMA_OPERATIONS` from the same `wdm.h`; in `src/host/host.h`, the declarations of `ZwDeleteValueKey` (`wdm.h`) and `PsInitialSystemProcess` (`inc/ddk/ntddk.h`, SHA-256 `5e2f8a81e82ae74bbbafaaf4e0ab9712e123d13ee751e4dee55c0941eff1e39c`); in `src/host/husb_urb.c`, `URB_FUNCTION_SYNC_RESET_PIPE_AND_CLEAR_STALL`, `URB_FUNCTION_SYNC_RESET_PIPE`, `URB_FUNCTION_SYNC_CLEAR_STALL` and `USBD_STATUS_ISO_TD_ERROR` from `inc/api/usb.h` (SHA-256 `6080d4df69b38f4b105aef0a04a4829fae386c7e46807aa8e7ca3bf4b18fd3fd`). Values, layouts and declarations only. In `src/qa/ks_pin_io.c` (the MSVC build only), the declaration of `ZwDeviceIoControlFile` from WDK 7.1.0's `inc/ddk/ntifs.h` (SHA-256 `e550436a26e8df53460434778a26073dcfab00b462c7f426fb40bcc4217e3fc2`).
 - **`src/mmdrv/wdmwav16.c`** (design record 0049) uses the Windows 95 DDK's `INC16/SETUPX.H` for the prefix layout of `DEVICE_INFO`, the device-list and class-installer function signatures, and the value of `DIF_REMOVE`. The DDK member hash and the related device-installation reading are recorded in [the Windows 95 hosted WinMM test record](testing/winmm95.md).
 - **QEMU's devices** (`pci-testdev`, the EDU device, `usb-bulkperf`, the AC'97 and ES1370 models) are read as the guests' hardware, from QEMU's documentation, which `README.md` links.
 
 ## Authorship
 
-"ages2001", named in `src/mmdrv/wdmwave.c` as its original author, is WINUSB's author: rdc-usb-windows's `docs/legal-provenance.md` quotes its `README.md`, "This repository started life from https://github.com/yeokm1/xhci98/ and https://github.com/ages2001/WINusb". So the "same author" of WINUSB that `src/host/husb.c` names is ages2001. WINWDM's authors (maintainers: "Winwdm initial idea came from yeokm1. Coauthored by yeokm1 and ages2001."): the initial idea came from yeokm1, and WINWDM is coauthored by yeokm1 and ages2001. The copyright holder is the Retro Driver Consortium ("The licence statements, as they stand"); this names the authors only (roadmap question 10, answered). The maintainers have since named ages2001 and yeokm1 as contributors in the notices ("The contributors named", above).
+"ages2001", named in `src/mmdrv/wdmwave.c` as its original author, is WINUSB's author: rdc-usb-windows's `docs/legal-provenance.md` quotes its `README.md`, "This repository started life from https://github.com/yeokm1/xhci98/ and https://github.com/ages2001/WINusb". The imported `src/host/husb.c` referred to WINUSB's author as the "same author", meaning ages2001 (maintainers: "Yes, ages2001"; put to them as: "rdc-winwdm husb.c follows winusbcli.h of WINUSB, 'same author'. Is WINUSB's author (the 'same author') ages2001?"). WINWDM's authors (maintainers: "Winwdm initial idea came from yeokm1. Coauthored by yeokm1 and ages2001."): the initial idea came from yeokm1, and WINWDM is coauthored by yeokm1 and ages2001. The copyright holder is the Retro Driver Consortium ("The licence statements, as they stand"); this names the authors only (roadmap question 10, answered). The maintainers have since named ages2001 and yeokm1 as contributors in the notices ("The contributors named", above).
 
 ## Code that may come in
 
@@ -100,6 +121,7 @@ Roadmap tasks 6.2 to 6.8: the NDIS 5 miniport host, its translators to each syst
 
 - **The Windows 2000 DDK's `inc/ddk/ndis.h`**, SHA-256 `085a281a519d69c4ca890b00f44379365ff15e0931a2d0a851365a19bb61f483`, of the kit `docs/references/README.md` records: the NDIS 5.0 structures and constants.
 - **The Windows XP DDK's `inc/ddk/wxp/ndis.h` and the `ndis.lib`s of the Windows XP DDK and WDK 7.1**, of the kits `docs/references/README.md` records, each file's SHA-256 in record 0030, section 2: NDIS 5.1's miniport characteristics, the forms of its handlers and the values of its PnP events and power profiles, and which library carries each name (record 0030, section 3.4e). The two NDIS 5.1 pages of the documentation archived on Microsoft Learn that the record cites are web pages, identified by their addresses in `docs/references/README.md`, "NDIS".
+- **The Windows XP DDK's `src/network/ndis/e100bex/net557ex.inf`**, kit 5.1.2600.1106 (`docs/references/README.md`), SHA-256 `b6234e8ed6e6d381b3d19cbaa119eee62d8c1f9df1a3fcc9f382933c1f2a22a1`: the Win9x `NDIS` version values and the `Ndi\Install` binding's copy section used by the fixture in `src/qa/wkwltest/wkwltest.inf` (task 6.10, `docs/testing/ndis-host.md`, section 14). The sample itself is untracked.
 - **usb-wdm-free**, https://github.com/yeokm1/usb-wdm-free, commit `8f8ad83c33aa0f3f916b4b37bfa3caf1bdbee30b`, its `LICENSE` the text of the GNU General Public License version 2: `src/net/cdcnet/imports-ndis5.txt` (SHA-256 `62e1649198010d6376957c1bd337ce57ba8e88952e8750983f8c12bf481f6cc4`), the import names of its NDIS 5.0 miniport, and its built `out/net/cdcnet/ndis5/free/cdcnet.sys` (SHA-256 `4acbe0bfe311cebb16027c75142c957449cc8928ba68acbbc6f47ac673d53b51`), the offsets it calls through.
 - **RLTKLAN 1.1**, the archive `RLTKLAN-1.1-final.zip` the maintainers placed (SHA-256 `b3f7bbdb48a1a6443f727d126bb1e23de0c186996b2c5b415a734b053adcf9dc`; its project, https://github.com/ages2001/RLTKLAN, says it has moved into WINLAN), its `LICENSE` (SHA-256 `d53a45709b29ebc5f1c59d5f3a3ae508ed13aa5f44235b9ea55183fd009b6bab`) stating "GPL-2.0-only": the statements of its `README.MD`, `build/build.sh` and `src/w9xshim.c` on what each system's NDIS takes, and the import lists of `build/ndis5/ndis.def`, `build/ndis3/ndis.def` and `build/ndisnt31/ndis.def`, each file's SHA-256 in record 0030, section 2. No code of it is adapted.
 - **RLTKLAN 1.1, for the NT translators** (record 0030, section 3.7a), the same archive: the offset of the Ethernet filter in a miniport's block that its `src/rxbind.c` (SHA-256 `8a648f986480b3c411396aca1430e880ce6afceed104ca031cea82f8b0de8488`) reads on NT 3.50 to 4.0; and the `ntoskrnl.exe` import lists `build/ndis3/ntos.def` (SHA-256 `a80203122f2479516364e8d3e17c87a8f0ecd85d1600dd3972a2232a17986087`) and `build/ndisnt31/ntos.def` (SHA-256 `2c69f6b21eea800e28988ab9a7274428258e4708d1bc6c6be184488cb9a1404d`). Facts only; no code of it is adapted.
@@ -153,6 +175,7 @@ Roadmap task 5.5 and design record 0050 use the Microsoft images in [the AVStrea
 |---|---|---|
 | `inc/crt/ks.h` | `d03135b9db63a4afb1d24d09076dfb393fbe01310ef8d69dcefabc688d8d7e2c` | AVStream object and descriptor layouts, callable names, callback forms, flags and KS request structures |
 | `inc/wxp/ksmedia.h` | `739b6aa3f8667bcf5bde43969a8a4a4552faa957b2ab30e8fc430f905e25553d` | Capture categories, video format and control identifiers |
+| `inc/crt/uuids.h` | `ded4b24d181813f0456a8fffe6cad51c4c90c37c64eaee323b9349f8e98cfe16` | RGB24 media subtype identifier |
 | `lib/wxp/i386/ks.lib` | `fb56af6eddd446aef9481e81070209417c08b06a4b51bb47a52777541339299e` | The x86 library's imported names and their linkage forms |
 
 The kit's source and archive hashes are in [the reference list](references/README.md), "The stream class". The publisher's documentation cited in record 0050 gives the UVC driver's processing model and the KS dispatch, stream-pointer, locking and buffer contracts. The pages were read for facts, and no copies are kept in the tree. Any declarations used by the implementation will have their own provenance entries.
@@ -161,6 +184,21 @@ The kit's source and archive hashes are in [the reference list](references/READM
 |---|---|
 | `src/kernel/ks_avstream.h` and `src/qa/avstream_abi.c` | XP `inc/crt/ks.h`: x86 objects, descriptors, dispatch and automation tables, stream pointer and process layouts, callback forms. The Windows 2000 DDK's `inc/ks.h` provides the common KS types, whose layouts the target checks also read. |
 | `src/kernel/ks_avstream_exports.inc` | XP `inc/crt/ks.h`: return and parameter types. XP `lib/wxp/i386/ks.lib`: exported spellings and decorated x86 stack sizes. The ownership groups, refusal policy and stub bodies are this project's. |
+
+The Step 5 `src/qa/avstream_client.c`, `avstream_pattern.h` and capture
+fixture in `avstream_objects_test.c` use the XP DDK's KS request,
+stream-header, allocator framing and video format layouts and identifiers
+from the headers above. The NT client follows this project's relative
+create and overlapped I/O conventions in `src/qa/stream_client.c`.
+
+The AVStream factory cache writes version 2 "FilterData" for use with the
+Windows SDK's filter mapper contract. [IAMFilterData::CreateFilterData](https://learn.microsoft.com/en-us/windows/win32/api/fil_data/nf-fil_data-iamfilterdata-createfilterdata).
+The byte layout and relative offsets were checked against Wine, repository
+https://github.com/wine-mirror/wine, commit
+`6a4bd25bb98dd0a840bef4a5ee8e8f4e07f3a987`,
+`dlls/quartz/filtermapper.c`, SHA-256
+`44abdf4d7ea2597d9044a38b54873131637e9be803e83ddcc9853e0ca5e7edb7`.
+The read supplied the record field order, signatures and offsets.
 
 ## The supplicant
 

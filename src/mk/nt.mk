@@ -6,7 +6,7 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-CHECK_SELFTESTS += qa/hwdm_test.py qa/husb_test.py
+CHECK_SELFTESTS += qa/hwdm_test.py
 CHECK_TESTS += build/hiso_test
 
 build/hiso_test: qa/hiso_test.c host/hiso.h | build
@@ -18,11 +18,11 @@ CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsv
 # host, and the test drivers: the SCSI registration drivers (WKS064, WKS076,
 # WKSADPT, WKSPCI, WKSCTRL), the edu device's DMA and interrupt drivers, the
 # USB function driver of the WINUSB bridge test (QEMU usb-bulkperf, HOSTCTL
-# usbtest), the Plug and Play test driver of the host's device tree (design
+# usbtest), the USBSTOR disk probe (4.3-R), the Plug and Play test driver of the host's device tree (design
 # record 0003: a bus FDO with child PDOs, their function driver and a filter,
 # HOSTCTL install wkbus / wkfilt), and the override of the WDM level (design
 # record 0006, sections 10 and 12: a library and two drivers that import it).
-MSVC_IMAGES += build/winwdm.lib build/WDMHOST.SYS     build/WKS064.SYS build/WKS076.SYS build/WKSADPT.SYS build/WKSPCI.SYS build/WKSCTRL.SYS     build/WKEDUDMA.SYS build/WKEDUIRQ.SYS build/WKUSBT.SYS build/WKBUS.SYS     build/WKLVLIB.SYS build/WKLVLA.SYS build/WKLVLB.SYS
+MSVC_IMAGES += build/winwdm.lib build/WDMHOST.SYS     build/WKS064.SYS build/WKS076.SYS build/WKSADPT.SYS build/WKSPCI.SYS build/WKSCTRL.SYS     build/WKEDUDMA.SYS build/WKEDUIRQ.SYS build/WKUSBT.SYS build/WKSCSIT.SYS build/WKBUS.SYS     build/WKLVLIB.SYS build/WKLVLA.SYS build/WKLVLB.SYS
 
 # The maximum reported level (record 0006, section 13): the header the driver host,
 # the VMM backend and WKNDIS.SYS share.
@@ -90,3 +90,10 @@ build/hunload_test: qa/hunload_test.c host/hunload.h | build
 CHECK_TESTS += build/hfsdpure_test
 build/hfsdpure_test: qa/hfsdpure_test.c host/hfsdpure.h qa/vmm_hio_host/ntddk.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
+CHECK_TESTS += build/usb_bridge_test
+build/usb_bridge_test: qa/usb_bridge_test.c host/husb.c host/husb_urb.c host/husb_bridge.h host/hiso.h \
+    qa/avstream_kern.c qa/stream_kern.c qa/stream_kern_host/ntddk.h qa/stream_kern_host/kern.h \
+    qa/usb_bridge_host/bridge.h qa/usb_bridge_host/usb.h qa/usb_bridge_host/usbioctl.h | build
+	$(CC) -DWK_HUSB_TEST -Iqa/usb_bridge_host -Iqa/stream_kern_host -std=c11 -fshort-wchar \
+	    -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@

@@ -38,6 +38,7 @@ typedef struct IRP { IO_STACK_LOCATION Stack; } IRP, *PIRP;
 #define IRP_MJ_PNP 27
 #define IRP_MN_SURPRISE_REMOVAL 0x17
 #define IO_NO_INCREMENT 0
+#define STATUS_SUCCESS 0
 #define TRUE 1
 #define FALSE 0
 #define NonPagedPool 0

@@ -14,7 +14,7 @@ Var TargetBox
 Var Wdm120Text
 ; Whether this run placed the WDM 1.20 supplement: 1 on Windows 98 or Me, 2 on 2000.
 Var Wdm120Placed
-; On Windows 2000, how many of WKW120.SYS, WKW120L.SYS and WKW120U.SYS, in
+; On Windows 2000, how many of WKW120.SYS, WKW120L.SYS, WKW120U.SYS and WKW120A.SYS, in
 ; that order, this run moved into System32\Drivers.
 Var Wdm120Moved
 ; The uninstaller's reading of the 2000 record and of its count, taken once,
@@ -38,6 +38,7 @@ Var WpaDescription
 Var WpaFound
 Var WpaFolder
 !endif
+Var Ndis51VxdWritten
 Var Ndis51Written
 Var Ndis51Service
 Var Ndis51Installed
@@ -86,6 +87,7 @@ Page custom TargetPage TargetLeave
 !define VXD "System\CurrentControlSet\Services\VxD\WDMKIT"
 ; The WDM 1.20 supplement's static VxD on Windows 98 and Me (design record
 ; 0039, section 5, step 6).
+!define N51VXD "System\CurrentControlSet\Services\VxD\WKN51"
 !define W120VXD "System\CurrentControlSet\Services\VxD\WKW120"
 Function .onInit
   StrCpy $Target "6.0"
@@ -221,6 +223,8 @@ Section "WDM software driver and WINWDM Info"
     File "../build/STREAM.SYS"
     IfErrors failed
     ${If} ${IsWin95}
+      File "../build/WIN95/KS.SYS"
+      IfErrors failed
       SetOutPath "$INSTDIR\AUDIO"
       File "../build/WIN95/WDMWAV16.DRV"
       File "../build/WIN95/WDMWAV16.INF"
@@ -286,6 +290,7 @@ Section "WDM software driver and WINWDM Info"
     Delete "$INSTDIR\WINWDM.386"
     Delete "$INSTDIR\WINWDM.SYS"
     Delete "$INSTDIR\PORTCLS.SYS"
+    Delete "$INSTDIR\KS.SYS"
     Delete "$INSTDIR\STREAM.SYS"
     Delete "$INSTDIR\AUDIO\WDMWAV16.INF"
     Delete "$INSTDIR\AUDIO\WDMWAV16.DRV"
@@ -308,11 +313,13 @@ SectionEnd
 ; folder, for the new hardware wizard. On Windows 2000 the NDIS 5.1 loader
 ; stubs WKN51.SYS and WKN51U.SYS go to System32\Drivers, never over a file
 ; already there, and a miniport named on the command line is adopted through
-; HOSTCTL (record 0044, question 466). Other systems carry an NDIS 5 of their
-; own. The WPA supplicant component (task 6.9) follows it.
+; HOSTCTL (record 0044, question 466). On 98 Second Edition and Me the
+; late static VxD adds the missing native NDIS names (record 0044, 3.3.1).
+; The WPA supplicant component (task 6.9) follows it.
 Section /o "NDIS layer (optional)" SecNdis
   StrCpy $NdisStarted "1"
   StrCpy $NdisHostWritten ""
+  StrCpy $Ndis51VxdWritten ""
   StrCpy $Ndis51Written ""
   StrCpy $Ndis51Kept ""
   ${If} ${IsWin2000}
@@ -326,8 +333,14 @@ Section /o "NDIS layer (optional)" SecNdis
       MessageBox MB_OK|MB_ICONSTOP "WKNDIS.SYS is already in the system's DRIVERS folder. The NDIS layer was not installed. WDM is installed." /SD IDOK
       Goto ndis_done
     ${EndIf}
+  ${ElseIf} ${IsWinME}
+    Goto ndis51_vxd
+  ${ElseIf} ${IsWin98}
+    ${AndIf} ${AtLeastBuild} 2222
+    Goto ndis51_vxd
   ${ElseIfNot} ${IsWin95}
-    MessageBox MB_OK|MB_ICONINFORMATION "This version of Windows has an NDIS 5 of its own. The NDIS layer was not installed. WDM is installed." /SD IDOK
+    ; Draft wording for the maintainers. First Edition also reaches this branch.
+    MessageBox MB_OK|MB_ICONINFORMATION "The NDIS layer was not installed. WDM is installed." /SD IDOK
     Goto ndis_done
   ${EndIf}
   ClearErrors
@@ -400,10 +413,49 @@ Section /o "NDIS layer (optional)" SecNdis
     MessageBox MB_OK|MB_ICONINFORMATION "When Windows finds a WINWDM network adapter, give the folder $INSTDIR\NDIS for its driver." /SD IDOK
   ${EndIf}
   Goto ndis_done
+  ndis51_vxd:
+    ClearErrors
+    ReadRegDWORD $1 HKLM "${ARP}" "Ndis51Vxd"
+    IfErrors 0 +2
+      StrCpy $1 0
+    ClearErrors
+    ReadRegStr $0 HKLM "${N51VXD}" "StaticVxD"
+    StrCmp $0 "$SYSDIR\WKN51\WKN51.VXD" ndis51_registered
+    StrCmp $0 "" 0 ndis_unavailable
+    IfErrors 0 ndis_unavailable
+    ; An owned folder without a registration can contain an interrupted copy.
+    StrCmp $1 1 ndis51_copy
+    IfFileExists "$SYSDIR\WKN51\." ndis_unavailable
+    ClearErrors
+    WriteRegDWORD HKLM "${ARP}" "Ndis51Vxd" 1
+    IfErrors ndis_unavailable
+    StrCpy $Ndis51VxdWritten "1"
+  ndis51_copy:
+    ClearErrors
+    SetOutPath "$SYSDIR\WKN51"
+    IfErrors ndis_failed
+    SetOverwrite try
+    File "../build/N51/WKN51.VXD"
+    IfErrors ndis_failed
+    File "../build/N51/WKN51L.SYS"
+    IfErrors ndis_failed
+    File "../build/N51/WKN51M.SYS"
+    IfErrors ndis_failed
+    File "../build/N51/detect/WKD*.SYS"
+    IfErrors ndis_failed
+    WriteRegStr HKLM "${N51VXD}" "StaticVxD" "$SYSDIR\WKN51\WKN51.VXD"
+    IfErrors ndis_failed
+    SetOverwrite lastused
+    SetOutPath "$INSTDIR"
+    SetRebootFlag true
+    Goto ndis_done
+  ndis51_registered:
+    StrCmp $1 1 ndis_done ndis_unavailable
   ndis_failed:
     SetOverwrite lastused
     SetOutPath "$INSTDIR"
     Call NdisCleanup
+  ndis_unavailable:
     MessageBox MB_OK|MB_ICONSTOP "The NDIS layer could not be installed. WDM is installed." /SD IDOK
   ndis_done:
 SectionEnd
@@ -627,6 +679,28 @@ Function NdisCleanup
   Delete "$INSTDIR\WPA\SETUP.EXE"
   RMDir "$INSTDIR\WPA"
 !endif
+  ${If} $Ndis51VxdWritten == "1"
+    ClearErrors
+    ReadRegStr $0 HKLM "${N51VXD}" "StaticVxD"
+    StrCmp $0 "$SYSDIR\WKN51\WKN51.VXD" ndis51_clean_registration
+    StrCmp $0 "" 0 ndis51_clean_done
+    IfErrors ndis51_clean_files ndis51_clean_done
+    ndis51_clean_registration:
+    ClearErrors
+    DeleteRegValue HKLM "${N51VXD}" "StaticVxD"
+    IfErrors ndis51_clean_done
+    DeleteRegKey /ifempty HKLM "${N51VXD}"
+    ndis51_clean_files:
+    Delete "$SYSDIR\WKN51\WKN51.VXD"
+    Delete "$SYSDIR\WKN51\WKN51L.SYS"
+    Delete "$SYSDIR\WKN51\WKN51M.SYS"
+    Delete "$SYSDIR\WKN51\WKD*.SYS"
+    RMDir "$SYSDIR\WKN51"
+    IfFileExists "$SYSDIR\WKN51\." ndis51_clean_done
+    DeleteRegValue HKLM "${ARP}" "Ndis51Vxd"
+    StrCpy $Ndis51VxdWritten ""
+    ndis51_clean_done:
+  ${EndIf}
   ${If} $Ndis51Kept == ""
     ${If} $Ndis51Written == "2"
       Delete "$SYSDIR\drivers\WKN51U.SYS"
@@ -687,7 +761,7 @@ FunctionEnd
 ; written before any file, so that the uninstaller and a failed run take
 ; back only what the kit placed. A supplement already there is left as
 ; found and the option is not set. On Windows 2000 the choice places the
-; supplement and the loader stubs WKW120L.SYS and WKW120U.SYS in
+; supplement and the loader stubs WKW120L.SYS, WKW120U.SYS and WKW120A.SYS in
 ; System32\Drivers (design record 0039, section 3.2), never over a file
 ; already there, each first written whole under a name of this run's in the
 ; kit's folder and then moved, under the same record; a driver is adopted
@@ -712,6 +786,7 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     IfErrors w120_failed
     File "../build/WKW120.VXD"
     File "../build/W120/WKW120.SYS"
+    File "../build/W120/WKW1209.SYS"
     File "../build/detect/WKD*.SYS"
     IfErrors w120_failed
     WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\WKW120\WKW120.VXD"
@@ -741,17 +816,18 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
       Return
     w2k_marked:
     StrCpy $Wdm120Held "1"
-    ; The three files looked for under the mark, so that another setup
+    ; The four files looked for under the mark, so that another setup
     ; cannot place them between the look and this run's record.
     ${If} ${FileExists} "$SYSDIR\drivers\WKW120.SYS"
     ${OrIf} ${FileExists} "$SYSDIR\drivers\WKW120L.SYS"
     ${OrIf} ${FileExists} "$SYSDIR\drivers\WKW120U.SYS"
+    ${OrIf} ${FileExists} "$SYSDIR\drivers\WKW120A.SYS"
       ClearErrors
       DeleteRegKey HKLM "${W120MARK}"
       StrCpy $Wdm120Held ""
       IfErrors 0 +2
         MessageBox MB_OK|MB_ICONEXCLAMATION "${W120BUSY}" /SD IDOK
-      MessageBox MB_OK|MB_ICONSTOP "WKW120.SYS, WKW120L.SYS or WKW120U.SYS is already in the system's DRIVERS folder. It was left as found, and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "WKW120.SYS, WKW120L.SYS, WKW120U.SYS or WKW120A.SYS is already in the system's DRIVERS folder. It was left as found, and Report WDM 1.20 was not set. WDM is installed." /SD IDOK
       Return
     ${EndIf}
     ClearErrors
@@ -785,6 +861,13 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     Rename "$INSTDIR\WKW120U.TMP" "$SYSDIR\drivers\WKW120U.SYS"
     IfErrors w2k_failed
     StrCpy $Wdm120Moved "3"
+    File /oname=WKW120A.TMP "../build/W120/WKW120A.SYS"
+    IfErrors w2k_failed
+    WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" 4
+    IfErrors w2k_failed
+    Rename "$INSTDIR\WKW120A.TMP" "$SYSDIR\drivers\WKW120A.SYS"
+    IfErrors w2k_failed
+    StrCpy $Wdm120Moved "4"
     Goto w2k_placed
     w2k_failed:
       Call Wdm120Cleanup
@@ -818,12 +901,17 @@ Function Wdm120Cleanup
   Delete "$INSTDIR\WKW120.TMP"
   Delete "$INSTDIR\WKW120L.TMP"
   Delete "$INSTDIR\WKW120U.TMP"
+  Delete "$INSTDIR\WKW120A.TMP"
+  IntCmp $Wdm120Moved 4 0 +2 0
+    Delete "$SYSDIR\drivers\WKW120A.SYS"
   IntCmp $Wdm120Moved 3 0 +2 0
     Delete "$SYSDIR\drivers\WKW120U.SYS"
   IntCmp $Wdm120Moved 2 0 +2 0
     Delete "$SYSDIR\drivers\WKW120L.SYS"
   IntCmp $Wdm120Moved 1 0 +2 0
     Delete "$SYSDIR\drivers\WKW120.SYS"
+  IntCmp $Wdm120Moved 4 0 +2 0
+    IfFileExists "$SYSDIR\drivers\WKW120A.SYS" w120_clean_kept
   IntCmp $Wdm120Moved 3 0 +2 0
     IfFileExists "$SYSDIR\drivers\WKW120U.SYS" w120_clean_kept
   IntCmp $Wdm120Moved 2 0 +2 0
@@ -837,6 +925,7 @@ Function Wdm120Cleanup
   DeleteRegKey /ifempty HKLM "${W120VXD}"
   Delete "$SYSDIR\WKW120\WKW120.VXD"
   Delete "$SYSDIR\WKW120\WKW120.SYS"
+  Delete "$SYSDIR\WKW120\WKW1209.SYS"
   Delete "$SYSDIR\WKW120\WKD*.SYS"
   RMDir "$SYSDIR\WKW120"
   IfFileExists "$SYSDIR\WKW120\*.*" w120_clean_kept
@@ -863,7 +952,7 @@ Function Wdm120Cleanup
     ClearErrors
     WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" $Wdm120Moved
     IfErrors 0 w120_clean_kept_note
-      MessageBox MB_OK|MB_ICONEXCLAMATION "Some files of the WDM 1.20 supplement could not be removed, and the kit's record of them could not be brought up to date. Remove WKW120.SYS, WKW120L.SYS and WKW120U.SYS from the system's DRIVERS folder by hand if this setup placed them." /SD IDOK
+      MessageBox MB_OK|MB_ICONEXCLAMATION "Some files of the WDM 1.20 supplement could not be removed, and the kit's record of them could not be brought up to date. Remove WKW120.SYS, WKW120L.SYS, WKW120U.SYS and WKW120A.SYS from the system's DRIVERS folder by hand if this setup placed them." /SD IDOK
       Goto w120_clean_done
     w120_clean_kept_note:
     MessageBox MB_OK|MB_ICONEXCLAMATION "Some files of the WDM 1.20 supplement could not be removed. The kit's record of them is kept, so that removing the kit takes them back." /SD IDOK
@@ -959,7 +1048,7 @@ Section "Uninstall"
     IfErrors wdm120_record_unread
     StrCmp $0 0 wdm120_none
     IntCmp $0 100 wdm120_record_ok wdm120_record_unread 0
-    IntCmp $0 103 wdm120_record_ok wdm120_record_ok wdm120_record_unread
+    IntCmp $0 104 wdm120_record_ok wdm120_record_ok wdm120_record_unread
     wdm120_record_ok:
     StrCpy $Wdm120Record "2"
     IntOp $Wdm120Count $0 - 100
@@ -968,7 +1057,7 @@ Section "Uninstall"
       ; No record: nothing of the option's to remove.
       Goto wdm120_scan_done
     wdm120_record_unread:
-      MessageBox MB_OK|MB_ICONSTOP "The kit's record of the WDM 1.20 stubs it placed could not be read, so the kit was kept. If no driver is adopted through them (HOSTCTL wdm120 inuse), remove WKW120.SYS, WKW120L.SYS and WKW120U.SYS from the system's DRIVERS folder by hand, delete the values Wdm120Supplement and Wdm120Moved of HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit with the registry editor, then remove the kit again." /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "The kit's record of the WDM 1.20 stubs it placed could not be read, so the kit was kept. If no driver is adopted through them (HOSTCTL wdm120 inuse), remove WKW120.SYS, WKW120L.SYS, WKW120U.SYS and WKW120A.SYS from the system's DRIVERS folder by hand, delete the values Wdm120Supplement and Wdm120Moved of HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit with the registry editor, then remove the kit again." /SD IDOK
       SetErrorLevel 2
       Abort
     wdm120_count_read:
@@ -986,12 +1075,16 @@ Section "Uninstall"
     ; at the next start, before anything else of the kit; one still there
     ; keeps the kit, its record and HOSTCTL, for removing it again.
     StrCmp $Wdm120Record "2" 0 wdm120_scan_done
+    IntCmp $Wdm120Count 4 0 +2 0
+      Delete "$SYSDIR\drivers\WKW120A.SYS"
     IntCmp $Wdm120Count 3 0 +2 0
       Delete "$SYSDIR\drivers\WKW120U.SYS"
     IntCmp $Wdm120Count 2 0 +2 0
       Delete "$SYSDIR\drivers\WKW120L.SYS"
     IntCmp $Wdm120Count 1 0 +2 0
       Delete "$SYSDIR\drivers\WKW120.SYS"
+    IntCmp $Wdm120Count 4 0 +2 0
+      IfFileExists "$SYSDIR\drivers\WKW120A.SYS" wdm120_delete_kept
     IntCmp $Wdm120Count 3 0 +2 0
       IfFileExists "$SYSDIR\drivers\WKW120U.SYS" wdm120_delete_kept
     IntCmp $Wdm120Count 2 0 +2 0
@@ -1147,6 +1240,7 @@ Section "Uninstall"
     DeleteRegKey /ifempty HKLM "${W120VXD}"
     Delete /REBOOTOK "$SYSDIR\WKW120\WKW120.VXD"
     Delete /REBOOTOK "$SYSDIR\WKW120\WKW120.SYS"
+    Delete /REBOOTOK "$SYSDIR\WKW120\WKW1209.SYS"
     Delete /REBOOTOK "$SYSDIR\WKW120\WKD*.SYS"
     RMDir /REBOOTOK "$SYSDIR\WKW120"
     wdm120_supplement_kept:
@@ -1162,6 +1256,26 @@ Section "Uninstall"
     wdm120_ini_kept:
   ${EndIf}
   ; The kit's key and its record, and only then the uninstaller's mark.
+!ifdef WITH_NDIS
+  StrCpy $Ndis51VxdWritten ""
+  ClearErrors
+  ReadRegDWORD $0 HKLM "${ARP}" "Ndis51Vxd"
+  IfErrors ndis51_vxd_kept
+  StrCmp $0 1 0 ndis51_vxd_kept
+  ClearErrors
+  ReadRegStr $0 HKLM "${N51VXD}" "StaticVxD"
+  StrCmp $0 "$SYSDIR\WKN51\WKN51.VXD" ndis51_vxd_unregister
+  StrCmp $0 "" 0 ndis51_vxd_kept
+  IfErrors ndis51_vxd_owned ndis51_vxd_kept
+  ndis51_vxd_unregister:
+  ClearErrors
+  DeleteRegValue HKLM "${N51VXD}" "StaticVxD"
+  IfErrors ndis51_vxd_kept
+  DeleteRegKey /ifempty HKLM "${N51VXD}"
+  ndis51_vxd_owned:
+  StrCpy $Ndis51VxdWritten "1"
+  ndis51_vxd_kept:
+!endif
   DeleteRegKey HKLM "${ARP}"
   StrCmp $Wdm120Held "1" 0 +4
     DeleteRegKey HKLM "${W120MARK}"
@@ -1176,6 +1290,7 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\WINWDM.386"
   Delete /REBOOTOK "$INSTDIR\WINWDM.SYS"
   Delete /REBOOTOK "$INSTDIR\PORTCLS.SYS"
+  Delete /REBOOTOK "$INSTDIR\KS.SYS"
   Delete /REBOOTOK "$INSTDIR\STREAM.SYS"
   Delete "$INSTDIR\AUDIO\WDMWAV16.INF"
   Delete "$INSTDIR\AUDIO\WDMWAV16.DRV"
@@ -1208,6 +1323,13 @@ Section "Uninstall"
       Delete /REBOOTOK "$SYSDIR\drivers\WKN51.SYS"
       Delete /REBOOTOK "$SYSDIR\drivers\WKN51U.SYS"
     ${EndIf}
+  ${EndIf}
+  ${If} $Ndis51VxdWritten == "1"
+    Delete /REBOOTOK "$SYSDIR\WKN51\WKN51.VXD"
+    Delete /REBOOTOK "$SYSDIR\WKN51\WKN51L.SYS"
+    Delete /REBOOTOK "$SYSDIR\WKN51\WKN51M.SYS"
+    Delete /REBOOTOK "$SYSDIR\WKN51\WKD*.SYS"
+    RMDir /REBOOTOK "$SYSDIR\WKN51"
   ${EndIf}
   Delete /REBOOTOK "$INSTDIR\WKNDIS.SYS"
   Delete /REBOOTOK "$INSTDIR\NDIS\WKN51.TMP"
