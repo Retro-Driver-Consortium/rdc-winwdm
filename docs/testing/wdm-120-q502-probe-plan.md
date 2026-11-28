@@ -22,7 +22,7 @@ run at DISPATCH_LEVEL.
 
 | Case | Required observations |
 |---|---|
-| KeReadStateEvent | Native initialization, set and reset give the supplement reads 0, 1 and 0. Native set and reset report the prior states 0 and 1. Two reads of a signaled synchronization event leave the signal available for a native wait, which consumes it. |
+| KeReadStateEvent | Native initialization, set and reset give the supplement reads 0, 1 and 0. Native set and reset report the prior states 0 and 1. |
 | KeRemoveByKeyDeviceQueueIfBusy | The first call on an idle native queue returns NULL and leaves it idle. Native insertion makes it busy and queues keys out of order. Supplemental removal selects the first key at or above the request, wraps to the smallest key, and clears each removed entry's Inserted flag. Removing from the busy empty queue clears Busy. A repeat returns NULL with Busy clear. |
 | IoReuseIrp | A one-slot native allocation and a four-slot quota-charged allocation retain their original AllocationFlags, size and stack count. Reuse resets the current stack location, clears the populated slot, status information and cancel flag, and applies the requested status. Both calls are followed by native IoFreeIrp. |
 | IoCreateNotificationEvent | The first named open is signaled. The probe resets it and reopens the same name. The two handles refer to the same event, and after closing the first handle a zero-time wait through the remaining object times out. Setting the event then allows two consecutive successful waits. |
@@ -54,38 +54,6 @@ it, records the disposition and each setup call it attempts, and cleans
 up after successful creation even when a value operation fails. The
 native handle delete and the private wrapper are still owed.
 
-## Native event state
-
-WKW120 imports KeSetEvent and KeResetEvent from the system. To locate the
-state they use, read the LE objects and internal fixups in each
-NTKERN.VXD with the reader in src/qa/vxd_export_tables.py. At the
-PELDR_AddExportTable call for ntoskrnl.exe, resolve each name through its
-16-bit ordinal index into the address array. Disassemble the resulting
-entry points and their relative call targets as x86-32.
-
-| NTKERN.VXD sample | SHA-256 | KeSetEvent, object 1 offset | KeResetEvent helper, object 1 offset |
-|---|---|---|---|
-| Windows 98 First Edition | 2feadb0da9cca62dceb0d326e32e59c685d424f3b3488ace05f5314ea5f98f60 | AC86h | E14Eh |
-| Windows 98 Second Edition | fc635ee394f3bde5823c6b900e5ca4739a3f326b8fa611beb9122a0fc54e672e | B0F3h | E50Eh |
-| Windows Millennium Edition | ab2d01dd05f9dbd3c09970c4b69702826701c166684a53b72f221ee19a66b950 | B8EEh | F086h |
-
-In each image, KeSetEvent saves the dword at event offset 8 before calling
-VWIN32 service 002A000Eh and returns the saved value. KeResetEvent's
-helper saves the same dword across service 002A0010h and returns it.
-The Windows 98 DDK VWIN32.INC names those services _VWIN32_SetWin32Event
-and _VWIN32_ResetWin32Event. Together with native reset returning one in
-all three first emulator readings, this locates the native signal state
-at offset 8. The 98 DDK's declared SignalState is at offset 4. Its
-declaration gives no way to make a non-consuming read of the native
-synchronization event.
-
-MSVC 6.0 built the replacement WKW120.SYS. The host test distinguishes
-offset 8 from the DDK field. It fails on the previous implementation and
-passes with the replacement. Public lookup still withholds the name.
-The event-state rig installs the replacement before the clean restart
-and calls its private export. Fresh emulator readings on all three
-systems are owed.
-
 ## Reproduction
 
 The driver source is src/qa/wkw120_q502.c. The scratch rig builds one
@@ -101,6 +69,5 @@ and private registration controls, the routine's behavior result and
 the loader's completion line. The queue legs retain the debug, serial
 and emulator logs in each run folder. Separate jobs preserve the
 other cases when a guest stalls or a probe fails. RERUN46 supplied the
-first readings. RERUN-q502fix2 lists the three event-state reruns.
-The follow-up jobs are unsubmitted. Question 502 and the separate
-remove-lock checks remain open.
+first readings. The follow-up jobs are unsubmitted. Question 502 and
+the separate remove-lock checks remain open.

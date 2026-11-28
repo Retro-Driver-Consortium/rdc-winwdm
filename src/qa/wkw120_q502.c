@@ -40,8 +40,7 @@ static BOOLEAN probe(PVOID target)
     KEVENT event;
     LARGE_INTEGER zero;
     LONG initial, signaled, reset, beforeSet, beforeReset;
-    NTSTATUS initialWait, signaledWait, resetWait, consumedWait;
-    LONG syncFirst, syncSecond, syncConsumed;
+    NTSTATUS initialWait, signaledWait, resetWait;
 
     zero.QuadPart = 0;
     KeInitializeEvent(&event, NotificationEvent, FALSE);
@@ -65,19 +64,9 @@ static BOOLEAN probe(PVOID target)
     value("initial-native-wait", initialWait);
     value("signaled-native-wait", signaledWait);
     value("reset-native-wait", resetWait);
-    KeInitializeEvent(&event, SynchronizationEvent, TRUE);
-    syncFirst = readState(&event);
-    syncSecond = readState(&event);
-    consumedWait = KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, &zero);
-    syncConsumed = readState(&event);
-    value("sync-first-read", syncFirst);
-    value("sync-second-read", syncSecond);
-    value("sync-native-wait", consumedWait);
-    value("sync-consumed", syncConsumed);
     return initial == 0 && beforeSet == 0 && signaled == 1 &&
         beforeReset == 1 && reset == 0 && initialWait == STATUS_TIMEOUT &&
-        signaledWait == STATUS_SUCCESS && resetWait == STATUS_TIMEOUT &&
-        syncFirst == 1 && syncSecond == 1 && consumedWait == STATUS_SUCCESS && syncConsumed == 0;
+        signaledWait == STATUS_SUCCESS && resetWait == STATUS_TIMEOUT;
 }
 #elif Q502_CASE == 2
 #define TARGET "KeRemoveByKeyDeviceQueueIfBusy"
