@@ -3,8 +3,8 @@
  * The ndis51 and wdm120 commands also configure loader-stub adoption on
  * Windows 2000.
  *
- *   HOSTCTL ndis51 adopt SERVICE
- *   HOSTCTL ndis51 release SERVICE
+ *   HOSTCTL ndis51 adopt SERVICE|NNNN
+ *   HOSTCTL ndis51 release SERVICE|NNNN
  *   HOSTCTL ndis51 inuse       print the miniports still adopted through the
  *                            loader stubs; exit 0 when none is left, 1 when
  *                            some remain (each named), 2 when a key or value
@@ -850,6 +850,89 @@ static int ndis51InUse(void)
     return result;
 }
 
+static int ndis51Version(const char *target, const char *setting)
+{
+    HKEY key;
+    char path[512];
+    DWORD value, type, size = 0;
+    LONG error;
+    if ((strcmp(setting, "0") && strcmp(setting, "1")) ||
+        !HcNdis51VersionKey(path, target, (GetVersion() & 0x80000000UL) != 0)) {
+        printf("usage: HOSTCTL ndis51 version SERVICE|NNNN 0|1\n");
+        return 2;
+    }
+    value = (DWORD)(setting[0] - '0');
+    error = RegOpenKey(HKEY_LOCAL_MACHINE, path, &key);
+    if (error == ERROR_SUCCESS) {
+        error = RegQueryValueEx(key, "WkNdis51Image", NULL, &type, NULL, &size);
+        if (error == ERROR_SUCCESS && (type != REG_SZ || size <= 1)) error = ERROR_INVALID_DATA;
+        if (error == ERROR_SUCCESS)
+            error = RegSetValueEx(key, "WkNdis51ReportVersion", 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
+        RegCloseKey(key);
+    }
+    if (error != ERROR_SUCCESS) {
+        printf("ndis51 version %s: cannot set the adopted driver's version, error %ld\n", target, error);
+        return 1;
+    }
+    printf("ndis51 version %s: NDIS 5.%lu after reload\n", target, value);
+    return 0;
+}
+
+static int netAdoptionRead(void *context, int which, HcValue *v)
+{
+    DWORD size = sizeof(v->data), type;
+    LONG r = RegQueryValueEx(*(HKEY *)context, hcNetNames[which], NULL, &type, v->data, &size);
+    if (r == ERROR_FILE_NOT_FOUND) return 0;
+    if (r != ERROR_SUCCESS) return -1;
+    v->type = type; v->size = size;
+    return 1;
+}
+
+static int netAdoptionWrite(void *context, int which, const HcValue *v)
+{
+    HKEY key = *(HKEY *)context;
+    const char *name = hcNetNames[which];
+    LONG r = v->present ? RegSetValueEx(key, name, 0, v->type, v->data, v->size) : RegDeleteValue(key, name);
+    return r == ERROR_SUCCESS || (!v->present && r == ERROR_FILE_NOT_FOUND);
+}
+
+static int ndis51Net(const char *target, int release)
+{
+    HKEY key;
+    HANDLE mutex;
+    DWORD wait;
+    HcAdoption ops = { NULL, netAdoptionRead, netAdoptionWrite, NULL, adoptionStubExists, NULL };
+    char path[512], system[MAX_PATH];
+    const char *why;
+    int result;
+    LONG error;
+    UINT length = GetSystemDirectory(system, sizeof(system));
+    if (!HcNdis51VersionKey(path, target, 1) || !length || length >= sizeof(system)) {
+        printf("ndis51: a four-digit Net class instance and a SYSTEM directory are required\n");
+        return 2;
+    }
+    mutex = CreateMutex(NULL, FALSE, "WINWDM-NDIS51-Net-Adoption");
+    if (!mutex) return fail("ndis51 adoption mutex");
+    wait = WaitForSingleObject(mutex, INFINITE);
+    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
+        CloseHandle(mutex);
+        return fail("ndis51 wait for adoption mutex");
+    }
+    error = RegOpenKey(HKEY_LOCAL_MACHINE, path, &key);
+    if (error != ERROR_SUCCESS) {
+        printf("ndis51: cannot open Net class instance %s, error %ld\n", target, error);
+        result = 0;
+    } else {
+        ops.context = &key;
+        result = HcNdis51Net(&ops, system, target, release, &why);
+        RegCloseKey(key);
+        printf("ndis51 %s: %s\n", target, why);
+    }
+    ReleaseMutex(mutex);
+    CloseHandle(mutex);
+    return result == 1 ? 0 : 1;
+}
+
 static int ndis51(int argc, char **argv)
 {
     AdoptionKeys keys;
@@ -860,11 +943,13 @@ static int ndis51(int argc, char **argv)
     UINT length;
     int release, result;
     if (argc == 3 && !stricmp(argv[2], "inuse")) return ndis51InUse();
+    if (argc == 5 && !stricmp(argv[2], "version")) return ndis51Version(argv[3], argv[4]);
     if (argc != 4 || (stricmp(argv[2], "adopt") && stricmp(argv[2], "release"))) {
-        printf("usage: HOSTCTL ndis51 adopt SERVICE\n       HOSTCTL ndis51 release SERVICE\n       HOSTCTL ndis51 inuse\n");
+        printf("usage: HOSTCTL ndis51 adopt SERVICE|NNNN\n       HOSTCTL ndis51 release SERVICE|NNNN\n       HOSTCTL ndis51 version SERVICE|NNNN 0|1\n       HOSTCTL ndis51 inuse\n");
         return 2;
     }
     release = !stricmp(argv[2], "release");
+    if (GetVersion() & 0x80000000UL) return ndis51Net(argv[3], release);
     if (!argv[3][0] || strchr(argv[3], '\\') || strchr(argv[3], '/') || strlen(argv[3]) > 400) {
         printf("ndis51: invalid service name\n"); return 1;
     }
@@ -2453,8 +2538,9 @@ static int midiDriver(int remove)
 
 static int usage(void)
 {
-    printf("HOSTCTL ndis51 adopt SERVICE\n"
-           "HOSTCTL ndis51 release SERVICE\n"
+    printf("HOSTCTL ndis51 adopt SERVICE|NNNN\n"
+           "HOSTCTL ndis51 release SERVICE|NNNN\n"
+           "HOSTCTL ndis51 version SERVICE|NNNN 0|1\n"
            "HOSTCTL ndis51 inuse\n"
            "HOSTCTL wdm120 adopt SERVICE\n"
            "HOSTCTL wdm120 release SERVICE\n"

@@ -2,9 +2,9 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Status: proposed. It is agreed once an independent review agrees it under the
-maintainers' blanket decision (maintainers: "Existing and future"; maintainers:
-"Yes, covers rdc-winwdm (Recommended)"; `docs/roadmap.md`, question 11).
+Status: agreed under the maintainers' decision on proposed design records (roadmap question 11),
+on the maintainers' NT 4.0 and later Add/Remove Programs rule quoted below
+and the independent review's agreement.
 
 **Roadmap:** task 0.10-R, the NT wizard on NT 4.0.
 

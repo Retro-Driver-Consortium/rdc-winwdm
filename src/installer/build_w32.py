@@ -3,8 +3,8 @@ Watcom 2 builds, on a Windows host, by the rules of src/mk/gui.mk (design
 record 0023: the run time of rt/, no library of Open Watcom's), and copies
 the guest-round files that need no compile into the same folder: the run
 time (both word sizes), the Win32 programs HOSTCTL.EXE, LOADTEST.EXE,
-GATETEST.EXE, STRMTEST.EXE, AVSTEST.EXE, KITCHK.EXE, WPADET.EXE, WAVETEST.EXE and WDMWAVE.DLL, the
-Win16 program
+GATETEST.EXE, STRMTEST.EXE, AVSTEST.EXE, KITCHK.EXE, WPADET.EXE, WAVETEST.EXE and WDMWAVE.DLL, the QA
+client CMSS.EXE, the Win16 program
 W16CHECK.EXE, and, through installer/build_gui.py, the Win16 programs of
 build/WIN3 and the Win32 programs of build/NT3.
 
@@ -22,7 +22,7 @@ installer/kits.py).
 
 Written into <out> (default <src>/build), beside the kernel images:
     HOSTCTL.EXE LOADTEST.EXE GATETEST.EXE   built here
-    STRMTEST.EXE AVSTEST.EXE CMSHUT.EXE REBOOT95.EXE built here
+    STRMTEST.EXE AVSTEST.EXE CMSHUT.EXE CMSS.EXE REBOOT95.EXE built here
     KITCHK.EXE WPADET.EXE WAVETEST.EXE WDMWAVE.DLL built here
     WKWPASVC.EXE WKWPA.EXE                  built here with the port's library, build/wpa/libwkwpa.a,
                                             which make builds first (mk/wpaport.mk); not built without it
@@ -66,6 +66,7 @@ PROGRAMS = [('HOSTCTL', 'qa/hostctl.c', 'hostctl', [], ['advapi32'], True),
             ('STRMTEST', 'qa/stream_client.c', 'stream_client', ['-wx', '-we'], ['advapi32'], True),
             ('AVSTEST', 'qa/avstream_client.c', 'avstream_client', ['-wx', '-we'], ['advapi32'], True),
             ('CMSHUT', 'qa/cm_shutdown.c', 'cm_shutdown', ['-wx', '-we'], [], False),
+            ('CMSS', 'qa/cmss_client.c', 'cmss_client', ['-wx', '-we'], [], False),
             ('REBOOT95', 'qa/stream_reboot95.c', 'stream_reboot95', ['-wx', '-we'], [], False),
             ('KITCHK', 'qa/guest_check.c', 'guest_check', ['-i=include'], [], False),
             ('WAVETEST', 'qa/wave_client.c', 'wave_client', [], ['winmm'], True),
@@ -79,6 +80,7 @@ PROGRAMS = [('HOSTCTL', 'qa/hostctl.c', 'hostctl', [], ['advapi32'], True),
             ('VENDTEST', 'qa/vendor_lifecycle.c', 'vendor_lifecycle', [], [], False),
             ('NTCHECK', 'qa/native_controls.c', 'native_controls', [], [], False),
             ('QAAGENT', 'qa/qaagent.c', 'qaagent', [], ['advapi32'], True),
+            ('WKWLCANC', 'qa/wkwltest/wkwlcanc.c', 'wkwlcanc', RT_WARN, [], True),
             ('RTTEST', 'qa/rt_test.c', 'rt_test', ['-wx', '-we'], [], True)]
 
 # W16CHECK.EXE's sources, as gui.mk's rule has them

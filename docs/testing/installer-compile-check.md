@@ -96,6 +96,10 @@ The run recorded here printed `plain: ... exit 0` and `ndis: ... exit 0`, `19 fi
 python tests/test-check-nsis.py
 ```
 
+`make check` runs the same suite from `src` as
+`python3 ../tests/test-check-nsis.py selftest`. It also runs
+`python3 qa/nsis_option_test.py selftest` against the tracked installer source.
+
 ## 5. Open
 
 - The Linux build was not read: neither the script as it stands under the Linux `makensis`, nor the check's branch for Linux, was run. Question 239's decision (a) leaves the paths as they are until that reading is made; the Windows check rewrites only a scratch copy.

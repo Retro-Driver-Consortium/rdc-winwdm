@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. It is agreed once an independent review agrees it (`AGENTS.md`, "How work is done"). Question 133 is the maintainers' (maintainers: "no need floppies as people can copy it themselves"); questions 165 to 167 are decided by the recommended option under the maintainers' standing instruction and recorded as delegated.
+**Status:** agreed under the maintainers' decision on proposed design records (roadmap question 11), on the maintainers' answer to question 133 (maintainers: "no need floppies as people can copy it themselves") and the independent review's agreement. Questions 165 to 167 are decided by the recommended option under the maintainers' standing instruction and recorded as delegated.
 
 ## 1. What this record is
 

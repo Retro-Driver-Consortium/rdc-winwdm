@@ -561,6 +561,119 @@ static const HcAdopt HcWdm120Desc = {
     "WKW120.SYS", 1, 1
 };
 
+/* A 9x Net instance is one component of the class key. An NT service
+ * names its own Parameters key. The caller supplies a 512-byte buffer. */
+static int HcNdis51VersionKey(char key[512], const char *target, int win9x)
+{
+    unsigned i;
+    if (win9x) {
+        if (strlen(target) != 4) return 0;
+        for (i = 0; i < 4; ++i)
+            if (target[i] < '0' || target[i] > '9') return 0;
+        strcpy(key, "System\\CurrentControlSet\\Services\\Class\\Net\\");
+    } else {
+        if (!*target || strchr(target, '\\') || strchr(target, '/') || strlen(target) > 400) return 0;
+        strcpy(key, "System\\CurrentControlSet\\Services\\");
+    }
+    strcat(key, target);
+    if (!win9x) strcat(key, "\\Parameters");
+    return 1;
+}
+
+/* An INF may omit DeviceVxDs or name the same SYS image there. Refuse
+ * lists and other bindings rather than replacing an independent VxD. */
+static const char *hcNetImage(const HcValue *v)
+{
+    const char *name = (const char *)v->data;
+    unsigned i, n;
+    if (!hcString(v) || v->type != 1 || v->size > 256) return NULL;
+    n = (unsigned)v->size - 1;
+    if (n < 5 || !hcSame(name + n - 4, ".sys")) return NULL;
+    for (i = 0; i < n; ++i) {
+        char c = hcLower(name[i]);
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') continue;
+        if (c != '.' || !i || name[i - 1] == '.') return NULL;
+    }
+    return name;
+}
+
+enum { HC_NET_DRIVER, HC_NET_VXDS, HC_NET_SAVED_DRIVER, HC_NET_SAVED_VXDS, HC_NET_IMAGE, HC_NET_VALUES };
+static const char *const hcNetNames[HC_NET_VALUES] = {
+    "NTMPDriver", "DeviceVxDs", "WkNdis51OriginalDriver", "WkNdis51OriginalVxDs", "WkNdis51Image"
+};
+static const char hcNetCompanion[] = ".W51.SYS";
+
+static int HcNdis51Net(const HcAdoption *ops, const char *system, const char *instance,
+                       int release, const char **why)
+{
+    static const int adoptOrder[] = {HC_NET_SAVED_DRIVER, HC_NET_SAVED_VXDS, HC_NET_IMAGE, HC_NET_VXDS, HC_NET_DRIVER};
+    static const int releaseOrder[] = {HC_NET_DRIVER, HC_NET_VXDS, HC_NET_IMAGE, HC_NET_SAVED_VXDS, HC_NET_SAVED_DRIVER};
+    const int *order = release ? releaseOrder : adoptOrder;
+    HcValue before[HC_NET_VALUES], after[HC_NET_VALUES], stub;
+    char path[HC_PATH_CAP], stubName[] = "WK510000.SYS";
+    const char *driver, *vxds;
+    int i, which, rollback = 1;
+
+    *why = "invalid Net class instance";
+    if (!HcNdis51VersionKey(path, instance, 1)) return 0;
+    memcpy(stubName + 4, instance, 4);
+    *why = "cannot read Net class values";
+    memset(before, 0, sizeof(before));
+    for (i = 0; i < HC_NET_VALUES; ++i) {
+        int r = ops->read(ops->context, i, &before[i]);
+        if (r < 0) return 0;
+        before[i].present = r;
+    }
+    memset(after, 0, sizeof(after));
+    driver = hcNetImage(&before[HC_NET_DRIVER]);
+    vxds = hcNetImage(&before[HC_NET_VXDS]);
+    if (release) {
+        const char *saved = hcNetImage(&before[HC_NET_SAVED_DRIVER]);
+        const char *savedVxds = hcNetImage(&before[HC_NET_SAVED_VXDS]);
+        const char *image = hcNetImage(&before[HC_NET_IMAGE]);
+        *why = "saved adoption or current binding does not match this stub";
+        if (!driver || !hcSame(driver, stubName) || !vxds || !hcSame(vxds, stubName) ||
+            !saved || !image || !hcSame(saved, image) ||
+            (before[HC_NET_SAVED_VXDS].present && (!savedVxds || !hcSame(savedVxds, saved)))) return 0;
+        after[HC_NET_DRIVER] = before[HC_NET_SAVED_DRIVER];
+        after[HC_NET_VXDS] = before[HC_NET_SAVED_VXDS];
+    } else {
+        *why = "Net instance needs a single native SYS binding with no existing adoption";
+        if (!driver || hcSame(driver, stubName) ||
+            (before[HC_NET_VXDS].present && (!vxds || !hcSame(vxds, driver))) ||
+            before[HC_NET_SAVED_DRIVER].present || before[HC_NET_SAVED_VXDS].present ||
+            before[HC_NET_IMAGE].present) return 0;
+        *why = "original image, companion or private stub missing from SYSTEM";
+        if (strlen(system) + 1 + strlen(driver) + sizeof(hcNetCompanion) > sizeof(path)) return 0;
+        strcpy(path, system); strcat(path, "\\"); strcat(path, driver);
+        if (!ops->exists(ops->context, path)) return 0;
+        strcat(path, hcNetCompanion);
+        if (!ops->exists(ops->context, path)) return 0;
+        strcpy(path, system); strcat(path, "\\"); strcat(path, stubName);
+        if (!ops->exists(ops->context, path)) return 0;
+        after[HC_NET_IMAGE] = after[HC_NET_SAVED_DRIVER] = before[HC_NET_DRIVER];
+        after[HC_NET_SAVED_VXDS] = before[HC_NET_VXDS];
+        memset(&stub, 0, sizeof(stub));
+        stub.present = 1; stub.type = 1; stub.size = sizeof(stubName);
+        memcpy(stub.data, stubName, sizeof(stubName));
+        after[HC_NET_DRIVER] = after[HC_NET_VXDS] = stub;
+    }
+    for (i = 0; i < HC_NET_VALUES; ++i) {
+        which = order[i];
+        if (!ops->write(ops->context, which, &after[which])) break;
+    }
+    if (i == HC_NET_VALUES) {
+        *why = release ? "released; original Net binding restored" : "adopted; original Net binding saved";
+        return 1;
+    }
+    while (i) {
+        which = order[--i];
+        if (!ops->write(ops->context, which, &before[which])) rollback = 0;
+    }
+    *why = rollback ? "registry write failed; Net values restored" : "registry write and rollback failed; check Net values";
+    return rollback ? 0 : -1;
+}
+
 static int HcNdis51(const HcAdoption *ops, const char *drivers, int release, const char **why)
 {
     return HcAdoptCore(ops, &HcNdis51Desc, drivers, release, why);

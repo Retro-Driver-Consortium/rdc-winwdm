@@ -12,13 +12,46 @@
 static unsigned checks, failures;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
 
-static long detectors[WKN51_SAFE_QUERY + 1];
+static long detectors[WKN51_DETECTOR_COUNT + 1];
 static unsigned loads, libraries, released, initialized, added, published;
 static unsigned publishedCount;
+static unsigned skipIndex;
 static int missingExport, missingPublish, failFree, failLibraryFree, failLoad, failAdd, skipSecond;
 static char library[260];
 static char logText[2048];
 static int address;
+
+static unsigned probeClosed, acLine, powerEvents, lastAc;
+static long (WK_CDECL *powerHandler)(unsigned long, unsigned long);
+int WK_CDECL WkN51GetPowerStatus(void *buffer)
+{
+    *(unsigned char *)buffer = (unsigned char)acLine;
+    return 1;
+}
+long WK_CDECL WkN51RegisterPower(long (WK_CDECL *handler)(unsigned long, unsigned long),
+    unsigned long priority)
+{
+    CHECK(priority == 0x80000000UL);
+    powerHandler = handler;
+    return 0;
+}
+static void WKW120_STDCALL powerSource(unsigned ac)
+{
+    ++powerEvents;
+    lastAc = ac;
+}
+static void WKW120_STDCALL setLookup(void *(WK_CDECL *lookup)(unsigned, void *, const char *))
+{
+    void *lease = lookup(WK51_NATIVE_OPEN, NULL, "DRIVER.SYS.W51.SYS");
+    CHECK(lease != NULL);
+    CHECK(lookup(WK51_NATIVE_FIND, lease, "ndis.sys!NativeOnly") == &address);
+    CHECK(lookup(WK51_NATIVE_FIND, lease, "usbd.sys!#22") == &address);
+    CHECK(lookup(WK51_NATIVE_FIND, lease, "unknown.sys!NativeOnly") == NULL);
+    CHECK(!lookup(WK51_NATIVE_FIND, NULL, "usbd.sys!#22"));
+    lookup(WK51_NATIVE_CLOSE, lease, NULL);
+    CHECK(probeClosed == 1);
+    CHECK(!lookup(WK51_NATIVE_OPEN, NULL, "ABSENT.SYS.W51.SYS"));
+}
 
 static long WKW120_STDCALL initialize(void)
 {
@@ -52,8 +85,13 @@ void WK_CDECL WkW120HeapFree(void *p, unsigned long flags)
 long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file,
     unsigned long list, unsigned long flags)
 {
-    ++libraries;
     CHECK(!list && flags == 4);
+    if (!strcmp(file, "C:\\WINDOWS\\SYSTEM\\DRIVER.SYS.W51.SYS")) {
+        *module = 21;
+        return 0;
+    }
+    if (strstr(file, "ABSENT.SYS.W51.SYS")) return -9;
+    ++libraries;
     strcpy(library, file);
     if (failLoad) return -12;
     *module = 20;
@@ -66,22 +104,30 @@ long WK_CDECL WkW120PeldrLoadModule(unsigned long *module, const char *file, uns
     const char prefix[] = "C:\\WINDOWS\\SYSTEM\\WKN51\\WKD";
     ++loads;
     CHECK(!list && !strncmp(file, prefix, sizeof(prefix) - 1));
-    if (sscanf(file + sizeof(prefix) - 1, "%u", &n) != 1 || !n || n > WKN51_SAFE_QUERY) return -1;
+    if (sscanf(file + sizeof(prefix) - 1, "%u", &n) != 1 || !n || n > WKN51_DETECTOR_COUNT) return -1;
     if (!detectors[n]) *module = 10;
     return detectors[n];
 }
 
 long WK_CDECL WkW120PeldrFreeModule(unsigned long module, unsigned long list)
 {
-    CHECK(!list && (module == 10 || module == 20));
+    CHECK(!list && (module == 10 || module == 20 || module == 21));
+    if (module == 21) { ++probeClosed; return 0; }
     if (module == 20) ++released;
     return (module == 20 ? failLibraryFree : failFree) ? -1 : 0;
 }
 
 void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name, unsigned long list)
 {
+    if (module == 21) {
+        static void *iat = &address;
+        CHECK(!list);
+        return !strcmp(name, "ndis.sys!NativeOnly") || !strcmp(name, "usbd.sys!#22") ? &iat : NULL;
+    }
     CHECK(module == 20 && !list);
+    if (!strcmp(name, "WkN51PowerSource")) return (void *)powerSource;
     if (!strcmp(name, "WkN51Initialize")) return (void *)initialize;
+    if (!strcmp(name, "WkN51SetNativeLookup")) return (void *)setLookup;
     if (!strcmp(name, WKW120_SET_REGISTERED)) return missingPublish ? NULL : (void *)publish;
     if (!strcmp(name, WKW120_SET_OPTIONS)) return NULL;
     if (missingExport && !strcmp(name, WkW120Entries[0].Names[0].Name)) return NULL;
@@ -98,7 +144,7 @@ long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module
     CHECK(functions == names && names == WKN51_EXPORT_COUNT - (unsigned)skipSecond);
     CHECK(base == 1 && !list);
     for (i = 0; i < names; ++i) {
-        unsigned expect = i + (skipSecond && i >= 1);
+        unsigned expect = i + (skipSecond && i >= skipIndex);
         CHECK(expect < WKN51_EXPORT_COUNT && !strcmp(nameList[i], WkW120Entries[0].Names[expect].Name));
         CHECK(!i || strcmp(nameList[i - 1], nameList[i]) < 0);
         CHECK(ordinals[i] == i && addresses[i] == &address);
@@ -127,10 +173,14 @@ void WK_CDECL WkW120VxdDeviceInit(void);
 static void reset(void)
 {
     unsigned i;
-    for (i = 1; i <= WKN51_SAFE_QUERY; ++i) detectors[i] = -9;
+    for (i = 1; i <= WKN51_DETECTOR_COUNT; ++i) detectors[i] = -9;
     detectors[WKN51_NATIVE_NDIS] = 0;
     loads = libraries = released = initialized = added = published = publishedCount = 0;
     skipSecond = missingExport = missingPublish = failFree = failLibraryFree = failLoad = failAdd = 0;
+    probeClosed = powerEvents = 0;
+    acLine = 1;
+    powerHandler = NULL;
+    skipIndex = 1;
     library[0] = logText[0] = 0;
 }
 
@@ -140,8 +190,14 @@ int main(void)
     WkW120VxdDeviceInit();
     CHECK(!strcmp(library, "C:\\WINDOWS\\SYSTEM\\WKN51\\WKN51L.SYS"));
     CHECK(strstr(logText, "WKN51: selected library: WKN51L.SYS"));
-    CHECK(loads == WKN51_SAFE_QUERY && libraries == 1 && initialized == 1);
+    CHECK(loads == WKN51_DETECTOR_COUNT && libraries == 1 && initialized == 1);
     CHECK(added == 1 && published == 1 && publishedCount == WKN51_EXPORT_COUNT && !released);
+    CHECK(powerHandler && powerEvents == 1 && lastAc == 1);
+    acLine = 0;
+    CHECK(!powerHandler(8, 0) && powerEvents == 1);
+    CHECK(!powerHandler(7, 0) && powerEvents == 2 && lastAc == 0);
+    acLine = 255;
+    CHECK(!powerHandler(7, 0) && powerEvents == 2);
 
     reset();
     detectors[WKN51_SAFE_QUERY] = 0;
@@ -151,6 +207,18 @@ int main(void)
     CHECK(!strcmp(library, "C:\\WINDOWS\\SYSTEM\\WKN51\\WKN51M.SYS"));
     CHECK(strstr(logText, "WKN51: selected library: WKN51M.SYS"));
     CHECK(added == 1 && published == 1 && publishedCount == WKN51_EXPORT_COUNT - 1);
+
+    reset();
+    for (skipIndex = 0; skipIndex < WKN51_EXPORT_COUNT; ++skipIndex)
+        if (!strcmp(WkW120Entries[0].Names[skipIndex].Name, "NdisMGetDmaAlignment")) break;
+    CHECK(skipIndex < WKN51_EXPORT_COUNT);
+    if (skipIndex < WKN51_EXPORT_COUNT) {
+        CHECK(WkW120Entries[0].Names[skipIndex].Detect == 20);
+        detectors[20] = 0;
+        skipSecond = 1;
+        WkW120VxdDeviceInit();
+        CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT - 1);
+    }
 
     reset();
     detectors[WKN51_NATIVE_NDIS] = -9;

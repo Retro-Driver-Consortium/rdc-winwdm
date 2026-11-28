@@ -68,7 +68,7 @@ def selftest():
     # is still there.
     at = text.index('Function Wdm120Cleanup')
     cleanup = text[at:text.index('FunctionEnd', at)].replace('\r\n', '\n')
-    for count, name in ((3, 'WKW120U.SYS'), (2, 'WKW120L.SYS'), (1, 'WKW120.SYS')):
+    for count, name in ((4, 'WKW120A.SYS'), (3, 'WKW120U.SYS'), (2, 'WKW120L.SYS'), (1, 'WKW120.SYS')):
         assert ('  IntCmp $Wdm120Moved %d 0 +2 0\n    Delete "$SYSDIR\\drivers\\%s"\n' % (count, name)) in cleanup
         assert ('  IntCmp $Wdm120Moved %d 0 +2 0\n    IfFileExists "$SYSDIR\\drivers\\%s" w120_clean_kept\n'
                 % (count, name)) in cleanup
@@ -81,7 +81,7 @@ def selftest():
             'and the kit\'s record') in kept
     # The count claimed before each move, never after it.
     w2k = section.group(1)[section.group(1).index('${ElseIf} ${IsWin2000}'):].replace('\r\n', '\n')
-    for count, name in ((1, 'WKW120'), (2, 'WKW120L'), (3, 'WKW120U')):
+    for count, name in ((1, 'WKW120'), (2, 'WKW120L'), (3, 'WKW120U'), (4, 'WKW120A')):
         claim = w2k.index('WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" %d\n' % count)
         move = w2k.index('Rename "$INSTDIR\\%s.TMP"' % name)
         assert claim < move

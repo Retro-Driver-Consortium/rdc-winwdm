@@ -44,7 +44,6 @@ Var WpaFolder
 !endif
 Var Ndis51VxdWritten
 Var Ndis51Written
-Var Ndis51Service
 Var Ndis51Installed
 Var Ndis51Kept
 !endif
@@ -417,14 +416,22 @@ Section /o "NDIS layer (optional)" SecNdis
       ${If} $0 == 0
         ClearErrors
         WriteRegStr HKLM "${ARP}" "Ndis51Service" "$Ndis51Service"
-        IfErrors 0 ndis51_noadopt
-        ; The adoption succeeded but its record could not be written. Undo it,
-        ; so the uninstaller is never left a miniport it cannot name, and if
-        ; the undo fails too, keep the stubs the miniport now loads from for
-        ; the user to release by hand (record 0044, question 466).
+        IfErrors ndis51_undo
+        ${If} $NdisRouteOffered == 1
+          StrCpy $Ndis51Tool "$INSTDIR\HOST\HOSTCTL.EXE"
+          Call WriteRoutedNdisVersion
+          IfErrors ndis51_undo
+        ${EndIf}
+        Goto ndis51_noadopt
+        ndis51_undo:
+        ; Keep the stubs if the adoption cannot be undone. The in-use
+        ; scan also finds adopted services whose record could not be saved.
+        ClearErrors
         ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 release "$Ndis51Service"' $1
         IfErrors ndis51_stuck
-        StrCmp $1 0 ndis_failed
+        StrCmp $1 0 0 ndis51_stuck
+        DeleteRegValue HKLM "${ARP}" "Ndis51Service"
+        Goto ndis_failed
         ndis51_stuck:
           StrCpy $Ndis51Kept "1"
           Goto ndis_failed
@@ -432,7 +439,7 @@ Section /o "NDIS layer (optional)" SecNdis
         Goto ndis_failed
       ${EndIf}
     ndis51_noadopt:
-    MessageBox MB_OK|MB_ICONINFORMATION "The NDIS 5.1 loader stubs are installed. For each NDIS 5.1 miniport, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" ndis51 adopt SERVICE, using the miniport's service name." /SD IDOK
+    MessageBox MB_OK|MB_ICONINFORMATION "The NDIS 5.1 loader stubs are installed. For each NDIS 5.1 miniport, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" ndis51 adopt SERVICE, using the miniport's service name. Reporting defaults to 5.0. Run ndis51 version SERVICE 1 with HOSTCTL to enable the 5.1 answer and restart." /SD IDOK
   ${ElseIf} ${IsNT}
     MessageBox MB_OK|MB_ICONINFORMATION "To use a hosted network adapter, add it in Control Panel, Network, Adapters: Add, Have Disk, and give the folder $INSTDIR\NDIS." /SD IDOK
   ${Else}
@@ -488,6 +495,10 @@ Section /o "NDIS layer (optional)" SecNdis
     IfErrors ndis_failed
     File "../build/N51/WKN51M.SYS"
     IfErrors ndis_failed
+    File "../build/N51/WKN51R.SYS"
+    IfErrors ndis_failed
+    File "../build/HOSTCTL.EXE"
+    IfErrors ndis_failed
     File "../build/N51/detect/WKD*.SYS"
     IfErrors ndis_failed
     WriteRegStr HKLM "${N51VXD}" "StaticVxD" "$SYSDIR\WKN51\WKN51.VXD"
@@ -495,9 +506,20 @@ Section /o "NDIS layer (optional)" SecNdis
     SetOverwrite lastused
     SetOutPath "$INSTDIR"
     SetRebootFlag true
-    Goto ndis_installed
+    Goto ndis51_vxd_ready
   ndis51_registered:
-    StrCmp $1 1 ndis_installed ndis_unavailable
+    StrCmp $1 1 ndis51_vxd_ready ndis_unavailable
+  ndis51_vxd_ready:
+    ; 9x adoption requires a prepared companion and per-instance stub.
+    ; HOSTCTL writes the choice only if this Net instance is adopted.
+    ${If} $Ndis51Service != ""
+      StrCpy $Ndis51Tool "$SYSDIR\WKN51\HOSTCTL.EXE"
+      Call WriteRoutedNdisVersion
+      IfErrors ndis_failed
+      SetRebootFlag true
+    ${EndIf}
+    MessageBox MB_OK|MB_ICONINFORMATION "The shared NDIS supplement and the per-driver loader stub are installed in $SYSDIR\WKN51. For per-driver adoption and version reporting, follow the Windows 98 Second Edition and Me instructions in the NDIS guide." /SD IDOK
+    Goto ndis_installed
   ndis_failed:
     SetOverwrite lastused
     SetOutPath "$INSTDIR"
@@ -756,6 +778,8 @@ Function NdisCleanup
     Delete "$SYSDIR\WKN51\WKN51.VXD"
     Delete "$SYSDIR\WKN51\WKN51L.SYS"
     Delete "$SYSDIR\WKN51\WKN51M.SYS"
+    Delete "$SYSDIR\WKN51\WKN51R.SYS"
+    Delete "$SYSDIR\WKN51\HOSTCTL.EXE"
     Delete "$SYSDIR\WKN51\WKD*.SYS"
     RMDir "$SYSDIR\WKN51"
     IfFileExists "$SYSDIR\WKN51\." ndis51_clean_done
@@ -1083,11 +1107,20 @@ Function ConfigureLevelComponents
   SectionSetText ${SecWdm120} ""
   SectionSetFlags ${SecWdm120} 0
 !ifdef WITH_NDIS
+  StrCpy $Ndis51Service $NdisAdoptRequested
   ${If} $NdisAdoptRequested != ""
   ${AndIf} $LevelSystem != "WIN2000"
+  ${AndIf} $NdisRouteOffered != 1
     Call InvalidLevels
   ${EndIf}
-  StrCpy $Ndis51Service $NdisAdoptRequested
+  ${If} $NdisRequested == "5.1"
+  ${AndIf} $NdisRouteOffered == 1
+  ${AndIf} $Ndis51Service == ""
+    Call InvalidLevels
+  ${EndIf}
+  Call ValidateNdisTarget
+  IfErrors 0 +2
+    Call InvalidLevels
   ${If} $NativeNdis == "5.0"
     SectionSetText ${SecNdis} "WKN51 compatibility for newer network adapters (optional)"
   ${EndIf}
@@ -1482,6 +1515,8 @@ Section "Uninstall"
     Delete /REBOOTOK "$SYSDIR\WKN51\WKN51.VXD"
     Delete /REBOOTOK "$SYSDIR\WKN51\WKN51L.SYS"
     Delete /REBOOTOK "$SYSDIR\WKN51\WKN51M.SYS"
+    Delete /REBOOTOK "$SYSDIR\WKN51\WKN51R.SYS"
+    Delete /REBOOTOK "$SYSDIR\WKN51\HOSTCTL.EXE"
     Delete /REBOOTOK "$SYSDIR\WKN51\WKD*.SYS"
     RMDir /REBOOTOK "$SYSDIR\WKN51"
   ${EndIf}

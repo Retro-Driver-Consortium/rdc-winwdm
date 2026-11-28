@@ -330,6 +330,10 @@ def check_installers(t, fail):
         fail("desktop.nsi: the adopted miniport is not recorded for the uninstaller")
     if 'ndis51 release "$Ndis51Service"' not in adopt:
         fail("desktop.nsi: a failed record does not undo the adoption")
+    if not has(adopt, '${If}', '$NdisRouteOffered', '==', '1',
+               'StrCpy', '$Ndis51Tool', r'"$INSTDIR\HOST\HOSTCTL.EXE"',
+               'Call', 'WriteRoutedNdisVersion', 'IfErrors', 'ndis51_undo'):
+        fail("desktop.nsi: the adopted service must receive its gated report choice")
     # The uninstaller releases the recorded miniport before anything is
     # deleted, and a release that fails for a miniport still adopted keeps the
     # kit. A miniport already released by hand leaves no WkNdis51Image under
@@ -384,7 +388,7 @@ def check_installers(t, fail):
     if re.search(r"Rename\s+/REBOOTOK", section):
         fail("desktop.nsi: a Rename with /REBOOTOK may replace a host")
     native = nsi_block(section, "ndis51_vxd:", "ndis_failed:")
-    if packed(native) != {"WKN51.VXD", "WKN51L.SYS", "WKN51M.SYS", "WKD*.SYS"}:
+    if packed(native) != {"WKN51.VXD", "WKN51L.SYS", "WKN51M.SYS", "WKN51R.SYS", "HOSTCTL.EXE", "WKD*.SYS"}:
         fail("desktop.nsi: the native NDIS layer payload is incomplete")
     if not has(section, "${ElseIf}", "${IsWinME}", "Goto", "ndis51_vxd"):
         fail("desktop.nsi: Me does not select the native layer")
@@ -405,8 +409,15 @@ def check_installers(t, fail):
                "WriteRegDWORD", "HKLM", '"${ARP}"', '"Ndis51Vxd"', "1", "IfErrors", "ndis_unavailable",
                "StrCpy", "$Ndis51VxdWritten", '"1"'):
         fail("desktop.nsi: native repair requires ownership, and fresh copies require a new mark")
-    if not has(native, "ndis51_registered:", "StrCmp", "$1", "1", "ndis_installed", "ndis_unavailable"):
+    if not has(native, "ndis51_registered:", "StrCmp", "$1", "1", "ndis51_vxd_ready", "ndis_unavailable"):
         fail("desktop.nsi: Setup must treat a matching owned registration as installed")
+    ready = nsi_block(native, "ndis51_vxd_ready:", "Goto ndis_installed")
+    if not has(ready, '${If}', '$Ndis51Service', '!=', '""',
+               'StrCpy', '$Ndis51Tool', r'"$SYSDIR\WKN51\HOSTCTL.EXE"',
+               'Call', 'WriteRoutedNdisVersion', 'IfErrors', 'ndis_failed'):
+        fail("desktop.nsi: the named Net instance must receive its report choice")
+    if "Goto ndis_installed" not in native:
+        fail("desktop.nsi: the installed native provider must keep the kit registration")
     copies = nsi_block(native, "ndis51_copy:", "ndis51_registered:")
     if packed(copies) != packed(native) or packed(gate):
         fail("desktop.nsi: the ownership mark must precede all native copies")
@@ -416,8 +427,8 @@ def check_installers(t, fail):
                "WriteRegStr", "HKLM", '"${N51VXD}"', '"StaticVxD"', path, "IfErrors", "ndis_failed"):
         fail("desktop.nsi: VxD activation must follow the checked payload copies")
     for name in sorted(packed(copies)):
-        source = (("detect/" if name == "WKD*.SYS" else "") + name)
-        if not has(copies, "File", '"../build/N51/%s"' % source, "IfErrors", "ndis_failed"):
+        folder = "" if name == "HOSTCTL.EXE" else "N51/detect/" if name == "WKD*.SYS" else "N51/"
+        if not has(copies, "File", '"../build/%s%s"' % (folder, name), "IfErrors", "ndis_failed"):
             fail("desktop.nsi: the native copy of %s must check its own error" % name)
     native_cleanup = nsi_block(cleanup, '${If} $Ndis51VxdWritten == "1"', "${EndIf}")
     if not has(native_cleanup, "RMDir", r'"$SYSDIR\WKN51"', "IfFileExists", r'"$SYSDIR\WKN51\."',
@@ -570,13 +581,20 @@ ALTERED = (
     ("the made service not recorded", "nsi", 'StrCpy $HostMade "1"', 'StrCpy $HostMade "0"'),
     ("the Me library omitted", "nsi", '    File "../build/N51/WKN51M.SYS"\r\n', ""),
     ("the SE provider can be installed on First Edition", "nsi", 'StrCmp $LevelSystem "WIN98SE" ndis51_vxd ndis_unavailable', "Goto ndis51_vxd"),
+    ("the 9x adoption tool omitted", "nsi", '    File "../build/HOSTCTL.EXE"\r\n    IfErrors ndis_failed\r\n', ""),
+    ("the adopted service's version is skipped", "nsi",
+     "          Call WriteRoutedNdisVersion\r\n", ""),
+    ("the Net instance's version is skipped", "nsi",
+     "      Call WriteRoutedNdisVersion\r\n      IfErrors ndis_failed",
+     "      IfErrors ndis_failed"),
+    ("the 9x adoption stub omitted", "nsi", '    File "../build/N51/WKN51R.SYS"\r\n', ""),
     ("the native layer lacks an ownership mark", "nsi", '"Ndis51Vxd" 1', '"Ndis51Vxd" 0'),
     ("native VxD ownership is ignored", "nsi", 'StrCmp $0 "$SYSDIR\\WKN51\\WKN51.VXD" ndis51_vxd_unregister',
      'Goto ndis51_vxd_unregister'),
     ("an unmarked native folder is repaired", "nsi",
      'StrCmp $1 1 ndis51_copy', 'StrCmp $1 0 ndis51_copy'),
     ("an installed native folder is rewritten", "nsi",
-     'StrCmp $1 1 ndis_installed ndis_unavailable', 'StrCmp $1 1 ndis51_copy ndis_unavailable'),
+     'StrCmp $1 1 ndis51_vxd_ready ndis_unavailable', 'StrCmp $1 1 ndis51_copy ndis_unavailable'),
     ("a native file is copied before ownership", "nsi",
      '    WriteRegDWORD HKLM "${ARP}" "Ndis51Vxd" 1\r\n    IfErrors ndis_unavailable\r\n'
      '    StrCpy $Ndis51VxdWritten "1"\r\n  ndis51_copy:',

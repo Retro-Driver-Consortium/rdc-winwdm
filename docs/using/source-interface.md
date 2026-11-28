@@ -48,6 +48,19 @@ Call `KeSetSystemAffinityThread` at `PASSIVE_LEVEL` on a dedicated thread that i
 
 The host clears `OBJ_KERNEL_HANDLE` on a copy for `PsCreateSystemThread`, `ZwOpenKey` and `ZwCreateKey` on these systems. Handles belong to the current process; the caller must arrange a safe process context for creating, using and closing them. The host provides no System-process assurance.
 
+### Native driver loading from a hosted NT driver
+
+Draft wording for the maintainers.
+
+A driver hosted by WDMHOST.SYS on NT 3.1 to 4.0 can import
+`ntoskrnl.exe!ZwLoadDriver` by name. WDMHOST resolves the running kernel's
+export and binds the import to its address. Use the DDK declaration and the
+NT kernel import library. Call at PASSIVE_LEVEL from a kernel system thread
+with the full Unicode registry path of the installed driver service.
+WINWDM.386 binds the same import for a shared image and returns
+STATUS_NOT_IMPLEMENTED if called.
+[Design record 0055](../design/0055-hosted-zwloaddriver.md) records the contract and ABI sources.
+
 ### PortCls on native NT
 
 The optional x86 driver `bin/AUDIO/PORTCLS.SYS` provides `PcGetTimeInterval`, `PcNewInterruptSync`, `PcNewResourceList` and `PcNewResourceSublist`. The resource objects copy raw and translated descriptors, preserve their association, and support bounded sublists.

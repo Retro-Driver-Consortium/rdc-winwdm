@@ -6,8 +6,13 @@ check, a failing check and --keep alike; and cleanup() refuses a folder the
 check did not make. The two checks run through main() with the compiler
 stubbed; the installer the passing stub hands back is a fabricated one whose
 log and blocks the reader then holds, as it holds a real compiler's.
+The suite also checks the installer source and changes it to exercise refusals.
 
     python tests/test-check-nsis.py
+
+From src, make check runs the suite with the selftest argument:
+
+    python3 ../tests/test-check-nsis.py selftest
 
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
@@ -150,6 +155,22 @@ class Approximate(unittest.TestCase):
                        '  DeleteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate"\n'
                        '  kept:\n'
                        '  DeleteRegKey HKLM "${ARP}"\nSectionEnd\n')
+        cleanup = ('Function Wdm120Cleanup\n'
+                   '  StrCmp $Wdm120Placed "2" 0 w120_clean_9x\n'
+                   '  Goto w120_clean_record\n'
+                   '  w120_clean_9x:\n'
+                   '  StrCmp $Wdm120Placed "1" 0 w120_clean_done\n'
+                   '  Delete "$SYSDIR\\WKW120\\WKW120.VXD"\n'
+                   '  Delete "$SYSDIR\\WKW120\\WKW120.SYS"\n'
+                   '  Delete "$SYSDIR\\WKW120\\WKW1209.SYS"\n'
+                   '  Delete "$SYSDIR\\WKW120\\WKD*.SYS"\n'
+                   '  RMDir "$SYSDIR\\WKW120"\n'
+                   '  IfFileExists "$SYSDIR\\WKW120\\*.*" w120_clean_kept\n'
+                   '  w120_clean_record:\n'
+                   '  w120_clean_kept:\n'
+                   '  w120_clean_done:\n'
+                   'FunctionEnd\n')
+        section += cleanup
         self.assertEqual(cn.approximate_source(base + section + uninstaller), [])
         self.assertIn("the staged AVStream probe must be inside the optional 98-family block",
                       cn.approximate_source(base + section.replace('    File "../build/W120/WKW1209.SYS"\n', '') +
@@ -158,6 +179,14 @@ class Approximate(unittest.TestCase):
                       cn.approximate_source(base + section + uninstaller.replace(
                           '  Delete /REBOOTOK "$SYSDIR\\WKW120\\WKW1209.SYS"\n', '')))
         self.assertTrue(cn.approximate_source(base.replace(ini, '') + section + uninstaller))
+        fault = "setup's cleanup does not take back the files and folder of the placed 98-family supplement"
+        for line in cleanup.splitlines(keepends=True):
+            if line.lstrip().startswith(('StrCmp $Wdm120Placed "1"', 'Delete ', 'RMDir ', 'IfFileExists ')):
+                with self.subTest(removed=line.strip()):
+                    self.assertIn(fault, cn.approximate_source(base + section.replace(cleanup, cleanup.replace(line, '')) + uninstaller))
+        probe_delete = '  Delete "$SYSDIR\\WKW120\\WKW1209.SYS"\n'
+        early = cleanup.replace(probe_delete, '').replace('  w120_clean_9x:\n', probe_delete + '  w120_clean_9x:\n')
+        self.assertIn(fault, cn.approximate_source(base + section.replace(cleanup, early) + uninstaller))
         self.assertTrue(cn.approximate_source(base + section + uninstaller.replace(
             'DeleteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate"\n', '')))
         self.assertTrue(cn.approximate_source(base + section + uninstaller.replace(
@@ -210,6 +239,14 @@ class Approximate(unittest.TestCase):
             '  ReadRegDWORD $0 HKLM "${ARP}" "Wdm120Supplement"\n', '')))
         self.assertTrue(cn.approximate_source(base + section + uninstaller.replace(
             '  RMDir /REBOOTOK "$SYSDIR\\WKW120"\n', '')))
+        probe = '    File "../build/W120/WKW1209.SYS"\n'
+        static_vxd = '    WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"\n'
+        for changed in (section.replace(probe, ''), section.replace(probe + static_vxd, static_vxd + probe)):
+            self.assertIn("the staged AVStream probe must be inside the optional 98-family block",
+                          cn.approximate_source(changed + uninstaller))
+        self.assertIn("the uninstaller does not take the supplement back under the kit's record",
+                      cn.approximate_source(section + uninstaller.replace(
+                          '  Delete /REBOOTOK "$SYSDIR\\WKW120\\WKW1209.SYS"\n', '')))
         self.assertIn("the uninstaller removes the kit's key before the supplement",
                       cn.approximate_source(base + section + uninstaller.replace(
                           'Section "Uninstall"\n', 'Section "Uninstall"\n  DeleteRegKey HKLM "${ARP}"\n')))
@@ -219,6 +256,11 @@ class Approximate(unittest.TestCase):
             text = f.read()
         self.assertEqual(cn.supplement2000_source(text), [])
         text = text.replace("\r\n", "\n")
+        self.assertIn("the kit's record of the 2000 supplement is not written in its block before its files",
+                      cn.supplement2000_source(text.replace(
+                          '    File /oname=WKW120A.TMP "../build/W120/WKW120A.SYS"\n', '')))
+        self.assertIn("the uninstaller deletes WKW120A.SYS before its scan",
+                      cn.supplement2000_source(text.replace('      Delete "$SYSDIR\\drivers\\WKW120A.SYS"\n', '')))
         # The record after the files; the scan not under the record; the
         # deletes before the scan; the deletes without the record.
         moved = text.replace('    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2\n', '', 1).replace(
@@ -336,21 +378,36 @@ class Approximate(unittest.TestCase):
             self.assertIn(old, text)
             self.assertIn("setup's cleanup does not remove the record's value, checked, before its count",
                           cn.supplement2000_source(text.replace(old, new, 1)))
-        # Setup's look for the three files before its hold.
-        look = '    ${If} ${FileExists} "$SYSDIR\\drivers\\WKW120.SYS"\n'
-        self.assertIn(look, text)
-        self.assertIn("setup looks for the 2000 stubs before it holds the kit's mark", cn.supplement2000_source(
-            text.replace('  ${ElseIf} ${IsWin2000}\n', '  ${ElseIf} ${IsWin2000}\n' + look + '    ${EndIf}\n', 1)
-                .replace('    w2k_marked:\n    StrCpy $Wdm120Held "1"\n' + look, '    w2k_marked:\n    StrCpy $Wdm120Held "1"\n    ${If} 1 = 1\n')))
+        # Each of the four file checks must run under setup's mark.
+        looks = ('    ${If} ${FileExists} "$SYSDIR\\drivers\\WKW120.SYS"\n',
+                 '    ${OrIf} ${FileExists} "$SYSDIR\\drivers\\WKW120L.SYS"\n',
+                 '    ${OrIf} ${FileExists} "$SYSDIR\\drivers\\WKW120U.SYS"\n',
+                 '    ${OrIf} ${FileExists} "$SYSDIR\\drivers\\WKW120A.SYS"\n')
+        fault = "setup does not check all 2000 stubs under the kit's mark before its record"
+        block = ''.join(looks)
+        self.assertIn(block, text)
+        for look in looks:
+            replacement = '    ${If} 1 = 1\n' if look == looks[0] else ''
+            self.assertIn(fault, cn.supplement2000_source(text.replace(look, replacement)))
+        early = text.replace(block, '    ${If} 1 = 1\n').replace(
+            '  ${ElseIf} ${IsWin2000}\n', '  ${ElseIf} ${IsWin2000}\n' + block + '    ${EndIf}\n', 1)
+        self.assertIn(fault, cn.supplement2000_source(early))
+        start = text.index(block)
+        end = text.index('    ${EndIf}\n', start) + len('    ${EndIf}\n')
+        record = '    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2\n    IfErrors w2k_failed\n'
+        self.assertIn(record, text)
+        late = (text[:start] + text[end:]).replace(record, record + text[start:end], 1)
+        self.assertIn(fault, cn.supplement2000_source(late))
         self.assertIn("the uninstaller does not keep the kit when WKW120L.SYS cannot be deleted", cn.supplement2000_source(
             text.replace('      IfFileExists "$SYSDIR\\drivers\\WKW120L.SYS" wdm120_delete_kept\n', '')))
         # Each count guard removed or its threshold changed.
         for count, name in ((4, 'WKW120A.SYS'), (3, 'WKW120U.SYS'), (2, 'WKW120L.SYS'), (1, 'WKW120.SYS')):
             line = '    IntCmp $Wdm120Count %d 0 +2 0\n      Delete "$SYSDIR\\drivers\\%s"\n' % (count, name)
             self.assertIn(line, text)
-            self.assertTrue(cn.supplement2000_source(text.replace(
+            fault = "the uninstaller deletes %s outside its count" % name
+            self.assertIn(fault, cn.supplement2000_source(text.replace(
                 line, '      Delete "$SYSDIR\\drivers\\%s"\n' % name)))
-            self.assertTrue(cn.supplement2000_source(text.replace(
+            self.assertIn(fault, cn.supplement2000_source(text.replace(
                 line, line.replace('IntCmp $Wdm120Count %d ' % count, 'IntCmp $Wdm120Count %d ' % (count % 4 + 1)))))
 
 
@@ -484,6 +541,7 @@ class Scratch(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    r = unittest.main(exit=False, verbosity=1,
+    argv = sys.argv[:1] if sys.argv[1:] == ["selftest"] else sys.argv
+    r = unittest.main(argv=argv, exit=False, verbosity=1,
                       testRunner=unittest.TextTestRunner(stream=sys.stdout)).result
     sys.exit(0 if r.wasSuccessful() else 1)

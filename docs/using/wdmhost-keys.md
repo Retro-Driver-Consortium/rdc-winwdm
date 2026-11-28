@@ -60,7 +60,9 @@ A driver that reads settings from `Services\<NAME>` itself (with `RTL_REGISTRY_S
 
 ## The system's start
 
-For a system that starts from a disk behind a hosted driver, or that text-mode Setup installs from a driver disk (design record 0035). At such a start no file can be read, so the host takes each hosted image it cannot open as a file from a boot provider, a kernel driver of the installer's that holds the files in memory and answers on `\Device\WdmHostImages`; with no provider the host reads files as always.
+For a system that starts from a disk behind a hosted driver, or that text-mode Setup installs from a driver disk (design record 0035). The host reads each hosted image from its file if it opens. If the open fails, the host can ask a boot provider, a kernel driver of the installer's that holds the files in memory and answers on `\Device\WdmHostImages`.
+
+Use system start (`Start=1`, set by `HOSTCTL boot`) for drivers stored on disk. If the file open returns `STATUS_OBJECT_PATH_NOT_FOUND` or `STATUS_OBJECT_NAME_NOT_FOUND` and the provider device is absent, the host logs `host: WDMHOST boot start needs a boot image provider when the hosted image path is unavailable. Use Start=1 or supply a provider. Later load requests are honoured.` once. It writes the failed image load's status to the affected driver's `HostStatus` and sets `HostDevices` to zero. Other provider lookup failures are logged with their status. A kernel driver can issue `WK_BOOT_IOCTL_HOST` to retry after the volume becomes available or the provider loads.
 
 | Value | Type | Who writes it | What it does |
 |---|---|---|---|
