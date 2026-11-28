@@ -64,11 +64,15 @@ Changes: `src/host/htree.c` and `htree.h` (`WH_WINUSB`, `WH_REG_READ`, `WhWinUsb
 158. **A WINUSB that is installed but not loaded when the host starts** (section 3.1). (a) Present when its service is installed to start (any `Start` but 4), or its key cannot be read for certain; (b) present only when its device is there, as before. **Recommended: (a)**: the order the two start in is not the host's to know, and (b) gives a controller to both when WINUSB starts later. **Decided** under the maintainers' standing instruction: (a); delegated.
 159. **Thunderbolt and USB4 host interfaces** (section 3.2). (a) Unless its `DisableTbt`: every USB4 host interface, every Intel function of class 0880, and every Intel function whose device ID WINUSB's table names, as `TbtProbe` takes them; (b) WINUSB's table alone, with its class rule; (c) as before: only 0C0340, by its class. **Recommended: (a)**: it never gives one function to both, a host interface the table does not name yet included; (c) gives Intel's Thunderbolt 3 host interfaces to both. **Decided** under the maintainers' standing instruction: (a); delegated.
 
-## 7. Proposed version 5 client interface for hosted video capture
+## 7. Version 5 client interface for hosted video capture
 
-**Status:** proposed, pending independent agreement. Sections 1 through 6
-continue to govern controller ownership. Section 7 covers the NT WINUSB
-leg of design record 0050, section 3.5.
+**Status:** agreed under the maintainers' blanket decision (maintainers:
+"Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"),
+roadmap question 11), an independent review of the revised version 5
+design agreeing. The four questions in section 7.8 are decided under the
+maintainers' standing instruction and recorded there as delegated.
+Sections 1 through 6 continue to govern controller ownership.
+Section 7 covers the NT WINUSB leg of design record 0050, section 3.5.
 
 ### 7.1 Repository and controller scope
 
@@ -156,7 +160,7 @@ typedef struct {
 } UC_FUNCTION_INFO;                        /* 116 bytes */
 
 typedef struct {
-    ULONG Size;                            /* 20 */
+    ULONG Size;                            /* Required value: 20 bytes. */
     void *Context;
     int (UC_CALL *Interest)(void *ctx, const UC_DEVINFO *dev,
                             const UC_FUNCTION_ID *video);
@@ -662,31 +666,27 @@ or scheduler locks held.
   during capture and recovery. The provider implementation tests and
   joint guest readings furnish evidence beyond the host's fake table.
 
-### 7.8 Questions for confirmation
+### 7.8 Delegated decisions
 
 1. **Provider and ABI** (sections 7.1-7.2). (a) Build in WINUSB and use
    existing discovery with an append-only eight-slot suffix. (b) Use a
    new discovery entry and a second table. **Recommended: (a)**, to keep
    v3 and v4 clients and the host's v4 iso slot usable.
-   **Decided** under the maintainers' standing instruction: (a), delegated
-   for confirmation.
+   **Decided** under the maintainers' standing instruction: (a); delegated.
 2. **Ownership and already-present devices** (section 7.3). (a) Opt in
    before first binding, reserve both Brio functions and reattach a
    camera already bound through the legacy path. (b) Tear down the live
    owner at registration. **Recommended: (a)**, to let the existing
    owner finish and give each attachment one binding policy.
-   **Decided** under the maintainers' standing instruction: (a), delegated
-   for confirmation.
+   **Decided** under the maintainers' standing instruction: (a); delegated.
 3. **Controller scope and accounting** (sections 7.1 and 7.5). (a) Start
    with actual high-speed EHCI and report its periodic payload reservations.
    (b) Add the function API on every controller and synthesize a bandwidth
    answer. **Recommended: (a)**, to account for the controller that
    supplies the frame counter.
-   **Decided** under the maintainers' standing instruction: (a), delegated
-   for confirmation.
+   **Decided** under the maintainers' standing instruction: (a); delegated.
 4. **Recovery** (section 7.6). (a) Drain both functions, preserve handles
    on successful reset and retire both identities on cycle. (b) Make
    both operations force re-enumeration. **Recommended: (a)**, to give
    reset and cycle their respective WDM recovery semantics.
-   **Decided** under the maintainers' standing instruction: (a), delegated
-   for confirmation.
+   **Decided** under the maintainers' standing instruction: (a); delegated.
