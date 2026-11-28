@@ -193,7 +193,7 @@ retire. BusRelations changes join pending native work. The native
 worker checks removal debt at any depth when it selects the combined
 request and again when the appy callback runs. Other additions may
 request ordinary reenumeration from a non-pull relations pass. Record
-0056 lets a native enumeration callback publish children while driver
+0059 lets a native enumeration callback publish children while driver
 registration is active and defers START during nested registration.
 A CONFIGMG-initiated enumeration still uses the duplicate-handle guard.
 Only a started node is eligible for submission, and the callback checks
