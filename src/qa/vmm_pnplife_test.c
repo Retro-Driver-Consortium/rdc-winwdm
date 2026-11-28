@@ -31,7 +31,7 @@ static int failures, checks;
 
 static ULONG clockMs = 1000;
 static long blocksOut;
-static char debugText[16384];
+static char debugText[65536];
 
 static int autoTick;                    /* each reading advances 1 ms: runSync's timeout can pass */
 ULONG WkPlatMilliseconds(VOID) { if (autoTick) ++clockMs; return clockMs; }
@@ -68,6 +68,7 @@ typedef struct {
     unsigned long DevLoaderType[2], DeviceVxDsType[2];
     int PremarkRegistry, LoaderReadFails, DeviceVxDsReadFails, StatusReadFails;
     int DriverRefReadFails, DriverRefUnwritten, RegisterFails, NoNtDriver;
+    int EnumeratorRefused, WithholdStartEnum;
     unsigned Registrations, DriverRefReads;
     unsigned long OtherDriverRef;
 } DEVNODE_;
@@ -640,35 +641,58 @@ VOID WkPlatSemaphoreWait(ULONG s)
     CHECK(semaphoreTokens[s] > 1);     /* a wait no one would end */
     if (semaphoreTokens[s] > 1) --semaphoreTokens[s];
 }
+WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subFunction,
+    WK_DEVNODE child, WK_DEVNODE parent, unsigned long flags);
+static WK_CONFIGRET (*registerDriverProbe)(WK_DEVNODE);
 WK_CONFIGRET WkCmRegisterDeviceDriver(WK_DEVNODE devnode, WK_CMCONFIGHANDLER handler,
     unsigned long refData, unsigned long flags)
 {
     DEVNODE_ *d = dn(devnode);
+    WK_CONFIGRET result;
     CHECK(d != NULL);
     if (!d) return WK_CR_INVALID_DEVNODE;
     ++d->Registrations;
     if (d->RegisterFails) return WK_CR_FAILURE;
     d->Handler = handler;
     d->Ref = refData;
+    if (registerDriverProbe) {
+        result = registerDriverProbe(devnode);
+        if (result != WK_CR_SUCCESS) {
+            d->Handler = NULL;
+            d->Ref = 0;
+            return result;
+        }
+    }
     d->Status |= WK_DN_DRIVER_LOADED;
     if (flags & WK_CM_REGISTER_DEVICE_DRIVER_REMOVABLE) d->Status |= WK_DN_REMOVABLE;
     if (flags & WK_CM_REGISTER_DEVICE_DRIVER_DISABLEABLE) d->Status |= WK_DN_DISABLEABLE;
     return WK_CR_SUCCESS;
 }
 static int registerEnumerators, reenumerations;
+static int queueNormalEnum, queuedEnums;
+static WK_DEVNODE queuedEnum;
 WK_CONFIGRET WkCmRegisterEnumerator(WK_DEVNODE devnode, WK_CMENUMHANDLER handler, unsigned long flags)
 {
     (void)flags;
     ++registerEnumerators;
+    if (dn(devnode)->EnumeratorRefused) return WK_CR_FAILURE;
     dn(devnode)->Enumerator = handler;
     return WK_CR_SUCCESS;
 }
+static WK_DEVNODE heldEnum;
 static WK_DEVNODE crossRoot;            /* a devnode whose driver the re-enumeration calls inline */
 WK_CONFIGRET WkCmReenumerateDevNode(WK_DEVNODE devnode, unsigned long flags)
 {
-    (void)flags;
     ++reenumerations;
-    if (dn(devnode)->Enumerator) dn(devnode)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, devnode, 0);
+    CHECK(flags == WK_CM_REENUMERATE_NORMAL);
+    if (queueNormalEnum) {
+        CHECK(inAppy && !WkSchedInPass());
+        ++queuedEnums;
+        queuedEnum = devnode;
+        return WK_CR_SUCCESS;
+    }
+    if (dn(devnode)->Enumerator && devnode != heldEnum)
+        dn(devnode)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, devnode, 0);
     if (crossRoot && crossRoot != devnode) {
         DEVNODE_ *d = dn(crossRoot);
         d->Handler(WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE, crossRoot, d->Ref, 0);
@@ -810,7 +834,11 @@ WK_CONFIGRET WkCmGetDriverRef(WK_DEVNODE devnode, unsigned long *refData, unsign
 static WK_CONFIGRET config_(WK_DEVNODE devnode, unsigned long function, unsigned long sub)
 {
     DEVNODE_ *d = dn(devnode);
-    return d->Handler(function, sub, devnode, d->Ref, 0);
+    WK_CONFIGRET result = d->Handler(function, sub, devnode, d->Ref, 0);
+    if (result == WK_CR_SUCCESS && function == WK_CONFIG_START && d->Enumerator &&
+        !d->WithholdStartEnum && WkTree->CallAtAppyTime && !WkSchedInPass())
+        CHECK(d->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, devnode, 0) == WK_CR_SUCCESS);
+    return result;
 }
 
 /* ------------------------------------------------------- the model driver */
@@ -2019,6 +2047,347 @@ static void inChild(void (*scenario)(void), const char *name)
     }
 }
 
+/* CONFIGMG asks the ancestor before starting and enumerating the child. */
+static WK_CONFIGRET startHostedChildDuringRegistration(WK_DEVNODE child)
+{
+    DEVNODE_ *d = dn(child), *parent = dn(d->Parent);
+    int fdosBefore = fdoCount, enumsBefore = reenumerations, appyBefore = appyAttempts;
+
+    CHECK(parent && parent->Enumerator);
+    if (!parent || !parent->Enumerator) return WK_CR_FAILURE;
+    CHECK(parent->Enumerator(WK_CONFIG_FILTER, 0, d->Parent, child, 0) == WK_CR_DEFAULT);
+    CHECK(parent->Enumerator(WK_CONFIG_START, 1, d->Parent, child, 0) == WK_CR_DEFAULT);
+    CHECK(config_(child, WK_CONFIG_START, 1) == WK_CR_SUCCESS);
+    CHECK(fdoCount == fdosBefore + 1 && reenumerations == enumsBefore && appyAttempts == appyBefore);
+    return WK_CR_SUCCESS;
+}
+
+static WK_DEVNODE publishingParent;
+static PDEVICE_OBJECT publishingFdo;
+static WK_CONFIGRET startDuringRegistration(WK_DEVNODE parent)
+{
+    DEVNODE_ *d = dn(parent);
+    WK_DEVNODE child;
+    int fdosBefore = fdoCount, enums = reenumerations;
+    registerDriverProbe = NULL;
+    CHECK(d->Enumerator && !(d->Status & WK_DN_DRIVER_LOADED));
+    CHECK(d->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, parent, 0) == WK_CR_SUCCESS);
+    CHECK(!childOf(parent));
+    CHECK(d->Handler(WK_CONFIG_START, 0, parent, d->Ref, 0) == WK_CR_SUCCESS);
+    CHECK(fdoCount == fdosBefore + 1 && !childOf(parent));
+    publishingFdo = fdos[fdosBefore];
+    CHECK(ext(publishingFdo)->Counts[IRP_MN_START_DEVICE] == 1);
+    CHECK(ext(publishingFdo)->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == 0);
+    CHECK(d->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, parent, 0) == WK_CR_SUCCESS);
+    CHECK(ext(publishingFdo)->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == 1);
+    child = childOf(parent);
+    if (!child) return WK_CR_FAILURE;
+    CHECK(WkPnpNewDevnode(child, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(config_(child, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    CHECK(reenumerations == enums && !appyCount);
+    return WK_CR_SUCCESS;
+}
+
+static void publicationDuringRegistration(void)
+{
+    int created;
+    publishingParent = newDevnode("ROOT\\PUBLISHING", 0);
+    registerDriverProbe = startDuringRegistration;
+    CHECK(WkPnpNewDevnode(publishingParent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(childOf(publishingParent) && fdoCount > 0);
+    created = devnodeCount;
+    clockMs += 400;
+    drain();
+    CHECK(ext(publishingFdo)->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == 1);
+    WkPnpInvalidateRelations(ext(publishingFdo)->Lower, BusRelations);
+    drain();
+    CHECK(devnodeCount == created && !appyCount);
+}
+
+static WK_CONFIGRET startNestedChild(WK_DEVNODE child)
+{
+    int before = fdoCount;
+    CHECK(config_(child, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    CHECK(fdoCount == before && !childOf(child));
+    return WK_CR_SUCCESS;
+}
+
+static WK_CONFIGRET registerNestedChild(WK_DEVNODE parent)
+{
+    WK_DEVNODE child;
+    int before;
+    CHECK(config_(parent, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    child = childOf(parent);
+    CHECK(child != 0);
+    if (!child) return WK_CR_FAILURE;
+    before = fdoCount;
+    registerDriverProbe = startNestedChild;
+    growNextChild = 1;
+    CHECK(WkPnpNewDevnode(child, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(fdoCount == before && !childOf(child));
+    return WK_CR_SUCCESS;
+}
+
+static void deliverQueuedEnum(void);
+
+static void publicationNestedRegistration(void)
+{
+    WK_DEVNODE parent = newDevnode("ROOT\\NESTED_REGISTRATION", 0), child;
+    int before = fdoCount, enums = reenumerations;
+    registerDriverProbe = registerNestedChild;
+    CHECK(WkPnpNewDevnode(parent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    registerDriverProbe = NULL;
+    child = childOf(parent);
+    CHECK(child != 0 && fdoCount == before + 1);
+    queueNormalEnum = 1;
+    drain();
+    CHECK(queuedEnums == 1 && queuedEnum == child && !childOf(child));
+    deliverQueuedEnum();
+    CHECK(childOf(child) && fdoCount == before + 2);
+    CHECK(reenumerations == enums + 1);
+}
+
+/* Start with no children; the later invalidation discovers one in the
+ * worker, then CONFIGMG can pull it after the appy callback has left. */
+static void queuePublication(void)
+{
+    int fdosBefore = fdoCount;
+    publishingParent = newDevnode("ROOT\\LATEPUBLICATION", 0);
+    CHECK(WkPnpNewDevnode(publishingParent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(dn(publishingParent)->Handler(WK_CONFIG_START, 0, publishingParent,
+        dn(publishingParent)->Ref, 0) == WK_CR_SUCCESS);
+    publishingFdo = fdos[fdosBefore];
+    makeChild(publishingFdo);
+    ext(publishingFdo)->ChildPresent = 0;
+    CHECK(dn(publishingParent)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, publishingParent, 0) == WK_CR_SUCCESS);
+    CHECK(!childOf(publishingParent));
+    ext(publishingFdo)->ChildPresent = 1;
+    WkPnpInvalidateRelations(ext(publishingFdo)->Lower, BusRelations);
+    WkSchedPass();
+    WkPnpSubmitNative();
+    CHECK(appyCount == 1 && dn(publishingParent)->Enumerator);
+}
+
+static void deliverQueuedEnum(void)
+{
+    WK_DEVNODE parent = queuedEnum;
+    CHECK(parent && !inAppy && !WkSchedInPass());
+    queuedEnum = 0;
+    CHECK(dn(parent)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, parent, 0) == WK_CR_SUCCESS);
+}
+
+static void publicationLateRelations(void)
+{
+    int enums;
+    queuePublication();
+    queueNormalEnum = 1;
+    enums = reenumerations;
+    deliverAppy();
+    CHECK(queuedEnums == 1 && !childOf(publishingParent));
+    deliverQueuedEnum();
+    clockMs += 40;
+    drain();
+    CHECK(childOf(publishingParent) && reenumerations == enums + 1 && !appyCount);
+}
+
+static void publicationWithoutStartEnum(void)
+{
+    WK_DEVNODE parent = newDevnode("ROOT\\NO_START_ENUM", 0);
+    int fdosBefore = fdoCount, enums = reenumerations;
+    EXT *e;
+    dn(parent)->WithholdStartEnum = 1;
+    CHECK(WkPnpNewDevnode(parent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(config_(parent, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    e = ext(fdos[fdosBefore]);
+    CHECK(e->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == 0);
+    drain();
+    CHECK(!childOf(parent) && reenumerations == enums);
+    clockMs += 400;
+    queueNormalEnum = 1;
+    drain();
+    CHECK(e->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == 1);
+    CHECK(queuedEnum == parent && !childOf(parent) && reenumerations == enums + 1);
+    deliverQueuedEnum();
+    CHECK(childOf(parent));
+    clockMs += 1200;
+    drain();
+    CHECK(reenumerations == enums + 1);
+}
+
+static void publicationInlineAppy(void)
+{
+    int queries, enums;
+    queuePublication();
+    queries = ext(publishingFdo)->Counts[IRP_MN_QUERY_DEVICE_RELATIONS];
+    enums = reenumerations;
+    deliverAppy();
+    CHECK(childOf(publishingParent));
+    CHECK(ext(publishingFdo)->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == queries);
+    clockMs += 1200;
+    drain();
+    CHECK(reenumerations == enums + 1 && !appyCount);
+}
+
+static void publicationEnumeratorRefused(void)
+{
+    WK_DEVNODE parent = newDevnode("ROOT\\LEAF_PARENT", 0), leaf;
+    int fdosBefore, registers, enums;
+    CHECK(WkPnpNewDevnode(parent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(config_(parent, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    leaf = childOf(parent);
+    CHECK(leaf != 0);
+    if (!leaf) return;
+    fdosBefore = fdoCount;
+    registers = registerEnumerators;
+    enums = reenumerations;
+    dn(leaf)->EnumeratorRefused = 1;
+    CHECK(WkPnpNewDevnode(leaf, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(registerEnumerators == registers + 1 && !dn(leaf)->Enumerator);
+    CHECK(dn(leaf)->Registrations == 1 && dn(leaf)->Handler);
+    CHECK(config_(leaf, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    CHECK(fdoCount == fdosBefore + 1);
+    clockMs += 400;
+    drain();
+    CHECK(ext(fdos[fdosBefore])->Counts[IRP_MN_START_DEVICE] == 1);
+    CHECK(!childOf(leaf) && reenumerations == enums && !appyCount);
+}
+
+static void publicationSlowStart(void)
+{
+    WK_DEVNODE parent = newDevnode("ROOT\\SLOWSTART", 0);
+    ULONG before = clockMs;
+    CHECK(WkPnpNewDevnode(parent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    nextStartLaterMs = 12000;
+    autoTick = 1;
+    CHECK(config_(parent, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    autoTick = 0;
+    CHECK(clockMs - before >= 12000 && clockMs - before < 30000);
+    CHECK(childOf(parent));
+}
+
+static void publicationStartTimeout(void)
+{
+    WK_DEVNODE parent = newDevnode("ROOT\\STARTTIMEOUT", 0);
+    ULONG before = clockMs;
+    int fdosBefore = fdoCount;
+    CHECK(WkPnpNewDevnode(parent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    nextStartLaterMs = 40000;
+    autoTick = 1;
+    CHECK(config_(parent, WK_CONFIG_START, 0) == WK_CR_FAILURE);
+    autoTick = 0;
+    CHECK(clockMs - before >= 30000 && clockMs - before < 40000);
+    CHECK(!childOf(parent) && fdoCount == fdosBefore + 1);
+    clockMs = before + 41000;
+    drain();
+    CHECK(ext(fdos[fdosBefore])->Counts[IRP_MN_QUERY_STOP_DEVICE] == 0);
+    CHECK(ext(fdos[fdosBefore])->Counts[IRP_MN_STOP_DEVICE] == 1);
+    CHECK(dn(parent)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, parent, 0) == WK_CR_SUCCESS);
+    CHECK(!childOf(parent));
+}
+
+static void publicationAfterReregistration(void)
+{
+    WK_DEVNODE parent = newDevnode("ROOT\\RETRYREG", 0);
+    int registers = registerEnumerators;
+    dn(parent)->RegisterFails = 1;
+    CHECK(WkPnpNewDevnode(parent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_FAILURE);
+    CHECK(registerEnumerators == registers + 1 && !childOf(parent));
+    dn(parent)->RegisterFails = 0;
+    registerDriverProbe = startDuringRegistration;
+    CHECK(WkPnpNewDevnode(parent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(registerEnumerators >= registers + 1 && childOf(parent));
+}
+
+static void publicationDirectCallback(void)
+{
+    int enums;
+    queuePublication();
+    enums = reenumerations;
+    CHECK(dn(publishingParent)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, publishingParent, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(childOf(publishingParent) && reenumerations == enums && !appyCount);
+}
+
+static WK_CONFIGRET localPublication(WK_DEVNODE parent, unsigned long flags)
+{
+    CHECK(WkSchedInPass() && WkSchedInThread() && !inAppy);
+    return WkCmReenumerateDevNode(parent, flags);
+}
+
+static void publicationLocalTree(void)
+{
+    WK_TREE local = WkTreeCm95;
+    int enums = reenumerations, attempts = appyAttempts;
+    local.ReenumerateDevNode = localPublication;
+    local.CallAtAppyTime = NULL;
+    WkTree = &local;
+    publishingParent = newDevnode("ROOT\\PUBLISHING", 0);
+    CHECK(WkPnpNewDevnode(publishingParent, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    CHECK(!dn(publishingParent)->Enumerator);
+    CHECK(config_(publishingParent, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(childOf(publishingParent) && reenumerations == enums + 1 && appyAttempts == attempts);
+    WkTree = &WkTreeCm95;
+}
+
+static void publicationParentStopped(void)
+{
+    int enums;
+    queuePublication();
+    enums = reenumerations;
+    CHECK(config_(publishingParent, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(!childOf(publishingParent) && reenumerations == enums && !appyCount);
+    CHECK(config_(publishingParent, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(childOf(publishingParent) && reenumerations == enums);
+}
+
+static void publicationParentRemoved(void)
+{
+    int enums;
+    queuePublication();
+    enums = reenumerations;
+    queueNormalEnum = 1;
+    deliverAppy();
+    CHECK(queuedEnum == publishingParent);
+    terminate(publishingParent);
+    deliverQueuedEnum();
+    drain();
+    CHECK(!childOf(publishingParent) && reenumerations == enums + 1 && !appyCount);
+}
+
+static void publicationChildDisappeared(void)
+{
+    int enums;
+    queuePublication();
+    enums = reenumerations;
+    ext(publishingFdo)->ChildPresent = 0;
+    WkPnpInvalidateRelations(ext(publishingFdo)->Lower, BusRelations);
+    WkSchedPass();
+    drain();
+    CHECK(!childOf(publishingParent) && reenumerations == enums && !appyCount);
+}
+
+static void publicationAcceptedWithoutDelivery(void)
+{
+    int i, enums;
+    queuePublication();
+    enums = reenumerations;
+    queueNormalEnum = 1;
+    drain();
+    clockMs += 100;
+    drain();
+    CHECK(reenumerations == enums + 1);
+    for (i = 0; i < 4; ++i) {
+        clockMs += 1100;
+        drain();
+    }
+    CHECK(!childOf(publishingParent) && reenumerations == enums + 3 && !appyCount);
+    deliverQueuedEnum();
+    CHECK(childOf(publishingParent));
+}
+
 static WK_DEVNODE sP, sQ, sR, sS, sA, sT;
 static PDEVICE_OBJECT fP[3], fQ[3], fR[3], fS[3], fA[3], fT[3];
 
@@ -2057,6 +2426,11 @@ static void shutdownBusy(void)
 {
     WK_DEVNODE y;
     PDEVICE_OBJECT fy;
+    WK_TREE local = WkTreeCm95;
+    /* The local tree still calls back on the scheduler thread. Native
+     * CONFIGMG publication runs in its own appy slot. */
+    local.CallAtAppyTime = NULL;
+    WkTree = &local;
     ext(fS[0])->HoldRemove = 1;
     crossRoot = sS;
     y = newDevnode("PCI\\VEN_1234&DEV_0001\\BUS_00&DEV_1E&FUNC_00", 0);
@@ -2071,6 +2445,7 @@ static void shutdownBusy(void)
     CHECK(ext(fA[0])->Shutdowns == 1 && ext(fy)->Shutdowns == 0 && ext(fS[0])->Shutdowns == 0 && ext(fS[1])->Shutdowns == 0);
     WkPnpContain();
     CHECK(contained[0x1E] && contained[deviceOf(sS)] && !contained[deviceOf(sA)]);
+    WkTree = &WkTreeCm95;
 }
 
 /* A notification callback that waits: every root left out and contained. */
@@ -2153,6 +2528,23 @@ static void shutdownAtCheckpoint(void)
     CHECK(!contained[deviceOf(sT)] && !contained[deviceOf(sA)]);
 }
 
+static VOID NTAPI startFromDpc(PKDPC dpc, PVOID context, PVOID arg1, PVOID arg2)
+{
+    WK_DEVNODE devnode = (WK_DEVNODE)(ULONG_PTR)context;
+    WK_DEVNODE shutdownDevnode = (WK_DEVNODE)(ULONG_PTR)arg1;
+    (void)dpc; (void)arg2;
+    CHECK(config_(devnode, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    if (shutdownDevnode) CHECK(config_(shutdownDevnode, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
+}
+
+static void startInPass(WK_DEVNODE devnode, WK_DEVNODE shutdownDevnode)
+{
+    KDPC dpc;
+    WvKeInitializeDpc(&dpc, startFromDpc, (PVOID)(ULONG_PTR)devnode);
+    WvKeInsertQueueDpc(&dpc, (PVOID)(ULONG_PTR)shutdownDevnode, NULL);
+    WkSchedPass();
+}
+
 /* A start in service when the shutdown begins, which finishes within the
  * drain and then fails its shutdown: contained. */
 static void shutdownStartDuring(void)
@@ -2161,8 +2553,7 @@ static void shutdownStartDuring(void)
     CHECK(WkPnpNewDevnode(u, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
     nextStartLaterMs = 3000;
     nextPowerFail = 1;
-    CHECK(config_(u, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
-    WkSchedPass();
+    startInPass(u, 0);
     WkSchedPass();
     CHECK(ext(fdos[fdoCount - 1])->HeldStart != NULL);
     autoTick = 1;
@@ -2429,6 +2820,34 @@ static void unplugStopBeforeSubmit(void)
     checkUnplugAcrossStop(STOP_BEFORE_SUBMIT);
 }
 
+static void unplugDescendantDebtDuringEnum(void)
+{
+    int enums = reenumerations, removals = subtreesRemoved;
+    WK_DEVNODE late, replacement;
+    submitUnplug();
+    deliverAppy();
+    WkSchedPass();
+    WkPnpSubmitNative();
+    CHECK(appyCount == 1 && dn(unplugChild)->Removed);
+
+    /* A late enumerator callback sees the replacement before the queued
+     * reenumeration. A second unplug then leaves a fresh native handle owed. */
+    replugSameId();
+    enumerateUnplugRoot();
+    late = childOf(unplugRoot);
+    CHECK(late && late != unplugChild);
+    if (!late) return;
+    submitUnplug();
+    CHECK(appyCount == 1 && !dn(late)->Removed);
+    replugSameId();
+    deliverAppy();
+    CHECK(reenumerations == enums && !dn(late)->Removed);
+    drain();
+    replacement = childOf(unplugRoot);
+    CHECK(dn(late)->Removed && subtreesRemoved == removals + 2);
+    CHECK(replacement && replacement != late && reenumerations == enums + 1);
+}
+
 static void unplugHandleRecycled(void)
 {
     int removals = removeAttempts;
@@ -2632,27 +3051,27 @@ static void deviceFilters(void)
     recordAdds = 1;
     CHECK(WkPnpNewDevnode(node, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
 
-    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_FAILURE);
     drain();
     CHECK(!strcmp(addOrder, "abcF") && filterStarts == 0 && filterRemoves == 3);
     CHECK(WvIoGetAttachedDevice(filterPdo) == filterPdo);
 
     filterValues[2] = missing;
     filterBytes[2] = sizeof(missing);
-    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_FAILURE);
     drain();
     CHECK(!strcmp(addOrder, "abcFabcF") && filterStarts == 0 && filterRemoves == 6);
 
     filterValues[2] = deviceUpper;
     filterBytes[2] = sizeof(deviceUpper);
     failFilterAdd = 'd';
-    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_FAILURE);
     drain();
     CHECK(!strcmp(addOrder, "abcFabcFabcFd") && filterStarts == 0 && filterRemoves == 9);
 
     failFilterAdd = 0;
     failFilterStart = 1;
-    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_FAILURE);
     drain();
     CHECK(!strcmp(addOrder, "abcFabcFabcFdabcFde") && filterStarts == 1 && filterStops == 5);
     CHECK(classOpens == 4 && classCloses == 4);
@@ -2690,9 +3109,9 @@ static WK_DEVNODE filterNode(const char *id)
     return node;
 }
 
-static void filterStart(WK_DEVNODE node)
+static void filterStart(WK_DEVNODE node, WK_CONFIGRET expected)
 {
-    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    CHECK(config_(node, WK_CONFIG_START, 0) == expected);
     drain();
 }
 
@@ -2710,7 +3129,10 @@ static void deferredStartCases(void)
         OWNER_ZERO, OWNER_UNREADABLE, RESOURCE_FAIL, NO_ALLOCATION, LOST_ALLOCATION,
         RESOURCELESS, EMPTY_SUCCESS, CHILD, ABSENT, READY_RACE, READY_LOCK, PERMANENT,
         OTHER_HOST, SHUTDOWN };
+    WK_TREE local = WkTreeCm95;
     unsigned scenario;
+
+    local.CallAtAppyTime = NULL;
 
     enumDriver = link;
     enumDriverBytes = sizeof(link);
@@ -2742,7 +3164,9 @@ static void deferredStartCases(void)
             filterValues[0] = lower;
             filterBytes[0] = sizeof(lower);
         }
+        WkTree = &local;
         CHECK(config_(devnode, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+        WkTree = &WkTreeCm95;
         CHECK(enumAttempts == attemptsBefore && addDevices == addsBefore);
         drain();
         if (scenario == READY_LOCK || scenario == ABSENT || scenario == PERMANENT ||
@@ -2759,7 +3183,7 @@ static void deferredStartCases(void)
         CHECK(config_(devnode, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_SUCCESS);
 
         if (scenario == RESUME) {
-            filterStart(devnode);        /* the repeated CONFIG_START has the same pending replay */
+            filterStart(devnode, WK_CR_SUCCESS);        /* the repeated CONFIG_START has the same pending replay */
             CHECK(resourceReads == 2 && enumAttempts == attemptsBefore + 1 && addDevices == addsBefore);
             replayMemory = 0xfebd0000;
         }
@@ -2816,7 +3240,7 @@ static void deferredStartCases(void)
             CHECK(strstr(debugText, "invalid devnode or allocated resources") != NULL);
         if (scenario == QUEUE_FAIL) CHECK(strstr(debugText, "could not queue replay") != NULL);
         if (scenario == STOP || scenario == STOP_PENDING || scenario == QUEUE_FAIL) {
-            filterStart(devnode);
+            filterStart(devnode, WK_CR_SUCCESS);
             CHECK(addDevices == addsBefore + 1);  /* a later CONFIG_START is a new attempt */
         }
         if (scenario != REMOVE && scenario != SHUTDOWN) filterEnd(devnode);
@@ -2853,7 +3277,7 @@ static void deferredStartGeneration(void)
     enumDriverBytes = (ULONG)strlen(enumDriver) + 1;
     enumDriverType = 1;
     enumOpenError = WK_ERROR_LOCK_FAILED;
-    filterStart(deferredNode);
+    filterStart(deferredNode, WK_CR_SUCCESS);
     CHECK(addDevices == addsBefore);
 
     /* While allocating the old replay, retire it and queue the replacement
@@ -2896,7 +3320,7 @@ static void deviceFilterCases(void)
     node = filterNode("MODEL\\FILTERS\\1");
     nodeKeyError = WK_CR_FAILURE;
     opens = classOpens;
-    filterStart(node);
+    filterStart(node, WK_CR_SUCCESS);
     CHECK(!strcmp(addOrder, "F") && classOpens == opens);
     CHECK(strstr(debugText, "MODEL\\FILTERS\\1: software key: CM_Get_DevNode_Key 00000013") &&
         strstr(debugText, "MODEL\\FILTERS\\1: software key: CM_Read_Registry_Value Driver 00000025"));
@@ -2907,7 +3331,7 @@ static void deviceFilterCases(void)
     filterValues[1] = noAdd;        /* class values, never read */
     filterBytes[1] = sizeof(noAdd);
     starts = filterStarts;
-    filterStart(node);
+    filterStart(node, WK_CR_SUCCESS);
     CHECK(!strcmp(addOrder, "cF") && filterStarts == starts + 1 && classOpens == opens);
     filterEnd(node);
     nodeKeyError = WK_CR_SUCCESS;
@@ -2924,7 +3348,7 @@ static void deviceFilterCases(void)
         filterBytes[0] = sizeof(classOne);
         nodeKeyError = WK_CR_FAILURE;
         nodeDriver = "MODEL\\9900";
-        filterStart(node);
+        filterStart(node, WK_CR_SUCCESS);
         CHECK(!strcmp(addOrder, "cF"));
         keyPath[0] = 0;
         CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_NOT_IMPLEMENTED);
@@ -2961,7 +3385,7 @@ static void deviceFilterCases(void)
         enumDriverType = 1;    /* REG_SZ */
         filterValues[1] = enumFilter;
         filterBytes[1] = sizeof(enumFilter);
-        filterStart(node);
+        filterStart(node, WK_CR_SUCCESS);
         CHECK(!strcmp(addOrder, "kF") && enumEntryCalls == 1);
         CHECK(enumOpens > 0 && enumOpens == enumCloses);
         opens = enumOpens;
@@ -3051,13 +3475,13 @@ static void deviceFilterCases(void)
     filterValues[3] = multi;
     filterBytes[3] = sizeof(multi);
     filterType[3] = 3;
-    filterStart(node);
+    filterStart(node, WK_CR_SUCCESS);
     CHECK(!strcmp(addOrder, "acFde"));
     filterEnd(node);
     node = filterNode("MODEL\\FILTERS\\4");
     filterValues[0] = one;
     filterBytes[0] = sizeof(one);
-    filterStart(node);
+    filterStart(node, WK_CR_SUCCESS);
     CHECK(!strcmp(addOrder, "abF"));
     filterEnd(node);
 
@@ -3072,7 +3496,7 @@ static void deviceFilterCases(void)
     filterType[2] = 1;
     filterValues[3] = nuls;
     filterBytes[3] = 0;
-    filterStart(node);
+    filterStart(node, WK_CR_SUCCESS);
     CHECK(!strcmp(addOrder, "F"));
     filterEnd(node);
 
@@ -3080,7 +3504,7 @@ static void deviceFilterCases(void)
     node = filterNode("MODEL\\FILTERS\\6");
     filterValues[1] = classOne;
     filterBytes[1] = sizeof(classOne);
-    filterStart(node);
+    filterStart(node, WK_CR_SUCCESS);
     CHECK(!strcmp(addOrder, "cF"));
     filterEnd(node);
 
@@ -3091,13 +3515,13 @@ static void deviceFilterCases(void)
     filterBytes[0] = sizeof(one);
     filterType[0] = 4;
     starts = filterStarts;
-    filterStart(node);
+    filterStart(node, WK_CR_FAILURE);
     CHECK(!addOrder[0] && filterStarts == starts);
     filterEnd(node);
     node = filterNode("MODEL\\FILTERS\\8");
     filterValues[1] = broken;
     filterBytes[1] = sizeof(broken) - 1;
-    filterStart(node);
+    filterStart(node, WK_CR_FAILURE);
     CHECK(!addOrder[0] && filterStarts == starts);
     filterEnd(node);
 
@@ -3107,7 +3531,7 @@ static void deviceFilterCases(void)
     filterValues[0] = noAdd;
     filterBytes[0] = sizeof(noAdd);
     removes = filterRemoves;
-    filterStart(node);
+    filterStart(node, WK_CR_FAILURE);
     CHECK(!strcmp(addOrder, "a") && filterStarts == starts && filterRemoves == removes + 1);
     CHECK(WvIoGetAttachedDevice(filterPdo) == filterPdo);
     filterEnd(node);
@@ -3115,7 +3539,7 @@ static void deviceFilterCases(void)
     filterValues[0] = noEntry;
     filterBytes[0] = sizeof(noEntry);
     removes = filterRemoves;
-    filterStart(node);
+    filterStart(node, WK_CR_FAILURE);
     CHECK(!strcmp(addOrder, "a") && filterStarts == starts && filterRemoves == removes + 1);
     CHECK(WvIoGetAttachedDevice(filterPdo) == filterPdo);
     filterEnd(node);
@@ -3130,7 +3554,7 @@ static void deviceFilterCases(void)
     filterValues[2] = function;
     filterBytes[2] = sizeof(function);
     starts = filterStarts;
-    filterStart(node);
+    filterStart(node, WK_CR_SUCCESS);
     CHECK(!strcmp(addOrder, "aF") && filterStarts == starts + 1);
     filterEnd(node);
 
@@ -3142,14 +3566,14 @@ static void deviceFilterCases(void)
     filterValues[0] = one;
     filterBytes[0] = sizeof(one);
     opens = classOpens;
-    filterStart(node);
+    filterStart(node, WK_CR_SUCCESS);
     CHECK(!strcmp(addOrder, "F") && classOpens == opens);
     filterEnd(node);
     local.DeviceFilters = 1;
     node = filterNode("MODEL\\FILTERS\\13");
     filterValues[0] = one;
     filterBytes[0] = sizeof(one);
-    filterStart(node);
+    filterStart(node, WK_CR_SUCCESS);
     CHECK(!strcmp(addOrder, "abF"));
     filterEnd(node);
     WkTree = &WkTreeCm95;
@@ -3160,11 +3584,11 @@ static void deviceFilterCases(void)
     filterValues[0] = classOne;
     filterBytes[0] = sizeof(classOne);
     starts = filterStarts;
-    filterStart(node);
+    filterStart(node, WK_CR_SUCCESS);
     CHECK(!strcmp(addOrder, "cF") && filterStarts == starts + 1);
     CHECK(config_(node, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
     WvIoDeleteDevice(filterPdo);
-    filterStart(node);
+    filterStart(node, WK_CR_FAILURE);
     CHECK(filterStarts == starts + 1);
     removes = filterRemoves;
     CHECK(config_(node, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
@@ -3179,7 +3603,7 @@ static void deviceFilterCases(void)
     filterBytes[1] = sizeof(classOne);
     openError = 5;
     opens = classOpens;
-    filterStart(node);
+    filterStart(node, WK_CR_SUCCESS);
     CHECK(!strcmp(addOrder, "cF") && classOpens == opens);
     filterEnd(node);
     openError = 0;
@@ -3191,7 +3615,7 @@ static void deviceFilterCases(void)
         filterValues[0] = many;
         filterBytes[0] = sizeof(many);
         starts = filterStarts;
-        filterStart(node);
+        filterStart(node, WK_CR_FAILURE);
         CHECK(!addOrder[0] && filterStarts == starts);
         filterEnd(node);
     }
@@ -3206,7 +3630,7 @@ static void deviceFilterCases(void)
         filterValues[0] = thirty;
         filterBytes[0] = at;
         starts = filterStarts;
-        filterStart(node);
+        filterStart(node, WK_CR_SUCCESS);
         CHECK(strlen(addOrder) == 32 && addOrder[31] == 'F' && filterStarts == starts + 31);
         filterEnd(node);
         node = filterNode("MODEL\\FILTERS\\20");
@@ -3216,7 +3640,7 @@ static void deviceFilterCases(void)
         filterBytes[1] = sizeof(classOne);
         removes = filterRemoves;
         starts = filterStarts;
-        filterStart(node);
+        filterStart(node, WK_CR_FAILURE);
         CHECK(strlen(addOrder) == 31 && filterStarts == starts && filterRemoves == removes + 31);
         filterEnd(node);
     }
@@ -3233,7 +3657,7 @@ static void deviceFilterCases(void)
         nodeKeyError = WK_CR_FAILURE;
         filterValues[0] = classOne;     /* a filter, so that filterPdo is the node's PDO */
         filterBytes[0] = sizeof(classOne);
-        filterStart(node);
+        filterStart(node, WK_CR_SUCCESS);
         CHECK(filterPdo && !strcmp(addOrder, "cF"));
         nodeDriver = "MODEL\\0000";
         keyPath[0] = 0;
@@ -3426,6 +3850,7 @@ static void startQueueFailures(void)
 
 static void deferredStartProblems(void)
 {
+    WK_TREE local = WkTreeCm95;
     static const char missing[] = "missing.sys\0";
     static const char filter[] = "afilter.sys\0";
     WK_DEVNODE node = filterNode("MODEL\\STARTPROB\\ASSEMBLY");
@@ -3434,7 +3859,11 @@ static void deferredStartProblems(void)
     cmServiceCount = 0x7C;
     filterValues[0] = missing;
     filterBytes[0] = sizeof(missing);
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_FAILURE);
+    CHECK(problemCalls == 0 && !dn(node)->Problem);
 
+    local.CallAtAppyTime = NULL;
+    WkTree = &local;
     CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
     CHECK(problemCalls == 0);
     drain();
@@ -3465,6 +3894,7 @@ static void deferredStartProblems(void)
     CHECK(problemCalls == 3 && filterStarts == 3);
     CHECK(WkCmGetDevNodeStatus(&status, &problem, node, 0) == WK_CR_SUCCESS);
     CHECK((status & WK_DN_HAS_PROBLEM) && problem == 2);
+    WkTree = &WkTreeCm95;
 }
 
 static void replayedStartProblems(void)
@@ -3482,7 +3912,7 @@ static void replayedStartProblems(void)
     deferredNode = node;
     fileWorkerStatus = WK_FILE_WORKER_PENDING;
     enumOpenError = WK_ERROR_LOCK_FAILED;
-    filterStart(node);
+    filterStart(node, WK_CR_SUCCESS);
     CHECK(problemCalls == 0 && addDevices == addsBefore);
 
     setFileWorkerStatus(WK_FILE_WORKER_READY);
@@ -3491,7 +3921,7 @@ static void replayedStartProblems(void)
     CHECK(dn(node)->Problem == WK_CM_PROB_FAILED_START && (dn(node)->Status & WK_DN_HAS_PROBLEM));
 
     setFileWorkerStatus(WK_FILE_WORKER_PENDING);
-    filterStart(node);
+    filterStart(node, WK_CR_SUCCESS);
     CHECK(problemCalls == 1 && addDevices == addsBefore);
     enumOpenError = WK_ERROR_SUCCESS;
     setFileWorkerStatus(WK_FILE_WORKER_READY);
@@ -3504,7 +3934,7 @@ static void replayedStartProblems(void)
     deferredNode = node;
     setFileWorkerStatus(WK_FILE_WORKER_PENDING);
     enumOpenError = WK_ERROR_LOCK_FAILED;
-    filterStart(node);
+    filterStart(node, WK_CR_SUCCESS);
     dn(node)->OtherDriverRef = 1;
     setFileWorkerStatus(WK_FILE_WORKER_READY);
     drain();
@@ -3515,8 +3945,11 @@ static void replayedStartProblems(void)
 
 static void deferredStartProblemFallback(void)
 {
+    WK_TREE local = WkTreeCm95;
     static const char missing[] = "missing.sys\0";
     WK_DEVNODE node = filterNode("MODEL\\STARTPROB\\FALLBACK");
+    local.CallAtAppyTime = NULL;
+    WkTree = &local;
     filterValues[0] = missing;
     filterBytes[0] = sizeof(missing);
     cmServiceCount = 0x6D;
@@ -3531,6 +3964,7 @@ static void deferredStartProblemFallback(void)
     drain();
     CHECK(problemCalls == 1 && !dn(node)->Problem);
     CHECK(strstr(debugText, "deferred start failed, Set_DevNode_Problem returned 00000013"));
+    WkTree = &WkTreeCm95;
 }
 
 int main(void)
@@ -3584,13 +4018,30 @@ int main(void)
      * and CONFIGMG gives it back to the same image (no second DriverEntry). */
     childA = childOf(a);
     CHECK(childA && !strcmp(dn(childA)->Id, "MODEL\\CHILD\\15B2263D&1") && !strcmp(dn(childA)->HardwareId, "MODEL\\CHILD"));
+    registerDriverProbe = startHostedChildDuringRegistration;
     CHECK(WkPnpNewDevnode(childA, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
-    CHECK(config_(childA, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    registerDriverProbe = NULL;
     drain();
     CHECK(entries == 1 && addDevices == 2 && maps == 1);
     childFdoA = fdos[1];
     CHECK(ext(childFdoA)->Kind == CHILD_FDO && ext(childFdoA)->Counts[IRP_MN_START_DEVICE] == 1);
     CHECK(ext(ra->Child)->Counts[IRP_MN_START_DEVICE] == 1);
+
+    inChild(publicationDuringRegistration, "with CONFIGMG waiting for the child before registration returns");
+    inChild(publicationNestedRegistration, "with START during nested native registration");
+    inChild(publicationLateRelations, "with BusRelations after driver registration returns");
+    inChild(publicationWithoutStartEnum, "with no post-start CONFIG_ENUMERATE");
+    inChild(publicationInlineAppy, "with enumeration delivered inline at appy time");
+    inChild(publicationEnumeratorRefused, "with enumerator registration refused for a leaf");
+    inChild(publicationSlowStart, "with a start taking longer than 10 seconds");
+    inChild(publicationStartTimeout, "with a start completing after the callback times out");
+    inChild(publicationAfterReregistration, "with publication pending across re-registration");
+    inChild(publicationDirectCallback, "with direct enumeration before queued publication is submitted");
+    inChild(publicationLocalTree, "with deferred publication in the local tree");
+    inChild(publicationParentStopped, "with a parent stopped while publication is queued");
+    inChild(publicationParentRemoved, "with a parent removed while publication is queued");
+    inChild(publicationChildDisappeared, "with a child gone while publication is queued");
+    inChild(publicationAcceptedWithoutDelivery, "with accepted reenumeration and no delivery");
 
     /* A vetoed stop: CONFIGMG hears the veto, the stack is told to cancel
      * and keeps running. */
@@ -3678,6 +4129,7 @@ int main(void)
     inChild(unplugStopBeforeEnum, "with parent stop before native reenumeration");
     inChild(unplugStopBeforeSubmit, "with parent stop before appy submission");
     inChild(unplugParentHandleChanged, "with a changed devnode ID before reenumeration");
+    inChild(unplugDescendantDebtDuringEnum, "with new descendant removal debt during queued reenumeration");
     inChild(unplugHandleRecycled, "with the native handle recycled to a live node");
     inChild(unplugConfigRemoveDuringRetry, "with CONFIG_REMOVE during a native removal retry");
     inChild(unplugTree31, "with the Windows 3.x in-process removal branch");
@@ -4090,9 +4542,9 @@ int main(void)
         CHECK(shutdownRegistered == 70);
         addsBefore = addDevices;
         debugText[0] = 0;
-        CHECK(config_(late, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
         start = clockMs;
         autoTick = 1;
+        startInPass(late, z);
         CHECK(config_(z, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
         drain();
         autoTick = 0;

@@ -189,25 +189,22 @@ during that call. DPCs, timers and other threads can still run.
 
 On a tree with appy-time calls, disconnect reenumeration and enumerator
 registration share the appy slot and wait for descendant removals to
-retire. If a BusRelations change arrives while disconnect reenumeration
-is already owed and a descendant still owes native removal, the change
-joins the pending request. The relations pass neither registers the
-parent enumerator nor calls CONFIGMG reenumeration in this case. The
-native worker applies the same descendant gate when it selects the
-combined request. The gate covers descendants at any depth and applies
-regardless of the new child's ID. An outstanding request is required:
-CONFIG_REMOVE can clear the last removal debt without creating a
-reenumeration request. Other additions are enumerated as usual, including
-initial enumeration and the in-process tree.
+retire. BusRelations changes join pending native work. The native
+worker checks removal debt at any depth when it selects the combined
+request and again when the appy callback runs. Other additions may
+request ordinary reenumeration from a non-pull relations pass. Record
+0056 lets a native enumeration callback publish children while driver
+registration is active and defers START during nested registration.
 A CONFIGMG-initiated enumeration still uses the duplicate-handle guard.
 Only a started node is eligible for submission, and the callback checks
 the node's state, handle and device ID again. If a stop precedes delivery,
 the result does not consume an attempt. Successful restart makes the debt eligible
 again, even if the relations pass finds the same child PDO. While the
 parent is started, refused submissions and failed deliveries or calls
-are attempted up to three times, with 20 ms between attempts and the
-final CONFIGRET logged. If the combined request is abandoned, a later bus
-change can request reenumeration again for any merged addition. A missing or invalid devnode retires the request.
+are attempted up to three times, with one second between attempts and
+the final CONFIGRET logged. A later non-pull relations pass can request
+reenumeration again for any pending addition. A missing or invalid
+devnode retires the request.
 
 For an orderly CONFIG_REMOVE initiated by
 CONFIGMG, CONFIGMG owns the native subtree and WINWDM removes only its WDM
