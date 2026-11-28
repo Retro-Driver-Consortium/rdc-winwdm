@@ -461,3 +461,37 @@ In separate adapter runs the NDIS-only desktop setup ran silently
 with `/NDIS` before attaching the Ethernet fixture. The VxD was
 present after setup and logged successful registration on the next
 boot of each system.
+
+For the traffic reading, one QEMU run on each system used `usb-net`
+on the PIIX3 UHCI controller, with the fixture configured to join
+`wkwl-open`. The earlier attempts had either restarted during adapter
+setup or stopped at a source-file prompt before the miniport ran.
+The working fixture INF used the XP DDK's `net557ex.inf` Win9x
+binding layout: the NDIS version metadata under `NDIS`, an `ndis3`
+upper binding and an `Ndi\Install` entry for that binding's copy
+section. These parameters tell the network installer how to bind
+the adapter. The miniport's own characteristics are the ones it
+passes at registration. The committed fixture INF check catches
+four altered copies of the binding metadata.
+
+Both systems bound the 5.1 fixture's `NdisGetVersion` import and
+returned `00050000h`. Each system returned `C0010005h`
+(`NDIS_STATUS_BAD_CHARACTERISTICS`) for the 5.1 registration and
+0 for the fixture's 5.0 fallback. Both selected the CDC Ethernet
+configuration, opened two pipes and reported a successful USB
+start. The 5.1 fixture's SHA-256 was
+`3bf789989d61b4d4d53ef7b709e1d93588597c2e35ee205c471668ba045b6662`.
+
+Both captures contained the guest's DHCP Discover and Request, the
+peer's Offer and ACK, and subsequent frames from the guest using
+the assigned address `10.0.2.15`. Second Edition sent an ICMP router
+solicitation and Me sent NetBIOS name-service packets. This reads
+traffic in both directions through the miniport. The harness's
+separate gateway echo check records no echo reply.
+
+First Edition stopped at the NDIS initialization protection error in
+the initial PCnet boot. Slowing the emulated clock let a subsequent
+boot reach user mode. The PCI binding attempt did not find the guest's
+PCI enumeration key. A separate fixture created a root network
+devnode and restarted on the same test disk. The hardware wizard
+finished with an unknown device and no registration status.
