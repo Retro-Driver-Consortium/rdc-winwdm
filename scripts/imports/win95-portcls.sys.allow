@@ -42,6 +42,7 @@ ntoskrnl.exe!KeInitializeSemaphore
 ntoskrnl.exe!KeInitializeTimer
 ntoskrnl.exe!KeInsertQueueDpc
 ntoskrnl.exe!KeQuerySystemTime
+ntoskrnl.exe!KeQueryTimeIncrement
 ntoskrnl.exe!KeReleaseSemaphore
 ntoskrnl.exe!KeReleaseSpinLockFromDpcLevel
 ntoskrnl.exe!KeRemoveQueueDpc

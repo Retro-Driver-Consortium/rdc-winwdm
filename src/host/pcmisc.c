@@ -40,8 +40,8 @@ typedef struct {
     const IServiceGroupVtbl *Vtbl;
     LONG References;
     KSPIN_LOCK Lock;
-    KDPC Dpc, TimerDpc;
-    KTIMER Timer;
+    KDPC Dpc, TimerDpc, RetryDpc;
+    KTIMER Timer, RetryTimer;
     volatile LONG ServiceState;
     PSERVICESINK Members[PC_GROUP_MEMBERS];
     ULONG Count;
@@ -93,12 +93,6 @@ static void groupServiceMembers(PC_GROUP *g)
 
 #include "pcservice.h"
 
-static VOID NTAPI groupTimerDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b)
-{
-    (void)dpc; (void)a; (void)b;
-    groupRequestService((PSERVICEGROUP)context);
-}
-
 static NTSTATUS NTAPI groupAddMember(PSERVICEGROUP iface, PSERVICESINK sink)
 {
     PC_GROUP *g = (PC_GROUP *)iface;
@@ -138,6 +132,8 @@ static VOID NTAPI groupRequestDelayed(PSERVICEGROUP iface, ULONGLONG delay)
 {
     PC_GROUP *g = (PC_GROUP *)iface;
     LARGE_INTEGER due;
+    /* Hold a caller reference until expiry completes or cancellation is
+     * quiescent. KeCancelTimer cannot stop a DPC already executing. */
     groupSupportDelayed(iface);
     due.QuadPart = (LONGLONG)delay > 0 ? -(LONGLONG)delay : (LONGLONG)delay;
     KeSetTimer(&g->Timer, due, &g->TimerDpc);
@@ -167,6 +163,8 @@ NTSTATUS NTAPI PcNewServiceGroup(PSERVICEGROUP *out, PUNKNOWN outer)
     KeInitializeSpinLock(&g->Lock);
     KeInitializeDpc(&g->Dpc, groupDpc, g);
     KeInitializeDpc(&g->TimerDpc, groupTimerDpc, g);
+    KeInitializeDpc(&g->RetryDpc, groupDpc, g);
+    KeInitializeTimer(&g->RetryTimer);
     *out = (PSERVICEGROUP)g;
     return STATUS_SUCCESS;
 }

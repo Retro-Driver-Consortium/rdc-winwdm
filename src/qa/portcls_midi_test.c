@@ -89,6 +89,8 @@ static void checkRetire(unsigned kind, int capture, int head, NTSTATUS status, i
 
 typedef long LONG;
 typedef void VOID, *PVOID;
+typedef long long LONGLONG;
+typedef struct { LONGLONG QuadPart; } LARGE_INTEGER;
 #define NTAPI
 #include "../kernel/wkcc.h"
 
@@ -97,11 +99,14 @@ typedef struct Dpc {
     int Queued;
 } KDPC, *PKDPC;
 
+typedef struct { PKDPC Dpc; } KTIMER;
+
 typedef struct {
-    KDPC Dpc;
+    KDPC Dpc, RetryDpc;
+    KTIMER RetryTimer;
     volatile LONG ServiceState;
     unsigned References, Queues, Passes, Retirements;
-    int UpdateActive;
+    int UpdateActive, Busy, Destroyed;
     PC_PIN Pin;
     LIST_ENTRY Done;
 } PC_GROUP, *PSERVICEGROUP;
@@ -114,8 +119,12 @@ static void groupAddRef(PSERVICEGROUP group)
 
 static void groupRelease(PSERVICEGROUP group)
 {
-    assert(group->References && (group->References > 1 || !group->Dpc.Queued));
-    --group->References;
+    assert(group->References && !group->Destroyed);
+    if (!--group->References) {
+        assert(!group->Dpc.Queued && !group->RetryDpc.Queued && !group->RetryTimer.Dpc);
+        assert(!group->UpdateActive);
+        group->Destroyed = 1;
+    }
 }
 
 static void KeInsertQueueDpc(PKDPC dpc, PVOID a, PVOID b)
@@ -124,6 +133,16 @@ static void KeInsertQueueDpc(PKDPC dpc, PVOID a, PVOID b)
     assert(!dpc->Queued && group->References && !a && !b);
     dpc->Queued = 1;
     ++group->Queues;
+}
+
+static unsigned KeQueryTimeIncrement(void) { return 156250; }
+
+static void KeSetTimer(KTIMER *timer, LARGE_INTEGER due, PKDPC dpc)
+{
+    PC_GROUP *group = CONTAINING_RECORD(timer, PC_GROUP, RetryTimer);
+    assert(!timer->Dpc && dpc == &group->RetryDpc && !dpc->Queued);
+    assert(group->References && !group->Destroyed && due.QuadPart == -256250);
+    timer->Dpc = dpc;
 }
 
 static void groupServiceMembers(PC_GROUP *group);
@@ -142,37 +161,56 @@ static void fakeMidiUpdate(PC_GROUP *group)
     groupRequestService(group);
     groupRequestService(group);
     assert(pin->Packets.Flink == &packet->Link && !group->Retirements);
-    retirePacket(pin, packet, &group->Done, STATUS_SUCCESS);
-    ++group->Retirements;
+    if (!group->Busy) {
+        retirePacket(pin, packet, &group->Done, STATUS_SUCCESS);
+        ++group->Retirements;
+    }
     group->UpdateActive = 0;
 }
 
 static void groupServiceMembers(PC_GROUP *group)
 {
+    assert(group->References && !group->Destroyed);
     ++group->Passes;
     fakeMidiUpdate(group);
 }
 
-static void dispatchDpc(PC_GROUP *group)
+static void dispatchDpc(PC_GROUP *group, PKDPC dpc)
 {
-    assert(group->Dpc.Queued && !group->UpdateActive);
-    group->Dpc.Queued = 0;
-    group->Dpc.Run(&group->Dpc, group, NULL, NULL);
+    assert(dpc->Queued && !group->UpdateActive && !group->Destroyed);
+    dpc->Queued = 0;
+    dpc->Run(dpc, group, NULL, NULL);
 }
 
-static void checkWriteNotification(int direct)
+static void expireRetry(PC_GROUP *group)
+{
+    PKDPC dpc = group->RetryTimer.Dpc;
+    assert(dpc && !dpc->Queued && !group->Dpc.Queued);
+    group->RetryTimer.Dpc = NULL;
+    dpc->Queued = 1;
+    dispatchDpc(group, dpc);
+}
+
+static void initGroup(PC_GROUP *group)
+{
+    group->Dpc.Run = group->RetryDpc.Run = groupDpc;
+    group->References = 1;
+    group->Pin.Packets.Flink = group->Pin.Packets.Blink = &group->Pin.Packets;
+    group->Done.Flink = group->Done.Blink = &group->Done;
+}
+
+static void checkWriteNotification(int direct, int busy)
 {
     PC_GROUP group = {0};
     Port port = {PC_PORT_MIDI};
     PC_IRP info = {0, 1, STATUS_SUCCESS};
     IRP irp = {0};
     PC_PACKET packet = {0};
-    unsigned expected = direct ? 1 : 2;
-    group.Dpc.Run = groupDpc;
-    group.References = 1;
+    unsigned expected = busy ? 6 : (direct ? 1 : 2);
+    unsigned i;
+    initGroup(&group);
+    group.Busy = busy;
     group.Pin.Port = &port;
-    group.Pin.Packets.Flink = group.Pin.Packets.Blink = &group.Pin.Packets;
-    group.Done.Flink = group.Done.Blink = &group.Done;
     irp.Tail.Overlay.DriverContext[0] = &info;
     packet.Irp = &irp;
     InsertTailList(&group.Pin.Packets, &packet.Link);
@@ -183,15 +221,43 @@ static void checkWriteNotification(int direct)
         groupRequestService(&group);
     }
     assert(!group.Passes && group.Queues == 1 && group.References == 2);
-    dispatchDpc(&group);
-    assert(group.Passes == 1 && group.Queues == expected);
-    assert(group.Retirements == 1 && info.Packets == 0);
-    assert(group.Done.Flink == &irp.Tail.Overlay.ListEntry);
-    /* The queued follow-up owns the group even after its caller releases it. */
     groupRelease(&group);
-    if (!direct) dispatchDpc(&group);
-    assert(group.Passes == expected && group.Retirements == 1);
-    assert(!group.Dpc.Queued && !group.References && group.ServiceState == PC_SERVICE_IDLE);
+    dispatchDpc(&group, &group.Dpc);
+    if (busy) {
+        for (i = 1; i <= 3; ++i) {
+            assert(group.Passes == i && !group.Dpc.Queued && !group.RetryDpc.Queued);
+            assert(group.Queues == 1 && group.References == 1 && !group.Destroyed);
+            assert(group.ServiceState == PC_SERVICE_QUEUED);
+            assert(info.Packets == 1 && group.Pin.Packets.Flink == &packet.Link);
+            expireRetry(&group);
+        }
+        group.Busy = 0;
+    }
+    if (!direct) {
+        assert(group.References == 1 && group.ServiceState == PC_SERVICE_QUEUED);
+        assert(!group.Dpc.Queued && !group.RetryDpc.Queued);
+        expireRetry(&group);
+    }
+    if (busy) {
+        assert(group.Retirements == 1 && group.References == 1);
+        expireRetry(&group);
+    }
+    assert(group.Passes == expected && group.Queues == 1 && group.Retirements == 1);
+    assert(info.Packets == 0 && group.Done.Flink == &irp.Tail.Overlay.ListEntry);
+    assert(!group.References && group.Destroyed && group.ServiceState == PC_SERVICE_IDLE);
+}
+
+static void checkDelayedNotification(void)
+{
+    PC_GROUP group = {0};
+    KDPC timerDpc = {groupTimerDpc, 0};
+    initGroup(&group);
+    groupTimerDpc(&timerDpc, &group, NULL, NULL);
+    assert(group.Queues == 1 && !group.Passes && group.References == 2);
+    dispatchDpc(&group, &group.Dpc);
+    assert(group.Passes == 1 && group.References == 1 && !group.Destroyed);
+    groupRelease(&group);
+    assert(group.Destroyed);
 }
 
 int main(void)
@@ -203,8 +269,10 @@ int main(void)
     checkRetire(PC_PORT_MIDI, 0, 1, STATUS_SUCCESS, 0);
     checkRetire(PC_PORT_MIDI, 1, 1, STATUS_CANCELLED, 0);
     checkRetire(PC_PORT_WAVEPCI, 1, 1, STATUS_CANCELLED, 0);
-    checkWriteNotification(1);
-    checkWriteNotification(0);
-    puts("PortCls MIDI: 9 cases passed (2 admission, 5 retirement, 2 notification).");
+    checkWriteNotification(1, 0);
+    checkWriteNotification(0, 0);
+    checkWriteNotification(0, 1);
+    checkDelayedNotification();
+    puts("PortCls MIDI: 11 cases passed (2 admission, 5 retirement, 4 notification).");
     return 0;
 }

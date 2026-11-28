@@ -41,9 +41,23 @@ takeover on NT 3.1, and wave playback and capture regressions.
 A single NT 3.51 QEMU xHCI duplex run passed PCM playback and capture.
 The WinMM MIDI loopback failed in both directions and the run timed out
 waiting for removal. The WDMHOST fault was in the render update at its
-post-Write access to the current packet. An inline service callback had
-reentered the update and retired that packet. The NT 4.0 run also timed
-out without per-stream verdicts.
+post-Write access to the current packet. The inferred sequence is
+that Write notified inline and the nested update retired the packet.
+The saved QEMU command used one CPU. The outer update held the pin
+spin lock at DISPATCH_LEVEL, where the uniprocessor HAL's IRQL-based
+acquire allows a synchronous call on the same CPU to reenter. See
+[the pin-lock explanation in record 0049](../design/0049-hosted-winmm-wave-and-midi.md#hosted-portcls-service-notifications).
+The NT 4.0 run also timed out without per-stream verdicts.
+
+The NT 3.51 base image used by the rig has SHA-256
+`ece7cfbda07969ab9fedfd5c00811a7350cd85123aba67aef100b7fae38414be`.
+Read `WINNT35/SYSTEM32/HAL.DLL` from its FAT16 partition with the rig's
+`ntboot.Fat16.read_file`. The extracted HAL has SHA-256
+`29b9283b47a1a451e3143ee9d2aab2409215cdf81aa86b8b87b4c59e7a4e351c`.
+`objdump -p HAL.DLL` locates KfAcquireSpinLock at RVA 0x44a0.
+`objdump -d --start-address=0x804044a0 --stop-address=0x804044ad HAL.DLL`
+shows that it returns the old IRQL, sets IRQL to DISPATCH_LEVEL and
+returns without accessing the caller's lock word.
 
 The regression in `portcls_midi_test` passed nine cases with Windows
 host GCC and the Makefile flags. A simulated miniport Write requests
@@ -61,8 +75,9 @@ runtime, and `hrundown_test` timed out twice.
 
 `build_msvc.py host class` passed with MSVC 6.0, the Windows 2000 DDK
 headers and NT 4.0 DDK import libraries. `scripts/check-imports.py`
-passed for WDMHOST.SYS (107 imports), Windows 95 PORTCLS.SYS (71) and
-NT PORTCLS.SYS (13), with 88 import checker self-tests passing. The
+passed for WDMHOST.SYS (107 imports), Windows 95 PORTCLS.SYS (71 after
+dropping KeGetCurrentIrql from the 72 above) and NT PORTCLS.SYS (13),
+with 88 import checker self-tests passing. The
 Windows 95 stand-in name check, `check-text.py` and `check-lists.py`
 also passed.
 
@@ -71,3 +86,25 @@ The WDMHOST.SYS SHA-256 is
 The local and remote rigs verified the 28-file manifest and passed
 offline preflight for NT 3.51 and NT 4.0. The guest loopback and
 removal reruns with this image are owed.
+
+
+### Timer-paced follow-up
+
+The PortCls MIDI host test passed 11 cases with Windows GCC and the
+Makefile flags. The busy Write notified on each pass without retiring
+its packet. Each pass left the DPC queue empty until a new timer expiry.
+Once Write made progress, the packet retired once and the final pass
+dropped the group's last reference. The test also covered a caller-facing
+timer expiry submitting an ordinary service request. The dispatch and
+resource tests and the 337 WinMM MIDI checks passed.
+
+The MSVC 6.0 host and class build passed. The import check passed for
+WDMHOST.SYS (107), NT PORTCLS.SYS (13) and Windows 95 PORTCLS.SYS (72).
+The Windows 95 library gained KeQueryTimeIncrement for the retry timer.
+The import check's 88 self-tests passed.
+
+The refreshed rig package's WDMHOST.SYS has SHA-256
+`34ec9dc998ac1345456fd8419ef5033e89e7af6c1a2c278fb63cec57e1f19db6`.
+All 28 local manifest entries verified. Local offline preflight passed
+for the NT 3.51 and NT 4.0 QEMU xHCI duplex setups. Guest loopback and
+removal with this image remain owed.

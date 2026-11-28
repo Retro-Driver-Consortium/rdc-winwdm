@@ -53,8 +53,8 @@ static __inline void WkCcEnable(void) { __asm { sti } }
 static __inline void WkCcPause(void) { __asm { _emit 0xf3 } __asm { _emit 0x90 } }
 static __inline long WkCcExchange(volatile long *p, long v)
 { __asm { mov ecx, p } __asm { mov eax, v } __asm { xchg [ecx], eax } __asm { mov v, eax } return v; }
-/* lock xadd and lock cmpxchg are i486 instructions: only the driver host,
- * built for the i486, uses the two below. */
+/* lock xadd and lock cmpxchg require an i486 or later. The driver host
+ * and the Windows 95 PortCls library use both. */
 static __inline long WkCcFetchAdd(volatile long *p, long v)
 { __asm { mov ecx, p } __asm { mov eax, v } __asm { lock xadd [ecx], eax } __asm { mov v, eax } return v; }
 static __inline long WkCcCompareExchange(volatile long *p, long v, long c)
