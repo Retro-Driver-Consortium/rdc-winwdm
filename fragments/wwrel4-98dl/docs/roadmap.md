@@ -1,0 +1,2 @@
+<!-- note to task 3.2-R -->
+  The later normal and forced-delay QEMU readings for record 0004, section 3.9.1, passed every automated check on Windows 98 SE and Me with the resident devloader amendment. The Windows 95 OSR2 forced-delay serial regression passed and the normal regression log has no guest result. See [VMM stage 2, section 6](testing/vmm-stage-2.md#6-resident-devloader-premark-on-windows-98-se-and-me) for the readings and outstanding cases.

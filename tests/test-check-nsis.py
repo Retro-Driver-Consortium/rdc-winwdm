@@ -269,9 +269,11 @@ class Supplement2000(unittest.TestCase):
         self.assertTrue(cn.supplement2000_source(text.replace(
             '    IntCmp $0 100 wdm120_record_ok wdm120_record_unread 0\n',
             '    IntCmp $0 100 wdm120_record_ok wdm120_scan_done 0\n')))
-        self.assertTrue(cn.supplement2000_source(text.replace(
-            '    IntCmp $0 104 wdm120_record_ok wdm120_record_ok wdm120_record_unread\n',
-            '    IntCmp $0 104 wdm120_record_ok wdm120_record_ok wdm120_record_ok\n')))
+        upper = '    IntCmp $0 104 wdm120_record_ok wdm120_record_ok wdm120_record_unread\n'
+        self.assertIn(upper, text)
+        self.assertIn("the uninstaller does not stop when the 2000 record or its count cannot be read",
+                      cn.supplement2000_source(text.replace(
+                          upper, '    IntCmp $0 104 wdm120_record_ok wdm120_record_ok wdm120_record_ok\n')))
         self.assertTrue(cn.supplement2000_source(text.replace(
             "    ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 placed' $0\n", '')))
         self.assertTrue(cn.supplement2000_source(text.replace(
@@ -290,9 +292,12 @@ class Supplement2000(unittest.TestCase):
             text.replace('    StrCmp $0 0 w2k_marked\n', '    Goto w2k_marked\n')))
         self.assertIn("setup does not hold the kit's mark before it places the 2000 stubs", cn.supplement2000_source(
             text.replace("    ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 mark' $0\n", '')))
-        told = ('    MessageBox MB_OK|MB_ICONINFORMATION "The WDM 1.20 supplement and its loader stubs are installed.')
-        moved = text.replace('    StrCpy $Wdm120Moved "4"\n    Goto w2k_placed\n',
-                             '    StrCpy $Wdm120Moved "4"\n' + told + ' run wdm120 adopt SERVICE." /SD IDOK\n    Goto w2k_placed\n')
+        told, = (line for line in text.splitlines(keepends=True)
+                 if line.lstrip().startswith('MessageBox') and 'wdm120 adopt SERVICE' in line)
+        placed_stubs = '    StrCpy $Wdm120Moved "4"\n    Goto w2k_placed\n'
+        self.assertIn(placed_stubs, text)
+        moved = text.replace(told, '').replace(
+            placed_stubs, placed_stubs.replace('    Goto w2k_placed\n', told + '    Goto w2k_placed\n'))
         self.assertIn("setup tells the user to adopt before it gives back the kit's mark", cn.supplement2000_source(moved))
         self.assertIn("setup's cleanup does not give back the kit's mark after the files", cn.supplement2000_source(
             text.replace('  StrCmp $Wdm120Held "1" 0 w120_clean_end\n    ClearErrors\n    DeleteRegKey HKLM "${W120MARK}"\n',
