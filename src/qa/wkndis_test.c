@@ -3204,6 +3204,7 @@ static void sMaxLevel(void *x)
     /* A key that is not there, a path of nothing: what is implemented, no key left open. */
     KCHECK(DllInitialize(&other) == STATUS_SUCCESS && WkNdisReported() == 0x501);
     KCHECK(DllInitialize(NULL) == STATUS_SUCCESS && WkNdisReported() == 0x501);
+    KCHECK(kern_logged("cannot open NdisMaxLevel key (c0000034)") == 1);
     /* A registration still takes what it took, under a cap setting that is no level. */
     KCHECK(DllInitialize(&path) == STATUS_SUCCESS);
     driver = kern_make_driver();

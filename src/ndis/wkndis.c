@@ -146,12 +146,17 @@ static void readCap(PUNICODE_STRING path)
     ULONG value = 0, ignore = 0;
     unsigned notes, unused;
     int found;
+    NTSTATUS status;
     BOOLEAN have;
     reportedLevel = WKN_NDIS_IMPLEMENTED;
     acceptedLevel = WKN_NDIS_ACCEPTED;
     if (!path || !path->Buffer) return;
     InitializeObjectAttributes(&oa, path, OBJ_CASE_INSENSITIVE, NULL, NULL);
-    if (!NT_SUCCESS(ZwOpenKey(&key, KEY_ALL_ACCESS, &oa))) return;
+    status = ZwOpenKey(&key, KEY_ALL_ACCESS, &oa);
+    if (!NT_SUCCESS(status)) {
+        DbgPrint("wkndis: cannot open NdisMaxLevel key (%08lx)\n", (unsigned long)(unsigned int)status);
+        return;
+    }
     found = readDword(key, L"NdisMaxLevel", &value);
     have = found == 1;
     if (found == -1) DbgPrint("wkndis: NdisMaxLevel is not a REG_DWORD, ignored\n");

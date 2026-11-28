@@ -175,8 +175,12 @@ VOID WkPlat31PublishCaps(VOID)
     }
     /* Done only when it was: a refusal is asked again at the next devnode and at Init_Complete,
      * and logged each time, since a value left by an earlier start may then still be read. */
-    if (error == WK_ERROR_SUCCESS) capsPublished = TRUE;
-    else WkPlatDebug("WINWDM: NdisMaxLevel could not be given to WKNDIS.SYS; an older value may be left\r\n");
+    if (error == WK_ERROR_SUCCESS) {
+        capsPublished = TRUE;
+        if (ndisCap) WkPlatDebug("WINWDM: NdisMaxLevel given to WKNDIS.SYS\r\n");
+    } else {
+        WkPlatDebug("WINWDM: NdisMaxLevel could not be given to WKNDIS.SYS; an older value may be left\r\n");
+    }
 }
 
 ULONG WkPlat31Start(VOID)
@@ -285,8 +289,24 @@ VOID WkPlatUnmapFrames(PVOID address, ULONG count)
  * platform is chosen. */
 LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result)
 {
+    LONG error;
     if (win3x()) return WkIni31RegOpenKey(parent, subkey, result);
-    return WkVmmRegOpenKey(parent, subkey, result);
+    error = WkVmmRegOpenKey(parent, subkey, result);
+    /* Keep the VMM error and the translated path visible before ZwOpenKey
+     * maps an unfamiliar error to STATUS_UNSUCCESSFUL. */
+    if (error != WK_ERROR_SUCCESS && error != WK_ERROR_FILE_NOT_FOUND) {
+        static const char digits[] = "0123456789abcdef";
+        char code[9];
+        unsigned i;
+        for (i = 0; i < 8; ++i) code[i] = digits[((ULONG)error >> (28 - 4 * i)) & 15];
+        code[8] = 0;
+        WkPlatDebug("WINWDM: VMM _RegOpenKey failed: ");
+        WkPlatDebug(code);
+        WkPlatDebug(" ");
+        WkPlatDebug(subkey ? subkey : "");
+        WkPlatDebug("\r\n");
+    }
+    return error;
 }
 LONG WkPlatRegCreateKey(WK_HKEY parent, PCSTR subkey, WK_HKEY *result)
 {

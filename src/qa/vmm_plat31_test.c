@@ -406,6 +406,14 @@ static void caps(void)
     WkPlat31PublishCaps();
     CHECK(callCount == 1 && !strcmp(calls[0], "RegOpenKey"));
     WkPlat31Exit();
+    /* An unexpected VMM open result is preserved and logged with the path. */
+    regMode = 0;
+    WkPlat31TestReset();
+    CHECK(WkPlat31Start() == WK_PLATFORM_95);
+    forget(); logged = 0;
+    CHECK(WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, WK_PLAT31_HOST_KEY, &k) == 1001);
+    CHECK(callsOf("RegOpenKey") == 1 && logged == 5);
+    WkPlat31Exit();
     /* The registry refuses the key: logged, the level setting stays as read, and it is asked again
      * (the next devnode, Init_Complete) until it is given. */
     regMode = 0; capNdisText = "5.0";
@@ -418,7 +426,7 @@ static void caps(void)
     CHECK(callsOf("RegCreateKey") == 2 && logged == 2);
     regMode = 1;
     WkPlat31PublishCaps();
-    CHECK(callsOf("RegCreateKey") == 3 && callsOf("RegSetValueEx") == 1 && logged == 2);
+    CHECK(callsOf("RegCreateKey") == 3 && callsOf("RegSetValueEx") == 1 && logged == 3);
     WkPlat31PublishCaps();
     CHECK(callsOf("RegCreateKey") == 3);
     WkPlat31Exit();
@@ -433,7 +441,7 @@ static void caps(void)
     CHECK(callsOf("RegSetValueEx") == 2 && callsOf("RegCloseKey") == 2 && logged == 2);
     regMode = 1;
     WkPlat31PublishCaps();
-    CHECK(callsOf("RegSetValueEx") == 3 && logged == 2);
+    CHECK(callsOf("RegSetValueEx") == 3 && logged == 3);
     WkPlat31PublishCaps();
     CHECK(callsOf("RegSetValueEx") == 3);
     WkPlat31Exit();
