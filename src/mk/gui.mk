@@ -37,7 +37,7 @@ W32_CON = wlink system nt option quiet,nodefaultlibs,dosseg runtime console=3.10
 
 .PHONY: rt rt-check
 rt: $(RT32) $(RT16) $(RT_GUI32) $(RT_CON32) $(RT_DLL32) $(RT_GUI16)
-package: rt
+package: rt build/WKLVREG.EXE
 CHECK_SELFTESTS += installer/check_rt.py
 CHECK_SELFTESTS += installer/check_release.py
 CHECK_TESTS += build/rt_test
@@ -46,7 +46,7 @@ CHECK_TESTS += build/rt_test
 RT_PROGRAMS = build/KITCHK.EXE build/UNTEST.EXE build/PMCHECK.EXE build/HDALOAD.EXE build/W9DEVS.EXE \
     build/ICHWAVE.EXE build/PCTEST.EXE build/VENDTEST.EXE build/NTCHECK.EXE build/W16CHECK.EXE build/HOSTCTL.EXE \
     build/WDMWAVE.DLL build/WIN95/WDMWAV16.DRV build/LOADTEST.EXE build/WAVETEST.EXE build/QAAGENT.EXE build/RTTEST.EXE build/GATETEST.EXE \
-    build/STRMTEST.EXE build/AVSTEST.EXE build/CMSHUT.EXE build/REBOOT95.EXE
+    build/STRMTEST.EXE build/AVSTEST.EXE build/CMSHUT.EXE build/CMSS.EXE build/REBOOT95.EXE build/WKLVREG.EXE
 # Setup, Info and Uninstall as the package builds them (without the NSIS
 # installer, so that a build host with no NSIS can check them).
 .PHONY: gui
@@ -95,7 +95,7 @@ build/RTTEST.EXE: qa/rt_test.c rt/wkrt.h $(RT32) $(RT_CON32) | build
 	$(W32_CON) name $@ option map=build/RTTEST.map file build/rt_test.obj library $(RT32)
 
 W32_PROGRAMS = KITCHK UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE PCTEST VENDTEST NTCHECK HOSTCTL LOADTEST WAVETEST QAAGENT GATETEST \
-    STRMTEST AVSTEST
+    STRMTEST AVSTEST WKLVREG
 $(addprefix build/,$(addsuffix .EXE,$(W32_PROGRAMS))): rt/wkrt.h $(RT32) $(RT_GUI32) $(RT_CON32)
 
 build/KITCHK.EXE: qa/guest_check.c include/protocol.h include/wdm_target.h | build
@@ -109,6 +109,10 @@ build/UNTEST.EXE: qa/desktop_remove.c | build
 build/PMCHECK.EXE: qa/program_manager_check.c include/wdm_target.h | build
 	$(W32CC) -i=include -fo=build/program_manager_check.obj $<
 	$(W32_WIN) name $@ option map=build/PMCHECK.map file build/program_manager_check.obj library $(RT32)
+
+build/WKLVREG.EXE: qa/level_registry.c | build
+	$(W32CC) $(RT_WARN) -fo=build/level_registry.obj $<
+	$(W32_CON) name $@ option map=build/WKLVREG.map file build/level_registry.obj library $(RT32),advapi32
 
 build/HDALOAD.EXE: qa/wdmhda_load.c | build
 	$(W32CC) -fo=build/wdmhda_load.obj $<
@@ -175,7 +179,8 @@ build/wavemidi_test: qa/wavemidi_test.c mmdrv/wdmwave.c mmdrv/wavemidi_nt.h mmdr
 build/hostctl_test: qa/hostctl_test.c qa/hostctl_lib.h qa/hostctl_midi_profile.h qa/hostctl_remove.h qa/hostctl.c installer/desktop.nsi | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/hostctl_test.c -o $@
 
-build/HOSTCTL.EXE: qa/hostctl.c qa/hostctl_lib.h qa/hostctl_midi_profile.h qa/hostctl_remove.h | build
+build/HOSTCTL.EXE: qa/hostctl.c qa/hostctl_lib.h qa/hostctl_midi_profile.h qa/hostctl_remove.h \
+    qa/hostctl_inventory.h include/wkhostinv.h host/hcontrol.h | build
 	$(W32CC) -fo=build/hostctl.obj $<
 	$(W32_CON) name $@ option map=build/HOSTCTL.map file build/hostctl.obj library $(RT32),advapi32
 
@@ -198,16 +203,25 @@ build/GATETEST.EXE: qa/gate_client.c include/wk_gate.h | build
 	$(W32CC) -i=include -fo=build/gate_client.obj $<
 	$(W32_CON) name $@ option map=build/GATETEST.map file build/gate_client.obj library $(RT32)
 
-# The NT client of STREAM.SYS's guest readings (WKSTRM.SYS, qa/stream_mini.c;
+# The Win32 client of STREAM.SYS's guest readings (WKSTRM.SYS, qa/stream_mini.c;
 # design record 0033, section 8, step 6), and the host test of the frame
 # pattern and sentinels it and the minidriver share (qa/stream_pattern.h).
-build/STRMTEST.EXE: qa/stream_client.c qa/stream_pattern.h | build
-	$(W32CC) -wx -we -fo=build/stream_client.obj $<
-	$(W32_CON) name $@ option map=build/STRMTEST.map file build/stream_client.obj library $(RT32),advapi32
+GATE_VIDEO_CLIENT = qa/gate_video_client.h include/wk_gate.h
+build/gate_video_client.obj: qa/gate_video_client.c $(GATE_VIDEO_CLIENT) | build
+	$(W32CC) -wx -we -fo=$@ $<
 
-build/AVSTEST.EXE: qa/avstream_client.c qa/avstream_pattern.h qa/avstream_format.h | build
+build/STRMTEST.EXE: qa/stream_client.c qa/stream_pattern.h qa/stream_pin_property.h $(GATE_VIDEO_CLIENT) build/gate_video_client.obj | build
+	$(W32CC) -wx -we -fo=build/stream_client.obj $<
+	$(W32_CON) name $@ option map=build/STRMTEST.map file build/stream_client.obj,build/gate_video_client.obj library $(RT32),advapi32
+
+build/AVSTEST.EXE: qa/avstream_client.c qa/avstream_pattern.h qa/avstream_format.h $(GATE_VIDEO_CLIENT) build/gate_video_client.obj | build
 	$(W32CC) -wx -we -fo=build/avstream_client.obj $<
-	$(W32_CON) name $@ option map=build/AVSTEST.map file build/avstream_client.obj library $(RT32),advapi32
+	$(W32_CON) name $@ option map=build/AVSTEST.map file build/avstream_client.obj,build/gate_video_client.obj library $(RT32),advapi32
+
+# Triggers the two appy-time phases of the CONFIGMG reading.
+build/CMSS.EXE: qa/cmss_client.c qa/cmss.h $(RT32) $(RT_GUI32) | build
+	$(W32CC) -wx -we -fo=build/cmss_client.obj $<
+	$(W32_WIN) name $@ option map=build/CMSS.map file build/cmss_client.obj library $(RT32)
 
 # Requests an orderly Windows 95 shutdown for the pending-IRP reading.
 build/CMSHUT.EXE: qa/cm_shutdown.c $(RT32) $(RT_GUI32) | build
@@ -219,7 +233,7 @@ build/REBOOT95.EXE: qa/stream_reboot95.c | build
 	$(W32CC) -wx -we -fo=build/stream_reboot95.obj $<
 	$(W32_WIN) name $@ option map=build/REBOOT95.map file build/stream_reboot95.obj library $(RT32)
 
-CHECK_SELFTESTS += qa/stream_install_read.py qa/stream_remaining_read.py
+CHECK_SELFTESTS += qa/stream_install_read.py qa/stream_remaining_read.py qa/gateway_capture_read.py
 CHECK_TESTS += build/stream_pattern_test
 build/stream_pattern_test: qa/stream_pattern_test.c qa/stream_pattern.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/stream_pattern_test.c -o $@
@@ -232,7 +246,7 @@ build/QAAGENT.EXE: qa/qaagent.c | build
 	$(W32CC) -fo=build/qaagent.obj $<
 	$(W32_CON) name $@ option map=build/QAAGENT.map file build/qaagent.obj library $(RT32),advapi32
 
-CHECK_SELFTESTS += qa/nsis_option_test.py
+CHECK_SELFTESTS += qa/nsis_option_test.py ../tests/test-check-nsis.py
 
 build/rt/dll16.obj: rt/rtstart16dll.asm | build
 	mkdir -p build/rt
@@ -261,3 +275,15 @@ build/winmm95_test: qa/winmm95_test.c qa/winmm95_win16.c qa/winmm95_win16.h mmdr
 build/winmm95_ks_test: qa/winmm95_ks_test.c qa/winmm95_ks.h qa/vmm_pnplife_host/ntddk.h \
     kernel/vxd_audio.c kernel/vxd_host.h kernel/vxd_audio_pm.h include/wk_audio.h include/protocol.h | build
 	$(CC) -Iinclude -Iqa/vmm_pnplife_host -fshort-wchar -std=c99 -Wall -Wextra -Werror -O2 $< -o $@
+
+CHECK_TESTS += build/setup_levels_test build/setup_desktop_policy_test build/setup_storage_test
+build/setup_desktop_policy_test: qa/setup_desktop_policy_test.py | build
+	tr -d '\r' < $< > $@
+	chmod +x $@
+CHECK_SELFTESTS += qa/setup_level_policy_test.py
+build/setup_levels_test: qa/setup_levels_test.c gui/setup_levels.h gui/setup_level_data.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+build/setup_storage_writers.h: qa/setup_level_policy_test.py gui/service.c qa/hostctl.c | build
+	python3 -B $< --storage-source > $@.tmp && mv $@.tmp $@
+build/setup_storage_test: qa/setup_storage_test.c build/setup_storage_writers.h include/wkvercap.h | build
+	$(CC) -Ibuild -std=c11 -Wall -Wextra -Werror -O2 $< -o $@

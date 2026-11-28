@@ -829,6 +829,16 @@ static void bootStart(void)
     CHECK(!bootName("\\a\\na me.sys", name, sizeof(name)) && !bootName("\\a\\n*.sys", name, sizeof(name)));
     CHECK(!bootName("\\a\\12345678.123", name, 12) && bootName("\\a\\x", name, 2) && !bootName("\\a\\xy", name, 2));
     CHECK(!WhBootName(NULL, 4, name, sizeof(name)) && !WhBootName(empty, 0, NULL, 8));
+    /* Only missing device lookups paired with a missing file or path
+     * warrant boot-start guidance. Other probe failures retain their status
+     * for the diagnostic, even after an unrelated file open failure. */
+    CHECK(WhBootProviderOpenFailure(0xC000003AUL, 0xC0000034UL) == WH_BOOT_PROVIDER_NEEDED);
+    CHECK(WhBootProviderOpenFailure(0xC0000034UL, 0xC000000EUL) == WH_BOOT_PROVIDER_NEEDED);
+    CHECK(WhBootProviderOpenFailure(0xC0000022UL, 0xC0000034UL) == WH_BOOT_PROVIDER_ABSENT);
+    CHECK(WhBootProviderOpenFailure(0xC000003AUL, 0xC000003AUL) == WH_BOOT_PROVIDER_ERROR);
+    CHECK(WhBootProviderOpenFailure(0xC000003AUL, 0xC000009AUL) == WH_BOOT_PROVIDER_ERROR);
+    CHECK(WhBootProviderOpenFailure(0xC0000022UL, 0xC0000022UL) == WH_BOOT_PROVIDER_ERROR);
+
     /* The wait: none where either value is 0; the total ends it, pending or not; pending holds
      * it past the quiet time; quiet reached ends it; the clock may wrap. */
     CHECK(WhBootWaitDone(1500, 0, 0, 0, 0, 1));

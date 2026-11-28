@@ -5,3 +5,5 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 Known issues and field reports, each with what was observed, on what, and its state. The limits the imported `README.md` states (for example the driver host's readings not taken on NT 3.50 and 3.51, QEMU's ES1370 model dropping byte writes) are carried by the roadmap's tasks, not repeated here.
 
 - [0001](0001-osr2-stops-before-init-complete.md): Windows 95 OSR2, `WINWDM.386` with the file services of design record 0008 stops before `Init_Complete` (emulator; answered on OSR2 by design record 0021, read once; open for Windows 95 retail; cause inferred).
+- [0002](0002-osr2-8000-byte-ping-loss.md) - Windows 95 OSR2 loses 8000-byte pings before replug (QEMU, open, cause undetermined).
+- [0003](0003-osr2-normal-apm-suspend-stalls.md) - Windows 95 retail and OSR2 stall on normal APM suspend (QEMU, open, Windows behaviour reproduced without WINWDM).

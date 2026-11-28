@@ -282,6 +282,9 @@ PDEVICE_OBJECT NTAPI WhIoGetAttachedDeviceReference(PDEVICE_OBJECT device);
 NTSTATUS WhSendPowerTimed(PDEVICE_OBJECT top, POWER_STATE_TYPE type, POWER_STATE state, POWER_ACTION action, ULONG seconds);
 NTSTATUS WhSendPnpTimed(PDEVICE_OBJECT top, UCHAR minor, PVOID arg1, PVOID arg2, ULONG_PTR *information, ULONG seconds);
 NTSTATUS WhCallSync(PDEVICE_OBJECT device, PIRP irp);
+BOOLEAN WhPciInventoryAt(ULONG index, ULONG *location, const UCHAR **config);
+BOOLEAN WhPciInventoryOverflow(void);
+NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written);
 ULONG WhPciRead(WH_PDO *pdo, PVOID buffer, ULONG offset, ULONG length);
 ULONG WhPciWrite(WH_PDO *pdo, PVOID buffer, ULONG offset, ULONG length);
 NTSTATUS NTAPI WhIoGetDeviceProperty(PDEVICE_OBJECT device, DEVICE_REGISTRY_PROPERTY property,

@@ -1,17 +1,19 @@
 #include "kit.h"
+#if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
+#include "setup_levels.h"
+#endif
 
 #define BTN_BACK 110
 #define BTN_MAIN 111
 #define BTN_CANCEL 112
 #define BTN_PCI 113
-#define BOX_TARGET 114
 #define BOX_NDIS 115
 #ifdef _WIN32
 #define BOX_APPROXIMATE 116
 #define PAGE_NDIS 1
 #define PAGE_TARGET 2
 #else
-#define PAGE_TARGET 1
+#define PAGE_TARGET 0
 #endif
 #ifdef WK_WPA
 #define BOX_WPA 117
@@ -19,7 +21,34 @@
 #define MENU_DRIVER_LOAD 120
 #define MENU_DRIVER_UNLOAD 121
 #define MENU_HOST_STATUS 122
-static HWND targetBox;
+#if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
+#define BOX_WDM 130
+#define BOX_NDIS_LEVEL 140
+static HWND wdmRadio[WK_WDM_CHOICES], ndisRadio[WK_NDIS_CHOICES];
+static WK_SETUP_CHOICES levels;
+static const WK_SETUP_POLICY *levelPolicy;
+
+static const WK_SETUP_POLICY *detectLevelPolicy(void)
+{
+    typedef BOOL (WINAPI *GET_VERSION_EX)(OSVERSIONINFOA *);
+    DWORD version=GetVersion();
+    OSVERSIONINFOA info;
+    GET_VERSION_EX query;
+
+    if (WkSetupIsNt4(version)) {
+        /* Resolve the service pack query without adding an NT 3.1 import. */
+        query=(GET_VERSION_EX)GetProcAddress(GetModuleHandle("KERNEL32.DLL"),"GetVersionExA");
+        info.dwOSVersionInfoSize=sizeof(info);
+        if (query && query(&info)) return WkSetupNtPolicy(version,info.szCSDVersion);
+    }
+    return WkSetupNtPolicy(version,"");
+}
+#ifdef WK_NDIS
+#define SETUP_NDIS 1
+#else
+#define SETUP_NDIS 0
+#endif
+#endif
 #ifdef _WIN32
 static HWND approximateBox;
 static BOOL approximateChoice(void)
@@ -35,7 +64,6 @@ static HWND ndisBox;
 #ifdef WK_WPA
 static HWND wpaBox;
 #endif
-static int selectionAtOpen=CB_ERR;
 static int activeTarget=-1;
 static HINSTANCE app;
 static HWND nextButton, backButton, cancelButton;
@@ -54,21 +82,6 @@ static HFONT heading;
 
 static HWND pciButton;
 static int bodyHeight, characterWidth;
-
-static BOOL handleTargetKey(const MSG *message)
-{
-    int saved;
-    if (!targetBox || !IsWindowVisible(targetBox) || message->message!=WM_KEYDOWN ||
-        (message->wParam!=VK_RETURN && message->wParam!=VK_ESCAPE)) return FALSE;
-    if (selectionAtOpen==CB_ERR && !SendMessage(targetBox,CB_GETDROPPEDSTATE,0,0))
-        return FALSE;
-    saved=selectionAtOpen;
-    selectionAtOpen=CB_ERR;
-    SendMessage(targetBox,CB_SHOWDROPDOWN,FALSE,0);
-    if (message->wParam==VK_ESCAPE && saved!=CB_ERR)
-        SendMessage(targetBox,CB_SETCURSEL,saved,0);
-    return TRUE;
-}
 
 #ifdef WK_NDIS
 /* The NDIS component's checkbox, read when the install begins; the plain
@@ -90,6 +103,46 @@ static BOOL wpaChoice(void)
 }
 #else
 static BOOL wpaChoice(void) { return FALSE; }
+#endif
+
+#if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
+static int placeLevels(HWND *buttons,const WK_SETUP_LEVEL *options,unsigned count,
+                       unsigned *level,unsigned fallback,const char *states,BOOL optIn,
+                       int left,int top,int width,BOOL visible)
+{
+    unsigned i;
+    char label[96];
+    if (visible) {
+        for (i=0;i<count;++i)
+            if (options[i].value==*level && WkSetupAllowed(states[i],optIn)) break;
+        if (i==count) *level=fallback;
+    }
+    for (i=0;i<count;++i) {
+        if (visible) {
+            MoveWindow(buttons[i],left,top,width,bodyHeight+3,TRUE);
+            wsprintf(label,"%s%s",options[i].label,options[i].value==fallback ? " (default)" :
+                     states[i]=='A' ? " - approximate" : "");
+            SetWindowText(buttons[i],label);
+            EnableWindow(buttons[i],WkSetupAllowed(states[i],optIn) &&
+                         (options!=setupNdis || ndisChoice()));
+            SendMessage(buttons[i],BM_SETCHECK,options[i].value==*level,0);
+            top+=bodyHeight+3;
+        }
+        ShowWindow(buttons[i],visible ? SW_SHOW : SW_HIDE);
+    }
+    return top;
+}
+
+static BOOL installChoices(HWND w)
+{
+    unsigned i;
+    unsigned wdm=levels.wdm ? levels.wdm : levelPolicy->wdmDefault;
+    unsigned ndis=ndisChoice() ? (levels.ndis ? levels.ndis : levelPolicy->ndisDefault) : 0;
+    for (i=0;i<WK_TARGET_COUNT;++i)
+        if (WkTargets[i].version==wdm)
+            return WkInstall(w,i,ndisChoice(),wpaChoice(),approximateChoice(),wdm,ndis,levels.silent);
+    return FALSE;
+}
 #endif
 
 static void panel(HDC dc,int x,int y,int width,int height,COLORREF color)
@@ -120,14 +173,13 @@ static int paragraph(HDC dc,int left,int top,int right,const char *value,COLORRE
 }
 
 /* DrawText measures each paragraph with the same font, width and word wrapping
- * used for painting. The combo box and footer never share a text rectangle. */
+ * used for painting. Controls and the footer never share a text rectangle. */
 static void layout(HWND window,HDC dc,BOOL draw)
 {
-    RECT area,box;
+    RECT area;
     HFONT old;
     int pad=bodyHeight, gap=(bodyHeight+1)/2, buttonHeight=bodyHeight+10;
-    int rail,left,right,footer,top,buttonWidth,buttonX,comboHeight;
-    BOOL choose=targetBox && page==PAGE_TARGET && !completed;
+    int rail,left,right,footer,top,buttonWidth,buttonX;
     const char *title,*line,*detail;
 #ifdef WK_INFO
     char information[72];
@@ -150,32 +202,33 @@ static void layout(HWND window,HDC dc,BOOL draw)
     } else if (page==PAGE_NDIS) {
         title="Choose components";
         line="WDM is always installed.";
-        /* The option's text is a draft for the maintainers (record 0040, 5.2). */
+        /* Option wording approval: roadmap question 566 (record 0040, 5.2). */
         detail=
 #ifdef WK_NDIS
 #ifdef WK_WPA
-            "The NDIS layer is optional and is not selected by default. The Wi-Fi box adds the WPA supplicant only with NDIS. "
+            "The Wi-Fi box adds the WPA supplicant only with NDIS. "
 #else
-            "The NDIS layer is optional and is not selected by default. Choose it only if you want hosted network adapters. "
+            ""
 #endif
+            "The optional NDIS layer runs newer NDIS 5 network adapter drivers on older Windows. Tick it only if your adapter driver needs it. "
 #endif
-            "Report WDM 1.20 (approximate). Tells drivers that this system offers WDM 1.20, the level of Windows XP. On Windows NT 3.1 to 4.0 some WDM 1.20 services are approximations: reserved address mappings are made only when used and can fail, and some others are limited. Leave this off unless a driver needs WDM 1.20. You can change it later with HOSTCTL wdm120.";
+            "Enable approximate WDM only if a driver needs it.";
     } else if (page==PAGE_TARGET) {
-        title="Choose a WDM target";
-        line="";
-        detail="The 1.x targets use smaller startup checks. The 6.0 target runs the extended checks.";
+        title="Reported levels";
+        line=levelPolicy->native;
+        detail=approximateChoice() ?
+            "Warning: WDM 1.20 can fail to map reserved memory. WDM 1.00 can trigger Windows 98 driver paths." :
+            "WDM 1.20 needs the approximate opt-in on the previous page. WDM 1.00 can trigger Windows 98 driver paths.";
     } else {
         title="WINWDM Setup";
         line="Install the kernel driver and WINWDM Info.";
-        detail="Choose Next to select the target version.";
+        detail="Choose Next to continue.";
     }
 #else
-    title=completed ? "Setup complete" : page ? "Choose a WDM target" : "WINWDM Setup";
+    title=completed ? "Setup complete" : "WINWDM Setup";
     line=completed ? "The driver and WINWDM Info are installed." :
-        page ? "" : "Install the kernel driver and WINWDM Info.";
-    detail=completed ? "Open Info from the WINWDM group. Restart Windows first if prompted." :
-        page ? "The 1.x targets use smaller startup checks. The 6.0 target runs the extended checks." :
-        "Choose Next to select the target version.";
+        "Install the kernel driver and WINWDM Info.";
+    detail=completed ? "Open Info from the WINWDM group. Restart Windows first if prompted." : "";
 #endif
 #endif
     GetClientRect(window,&area);
@@ -196,16 +249,39 @@ static void layout(HWND window,HDC dc,BOOL draw)
     top=paragraph(dc,left,pad,right,title,RGB(0,0,128),draw)+pad;
     SelectObject(dc,GetStockObject(SYSTEM_FONT));
     top=paragraph(dc,left,top,right,line,RGB(0,0,0),draw);
-    if (choose) {
-        if (!draw) {
-            MoveWindow(targetBox,left,top,right-left,bodyHeight*(WK_TARGET_COUNT+2)+12,TRUE);
-            ShowWindow(targetBox,SW_SHOW);
+#ifdef WK_INFO_QA
+    if (draw) {
+        DWORD written, length=(DWORD)lstrlen(line);
+        HANDLE report=CreateFile("C:\\WDMQA\\INFO.TXT",GENERIC_WRITE,FILE_SHARE_READ,
+                                 NULL,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
+        if (report!=INVALID_HANDLE_VALUE) {
+            BOOL saved=WriteFile(report,line,length,&written,NULL) && written==length;
+            CloseHandle(report);
+            if (saved) PostMessage(window,WM_CLOSE,0,0);
         }
-        GetWindowRect(targetBox,&box);
-        comboHeight=box.bottom-box.top;
-        if (comboHeight<bodyHeight || comboHeight>bodyHeight*3) comboHeight=bodyHeight+8;
-        top+=comboHeight;
-    } else if (!draw && targetBox) ShowWindow(targetBox,SW_HIDE);
+    }
+#endif
+#if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
+    if (!draw) {
+        BOOL choose=page==PAGE_TARGET && !completed;
+        top=placeLevels(wdmRadio,setupWdm,WK_WDM_CHOICES,&levels.wdm,
+                        levelPolicy->wdmDefault,levelPolicy->wdmStates,approximateChoice(),
+                        left,top,right-left,choose);
+        top=placeLevels(ndisRadio,setupNdis,WK_NDIS_CHOICES,&levels.ndis,
+                        levelPolicy->ndisDefault,levelPolicy->ndisStates,FALSE,
+                        left,top,right-left,choose);
+    } else if (page==PAGE_TARGET && !completed) {
+        top+=(bodyHeight+3)*(WK_WDM_CHOICES+WK_NDIS_CHOICES);
+        if (!ndisChoice())
+            top=paragraph(dc,left,top+2,right,
+#ifdef WK_NDIS
+                          "Tick the optional NDIS layer on the previous page only if your newer network adapter driver needs it.",
+#else
+                          "This Setup build has no NDIS layer.",
+#endif
+                          RGB(0,0,0),draw);
+    }
+#endif
 #ifdef WK_NDIS
     if (ndisBox && page==PAGE_NDIS && !completed) {
         if (!draw) {
@@ -303,31 +379,39 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
 #ifndef WK_INFO
 #ifndef WK_REMOVE
         {
-            int i;
-            targetBox=CreateWindow("COMBOBOX","",WS_CHILD|WS_TABSTOP|WS_VSCROLL|CBS_DROPDOWNLIST,
-                                   98,89,210,112,w,(HMENU)BOX_TARGET,app,NULL);
-            if (!targetBox) return -1;
-            for (i=0;i<WK_TARGET_COUNT;++i)
-                SendMessage(targetBox,CB_ADDSTRING,0,(LPARAM)(LPCSTR)WkTargets[i].label);
-            SendMessage(targetBox,CB_SETCURSEL,WK_INDEX_600,0);
+#ifdef _WIN32
+            unsigned i;
+            for (i=0;i<WK_WDM_CHOICES;++i) {
+                wdmRadio[i]=CreateWindow("BUTTON",setupWdm[i].label,WS_CHILD|WS_TABSTOP|BS_RADIOBUTTON|(i==0 ? WS_GROUP : 0),
+                                         0,0,0,0,w,(HMENU)(BOX_WDM+i),app,NULL);
+                if (!wdmRadio[i]) return -1;
+            }
+            for (i=0;i<WK_NDIS_CHOICES;++i) {
+                ndisRadio[i]=CreateWindow("BUTTON",setupNdis[i].label,WS_CHILD|WS_TABSTOP|BS_RADIOBUTTON|(i==0 ? WS_GROUP : 0),
+                                          0,0,0,0,w,(HMENU)(BOX_NDIS_LEVEL+i),app,NULL);
+                if (!ndisRadio[i]) return -1;
+            }
 #ifdef WK_NDIS
             ndisBox=CreateWindow("BUTTON","NDIS layer (optional)",
-                                 WS_CHILD|WS_TABSTOP|BS_AUTOCHECKBOX,
+                                 WS_CHILD|WS_TABSTOP|WS_GROUP|BS_AUTOCHECKBOX,
                                  98,89,210,17,w,(HMENU)BOX_NDIS,app,NULL);
             if (!ndisBox) return -1;
+            SendMessage(ndisBox,BM_SETCHECK,levels.network,0);
 #endif
 #ifdef _WIN32
-            /* Draft label, off by default; after the NDIS box, as the page shows them. */
+            /* Off by default; after the NDIS box, as the page shows them. */
             approximateBox=CreateWindow("BUTTON","Report WDM 1.20 (approximate)",
-                WS_CHILD|WS_TABSTOP|BS_AUTOCHECKBOX,
+                WS_CHILD|WS_TABSTOP|WS_GROUP|BS_AUTOCHECKBOX,
                 98,89,210,17,w,(HMENU)BOX_APPROXIMATE,app,NULL);
             if (!approximateBox) return -1;
+            SendMessage(approximateBox,BM_SETCHECK,levels.approximate,0);
 #endif
 #ifdef WK_WPA
             wpaBox=CreateWindow("BUTTON","WPA and WPA2 for Wi-Fi (optional)",
                                 WS_CHILD|WS_TABSTOP|BS_AUTOCHECKBOX,
                                 98,89,210,17,w,(HMENU)BOX_WPA,app,NULL);
             if (!wpaBox) return -1;
+#endif
 #endif
         }
         backButton=CreateWindow("BUTTON","< &Back",WS_CHILD|WS_VISIBLE|WS_TABSTOP,
@@ -340,8 +424,10 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
             "&Refresh",
 #elif defined(WK_REMOVE)
             "&Remove",
-#else
+#elif defined(_WIN32)
             "&Next >",
+#else
+            "&Install",
 #endif
             WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON,196,r.bottom-32,82,23,w,(HMENU)BTN_MAIN,app,NULL);
         cancelButton=CreateWindow("BUTTON",
@@ -359,21 +445,21 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
     case WM_PAINT: paint(w); return 0;
     case WM_COMMAND:
         switch (LOWORD(wp)) {
-        case BOX_TARGET:
-            {
-#ifdef _WIN32
-                UINT notice=HIWORD(wp);
-#else
-                UINT notice=HIWORD(lp);
-#endif
-                /* CBN_DROPDOWN is available on Windows 3.0, which lacks
-                 * both CB_GETDROPPEDSTATE and the CBN_CLOSEUP notification. */
-                if (notice==CBN_DROPDOWN)
-                    selectionAtOpen=(int)SendMessage(targetBox,CB_GETCURSEL,0,0);
-                else if (notice==CBN_CLOSEUP || notice==CBN_KILLFOCUS)
-                    selectionAtOpen=CB_ERR;
-            }
+#if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
+        case BOX_WDM: case BOX_WDM+1: case BOX_WDM+2: case BOX_WDM+3:
+            levels.wdm=setupWdm[LOWORD(wp)-BOX_WDM].value;
+            refresh(w);
             return 0;
+        case BOX_NDIS_LEVEL: case BOX_NDIS_LEVEL+1:
+            levels.ndis=setupNdis[LOWORD(wp)-BOX_NDIS_LEVEL].value;
+            refresh(w);
+            return 0;
+#ifdef _WIN32
+        case BOX_APPROXIMATE:
+            if (!approximateChoice() && levels.wdm==0x120) levels.wdm=0;
+            return 0;
+#endif
+#endif
 #ifdef WK_WPA
         case BOX_NDIS:
             /* The supplicant is offered only with NDIS: an unticked NDIS
@@ -417,8 +503,13 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
                 refresh(w);
             }
 #else
+#ifdef _WIN32
             if (page<PAGE_TARGET) ++page;
-            else if (WkInstall(w,(unsigned)SendMessage(targetBox,CB_GETCURSEL,0,0),ndisChoice(),wpaChoice(),approximateChoice())) { completed=TRUE; BringWindowToTop(w); SetActiveWindow(w); SetFocus(nextButton); }
+            else if (installChoices(w))
+#else
+            if (WkInstall(w,WK_INDEX_100,ndisChoice(),wpaChoice(),FALSE,0,0,FALSE))
+#endif
+             { completed=TRUE; BringWindowToTop(w); SetActiveWindow(w); SetFocus(nextButton); }
             update(w);
 #endif
 #endif
@@ -487,15 +578,22 @@ static int run(HINSTANCE instance, HINSTANCE previous, int show)
         (GetSystemMetrics(SM_CYSCREEN)-(r.bottom-r.top))/2,
         r.right-r.left,r.bottom-r.top,NULL,NULL,app,NULL);
     if (!w) return 1;
+#if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
+    if (levels.silent) {
+        int result=installChoices(w) ? 0 : 1;
+        DestroyWindow(w);
+        DeleteObject(heading);
+        return result;
+    }
+#endif
     ShowWindow(w,show); UpdateWindow(w);
     while (GetMessage(&msg,NULL,0,0)>0) {
-        if (handleTargetKey(&msg)) continue;
         if (msg.message==WM_KEYDOWN && msg.wParam==VK_ESCAPE) {
             PostMessage(w,WM_CLOSE,0,0); continue;
         }
         if (msg.message==WM_KEYDOWN && msg.wParam==VK_RETURN) {
             HWND focus=GetFocus();
-            PostMessage(w,WM_COMMAND,focus && focus!=targetBox ? GetDlgCtrlID(focus) : BTN_MAIN,0); continue;
+            PostMessage(w,WM_COMMAND,focus ? GetDlgCtrlID(focus) : BTN_MAIN,0); continue;
         }
         if (!IsDialogMessage(w,&msg)) { TranslateMessage(&msg); DispatchMessage(&msg); }
     }
@@ -514,6 +612,12 @@ int PASCAL WinMain(HINSTANCE h,HINSTANCE prev,LPSTR cmd,int show)
     if (result>=0) return result;
 #elif defined(WK_INFO) && defined(_WIN32)
     if (cmd && *cmd) return (int)WkVendorCommand(cmd);
+#elif defined(_WIN32) && !defined(WK_INFO)
+    levelPolicy=detectLevelPolicy();
+    if (cmd && !WkSetupParse(cmd,&levels,SETUP_NDIS,levelPolicy)) {
+        if (!levels.silent) MessageBox(NULL,"Invalid or unavailable reported level or Setup switch.",KIT_TITLE,MB_OK|MB_ICONEXCLAMATION);
+        return 2;
+    }
 #else
     (void)cmd;
 #endif

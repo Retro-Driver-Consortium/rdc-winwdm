@@ -82,7 +82,7 @@ VOID KeClearEvent(PKEVENT event) { KeResetEvent(event); }
 
 VOID KeInitializeMutex(PKMUTEX mutex, ULONG level)
 {
-    (void)level;
+    mutex->Level = level;
     mutex->Magic = K_MAGIC_MUTEX;
     mutex->Type = SynchronizationEvent;
     mutex->State = 1;

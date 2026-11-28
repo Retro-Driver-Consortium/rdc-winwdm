@@ -48,6 +48,7 @@ KT *K_LastSystemThread(void);
 
 /* Knobs: each counts calls from now and fails the Nth (1-based), once; 0 is off. */
 extern int K_FailAllocAt, K_FailCreateDeviceAt, K_FailAttach, K_FailWorkItemAt, K_FailLockAt, K_FailRegisterInterfaceAt;
+extern int K_RejectLevelZeroMutex;     /* NT 3.1's zero floor with no mutex held */
 extern int K_FailThread;                /* 1: no thread made; 2: a thread made and the call fails (WINWDM.386's) */
 extern int K_MapAtPageStart;            /* MmMapLockedPages answers as before NT 4.0 SP4 */
 extern int K_FailExtensionAlloc;

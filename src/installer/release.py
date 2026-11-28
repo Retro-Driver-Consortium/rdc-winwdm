@@ -22,9 +22,10 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("destination", type=Path, nargs="?", help="optional ZIP output")
 args = parser.parse_args()
 outputs = [Path(name) for name in ("winwdm.lib", "winwdm-vmm.lib", "KITCHK.EXE")]
-for platform, driver in (("WIN3", "WINWDM.386"), ("NT3", "WINWDM.SYS")):
-    outputs += [Path(platform) / name for name in ("SETUP.EXE", "INFO.EXE", "UNINST.EXE", driver)]
-    outputs += [Path(platform) / (stem + Path(driver).suffix) for stem in ("W100","W105","W110","W120","W130")]
+wizards = ("SETUP.EXE", "INFO.EXE", "UNINST.EXE")
+targets = ("W100", "W105", "W110", "W120")
+outputs += [Path("NT3") / name for name in wizards]
+outputs += [Path("NT3") / (stem + ".SYS") for stem in targets]
 # The NT 3.x wizard's optional NDIS component copies these from its own folder
 # (design record 0031, section 3.5); desktop.nsi carries its own inside it.
 outputs += [Path("NT3") / name for name in ("WKNDIS.SYS", "WKNDIS3.SYS", "WKNDIS31.SYS", "OEMSETUP.INF")]
@@ -55,6 +56,21 @@ def built_file(relative):
 missing = [str(built_file(relative)) for relative in outputs if not built_file(relative).is_file()]
 if missing:
     raise SystemExit("release.py: not built: " + ", ".join(missing))
+
+# A previous staging run may have put the old edition in bin/. Remove
+# only the files that release.py used to stage there.
+retired = project / "bin" / "WIN3"
+if retired.is_symlink() or retired.exists():
+    if retired.resolve() != retired or not retired.is_dir():
+        raise SystemExit("release.py: remove the old WIN3 staging path: " + str(retired))
+    old_targets = ("WINWDM", "W100", "W105", "W110", "W120", "W130")
+    old_names = set(wizards) | {stem + ".386" for stem in old_targets}
+    old_files = list(retired.iterdir())
+    if any(path.name not in old_names or not path.is_file() for path in old_files):
+        raise SystemExit("release.py: unexpected files in the old WIN3 staging folder: " + str(retired))
+    for path in old_files:
+        path.unlink()
+    retired.rmdir()
 
 for relative in outputs:
     target = project / "bin" / relative

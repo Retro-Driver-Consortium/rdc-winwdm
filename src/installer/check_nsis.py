@@ -107,7 +107,8 @@ def prepare(scratch, build):
             text = PATH.sub(lambda m: '"' + m.group(1).replace("/", "\\") + '"', text)
         with open(os.path.join(installer, script), "wb") as f:
             f.write(text.encode("latin-1"))
-    shutil.copyfile(os.path.join(HERE, "winmm95.nsh"), os.path.join(installer, "winmm95.nsh"))
+    for header in ("winmm95.nsh", "setup_levels.nsh", "setup_level_data.nsh"):
+        shutil.copyfile(os.path.join(HERE, header), os.path.join(installer, header))
     link(build, os.path.join(scratch, "build"))
     link(os.path.join(SRC, "resources"), os.path.join(scratch, "resources"))
     link(os.path.join(SRC, "ndis"), os.path.join(scratch, "ndis"))
@@ -213,6 +214,7 @@ def approximate_option(log, header):
     found = 0
     writes = 0
     ini_writes = 0
+    base_writes = 0
     vxd_writes = 0
     for line in log.splitlines():
         if line.startswith("Section:"):
@@ -222,15 +224,21 @@ def approximate_option(log, header):
         elif line.startswith("SectionEnd"):
             section = None
         if line.startswith("WriteRegDWORD:") and "WdmApproximate" in line:
-            writes += 1
-            if not section or '"%s"' % APPROXIMATE not in section:
-                faults.append("WdmApproximate written outside its option section")
-            if "Uninstall\\WdmKit\\WdmApproximate=1" not in line:
-                faults.append("WdmApproximate is not 1 in the kit settings key")
+            if section and '"%s"' % APPROXIMATE in section:
+                writes += 1
+                if "Uninstall\\WdmKit\\WdmApproximate=1" not in line:
+                    faults.append("supplement WdmApproximate is not 1 in the kit settings key")
+            elif section and '"-WINWDM base"' in section:
+                base_writes += 1
+                if "Services\\WDMHOST\\WdmApproximate=1" not in line and \
+                        "Uninstall\\WdmKit\\WdmApproximate=1" not in line:
+                    faults.append("unexpected base WdmApproximate write")
+            else:
+                faults.append("WdmApproximate written outside its install section")
         if line.startswith("WriteINIStr:") and "WdmApproximate" in line:
             ini_writes += 1
-            if not section or '"%s"' % APPROXIMATE not in section:
-                faults.append("the Windows 95 INI write is outside its option section")
+            if not section or '"-WINWDM base"' not in section:
+                faults.append("the Windows 95 INI write is outside the base section")
             if "SYSTEM.INI" not in line or "WINWDM" not in line or "WdmApproximate" not in line:
                 faults.append("the Windows 95 INI write is not SYSTEM.INI's [WINWDM]")
         # The supplement's static VxD (design record 0039, section 5, step 6):
@@ -245,6 +253,8 @@ def approximate_option(log, header):
         faults.append("compiled installer needs one approximate WDM section")
     if writes != 1:
         faults.append("compiled installer needs one WdmApproximate write")
+    if base_writes != 2:
+        faults.append("compiled installer needs the NT host opt-in and Windows 95 ownership record")
     if ini_writes != 1:
         faults.append("compiled installer needs one WdmApproximate INI write")
     if vxd_writes != 1:
@@ -255,6 +265,62 @@ def approximate_option(log, header):
     elif flags[APPROXIMATE] & SF_SELECTED:
         faults.append("approximate WDM section is selected by default")
     return faults
+
+
+def maximum_level_options(log, with_ndis):
+    """Check the destinations and values emitted for the legacy ceilings."""
+    host = r"HKLM\System\CurrentControlSet\Services\WDMHOST"
+    arp = r"HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit"
+    ini = r"$WINDIR\SYSTEM.INI"
+    base = 'Section: "-WINWDM base"'
+    ndis = 'Section: "NDIS layer (optional)" ->(SecNdis)'
+    uninstall = 'Section: "Uninstall"'
+    cleanup = 'Function: "NdisCleanup"'
+    expected = {
+        base: [
+            f"WriteRegDWORD: {host}\\WdmMaxLevel=$WdmValue",
+            f"WriteINIStr: [WINWDM] WdmMaxLevel=$Target in {ini}",
+            f"WriteRegDWORD: {arp}\\WdmMaxLevelWritten=1",
+            f"DeleteINIStr: [WINWDM] WdmMaxLevel in {ini}",
+        ],
+        uninstall: [
+            f"ReadRegStr $9 {arp}\\HostService",
+            'ExecWait: ""$INSTDIR\\HOST\\HOSTCTL.EXE" host unregister" (->$0)',
+            f"ReadRegDWORD $0 {arp}\\WdmMaxLevelWritten",
+            f"DeleteINIStr: [WINWDM] WdmMaxLevel in {ini}",
+            f"ReadRegDWORD $0 {arp}\\NdisMaxLevelWritten",
+            f"DeleteINIStr: [WINWDM] NdisMaxLevel in {ini}",
+        ],
+    }
+    if with_ndis:
+        expected[ndis] = [
+            f"WriteRegDWORD: {host}\\NdisMaxLevel=$NdisValue",
+            f"WriteINIStr: [WINWDM] NdisMaxLevel=$NdisLevel in {ini}",
+            f"WriteRegDWORD: {arp}\\NdisMaxLevelWritten=1",
+        ]
+        expected[cleanup] = [
+            f"DeleteRegValue: {host}\\NdisMaxLevel",
+            f"DeleteINIStr: [WINWDM] NdisMaxLevel in {ini}",
+            f"DeleteRegValue: {arp}\\NdisMaxLevelWritten",
+        ]
+    actual = {}
+    context = ""
+    for line in log.splitlines():
+        if line.startswith(("Section:", "Function:")):
+            context = line
+        elif line.startswith(("SectionEnd", "FunctionEnd")):
+            context = ""
+        elif line.startswith(("WriteReg", "WriteINI", "DeleteReg", "DeleteINI", "ReadRegDWORD")) \
+                and ("WdmMaxLevel" in line or "NdisMaxLevel" in line):
+            actual.setdefault(context, []).append(line)
+        elif context == uninstall and (
+                line.startswith("ReadRegStr ") and line.endswith("\\HostService")
+                or line.startswith("ExecWait:") and "host unregister" in line):
+            # Removing the owned service removes both NT registry settings.
+            actual.setdefault(context, []).append(line)
+    return [f"compiled maximum-level operations differ in {section or 'global code'}"
+            for section in sorted(expected.keys() | actual.keys())
+            if expected.get(section) != actual.get(section)]
 
 
 def approximate_source(text):
@@ -268,20 +334,34 @@ def approximate_source(text):
                         text, re.M | re.S)
     if not section:
         faults.append("no approximate WDM section in the source")
+    base = re.search(r'^Section "-WINWDM base"$(.*?)^SectionEnd$', text, re.M | re.S)
+    ini = r'WriteINIStr .*SYSTEM\.INI.*"WINWDM" "WdmApproximate" "1"'
+    if not base or len(re.findall(ini, base.group(1))) != 1 or len(re.findall(ini, text)) != 1:
+        faults.append("the Windows 95 INI write is not in the base section, once")
     else:
-        body = section.group(1)
-        write = 'WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"'
-        if body.count(write) != 1 or text.count(write) != 1:
-            faults.append("the Windows 95 INI write is not in the option section, once")
-        else:
-            # The write inside the Windows 95 block: its If before it with
-            # no EndIf between, and the block's EndIf after it.
-            at = body.find(write)
-            guard = body.rfind('${If} ${IsWin95}', 0, at)
-            between = body[guard:at] if guard >= 0 else ''
-            if guard < 0 or '${EndIf}' in between or '${Else}' in between or '${ElseIf}' in between \
-                    or '${EndIf}' not in body[at:]:
-                faults.append("the Windows 95 INI write is not guarded by the Windows 95 test")
+        body = base.group(1)
+        before = body[:re.search(ini, body).start()]
+        guards = []
+        for line in before.splitlines():
+            match = re.match(r"\s*\$\{(If|IfNot|EndIf|Else|ElseIf|ElseIfNot|AndIf|AndIfNot|OrIf|OrIfNot)\}\s*(.*)", line)
+            if not match:
+                continue
+            command, condition = match.groups()
+            if command in ("If", "IfNot"):
+                guards.append({condition} if command == "If" else set())
+            elif command == "EndIf":
+                guards.pop()
+            elif command in ("Else", "ElseIf", "ElseIfNot", "OrIf", "OrIfNot"):
+                guards[-1].clear()
+                if command == "ElseIf":
+                    guards[-1].add(condition)
+            elif command == "AndIf":
+                guards[-1].add(condition)
+        active = set().union(*guards)
+        if "$Approximate == 1" not in active:
+            faults.append("the Windows 95 INI write is not guarded by the opt-in")
+        if "${IsWin95}" not in active:
+            faults.append("the approximate WDM INI write is not guarded by IsWin95")
     uninstaller = re.search(r'^Section "Uninstall"$(.*?)^SectionEnd$', text, re.M | re.S)
     if not uninstaller:
         faults.append("no Uninstall section in the source")
@@ -317,8 +397,8 @@ def supplement_source(text, section, uninstaller):
     """The supplement on Windows 98 and Me (design record 0039, section 5,
     step 6; record 0042, section 4.7): placed only by the option's section,
     inside its Windows 98 and Me block, the kit's record of it written before
-    any of its files; taken back by the uninstaller only under that record,
-    before the kit's key goes."""
+    any of its files; taken back by setup's failure cleanup only if placed,
+    and by the uninstaller only under that record, before the kit's key goes."""
     faults = []
     write = 'WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"'
     mark = 'WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 1'
@@ -326,10 +406,10 @@ def supplement_source(text, section, uninstaller):
         faults.append("the supplement's VxD key is not written in the option section, once")
         return faults
     at = section.find(write)
-    guard = section.rfind('${ElseIf} ${IsWin98}', 0, at)
+    guard = section.rfind('${If} ${IsWin98}', 0, at)
     between = section[guard:at] if guard >= 0 else ''
     if guard < 0 or '${OrIf} ${IsWinME}' not in between or '${EndIf}' in between or \
-            '${Else}' in between.replace('${ElseIf} ${IsWin98}', '') or '${EndIf}' not in section[at:]:
+            '${Else}' in between.replace('${If} ${IsWin98}', '') or '${EndIf}' not in section[at:]:
         faults.append("the supplement is not placed in the Windows 98 and Me block")
     first_file = section.find('File "../build/WKW120.VXD"')
     if section.count(mark) != 1 or first_file < 0 or not (guard < section.find(mark) < first_file):
@@ -337,6 +417,18 @@ def supplement_source(text, section, uninstaller):
     probe = 'File "../build/W120/WKW1209.SYS"'
     if section.count(probe) != 1 or not (first_file < section.find(probe) < at):
         faults.append("the staged AVStream probe must be inside the optional 98-family block")
+    cleanup = re.search(r'^Function Wdm120Cleanup$(.*?)^FunctionEnd$', text, re.M | re.S)
+    lines = [l.strip() for l in cleanup.group(1).splitlines()
+             if l.strip() and not l.strip().startswith(";")] if cleanup else []
+    arm = 'w120_clean_9x:'
+    record = 'w120_clean_record:'
+    block = lines[lines.index(arm) + 1:lines.index(record)] if arm in lines and record in lines else []
+    deletes = {r'Delete "$SYSDIR\WKW120\%s"' % name
+               for name in ("WKW120.VXD", "WKW120.SYS", "WKW1209.SYS", "WKD*.SYS")}
+    finish = [r'RMDir "$SYSDIR\WKW120"', r'IfFileExists "$SYSDIR\WKW120\*.*" w120_clean_kept']
+    if (block[:1] != ['StrCmp $Wdm120Placed "1" 0 w120_clean_done'] or
+            not deletes.issubset(block[1:-2]) or block[-2:] != finish):
+        faults.append("setup's cleanup does not take back the files and folder of the placed 98-family supplement")
     lines = [l.strip() for l in uninstaller.split("\n") if l.strip() and not l.strip().startswith(";")]
     remove = 'DeleteRegValue HKLM "${W120VXD}" "StaticVxD"'
     ok = False
@@ -377,8 +469,10 @@ def supplement2000_source(text):
         return ["no option section or no Uninstall section in the source"]
     body = section.group(1)
     block_at = body.find('${ElseIf} ${IsWin2000}')
-    mark = body.find('WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2')
-    files = [body.find('"../build/W120/%s"' % n, max(block_at, 0)) for n in ("WKW120.SYS", "WKW120L.SYS", "WKW120U.SYS", "WKW120A.SYS")]
+    record = 'WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2'
+    mark = body.find(record)
+    stub_names = ("WKW120.SYS", "WKW120L.SYS", "WKW120U.SYS", "WKW120A.SYS")
+    files = [body.find('"../build/W120/%s"' % name, max(block_at, 0)) for name in stub_names]
     if block_at < 0 or not (block_at < mark) or min(files) < 0 or not all(mark < f for f in files):
         faults.append("the kit's record of the 2000 supplement is not written in its block before its files")
     # Setup holds the kit's mark for the stubs (HOSTCTL wdm120 mark, exit 0
@@ -389,7 +483,7 @@ def supplement2000_source(text):
     take = "ExecWait '\"$INSTDIR\\HOST\\HOSTCTL.EXE\" wdm120 mark' $0"
     setup = [l.strip() for l in body.split("\n") if l.strip() and not l.strip().startswith(";")]
     held = False
-    if take in setup and 'WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2' in setup:
+    if take in setup and record in setup:
         i = setup.index(take)
         m_err = re.fullmatch(r'IfErrors (\w+)', setup[i + 1]) if i + 2 < len(setup) else None
         m_ok = re.fullmatch(r'StrCmp \$0 0 (\w+)', setup[i + 2]) if i + 2 < len(setup) else None
@@ -399,13 +493,15 @@ def supplement2000_source(text):
             ok_at = setup.index(m_ok.group(1) + ':')
             held = ('Return' in stop and unmark not in stop and block_at < body.find(take) and
                     setup[ok_at + 1:ok_at + 2] == ['StrCpy $Wdm120Held "1"'] and
-                    ok_at < setup.index('WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 2'))
+                    ok_at < setup.index(record))
     if not held:
         faults.append("setup does not hold the kit's mark before it places the 2000 stubs")
-    look = '${If} ${FileExists} "$SYSDIR\\drivers\\WKW120.SYS"'
-    looks = [k for k, l in enumerate(setup) if l == look]
-    if not looks or 'w2k_marked:' not in setup or looks[0] < setup.index('w2k_marked:'):
-        faults.append("setup looks for the 2000 stubs before it holds the kit's mark")
+    looks = ['${%s} ${FileExists} "$SYSDIR\\drivers\\%s"' % (condition, name)
+             for condition, name in zip(('If', 'OrIf', 'OrIf', 'OrIf'), stub_names)]
+    if ('w2k_marked:' not in setup or record not in setup or
+            not all(look in setup and setup.index('w2k_marked:') < setup.index(look) < setup.index(record)
+                    for look in looks)):
+        faults.append("setup does not check all 2000 stubs under the kit's mark before its record")
     adopt = [k for k, l in enumerate(setup) if l.startswith('MessageBox') and 'wdm120 adopt SERVICE' in l]
     saved = [k for k, l in enumerate(setup) if l == 'WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1']
     gone = [k for k, l in enumerate(setup) if l == unmark]
@@ -484,7 +580,7 @@ def supplement2000_source(text):
     firsts = [x for x in firsts if x >= 0]
     if at < 0 or (firsts and at > min(firsts)):
         faults.append("the uninstaller removes something before its scan for an adopted driver")
-    for name in ("WKW120.SYS", "WKW120L.SYS", "WKW120U.SYS", "WKW120A.SYS"):
+    for count, name in enumerate(stub_names, 1):
         delete = body.find('Delete "$SYSDIR\\drivers\\%s"' % name)
         if delete < 0 or at < 0 or at > delete:
             faults.append("the uninstaller deletes %s before its scan" % name)
@@ -511,9 +607,7 @@ def supplement2000_source(text):
         if not m or not any(x == 'Abort' or x.startswith('Abort ') for x in block) or \
                 body.find('DeleteRegKey HKLM "${ARP}"') < kept:
             faults.append("the uninstaller does not keep the kit when %s cannot be deleted" % name)
-        # Each delete behind its own count: the file the kit moved first,
-        # second or third, deleted only when the count reaches it.
-        count = {"WKW120.SYS": 1, "WKW120L.SYS": 2, "WKW120U.SYS": 3, "WKW120A.SYS": 4}[name]
+        # The kit deletes a file only if the recorded count reaches it.
         guard = before.rstrip().split("\n")[-1].strip()
         if guard != 'IntCmp $Wdm120Count %d 0 +2 0' % count:
             faults.append("the uninstaller deletes %s outside its count" % name)
@@ -622,16 +716,25 @@ def check(makensis, build, scratch):
         # "N/M bytes"; either way the uncompressed size is the last number,
         # which a stored file's line names once.
         files = [(src, oname, int(compressed), int(usize or compressed))
-                 for src, oname, compressed, usize in FILE_LINE.findall(log)]
+                 for src, oname, compressed, usize in FILE_LINE.findall(log)
+                 if (not oname.startswith("$PLUGINSDIR\\")
+                     or os.path.basename(src).lower() == "wpadet.exe")]
+        if label == "wpa" and not any(os.path.basename(src).lower() == "wpadet.exe"
+                                      for src, _, _, _ in files):
+            print("  FAIL WPADET.EXE is missing from the combined installer")
+            faults += 1
         if not files:
             print("  the compiler packed no File: the script names none")
             faults += 1
             continue
         data = blocks(saved)
         # The approximate WDM section is the desktop installer's alone.
-        for fault in (approximate_option(log, data[0] if data else b"") if script == "desktop.nsi" else []):
-            print("  FAIL " + fault)
-            faults += 1
+        if script == "desktop.nsi":
+            options = approximate_option(log, data[0] if data else b"")
+            options += maximum_level_options(log, "-DWITH_NDIS" in defines)
+            for fault in options:
+                print("  FAIL " + fault)
+                faults += 1
         # The first File line's block: the first one that holds its built file.
         start = None
         first_name, first_size = os.path.basename(files[0][0]).lower(), int(files[0][3])
@@ -712,8 +815,8 @@ def dummy_inputs(build):
     for script in ("desktop.nsi", "wpasetup.nsi"):
         text = open(os.path.join(HERE, script), encoding="ascii").read()
         names.update(re.findall(r'"\.\./build/([^"$]+)"', text))
-    for folder, ext in (("NT3", "SYS"), ("WIN3", "386")):
-        names.update(folder + "/" + stem + "." + ext
+    for prefix, ext in (("NT3/", "SYS"), ("", "386")):
+        names.update(prefix + stem + "." + ext
                      for stem in ("WINWDM", "W100", "W105", "W110", "W120", "W130"))
     # A wildcard File line packs every detector image of WKW120.VXD (design
     # record 0041, section 6): one stand-in per name of the VxD's list.
@@ -733,10 +836,10 @@ def dummy_inputs(build):
     if "N51/detect/WKD*.SYS" in patterns:
         sys.path.insert(0, HERE)
         try:
-            from wkn51list import EXPORTS, GATES
+            from wkn51list import DETECTORS
         finally:
             sys.path.pop(0)
-        names.update("N51/detect/WKD%05d.SYS" % n for n in range(1, len(EXPORTS) + len(GATES) + 1))
+        names.update("N51/detect/WKD%05d.SYS" % n for n in range(1, len(DETECTORS) + 1))
         patterns.discard("N51/detect/WKD*.SYS")
     if patterns:
         fail("no stand-ins for %s" % ", ".join(sorted(patterns)))

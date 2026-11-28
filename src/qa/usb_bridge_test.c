@@ -39,7 +39,30 @@ WH_DRIVER *WhDrivers = &driver;
 static DRIVER_OBJECT hostDriver, busDriver;
 PDRIVER_OBJECT WhHostDriver = &hostDriver, WhBusDriver = &busDriver;
 
-BOOLEAN WhUsbTestStart(const WINUSB_DEV_IF *bridge);
+static WINUSB_DEV_EXT providerExtension = {.Magic = WINUSB_DEV_EXT_MAGIC};
+static DEVICE_OBJECT providerDevice = {.DeviceExtension = &providerExtension};
+static FILE_OBJECT providerFile;
+
+void WhUsbRefreshMatches(void);
+
+NTSTATUS IoGetDeviceObjectPointer(PUNICODE_STRING name, ACCESS_MASK access,
+                                  PFILE_OBJECT *file, PDEVICE_OBJECT *device)
+{
+    static const WCHAR providerName[] = L"\\Device\\WinUsbDev";
+    assert(name->Length == sizeof(providerName) - sizeof(WCHAR));
+    assert(!memcmp(name->Buffer, providerName, name->Length) && access == FILE_READ_DATA);
+    if (!providerExtension.If) return STATUS_OBJECT_NAME_NOT_FOUND;
+    *file = &providerFile;
+    *device = &providerDevice;
+    return ObReferenceObjectByPointer(*file, 0, NULL, KernelMode);
+}
+
+static BOOLEAN startBridge(const WINUSB_DEV_IF *table)
+{
+    providerExtension.If = table;
+    WhUsbBridgeInit();
+    return NT_SUCCESS(WhUsbBridgeStart());
+}
 
 ULONG WhWcsLen(PCWSTR text)
 {
@@ -858,7 +881,7 @@ static VOID configurationRollback(void)
 
 static VOID arrivalRundown(void)
 {
-    unsigned i;
+    unsigned i, references = AvsReferences;
     PDEVICE_OBJECT retiredDevice;
     arrivalMode = 1;
     client->Arrival(client->Context, &arrivalInfo);
@@ -890,7 +913,7 @@ static VOID arrivalRundown(void)
         assert(!arrivingPdo && retiredDevice->Deleted);
         if (i % 10 == 9) {
             K_FreeDevices();
-            assert(!AvsReferences && !K_PoolLive() && !K_Violations);
+            assert(AvsReferences == references && !K_PoolLive() && !K_Violations);
             K_Shutdown();
             K_Init();
         }
@@ -1199,12 +1222,12 @@ static void negotiation(void)
         case 6: table.QueryFunctionBus = NULL; break;
         case 7: table.SubmitIso = NULL; break;
         }
-        assert(WhUsbTestStart(&table) == legacy && WhUsbIso == iso && !functionClient && !functionsAttempts);
+        assert(startBridge(&table) == legacy && WhUsbIso == iso && !functionClient && !functionsAttempts);
         WhUsbBridgeStop(FALSE);
     }
     table = version5();
     registerFailure = UC_ERR_BUSY;
-    assert(WhUsbTestStart(&table) && WhUsbIso && !functionClient && functionsAttempts == 1);
+    assert(startBridge(&table) && WhUsbIso && !functionClient && functionsAttempts == 1);
     WhUsbBridgeStop(FALSE);
     registerFailure = 0;
 }
@@ -1593,7 +1616,7 @@ static void functionPaths(void)
     KIRQL irql;
     unsigned runs = pnpRuns;
     driver.HardwareIds = wholeOnly;
-    assert(WhUsbTestStart(&table) && WhUsbIso && functionClient);
+    assert(startBridge(&table) && WhUsbIso && functionClient);
     assert(!functionClient->Interest(NULL, &video.Device, &video.Iad));
     driver.HardwareIds = videoIds;
     filterOnly = TRUE;
@@ -2066,12 +2089,16 @@ int main(void)
     ULONG port;
     URB frame = {0};
     K_Init();
-    assert(WhUsbTestStart(&bridge) && WhUsbIso);
+    K_RejectLevelZeroMutex = 1;
+    WhUsbBridgeInit();
+    assert(WhUsbBridgeStart() == STATUS_OBJECT_NAME_NOT_FOUND && !AvsReferences);
+    providerExtension.If = &bridge;
+    assert(WhUsbBridgeStart() == STATUS_SUCCESS && WhUsbIso && AvsReferences == 1);
     usb.Id = 8;
     usb.Pdo = &pdo;
     pdo.Usb = &usb;
     pdo.Self = K_NewPdo(NULL);
-    KeInitializeMutex(&usb.Control, 0);
+    KeInitializeEvent(&usb.Control, SynchronizationEvent, TRUE);
     KeInitializeSpinLock(&usb.PipeLock);
     busInterface();
     pipe = configure();
@@ -2111,7 +2138,8 @@ int main(void)
     negotiation();
     functionPaths();
     compositePaths();
-    assert(!K_PoolLive() && !K_Violations && !K_SpinLocksHeld() && linksCreated == linkDeletes);
+    assert(!AvsReferences && !K_PoolLive() && !K_Violations &&
+           !K_SpinLocksHeld() && linksCreated == linkDeletes);
     K_FreeDevices();
     K_Shutdown();
     puts("usb_bridge_test: legacy and function routing, composite USB, selection, iso, bus queries and recovery passed");

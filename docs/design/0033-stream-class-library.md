@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `de9b72f` left it; its readings (section 8) and open points (section 10) kept open. Section 3.11 and the sentences of sections 3.2, 3.3, 3.5, 3.6 and 8 that describe the device's completion thread, the teardown mutex and the admission of requests were written after that review, from the image as built, and so were the sentences of sections 3.2, 3.3, 3.6, 3.11, 8 and 10 that put right the admission of a create, the device power requests (their order, their rundown at removal, their passing down) and the close of a refused stream; they are agreed once an independent review agrees them. A later change is agreed once an independent review agrees it. Its questions, 320 to 329 and 348 of `docs/roadmap.md`, are taken by the recommended option under the maintainers' standing instruction and recorded as delegated (section 9), not as the maintainers' picks.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `de9b72f` left it; its readings (section 8) and open points (section 10) kept open. Section 3.11 and the sentences of sections 3.2, 3.3, 3.5, 3.6 and 8 that describe the device's completion thread, the teardown mutex and the admission of requests were written after that review, from the image as built, and so were the sentences of sections 3.2, 3.3, 3.6, 3.11, 8 and 10 that put right the admission of a create, the device power requests (their order, their rundown at removal, their passing down) and the close of a refused stream; these amendments are agreed under the maintainers' decision on proposed design records (roadmap question 11), an independent review having checked the completion thread, admission gates, teardown and power rundown against the built code. A later change is agreed once an independent review agrees it. Its questions, 320 to 329 and 348 of `docs/roadmap.md`, are taken by the recommended option under the maintainers' standing instruction and recorded as delegated (section 9), not as the maintainers' picks.
 
 ## 1. What this record is
 
@@ -256,9 +256,10 @@ Each is also a question of `docs/roadmap.md`, under the same number; each is dec
   restart. The preservation follow-ups verified that NT 4.0 and 3.51
   kept and loaded an existing copy after `HOSTCTL install`. Removal with
   outstanding reads passed on NT 4.0, NT 3.51 and Windows 95 OSR2, and the
-  NT 4.0 simulated camera reading passed. Task 5.3-R clause c remains open
-  for Windows 95 Win32 pin creation, state changes, frame reads, cancellation
-  and pin close through the gateway described in step 6.
+  NT 4.0 simulated camera reading passed. The Windows 95 OSR2 QEMU
+  emulator job `avs-c-osr2-strm-3` read Win32 pin creation, state changes,
+  frame reads, cancellation and pin close through the QA gateway in
+  step 6 and completed task 5.3-R clause c.
   See the [stream class final-round readings](../testing/stream-class-final-round-readings.md).
 - rdc-usb-class-drivers' record 0044 and its question 219 (the stand-in placed in that repository, NT 3.1 to 4.0 and Windows 95 not served until it exists): to be brought up to date there.
 - Windows 3.x: with the VMM backend's libraries there (record 0020, section 8), release 2.

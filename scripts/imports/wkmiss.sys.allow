@@ -1,0 +1,5 @@
+# wkmiss.sys.allow: release 1 guest QA only (scripts/check-imports.py).
+# WKABSENT.SYS is deliberately absent from the guest.
+
+ntoskrnl.exe!DbgPrint
+wkabsent.sys!WkMissingProbe

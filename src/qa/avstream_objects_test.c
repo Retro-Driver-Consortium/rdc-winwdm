@@ -395,7 +395,7 @@ static VOID completePending(NTSTATUS status, ULONG bytes)
     K_Settle();
 }
 
-static VOID beginWithDescriptor(const KSDEVICE_DESCRIPTOR *descriptor)
+static VOID newFixture(VOID)
 {
     K_Init();
     assert(!AvsReferences && !AvsIrps);
@@ -408,6 +408,11 @@ static VOID beginWithDescriptor(const KSDEVICE_DESCRIPTOR *descriptor)
     device = NULL;
     pending = NULL;
     addStatus = startStatus = filterStatus = pinStatus = formatStatus = closeStatus = pinCloseStatus = STATUS_SUCCESS;
+}
+
+static VOID beginWithDescriptor(const KSDEVICE_DESCRIPTOR *descriptor)
+{
+    newFixture();
     assert(KsInitializeDriver(driver, NULL, descriptor) == STATUS_SUCCESS);
 }
 
@@ -1622,37 +1627,14 @@ static VOID countedVideo(VOID)
     end();
 }
 
-/* KSDATAFORMAT_VIDEOINFOHEADER from XP DDK 5.1.2600.1106, inc/wxp/ksmedia.h.
- * The RGB24 subtype comes from inc/crt/uuids.h. Four pixels make one DIB row. */
-typedef struct {
-    KSDATAFORMAT Format;
-    LONG Source[4], Target[4];
-    ULONG BitRate, BitErrorRate;
-    LONGLONG AvgTimePerFrame;
-    ULONG BitmapSize;
-    LONG Width, Height;
-    USHORT Planes, BitCount;
-    ULONG Compression, ImageSize;
-    LONG XPelsPerMeter, YPelsPerMeter;
-    ULONG ClrUsed, ClrImportant;
-} CAPTURE_FORMAT;
-
-static const CAPTURE_FORMAT captureFormat = {
-    .Format = {.FormatSize = sizeof(CAPTURE_FORMAT), .SampleSize = AVS_VIDEO_BYTES,
-               .MajorFormat = {AVS_VIDEO_GUID}, .Specifier = {AVS_VIDEOINFO_GUID},
-               .SubFormat = {0xe436eb7d,0x524f,0x11ce,{0x9f,0x53,0,0x20,0xaf,0x0b,0xa7,0x70}}},
-    .AvgTimePerFrame = AVS_VIDEO_INTERVAL, .BitmapSize = 40, .Width = 4, .Height = 1,
-    .Planes = 1, .BitCount = 24, .ImageSize = AVS_VIDEO_BYTES
-};
-
 static NTSTATUS NTAPI videoIntersect(PVOID filter, PIRP irp, PKSP_PIN pin, PKSDATARANGE input,
                                      PKSDATARANGE matching, ULONG available, PVOID out, PULONG size)
 {
     assert(filter == KsGetFilterFromIrp(irp) && pin->PinId == 0);
     assert(input->FormatSize == sizeof(*input) && matching->FormatSize == sizeof(*matching));
-    *size = sizeof(captureFormat);
+    *size = sizeof(WkAvsVideoFormat);
     if (available < *size) return available ? STATUS_BUFFER_TOO_SMALL : STATUS_BUFFER_OVERFLOW;
-    memcpy(out, &captureFormat, *size);
+    memcpy(out, &WkAvsVideoFormat, *size);
     return STATUS_SUCCESS;
 }
 
@@ -1752,11 +1734,68 @@ static VOID largePinRanges(VOID)
     end();
 }
 
+extern NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path);
+
+static VOID guestVideoBinding(VOID)
+{
+    FILE_OBJECT filter, pin;
+    WCHAR path[256];
+    struct { KSP_PIN Pin; KSMULTIPLE_ITEM List; KSDATARANGE Range; } query = {0};
+    CAPTURE_FORMAT format;
+    UCHAR sample[AVS_VIDEO_BYTES + 2];
+    KSSTREAM_HEADER header = {.Size = sizeof(header), .Data = sample + 1, .FrameExtent = AVS_VIDEO_BYTES};
+    PIRP read;
+    ULONG i;
+
+    newFixture();
+    assert(DriverEntry(driver, NULL) == STATUS_SUCCESS);
+    assert(driver->DriverExtension->AddDevice(driver, pdo) == STATUS_SUCCESS);
+    fdo = pdo->AttachedDevice;
+    assert(fdo);
+    expect(send(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL), STATUS_SUCCESS, 0);
+    assert(K_InterfacesOn() == 1);
+    setupFilter(&filter, L"GLOBAL");
+    expect(sendMode(IRP_MJ_CREATE, 0, &filter, UserMode), STATUS_SUCCESS, 0);
+
+    query.Pin.Property.Set = pinSet;
+    query.Pin.Property.Id = KSPROPERTY_PIN_DATAINTERSECTION;
+    query.Pin.Property.Flags = KSPROPERTY_TYPE_GET;
+    query.List.Size = sizeof(query.List) + sizeof(query.Range);
+    query.List.Count = 1;
+    query.Range = WkAvsVideoFormat.Format;
+    query.Range.FormatSize = sizeof(query.Range);
+    expect(ioctl(&filter, IOCTL_KS_PROPERTY, &query, sizeof(query), &format, sizeof(format), UserMode),
+           STATUS_SUCCESS, sizeof(format));
+    assert(!memcmp(&format, &WkAvsVideoFormat, sizeof(format)));
+    setupPinTo(&pin, &filter, path, 0, NULL, &format.Format);
+    expect(sendMode(IRP_MJ_CREATE, 0, &pin, UserMode), STATUS_SUCCESS, 0);
+
+    captureState(&pin, KSSTATE_ACQUIRE);
+    memset(sample, 0x5a, sizeof(sample));
+    read = streamIo(&pin, FALSE, &header, sizeof(header), KernelMode);
+    K_Settle();
+    assert(!read->Completed);
+    captureState(&pin, KSSTATE_PAUSE);
+    captureState(&pin, KSSTATE_RUN);
+    K_Settle();
+    expect(read, STATUS_SUCCESS, sizeof(header));
+    assert(header.DataUsed == AVS_VIDEO_BYTES && header.PresentationTime.Time == AVS_VIDEO_INTERVAL);
+    assert(sample[0] == 0x5a && sample[sizeof(sample) - 1] == 0x5a);
+    for (i = 0; i < AVS_VIDEO_BYTES; ++i) assert(sample[i + 1] == AVS_VIDEO_BYTE(1, i));
+
+    expect(sendMode(IRP_MJ_CLEANUP, 0, &pin, UserMode), STATUS_SUCCESS, 0);
+    expect(sendMode(IRP_MJ_CLOSE, 0, &pin, UserMode), STATUS_SUCCESS, 0);
+    expect(sendMode(IRP_MJ_CLEANUP, 0, &filter, UserMode), STATUS_SUCCESS, 0);
+    expect(sendMode(IRP_MJ_CLOSE, 0, &filter, UserMode), STATUS_SUCCESS, 0);
+    end();
+    puts("avstream_objects_test: guest binding negotiated and delivered a patterned frame");
+}
+
 static VOID captureTransport(VOID)
 {
     const KSPIN_DISPATCH callbacks = {.Process = captureProcess};
     PKSDATARANGE videoRanges[1];
-    KSDATARANGE videoRange = captureFormat.Format;
+    KSDATARANGE videoRange = WkAvsVideoFormat.Format;
     KSPIN_DESCRIPTOR_EX desc = pins[0];
     KSFILTER_DESCRIPTOR filterDesc = filterDescriptor;
     const KSFILTER_DESCRIPTOR *filterDescs[] = {&filterDesc};
@@ -1813,7 +1852,7 @@ static VOID captureTransport(VOID)
     query.Range = queryRanges.Range;
     expect(ioctl(&filter, IOCTL_KS_PROPERTY, &query, sizeof(query), &format,
                  sizeof(format), UserMode), STATUS_SUCCESS, sizeof(format));
-    assert(!memcmp(&format, &captureFormat, sizeof(format)));
+    assert(!memcmp(&format, &WkAvsVideoFormat, sizeof(format)));
     setupPinTo(&rejected, &foreign, otherPath, 0, NULL, &format.Format);
     expect(sendMode(IRP_MJ_CREATE, 0, &rejected, UserMode), STATUS_OBJECT_NAME_NOT_FOUND, 0);
     setupPinTo(&rejected, &filter, otherPath, 0, NULL, &format.Format);
@@ -2929,7 +2968,7 @@ static VOID reopenUsbConfiguration(BOOLEAN select)
         reopenUsb.Usb.Pdo = &reopenUsb.Pdo;
         reopenUsb.Usb.Id = 1;
         reopenUsb.Usb.Speed = UC_SPEED_HIGH;
-        KeInitializeMutex(&reopenUsb.Usb.Control, 0);
+        KeInitializeEvent(&reopenUsb.Usb.Control, SynchronizationEvent, TRUE);
         KeInitializeSpinLock(&reopenUsb.Usb.PipeLock);
         lowerDriver->MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] = reopenUsbLower;
         request->ConfigurationDescriptor = (PUSB_CONFIGURATION_DESCRIPTOR)configuration;
@@ -3136,7 +3175,7 @@ static VOID closeDuringPnp(UCHAR minor, BOOLEAN closeFirst)
     WCHAR name[128];
     AVS_OBJECT *v;
     KEVENT gate;
-    KT *closer, *remover;
+    KT *closer = NULL, *remover;
     unsigned removed = removes;
     desc.Dispatch = &callbacks;
     beginStarted();
@@ -3209,10 +3248,6 @@ int main(void)
 {
     captureReopen(TRUE, TRUE);
     captureReopen(FALSE, FALSE);
-    closeDuringPnp(IRP_MN_REMOVE_DEVICE, TRUE);
-    closeDuringPnp(IRP_MN_REMOVE_DEVICE, FALSE);
-    closeDuringPnp(IRP_MN_SURPRISE_REMOVAL, FALSE);
-    closePoweredDown();
     legacyDeviceDescriptor();
     versionTwoDeviceDescriptor();
     faults();
@@ -3236,12 +3271,17 @@ int main(void)
     countedVideo();
     largePinRanges();
     captureTransport();
+    guestVideoBinding();
     filterStreaming();
     clockAndDiscontinuity();
     customClock();
     allocatorFraming();
     usbLifetime(TRUE);
     usbLifetime(FALSE);
+    closeDuringPnp(IRP_MN_REMOVE_DEVICE, TRUE);
+    closeDuringPnp(IRP_MN_REMOVE_DEVICE, FALSE);
+    closeDuringPnp(IRP_MN_SURPRISE_REMOVAL, FALSE);
+    closePoweredDown();
     puts("avstream_objects_test: lower USB routing, stop/restart, removal rundown and power order passed");
     streamQueueLimits();
     allocatorLimits();

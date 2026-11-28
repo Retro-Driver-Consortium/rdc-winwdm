@@ -47,6 +47,5 @@ it like this:
 
 The copyright-holder line and the contributors are stated above
 (`docs/roadmap.md`, questions 7 and 10), in the form xHCI98's own
-`LICENSE-docs.md` has for its credit; the wording is a draft for the maintainers
-to approve. Link to the specific file where you can, and say if you changed
+`LICENSE-docs.md` has for its credit; the wording is approved (roadmap question 566). Link to the specific file where you can, and say if you changed
 anything.

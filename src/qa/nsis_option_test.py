@@ -33,13 +33,17 @@ def selftest():
     spec.loader.exec_module(module)
     # The compile log as makensis -V4 writes it (no selection shown there),
     # and the compiled header the default is read from.
-    log = ('Section: "Report WDM 1.20 (approximate)" ->(SecWdm120)\n'
+    log = ('Section: "-WINWDM base"\n'
+           'WriteRegDWORD: HKLM\\System\\CurrentControlSet\\Services\\WDMHOST\\WdmApproximate=1\n'
            'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=1\n'
-           'WriteINIStr: $WINDIR\\SYSTEM.INI\\WINWDM\\WdmApproximate\\1\n'
+           'WriteINIStr: [WINWDM] WdmApproximate=1 in $WINDIR\\SYSTEM.INI\n'
+           'SectionEnd\n'
+           'Section: "Report WDM 1.20 (approximate)" ->(SecWdm120)\n'
+           'WriteRegDWORD: HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit\\WdmApproximate=1\n'
            'WriteRegStr: HKLM\\System\\CurrentControlSet\\Services\\VxD\\WKW120\\StaticVxD=$SYSDIR\\WKW120\\WKW120.VXD\n'
            'SectionEnd\n')
-    off = header([("WDM software driver and WINWDM Info", 0x11), (module.APPROXIMATE, 0)])
-    on = header([("WDM software driver and WINWDM Info", 0x11), (module.APPROXIMATE, 1)])
+    off = header([("-WINWDM base", 0x11), (module.APPROXIMATE, 0)])
+    on = header([("-WINWDM base", 0x11), (module.APPROXIMATE, 1)])
     assert module.approximate_option(log, off) == []
     assert module.approximate_option(log, on) == ["approximate WDM section is selected by default"]
     assert module.approximate_option(log, header([("other", 0)]))
@@ -53,23 +57,18 @@ def selftest():
     assert module.approximate_source(text) == []
     assert re.search(r'^Section /o "Report WDM 1.20 \(approximate\)" SecWdm120$', text, re.M)
     write = 'WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1'
-    ini = 'WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"'
+    ini = 'WriteINIStr "$WINDIR\\SYSTEM.INI" "WINWDM" "WdmApproximate" "1"'
     section = re.search(r'^Section /o "Report WDM 1.20 \(approximate\)" SecWdm120$(.*?)^SectionEnd$', text, re.M | re.S)
-    assert section and write in section.group(1) and ini in section.group(1)
-    assert '${If} ${IsWin95}' in section.group(1)
-    assert '${ElseIf} ${IsWin98}' in section.group(1) and 'File "../build/W120/WKW120.SYS"' in section.group(1)
-    assert text.count(write) == 1 and text.count(ini) == 1
-    assert '!insertmacro MUI_PAGE_COMPONENTS' in text
-    assert 'Call Wdm120Option' in text and '${AndIfNot} ${IsWin95}' in text
-    assert '${AndIfNot} ${IsWin98}' in text and '${AndIfNot} ${IsWinME}' in text
-    assert '${AndIfNot} ${IsWin2000}' in text and '${ElseIf} ${IsWin2000}' in section.group(1)
+    assert section and write in section.group(1) and ini not in section.group(1)
+    assert '${If} ${IsWin98}' in section.group(1) and 'File "../build/W120/WKW120.SYS"' in section.group(1)
+    assert 'Call ApplyLevelComponents' in text and '${ElseIf} ${IsWin2000}' in section.group(1)
     assert 'File /oname=WKW120L.TMP "../build/W120/WKW120L.SYS"' in section.group(1)
     # The failed install's cleanup on 2000 deletes only the files the run
     # moved, each behind its count, and keeps the record while one of them
     # is still there.
     at = text.index('Function Wdm120Cleanup')
     cleanup = text[at:text.index('FunctionEnd', at)].replace('\r\n', '\n')
-    for count, name in ((3, 'WKW120U.SYS'), (2, 'WKW120L.SYS'), (1, 'WKW120.SYS')):
+    for count, name in ((4, 'WKW120A.SYS'), (3, 'WKW120U.SYS'), (2, 'WKW120L.SYS'), (1, 'WKW120.SYS')):
         assert ('  IntCmp $Wdm120Moved %d 0 +2 0\n    Delete "$SYSDIR\\drivers\\%s"\n' % (count, name)) in cleanup
         assert ('  IntCmp $Wdm120Moved %d 0 +2 0\n    IfFileExists "$SYSDIR\\drivers\\%s" w120_clean_kept\n'
                 % (count, name)) in cleanup
@@ -82,7 +81,7 @@ def selftest():
             'and the kit\'s record') in kept
     # The count claimed before each move, never after it.
     w2k = section.group(1)[section.group(1).index('${ElseIf} ${IsWin2000}'):].replace('\r\n', '\n')
-    for count, name in ((1, 'WKW120'), (2, 'WKW120L'), (3, 'WKW120U')):
+    for count, name in ((1, 'WKW120'), (2, 'WKW120L'), (3, 'WKW120U'), (4, 'WKW120A')):
         claim = w2k.index('WriteRegDWORD HKLM "${ARP}" "Wdm120Moved" %d\n' % count)
         move = w2k.index('Rename "$INSTDIR\\%s.TMP"' % name)
         assert claim < move

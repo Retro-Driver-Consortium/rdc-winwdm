@@ -78,7 +78,7 @@ AVS_TEST_SOURCES = $(filter-out kernel/ks_avstream_native.c,$(wildcard kernel/ks
 CHECK_TESTS += build/avstream_objects_test build/avstream_objects_x86_test
 # Keep outgoing argument space fixed so the ESP samples bracket each call.
 build/avstream_objects_x86_test: AVS_TEST_ARCH = -m32 -maccumulate-outgoing-args -DWK_AVS_TEST_X86
-build/avstream_objects_test build/avstream_objects_x86_test: qa/avstream_objects_test.c qa/avstream_video.c qa/avstream_video.h qa/avstream_pattern.h \
+build/avstream_objects_test build/avstream_objects_x86_test: qa/avstream_objects_test.c qa/avstream_mini.c qa/avstream_video.c qa/avstream_video.h qa/avstream_pattern.h \
     qa/avstream_kern.c qa/stream_kern.c host/husb_urb.c host/husb_bridge.h host/hiso.h $(AVS_TEST_SOURCES) \
     qa/usb_bridge_host/bridge.h qa/usb_bridge_host/usb.h qa/usb_bridge_host/usbioctl.h \
     kernel/ks_connect.c kernel/ks_property.c kernel/ks_avstream_private.h kernel/ks_avstream.h \

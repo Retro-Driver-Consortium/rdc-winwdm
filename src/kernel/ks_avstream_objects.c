@@ -1809,10 +1809,17 @@ static NTSTATUS invokeClose(AVS_REQUEST *request)
     }
     AVS_TRACE(("host: AVStream invoke close object %p waiting for filter control\n", object));
     WkAvsLock(&object->Filter->Control);
+    if (stop) {
+        stopClosingPin(object);
+        /* Control rundown takes the device mutex. Drop filter control
+         * first to keep the device-then-filter lock order. */
+        WkAvsUnlock(&object->Filter->Control);
+        WkAvsControlDone(device);
+        WkAvsLock(&object->Filter->Control);
+    }
     if (object->Type == AvsPin) {
         PKSPIN pin = &object->Public.Pin;
         const KSPIN_DISPATCH *d = pin->Descriptor->Dispatch;
-        if (stop) stopClosingPin(object);
         if (d && d->Disconnect && object->Connected) {
             AVS_TRACE(("host: AVStream close Disconnect %p pin %p\n", (PVOID)d->Disconnect, pin));
             d->Disconnect(pin);
@@ -1830,7 +1837,6 @@ static NTSTATUS invokeClose(AVS_REQUEST *request)
         if (d && d->Close) status = d->Close(filter, request->Inner);
     } else if (object->Type == AvsAllocator) WkAvsCloseAllocator(object);
     WkAvsUnlock(&object->Filter->Control);
-    if (stop) WkAvsControlDone(device);
     AVS_TRACE(("host: AVStream invoke close returning request %p status %08lx\n", request, (ULONG)status));
     return WkAvsReturnRequest(request, status);
 }

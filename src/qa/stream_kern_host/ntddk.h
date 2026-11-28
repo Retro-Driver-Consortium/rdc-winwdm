@@ -66,6 +66,7 @@ typedef const UNICODE_STRING *PCUNICODE_STRING;
 #define TRUE 1
 #define FALSE 0
 #define PASSIVE_LEVEL 0
+#define FILE_READ_DATA 0x0001
 #define APC_LEVEL 1
 #define DISPATCH_LEVEL 2
 #define KernelMode 0
@@ -155,7 +156,7 @@ typedef struct _KMUTEX {
     LONG Type;
     LONG State;
     PVOID Owner;
-    ULONG Depth;
+    ULONG Depth, Level;
 } KMUTEX, *PKMUTEX;
 typedef struct _KEVENT { ULONG Magic; LONG Type; LONG State; } KEVENT, *PKEVENT;
 
@@ -210,6 +211,11 @@ void ExFreePool(PVOID p);
 #define RtlZeroMemory(p, n) memset((p), 0, (n))
 #define RtlCopyMemory(d, s, n) memcpy((d), (s), (n))
 void DbgPrint(const char *format, ...);
+
+/* The two fields consumed by the hosted shared-page probe. */
+typedef struct { ULONG NtMajorVersion, NtMinorVersion; } KUSER_SHARED_DATA;
+extern const KUSER_SHARED_DATA *SharedUserData;
+BOOLEAN PsGetVersion(PULONG major, PULONG minor, PULONG build, PUNICODE_STRING csd);
 
 void RtlInitUnicodeString(PUNICODE_STRING dest, PCWSTR source);
 BOOLEAN RtlEqualUnicodeString(const UNICODE_STRING *a, const UNICODE_STRING *b, BOOLEAN caseInsensitive);

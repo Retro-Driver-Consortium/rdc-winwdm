@@ -107,3 +107,11 @@ handler, including a NIC on a controller shared with storage. A real-machine
 warm restart from hosted USB storage is also owed. Check firmware retake
 without host hand-back through HAL reset and BIOS POST, including residual
 DMA or interrupts and the contents of the rebooted disk.
+
+For the xHCI reading, start with a rebuilt WDMHOST and capture its
+installed hash. The historical all-stack image in the topology package
+halted the controller during the ordinary notice. Read a disk behind
+each of the high-speed and SuperSpeed hubs and a disk on the root port
+during one shutdown. Check the native writes and downstream flush,
+and compare all three backing images after exit. See the
+[xHCI package and topology record](../testing/host-shutdown-order.md#nt-40-xhci-package-and-topology).

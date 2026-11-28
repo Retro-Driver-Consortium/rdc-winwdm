@@ -1,6 +1,6 @@
 ; Copyright (c) 2026 Retro Driver Consortium.
 ; SPDX-License-Identifier: GPL-2.0-or-later
-; Messages are drafts. On 98, ME and 2000 the protocol door and its INF are
+; Message wording approval: roadmap question 566. On 98, ME and 2000 the protocol door and its INF are
 ; placed in the kit's NDIS folder for the user to add and bind through the
 ; network settings; this setup never removes a door the system has installed.
 Unicode false

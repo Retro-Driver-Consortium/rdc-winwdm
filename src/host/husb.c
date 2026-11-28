@@ -28,16 +28,6 @@
 #endif
 #include "husb_bridge.h"
 
-#ifndef WK_HUSB_TEST
-typedef struct {
-    ULONG Kind, Number;
-    void *Self;
-    ULONG Magic;
-    const WINUSB_DEV_IF *If;
-} WINUSB_DEV_EXT;
-#define WINUSB_DEV_EXT_MAGIC 0x56444E55UL
-#endif
-
 /* What HOSTCTL usb receives for each device (WH_IOCTL_USB). */
 typedef struct {
     ULONG Id;
@@ -52,9 +42,7 @@ typedef struct {
 #define WH_USB_MAX 16
 const WINUSB_DEV_IF *WhUsbInterface;
 BOOLEAN WhUsbIso;                         /* WINUSB has SubmitIso (version 4) */
-#ifndef WK_HUSB_TEST
 static PFILE_OBJECT usbFile;
-#endif
 static BOOLEAN usbRegistered, functionsRegistered, usbClosing, functionsClosing, bridgeInitialized;
 /* Function shutdown leaves the legacy registration and its traffic live. */
 static struct {
@@ -62,7 +50,10 @@ static struct {
     KEVENT CallsIdle, TransfersIdle;
 } usbUsers[2];
 static KEVENT usbWorkIdle;
-static KMUTEX usbRegistrationLock;
+/* This guard spans passive-level I/O and provider calls. NT 3.1 rejects
+ * a level-zero KMUTEX even against the thread's initial level of zero.
+ * A synchronization event serializes callers without changing IRQL. */
+static KEVENT usbRegistrationLock;
 static WH_USB_DEVICE usbDevices[WH_USB_MAX];
 /* Kept out of WH_USB_DEVICE, whose layout is part of HOSTCTL's interface. */
 static ULONG usbGeneration[WH_USB_MAX], nextGeneration;
@@ -191,7 +182,7 @@ void WhUsbRefreshMatches(void)
 {
     KeWaitForSingleObject(&usbRegistrationLock, Executive, KernelMode, FALSE, NULL);
     if (functionsRegistered) refreshMatches();
-    KeReleaseMutex(&usbRegistrationLock, FALSE);
+    KeSetEvent(&usbRegistrationLock, IO_NO_INCREMENT, FALSE);
 }
 
 BOOLEAN WhUsbAcquire(WH_USBDEV *u, BOOLEAN function)
@@ -357,7 +348,7 @@ static VOID NTAPI retireUsbPdo(PVOID context)
     KeWaitForSingleObject(&usb->Control, Executive, KernelMode, FALSE, NULL);
     WhFree(usb->Config);
     usb->Config = NULL;
-    KeReleaseMutex(&usb->Control, FALSE);
+    KeSetEvent(&usb->Control, IO_NO_INCREMENT, FALSE);
     RtlInitUnicodeString(&link, pdo->Link);
     IoDeleteSymbolicLink(&link);
     WhIoDeleteDevice(pdo->Self);
@@ -641,7 +632,7 @@ void WhUsbBridgeInit(void)
 {
     ULONG i;
     KeInitializeSpinLock(&usbLock);
-    KeInitializeMutex(&usbRegistrationLock, 0);
+    KeInitializeEvent(&usbRegistrationLock, SynchronizationEvent, TRUE);
     for (i = 0; i < 2; ++i) {
         KeInitializeEvent(&usbUsers[i].CallsIdle, NotificationEvent, TRUE);
         KeInitializeEvent(&usbUsers[i].TransfersIdle, NotificationEvent, TRUE);
@@ -652,13 +643,6 @@ void WhUsbBridgeInit(void)
     bridgeInitialized = TRUE;
 }
 
-#ifdef WK_HUSB_TEST
-BOOLEAN WhUsbTestStart(const WINUSB_DEV_IF *bridge)
-{
-    WhUsbBridgeInit();
-    return registerBridge(bridge);
-}
-#else
 /* The match view is prepared after the host has loaded its INF bindings. */
 NTSTATUS WhUsbBridgeStart(void)
 {
@@ -679,10 +663,9 @@ NTSTATUS WhUsbBridgeStart(void)
             status = STATUS_NOT_SUPPORTED;
         }
     }
-    KeReleaseMutex(&usbRegistrationLock, FALSE);
+    KeSetEvent(&usbRegistrationLock, IO_NO_INCREMENT, FALSE);
     return status;
 }
-#endif
 
 /* Early shutdown can retire Brio functions after their hosted stacks have
  * stopped. Legacy USB storage may still carry the system's final writes. */
@@ -724,7 +707,7 @@ void WhUsbBridgeStop(BOOLEAN functionsOnly)
     }
     KeWaitForSingleObject(&usbUsers[TRUE].TransfersIdle, Executive, KernelMode, FALSE, NULL);
     if (functionsOnly) {
-        KeReleaseMutex(&usbRegistrationLock, FALSE);
+        KeSetEvent(&usbRegistrationLock, IO_NO_INCREMENT, FALSE);
         return;
     }
     if (usbRegistered) {
@@ -735,11 +718,9 @@ void WhUsbBridgeStop(BOOLEAN functionsOnly)
     KeWaitForSingleObject(&usbUsers[FALSE].TransfersIdle, Executive, KernelMode, FALSE, NULL);
     WhUsbInterface = NULL;
     WhUsbIso = FALSE;
-#ifndef WK_HUSB_TEST
     if (usbFile) ObDereferenceObject(usbFile);
     usbFile = NULL;
-#endif
-    KeReleaseMutex(&usbRegistrationLock, FALSE);
+    KeSetEvent(&usbRegistrationLock, IO_NO_INCREMENT, FALSE);
 }
 
 #ifndef WK_HUSB_TEST

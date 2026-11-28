@@ -105,7 +105,8 @@ static NTSTATUS startUsbPdo(WH_DRIVER *driver, const UC_DEVINFO *info, ULONG gen
     usb->Id = info->Id;
     usb->Speed = info->Speed;
     usb->Pdo = pdo;
-    KeInitializeMutex(&usb->Control, 0);
+    /* NT 3.1 rejects a level-zero mutex on the first control or retire wait. */
+    KeInitializeEvent(&usb->Control, SynchronizationEvent, TRUE);
     KeInitializeSpinLock(&usb->PipeLock);
     if (function) WhUsbInitFunction(usb, function);
     pdo->Interface = PNPBus;

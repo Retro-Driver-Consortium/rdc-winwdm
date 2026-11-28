@@ -112,9 +112,8 @@ and 500 x 1472-byte pings were answered in both runs. The first
 failed check in both was the 100 x 8000-byte set (six fragments per
 echo), with 99 replies. The guest printed
 `Pinging 10.0.2.2 with 8000 bytes of data:` and
-`Request timed out.` The lane report identified the lost echo as
-the first fragmented echo. Both saved ping outputs show one reply
-line before the timeout. The cause of the loss was not read.
+`Request timed out.` Both saved ping outputs show one reply
+before the timeout, consistent with request 2 timing out.
 
 - `wkndis/wwrel-w95-usbnet-f1`, 10 of 13 checks passed. The rig
   plugged the device back after 15 seconds, before the guest had
@@ -133,9 +132,52 @@ line before the timeout. The cause of the loss was not read.
   pings after replug never ran and the rig timed out. The stall's
   cause and traffic through the returned instance were not read.
 
-Windows 95 retail, OSR1, OSR2.1 and OSR2.5 were not read in this
-round. Task 6.7 stays open with NT 4.0, 3.51 and 3.1 read and
-Windows 95 OSR2 partial. NT 3.50 was not run.
+The single emulator rerun `wwrel4-w95-usbnet-r-1.log` on Windows 95
+OSR2 used the normal rdc-winwdm build from
+`606d32533935c40060a5e14df907bbd3e9bf02f9`, including design record
+0004's ordering fix. The updated rdc-usb-windows rig waited for the
+old adapter and USB node to retire before replugging, then waited for
+the replacement adapter's MSTCP binding and a successful gateway probe.
+The host loaded the miniport, the wizard installed the translator from
+`WKNDIS95.INF`, and TCP/IP bound to its node. The hosted CDC-ECM adapter
+answered every pre-replug 32-, 982- and 1472-byte ping and all 100
+32-byte pings after replugging. The rig reported 12 of 13 checks
+passed. Only the pre-replug 8000-byte burst missed its criterion, with
+99 of 100 replies. The run log gives the count without identifying
+the timed-out request.
+
+Earlier diagnostic build 4 emulator runs differed in their pre-replug
+8000-byte bursts. In `wwrel4-w95cmp-imm-2`, requests 2 and 3 timed out
+(98 of 100 replies). In `wwrel4-w95cmp-wait-2`, only request 2 timed out
+(99 of 100 replies). The build 4 analyses (`w95-net-8000.txt` and
+`w95-net-replug8.txt`) recorded ordered indications with full lookahead
+lengths and a receive completion for request 2 in both runs. The
+immediate run showed ordered indications for request 3, with less
+detail on call returns and completion.
+
+In the single diagnostic build 5 emulator reading
+`wwrel4-w95-img5-1`, only request 2 timed out in the pre-replug
+8000-byte burst (99 of 100 replies). Its six reply fragments reached
+the native NDIS indication boundary in order in one receive drain
+with one `ReceiveComplete` (`w95-net-8000b.txt`). In the traced window,
+there was no receive drain re-entry or overlap with `MiniportSend`.
+The trace ends at the indication boundary. Native NDIS dispatch,
+MSTCP receipt and reassembly, and echo matching were unobserved, so
+the cause remains undetermined.
+
+Task 6.3-R remains open. The earlier `wkndis/wwrel-w95-usbnet-f1`
+and `wkndis/wwrel-w95-usbnet-f2b` readings showed the translator
+finding the OSR2 node by `WkNdisAddress` and claiming the hosted
+adapter. The value in the node's software key after a restart
+remains unread. The same node checks on Windows 95 retail, OSR1,
+OSR2.1 and OSR2.5 remain owed where guests are available. The
+[maintainer decision](../roadmap.md#decided) accepts the normal-build
+rerun's 8000-byte check result for release 1. The loss is tracked in
+[issue 0002](../issues/0002-osr2-8000-byte-ping-loss.md).
+
+Task 6.7 remains open. NT 4.0, 3.51, 3.1 and Windows 95 OSR2 have
+traffic readings. NT 3.50 and Windows 95 retail, OSR1, OSR2.1 and
+OSR2.5 were not read in this round.
 
 ## Real RTL8157 in the NT 4.0 guest (6.2-R, host half)
 
@@ -174,6 +216,46 @@ The OSR2 fix keeps the hosted stacks started through shutdown and
 reboot preremove so the shutdown pass can reach them. See
 [design record 0038, section 3.3.1](../design/0038-windows-95-sleep-and-shutdown-pass.md#331-shutdown-and-reboot-preremove-proposed-tasks-35-r-and-610-r).
 
+### Windows 2000 RTM loader stub
+
+The main and control runs each used fresh QEMU overlays of Windows 2000
+Professional 5.00.2195 without a service pack. The pinned base image's
+SHA-256 was `84c23f8def5e8737c678e4d8372f09096ad87aef3cadb377cde098d29479d4fd`.
+Both stubs and `HOSTCTL.EXE` came from rdc-winwdm
+`30c472c528932a80936c85760713eb802df2460a`. The
+[build-time import check](ndis-host.md#11-ndis-51-on-windows-2000-the-loader-stub)
+checked the stubs' imports against the tracked Windows 2000 export
+catalogs, including RTM. Before booting, the rig verified the staged
+files against `SHA256.txt` and checked PE import module names. It
+required `NDIS.SYS` in every staged driver and `USBD.SYS` only in
+`WKN51U.SYS` and the control fixture.
+
+The native `NDIS.SYS` lacks `NdisGetVersion`. SetupAPI first bound
+the NDIS 5.0 WKWLTEST build. The rig then disabled the device, replaced
+the fixture with the instrumented NDIS 5.1 image named in the rig's
+`SHA256.txt` (`pkg/main/WKWLTEST.SYS` or `pkg/ctl/WKWLTEST.SYS`),
+adopted the service with `HOSTCTL ndis51 adopt WKWLTEST`, and restarted
+the device. See the [RTM fixture build record](ndis-51-test-miniport.md#windows-2000-rtm-rig-fixtures).
+
+Both run logs report PASS labels. The common pass criteria in
+`rig/run_rtm.py` were the expected RTM build, the selected stub loaded
+after adoption and restart, the expected `NdisGetVersion` response
+followed by successful NDIS 5.1 registration, the AC power profile,
+the expected ping replies through the USB adapter, and matching nonzero
+DPC routine addresses for two independently initialized miniport timers.
+The phase-specific criteria below also passed. The per-phase
+`serial.log`, `debugcon.log` and `checks.json` for these runs were
+unavailable for this record.
+
+| Run log and phase | Result |
+|---|---|
+| `wwrel4-wkwl-2krtm-3.log`, shutdown | 7 of 7 passed with `WKN51.SYS`. The live adapter shutdown criterion required the shutdown callback after the orderly shutdown request. |
+| `wwrel4-wkwl-2krtm-3.log`, surprise removal | 7 of 7 passed with `WKN51.SYS`. The surprise-removal criterion required exactly one callback marker after QMP `device_del`. |
+| `wwrel4-wkwl-2krtm-ctl-3.log`, USBD control | 8 of 8 passed with `WKN51U.SYS`. The control required Windows `USBD.SYS` in the loaded module list, a successful call to the imported `USBD_ParseConfigurationDescriptorEx`, and the live adapter shutdown callback after the orderly shutdown request. |
+
+Each phase was a single emulator reading. Whether NDIS calls the
+miniport's halt handler after surprise removal remains unread.
+
 ### Readings owed for 6.10-R
 
 - **Windows 95 OSR2 shutdown trace (record 0038, section 3.3.1).**
@@ -203,9 +285,3 @@ reboot preremove so the shutdown pass can reach them. See
 - **Windows 98 First Edition major-5 registration.** The native
   install-and-probe runner is missing. The existing loader probe stops
   short of calling native miniport registration.
-- **Windows 2000 RTM loader stub.** `WKN51`, `WKN51U` and the
-  fixture are built. The installed RTM base is unverified. The old rig
-  passed native traffic on SP4. The RTM rig still needs adoption and
-  device restart, traffic via the stub, power profile and orderly
-  shutdown, separate surprise removal, a miniport timer DPC comparison,
-  and a control for the stub's `USBD.SYS` exports.

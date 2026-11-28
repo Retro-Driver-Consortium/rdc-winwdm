@@ -5,8 +5,12 @@ hal.dll!KfAcquireSpinLock
 hal.dll!KfReleaseSpinLock
 ndis.sys!NdisAcquireSpinLock
 ndis.sys!NdisAllocateMemoryWithTag
+ndis.sys!NdisAllocatePacket
+ndis.sys!NdisAllocatePacketPoolEx
 ndis.sys!NdisAllocateSpinLock
 ndis.sys!NdisFreeMemory
+ndis.sys!NdisFreePacket
+ndis.sys!NdisFreePacketPool
 ndis.sys!NdisFreeSpinLock
 ndis.sys!NdisInterlockedIncrement
 ndis.sys!NdisQueryBuffer

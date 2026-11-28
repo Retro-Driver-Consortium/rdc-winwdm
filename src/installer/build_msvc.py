@@ -21,6 +21,8 @@ GROUP is one of:
               host/hmath.asm's helpers in WKW110.SYS, WKW110V.SYS and
               WKGATE.SYS; needs the nt group's winwdm.lib and the class
               group's memory object first
+    rel1probes  WKNOTIFY.SYS, WKSTOP.SYS, WKSHARE.SYS, WKCLASS.SYS,
+                WKUSBD.SYS and WKMISS.SYS, the hosted release 1 probes
     selftest  the MSVC forms of kernel/wkcc.h, by qa/wkcc_test.c, and the
               helpers of host/hmath.asm, by qa/hmath_test.c, and the exception
               frame of host/hstrlock.asm, by qa/strlock_w32.c, each built as a
@@ -30,7 +32,7 @@ GROUP is one of:
               the link maps), the probe image pldrprobe/WINWDM.386
               (WK_PELDR_PROBE, design record 0039, step 0, with
               pldrprobe-check over the link maps) and the SDK's
-              winwdm-vmm.lib: the C objects by
+              winwdm-vmm.lib and the QA-only WKCMSS.VXD. The C objects are built by
               MSVC 6.0, laid out by coff_res.py, the assembly by NASM, linked
               by JWlink (--jwlink, else WK_JWLINK)
     wkw120vxd WKW120.VXD, the static VxD that registers WKW120.SYS's WDM 1.20
@@ -56,6 +58,7 @@ GROUP is one of:
               not part of the whole build
     wkwltest51  ndis51/WKWLTEST.SYS, the 5.1 variant for task 6.10-R, a test
                 build only and not part of the whole build
+    wkwltestfe  ndisfe/WKWLTEST.SYS, the First Edition 5.0 reading fixture.
     w32       HOSTCTL.EXE, LOADTEST.EXE, GATETEST.EXE, STRMTEST.EXE, AVSTEST.EXE, KITCHK.EXE,
               WAVETEST.EXE, WDMWAVE.DLL and the Win16 W16CHECK.EXE with Open
               Watcom 2, and, through build_gui.py, build/WIN3 (Win16) and
@@ -64,8 +67,12 @@ GROUP is one of:
               RUN-*.TXT files copied from their tracked paths, all into the same
               folder as the images
 
-With no GROUP the whole build runs: every group, in the order above with
-w32 last.
+    info-probe  QAINFO.EXE, the instrumented Info for the 0.10-R target
+                reading, built separately with Open Watcom 2
+
+With no GROUP the whole build runs: nt, class, host, tests, rel1probes,
+selftest, vmm, wkw120vxd, ndis, ndis51vxd, wpavxd, w32 and w120.
+Run wkwltest, wkwltest51, wkwltestfe and info-probe explicitly for their QA readings.
 
 The kits are taken from the options, else from the environment (WK_MSVC6,
 WK_W2KDDK, WK_NT4DDK, and WK_NASM, NASM's executable, for the groups that
@@ -102,7 +109,8 @@ from kits import tools_kit, tools_file  # noqa: E402
 TARGET_IDS = ['100', '105', '110', '120', '130']
 # The groups that assemble a NASM source and so need --nasm.
 ASSEMBLING = ['host', 'tests', 'selftest', 'ndis', 'w32', 'w120', 'ndis51vxd']
-WHOLE = ['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'wkw120vxd', 'ndis', 'ndis51vxd', 'wpavxd', 'w32', 'w120']
+WHOLE = ['nt', 'class', 'host', 'tests', 'rel1probes', 'selftest', 'vmm', 'wkw120vxd',
+         'ndis', 'ndis51vxd', 'wpavxd', 'w32', 'w120']
 
 # The options rdc-usb-windows gives MSVC 6.0 for its NT 3.1 to 4.0 images,
 # with the 2000 DDK's _WIN32_WINNT and -X (design record 0028, section 4.3).
@@ -289,7 +297,7 @@ class Build:
                     external = line.split('@', 1)[0]
                 rows.append((external, internal, data))
         rows.sort(key=lambda r: r[0].encode('ascii'))
-        # Append the new KS names after the established legacy ordinals.
+        # Append extra names after the established legacy ordinals.
         rows.extend(sorted(extra, key=lambda r: r[0].encode('ascii')))
         path = os.path.join(self.obj, name)
         with open(path, 'w', encoding='ascii', newline='\r\n') as f:
@@ -336,7 +344,6 @@ class Build:
         ks += [self.cc(n, 'kernel/%s.c' % n, self.ddk(['-DWK_AVS_EARLY_NT']))
                for n in self.AVSTREAM_SOURCES]
         self.cc('avstream_abi', 'qa/avstream_abi.c', self.ddk())
-        self.cc('avstream_video', 'qa/avstream_video.c', self.ddk())
         usbd = [self.cc('usbd_legacy', 'kernel/usbd_legacy.c', self.ddk())]
         portcls = [self.cc('portcls', 'kernel/portcls.c', self.ddk()),
                    self.cc('portcls_resources', 'kernel/portcls_resources.c', self.ddk())]
@@ -552,7 +559,9 @@ class Build:
         # and off, and its kernel client (design record 0033, section 8, step 6).
         o['WKSTRM'] = [d('wkstrm', 'qa/stream_mini.c')]
         o['WKSTRMU'] = [d('wkstrmu', 'qa/stream_mini.c', '-DWK_STRM_UNSYNC')]
+        o['WKSTRML'] = [d('wkstrml', 'qa/stream_mini.c', '-DWK_STRM_LARGE')]
         o['WKSTRMC'] = [d('wkstrmc', 'qa/stream_kclient.c')]
+        o['WKAVST'] = [d('wkavst', 'qa/avstream_mini.c'), d('avstream_video', 'qa/avstream_video.c')]
         # The test images of the probe of design record 0039, step 0
         # (qa/pldrprobe.c loads them with VXDLDR's PE loader).
         o['WKPRBSYS'] = [d('wkprbsys', 'qa/pldrprobe_img.c', '-DWK_PRB_SYS')]
@@ -612,11 +621,15 @@ class Build:
             # as STREAM.SYS exports them.
             ('WKSTRM', [ks_memory], lib('stream.lib', 'ntoskrnl.lib', 'hal.lib')),
             ('WKSTRMU', [ks_memory], lib('stream.lib', 'ntoskrnl.lib', 'hal.lib')),
+            ('WKSTRML', [ks_memory], lib('stream.lib', 'ntoskrnl.lib', 'hal.lib')),
             ('WKSTRMC', [ks_memory], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKPRBSYS', prbsys, []), ('WKPRBIMP', prbimp, []),
         ]
         for image, extra, libs in links:
             self.link(image + '.SYS', o[image] + extra, libs)
+        avs = self.import_lib('wkavst-ks', 'ks.sys', [symbol for _, symbol, _ in self.avstream_exports()],
+                              undecorate=True)
+        self.link('WKAVST.SYS', o['WKAVST'] + [ks_memory], [avs] + lib('ntoskrnl.lib', 'hal.lib'))
         # The libraries export under the names GCC gives them: WkLevelAsk@0 as
         # GNU ld writes a stdcall name, WKLIBT's names as --kill-at leaves them.
         # link takes a decorated (stdcall) symbol as written and adds the
@@ -624,6 +637,26 @@ class Build:
         self.link_def('WKLVLIB.SYS', o['WKLVLIB'], lib('ntoskrnl.lib'), [('WkLevelAsk@0', '_WkLevelAsk@0')])
         self.link_def('WKLIBT.SYS', o['WKLIBT'], lib('ntoskrnl.lib'),
                       [('DllInitialize', '_DllInitialize@4'), ('WkltValue', 'WkltValue'), ('WkltPoke', 'WkltPoke')])
+
+    def group_rel1probes(self):
+        """Hosted test images for release 1 readings 1.4-R, 1.6-R and 4.6-R."""
+        nt = os.path.join(self.w2k, 'libfre', 'i386', 'ntoskrnl.lib')
+        probes = [('WKSHARE', []), ('WKCLASS', ['-DWK_PROBE_CLASS']),
+                  ('WKUSBD', ['-DWK_PROBE_USBD']), ('WKMISS', ['-DWK_PROBE_MISSING']),
+                  ('WKSTOP', ['-DWK_PROBE_STOP'])]
+        objs = {
+            name: self.cc(name.lower(), 'qa/rel1_host_probe.c', self.ddk(flags))
+            for name, flags in probes
+        }
+        objs['WKNOTIFY'] = self.cc('wknotify', 'qa/target_notify_drv.c', self.ddk())
+        self.check_compiled()
+        usbd = self.import_lib('rel1-usbd', 'USBD.SYS',
+                               ['USBD_CalculateUsbBandwidth@12', 'USBD_Debug_LogEntry@16'],
+                               undecorate=True)
+        absent = self.import_lib('rel1-absent', 'WKABSENT.SYS', ['WkMissingProbe'])
+        dependencies = {'WKUSBD': [usbd], 'WKMISS': [absent]}
+        for name, obj in objs.items():
+            self.link(name + '.SYS', [obj], [nt] + dependencies.get(name, []))
 
     def group_selftest(self):
         """wkcc.h's MSVC branch on the build host (design record 0028, section 8).
@@ -720,7 +753,9 @@ class Build:
         hal.lib; its exports from src/ndis/wkndis.def under the names GNU ld
         gives them with --kill-at (stdcall names undecorated, WkNdisAnchor as
         DATA, NdisWriteErrorLogEntry cdecl, DllInitialize among them). The
-        image is held to scripts/imports/wkndis.sys.allow by make imports."""
+        private Windows 95 WkNdisSetBootLevels export follows the existing
+        ordinals (record 0006, section 13.4). The image is held to
+        scripts/imports/wkndis.sys.allow by make imports."""
         for top in (self.obj, self.logs):
             os.makedirs(os.path.join(top, 'ndis'), exist_ok=True)
         objs = [self.cc('ndis/wkndis', 'ndis/wkndis.c', self.ddk()),
@@ -745,7 +780,8 @@ class Build:
         # backends; the 2000 DDK's library predates its declaration.
         w2k.append(self.import_lib('ndis51-kernel', 'ntoskrnl.exe',
                                   ['KeGetRecommendedSharedDataAlignment@0'], undecorate=True))
-        self.link_exports('WKNDIS.SYS', objs, w2k, self.exports_def('ndis/wkndis.def', 'wkndis-msvc.def'))
+        self.link_exports('WKNDIS.SYS', objs, w2k, self.exports_def(
+            'ndis/wkndis.def', 'wkndis-msvc.def', [('WkNdisSetBootLevels', 'WkNdisSetBootLevels@8', '')]))
         self.group_ndis95()
         self.group_ndis_nt()
         self.group_wpap()
@@ -800,7 +836,7 @@ class Build:
             self.link('WKN51' + suffix.upper() + '.SYS', objs + shared, libs)
 
     def group_ndis51vxd(self):
-        """Build the Windows 98 Second Edition and Me layer (record 0044)."""
+        """Build the Windows 98 and Me layers (record 0044)."""
         self.vmm_tools()
         out = os.path.join(self.out, 'N51')
         directory = os.path.join(self.obj, 'n51')
@@ -818,6 +854,16 @@ class Build:
             obj = self.cc('n51/' + image[:-4], 'ndis/wkn51.c', self.ddk(['-DWK51_9X'] + flag))
             self.check_compiled()
             check_no_discardable(self.link(os.path.join('N51', image), [obj] + common, libs, extra))
+        fe = self.cc('n51/wkn50fe', 'ndis/wkn50fe.c', self.ddk())
+        self.check_compiled()
+        fe_extra = extra[:-1] + ['-def:' + os.path.join(out, 'wkn50f.def')]
+        check_no_discardable(self.link(os.path.join('N51', 'WKN50F.SYS'),
+                                      [fe, common[1]], libs[1:], fe_extra))
+        route = self.cc('n51/route', 'ndis/wkn51.c', self.ddk(['-DWK51_ROUTE_9X']))
+        binder = self.cc('n51/binder', 'kernel/pebind.c', self.ddk())
+        native = self.import_lib('n51/native', 'ndis.sys', ['WkN51NativeProbe@12'], undecorate=True)
+        self.check_compiled()
+        self.link(os.path.join('N51', 'WKN51R.SYS'), [route, binder] + common, libs + [native])
         flags = self.driver([NO_COMDAT, '-DWK_N51_VXD', '-I' + out,
                              '-I' + os.path.join(self.src, 'kernel')])
         names = self.cc('n51/names', os.path.join(out, 'wkn51names.c'), flags)
@@ -1222,8 +1268,8 @@ class Build:
 
     def group_vmm(self):
         """WINWDM.386, the W1xx.386 targets, build/fsdiag/WINWDM.386, the test
-        images build/kitload/WINWDM.386 and build/pldrprobe/WINWDM.386 and the SDK's
-        winwdm-vmm.lib (src/mk/v95.mk, src/mk/w3x.mk)."""
+        images build/kitload/WINWDM.386, build/pldrprobe/WINWDM.386 and WKCMSS.VXD,
+        and the SDK's winwdm-vmm.lib (src/mk/v95.mk, src/mk/w3x.mk)."""
         self.vmm_tools()
         for top in (self.obj, self.logs):
             for sub in ('fsdiag', 'host', 'kitload', 'pldrprobe', 'cmtrace'):
@@ -1254,8 +1300,10 @@ class Build:
                    for part in ('pnp', 'plat')]
         # WK_IOCTL_LOAD only in the test image kitload/WINWDM.386 (design
         # record 0029, section 8: test builds only; src/mk/v95.mk, kitload).
-        kit = [self.cc(os.path.join('kitload', n), s, vmm('-DWK_KIT_LOAD'))
-               for n, s in (('vxd_loader', 'kernel/vxd_loader.c'), ('vxd2_gate', 'kernel/vxd_gate.c'))]
+        kit = [self.cc('kitload/vxd_loader', 'kernel/vxd_loader.c', vmm('-DWK_KIT_LOAD'))]
+        # Record 0053's capability is test-only until the guest ownership readings pass.
+        kit.append(self.cc(os.path.join('kitload', 'vxd2_gate'), 'kernel/vxd_gate.c',
+                           vmm('-DWK_KIT_LOAD', '-DWK_GATE_VIDEO_TEST')))
         # The probe of design record 0039, step 0, only in the probe image
         # pldrprobe/WINWDM.386 (src/mk/v95.mk, pldrprobe).
         probe = self.cc(os.path.join('pldrprobe', 'pldrprobe'), 'qa/pldrprobe.c', drv())
@@ -1311,6 +1359,17 @@ class Build:
         self.lib('winwdm-vmm.lib', [os.path.join(self.obj, 'bitmap.obj')] +
                  [os.path.join(self.obj, n + '.res.obj') for n in ('vxd_csq', 'vxd_remove_lock', 'vxd_irp')])
 
+        self.cmss_vxd()
+
+    def cmss_vxd(self):
+        core = self.cc('cmss_core', 'qa/cmss_vxd.c', self.driver([NO_COMDAT]))
+        self.asm('cmss_vxd', 'qa/cmss_vxd.asm')
+        self.check_compiled()
+        self.res(core)
+        self.run('WKCMSS.VXD', [self.jwlink,
+                               '@' + os.path.join(self.src, 'qa', 'cmss_vxd.lnk'),
+                               'name', os.path.join(self.out, 'WKCMSS.VXD')])
+
     def group_wkw120vxd(self):
         """WKW120.VXD, the static VxD that registers WKW120.SYS's WDM 1.20 names
         (design records 0039, 0041 and 0042, section 4.9; src/mk/w120.mk):
@@ -1350,7 +1409,10 @@ class Build:
     def group_wkwltest51(self):
         self.group_wkwltest(ndis51=True)
 
-    def group_wkwltest(self, ndis51=False):
+    def group_wkwltestfe(self):
+        self.group_wkwltest(first_edition=True)
+
+    def group_wkwltest(self, ndis51=False, first_edition=False):
         """WKWLTEST.SYS, the test miniport of the supplicant's emulator
         readings (design record 0036, section 5; docs/testing/wpa-test-miniport.md),
         a test build only, never part of a release, so not in the whole build:
@@ -1367,14 +1429,22 @@ class Build:
             name += '51'
             flags.append('-DWKWLTEST_51')
             image = 'ndis51/' + image
+        elif first_edition:
+            name += 'fe'
+            flags.append('-DWKWLTEST_FE')
+            image = 'ndisfe/' + image
+        if ndis51 or first_edition:
             for top in (self.out, self.logs):
-                os.makedirs(os.path.join(top, 'ndis51'), exist_ok=True)
+                os.makedirs(os.path.join(top, os.path.dirname(image)), exist_ok=True)
         objs = [self.cc(name, 'qa/wkwltest/wkwltest.c', self.ddk(flags)),
                 self.cc('wkwltest/wkwlpure', 'qa/wkwltest/wkwlpure.c', self.driver())]
         self.check_compiled()
         libs = [os.path.join(self.w2k, 'libfre', 'i386', x) for x in ('ndis.lib', 'ntoskrnl.lib')]
         if ndis51:
             libs.append(self.import_lib('wkwltest/version', 'ndis.sys',
+                                        ['NdisGetVersion@0', 'NdisGetRoutineAddress@4'], undecorate=True))
+        elif first_edition:
+            libs.append(self.import_lib('wkwltest/fe-version', 'ndis.sys',
                                         ['NdisGetVersion@0'], undecorate=True))
         self.link(image, objs, libs)
 
@@ -1487,36 +1557,40 @@ def main(argv):
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
     p.add_argument('--watcom', default=os.environ.get('WATCOM') or tools_kit(['watcom'], 'h/stdio.h'))
     p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'wkw120vxd', 'ndis', 'wpavxd', 'w32',
-                                                 'w120', 'wkwltest', 'wkwltest51', 'ndis51vxd'])
+                                                 'w120', 'wkwltest', 'wkwltest51', 'wkwltestfe', 'ndis51vxd',
+                                                 'rel1probes', 'info-probe'])
     args = p.parse_args(argv)
     if not args.groups:
         args.groups = list(WHOLE)
+    if 'info-probe' in args.groups and args.groups != ['info-probe']:
+        p.error('run info-probe separately')
     if args.out is None:
         args.out = os.path.join(args.src, 'build')
     need = [(args.msvc, 'VC98/BIN/CL.EXE', '--msvc, WK_MSVC6 or tools/MSVC600'),
             (args.w2kddk, 'inc/ddk/ntddk.h', '--w2kddk, WK_W2KDDK or tools/ntddk'),
             (args.nt4ddk, 'lib/i386/free/ntoskrnl.lib', '--nt4ddk, WK_NT4DDK or tools/nt4ddk')]
-    if args.groups == ['w32']:
+    if args.groups in (['w32'], ['info-probe']):
         need = []
-    elif set(args.groups) <= {'wkwltest', 'wkwltest51'}:
-        need = need[:2]  # Both test images link only 2000 DDK libraries.
-    if 'w32' in args.groups and not (args.watcom and os.path.isfile(os.path.join(args.watcom, 'h', 'stdio.h'))):
+    elif set(args.groups) <= {'wkwltest', 'wkwltest51', 'wkwltestfe', 'rel1probes'}:
+        need = need[:2]  # These test images link only 2000 DDK libraries.
+    if {'w32', 'info-probe'} & set(args.groups) and not (args.watcom and os.path.isfile(os.path.join(args.watcom, 'h', 'stdio.h'))):
         print('build_msvc: no h/stdio.h under %r (--watcom, WATCOM or tools/watcom)' % args.watcom)
         return 1
     for root, probe, how in need:
         if not root or not os.path.isfile(os.path.join(root, probe)):
             print('build_msvc: no %s under %r (%s)' % (probe, root, how))
             return 1
-    if set(args.groups) & set(ASSEMBLING) and not (args.nasm and os.path.isfile(args.nasm)):
+    if set(args.groups) & (set(ASSEMBLING) | {'info-probe'}) and not (args.nasm and os.path.isfile(args.nasm)):
         print('build_msvc: no NASM at %r (--nasm, WK_NASM or tools/nasm/nasm.exe)' % args.nasm)
         return 1
-    if args.groups == ['w32']:
+    if args.groups in (['w32'], ['info-probe']):
         # Open Watcom only: no MSVC state to set up.
         import build_w32
         w = build_w32.W32(args.src, args.out, args.watcom, args.nasm)
-        for path in w.all() + w.copies():
+        paths = [w.info_probe()] if args.groups == ['info-probe'] else w.all() + w.copies()
+        for path in paths:
             print('build_msvc: wrote %s' % path)
-        print('build_msvc: w32 done')
+        print('build_msvc: %s done' % args.groups[0])
         return 0
     b = Build(args)
     for g in args.groups:

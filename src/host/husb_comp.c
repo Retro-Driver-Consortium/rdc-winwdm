@@ -33,7 +33,7 @@ struct WH_USB_COMPOSITE_FUNCTION {
     PDEVICE_OBJECT Target;
     PUSB_CONFIGURATION_DESCRIPTOR View;
     USBD_CONFIGURATION_HANDLE Configuration;
-    KMUTEX Select;
+    KEVENT Select;
     volatile LONG Online;
     UCHAR FirstInterface, InterfaceCount;
     BOOLEAN Selected;
@@ -199,7 +199,7 @@ static VOID NTAPI retireFunction(PVOID context)
     UNICODE_STRING link;
     /* Retirement has closed admission. Drain any select already inside. */
     KeWaitForSingleObject(&f->Select, Executive, KernelMode, FALSE, NULL);
-    KeReleaseMutex(&f->Select, FALSE);
+    KeSetEvent(&f->Select, IO_NO_INCREMENT, FALSE);
     ObDereferenceObject(f->Target);
     WhFree(f->View);
     RtlInitUnicodeString(&link, pdo->Link);
@@ -249,7 +249,8 @@ static NTSTATUS createFunction(WH_NODE *parent, const UC_DEVINFO *dev, const UC_
         }
     }
 #endif
-    KeInitializeMutex(&f->Select, 0);
+    /* Use the same passive guard as the USB bridge on NT 3.1. */
+    KeInitializeEvent(&f->Select, SynchronizationEvent, TRUE);
     ObReferenceObjectByPointer(f->Target, 0, NULL, KernelMode);
     device->StackSize = (CCHAR)(f->Target->StackSize + 1);
     WhUsbBuildIds(dev, id, pdo->HardwareIds, pdo->CompatibleIds);
@@ -321,7 +322,7 @@ void WhUsbCompositeOnline(WH_PDO *pdo, BOOLEAN online)
     KeWaitForSingleObject(&f->Select, Executive, KernelMode, FALSE, NULL);
     if (!online) f->Selected = FALSE;
     WK_XCHG(&f->Online, online);
-    KeReleaseMutex(&f->Select, FALSE);
+    KeSetEvent(&f->Select, IO_NO_INCREMENT, FALSE);
 }
 
 static BOOLEAN ownsInterface(const WH_USB_COMPOSITE_FUNCTION *f, USHORT number)
@@ -438,7 +439,7 @@ static NTSTATUS select(WH_USB_COMPOSITE_FUNCTION *f, PURB urb)
     if (f->TraceVideo)
         WhLog("host: composite USB select function %04x status %08x\n", urb->UrbHeader.Function, status);
 #endif
-    KeReleaseMutex(&f->Select, FALSE);
+    KeSetEvent(&f->Select, IO_NO_INCREMENT, FALSE);
     return status;
 }
 

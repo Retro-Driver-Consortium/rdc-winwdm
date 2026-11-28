@@ -18,6 +18,14 @@
 #include "vxd_host.h"
 #include "protocol.h"
 #include "wk_gate.h"
+#include <ks.h>
+#ifndef WK_HOST_TEST
+#include <windef.h>
+#include <tchar.h>
+#define NOBITMAP
+#include <mmreg.h>
+#endif
+#include <ksmedia.h>
 
 /* Win32 error codes (winerror.h), the answers VWIN32 passes back. */
 #define ERROR_INVALID_FUNCTION_    1UL
@@ -48,10 +56,12 @@ typedef char wkDiocSize[sizeof(WK_DIOC) == 48 ? 1 : -1];
 /* A handle's slot (section 3.7): opening, bound, then closing until both its
  * CLEANUP has been sent and its file object's CLOSE has. */
 enum { SLOT_FREE, SLOT_OPENING, SLOT_BOUND, SLOT_CLOSING };
+enum { VIDEO_NONE, VIDEO_FILTER, VIDEO_PIN };
 
 typedef struct {
     ULONG Process, Device;             /* tagProcess, hDevice; 0, 0 once unbound */
-    UCHAR State;
+    UCHAR State, VideoKind;
+    ULONG FixedFrame, VideoRefs;
     BOOLEAN Dropped;                   /* closed while its open ran */
     BOOLEAN CleanedUp;                 /* the close thread is done with it */
     BOOLEAN Closed;                    /* IRP_MJ_CLOSE sent: the file object is gone */
@@ -64,7 +74,7 @@ typedef struct {
     ULONG Process, Device;
 } WK_PAIR;
 
-enum { REQUEST_OPEN = 1, REQUEST_CONTROL };
+enum { REQUEST_OPEN = 1, REQUEST_CONTROL, REQUEST_VIDEO_FILTER, REQUEST_VIDEO_PIN };
 
 /* One open or control for a WINWDM thread; on the caller's stack, which
  * waits until Done. */
@@ -75,6 +85,9 @@ typedef struct {
     PFILE_OBJECT File;
     ULONG Code;
     ACCESS_MASK Access, Granted;
+    PFILE_OBJECT Parent;
+    PCUNICODE_STRING RelativeName;
+    BOOLEAN PrivateProperty;
     PCHAR Name;                        /* an open's name, NUL-ended */
     PVOID System;                      /* buffered: both ways; direct: the input */
     PVOID Output;                      /* direct: the second buffer, under an MDL */
@@ -91,6 +104,8 @@ static ULONG doubtfulCount;
 static ULONG inFlight;
 static volatile ULONG closerState;
 static KEVENT closerEvent;
+
+static VOID videoClosing(WK_SLOT *s);
 
 static VOID copy(PVOID d, const VOID *s, ULONG n) { PUCHAR a = d; const UCHAR *b = s; while (n--) *a++ = *b++; }
 static VOID zero(PVOID d, ULONG n) { PUCHAR a = d; while (n--) *a++ = 0; }
@@ -184,6 +199,7 @@ static VOID freeIfDone(WK_SLOT *s)
 static VOID fileClosed(PVOID context)
 {
     WK_SLOT *s = context;
+    if (s->VideoKind) WkPlatDebug("WINWDM video gateway: CLOSE sent\r\n");
     s->Closed = TRUE;
     freeIfDone(s);
 }
@@ -200,15 +216,22 @@ static VOID NTAPI closer(PVOID context)
             WK_SLOT *s = &slots[i];
             PFILE_OBJECT file;
             ULONG token;
-            if (s->State != SLOT_CLOSING || s->CleanedUp) continue;
+            if (s->State != SLOT_CLOSING) continue;
+            if (!s->CleanedUp) {
+                if (s->File) WkFileCleanupDevice(s->File);
+                if (s->VideoKind) WkPlatDebug("WINWDM video gateway: CLEANUP sent\r\n");
+                s->CleanedUp = TRUE;
+            }
             token = WkPlatDisable();
+            if (s->VideoRefs) {
+                WkPlatRestore(token);
+                continue;
+            }
             file = s->File;
             s->File = NULL;
             WkPlatRestore(token);
-            if (file) WkFileCleanupDevice(file);
-            s->CleanedUp = TRUE;
             if (file) WkObjectDereference(file);
-            else s->Closed = TRUE;
+            else if (!s->Closed) continue;     /* a driver or related file still holds it */
             freeIfDone(s);
         }
     }
@@ -218,6 +241,7 @@ static VOID postClose(WK_SLOT *s)
 {
     s->State = SLOT_CLOSING;
     s->Process = s->Device = 0;
+    if (s->VideoKind) videoClosing(s);
     WvKeSetEvent(&closerEvent, 0, FALSE);
 }
 
@@ -285,7 +309,7 @@ static VOID sendControl(WK_GATE_REQUEST *r)
         r->Status = STATUS_INSUFFICIENT_RESOURCES;
         return;
     }
-    if (r->Method != METHOD_BUFFERED && r->OutputBytes) {
+    if (!r->PrivateProperty && r->Method != METHOD_BUFFERED && r->OutputBytes) {
         mdl = WvIoAllocateMdl(r->Output, r->OutputBytes, FALSE, FALSE, NULL);
         if (!mdl) {
             WvIoFreeIrp(irp);
@@ -295,12 +319,12 @@ static VOID sendControl(WK_GATE_REQUEST *r)
         WvMmBuildMdlForNonPagedPool(mdl);
         irp->MdlAddress = mdl;
     }
-    irp->RequestorMode = UserMode;
-    irp->AssociatedIrp.SystemBuffer = r->System;
+    irp->RequestorMode = r->PrivateProperty ? KernelMode : UserMode;
+    irp->AssociatedIrp.SystemBuffer = r->PrivateProperty ? NULL : r->System;
     /* No IRP_INPUT_OPERATION and no UserBuffer: nothing is copied to a
      * program's address at completion; the caller copies in its own thread. */
-    if (r->System) irp->Flags |= IRP_BUFFERED_IO;
-    irp->UserBuffer = NULL;
+    if (irp->AssociatedIrp.SystemBuffer) irp->Flags |= IRP_BUFFERED_IO;
+    irp->UserBuffer = r->PrivateProperty ? r->Output : NULL;
     irp->Tail.Overlay.OriginalFileObject = r->File;
     irp->IoStatus.Status = STATUS_SUCCESS;
     next = irp->Tail.Overlay.CurrentStackLocation - 1;
@@ -309,7 +333,7 @@ static VOID sendControl(WK_GATE_REQUEST *r)
     next->Parameters.DeviceIoControl.OutputBufferLength = r->OutputBytes;
     next->Parameters.DeviceIoControl.InputBufferLength = r->InputBytes;
     next->Parameters.DeviceIoControl.IoControlCode = r->Code;
-    next->Parameters.DeviceIoControl.Type3InputBuffer = NULL;
+    next->Parameters.DeviceIoControl.Type3InputBuffer = r->PrivateProperty ? r->System : NULL;
     WvKeInitializeEvent(&done, NotificationEvent, FALSE);
     next->CompletionRoutine = controlDone;
     next->Context = &done;
@@ -340,6 +364,9 @@ static VOID sendControl(WK_GATE_REQUEST *r)
     WvIoFreeIrp(irp);
 }
 
+/* W2K DDK ksmedia.h. A video open resolves only this interface class. */
+static const GUID videoCapture = { STATIC_KSCATEGORY_CAPTURE };
+
 static NTSTATUS openByName(WK_GATE_REQUEST *r)
 {
     PDEVICE_OBJECT device = NULL;
@@ -352,9 +379,10 @@ static NTSTATUS openByName(WK_GATE_REQUEST *r)
     NTSTATUS status;
     for (n = 0; r->Name[n]; ++n) if (r->Name[n] == '\\') slash = TRUE;
     /* An enabled interface by its own entry first (section 3.2). */
-    status = WkPnpGateResolve(r->Name, &device, &reference);
+    status = WkPnpGateResolve(r->Name, r->Kind == REQUEST_VIDEO_FILTER ? &videoCapture : NULL,
+        &device, &reference);
     if (!NT_SUCCESS(status)) {
-        if (slash) return STATUS_OBJECT_NAME_NOT_FOUND;
+        if (r->Kind == REQUEST_VIDEO_FILTER || slash) return STATUS_OBJECT_NAME_NOT_FOUND;
         wide[0] = '\\'; wide[1] = '?'; wide[2] = '?'; wide[3] = '\\';
         for (i = 0; i < n; ++i) wide[4 + i] = (WCHAR)(UCHAR)r->Name[i];
         name.Buffer = wide;
@@ -376,9 +404,14 @@ static NTSTATUS openByName(WK_GATE_REQUEST *r)
             fileName.Buffer = referenceName;
             fileName.Length = fileName.MaximumLength = (USHORT)((1 + i) * sizeof(WCHAR));
         }
-        status = WkFileOpenDevice(device, fileName.Buffer ? &fileName : NULL, r->Access, fileClosed, r->Slot,
-            &opened, &r->Granted);
-        r->File = opened;
+        if (r->Kind == REQUEST_VIDEO_FILTER)
+            status = WkFileOpenVideo(device, NULL, fileName.Buffer ? &fileName : NULL, r->Access,
+                fileClosed, r->Slot, &r->File);
+        else {
+            status = WkFileOpenDevice(device, fileName.Buffer ? &fileName : NULL, r->Access, fileClosed, r->Slot,
+                &opened, &r->Granted);
+            r->File = opened;
+        }
     }
     WkObjectDereference(device);
     return status;
@@ -387,8 +420,12 @@ static NTSTATUS openByName(WK_GATE_REQUEST *r)
 static VOID NTAPI gateThread(PVOID context)
 {
     WK_GATE_REQUEST *r = context;
-    if (r->Kind == REQUEST_OPEN) r->Status = openByName(r);
-    else {
+    if (r->Kind == REQUEST_OPEN || r->Kind == REQUEST_VIDEO_FILTER) r->Status = openByName(r);
+    else if (r->Kind == REQUEST_VIDEO_PIN) {
+        PDEVICE_OBJECT device = r->Parent->DeviceObject;
+        r->Status = alive(device) ? WkFileOpenVideo(device, r->Parent, r->RelativeName, r->Access,
+            fileClosed, r->Slot, &r->File) : STATUS_DEVICE_DOES_NOT_EXIST;
+    } else {
         sendControl(r);
         WkObjectDereference(r->File);  /* the request's own reference */
     }
@@ -753,6 +790,8 @@ static ULONG kitControl(ULONG code)
  * outside a pass, at PASSIVE_LEVEL (section 3.1). */
 static BOOLEAN mayBlock(VOID) { return !WkSchedInPass() && WkIrql == PASSIVE_LEVEL; }
 
+#include "vxd_gate_video.inc"
+
 ULONG WkGateControl(WK_DIOC *p)
 {
     WK_SLOT *s = slotOf(p);
@@ -773,7 +812,10 @@ ULONG WkGateControl(WK_DIOC *p)
         return WK_GATE_PASS;
     }
     if (p->Code == WK_DIOC_CLOSE) {
-        if (s) unbind(s);
+        if (s) {
+            if (s->VideoKind) WkPlatDebug("WINWDM video gateway: DIOC_CLOSEHANDLE\r\n");
+            unbind(s);
+        }
         return WK_GATE_PASS;
     }
     if ((p->Code >> 16) == WK_GATE_DEVICE_TYPE) {
@@ -784,17 +826,29 @@ ULONG WkGateControl(WK_DIOC *p)
             return mayBlock() ? openDevice(p) : ERROR_BUSY_;
         case WK_GATE_CLOSE:
             if (!s || s->State != SLOT_BOUND) return ERROR_INVALID_HANDLE_;
+            if (s->VideoKind) return videoCloseBinding(p, s);
             unbind(s);
             return storeCount(p, 0) ? 0 : ERROR_INVALID_PARAMETER_;
         case WK_GATE_INTERFACES: return interfaces(p);
         case WK_GATE_NODES: return listNodes(p);
         case WK_GATE_REMOVE: return mayBlock() ? removeNode(p) : ERROR_BUSY_;
+        case WK_GATE_VIDEO_VERSION:
+        case WK_GATE_VIDEO_OPEN_FILTER:
+        case WK_GATE_VIDEO_OPEN_PIN:
+        case WK_GATE_VIDEO_PROPERTY:
+        case WK_GATE_VIDEO_SUBMIT:
+        case WK_GATE_VIDEO_WAIT:
+        case WK_GATE_VIDEO_DRAIN:
+        case WK_GATE_VIDEO_CANCEL:
+        case WK_GATE_VIDEO_RELEASE:
+            return videoControl(p);
         default:
             /* The kit's controls, on a handle that is not bound. */
             return s ? ERROR_NOT_SUPPORTED_ : kitControl(p->Code);
         }
     }
     if (!s) return WK_GATE_PASS;
+    if (s->VideoKind) return ERROR_NOT_SUPPORTED_;
     if (s->State != SLOT_BOUND) return ERROR_BUSY_;
     return mayBlock() ? deviceControl(p, s) : ERROR_BUSY_;
 }

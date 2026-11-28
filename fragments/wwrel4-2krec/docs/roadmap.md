@@ -1,0 +1,2 @@
+<!-- note to task 6.10-R -->
+  The Windows 2000 RTM loader stub reading is complete on QEMU. Single shutdown and surprise-removal phases with `WKN51.SYS` passed 7 of 7 checks each, and the `WKN51U.SYS` control with Windows `USBD.SYS` passed 8 of 8. The native SetupAPI bind used the NDIS 5.0 fixture before adoption of the NDIS 5.1 image. See [the Windows 2000 RTM guest reading](testing/ndis-final-round-readings.md#windows-2000-rtm-loader-stub). Task 6.10-R stays open for the remaining readings.

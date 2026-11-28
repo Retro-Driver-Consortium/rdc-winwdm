@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Draft wording for maintainer approval.
+Wording approval is recorded in roadmap question 566.
 
 ## Windows NT 3.1 to 4.0
 

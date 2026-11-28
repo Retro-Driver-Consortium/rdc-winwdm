@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Moved from README.md: the sections "Source interface", "Native NT SCSI miniports", "Native NT common-buffer DMA", "Native NT line interrupts", "PortCls on native NT", "Kernel Streaming on native NT" and "Native USB descriptor helpers". The wording is unchanged; it is a draft for the maintainers.
+Moved from README.md: the sections "Source interface", "Native NT SCSI miniports", "Native NT common-buffer DMA", "Native NT line interrupts", "PortCls on native NT", "Kernel Streaming on native NT" and "Native USB descriptor helpers". The wording is unchanged. Wording approval is recorded in roadmap question 566.
 
 ## Source interface
 
@@ -47,6 +47,19 @@ A hosted driver on NT 3.1 to 4.0 may resolve the standard names `KeSetSystemAffi
 Call `KeSetSystemAffinityThread` at `PASSIVE_LEVEL` on a dedicated thread that is bound and never reverted, with a non-empty mask of active processors. With several processors the host uses `ZwSetInformationThread` and checks arrival with at most 16 waits. A missing or failed system service, or exhausted arrival loop, is logged and leaves affinity unspecified; above `PASSIVE_LEVEL` it does nothing. The method overwrites the thread's own affinity and supplies no revert. After binding, check `KeGetCurrentProcessorNumber` at `DISPATCH_LEVEL` to confirm arrival on the target processor. `KeQueryActiveProcessors` supplies the active mask; msi4nt requires that mask to equal 1 for PIC mode and performs its own HAL, local APIC and line checks.
 
 The host clears `OBJ_KERNEL_HANDLE` on a copy for `PsCreateSystemThread`, `ZwOpenKey` and `ZwCreateKey` on these systems. Handles belong to the current process; the caller must arrange a safe process context for creating, using and closing them. The host provides no System-process assurance.
+
+### Native driver loading from a hosted NT driver
+
+Wording approval is recorded in roadmap question 566.
+
+A driver hosted by WDMHOST.SYS on NT 3.1 to 4.0 can import
+`ntoskrnl.exe!ZwLoadDriver` by name. WDMHOST resolves the running kernel's
+export and binds the import to its address. Use the DDK declaration and the
+NT kernel import library. Call at PASSIVE_LEVEL from a kernel system thread
+with the full Unicode registry path of the installed driver service.
+WINWDM.386 binds the same import for a shared image and returns
+STATUS_NOT_IMPLEMENTED if called.
+[Design record 0055](../design/0055-hosted-zwloaddriver.md) records the contract and ABI sources.
 
 ### PortCls on native NT
 

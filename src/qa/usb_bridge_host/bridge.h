@@ -67,6 +67,10 @@ NTSTATUS WhCallSync(PDEVICE_OBJECT target, PIRP irp);
 
 extern PDRIVER_OBJECT WhHostDriver, WhBusDriver;
 extern WH_DRIVER *WhDrivers;
+NTSTATUS IoGetDeviceObjectPointer(PUNICODE_STRING name, ACCESS_MASK access,
+                                  PFILE_OBJECT *file, PDEVICE_OBJECT *device);
+void WhUsbBridgeInit(void);
+NTSTATUS WhUsbBridgeStart(void);
 ULONG WhWcsLen(PCWSTR string);
 ULONG multiBytes(PCWSTR multi);
 void WhWcsCopy(PWCHAR to, PCWSTR from, SIZE_T capacity);

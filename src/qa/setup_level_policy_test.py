@@ -1,0 +1,114 @@
+"""Host checks of shared Setup policy and platform-specific persistence.
+
+Copyright (c) 2026 Retro Driver Consortium.
+SPDX-License-Identifier: GPL-2.0-or-later
+"""
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from unittest import TestCase, main
+
+SRC = Path(__file__).resolve().parents[1]
+INSTALLER = SRC / "installer"
+sys.path.insert(0, str(INSTALLER))
+from gen_levels import label, policy, render
+
+
+def storage_source():
+    """Compile the production writers against the C test's registry doubles."""
+    pieces = (
+        ("gui/service.c", r"^static const char pendingLevels\[\].*"),
+        ("gui/service.c", r"^static const char \*const levelNames\[\].*"),
+        ("gui/service.c", r"^BOOL WkSaveLevels\(.*?^\}"),
+        ("gui/service.c", r"^BOOL WkClearPendingLevels\(.*?^\}"),
+        ("qa/hostctl.c", r"^#define HOST_KEY .*"),
+        ("qa/hostctl.c", r"^static int setLevel\(.*?^\}"),
+        ("qa/hostctl.c", r"^static int applySetupLevels\(.*?^\}"),
+    )
+    for path, pattern in pieces:
+        source = (SRC / path).read_text(encoding="ascii")
+        match = re.search(pattern, source, re.MULTILINE | (re.DOTALL if pattern.endswith(r"^\}") else 0))
+        if not match:
+            raise RuntimeError(f"{path}: missing production storage code for {pattern}")
+        print(match.group())
+
+
+class SetupPolicy(TestCase):
+    def setUp(self):
+        self.data = json.loads((INSTALLER / "levels.json").read_text(encoding="ascii"))
+        self.desktop = (INSTALLER / "desktop.nsi").read_text(encoding="ascii")
+
+    def test_generated_includes_match(self):
+        subprocess.run([sys.executable, "-B", str(INSTALLER / "gen_levels.py"), "--check"], check=True)
+
+    def test_all_systems(self):
+        expected = {
+            "WIN95":   ("",     "3.1", "1.00", "5.1", "OAAA", "OO"),
+            "WIN95R2": ("",     "4.0", "1.00", "5.1", "OAAA", "OO"),
+            "WIN98":   ("1.00", "4.1", "1.00", "",    "OGGG", "GG"),
+            "WIN98SE": ("1.00", "5.0", "1.00", "5.0", "OGGG", "OG"),
+            "WINME":   ("1.05", "5.0", "1.05", "5.0", "GOGG", "OG"),
+            "NT3":     ("",     "3.0", "1.10", "5.1", "OOOA", "OO"),
+            "NT4":     ("",     "4.0", "1.10", "5.1", "OOOA", "OO"),
+            "NT4SP3":  ("",     "4.1", "1.10", "5.1", "OOOA", "OO"),
+            "WIN2000": ("1.10", "5.0", "1.10", "5.0", "GGOA", "OG"),
+        }
+        actual = {name: policy(self.data, row)[1:7]
+                  for name, row in self.data["systems"].items()}
+        self.assertEqual(actual, expected)
+        for wnative, nnative, wdefault, ndefault, ws, ns in actual.values():
+            self.assertEqual(ws[list(self.data["wdm"]).index(wdefault)], "O")
+            if ndefault:
+                self.assertEqual(ns[["5.0", "5.1"].index(ndefault)], "O")
+            if wnative:
+                self.assertEqual(wdefault, wnative)
+                self.assertEqual(ndefault or nnative, nnative)
+
+    def test_labels_and_gates(self):
+        self.assertEqual(list(self.data["wdm"].values()),
+                         ["Windows 98", "Windows Me", "Windows 2000", "Windows XP"])
+        self.assertEqual(list(self.data["ndis"].values()), [
+            "Windows NT 3.1", "Windows for Workgroups 3.11/95",
+            "Windows NT 4.0/95 OSR2", "Windows NT 4.0 SP3/98",
+            "Windows 98 SE/Me/2000", "Windows XP"])
+        self.assertEqual(label(self.data, "ndis", "5.1"), "NDIS 5.1 (Windows XP)")
+        for gate, system, before, after in (
+            ("WDM98", "WIN98SE", ("OGGG", "OG"), ("OGGA", "OG")),
+            ("NDIS98FE", "WIN98", ("OGGG", "GG"), ("OGGG", "OG")),
+            ("NDIS51", "WIN2000", ("GGOA", "OG"), ("GGOA", "OO")),
+        ):
+            row = self.data["systems"][system]
+            state, reason = self.data["gates"][gate]
+            self.assertEqual(state, "greyed")
+            self.assertIn(reason, policy(self.data, row)[7:])
+            self.assertEqual(policy(self.data, row)[5:7], before)
+            self.data["gates"][gate][0] = "offered"
+            self.assertEqual(policy(self.data, row)[5:7], after)
+            for path, lines in render(self.data).items():
+                self.assertNotEqual("\n".join(lines) + "\n", path.read_text(encoding="ascii"))
+            if gate == "NDIS51":
+                for system in ("WIN98SE", "WINME"):
+                    values = policy(self.data, self.data["systems"][system])
+                    self.assertEqual(values[6], "OG")
+                    self.assertEqual(values[8], self.data["ndis51_9x_setup_reason"])
+            self.data["gates"][gate][0] = state
+
+    def test_settings_and_native_skip(self):
+        base = self.desktop.split('Section "-WINWDM base"')[1].split("SectionEnd")[0]
+        self.assertIn('Call PlanNativeAddon\n  ${If} $NativeWdm != ""\n'
+                      '  ${AndIf} $NativeAddon != 1\n    Return', base)
+        self.assertLess(base.index("Return"), base.index("SetOutPath"))
+        self.assertIn('WriteRegDWORD HKLM "${HOSTKEY}" "WdmMaxLevel" $WdmValue', base)
+        self.assertIn('WriteRegDWORD HKLM "${HOSTKEY}" "NdisMaxLevel" $NdisValue', self.desktop)
+        self.assertIn(r'WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel" "$Target"', base)
+        self.assertIn(r'WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "NdisMaxLevel" "$NdisLevel"', self.desktop)
+        self.assertNotIn('W130.', self.desktop)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--storage-source"]:
+        storage_source()
+    else:
+        main(argv=sys.argv[:1])

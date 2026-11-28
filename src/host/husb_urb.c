@@ -1296,7 +1296,7 @@ static NTSTATUS controlUrb(WH_USBDEV *u, PURB urb)
         function != URB_FUNCTION_SELECT_INTERFACE) return urbPassive(u, urb);
     KeWaitForSingleObject(&u->Control, Executive, KernelMode, FALSE, NULL);
     status = urbPassive(u, urb);
-    KeReleaseMutex(&u->Control, FALSE);
+    KeSetEvent(&u->Control, IO_NO_INCREMENT, FALSE);
     return status;
 }
 

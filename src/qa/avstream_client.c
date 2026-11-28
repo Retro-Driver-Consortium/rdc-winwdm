@@ -11,6 +11,7 @@
 #include "wkrt.h"
 #include "avstream_pattern.h"
 #include "avstream_format.h"
+#include "gate_video_client.h"
 
 #define HOST_KEY "System\\CurrentControlSet\\Services\\WDMHOST\\Interfaces"
 #define IOCTL_KS_PROPERTY CTL_CODE(0x2f, 0, METHOD_NEITHER, FILE_ANY_ACCESS)
@@ -18,6 +19,7 @@
 #define STATUS_CANCELLED ((LONG)0xc0000120UL)
 #define PROPERTY_GET 1
 #define PROPERTY_SET 2
+#define PIN_CINSTANCES 0
 #define PIN_CTYPES 1
 #define PIN_DATAFLOW 2
 #define PIN_DATARANGES 3
@@ -28,6 +30,7 @@
 #define COMMUNICATION_SOURCE 2
 #define COMMUNICATION_BOTH 3
 #define CONNECTION_STATE 0
+#define CONNECTION_FRAMING 3
 #define CONNECTION_FRAMING_EX 6
 #define TIME_VALID 0x10
 #define DURATION_VALID 0x100
@@ -118,9 +121,11 @@ typedef struct {
     HANDLE Filter, Pin;
     NT_CREATE_FILE CreateFile;
     DWORD NextInterface;
+    char VideoPath[WK_GATE_NAME_CHARS];
 } CAPTURE;
 typedef struct {
     OVERLAPPED Ov;
+    WK_VIDEO_READ_HANDLE Video;
     FRAME_HEADER Frame;
     BYTE *Data;
     ULONG HeaderBytes;
@@ -133,6 +138,7 @@ typedef struct {
     BOOL (*Submit)(HANDLE, READ *);
     LONG (*Wait)(READ *, DWORD *);
     BOOL (*Close)(HANDLE);
+    BOOL Gateway;
 } TRANSPORT;
 
 static CONTROL_BUFFER intersection, candidateFormat, format, framing;
@@ -313,9 +319,63 @@ static BOOL ntClose(HANDLE handle)
     return FALSE;
 }
 
-static const TRANSPORT ntTransport = { ntOpen, ntConnect, ntControl, ntSubmit, ntWait, ntClose };
-/* The Windows 95 WDMKIT transport follows the implementation of record 0053. */
-static const TRANSPORT *const win95Transport = NULL;
+static const TRANSPORT ntTransport = { ntOpen, ntConnect, ntControl, ntSubmit, ntWait, ntClose, FALSE };
+
+static BOOL videoOpen(CAPTURE *capture, const OPTIONS *options)
+{
+    char path[WK_GATE_NAME_CHARS];
+    while (WkVideoFind(&capture->NextInterface, options->Path, path)) {
+        capture->Filter = WkVideoOpenFilter(path);
+        if (capture->Filter != INVALID_HANDLE_VALUE) {
+            strcpy(capture->VideoPath, path);
+            printf("interface %s\n", path);
+            return TRUE;
+        }
+        printf("FAIL open %s error %lu\n", path, GetLastError());
+    }
+    capture->Filter = NULL;
+    printf("no more matching enabled WDMKIT capture interfaces\n");
+    return FALSE;
+}
+
+static BOOL videoConnect(CAPTURE *capture, ULONG id, const DATA_FORMAT *selected)
+{
+    PIN_CONNECT connect;
+    memset(&connect, 0, sizeof(connect));
+    connect.Interface.Set = standardInterface;
+    connect.Medium.Set = standardMedium;
+    connect.PinId = id;
+    connect.PriorityClass = 0x40000000;
+    connect.PrioritySubClass = 1;
+    capture->Pin = WkVideoOpenPin(capture->Filter, &connect, sizeof(connect), selected, selected->FormatSize);
+    if (capture->Pin != INVALID_HANDLE_VALUE) return TRUE;
+    printf("FAIL open pin %lu error %lu\n", id, GetLastError());
+    capture->Pin = NULL;
+    return FALSE;
+}
+
+static BOOL videoSubmit(HANDLE pin, READ *read)
+{
+    DWORD error = WkVideoSubmit(pin, &read->Video, 0, 1, &read->Frame.Header.FrameExtent);
+    if (error) printf("FAIL submit read error %lu\n", error);
+    return read->Issued = !error;
+}
+
+static LONG videoWait(READ *read, DWORD *got)
+{
+    DWORD error = WkVideoFinish(&read->Video, WAIT_MS, 0, 1, &read->Frame.Header, got);
+    if (error == ERROR_TIMEOUT) {
+        WkVideoCancel(&read->Video);
+        WkVideoRelease(&read->Video, FALSE);
+        printf("FAIL WDMKIT capture read timed out\n");
+    }
+    read->Issued = FALSE;
+    return WkVideoStatus(error);
+}
+
+static const TRANSPORT win95Transport = {
+    videoOpen, videoConnect, WkVideoProperty, videoSubmit, videoWait, WkVideoClose, TRUE
+};
 
 static DWORD pinQuery(const TRANSPORT *transport, HANDLE filter, ULONG id, ULONG pin,
                       void *output, ULONG bytes, DWORD *got)
@@ -502,7 +562,8 @@ static BOOL negotiate(const TRANSPORT *transport, HANDLE filter, const OPTIONS *
             if ((!*extent || options->Camera) && (options->Pin == ~0UL || options->Pin == i) &&
                 (options->Range == ~0UL || options->Range == j) && !(range->Flags & DATA_ATTRIBUTES) &&
                 guidEqual(&range->Major, &video) &&
-                (guidEqual(&range->Specifier, &videoInfo) || guidEqual(&range->Specifier, &videoInfo2)) &&
+                (guidEqual(&range->Specifier, &videoInfo) ||
+                 (!transport->Gateway && guidEqual(&range->Specifier, &videoInfo2))) &&
                 tryFormat(transport, filter, i, range) && (bitmap = videoBitmap(candidate)) != NULL) {
                 ULONG oneFixed, pixels = 0, oneExtent = videoExtent(candidate, bitmap, options, &oneFixed, &pixels);
                 if (oneExtent && (!options->Camera ||
@@ -544,8 +605,22 @@ static ULONG requestFraming(const TRANSPORT *transport, HANDLE pin, ULONG *exten
     DWORD got, error;
     ULONG i, size, depth = 0, best = 0;
     p.Set = connectionSet;
-    p.Id = CONNECTION_FRAMING_EX;
+    p.Id = transport->Gateway ? CONNECTION_FRAMING : CONNECTION_FRAMING_EX;
     p.Flags = PROPERTY_GET;
+    if (transport->Gateway) {
+        /* Windows 2000 DDK ks.h, KSALLOCATOR_FRAMING. */
+        ULONG basic[6];
+        error = transport->Control(pin, &p, sizeof(p), basic, sizeof(basic), &got);
+        if (error == ERROR_NOT_SUPPORTED || error == ERROR_INVALID_FUNCTION || error == ERROR_GEN_FAILURE)
+            return QUEUE_DEPTH;
+        if (error || got != sizeof(basic) || !basic[2] || !basic[3] || basic[3] > WK_GATE_VIDEO_MAX_FRAME ||
+            basic[1] != 0 || (basic[0] & (FRAMING_MUST_ALLOCATE | FRAMING_DEVICE_SPECIFIC))) {
+            printf("FAIL basic allocator framing error %lu bytes %lu\n", error, got);
+            return 0;
+        }
+        if (*extent < basic[3]) *extent = basic[3];
+        return basic[2] < QUEUE_DEPTH ? basic[2] : QUEUE_DEPTH;
+    }
     error = transport->Control(pin, &p, sizeof(p), fr, sizeof(framing.Bytes), &got);
     if (error == ERROR_NOT_SUPPORTED || error == ERROR_INVALID_FUNCTION || error == ERROR_NOT_FOUND) {
         printf("allocator framing unavailable (error %lu), using negotiated extent\n", error);
@@ -722,6 +797,78 @@ static BOOL unplugWithRead(const TRANSPORT *transport, HANDLE pin, READ *read,
     return TRUE;
 }
 
+static BOOL videoLifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *read, ULONG pin, ULONG extent)
+{
+    READ other;
+    WK_GATE_WAIT_OUT metadata;
+    ULONG checksum, counts[2], attempt;
+    DWORD got;
+    BOOL ok;
+    memset(&other, 0, sizeof(other));
+    /* Neither held read publishes a frame, so it can use the same destination. */
+    other.Data = read->Data;
+    other.HeaderBytes = read->HeaderBytes;
+    if (!setState(transport, capture->Pin, KS_PAUSE) || !setState(transport, capture->Pin, KS_ACQUIRE) ||
+        !submit(transport, capture->Pin, read, extent) || !submit(transport, capture->Pin, &other, extent))
+        return FALSE;
+    Sleep(200);
+    ok = WkVideoPoll(&read->Video, 0, 1, &metadata) == ERROR_TIMEOUT &&
+         WkVideoPoll(&other.Video, 0, 1, &metadata) == ERROR_TIMEOUT &&
+         !WkVideoCancel(&read->Video) && drainCancelled(transport, read) &&
+         WkVideoPoll(&other.Video, 0, 1, &metadata) == ERROR_TIMEOUT;
+    if (ok) printf("PASS targeted cancellation with two WDMKIT reads held\n");
+    if (!setState(transport, capture->Pin, KS_STOP) || !drainCancelled(transport, &other)) ok = FALSE;
+    if (!ok) {
+        if (other.Video.Handle) WkVideoRelease(&other.Video, FALSE);
+        return FALSE;
+    }
+    if (!setState(transport, capture->Pin, KS_ACQUIRE) || !setState(transport, capture->Pin, KS_PAUSE) ||
+        !setState(transport, capture->Pin, KS_RUN) || !submit(transport, capture->Pin, read, extent) ||
+        !checkFrame(transport, read, extent, 0, 1, 0, &checksum)) return FALSE;
+    printf("PASS read after STOP and restart\n");
+    if (!transport->Close(capture->Pin)) return FALSE;
+    capture->Pin = NULL;
+    capture->Filter = WkVideoOpenFilter(capture->VideoPath);
+    if (capture->Filter == INVALID_HANDLE_VALUE) {
+        capture->Filter = NULL;
+        return FALSE;
+    }
+    for (attempt = 0; attempt < 100; ++attempt) {
+        if (!pinQuery(transport, capture->Filter, PIN_CINSTANCES, pin, counts, sizeof(counts), &got) &&
+            got == sizeof(counts) && counts[0] && !counts[1] &&
+            transport->Connect(capture, pin, (const DATA_FORMAT *)format.Bytes)) {
+            printf("PASS pin instance count recovered after filter-before-pin close\n");
+            return TRUE;
+        }
+        Sleep(20);
+    }
+    return FALSE;
+}
+
+static BOOL videoExitWithWait(const READ *read)
+{
+    WK_VIDEO_WAIT_CALL call;
+    HANDLE waiter;
+    DWORD id;
+    call.Read = read->Video;
+    call.Count = 1;
+    call.Entered = CreateEventA(NULL, TRUE, FALSE, NULL);
+    if (!call.Entered) return FALSE;
+    waiter = CreateThread(NULL, 0, WkVideoWaitThread, &call, 0, &id);
+    if (waiter && WaitForSingleObject(call.Entered, WAIT_MS) == WAIT_OBJECT_0 &&
+        WaitForSingleObject(waiter, 200) == WAIT_TIMEOUT) {
+        printf("AVSTEST: exiting with WAIT blocked and pin and filter open\n");
+        ExitProcess(0);
+    }
+    if (waiter) {
+        WkVideoCancel(&call.Read);
+        WaitForSingleObject(waiter, INFINITE);
+        CloseHandle(waiter);
+    }
+    CloseHandle(call.Entered);
+    return FALSE;
+}
+
 static BOOL lifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *read, ULONG extent, ULONG fixed)
 {
     READ_THREAD worker;
@@ -819,8 +966,9 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
     if (!transport->Connect(&capture, pin, (const DATA_FORMAT *)format.Bytes)) goto finish;
     depth = requestFraming(transport, capture.Pin, &extent);
     if (!depth) goto finish;
-    headerBytes = options->Synthetic ? sizeof(STREAM_HEADER) : sizeof(FRAME_HEADER);
+    headerBytes = options->Synthetic || transport->Gateway ? sizeof(STREAM_HEADER) : sizeof(FRAME_HEADER);
     /* The host charges four pages and the header in addition to each frame. */
+    if (transport->Gateway && extent > WK_GATE_VIDEO_MAX_FRAME) goto finish;
     if (extent > MAX_FRAME - 4 * 4096 - headerBytes) depth = 1;
     if (depth > options->Frames) depth = options->Frames;
     for (i = 0; i < depth; ++i) {
@@ -843,6 +991,10 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
         }
         capture.Filter = NULL;
         if (WaitForSingleObject(filterClose.Entered, WAIT_MS) != WAIT_OBJECT_0) timedOut("filter close start");
+        if (transport->Gateway) {
+            if (WaitForSingleObject(closer, WAIT_MS) != WAIT_OBJECT_0) timedOut("WDMKIT filter close");
+            if (!filterClose.Closed) goto finish;
+        }
         printf("filter close started before capture on its pin\n");
     }
     if (!setState(transport, capture.Pin, KS_ACQUIRE)) goto finish;
@@ -851,8 +1003,13 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
         goto finish;
     }
     if (options->ExitActive) {
-        if (!submit(transport, capture.Pin, &reads[0], extent) ||
-            WaitForSingleObject(reads[0].Ov.hEvent, 0) != WAIT_TIMEOUT) {
+        if (!submit(transport, capture.Pin, &reads[0], extent)) goto finish;
+        if (transport->Gateway) {
+            videoExitWithWait(&reads[0]);
+            printf("FAIL WDMKIT exit test requires a blocked WAIT\n");
+            goto finish;
+        }
+        if (WaitForSingleObject(reads[0].Ov.hEvent, 0) != WAIT_TIMEOUT) {
             printf("FAIL exit test requires a held read in ACQUIRE\n");
             goto finish;
         }
@@ -885,7 +1042,9 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
         printf("FAIL unchanged camera payload\n");
         goto finish;
     }
-    ok = !options->Lifecycle || lifecycle(transport, &capture, &reads[0], extent, fixed);
+    ok = !options->Lifecycle || (transport->Gateway ?
+        videoLifecycle(transport, &capture, &reads[0], pin, extent) :
+        lifecycle(transport, &capture, &reads[0], extent, fixed));
 
 finish:
     if (capture.Pin) {
@@ -975,10 +1134,25 @@ int main(int argc, char **argv)
                "               [/out FILE] [/synthetic] [/lifecycle | /exit-active | /unplug-ready FILE]\n");
         return 2;
     }
-    transport = (GetVersion() & 0x80000000UL) ? win95Transport : &ntTransport;
-    if (!transport) {
+    {
+        DWORD version = GetVersion();
+        transport = (version & 0x8000ffffUL) == 0x80000004UL ? &win95Transport : &ntTransport;
+        if ((version & 0x80000000UL) && !transport->Gateway) {
+            printf("AVSTEST: FAIL native Win9x capture transport unavailable\n");
+            return 1;
+        }
+    }
+    if (transport->Gateway && !WkVideoProbe()) {
         printf("AVSTEST: FAIL WDMKIT video transport unavailable\n");
         return 1;
+    }
+    if (transport->Gateway && options.UnplugReady) {
+        printf("AVSTEST: /unplug-ready requires the native KS transport\n");
+        return 2;
+    }
+    if (transport->Gateway && options.Driver) {
+        printf("AVSTEST: use /path to select a WDMKIT capture interface\n");
+        return 2;
     }
     ok = captureFrames(transport, &options, &frames);
     if (options.UnplugReady) printf("AVSTEST: %s unplug\n", ok ? "PASS" : "FAIL");
