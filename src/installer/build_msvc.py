@@ -56,7 +56,7 @@ GROUP is one of:
               not part of the whole build
     wkwltest51  ndis51/WKWLTEST.SYS, the 5.1 variant for task 6.10-R, a test
                 build only and not part of the whole build
-    w32       HOSTCTL.EXE, LOADTEST.EXE, GATETEST.EXE, STRMTEST.EXE, KITCHK.EXE,
+    w32       HOSTCTL.EXE, LOADTEST.EXE, GATETEST.EXE, STRMTEST.EXE, AVSTEST.EXE, KITCHK.EXE,
               WAVETEST.EXE, WDMWAVE.DLL and the Win16 W16CHECK.EXE with Open
               Watcom 2, and, through build_gui.py, build/WIN3 (Win16) and
               build/NT3's programs (build_w32.py, by the rules of
@@ -990,6 +990,8 @@ class Build:
             '__imp__ObReferenceObjectByPointer@16',
             '__imp__PoCallDriver@8',
             '__imp__PoStartNextPowerIrp@4',
+            '__imp__PsCreateSystemThread@28',
+            '__imp__PsTerminateSystemThread@4',
             '__imp__RtlCompareMemory@12',
             '__imp__RtlDeleteRegistryValue@12',
             '__imp__RtlEqualUnicodeString@12',

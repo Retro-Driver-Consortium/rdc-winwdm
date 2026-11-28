@@ -1,0 +1,94 @@
+# AVStream step 5 NT capture transport
+
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+This step implements the NT part of sections 5 and 6 of [design record
+0050](../design/0050-avstream.md). AVSTEST reserves a slot for the Windows
+95 WDMKIT transport, which follows the implementation of design record 0051.
+
+## Capture client
+
+```text
+AVSTEST [/driver NAME | /path LINK] [/pin N] [/format N] [/frames N]
+        [/out FILE] [/synthetic] [/lifecycle | /exit-active]
+```
+
+AVSTEST reads the host's enabled capture interfaces and opens a
+`\\.\WDMIF<n>` link. `/driver` selects the host's recorded driver name.
+`/path` supplies a filter link directly. The client lists output capture
+pins and their ranges and intersects the first usable VIDEOINFO or
+VIDEOINFO2 range within the selected pin and format indices. Both indices
+are zero-based. It opens the negotiated pin relative to that filter via
+`NtCreateFile`, queries extended allocator framing, and sets ACQUIRE,
+PAUSE and RUN. The read queue has up to two overlapped operations. The
+client defaults to eight frames.
+
+Each successful read must return the expected stream-header byte count,
+data address and extent, a nonempty frame within that extent and an intact
+guard after the buffer. The client enforces the negotiated fixed sample
+size when the format declares one. It prints each byte count, payload
+checksum and valid presentation time, and counts changes between consecutive
+payload checksums. Use `/synthetic` for the counted test pattern. It checks
+each byte offset, the frame number in the payload and the synthetic time and
+duration. `/out` creates a file containing the first frame's negotiated
+`KSDATAFORMAT` and its format extension followed immediately by the frame
+bytes. The format's first 32-bit little-endian field gives the byte offset
+where the frame starts.
+
+`/lifecycle` starts filter close on a helper thread before capture. After
+capture it exercises cancellation on the issuing thread's exit, STOP with
+another thread's read still queued, capture after restart, and pin close
+from another thread with a pending read. It uses ACQUIRE to hold the reads
+below the processing threshold. `/exit-active` exits the process with
+an open filter, open pin and a held read, leaving cancellation and handle
+cleanup to NT. A subsequent capture on the same filter can check that the
+pin was reclaimed. The tool bounds waits for asynchronous completions
+before ending the process.
+
+## Host fixture
+
+From `src` run `make check`. The `avstream_objects_test` fixture runs
+the production AVStream dispatch over the checked host kernel and uses
+the Step 3 counted video processing callback. Its NT-style user requests
+exercise:
+
+- Video range enumeration and intersection, a malformed range size, a
+  truncated relative create, a foreign parent, an exhausted pin instance and
+  a new open refused during parent teardown. The existing pin keeps its
+  parent alive through filter cleanup and deferred close.
+- A two-header read with odd addresses and a header array crossing a page,
+  using the old NT page-base mapping convention. Each RGB24 sample arrives
+  in three processing chunks. Completion returns both headers together,
+  with the caller's data addresses, byte counts, counters, sample bytes and
+  guard bytes checked. Truncated arrays and oversized data use are refused.
+- Cancellation on a different thread while a second read stays queued,
+  STOP giving back that second read, a new completed frame with a timestamp
+  beyond the 32-bit limit after restart, and cleanup and close on another
+  thread with two live reads. The fixture checks single completion and
+  that mappings, file contexts and object references drain. It exercises
+  the I/O handed to the driver by NT.
+
+## Build and packaging
+
+The Win32 target uses Open Watcom 2 and the runtime from `src/rt`. From the
+repository root run `python -B src/installer/build_msvc.py w32`. Like
+STRMTEST, AVSTEST is collected with the guest test tools by
+`src/installer/collect_rc.py`. The link map is covered by the runtime
+check and `make imports` holds the executable to
+`scripts/imports/avstest.exe.allow`. The PE is x86 with console subsystem
+version 3.10. Its 24 static imports are present in the KERNEL32 and ADVAPI32
+tables read from NT 3.1, 3.50, 3.51 and 4.0. The client resolves
+`NtCreateFile` at run time.
+
+The target build passed on Windows and through the Makefile on x86-64
+Linux. The Linux host ran `make check`, including the capture fixture,
+and read 24 import lists. `make imports` read 41 images, including
+AVSTEST, and `make imports-package` read 22 images. Every checked image
+passed. The NSIS, runtime map, text, roadmap, fragment and toolchain
+checks passed. The guest tools collector's 20 Linux tests passed. The
+collected AVSTEST and STRMTEST matched their built images and manifest
+entries by size and SHA-256. A Windows build-host smoke run rejected
+an invalid frame count with exit 2 and a missing filter path with exit 1.
+
+The NT guest readings, including process exit with active I/O, synthetic
+capture, camera capture and removal, are owed under section 7 of record 0050.
