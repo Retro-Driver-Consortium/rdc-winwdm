@@ -48,3 +48,45 @@ Second edition's `NDIS.VXD` adds 16 names to first edition's and drops none: the
 ## 4. Not read
 
 No list was read on a running system; whether the systems answer each name is not read. The 2000 HALs other than the uniprocessor one, exports by ordinal only, and the meaning of each table's order are not read.
+
+## 5. Windows 98 Second Edition and Me registration arrays
+
+A build-host reading of the two `NDIS.VXD` files in section 1 confirmed
+their SHA-256s and decoded the name arrays referenced by the call sites
+that pass `NDIS.SYS`. The direct-call scan in `vxd_export_tables.py tables`
+prints no row for these two images. Use its `le_modules` and `LE` readers
+instead, which apply the internal LE pointer fixups. The locations below
+are object-relative hexadecimal offsets. The module operand is the
+fixup on the immediate pointer to `NDIS.SYS` in the call's argument
+sequence. The same sequence gives the arrays, the two equal counts and
+ordinal base 1.
+
+| System | Module operand (object:offset) | Array object | Name pointers | Ordinal indices | Address pointers | Count |
+|---|---|---|---|---|---|---|
+| Windows 98 Second Edition | 7:035D | 6 | 1A40 | 1814 | 1EA4 | 277 |
+| Windows Me | 6:03CA | 5 | 1B98 | 1978 | 1FD8 | 272 |
+
+For array object `k`, use `base = k * image.BASE`. For each index `i`
+from 0 through count minus 1, read the name with
+`image.cstr(image.dword(base + name_offset + 4*i))`. Both pointer arrays
+have a fixup at each index. The little-endian 16-bit indices in each
+ordinal array cover 0 through count minus 1. Sorting each name array
+produced an exact match for that system's tracked `ndis.exp`. This
+confirms the names from section 2 without using the string-run heuristic.
+
+Neither table contains any of the 22 additions in
+[the NDIS 5.1 inventory](wdm-120-ndis51-gap.md#5-ndis-51). Under
+design record 0044, section 3.2, the layer supplies these 17:
+`NdisAllocateFromBlockPool`, `NdisCancelSendPackets`,
+`NdisCopyFromPacketToPacketSafe`, `NdisCreateBlockPool`,
+`NdisDestroyBlockPool`, `NdisFreeToBlockPool`,
+`NdisGeneratePartialCancelId`, `NdisGetFirstBufferFromPacketSafe`,
+`NdisGetPacketCancelId`, `NdisGetRoutineAddress`,
+`NdisGetSharedDataAlignment`, `NdisGetVersion`,
+`NdisIMGetCurrentPacketStack`, `NdisIMNotifyPnPEvent`,
+`NdisQueryPendingIOCount`, `NdisSetPacketCancelId` and
+`NdisSetPacketStatus`. The five withheld names are
+`NdisDeregisterTdiCallBack`, `NdisGetPoolFromPacket`,
+`NdisMGetDmaAlignment`, `NdisPacketSize` and `NdisSetTimerEx`.
+`NdisQueryBufferSafe` is in Me's table. Both contain `NdisQueryBuffer`
+and `NdisMRegisterMiniport`; registration remains with the system.
