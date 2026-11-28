@@ -45,18 +45,23 @@ static void negotiation(void)
         unsigned char bytes[128];
     } output;
     unsigned int got, i;
+    const unsigned int headerSize = sizeof(output.header);
+    const unsigned int grownHeaderSize = headerSize + sizeof(unsigned int);
     memset(&output, 0xa5, sizeof(output));
-    assert(WhInventoryReply(&output, 31, 1, 1, 0, &got) == WH_INV_REPLY_SMALL);
+    assert(WhInventoryReply(&output, 31, headerSize, 1, 1, 0, &got) == WH_INV_REPLY_SMALL);
     assert(got == 0 && output.bytes[0] == 0xa5);
-    assert(WhInventoryReply(NULL, 32, 1, 1, 0, &got) == WH_INV_REPLY_INVALID && !got);
-    assert(WhInventoryReply(&output, 32, WK_HOST_INV_UNKNOWN, 0, 0, &got) == WH_INV_REPLY_INVALID && !got);
-    assert(WhInventoryReply(&output, 32, 0, WK_HOST_INV_UNKNOWN, 0, &got) == WH_INV_REPLY_INVALID && !got);
-    assert(WhInventoryReply(&output, 103, 1, 1, WK_HOST_INV_PCI_OVERFLOW, &got) == WH_INV_REPLY_HEADER);
+    assert(WhInventoryReply(NULL, 32, headerSize, 1, 1, 0, &got) == WH_INV_REPLY_INVALID && !got);
+    assert(WhInventoryReply(&output, 32, headerSize,
+                            WK_HOST_INV_UNKNOWN, 0, 0, &got) == WH_INV_REPLY_INVALID && !got);
+    assert(WhInventoryReply(&output, 32, headerSize,
+                            0, WK_HOST_INV_UNKNOWN, 0, &got) == WH_INV_REPLY_INVALID && !got);
+    assert(WhInventoryReply(&output, 103, headerSize,
+                            1, 1, WK_HOST_INV_PCI_OVERFLOW, &got) == WH_INV_REPLY_HEADER);
     assert(got == 32 && output.header.Size == 104 && output.header.Flags == WK_HOST_INV_PCI_OVERFLOW);
     assert(hcInventoryCheck(&output.header, got, 103) == HC_INV_RETRY);
     assert(hcInventoryCheck(&output.header, got, 104) == HC_INV_BAD);
     for (i = got; i < sizeof(output.bytes); ++i) assert(output.bytes[i] == 0xa5);
-    assert(WhInventoryReply(&output, 104, 1, 1, 0, &got) == WH_INV_REPLY_FULL);
+    assert(WhInventoryReply(&output, 104, headerSize, 1, 1, 0, &got) == WH_INV_REPLY_FULL);
     assert(got == 104 && hcInventoryCheck(&output.header, got, 104) == HC_INV_FULL);
     for (i = sizeof(output.header); i < got; ++i) assert(output.bytes[i] == 0);
     for (; i < sizeof(output.bytes); ++i) assert(output.bytes[i] == 0xa5);
@@ -72,8 +77,22 @@ static void negotiation(void)
     output.header.ControllerSize = 44;
     output.header.PortCount = WK_HOST_INV_UNKNOWN;
     assert(hcInventoryCheck(&output.header, got, 104) == HC_INV_BAD);
-    assert(WhInventoryReply(&output, 32, 0, 0, 0, &got) == WH_INV_REPLY_FULL);
+    assert(WhInventoryReply(&output, 32, headerSize, 0, 0, 0, &got) == WH_INV_REPLY_FULL);
     assert(got == 32 && hcInventoryCheck(&output.header, got, 32) == HC_INV_FULL);
+
+    /* A client with only the stable prefix can probe a grown header. */
+    memset(&output, 0xa5, sizeof(output));
+    assert(WhInventoryReply(&output, WK_HOST_INV_PREFIX_SIZE, grownHeaderSize,
+                            0, 0, 0, &got) == WH_INV_REPLY_HEADER);
+    assert(got == WK_HOST_INV_PREFIX_SIZE && output.header.Size == grownHeaderSize &&
+           output.header.HeaderSize == grownHeaderSize);
+    assert(hcInventoryCheck(&output.header, got, WK_HOST_INV_PREFIX_SIZE) == HC_INV_RETRY);
+    for (i = got; i < sizeof(output.bytes); ++i) assert(output.bytes[i] == 0xa5);
+    assert(WhInventoryReply(&output, grownHeaderSize, grownHeaderSize,
+                            0, 0, 0, &got) == WH_INV_REPLY_FULL);
+    assert(got == grownHeaderSize && hcInventoryCheck(&output.header, got, got) == HC_INV_FULL);
+    for (i = headerSize; i < got; ++i) assert(output.bytes[i] == 0);
+    assert(output.bytes[got] == 0xa5);
 }
 
 static void capture(void)

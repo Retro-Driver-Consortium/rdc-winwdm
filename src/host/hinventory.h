@@ -11,14 +11,17 @@
 enum { WH_INV_REPLY_SMALL, WH_INV_REPLY_INVALID, WH_INV_REPLY_HEADER, WH_INV_REPLY_FULL };
 
 static __inline int WhInventoryReply(void *buffer, unsigned int capacity,
-    unsigned int controllers, unsigned int ports, unsigned int flags, unsigned int *written)
+    unsigned int headerSize, unsigned int controllers, unsigned int ports,
+    unsigned int flags, unsigned int *written)
 {
-    WK_HOST_INV_HEADER *header = buffer;
-    unsigned int size = sizeof(*header), i;
+    WK_HOST_INV_HEADER header = {0};
+    unsigned int size = headerSize, copySize, i;
+    const unsigned char *encoded = (const unsigned char *)&header;
     unsigned char *bytes = buffer;
     *written = 0;
     if (capacity < WK_HOST_INV_PREFIX_SIZE) return WH_INV_REPLY_SMALL;
-    if (!buffer || controllers > (WK_HOST_INV_UNKNOWN - size) / sizeof(WK_HOST_INV_CONTROLLER))
+    if (!buffer || headerSize < sizeof(header) ||
+        controllers > (WK_HOST_INV_UNKNOWN - size) / sizeof(WK_HOST_INV_CONTROLLER))
         return WH_INV_REPLY_INVALID;
     size += controllers * sizeof(WK_HOST_INV_CONTROLLER);
     if (ports > (WK_HOST_INV_UNKNOWN - size) / sizeof(WK_HOST_INV_PORT))
@@ -26,14 +29,17 @@ static __inline int WhInventoryReply(void *buffer, unsigned int capacity,
     size += ports * sizeof(WK_HOST_INV_PORT);
     *written = capacity < size ? WK_HOST_INV_PREFIX_SIZE : size;
     for (i = 0; i < *written; ++i) bytes[i] = 0;
-    header->Size = size;
-    header->Version = WK_HOST_INV_VERSION;
-    header->HeaderSize = sizeof(*header);
-    header->ControllerCount = controllers;
-    header->ControllerSize = sizeof(WK_HOST_INV_CONTROLLER);
-    header->PortCount = ports;
-    header->PortSize = sizeof(WK_HOST_INV_PORT);
-    header->Flags = flags;
+    header.Size = size;
+    header.Version = WK_HOST_INV_VERSION;
+    header.HeaderSize = headerSize;
+    header.ControllerCount = controllers;
+    header.ControllerSize = sizeof(WK_HOST_INV_CONTROLLER);
+    header.PortCount = ports;
+    header.PortSize = sizeof(WK_HOST_INV_PORT);
+    header.Flags = flags;
+    /* Copy only the stable prefix on a short reply, even if the header grows. */
+    copySize = capacity < size ? WK_HOST_INV_PREFIX_SIZE : sizeof(header);
+    for (i = 0; i < copySize; ++i) bytes[i] = encoded[i];
     return capacity < size ? WH_INV_REPLY_HEADER : WH_INV_REPLY_FULL;
 }
 

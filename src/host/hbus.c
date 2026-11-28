@@ -1750,7 +1750,8 @@ NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written)
     if (portRecordLost) flags |= WK_HOST_INV_PORT_RECORD_LOST;
     for (name = names; name; name = name->Next)
         if (name->PortNumber != WK_HOST_INV_UNKNOWN) ++ports;
-    reply = WhInventoryReply(buffer, capacity, controllers, ports, flags, &bytes);
+    reply = WhInventoryReply(buffer, capacity, sizeof(WK_HOST_INV_HEADER),
+                             controllers, ports, flags, &bytes);
     if (reply == WH_INV_REPLY_FULL) {
         WK_HOST_INV_PORT *row = (WK_HOST_INV_PORT *)((PUCHAR)buffer + sizeof(WK_HOST_INV_HEADER) +
             controllers * sizeof(WK_HOST_INV_CONTROLLER));

@@ -30,3 +30,10 @@ roadmap task 4.10. The implementation read was
 
 Task 4.10-R covers the outstanding live port associations, timeout
 and control-device access checks. No guest was started.
+
+The grown-header regression test simulates a 36-byte header. A 32-byte
+probe returns the required size and leaves the remaining bytes untouched.
+A retry with 36 bytes returns the full header, with the reserved bytes
+zeroed and the byte past the reply untouched. The test passed under WSL
+with AddressSanitizer and UndefinedBehaviorSanitizer. `make -C src check`
+also exited zero under WSL.
