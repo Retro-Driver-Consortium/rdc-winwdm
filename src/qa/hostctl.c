@@ -1234,11 +1234,24 @@ static int hostUnregister(int argc, char **argv)
     return 1;
 }
 
+#include "hostctl_remove.h"
+
 static int removeDriver(const char *name)
 {
-    char key[256];
-    sprintf(key, HOST_KEY "\\Drivers\\%s", name);
-    if (RegDeleteKey(HKEY_LOCAL_MACHINE, key)) return fail("RegDeleteKey");
+    static const char prefix[] = HOST_KEY "\\Drivers\\";
+    char key[sizeof(prefix) + 255 + sizeof("\\AddReg") - 1];
+    LONG result;
+    if (!*name || strlen(name) > 255 || strchr(name, '\\')) return 2;
+    sprintf(key, "%s%s\\AddReg", prefix, name);
+    result = removeInfKey(HKEY_LOCAL_MACHINE, key);
+    if (result == ERROR_SUCCESS) {
+        key[strlen(prefix) + strlen(name)] = 0;
+        result = RegDeleteKey(HKEY_LOCAL_MACHINE, key);
+    }
+    if (result != ERROR_SUCCESS) {
+        printf("RegDeleteKey failed, error %ld\n", result);
+        return 1;
+    }
     printf("removed %s (takes effect at the next host start)\n", name);
     return 0;
 }

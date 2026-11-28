@@ -1781,6 +1781,87 @@ static void midiInstaller(void)
           abort < removed && removed < host && host < wave && wave < tool && tool < driver);
 }
 
+typedef struct InfKey {
+    struct InfKey *parent;
+    const char *name;
+    int present;
+} InfKey;
+typedef InfKey *HKEY;
+typedef long LONG;
+
+#define ERROR_NO_MORE_ITEMS 259
+#define ERROR_ACCESS_DENIED 5
+
+static InfKey infRoot;
+static InfKey infKeys[] = {
+    {&infRoot, "AddReg", 0},
+    {&infKeys[0], "PCI#one", 0},
+    {&infKeys[1], "Driver", 0},
+    {&infKeys[0], "PCI#two", 0},
+    {&infRoot, "Other", 0}
+};
+static int infHandles;
+static HKEY infDenied;
+
+static HKEY findInfKey(HKEY parent, const char *name)
+{
+    unsigned i;
+    for (i = 0; i < sizeof(infKeys) / sizeof(infKeys[0]); ++i)
+        if (infKeys[i].present && infKeys[i].parent == parent &&
+            (!name || !strcmp(infKeys[i].name, name))) return &infKeys[i];
+    return NULL;
+}
+
+static LONG RegOpenKey(HKEY parent, const char *name, HKEY *key)
+{
+    *key = findInfKey(parent, name);
+    if (!*key) return ERROR_FILE_NOT_FOUND;
+    ++infHandles;
+    return ERROR_SUCCESS;
+}
+
+static LONG RegEnumKey(HKEY key, unsigned index, char *name, unsigned capacity)
+{
+    HKEY child = findInfKey(key, NULL);
+    CHECK(index == 0);
+    if (!child) return ERROR_NO_MORE_ITEMS;
+    CHECK(strlen(child->name) < capacity);
+    strcpy(name, child->name);
+    return ERROR_SUCCESS;
+}
+
+static void RegCloseKey(HKEY key)
+{
+    CHECK(key->present);
+    --infHandles;
+}
+
+static LONG RegDeleteKey(HKEY parent, const char *name)
+{
+    HKEY key = findInfKey(parent, name);
+    if (!key) return ERROR_FILE_NOT_FOUND;
+    if (key == infDenied || findInfKey(key, NULL)) return ERROR_ACCESS_DENIED;
+    key->present = 0;
+    return ERROR_SUCCESS;
+}
+
+#include "hostctl_remove.h"
+
+static void removeInfSettings(void)
+{
+    unsigned i;
+    CHECK(removeInfKey(&infRoot, "AddReg") == ERROR_SUCCESS);
+    for (i = 0; i < sizeof(infKeys) / sizeof(infKeys[0]); ++i)
+        infKeys[i].present = 1;
+    infDenied = &infKeys[3];
+    CHECK(removeInfKey(&infRoot, "AddReg") == ERROR_ACCESS_DENIED);
+    CHECK(infHandles == 0 && infKeys[0].present && infKeys[3].present);
+    infDenied = NULL;
+    CHECK(removeInfKey(&infRoot, "AddReg") == ERROR_SUCCESS);
+    CHECK(infHandles == 0 && !findInfKey(&infRoot, "AddReg"));
+    CHECK(findInfKey(&infRoot, "Other") == &infKeys[4]);
+}
+
 int main(int argc, char **argv)
 {
     imports();
@@ -1798,6 +1879,7 @@ int main(int argc, char **argv)
     midiRegistration();
     midiMapping();
     midiInstaller();
+    removeInfSettings();
     source(argc > 1 ? argv[1] : "qa/hostctl.c");
     printf("%s: %d checks, %d failed\n", failures ? "FAIL" : "PASS", checks, failures);
     return failures != 0;
