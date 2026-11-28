@@ -69,11 +69,14 @@ static NTSTATUS NTAPI uhciQueryDone(PDEVICE_OBJECT device, PIRP irp, PVOID conte
 static NTSTATUS uhciQuery(PDEVICE_OBJECT lower, PIO_STACK_LOCATION stack, AVS_UHCI_BUS *bus)
 {
     PIRP query = IoAllocateIrp(lower->StackSize, FALSE);
+    PIO_STACK_LOCATION next;
     KEVENT done;
     NTSTATUS status;
     if (!query) return STATUS_INSUFFICIENT_RESOURCES;
-    *IoGetNextIrpStackLocation(query) = *stack;
-    IoGetNextIrpStackLocation(query)->Parameters.QueryInterface.Interface = (PVOID)bus;
+    next = IoGetNextIrpStackLocation(query);
+    RtlCopyMemory(next, stack, FIELD_OFFSET(IO_STACK_LOCATION, CompletionRoutine));
+    next->Control = 0;
+    next->Parameters.QueryInterface.Interface = (PVOID)bus;
     query->IoStatus.Status = STATUS_NOT_SUPPORTED;
     KeInitializeEvent(&done, NotificationEvent, FALSE);
     IoSetCompletionRoutine(query, uhciQueryDone, &done, TRUE, TRUE, TRUE);

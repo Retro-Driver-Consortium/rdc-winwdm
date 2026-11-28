@@ -2883,6 +2883,7 @@ static NTSTATUS lowerUsbQuery(PDEVICE_OBJECT dev, PIRP irp)
     TEST_USBDI *bus = stack->Parameters.QueryInterface.Interface;
     ++usbQueries;
     usbSawCaller = irp == usbCaller;
+    if (!usbSawCaller) assert(!stack->Control);
     if (!usbSawCaller && NT_SUCCESS(usbQueryStatus)) {
         bus->Size = usbReplyVersion == 1 ? sizeof(*bus) : FIELD_OFFSET(TEST_USBDI, IsHighSpeed);
         bus->Version = usbReplyVersion;
@@ -2907,6 +2908,7 @@ static VOID queryUsb(const GUID *type, USHORT version, TEST_USBDI *bus, NTSTATUS
     usbCaller = irp;
     stack->MajorFunction = IRP_MJ_PNP;
     stack->MinorFunction = IRP_MN_QUERY_INTERFACE;
+    stack->Control = 0xe0; /* The caller's SL_INVOKE_* bits. */
     stack->Parameters.QueryInterface.InterfaceType = type;
     stack->Parameters.QueryInterface.Size = sizeof(*bus);
     stack->Parameters.QueryInterface.Version = version;
