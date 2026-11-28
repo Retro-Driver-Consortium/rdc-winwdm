@@ -258,7 +258,15 @@ void WhAdoptDevice(PDRIVER_OBJECT object, PDEVICE_OBJECT device);
 PVOID WhObjectBody(ULONG size);        /* pool memory that ObDereferenceObject leaves alone */
 
 /* hpnp.c */
+#define WH_MAX_PDOS 64
+void WhPnpInitPciPdo(WH_PDO *pdo, PUCHAR config);
+void WhPnpSetStarted(WH_PDO *pdo, BOOLEAN started);
 NTSTATUS WhPnpStartDriver(WH_DRIVER *driver);
+/* hpnp_pdo.c */
+ULONG multiBytes(PCWSTR multi);
+NTSTATUS WhPnpCreatePdoObject(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG function, PUCHAR config,
+                              ULONG index, ULONG extra, PDEVICE_OBJECT *out);
+void WhNodeFromPdo(WH_PDO *pdo);
 NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, USHORT rev, UCHAR cls, UCHAR sub,
                        UCHAR proto, UCHAR speed, ULONG generation);
 /* husb.c */
@@ -376,7 +384,10 @@ void WhTickInit(void);
 extern KSPIN_LOCK WhGlobalLock;
 
 /* husb.c: WINUSB client bridge */
+void WhUsbBridgeInit(void);
 NTSTATUS WhUsbBridgeStart(void);
+void WhUsbBridgeStop(BOOLEAN functionsOnly);
+void WhUsbRefreshMatches(void);
 /* WINUSB's presence and the settings of its own that say which controllers
  * it leaves out (design record 0026), read before the PCI walk. */
 struct WH_WINUSB;

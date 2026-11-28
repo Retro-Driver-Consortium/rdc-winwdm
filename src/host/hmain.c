@@ -117,6 +117,7 @@ static NTSTATUS shutdownEarly(ULONG unused)
     (void)unused;
     WhShutdownEvents();
     WhShutdownNonStorage();
+    WhUsbBridgeStop(TRUE);
     saveLog();
     return STATUS_SUCCESS;
 }
@@ -594,6 +595,7 @@ static NTSTATUS hostNew(ULONG *loaded)
         if (NT_SUCCESS(one) && WhDriverByService(service) && WhDriverByService(service)->Ready) ++*loaded;
     }
     if (*loaded) {
+        WhUsbRefreshMatches();
         WhPnpLock();
         WhNodeRetryNoDriver();
         WhPnpUnlock();
@@ -669,6 +671,7 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     RtlInitUnicodeString(&link, L"\\DosDevices\\WDMHOST");
     IoCreateSymbolicLink(&link, &name);
     control->Flags &= ~DO_DEVICE_INITIALIZING;
+    WhUsbBridgeInit();
     /* Early notice for thread signaling and the log (design record 0048). */
     status = IoRegisterShutdownNotification(control);
     if (!NT_SUCCESS(status)) WhLog("host: IoRegisterShutdownNotification -> %x\n", status);

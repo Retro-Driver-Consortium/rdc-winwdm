@@ -9,3 +9,10 @@
 #define IOCTL_INTERNAL_USB_CYCLE_PORT 0x22001f
 #define USBD_PORT_ENABLED 1
 #define USBD_PORT_CONNECTED 2
+
+#define IOCTL_INTERNAL_USB_GET_BUS_INFO 0x220420
+typedef enum { AcquireBusInfo = 5 } USB_NOTIFICATION_TYPE;
+typedef struct {
+    USB_NOTIFICATION_TYPE NotificationType;
+    ULONG TotalBandwidth, ConsumedBandwidth, ControllerNameLength;
+} USB_BUS_NOTIFICATION;
