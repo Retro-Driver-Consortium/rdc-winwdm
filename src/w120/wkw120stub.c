@@ -89,6 +89,36 @@ static int equal(const char *a, const char *b, int fold)
     return 1;
 }
 
+#ifdef WK_AVS_QEMU_WPP
+/* The XP DDK's wppconfig/rev1/km-init.tpl registers a six-argument
+ * callback with this flag. The Windows 2000 RTM kernel calls it with
+ * four arguments (avstream-native-rig.md). Keep this control local to
+ * the adopted fixture and pass ordinary device registration through. */
+#define WK_WMI_FLAG_CALLBACK 0x80000000UL
+typedef NTSTATUS (__stdcall *WK120_WMI_REGISTER)(PDEVICE_OBJECT, ULONG);
+static WK120_WMI_REGISTER Wk120SystemWmiRegister;
+
+static NTSTATUS __stdcall Wk120FixtureWmiRegister(PDEVICE_OBJECT object, ULONG action)
+{
+    if (action & WK_WMI_FLAG_CALLBACK) {
+        WkAvsTraceValue("WKW120: fixture refused WPP registration action=0x", action);
+        return STATUS_NOT_SUPPORTED;
+    }
+    return Wk120SystemWmiRegister(object, action);
+}
+
+static PVOID Wk120FixtureWmiAddress(const char *module, const char *name, PVOID address)
+{
+    if (address && equal(module, "ntoskrnl.exe", 1) && equal(name, "IoWMIRegistrationControl", 0)) {
+        /* The resolved routine is in the resident kernel, shared by all
+         * adopted images. Publish it before returning the fixture entry. */
+        Wk120SystemWmiRegister = (WK120_WMI_REGISTER)address;
+        return (PVOID)Wk120FixtureWmiRegister;
+    }
+    return address;
+}
+#endif
+
 static WK120_STATE *Wk120Alloc(PDRIVER_OBJECT d)
 {
     WK120_STATE *state;
@@ -250,24 +280,23 @@ done:
 static PVOID kernelAddress(PVOID context, const char *module, const char *name, unsigned ordinal)
 {
     WCHAR wide[128]; UNICODE_STRING u; unsigned i;
-#ifdef WK_AVS_QEMU_UHCI
     PVOID address;
-#endif
     (void)context; (void)ordinal;
     if (!name || (!equal(module, "ntoskrnl.exe", 1) && !equal(module, "hal.dll", 1))) return NULL;
     for (i = 0; name[i]; ++i) { if (i == 127) return NULL; wide[i] = (WCHAR)(unsigned char)name[i]; }
     if (!WkW120MayAsk(name, i, 1)) return NULL;
     wide[i] = 0; u.Buffer = wide; u.Length = (USHORT)(i * sizeof(WCHAR)); u.MaximumLength = u.Length + sizeof(WCHAR);
-#ifdef WK_AVS_QEMU_UHCI
     address = MmGetSystemRoutineAddress(&u);
+#ifdef WK_AVS_QEMU_UHCI
     if (address && equal(module, "ntoskrnl.exe", 1) && equal(name, "IofCallDriver", 0)) {
         PVOID shim = ((PVOID (__stdcall *)(const char *))WkW120AvsAddress)("WkAvsUhciCall");
         if (shim) return shim;
     }
-    return address;
-#else
-    return MmGetSystemRoutineAddress(&u);
 #endif
+#ifdef WK_AVS_QEMU_WPP
+    address = Wk120FixtureWmiAddress(module, name, address);
+#endif
+    return address;
 }
 
 /* The resolver order of design record 0039, section 3.4: the override table
@@ -343,6 +372,9 @@ static PVOID native9x(PVOID context, const char *module, const char *name, unsig
         PVOID shim = bind->State->api->PrivateKs("WkAvsUhciCall");
         if (shim) return shim;
     }
+#endif
+#ifdef WK_AVS_QEMU_WPP
+    address = Wk120FixtureWmiAddress(module, name, address);
 #endif
     return address;
 }
@@ -517,6 +549,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
                  resolvers, count, &result) != WKPB_OK) goto failed;
 #endif
     ExFreePool(file); file = NULL;
+    WkAvsTraceValue("WKW120: target image base=0x", (ULONG_PTR)state->image);
     WkAvsTrace("WKW120: calling AVStream target DriverEntry\r\n");
 
 #ifdef WKW120_TEST

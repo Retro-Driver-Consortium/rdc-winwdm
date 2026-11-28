@@ -1065,6 +1065,8 @@ class Build:
         flags = ['-DWK_AVS_QEMU_TRACE']
         if os.environ.get('WK_AVS_QEMU_UHCI') == '1':
             flags.append('-DWK_AVS_QEMU_UHCI')
+        if os.environ.get('WK_AVS_QEMU_WPP') == '1':
+            flags.append('-DWK_AVS_QEMU_WPP')
         return flags
 
     def group_w120stub(self):

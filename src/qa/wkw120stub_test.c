@@ -22,6 +22,18 @@
 static int checks, failures;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
+#ifdef WK_AVS_QEMU_WPP
+static DEVICE_OBJECT wmiDevice;
+static int wmiCalls;
+
+static NTSTATUS __stdcall fakeWmiRegister(PDEVICE_OBJECT device, ULONG action)
+{
+    CHECK(device == &wmiDevice && action == 1);
+    ++wmiCalls;
+    return STATUS_UNSUCCESSFUL;
+}
+#endif
+
 /* ------------------------------------------------------------------ */
 /* The fake systems                                                    */
 /* ------------------------------------------------------------------ */
@@ -137,6 +149,10 @@ PVOID MmGetSystemRoutineAddress(PUNICODE_STRING u)
         return (PVOID)0x1234;
     if (n == (sizeof(dbgPrint) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, dbgPrint, n))
         return (PVOID)0x1300;
+#ifdef WK_AVS_QEMU_WPP
+    if (n == 24 && !wcsncmp(u->Buffer, L"IoWMIRegistrationControl", n))
+        return (PVOID)fakeWmiRegister;
+#endif
     for (i = 0; i < n && first[i] && u->Buffer[i] == first[i]; ++i)
         ;
     if (i < n ? first[i] && u->Buffer[i] < first[i] : first[i] != 0) {
@@ -154,6 +170,12 @@ static int addTraces, startTraces;
 static int WK_CDECL resolve9x(const char *module, const char *name, unsigned long *leases, void **out)
 {
     unsigned slot;
+#ifdef WK_AVS_QEMU_WPP
+    if (!strcmp(module, "NTOSKRNL.EXE") && !strcmp(name, "IoWMIRegistrationControl")) {
+        *out = (PVOID)fakeWmiRegister;
+        return 1;
+    }
+#endif
     CHECK(!strcmp(module, "KS.SYS"));
     *out = NULL;
     if (!strcmp(name, "KsInitializeDriver")) slot = 0;
@@ -850,6 +872,32 @@ static void nativePnpCases(void)
 }
 #endif
 
+#ifdef WK_AVS_QEMU_WPP
+static void fixtureWmiCases(void)
+{
+    WK120_WMI_REGISTER reg;
+#ifdef WKW120_9X
+    WK120_STATE state = {0};
+    WK120_AVS_BIND bind = {0};
+    state.api = WkAvs9xApi(WK_AVS_9X_ABI);
+    bind.State = &state;
+    reg = (WK120_WMI_REGISTER)native9x(&bind, "NTOSKRNL.EXE", "IoWMIRegistrationControl", 0);
+#else
+    reg = (WK120_WMI_REGISTER)kernelAddress(NULL, "NTOSKRNL.EXE", "IoWMIRegistrationControl", 0);
+#endif
+    CHECK(reg == Wk120FixtureWmiRegister);
+    if (reg != Wk120FixtureWmiRegister) return;
+    CHECK(reg(NULL, WK_WMI_FLAG_CALLBACK | 1) == STATUS_NOT_SUPPORTED);
+    CHECK(reg(NULL, WK_WMI_FLAG_CALLBACK | 2) == STATUS_NOT_SUPPORTED);
+    CHECK(wmiCalls == 0);
+    CHECK(reg(&wmiDevice, 1) == STATUS_UNSUCCESSFUL);
+    CHECK(wmiCalls == 1);
+    CHECK(!Wk120FixtureWmiAddress("NTOSKRNL.EXE", "IoWMIRegistrationControl", NULL));
+    CHECK(Wk120FixtureWmiAddress("hal.dll", "IoWMIRegistrationControl", (PVOID)fakeWmiRegister) ==
+          (PVOID)fakeWmiRegister);
+}
+#endif
+
 int main(void)
 {
 #if defined(WKW120_9X)
@@ -864,6 +912,9 @@ int main(void)
     resolverCases();
     optionAndSafeModeCases();
     initializeFailureCases();
+#endif
+#ifdef WK_AVS_QEMU_WPP
+    fixtureWmiCases();
 #endif
     bindRefusedCases();
     targetFailureCases();

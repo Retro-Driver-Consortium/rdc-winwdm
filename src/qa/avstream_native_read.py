@@ -501,7 +501,13 @@ def guest(a, q, overlay, disk, boot=None):
                     proc.wait(timeout=10)
 
 
-def wait_file(a, q, proc, floppy, disk, marker, timeout, progress=None, watch=None):
+def marker_status(data, success):
+    # FAT may publish the directory entry before the guest writes the data.
+    data = data.strip()
+    return data if data in (success, "FAIL") else ""
+
+
+def wait_file(a, q, proc, floppy, disk, marker, timeout, progress=None, watch=None, success="PASS"):
     deadline = time.monotonic() + timeout
     seen = 0
     while time.monotonic() < deadline:
@@ -510,7 +516,7 @@ def wait_file(a, q, proc, floppy, disk, marker, timeout, progress=None, watch=No
             for line in stages[seen:]:
                 print(f"{progress}: {line}")
             seen = len(stages)
-        data = get(floppy, disk, marker).strip()
+        data = marker_status(get(floppy, disk, marker), success)
         if data:
             print(f"{marker}: {data}")
             if data == "FAIL" and proc.poll() is None:
@@ -629,7 +635,8 @@ def reading(a, q, floppy, disk, overlay, boot):
         (a.run / "usb-before-removal.txt").write_text(q.hmp(a.port, "info usb"), encoding="ascii")
         q.qmp(a.port, "device_del", {"id": "camera"})
         print("QMP accepted camera removal")
-        return passed and wait_file(a, q, proc, floppy, disk, "DONE.TXT", 135, "REMOVED.RUN") == "DONE"
+        return passed and wait_file(a, q, proc, floppy, disk, "DONE.TXT", 135, "REMOVED.RUN",
+                                    success="DONE") == "DONE"
 
 
 
@@ -749,6 +756,12 @@ def queue_id_matches(system, job_id):
 
 
 def selftest():
+    assert marker_status("\0" * 6, "PASS") == ""
+    assert marker_status("PA\0\0\r\n", "PASS") == ""
+    assert marker_status("PASS\r\n", "PASS") == "PASS"
+    assert marker_status("FAIL\r\n", "PASS") == "FAIL"
+    assert marker_status("PASS\r\n", "DONE") == ""
+    assert marker_status("DONE\r\n", "DONE") == "DONE"
     for system in SYSTEMS:
         inf = camera_inf(system)
         assert b"USB\\VID_046D&PID_094C" in inf and b",GLOBAL,Capture" in inf

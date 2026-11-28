@@ -206,6 +206,32 @@ rig build and the capture checks still require the active interface and
 stream. The private provider also records the lower START and the
 minidriver callback status separately.
 
+The ninth QEMU readings stopped at these points:
+
+| Guest | Last startup step observed |
+|---|---|
+| Windows 2000 RTM | The private provider logged `AVStream: AddDevice completed`, `AVStream: StartDevice`, and `AVStream: lower START NTSTATUS=0x00000000`. The last line was `WKW120: UHCI fixture supplied USBDI V1`. The minidriver START return and interface registration and enabling are unobserved. The stop was `STOP: 0x0000001E (0xC0000005,0x81650895,0x00000000,0x00000000)`. |
+| Windows 98 Second Edition | The supplement reached `WKW120: AVStream bridge recheck status=0x00000000`. The rig saw `PREP.RUN: waiting for camera attachment`, then six zero bytes in `PREP.OK` and `FAIL setup and camera INF`. The last setup screen showed Finish for the Intel UHCI controller. The rig exited before attaching the camera, so no camera stub entry or image load was observed. |
+| Windows Millennium Edition | After `WKW120: native AddDevice NTSTATUS=0x00000000` came `WKW120: native START dispatch entered` and finally `WKW120: UHCI fixture extended native USBDI V0`. SetupAPI logged `Interfaces installed.` and SETUPLOG.TXT lists the camera under `[Not configured]`. The USB model reached configuration 1, alternate 0 and completion of the brightness-control requests. The timeout screen still showed `Windows is installing the software for your new hardware.` No START return or driver-side interface registration or enabling was observed. |
+
+The 2000 stop dump has a return address of `0x8051352c` immediately
+after a call through ECX at `0x8051352a` in the RTM kernel identified
+above. The kernel path passes four arguments to the WMI registration
+callback. The XP DDK 5.1.2600.1106 `bin/wppconfig/rev1/km-init.tpl`
+and `km-header.tpl` define a six-argument callback registered through
+`IoWMIRegistrationControl` with flag `0x80000000`. The exception was a
+read at zero inside the callback. The two tracing entry points already
+use the supplement's failure answers where the system lacks them.
+
+The tenth rig build also refuses callback-mode WMI registration from
+the adopted camera and logs its action. Other WMI actions use the
+resolved system routine. This is a camera-only fixture control for
+the incompatible tracing callback on 2000 and the same registration
+path on Me, where the ninth run did not establish the cause of the
+START stall. It leaves the system's WMI service running and adds no
+system exports. The rig waits for a complete floppy marker before
+advancing, including when FAT publishes the file before its contents.
+
 Before the camera is attached, the Windows 98 and Me watcher answers
 native hardware setup prompts so the controller and hub can finish
 installation. On 98 Second Edition it leaves the UHCI wizard alone
