@@ -347,6 +347,26 @@ the same tests. The full host check ran 105 test binaries and 27
 scripted self-tests, checked 36 images, and passed the import reader's
 88 self-test cases.
 
-The Windows 95 OSR2 guest reading of the updated shipping image
-is owed. Read the disk devnode, the IOS attachment and drive, both
-compares and pull and replug on one boot.
+A single OSR2 QEMU stick reading with the registration gate and
+default IDE CD-ROM (fdstor-95-osr2-msc-fix2) shows a successful hub
+registration at run-debugcon.log:36. The storage stack completes
+START_DEVICE at line 127, capabilities, PnP state and S0 at lines
+129-132, and BusRelations with the GenDisk PDO at lines 135-145.
+The storage registration result and the native GenDisk devnode are
+absent. Registration completed late in the separate fault control.
+
+In the earlier traced stick leg, the ancestor callbacks for functions
+0 and 1 exit with CR_DEFAULT. The old exit marker was on the
+CONFIG_ENUMERATE path, so its absence after those calls cannot locate
+a stall. The device's CONFIG_START queues WDM startup and returns.
+The lifecycle test delivers ancestor FILTER and START and the
+child's START during fake registration, then runs the worker after
+that call returned. The model cannot reproduce the OSR2 stall.
+
+The next diagnostic image records every enumerator and device callback
+entry and C exit, start queue and wake, synchronous PnP dispatch and
+wait, hardware key lookup, native appy delivery, and the raw return
+from CM_Register_Device_Driver before the usual summary. The trace
+is owed on OSR2 with the default IDE CD-ROM. A shipping reading then
+needs the disk devnode, the IOS attachment and drive, both compares,
+and pull and replug on one boot.

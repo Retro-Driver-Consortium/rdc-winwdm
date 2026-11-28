@@ -31,7 +31,7 @@ static int failures, checks;
 
 static ULONG clockMs = 1000;
 static long blocksOut;
-static char debugText[16384];
+static char debugText[65536];
 
 static int autoTick;                    /* each reading advances 1 ms: runSync's timeout can pass */
 ULONG WkPlatMilliseconds(VOID) { if (autoTick) ++clockMs; return clockMs; }
@@ -1931,6 +1931,23 @@ static void inChild(void (*scenario)(void), const char *name)
     }
 }
 
+/* CONFIGMG asks the ancestor before it calls the device's own handler.
+ * Neither callback can depend on the worker running before registration
+ * returns. Keep the scheduler idle until both answers are back. */
+static WK_CONFIGRET startHostedChildDuringRegistration(WK_DEVNODE child)
+{
+    DEVNODE_ *d = dn(child), *parent = dn(d->Parent);
+    int fdosBefore = fdoCount, enumsBefore = reenumerations, appyBefore = appyAttempts;
+
+    CHECK(parent && parent->Enumerator);
+    if (!parent || !parent->Enumerator) return WK_CR_FAILURE;
+    CHECK(parent->Enumerator(WK_CONFIG_FILTER, 0, d->Parent, child, 0) == WK_CR_DEFAULT);
+    CHECK(parent->Enumerator(WK_CONFIG_START, 1, d->Parent, child, 0) == WK_CR_DEFAULT);
+    CHECK(d->Handler(WK_CONFIG_START, 1, child, d->Ref, 0) == WK_CR_SUCCESS);
+    CHECK(fdoCount == fdosBefore && reenumerations == enumsBefore && appyAttempts == appyBefore);
+    return WK_CR_SUCCESS;
+}
+
 static WK_DEVNODE publishingParent;
 static PDEVICE_OBJECT publishingFdo;
 static WK_CONFIGRET publicationRegistrationResult;
@@ -3293,8 +3310,9 @@ int main(void)
      * and CONFIGMG gives it back to the same image (no second DriverEntry). */
     childA = childOf(a);
     CHECK(childA && !strcmp(dn(childA)->Id, "MODEL\\CHILD\\15B2263D&1") && !strcmp(dn(childA)->HardwareId, "MODEL\\CHILD"));
+    registerDriverProbe = startHostedChildDuringRegistration;
     CHECK(WkPnpNewDevnode(childA, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
-    CHECK(config_(childA, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    registerDriverProbe = NULL;
     drain();
     CHECK(entries == 1 && addDevices == 2 && maps == 1);
     childFdoA = fdos[1];

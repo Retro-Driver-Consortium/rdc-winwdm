@@ -274,7 +274,15 @@ static BOOLEAN queueWithResult(UCHAR kind, WK_NODE *node, ULONG argument, WK_SYN
     requests.Blink->Flink = &request->Entry;
     requests.Blink = &request->Entry;
     WkPlatRestore(token);
+#ifdef WK_CM_TRACE
+    if (kind == REQUEST_START)
+        plog("%s: start request wake enter", node->DeviceId);
+#endif
     WvKeSetEvent(&requestEvent, 0, FALSE);
+#ifdef WK_CM_TRACE
+    if (kind == REQUEST_START)
+        plog("%s: start request wake leave", node->DeviceId);
+#endif
     return TRUE;
 }
 
@@ -327,7 +335,18 @@ static PIRP pnpIrp(WK_NODE *node, UCHAR major, UCHAR minor)
 
 static NTSTATUS send(WK_NODE *node, PIRP irp, ULONG_PTR *information)
 {
-    NTSTATUS status = WkIoSendAndWait(node->Pdo, irp);
+    NTSTATUS status;
+#ifdef WK_CM_TRACE
+    PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
+    UCHAR major = stack->MajorFunction, minor = stack->MinorFunction;
+    if (major == IRP_MJ_PNP)
+        plog("%s: PnP IRP %u dispatch/wait enter", node->DeviceId, minor);
+#endif
+    status = WkIoSendAndWait(node->Pdo, irp);
+#ifdef WK_CM_TRACE
+    if (major == IRP_MJ_PNP)
+        plog("%s: PnP IRP %u dispatch/wait leave %08lx", node->DeviceId, minor, status);
+#endif
     if (information) *information = irp->IoStatus.Information;
     WvIoFreeIrp(irp);
     return status;
@@ -1197,7 +1216,13 @@ VOID WkPnpSubmitNative(VOID)
     }
     nativePnp.State = NATIVE_QUEUED;
     WkPlatRestore(token);
+#ifdef WK_CM_TRACE
+    plog("%s: native appy submission enter", nativePnp.Node->DeviceId);
+#endif
     result = WkTree->CallAtAppyTime(appyRemove, NATIVE_APPY_REF, 0);
+#ifdef WK_CM_TRACE
+    plog("native appy submission leave %lx", result);
+#endif
     if (result != WK_CR_SUCCESS && nativePnp.State == NATIVE_QUEUED)
         finishNativePnp(result);
 }
@@ -2291,7 +2316,13 @@ static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     deadline = WkSchedInterruptTime() + (ULONGLONG)10000 * 10000;
+#ifdef WK_CM_TRACE
+    plog("%s: sync request %u wait enter", node ? node->DeviceId : "-", kind);
+#endif
     while (!sync->Done && WkSchedInterruptTime() < deadline) WkSchedPass();
+#ifdef WK_CM_TRACE
+    plog("%s: sync request %u wait leave done %ld", node ? node->DeviceId : "-", kind, sync->Done);
+#endif
     if (!sync->Done) {
         BOOLEAN committed;
         token = WkPlatDisable();
@@ -2306,7 +2337,13 @@ static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
         /* Committed (a PREREMOVE that has begun stopping): its answer is
          * waited for, late or not. */
         plog("%s: request %u committed, waiting past 10 s for it to finish", node ? node->DeviceId : "-", kind);
+#ifdef WK_CM_TRACE
+        plog("%s: committed request %u wait enter", node ? node->DeviceId : "-", kind);
+#endif
         while (!WkSchedRunUntil(&sync->Done, 10000)) ;
+#ifdef WK_CM_TRACE
+        plog("%s: committed request %u wait leave", node ? node->DeviceId : "-", kind);
+#endif
     }
     status = sync->Status;
     releaseSync(sync);
@@ -2317,8 +2354,13 @@ static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
 /* CONFIGMG's side                                                     */
 /* ------------------------------------------------------------------ */
 
+#ifdef WK_CM_TRACE
+static WK_CONFIGRET __cdecl traceConfigBody(unsigned long function, unsigned long subFunction,
+    WK_DEVNODE devnode, unsigned long refData, unsigned long flags)
+#else
 WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long subFunction,
     WK_DEVNODE devnode, unsigned long refData, unsigned long flags)
+#endif
 {
     WK_NODE *node = (WK_NODE *)refData;
     NTSTATUS status;
@@ -2346,8 +2388,22 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
     switch (function) {
     case WK_CONFIG_START:
         zero(&node->Config, sizeof(node->Config));
-        if (!node->Parent) WkTree->GetAllocLogConf(&node->Config, devnode, WK_CM_GET_ALLOC_LOG_CONF_ALLOC);
+        if (!node->Parent) {
+#ifdef WK_CM_TRACE
+            plog("%s: Get_Alloc_Log_Conf enter", node->DeviceId);
+#endif
+            WkTree->GetAllocLogConf(&node->Config, devnode, WK_CM_GET_ALLOC_LOG_CONF_ALLOC);
+#ifdef WK_CM_TRACE
+            plog("%s: Get_Alloc_Log_Conf leave", node->DeviceId);
+#endif
+        }
+#ifdef WK_CM_TRACE
+        plog("%s: start request queue enter", node->DeviceId);
+#endif
         queue(REQUEST_START, node);
+#ifdef WK_CM_TRACE
+        plog("%s: start request queue leave", node->DeviceId);
+#endif
         return WK_CR_SUCCESS;
     case WK_CONFIG_TEST:
         /* The stack decides: a refused query vetoes CONFIGMG's stop or removal. */
@@ -2406,6 +2462,19 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
     }
 }
 
+#ifdef WK_CM_TRACE
+WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long subFunction,
+    WK_DEVNODE devnode, unsigned long refData, unsigned long flags)
+{
+    WK_CONFIGRET result;
+    plog("config callback enter devnode %lx function %lx subfunction %lx flags %lx pass %u thread %u",
+        devnode, function, subFunction, flags, WkSchedInPass(), WkSchedInThread());
+    result = traceConfigBody(function, subFunction, devnode, refData, flags);
+    plog("config callback leave devnode %lx function %lx result %lx", devnode, function, result);
+    return result;
+}
+#endif
+
 /* CONFIG_ENUMERATE on a hosted parent: a devnode for each child PDO the
  * driver reported, with the ids it gave written where the device installer
  * reads them; CONFIGMG then installs and starts each the usual way. */
@@ -2415,17 +2484,29 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
     WK_NODE *owner, *node;
     (void)subFunction; (void)child; (void)flags;
 #ifdef WK_CM_TRACE
-    plog("enum callback enter parent %lx child %lx function %lx subfunction %lx flags %lx",
-        parent, child, function, subFunction, flags);
+    plog("enum callback enter arg3 %lx arg4 %lx function %lx subfunction %lx flags %lx",
+        child, parent, function, subFunction, flags);
 #endif
-    if (function != WK_CONFIG_ENUMERATE) return WK_CR_DEFAULT;
+    if (function != WK_CONFIG_ENUMERATE) {
+#ifdef WK_CM_TRACE
+        plog("enum callback leave arg3 %lx arg4 %lx function %lx result %lx",
+            child, parent, function, (unsigned long)WK_CR_DEFAULT);
+#endif
+        return WK_CR_DEFAULT;
+    }
     owner = nodeOfDevnode(parent);
 #ifdef WK_CM_TRACE
     plog("enum callback parent %lx: owner %s", parent, owner ? owner->DeviceId : "(none)");
 #endif
     /* A callback during registration must leave the children for
      * the publication queued by BusRelations. */
-    if (!owner || !owner->DriverRegistered) return WK_CR_SUCCESS;
+    if (!owner || !owner->DriverRegistered) {
+#ifdef WK_CM_TRACE
+        plog("enum callback leave arg3 %lx arg4 %lx function %lx result 0 (no registered owner)",
+            child, parent, function);
+#endif
+        return WK_CR_SUCCESS;
+    }
     for (node = nodes; node; node = node->Next) {
         WK_DEVNODE devnode = 0;
         WK_CONFIGRET r;
@@ -2479,7 +2560,7 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
         }
     }
 #ifdef WK_CM_TRACE
-    plog("enum callback done parent %lx", parent);
+    plog("enum callback leave arg3 %lx arg4 %lx function %lx result 0", child, parent, function);
 #endif
     return WK_CR_SUCCESS;
 }
@@ -2597,6 +2678,9 @@ registerDriver:
 #endif
     r = WkTree->RegisterDeviceDriver(devnode, configHandler, (unsigned long)(ULONG_PTR)node,
         WK_CM_REGISTER_DEVICE_DRIVER_REMOVABLE | WK_CM_REGISTER_DEVICE_DRIVER_DISABLEABLE);
+#ifdef WK_CM_TRACE
+    plog("%s: Register_Device_Driver leave devnode %lx result %lx", id, devnode, r);
+#endif
     plog("%s: %s, %s%s, Register_Device_Driver %lx", id, driver,
         node->Parent ? "child" : (node->PciKnown ? "PCI" : "not PCI"),
         WkVxdLoaded("NTKERN  ") ? ", NTKERN present" : "", r);
@@ -2797,8 +2881,17 @@ static NTSTATUS NTAPI ioOpenDeviceRegistryKey(PDEVICE_OBJECT pdo, ULONG type, AC
             plog("%s: IoOpenDeviceRegistryKey(driver) has no software key", node->DeviceId);
             return STATUS_INVALID_DEVICE_REQUEST;
         }
-    } else if (WkTree->GetDevNodeKey(node->Devnode, NULL, key, sizeof(key), WK_CM_REGISTRY_HARDWARE) != WK_CR_SUCCESS)
-        return STATUS_INVALID_DEVICE_REQUEST;
+    } else {
+        WK_CONFIGRET result;
+#ifdef WK_CM_TRACE
+        plog("%s: Get_DevNode_Key hardware enter", node->DeviceId);
+#endif
+        result = WkTree->GetDevNodeKey(node->Devnode, NULL, key, sizeof(key), WK_CM_REGISTRY_HARDWARE);
+#ifdef WK_CM_TRACE
+        plog("%s: Get_DevNode_Key hardware leave %lx", node->DeviceId, result);
+#endif
+        if (result != WK_CR_SUCCESS) return STATUS_INVALID_DEVICE_REQUEST;
+    }
     key[sizeof(key) - 1] = 0;
     return WkRegOpenAnsi((type & PLUGPLAY_REGKEY_CURRENT_HWPROFILE) ? WK_HKEY_CURRENT_CONFIG : WK_HKEY_LOCAL_MACHINE,
         key, TRUE, handle);
@@ -3392,6 +3485,9 @@ static WK_CONFIGRET runNativePnp(VOID)
 
 VOID __cdecl WkPnpAppyRemove(unsigned long refData)
 {
+#ifdef WK_CM_TRACE
+    plog("appy callback enter ref %lx", refData);
+#endif
     if (refData == GATE_APPY_REF) {
         WK_GATE_REMOVAL *r = gateAppy;
         r->Result = WkSchedInPass() ? WK_CR_REMOVE_VETOED : removeSubtree(r->Node, r->Devnode);
@@ -3405,6 +3501,9 @@ VOID __cdecl WkPnpAppyRemove(unsigned long refData)
         }
         finishNativePnp(result);
     }
+#ifdef WK_CM_TRACE
+    plog("appy callback leave ref %lx", refData);
+#endif
 }
 
 /* The removal at appy time where the tree has it, else in this thread; a
