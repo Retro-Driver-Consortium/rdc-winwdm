@@ -419,21 +419,27 @@ static BOOLEAN softwareKey(WK_NODE *node, char *key, ULONG size)
 {
     char driver[100];
     unsigned long bytes = sizeof(driver);
-    ULONG i;
+    ULONG i, separators = 0;
     if (!node->Devnode) return FALSE;
     if (WkTree->GetDevNodeKey(node->Devnode, NULL, key, size, WK_CM_REGISTRY_SOFTWARE) == WK_CR_SUCCESS) {
         key[size - 1] = 0;
         return TRUE;
     }
+    if (!WkTree->DeviceFilters) return FALSE;
     if (WkTree->ReadRegistryValue(node->Devnode, NULL, "Driver", WK_REG_SZ, driver, &bytes,
             WK_CM_REGISTRY_HARDWARE) != WK_CR_SUCCESS)
         return FALSE;
     driver[sizeof(driver) - 1] = 0;
-    if (!driver[0]) return FALSE;
-    for (i = 0; driver[i]; ++i)
+    /* <class>\<instance>: one separator, neither part empty. */
+    for (i = 0; driver[i]; ++i) {
         if ((unsigned char)driver[i] < ' ' || driver[i] == '/' || driver[i] == ':' ||
-                (driver[i] == '.' && driver[i + 1] == '.') || (!i && driver[i] == '\\'))
+                (driver[i] == '.' && driver[i + 1] == '.'))
             return FALSE;
+        if (driver[i] == '\\') {
+            if (!i || separators++ || !driver[i + 1]) return FALSE;
+        }
+    }
+    if (!separators) return FALSE;
     key[0] = 0;
     append(key, size, "System\\CurrentControlSet\\Services\\Class\\");
     append(key, size, driver);
@@ -881,27 +887,23 @@ static BOOLEAN addImage(WK_NODE *node, const char *file, const char *kind)
 
 /* The setup class key, the parent of the devnode's software key. A devnode
  * whose software key cannot be found has no class key (as one whose class
- * key is absent), so no class filters; *opened says whether one was opened.
- * FALSE only when the open fails for a reason other than a missing key. */
-static BOOLEAN openClassKey(WK_NODE *node, WK_HKEY *key, BOOLEAN *opened)
+ * key is absent), so no class filters; any failure to open it is the same.
+ * Returns whether one was opened. */
+static BOOLEAN openClassKey(WK_NODE *node, WK_HKEY *key)
 {
     char path[260], *last = NULL, *p;
-    LONG error;
-    *opened = FALSE;
-    if (!softwareKey(node, path, sizeof(path))) return TRUE;
+    if (!softwareKey(node, path, sizeof(path))) return FALSE;
     path[sizeof(path) - 1] = 0;
     for (p = path; *p; ++p) if (*p == '\\') last = p;
-    if (!last || !last[1]) return TRUE;
+    if (!last || !last[1]) return FALSE;
     *last = 0;
-    error = WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, path, key);
-    if (error == WK_ERROR_SUCCESS) *opened = TRUE;
-    return error == WK_ERROR_SUCCESS || error == WK_ERROR_FILE_NOT_FOUND;
+    return WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, path, key) == WK_ERROR_SUCCESS;
 }
 
 /* The names added so far in one assembly, the function driver's first: a
  * name listed twice, or a filter that is the function driver, is attached
  * once (as the NT host does, hbus.c). */
-#define WK_SEEN_MAX 16
+#define WK_SEEN_MAX 32
 typedef struct WK_SEEN {
     unsigned Count;
     char Name[WK_SEEN_MAX][WK_NAME_CHARS];
@@ -927,7 +929,7 @@ static BOOLEAN addFilters(WK_NODE *node, const char *kind, const char *value, BO
     char local[128], *list = local;
     unsigned long capacity = sizeof(local), bytes = 0, i, name, end;
     BOOLEAN ok = FALSE, grow;
-    unsigned attempt = 0, absent = 0;
+    unsigned attempt = 0, absent = 0, count = 0;
     for (;;) {
         bytes = capacity;
         if (useClass) {
@@ -962,6 +964,7 @@ static BOOLEAN addFilters(WK_NODE *node, const char *kind, const char *value, BO
     if (!end) { ok = TRUE; goto done; }
     /* Validate the whole list before calling any driver it names. */
     for (i = 0; i < end; ++i) {
+        if (++count > WK_SEEN_MAX - 1) goto invalid;
         name = i;
         for (; list[i]; ++i) {
             unsigned char ch = (unsigned char)list[i];
@@ -988,13 +991,10 @@ done:
 static BOOLEAN assembleStack(WK_NODE *node)
 {
     WK_HKEY classKey = 0;
-    BOOLEAN opened = FALSE, ok;
+    BOOLEAN opened, ok;
     WK_SEEN seen;
     if (!WkTree->DeviceFilters) return addImage(node, node->Driver, NULL);
-    if (!openClassKey(node, &classKey, &opened)) {
-        plog("%s: cannot open its setup class", node->DeviceId);
-        return FALSE;
-    }
+    opened = openClassKey(node, &classKey);
     node->Filtered = FALSE;
     seen.Count = 0;
     if (length(node->Driver) < WK_NAME_CHARS)
@@ -1258,8 +1258,10 @@ static VOID removeNode(WK_NODE *node, BOOLEAN surprise)
         if (surprise && shutdownBegun) return;
     }
     retireNodeAudio(node);
-    if (node->Pdo && !pdoDeleted(node) &&
-            (node->Added || !node->OwnPdo || WvIoGetAttachedDevice(node->Pdo) != node->Pdo)) {
+    /* A PDO its bus driver deleted while the node was stopped still has the
+     * filters attached above it: they are sent REMOVE_DEVICE too. */
+    if (node->Pdo && (pdoDeleted(node) ? WvIoGetAttachedDevice(node->Pdo) != node->Pdo :
+            (node->Added || !node->OwnPdo || WvIoGetAttachedDevice(node->Pdo) != node->Pdo))) {
         if (surprise && (node->State == NODE_STARTED || node->State == NODE_STOPPED))
             plog("%s: SURPRISE_REMOVAL %08lx", node->DeviceId, simplePnp(node, IRP_MN_SURPRISE_REMOVAL));
         plog("%s: REMOVE_DEVICE %08lx", node->DeviceId, simplePnp(node, IRP_MN_REMOVE_DEVICE));

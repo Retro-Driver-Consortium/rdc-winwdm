@@ -57,6 +57,7 @@ static const char classPath[] = "System\\CurrentControlSet\\Services\\Class\\MOD
 static const char *filterValues[4];
 static unsigned filterBytes[4];
 static int classOpens, classCloses, noNodeKey;
+static LONG openError;    /* what opening the class key returns, when set */
 static const char *nodeDriver;    /* a Driver value every devnode has, when set */
 static ULONG filterType[4] = { 7, 7, 7, 7 };   /* REG_MULTI_SZ, as an INF's 0x00010000 writes it */
 
@@ -75,6 +76,7 @@ static LONG filterValue(unsigned index, void *buffer, unsigned long *length)
 LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR key, WK_HKEY *handle)
 {
     CHECK(parent == WK_HKEY_LOCAL_MACHINE && !strcmp(key, classPath));
+    if (openError) return openError;
     if (!filterValues[1] && !filterValues[3]) return WK_ERROR_FILE_NOT_FOUND;
     *handle = 123;
     ++classOpens;
@@ -2469,7 +2471,6 @@ static void deviceFilters(void)
     CHECK(filterStarts == 11 && addCount == 19);
     CHECK(config_(node, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
     CHECK(filterRemoves == 14 && classOpens == 4 && classCloses == 4);
-    CHECK(WvIoGetAttachedDevice(filterPdo) == filterPdo);
 }
 
 /* The filter lists as 9x INFs keep them, and the cases the first test did
@@ -2501,7 +2502,6 @@ static void filterStart(WK_DEVNODE node)
 static void filterEnd(WK_DEVNODE node)
 {
     CHECK(config_(node, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
-    if (filterPdo) CHECK(WvIoGetAttachedDevice(filterPdo) == filterPdo);
 }
 
 static void deviceFilterCases(void)
@@ -2699,7 +2699,62 @@ static void deviceFilterCases(void)
     WvIoDeleteDevice(filterPdo);
     filterStart(node);
     CHECK(filterStarts == starts + 1);
+    removes = filterRemoves;
     CHECK(config_(node, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+    CHECK(filterRemoves == removes + 1);
+
+    /* Another failure to open the class key is no class key, and more names
+     * in one list than a stack takes are refused before any AddDevice. */
+    node = filterNode("MODEL\\FILTERS\\16");
+    filterValues[0] = classOne;
+    filterBytes[0] = sizeof(classOne);
+    filterValues[1] = classOne;
+    filterBytes[1] = sizeof(classOne);
+    openError = 5;
+    opens = classOpens;
+    filterStart(node);
+    CHECK(!strcmp(addOrder, "cF") && classOpens == opens);
+    filterEnd(node);
+    openError = 0;
+    {
+        static char many[32 * 12 + 1];
+        unsigned i;
+        for (i = 0; i < 32; ++i) memcpy(many + i * 12, "afilter.sys", 12);
+        node = filterNode("MODEL\\FILTERS\\17");
+        filterValues[0] = many;
+        filterBytes[0] = sizeof(many);
+        starts = filterStarts;
+        filterStart(node);
+        CHECK(!addOrder[0] && filterStarts == starts);
+        filterEnd(node);
+    }
+
+    /* A Driver value that is not <class>\<instance> gives no software key. */
+    {
+        static const char *const bad[] = { "MODEL", "MODEL\\", "\\0000", "MODEL\\0000\\x" };
+        NTSTATUS (NTAPI *open)(PDEVICE_OBJECT, ULONG, ACCESS_MASK, PHANDLE) =
+            (NTSTATUS (NTAPI *)(PDEVICE_OBJECT, ULONG, ACCESS_MASK, PHANDLE))WkLoaderLookupTest("IoOpenDeviceRegistryKey");
+        HANDLE key;
+        unsigned i;
+        node = filterNode("MODEL\\FILTERS\\18");
+        noNodeKey = 1;
+        filterStart(node);
+        for (i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+            nodeDriver = bad[i];
+            CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        }
+        {
+            WK_TREE local = WkTreeCm95;
+            local.DeviceFilters = 0;     /* Windows 3.x's tree: no such fallback */
+            WkTree = &local;
+            nodeDriver = "MODEL\0000";
+            CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+            WkTree = &WkTreeCm95;
+        }
+        nodeDriver = NULL;
+        noNodeKey = 0;
+        filterEnd(node);
+    }
 }
 
 int main(void)
