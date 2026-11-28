@@ -3,8 +3,8 @@
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 This step implements the NT part of sections 5 and 6 of [design record
-0050](../design/0050-avstream.md). The Windows 95 WDMKIT transport follows
-design record 0051. AVSTEST has a transport slot for it.
+0050](../design/0050-avstream.md). AVSTEST reserves a slot for the Windows
+95 WDMKIT transport, which follows the implementation of design record 0051.
 
 ## Capture client
 
@@ -62,10 +62,11 @@ exercise:
   with the caller's data addresses, byte counts, counters, sample bytes and
   guard bytes checked. Truncated arrays and oversized data use are refused.
 - Cancellation on a different thread while a second read stays queued,
-  STOP giving back that second read, a new completed frame after restart,
-  and cleanup and close on another thread with two live reads. The fixture
-  checks single completion and that mappings, file contexts and object
-  references drain. It exercises the I/O handed to the driver by NT.
+  STOP giving back that second read, a new completed frame with a timestamp
+  beyond the 32-bit limit after restart, and cleanup and close on another
+  thread with two live reads. The fixture checks single completion and
+  that mappings, file contexts and object references drain. It exercises
+  the I/O handed to the driver by NT.
 
 ## Build and packaging
 

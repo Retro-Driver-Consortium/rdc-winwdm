@@ -1619,11 +1619,13 @@ static VOID captureTransport(VOID)
     captureState(&pin, KSSTATE_ACQUIRE);
     captureState(&pin, KSSTATE_PAUSE);
     captureState(&pin, KSSTATE_RUN);
+    /* The next frame's presentation time exceeds 32 bits. */
+    capture.Video.Frames = 12884;
     first = ioctl(&pin, IOCTL_KS_READ_STREAM, &sample[0], sizeof(sample[0]), NULL, 0, UserMode);
     KsPinAttemptProcessing(pin.FsContext, TRUE);
     K_Settle();
     expect(first, STATUS_SUCCESS, sizeof(sample[0]));
-    assert(sample[0].PresentationTime.Time == 3 * AVS_VIDEO_INTERVAL);
+    assert(capture.Video.Frames == 12885 && sample[0].PresentationTime.Time == 4294995705LL);
 
     /* Last-handle cleanup while the issuing thread still owns two reads. */
     captureState(&pin, KSSTATE_PAUSE);

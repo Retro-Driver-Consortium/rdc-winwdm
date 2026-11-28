@@ -990,6 +990,8 @@ class Build:
             '__imp__ObReferenceObjectByPointer@16',
             '__imp__PoCallDriver@8',
             '__imp__PoStartNextPowerIrp@4',
+            '__imp__PsCreateSystemThread@28',
+            '__imp__PsTerminateSystemThread@4',
             '__imp__RtlCompareMemory@12',
             '__imp__RtlDeleteRegistryValue@12',
             '__imp__RtlEqualUnicodeString@12',

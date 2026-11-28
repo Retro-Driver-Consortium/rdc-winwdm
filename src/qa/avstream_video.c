@@ -32,7 +32,7 @@ NTSTATUS NTAPI WkAvsVideoProcess(PKSPIN pin)
             stream->OffsetOut.Data[i] = AVS_VIDEO_BYTE(video->Frames + 1, offset + i);
         if (offset + chunk == AVS_VIDEO_BYTES) {
             ++video->Frames;
-            stream->StreamHeader->PresentationTime.Time = video->Frames * AVS_VIDEO_INTERVAL;
+            stream->StreamHeader->PresentationTime.Time = (LONGLONG)video->Frames * AVS_VIDEO_INTERVAL;
             stream->StreamHeader->PresentationTime.Numerator = 1;
             stream->StreamHeader->PresentationTime.Denominator = 1;
             stream->StreamHeader->Duration = AVS_VIDEO_INTERVAL;
@@ -40,7 +40,8 @@ NTSTATUS NTAPI WkAvsVideoProcess(PKSPIN pin)
                 KSSTREAM_HEADER_OPTIONSF_DURATIONVALID | KSSTREAM_HEADER_OPTIONSF_ENDOFSTREAM;
             KsPinAttemptProcessing(pin, FALSE);
         }
-        KsStreamPointerAdvanceOffsetsAndUnlock(stream, 0, chunk, offset + chunk == AVS_VIDEO_BYTES);
+        KsStreamPointerAdvanceOffsetsAndUnlock(stream, 0, chunk,
+                                              (BOOLEAN)(offset + chunk == AVS_VIDEO_BYTES));
     } else if (stream) {
         KsStreamPointerSetStatusCode(stream, STATUS_BUFFER_TOO_SMALL);
         KsStreamPointerUnlock(stream, TRUE);

@@ -7,7 +7,7 @@
 #define AVSTREAM_PATTERN_H
 
 #define AVS_VIDEO_BYTES 12
-#define AVS_VIDEO_INTERVAL 333333UL
+#define AVS_VIDEO_INTERVAL 333333U
 #define AVS_VIDEO_BYTE(frame, offset) ((unsigned char)((frame) + (offset)))
 
 /* XP DDK 5.1.2600.1106, inc/wxp/ksmedia.h. */
