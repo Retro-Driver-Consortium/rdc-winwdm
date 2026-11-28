@@ -306,7 +306,7 @@ generation and is discarded if that generation has been cancelled or
 replaced.
 
 If no worker is offered, creation fails, or the worker does not enter its
-service loop within a bounded deferral interval, the PnP thread clears the
+service loop within ten seconds of deferral, the PnP thread clears the
 pending start and records a terminal start failure. A retry that cannot
 resolve the key also ends the attempt. The start leaves no assembled
 stack in these cases. CONFIGMG has already received its asynchronous

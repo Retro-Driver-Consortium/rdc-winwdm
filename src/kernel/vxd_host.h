@@ -450,6 +450,9 @@ VOID WkFileKernel32(VOID);
 /* When the worker's create is refused after it was asked for: what waits
  * for it is answered as refused. */
 VOID WkFileWorkerFailed(VOID);
+typedef enum { WK_FILE_WORKER_ABSENT, WK_FILE_WORKER_PENDING, WK_FILE_WORKER_READY } WK_FILE_WORKER_STATUS;
+WK_FILE_WORKER_STATUS WkFileWorkerStatus(VOID);
+VOID WkPnpFileWorkerChanged(VOID);
 /* Repeat a service on the running native worker from a hosted thread at
  * PASSIVE_LEVEL. The callback and its storage remain valid until it returns. */
 BOOLEAN WkFileCallNative(LONG (*routine)(PVOID), PVOID context, PLONG result);

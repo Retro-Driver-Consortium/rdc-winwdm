@@ -117,6 +117,8 @@ const char *WkWindowsDirectory(void) { return "C:\\WINDOWS\\"; }
  * test runs serve between passes, unless it is held. */
 static int workerOffer = 1, workerCreate = 1, workerStarts, wakes, workerHeld, serveInCreate;
 static VOID (*serveFn)(VOID);
+static int workerChanges;
+VOID WkPnpFileWorkerChanged(VOID) { ++workerChanges; }
 BOOLEAN WkPlatFileWorkerOffered(VOID) { return workerOffer ? TRUE : FALSE; }
 BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID))
 {
@@ -127,7 +129,16 @@ BOOLEAN WkPlatFileWorkerStart(VOID (*serve)(VOID))
     return TRUE;
 }
 VOID WkPlatFileWorkerWake(VOID) { ++wakes; }
-static void runWorker(void) { if (serveFn && !workerHeld) serveFn(); }
+static void runWorker(void)
+{
+    if (serveFn && !workerHeld) {
+        WK_FILE_WORKER_STATUS before = WkFileWorkerStatus();
+        int changes = workerChanges;
+        serveFn();
+        CHECK(WkFileWorkerStatus() == WK_FILE_WORKER_READY);
+        CHECK(workerChanges == changes + (before != WK_FILE_WORKER_READY));
+    }
+}
 
 static LONG nativeProbe(PVOID context)
 {

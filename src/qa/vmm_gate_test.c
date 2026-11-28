@@ -61,6 +61,7 @@ unsigned long WkFileOpen(const char *path) { (void)path; return 0; }
 unsigned long WkFileSize(unsigned long handle) { (void)handle; return 0; }
 unsigned long WkFileRead(unsigned long handle, unsigned long position, void *buffer, unsigned long bytes) { (void)handle; (void)position; (void)buffer; (void)bytes; return 0; }
 void WkFileClose(unsigned long handle) { (void)handle; }
+VOID WkPnpFileWorkerChanged(VOID) { }
 VOID WkPnpInvalidateRelations(PDEVICE_OBJECT pdo, DEVICE_RELATION_TYPE type) { (void)pdo; (void)type; }
 
 typedef struct { ucontext_t uc; void *stack; } CONTEXT_;

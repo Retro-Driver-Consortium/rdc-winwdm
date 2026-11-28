@@ -87,6 +87,19 @@ static const char *enumDriver;
 static ULONG enumDriverBytes, enumDriverType;
 static int enumAttempts, enumOpens, enumQueries, enumCloses;
 static LONG enumOpenError;
+static int readyDuringLookup, resourceReads;
+static WK_DEVNODE deferredNode;
+static WK_CONFIGRET resourceError;
+static ULONG replayMemory;
+static WK_FILE_WORKER_STATUS fileWorkerStatus = WK_FILE_WORKER_READY;
+
+WK_FILE_WORKER_STATUS WkFileWorkerStatus(VOID) { return fileWorkerStatus; }
+
+static void setFileWorkerStatus(WK_FILE_WORKER_STATUS status)
+{
+    fileWorkerStatus = status;
+    WkPnpFileWorkerChanged();
+}
 static WK_CONFIGRET driverReadError;
 static int fullDeviceId, enumEntryCalls;
 static LONG openError;    /* what opening the class key returns, when set */
@@ -114,8 +127,15 @@ LONG WkPlatRegOpenKey(WK_HKEY parent, PCSTR key, WK_HKEY *handle)
         ++enumAttempts;
         return WK_ERROR_FILE_NOT_FOUND;
     }
-    if (!strcmp(key, "Enum\\MODEL\\FILTERS\\19")) {
+    if (!strcmp(key, "Enum\\MODEL\\FILTERS\\19") ||
+        !strncmp(key, "Enum\\MODEL\\WORKER\\", sizeof("Enum\\MODEL\\WORKER\\") - 1)) {
         ++enumAttempts;
+        if (readyDuringLookup) {
+            readyDuringLookup = 0;
+            enumOpenError = WK_ERROR_SUCCESS;
+            setFileWorkerStatus(WK_FILE_WORKER_READY);
+            return WK_ERROR_LOCK_FAILED;
+        }
         if (enumOpenError) return enumOpenError;
         *handle = 124;
         ++enumOpens;
@@ -644,10 +664,14 @@ WK_CONFIGRET WkCmReenumerateDevNode(WK_DEVNODE devnode, unsigned long flags)
 }
 WK_CONFIGRET WkCmGetAllocLogConf(WK_CMCONFIG *c, WK_DEVNODE devnode, unsigned long flags)
 {
-    (void)flags; (void)devnode;
+    (void)flags;
+    if (devnode == deferredNode) {
+        ++resourceReads;
+        if (resourceError) return resourceError;
+    }
     memset(c, 0, sizeof(*c));
     c->wNumMemWindows = 1;
-    c->dMemBase[0] = 0xfebf0000;
+    c->dMemBase[0] = devnode == deferredNode && replayMemory ? replayMemory : 0xfebf0000;
     c->dMemLength[0] = 0x4000;
     c->wNumIRQs = 1;
     c->bIRQRegisters[0] = 10;
@@ -719,8 +743,8 @@ WK_CONFIGRET WkCmGetDevNodeKey(WK_DEVNODE devnode, const char *subkey, char *buf
 {
     DEVNODE_ *d = dn(devnode);
     (void)subkey;
+    if (devnode == deferredNode) return WK_CR_NO_REGISTRY_HANDLE;
     if (nodeKeyError) return nodeKeyError;
-    if (noNodeKey) return WK_CR_FAILURE;
     if (d && d->PremarkRegistry) {
         snprintf(buffer, length, "Premark\\%lu\\%lu", (unsigned long)devnode, flags);
         return WK_CR_SUCCESS;
@@ -2643,6 +2667,103 @@ static void filterEnd(WK_DEVNODE node)
     CHECK(config_(node, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
 }
 
+static void deferredStartCases(void)
+{
+    static const char link[] = "MODEL\\9900";
+    static const char lower[] = "lfilter.sys\0";
+    enum { RESUME, STOP, PREREMOVE, REMOVE, EXPIRE, UNAVAILABLE, RETRY_FAIL,
+        STALE, OWNER_CHANGED, RESOURCE_FAIL, NO_ALLOCATION, RESOURCELESS, READY_RACE,
+        READY_LOCK, PERMANENT, OTHER_HOST, SHUTDOWN };
+    unsigned scenario;
+
+    enumDriver = link;
+    enumDriverBytes = sizeof(link);
+    enumDriverType = 1;
+    for (scenario = RESUME; scenario <= SHUTDOWN; ++scenario) {
+        char id[] = "MODEL\\WORKER\\A";
+        int attemptsBefore = enumAttempts, opensBefore = filesOpened;
+        int addsBefore = addDevices;
+        WK_DEVNODE devnode;
+
+        id[sizeof(id) - 2] += (char)scenario;
+        devnode = filterNode(id);
+        deferredNode = devnode;
+        resourceReads = 0;
+        resourceError = scenario == RESOURCELESS ? WK_CR_NO_MORE_LOG_CONF : WK_CR_SUCCESS;
+        replayMemory = 0;
+        fileWorkerStatus = scenario == READY_LOCK ? WK_FILE_WORKER_READY : WK_FILE_WORKER_PENDING;
+        enumOpenError = scenario == PERMANENT ? WK_ERROR_FILE_NOT_FOUND : WK_ERROR_LOCK_FAILED;
+        readyDuringLookup = scenario == READY_RACE;
+        vmmVersion = scenario == OTHER_HOST ? 0x040A : 0x0400;
+        debugText[0] = 0;
+        if (scenario == RESUME) {
+            filterValues[0] = lower;
+            filterBytes[0] = sizeof(lower);
+        }
+        CHECK(config_(devnode, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+        CHECK(enumAttempts == attemptsBefore && addDevices == addsBefore);
+        drain();
+        if (scenario == READY_LOCK || scenario == PERMANENT || scenario == READY_RACE ||
+                scenario == OTHER_HOST) {
+            CHECK(addDevices == addsBefore + 1);
+            CHECK((strstr(debugText, "resuming deferred start") != NULL) == (scenario == READY_RACE));
+            filterEnd(devnode);
+            continue;
+        }
+        CHECK(strstr(debugText, "start deferred for software key") != NULL);
+        CHECK(enumAttempts == attemptsBefore + 1 && addDevices == addsBefore && filesOpened == opensBefore);
+        CHECK(resourceReads == 1);
+        CHECK(config_(devnode, WK_CONFIG_TEST, WK_CONFIG_TEST_CAN_REMOVE) == WK_CR_SUCCESS);
+
+        if (scenario == RESUME) {
+            filterStart(devnode);        /* the repeated CONFIG_START has the same pending replay */
+            CHECK(resourceReads == 2 && enumAttempts == attemptsBefore + 1 && addDevices == addsBefore);
+            replayMemory = 0xfebd0000;
+        }
+        if (scenario == EXPIRE) {
+            clockMs += 10001;
+            drain();
+            CHECK(strstr(debugText, "native worker deadline expired") != NULL);
+        }
+        if (scenario == STALE) strcpy(dn(devnode)->Id, "MODEL\\WORKER\\REUSED");
+        if (scenario == OWNER_CHANGED) dn(devnode)->DriverRefUnwritten = 1;
+        if (scenario == RESOURCE_FAIL) resourceError = WK_CR_INVALID_DEVNODE;
+        if (scenario == NO_ALLOCATION) resourceError = WK_CR_NO_MORE_LOG_CONF;
+
+        enumOpenError = scenario == RETRY_FAIL ? WK_ERROR_LOCK_FAILED : WK_ERROR_SUCCESS;
+        setFileWorkerStatus(scenario == UNAVAILABLE ? WK_FILE_WORKER_ABSENT : WK_FILE_WORKER_READY);
+        /* The cancellation request is ahead of any queued replay. */
+        if (scenario == STOP) CHECK(config_(devnode, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
+        if (scenario == PREREMOVE) CHECK(config_(devnode, WK_CONFIG_PREREMOVE, 0) == WK_CR_SUCCESS);
+        if (scenario == REMOVE) CHECK(config_(devnode, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+        if (scenario == SHUTDOWN) WkPnpShutdown();
+        drain();
+
+        if (scenario == RESUME) {
+            CHECK(addDevices == addsBefore + 1 && !strcmp(addOrder, "lF"));
+            CHECK(strstr(debugText, "resuming deferred start") != NULL && resourceReads == 3);
+            CHECK(ext(fdos[fdoCount - 1])->RawMemory == replayMemory);
+        } else if (scenario == RESOURCELESS) {
+            CHECK(addDevices == addsBefore + 1 && resourceReads == 2);
+            CHECK(ext(fdos[fdoCount - 1])->RawMemory == 0);
+        } else {
+            CHECK(addDevices == addsBefore && filesOpened == opensBefore);
+            CHECK(enumAttempts == attemptsBefore + 1 +
+                (scenario == RETRY_FAIL || scenario == RESOURCE_FAIL || scenario == NO_ALLOCATION));
+        }
+        if (scenario == RETRY_FAIL) CHECK(strstr(debugText, "software key retry failed") != NULL);
+        if (scenario == UNAVAILABLE) CHECK(strstr(debugText, "native worker unavailable") != NULL);
+        if (scenario == STALE || scenario == OWNER_CHANGED) CHECK(strstr(debugText, "invalid devnode") != NULL);
+        if (scenario == RESOURCE_FAIL || scenario == NO_ALLOCATION)
+            CHECK(strstr(debugText, "invalid devnode or allocated resources") != NULL);
+        if (scenario == STOP) {
+            filterStart(devnode);
+            CHECK(addDevices == addsBefore + 1);  /* a later CONFIG_START is a new attempt */
+        }
+        if (scenario != REMOVE && scenario != SHUTDOWN) filterEnd(devnode);
+    }
+}
+
 static void deviceFilterCases(void)
 {
     static const char one[] = "afilter.sys\0bfilter.sys\0";
@@ -3214,6 +3335,7 @@ int main(void)
 
     inChild(deviceFilters, "with device and class filters");
     inChild(deviceFilterCases, "with filter lists of each type, no class key and failing filters");
+    inChild(deferredStartCases, "with Windows 95 software-key deferral and replay");
 
     /* Relations: the root's child gets a devnode through the enumerator,
      * and CONFIGMG gives it back to the same image (no second DriverEntry). */
