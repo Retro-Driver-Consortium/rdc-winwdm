@@ -78,10 +78,12 @@ were rebuilt from the plain `probes27-msvc` kit with the 20,480-byte
 On NT 4.0, `rel1r-0.10r-nt40-info-target` installed the NT3 wizard's
 1.00 selection and created the WINWDM program group. `KITCHK.TXT`
 reported a missing or incomplete Add/Remove Programs entry and the
-cycle stopped. KITCHK expects the `Uninstall\WdmKit` entry with
-`DisplayName` set to WINWDM on NT 4.0, and the NT3 wizard does not
-write it. The kit owner must decide whether the wizard writes the entry
-or KITCHK accepts its absence for a wizard install.
+cycle stopped. That build of the NT3 wizard did not write the
+`Uninstall\WdmKit` entry that KITCHK expected on NT 4.0.
+[Design record 0054](../design/0054-nt-wizard-add-remove-programs.md)
+records the decision to register the entry on NT 4.0 and later. The
+NT 4.0 wizard and Info target cycles with the rebuilt kit are owed,
+including the KITCHK entry check.
 
 On Windows 95, `rel1r-0.10r-rtm-info-target` and
 `rel1r-0.10r-osr2-info-target` reported empty Info text
