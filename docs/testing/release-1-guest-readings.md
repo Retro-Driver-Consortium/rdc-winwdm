@@ -38,7 +38,7 @@ editions, `INST.TXT` also listed `INFO.EXE` in the WINWDM folder,
 the installed image, and there was no `POSTUN.REG` export for that
 key. The jobs left full install-set comparison, folder cleanup and
 cleanup of other settings unchecked. The retail INFOCHK reading
-confirmed window startup. The installed target text is owed.
+confirmed window startup. The retail installed target text is owed.
 
 On NT 3.50, `rel1r-0.10r-nt35-pci-r2` passed the NT3 Setup and
 Uninstall cycle for all six WDM selections (1.00, 1.05, 1.10, 1.20,
@@ -88,9 +88,10 @@ On Windows 95, `rel1r-0.10r-rtm-info-target` and
 (`Info painted b''`). The `rel1r-0.10r-rtm-info-target-r2` and
 `rel1r-0.10r-osr2-info-target-r2` jobs reported the same result.
 The screenshots showed Windows still starting when the launch
-keystrokes were sent. The harness now waits 270 seconds. The
-installed target text is owed from `rel1r-0.10r-rtm-info-target-r3`
-and `rel1r-0.10r-osr2-info-target-r3`.
+keystrokes were sent. With the harness waiting 270 seconds,
+`rel1r-0.10r-osr2-info-target-r3` passed. Info displayed
+`Active WDM target 6.0`, matching the staged image. The retail
+installed target text is owed from `rel1r-0.10r-rtm-info-target-r3`.
 The full KITCHK checks and the NT 4.0 `NTSVC.EXE`, `HOSTCTL tree`
 and `WAVETEST play` rows remain open.
 
@@ -170,7 +171,7 @@ on all four NT guests.
 
 | Guest | WDM cap | Per-image overrides and recovery | NDIS cap |
 |---|---|---|---|
-| NT 3.1 | `rel1r-1.6r-nt31-maxlevel` | Owed | Owed |
+| NT 3.1 | `rel1r-1.6r-nt31-maxlevel` | `rel1r-1.6r-nt31-override-r3` | `rel1r-1.6r-nt31-ndis-r3` |
 | NT 3.50 | `rel1r-1.6r-nt35-maxlevel` | `rel1r-1.6r-nt35-override` | `rel1r-1.6r-nt35-ndis` |
 | NT 3.51 | `rel1r-1.6r-nt351-maxlevel` | `rel1r-1.6r-nt351-override` | `rel1r-1.6r-nt351-ndis` |
 | NT 4.0 | `rel1r-1.6r-nt40-maxlevel` | `rel1r-1.6r-nt40-override` | `rel1r-1.6r-nt40-ndis` |
@@ -185,6 +186,12 @@ and successful 5.1 registration by default and after clearing the cap.
 A 5.0 cap reported 5.0, refused 5.1 registration with `C0010004`,
 and still accepted 5.0 registration.
 
+Both NT 3.1 reruns passed with the corrected host image.
+`rel1r-1.6r-nt31-override-r3` passed setup, overrides, recovery and
+`IgnoreLevels`, with an intentional power cut at the `WKSTOP`
+marker between overrides and recovery. `rel1r-1.6r-nt31-ndis-r3`
+passed the default, capped and cleared version and registration checks.
+
 On Windows 95 retail (`rel1r-1.6r-rtm-maxlevel`) and OSR2
 (`rel1r-1.6r-osr2-maxlevel`), the hosted probe reported 1.0 by
 default, 1.10 with `WdmApproximate=1`, and 1.0 after adding
@@ -193,8 +200,8 @@ under the opt-in and kept the default 1.0 with an above-level cap.
 The Windows 95 NDIS jobs `rel1r-1.6r-rtm-ndis` and
 `rel1r-1.6r-osr2-ndis` staged WKNDIS.SYS outside the loader's
 library directory. The rig was corrected and those readings are
-still owed. The NT 3.1 override and NDIS jobs stopped with
-`STOP 0x0D`; see [the host reruns](#46-r---nt-hosted-hid-and-host-load).
+still owed. The original NT 3.1 override and NDIS jobs stopped with
+`STOP 0x0D`; see [the host fix](#46-r---nt-hosted-hid-and-host-load).
 
 ## 3.2-R - Windows 95 USB keyboard and removal
 
@@ -397,7 +404,8 @@ NT 3.1 hit `STOP 0x0D` (MUTEX_LEVEL_NUMBER_VIOLATION) in
 The WDMHOST fix is merged in `1410cf5`, which replaces the affected
 USB bridge mutexes with synchronization events. These jobs predate
 the fixed host image. The shared-page rerun is recorded above.
-The other reruns are pending.
+The NT 3.1 override and NDIS reruns passed, as recorded under
+[1.6-R](#16-r---hostctl-level-caps).
 
 The NT 3.1 EHCI and missing-dependency checks, the NT 3.1, 3.51
 and 4.0 USBD file-precedence checks, the bridge upper filter and
@@ -428,8 +436,26 @@ and cleanup with NDIS off and on. Their forced-copy-failure check
 failed. Those jobs' logs do not establish the cause or what the
 installer kept or rolled back. On NT 4.0
 (`rel1r-7.4r-nt40-desktop-options`), the staged NSIS 3.11
-installer returned without placing WINWDM.SYS. The desktop option
-reruns and the Windows 2000 named-miniport check remain owed.
+installer returned without placing WINWDM.SYS.
+
+`rel1r-7.4r-rtm-desktop-options-r2` and
+`rel1r-7.4r-osr2-desktop-options-r2` failed the forced-copy check
+because the harness expected the WDM files to remain. The run
+diagnosis recorded a full rollback on both editions. The retail
+`DIR.TXT` shows only the pre-created `NDIS\WKNDIS.TMP` directory
+and its parent directories. The corrected harness checks for a full
+rollback and skips uninstall in the copy-failure phase.
+
+`rel1r-7.4r-nt40-desktop-options-r2` installed the NDIS-off layout.
+The setup exit code was 0, and `DIR.TXT` lists WINWDM.SYS, INFO.EXE,
+NTSVC.EXE and the HOST directory. The cleanup check failed because
+the uninstall command returned before removal completed. The harness
+now passes `_?=` with the kit directory so it can wait for removal.
+
+The prepared reruns `rel1r-7.4r-rtm-desktop-options-r3`,
+`rel1r-7.4r-osr2-desktop-options-r3` and
+`rel1r-7.4r-nt40-desktop-options-r3` remain owed, as does the
+Windows 2000 named-miniport check.
 The NT 3.1 and 3.50 wizard jobs
 (`rel1r-7.4r-nt31-nt3-wizard`, `rel1r-7.4r-nt35-nt3-wizard`)
 produced no verdict because their launch command used an unsupported
