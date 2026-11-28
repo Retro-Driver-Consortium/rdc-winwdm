@@ -61,6 +61,15 @@ typedef struct {
     void *Data;
     ULONG OptionsFlags;
 } STREAM_HEADER;
+/* KS_FRAME_INFO in XP DDK inc/wxp/ksmedia.h. */
+typedef struct {
+    ULONG ExtendedHeaderSize, FrameFlags;
+    LONGLONG PictureNumber, DropCount;
+    HANDLE DirectDraw, Surface;
+    RECT DrawRect;
+    ULONG Reserved[4];
+} FRAME_INFO;
+typedef struct { STREAM_HEADER Header; FRAME_INFO Info; } FRAME_HEADER;
 typedef struct { ULONG Min, Max, Step; } FRAME_RANGE;
 typedef struct {
     GUID MemoryType, BusType;
@@ -79,6 +88,7 @@ typedef LONG (WINAPI *NT_CREATE_FILE)(PHANDLE, ACCESS_MASK, NT_ATTRIBUTES *, NT_
 LAYOUT(pin_connect_x86, sizeof(PIN_CONNECT) == 64 && offsetof(PIN_CONNECT, PinToHandle) == 52);
 LAYOUT(data_format_x86, sizeof(DATA_FORMAT) == 64);
 LAYOUT(stream_header_x86, sizeof(STREAM_HEADER) == 48 && offsetof(STREAM_HEADER, Data) == 40);
+LAYOUT(frame_header_x86, sizeof(FRAME_HEADER) == 112 && offsetof(FRAME_HEADER, Info) == 48);
 LAYOUT(framing_x86, sizeof(FRAMING_ITEM) == 88 && offsetof(FRAMING, Item) == 24);
 LAYOUT(nt_attributes_x86, sizeof(NT_ATTRIBUTES) == 24 && sizeof(NT_STRING) == 8 && sizeof(NT_IO_STATUS) == 8);
 LAYOUT(bitmap_header_x86, sizeof(BITMAPINFOHEADER) == 40);
@@ -109,8 +119,9 @@ typedef struct {
 } CAPTURE;
 typedef struct {
     OVERLAPPED Ov;
-    STREAM_HEADER Header;
+    FRAME_HEADER Frame;
     BYTE *Data;
+    ULONG HeaderBytes;
     BOOL Issued;
 } READ;
 typedef struct {
@@ -270,12 +281,12 @@ static BOOL ntSubmit(HANDLE pin, READ *read)
         printf("FAIL create read event error %lu\n", GetLastError());
         return FALSE;
     }
-    if (DeviceIoControl(pin, IOCTL_KS_READ_STREAM, NULL, 0, &read->Header, sizeof(read->Header), &got, &read->Ov) ||
+    if (DeviceIoControl(pin, IOCTL_KS_READ_STREAM, NULL, 0, &read->Frame, read->HeaderBytes, &got, &read->Ov) ||
         (error = GetLastError()) == ERROR_IO_PENDING) {
         read->Issued = TRUE;
         return TRUE;
     }
-    printf("FAIL submit read error %lu\n", error);
+    printf("FAIL submit read error %lu header bytes %lu\n", error, read->HeaderBytes);
     CloseHandle(read->Ov.hEvent);
     return FALSE;
 }
@@ -503,11 +514,16 @@ static ULONG requestFraming(const TRANSPORT *transport, HANDLE pin, ULONG *exten
 
 static BOOL submit(const TRANSPORT *transport, HANDLE pin, READ *read, ULONG extent)
 {
-    memset(&read->Header, 0, sizeof(read->Header));
+    STREAM_HEADER *h = &read->Frame.Header;
+    memset(&read->Frame, 0, sizeof(read->Frame));
     memset(read->Data + extent, 0xa5, GUARD_BYTES);
-    read->Header.Size = sizeof(read->Header);
-    read->Header.FrameExtent = extent;
-    read->Header.Data = read->Data;
+    h->Size = read->HeaderBytes;
+    h->FrameExtent = extent;
+    h->Data = read->Data;
+    if (read->HeaderBytes == sizeof(read->Frame)) {
+        h->PresentationTime.Numerator = h->PresentationTime.Denominator = 1;
+        read->Frame.Info.ExtendedHeaderSize = sizeof(read->Frame.Info);
+    }
     return transport->Submit(pin, read);
 }
 
@@ -516,11 +532,11 @@ static BOOL checkFrame(const TRANSPORT *transport, READ *read, ULONG extent, ULO
 {
     DWORD got;
     LONG status = transport->Wait(read, &got);
-    const STREAM_HEADER *h = &read->Header;
+    const STREAM_HEADER *h = &read->Frame.Header;
     ULARGE_INTEGER time;
     ULONG i;
 
-    if (status != 0 || got != sizeof(*h) || h->Size != sizeof(*h) || h->Data != read->Data ||
+    if (status != 0 || got != read->HeaderBytes || h->Size != read->HeaderBytes || h->Data != read->Data ||
         h->FrameExtent != extent || !h->DataUsed || h->DataUsed > extent ||
         (fixed && h->DataUsed != fixed) ||
         ((h->OptionsFlags & TIME_VALID) && (!h->PresentationTime.Numerator || !h->PresentationTime.Denominator))) {
@@ -572,7 +588,7 @@ static BOOL saveFrame(const char *path, const READ *read)
         return FALSE;
     }
     ok = WriteFile(file, selected, selected->FormatSize, &got, NULL) && got == selected->FormatSize &&
-        WriteFile(file, read->Data, read->Header.DataUsed, &got, NULL) && got == read->Header.DataUsed;
+        WriteFile(file, read->Data, read->Frame.Header.DataUsed, &got, NULL) && got == read->Frame.Header.DataUsed;
     if (!CloseHandle(file)) ok = FALSE;
     if (!ok) printf("FAIL save frame to %s\n", path);
     return ok;
@@ -710,7 +726,7 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
     FILTER_CLOSE filterClose;
     HANDLE closer = NULL;
     READ reads[QUEUE_DEPTH];
-    ULONG pin, extent, fixed, depth, i, queued, checksum, previous = 0, changes = 0;
+    ULONG pin, extent, fixed, depth, headerBytes, i, queued, checksum, previous = 0, changes = 0;
     LONGLONG expectedTime = 0;
     BOOL ok = FALSE;
     DWORD got, closerId;
@@ -730,10 +746,12 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
     if (!transport->Connect(&capture, pin, (const DATA_FORMAT *)format.Bytes)) goto finish;
     depth = requestFraming(transport, capture.Pin, &extent);
     if (!depth) goto finish;
+    headerBytes = options->Synthetic ? sizeof(STREAM_HEADER) : sizeof(FRAME_HEADER);
     /* The host charges four pages and the header in addition to each frame. */
-    if (extent > MAX_FRAME - 4 * 4096 - sizeof(STREAM_HEADER)) depth = 1;
+    if (extent > MAX_FRAME - 4 * 4096 - headerBytes) depth = 1;
     if (depth > options->Frames) depth = options->Frames;
     for (i = 0; i < depth; ++i) {
+        reads[i].HeaderBytes = headerBytes;
         reads[i].Data = VirtualAlloc(NULL, extent + GUARD_BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
         if (!reads[i].Data) {
             printf("FAIL allocate frame error %lu\n", GetLastError());

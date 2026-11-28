@@ -11,6 +11,13 @@
 #include <ks.h>
 #include "ks_avstream.h"
 
+#ifdef WK_AVSTREAM_TRACE
+void WhLog(const char *format, ...);
+#define AVS_TRACE(args) WhLog args
+#else
+#define AVS_TRACE(args) ((void)0)
+#endif
+
 #if defined(WK_AVS_VMM) || defined(WK_AVS_NATIVE)
 #undef KeAcquireSpinLock
 #undef KeReleaseSpinLock

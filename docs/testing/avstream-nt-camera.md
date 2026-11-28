@@ -31,12 +31,14 @@ and supplied on the capture floppy in scratch. Keep that floppy and the
 vendor image outside the repository. [AVStream provenance](../legal-provenance.md#avstream)
 
 From the repository root, build `w32` with `src/installer/build_msvc.py`
-and build `host` with `--usb-bridge-trace` into a separate output directory.
+and build `host` with `--usb-bridge-trace --avstream-trace` into a separate
+output directory.
 Supply `AVSTEST.EXE`, `HOSTCTL.EXE`, and the tracing build of `WDMHOST.SYS`
 in the package directory. The tracing build records existing bridge
-answers for frame-time requests and refused isochronous submissions. The
-reader records the hashes of the package, camera, bases and prior rig
-inputs in each result.
+answers for frame-time requests and refused isochronous submissions. It
+also records AVStream read admission, pin processing and read completion.
+The reader records the hashes of the package, camera, bases and prior
+rig inputs in each result.
 
 Use `python -I -B src/qa/avstream_camera_read.py --help` for the reader's
 arguments. The queue wrapper passes the job's QMP port. The simulator
@@ -125,6 +127,43 @@ the floppy retains the last checkpoint if the guest times out. The
 reader checks host interface enablement and the client's selection of
 that link independently. The host capture fixture checks that queued
 reads are held until RUN and complete on startup and restart.
+
+## NT 4.0 retry with reads queued in ACQUIRE
+
+`avs-55-nt40-4` ended with exit 1. `CAPTURE.TXT` recorded the following:
+
+```text
+allocator framing items 1 extent 38400 queue 2
+setting state 1
+queueing 2 capture reads in ACQUIRE
+FAIL submit read error 1784
+closing capture pin
+AVSTEST: FAIL 0 of 8 frames
+```
+
+`nt/debugcon.log` recorded `host: interface \DosDevices\WDMIF1 enabled (0)`
+and `host: usbvideo on USB device 1 (046d:094c) -> 0`. `nt/floppy/USB.TXT`
+reported `host: NT 4.00, 1 hosted device(s)`. `uvcsim.jsonl` recorded a
+`"event": "commit"` for `"kind": "yuy2"` with `"frame_size": 38400`,
+then `"interface": 1, "alternate": 1, "capacity": 192` and a disconnect
+with `"frames": 0` and `"streams": 0`. Frame-time observations and v4
+isochronous refusals were both empty.
+
+The first read returned an error before AVSTEST could enter PAUSE or
+RUN. AVSTEST passed a 48-byte `KSSTREAM_HEADER`. The earlier successful
+[stream class camera reading](stream-class-final-round-readings.md#nt-40-simulated-camera)
+used the 112-byte video header with `KS_FRAME_INFO`. An AVStream pin can
+set a minimum header size, and the host returns `STATUS_INVALID_BUFFER_SIZE`
+for a shorter header. This is consistent with Win32 error 1784. The log
+lacks the underlying NT status and the pin's minimum header size.
+
+The next job submits the 112-byte video header, including the 64-byte
+extension described by the XP DDK's `inc/wxp/ksmedia.h`. The synthetic
+client still uses the base header. The host fixture checks refusal of a
+short header and completion with both an extended header and a frame.
+The tracing host logs the requested and required header sizes so a
+recurring rejection can be located, and records queuing, pin processing
+and final status for accepted requests.
 
 ## Evidence in each run folder
 

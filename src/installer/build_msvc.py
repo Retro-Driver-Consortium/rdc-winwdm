@@ -140,6 +140,7 @@ class Build:
         self.keep_going = args.keep_going
         self.stream_lock_trace = args.stream_lock_trace
         self.usb_bridge_trace = getattr(args, 'usb_bridge_trace', False)
+        self.avstream_trace = args.avstream_trace
         self.failed = []
         self.logs = os.path.join(self.out, 'msvc-logs')
         self.obj = os.path.join(self.out, 'msvc-obj')
@@ -424,7 +425,8 @@ class Build:
         objs = [self.cc('host/' + n, 'host/%s.c' % n, host + traces.get(n, []))
                 for n in self.HOST_SOURCES]
         objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, host) for n in self.HOST_REUSED]
-        objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, host) for n in self.AVSTREAM_SOURCES]
+        avstream = host + (['-DWK_AVSTREAM_TRACE'] if self.avstream_trace else [])
+        objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, avstream) for n in self.AVSTREAM_SOURCES]
         objs.append(self.cc('host/hmathc', 'host/hmathc.c', self.driver()))
         # The bitmap routines and the export table over them, with no DDK header (kernel/wdmext.c).
         objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, self.driver()) for n in ('bitmap', 'wdmext')]
@@ -1478,6 +1480,7 @@ def main(argv):
     p.add_argument('--jwlink', default=os.environ.get('WK_JWLINK') or tools_file('jwlink/jwlink.exe'))
     p.add_argument('--stream-lock-trace', action='store_true', help='trace overlapping failed stream probes in WDMHOST.SYS')
     p.add_argument('--usb-bridge-trace', action='store_true', help='trace USB scheduling limitations in WDMHOST.SYS')
+    p.add_argument('--avstream-trace', action='store_true', help='trace capture request progress in WDMHOST.SYS')
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
     p.add_argument('--watcom', default=os.environ.get('WATCOM') or tools_kit(['watcom'], 'h/stdio.h'))
     p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'wkw120vxd', 'ndis', 'wpavxd', 'w32',

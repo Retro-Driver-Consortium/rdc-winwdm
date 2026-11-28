@@ -1553,6 +1553,8 @@ static VOID captureTransport(VOID)
         {.Size = sizeof(sample[0]), .Data = samples[0] + 1, .FrameExtent = AVS_VIDEO_BYTES},
         {.Size = sizeof(sample[0]), .Data = samples[1] + 1, .FrameExtent = AVS_VIDEO_BYTES}
     };
+    struct { KSSTREAM_HEADER Header; ULONG FrameInfo[16]; } extended = {0};
+    PKSPIN live;
     PIRP first, second, filterCloseIrp;
     KT *worker;
     ULONG i, j, count, filterClosed = filterCloses;
@@ -1601,7 +1603,8 @@ static VOID captureTransport(VOID)
     setupPinTo(&rejected, &filter, otherPath, 0, NULL, &format.Format);
     expect(sendMode(IRP_MJ_CREATE, 0, &rejected, UserMode), STATUS_INSUFFICIENT_RESOURCES, 0);
     assert(!rejected.FsContext && KsPinGetParentFilter(pin.FsContext) == filter.FsContext);
-    ((PKSPIN)pin.FsContext)->Context = &capture;
+    live = pin.FsContext;
+    live->Context = &capture;
     expect(sendMode(IRP_MJ_CLEANUP, 0, &filter, UserMode), STATUS_SUCCESS, 0);
     filterCloseIrp = sendMode(IRP_MJ_CLOSE, 0, &filter, UserMode);
     assert(!filterCloseIrp->Completed && filterCloses == filterClosed);
@@ -1656,14 +1659,26 @@ static VOID captureTransport(VOID)
     K_Settle();
     expect(second, STATUS_CANCELLED, 0);
     captureState(&pin, KSSTATE_ACQUIRE);
+    /* A video pin can require the XP DDK's 64-byte KS_FRAME_INFO extension. */
+    live->StreamHeaderSize = sizeof(extended);
+    expect(streamIo(&pin, FALSE, &sample[0], sizeof(sample[0]), UserMode), STATUS_INVALID_BUFFER_SIZE, 0);
+    assert(!K_MdlLive());
+    extended.Header = sample[0];
+    extended.Header.Size = sizeof(extended);
+    extended.FrameInfo[0] = sizeof(extended.FrameInfo);
     /* The next frame's presentation time exceeds 32 bits. */
     capture.Video.Frames = 12884;
-    first = ioctl(&pin, IOCTL_KS_READ_STREAM, &sample[0], sizeof(sample[0]), NULL, 0, UserMode);
+    first = ioctl(&pin, IOCTL_KS_READ_STREAM, &extended, sizeof(extended), NULL, 0, UserMode);
+    assert(!first->Completed && K_MdlLocked() == 2);
     captureState(&pin, KSSTATE_PAUSE);
     captureState(&pin, KSSTATE_RUN);
     K_Settle();
-    expect(first, STATUS_SUCCESS, sizeof(sample[0]));
-    assert(capture.Video.Frames == 12885 && sample[0].PresentationTime.Time == 4294995705LL);
+    expect(first, STATUS_SUCCESS, sizeof(extended));
+    assert(capture.Video.Frames == 12885 && extended.Header.PresentationTime.Time == 4294995705LL);
+    assert(extended.Header.Size == sizeof(extended) && extended.Header.Data == sample[0].Data &&
+           extended.Header.DataUsed == AVS_VIDEO_BYTES && extended.FrameInfo[0] == sizeof(extended.FrameInfo));
+    assert(!K_MdlLive());
+    live->StreamHeaderSize = sizeof(KSSTREAM_HEADER);
 
     /* Last-handle cleanup while the issuing thread still owns two reads. */
     captureState(&pin, KSSTATE_PAUSE);

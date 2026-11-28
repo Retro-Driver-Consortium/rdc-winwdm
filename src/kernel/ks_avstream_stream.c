@@ -226,6 +226,8 @@ static NTSTATUS finishStream(AVS_REQUEST *request, NTSTATUS status)
         }
     }
     request->OutAddress = NULL;
+    AVS_TRACE(("host: AVStream finish pin %p IRP %p status %08x bytes %u\n",
+               pin, request->Outer, (ULONG)status, (ULONG)request->Inner->IoStatus.Information));
     KeAcquireSpinLock(&pin->StreamLock, &old);
     callback = pin->StreamCompletion;
     KeReleaseSpinLock(&pin->StreamLock, old);
@@ -277,8 +279,12 @@ static NTSTATUS captureFrames(AVS_REQUEST *request, PVOID headerArray, ULONG byt
         if (bytes - offset < sizeof(h) || stream->Count == stream->Capacity)
             return STATUS_INVALID_BUFFER_SIZE;
         RtlCopyMemory(&h, (PUCHAR)request->Input + offset, sizeof(h));
-        if (h.Size < sizeof(h) || h.Size < pin->Public.Pin.StreamHeaderSize || h.Size > bytes - offset ||
-            h.DataUsed > h.FrameExtent || h.FrameExtent > AVS_STREAM_BYTES - stream->Bytes)
+        if (h.Size < sizeof(h) || h.Size < pin->Public.Pin.StreamHeaderSize || h.Size > bytes - offset) {
+            AVS_TRACE(("host: AVStream pin %p IRP %p header size %u, pin minimum %u, available %u\n",
+                       pin, irp, h.Size, pin->Public.Pin.StreamHeaderSize, bytes - offset));
+            return STATUS_INVALID_BUFFER_SIZE;
+        }
+        if (h.DataUsed > h.FrameExtent || h.FrameExtent > AVS_STREAM_BYTES - stream->Bytes)
             return STATUS_INVALID_BUFFER_SIZE;
         if (h.OptionsFlags & KSSTREAM_HEADER_OPTIONSF_LOOPEDDATA) return STATUS_NOT_SUPPORTED;
         status = WkAvsFrameLimits(pin, h.FrameExtent, h.Data, &frameLimit);
@@ -382,7 +388,11 @@ NTSTATUS WkAvsStreamIo(AVS_OBJECT *pin, PIRP irp, BOOLEAN write)
     WkAvsLock(&pin->Filter->Control);
     status = captureFrames(request, headers, bytes);
     WkAvsUnlock(&pin->Filter->Control);
-    if (!NT_SUCCESS(status)) return WkAvsReturnRequest(request, status);
+    if (!NT_SUCCESS(status)) {
+        AVS_TRACE(("host: AVStream capture pin %p IRP %p status %08x header bytes %u\n",
+                   pin, irp, (ULONG)status, bytes));
+        return WkAvsReturnRequest(request, status);
+    }
     request->Cancel = cancelStream;
     if (!WkAvsAdmit(request)) return WkAvsReturnRequest(request, STATUS_DELETE_PENDING);
     request->Finish = finishStream;
@@ -392,6 +402,8 @@ NTSTATUS WkAvsStreamIo(AVS_OBJECT *pin, PIRP irp, BOOLEAN write)
               (descriptor->Flags & KSPIN_FLAG_INITIATE_PROCESSING_ON_EVERY_ARRIVAL);
     InsertTailList(&pin->StreamQueue, &stream->Link);
     KeReleaseSpinLock(&pin->StreamLock, old);
+    AVS_TRACE(("host: AVStream queued pin %p IRP %p frames %u header bytes %u pin minimum %u trigger %u\n",
+               pin, irp, stream->Count, bytes, pin->Public.Pin.StreamHeaderSize, (ULONG)attempt));
     WkAvsStreamReady(pin);
     if (attempt) WkAvsTriggerPin(pin);
     return WkAvsReturnRequest(request, STATUS_PENDING);
