@@ -2221,7 +2221,7 @@ static void publicationWithoutStartEnum(void)
 
 static void publicationCreateRefused(void)
 {
-    WK_DEVNODE parent = newDevnode("ROOT\CREATE_REFUSED", 0);
+    WK_DEVNODE parent = newDevnode("ROOT\\CREATE_REFUSED", 0);
     int fdosBefore = fdoCount, enums = reenumerations;
     EXT *e;
     dn(parent)->WithholdStartEnum = 1;
