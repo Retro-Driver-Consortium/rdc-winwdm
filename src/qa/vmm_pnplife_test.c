@@ -2498,7 +2498,8 @@ int main(void)
         }
         CHECK(ext(ra->Child)->Counts[IRP_MN_REMOVE_DEVICE] == 0);      /* another controller's child untouched */
     }
-    /* A vetoed PREREMOVE leaves everything started, the agreed told to cancel. */
+    /* Both dynamic preremove messages honor a veto and cancel the query
+     * without stopping either stack. */
     {
         WK_DEVNODE d;
         PDEVICE_OBJECT f[3];
@@ -2508,6 +2509,10 @@ int main(void)
         CHECK(config_(d, WK_CONFIG_PREREMOVE, 0) == WK_CR_REMOVE_VETOED);
         CHECK(stops[0] == 0 && ext(f[1])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 1 &&
               ext(f[0])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 1);
+        CHECK(ext(f[0])->Counts[IRP_MN_STOP_DEVICE] == 0 && ext(f[1])->Counts[IRP_MN_STOP_DEVICE] == 0);
+        CHECK(config_(d, WK_CONFIG_PREREMOVE2, 0) == WK_CR_REMOVE_VETOED);
+        CHECK(stops[0] == 0 && ext(f[1])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 2 &&
+              ext(f[0])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 2);
         CHECK(ext(f[0])->Counts[IRP_MN_STOP_DEVICE] == 0 && ext(f[1])->Counts[IRP_MN_STOP_DEVICE] == 0);
         ext(f[0])->VetoRemove = 0;
     }

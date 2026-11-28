@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `26b9a36` left it, and, with the code, with its later additions of the interface agreed with rdc-usb-windows' lane `wt/xhcis5` (sections 3.3, 3.4 and 3.8); each of its questions, roadmap questions 410 to 418, decided under the maintainers' standing instruction by its recommended option, not by the maintainers' own choice. The independent review of the shutdown preremove change at commit `01e13d2` agrees with section 3.3.1 under the same blanket decision. Its orderly shutdown was read once on Windows 95 OSR2 in QEMU (task 6.10-R). The rest of its section 5 readings are owed (task 3.5-R).
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `26b9a36` left it, and, with the code, with its later additions of the interface agreed with rdc-usb-windows' lane `wt/xhcis5` (sections 3.3, 3.4 and 3.8); each of its questions, roadmap questions 410 to 418, decided under the maintainers' standing instruction by its recommended option, not by the maintainers' own choice. Section 3.3.1 is proposed pending independent review (`AGENTS.md`, "How work is done"). Its orderly shutdown was read once on Windows 95 OSR2 in QEMU (task 6.10-R). The rest of its section 5 readings are owed (task 3.5-R).
 
 **Roadmap:** task 3.5 (new: system power at an APM standby or suspend on Windows 95, and the shutdown pass ended before the scheduler stops), with its reading task 3.5-R; a note to task 4.6 (the driver host's shutdown when its Plug and Play lock is held, looked at and left). Task 6.10-R reads the hosted NDIS 5.1 shutdown handler for section 3.3.1. For rdc-usb-windows: its tasks 19.6 (power) and 18.6 (the xHCI hand-back at the exit of Windows 95), its design record 0067, sections 4.2, 5.1 and 5.2, and its question 1681.
 
@@ -68,48 +68,89 @@ An APM standby is proposed as `PowerSystemSleeping1` and an APM suspend as `Powe
 - **Who waits.** `CONFIG_SHUTDOWN` and `System_Exit` each wait, driving passes, until the pass has ended and every shutdown IRP given up on has completed, or until (N + 2) x 10 s + 5 s from the shutdown's beginning, N being the started stacks and the registrations for `IRP_MJ_SHUTDOWN` counted then, whichever comes first; the extra 10 s is the wait for the request in service. So while any shutdown IRP is still out, the containment of section 3.4 comes no earlier than that whole bound, at least 35 s with one stack. A `CONFIG_SHUTDOWN` that comes inside a dispatch pass or on a WINWDM thread cannot wait: it begins the shutdown and returns, and `System_Exit` waits. A second call finds the shutdown begun, and waits or returns. The bound holds as section 2 says: for stacks that pend or wait, and while the clock advances.
 - **Then, in `WkStage2Exit`, in this order with no pass between:** `WkPnpShutdown` returns once the pass has ended or its bound is reached, the hosted interrupts served throughout; interrupts are masked; the interrupt gate is closed (section 3.5); the containment of section 3.4 is made and read back; the time-outs and the event are cancelled, as today; the rest of the exit; interrupts are restored.
 
-#### 3.3.1 Shutdown and reboot preremove (agreed, task 6.10-R)
+#### 3.3.1 Shutdown and reboot preremove (proposed, tasks 3.5-R and 6.10-R)
 
 In a single Windows 95 OSR2 emulator reading (`wwrel4-wkwl-osr2-2`,
 `debugcon.log` and `shutdown-offset.txt`), the USB Ethernet function and
 root hub received query-remove and stop IRPs after the shutdown boundary.
 The shutdown pass then counted only the PCI controller as started. The
 function's NDIS 5.1 shutdown handler was missing after that boundary.
-WKNDIS halts and withdraws the adapter on stop, so sending power to a
-stopped stack would be too late. The trace identifies the WDM sequence;
-it does not identify which native preremove message caused it.
+WKNDIS halts and withdraws the adapter on stop (record 0030, section 3.3),
+so sending power to a stopped stack would be too late to call the NDIS 5.1
+shutdown handler (record 0043, section 3.2). The trace identifies the WDM
+sequence. It does not identify which native preremove message caused it.
 
 The Windows 95 DDK's `INC32/CONFIGMG.H` (SHA-256 in section 2,
 lines 1301 to 1306) and the Windows 98 SE DDK's `CONFIGMG.H` (SHA-256
 in section 2, lines 1635 to 1640) give the same removal subfunctions:
-dynamic removal is 0, shutdown is 1 and reboot is 2. Acknowledge
-shutdown and reboot in both `CONFIG_PREREMOVE` and `CONFIG_PREREMOVE2`
-without querying or stopping the hosted subtree. Log the native function
-and subfunction for preremove so a guest trace can confirm the message.
-The existing once-only pass sends power to started
-stacks, children before parents, at `CONFIG_SHUTDOWN` or `System_Exit`.
+dynamic removal is 0, shutdown is 1 and reboot is 2. For both
+`CONFIG_PREREMOVE` and `CONFIG_PREREMOVE2`, use the subfunction alone as
+the system-exit test and return `CR_SUCCESS` for exactly 1 and 2 without
+querying or stopping the hosted subtree. The host logs the message and
+subfunction. The DDK names the values and leaves their delivery sequence
+unspecified. This assumes Windows 95 sends those two values only at system
+shutdown or restart, and that no `CONFIG_STOP` or `CONFIG_REMOVE(0)` for
+the acknowledged devnode follows before shutdown begins. The former still
+stops a started stack and the latter still removes it before the exit
+pass can reach it. The OSR2 run below gives evidence that neither stopped
+or removed the function before its callback. The native sequence is owed
+a guest reading.
 
-Dynamic preremove retains its query, veto and stop behavior. The
-`CONFIG_REMOVE` exit guard, appy-time CONFIGMG removal (record 0004
-section 3.9.1), and WKNDIS halt path remain as before. The change applies
-only to devnodes handled by WINWDM on the CONFIGMG backend. Windows 98
-and Me's native WDM and NDIS paths and the NT host are outside that path.
+Ordinarily a successful preremove tells CONFIGMG the devnode has stopped
+using its configuration (record 0004, section 3.9). At system exit the
+acknowledged stack still decodes I/O and may bus-master until the power
+pass and any required containment. The early acknowledgement is acceptable
+at system exit on the assumption that CONFIGMG keeps the configuration
+assigned to the stack and nothing else reuses it before the VMM exits. If the exit is cancelled
+after the acknowledgement, the stack keeps running with its existing
+configuration. The acknowledgement creates no state to roll back.
+
+Both messages share the dynamic preremove branch for subfunction 0, with
+its query, veto and stop. Other values besides 1 and 2 also take that
+branch. The existing `CONFIG_REMOVE` guard separately acknowledges every
+nonzero subfunction. The appy-time CONFIGMG removal (record 0004,
+section 3.9.1) still submits dynamic removal, and the WKNDIS halt path
+stays as before.
+
+The same change applies to devnodes WINWDM hosts on the CONFIGMG backend
+on Windows 98 (First and Second Edition) and Me (record 0004, section 3.9.1).
+The matching Windows 98 SE DDK values are the basis for expecting the
+same interpretation of the two exit subfunctions. The delivery sequence
+and outcome on these hosts are unread. Windows 98 and Me's native WDM
+and NDIS paths and the NT host are outside this change.
+
+Keep the acknowledgement separate from the start of the shutdown pass.
+Only `CONFIG_SHUTDOWN` or `System_Exit` sets the host's shutdown-begun
+flag and starts the once-only pass, which reaches started stacks children
+first. Starting at preremove could commit a system-wide shutdown while
+the exit can still be cancelled. Querying and skipping only the stop
+would still record a QueryRemove and call through the PnP thread without
+helping the exit. Sending S5 from preremove would run in CONFIGMG's
+context outside the bounded, children-first pass and leave the root and
+other stacks for the exit. Keeping the existing stop would again leave
+the function's shutdown handler unreachable.
 
 Exercise both preremove messages with both exit subfunctions in the PnP
 lifecycle host test. Check that no query-remove or stop occurs and that
 `CONFIG_SHUTDOWN` followed by `System_Exit` sends one shutdown power IRP
 per started stack, child before parent. Retain the existing dynamic
-removal tests. For the OSR2 emulator rerun, require one WKWLTEST shutdown
-handler marker after the saved boundary, with the USB function told
-before the hub and controller. Read the native preremove message in
-the same trace.
+removal tests and exercise the dynamic veto for both preremove messages.
+For the OSR2 emulator rerun, require one WKWLTEST shutdown handler marker
+after the saved boundary, with the USB function told before the hub and
+controller. Read the native preremove message and subfunction in the
+same trace and verify that no `CONFIG_STOP` or `CONFIG_REMOVE(0)`
+follows before shutdown begins. Capture the CONFIGMG callbacks through
+that boundary, including any stop or remove, so the trace can establish
+the native sequence as well as the WDM IRP order.
 
 In the single fixed OSR2 QEMU run (`wwrel4-wkwl-osr2-3`), the rig
 recorded `WKWLTEST: AdapterShutdownHandler 00000000` after the orderly
 shutdown request. The run summary verifies the handler check. The native
 preremove function and subfunction, exact callback count, and ordering
 against the hub and controller still need the full guest trace. The
-reboot path is owed a guest reading. See
+reboot path is owed a guest reading (task 3.5-R). Windows 98 and Me
+devnodes hosted by WINWDM are owed the corresponding shutdown trace
+(task 6.10-R). See
 [the task 6.10-R testing record](../testing/ndis-final-round-readings.md#ndis-51-610-r).
 
 ### 3.4 What is contained (question 416)

@@ -172,14 +172,22 @@ saved orderly shutdown boundary.
 
 The OSR2 fix keeps the hosted stacks started through shutdown and
 reboot preremove so the shutdown pass can reach them. See
-[design record 0038, section 3.3.1](../design/0038-windows-95-sleep-and-shutdown-pass.md#331-shutdown-and-reboot-preremove-agreed-task-610-r).
+[design record 0038, section 3.3.1](../design/0038-windows-95-sleep-and-shutdown-pass.md#331-shutdown-and-reboot-preremove-proposed-tasks-35-r-and-610-r).
 
 ### Readings owed for 6.10-R
 
 - **Windows 95 OSR2 shutdown trace (record 0038, section 3.3.1).**
-  A full guest trace is owed to identify the native preremove function
-  and subfunction, count the callbacks, and establish their order
-  relative to the hub and controller. Task 3.5-R covers the reboot reading.
+  Identify the native preremove function and subfunction in the full
+  guest trace. Verify that no `CONFIG_STOP` or `CONFIG_REMOVE(0)` follows
+  for the acknowledged devnode before shutdown begins, that the shutdown
+  handler runs exactly once after the saved boundary, and that the power
+  pass reaches the function before the hub and controller. Task 3.5-R
+  covers the corresponding Windows 95 OSR2 reboot trace.
+- **Windows 98 First and Second Edition and Me, WINWDM-hosted shutdown.**
+  Read the same native message and subfunction, absence of a follow-up
+  stop or dynamic removal before shutdown begins, and once-only,
+  children-first power delivery on devnodes hosted by WINWDM's CONFIGMG
+  backend (record 0038, section 3.3.1).
 - **Windows 98 Second Edition loader gate (record 0044, section 3.1).**
   The existing loader probe in record 0039 demonstrated extra export
   table binding. The gate still needs a native NDIS bind/control and
