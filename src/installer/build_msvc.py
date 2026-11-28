@@ -764,6 +764,8 @@ class Build:
                 self.cc('W120/wdmsd', 'kernel/wdmsd.c', self.driver()),
                 self.cc('W120/bitmap', 'kernel/bitmap.c', self.driver()),
                 self.cc('W120/csq', 'kernel/csq.c', self.nt()),
+                self.cc('W120/usbd_legacy', 'kernel/usbd_legacy.c', self.nt(
+                    ['-DWK_W120', '-DUSBD_CreateConfigurationRequestEx=WkW120BuildUsbRequest'])),
                 self.cc('W120/remove_lock', 'kernel/remove_lock.c', self.ddk(ntddk_fi)),
                 self.cc('W120/hmathc', 'host/hmathc.c', self.driver())]
         self.check_compiled()
@@ -829,6 +831,7 @@ class Build:
             '__imp_@ObfDereferenceObject@4',
             '__imp_@ObfReferenceObject@4',
             '__imp__ExAcquireResourceSharedLite@8',
+            '__imp__ExAllocatePool@8',
             '__imp__ExAllocatePoolWithTag@12',
             '__imp__ExFreePool@4',
             '__imp__ExQueueWorkItem@8',

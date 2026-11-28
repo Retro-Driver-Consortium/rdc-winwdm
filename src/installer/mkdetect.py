@@ -103,6 +103,8 @@ def name_of(number, name):
 
 def write(dirpath, rows):
     os.makedirs(dirpath, exist_ok=True)
+    with open(os.path.join(dirpath, "WKDUSBD.SYS"), "wb") as f:
+        f.write(image("usbd.sys", "USBD_CreateConfigurationRequestEx"))
     for row in rows:
         if not row["detect"]:
             continue        # the level name, which has no detector (0042, 4.2)
@@ -193,6 +195,9 @@ def selftest():
     with tempfile.TemporaryDirectory() as t:
         rows = wkw120list.names()
         write(t, rows)
+        with open(os.path.join(t, "WKDUSBD.SYS"), "rb") as f:
+            if parse(f.read()) != ("usbd.sys", "USBD_CreateConfigurationRequestEx"):
+                return "the class-library detector import is wrong"
         detectors = [r for r in rows if r["detect"]]
         for row in detectors:
             with open(os.path.join(t, name_of(row["detect"], row["name"])), "rb") as f:

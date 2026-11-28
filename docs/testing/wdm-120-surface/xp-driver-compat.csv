@@ -1,2 +1,3 @@
 Module,Name,Type,98 FE,98 SE,ME,2000,Why
 NTOSKRNL.EXE,MmHighestUserAddress,data,supplement if absent,supplement if absent,supplement if absent,native,VMM private application ceiling; record 0041 section 4.8
+USBD.SYS,USBD_CreateConfigurationRequestEx,routine,decorated alias,decorated alias,native,native,Native target retained; opt-in builder only when both names are absent in the resident provider; record 0041 section 4.9

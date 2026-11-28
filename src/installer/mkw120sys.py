@@ -130,7 +130,8 @@ OVERRIDE_EXTRA = frozenset((
 
 # The private exports, in the order they are written and exported.
 PRIVATE = (("WkW120Initialize", 0), ("WkW120SetOptions", 4),
-           ("WkW120SetRegistered", 8), ("WkW120SetSystemLookup", 4))
+           ("WkW120SetRegistered", 8), ("WkW120SetSystemLookup", 4),
+           ("WkW120BuildUsbRequest", 8))
 
 # The trees whose names are served by a form of wkw120.c (design record 0041,
 # section 4) or by a portable file's own non-static symbol (remove_lock.c).
