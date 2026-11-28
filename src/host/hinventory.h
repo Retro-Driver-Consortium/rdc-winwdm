@@ -17,14 +17,14 @@ static __inline int WhInventoryReply(void *buffer, unsigned int capacity,
     unsigned int size = sizeof(*header), i;
     unsigned char *bytes = buffer;
     *written = 0;
-    if (capacity < sizeof(*header)) return WH_INV_REPLY_SMALL;
+    if (capacity < WK_HOST_INV_PREFIX_SIZE) return WH_INV_REPLY_SMALL;
     if (!buffer || controllers > (WK_HOST_INV_UNKNOWN - size) / sizeof(WK_HOST_INV_CONTROLLER))
         return WH_INV_REPLY_INVALID;
     size += controllers * sizeof(WK_HOST_INV_CONTROLLER);
     if (ports > (WK_HOST_INV_UNKNOWN - size) / sizeof(WK_HOST_INV_PORT))
         return WH_INV_REPLY_INVALID;
     size += ports * sizeof(WK_HOST_INV_PORT);
-    *written = capacity < size ? sizeof(*header) : size;
+    *written = capacity < size ? WK_HOST_INV_PREFIX_SIZE : size;
     for (i = 0; i < *written; ++i) bytes[i] = 0;
     header->Size = size;
     header->Version = WK_HOST_INV_VERSION;
@@ -75,6 +75,43 @@ static __inline void WhInventoryController(WK_HOST_INV_CONTROLLER *row, unsigned
     default: row->Kind = WK_HOST_USB_UNKNOWN; break;
     }
     row->State = state;
+}
+
+/* The PDO cache can change even while the topology is locked. Sample its
+ * class once and stage the encoded row before sizing the reply. */
+static __inline int WhInventoryCapture(WK_HOST_INV_CONTROLLER *snapshot, unsigned int limit,
+    unsigned int *count, unsigned int location, const volatile unsigned char *config,
+    unsigned int node, unsigned int state)
+{
+    unsigned char identity[12];
+    unsigned int i;
+    identity[0x0b] = config[0x0b];
+    identity[0x0a] = config[0x0a];
+    if (!WhInventoryIsUsb(identity)) return 1;
+    if (*count >= limit) return 0;
+    for (i = 0; i < 4; ++i) identity[i] = config[i];
+    identity[0x09] = config[0x09];
+    WhInventoryController(&snapshot[*count], location, identity, node, state);
+    ++*count;
+    return 1;
+}
+
+static __inline int WhInventoryFill(WK_HOST_INV_CONTROLLER *rows, unsigned int limit,
+    const WK_HOST_INV_CONTROLLER *snapshot, unsigned int count)
+{
+    unsigned int i;
+    if (count > limit) return 0;
+    for (i = 0; i < count; ++i) rows[i] = snapshot[i];
+    return 1;
+}
+
+static __inline int WhInventoryHasNode(const WK_HOST_INV_CONTROLLER *snapshot,
+    unsigned int count, unsigned int node)
+{
+    unsigned int i;
+    for (i = 0; i < count; ++i)
+        if (snapshot[i].Node == node) return 1;
+    return 0;
 }
 
 #endif

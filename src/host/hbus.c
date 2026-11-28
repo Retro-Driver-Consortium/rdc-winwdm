@@ -91,10 +91,16 @@ NTSTATUS WhBusInit(void)
  * from inside PnP work is refused rather than waited for (record 0035). */
 static PKTHREAD pnpOwner;
 
+static NTSTATUS pnpLockWait(PLARGE_INTEGER timeout)
+{
+    NTSTATUS status = KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, timeout);
+    if (status == STATUS_SUCCESS) pnpOwner = KeGetCurrentThread();
+    return status;
+}
+
 void WhPnpLock(void)
 {
-    KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, NULL);
-    pnpOwner = KeGetCurrentThread();
+    pnpLockWait(NULL);
 }
 
 BOOLEAN WhPnpHeldByMe(void)
@@ -252,8 +258,7 @@ static VOID NTAPI pnpWorker(PVOID context)
     workQueued = FALSE;
     KeReleaseSpinLock(&treeLock, old);
     zero.QuadPart = 0;
-    if (KeWaitForSingleObject(&pnpMutex, Executive, KernelMode, FALSE, &zero) != STATUS_SUCCESS) return;
-    pnpOwner = KeGetCurrentThread();
+    if (pnpLockWait(&zero) != STATUS_SUCCESS) return;
     WhPnpRun();
     KeAcquireSpinLock(&treeLock, &old);
     checkUnload = unloadPending;
@@ -1657,47 +1662,64 @@ static void putNumber(TEXT *t, ULONG v)
 
 static ULONG depth(WH_NODE *n) { ULONG k = 0; while ((n = n->Parent) != NULL) ++k; return k; }
 
-/* Both the cached PCI walk and the current nodes are stable under the PnP
- * lock. A live PDO at a reused location supersedes the cached identity. */
+typedef char WhInventoryStatesHold[(WH_NODE_ADDED + 1 == WK_HOST_USB_ADDED &&
+    WH_NODE_STARTED + 1 == WK_HOST_USB_STARTED && WH_NODE_STOPPED + 1 == WK_HOST_USB_STOPPED &&
+    WH_NODE_SURPRISE + 1 == WK_HOST_USB_SURPRISE && WH_NODE_REMOVED + 1 == WK_HOST_USB_REMOVED &&
+    WH_NODE_FAILED + 1 == WK_HOST_USB_FAILED && WH_NODE_NODRIVER + 1 == WK_HOST_USB_NODRIVER) ? 1 : -1];
+
 static ULONG inventoryLocation(WH_PDO *pdo)
 {
     return (pdo->Bus << 8) | (pdo->Slot << 3) | pdo->Function;
 }
 
-static ULONG inventoryControllers(WK_HOST_INV_CONTROLLER *rows)
+/* The PnP lock keeps the candidates stable. Size the staging array from
+ * that set without inspecting the mutable class bytes. */
+static NTSTATUS inventorySnapshot(WK_HOST_INV_CONTROLLER **snapshot, unsigned int *count)
 {
     WH_NODE *n;
-    ULONG count = 0, i, location;
+    unsigned int limit;
+    ULONG i, cached, location;
     const UCHAR *config;
+
+    for (cached = 0; WhPciInventoryAt(cached, &location, &config); ++cached) ;
+    limit = cached;
+    for (n = allNodes; n; n = n->NextAll) {
+        if (!n->HostPdo || n->HostPdo->UsbId) continue;
+        if (++limit > WK_HOST_INV_UNKNOWN / sizeof(**snapshot)) return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    if (!limit) return STATUS_SUCCESS;
+    *snapshot = WhAlloc(NonPagedPool, limit * sizeof(**snapshot));
+    if (!*snapshot) return STATUS_INSUFFICIENT_RESOURCES;
+
     for (n = allNodes; n; n = n->NextAll) {
         WH_PDO *pdo = n->HostPdo;
-        if (pdo && !pdo->UsbId && WhInventoryIsUsb(pdo->Config)) {
-            ULONG state = n->State + 1;
-            if (state == WK_HOST_USB_STARTED && !n->Function) state = WK_HOST_USB_NODRIVER;
-            if (rows) WhInventoryController(&rows[count], inventoryLocation(pdo), pdo->Config, n->Number, state);
-            ++count;
-        }
+        unsigned int state = n->State + 1;
+        if (!pdo || pdo->UsbId) continue;
+        if (state == WK_HOST_USB_STARTED && !n->Function) state = WK_HOST_USB_NODRIVER;
+        if (!WhInventoryCapture(*snapshot, limit, count, inventoryLocation(pdo), pdo->Config, n->Number, state))
+            return STATUS_INVALID_DEVICE_STATE;
     }
-    for (i = 0; WhPciInventoryAt(i, &location, &config); ++i) {
-        if (!WhInventoryIsUsb(config)) continue;
+    for (i = 0; i < cached; ++i) {
+        if (!WhPciInventoryAt(i, &location, &config)) return STATUS_INVALID_DEVICE_STATE;
+        /* A live PDO at a reused location supersedes the first-walk entry. */
         for (n = allNodes; n; n = n->NextAll)
             if (n->HostPdo && !n->HostPdo->UsbId && inventoryLocation(n->HostPdo) == location) break;
-        if (!n) {
-            if (rows) WhInventoryController(&rows[count], location, config, WK_HOST_INV_UNKNOWN, WK_HOST_USB_UNCLAIMED);
-            ++count;
-        }
+        if (!n && !WhInventoryCapture(*snapshot, limit, count, location, config,
+                                      WK_HOST_INV_UNKNOWN, WK_HOST_USB_UNCLAIMED))
+            return STATUS_INVALID_DEVICE_STATE;
     }
-    return count;
+    return STATUS_SUCCESS;
 }
 
-static ULONG inventoryPortController(ULONG storageNode)
+static ULONG inventoryPortController(ULONG storageNode, const WK_HOST_INV_CONTROLLER *snapshot,
+    unsigned int controllers)
 {
     WH_NODE *n;
     if (storageNode == WK_HOST_INV_UNKNOWN) return WK_HOST_INV_UNKNOWN;
     for (n = allNodes; n && n->Number != storageNode; n = n->NextAll) ;
     for (; n; n = n->Parent) {
         if (n->State != WH_NODE_STARTED || n->Wait) break;
-        if (n->HostPdo && !n->HostPdo->UsbId && WhInventoryIsUsb(n->HostPdo->Config))
+        if (n->HostPdo && !n->HostPdo->UsbId && WhInventoryHasNode(snapshot, controllers, n->Number))
             return n->Function ? n->Number : WK_HOST_INV_UNKNOWN;
     }
     return WK_HOST_INV_UNKNOWN;
@@ -1705,18 +1727,24 @@ static ULONG inventoryPortController(ULONG storageNode)
 
 NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written)
 {
-    ULONG controllers, ports = 0, flags;
-    unsigned int bytes;
+    WK_HOST_INV_CONTROLLER *snapshot = NULL;
+    unsigned int controllers = 0, ports = 0, flags, bytes;
+    LARGE_INTEGER timeout;
+    NTSTATUS status;
     WH_NAME *name;
     KIRQL old;
     int reply;
 
     *written = 0;
     if (KeGetCurrentIrql() != PASSIVE_LEVEL || WhPnpHeldByMe()) return STATUS_INVALID_DEVICE_STATE;
-    if (capacity < sizeof(WK_HOST_INV_HEADER)) return STATUS_BUFFER_TOO_SMALL;
+    if (capacity < WK_HOST_INV_PREFIX_SIZE) return STATUS_BUFFER_TOO_SMALL;
 
-    WhPnpLock();
-    controllers = inventoryControllers(NULL);
+    timeout.QuadPart = -10000000;       /* one second in relative 100 ns units */
+    status = pnpLockWait(&timeout);
+    if (status != STATUS_SUCCESS) return status == STATUS_TIMEOUT ? STATUS_DEVICE_BUSY : status;
+
+    status = inventorySnapshot(&snapshot, &controllers);
+    if (!NT_SUCCESS(status)) goto done;
     flags = WhPciInventoryOverflow() ? WK_HOST_INV_PCI_OVERFLOW : 0;
     KeAcquireSpinLock(&treeLock, &old);
     if (portRecordLost) flags |= WK_HOST_INV_PORT_RECORD_LOST;
@@ -1728,7 +1756,7 @@ NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written)
             controllers * sizeof(WK_HOST_INV_CONTROLLER));
         for (name = names; name; name = name->Next) {
             if (name->PortNumber == WK_HOST_INV_UNKNOWN) continue;
-            row->ControllerNode = inventoryPortController(name->StorageNode);
+            row->ControllerNode = inventoryPortController(name->StorageNode, snapshot, controllers);
             row->StorageNode = row->ControllerNode == WK_HOST_INV_UNKNOWN ? WK_HOST_INV_UNKNOWN : name->StorageNode;
             row->PortNumber = name->PortNumber;
             row->PathId = row->TargetId = row->Lun = row->DiskNumber = WK_HOST_INV_UNKNOWN;
@@ -1736,11 +1764,17 @@ NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written)
         }
     }
     KeReleaseSpinLock(&treeLock, old);
-    if (reply == WH_INV_REPLY_FULL)
-        inventoryControllers((WK_HOST_INV_CONTROLLER *)((PUCHAR)buffer + sizeof(WK_HOST_INV_HEADER)));
+    if (reply == WH_INV_REPLY_INVALID) status = STATUS_INVALID_PARAMETER;
+    else if (reply == WH_INV_REPLY_FULL &&
+             !WhInventoryFill((WK_HOST_INV_CONTROLLER *)((PUCHAR)buffer + sizeof(WK_HOST_INV_HEADER)),
+                              controllers, snapshot, controllers))
+        status = STATUS_INVALID_DEVICE_STATE;
+    else *written = bytes;
+
+done:
+    if (snapshot) WhFree(snapshot);
     WhPnpUnlock();
-    *written = bytes;
-    return reply == WH_INV_REPLY_INVALID ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS;
+    return status;
 }
 
 ULONG WhTreeText(PCHAR buffer, ULONG capacity)

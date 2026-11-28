@@ -10,6 +10,7 @@
 
 #define WK_IOCTL_HOST_CONTROLLERS 0x00226430UL
 #define WK_HOST_INV_VERSION 1u
+#define WK_HOST_INV_PREFIX_SIZE 32u
 #define WK_HOST_INV_UNKNOWN 0xffffffffu
 
 #define WK_HOST_INV_PCI_OVERFLOW 1u
@@ -32,7 +33,8 @@
 
 /* All fields are little-endian 32-bit words. Array strides and the header
  * size include any appended fields. Size includes both complete arrays.
- * A successful header-only reply has fewer returned bytes than Size. */
+ * A successful short reply returns exactly the stable 32-byte prefix.
+ * Probe with the largest header you know, then retry with Size bytes. */
 typedef struct WK_HOST_INV_HEADER {
     unsigned int Size, Version, HeaderSize;
     unsigned int ControllerCount, ControllerSize, PortCount, PortSize;
@@ -49,7 +51,7 @@ typedef struct WK_HOST_INV_PORT {
     unsigned int PathId, TargetId, Lun, DiskNumber;
 } WK_HOST_INV_PORT;
 
-typedef char WkHostInvV1Sizes[(sizeof(WK_HOST_INV_HEADER) == 32 &&
+typedef char WkHostInvV1Sizes[(sizeof(WK_HOST_INV_HEADER) == WK_HOST_INV_PREFIX_SIZE &&
                                sizeof(WK_HOST_INV_CONTROLLER) == 44 &&
                                sizeof(WK_HOST_INV_PORT) == 28) ? 1 : -1];
 

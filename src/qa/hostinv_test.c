@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../host/hinventory.h"
+#include "../host/hcontrol.h"
 #include "hostctl_inventory.h"
 
 _Static_assert(offsetof(WK_HOST_INV_HEADER, Flags) == 28, "header layout");
@@ -17,6 +18,10 @@ _Static_assert(offsetof(WK_HOST_INV_CONTROLLER, BaseClass) == 24, "PCI layout");
 _Static_assert(offsetof(WK_HOST_INV_CONTROLLER, State) == 40, "controller layout");
 _Static_assert(offsetof(WK_HOST_INV_PORT, PortNumber) == 8, "port layout");
 _Static_assert(offsetof(WK_HOST_INV_PORT, DiskNumber) == 24, "disk layout");
+
+_Static_assert(WH_IOCTL_REMOVE == (0x00222414UL | (2UL << 14)), "eject needs write access");
+_Static_assert(WH_IOCTL_RESTART == (0x00222418UL | (2UL << 14)), "restart needs write access");
+_Static_assert(WH_IOCTL_RESCAN == (0x0022241CUL | (2UL << 14)), "rescan needs write access");
 
 static void names(void)
 {
@@ -71,6 +76,36 @@ static void negotiation(void)
     assert(got == 32 && hcInventoryCheck(&output.header, got, 32) == HC_INV_FULL);
 }
 
+static void capture(void)
+{
+    WK_HOST_INV_CONTROLLER snapshot[1], output[2], guard;
+    unsigned char usb[12] = {0x34, 0x12, 0x78, 0x56, 0, 0, 0, 0, 0, 0x30, 0x03, 0x0c};
+    unsigned char other[12] = {0};
+    unsigned int count = 0;
+
+    assert(WhInventoryCapture(snapshot, 1, &count, 0x3ff, usb, 7, WK_HOST_USB_STARTED));
+    assert(WhInventoryCapture(snapshot, 1, &count, 0x400, other, 8, WK_HOST_USB_STARTED));
+    assert(count == 1);
+
+    /* Simulate both classification flips after the counted snapshot. */
+    usb[0x0b] = 0xff;
+    other[0x0b] = 0x0c;
+    other[0x0a] = 0x03;
+    assert(!WhInventoryIsUsb(usb) && WhInventoryIsUsb(other));
+    memset(output, 0xa5, sizeof(output));
+    guard = output[1];
+    assert(!WhInventoryFill(output, 0, snapshot, count));
+    assert(!memcmp(&output[0], &guard, sizeof(guard)));
+    assert(WhInventoryFill(output, 1, snapshot, count));
+    assert(!memcmp(&output[1], &guard, sizeof(guard)));
+    assert(output[0].Node == 7 && output[0].VendorId == 0x1234 &&
+           output[0].BaseClass == 0x0c && output[0].Kind == WK_HOST_USB_XHCI);
+    assert(WhInventoryHasNode(snapshot, count, 7));
+    assert(!WhInventoryHasNode(snapshot, count, 8));
+    assert(!WhInventoryCapture(snapshot, 1, &count, 0x400, other, 8, WK_HOST_USB_STARTED));
+    assert(count == 1 && snapshot[0].Node == 7);
+}
+
 static void format(void)
 {
     struct {
@@ -111,6 +146,9 @@ static void format(void)
     snapshot.Port.PathId = snapshot.Port.TargetId = snapshot.Port.Lun = snapshot.Port.DiskNumber = WK_HOST_INV_UNKNOWN;
     snapshot.Port.PortNumber = 10;
     assert(hcInventoryCheck(&snapshot.Header, 32, 32) == HC_INV_RETRY);
+    assert(hcInventoryCheck(&snapshot.Header, 32, 35) == HC_INV_RETRY);
+    assert(hcInventoryCheck(&snapshot.Header, 32, 36) == HC_INV_RETRY);
+    assert(hcInventoryCheck(&snapshot.Header, 36, 36) == HC_INV_BAD);
     assert(hcInventoryCheck(&snapshot.Header, sizeof(snapshot), sizeof(snapshot)) == HC_INV_FULL);
     out = open_memstream(&text, &length);
     assert(out && hcInventoryPrint(out, &snapshot.Header, 1));
@@ -127,6 +165,7 @@ int main(void)
 {
     names();
     negotiation();
+    capture();
     format();
     puts("WDMHOST controller inventory checks passed");
     return 0;

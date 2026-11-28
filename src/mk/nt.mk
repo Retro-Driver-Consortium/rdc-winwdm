@@ -13,7 +13,7 @@ build/hiso_test: qa/hiso_test.c host/hiso.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
 CHECK_TESTS += build/hostinv_test
-build/hostinv_test: qa/hostinv_test.c qa/hostctl_inventory.h host/hinventory.h include/wkhostinv.h | build
+build/hostinv_test: qa/hostinv_test.c qa/hostctl_inventory.h host/hinventory.h include/wkhostinv.h host/hcontrol.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/hostinv_test.c -o $@
 
 CHECK_TESTS += build/htree_test build/hrundown_test build/hpure_test build/wdmsvc_test build/wdmext_test build/hmath_test build/usbd_legacy_test build/vercap_test build/haffinity_test build/hmsihlpr_test build/hunload_test

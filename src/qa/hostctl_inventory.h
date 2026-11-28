@@ -14,8 +14,8 @@ enum { HC_INV_BAD, HC_INV_RETRY, HC_INV_FULL };
 static int hcInventoryCheck(const WK_HOST_INV_HEADER *h, unsigned int received, unsigned int capacity)
 {
     unsigned int rest;
-    if (received < sizeof(*h) || received > capacity || h->Version != WK_HOST_INV_VERSION ||
-        h->HeaderSize < sizeof(*h) || h->ControllerSize < sizeof(WK_HOST_INV_CONTROLLER) ||
+    if (received < WK_HOST_INV_PREFIX_SIZE || received > capacity || h->Version != WK_HOST_INV_VERSION ||
+        h->HeaderSize < WK_HOST_INV_PREFIX_SIZE || h->ControllerSize < sizeof(WK_HOST_INV_CONTROLLER) ||
         h->PortSize < sizeof(WK_HOST_INV_PORT) || ((h->HeaderSize | h->ControllerSize | h->PortSize) & 3) ||
         h->Size < h->HeaderSize) return HC_INV_BAD;
     rest = h->Size - h->HeaderSize;
@@ -23,7 +23,7 @@ static int hcInventoryCheck(const WK_HOST_INV_HEADER *h, unsigned int received, 
     rest -= h->ControllerCount * h->ControllerSize;
     if (rest % h->PortSize || rest / h->PortSize != h->PortCount) return HC_INV_BAD;
     if (received == h->Size) return HC_INV_FULL;
-    if (h->Size > capacity && (received == sizeof(*h) || received == h->HeaderSize))
+    if (h->Size > capacity && received == WK_HOST_INV_PREFIX_SIZE)
         return HC_INV_RETRY;
     return HC_INV_BAD;
 }

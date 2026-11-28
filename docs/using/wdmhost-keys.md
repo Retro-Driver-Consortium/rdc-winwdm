@@ -58,16 +58,6 @@ A driver that reads settings from `Services\<NAME>` itself (with `RTL_REGISTRY_S
 | `Interfaces\<n>` | keys | the device interfaces of the drivers, made again at each start of the host: `Category` (the interface class GUID as text) and `CategoryGuid` (the same, REG_BINARY), `Path` (`\.\WDMIF<n>`, the name a program opens), `Target` (the device object it leads to), `Driver` (the function driver's name), `Enabled` (REG_DWORD, 0 or 1), `Reference` (the reference string, where there is one), with the INF's `HKR` values of that interface |
 | `SavedLog` | REG_BINARY | the host's log, saved at the system's shutdown; `HOSTCTL log /saved` shows it |
 
-## Hosted PCI USB controllers
-
-Run `HOSTCTL controllers` to list PCI USB controllers known to WDMHOST and
-its recorded `\Device\ScsiPortN` objects. `HOSTCTL controllers /machine`
-outputs tab-separated ASCII records for programs. Port associations show
-the live device tree origin observed when the port was created. A shared
-provider's port may serve devices across controllers and appears with its
-association unavailable. See [design record 0056](../design/0056-host-controller-inventory.md)
-for the public device control, field layout, output format and association limits.
-
 ## The system's start
 
 For a system that starts from a disk behind a hosted driver, or that text-mode Setup installs from a driver disk (design record 0035). The host reads each hosted image from its file if it opens. If the open fails, the host can ask a boot provider, a kernel driver of the installer's that holds the files in memory and answers on `\Device\WdmHostImages`.

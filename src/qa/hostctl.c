@@ -42,6 +42,7 @@
  *                            NT 3.1 keeps demand start (WDMWAVE.DLL starts it)
  *   HOSTCTL log [/saved]     print the host's diagnostic log, or with /saved
  *                            the log the host saved at its last shutdown
+ *   HOSTCTL controllers [/machine]  list hosted PCI USB controllers and ports
  *   HOSTCTL tree             print the host's device tree with node numbers
  *   HOSTCTL eject N          ask the host to remove node N
  *   HOSTCTL restart N        ask the host to stop and start node N again
@@ -88,6 +89,7 @@
 #include <math.h>
 #include "hostctl_lib.h"
 #include "hostctl_inventory.h"
+#include "../host/hcontrol.h"
 #include "hostctl_midi_profile.h"
 
 #include "../include/wkvercap.h"
@@ -101,9 +103,6 @@
 #define WH_IOCTL_SELFTEST CTL_CODE(FILE_DEVICE_UNKNOWN, 0x902, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_USB CTL_CODE(FILE_DEVICE_UNKNOWN, 0x903, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_TREE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x904, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define WH_IOCTL_REMOVE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x905, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define WH_IOCTL_RESTART CTL_CODE(FILE_DEVICE_UNKNOWN, 0x906, METHOD_BUFFERED, FILE_ANY_ACCESS)
-#define WH_IOCTL_RESCAN CTL_CODE(FILE_DEVICE_UNKNOWN, 0x907, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_SAVEDLOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x908, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_LEVELS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x909, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_ALL_NODES 0xFFFFFFFFUL
@@ -1363,9 +1362,9 @@ static int removeDriver(const char *name)
     return 0;
 }
 
-static HANDLE openHost(void)
+static HANDLE openHost(DWORD access)
 {
-    return CreateFile("\\\\.\\WDMHOST", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    return CreateFile("\\\\.\\WDMHOST", access, 0, NULL, OPEN_EXISTING, 0, NULL);
 }
 
 /* Closes the host's handle after a failed request without losing its error. */
@@ -1388,7 +1387,7 @@ static int hostControllers(int argc, char **argv)
         fprintf(stderr, "usage: HOSTCTL controllers [/machine]\n");
         return 2;
     }
-    h = openHost();
+    h = openHost(GENERIC_READ);
     if (h == INVALID_HANDLE_VALUE) {
         fprintf(stderr, "controllers: cannot open WDMHOST, error %lu\n", GetLastError());
         return 1;
@@ -1427,7 +1426,7 @@ static int hostText(DWORD code, const char *what)
 {
     static char text[65536];
     DWORD got = 0;
-    HANDLE h = openHost();
+    HANDLE h = openHost(GENERIC_READ);
     if (h == INVALID_HANDLE_VALUE) return fail("open WDMHOST");
     if (!DeviceIoControl(h, code, NULL, 0, text, sizeof(text), &got, NULL)) return hostFail(h, what);
     CloseHandle(h);
@@ -1442,7 +1441,7 @@ static int hostNode(DWORD code, const char *verb, ULONG node)
 {
     ULONG status = 0;
     DWORD got = 0;
-    HANDLE h = openHost();
+    HANDLE h = openHost(GENERIC_READ | GENERIC_WRITE);
     if (h == INVALID_HANDLE_VALUE) return fail("open WDMHOST");
     if (!DeviceIoControl(h, code, &node, sizeof(node), &status, sizeof(status), &got, NULL)) return hostFail(h, verb);
     CloseHandle(h);
@@ -1671,7 +1670,7 @@ static ULONG nodeArg(const char *arg)
     char *line, *end;
     HANDLE h;
     if (*arg >= '0' && *arg <= '9') return strtoul(arg, NULL, 10);
-    h = openHost();
+    h = openHost(GENERIC_READ);
     if (h == INVALID_HANDLE_VALUE) return ~0UL;
     if (!DeviceIoControl(h, WH_IOCTL_TREE, NULL, 0, text, sizeof(text) - 1, &got, NULL)) got = 0;
     CloseHandle(h);
@@ -1731,7 +1730,7 @@ static int holdOpen(const char *path, DWORD seconds)
 
 static void printLog(void)
 {
-    HANDLE h = openHost();
+    HANDLE h = openHost(GENERIC_READ);
     static char log[16384];
     DWORD got = 0, status[2];
     if (h == INVALID_HANDLE_VALUE) { printf("host not running (error %lu)\n", GetLastError()); return; }
@@ -2649,7 +2648,7 @@ int main(int argc, char **argv)
                       argc > 5 ? argv[5] : NULL);
     if (!stricmp(argv[1], "wave") && argc > 2) return waveDriver(argv[2]);
     if (!stricmp(argv[1], "selftest")) {
-        HANDLE h = CreateFile("\\\\.\\WDMHOST", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+        HANDLE h = openHost(GENERIC_READ);
         DWORD failures = 1, got = 0;
         if (h == INVALID_HANDLE_VALUE) return fail("open WDMHOST");
         if (!DeviceIoControl(h, WH_IOCTL_SELFTEST, NULL, 0, &failures, 4, &got, NULL)) failures = 1;
@@ -2659,7 +2658,7 @@ int main(int argc, char **argv)
         return failures ? 1 : 0;
     }
     if (!stricmp(argv[1], "usb")) {
-        HANDLE h = CreateFile("\\\\.\\WDMHOST", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+        HANDLE h = openHost(GENERIC_READ);
         static WH_USB_DEVICE list[16];
         DWORD got = 0, i;
         if (h == INVALID_HANDLE_VALUE) return fail("open WDMHOST");
