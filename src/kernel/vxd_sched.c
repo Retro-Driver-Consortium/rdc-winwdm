@@ -271,7 +271,7 @@ BOOLEAN NTAPI WvKeInsertQueueDpc(PRKDPC dpc, PVOID argument1, PVOID argument2)
     return TRUE;
 }
 
-static BOOLEAN NTAPI keRemoveQueueDpc(PRKDPC dpc)
+BOOLEAN NTAPI WvKeRemoveQueueDpc(PRKDPC dpc)
 {
     ULONG token = WkPlatDisable();
     BOOLEAN queued = dpc->DpcData != NULL;
@@ -737,7 +737,7 @@ static VOID NTAPI keInitializeTimerEx(PKTIMER timer, TIMER_TYPE type)
     timer->Period = 0;
 }
 
-static VOID NTAPI keInitializeTimer(PKTIMER timer) { keInitializeTimerEx(timer, NotificationTimer); }
+VOID NTAPI WvKeInitializeTimer(PKTIMER timer) { keInitializeTimerEx(timer, NotificationTimer); }
 
 static BOOLEAN NTAPI keSetTimerEx(PKTIMER timer, LARGE_INTEGER due, LONG period, PKDPC dpc)
 {
@@ -750,9 +750,9 @@ static BOOLEAN NTAPI keSetTimerEx(PKTIMER timer, LARGE_INTEGER due, LONG period,
     return was;
 }
 
-static BOOLEAN NTAPI keSetTimer(PKTIMER timer, LARGE_INTEGER due, PKDPC dpc) { return keSetTimerEx(timer, due, 0, dpc); }
+BOOLEAN NTAPI WvKeSetTimer(PKTIMER timer, LARGE_INTEGER due, PKDPC dpc) { return keSetTimerEx(timer, due, 0, dpc); }
 
-static BOOLEAN NTAPI keCancelTimer(PKTIMER timer)
+BOOLEAN NTAPI WvKeCancelTimer(PKTIMER timer)
 {
     BOOLEAN was = timerInserted(timer);
     cancelTimer(timer);
@@ -1399,7 +1399,7 @@ const WK_EXPORT WkSchedExports[] = {
     { "KeAcquireSpinLockRaiseToSynch", (PVOID)keAcquireSpinLockRaiseToSynch },
     { "KeInitializeDpc", (PVOID)WvKeInitializeDpc },
     { "KeInsertQueueDpc", (PVOID)WvKeInsertQueueDpc },
-    { "KeRemoveQueueDpc", (PVOID)keRemoveQueueDpc },
+    { "KeRemoveQueueDpc", (PVOID)WvKeRemoveQueueDpc },
     { "KeSetImportanceDpc", (PVOID)keSetImportanceDpc },
     { "KeSetTargetProcessorDpc", (PVOID)keSetTargetProcessorDpc },
     { "KeInitializeEvent", (PVOID)WvKeInitializeEvent },
@@ -1425,11 +1425,11 @@ const WK_EXPORT WkSchedExports[] = {
     { "ZwWaitForSingleObject", (PVOID)zwWaitForSingleObject },
     { "KeDelayExecutionThread", (PVOID)keDelayExecutionThread },
     { "ZwYieldExecution", (PVOID)zwYieldExecution },
-    { "KeInitializeTimer", (PVOID)keInitializeTimer },
+    { "KeInitializeTimer", (PVOID)WvKeInitializeTimer },
     { "KeInitializeTimerEx", (PVOID)keInitializeTimerEx },
-    { "KeSetTimer", (PVOID)keSetTimer },
+    { "KeSetTimer", (PVOID)WvKeSetTimer },
     { "KeSetTimerEx", (PVOID)keSetTimerEx },
-    { "KeCancelTimer", (PVOID)keCancelTimer },
+    { "KeCancelTimer", (PVOID)WvKeCancelTimer },
     { "KeReadStateTimer", (PVOID)keReadStateTimer },
     { "KeQuerySystemTime", (PVOID)keQuerySystemTime },
     { "KeQueryInterruptTime", (PVOID)keQueryInterruptTime },

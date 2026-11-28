@@ -194,11 +194,14 @@ class W32:
     def programs(self):
         lib = self.runtime()
         built = []
+        video = os.path.join(self.out, 'gate_video_client.obj')
+        self.cc('gate_video_client', os.path.join('qa', 'gate_video_client.c'), video, ['-wx', '-we'])
         for name, source, stem, flags, libs, console in PROGRAMS:
             obj = os.path.join(self.out, stem + '.obj')
             exe = os.path.join(self.out, name + '.EXE')
             self.cc(name, source.replace('/', os.sep), obj, flags)
-            (self.link_con if console else self.link_win)(name, exe, [obj], [lib] + libs)
+            objects = [obj, video] if name in ('STRMTEST', 'AVSTEST') else [obj]
+            (self.link_con if console else self.link_win)(name, exe, objects, [lib] + libs)
             built.append(exe)
         objs = []
         for stem in ('wpadet_main', 'wpadet'):
