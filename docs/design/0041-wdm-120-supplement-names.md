@@ -4,7 +4,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 **Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record once its detector coverage, its mapping bit, its dependency count and what a driver gets from partial and absent names were mended. Questions 497 to 507 are decided by the recommended option under the maintainers' standing instruction; question 508 is the maintainers' (section 11).
 
-An independent review agreed with the boot import revisions in sections 3.1 and 3.2 (questions 509 and 510). An independent review agreed with the data export in section 4.8 (question 511).
+An independent review agreed with the boot import revisions in sections 3.1 and 3.2 (questions 509 and 510). An independent review agreed with the data export in section 4.8 (question 511) and the USBD alias in section 4.9 (question 554).
 
 **Roadmap:** task 1.5 (WDM 1.20), its part on the systems with a WDM of their own (design record 0039).
 
@@ -190,6 +190,77 @@ import on all three systems and compare the result with
 USBSTOR bindings before and after registration. The USBD spelling
 requires its own loader reading before adding a class-library table.
 
+### 4.9 An additional USBD spelling on the 98 family (question 554)
+
+The XP DDK 5.1.2600.1106 `inc/ddk/wdm/wxp/usbdlib.h` declares
+`USBD_CreateConfigurationRequestEx` with two arguments at line 368
+(SHA-256 `2d58daadb8f145dea56e2bfa1767cbf05b8e2420cd58c81dacd96b103e2bebbc`).
+The two Windows 98 media libraries export its stdcall spelling
+`_USBD_CreateConfigurationRequestEx@8`. Me and Windows 2000 export
+the undecorated name in the Me media export table and the tracked
+Windows 2000 `usbd.exp` catalogs. A single Second Edition emulator start with
+the installed native library retained, a temporary supplemental
+table and the data cell of section 4.8 bound both spellings and
+mapped the unchanged XP USBSTOR image before CONFIGMG. The later
+probe refused the undecorated name after the temporary table was
+removed. See `docs/testing/wdm-120-xp-drivers.md`.
+
+At the same `Device_Init`, after the kernel and HAL tables, ask
+`_PELDR_GetModuleHandle` for the resident `usbd.sys`. Keep an
+already resident undecorated binding. Otherwise acquire a native
+module reference from `SYSTEM32\DRIVERS` or `SYSTEM`, in that
+order. If the resident handle was known, accept only a reference
+with that same handle and release a mismatched mapping before
+trying the next path. Without a resident handle, a successful
+`SYSTEM32\DRIVERS` mapping wins. Try `SYSTEM` only on mapping failure. Resolve both spellings
+on the referenced module. If the undecorated spelling already
+exists, leave it to the system and release the acquired reference.
+In addition, require the normal single-import detector to report
+the undecorated name absent through the loader's combined view
+while the original module is retained. The test on Second Edition
+confirmed that the two tables are both consulted. The supplement
+keeps the native provider resident after adding the alias.
+
+With the decorated target alone, register its address under the
+undecorated name in an additional `usbd.sys` table. The native
+decorated binding stays in the native table. A successful
+registration retains the module reference for the rest of the boot,
+as with the supplement's kernel tables. Its table token prevents
+a repeat registration on re-entry. If registration fails, no
+table is left and the acquired reference is released. If no native
+module maps, the result is unknown and the VxD adds nothing that
+boot. The Me native library depends on KS, so an early probe can
+reach that case. When the native loader binds Me's class image
+later, it can use the native undecorated export without help from
+this VxD.
+
+If the original resident native provider is positively identified,
+its retained mapping has neither spelling, and the native import
+probe also refuses the undecorated name, the effective
+approximation option permits the existing
+`USBD_CreateConfigurationRequestEx` in `kernel/usbd_legacy.c`.
+The function is x86 stdcall and takes two pointer arguments, the
+configuration descriptor and the caller's terminated interface
+list. It returns a caller-freed URB from the system pool and fills
+the associated interface pointers and default transfer sizes. The
+VxD obtains and retains the mapping of the supplement that owns
+this constructor and the native module on a successful addition.
+It releases both references if it cannot bind or register the
+entry. The case is separate from the XP WDK routine inventory and
+the WDM level gate. The 2000 stub keeps its current rules.
+
+The fake loader tests native priority, a mismatched mapping with
+the resident image in the second path, decorated aliasing, path preference, an
+unavailable native module with no table or retained reference,
+both option states with both spellings absent, a repeated call
+after successful registration, and failed registration releasing
+both the native and any fallback-owner references. The existing
+URB tests exercise caller release of the request. Read both
+spellings and the full XP image on both Windows 98 editions with
+native USBD retained and the table present, and Me before and
+after its native USBD dependency becomes available. Read the USB
+devnode start and file I/O separately.
+
 ## 5. What a driver importing a name not supplied sees
 
 - **On the 98 family:** the name is in no table, so `VXDLDR` refuses the image with `PELDR_ERR_IMAGE_UNDEFINEDIMPORT` (`VXDLDR.H`, 272), as `WKPRBIMP.SYS` was refused in 0039's readings, and `NTKERN.VXD` fails the devnode's load as it does today for any missing name; the device shows the configuration manager's load failure. Nothing of the supplement's is involved, so the user documents say which names are not supplied and that a driver importing one does not load (0039, section 6).
@@ -260,3 +331,5 @@ The checks `table` makes, each failing the operation: a kinds row for every pair
 - **510: one import address table per module** (section 3.2). (a) Link the supplement with the generated import libraries alone and alias the C declarations to the same slots; (b) keep the second provider of import-library symbols. **Recommended: (a)** because the loader must bind every slot the initializer and the supplement can call. **Decided** under the maintainers' standing instruction: (a); delegated.
 
 - **511: XP USBSTOR data import** (section 4.8). (a) Supply the 98-family private application address ceiling as a data cell when the native name is absent; (b) use the XP value on every host; (c) omit the import. **Recommended: (a)** because the ceiling describes the running system and a caller imports the address of the cell. **Decided** under the maintainers' standing instruction: (a); delegated.
+
+- **554: USBD spelling on the 98 family** (section 4.9). (a) Add the undecorated name beside an installed native provider only if that name is absent, using its decorated address or the opt-in URB builder if neither spelling exists; (b) register the approximation at once without checking the library; (c) change the system file. **Recommended: (a)** because it preserves the system's class library and existing names and keeps the target resident. **Decided** under the maintainers' standing instruction: (a); delegated.
