@@ -4,8 +4,8 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 Each run below is a single QEMU emulator reading for roadmap task 5.3-R
 and [design record 0033](../design/0033-stream-class-library.md), section 8,
-steps 5 and 6. The runs used overlays of the rig's Windows NT 4.0, Windows
-NT 3.51 and Windows 95 OSR2 bases. The NT harness resolves
+steps 5 to 7. The first final-round runs used overlays of the rig's
+Windows NT 4.0, Windows NT 3.51 and Windows 95 OSR2 bases. The NT harness resolves
 `qemu-system-i386` on the local rig's PATH, and the OSR2 wrapper specifies
 the same executable. Its `--version` reports QEMU 11.1.0, commit
 `e470268ff4`. The OSR2 base has SHA-256
@@ -74,8 +74,8 @@ the host's routine and logged failed probes with
 `did not lock (c0000005); returned not locked` (160 such entries in
 each final-round debug console). On NT 4.0 this reads
 the locking path sought by `streamb-nt40-badbuf` through STRMTEST's
-two client threads. The logs do not trace simultaneous entry to the
-kernel routine or record a separate job under that name.
+two client threads. The [NT 4.0 follow-up](#windows-nt-40) provides the
+trace of overlap in the host routine's failure path.
 
 After the client closed its handles, `HOSTCTL eject 0` reported
 `eject 0: status 00000000`. Each log has query remove and remove
@@ -124,16 +124,76 @@ The Windows 95 client covers the filter and its advertised pins. Pin
 creation, states, frame reads and cancellation on Windows 95 remain
 outside this reading, as described in record 0033, section 8, step 6.
 
+## Follow-up for probe overlap and installer placement
+
+Each follow-up below is a single QEMU emulator reading from rdc-winwdm
+commit `30d84c07949ae6c02ae7565b2c0f3ae0624b00a2`. Both guests ran the
+Explorer installer silently. Their `result.json` files give these hashes.
+
+| File | SHA-256 |
+|---|---|
+| `SETUP.EXE` | `533a17982c9725946af0153417ca9a7b2f7e6f20a2f16075dde3b5d564ddc188` |
+| `STRMTEST.EXE` | `3df75a96d3b9bdabc25c7b810df64fcefc0edaa048311ff93077fb3174c23a80` |
+| `STREAM.REF` (built `STREAM.SYS`) | `8a600f9e8d3bb44c706342a12e2b138725c84734d0825b294ac1e484bf1cedd8` |
+
+### Windows NT 4.0
+
+`avs-53r-nt40-1` exited 0 with all ten rig checks passing. Its base
+SHA-256 was
+`433b8135de12e9e717a23c75768c57a5adb09ab1049972fc24070d7cd7196010`.
+The run used `WKSTRM.SYS` on `edu` and the host build with the
+stream locking trace enabled. `debugcon.log` showed the host's locking
+routine returning from failed probes with two distinct client threads
+in its failure path at once.
+
+```text
+host: stream.sys: 2 concurrent failed probes, threads 80538ac0 and 80521020
+```
+
+`A.TXT` recorded all 100 bad-buffer reads refused on each thread, a
+successful read after them, and a passing client run.
+
+```text
+PASS thread 1: 100 reads with bad buffers: 0 not refused ERROR_INVALID_USER_BUFFER (first: kind 0, error 0)
+PASS thread 0: 100 reads with bad buffers: 0 not refused ERROR_INVALID_USER_BUFFER (first: kind 0, error 0)
+PASS a read after the bad buffers: status 00000000, 48 bytes, frame 0
+STRMTEST: 59 checks, 0 failed
+```
+
+`STAGE.TXT` showed both byte comparisons against `STREAM.REF` passing.
+The batch checked that the drivers-folder file was absent after the
+installer ran and before `HOSTCTL install`. The client closed before
+the test device was ejected successfully.
+
+```text
+PASS Explorer installer placed WINWDM\HOST\STREAM.SYS
+PASS HOSTCTL placed System32\Drivers\STREAM.SYS
+```
+
+### Windows 95 OSR2
+
+`avs-53r-osr2-1` verified the installed library against `STREAM.REF`
+once with `STRMTEST.EXE /installed`. `install-serial.log` reported
+`PASS Explorer installer placed STREAM.SYS beside WINWDM.386` and
+`##INSTALLDONE##`.
+
+`install-final.png` showed the shutdown confirmation for the DOS box.
+The rig stopped the guest while the dialog was open. `run-final.png`
+showed Windows waiting at the ScanDisk prompt after the unclean stop.
+The run boot timed out after 360 seconds and the job exited 2 with empty
+run serial and debug logs. The stage 2 checks with the installer-placed
+library are owed on `avs-53r-osr2-2`.
+
 ## Packaging and other coverage limits
 
-The NT `INST.TXT` logs show `HOSTCTL install` placed `STREAM.SYS` in
-`System32\Drivers` on all four runs, using the floppy files. This reads
-the missing-file placement in record 0033, section 3.9. Preservation of
-an existing copy was not exercised in these guests. The Windows 95
-rig staged the library beside the VxD itself, so placement by the
-Explorer installer remains unread for 5.3-R. The NT wrapper likewise
-supplied the files alongside each other on the floppy, so the runs did
-not exercise the Explorer installer's NT `HOST` staging. The package
+The first four NT runs used floppy files and the `INST.TXT` logs show
+`HOSTCTL install` placing `STREAM.SYS` in `System32\Drivers`. The
+follow-up on NT 4.0 exercised the Explorer installer's `HOST` staging
+and the missing-file placement from that folder. Preservation of an
+existing copy remains unread on NT 4.0 and 3.51. Explorer installer
+staging remains unread on NT 3.51. The first Windows 95 rig supplied
+the library beside the VxD itself. Its follow-up verified the
+Explorer installer's copy and timed out before stage 2. The package
 and installer host checks are recorded under task 5.3, step 7.
 
 These readings used the test minidriver. They did not exercise
