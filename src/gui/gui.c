@@ -407,8 +407,10 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
             "&Refresh",
 #elif defined(WK_REMOVE)
             "&Remove",
-#else
+#elif defined(_WIN32)
             "&Next >",
+#else
+            "&Install",
 #endif
             WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_DEFPUSHBUTTON,196,r.bottom-32,82,23,w,(HMENU)BTN_MAIN,app,NULL);
         cancelButton=CreateWindow("BUTTON",

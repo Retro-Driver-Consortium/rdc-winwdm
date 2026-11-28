@@ -52,13 +52,19 @@ static __inline int WkSetupParse(const char *cmd, WK_SETUP_CHOICES *choices, int
     const char *end;
     char arg[32], wdm[32], ndis[32];
     unsigned n, i;
+    int valid = 1;
     choices->wdm = choices->ndis = 0;
     choices->silent = choices->approximate = choices->network = 0;
     wdm[0] = ndis[0] = 0;
+    /* Even on error, find a trailing /S before the caller reports it. */
     while (*cmd) {
         if (*cmd == ' ' || *cmd == '\t') { ++cmd; continue; }
         for (end = cmd; *end && *end != ' ' && *end != '\t'; ++end) ;
-        if ((unsigned)(end - cmd) >= sizeof(arg)) return 0;
+        if ((unsigned)(end - cmd) >= sizeof(arg)) {
+            valid = 0;
+            cmd = end;
+            continue;
+        }
         for (n = 0; cmd != end; ++cmd) arg[n++] = *cmd;
         arg[n] = 0;
         if (WkSetupToken(arg, "/S") && n == 2) choices->silent = 1;
@@ -68,8 +74,9 @@ static __inline int WkSetupParse(const char *cmd, WK_SETUP_CHOICES *choices, int
             for (i = 5; i <= n; ++i) wdm[i - 5] = arg[i];
         } else if (WkSetupToken(arg, "/NDISLEVEL=") && n > 11 && !ndis[0]) {
             for (i = 11; i <= n; ++i) ndis[i - 11] = arg[i];
-        } else return 0;
+        } else valid = 0;
     }
+    if (!valid) return 0;
     if (wdm[0]) {
         choices->wdm = WkSetupLevel(wdm, setupWdm, WK_WDM_CHOICES,
                                     WK_WDM_STATES_NT3, choices->approximate);

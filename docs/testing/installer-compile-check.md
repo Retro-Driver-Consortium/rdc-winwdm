@@ -140,3 +140,18 @@ counts and source images in section 3 belong to that earlier installer.
 The combined build's hash check includes WPADET.EXE. The stock Windows
 compiler was used for this compile and payload reading. Guest install
 and removal remain to be read.
+
+## 8. Reported-level page and storage host checks
+
+On a Windows host, the DESKTOP policy harness ran 34 switch and component
+cases and seven page cases with simulated Windows identities. The page
+probe read the enabled state, selection and caption of each radio button
+from the controls created by Setup. On the Windows 95 OSR2 path, clearing
+the approximate opt-in cleared the 1.20 choice and page leave resolved
+WDM 1.00.
+
+The C storage test compiled the NT3 Setup and HOSTCTL writers and ran them
+against a simulated registry under WSL. It checked the pending and service
+key paths, DWORD sizes and values, preservation and clearing, invalid
+pending values, and rollback on a refused write. Both tests run from
+`make check`. Guest wizard and live registry readings remain open.

@@ -40,9 +40,6 @@ static int install(FILE *report)
     }
     if (OpenFile(command, &info, OF_EXIST) == HFILE_ERROR) command[0] = 'B';
     if (WinExec(command, SW_SHOW) <= 31) return 0;
-    window = waitForButton("&Next >");
-    if (!window) return 0;
-    PostMessage(window, WM_COMMAND, 111, 0);
     window = waitForButton("&Install");
     if (!window) return 0;
     if (GetDlgItem(window, 114)) return 0;

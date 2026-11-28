@@ -55,6 +55,26 @@ CASES = [
     ("WIN2000", "/NDIS /NDISLEVEL=5.1", None),
 ]
 
+# The six radios are in WDM then NDIS order. Each digit encodes
+# enabled (2) and checked (1). Captions are read from the controls.
+PAGE_LABELS = (
+    "WDM 1.00 (Windows 98)", "WDM 1.05 (Windows Me)",
+    "WDM 1.10 (Windows 2000)", "WDM 1.20 (Windows XP)",
+    "NDIS 5.0 (Windows 98 SE/Me/2000)", "NDIS 5.1 (Windows XP)",
+)
+PAGE_CASES = [
+    ("WIN95", "", "300001", [" (default)", " - approximate", " - approximate",
+                             " - approximate", "", " (default)"], ""),
+    ("WIN95R2", "/WDM120 /WDM=1.20 /NDIS", "222323",
+     [" (default)", " - approximate", " - approximate", " - approximate", "", " (default)"],
+     "300023|1.00|0x100|0x501"),
+    ("NT4", "", "223001", ["", "", " (default)", " - approximate", "", " (default)"], ""),
+    ("WIN98", "", "300000", [" (default)", "", "", "", "", ""], ""),
+    ("WIN98SE", "/NDIS", "300030", [" (default)", "", "", "", " (default)", ""], ""),
+    ("WINME", "", "030030", ["", " (default)", "", "", " (default)", ""], ""),
+    ("WIN2000", "", "003230", ["", "", " (default)", " - approximate", " (default)", ""], ""),
+]
+
 PROGRAM = r'''Unicode false
 SetCompressor zlib
 Name "DESKTOP policy test"
@@ -72,6 +92,7 @@ RequestExecutionLevel user
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit"
 Var NativeAddon
 Var Ndis51Service
+Page custom TargetPage TargetLeave
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 Section /o "NDIS" SecNdis
@@ -98,6 +119,55 @@ Section
   FileWrite $0 "$Target|$NdisLevel|$WdmValue|$NdisValue|$NativeAddon|$1|$2|$3"
   FileClose $0
 SectionEnd
+'''
+
+PAGE_PROBE = r'''
+!macro ReadRadio control
+  System::Call 'user32::IsWindowEnabled(p ${control}) i .r1'
+  ${NSD_GetState} ${control} $2
+  IntOp $1 $1 * 2
+  IntOp $1 $1 + $2
+  StrCpy $3 "$3$1"
+!macroend
+
+!macro ReadRadios
+  StrCpy $3 ""
+  !insertmacro ReadRadio $Wdm0
+  !insertmacro ReadRadio $Wdm1
+  !insertmacro ReadRadio $Wdm2
+  !insertmacro ReadRadio $Wdm3
+  !insertmacro ReadRadio $Ndis0
+  !insertmacro ReadRadio $Ndis1
+!macroend
+
+!macro WriteCaption control
+  ${NSD_GetText} ${control} $2
+  FileWrite $R0 "$2$\r$\n"
+!macroend
+
+Function ProbePage
+  FileOpen $R0 "$EXEDIR\page.txt" w
+  !insertmacro ReadRadios
+  FileWrite $R0 "$3$\r$\n"
+  !insertmacro WriteCaption $Wdm0
+  !insertmacro WriteCaption $Wdm1
+  !insertmacro WriteCaption $Wdm2
+  !insertmacro WriteCaption $Wdm3
+  !insertmacro WriteCaption $Ndis0
+  !insertmacro WriteCaption $Ndis1
+  ${If} $LevelSystem == "WIN95R2"
+    ${NSD_Uncheck} $ApproxBox
+    Push $ApproxBox
+    Call ToggleApproximate
+    !insertmacro ReadRadios
+    Push $3
+    Call TargetLeave
+    Pop $3
+    FileWrite $R0 "$3|$Target|$WdmValue|$NdisValue$\r$\n"
+  ${EndIf}
+  FileClose $R0
+  Quit
+FunctionEnd
 '''
 
 
@@ -130,15 +200,22 @@ FunctionEnd
     for name in ("ConfigureLevelComponents", "ApplyLevelComponents",
                  "RefreshNdisAvailability", "PlanNativeAddon", "WpaOption"):
         program += function(source, name)
-    return program + "!insertmacro LevelFunctions\n"
+    return program + PAGE_PROBE + "!insertmacro LevelFunctions\n"
 
 
 def on_windows(makensis):
     with tempfile.TemporaryDirectory(prefix="desktop-policy-", dir=SRC / "build") as scratch:
         scratch = Path(scratch)
         environment = dict(os.environ, TEMP=str(scratch), TMP=str(scratch))
-        for name in ("setup_levels.nsh", "setup_level_data.nsh"):
-            shutil.copyfile(INSTALLER / name, scratch / name)
+        shutil.copyfile(INSTALLER / "setup_level_data.nsh", scratch / "setup_level_data.nsh")
+        levels = (INSTALLER / "setup_levels.nsh").read_text(encoding="ascii")
+        show = "  nsDialogs::Show\n"
+        if levels.count(show) != 1:
+            raise RuntimeError("Missing DESKTOP level page show")
+        # The real page has built and enabled its controls at this point.
+        # Inspect them before nsDialogs enters the interactive message loop.
+        (scratch / "setup_levels.nsh").write_text(
+            levels.replace(show, "  Call ProbePage\n" + show), encoding="ascii")
         (scratch / "plan.nsi").write_text(policy_program(), encoding="ascii")
         subprocess.run([makensis, "/V2", "plan.nsi"], cwd=scratch, env=environment, check=True)
         output = scratch / "plan.txt"
@@ -151,6 +228,18 @@ def on_windows(makensis):
             if (run.returncode, result) != want:
                 raise RuntimeError(f"{system} {switches}: got {(run.returncode, result)}, expected {want}")
         print(f"DESKTOP Setup policy: {len(CASES)} runtime cases passed")
+        output = scratch / "page.txt"
+        for system, switches, states, suffixes, after_toggle in PAGE_CASES:
+            output.unlink(missing_ok=True)
+            args = [str(scratch / "plan.exe"), "/TESTOS=" + system, *switches.split()]
+            subprocess.run(args, cwd=scratch, env=environment, timeout=15, check=True)
+            want = [states, *(label + suffix for label, suffix in zip(PAGE_LABELS, suffixes))]
+            if after_toggle:
+                want.append(after_toggle)
+            result = output.read_text(encoding="ascii").splitlines()
+            if result != want:
+                raise RuntimeError(f"{system} page: got {result}, expected {want}")
+        print(f"DESKTOP Setup page: {len(PAGE_CASES)} runtime cases passed")
 
 
 def main():

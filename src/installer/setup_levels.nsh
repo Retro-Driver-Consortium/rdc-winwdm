@@ -215,6 +215,7 @@ Function ToggleApproximate
     ${OrIf} $LevelSystem == "WIN95R2"
       ${NSD_Uncheck} $Wdm1
       ${NSD_Uncheck} $Wdm2
+      ${NSD_Uncheck} $Wdm3
       ${NSD_Check} $Wdm0
     ${Else}
       ${NSD_GetState} $Wdm3 $0

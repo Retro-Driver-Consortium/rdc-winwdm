@@ -5,6 +5,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 """
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 from unittest import TestCase, main
@@ -13,6 +14,24 @@ SRC = Path(__file__).resolve().parents[1]
 INSTALLER = SRC / "installer"
 sys.path.insert(0, str(INSTALLER))
 from gen_levels import label, policy, render
+
+
+def storage_source():
+    """Compile the production writers against the C test's registry doubles."""
+    pieces = (
+        ("gui/service.c", r"^static const char pendingLevels\[\].*"),
+        ("gui/service.c", r"^static const char \*const levelNames\[\].*"),
+        ("gui/service.c", r"^BOOL WkSaveLevels\(.*?^\}"),
+        ("gui/service.c", r"^BOOL WkClearPendingLevels\(.*?^\}"),
+        ("qa/hostctl.c", r"^#define HOST_KEY .*"),
+        ("qa/hostctl.c", r"^static int applySetupLevels\(.*?^\}"),
+    )
+    for path, pattern in pieces:
+        source = (SRC / path).read_text(encoding="ascii")
+        match = re.search(pattern, source, re.MULTILINE | (re.DOTALL if pattern.endswith(r"^\}") else 0))
+        if not match:
+            raise RuntimeError(f"{path}: missing production storage code for {pattern}")
+        print(match.group())
 
 
 class SetupPolicy(TestCase):
@@ -80,14 +99,10 @@ class SetupPolicy(TestCase):
         self.assertIn(r'WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel" "$Target"', base)
         self.assertIn(r'WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "NdisMaxLevel" "$NdisLevel"', self.desktop)
         self.assertNotIn('W130.', self.desktop)
-        service = (SRC / "gui/service.c").read_text(encoding="ascii")
-        hostctl = (SRC / "qa/hostctl.c").read_text(encoding="ascii")
-        self.assertIn('"WdmMaxLevel","NdisMaxLevel"', service)
-        self.assertIn('RegSetValueExA(key,levelNames[0],0,REG_DWORD,(BYTE *)&wdmValue,4)', service)
-        self.assertIn('RegSetValueExA(key,levelNames[1],0,REG_DWORD,(BYTE *)&ndisValue,4)', service)
-        self.assertIn('RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &service)', hostctl)
-        self.assertIn('RegSetValueEx(service,names[i],0,REG_DWORD,(BYTE *)&value,4)', hostctl)
 
 
 if __name__ == "__main__":
-    main(argv=sys.argv[:1])
+    if sys.argv[1:] == ["--storage-source"]:
+        storage_source()
+    else:
+        main(argv=sys.argv[:1])

@@ -33,6 +33,10 @@ int main(void)
     assert(!WkSetupParse("/S /NDIS /NDISLEVEL=5.1", &choice, 0));
     for (i = 0; i < sizeof(invalid)/sizeof(invalid[0]); ++i)
         assert(!WkSetupParse(invalid[i], &choice, 1));
+    assert(!WkSetupParse("/BADSWITCH /s", &choice, 1) && choice.silent);
+    assert(!WkSetupParse("/TOO_LONG_FOR_A_REPORTED_LEVEL_SWITCH\t/S", &choice, 1) &&
+           choice.silent);
+    assert(!WkSetupParse("/BADSWITCH /SILENT", &choice, 1) && !choice.silent);
     puts("NT3 installer level choices passed");
     return 0;
 }

@@ -96,7 +96,7 @@ The option supplies three names that Windows 95 does not have, as approximations
 The names `WINWDM.386` supplies only in part (design record 0040, section 5) are supplied either way; with the option they count toward WDM 1.20.
 
 - **Recovery.** Windows 95 has no level mark. If a start with the option fails, take the line out: start the machine to the start menu's "Command prompt only", edit `SYSTEM.INI`, and remove the `WdmApproximate=1` line, then start Windows again.
-- **`WdmMaxLevel`:** with the option in force, `1.05`, `1.10` and `1.0` lower the reported level; without it, `1.20` and `1.10` are above what is reported and are ignored.
+- **`WdmMaxLevel`:** with the option in force, `1.05`, `1.10` and `1.0` lower the reported level; without it, `1.05`, `1.10` and `1.20` are above what is reported and are ignored.
 
 ## The approximate WDM option on Windows 2000
 
