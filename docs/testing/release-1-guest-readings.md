@@ -78,10 +78,12 @@ were rebuilt from the plain `probes27-msvc` kit with the 20,480-byte
 On NT 4.0, `rel1r-0.10r-nt40-info-target` installed the NT3 wizard's
 1.00 selection and created the WINWDM program group. `KITCHK.TXT`
 reported a missing or incomplete Add/Remove Programs entry and the
-cycle stopped. KITCHK expects the `Uninstall\WdmKit` entry with
-`DisplayName` set to WINWDM on NT 4.0, and the NT3 wizard does not
-write it. The kit owner must decide whether the wizard writes the entry
-or KITCHK accepts its absence for a wizard install.
+cycle stopped. That build of the NT3 wizard did not write the
+`Uninstall\WdmKit` entry that KITCHK expected on NT 4.0.
+[Design record 0054](../design/0054-nt-wizard-add-remove-programs.md)
+records the decision to register the entry on NT 4.0 and later. The
+NT 4.0 wizard and Info target cycles with the rebuilt kit are owed,
+including the KITCHK entry check.
 
 On Windows 95, `rel1r-0.10r-rtm-info-target` and
 `rel1r-0.10r-osr2-info-target` reported empty Info text
@@ -474,8 +476,37 @@ now passes `_?=` with the kit directory so it can wait for removal.
 
 The prepared reruns `rel1r-7.4r-rtm-desktop-options-r3`,
 `rel1r-7.4r-osr2-desktop-options-r3` and
-`rel1r-7.4r-nt40-desktop-options-r3` remain owed, as does the
-Windows 2000 named-miniport check.
+`rel1r-7.4r-nt40-desktop-options-r3` remain owed.
+
+The Windows 2000 RTM QEMU run `rel1r-7.4r-w2k-ndis51-adopt` passed
+the stub presence checks. Line 1 of `adopt/guest/floppy/ADOPT.TXT`
+names WKWLTEST. The service export `ADOPT.REG` shows the stub in
+ImagePath and the saved original path. The rig returned FAIL after
+launching `UNINST.EXE /S` at line 12 of `adopt/RUN.CMD`. The NSIS
+launcher returns after starting a temporary copy, so the immediate
+stub checks at lines 13 and 14 raced the removal. The run left no
+`RELEASE.TXT` or `AFTER.REG` to establish the outcome of removal.
+
+The single Windows 2000 RTM QEMU rerun
+`rel1r-7.4r-w2k-ndis51-adopt-r2` passed on an emulated Pentium.
+The NDIS-enabled installer used stock NSIS 3.13 x86-Unicode. The
+project's release build uses ANSI NSIS 3.11 with the i386 patch.
+The packed files were read back and checked by size and SHA-256,
+including both loader stubs.
+
+In the rerun's `adopt/RUN.CMD`, Setup used `/S /NDIS51=WKWLTEST`
+and uninstall used `/S _?=%windir%\WINWDM` to wait for removal.
+Under `adopt/guest/floppy/`, `SETERR.TXT` and `UNINERR.TXT` both
+report 0. The batch found `WKN51.SYS` and `WKN51U.SYS` after Setup
+and confirmed both were gone after uninstall. `ADOPT.TXT` names
+WKWLTEST and `ADOPT.REG` shows its ImagePath pointed to `WKN51.SYS`
+with the original `WKWLTEST.SYS` path saved. `RELEASE.TXT` reports
+that no adopted miniport remains. The service export `AFTER.REG`
+matches `BEFORE.REG` except for the empty Parameters key left when
+HOSTCTL removes its adoption values. `IMAGE.TXT` reports that the
+installed `WKWLTEST.SYS` matches the seeded binary byte for byte.
+`DONE.TXT` and the run log both report PASS.
+
 The NT 3.1 and 3.50 wizard jobs
 (`rel1r-7.4r-nt31-nt3-wizard`, `rel1r-7.4r-nt35-nt3-wizard`)
 produced no verdict because their launch command used an unsupported
