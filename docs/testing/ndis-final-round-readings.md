@@ -165,9 +165,15 @@ The trace ends at the indication boundary. Native NDIS dispatch,
 MSTCP receipt and reassembly, and echo matching were unobserved, so
 the cause remains undetermined.
 
-Task 6.3-R is complete with the normal-build rerun and the
-[maintainer decision](../roadmap.md#decided) accepting that run's
-8000-byte check result for release 1.
+Task 6.3-R remains open. The earlier `wkndis/wwrel-w95-usbnet-f1`
+and `wkndis/wwrel-w95-usbnet-f2b` readings showed the translator
+finding the OSR2 node by `WkNdisAddress` and claiming the hosted
+adapter. The value in the node's software key after a restart
+remains unread. The same node checks on Windows 95 retail, OSR1,
+OSR2.1 and OSR2.5 remain owed where guests are available. The
+[maintainer decision](../roadmap.md#decided) accepts the normal-build
+rerun's 8000-byte check result for release 1. The loss is tracked in
+[issue 0002](../issues/0002-osr2-8000-byte-ping-loss.md).
 
 Task 6.7 remains open. NT 4.0, 3.51, 3.1 and Windows 95 OSR2 have
 traffic readings. NT 3.50 and Windows 95 retail, OSR1, OSR2.1 and
