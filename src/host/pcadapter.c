@@ -2,6 +2,22 @@
  * IRP dispatcher, subdevice and physical connection registration, power
  * management and the miscellaneous Pc* services. */
 #include "pcint.h"
+#ifndef WK_PCLIB
+#include "hdevqueue.h"
+
+void WhPortClsSurprise(PVOID adapter, PCWSTR nodeName)
+{
+    PC_DEVICE *dev = adapter;
+    LIST_ENTRY done;
+    InitializeListHead(&done);
+    KeWaitForSingleObject(&dev->FilesLock, Executive, KernelMode, FALSE, NULL);
+    dev->Removed = TRUE;
+    WhDisableDeviceInterfaces(nodeName);
+    PcDrainRemovedPins(dev, &done);
+    KeSetEvent(&dev->FilesLock, IO_NO_INCREMENT, FALSE);
+    PcFinishStreamIrps(&done);
+}
+#endif
 
 
 PC_DEVICE *PcDeviceFromFdo(PDEVICE_OBJECT fdo)
@@ -113,19 +129,19 @@ static NTSTATUS dispatchCreate(PC_DEVICE *dev, PIRP irp, PIO_STACK_LOCATION s)
         PC_FILTER *filter = file->RelatedFileObject->FsContext;
         if (filter->Type == PC_OBJ_PIN) {
             /* Clocks and allocators are opened relative to a pin. */
-            if (PcIsClockCreate(file)) return complete(irp, PcClockCreate((PC_PIN *)filter, file), 0);
-            if (PcIsAllocatorCreate(file)) return complete(irp, PcAllocatorCreate((PC_PIN *)filter, file), 0);
-            return complete(irp, STATUS_OBJECT_NAME_NOT_FOUND, 0);
+            if (PcIsClockCreate(file)) return PcClockCreate((PC_PIN *)filter, file);
+            if (PcIsAllocatorCreate(file)) return PcAllocatorCreate((PC_PIN *)filter, file);
+            return STATUS_OBJECT_NAME_NOT_FOUND;
         }
-        if (filter->Type != PC_OBJ_FILTER) return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
-        return complete(irp, PcPinCreate(filter, irp, file), 0);
+        if (filter->Type != PC_OBJ_FILTER) return STATUS_INVALID_DEVICE_REQUEST;
+        return PcPinCreate(filter, irp, file);
     }
     if (name.Length && name.Buffer[0] == L'\\') { ++name.Buffer; name.Length -= 2; }
     for (i = 0; i < dev->SubCount; ++i)
         if (sameName(name.Buffer, dev->Sub[i].Name, name.Length / 2u))
-            return complete(irp, PcFilterCreate(dev->Sub[i].Port, irp, file), 0);
+            return PcFilterCreate(dev->Sub[i].Port, irp, file);
     WhLog("portcls: no subdevice %Z\n", &file->FileName);
-    return complete(irp, STATUS_OBJECT_NAME_NOT_FOUND, 0);
+    return STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
 NTSTATUS NTAPI PcDispatchIrp(PDEVICE_OBJECT device, PIRP irp)
@@ -137,11 +153,24 @@ NTSTATUS NTAPI PcDispatchIrp(PDEVICE_OBJECT device, PIRP irp)
     case IRP_MJ_PNP: return dispatchPnp(dev, irp, s);
     case IRP_MJ_POWER: return dispatchPower(dev, irp, s);
     case IRP_MJ_SYSTEM_CONTROL: return forward(dev, irp);
-    case IRP_MJ_CREATE: return dispatchCreate(dev, irp, s);
-    case IRP_MJ_CLOSE: return complete(irp, PcObjectClose(irp, s->FileObject), 0);
-    case IRP_MJ_CLEANUP: PcObjectCleanup(s->FileObject); return complete(irp, STATUS_SUCCESS, 0);
-    case IRP_MJ_FLUSH_BUFFERS: return complete(irp, STATUS_SUCCESS, 0);
+    case IRP_MJ_CREATE: case IRP_MJ_CLOSE: case IRP_MJ_CLEANUP: {
+        NTSTATUS status = STATUS_SUCCESS;
+#ifndef WK_PCLIB
+        KeWaitForSingleObject(&dev->FilesLock, Executive, KernelMode, FALSE, NULL);
+#endif
+        if (s->MajorFunction == IRP_MJ_CREATE)
+            status = dev->Removed ? STATUS_DEVICE_REMOVED : dispatchCreate(dev, irp, s);
+        else if (s->MajorFunction == IRP_MJ_CLOSE)
+            status = PcObjectClose(irp, s->FileObject);
+        else PcObjectCleanup(s->FileObject);
+#ifndef WK_PCLIB
+        KeSetEvent(&dev->FilesLock, IO_NO_INCREMENT, FALSE);
+#endif
+        return complete(irp, status, 0);
+    }
+    case IRP_MJ_FLUSH_BUFFERS: return complete(irp, dev->Removed ? STATUS_DEVICE_REMOVED : STATUS_SUCCESS, 0);
     case IRP_MJ_DEVICE_CONTROL:
+        if (dev->Removed) return complete(irp, STATUS_DEVICE_REMOVED, 0);
         if (!s->FileObject || !s->FileObject->FsContext) return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
         return PcObjectIoctl(irp, s->FileObject);
     default:
@@ -198,6 +227,10 @@ PC_EXPORT NTSTATUS NTAPI x_PcAddAdapterDevice(PDRIVER_OBJECT driver, PDEVICE_OBJ
     dev->Start = start;
     dev->MaxObjects = maxObjects;
     dev->PowerState = PowerDeviceD3;
+#ifndef WK_PCLIB
+    KeInitializeEvent(&dev->FilesLock, SynchronizationEvent, TRUE);
+    InitializeListHead(&dev->Pins);
+#endif
     KeInitializeTimer(&dev->IoTimer);
     KeInitializeDpc(&dev->IoTimerDpc, ioTimerDpc, dev);
     {
@@ -206,6 +239,9 @@ PC_EXPORT NTSTATUS NTAPI x_PcAddAdapterDevice(PDRIVER_OBJECT driver, PDEVICE_OBJ
         dev->Next = attach ? attach(fdo, pdo) : NULL;
     }
     if (!dev->Next) { WhIoDeleteDevice(fdo); WhFree(dev); return STATUS_NO_SUCH_DEVICE; }
+#ifndef WK_PCLIB
+    WhRecordPortCls(fdo, dev);
+#endif
     fdo->StackSize = (CCHAR)(dev->Next->StackSize + 1);
     fdo->Flags |= DO_DIRECT_IO | DO_POWER_PAGABLE;
     fdo->Flags &= ~DO_DEVICE_INITIALIZING;

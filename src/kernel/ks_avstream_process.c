@@ -30,7 +30,7 @@ static PFNKSFILTERPROCESS filterProcess(AVS_OBJECT *object)
     return dispatch ? dispatch->Process : NULL;
 }
 
-AVS_OBJECT *WkAvsProcessingOwner(AVS_OBJECT *pin)
+static AVS_OBJECT *processingOwner(AVS_OBJECT *pin)
 {
     return pin->Type == AvsPin && filterProcess(pin) ? pin->Filter : pin;
 }
@@ -80,7 +80,7 @@ static VOID processingMutex(PVOID publicObject, AVS_TYPE type, BOOLEAN acquire)
 {
     AVS_OBJECT *object = WkAvsObject(publicObject);
     if (!object || object->Type != type) return;
-    object = WkAvsProcessingOwner(object);
+    object = processingOwner(object);
     if (acquire) WkAvsLock(&object->Processing);
     else WkAvsUnlock(&object->Processing);
 }
@@ -89,6 +89,15 @@ VOID NTAPI KsPinAcquireProcessingMutex(PKSPIN pin) { processingMutex(pin, AvsPin
 VOID NTAPI KsPinReleaseProcessingMutex(PKSPIN pin) { processingMutex(pin, AvsPin, FALSE); }
 VOID NTAPI KsFilterAcquireProcessingMutex(PKSFILTER filter) { processingMutex(filter, AvsFilter, TRUE); }
 VOID NTAPI KsFilterReleaseProcessingMutex(PKSFILTER filter) { processingMutex(filter, AvsFilter, FALSE); }
+
+/* The caller holds filter control, so no new pass can enter while the
+ * current pass drains. Release processing before calling the minidriver. */
+VOID WkAvsDrainProcessing(AVS_OBJECT *pin)
+{
+    AVS_OBJECT *owner = processingOwner(pin);
+    WkAvsLock(&owner->Processing);
+    WkAvsUnlock(&owner->Processing);
+}
 
 static VOID hold(AVS_OBJECT *pin)
 {
@@ -205,6 +214,7 @@ static BOOLEAN runFilter(AVS_OBJECT *filter, PFNKSFILTERPROCESS process)
     ULONG i;
     if (!snapshot) return FALSE;
     WkAvsLock(&filter->Control);
+    WkAvsLock(&filter->Processing);
     ready = !filter->Cleaning &&
             buildIndex(filter, snapshot);
     WkAvsUnlock(&filter->Control);
@@ -224,8 +234,9 @@ static BOOLEAN runFilter(AVS_OBJECT *filter, PFNKSFILTERPROCESS process)
         releaseProcessPin(entry, commit);
         if (entry->GateCaptured) gateInput(&entry->Pin->Gate, 1);
         if (generation(entry->Pin) != entry->Generation) progress = TRUE;
-        drop(entry->Pin);
     }
+    WkAvsUnlock(&filter->Processing);
+    for (i = 0; i < snapshot->Count; ++i) drop(snapshot->Entries[i].Pin);
     WkAvsFree(snapshot);
     return progress;
 }
@@ -239,20 +250,26 @@ static BOOLEAN runPin(AVS_OBJECT *pin)
     NTSTATUS status;
     KIRQL old = PASSIVE_LEVEL;
     WkAvsLock(&pin->Filter->Control);
+    WkAvsLock(&pin->Processing);
     dispatch = publicPin->Descriptor->Dispatch;
     flags = publicPin->Descriptor->Flags;
     ready = dispatch && dispatch->Process && eligibleState(pin) && WkAvsHasFrames(pin) && captureGate(pin);
     if (ready) hold(pin);
     WkAvsUnlock(&pin->Filter->Control);
-    if (!ready) return FALSE;
+    if (!ready) {
+        WkAvsUnlock(&pin->Processing);
+        return FALSE;
+    }
     before = generation(pin);
     if (flags & KSPIN_FLAG_DISPATCH_LEVEL_PROCESSING) KeRaiseIrql(DISPATCH_LEVEL, &old);
     status = dispatch->Process(publicPin);
     if (flags & KSPIN_FLAG_DISPATCH_LEVEL_PROCESSING) KeLowerIrql(old);
     gateInput(&pin->Gate, 1);
+    ready = NT_SUCCESS(status) && (status != STATUS_PENDING || (flags & KSPIN_FLAG_ASYNCHRONOUS_PROCESSING)) &&
+            generation(pin) != before;
+    WkAvsUnlock(&pin->Processing);
     drop(pin);
-    return NT_SUCCESS(status) && (status != STATUS_PENDING || (flags & KSPIN_FLAG_ASYNCHRONOUS_PROCESSING)) &&
-           generation(pin) != before;
+    return ready;
 }
 
 static WORK_QUEUE_TYPE workQueue(ULONG flags)
@@ -291,7 +308,6 @@ static VOID NTAPI processWork(PVOID context)
     ULONG passes = 0;
     BOOLEAN progress, retried = FALSE, again;
     KIRQL old;
-    WkAvsLock(&object->Processing);
     for (;;) {
         KeAcquireSpinLock(&object->StreamLock, &old);
         object->ProcessAgain = FALSE;
@@ -304,12 +320,11 @@ static VOID NTAPI processWork(PVOID context)
         KeReleaseSpinLock(&object->StreamLock, old);
         if (!again || ++passes == AVS_PROCESS_PASSES) break;
     }
-    WkAvsUnlock(&object->Processing);
     if (again) ExQueueWorkItem(&object->ProcessWork, workQueue(processFlags(object)));
     else WkAvsDereference(object);
 }
 
-static VOID attempt(AVS_OBJECT *object, BOOLEAN async)
+static VOID attempt(AVS_OBJECT *object)
 {
     KIRQL old;
     BOOLEAN start;
@@ -321,28 +336,28 @@ static VOID attempt(AVS_OBJECT *object, BOOLEAN async)
         ExInitializeWorkItem(&object->ProcessWork, processWork, object);
     } else object->ProcessAgain = TRUE;
     KeReleaseSpinLock(&object->StreamLock, old);
-    if (!start) return;
-    if (async || old > PASSIVE_LEVEL) ExQueueWorkItem(&object->ProcessWork, workQueue(processFlags(object)));
-    else processWork(object);
+    /* A caller may already hold control or processing, including in a
+     * class callback. Queue the pass so it can acquire control first. */
+    if (start) ExQueueWorkItem(&object->ProcessWork, workQueue(processFlags(object)));
 }
 
 VOID WkAvsTriggerPin(AVS_OBJECT *pin)
 {
     ULONG flags = pin->Public.Pin.Descriptor->Flags;
     if (!(flags & KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING))
-        attempt(WkAvsProcessingOwner(pin), TRUE);
+        attempt(processingOwner(pin));
 }
 
 VOID NTAPI KsPinAttemptProcessing(PKSPIN publicPin, BOOLEAN async)
 {
     AVS_OBJECT *pin = WkAvsObject(publicPin);
-    if (pin && pin->Type == AvsPin)
-        attempt(WkAvsProcessingOwner(pin), (BOOLEAN)(async ||
-                (publicPin->Descriptor->Flags & KSPIN_FLAG_ASYNCHRONOUS_PROCESSING)));
+    (void)async;
+    if (pin && pin->Type == AvsPin) attempt(processingOwner(pin));
 }
 
 VOID NTAPI KsFilterAttemptProcessing(PKSFILTER publicFilter, BOOLEAN async)
 {
     AVS_OBJECT *filter = WkAvsObject(publicFilter);
-    if (filter && filter->Type == AvsFilter && filterProcess(filter)) attempt(filter, async);
+    (void)async;
+    if (filter && filter->Type == AvsFilter && filterProcess(filter)) attempt(filter);
 }

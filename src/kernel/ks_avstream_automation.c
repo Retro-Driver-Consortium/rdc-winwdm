@@ -290,9 +290,11 @@ static NTSTATUS basicProperty(AVS_REQUEST *request, const KSPROPERTY_ITEM *item)
     KSPROPERTY_DESCRIPTION desc;
     const ULONG minimum = sizeof(desc.AccessFlags);
     RtlZeroMemory(&desc, sizeof(desc));
+    /* The supported flag and handler occupy the same union. Reading the
+     * flag alone ignores the upper bytes of an aligned handler address. */
     desc.AccessFlags = KSPROPERTY_TYPE_BASICSUPPORT |
-                       (item->GetSupported ? KSPROPERTY_TYPE_GET : 0) |
-                       (item->SetSupported ? KSPROPERTY_TYPE_SET : 0);
+                       (item->GetPropertyHandler ? KSPROPERTY_TYPE_GET : 0) |
+                       (item->SetPropertyHandler ? KSPROPERTY_TYPE_SET : 0);
     desc.DescriptionSize = sizeof(desc);
     if (item->Values && item->Values->PropTypeSet.Set.Data1) desc.PropTypeSet = item->Values->PropTypeSet;
     return WkAvsCopyResult(request->Inner, request->Output, &desc,
@@ -305,7 +307,6 @@ static NTSTATUS callItem(AVS_REQUEST *req, PKSIDENTIFIER id, AVS_KIND kind,
     PIRP irp = req->Inner;
     ULONG op = id->Flags & ~KSPROPERTY_TYPE_TOPOLOGY;
     PFNKSHANDLER handler = NULL;
-    if (op == KSPROPERTY_TYPE_SETSUPPORT) return STATUS_SUCCESS;
     if (!entry) return STATUS_NOT_FOUND;
     irp->Tail.Overlay.DriverContext[0] = (PVOID)set->Set;
     irp->Tail.Overlay.DriverContext[3] = (PVOID)entry;
@@ -403,8 +404,12 @@ NTSTATUS WkAvsAutomation(AVS_REQUEST *request)
         goto unlock;
     }
     found = findSet(&view, kind, &id->Set, &set);
+    if (found && op == KSPROPERTY_TYPE_SETSUPPORT) {
+        status = STATUS_SUCCESS;
+        goto unlock;
+    }
     if (found) item = findItem(&set, view.Stride, id->Id);
-    if (item || (found && op == KSPROPERTY_TYPE_SETSUPPORT)) {
+    if (item) {
         WkAvsUnlock(&filter->Control);
         if (global) WkAvsUnlock(&object->Device->Control);
         return callItem(request, id, kind, &set, item, input);

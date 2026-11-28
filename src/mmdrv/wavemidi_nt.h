@@ -703,7 +703,7 @@ static DWORD midiOpen(unsigned capture, UINT id, DWORD_PTR *user, const MIDI_OPE
             filter = midiFilter(ep);
             if (filter == INVALID_HANDLE_VALUE) {
                 DWORD error = GetLastError();
-                if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) ep->Stale = TRUE;
+                if (removedError(error) || error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) ep->Stale = TRUE;
                 else if (error == ERROR_SHARING_VIOLATION || error == ERROR_BUSY) status = MMSYSERR_ALLOCATED;
                 else if (error == ERROR_NOT_ENOUGH_MEMORY || error == ERROR_OUTOFMEMORY) status = MMSYSERR_NOMEM;
                 else status = MMSYSERR_ERROR;

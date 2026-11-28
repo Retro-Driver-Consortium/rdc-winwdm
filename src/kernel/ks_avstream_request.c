@@ -20,26 +20,69 @@ VOID WkAvsUnmap(PMDL mdl, PVOID mapped)
     IoFreeMdl(mdl);
 }
 
+#if defined(WK_AVS_NATIVE) && !defined(WK_AVS_TEST)
+typedef PVOID (NTAPI *AVS_MAP_SAFE)(PMDL, KPROCESSOR_MODE, MEMORY_CACHING_TYPE,
+                                     PVOID, ULONG, MM_PAGE_PRIORITY);
+PVOID WkW120AvsSafeMapRoutine(VOID);
+
+static NTSTATUS nativeMap(PMDL pages, KPROCESSOR_MODE mode, LOCK_OPERATION operation, PVOID *va)
+{
+    AVS_MAP_SAFE map = (AVS_MAP_SAFE)WkW120AvsSafeMapRoutine();
+    /* Windows 2000 DDK ntddk.h: KernelMode MmMapLockedPages may bugcheck
+     * on exhaustion. Use the non-bugchecking form when the kernel has it. */
+    if (!map) return STATUS_NOT_SUPPORTED;
+    __try {
+        MmProbeAndLockPages(pages, mode, operation);
+        if (pages->MdlFlags & MDL_PAGES_LOCKED)
+            *va = map(pages, KernelMode, MmCached, NULL, FALSE, NormalPagePriority);
+        else
+            return STATUS_INVALID_USER_BUFFER;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return GetExceptionCode();
+    }
+    return *va ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
+#endif
+
 NTSTATUS WkAvsMap(PVOID address, ULONG length, KPROCESSOR_MODE mode, LOCK_OPERATION operation,
                   PMDL *mdl, PVOID *mapped, PVOID *result)
 {
 #ifndef WK_AVS_EARLY_NT
     PMDL pages;
-    PVOID va;
+    PVOID va = NULL;
+#if defined(WK_AVS_NATIVE) || defined(WK_AVS_NATIVE_TEST)
+    NTSTATUS status;
 #endif
+#endif
+    *mdl = NULL;
+    *mapped = NULL;
+    *result = NULL;
     if (!address || (ULONG_PTR)address > ~(ULONG_PTR)0 - length) return STATUS_INVALID_USER_BUFFER;
-    *result = address;
-    if (mode == KernelMode) return STATUS_SUCCESS;
+    if (mode == KernelMode) {
+        *result = address;
+        return STATUS_SUCCESS;
+    }
 #ifdef WK_AVS_EARLY_NT
     return STATUS_INVALID_USER_BUFFER;
 #else
     if (KeGetCurrentIrql() > APC_LEVEL) return STATUS_INVALID_DEVICE_STATE;
-#ifndef WK_AVS_TEST
+#if !defined(WK_AVS_TEST) && !defined(WK_AVS_NATIVE)
     if ((ULONG_PTR)address >= 0x7fff0000UL || length > 0x7fff0000UL - (ULONG_PTR)address)
         return STATUS_INVALID_USER_BUFFER;
 #endif
     pages = IoAllocateMdl(address, length, FALSE, FALSE, NULL);
     if (!pages) return STATUS_INSUFFICIENT_RESOURCES;
+#if defined(WK_AVS_NATIVE) || defined(WK_AVS_NATIVE_TEST)
+#ifdef WK_AVS_NATIVE_TEST
+    status = WkAvsTestNativeMap(pages, mode, operation, &va);
+#else
+    status = nativeMap(pages, mode, operation, &va);
+#endif
+    if (!NT_SUCCESS(status)) {
+        WkAvsUnmap(pages, va);
+        return status;
+    }
+#else
     AvsProbePages(pages, mode, operation);
     if (!(pages->MdlFlags & MDL_PAGES_LOCKED)) {
         IoFreeMdl(pages);
@@ -50,6 +93,7 @@ NTSTATUS WkAvsMap(PVOID address, ULONG length, KPROCESSOR_MODE mode, LOCK_OPERAT
         WkAvsUnmap(pages, NULL);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+#endif
     *mdl = pages;
     *mapped = va;
     /* Early NT maps the page base. Later kernels can include ByteOffset. */
@@ -86,6 +130,10 @@ NTSTATUS WkAvsCapture(AVS_REQUEST *request)
         if (code == IOCTL_KS_PROPERTY && input >= sizeof(KSPROPERTY)) {
             PKSPROPERTY property = request->Input;
             readOnly = (property->Flags & KSPROPERTY_TYPE_SET) != 0;
+        } else if (code == IOCTL_KS_ENABLE_EVENT && input >= sizeof(KSIDENTIFIER)) {
+            PKSIDENTIFIER event = request->Input;
+            ULONG op = event->Flags & ~KSEVENT_TYPE_TOPOLOGY;
+            readOnly = op != KSEVENT_TYPE_SETSUPPORT && op != KSEVENT_TYPE_BASICSUPPORT;
         }
         request->Output = WkAvsAlloc(output);
         if (!request->Output) return STATUS_INSUFFICIENT_RESOURCES;
@@ -140,7 +188,7 @@ static NTSTATUS finish(AVS_REQUEST *request, NTSTATUS status)
     BOOLEAN streaming = request->StreamCompleting, creating, controlling;
     disarmCancel(request);
     if (request->Finish) status = request->Finish(request, status);
-    if (status != STATUS_PENDING) outer->IoStatus.Information = request->Inner->IoStatus.Information;
+    if (outer && status != STATUS_PENDING) outer->IoStatus.Information = request->Inner->IoStatus.Information;
     creating = request->CreateRundown;
     controlling = request->ControlRundown;
     WkAvsFreeRequest(request);
@@ -151,10 +199,12 @@ static NTSTATUS finish(AVS_REQUEST *request, NTSTATUS status)
         if (!--device->Controls) KeSetEvent(&device->ControlIdle, IO_NO_INCREMENT, FALSE);
         WkAvsUnlock(&device->Control);
     }
-    if (status != STATUS_PENDING) WkAvsComplete(outer, status);
-    if (streaming) WkAvsStreamReturned(object);
+    if (streaming) {
+        if (outer && status != STATUS_PENDING) WkAvsComplete(outer, status);
+        WkAvsStreamReturned(object);
+    }
     WkAvsDereference(object);
-    return status;
+    return streaming || !outer || status == STATUS_PENDING ? status : WkAvsComplete(outer, status);
 }
 
 static VOID NTAPI finishWork(PVOID context)
@@ -189,24 +239,41 @@ static NTSTATUS NTAPI innerDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
-VOID WkAvsBindRequest(AVS_REQUEST *request, AVS_OBJECT *object, PIRP irp, AVS_FINISH done)
+static VOID bindRequest(AVS_REQUEST *request, AVS_OBJECT *object, AVS_FINISH done)
 {
     PIRP inner = request->Inner;
     PIO_STACK_LOCATION next = IoGetNextIrpStackLocation(inner);
-    *next = *IoGetCurrentIrpStackLocation(irp);
     next->Control = 0;
     IoSetCompletionRoutine(inner, innerDone, request, TRUE, TRUE, TRUE);
     IoSetNextIrpStackLocation(inner);
-    inner->RequestorMode = irp->RequestorMode;
-    inner->Tail.Overlay.Thread = irp->Tail.Overlay.Thread;
     inner->Tail.Overlay.OriginalFileObject = next->FileObject;
     inner->IoStatus.Status = STATUS_SUCCESS;
     request->Object = object;
-    request->Outer = irp;
     request->File = next->FileObject;
     request->Finish = done;
     ExInitializeWorkItem(&request->Work, finishWork, request);
     WkAvsReference(object);
+}
+
+VOID WkAvsBindRequest(AVS_REQUEST *request, AVS_OBJECT *object, PIRP irp, AVS_FINISH done)
+{
+    PIRP inner = request->Inner;
+    *IoGetNextIrpStackLocation(inner) = *IoGetCurrentIrpStackLocation(irp);
+    inner->RequestorMode = irp->RequestorMode;
+    inner->Tail.Overlay.Thread = irp->Tail.Overlay.Thread;
+    request->Outer = irp;
+    bindRequest(request, object, done);
+}
+
+VOID WkAvsBindInternalClose(AVS_REQUEST *request, AVS_OBJECT *object, AVS_FINISH done)
+{
+    PIRP inner = request->Inner;
+    PIO_STACK_LOCATION next = IoGetNextIrpStackLocation(inner);
+    next->MajorFunction = IRP_MJ_CLOSE;
+    next->FileObject = object->File;
+    next->DeviceObject = object->Device->Public.Device.FunctionalDeviceObject;
+    inner->RequestorMode = KernelMode;
+    bindRequest(request, object, done);
 }
 
 AVS_REQUEST *WkAvsNewRequest(AVS_OBJECT *object, PIRP irp, AVS_FINISH done)
@@ -235,7 +302,7 @@ NTSTATUS WkAvsReturnRequest(AVS_REQUEST *request, NTSTATUS status)
     KeAcquireSpinLock(&request->Lock, &old);
     asynchronous = status == STATUS_PENDING || request->CancelRunning;
     if (asynchronous) {
-        IoMarkIrpPending(request->Outer);
+        if (request->Outer) IoMarkIrpPending(request->Outer);
         if (status != STATUS_PENDING && !request->Completed) {
             request->Inner->IoStatus.Status = status;
             request->Completed = TRUE;

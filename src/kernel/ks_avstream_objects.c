@@ -30,6 +30,9 @@ static NTSTATUS NTAPI dispatchPass(PDEVICE_OBJECT fdo, PIRP irp);
 static VOID cleanFile(AVS_OBJECT *object);
 static BOOLEAN startPowerThread(AVS_OBJECT *device);
 static VOID stopPowerThread(AVS_OBJECT *device);
+static VOID cleanDevice(AVS_OBJECT *device);
+static NTSTATUS finishClose(AVS_REQUEST *request, NTSTATUS status);
+static NTSTATUS invokeClose(AVS_REQUEST *request);
 static VOID NTAPI deferredClose(PVOID context);
 static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo);
 
@@ -150,6 +153,7 @@ static VOID NTAPI freeObject(PVOID context)
     WkAvsDrainBag(object);
     if (object->Peer) ObDereferenceObject(object->Peer);
     WkAvsFree(object->Connect);
+    WkAvsFree(object->PinDescriptorStorage);
     WkAvsFreeRequest(object->CloseReserve);
     if (object->Type == AvsPin) WkAvsFree(object->Public.Pin.ConnectionFormat);
     if (object->Type == AvsAllocator) WkAvsCloseAllocator(object);
@@ -195,6 +199,7 @@ static AVS_OBJECT *newObject(AVS_TYPE type, AVS_OBJECT *parent)
     KeInitializeMutex(&object->Control, 0);
     KeInitializeMutex(&object->Processing, 0);
     if (type == AvsDevice) {
+        InitializeListHead(&object->FilterInstances);
         KeInitializeMutex(&object->BagLock, 0);
         KeInitializeMutex(&object->Transition, 0);
         KeInitializeSpinLock(&object->PowerLock);
@@ -212,6 +217,8 @@ static AVS_OBJECT *newObject(AVS_TYPE type, AVS_OBJECT *parent)
     WkAvsInitStreaming(object);
     WkAvsInitClock(object);
     InitializeListHead(&object->AllocatorFrames);
+    KeInitializeEvent(&object->Unlinked, NotificationEvent, FALSE);
+    KeInitializeEvent(&object->EventsIdle, NotificationEvent, TRUE);
     if (parent) WkAvsReference(parent);
     switch (type) {
     case AvsDevice: object->Public.Device.Bag = object; break;
@@ -226,6 +233,8 @@ static AVS_OBJECT *newObject(AVS_TYPE type, AVS_OBJECT *parent)
 static VOID linkChild(AVS_OBJECT *object)
 {
     InsertTailList(&object->Parent->Children, &object->Link);
+    if (object->Type == AvsFilter)
+        InsertTailList(&object->Device->FilterInstances, &object->FilterLink);
     object->Linked = TRUE;
 }
 
@@ -244,7 +253,12 @@ static VOID unlinkChild(AVS_OBJECT *object)
         AVS_OBJECT *parent = object->Parent;
         RemoveEntryList(&object->Link);
         object->Linked = FALSE;
+        if (object->Type == AvsFilter) {
+            RemoveEntryList(&object->FilterLink);
+            if (!parent->Linked && IsListEmpty(&parent->Children)) WkAvsDrainBag(parent);
+        }
         WkAvsScheduleClose(parent);
+        KeSetEvent(&object->Unlinked, IO_NO_INCREMENT, FALSE);
     }
 }
 
@@ -425,25 +439,28 @@ NTSTATUS NTAPI KsFilterCreatePinFactory(PKSFILTER filter, const KSPIN_DESCRIPTOR
 {
     AVS_OBJECT *object = WkAvsObject(filter);
     KSFILTER_DESCRIPTOR *d;
-    ULONG oldBytes;
+    ULONG oldBytes, stride;
+    KSPIN_DESCRIPTOR_EX initial;
     PVOID copy;
     NTSTATUS status;
     if (!object || object->Type != AvsFilter || !pin || !id) return STATUS_INVALID_PARAMETER;
     WkAvsLock(&object->Control);
-    status = _KsEdit(filter->Bag, (PVOID *)&filter->Descriptor, sizeof(*d), sizeof(*d), AVS_TAG);
+    stride = filter->Descriptor->PinDescriptorSize;
+    if (stride < sizeof(*pin) || (stride & 3)) status = STATUS_INVALID_PARAMETER;
+    else if (filter->Descriptor->PinDescriptorsCount >= AVS_MAX_BUFFER / stride)
+        status = STATUS_INTEGER_OVERFLOW;
+    else status = _KsEdit(filter->Bag, (PVOID *)&filter->Descriptor, sizeof(*d), sizeof(*d), AVS_TAG);
     if (NT_SUCCESS(status)) {
         d = (KSFILTER_DESCRIPTOR *)filter->Descriptor;
-        if (!d->PinDescriptorSize) d->PinDescriptorSize = sizeof(*pin);
-        if (d->PinDescriptorsCount >= AVS_MAX_BUFFER / d->PinDescriptorSize) status = STATUS_INTEGER_OVERFLOW;
-        else {
-            oldBytes = d->PinDescriptorsCount * d->PinDescriptorSize;
-            copy = (PVOID)d->PinDescriptors;
-            status = _KsEdit(filter->Bag, &copy, oldBytes + d->PinDescriptorSize, oldBytes, AVS_TAG);
-            if (NT_SUCCESS(status)) {
-                RtlCopyMemory((PUCHAR)copy + oldBytes, pin, sizeof(*pin));
-                d->PinDescriptors = copy;
-                *id = d->PinDescriptorsCount++;
-            }
+        oldBytes = d->PinDescriptorsCount * stride;
+        copy = (PVOID)d->PinDescriptors;
+        initial = *pin; /* The source can be in the array that _KsEdit replaces. */
+        status = _KsEdit(filter->Bag, &copy, oldBytes + stride, oldBytes, AVS_TAG);
+        if (NT_SUCCESS(status)) {
+            /* The API supplies a base descriptor. _KsEdit zeroes any new tail. */
+            RtlCopyMemory((PUCHAR)copy + oldBytes, &initial, sizeof(initial));
+            d->PinDescriptors = copy;
+            *id = d->PinDescriptorsCount++;
         }
     }
     WkAvsUnlock(&object->Control);
@@ -837,7 +854,7 @@ static AVS_OBJECT *nextRundown(AVS_OBJECT *parent)
     return NULL;
 }
 
-typedef enum { AvsCancel, AvsDrain, AvsClean, AvsPause, AvsResume } AVS_RUNDOWN;
+typedef enum { AvsCancel, AvsDrain, AvsPause, AvsResume } AVS_RUNDOWN;
 
 static VOID powerPin(AVS_OBJECT *object, BOOLEAN wake)
 {
@@ -860,21 +877,35 @@ static VOID powerPin(AVS_OBJECT *object, BOOLEAN wake)
 static VOID rundown(AVS_OBJECT *device, AVS_RUNDOWN action)
 {
     AVS_OBJECT *object;
+    PLIST_ENTRY link;
     WkAvsLock(&device->Control);
-    resetWalk(device);
+    for (link = device->FilterInstances.Flink; link != &device->FilterInstances; link = link->Flink) {
+        object = CONTAINING_RECORD(link, AVS_OBJECT, FilterLink);
+        object->RundownSeen = FALSE;
+        resetWalk(object);
+    }
     for (;;) {
-        object = nextRundown(device);
+        object = NULL;
+        for (link = device->FilterInstances.Flink; link != &device->FilterInstances; link = link->Flink) {
+            AVS_OBJECT *filter = CONTAINING_RECORD(link, AVS_OBJECT, FilterLink);
+            object = nextRundown(filter);
+            if (!object && !filter->RundownSeen) object = filter;
+            if (object) break;
+        }
         if (!object) break;
         object->RundownSeen = TRUE;
         WkAvsReference(object);
         WkAvsUnlock(&device->Control);
         if (action == AvsCancel) WkAvsCancelRequests(object);
         else if (action == AvsDrain) KeWaitForSingleObject(&object->Idle, Executive, KernelMode, FALSE, NULL);
-        else if (action == AvsClean) cleanFile(object);
         else if (object->Type == AvsPin) {
-            WkAvsLock(&object->Filter->Control);
-            powerPin(object, (BOOLEAN)(action == AvsResume));
-            WkAvsUnlock(&object->Filter->Control);
+            WkAvsLock(&device->Control);
+            if (!device->Removing && !device->Surprise) {
+                WkAvsLock(&object->Filter->Control);
+                powerPin(object, (BOOLEAN)(action == AvsResume));
+                WkAvsUnlock(&object->Filter->Control);
+            }
+            WkAvsUnlock(&device->Control);
         }
         WkAvsDereference(object);
         WkAvsLock(&device->Control);
@@ -905,7 +936,7 @@ static NTSTATUS finishStart(AVS_REQUEST *request, NTSTATUS status)
     AVS_OBJECT *device = request->Object, *factory, *next;
     PKSDEVICE ks = &device->Public.Device;
     WkAvsLock(&device->Control);
-    if (device->Removing) status = STATUS_DELETE_PENDING;
+    if (device->Removing || device->Surprise) status = STATUS_DELETE_PENDING;
     for (factory = KsGetFirstChild(device); NT_SUCCESS(status) && factory; factory = KsGetNextSibling(factory))
         status = setFactory(factory, TRUE);
     ks->Started = NT_SUCCESS(status);
@@ -928,6 +959,29 @@ static NTSTATUS finishStart(AVS_REQUEST *request, NTSTATUS status)
     return status;
 }
 
+/* Roll back a query even when the lower driver rejects the matching cancel.
+ * The lower failure is still the status returned to PnP. */
+static VOID cancelQuery(AVS_OBJECT *device, PIRP irp, BOOLEAN stop)
+{
+    PKSDEVICE ks = &device->Public.Device;
+    const KSDEVICE_DISPATCH *d = ks->Descriptor->Dispatch;
+    PFNKSDEVICEIRPVOID cancel = d ? (stop ? d->CancelStop : d->CancelRemove) : NULL;
+    WkAvsLock(&device->Control);
+    if (cancel) {
+        PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+        UCHAR minor = stack->MinorFunction;
+        /* A rejected query has no separate cancel IRP from PnP. */
+        stack->MinorFunction = stop ? IRP_MN_CANCEL_STOP_DEVICE : IRP_MN_CANCEL_REMOVE_DEVICE;
+        cancel(ks, irp);
+        stack->MinorFunction = minor;
+    }
+    if (stop) device->QueryStop = FALSE;
+    else device->QueryRemove = FALSE;
+    updateProcessing(device);
+    if (WkAvsDeviceReady(device)) resumePins(device);
+    WkAvsUnlock(&device->Control);
+}
+
 static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
 {
     AVS_OBJECT *device = referenceDevice(fdo);
@@ -939,62 +993,78 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
     if (!device) return WkAvsComplete(irp, STATUS_DELETE_PENDING);
     ks = &device->Public.Device;
     d = ks->Descriptor->Dispatch;
+    if (minor == IRP_MN_REMOVE_DEVICE || minor == IRP_MN_SURPRISE_REMOVAL) {
+        WkAvsLock(&device->Control);
+        if (device->Removing || (device->Surprise && minor == IRP_MN_SURPRISE_REMOVAL)) {
+            WkAvsUnlock(&device->Control);
+            WkAvsDereference(device);
+            return WkAvsComplete(irp, STATUS_DELETE_PENDING);
+        }
+        if (minor == IRP_MN_REMOVE_DEVICE) device->Removing = TRUE;
+        else device->Surprise = TRUE;
+        updateProcessing(device);
+        WkAvsUnlock(&device->Control);
+    }
     if (minor == IRP_MN_REMOVE_DEVICE) {
         stopPowerThread(device);
         KeWaitForSingleObject(&device->PowerIdle, Executive, KernelMode, FALSE, NULL);
     }
     WkAvsLock(&device->Transition);
     KeWaitForSingleObject(&device->StartIdle, Executive, KernelMode, FALSE, NULL);
-    if (device->Removing || (device->Surprise && minor != IRP_MN_REMOVE_DEVICE)) {
+    if ((device->Removing && minor != IRP_MN_REMOVE_DEVICE) ||
+        (device->Surprise && minor != IRP_MN_SURPRISE_REMOVAL && minor != IRP_MN_REMOVE_DEVICE)) {
         status = STATUS_DELETE_PENDING;
         goto complete;
     }
     switch (minor) {
     case IRP_MN_START_DEVICE:
     {
-        AVS_REQUEST *request;
+        AVS_REQUEST *request = NULL;
         status = lowerSync(ks->NextDeviceObject, irp, FALSE);
         if (!NT_SUCCESS(status)) break;
-        request = WkAvsNewRequest(device, irp, finishStart);
-        if (!request) { status = STATUS_INSUFFICIENT_RESOURCES; break; }
         WkAvsLock(&device->Control);
-        device->Starting = TRUE;
-        KeResetEvent(&device->StartIdle);
+        if (device->Removing || device->Surprise) status = STATUS_DELETE_PENDING;
+        else if (device->Starting) status = STATUS_DEVICE_BUSY;
+        else {
+            request = WkAvsNewRequest(device, irp, finishStart);
+            if (!request) status = STATUS_INSUFFICIENT_RESOURCES;
+            else {
+                device->Starting = TRUE;
+                KeResetEvent(&device->StartIdle);
+                if (d && d->Start) status = d->Start(ks, request->Inner,
+                    stack->Parameters.StartDevice.AllocatedResourcesTranslated,
+                    stack->Parameters.StartDevice.AllocatedResources);
+            }
+        }
         WkAvsUnlock(&device->Control);
-        status = d && d->Start ? d->Start(ks, request->Inner,
-                 stack->Parameters.StartDevice.AllocatedResourcesTranslated,
-                 stack->Parameters.StartDevice.AllocatedResources) : STATUS_SUCCESS;
+        if (!request) break;
         WkAvsUnlock(&device->Transition);
         WkAvsDereference(device);
         return WkAvsReturnRequest(request, status);
     }
     case IRP_MN_QUERY_STOP_DEVICE:
     case IRP_MN_QUERY_REMOVE_DEVICE:
+        WkAvsLock(&device->Control);
         if (minor == IRP_MN_QUERY_STOP_DEVICE && d && d->QueryStop) status = d->QueryStop(ks, irp);
         if (minor == IRP_MN_QUERY_REMOVE_DEVICE && d && d->QueryRemove) status = d->QueryRemove(ks, irp);
         if (status == STATUS_PENDING) status = STATUS_INVALID_DEVICE_STATE;
-        if (!NT_SUCCESS(status)) break;
-        WkAvsLock(&device->Control);
+        if (!NT_SUCCESS(status)) {
+            WkAvsUnlock(&device->Control);
+            break;
+        }
         if (minor == IRP_MN_QUERY_STOP_DEVICE) device->QueryStop = TRUE;
         else device->QueryRemove = TRUE;
         updateProcessing(device);
         WkAvsUnlock(&device->Control);
         irp->IoStatus.Status = STATUS_SUCCESS;
         status = lowerSync(ks->NextDeviceObject, irp, FALSE);
+        if (!NT_SUCCESS(status)) cancelQuery(device, irp, (BOOLEAN)(minor == IRP_MN_QUERY_STOP_DEVICE));
         break;
     case IRP_MN_CANCEL_STOP_DEVICE:
     case IRP_MN_CANCEL_REMOVE_DEVICE:
         irp->IoStatus.Status = STATUS_SUCCESS;
         status = lowerSync(ks->NextDeviceObject, irp, FALSE);
-        if (!NT_SUCCESS(status)) break;
-        if (minor == IRP_MN_CANCEL_STOP_DEVICE && d && d->CancelStop) d->CancelStop(ks, irp);
-        if (minor == IRP_MN_CANCEL_REMOVE_DEVICE && d && d->CancelRemove) d->CancelRemove(ks, irp);
-        WkAvsLock(&device->Control);
-        if (minor == IRP_MN_CANCEL_STOP_DEVICE) device->QueryStop = FALSE;
-        else device->QueryRemove = FALSE;
-        updateProcessing(device);
-        if (WkAvsDeviceReady(device)) resumePins(device);
-        WkAvsUnlock(&device->Control);
+        cancelQuery(device, irp, (BOOLEAN)(minor == IRP_MN_CANCEL_STOP_DEVICE));
         break;
     case IRP_MN_STOP_DEVICE:
     case IRP_MN_SURPRISE_REMOVAL:
@@ -1002,8 +1072,6 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
     {
         AVS_OBJECT *factory, *next;
         WkAvsLock(&device->Control);
-        device->Removing = minor == IRP_MN_REMOVE_DEVICE;
-        if (minor == IRP_MN_SURPRISE_REMOVAL) device->Surprise = TRUE;
         stopFactories(device);
         updateProcessing(device);
         WkAvsUnlock(&device->Control);
@@ -1012,7 +1080,21 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
         if (d) {
             if (minor == IRP_MN_STOP_DEVICE && d->Stop) d->Stop(ks, irp);
             if (minor == IRP_MN_SURPRISE_REMOVAL && d->SurpriseRemoval) d->SurpriseRemoval(ks, irp);
-            if (minor == IRP_MN_REMOVE_DEVICE && d->Remove) d->Remove(ks, irp);
+        }
+        if (minor != IRP_MN_STOP_DEVICE) cleanDevice(device);
+        rundown(device, AvsDrain);
+        WkAvsLock(&device->Control);
+        for (factory = KsGetFirstChild(device); factory; factory = next) {
+            next = KsGetNextSibling(factory);
+            if (minor == IRP_MN_REMOVE_DEVICE) WkAvsDrainBag(factory);
+            if (minor == IRP_MN_REMOVE_DEVICE || (minor == IRP_MN_STOP_DEVICE &&
+                (factory->CreateItem.Flags & KSCREATE_ITEM_FREEONSTOP) && IsListEmpty(&factory->Children)))
+                removeFactory(factory);
+        }
+        WkAvsUnlock(&device->Control);
+        if (minor == IRP_MN_REMOVE_DEVICE) {
+            if (d && d->Remove) d->Remove(ks, irp);
+            WkAvsDrainBag(device);
         }
         if (minor != IRP_MN_STOP_DEVICE) {
             KIRQL old;
@@ -1021,19 +1103,9 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
             KeReleaseSpinLock(&device->PowerLock, old);
             KeWaitForSingleObject(&device->PassIdle, Executive, KernelMode, FALSE, NULL);
         }
-        if (minor != IRP_MN_STOP_DEVICE) rundown(device, AvsClean);
-        rundown(device, AvsDrain);
-        WkAvsLock(&device->Control);
-        for (factory = KsGetFirstChild(device); factory; factory = next) {
-            next = KsGetNextSibling(factory);
-            if (device->Removing || (minor == IRP_MN_STOP_DEVICE &&
-                (factory->CreateItem.Flags & KSCREATE_ITEM_FREEONSTOP) && IsListEmpty(&factory->Children)))
-                removeFactory(factory);
-        }
-        WkAvsUnlock(&device->Control);
         irp->IoStatus.Status = STATUS_SUCCESS;
         status = lowerSync(ks->NextDeviceObject, irp, FALSE);
-        if (device->Removing) {
+        if (minor == IRP_MN_REMOVE_DEVICE) {
             AVS_FDO *ext = fdo->DeviceExtension;
             KIRQL old;
             KeAcquireSpinLock(&ext->Lock, &old);
@@ -1060,19 +1132,23 @@ complete:
 
 /* Device power-down is top first. A lower driver must finish D0 before the
  * minidriver can submit URBs again. See the WDM IRP_MN_SET_POWER contract. */
-static VOID notifyPower(AVS_OBJECT *device, PIRP irp, DEVICE_POWER_STATE next, DEVICE_POWER_STATE previous)
+static BOOLEAN notifyPower(AVS_OBJECT *device, PIRP irp, DEVICE_POWER_STATE next, DEVICE_POWER_STATE previous)
 {
     PKSDEVICE ks = &device->Public.Device;
     const KSDEVICE_DISPATCH *d = ks->Descriptor->Dispatch;
     AVS_OBJECT *factory;
-    if (!ks->Started) return;
-    if (d && d->SetPower) d->SetPower(ks, irp, next, previous);
     WkAvsLock(&device->Control);
+    if (!ks->Started || device->Removing || device->Surprise) {
+        WkAvsUnlock(&device->Control);
+        return FALSE;
+    }
+    if (d && d->SetPower) d->SetPower(ks, irp, next, previous);
     for (factory = KsGetFirstChild(device); factory; factory = KsGetNextSibling(factory)) {
         PFNKSFILTERFACTORYPOWER callback = next == PowerDeviceD0 ? factory->Wake : factory->Sleep;
         if (callback) callback(&factory->Public.Factory, next);
     }
     WkAvsUnlock(&device->Control);
+    return TRUE;
 }
 
 static NTSTATUS devicePower(AVS_OBJECT *device, PIRP irp)
@@ -1091,13 +1167,12 @@ static NTSTATUS devicePower(AVS_OBJECT *device, PIRP irp)
     status = lowerSync(ks->NextDeviceObject, irp, TRUE);
     if (NT_SUCCESS(status)) {
         ks->DevicePowerState = next;
-        if (next == PowerDeviceD0 && next != previous) {
-            notifyPower(device, irp, next, previous);
+        if (next == PowerDeviceD0 && next != previous && notifyPower(device, irp, next, previous)) {
             rundown(device, AvsResume);
             setQuiescing(device, FALSE);
         }
-    } else if (next != previous && previous == PowerDeviceD0) {
-        notifyPower(device, irp, previous, next);
+    } else if (next != previous && previous == PowerDeviceD0 &&
+               notifyPower(device, irp, previous, next)) {
         rundown(device, AvsResume);
         setQuiescing(device, FALSE);
     }
@@ -1112,42 +1187,58 @@ static NTSTATUS powerJob(AVS_OBJECT *device, PIRP irp)
     NTSTATUS status = STATUS_SUCCESS;
     SYSTEM_POWER_STATE system;
     BOOLEAN isDevice = s->Parameters.Power.Type == DevicePowerState;
-    if (device->Removing || device->Surprise) return STATUS_DELETE_PENDING;
+#if defined(WK_AVS_VMM) || defined(WK_HOST) || defined(WK_AVS_TEST)
+    PIRP child = NULL;
+#endif
+    WkAvsLock(&device->Control);
+    if (device->Removing || device->Surprise) status = STATUS_DELETE_PENDING;
+    WkAvsUnlock(&device->Control);
+    if (!NT_SUCCESS(status)) return status;
     if (s->MinorFunction == IRP_MN_SET_POWER && isDevice) return devicePower(device, irp);
     if (s->MinorFunction == IRP_MN_QUERY_POWER && d && d->QueryPower) {
+        WkAvsLock(&device->Control);
         status = d->QueryPower(ks, irp, isDevice ? s->Parameters.Power.State.DeviceState : ks->DevicePowerState,
             ks->DevicePowerState, isDevice ? PowerSystemUnspecified : s->Parameters.Power.State.SystemState,
             isDevice ? PowerSystemUnspecified : ks->SystemPowerState, s->Parameters.Power.ShutdownType);
+        WkAvsUnlock(&device->Control);
         if (status == STATUS_PENDING) return STATUS_INVALID_DEVICE_STATE;
         if (!NT_SUCCESS(status)) return status;
     }
     if (s->MinorFunction == IRP_MN_SET_POWER || s->MinorFunction == IRP_MN_QUERY_POWER)
         irp->IoStatus.Status = STATUS_SUCCESS;
-    status = lowerSync(ks->NextDeviceObject, irp, TRUE);
-    if (!NT_SUCCESS(status) || s->MinorFunction != IRP_MN_SET_POWER) return status;
+    if (s->MinorFunction != IRP_MN_SET_POWER) return lowerSync(ks->NextDeviceObject, irp, TRUE);
     system = s->Parameters.Power.State.SystemState;
 #if defined(WK_AVS_VMM) || defined(WK_HOST) || defined(WK_AVS_TEST)
-    /* Hosted PnP delivers system power to this stack. This FDO is the
-     * policy owner and requests D0 or D3 from its assigned lower device.
-     * Allocate a separate IRP so system parameters are never overwritten. */
-    if (ks->Started && system != ks->SystemPowerState) {
-        PDEVICE_OBJECT lower = ks->NextDeviceObject;
-        PIRP child = IoAllocateIrp((CCHAR)(lower->StackSize + 1), FALSE);
-        PIO_STACK_LOCATION power;
-        if (!child) return STATUS_INSUFFICIENT_RESOURCES;
-        IoSetNextIrpStackLocation(child);
-        power = IoGetCurrentIrpStackLocation(child);
-        power->MajorFunction = IRP_MJ_POWER;
-        power->MinorFunction = IRP_MN_SET_POWER;
-        power->Parameters.Power.Type = DevicePowerState;
-        power->Parameters.Power.State.DeviceState = system == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
-        power->Parameters.Power.ShutdownType = s->Parameters.Power.ShutdownType;
-        status = devicePower(device, child);
+    {
+        DEVICE_POWER_STATE target = system == PowerSystemWorking ? PowerDeviceD0 : PowerDeviceD3;
+        if (ks->Started && ks->DevicePowerState != target) {
+            PIO_STACK_LOCATION power;
+            /* Reserve the device IRP before forwarding system power so an
+             * allocation failure leaves both stacks in their current state. */
+            child = IoAllocateIrp((CCHAR)(ks->NextDeviceObject->StackSize + 1), FALSE);
+            if (!child) return STATUS_INSUFFICIENT_RESOURCES;
+            IoSetNextIrpStackLocation(child);
+            power = IoGetCurrentIrpStackLocation(child);
+            power->MajorFunction = IRP_MJ_POWER;
+            power->MinorFunction = IRP_MN_SET_POWER;
+            power->Parameters.Power.Type = DevicePowerState;
+            power->Parameters.Power.State.DeviceState = target;
+            power->Parameters.Power.ShutdownType = s->Parameters.Power.ShutdownType;
+        }
+    }
+#endif
+    status = lowerSync(ks->NextDeviceObject, irp, TRUE);
+#if defined(WK_AVS_VMM) || defined(WK_HOST) || defined(WK_AVS_TEST)
+    if (child) {
+        /* Device power follows successful lower system notification. Admission
+         * follows the actual D-state even if the device request fails. */
+        if (NT_SUCCESS(status)) devicePower(device, child);
         IoFreeIrp(child);
     }
 #endif
-    if (NT_SUCCESS(status)) ks->SystemPowerState = system;
-    return status;
+    if (!NT_SUCCESS(status)) return status;
+    ks->SystemPowerState = system;
+    return STATUS_SUCCESS;
 }
 
 /* VMM has one executive work-item thread. Power must be able to wait for
@@ -1281,10 +1372,35 @@ static BOOLEAN matchesFactory(AVS_OBJECT *factory, PUNICODE_STRING name)
     return RtlEqualUnicodeString(&prefix, &factory->Reference, TRUE);
 }
 
+/* The close IRP can race removal's internal close. Lock file-context
+ * publication so a dispatch can take a reference before either clears it. */
+static AVS_OBJECT *referenceFile(PDEVICE_OBJECT fdo, PIRP irp)
+{
+    AVS_FDO *ext = fdo->DeviceExtension;
+    AVS_OBJECT *object;
+    KIRQL old;
+    KeAcquireSpinLock(&ext->Lock, &old);
+    object = WkAvsFromFile(IoGetCurrentIrpStackLocation(irp)->FileObject);
+    if (object) WkAvsReference(object);
+    KeReleaseSpinLock(&ext->Lock, old);
+    return object;
+}
+
+static VOID setFileContext(AVS_OBJECT *object, PFILE_OBJECT file, BOOLEAN opened)
+{
+    AVS_FDO *ext = object->Device->Public.Device.FunctionalDeviceObject->DeviceExtension;
+    KIRQL old;
+    KeAcquireSpinLock(&ext->Lock, &old);
+    file->FsContext = opened ? object : NULL;
+    file->FsContext2 = opened ? (PVOID)&fileTag : NULL;
+    KeReleaseSpinLock(&ext->Lock, old);
+}
+
 static NTSTATUS finishRollback(AVS_REQUEST *request, NTSTATUS status)
 {
     AVS_OBJECT *object = request->Object;
     (void)status;
+    WkAvsDrainBag(object);
     WkAvsLock(&object->Device->Control);
     WkAvsLock(&object->Filter->Control);
     unlinkChild(object);
@@ -1319,8 +1435,7 @@ static NTSTATUS finishCreate(AVS_REQUEST *request, NTSTATUS status)
     if (NT_SUCCESS(status)) {
         WkAvsReference(object); /* file ownership */
         object->File = request->File;
-        request->File->FsContext = object;
-        request->File->FsContext2 = (PVOID)&fileTag;
+        setFileContext(object, request->File, TRUE);
     } else {
         if (object->Created && (object->Type == AvsPin || object->Type == AvsFilter)) {
             AVS_REQUEST *rollback = object->CloseReserve;
@@ -1334,7 +1449,10 @@ static NTSTATUS finishCreate(AVS_REQUEST *request, NTSTATUS status)
             ExInitializeWorkItem(&object->CloseWork, deferredClose, rollback);
             ExQueueWorkItem(&object->CloseWork, DelayedWorkQueue);
             status = STATUS_PENDING;
-        } else unlinkChild(object);
+        } else {
+            WkAvsDrainBag(object);
+            unlinkChild(object);
+        }
     }
     WkAvsUnlock(&object->Filter->Control);
     WkAvsUnlock(&d->Control);
@@ -1344,7 +1462,8 @@ static NTSTATUS finishCreate(AVS_REQUEST *request, NTSTATUS status)
 static NTSTATUS preparePin(AVS_OBJECT *object, PIRP irp)
 {
     AVS_OBJECT *filter = object->Filter;
-    ULONG count = filter->Public.Filter.Descriptor->PinDescriptorsCount, i;
+    const KSFILTER_DESCRIPTOR *descriptor = filter->Public.Filter.Descriptor;
+    ULONG count = descriptor->PinDescriptorsCount, i;
     KSPIN_DESCRIPTOR *pins;
     const KSPIN_DESCRIPTOR_EX *pin;
     PKSPIN live = &object->Public.Pin;
@@ -1364,8 +1483,10 @@ static NTSTATUS preparePin(AVS_OBJECT *object, PIRP irp)
     pin = WkAvsPinDescriptor(filter, live->Id);
     if (KsFilterGetChildPinCount(&filter->Public.Filter, live->Id) >= pin->InstancesPossible)
         return STATUS_INSUFFICIENT_RESOURCES;
-    object->PinDescriptor = *pin;
-    live->Descriptor = &object->PinDescriptor;
+    object->PinDescriptorStorage = WkAvsAlloc(descriptor->PinDescriptorSize);
+    if (!object->PinDescriptorStorage) return STATUS_INSUFFICIENT_RESOURCES;
+    RtlCopyMemory(object->PinDescriptorStorage, pin, descriptor->PinDescriptorSize);
+    live->Descriptor = object->PinDescriptorStorage;
     live->Communication = pin->PinDescriptor.Communication;
     live->DataFlow = pin->PinDescriptor.DataFlow;
     if (live->DataFlow != KSPIN_DATAFLOW_IN && live->DataFlow != KSPIN_DATAFLOW_OUT)
@@ -1388,6 +1509,14 @@ static NTSTATUS preparePin(AVS_OBJECT *object, PIRP irp)
     return WkAvsPrepareStreaming(object, irp->RequestorMode);
 }
 
+#ifdef WK_AVS_NATIVE
+/* SeAccessCheck's calling convention and parameters follow the 2000 DDK. */
+typedef BOOLEAN (NTAPI *AVS_ACCESS_CHECK)(PSECURITY_DESCRIPTOR, PSECURITY_SUBJECT_CONTEXT,
+    BOOLEAN, ACCESS_MASK, ACCESS_MASK, PPRIVILEGE_SET *, PGENERIC_MAPPING,
+    KPROCESSOR_MODE, PACCESS_MASK, PNTSTATUS);
+PVOID WkW120AvsAccessCheckRoutine(VOID);
+#endif
+
 static NTSTATUS accessFactory(AVS_OBJECT *factory, PIRP irp, PIO_STACK_LOCATION stack)
 {
 #if !defined(WK_AVS_VMM) && !defined(WK_AVS_TEST)
@@ -1395,6 +1524,9 @@ static NTSTATUS accessFactory(AVS_OBJECT *factory, PIRP irp, PIO_STACK_LOCATION 
     ACCESS_MASK granted;
     NTSTATUS status;
     GENERIC_MAPPING mapping = { FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS };
+#ifdef WK_AVS_NATIVE
+    AVS_ACCESS_CHECK checkAccess;
+#endif
 #endif
     if (!factory->CreateItem.SecurityDescriptor || irp->RequestorMode == KernelMode) return STATUS_SUCCESS;
 #if defined(WK_AVS_VMM) || defined(WK_AVS_TEST)
@@ -1405,7 +1537,14 @@ static NTSTATUS accessFactory(AVS_OBJECT *factory, PIRP irp, PIO_STACK_LOCATION 
     if (!stack->Parameters.Create.SecurityContext) return STATUS_ACCESS_DENIED;
     access = stack->Parameters.Create.SecurityContext->AccessState;
     if (!access) return STATUS_ACCESS_DENIED;
+#ifdef WK_AVS_NATIVE
+    /* The 98 family has no SeAccessCheck export. */
+    checkAccess = (AVS_ACCESS_CHECK)WkW120AvsAccessCheckRoutine();
+    if (!checkAccess) return STATUS_ACCESS_DENIED;
+    checkAccess(factory->CreateItem.SecurityDescriptor, &access->SubjectSecurityContext, FALSE,
+#else
     SeAccessCheck(factory->CreateItem.SecurityDescriptor, &access->SubjectSecurityContext, FALSE,
+#endif
                   access->RemainingDesiredAccess, access->PreviouslyGrantedAccess,
                   NULL, &mapping, irp->RequestorMode, &granted, &status);
     return status;
@@ -1507,23 +1646,70 @@ static VOID cleanFile(AVS_OBJECT *object)
     WkAvsCancelRequests(object);
 }
 
+/* Removing a factory unpublishes it while its filters can stay open.
+ * The device keeps track of those filters until their final close. */
+static AVS_OBJECT *firstFileLeaf(AVS_OBJECT *device)
+{
+    AVS_OBJECT *object, *next;
+    PLIST_ENTRY filters = &device->FilterInstances;
+    if (IsListEmpty(filters)) return NULL;
+    object = CONTAINING_RECORD(filters->Flink, AVS_OBJECT, FilterLink);
+    while ((next = KsGetFirstChild(object)) != NULL) object = next;
+    return object;
+}
+
+static VOID cleanDevice(AVS_OBJECT *device)
+{
+    for (;;) {
+        AVS_OBJECT *object;
+        AVS_REQUEST *close = NULL;
+        BOOLEAN opened = FALSE;
+        WkAvsLock(&device->Control);
+        object = firstFileLeaf(device);
+        if (object) {
+            WkAvsReference(object);
+            opened = object->File != NULL;
+        }
+        WkAvsUnlock(&device->Control);
+        if (!object) return;
+        if (opened) {
+            cleanFile(object);
+            KeWaitForSingleObject(&object->Idle, Executive, KernelMode, FALSE, NULL);
+            WkAvsLock(&object->Filter->Control);
+            if (object->File && object->CloseReserve) {
+                close = object->CloseReserve;
+                object->CloseReserve = NULL;
+                WkAvsBindInternalClose(close, object, finishClose);
+            }
+            WkAvsUnlock(&object->Filter->Control);
+            if (close) invokeClose(close);
+        }
+        /* A pending create rolls back. A close already claimed by the file
+         * owns the callbacks. Both signal this event when they unlink. */
+        KeWaitForSingleObject(&object->Unlinked, Executive, KernelMode, FALSE, NULL);
+        WkAvsDereference(object);
+    }
+}
+
 static NTSTATUS NTAPI dispatchCleanup(PDEVICE_OBJECT fdo, PIRP irp)
 {
-    AVS_OBJECT *object = WkAvsFromIrp(irp);
-    (void)fdo;
-    if (object) cleanFile(object);
+    AVS_OBJECT *object = referenceFile(fdo, irp);
+    if (object) {
+        cleanFile(object);
+        WkAvsDereference(object);
+    }
     return WkAvsComplete(irp, STATUS_SUCCESS);
 }
 
 static NTSTATUS finishClose(AVS_REQUEST *request, NTSTATUS status)
 {
     AVS_OBJECT *object = request->Object;
+    WkAvsDrainBag(object);
     WkAvsLock(&object->Device->Control);
     WkAvsLock(&object->Filter->Control);
-    unlinkChild(object);
+    setFileContext(object, request->File, FALSE);
     object->File = NULL;
-    request->File->FsContext2 = NULL;
-    request->File->FsContext = NULL;
+    unlinkChild(object);
     WkAvsUnlock(&object->Filter->Control);
     WkAvsUnlock(&object->Device->Control);
     WkAvsDereference(object); /* file ownership */
@@ -1534,6 +1720,11 @@ static NTSTATUS invokeClose(AVS_REQUEST *request)
 {
     AVS_OBJECT *object = request->Object;
     NTSTATUS status = STATUS_SUCCESS;
+    KIRQL old;
+    /* The last generator can signal rundown just before leaving EventLock. */
+    KeWaitForSingleObject(&object->EventsIdle, Executive, KernelMode, FALSE, NULL);
+    KeAcquireSpinLock(&object->EventLock, &old);
+    KeReleaseSpinLock(&object->EventLock, old);
     WkAvsLock(&object->Filter->Control);
     if (object->Type == AvsPin) {
         PKSPIN pin = &object->Public.Pin;
@@ -1556,40 +1747,52 @@ static VOID NTAPI deferredClose(PVOID context)
 
 static NTSTATUS NTAPI dispatchClose(PDEVICE_OBJECT fdo, PIRP irp)
 {
-    AVS_OBJECT *object = WkAvsFromIrp(irp);
+    AVS_OBJECT *object = referenceFile(fdo, irp);
     AVS_REQUEST *request;
-    (void)fdo;
     if (!object) return WkAvsComplete(irp, STATUS_SUCCESS);
     cleanFile(object);
     WkAvsLock(&object->Filter->Control);
     request = object->CloseReserve;
+    if (!request) {
+        WkAvsUnlock(&object->Filter->Control);
+        KeWaitForSingleObject(&object->Unlinked, Executive, KernelMode, FALSE, NULL);
+        WkAvsDereference(object);
+        return WkAvsComplete(irp, STATUS_SUCCESS);
+    }
     object->CloseReserve = NULL;
     WkAvsBindRequest(request, object, irp, finishClose);
     if (object->Active || !IsListEmpty(&object->Children)) {
         object->DelayedClose = request;
         IoMarkIrpPending(irp);
         WkAvsUnlock(&object->Filter->Control);
+        WkAvsDereference(object);
         return STATUS_PENDING;
     }
     WkAvsUnlock(&object->Filter->Control);
+    WkAvsDereference(object);
     return invokeClose(request);
 }
 
 static NTSTATUS NTAPI dispatchControl(PDEVICE_OBJECT fdo, PIRP irp)
 {
-    AVS_OBJECT *object = WkAvsFromIrp(irp);
+    AVS_OBJECT *object = referenceFile(fdo, irp);
     AVS_REQUEST *request;
     PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
     NTSTATUS status;
     ULONG code;
-    (void)fdo;
     if (!object) return WkAvsComplete(irp, STATUS_INVALID_DEVICE_REQUEST);
-    if (stack->MajorFunction != IRP_MJ_DEVICE_CONTROL)
+    if (stack->MajorFunction != IRP_MJ_DEVICE_CONTROL) {
+        WkAvsDereference(object);
         return WkAvsComplete(irp, STATUS_INVALID_DEVICE_REQUEST);
+    }
     code = stack->Parameters.DeviceIoControl.IoControlCode;
-    if (code == IOCTL_KS_READ_STREAM || code == IOCTL_KS_WRITE_STREAM)
-        return WkAvsStreamIo(object, irp, (BOOLEAN)(code == IOCTL_KS_WRITE_STREAM));
+    if (code == IOCTL_KS_READ_STREAM || code == IOCTL_KS_WRITE_STREAM) {
+        status = WkAvsStreamIo(object, irp, (BOOLEAN)(code == IOCTL_KS_WRITE_STREAM));
+        WkAvsDereference(object);
+        return status;
+    }
     request = WkAvsNewRequest(object, irp, WkAvsFinishControl);
+    WkAvsDereference(object);
     if (!request) return WkAvsComplete(irp, STATUS_INSUFFICIENT_RESOURCES);
     if (!WkAvsAdmit(request)) {
         request->Finish = NULL;
@@ -1597,14 +1800,7 @@ static NTSTATUS NTAPI dispatchControl(PDEVICE_OBJECT fdo, PIRP irp)
     }
     if (!WkAvsArmCancel(request)) return WkAvsReturnRequest(request, STATUS_CANCELLED);
     status = WkAvsCapture(request);
-    if (NT_SUCCESS(status)) {
-        AVS_OBJECT *processing = NULL;
-        if (object->Type == AvsPin && (code == IOCTL_KS_RESET_STATE ||
-            (code == IOCTL_KS_PROPERTY && WkAvsStateProperty(request))))
-            processing = WkAvsProcessingOwner(object);
-        if (processing) WkAvsLock(&processing->Processing);
+    if (NT_SUCCESS(status))
         status = request->Inner->Cancel ? STATUS_CANCELLED : WkAvsAutomation(request);
-        if (processing) WkAvsUnlock(&processing->Processing);
-    }
     return WkAvsReturnRequest(request, status);
 }

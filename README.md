@@ -163,7 +163,7 @@ This project is developed with substantial help from AI coding agents, under the
 
 ## Credits
 
-- **Yeo Kheng Meng** ([@yeokm1](https://github.com/yeokm1)): co-developer
+- **Yeo Kheng Meng** ([@yeokm1](https://github.com/yeokm1)): co-developer and initial concept
 - **Atakan Gesmeli** ([@ages2001](https://github.com/ages2001)): co-developer
 
 ## License

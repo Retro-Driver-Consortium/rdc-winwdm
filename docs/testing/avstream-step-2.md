@@ -45,6 +45,30 @@ completion timing, allocations, interface publication and worker dispatch.
   The fixture ended with no live pool items, IRPs, interfaces, references
   or MDLs.
 
+## Additional object and control checks
+
+- A connected pin returned both IKsControl interfaces. The fixture used them
+  to get a pin property, invoke a filter method and register two pin events.
+  Disabling one with its original event-data pointer left the other active.
+  A known event set reported support with an unused item ID, an unknown set
+  returned STATUS_NOT_FOUND, and a NULL GUID returned the supported set.
+  Basic support returned the enable flag. Oversized event input and entry
+  data returned STATUS_INVALID_BUFFER_SIZE.
+- Pin open and data-format change skipped a range with different GUIDs and
+  retried after STATUS_NO_MATCH. A terminal error stopped the search and an
+  unsuccessful change kept the previous format.
+- Dynamic pin factory creation rejected an undersized stride on an empty
+  table. An open pin retained the full descriptor after a table edit. A
+  dynamic entry stored the supplied base descriptor with a zero-filled tail
+  and preserved the existing entries' tails.
+- The fixture checked the device mutex during Start, PostStart, QueryStop,
+  QueryRemove, QueryPower, SetPower and factory sleep and wake callbacks.
+- Removal with open files cancelled an admitted control, waited for one-shot
+  event retirement and pin close, then closed the filter before the device
+  Remove callback and stack detach. The factory had already been unpublished.
+  A racing file close waited for that same close to finish. Separate cases
+  waited for a pending pin create to roll back and a pending start to finish.
+
 ## Target images and import checks
 
 `WDMHOST.SYS` and the Windows 95 library expose all 44 names assigned to step
@@ -88,6 +112,11 @@ inventory and 22 NE and LE image checks. `make nsis-check` passed for the
 installer variants. The staged `AUDIO/KS.SYS` matched the built image byte for
 byte. The text, shared lists and toolchain fallback checks passed.
 
+The additional object and control checks passed in the host fixture.
+The target build, make check, both import checks, the text check and the
+shared list check passed with those changes. The import checks covered 40
+built images and 22 package images.
+
 ## Limits of this reading
 
 The host tests exercised event handles using typed fake kernel objects.
@@ -98,4 +127,8 @@ still owed. DirectShow discovery was not read.
 Basic clock state is available through the clock file. Clock timing,
 framing and stream I/O require step 3. Attribute-bearing pin formats and
 buffered event notifications return an error on this path.
+Step 6 of design record 0050 must add native exception handling around
+MmProbeAndLockPages, MmMapLockedPages and KeReleaseSemaphore before the
+native WDM adapter accepts user-mode METHOD_NEITHER requests. The host
+fixture reads buffer-lock failure through the existing hosted path.
 No guest or hardware readings were run.

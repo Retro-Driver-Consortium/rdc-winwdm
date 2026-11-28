@@ -1,7 +1,7 @@
-/* WKW120.VXD's platform adapter: the WKW120_LOADER of the real services, in
- * wkw120vxd.asm's thunks, given to WkW120VxdRun at Device_Init. The library
- * and the detectors live under <Windows>\SYSTEM\WKW120\ (0041, section 6);
- * the Windows folder comes from the VMM's Get_Config_Directory.
+/* Platform adapter for WKW120.VXD and WKN51.VXD. It passes the services
+ * in wkw120vxd.asm to WkW120VxdRun at Device_Init. Each VxD loads its library
+ * and detectors from its own SYSTEM subfolder, WKW120 or WKN51, under
+ * the Windows folder returned by the VMM's Get_Config_Directory.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -15,6 +15,9 @@ void WK_CDECL WkW120HeapFree(void *address, unsigned long flags);
 long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file,
     unsigned long list, unsigned long flags);
 long WK_CDECL WkW120PeldrLoadModule(unsigned long *module, const char *file, unsigned long list);
+#ifndef WK_N51_VXD
+unsigned long WK_CDECL WkW120PeldrGetModuleHandle(const char *name);
+#endif
 long WK_CDECL WkW120PeldrFreeModule(unsigned long module, unsigned long list);
 void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name, unsigned long list);
 long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module,
@@ -38,6 +41,7 @@ long WK_CDECL WkW120RegFlushKey(unsigned long key);
 #define WKW120_PELDR_KEEP_INIT 4UL
 #define WKW120_PELDR_UNDEFINEDIMPORT (-9L)
 
+#ifndef WK_N51_VXD
 /* The kit's settings key and its values (0042, sections 4.1 and 4.5). */
 #define WKW120_HKEY_LOCAL_MACHINE 0x80000002UL   /* VMM.H */
 #define WKW120_KEY "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit"
@@ -50,8 +54,10 @@ long WK_CDECL WkW120RegFlushKey(unsigned long key);
 /* The mark to delete at Kernel32_Initialized, remembered when ReadOption
  * found it or wrote it (0042, section 4.5). */
 static int wkMarkDelete;
+static unsigned long wkUsbdTable;
+#endif
 
-/* The folder the library and the detectors live in, built once. */
+/* The active supplement's SYSTEM subfolder, built once. */
 static char wkFolder[256];
 static int wkFolderReady;
 
@@ -76,7 +82,11 @@ static const char *wkSystemFolder(void)
     if (p == wkFolder || p[-1] != '\\') *p++ = '\\';
     *p++ = 'S'; *p++ = 'Y'; *p++ = 'S'; *p++ = 'T'; *p++ = 'E'; *p++ = 'M';
     *p++ = '\\';
+#ifdef WK_N51_VXD
+    *p++ = 'W'; *p++ = 'K'; *p++ = 'N'; *p++ = '5'; *p++ = '1';
+#else
     *p++ = 'W'; *p++ = 'K'; *p++ = 'W'; *p++ = '1'; *p++ = '2'; *p++ = '0';
+#endif
     *p++ = '\\';
     *p = 0;
     wkFolderOk = 1;
@@ -109,7 +119,7 @@ static int wkDetectorPath(char *out, unsigned short number)
     return 1;
 }
 
-/* The library's file name, WKW120.SYS, after the folder. */
+/* Append the selected library's file name to the supplement folder. */
 static int wkLibraryPath(char *out, const char *file)
 {
     const char *folder = wkSystemFolder();
@@ -124,6 +134,82 @@ static int wkLibraryPath(char *out, const char *file)
     return 1;
 }
 
+#ifndef WK_N51_VXD
+/* The class library is owned by the system. Match the resident handle
+ * before borrowing an address from any separately mapped file (0041, 4.9). */
+static unsigned long wkLoadUsbd(unsigned long resident)
+{
+    static const char *const suffixes[] = {
+        "SYSTEM32\\DRIVERS\\USBD.SYS", "SYSTEM\\USBD.SYS"
+    };
+    char path[280];
+    const char *dir = WkW120ConfigDirectory();
+    unsigned long length = 0;
+    unsigned i;
+    if (!dir || !dir[0]) return 0;
+    while (dir[length]) ++length;
+    if (length >= sizeof(path) - 32) return 0;
+    for (i = 0; i < sizeof(suffixes) / sizeof(suffixes[0]); ++i) {
+        const char *src = dir;
+        char *dst = path;
+        unsigned long module = 0;
+        while (*src) *dst++ = *src++;
+        if (dst[-1] != '\\') *dst++ = '\\';
+        src = suffixes[i];
+        while ((*dst++ = *src++) != 0) {}
+        if (WkW120PeldrLoadModuleEx(&module, path, 0, WKW120_PELDR_KEEP_INIT) != 0 || !module)
+            continue;
+        if (!resident || resident == module) return module;
+        WkW120PeldrFreeModule(module, 0);
+    }
+    return 0;
+}
+
+static void wkAddUsbdAlias(int option)
+{
+    static const char *names[] = { "USBD_CreateConfigurationRequestEx" };
+    static const unsigned short ordinals[] = { 0 };
+    static void *addresses[1];
+    unsigned long resident, native, fallback = 0, probe = 0, table = 0;
+    void *address;
+    char path[280];
+    long rc;
+
+    if (wkUsbdTable) return;
+    resident = WkW120PeldrGetModuleHandle("usbd.sys");
+    if (resident && WkW120PeldrGetProcAddress(resident, names[0], 0)) return;
+    native = wkLoadUsbd(resident);
+    if (!native) return;
+    if (WkW120PeldrGetProcAddress(native, names[0], 0) ||
+        !wkLibraryPath(path, "WKDUSBD.SYS")) goto release;
+    rc = WkW120PeldrLoadModule(&probe, path, 0);
+    if (rc == 0) WkW120PeldrFreeModule(probe, 0);
+    if (rc != WKW120_PELDR_UNDEFINEDIMPORT) goto release;
+
+    address = WkW120PeldrGetProcAddress(native, "_USBD_CreateConfigurationRequestEx@8", 0);
+    if (!address && option && resident && wkLibraryPath(path, WKW120_SUPPLEMENT)) {
+        if (WkW120PeldrLoadModuleEx(&fallback, path, 0, WKW120_PELDR_KEEP_INIT) != 0)
+            fallback = 0;
+        if (fallback)
+            address = WkW120PeldrGetProcAddress(fallback, "WkW120BuildUsbRequest", 0);
+    }
+    if (!address) goto release;
+
+    addresses[0] = address;
+    rc = WkW120PeldrAddExportTable(&table, "usbd.sys", 1, 1, 1, names, ordinals, addresses, 0);
+    if (rc == 0 && table) {
+        wkUsbdTable = table;
+        WkW120Debug("WKW120: USBD configuration alias registered\r\n");
+        return;
+    }
+    addresses[0] = 0;
+    WkW120Debug("WKW120: USBD configuration alias registration failed\r\n");
+release:
+    if (fallback) WkW120PeldrFreeModule(fallback, 0);
+    WkW120PeldrFreeModule(native, 0);
+}
+#endif
+
 static void *WK_CDECL wkAllocate(void *ctx, unsigned long bytes)
 {
     (void)ctx;
@@ -136,15 +222,73 @@ static void WK_CDECL wkFree(void *ctx, void *address)
     if (address) WkW120HeapFree(address, 0);
 }
 
+#ifdef WK_N51_VXD
+#include "wkn51detect.h"
+
+static signed char wkN51Detection[WKN51_EXPORT_COUNT];
+static long wkReadDetection(unsigned short number);
+
+static void wkN51Log(const char *message, const char *name)
+{
+    WkW120Debug("WKN51: ");
+    WkW120Debug(message);
+    WkW120Debug(name);
+    WkW120Debug("\r\n");
+}
+
+/* Capture every answer before loading a library that the core can
+ * register. Unknown is fatal for this table, including its platform gate. */
+static const char *wkN51Library(const char *common)
+{
+    long native = wkReadDetection(WKN51_NATIVE_NDIS);
+    long safe;
+    unsigned short i;
+    if (native != 1) {
+        wkN51Log(native == 0 ? "native gate absent: " : "native gate could not be determined: ",
+            "NdisMRegisterDevice");
+        return (const char *)0;
+    }
+    safe = wkReadDetection(WKN51_SAFE_QUERY);
+    if (safe < 0) {
+        wkN51Log("detector failed: ", "NdisQueryBufferSafe");
+        return (const char *)0;
+    }
+    for (i = 0; i < WKN51_EXPORT_COUNT; ++i) {
+        long answer = wkReadDetection(WkW120Entries[0].Names[i].Detect);
+        if (answer < 0) {
+            wkN51Log("detector failed: ", WkW120Entries[0].Names[i].Name);
+            return (const char *)0;
+        }
+        wkN51Detection[i] = (signed char)answer;
+    }
+    return safe ? "WKN51M.SYS" : common;
+}
+#endif
+
 static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
 {
     char path[280];
+#ifdef WK_N51_VXD
+    long rc;
+#endif
     (void)ctx;
     if (!wkLibraryPath(path, file)) {
         WkW120Debug("WKW120: the Windows folder is not known; nothing loaded\r\n");
         return -1;
     }
+#ifdef WK_N51_VXD
+    rc = WkW120PeldrLoadModuleEx(module, path, 0, WKW120_PELDR_KEEP_INIT);
+    if (rc || !*module) return rc ? rc : -1;
+    if (!WkW120PeldrGetProcAddress(*module, WKW120_SET_REGISTERED, 0)) {
+        if (WkW120PeldrFreeModule(*module, 0) != 0)
+            wkN51Log("could not release library: ", file);
+        *module = 0;
+        return -1;
+    }
+    return 0;
+#else
     return WkW120PeldrLoadModuleEx(module, path, 0, WKW120_PELDR_KEEP_INIT);
+#endif
 }
 
 static void *WK_CDECL wkResolve(void *ctx, unsigned long module, const char *name)
@@ -153,27 +297,50 @@ static void *WK_CDECL wkResolve(void *ctx, unsigned long module, const char *nam
     return WkW120PeldrGetProcAddress(module, name, 0);
 }
 
-static long WK_CDECL wkDetect(void *ctx, unsigned short number)
+static long wkReadDetection(unsigned short number)
 {
     char path[280];
     unsigned long module = 0;
     long rc;
-    (void)ctx;
     if (!wkDetectorPath(path, number)) return -1;         /* cannot tell: kept out */
     rc = WkW120PeldrLoadModule(&module, path, 0);
     if (rc == WKW120_PELDR_UNDEFINEDIMPORT) return 0;   /* absent */
     if (rc != 0) return -1;                             /* cannot tell: kept out */
+#ifdef WK_N51_VXD
+    if (!module) return -1;
+    if (WkW120PeldrFreeModule(module, 0) != 0) {
+        wkN51Log("could not release detector: ", path);
+        return -1;
+    }
+#else
     WkW120PeldrFreeModule(module, 0);
-    return 1;                                           /* present */
+#endif
+    return 1;
+}
+
+static long WK_CDECL wkDetect(void *ctx, unsigned short number)
+{
+    (void)ctx;
+#ifdef WK_N51_VXD
+    if (!number || number > WKN51_EXPORT_COUNT) return -1;
+    return wkN51Detection[number - 1];
+#else
+    return wkReadDetection(number);
+#endif
 }
 
 static long WK_CDECL wkAddTable(void *ctx, unsigned long *table, const char *module,
     unsigned long functions, unsigned long names, unsigned long ordinalBase,
     const char **nameList, const unsigned short *ordinals, void **addresses)
 {
+    long rc;
     (void)ctx;
-    return WkW120PeldrAddExportTable(table, module, functions, names, ordinalBase,
+    rc = WkW120PeldrAddExportTable(table, module, functions, names, ordinalBase,
         nameList, ordinals, addresses, 0);
+#ifdef WK_N51_VXD
+    if (!rc) WkW120Debug("WKN51: registered ndis.sys\r\n");
+#endif
+    return rc;
 }
 
 static long WK_CDECL wkRemoveTable(void *ctx, unsigned long table)
@@ -198,12 +365,23 @@ static void WK_CDECL wkLog(void *ctx, const char *text)
  * WkVerCapOptIn's rule; with it on, the mark found ignores it for the start
  * (logged) and is deleted at Kernel32_Initialized, or the mark is written
  * and flushed first, the option answered 1 only when both succeeded. */
+#ifdef WK_N51_VXD
+static long WK_CDECL wkReadOption(void *ctx)
+{
+    (void)ctx;
+    return 0;
+}
+
+void WK_CDECL WkW120VxdKernel32(void)
+{
+}
+#else
 static long WK_CDECL wkReadOption(void *ctx)
 {
     unsigned long key = 0, type = 0, data = 0, size = 0;
     long rc;
     int option = 0;
-    (void)ctx;
+    if (ctx) *(int *)ctx = 0;
     rc = WkW120RegOpenKey(WKW120_HKEY_LOCAL_MACHINE, WKW120_KEY, &key);
     if (rc != 0 || !key) return 0;
     /* The size is the buffer's on the way in: a value longer than a DWORD
@@ -244,6 +422,7 @@ static long WK_CDECL wkReadOption(void *ctx)
         }
     }
     WkW120RegCloseKey(key);
+    if (ctx) *(int *)ctx = option;
     return option ? 1 : 0;
 }
 
@@ -263,11 +442,149 @@ void WK_CDECL WkW120VxdKernel32(void)
     WkW120RegCloseKey(key);
 }
 
+#endif
+
+#ifdef WK_AVS_9X
+#include "wkavs9x.h"
+#include "wkavs9x_names.h"
+
+typedef char WK_AVS_LEASE_CAPACITY[(sizeof(wkAvsNames) / sizeof(wkAvsNames[0]) <= WK_AVS_9X_LEASES) ? 1 : -1];
+typedef void *(WKW120_STDCALL *WK_AVS_PROVIDER)(const char *);
+typedef void *(WK_CDECL *WK_AVS_DETECTOR)(void);
+static WK_AVS_PROVIDER wkAvsProvider;
+WK_AVS_DETECTOR WK_CDECL WkW120PeldrGetEntryPoint(unsigned long module);
+
+static int wkAvsNameEqual(const char *a, const char *b, int fold)
+{
+    unsigned x, y;
+    do {
+        x = (unsigned char)*a++;
+        y = (unsigned char)*b++;
+        if (fold) {
+            if (x >= 'A' && x <= 'Z') x += 'a' - 'A';
+            if (y >= 'A' && y <= 'Z') y += 'a' - 'A';
+        }
+        if (x != y) return 0;
+    } while (x);
+    return 1;
+}
+
+static long wkAvsLoadDetector(unsigned short number, unsigned long *handle)
+{
+    char path[280];
+    if (!wkDetectorPath(path, number)) return -1;
+    return WkW120PeldrLoadModuleEx(handle, path, 0, WKW120_PELDR_KEEP_INIT);
+}
+
+static int WK_CDECL wkAvsResolve(const char *module, const char *name, unsigned long *leases, void **out)
+{
+    unsigned i;
+    *out = (void *)0;
+    for (i = 0; i < sizeof(wkAvsNames) / sizeof(wkAvsNames[0]); ++i) {
+        WK_AVS_DETECTOR entry;
+        if (!wkAvsNameEqual(module, wkAvsNames[i].Module, 1) ||
+            !wkAvsNameEqual(name, wkAvsNames[i].Name, 0)) continue;
+        if (!leases[i]) {
+            unsigned long handle = 0;
+            long rc = wkAvsLoadDetector(wkAvsNames[i].Detect, &handle);
+            if (rc == WKW120_PELDR_UNDEFINEDIMPORT && wkAvsNames[i].Alias)
+                rc = wkAvsLoadDetector(wkAvsNames[i].Alias, &handle);
+            if (rc == WKW120_PELDR_UNDEFINEDIMPORT) return 0;
+            if (rc || !handle) return -1;
+            leases[i] = handle;
+        }
+        entry = WkW120PeldrGetEntryPoint(leases[i]);
+        if (!entry) return -1;
+        *out = entry();
+        return *out ? 1 : -1;
+    }
+    return -1;
+}
+
+static void WK_CDECL wkAvsRelease(unsigned long *leases)
+{
+    unsigned i;
+    for (i = 0; i < WK_AVS_9X_LEASES; ++i) {
+        if (leases[i] && WkW120PeldrFreeModule(leases[i], 0))
+            WkW120Debug("WKW120: could not release AVStream detector\r\n");
+        leases[i] = 0;
+    }
+}
+
+static void *WK_CDECL wkAvsPrivateKs(const char *name)
+{
+    return wkAvsProvider(name);
+}
+
+static const WK_AVS_9X_API *WK_CDECL wkAvsApi(unsigned abi)
+{
+    static const WK_AVS_9X_API api = { wkAvsResolve, wkAvsRelease, wkAvsPrivateKs, WkW120Debug };
+    return abi == WK_AVS_9X_ABI ? &api : (const WK_AVS_9X_API *)0;
+}
+
+static long WK_CDECL wkAvsLoad(void *ctx, const char *file, unsigned long *module)
+{
+    long rc;
+    (void)file;
+    rc = wkLoad(ctx, WKW120_SUPPLEMENT, module);
+    if (rc || !*module) return rc ? rc : -1L;
+    wkAvsProvider = (WK_AVS_PROVIDER)wkResolve(ctx, *module, "WkW120AvsAddress");
+    if (wkAvsProvider) {
+        WKW120_INITIALIZER initialize = (WKW120_INITIALIZER)wkResolve(ctx, *module, "WkW120Initialize");
+        if (initialize && !initialize()) return 0;
+    }
+    wkFreeLibrary(ctx, *module);
+    *module = 0;
+    return -1L;
+}
+
+static void *WK_CDECL wkAvsExport(void *ctx, unsigned long module, const char *name)
+{
+    (void)ctx;
+    (void)module;
+    return wkAvsNameEqual(name, "WkAvs9xApi", 0) ? (void *)wkAvsApi : (void *)0;
+}
+
+/* Publish one private entry only after the normal WDM registration. Its
+ * rollback releases its own reference and leaves WDM's tables alone. */
+static void wkInstallAvsProbe(void)
+{
+    static const WKW120_NAME name = { "WkAvs9xApi", WK_AVS_9X_GATE_DETECT, 0, -1 };
+    static const WKW120_ENTRY entry = { WK_AVS_9X_MODULE, "AVStream probe", 0, &name, 1 };
+    static const WKW120_LOADER loader = {
+        (void *)0, wkAllocate, wkFree, wkAvsLoad, wkAvsExport, wkDetect,
+        wkAddTable, wkRemoveTable, wkFreeLibrary, wkLog, 0
+    };
+    WkW120VxdRun(&loader, &entry, 1);
+}
+#endif
+
 void WK_CDECL WkW120VxdDeviceInit(void)
 {
-    static const WKW120_LOADER loader = {
-        (void *)0, wkAllocate, wkFree, wkLoad, wkResolve, wkDetect,
+#ifndef WK_N51_VXD
+    int option = 0;
+#endif
+    const WKW120_LOADER loader = {
+#ifdef WK_N51_VXD
+        (void *)0,
+#else
+        &option,
+#endif
+        wkAllocate, wkFree, wkLoad, wkResolve, wkDetect,
         wkAddTable, wkRemoveTable, wkFreeLibrary, wkLog, wkReadOption
     };
+#ifdef WK_N51_VXD
+    /* Give the core the selected name so its load errors name the file it tried. */
+    WKW120_ENTRY entry = WkW120Entries[0];
+    entry.Library = wkN51Library(entry.Library);
+    if (!entry.Library) return;
+    wkN51Log("selected library: ", entry.Library);
+    WkW120VxdRun(&loader, &entry, 1);
+#else
     WkW120VxdRun(&loader, WkW120Entries, WkW120EntryCount);
+    wkAddUsbdAlias(option);
+#ifdef WK_AVS_9X
+    wkInstallAvsProbe();
+#endif
+#endif
 }

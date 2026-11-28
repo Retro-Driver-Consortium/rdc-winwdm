@@ -74,12 +74,12 @@ build/avstream_bind_test: qa/avstream_bind_test.c host/hload.c host/hmodules.h h
 
 # The production AVStream object and dispatch paths over the deterministic
 # stream test kernel, including its fault injection and checked locks.
-AVS_TEST_SOURCES = $(wildcard kernel/ks_avstream_*.c)
+AVS_TEST_SOURCES = $(filter-out kernel/ks_avstream_native.c,$(wildcard kernel/ks_avstream_*.c))
 CHECK_TESTS += build/avstream_objects_test
 build/avstream_objects_test: qa/avstream_objects_test.c qa/avstream_video.c qa/avstream_video.h qa/avstream_pattern.h \
     qa/avstream_kern.c qa/stream_kern.c qa/usb_bridge_host/usbioctl.h $(AVS_TEST_SOURCES) \
     kernel/ks_connect.c kernel/ks_property.c kernel/ks_avstream_private.h kernel/ks_avstream.h \
     kernel/ks_avstream_exports.inc kernel/nt_legacy.h \
     qa/stream_kern_host/ntddk.h qa/stream_kern_host/ks.h qa/stream_kern_host/kern.h | build
-	$(CC) -DWK_AVS_TEST -DWK_PCLIB -Iqa/stream_kern_host -Ikernel -std=c11 -fshort-wchar \
+	$(CC) -DWK_AVS_TEST -DWK_AVS_NATIVE_TEST -DWK_PCLIB -Iqa/stream_kern_host -Ikernel -std=c11 -fshort-wchar \
 	    -Wall -Wextra -Werror -Wno-missing-braces -O2 $(filter %.c,$^) -o $@

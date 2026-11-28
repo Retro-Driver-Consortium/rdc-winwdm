@@ -19,6 +19,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <string.h>
+#include "../host/hstrtrace.h"
 
 #define LOCKED 0x0002                  /* MDL_PAGES_LOCKED, as ntddk.h has it */
 
@@ -32,13 +33,24 @@ typedef struct T_MDL {
     struct T_MDL *Inner;
 } T_MDL;
 
-enum { K_LOCK, K_RAISE, K_FAULT, K_NONCONT, K_FINALLY, K_FILTER, K_NESTED, K_YIELD_RAISE };
+enum { K_LOCK, K_RAISE, K_FAULT, K_NONCONT, K_FINALLY, K_FILTER, K_NESTED, K_YIELD_RAISE, K_MEET_RAISE };
 
 void *WhStrLockProbeRoutine, *WhStrLockUnwindRoutine;
 void __stdcall WhStreamProbeAndLock(void *mdl, int mode, int operation);
 int __cdecl WhStrLockHandler(EXCEPTION_RECORD *record, void *frame, CONTEXT *context, void *dispatcher);
 
 static volatile LONG failures, checks;
+static WH_STREAM_LOCK_TRACE lockTrace;
+static HANDLE traceReady, traceDone;
+static long traceOwner, traceCount;
+
+static void noPause(void) {}
+
+static void tracePause(void)
+{
+    SetEvent(traceReady);
+    WaitForSingleObject(traceDone, 5000);
+}
 
 static void check(int ok, const char *what)
 {
@@ -55,6 +67,15 @@ void __stdcall WhStreamLockFailed(void *mdl, long code)
     T_MDL *m = mdl;
     ++m->Failed;
     m->Code = (unsigned long)code;
+    if (m->Kind == K_MEET_RAISE) {
+        long count;
+        long owner = WhStreamLockOverlap(&lockTrace, (long)GetCurrentThreadId(), tracePause, &count);
+        if (owner) {
+            traceOwner = owner;
+            traceCount = count;
+            SetEvent(traceDone);
+        }
+    }
 }
 
 static void *chainHead(void)
@@ -80,6 +101,7 @@ static void __stdcall fakeProbe(void *mdl, int mode, int operation)
     case K_LOCK:
         m->Flags |= LOCKED;
         return;
+    case K_MEET_RAISE:
     case K_RAISE:
         RaiseException(0xC0000005UL, 0, 0, NULL);
         break;
@@ -242,6 +264,54 @@ static DWORD WINAPI worker(void *parameter)
     return 0;
 }
 
+static DWORD WINAPI traceWorker(void *unused)
+{
+    T_MDL m;
+    void *head = chainHead();
+    (void)unused;
+    reset(&m, K_MEET_RAISE);
+    WhStreamProbeAndLock(&m, 0, 1);
+    check(m.Failed == 1 && m.Code == 0xC0000005UL && !m.Flags && chainHead() == head,
+          "overlap: the failed probe returned with its own frame unwound");
+    return 0;
+}
+
+static void traceOverlap(void)
+{
+    HANDLE first = NULL, second = NULL;
+    DWORD firstId, secondId;
+    long count;
+    check(!WhStreamLockOverlap(&lockTrace, 1, noPause, &count) &&
+          count == 1 && lockTrace.Active == 0 && lockTrace.Thread == 0,
+          "trace: a lone call leaves no witness");
+    lockTrace.Active = 1;
+    lockTrace.Thread = 1;
+    check(!WhStreamLockOverlap(&lockTrace, 1, noPause, &count) &&
+          count == 2 && lockTrace.Active == 1 && lockTrace.Thread == 1,
+          "trace: a call on the same thread is not overlap");
+    lockTrace.Active = 0;
+    lockTrace.Thread = 0;
+    traceReady = CreateEvent(NULL, TRUE, FALSE, NULL);
+    traceDone = CreateEvent(NULL, TRUE, FALSE, NULL);
+    if (traceReady && traceDone)
+        first = CreateThread(NULL, 0, traceWorker, NULL, 0, &firstId);
+    if (first && WaitForSingleObject(traceReady, 5000) == WAIT_OBJECT_0)
+        second = CreateThread(NULL, 0, traceWorker, NULL, 0, &secondId);
+    if (second) {
+        WaitForSingleObject(second, INFINITE);
+        CloseHandle(second);
+    }
+    if (first) {
+        WaitForSingleObject(first, INFINITE);
+        CloseHandle(first);
+    }
+    check(second && firstId != secondId && traceOwner == (long)firstId && traceCount == 2 &&
+          lockTrace.Active == 0 && lockTrace.Thread == -1,
+          "trace: two threads in the failed-probe return and neither left active");
+    if (traceReady) CloseHandle(traceReady);
+    if (traceDone) CloseHandle(traceDone);
+}
+
 int __cdecl main(void)
 {
     HANDLE threads[2];
@@ -260,6 +330,7 @@ int __cdecl main(void)
     one(K_FILTER, 0xC0000007UL, "a raise under an __except that passes it on");
     nested();
     passOn();
+    traceOverlap();
     for (i = 0; i < 2; ++i) {
         threads[i] = CreateThread(NULL, 0, worker, (void *)(DWORD)i, 0, NULL);
         check(threads[i] != NULL, "a thread started");

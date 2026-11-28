@@ -5,39 +5,35 @@
  */
 #include "ks_avstream_private.h"
 
+#ifndef WK_AVS_NATIVE
 /* The W2K x86 DDK reads the exported KeTickCount data. All four early NT
  * kernels and WINWDM also export the callable form, including NT 3.1. */
 #undef KeQueryTickCount
 NTKERNELAPI VOID NTAPI KeQueryTickCount(PLARGE_INTEGER ticks);
+#endif
 
 typedef struct {
-    NTSTATUS (NTAPI *QueryInterface)(PIKSREFERENCECLOCK, const GUID *, PVOID *);
-    ULONG (NTAPI *AddRef)(PIKSREFERENCECLOCK);
-    ULONG (NTAPI *Release)(PIKSREFERENCECLOCK);
-    LONGLONG (NTAPI *GetTime)(PIKSREFERENCECLOCK);
-    LONGLONG (NTAPI *GetPhysicalTime)(PIKSREFERENCECLOCK);
-    LONGLONG (NTAPI *GetCorrelatedTime)(PIKSREFERENCECLOCK, PLONGLONG);
-    LONGLONG (NTAPI *GetCorrelatedPhysicalTime)(PIKSREFERENCECLOCK, PLONGLONG);
-    NTSTATUS (NTAPI *GetResolution)(PIKSREFERENCECLOCK, PKSRESOLUTION);
-    NTSTATUS (NTAPI *GetState)(PIKSREFERENCECLOCK, PKSSTATE);
-} AVS_CLOCK_VTBL;
-
-struct IKsReferenceClock {
-    const AVS_CLOCK_VTBL *Vtable;
+    IKsReferenceClock Interface;
     AVS_OBJECT *Pin;
     LONG Refs;
     KSPIN_LOCK Lock;
     WORK_QUEUE_ITEM ReleaseWork;
-};
+} AVS_CLOCK;
 
 static const GUID unknownId = { 0, 0, 0, {0xc0,0,0,0,0,0,0,0x46} };
 static const GUID clockEvents = { STATIC_KSEVENTSETID_Clock };
 
 static LONGLONG tickTime(VOID)
 {
+#ifdef WK_AVS_NATIVE
+    /* The 2000 DDK's interrupt time gives the tick-based clock in 100 ns
+     * units and is callable through the supplement's common import set. */
+    return (LONGLONG)KeQueryInterruptTime();
+#else
     LARGE_INTEGER ticks;
     KeQueryTickCount(&ticks);
     return RtlExtendedIntegerMultiply(ticks, KeQueryTimeIncrement()).QuadPart;
+#endif
 }
 
 static const KSCLOCK_DISPATCH *clockDispatch(AVS_OBJECT *pin)
@@ -198,27 +194,29 @@ NTSTATUS WkAvsMasterClock(AVS_REQUEST *request, BOOLEAN get)
 
 static ULONG NTAPI clockAddRef(PIKSREFERENCECLOCK self)
 {
-    return (ULONG)WkAvsAdjustRef(&self->Lock, &self->Refs, 1);
+    AVS_CLOCK *clock = CONTAINING_RECORD(self, AVS_CLOCK, Interface);
+    return (ULONG)WkAvsAdjustRef(&clock->Lock, &clock->Refs, 1);
 }
 
 static VOID NTAPI releaseClock(PVOID context)
 {
-    PIKSREFERENCECLOCK self = context;
-    WkAvsDereference(self->Pin);
-    WkAvsFree(self);
+    AVS_CLOCK *clock = context;
+    WkAvsDereference(clock->Pin);
+    WkAvsFree(clock);
 }
 
 static ULONG NTAPI clockRelease(PIKSREFERENCECLOCK self)
 {
-    LONG refs = WkAvsAdjustRef(&self->Lock, &self->Refs, -1);
+    AVS_CLOCK *clock = CONTAINING_RECORD(self, AVS_CLOCK, Interface);
+    LONG refs = WkAvsAdjustRef(&clock->Lock, &clock->Refs, -1);
     if (!refs) {
-        if (KeGetCurrentIrql() == PASSIVE_LEVEL) releaseClock(self);
-        else ExQueueWorkItem(&self->ReleaseWork, DelayedWorkQueue);
+        if (KeGetCurrentIrql() == PASSIVE_LEVEL) releaseClock(clock);
+        else ExQueueWorkItem(&clock->ReleaseWork, DelayedWorkQueue);
     }
     return (ULONG)refs;
 }
 
-static NTSTATUS NTAPI clockQuery(PIKSREFERENCECLOCK self, const GUID *id, PVOID *out)
+static NTSTATUS NTAPI clockQuery(PIKSREFERENCECLOCK self, const GUID *const id, PVOID *out)
 {
     if (!out) return STATUS_INVALID_PARAMETER;
     *out = NULL;
@@ -230,9 +228,10 @@ static NTSTATUS NTAPI clockQuery(PIKSREFERENCECLOCK self, const GUID *id, PVOID 
 
 static LONGLONG timeFromClock(PIKSREFERENCECLOCK self, PLONGLONG system, BOOLEAN physical)
 {
+    AVS_CLOCK *clock = CONTAINING_RECORD(self, AVS_CLOCK, Interface);
     KSCORRELATED_TIME time;
     RtlZeroMemory(&time, sizeof(time));
-    clockReading(self->Pin, physical, &time, NULL);
+    clockReading(clock->Pin, physical, &time, NULL);
     if (system) *system = time.SystemTime;
     return time.Time;
 }
@@ -244,15 +243,17 @@ static LONGLONG NTAPI getCorrelatedPhysical(PIKSREFERENCECLOCK self, PLONGLONG t
 
 static NTSTATUS NTAPI getResolution(PIKSREFERENCECLOCK self, PKSRESOLUTION resolution)
 {
-    return resolution ? clockResolution(self->Pin, resolution) : STATUS_INVALID_PARAMETER;
+    AVS_CLOCK *clock = CONTAINING_RECORD(self, AVS_CLOCK, Interface);
+    return resolution ? clockResolution(clock->Pin, resolution) : STATUS_INVALID_PARAMETER;
 }
 
 static NTSTATUS NTAPI getClockState(PIKSREFERENCECLOCK self, PKSSTATE state)
 {
-    return state ? getState(self->Pin, state) : STATUS_INVALID_PARAMETER;
+    AVS_CLOCK *clock = CONTAINING_RECORD(self, AVS_CLOCK, Interface);
+    return state ? getState(clock->Pin, state) : STATUS_INVALID_PARAMETER;
 }
 
-static const AVS_CLOCK_VTBL clockVtbl = {
+static const IKsReferenceClockVtbl clockVtbl = {
     clockQuery, clockAddRef, clockRelease, getTime, getPhysical, getCorrelated, getCorrelatedPhysical,
     getResolution, getClockState
 };
@@ -260,7 +261,7 @@ static const AVS_CLOCK_VTBL clockVtbl = {
 NTSTATUS NTAPI KsPinGetReferenceClockInterface(PKSPIN publicPin, PIKSREFERENCECLOCK *interface)
 {
     AVS_OBJECT *pin = WkAvsObject(publicPin), *source;
-    PIKSREFERENCECLOCK clock;
+    AVS_CLOCK *clock;
     KSSTATE state;
     if (!interface) return STATUS_INVALID_PARAMETER;
     *interface = NULL;
@@ -273,12 +274,12 @@ NTSTATUS NTAPI KsPinGetReferenceClockInterface(PKSPIN publicPin, PIKSREFERENCECL
     }
     clock = WkAvsAlloc(sizeof(*clock));
     if (!clock) { WkAvsDereference(source); return STATUS_INSUFFICIENT_RESOURCES; }
-    clock->Vtable = &clockVtbl;
+    clock->Interface.lpVtbl = &clockVtbl;
     clock->Pin = source;
     clock->Refs = 1;
     KeInitializeSpinLock(&clock->Lock);
     ExInitializeWorkItem(&clock->ReleaseWork, releaseClock, clock);
-    *interface = clock;
+    *interface = &clock->Interface;
     return STATUS_SUCCESS;
 }
 

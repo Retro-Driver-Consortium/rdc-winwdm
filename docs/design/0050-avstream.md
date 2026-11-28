@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Questions 554 to 559 take the recommended options under the maintainers' standing overnight instruction, on the drafting agent's recommendation, for the maintainers to confirm (section 8).
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record and its step 6 implementation as of commit `17e23da`, with the findings addressed. The guest readings (section 7) remain open. Questions 554 to 559 take the recommended options under the maintainers' standing overnight instruction, for the maintainers to confirm (section 8).
 
 **Roadmap:** tasks 5.5 and 5.5-R, release 1.
 
@@ -36,9 +36,9 @@ Put the new AVStream sources with the KS sources in `src/kernel`. Use one implem
 
 ### 3.2 Opens, properties, methods and events
 
-`IRP_MJ_CREATE` on a published filter reference resolves its factory, calls the filter create dispatch and installs the file context only on success. A relative pin create uses the parent filter and the standard KS pin connect and format bytes. Validate sizes, interface and medium, direction, pin instance count and format before calling the minidriver's pin create and format dispatch in the DDK order. Pin data ranges enumerate from the descriptor, and data intersection goes through the descriptor's handler when present. The class checks the returned format and keeps it for the lifetime of the connection. `IRP_MJ_CLEANUP` closes admission and cancels work for the file. `IRP_MJ_CLOSE` releases the file's reference once cleanup and callbacks drain. Preserve separate filter and pin lifetime if they close out of order.
+`IRP_MJ_CREATE` on a published filter reference resolves its factory, calls the filter create dispatch and installs the file context only on success. A relative pin create uses the parent filter and the standard KS pin connect and format bytes. Validate sizes, interface and medium, direction, pin instance count and format before calling the minidriver's pin create and format dispatch in the DDK order. Pin data ranges enumerate from the descriptor, and data intersection goes through the descriptor's handler when present. The class checks the returned format and keeps it for the lifetime of the connection. On pin open and on a data-format change, a SetDataFormat callback returning STATUS_NO_MATCH moves the search to the next compatible range. A live pin keeps its full descriptor stride. Dynamic pin factory creation validates the stride and copies the supplied base descriptor into a zero-filled slot. [PFNKSPINSETDATAFORMAT](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/nc-ks-pfnkspinsetdataformat), [KSFILTER_DESCRIPTOR](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/ns-ks-_ksfilter_descriptor). `IRP_MJ_CLEANUP` closes admission and cancels work for the file. `IRP_MJ_CLOSE` releases the file's reference once cleanup and callbacks drain. Preserve separate filter and pin lifetime if they close out of order.
 
-Dispatch `IOCTL_KS_PROPERTY`, `IOCTL_KS_METHOD` and the enable/disable-event IOCTLs on the resolved object. Capture user buffers in the originating context before allowing a handler to pend a request. Validate the set GUID, ID, flags, item sizes and node index before dispatching. Walk each automation table at its declared stride. Merge inherited and instance tables with the XP precedence and support separate GET, SET, basic support and size-only answers. Serve the standard pin, connection, topology and clock sets and route camera and node controls through the minidriver's tables. Preserve pending IRPs and the handler's `IoStatus.Information`. Event entries hold references to the registration and target. Support the imported default add handler, generation and removal, including cleanup of registrations during close and removal and a race with generation. Return a referenced interface from `KsPinGetConnectedFilterInterface` where a connection provides it, or the documented failure when no peer provides the requested interface.
+Dispatch `IOCTL_KS_PROPERTY`, `IOCTL_KS_METHOD` and the enable/disable-event IOCTLs on the resolved object. Capture user buffers in the originating context before allowing a handler to pend a request. Validate the set GUID, ID, flags, item sizes and node index before dispatching. Walk each automation table at its declared stride. Merge inherited and instance tables with the XP precedence and support separate GET, SET, basic support and size-only answers. Serve the standard pin, connection, topology and clock sets and route camera and node controls through the minidriver's tables. Preserve pending IRPs and the handler's `IoStatus.Information`. Event entries hold references to the registration and target. Support the imported default add handler, generation and removal, including cleanup of registrations during close and removal and a race with generation. Answer event set support for a known set independently of its event IDs. Route the original event registration pointer through the disable IOCTL's input buffer when an IKsControl client disables one registration. Return a referenced interface from `KsPinGetConnectedFilterInterface` where a connection provides it, or the documented failure when no peer provides the requested interface. [IKsControl::KsEvent](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/nf-ks-ikscontrol-ksevent), [IOCTL_KS_DISABLE_EVENT](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/ni-ks-ioctl_ks_disable_event).
 
 ### 3.3 Processing, stream pointers and frames (question 555)
 
@@ -46,7 +46,22 @@ Dispatch `IOCTL_KS_PROPERTY`, `IOCTL_KS_METHOD` and the enable/disable-event IOC
 
 Each pin keeps queue state and stable frame references. The leading edge describes the next work available. A trailing edge, where the descriptor asks for one, retains frames until that edge passes. A locked `KSSTREAM_POINTER` protects its frame. A clone has its own context, offsets and cancel callback, and retains the frame across asynchronous completion. Advancing checks the legal input and output counts and updates both offsets and header fields according to the DDK. An unlock, advance or delete releases only the ownership indicated by that call. Frame completion waits for all relevant references and the transport's return condition. Implement `KsPinGetAvailableByteCount` for both input data and output buffer capacity ahead of the leading edge. Count each frame's unconsumed bytes once. Never substitute the size of the leading frame for a queue total. Cancellation dequeues or marks the request under the same lock as advancement, calls the clone's cancel handler as prescribed, and completes once, after active clones and mappings are no longer in use. [Leading and trailing edge stream pointers](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/leading-and-trailing-edge-stream-pointers).
 
+For `KsStreamPointerAdvanceOffsets` and `KsStreamPointerAdvanceOffsetsAndUnlock`,
+exhausting the current frame moves to the next frame even with `Eject=FALSE`.
+With `Eject=TRUE` the caller can also move before exhaustion. The former
+call relocks the next frame and reports if none is available. The latter
+leaves the pointer unlocked. These are the two offset-advance topics in
+the XP DDK 5.1.2600.1106 streaming help (`stream.chm`).
+
 Pin-centric processing calls the pin's `Process` handler when its state, descriptor flags and gate allow. The class schedules eligible arrival, transition and explicit attempt triggers, coalescing a new attempt during an active callback. Support the camera's explicit processing and asynchronous completion where exercised. Respect the default minimum of PAUSE, flags that require RUN or an explicit attempt, and configured FIFO completion. An empty or stalled queue must wait for a new trigger. For filter-centric processing the same queue supplies `KSPROCESSPIN` entries grouped per pin factory. Build the process index from a referenced snapshot of the eligible pin instances. Run the filter only when the required pin states and availability permit it. Validate bytes used and termination for each entry and commit their advances on return. Cover this with the synthetic filter before enabling another binary that depends on it. [Pin descriptor flags](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/ns-ks-_kspin_descriptor_ex), [filter-centric processing](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/filter-centric-processing).
+
+The compatibility scheduler queues explicit attempts, including requests
+for synchronous processing, so attempts issued under filter control or
+processing can return before the scheduled pass acquires those mutexes.
+State and reset changes drain an active pass under filter control, then
+call the minidriver with only filter control held. See the XP DDK streaming
+help topics "Filter Control Mutex in AVStream", "Processing Mutex in
+AVStream", `KsPinAttemptProcessing` and `KsFilterAttemptProcessing`.
 
 ### 3.4 Clocks and allocator framing (question 556)
 
@@ -60,7 +75,7 @@ Use the camera's real hosted USB PDO. On Windows 95 stage 2 starts the camera ov
 
 Read the actual Brio descriptors and the lower stack's IDs before selecting the binding. The XP package matches USB video class 0E. Verify which stack exposes the video function of the composite device and how the video control and streaming interfaces are grouped. A tester INF may bind a verified video-function ID using existing host installation. A whole-device VID/PID match alone cannot establish safe ownership of other functions. If the NT bridge or the Windows 95 USB stack lacks the required function PDO or transport, add or coordinate the missing USB support as an explicit prerequisite with tests. Verify supported alternate settings, speed, bandwidth, class probe/commit, pipelining and cancel before treating any negotiated camera mode as usable.
 
-Run WDM start after the lower stack succeeds, then invoke the AVStream start callback and enable successful factories. Route the XP DDK's query/cancel stop and remove, surprise removal, stop, removal and power callbacks in their documented order with lower-stack forwarding and completion. Serialize transitions and keep the device alive across pending power and PnP IRPs. Quiesce scheduling before dropping state or power, cancel outstanding frame requests, let the minidriver stop and drain URBs, and disable interfaces on stop or removal. Reject new I/O during removal, finish admitted I/O once and release attachments only after callbacks and references drain. Read restart, powered-down I/O and surprise removal separately. A host unable to notify removal of its USB PDO needs that support before this leg passes.
+Run WDM start after the lower stack succeeds, then invoke the AVStream start callback and enable successful factories. Hold the device control mutex during Start, PostStart, QueryStop, QueryRemove, QueryPower, SetPower and factory sleep and wake callbacks. Route the XP DDK's query/cancel stop and remove, surprise removal, stop, removal and power callbacks in their documented order with lower-stack forwarding and completion. Serialize transitions and keep the device alive across pending power and PnP IRPs. Quiesce scheduling before dropping state or power, cancel outstanding frame requests, let the minidriver stop and drain URBs, and disable interfaces on stop or removal. Reject new I/O during removal, finish admitted I/O once and release attachments only after callbacks and references drain. Close each open file instance from its deepest child up, including instances of unpublished factories. Wait for pending creates to roll back and for any close already in progress. Drain event registrations and pending close callbacks before calling the device Remove callback. Read restart, powered-down I/O and surprise removal separately. A host unable to notify removal of its USB PDO needs that support before this leg passes. [Device Mutex in AVStream](https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/device-mutex-in-avstream).
 
 ## 4. Beside native WDM (question 557)
 
@@ -77,6 +92,37 @@ Detect the installed `ks.sys` and each demanded name through the running loader,
 
 **Adopted-camera binding.** On 2000 use the record 0039 stub to resolve that image's dependent group to one provider. The stub owns the untouched vendor image's mapping and keeps the system driver object and native WDM stack. On 98 FE/SE, if absent-only registration fails the ownership rule, qualify the per-driver loader-stub alternative of record 0039, section 3.1(b). It must be invoked by NTKERN for the adopted camera's own devnode. Resolve its native WDM and USB dependencies with VXDLDR and detected module/name addresses. Use the binder for the target image and privately select the complete KS group before calling its entry point. A first probe must demonstrate documented resolver availability, native device attachment and release of the mapping after final rundown. Keep registration absent-only for all other drivers. If this probe fails, the affected release leg remains open until an agreed route can preserve object ownership. Never register a duplicate system KS name or patch the native KS image.
 
+### 4.1 Step 6 implementation limits
+
+The adopted binding treats the KS imports as one group. It tries the
+catalogued native names first. If the image requires a missing KS name,
+it can bind privately only if the project supplies every KS import and
+the image imports the AVStream initializer. The binder starts from the
+original file for the private bind. Unsupported names and ordinals are
+refused before entry. All camera event, worker and file and queue lookups
+therefore follow the initializer's provider.
+
+The Windows 98 family keeps its normal loader for non-adopted drivers.
+The WDM tables retain their absent-only rules. A partial native KS group
+cannot be supplemented by global registration. The 98-family devnode
+probe must establish the VXDLDR lookup, real WDM attachment and final
+mapping rundown before the kit enables private camera adoption. The
+kit stages the probe without changing a device's loader. The probe uses
+single-import detector images and the documented VXDLDR entry-point
+service to obtain addresses. It keeps each loaded detector with that
+driver's mapping until the target unloads. Unknown detection refuses
+binding. The three camera USBD names on 98 FE and SE can resolve through
+their decorated stdcall spellings when the undecorated name is absent.
+The aliases are the three matching pairs already recorded in the 2000
+USBD table. Me's native names win when detected.
+
+On 2000 the private class probes pages and uses the native
+`MmMapLockedPagesSpecifyCache` with BugCheckOnFailure false. The 98-family
+probe can exercise native attachment and kernel buffers. User-mode
+mapping remains refused on that private path pending qualification of
+the 98 family's `MDL_MAPPING_CAN_FAIL` behavior (record 0041, section 4.7).
+The exception frame also contains over-limit semaphore notification.
+
 ## 5. The Win32 capture client (question 558)
 
 Build `AVSTEST.EXE` in `src/qa` in the style of `STRMTEST.EXE`. On NT 3.1 to 4.0, enumerate the host's enabled capture interfaces, select a driver and filter, open its `WDMIF` link, negotiate a capture format, and open the pin relative to the filter with the existing NT KS client pattern. On native WDM use native capture interfaces and KS requests; use platform-specific enumeration where necessary and accept a supplied interface path for guest diagnosis.
@@ -90,11 +136,11 @@ The client lists capture pins and formats, intersects the requested format, requ
 Kernel images use MSVC 6.0 and the existing DDK and import-library choices in record 0028, freestanding with `-W3 -WX`, and NASM and JWlink where the VMM build requires them. The Win32 client uses Open Watcom 2 with the in-tree runtime. Put C host tests under `src/qa` and run them from `make check` with `-Wall -Wextra -Werror`. Use fake kernel, USB and loader adapters for deterministic fault and race cases. Keep each shipped image's import allow list and run the release and package import checks.
 
 1. **ABI and binding.** Declare the required XP x86 layouts and calling forms. Add an export map grouped by object ownership and availability. Test sizes, offsets and callback calling form in the target compile, plus rejection and diagnosis of unavailable exports. Gate the first camera build on resolution of all 90 imports, including the non-KS ones.
-2. **Object dispatch and automation.** Add the driver, FDO, factories, filter, pin and file dispatch; standard controls, automation, bags, events and workers. Test allocation failure at each parent/child step, callback failure and pending completion, instance limits, size queries, invalid node and table ranges, create/close order, event removal and registration rundown.
+2. **Object dispatch and automation.** Add the driver, FDO, factories, filter, pin and file dispatch; standard controls, automation, bags, events and workers. Test allocation failure at each parent/child step, callback failure and pending completion, instance limits, size queries, invalid node and table ranges, create/close order, event removal and registration rundown. Exercise the connected IKsControl interfaces, event set support and registration bounds, data-range retry, dynamic descriptor sizing and extended pin descriptors, required callback mutex ownership and device removal with open or pending instances.
 3. **Streaming.** Add pin-centric processing, stream-pointer helpers, framing, clocks and the bounded filter-centric path. Test queue/clone refcounts, advance across variable frames, zero-length headers and invalid mappings, selection of process pins, re-entry, pending cancellation and single completion. Test clock resolution, discontinuities, pause/resume, allocator limits and valid and unsupported requests. Drive an original synthetic minidriver with a counted video frame in the same dispatch as a guest will use.
 4. **USB and lifetime integration.** Exercise the existing VMM and NT paths against recorded requirements for the camera's video function. Test class-control and isochronous URB completion with short and failed packets, transfer cancellation, stop and restart, removal with an active callback and suspend/resume ordering. Record any missing USB operation before adopting the camera.
 5. **Capture transports.** Build `AVSTEST.EXE` and the Windows 95 gateway extensions. Test pin-open ownership, read assembly and size and offset checks, multi-chunk frame delivery, cancellation and cleanup from another thread and clients exiting with active operations. Exercise native-style NT requests against the same synthetic class.
-6. **Native supplement and packaging.** Qualify adapters and use the module tables and stub forms in section 4. Test varying native export sets, absent-only registration, full-group selection and refusal, safe fallback, failed registration rollback, per-service mapping/unload, WDM opt-in and package contents. Record any target-specific approximation before enabling it. The kit carries only its own additions. Extend to a second identified video capture input after the first camera path is working.
+6. **Native supplement and packaging.** Qualify adapters and use the module tables and stub forms in section 4. Test varying native export sets, absent-only registration, full-group selection and refusal, safe fallback, failed registration rollback, per-service mapping/unload, WDM opt-in and package contents. Record any target-specific approximation before enabling it. Before accepting native user-mode METHOD_NEITHER requests, add exception handling around MmProbeAndLockPages and MmMapLockedPages with MDL cleanup on failure. Guard KeReleaseSemaphore against an over-limit event notification. Test exception status, cleanup and single completion on the native adapter. The kit carries only its own additions. Extend to a second identified video capture input after the first camera path is working.
 
 ## 7. Guest readings owed and limits (question 559)
 

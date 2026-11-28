@@ -60,16 +60,33 @@ static BOOLEAN detach(AVS_REGISTRATION *r)
     return TRUE;
 }
 
+/* EventLock protects rundown of registrations and active generation passes. */
+static VOID holdEvents(AVS_OBJECT *object)
+{
+    if (!object->EventCount++) KeResetEvent(&object->EventsIdle);
+}
+
+static VOID releaseEvents(AVS_OBJECT *object)
+{
+    if (!--object->EventCount) KeSetEvent(&object->EventsIdle, IO_NO_INCREMENT, FALSE);
+}
+
 static VOID destroy(AVS_REGISTRATION *r, BOOLEAN callRemove)
 {
     AVS_OBJECT *object = r->Owner;
+    PFILE_OBJECT file = r->Entry.FileObject;
+    KIRQL old;
     KeWaitForSingleObject(&r->Idle, Executive, KernelMode, FALSE, NULL);
     if (callRemove && r->Entry.EventItem->RemoveHandler)
         r->Entry.EventItem->RemoveHandler(r->Entry.FileObject, &r->Entry);
     if (r->Referenced) ObDereferenceObject(r->Target);
-    ObDereferenceObject(r->Entry.FileObject);
     r->Tag = 0;
     WkAvsFree(r);
+    KeAcquireSpinLock(&object->EventLock, &old);
+    releaseEvents(object);
+    KeReleaseSpinLock(&object->EventLock, old);
+    /* Dropping the last file reference can itself dispatch Close. */
+    ObDereferenceObject(file);
     WkAvsDereference(object);
 }
 
@@ -99,8 +116,11 @@ static NTSTATUS signalEvent(AVS_REGISTRATION *r)
         break;
     case KSEVENTF_SEMAPHORE_HANDLE:
     case KSEVENTF_SEMAPHORE_OBJECT:
-#ifdef WK_HOST
-        /* A user can ask for more than the semaphore has room for. */
+#ifdef WK_AVS_NATIVE_TEST
+        return WkAvsTestNativeSemaphore(r->Target, r->Increment, r->Adjustment);
+#elif defined(WK_HOST) || defined(WK_AVS_NATIVE)
+        /* The DDK semaphore limit is checked under the dispatcher lock.
+         * Catch the exception from that check instead of racing it. */
         __try {
             KeReleaseSemaphore(r->Target, r->Increment, r->Adjustment, FALSE);
         } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -176,6 +196,11 @@ VOID NTAPI KsGenerateEvents(PVOID publicObject, const GUID *set, ULONG id, ULONG
     (void)data;
     if (!object) return;
     KeAcquireSpinLock(&object->EventLock, &old);
+    if (object->EventsClosed) {
+        KeReleaseSpinLock(&object->EventLock, old);
+        return;
+    }
+    holdEvents(object);
     end = object->EventSequence;
     for (;;) {
         AVS_REGISTRATION *r = NULL;
@@ -189,6 +214,7 @@ VOID NTAPI KsGenerateEvents(PVOID publicObject, const GUID *set, ULONG id, ULONG
                 e->EventItem->EventId == id) { r = entry; break; }
         }
         if (!r) {
+            releaseEvents(object);
             KeReleaseSpinLock(&object->EventLock, old);
             return;
         }
@@ -314,6 +340,7 @@ NTSTATUS WkAvsEventControl(AVS_REQUEST *request, ULONG code, PKSIDENTIFIER id,
     AVS_REGISTRATION *r;
     PKSEVENTDATA data;
     ULONG op, bytes;
+    KIRQL old;
     NTSTATUS status;
     if (code == IOCTL_KS_DISABLE_EVENT) {
         PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(request->Outer);
@@ -331,13 +358,18 @@ NTSTATUS WkAvsEventControl(AVS_REQUEST *request, ULONG code, PKSIDENTIFIER id,
     if (op != KSEVENT_TYPE_ENABLE && op != KSEVENT_TYPE_ONESHOT) return STATUS_NOT_SUPPORTED;
     bytes = item->DataInput < sizeof(KSEVENTDATA) ? sizeof(KSEVENTDATA) : item->DataInput;
     if (request->OutLength < bytes || !request->Output) return STATUS_INVALID_BUFFER_SIZE;
-    if (item->ExtraEntryData > AVS_MAX_BUFFER - bytes - sizeof(*r)) return STATUS_INVALID_BUFFER_SIZE;
+    if (bytes > AVS_MAX_BUFFER - sizeof(*r) - 7 ||
+        item->ExtraEntryData > AVS_MAX_BUFFER - sizeof(*r) - 7 - bytes)
+        return STATUS_INVALID_BUFFER_SIZE;
     r = WkAvsAlloc(sizeof(*r) + item->ExtraEntryData + bytes + 7);
     if (!r) return STATUS_INSUFFICIENT_RESOURCES;
     status = ObReferenceObjectByPointer(request->File, 0, NULL, KernelMode);
     if (!NT_SUCCESS(status)) { WkAvsFree(r); return status; }
     r->Owner = request->Object;
     WkAvsReference(r->Owner);
+    KeAcquireSpinLock(&r->Owner->EventLock, &old);
+    holdEvents(r->Owner);
+    KeReleaseSpinLock(&r->Owner->EventLock, old);
     r->Tag = EVENT_TAG;
     r->Identity = request->Outer->UserBuffer;
     data = (PKSEVENTDATA)(((ULONG_PTR)(r + 1) + item->ExtraEntryData + 7) & ~(ULONG_PTR)7);

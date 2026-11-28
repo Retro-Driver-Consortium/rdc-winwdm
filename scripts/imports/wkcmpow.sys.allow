@@ -1,0 +1,19 @@
+# WKCMPOW.SYS: hosted Windows 95 APM and shutdown probe (design record 0038).
+hal.dll!KeGetCurrentIrql
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!IoAttachDeviceToDeviceStack
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoDeleteDevice
+ntoskrnl.exe!IoDetachDevice
+ntoskrnl.exe!IoOpenDeviceRegistryKey
+ntoskrnl.exe!IoRegisterShutdownNotification
+ntoskrnl.exe!IoUnregisterShutdownNotification
+ntoskrnl.exe!IofCallDriver
+ntoskrnl.exe!IofCompleteRequest
+ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!PoCallDriver
+ntoskrnl.exe!PoStartNextPowerIrp
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwQueryValueKey
+ntoskrnl.exe!memcpy
