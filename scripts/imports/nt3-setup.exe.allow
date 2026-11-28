@@ -12,6 +12,8 @@ advapi32.dll!OpenServiceA
 advapi32.dll!QueryServiceStatus
 advapi32.dll!RegCloseKey
 advapi32.dll!RegDeleteKeyA
+advapi32.dll!RegEnumKeyExA
+advapi32.dll!RegOpenKeyExA
 advapi32.dll!StartServiceA
 gdi32.dll!CreateFontA
 gdi32.dll!CreateSolidBrush
@@ -33,6 +35,7 @@ kernel32.dll!FindClose
 kernel32.dll!FindFirstFileA
 kernel32.dll!FindNextFileA
 kernel32.dll!GetCommandLineA
+kernel32.dll!GetExitCodeProcess
 kernel32.dll!GetFileAttributesA
 kernel32.dll!GetLastError
 kernel32.dll!GetModuleFileNameA
@@ -50,6 +53,7 @@ kernel32.dll!RemoveDirectoryA
 kernel32.dll!SetCurrentDirectoryA
 kernel32.dll!SetFilePointer
 kernel32.dll!Sleep
+kernel32.dll!WaitForSingleObject
 kernel32.dll!WriteFile
 kernel32.dll!lstrcmpiA
 user32.dll!AdjustWindowRect
