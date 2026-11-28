@@ -59,6 +59,7 @@ PIRP IoAllocateIrp(CCHAR depth, BOOLEAN quota)
 
 VOID IoFreeIrp(PIRP irp)
 {
+    K_RequireIrql("IoFreeIrp", K_PassiveTeardown ? PASSIVE_LEVEL : DISPATCH_LEVEL);
     assert(AvsIrps);
     --AvsIrps;
     K_FreeIrp(irp);

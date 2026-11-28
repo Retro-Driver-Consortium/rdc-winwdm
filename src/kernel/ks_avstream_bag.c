@@ -289,5 +289,8 @@ VOID NTAPI KsUnregisterWorker(PKSWORKER handle)
     worker->Closing = TRUE;
     KeReleaseSpinLock(&worker->Lock, old);
     KeWaitForSingleObject(&worker->Idle, Executive, KernelMode, FALSE, NULL);
+    /* The last worker or decrement can still be releasing this lock. */
+    KeAcquireSpinLock(&worker->Lock, &old);
+    KeReleaseSpinLock(&worker->Lock, old);
     WkAvsFree(worker);
 }

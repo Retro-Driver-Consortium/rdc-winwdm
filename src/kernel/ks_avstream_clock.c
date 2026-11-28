@@ -527,6 +527,9 @@ VOID WkAvsCloseClock(AVS_OBJECT *object)
         }
     }
     KeWaitForSingleObject(&object->ClockIdle, Executive, KernelMode, FALSE, NULL);
+    /* The timer DPC can signal idle before it lets go of StreamLock. */
+    KeAcquireSpinLock(&object->StreamLock, &old);
+    KeReleaseSpinLock(&object->StreamLock, old);
     if (source) WkAvsDereference(source);
     if (file) ObDereferenceObject(file);
 }

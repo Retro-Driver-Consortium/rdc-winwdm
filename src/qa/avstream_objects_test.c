@@ -2752,6 +2752,7 @@ static struct {
     USBD_PIPE_HANDLE Pipe;
     UC_XFER *Transfer;
     URB Iso;
+    PURB PageableUrb;
     PIRP Irp;
     UCHAR Data[192];
     unsigned Alternate, Reservations, Calls, Transfers;
@@ -2761,7 +2762,7 @@ static struct {
     AVS_VIDEO Video;
     PVOID Frame;
     unsigned Stops, Closes;
-    BOOLEAN Usb;
+    BOOLEAN Usb, CheckIrql;
 } reopenPin;
 
 BOOLEAN WhUsbAcquire(WH_USBDEV *usb, BOOLEAN function)
@@ -2816,6 +2817,7 @@ static int reopenUsbSubmit(UC_XFER *transfer, UC_ISO_PACKET *packets, ULONG coun
 static int reopenUsbAbort(ULONG id, UCHAR endpoint)
 {
     UC_XFER *transfer = reopenUsb.Transfer;
+    K_RequireIrql("USB provider Abort", PASSIVE_LEVEL);
     assert(id == reopenUsb.Usb.Id && endpoint == 0x81 && transfer);
     reopenUsb.Transfer = NULL;
     transfer->Status = UC_ERR_CANCELLED;
@@ -2840,6 +2842,9 @@ static PIRP reopenUrb(PURB urb)
 {
     PIRP irp = K_NewIrp();
     PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
+    if (urb->UrbHeader.Function == URB_FUNCTION_SELECT_INTERFACE ||
+        urb->UrbHeader.Function == URB_FUNCTION_ABORT_PIPE)
+        K_RequireIrql("synchronous IoCallDriver for select-interface or abort", PASSIVE_LEVEL);
     stack->MajorFunction = IRP_MJ_INTERNAL_DEVICE_CONTROL;
     stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_INTERNAL_USB_SUBMIT_URB;
     stack->Parameters.Others.Argument1 = urb;
@@ -2879,16 +2884,18 @@ static VOID reopenUsbConfiguration(BOOLEAN select)
 
 static NTSTATUS reopenUsbAlternate(UCHAR alternate)
 {
-    URB urb = {0};
-    struct _URB_SELECT_INTERFACE *request = &urb.UrbSelectInterface;
+    URB local;
+    PURB urb = reopenUsb.PageableUrb ? reopenUsb.PageableUrb : &local;
+    struct _URB_SELECT_INTERFACE *request = &urb->UrbSelectInterface;
     PIRP irp;
     NTSTATUS status;
+    memset(urb, 0, sizeof(*urb));
     request->Hdr.Function = URB_FUNCTION_SELECT_INTERFACE;
     request->Interface.Length = alternate ? sizeof(request->Interface) : FIELD_OFFSET(USBD_INTERFACE_INFORMATION, Pipes);
     request->Hdr.Length = FIELD_OFFSET(struct _URB_SELECT_INTERFACE, Interface) + request->Interface.Length;
     request->ConfigurationHandle = reopenUsb.Config;
     request->Interface.AlternateSetting = alternate;
-    irp = reopenUrb(&urb);
+    irp = reopenUrb(urb);
     status = irp->IoStatus.Status;
     expect(irp, status, 0);
     if (NT_SUCCESS(status)) reopenUsb.Pipe = request->Interface.Pipes[0].PipeHandle;
@@ -2935,7 +2942,7 @@ static NTSTATUS NTAPI reopenState(PKSPIN pin, KSSTATE next, KSSTATE previous)
             if (!NT_SUCCESS(status)) return status;
         } else if (reopenPin.Frame) return STATUS_INSUFFICIENT_RESOURCES;
         assert(!reopenPin.Frame);
-        reopenPin.Frame = ExAllocatePool(NonPagedPool, AVS_VIDEO_BYTES);
+        reopenPin.Frame = ExAllocatePool(reopenPin.CheckIrql ? PagedPool : NonPagedPool, AVS_VIDEO_BYTES);
         assert(reopenPin.Frame);
     } else if (next == KSSTATE_RUN && reopenPin.Usb) reopenUsbRun();
     else if (next == KSSTATE_STOP) {
@@ -2949,14 +2956,15 @@ static NTSTATUS NTAPI reopenState(PKSPIN pin, KSSTATE next, KSSTATE previous)
 
 static NTSTATUS NTAPI reopenClose(PKSPIN pin, PIRP irp)
 {
-    (void)irp;
+    K_RequireIrql("AVStream pin Close", PASSIVE_LEVEL);
     assert(pin->DeviceState == KSSTATE_STOP && pin->ClientState == KSSTATE_STOP);
     assert(reopenPin.Stops == reopenPin.Closes + 1 && !reopenPin.Frame);
     ++reopenPin.Closes;
-    return STATUS_SUCCESS;
+    if (reopenPin.CheckIrql) assert(!K_MdlLive() && !K_MdlLocked() && !K_MdlMapped());
+    return maybePend(irp, reopenPin.CheckIrql ? STATUS_PENDING : STATUS_SUCCESS);
 }
 
-static VOID captureReopen(BOOLEAN usb)
+static VOID captureReopen(BOOLEAN usb, BOOLEAN checkIrql)
 {
     static const KSPIN_DISPATCH callbacks = {
         .Process = WkAvsVideoProcess, .SetDeviceState = reopenState, .Close = reopenClose
@@ -2973,6 +2981,7 @@ static VOID captureReopen(BOOLEAN usb)
     memset(&reopenPin, 0, sizeof(reopenPin));
     memset(&reopenUsb, 0, sizeof(reopenUsb));
     reopenPin.Usb = usb;
+    reopenPin.CheckIrql = checkIrql;
     desc.Dispatch = &callbacks;
     desc.Flags = KSPIN_FLAG_PROCESS_IN_RUN_STATE_ONLY;
     beginStarted();
@@ -2985,7 +2994,7 @@ static VOID captureReopen(BOOLEAN usb)
     refs = AvsReferences;
     irps = AvsIrps;
     for (i = 0; i < 2; ++i) {
-        PIRP read;
+        PIRP read, close;
         PKSPIN live;
         setupPinTo(&pin, &filter, path, id, NULL, &range);
         expect(send(IRP_MJ_CREATE, 0, &pin), STATUS_SUCCESS, 0);
@@ -3006,12 +3015,29 @@ static VOID captureReopen(BOOLEAN usb)
         }
         read = streamIo(&pin, FALSE, &sample, sizeof(sample), UserMode);
         assert(!read->Completed);
-        expect(send(IRP_MJ_CLEANUP, 0, &pin), STATUS_SUCCESS, 0);
+        if (checkIrql) {
+            PVOID item = ExAllocatePool(PagedPool, 1);
+            assert(item && KsAddItemToObjectBag(live->Bag, item, NULL) == STATUS_SUCCESS);
+            assert(K_MdlLive() && K_MdlLocked() && K_MdlMapped());
+            K_PassiveTeardown = 1;
+            reopenUsb.PageableUrb = K_NewPageablePage();
+            /* Cover explicit STOP and the descent initiated by Close. */
+            if (i) setState(&pin, KSSTATE_STOP);
+        } else {
+            expect(send(IRP_MJ_CLEANUP, 0, &pin), STATUS_SUCCESS, 0);
+            K_Settle();
+        }
+        close = send(IRP_MJ_CLOSE, 0, &pin);
         K_Settle();
         expect(read, STATUS_CANCELLED, 0);
-        read = send(IRP_MJ_CLOSE, 0, &pin);
-        K_Settle();
-        expect(read, STATUS_SUCCESS, 0);
+        if (checkIrql) {
+            assert(pending && !close->Completed && pin.FsContext);
+            completePending(STATUS_SUCCESS, 0);
+            K_FreePageablePage();
+            reopenUsb.PageableUrb = NULL;
+            K_PassiveTeardown = 0;
+        }
+        expect(close, STATUS_SUCCESS, 0);
         assert(!pin.FsContext && reopenPin.Closes == i + 1);
         assert(!KsFilterGetChildPinCount(filter.FsContext, id));
         assert(reopenPin.Stops == i + 1 && !reopenPin.Frame);
@@ -3028,8 +3054,8 @@ static VOID captureReopen(BOOLEAN usb)
 
 int main(void)
 {
-    captureReopen(TRUE);
-    captureReopen(FALSE);
+    captureReopen(TRUE, TRUE);
+    captureReopen(FALSE, FALSE);
     legacyDeviceDescriptor();
     versionTwoDeviceDescriptor();
     faults();

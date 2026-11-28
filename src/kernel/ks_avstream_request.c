@@ -300,7 +300,9 @@ NTSTATUS WkAvsReturnRequest(AVS_REQUEST *request, NTSTATUS status)
     KIRQL old;
     BOOLEAN queue = FALSE, asynchronous;
     KeAcquireSpinLock(&request->Lock, &old);
-    asynchronous = status == STATUS_PENDING || request->CancelRunning;
+    /* Even a synchronous handler result can own mappings and callbacks
+     * whose teardown must run on a passive thread. */
+    asynchronous = status == STATUS_PENDING || request->CancelRunning || old != PASSIVE_LEVEL;
     if (asynchronous) {
         if (request->Outer) IoMarkIrpPending(request->Outer);
         if (status != STATUS_PENDING && !request->Completed) {

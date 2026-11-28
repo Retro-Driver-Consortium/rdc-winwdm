@@ -13,6 +13,12 @@ typedef struct _KTHREAD KT;
 
 /* Something the kernel's rules forbid was done: counted, printed, and a failure of the run. */
 extern unsigned K_Violations;
+/* Require passive teardown even for primitives that also support resident
+ * arguments at DISPATCH_LEVEL. The pageable test page faults on direct access. */
+extern int K_PassiveTeardown;
+void K_RequireIrql(const char *call, KIRQL maximum);
+PVOID K_NewPageablePage(void);
+void K_FreePageablePage(void);
 void K_Violation(const char *format, ...);
 
 /* A fresh kernel: the clock at zero, no threads but the work item thread, no objects, counts at zero. */

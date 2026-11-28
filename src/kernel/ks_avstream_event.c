@@ -77,6 +77,9 @@ static VOID destroy(AVS_REGISTRATION *r, BOOLEAN callRemove)
     PFILE_OBJECT file = r->Entry.FileObject;
     KIRQL old;
     KeWaitForSingleObject(&r->Idle, Executive, KernelMode, FALSE, NULL);
+    /* Synchronize with the last user signalling Idle under EventLock. */
+    KeAcquireSpinLock(&object->EventLock, &old);
+    KeReleaseSpinLock(&object->EventLock, old);
     if (callRemove && r->Entry.EventItem->RemoveHandler)
         r->Entry.EventItem->RemoveHandler(r->Entry.FileObject, &r->Entry);
     if (r->Referenced) ObDereferenceObject(r->Target);

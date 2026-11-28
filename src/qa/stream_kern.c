@@ -28,10 +28,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <signal.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #include <ucontext.h>
 
 unsigned K_Violations;
+int K_PassiveTeardown;
 int K_FailAllocAt, K_FailCreateDeviceAt, K_FailAttach, K_FailWorkItemAt, K_FailLockAt, K_FailRegisterInterfaceAt;
 int K_FailThread, K_MapAtPageStart, K_FailExtensionAlloc;
 SIZE_T K_FailAllocBytes;
@@ -86,12 +88,42 @@ static KEVENT workEvent;
 static long spinHeld;
 static long poolLive, mdlLive, mdlLocked, mdlMapped, workLive, ifaceLive;
 static int initialized;
+static PVOID pageablePage;
+
+void K_RequireIrql(const char *call, KIRQL maximum)
+{
+    if (current && current->Irql > maximum)
+        K_Violation("%s at IRQL %u in thread %s", call, current->Irql, current->Name);
+}
+
+PVOID K_NewPageablePage(void)
+{
+    if (pageablePage || current->Irql != PASSIVE_LEVEL) abort();
+    pageablePage = mmap(NULL, PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (pageablePage == MAP_FAILED) abort();
+    return pageablePage;
+}
+
+void K_FreePageablePage(void)
+{
+    if (!pageablePage || current->Irql != PASSIVE_LEVEL || munmap(pageablePage, PAGE_SIZE)) abort();
+    pageablePage = NULL;
+}
+
+static void setIrql(KIRQL irql)
+{
+    if (pageablePage && (current->Irql >= DISPATCH_LEVEL) != (irql >= DISPATCH_LEVEL)) {
+        int protection = irql >= DISPATCH_LEVEL ? PROT_NONE : PROT_READ | PROT_WRITE;
+        if (mprotect(pageablePage, PAGE_SIZE, protection)) abort();
+    }
+    current->Irql = irql;
+}
 
 static void fault(int sig)
 {
     const char *t = current ? current->Name : "?";
     (void)sig;
-    printf("FAIL fault in thread %s\n", t);
+    printf("FAIL fault in thread %s at IRQL %u\n", t, current ? current->Irql : 0);
     fflush(stdout);
     _exit(1);
 }
@@ -190,10 +222,10 @@ static int runDpcs(void)
         PKDPC d = CONTAINING_RECORD(RemoveHeadList(&dpcQueue), KDPC, Link);
         KIRQL old = current->Irql;
         d->Queued = 0;
-        current->Irql = DISPATCH_LEVEL;
+        setIrql(DISPATCH_LEVEL);
         if (K_BeforeDpc) K_BeforeDpc(d);
         d->DeferredRoutine(d, d->DeferredContext, NULL, NULL);
-        current->Irql = old;
+        setIrql(old);
         ++ran;
     }
     return ran;
@@ -319,12 +351,12 @@ void KeRaiseIrql(KIRQL irql, PKIRQL old)
 {
     if (irql < current->Irql) K_Violation("KeRaiseIrql to %u below %u", irql, current->Irql);
     *old = current->Irql;
-    current->Irql = irql;
+    setIrql(irql);
 }
 void KeLowerIrql(KIRQL old)
 {
     if (old > current->Irql) K_Violation("KeLowerIrql to %u above %u", old, current->Irql);
-    current->Irql = old;
+    setIrql(old);
 }
 
 void KeInitializeSpinLock(PKSPIN_LOCK lock) { lock->Magic = K_MAGIC_LOCK; lock->Owner = NULL; lock->Held = 0; }
@@ -333,7 +365,7 @@ void KeAcquireSpinLock(PKSPIN_LOCK lock, PKIRQL old)
     if (lock->Magic != K_MAGIC_LOCK) K_Violation("a spin lock used before it was initialized or after it was freed");
     if (lock->Held) K_Violation("a spin lock taken by %s while %s holds it", current->Name, ((KT *)lock->Owner)->Name);
     *old = current->Irql;
-    if (current->Irql < DISPATCH_LEVEL) current->Irql = DISPATCH_LEVEL;
+    if (current->Irql < DISPATCH_LEVEL) setIrql(DISPATCH_LEVEL);
     lock->Held = 1;
     lock->Owner = current;
     ++spinHeld;
@@ -345,7 +377,7 @@ void KeReleaseSpinLock(PKSPIN_LOCK lock, KIRQL old)
     lock->Held = 0;
     lock->Owner = NULL;
     --spinHeld;
-    current->Irql = old;
+    setIrql(old);
     preemptPoint();
 }
 
@@ -361,7 +393,8 @@ void KeInitializeEvent(PKEVENT ev, EVENT_TYPE type, BOOLEAN state)
 LONG KeSetEvent(PKEVENT ev, LONG increment, BOOLEAN wait)
 {
     LONG old;
-    (void)increment; (void)wait;
+    (void)increment;
+    K_RequireIrql("KeSetEvent", wait ? APC_LEVEL : DISPATCH_LEVEL);
     if (ev->Magic != K_MAGIC_EVENT && ev->Magic != K_MAGIC_MUTEX) { K_Violation("an event set before it was initialized or after its memory was freed"); return 0; }
     preemptPoint();
     old = ev->State;
@@ -382,9 +415,9 @@ NTSTATUS KeWaitForSingleObject(PVOID object, KWAIT_REASON reason, KPROCESSOR_MOD
     PKEVENT ev = object;
     PKMUTEX mutex = ev->Magic == K_MAGIC_MUTEX ? object : NULL;
     (void)reason; (void)mode; (void)alertable; (void)timeout;
+    K_RequireIrql("KeWaitForSingleObject", APC_LEVEL);
     if (mutex && mutex->Owner == current) { ++mutex->Depth; return STATUS_SUCCESS; }
     if (ev->Magic != K_MAGIC_EVENT && !mutex) { K_Violation("a wait on an event not initialized or freed"); return STATUS_UNSUCCESSFUL; }
-    if (current->Irql >= DISPATCH_LEVEL) K_Violation("a wait at IRQL %u in thread %s", current->Irql, current->Name);
     while (!ev->State && !current->Granted) {
         current->WaitOn = ev;
         if (!stepAny()) { current->WaitOn = NULL; deadlock("a wait on an event"); }
@@ -494,7 +527,7 @@ BOOLEAN KeReadStateTimer(PKTIMER timer)
 
 /* ------------------------------------------------------------- pool */
 
-typedef struct { size_t Size; ULONG Magic, Tag; ULONG Live; ULONG Pad[3]; } __attribute__((aligned(16))) POOLHEAD;
+typedef struct { size_t Size; ULONG Magic, Tag; POOL_TYPE Type; ULONG Pad[3]; } __attribute__((aligned(16))) POOLHEAD;
 #define POOL_LIVE 0x4c495645UL
 #define POOL_DEAD 0x44454144UL
 
@@ -513,14 +546,14 @@ static int inFreed(const volatile void *p)
 PVOID ExAllocatePoolWithTag(POOL_TYPE type, SIZE_T bytes, ULONG tag)
 {
     POOLHEAD *h;
-    (void)type;
-    if (current && current->Irql > DISPATCH_LEVEL) K_Violation("pool allocated above DISPATCH_LEVEL");
+    K_RequireIrql("ExAllocatePoolWithTag", type == PagedPool ? APC_LEVEL : DISPATCH_LEVEL);
     if (K_FailAllocAt && --K_FailAllocAt == 0) return NULL;
     if (K_FailAllocBytes && bytes == K_FailAllocBytes) { K_FailAllocBytes = 0; return NULL; }
     h = malloc(sizeof(*h) + bytes);
     h->Size = bytes;
     h->Magic = POOL_LIVE;
     h->Tag = tag;
+    h->Type = type;
     memset(h + 1, 0xCD, bytes);
     ++poolLive;
     return h + 1;
@@ -531,6 +564,8 @@ void ExFreePool(PVOID p)
     if (!p) { K_Violation("ExFreePool of NULL"); return; }
     h = (POOLHEAD *)p - 1;
     if (h->Magic != POOL_LIVE) { K_Violation("pool freed twice or not pool"); return; }
+    K_RequireIrql("ExFreePool", K_PassiveTeardown ? PASSIVE_LEVEL :
+                  (h->Type == PagedPool ? APC_LEVEL : DISPATCH_LEVEL));
     h->Magic = POOL_DEAD;
     memset(p, 0xDD, h->Size);
     if (nFreed == capFreed) { capFreed = capFreed ? capFreed * 2 : 1024; freed = realloc(freed, capFreed * sizeof(*freed)); }
@@ -641,6 +676,7 @@ PMDL IoAllocateMdl(PVOID va, ULONG length, BOOLEAN secondary, BOOLEAN chargeQuot
 }
 void IoFreeMdl(PMDL mdl)
 {
+    K_RequireIrql("IoFreeMdl", K_PassiveTeardown ? PASSIVE_LEVEL : DISPATCH_LEVEL);
     if (mdl->Magic != 0x4d444c31UL) { K_Violation("an MDL freed twice"); return; }
     if (mdl->MdlFlags & MDL_PAGES_LOCKED) K_Violation("an MDL freed with its pages locked");
     if (mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA) K_Violation("an MDL freed while mapped");
@@ -657,6 +693,7 @@ void MmProbeAndLockPages(PMDL mdl, KPROCESSOR_MODE mode, LOCK_OPERATION operatio
 }
 void MmUnlockPages(PMDL mdl)
 {
+    K_RequireIrql("MmUnlockPages", K_PassiveTeardown ? PASSIVE_LEVEL : DISPATCH_LEVEL);
     if (!(mdl->MdlFlags & MDL_PAGES_LOCKED)) { K_Violation("MmUnlockPages of an MDL not locked"); return; }
     mdl->MdlFlags = (CSHORT)(mdl->MdlFlags & ~MDL_PAGES_LOCKED);
     --mdlLocked;
@@ -675,6 +712,7 @@ PVOID MmMapLockedPages(PMDL mdl, KPROCESSOR_MODE mode)
 }
 void MmUnmapLockedPages(PVOID base, PMDL mdl)
 {
+    K_RequireIrql("MmUnmapLockedPages", K_PassiveTeardown ? PASSIVE_LEVEL : DISPATCH_LEVEL);
     if (!(mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA)) { K_Violation("MmUnmapLockedPages of an MDL not mapped"); return; }
     if (base != mdl->KMapped) K_Violation("MmUnmapLockedPages given an address the kernel did not return");
     if (mdl->MappedSystemVa != mdl->KMapped) K_Violation("an MDL unmapped with MappedSystemVa not as the kernel left it");
@@ -865,14 +903,14 @@ void IoReleaseCancelSpinLock(KIRQL irql)
 {
     if (!cancelLockHeld) K_Violation("the cancel lock let go though it was not held");
     cancelLockHeld = 0;
-    current->Irql = irql;
+    setIrql(irql);
 }
 void K_CancelIrp(PIRP irp)
 {
     PDRIVER_CANCEL routine;
     KIRQL old = current->Irql;
     irp->Cancel = TRUE;
-    current->Irql = DISPATCH_LEVEL;
+    setIrql(DISPATCH_LEVEL);
     irp->CancelIrql = old;
     routine = irp->CancelRoutine;
     irp->CancelRoutine = NULL;
@@ -882,10 +920,10 @@ void K_CancelIrp(PIRP irp)
         if (cancelLockHeld) {
             K_Violation("a cancel routine returned without letting go of the cancel lock");
             cancelLockHeld = 0;
-            current->Irql = old;
+            setIrql(old);
         }
     } else {
-        current->Irql = old;
+        setIrql(old);
     }
 }
 
@@ -1012,6 +1050,7 @@ void K_Init(void)
     InitializeListHead(&workQueue);
     KeInitializeEvent(&workEvent, SynchronizationEvent, FALSE);
     cancelLockHeld = 0;
+    K_PassiveTeardown = 0;
     nFreed = 0;
     spinHeld = 0; poolLive = mdlLive = mdlLocked = mdlMapped = workLive = ifaceLive = 0;
     nIfaces = 0; registerCalls = 0; lockCalls = 0; workAllocs = 0;

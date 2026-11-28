@@ -287,22 +287,36 @@ static VOID clearPipes(WH_USBDEV *u, int interfaceNumber)
 
 static VOID publishPipes(WH_USBDEV *u, PUSBD_INTERFACE_INFORMATION info)
 {
-    ULONG i;
+    WH_USB_PIPE selection[32];
+    ULONG i, count = info->NumberOfPipes;
+    UCHAR number = info->InterfaceNumber;
     KIRQL old;
-    KeAcquireSpinLock(&u->PipeLock, &old);
-    for (i = 0; i < info->NumberOfPipes; ++i) {
+    /* The passive control caller can keep the select URB in paged pool.
+     * Publish only the resident endpoint records under PipeLock. */
+    WhZero(selection, sizeof(selection));
+    for (i = 0; i < count; ++i) {
         PUSBD_PIPE_INFORMATION pipe = &info->Pipes[i];
         ULONG slot = WhIsoEndpoint(pipe->EndpointAddress);
         ULONG serial = (ULONG)WK_ADD_FETCH(&pipeSequence, 1);
         ULONG token = 0x80000000UL | (serial << 5) | slot;
-        WH_USB_PIPE *active = &u->Pipes[slot];
-        active->Interface = info->InterfaceNumber;
-        active->MaximumPacket = pipe->MaximumPacketSize;
-        active->Type = (UCHAR)pipe->PipeType;
-        active->Interval = pipe->Interval;
-        active->Submitted = FALSE;
-        active->Token = token;
+        WH_USB_PIPE *selected = &selection[slot];
+        selected->Interface = number;
+        selected->MaximumPacket = pipe->MaximumPacketSize;
+        selected->Type = (UCHAR)pipe->PipeType;
+        selected->Interval = pipe->Interval;
+        selected->Token = token;
         pipe->PipeHandle = (USBD_PIPE_HANDLE)(ULONG_PTR)token;
+    }
+    KeAcquireSpinLock(&u->PipeLock, &old);
+    for (i = 0; i < sizeof(selection) / sizeof(selection[0]); ++i) {
+        WH_USB_PIPE *selected = &selection[i], *active = &u->Pipes[i];
+        if (!selected->Token) continue;
+        active->Interface = selected->Interface;
+        active->MaximumPacket = selected->MaximumPacket;
+        active->Type = selected->Type;
+        active->Interval = selected->Interval;
+        active->Submitted = FALSE;
+        active->Token = selected->Token;
     }
     KeReleaseSpinLock(&u->PipeLock, old);
 }
