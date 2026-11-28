@@ -139,6 +139,7 @@ class Build:
         self.watcom = os.path.abspath(args.watcom) if args.watcom else None
         self.keep_going = args.keep_going
         self.stream_lock_trace = args.stream_lock_trace
+        self.usb_bridge_trace = getattr(args, 'usb_bridge_trace', False)
         self.failed = []
         self.logs = os.path.join(self.out, 'msvc-logs')
         self.obj = os.path.join(self.out, 'msvc-obj')
@@ -418,8 +419,9 @@ class Build:
         for top in (self.obj, self.logs):
             os.makedirs(os.path.join(top, 'host'), exist_ok=True)
         host = self.nt(['-DWK_HOST'])
-        objs = [self.cc('host/' + n, 'host/%s.c' % n,
-                        host + ['-DWK_STRLOCK_TRACE'] if n == 'hstrlockc' and self.stream_lock_trace else host)
+        traces = {'hstrlockc': ['-DWK_STRLOCK_TRACE'] if self.stream_lock_trace else [],
+                  'husb_urb': ['-DWK_USB_BRIDGE_TRACE'] if self.usb_bridge_trace else []}
+        objs = [self.cc('host/' + n, 'host/%s.c' % n, host + traces.get(n, []))
                 for n in self.HOST_SOURCES]
         objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, host) for n in self.HOST_REUSED]
         objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, host) for n in self.AVSTREAM_SOURCES]
@@ -1475,6 +1477,7 @@ def main(argv):
     p.add_argument('--nasm', default=os.environ.get('WK_NASM') or tools_file('nasm/nasm.exe'))
     p.add_argument('--jwlink', default=os.environ.get('WK_JWLINK') or tools_file('jwlink/jwlink.exe'))
     p.add_argument('--stream-lock-trace', action='store_true', help='trace overlapping failed stream probes in WDMHOST.SYS')
+    p.add_argument('--usb-bridge-trace', action='store_true', help='trace USB scheduling limitations in WDMHOST.SYS')
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
     p.add_argument('--watcom', default=os.environ.get('WATCOM') or tools_kit(['watcom'], 'h/stdio.h'))
     p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'wkw120vxd', 'ndis', 'wpavxd', 'w32',

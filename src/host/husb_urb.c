@@ -92,6 +92,9 @@ static VOID NTAPI busVersion(PVOID context, PUSBD_VERSION_INFORMATION version, P
 
 static NTSTATUS NTAPI busTime(PVOID context, PULONG frame)
 {
+#ifdef WK_USB_BRIDGE_TRACE
+    WhLog("host: WINUSB bridge: QueryBusTime unavailable\n");
+#endif
     (void)context;
     (void)frame;
     return STATUS_NOT_SUPPORTED;
@@ -468,6 +471,9 @@ static NTSTATUS urbPassive(WH_USBDEV *u, PURB urb)
         return control(u, urb, 0x02, USB_REQUEST_CLEAR_FEATURE, USB_FEATURE_ENDPOINT_STALL, (USHORT)ep, NULL, NULL, &zero);
     }
     case URB_FUNCTION_GET_CURRENT_FRAME_NUMBER:
+#ifdef WK_USB_BRIDGE_TRACE
+        WhLog("host: WINUSB bridge: current-frame URB returns placeholder zero\n");
+#endif
         if (urb->UrbHeader.Length < sizeof(urb->UrbGetCurrentFrameNumber)) return STATUS_INVALID_PARAMETER;
         /* Preserve the legacy placeholder for hosted clients of the bridge. */
         urb->UrbGetCurrentFrameNumber.FrameNumber = 0;
@@ -584,6 +590,9 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
         if (!n || n > UC_ISO_MAX || n > (urb->UrbHeader.Length - offset) / sizeof(iso->IsoPacket[0]))
             return STATUS_INVALID_PARAMETER;
         if (!(iso->TransferFlags & USBD_START_ISO_TRANSFER_ASAP)) {
+#ifdef WK_USB_BRIDGE_TRACE
+            WhLog("host: WINUSB bridge: refused scheduled isochronous URB, start frame %u\n", iso->StartFrame);
+#endif
             urb->UrbHeader.Status = USBD_STATUS_BAD_START_FRAME;
             return STATUS_NOT_SUPPORTED;
         }
@@ -604,6 +613,9 @@ static NTSTATUS bulkTransfer(WH_USBDEV *u, PIRP irp, PURB urb)
     /* WINUSB's v3/v4 client contract permits elevated IRQL only after the
      * first accepted submission on this endpoint. A new pipe starts cold. */
     if (!pipe.Submitted && KeGetCurrentIrql() != PASSIVE_LEVEL) {
+#ifdef WK_USB_BRIDGE_TRACE
+        if (iso) WhLog("host: WINUSB bridge: refused first isochronous URB above PASSIVE_LEVEL\n");
+#endif
         urb->UrbHeader.Status = USBD_STATUS_REQUEST_FAILED;
         return STATUS_INVALID_DEVICE_STATE;
     }

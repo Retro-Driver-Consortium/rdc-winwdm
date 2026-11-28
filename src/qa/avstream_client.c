@@ -34,6 +34,7 @@
 #define FRAMING_MUST_ALLOCATE 8
 #define FRAMING_DEVICE_SPECIFIC 0x20
 #define WAIT_MS 10000
+#define UNPLUG_WAIT_MS 60000
 #define CONTROL_BYTES 16384
 #define MAX_FRAME (16UL * 1024 * 1024)
 #define GUARD_BYTES 16
@@ -97,7 +98,7 @@ static const WCHAR pinName[] = L"{146F1A80-4791-11D0-A5D6-28DB04C10000}\\";
 
 typedef union { LONGLONG Align; BYTE Bytes[CONTROL_BYTES]; } CONTROL_BUFFER;
 typedef struct {
-    const char *Driver, *Path, *Output;
+    const char *Driver, *Path, *Output, *UnplugReady;
     ULONG Frames, Pin, Range;
     BOOL Synthetic, Lifecycle, ExitActive;
 } OPTIONS;
@@ -591,6 +592,35 @@ static BOOL drainCancelled(const TRANSPORT *transport, READ *read)
     return FALSE;
 }
 
+static BOOL unplugWithRead(const TRANSPORT *transport, HANDLE pin, READ *read,
+                           ULONG extent, const char *readyPath)
+{
+    static const char ready[] = "AVSTEST read pending in ACQUIRE\r\n";
+    HANDLE marker;
+    DWORD got;
+    BOOL written;
+    if (!submit(transport, pin, read, extent) ||
+        WaitForSingleObject(read->Ov.hEvent, 0) != WAIT_TIMEOUT) {
+        printf("FAIL unplug test requires a held read in ACQUIRE\n");
+        return FALSE;
+    }
+    marker = CreateFileA(readyPath, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, NULL);
+    if (marker == INVALID_HANDLE_VALUE) {
+        printf("FAIL create unplug marker error %lu\n", GetLastError());
+        return FALSE;
+    }
+    written = WriteFile(marker, ready, sizeof(ready) - 1, &got, NULL) && got == sizeof(ready) - 1;
+    if (!CloseHandle(marker) || !written) {
+        printf("FAIL write unplug marker\n");
+        return FALSE;
+    }
+    if (WaitForSingleObject(read->Ov.hEvent, UNPLUG_WAIT_MS) != WAIT_OBJECT_0) timedOut("USB removal");
+    if (!drainCancelled(transport, read)) return FALSE;
+    printf("PASS pending read cancelled on removal: status c0000120 bytes 0\n");
+    return TRUE;
+}
+
 static BOOL lifecycle(const TRANSPORT *transport, CAPTURE *capture, READ *read, ULONG extent)
 {
     READ_THREAD worker;
@@ -711,6 +741,10 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
         printf("filter close started before capture on its pin\n");
     }
     if (!setState(transport, capture.Pin, KS_ACQUIRE)) goto finish;
+    if (options->UnplugReady) {
+        ok = unplugWithRead(transport, capture.Pin, &reads[0], extent, options->UnplugReady);
+        goto finish;
+    }
     if (options->ExitActive) {
         if (!submit(transport, capture.Pin, &reads[0], extent) ||
             WaitForSingleObject(reads[0].Ov.hEvent, 0) != WAIT_TIMEOUT) {
@@ -741,7 +775,7 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
 
 finish:
     if (capture.Pin) {
-        if (ok && (!setState(transport, capture.Pin, KS_PAUSE) ||
+        if (ok && !options->UnplugReady && (!setState(transport, capture.Pin, KS_PAUSE) ||
                    !setState(transport, capture.Pin, KS_ACQUIRE) ||
                    !setState(transport, capture.Pin, KS_STOP))) ok = FALSE;
         if (!transport->Close(capture.Pin)) ok = FALSE;
@@ -789,6 +823,7 @@ static BOOL arguments(OPTIONS *options, int argc, char **argv)
             if (!stricmp(arg, "/driver")) options->Driver = argv[i];
             else if (!stricmp(arg, "/path")) options->Path = argv[i];
             else if (!stricmp(arg, "/out")) options->Output = argv[i];
+            else if (!stricmp(arg, "/unplug-ready")) options->UnplugReady = argv[i];
             else if (!stricmp(arg, "/frames")) {
                 if (!number(argv[i], 1, 100000, &options->Frames)) return FALSE;
             } else if (!stricmp(arg, "/pin")) {
@@ -799,7 +834,8 @@ static BOOL arguments(OPTIONS *options, int argc, char **argv)
         }
     }
     return !(options->Driver && options->Path) &&
-        !(options->ExitActive && (options->Lifecycle || options->Output));
+        !((options->ExitActive || options->UnplugReady) && (options->Lifecycle || options->Output)) &&
+        !(options->ExitActive && options->UnplugReady);
 }
 
 int main(int argc, char **argv)
@@ -813,7 +849,7 @@ int main(int argc, char **argv)
     options.Pin = options.Range = ~0UL;
     if (!arguments(&options, argc, argv)) {
         printf("Usage: AVSTEST [/driver NAME | /path LINK] [/pin N] [/format N] [/frames N]\n"
-               "               [/out FILE] [/synthetic] [/lifecycle | /exit-active]\n");
+               "               [/out FILE] [/synthetic] [/lifecycle | /exit-active | /unplug-ready FILE]\n");
         return 2;
     }
     transport = (GetVersion() & 0x80000000UL) ? win95Transport : &ntTransport;
@@ -822,6 +858,7 @@ int main(int argc, char **argv)
         return 1;
     }
     ok = captureFrames(transport, &options, &frames);
-    printf("AVSTEST: %s %lu of %lu frames\n", ok ? "PASS" : "FAIL", frames, options.Frames);
+    if (options.UnplugReady) printf("AVSTEST: %s unplug\n", ok ? "PASS" : "FAIL");
+    else printf("AVSTEST: %s %lu of %lu frames\n", ok ? "PASS" : "FAIL", frames, options.Frames);
     return ok ? 0 : 1;
 }
