@@ -608,6 +608,11 @@ static void others(void)
           !CALL(PVOID (*)(PUNICODE_STRING), "MmGetSystemRoutineAddress")(uni("NoSuchRoutine")) &&
           !CALL(PVOID (*)(PUNICODE_STRING), "MmGetSystemRoutineAddress")(NULL));
 
+    CHECK(find("ZwLoadDriver") != NULL);
+    CHECK(CALL(NTSTATUS (NTAPI *)(PUNICODE_STRING), "ZwLoadDriver")(uni("Disk")) == STATUS_NOT_IMPLEMENTED);
+    CHECK(CALL(NTSTATUS (NTAPI *)(PUNICODE_STRING), "ZwLoadDriver")(NULL) == STATUS_NOT_IMPLEMENTED);
+    CHECK(CALL(NTSTATUS (NTAPI *)(PUNICODE_STRING), "ZwLoadDriver")((PUNICODE_STRING)1) == STATUS_NOT_IMPLEMENTED);
+
     CHECK(CALL(NTSTATUS (*)(PDEVICE_OBJECT, PUNICODE_STRING, PDEVICE_OBJECT *), "IoAttachDevice")(high, uni("\\Device\\None"), &attached) == STATUS_OBJECT_NAME_NOT_FOUND && !attached);
     CHECK(CALL(NTSTATUS (*)(PDEVICE_OBJECT, PUNICODE_STRING, PDEVICE_OBJECT *), "IoAttachDevice")(high, uni("\\Device\\Low"), &attached) == STATUS_SUCCESS && attached == low &&
           low->AttachedDevice == high);

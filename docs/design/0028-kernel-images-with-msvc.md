@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed. Its sixteen questions, 169 to 180, 197 to 199 and 215 of `docs/roadmap.md`, are taken by the recommended option under the maintainers' standing instruction and recorded as delegated (section 10), not as the maintainers' picks. The move itself is the maintainers' decision (section 1). It is agreed once an independent review agrees it (`AGENTS.md`, "How work is done").
+**Status:** agreed under the maintainers' decision on proposed design records (roadmap question 11), on the maintainers' decision to move the kernel images and driver host to MSVC (section 1) and the independent review's agreement. Its sixteen questions, 169 to 180, 197 to 199 and 215 of `docs/roadmap.md`, are taken by the recommended option under the maintainers' standing instruction and recorded as delegated (section 10), not as the maintainers' picks.
 
 ## 1. What this record is
 

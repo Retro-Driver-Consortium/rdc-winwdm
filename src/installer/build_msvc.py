@@ -32,7 +32,7 @@ GROUP is one of:
               the link maps), the probe image pldrprobe/WINWDM.386
               (WK_PELDR_PROBE, design record 0039, step 0, with
               pldrprobe-check over the link maps) and the SDK's
-              winwdm-vmm.lib: the C objects by
+              winwdm-vmm.lib and the QA-only WKCMSS.VXD. The C objects are built by
               MSVC 6.0, laid out by coff_res.py, the assembly by NASM, linked
               by JWlink (--jwlink, else WK_JWLINK)
     wkw120vxd WKW120.VXD, the static VxD that registers WKW120.SYS's WDM 1.20
@@ -1247,8 +1247,8 @@ class Build:
 
     def group_vmm(self):
         """WINWDM.386, the W1xx.386 targets, build/fsdiag/WINWDM.386, the test
-        images build/kitload/WINWDM.386 and build/pldrprobe/WINWDM.386 and the SDK's
-        winwdm-vmm.lib (src/mk/v95.mk, src/mk/w3x.mk)."""
+        images build/kitload/WINWDM.386, build/pldrprobe/WINWDM.386 and WKCMSS.VXD,
+        and the SDK's winwdm-vmm.lib (src/mk/v95.mk, src/mk/w3x.mk)."""
         self.vmm_tools()
         for top in (self.obj, self.logs):
             for sub in ('fsdiag', 'host', 'kitload', 'pldrprobe', 'cmtrace'):
@@ -1337,6 +1337,17 @@ class Build:
         self.pldrprobe_check([image for tid, image in images])
         self.lib('winwdm-vmm.lib', [os.path.join(self.obj, 'bitmap.obj')] +
                  [os.path.join(self.obj, n + '.res.obj') for n in ('vxd_csq', 'vxd_remove_lock', 'vxd_irp')])
+
+        self.cmss_vxd()
+
+    def cmss_vxd(self):
+        core = self.cc('cmss_core', 'qa/cmss_vxd.c', self.driver([NO_COMDAT]))
+        self.asm('cmss_vxd', 'qa/cmss_vxd.asm')
+        self.check_compiled()
+        self.res(core)
+        self.run('WKCMSS.VXD', [self.jwlink,
+                               '@' + os.path.join(self.src, 'qa', 'cmss_vxd.lnk'),
+                               'name', os.path.join(self.out, 'WKCMSS.VXD')])
 
     def group_wkw120vxd(self):
         """WKW120.VXD, the static VxD that registers WKW120.SYS's WDM 1.20 names

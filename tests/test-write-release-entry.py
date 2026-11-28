@@ -80,6 +80,25 @@ class WriteReleaseEntry(unittest.TestCase):
         self.assertNotIn(b"\n", rest)
         self.assertNotIn(b"\r", rest)
 
+    def test_release_1_refuses_win3(self):
+        self.files["bin/WIN3/SETUP.EXE"] = b"old installer"
+        self.make_archive()
+        code, err = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("excludes WIN3: bin/WIN3/SETUP.EXE", err)
+        self.assertFalse(self.out.exists())
+
+        del self.files["bin/WIN3/SETUP.EXE"]
+        self.make_archive()
+        manifest = self.root / "MANIFEST.TXT"
+        manifest.write_text("rc manifest: name, size, SHA-256\nfiles: 1\n"
+                            "WIN3/SETUP.EXE\t1\t" + "0" * 64 + "\n",
+                            encoding="ascii")
+        code, err = self.run_main("--manifest", str(manifest))
+        self.assertEqual(code, 1)
+        self.assertIn("excludes WIN3: WIN3/SETUP.EXE", err)
+        self.assertFalse(self.out.exists())
+
     def test_entry_bytes_and_hashes(self):
         self.make_archive(extra_line="0" * 64 + "  LICENSE.txt")
         before = self.archive.read_bytes()

@@ -95,7 +95,10 @@ On NT 4.0, `rel1r-0.10r-nt40-info-target` installed the NT3 wizard's
 reported a missing or incomplete Add/Remove Programs entry and the
 cycle stopped. KITCHK expects the `Uninstall\WdmKit` entry with
 `DisplayName` set to WINWDM on NT 4.0. The earlier NT3 wizard did
-not write it. The rebuilt-kit jobs `rel1r-0.10r-nt40-info-target-r5` and
+not write it.
+[Design record 0054](../design/0054-nt-wizard-add-remove-programs.md)
+records the decision to register the entry on NT 4.0 and later.
+The rebuilt-kit jobs `rel1r-0.10r-nt40-info-target-r5` and
 `rel1r-0.10r-nt40-nt3cycle-r5` passed the installed-kernel, live PCI
 and Add/Remove checks for target 1.00. Info showed 1.00 in the Info
 job. Both cycles stopped after selecting 1.05, before recording a
@@ -321,12 +324,33 @@ CONFIGMG trace build of WINWDM.386 (SHA-256 prefix
 The corresponding OSR2 `-r3` jobs reproduced those APM paths.
 Normal suspend stalled on the later recovery step, including in
 `rel1r-3.5r-osr2-suspend-r4`, `rel1r-3.5r-osr2-veto-r4` and
-`rel1r-3.5r-osr2-critical-r4`. The controls
-`rel1r-3.5r-osr2-bare-r1` and `rel1r-3.5r-rtm-bare-r1`
-ran without WINWDM. Each reached BIOS state 1 on standby but
-stalled on normal suspend before reaching state 2. Record 0038's
-standby and critical paths are read on OSR2. Its normal-suspend
-TEST_SUSPEND/SUSPEND path remains owed in a setup that reaches it.
+`rel1r-3.5r-osr2-critical-r4`. In `rel1r-3.5r-osr2-suspend-r4`,
+`run-debugcon.log` lines 68 to 70 show APM event 2 followed by two
+state 4 reports and no `CONFIG_APM 1` callback. The single OSR2
+control, `rel1r-3.5r-osr2-bare-r1`, reached BIOS state 1 on
+standby without WINWDM installed (`run-debugcon.log` lines 2 to 5).
+On normal suspend it showed the same event 2 and two state 4
+reports (lines 6 to 8), with no state 2 within 300 seconds.
+The `run-final.png` captures from both legs show the same garbled
+text-mode display. The separate retail control,
+`rel1r-3.5r-rtm-bare-r1`, reports in its queue log
+(`rel1r-3.5r-rtm-bare-r1.log`, lines 5 to 6) that standby
+reached BIOS state 1 and normal suspend failed to reach BIOS state 2
+without WINWDM.
+
+The OSR2 normal-suspend row reads as Windows 95 behaviour in this
+QEMU configuration ([issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md)).
+For the APM part of record 0038, WINWDM's guest evidence covers
+standby and resume (`CONFIG_APM 0/4/6`) in
+`rel1r-3.5r-osr2-suspend-r2` and `rel1r-3.5r-osr2-suspend-r4`,
+veto (`CONFIG_APM 0` returned `18`) in `rel1r-3.5r-osr2-veto-r2`,
+and critical resume (`CONFIG_APM 8` with nothing asleep) in
+`rel1r-3.5r-osr2-critical-r2`.
+The normal-suspend callbacks remain unread in a guest:
+`TEST_SUSPEND` (1), `TEST_SUSPEND_FAILED` (3),
+`TEST_SUSPEND_SUCCEEDED` (5) and `RESUME_SUSPEND` (7).
+The [record 0038 host tests](windows-95-sleep-and-shutdown.md)
+exercised the S3 translation with a CONFIGMG stand-in.
 
 The retail jobs `rel1r-3.5r-rtm-veto-r4`,
 `rel1r-3.5r-rtm-noanswer-r4`, `rel1r-3.5r-rtm-suspend-r4`
@@ -360,11 +384,16 @@ filled the entire capture buffer with the silence supplied by QEMU's
 | NT 3.51 | `ICHAUD.SYS` | `rel1r-4.1r-nt351-ichaud-r3` |
 | NT 3.51 | `ES1370MP.SYS` | `rel1r-4.1r-nt351-es1370-r3` |
 
-The earliest NT 3.51 jobs used the WAV backend for capture, which
-provided no input. The four `-r2` jobs completed both WinMM phases
-with the capture backend changed. Their playback verdicts failed
+The earliest NT 3.51 jobs (`rel1r-4.1r-nt351-ichaud` and
+`rel1r-4.1r-nt351-es1370`) used the WAV backend for capture, which
+provided no input. The four `-r2` jobs, including
+`rel1r-4.1r-nt35-ichaud-r2` and `rel1r-4.1r-nt35-es1370-r2`,
+completed both WinMM phases with the capture backend changed. Their playback verdicts failed
 because the harness expected finalized WAV lengths after QEMU was
-forcibly stopped. The combined hosted PCI verdict also failed.
+forcibly stopped. The NT 3.50 capture jobs each returned all 960,000 expected bytes.
+The ICHAUD playback output was checked for nonzero samples. The
+ES1370 playback file was recorded for that run without decoding
+its samples. The combined hosted PCI verdict also failed.
 The corrected WAV check and the combined verdict passed on all
 four reruns.
 
@@ -423,9 +452,10 @@ hub in `TREE.TXT`.
 `SharedUserData->NtMajorVersion` matched the guest on NT 4.0
 (`rel1r-4.6r-nt40-shared`). The probe read 0.0 where the version
 fields are absent on NT 3.1, 3.50 and 3.51
-(`rel1r-4.6r-nt31-shared-r3`, `rel1r-4.6r-nt35-shared-r3`,
-`rel1r-4.6r-nt351-shared`). The first two jobs also verified that
-`PsGetVersion` returned 3.10 and 3.50, respectively.
+(`rel1r-4.6r-nt31-shared-r3`, `rel1r-4.6r-nt35-shared`,
+`rel1r-4.6r-nt35-shared-r3` and `rel1r-4.6r-nt351-shared`).
+The NT 3.1 and NT 3.50 reruns also verified that `PsGetVersion`
+returned 3.10 and 3.50, respectively.
 [Question 20](../roadmap.md#open-questions) records option (a) as
 taken under delegation. It calls for asking rdc-usb-windows to
 use `PsGetVersion` or `RtlGetVersion` for the NT 6.2 check where
@@ -457,17 +487,20 @@ showed the installed kit and driver. After silent removal, only
 the uninstaller itself remained in the kit folder, and WINWDM.SYS
 was gone from the system drivers folder.
 
-The original NT 3.1 and 3.50 wizard jobs used an unsupported wait
-switch and produced no verdict. The NT 3.1 attempt
-`rel1r-7.4r-nt31-nt3-wizard-r2` also produced no verdict because
-the replacement launch command exceeded its floppy allocation.
+The original NT 3.1 and 3.50 wizard jobs
+(`rel1r-7.4r-nt31-nt3-wizard`, `rel1r-7.4r-nt35-nt3-wizard`)
+used an unsupported wait switch and produced no verdict. The
+NT 3.1 attempt `rel1r-7.4r-nt31-nt3-wizard-r2` also produced no
+verdict because the replacement launch command exceeded its
+floppy allocation.
 
 On NT 3.1 (`rel1r-7.4r-nt31-nt3-wizard-r3`), NT 3.50
 (`rel1r-7.4r-nt35-nt3-wizard-r2`) and NT 3.51
 (`rel1r-7.4r-nt351-nt3-wizard`), the wizard defaulted to NDIS off,
 installed and cleaned up the expected files with NDIS off and on,
-and rolled back on a forced NDIS copy failure. Adapter addition and
-removal remain owed.
+and rolled back on a forced NDIS copy failure. The NT 3.51 run
+used the `probes-full` NT3 build. Adapter addition and removal
+remain owed.
 
 The Windows 95 desktop option jobs
 `rel1r-7.4r-rtm-desktop-options` and
@@ -499,12 +532,31 @@ file cleanup and forced-copy rollback. The `-r4` runs repeated the
 pass on both Windows 95 editions. The interactive components and
 default checks and the adapter steps remain owed.
 
-On Windows 2000, `rel1r-7.4r-w2k-ndis51-adopt` observed the loader
-stubs and confirmed named-miniport adoption. The uninstall check
-ran before the uninstaller was known to have finished. The rerun
-`rel1r-7.4r-w2k-ndis51-adopt-r2` verified placement of `WKN51.SYS`
-and `WKN51U.SYS` and adoption of `WKWLTEST`. The test waited for
-the uninstaller with `/S _?=`. Both stubs were removed, and
-`RELEASE.TXT` reported that no adopted miniport remained. The
-service's original `ImagePath` was restored, and a byte comparison
-matched the restored native `WKWLTEST.SYS` to the original fixture.
+The Windows 2000 RTM QEMU run `rel1r-7.4r-w2k-ndis51-adopt` passed
+the stub presence checks. Line 1 of `adopt/guest/floppy/ADOPT.TXT`
+names WKWLTEST. The service export `ADOPT.REG` shows the stub in
+ImagePath and the saved original path. The rig returned FAIL after
+launching `UNINST.EXE /S` at line 12 of `adopt/RUN.CMD`. The NSIS
+launcher returns after starting a temporary copy, so the immediate
+stub checks at lines 13 and 14 raced the removal. The run left no
+`RELEASE.TXT` or `AFTER.REG` to establish the outcome of removal.
+
+The single Windows 2000 RTM QEMU rerun
+`rel1r-7.4r-w2k-ndis51-adopt-r2` passed on an emulated Pentium.
+The NDIS-enabled installer used stock NSIS 3.13 x86-Unicode. The
+project's release build uses ANSI NSIS 3.11 with the i386 patch.
+The packed files were read back and checked by size and SHA-256,
+including both loader stubs.
+
+In the rerun's `adopt/RUN.CMD`, Setup used `/S /NDIS51=WKWLTEST`
+and uninstall used `/S _?=%windir%\WINWDM` to wait for removal.
+Under `adopt/guest/floppy/`, `SETERR.TXT` and `UNINERR.TXT` both
+report 0. The batch found `WKN51.SYS` and `WKN51U.SYS` after Setup
+and confirmed both were gone after uninstall. `ADOPT.TXT` names
+WKWLTEST and `ADOPT.REG` shows its ImagePath pointed to `WKN51.SYS`
+with the original `WKWLTEST.SYS` path saved. `RELEASE.TXT` reports
+that no adopted miniport remains. The service export `AFTER.REG`
+matches `BEFORE.REG` except for the empty Parameters key left when
+HOSTCTL removes its adoption values. `IMAGE.TXT` reports that the
+installed `WKWLTEST.SYS` matches the seeded binary byte for byte.
+`DONE.TXT` and the run log both report PASS.

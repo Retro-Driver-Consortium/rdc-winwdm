@@ -1,0 +1,2 @@
+<!-- note to task 7.4-R -->
+  The Windows 2000 RTM NDIS 5.1 adoption row passed in a single QEMU rerun with the stock NSIS 3.13 x86-Unicode installer. Setup placed both loader stubs and adopted WKWLTEST; uninstall removed the stubs and restored the miniport service. See the [release 1 guest readings](testing/release-1-guest-readings.md#74-r---nt-350-oem-option). Other outstanding installer and adapter readings keep task 7.4-R open.

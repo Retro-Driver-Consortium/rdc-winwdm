@@ -2,8 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Design record 0035; questions 378 to 382. The original host tests are below, followed by the NT 4.0 cold-start
-reading of the USB disk wait. The text-mode Setup readings are covered by
+Design record 0035; questions 378 to 382. The original host tests are below, followed by the boot-start tests and the NT 4.0 cold-start readings of the USB disk wait. The text-mode Setup readings are covered by
 rdc-usb-windows's task 19.5-R, named in the note to task 4.6.
 
 ## The pure pieces
@@ -23,9 +22,38 @@ Altered copies of `host/hpure.h`, each built and run against the same test:
 
 `WDMHOST.SYS` built from commit `7059dc53`'s source (a clean export of that commit, whose code is `6b5c9912`'s) by `installer/build_msvc.py host` with MSVC 6.0, the Windows 2000 DDK's headers and the NT 4.0 DDK's libraries: `build_msvc: host done`, 184,320 bytes, SHA-256 `82759c417440fb113504e0d07f0e5f60f3aafb0441798db275a974c76bbfd68f`. `scripts/check-imports.py` holds its imports to `scripts/imports/wdmhost.sys.allow`: 101 imports, 1 image, 0 failed; the list has 101 rows, so the image imports every row and nothing else. Each row was read as exported by `NTOSKRNL.EXE` or `HAL.DLL` of NT 3.1, 3.5, 3.51 and 4.0 (rdc-usb-windows's `scripts/gap/pe.py`) against an earlier build of this branch, from a working state no commit holds, which imported the same 101; that reading was not repeated for this image. `make check` in the same tree, with this image in `src/build`, ended with exit 0 (`hpure_test` 134 checks, 0 failures, among its suites).
 
-## Not covered
+## Boot-start host tests (record 0035, section 5)
 
-The request's locking, the retry of nodes with no driver, the wait's loop and the boot start run only in a guest; the host test covers their pure decisions alone.
+The test results recorded in the implementation commits are:
+
+| Source commit | Cases added to `hpure_test` | Checks | Altered copies rejected |
+|---|---|---:|---|
+| `628f219165b8df961f895dc666e3cb7816bf2ae8` | `WhSystemModules` and `WhScanImage` | 973 passed | Seven, including restoration of the early return when the loader record is absent |
+| `82f3a1798f79e1155e171812fd004c3ee29a5521` | `WhTouchSection` | 984 passed | Six new copies and the seven earlier copies |
+
+At both commits, `make check` exited 0 and `make imports` checked 38
+images with 0 failures. These counts are for the boot-start changes.
+The later 1,003-check run below includes the USB disk wait.
+
+## Boot-start emulator readings (record 0035, section 5)
+
+The installed NT 3.51 and 4.0 systems booted from USB behind xHCI in
+QEMU, one start pair on each system. The host ran with `Start` 0 in
+the "SCSI miniport" group. On both systems the host logged zero for
+`DriverSection` and `DriverStart`, and found the kernel and HAL by
+address scan. On NT 3.51 it logged the read at `a0680` in `.edata`
+after the address was reported invalid. It identified each kernel
+version, loaded the hosted drivers from the provider and reached logon
+without a STOP screen on both systems.
+
+Source: rdc-usb-windows, commit `12d713bce1dc80434683bd77853ddfbd70c30a7a`,
+`docs/testing/nt-system-on-usb.md`, "What was read", SHA-256
+`83b5e917333291f8d1d177633fbd688f25c10a96757569bdd8a8384594d52288`.
+
+## Host test scope
+
+The host tests cover the pure decisions. The request's locking, the retry
+of nodes with no driver, the wait loop and the boot start run in a guest.
 
 ## USB boot disk wait (record 0035, section 4.1)
 

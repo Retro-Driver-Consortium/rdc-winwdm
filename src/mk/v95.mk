@@ -122,3 +122,8 @@ build/wdm_shutdown_test: qa/wdm_shutdown_test.c kernel/wdmshutdown.h host/hrunti
 	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $< -o $@
 # Rebuild users of the scheduler when its shared policy changes.
 $(VMM2_TESTS): kernel/wdmshutdown.h
+
+CHECK_TESTS += build/cmss_test
+CHECK_SELFTESTS += qa/cmss_log.py qa/cmss_abi_test.py
+build/cmss_test: qa/cmss_test.c qa/cmss_vxd.c qa/cmss.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $< -o $@
