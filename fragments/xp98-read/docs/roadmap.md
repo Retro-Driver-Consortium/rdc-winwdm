@@ -9,3 +9,6 @@
 
 <!-- question 554 -->
 554. **USBD spelling on the 98 family** (task 1.5; design record 0041, section 4.9). (a) Add the undecorated name beside an installed native provider only if that name is absent, using its decorated address or the opt-in URB builder if neither spelling exists; (b) register the approximation at once without checking the library; (c) change the system file. **Recommended: (a)** because it preserves the system's class library and existing names and keeps the target resident. **Decided** under the maintainers' standing instruction: (a); delegated.
+
+<!-- note to task 1.5-R -->
+  The 98-family emulator readings bind the supplement before CONFIGMG and agree on the static and lookup levels. All three systems dereferenced the XP USB storage data import. The device starts, function readings and remaining checks are in `docs/testing/wdm-120-xp-drivers.md`.

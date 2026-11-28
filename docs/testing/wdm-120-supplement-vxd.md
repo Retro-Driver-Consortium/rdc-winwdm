@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Host-only; not read in a guest.
+The first two steps below record host checks. The final section records the subsequent emulator starts.
 
 ## 1. What was built
 
@@ -15,10 +15,10 @@ Host-only; not read in a guest.
 - `src/installer/mkdetect.py`: one detector image of 1024 bytes per listed name, `WKDnnnnn.SYS`, as record 0041, section 6, has it.
 - The build: `build_msvc.py` group `wkw120vxd` (MSVC 6.0, NASM, JWlink), `build/WKW120.VXD` and `build/detect/`; `scripts/imports/wkw120.vxd.allow` and `make check-imports`.
 
-## 2. Results
+## 2. Initial host results
 
 - `make check`: exit 0; `wkw120vxd_test` 39 checks, `wkw120plat_test` 14; the self-tests of `wkw120list.py` and `mkdetect.py` passed.
-- `build_msvc.py wkw120vxd`: `WKW120.VXD` built, 75 detector images written.
+- `build_msvc.py wkw120vxd`: `WKW120.VXD` built, 75 default detector images written at this step. The option later brought the count to 125, and the data and class-library probes bring it to 127.
 - `make check-imports`: `WKW120.VXD` held to its list, 0 failed.
 
 ## 3. The host test
@@ -52,9 +52,9 @@ Each is a copy of `src` with the one change, its one test built and run under WS
 
 16 of 16 caught.
 
-## 5. Not run
+## 5. Readings owed after the initial build
 
-No guest. Owed, in the final round's readings (record 0039, section 8; record 0041, section 10): on 98 first edition, Second Edition and Millennium Edition, the VxD started from the registry's `VxD` key at its order, its log of the names detected absent and registered, the drivers loaded by then, a test driver importing supplied names loaded by `NTKERN.VXD` from a devnode and one importing a name recorded `none` refused, and the time of the 75 detections. `WKW120.SYS` is the next step; until it exists the VxD's load of the library fails, logged, and registers nothing.
+The initial build had no guest reading. Owed, in the final round's readings (record 0039, section 8; record 0041, section 10): on 98 first edition, Second Edition and Millennium Edition, the VxD started from the registry's `VxD` key at its order, its log of the names detected absent and registered, the drivers loaded by then, a test driver importing supplied names loaded by `NTKERN.VXD` from a devnode and one importing a name recorded `none` refused, and the time of the 75 detections. `WKW120.SYS` is the next step; until it exists the VxD's load of the library fails, logged, and registers nothing.
 
 ## 6. The option and the mark (design record 0042, step 3)
 
