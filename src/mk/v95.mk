@@ -80,7 +80,7 @@ build/edu_pnp_test: qa/edu_pnp_test.c qa/edu_pnp_core.c qa/edu_pnp_core.h qa/vmm
 VMM_GATE_SOURCES = qa/vmm_gate_test.c kernel/vxd_gate.c kernel/vxd_file.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c
 VMM_GATE_HEADERS = kernel/vxd_gate_video.inc qa/vmm_gate_video_test.inc qa/vmm_gate_host/ks.h qa/vmm_gate_host/ksmedia.h
 VMM2_TESTS += build/vmm_gate_video_test
-build/vmm_gate_video_test: $(VMM_GATE_SOURCES) $(VMM_GATE_HEADERS) kernel/vxd_host.h include/wk_gate.h include/protocol.h qa/vmm_gate_host/ntddk.h qa/vmm_file_host/ntddk.h | build
+build/vmm_gate_video_test: $(VMM_GATE_SOURCES) $(VMM_GATE_HEADERS) qa/stream_pin_property.h qa/stream_pattern.h kernel/vxd_host.h include/wk_gate.h include/protocol.h qa/vmm_gate_host/ntddk.h qa/vmm_file_host/ntddk.h | build
 	$(VMM2_HOST_CC) -DWK_GATE_VIDEO_TEST -Iqa/vmm_gate_host $(filter %.c,$^) -o $@
 build/vmm_gate_test: $(VMM_GATE_SOURCES) $(VMM_GATE_HEADERS) kernel/vxd_host.h include/wk_gate.h include/protocol.h qa/vmm_gate_host/ntddk.h qa/vmm_file_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_gate_host $(filter %.c,$^) -o $@

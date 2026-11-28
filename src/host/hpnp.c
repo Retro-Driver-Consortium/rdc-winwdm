@@ -27,7 +27,6 @@ extern const CCHAR * const processorCount __asm__("__imp__KeNumberProcessors");
  * free, or, with reserved set, held for a publication being prepared at
  * the location in reservedAt. The table is guarded by the publication
  * lock, as is each published PDO's Pub, Bridge and Node (section 3.1). */
-#define WH_MAX_PDOS 64
 static PDEVICE_OBJECT pdos[WH_MAX_PDOS];
 static BOOLEAN reserved[WH_MAX_PDOS];
 static ULONG reservedAt[WH_MAX_PDOS];
@@ -50,7 +49,7 @@ static WH_WINUSB walkWinUsb;
 static ULONG locationOf(ULONG bus, ULONG slot, ULONG function) { return (bus << 8) | (slot << 3) | function; }
 /* Started is read by a publication's check on another thread (design record
  * 0037, section 3.1): every write of it under the publication lock. */
-static void setStarted(WH_PDO *pdo, BOOLEAN started)
+void WhPnpSetStarted(WH_PDO *pdo, BOOLEAN started)
 {
     KIRQL old;
     KeAcquireSpinLock(&publicationLock, &old);
@@ -442,13 +441,6 @@ static PWCHAR dupMulti(PCWSTR multi)
     return copy;
 }
 
-static ULONG multiBytes(PCWSTR multi)
-{
-    SIZE_T n = 0;
-    while (multi[n]) n += WhWcsLen(multi + n) + 1;
-    return (ULONG)((n + 1) * sizeof(WCHAR));
-}
-
 static PCM_RESOURCE_LIST copyList(PCM_RESOURCE_LIST list, ULONG bytes)
 {
     PCM_RESOURCE_LIST c;
@@ -516,13 +508,13 @@ static NTSTATUS pdoPnp(WH_PDO *pdo, PIRP irp, PIO_STACK_LOCATION s)
     switch (s->MinorFunction) {
     case IRP_MN_START_DEVICE: {
         USHORT command;
-        if (pdo->UsbId) { setStarted(pdo, TRUE); status = STATUS_SUCCESS; break; }
+        if (pdo->UsbId) { WhPnpSetStarted(pdo, TRUE); status = STATUS_SUCCESS; break; }
         WhPciRead(pdo, &command, 4, 2);
         /* I/O, memory and bus master; a published function, whose I/O BARs
          * nothing placed, memory and bus master alone (record 0037). */
         command |= pdo->Pub.Published ? 6 : 7;
         WhPciWrite(pdo, &command, 4, 2);
-        setStarted(pdo, TRUE);
+        WhPnpSetStarted(pdo, TRUE);
         status = STATUS_SUCCESS;
         break;
     }
@@ -531,7 +523,7 @@ static NTSTATUS pdoPnp(WH_PDO *pdo, PIRP irp, PIO_STACK_LOCATION s)
         status = STATUS_SUCCESS;
         break;
     case IRP_MN_STOP_DEVICE: case IRP_MN_REMOVE_DEVICE:
-        setStarted(pdo, FALSE);
+        WhPnpSetStarted(pdo, FALSE);
         status = STATUS_SUCCESS;
         break;
     case IRP_MN_QUERY_CAPABILITIES: {
@@ -1717,46 +1709,16 @@ static void interfaceAddReg(WH_NODE *n, PCWSTR reference, HANDLE entry)
     }
 }
 
-/* The PDO object of a table entry (design record 0037, section 3.4): its
- * extension, name, link and IDs, no node. */
-static NTSTATUS createPdoObject(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG function, PUCHAR config, ULONG index,
-                                ULONG extra, PDEVICE_OBJECT *out)
+/* PCI routing and identifiers belong to the PCI half of PDO creation. */
+void WhPnpInitPciPdo(WH_PDO *pdo, PUCHAR config)
 {
-    WCHAR name[32], link[32];
-    UNICODE_STRING n, l;
-    PDEVICE_OBJECT device;
-    WH_PDO *pdo;
-    NTSTATUS status;
-    WhWcsCopy(name, L"\\Device\\WdmPdo", 32); WhWcsAppendDec(name, index, 32);
-    WhWcsCopy(link, L"\\DosDevices\\WDMPDO", 32); WhWcsAppendDec(link, index, 32);
-    RtlInitUnicodeString(&n, name);
-    status = IoCreateDevice(WhHostDriver, sizeof(WH_PDO) + extra, &n, FILE_DEVICE_BUS_EXTENDER, 0, FALSE, &device);
-    if (!NT_SUCCESS(status)) return status;
-    WhAdoptDevice(WhBusDriver, device);
-    pdo = device->DeviceExtension;
-    WhZero(pdo, sizeof(*pdo));
-    pdo->Tag = WH_TAG_PDO;
-    pdo->Index = index;
-    pdo->Bus = bus; pdo->Slot = slot; pdo->Function = function;
-    pdo->Legacy = route(bus, slot, function) == WH_ROUTE_MECH1;
+    pdo->Legacy = route(pdo->Bus, pdo->Slot, pdo->Function) == WH_ROUTE_MECH1;
     pdo->Interface = pdo->Legacy ? Isa : PCIBus;
-    WhCopy(pdo->Config, config, 256);
-    pdo->Driver = driver;
-    pdo->Self = device;
-    pdo->Power = PowerDeviceD0;
-    WhWcsCopy(pdo->Name, name, 32);
-    WhWcsCopy(pdo->Link, link, 32);
-    WhWcsCopy(pdo->InstanceId, L"", 16); WhWcsAppendDec(pdo->InstanceId, index, 16);
-    WhWcsCopy(pdo->Location, L"PCI bus ", 64); WhWcsAppendDec(pdo->Location, bus, 64);
-    WhWcsAppend(pdo->Location, L", device ", 64); WhWcsAppendDec(pdo->Location, slot, 64);
-    WhWcsAppend(pdo->Location, L", function ", 64); WhWcsAppendDec(pdo->Location, function, 64);
+    WhCopy(pdo->Config, config, sizeof(pdo->Config));
+    WhWcsCopy(pdo->Location, L"PCI bus ", 64); WhWcsAppendDec(pdo->Location, pdo->Bus, 64);
+    WhWcsAppend(pdo->Location, L", device ", 64); WhWcsAppendDec(pdo->Location, pdo->Slot, 64);
+    WhWcsAppend(pdo->Location, L", function ", 64); WhWcsAppendDec(pdo->Location, pdo->Function, 64);
     buildIds(pdo);
-    device->Flags |= DO_POWER_PAGABLE;
-    device->Flags &= ~DO_DEVICE_INITIALIZING;
-    RtlInitUnicodeString(&l, link);
-    IoCreateSymbolicLink(&l, &n);
-    *out = device;
-    return STATUS_SUCCESS;
 }
 
 /* A PDO of the walk's or of a WINUSB device's: its object and its node, at
@@ -1773,7 +1735,7 @@ static NTSTATUS createPdo(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG functi
     index = reserveEntry(locationOf(bus, slot, function));
     KeReleaseSpinLock(&publicationLock, old);
     if (index < 0) return STATUS_INSUFFICIENT_RESOURCES;
-    status = createPdoObject(driver, bus, slot, function, config, (ULONG)index, 0, &device);
+    status = WhPnpCreatePdoObject(driver, bus, slot, function, config, (ULONG)index, 0, &device);
     if (NT_SUCCESS(status)) {
         pdo = device->DeviceExtension;
         node = WhNodeCreate(NULL, device, pdo);
@@ -1788,96 +1750,6 @@ static NTSTATUS createPdo(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG functi
     if (NT_SUCCESS(status)) pdos[index] = device;
     KeReleaseSpinLock(&publicationLock, old);
     if (NT_SUCCESS(status)) *out = device;
-    return status;
-}
-
-/* The host PDO's node takes the IDs, texts and key the PDO has. */
-static void nodeFromPdo(WH_PDO *pdo)
-{
-    WH_NODE *n = pdo->Node;
-    WhWcsCopy(n->DeviceId, pdo->HardwareIds, 128);
-    WhCopy(n->HardwareIds, pdo->HardwareIds, multiBytes(pdo->HardwareIds));
-    WhCopy(n->CompatibleIds, pdo->CompatibleIds, multiBytes(pdo->CompatibleIds));
-    WhWcsCopy(n->InstanceId, pdo->InstanceId, 64);
-    WhWcsCopy(n->Location, pdo->Location, 64);
-    WhWcsCopy(n->Description, pdo->UsbId ? L"USB device" : L"PCI device", 64);
-    WhWcsCopy(n->KeyPath, pdo->InstanceId, 160);
-}
-
-static NTSTATUS startStack(WH_PDO *pdo)
-{
-    WH_NODE *n = pdo->Node;
-    NTSTATUS status;
-    if (!pdo->UsbId) {
-        status = assignResources(pdo);
-        if (!NT_SUCCESS(status)) { n->State = WH_NODE_FAILED; return status; }
-    }
-    WhNodeChooseDrivers(n);
-    if (n->Function && n->Function != pdo->Driver)
-        WhLog("host: node %u: %S ranks before %S for %S\n", n->Number, n->Function->Service, pdo->Driver->Service, n->DeviceId);
-    status = WhNodeStart(n, pdo->Raw, pdo->Translated);
-    if (NT_SUCCESS(status)) setStarted(pdo, TRUE);
-    return status;
-}
-
-/* A physical device object for a USB device of WINUSB that a hosted driver's INF lists
- * (husb.c, from its worker thread): USB hardware and compatible IDs as usbhub.sys gives them,
- * no resources; the driver's URBs go to WhUsbInternalControl. */
-NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, USHORT rev, UCHAR cls, UCHAR sub,
-                       UCHAR proto, UCHAR speed, ULONG generation)
-{
-    static UCHAR none[256];
-    static ULONG nextUsbPdo = WH_MAX_PDOS;
-    WCHAR id[80];
-    PDEVICE_OBJECT device;
-    WH_PDO *pdo;
-    WH_USBDEV *usb;
-    NTSTATUS status;
-    WhPnpLock();
-    /* A USB arrival has its own PDO name and lifetime. PCI reservations
-     * must stay reusable independently of how often USB devices are moved. */
-    status = createPdoObject(driver, 0, 0, 0, none, nextUsbPdo++, sizeof(*usb), &device);
-    if (!NT_SUCCESS(status)) { WhPnpUnlock(); return status; }
-    pdo = device->DeviceExtension;
-    usb = (WH_USBDEV *)(pdo + 1);
-    WhZero(usb, sizeof(*usb));
-    pdo->UsbId = usbId;
-    pdo->Usb = usb;
-    usb->Id = usbId;
-    usb->Speed = speed;
-    usb->Pdo = pdo;
-    KeInitializeMutex(&usb->Control, 0);
-    KeInitializeSpinLock(&usb->PipeLock);
-    pdo->Interface = PNPBus;
-    pdo->Legacy = FALSE;
-    pdo->HardwareIds[0] = pdo->HardwareIds[1] = 0;
-    pdo->CompatibleIds[0] = pdo->CompatibleIds[1] = 0;
-#define VIDPID() (WhWcsCopy(id, L"USB\\VID_", 80), WhWcsAppendHex(id, vid, 4, 80), WhWcsAppend(id, L"&PID_", 80), WhWcsAppendHex(id, pid, 4, 80))
-    VIDPID(); WhWcsAppend(id, L"&REV_", 80); WhWcsAppendHex(id, rev, 4, 80); addId(pdo->HardwareIds, 256, id);
-    VIDPID(); addId(pdo->HardwareIds, 256, id);
-#undef VIDPID
-    WhWcsCopy(id, L"USB\\Class_", 80); WhWcsAppendHex(id, cls, 2, 80); WhWcsAppend(id, L"&SubClass_", 80);
-    WhWcsAppendHex(id, sub, 2, 80); WhWcsAppend(id, L"&Prot_", 80); WhWcsAppendHex(id, proto, 2, 80); addId(pdo->CompatibleIds, 128, id);
-    WhWcsCopy(id, L"USB\\Class_", 80); WhWcsAppendHex(id, cls, 2, 80); WhWcsAppend(id, L"&SubClass_", 80);
-    WhWcsAppendHex(id, sub, 2, 80); addId(pdo->CompatibleIds, 128, id);
-    WhWcsCopy(id, L"USB\\Class_", 80); WhWcsAppendHex(id, cls, 2, 80); addId(pdo->CompatibleIds, 128, id);
-    WhWcsCopy(pdo->Location, L"WINUSB device ", 64); WhWcsAppendDec(pdo->Location, usbId, 64);
-    pdo->Node = WhNodeCreate(NULL, device, pdo);
-    if (!pdo->Node) {
-        WhUsbRetire(pdo);
-        WhPnpUnlock();
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-    if (!WhUsbPublish(pdo, generation)) {
-        WhNodeDepart(pdo->Node);
-        WhPnpUnlock();
-        return STATUS_DEVICE_NOT_CONNECTED;
-    }
-    nodeFromPdo(pdo);
-    status = startStack(pdo);
-    WhLog("host: %S on USB device %u (%04x:%04x) -> %x\n", driver->Service, usbId, vid, pid, status);
-    WhPnpRun();
-    WhPnpUnlock();
     return status;
 }
 
@@ -1995,7 +1867,7 @@ static void takeFunction(WH_SCAN *scan, WH_U32 bus, WH_U32 slot, WH_U32 function
     status = createPdo(driver, bus, slot, function, config, &device);
     if (NT_SUCCESS(status)) {
         WH_PDO *pdo = WhPdoFromDevice(device);
-        nodeFromPdo(pdo);
+        WhNodeFromPdo(pdo);
         /* Its resources now, the HAL's assignment and the sizing among them;
          * its start after the walk, so that no driver starts while the walk
          * still reads below a port (record 0037, section 3.7). */
@@ -2103,7 +1975,7 @@ NTSTATUS WhPnpStartAll(void)
         if (n->Function && n->Function != pdo->Driver)
             WhLog("host: node %u: %S ranks before %S for %S\n", n->Number, n->Function->Service, pdo->Driver->Service, n->DeviceId);
         status = WhNodeStart(n, pdo->Raw, pdo->Translated);
-        if (NT_SUCCESS(status)) { setStarted(pdo, TRUE); ++scan.Found; }
+        if (NT_SUCCESS(status)) { WhPnpSetStarted(pdo, TRUE); ++scan.Found; }
         else if (NT_SUCCESS(pdo->Driver->Status)) pdo->Driver->Status = status;
     }
     WhPnpRun();
@@ -2338,7 +2210,7 @@ static ULONG publish(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
         if (!raw) why = WK_PCIPUB_WHY_NO_PDO;
     }
     if (!why && fresh) {
-        if (!NT_SUCCESS(createPdoObject(driver, r->Bus, r->Device, r->Function, probe->Config, (ULONG)index, 0, &device)))
+        if (!NT_SUCCESS(WhPnpCreatePdoObject(driver, r->Bus, r->Device, r->Function, probe->Config, (ULONG)index, 0, &device)))
             why = WK_PCIPUB_WHY_NO_PDO;
         else pdo = device->DeviceExtension;
     }
@@ -2355,7 +2227,7 @@ static ULONG publish(WH_PDO *bridge, WK_PCI_PUBLICATION *r)
             pdo->Power = PowerDeviceD0;
             pdo->Interfaces = 0;
             pdo->AddRegId[0] = 0;
-            setStarted(pdo, FALSE);
+            WhPnpSetStarted(pdo, FALSE);
         }
         WhPubKeyName(r->Bus, r->Device, r->Function, (WH_WCHAR *)pdo->InstanceId, 16);
         if (!NT_SUCCESS(translateInto(pdo, raw, &newRaw, &newCooked, &bytes))) why = WK_PCIPUB_WHY_NO_PDO;
@@ -2496,7 +2368,7 @@ static void runPublication(WH_PDO *pdo)
     WhPubStep(&pdo->Pub, WH_PUB_INSTALL, &pubQueued);
     start = pdo->Pub.Queue != WH_PUB_QUEUE_WITHDRAW;
     KeReleaseSpinLock(&publicationLock, old);
-    nodeFromPdo(pdo);
+    WhNodeFromPdo(pdo);
     WhLog("host: node %u: PCI %u:%u.%u under node %u%s\n", n->Number, pdo->Bus, pdo->Slot, pdo->Function,
           bridgeNode->Number, start ? "" : ", withdrawn before its start");
     if (!start) return;

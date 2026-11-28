@@ -142,6 +142,7 @@ static BOOLEAN videoConnect(const UCHAR *bytes, ULONG count, PULONG fixed)
         (format.DataFormat.Flags & ~KSDATAFORMAT_TEMPORAL_COMPRESSION) || !format.DataFormat.SampleSize ||
         format.DataFormat.SampleSize > WK_GATE_VIDEO_MAX_FRAME) return FALSE;
     *fixed = format.DataFormat.SampleSize;
+    /* Base formats can use a class-defined major GUID, as WKSTRM does. */
     if (videoEqual(&format.DataFormat.Specifier, &videoNone, sizeof(GUID)))
         return count == sizeof(KSDATAFORMAT);
     return videoEqual(&format.DataFormat.Specifier, &videoInfo, sizeof(GUID)) &&
@@ -331,7 +332,7 @@ static VOID NTAPI videoService(PVOID context)
             WK_SLOT *pin;
             ULONG j, lock = WkPlatDisable();
             PIRP irp;
-            if (!r->Pin || r->Preparing || r->Worker) {
+            if (!r->Pin || r->Preparing || r->Worker || r->CancelActive) {
                 WkPlatRestore(lock);
                 continue;
             }
