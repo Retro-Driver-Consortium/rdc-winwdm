@@ -205,7 +205,7 @@ GATE_VIDEO_CLIENT = qa/gate_video_client.h include/wk_gate.h
 build/gate_video_client.obj: qa/gate_video_client.c $(GATE_VIDEO_CLIENT) | build
 	$(W32CC) -wx -we -fo=$@ $<
 
-build/STRMTEST.EXE: qa/stream_client.c qa/stream_pattern.h $(GATE_VIDEO_CLIENT) build/gate_video_client.obj | build
+build/STRMTEST.EXE: qa/stream_client.c qa/stream_pattern.h qa/stream_pin_property.h $(GATE_VIDEO_CLIENT) build/gate_video_client.obj | build
 	$(W32CC) -wx -we -fo=build/stream_client.obj $<
 	$(W32_CON) name $@ option map=build/STRMTEST.map file build/stream_client.obj,build/gate_video_client.obj library $(RT32),advapi32
 

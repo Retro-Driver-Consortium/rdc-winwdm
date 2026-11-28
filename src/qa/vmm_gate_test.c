@@ -967,8 +967,21 @@ int main(void)
 #ifdef WK_GATE_VIDEO_TEST
     testVideo();
 #else
-    CHECK(gate(WK_GATE_VIDEO_VERSION, 1, NULL, 0, &info, sizeof(info)) == 50);
-    CHECK(gate(WK_GATE_VIDEO_SUBMIT, 1, NULL, 0, NULL, 0) == 50);
+    {
+        static const ULONG codes[] = {
+            WK_GATE_VIDEO_VERSION, WK_GATE_VIDEO_OPEN_FILTER, WK_GATE_VIDEO_OPEN_PIN,
+            WK_GATE_VIDEO_PROPERTY, WK_GATE_VIDEO_SUBMIT, WK_GATE_VIDEO_WAIT,
+            WK_GATE_VIDEO_DRAIN, WK_GATE_VIDEO_CANCEL, WK_GATE_VIDEO_RELEASE
+        };
+        WK_GATE_VIDEO_INFO reply;
+        ULONG i;
+        memset(&reply, 0xa5, sizeof(reply));
+        layOut(&reply, sizeof(reply), R_PRESENT | R_WRITE);
+        for (i = 0; i < sizeof(codes) / sizeof(codes[0]); ++i) {
+            CHECK(gate(codes[i], 1, NULL, 0, &reply, sizeof(reply)) == 50 && !lastReturned);
+        }
+        CHECK(reply.Version == 0xa5a5a5a5U);
+    }
 #endif
 
     /* 64 slots: the 65th refused; a slot whose file the driver still holds

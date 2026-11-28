@@ -87,7 +87,6 @@ typedef struct { LONG Status; ULONG Information; } IOSB;
 typedef LONG (WINAPI *NTCREATEFILE)(PHANDLE, ACCESS_MASK, OBJATTR *, IOSB *, PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
 typedef BOOL (WINAPI *CANCELIO)(HANDLE);
 
-static const GUID KSPROPSETID_Pin = {0x8C134960, 0x51AD, 0x11CF, {0x87, 0x8A, 0x94, 0xF8, 0x01, 0xC1, 0x00, 0x00}};
 static const GUID KSPROPSETID_Connection = {0x1D58C920, 0xAC9B, 0x11CF, {0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00}};
 static const GUID KSINTERFACESETID_Standard = {0x1A8766A0, 0x62CE, 0x11CF, {0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00}};
 static const GUID KSMEDIUMSETID_Standard = {0x4747B320, 0x62CE, 0x11CF, {0xA5, 0xD6, 0x28, 0xDB, 0x04, 0xC1, 0x00, 0x00}};
@@ -104,7 +103,7 @@ static const WCHAR pinName[] = L"{146F1A80-4791-11D0-A5D6-28DB04C10000}\\";
 #define KSPROPERTY_TYPE_GET 1
 #define KSPROPERTY_TYPE_SET 2
 #define PIN_CINSTANCES 0
-#define PIN_CTYPES 1
+#define KSPROPERTY_PIN_CTYPES 1
 #define PIN_DATAFLOW 2
 #define PIN_DATARANGES 3
 #define PIN_DATAINTERSECTION 4
@@ -121,6 +120,8 @@ static const WCHAR pinName[] = L"{146F1A80-4791-11D0-A5D6-28DB04C10000}\\";
 #define ST_INVALID_USER_BUFFER ((LONG)0xC00000E8L)
 #define ERR_INVALID_USER_BUFFER 1784UL
 #define ERR_MORE_DATA 234UL
+
+#include "stream_pin_property.h"
 
 #define HEADER_BYTES ((ULONG)sizeof(KSSTREAM_HEADER))
 #define SLOTS 16
@@ -200,16 +201,11 @@ static BOOL closeCapture(HANDLE h) { return gateway ? WkVideoClose(h) : CloseHan
 
 /* One IOCTL_KS_PROPERTY: TRUE when it succeeded; *error the Win32 error
  * when it did not, *got the bytes it gave. */
-static BOOL property(HANDLE h, const GUID *set, ULONG id, ULONG flags, void *in, ULONG inBytes, void *out,
-                     ULONG outBytes, DWORD *got, DWORD *error)
+static BOOL sendProperty(HANDLE h, void *in, ULONG inBytes, void *out, ULONG outBytes, DWORD *got, DWORD *error)
 {
-    KSPROPERTY *p = in;
     OVERLAPPED ov;
     DWORD n = 0;
     BOOL ok;
-    p->Set = *set;
-    p->Id = id;
-    p->Flags = flags;
     if (gateway) {
         *error = WkVideoProperty(h, in, inBytes, out, outBytes, got);
         return !*error;
@@ -227,12 +223,21 @@ static BOOL property(HANDLE h, const GUID *set, ULONG id, ULONG flags, void *in,
     return ok;
 }
 
+static BOOL property(HANDLE h, const GUID *set, ULONG id, ULONG flags, void *in, ULONG inBytes, void *out,
+                     ULONG outBytes, DWORD *got, DWORD *error)
+{
+    KSPROPERTY *p = in;
+    p->Set = *set;
+    p->Id = id;
+    p->Flags = flags;
+    return sendProperty(h, in, inBytes, out, outBytes, got, error);
+}
+
 static BOOL pinProperty(HANDLE h, ULONG pin, ULONG id, void *out, ULONG bytes, DWORD *got, DWORD *error)
 {
     KSP_PIN p;
-    memset(&p, 0, sizeof(p));
-    p.PinId = pin;
-    return property(h, &KSPROPSETID_Pin, id, KSPROPERTY_TYPE_GET, &p, sizeof(p), out, bytes, got, error);
+    ULONG inBytes = buildPinProperty(&p, pin, id);
+    return sendProperty(h, &p, inBytes, out, bytes, got, error);
 }
 
 static ULONG pinUlong(HANDLE h, ULONG id, const char *what, ULONG want)
@@ -522,7 +527,7 @@ static void testInfo(void)
     char d[120];
     BOOL ok;
     if (filter == INVALID_HANDLE_VALUE) return;
-    pinUlong(filter, PIN_CTYPES, "pin count", 1);
+    pinUlong(filter, KSPROPERTY_PIN_CTYPES, "pin count", 1);
     pinUlong(filter, PIN_DATAFLOW, "pin 0's data flow (KSPIN_DATAFLOW_OUT)", 2);
     pinUlong(filter, PIN_COMMUNICATION, "pin 0's communication (KSPIN_COMMUNICATION_SINK)", 1);
     memset(&c, 0xff, sizeof(c));

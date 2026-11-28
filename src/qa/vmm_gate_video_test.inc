@@ -4,9 +4,13 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
+#include "stream_pattern.h"
+#include "stream_pin_property.h"
+
 #define VIDEO_FILTER_HANDLE 0x401U
 #define VIDEO_PIN_HANDLE 0x402U
 #define VIDEO_SIZE 614400U
+#define VIDEO_MULTI_SIZE 64U
 #define VIDEO_REMOVED ((NTSTATUS)0xc00002b6UL)
 
 typedef struct { KSSTREAM_HEADER Header; KS_FRAME_INFO Info; } MODEL_EXTENDED;
@@ -34,7 +38,7 @@ static void videoModelComplete(PIRP irp, NTSTATUS status, ULONG invalid)
         CHECK(frame[0] == 0 && frame[n - 1] == 0 && !h->DataUsed);
         for (i = 0; i < n; ++i) frame[i] = (UCHAR)(i + (i >> 8) + offset);
         h->DataUsed = n;
-        h->TypeSpecificFlags = 123;
+        h->TypeSpecificFlags = 123 + offset / stride;
         h->OptionsFlags = 0x110;
         h->PresentationTime.Time = -37;
         h->Duration = 12345;
@@ -42,7 +46,7 @@ static void videoModelComplete(PIRP irp, NTSTATUS status, ULONG invalid)
             KS_FRAME_INFO *extra = &((MODEL_EXTENDED *)h)->Info;
             CHECK(extra->ExtendedHeaderSize == sizeof(*extra) && !extra->OverlayAndReserved[0]);
             extra->dwFrameFlags = 17;
-            extra->PictureNumber = 0x100000023LL;
+            extra->PictureNumber = 0x100000023LL + offset / stride;
             extra->DropCount = -2;
             extra->OverlayAndReserved[0] = 0xfedcba98;
         }
@@ -94,10 +98,12 @@ static ULONG videoFilter(ULONG device, ULONG access, WK_GATE_TOKEN *reply)
     return videoCall(WK_GATE_VIDEO_OPEN_FILTER, PROCESS, device, &q, bytes, reply, sizeof(*reply));
 }
 
-static ULONG videoPin(ULONG process, ULONG device, ULONG access, ULONG relative, WK_GATE_TOKEN *reply)
+static ULONG videoPin(ULONG process, ULONG device, ULONG access, ULONG relative, ULONG reserved,
+                      WK_GATE_TOKEN *reply)
 {
     static const GUID iface = {STATIC_KSINTERFACESETID_Standard}, medium = {STATIC_KSMEDIUMSETID_Standard};
     static const GUID specifier = {STATIC_KSDATAFORMAT_SPECIFIER_NONE};
+    static const GUID major = {WKSP_MAJOR_GUID}, sub = {WKSP_SUB_GUID};
     struct { WK_GATE_PIN_IN Q; KSPIN_CONNECT Connect; KSDATAFORMAT Format; } q;
     memset(&q, 0, sizeof(q));
     q.Q.Header = testVideoHeader(sizeof(q));
@@ -111,6 +117,9 @@ static ULONG videoPin(ULONG process, ULONG device, ULONG access, ULONG relative,
     q.Connect.Priority.PrioritySubClass = 1;
     q.Format.FormatSize = sizeof(q.Format);
     q.Format.SampleSize = videoSampleSize;
+    q.Format.Reserved = reserved;
+    q.Format.MajorFormat = major;
+    q.Format.SubFormat = sub;
     q.Format.Specifier = specifier;
     return videoCall(WK_GATE_VIDEO_OPEN_PIN, process, device, &q, sizeof(q), reply, sizeof(*reply));
 }
@@ -191,7 +200,8 @@ static void videoAtQuota(void)
     CHECK(videoSubmitTest(1, 1, 0, &otherToken) == 170);
 }
 
-static ULONG videoIntersection(WK_GATE_TOKEN binding, ULONG items, ULONG trailing, BOOLEAN malformed)
+static ULONG videoIntersection(WK_GATE_TOKEN binding, ULONG items, ULONG trailing, BOOLEAN malformed,
+                               ULONG reserved)
 {
     static const GUID pinSet = {STATIC_KSPROPSETID_Pin};
     static const GUID info = {STATIC_KSDATAFORMAT_SPECIFIER_VIDEOINFO};
@@ -217,6 +227,7 @@ static ULONG videoIntersection(WK_GATE_TOKEN binding, ULONG items, ULONG trailin
     q.List.Count = items;
     q.List.Size = sizeof(q.List) + sizeof(q.Range);
     q.Range.DataRange.FormatSize = sizeof(q.Range);
+    q.Range.DataRange.Reserved = reserved;
     q.Range.DataRange.Specifier = info;
     q.Range.VideoInfoHeader.bmiHeader.biSize = malformed ? 44 : 40;
     memcpy(wire, &q.Q, sizeof(q.Q));
@@ -225,6 +236,11 @@ static ULONG videoIntersection(WK_GATE_TOKEN binding, ULONG items, ULONG trailin
     memcpy(wire + sizeof(q.Q) + sizeof(q.Pin) + sizeof(q.List), &q.Range, sizeof(q.Range));
     if (trailing) memset(wire + bytes - trailing, 0x99, trailing);
     return videoCall(WK_GATE_VIDEO_PROPERTY, PROCESS, VIDEO_FILTER_HANDLE, wire, bytes, videoOutput + 1, 4);
+}
+
+static void videoRemapOutput(void)
+{
+    layOut(videoOutput, sizeof(videoOutput), R_PRESENT);
 }
 
 static void videoDropCount(void)
@@ -270,12 +286,11 @@ static void videoNestedDrain(void)
 }
 
 static ULONG videoPropertyTest(ULONG device, WK_GATE_TOKEN target, GUID set, ULONG id,
-                              ULONG flags, ULONG dataBytes, ULONG tail, ULONG version)
+                              ULONG flags, ULONG dataBytes, ULONG tail)
 {
     struct { WK_GATE_PROPERTY_IN Q; KSPROPERTY Prop; ULONG Value; } q;
     ULONG bytes = sizeof(q.Q) + sizeof(q.Prop) + tail;
     q.Q.Header = testVideoHeader(bytes);
-    q.Q.Header.Version = version;
     q.Q.Binding = target;
     q.Q.PropertyBytes = sizeof(q.Prop);
     q.Q.DataBytes = dataBytes;
@@ -286,6 +301,74 @@ static ULONG videoPropertyTest(ULONG device, WK_GATE_TOKEN target, GUID set, ULO
     return videoCall(WK_GATE_VIDEO_PROPERTY, PROCESS, device, &q, bytes,
                      flags == KSPROPERTY_TYPE_SET ? NULL : videoOutput + 1,
                      flags == KSPROPERTY_TYPE_SET ? 0 : dataBytes);
+}
+
+static void testVideoVersions(void)
+{
+    static const struct { ULONG Code, Bytes; } cases[] = {
+        {WK_GATE_VIDEO_OPEN_FILTER, sizeof(WK_GATE_FILTER_IN) + 2},
+        {WK_GATE_VIDEO_OPEN_PIN, sizeof(WK_GATE_PIN_IN) + sizeof(KSPIN_CONNECT) + sizeof(KSDATAFORMAT)},
+        {WK_GATE_VIDEO_PROPERTY, sizeof(WK_GATE_PROPERTY_IN) + sizeof(KSPROPERTY)},
+        {WK_GATE_VIDEO_SUBMIT, sizeof(WK_GATE_SUBMIT_IN) + sizeof(WK_GATE_U32)},
+        {WK_GATE_VIDEO_WAIT, sizeof(WK_GATE_WAIT_IN)},
+        {WK_GATE_VIDEO_DRAIN, sizeof(WK_GATE_DRAIN_IN)},
+        {WK_GATE_VIDEO_CANCEL, sizeof(WK_GATE_READ_IN)},
+        {WK_GATE_VIDEO_RELEASE, sizeof(WK_GATE_RELEASE_IN)}
+    };
+    struct {
+        WK_GATE_VIDEO_HEADER Header;
+        UCHAR Tail[sizeof(WK_GATE_PIN_IN) + sizeof(KSPIN_CONNECT) + sizeof(KSDATAFORMAT) -
+                   sizeof(WK_GATE_VIDEO_HEADER)];
+    } q = {{9, 0}, {0}};
+    ULONG i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        q.Header.Bytes = cases[i].Bytes;
+        CHECK(videoCall(cases[i].Code, PROCESS, VIDEO_FILTER_HANDLE, &q, q.Header.Bytes, NULL, 0) == 1306 &&
+              !videoCount[0]);
+    }
+    CHECK(!WkGateRequestsInFlight());
+}
+
+static ULONG videoClientProperty(ULONG id, ULONG reserved, BOOLEAN appendPin)
+{
+    struct { WK_GATE_PROPERTY_IN Q; KSP_PIN Pin; } q;
+    ULONG bytes;
+    memset(&q.Pin, 0xa5, sizeof(q.Pin));
+    bytes = buildPinProperty(&q.Pin, 0, id);
+    if (reserved) q.Pin.Reserved = reserved;
+    q.Q.PropertyBytes = appendPin ? sizeof(q.Pin) : bytes;
+    q.Q.Header = testVideoHeader(sizeof(q.Q) + q.Q.PropertyBytes);
+    q.Q.Binding = filterToken;
+    q.Q.DataBytes = 4;
+    return videoCall(WK_GATE_VIDEO_PROPERTY, PROCESS, VIDEO_FILTER_HANDLE, &q, q.Q.Header.Bytes, videoOutput + 1, 4);
+}
+
+static void testVideoMulti(ULONG count, ULONG kind)
+{
+    ULONG i, j, stride = kind ? sizeof(MODEL_EXTENDED) : sizeof(KSSTREAM_HEADER);
+    CHECK(videoSubmitTest(VIDEO_MULTI_SIZE, count, kind, &readToken) == 0 &&
+          videoCount[0] == sizeof(readToken));
+    passes(4);
+    CHECK(videoWaitTest(readToken, 0) == 0 && waitResult.Count == count &&
+          videoCount[0] == sizeof(waitResult.Count) + count * sizeof(waitResult.Samples[0]));
+    for (i = 0; i < count; ++i) {
+        const WK_GATE_SAMPLE *m = &waitResult.Samples[i];
+        ULONG bad = 0;
+        CHECK(m->DataUsed == VIDEO_MULTI_SIZE && m->TypeSpecificFlags == 123 + i &&
+              m->OptionsFlags == 0x110 && m->Numerator == 1 && m->Denominator == 1);
+        CHECK(m->FrameFlags == (kind ? 17U : 0) && m->PictureNumber[0] == (kind ? 0x23U + i : 0) &&
+              m->PictureNumber[1] == kind && m->DropCount[0] == (kind ? (ULONG)-2 : 0) &&
+              m->DropCount[1] == (kind ? 0xffffffffU : 0));
+        memset(videoOutput, 0x5a, VIDEO_MULTI_SIZE + 2);
+        CHECK(videoDrainTest(readToken, i, 0, VIDEO_MULTI_SIZE, videoOutput + 1) == 0 &&
+              videoCount[0] == VIDEO_MULTI_SIZE);
+        for (j = 0; j < VIDEO_MULTI_SIZE; ++j)
+            if (videoOutput[j + 1] != (UCHAR)(j + i * stride)) ++bad;
+        CHECK(!bad && videoOutput[0] == 0x5a && videoOutput[VIDEO_MULTI_SIZE + 1] == 0x5a);
+    }
+    CHECK(videoEndTest(readToken, 1) == 0);
+    passes(4);
+    CHECK(!WkGateRequestsInFlight());
 }
 
 static void testVideo(void)
@@ -318,6 +401,7 @@ static void testVideo(void)
     info.Version = 2;
     info.Capabilities = 0;
     CHECK(!WK_GATE_VIDEO_CAPABLE(info, sizeof(info)));
+    testVideoVersions();
     CHECK(videoFilter(VIDEO_FILTER_HANDLE, WK_GATE_GENERIC_READ, &filterToken) == 87);
     ifaceEnabled = 0;
     CHECK(videoFilter(VIDEO_FILTER_HANDLE, 3, &filterToken) == 2);
@@ -329,35 +413,51 @@ static void testVideo(void)
           seenCreateMode == UserMode && seenOptions == (FILE_OPEN << 24) &&
           seenShare == (FILE_SHARE_READ | FILE_SHARE_WRITE) && seenAccess == (1 | SYNCHRONIZE) &&
           !strcmp(seenName, "\\pinref"));
-    CHECK(videoPin(PROCESS + 1, VIDEO_PIN_HANDLE, 1, 0, &pinToken) == 6);
-    CHECK(videoPin(PROCESS, VIDEO_PIN_HANDLE, 3, 0, &pinToken) == 5);
-    CHECK(videoPin(PROCESS, VIDEO_PIN_HANDLE, 1, 0x1234, &pinToken) == 87);
-    CHECK(videoPin(PROCESS, VIDEO_PIN_HANDLE, 1, 0, &pinToken) == 0 && seenCreateMode == UserMode &&
+    CHECK(videoPin(PROCESS + 1, VIDEO_PIN_HANDLE, 1, 0, 0, &pinToken) == 6);
+    CHECK(videoPin(PROCESS, VIDEO_PIN_HANDLE, 3, 0, 0, &pinToken) == 5);
+    CHECK(videoPin(PROCESS, VIDEO_PIN_HANDLE, 1, 0x1234, 0, &pinToken) == 87);
+    CHECK(videoPin(PROCESS, VIDEO_PIN_HANDLE, 1, 0, 1, &pinToken) == 87);
+    videoSampleSize = VIDEO_MULTI_SIZE;
+    CHECK(videoPin(PROCESS, VIDEO_PIN_HANDLE, 1, 0, 0, &pinToken) == 0 && seenCreateMode == UserMode &&
           seenOptions == (FILE_OPEN << 24) && seenName[0] == '{');
     before = videoProperties;
-    CHECK(videoPropertyTest(VIDEO_PIN_HANDLE, pinToken, connection, 0, 2, 4, 4, 2) == 5);
-    CHECK(videoPropertyTest(VIDEO_PIN_HANDLE, pinToken, connection, 17, 1, 4, 0, 2) == 87);
-    CHECK(videoPropertyTest(VIDEO_PIN_HANDLE, pinToken, connection, 0, 1, 4, 4, 2) == 87);
-    CHECK(videoPropertyTest(VIDEO_PIN_HANDLE, pinToken, connection, 0, 1, 4, 0, 9) == 1306);
-    CHECK(videoPropertyTest(VIDEO_PIN_HANDLE, filterToken, pinSet, 1, 1, 4, 0, 2) == 6);
+    CHECK(videoPropertyTest(VIDEO_PIN_HANDLE, pinToken, connection, 0, 2, 4, 4) == 5);
+    CHECK(videoPropertyTest(VIDEO_PIN_HANDLE, pinToken, connection, 17, 1, 4, 0) == 87);
+    CHECK(videoPropertyTest(VIDEO_PIN_HANDLE, pinToken, connection, 0, 1, 4, 4) == 87);
+    CHECK(videoPropertyTest(VIDEO_PIN_HANDLE, filterToken, pinSet, 1, 1, 4, 0) == 6);
+    CHECK(gate(WK_GATE_VIDEO_RELEASE + 4, VIDEO_FILTER_HANDLE, NULL, 0, NULL, 0) == 50);
     CHECK(videoProperties == before && gate(C_NEITH, VIDEO_PIN_HANDLE, NULL, 0, NULL, 0) == 50);
     videoOutput[1] = 0xaa;
-    CHECK(videoPropertyTest(VIDEO_FILTER_HANDLE, filterToken, pinSet, 1, 1, 0, 0, 2) == 234 &&
+    CHECK(videoPropertyTest(VIDEO_FILTER_HANDLE, filterToken, pinSet, 1, 1, 0, 0) == 234 &&
           videoCount[0] == 4 && videoOutput[1] == 0xaa);
-    CHECK(videoPropertyTest(VIDEO_FILTER_HANDLE, filterToken, pinSet, 1, 1, 4, 0, 2) == 0 &&
-          videoCount[0] == 4 && videoOutput[1] == 0x68);
-    CHECK(videoIntersection(filterToken, 1, 0, FALSE) == 0);
-    CHECK(videoIntersection(filterToken, 2, 0, FALSE) == 87);
-    CHECK(videoIntersection(filterToken, 1, 4, FALSE) == 87);
-    CHECK(videoIntersection(filterToken, 1, 0, TRUE) == 87);
+    before = videoProperties;
+    layOut(videoInput, sizeof(videoInput), 0);
+    CHECK(videoClientProperty(KSPROPERTY_PIN_CTYPES, 0, FALSE) == 87 && !videoCount[0] &&
+          videoOutput[1] == 0xaa && videoProperties == before);
+    layOut(videoInput, sizeof(videoInput), R_PRESENT);
+    CHECK(videoClientProperty(KSPROPERTY_PIN_CTYPES, 0, FALSE) == 0 &&
+          seenIn == sizeof(KSPROPERTY) && videoCount[0] == 4 && videoOutput[1] == 0x68);
+    CHECK(videoClientProperty(KSPROPERTY_PIN_CINSTANCES, 0, FALSE) == 0 &&
+          seenIn == sizeof(KSP_PIN) && videoCount[0] == 4);
+    CHECK(videoClientProperty(KSPROPERTY_PIN_CTYPES, 0, TRUE) == 87 && !videoCount[0]);
+    CHECK(videoClientProperty(KSPROPERTY_PIN_CINSTANCES, 1, FALSE) == 87 && !videoCount[0] &&
+          videoProperties == before + 2);
+    CHECK(videoIntersection(filterToken, 1, 0, FALSE, 0) == 0);
+    CHECK(videoIntersection(filterToken, 2, 0, FALSE, 0) == 87);
+    CHECK(videoIntersection(filterToken, 1, 4, FALSE, 0) == 87);
+    CHECK(videoIntersection(filterToken, 1, 0, TRUE, 0) == 87);
+    CHECK(videoIntersection(filterToken, 1, 0, FALSE, 1) == 87);
+    testVideoMulti(3, 0);
+    testVideoMulti(4, 1);
+    videoSampleSize = VIDEO_SIZE;
     CHECK(dioc(WK_GATE_CLOSE, PROCESS, VIDEO_PIN_HANDLE) == 0);
     CHECK(dioc(WK_GATE_CLOSE, PROCESS, VIDEO_FILTER_HANDLE) == 0);
     passes(4);
     stale = filterToken;
     CHECK(videoFilter(VIDEO_FILTER_HANDLE, 3, &filterToken) == 0 && memcmp(&filterToken, &stale, sizeof(stale)));
-    CHECK(videoPin(PROCESS, VIDEO_PIN_HANDLE, 3, 0, &pinToken) == 0);
-    CHECK(videoPropertyTest(VIDEO_PIN_HANDLE, pinToken, connection, 0, 2, 4, 4, 2) == 0 && !videoCount[0]);
-    CHECK(videoPropertyTest(VIDEO_FILTER_HANDLE, stale, pinSet, 1, 1, 4, 0, 2) == 6);
+    CHECK(videoPin(PROCESS, VIDEO_PIN_HANDLE, 3, 0, 0, &pinToken) == 0);
+    CHECK(videoPropertyTest(VIDEO_PIN_HANDLE, pinToken, connection, 0, 2, 4, 4) == 0 && !videoCount[0]);
+    CHECK(videoPropertyTest(VIDEO_FILTER_HANDLE, stale, pinSet, 1, 1, 4, 0) == 6);
 
     CHECK(videoSubmitTest(0, 1, 0, &readToken) == 87);
     CHECK(videoSubmitTest(1048577, 1, 0, &readToken) == 87);
@@ -382,6 +482,11 @@ static void testVideo(void)
     memset(videoOutput, 0x5a, sizeof(videoOutput));
     layOut(videoOutput, sizeof(videoOutput), R_PRESENT);
     CHECK(videoDrainTest(readToken, 0, 0, 4, videoOutput + 1) == 87 && videoOutput[1] == 0x5a);
+    layOut(videoOutput, sizeof(videoOutput), R_PRESENT | R_WRITE);
+    lockHookAfter = 4;   /* count zero, output check, input copy, then output copy */
+    lockHook = videoRemapOutput;
+    CHECK(videoDrainTest(readToken, 0, 0, 4, videoOutput + 1) == 87 && !videoCount[0] &&
+          videoOutput[1] == 0x5a && !lockHook);
     layOut(videoOutput, sizeof(videoOutput), R_PRESENT | R_WRITE);
     lockHookAfter = 5;
     lockHook = videoDropCount;
@@ -483,7 +588,7 @@ static void testVideo(void)
     CHECK(videoWaitTest(readToken, 0) == 6);
 
     CHECK(dioc(WK_DIOC_CLOSE, PROCESS, VIDEO_FILTER_HANDLE) == WK_GATE_PASS);
-    CHECK(videoPin(PROCESS, 0x404, 3, 0, &pinToken) == 6);
+    CHECK(videoPin(PROCESS, 0x404, 3, 0, 0, &pinToken) == 6);
     CHECK(videoWaitTest(otherToken, 0) == 1460);
     passes(4);
     videoFinishHeld(0, STATUS_SUCCESS, 0);
@@ -503,7 +608,7 @@ static void testVideo(void)
     CHECK(closes == 2 && !WkGateRequestsInFlight());
 
     CHECK(videoFilter(VIDEO_FILTER_HANDLE, 3, &filterToken) == 0);
-    CHECK(videoPin(PROCESS, VIDEO_PIN_HANDLE, 3, 0, &pinToken) == 0);
+    CHECK(videoPin(PROCESS, VIDEO_PIN_HANDLE, 3, 0, 0, &pinToken) == 0);
     videoMode = 2;
     videoCleanupHolds = TRUE;
     CHECK(videoSubmitTest(VIDEO_SIZE, 1, 0, &readToken) == 0);
@@ -520,7 +625,7 @@ static void testVideo(void)
     CHECK(closes == 2 && !WkGateRequestsInFlight());
     videoCleanupHolds = FALSE;
     CHECK(videoFilter(VIDEO_FILTER_HANDLE, 3, &filterToken) == 0);
-    CHECK(videoPin(PROCESS, VIDEO_PIN_HANDLE, 3, 0, &pinToken) == 0);
+    CHECK(videoPin(PROCESS, VIDEO_PIN_HANDLE, 3, 0, 0, &pinToken) == 0);
     CHECK(videoWaitTest(readToken, 0) == 6);
     videoMode = 3;
     cancelBefore = cancels;
