@@ -58,6 +58,9 @@ static unsigned long wkUsbdTable;
 /* The active supplement's SYSTEM subfolder, built once. */
 static char wkFolder[256];
 static int wkFolderReady;
+#ifdef WK_N51_VXD
+static char wkN51WindowsDirectory[sizeof(wkFolder) - 32 + 1];
+#endif
 
 /* Get_Config_Directory answers the Windows folder, with or without its
  * trailing backslash (vxd_plat.c's keepWindowsDirectory takes either); a
@@ -75,6 +78,14 @@ static const char *wkSystemFolder(void)
     if (!dir || !dir[0]) return (const char *)0;
     while (dir[n]) ++n;
     if (n > sizeof(wkFolder) - 32) return (const char *)0;
+#ifdef WK_N51_VXD
+    /* VMM.H marks Get_Config_Directory as VMM_ICODE. The routed
+     * callbacks can run after that service and its string are gone. */
+    {
+        unsigned long i;
+        for (i = 0; i <= n; ++i) wkN51WindowsDirectory[i] = dir[i];
+    }
+#endif
     p = wkFolder;
     while (*dir) *p++ = *dir++;
     if (p == wkFolder || p[-1] != '\\') *p++ = '\\';
@@ -257,9 +268,9 @@ static void *WK_CDECL wkN51Lookup(unsigned operation, void *lease, const char *n
     long rc;
     switch (operation) {
     case WK51_NATIVE_DIRECTORY:
-        return (void *)WkW120ConfigDirectory();
+        return wkN51WindowsDirectory[0] ? wkN51WindowsDirectory : 0;
     case WK51_NATIVE_OPEN:
-        dir = WkW120ConfigDirectory();
+        dir = wkN51WindowsDirectory;
         if (!dir || !*dir || !name || !*name) return 0;
         while (*dir && end < path + sizeof(path) - 1) *end++ = *dir++;
         if (*dir || end > path + sizeof(path) - 9) return 0;

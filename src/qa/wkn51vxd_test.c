@@ -23,6 +23,9 @@ static char logText[2048];
 static int address;
 
 static unsigned probeClosed, acLine, powerEvents, lastAc;
+static int initDirectoryAvailable;
+static char initDirectory[32];
+static void *(WK_CDECL *nativeLookup)(unsigned, void *, const char *);
 static long (WK_CDECL *powerHandler)(unsigned long, unsigned long);
 int WK_CDECL WkN51GetPowerStatus(void *buffer)
 {
@@ -43,15 +46,28 @@ static void WKW120_STDCALL powerSource(unsigned ac)
 }
 static void WKW120_STDCALL setLookup(void *(WK_CDECL *lookup)(unsigned, void *, const char *))
 {
-    void *lease = lookup(WK51_NATIVE_OPEN, NULL, "DRIVER.SYS.W51.SYS");
+    nativeLookup = lookup;
+}
+
+static void probeAfterInit(void)
+{
+    const char *directory;
+    void *lease;
+    CHECK(nativeLookup);
+    if (!nativeLookup) return;
+    initDirectoryAvailable = 0;
+    memset(initDirectory, 0, sizeof(initDirectory));
+    directory = nativeLookup(WK51_NATIVE_DIRECTORY, NULL, NULL);
+    CHECK(directory && !strcmp(directory, "C:\\WINDOWS"));
+    lease = nativeLookup(WK51_NATIVE_OPEN, NULL, "DRIVER.SYS.W51.SYS");
     CHECK(lease != NULL);
-    CHECK(lookup(WK51_NATIVE_FIND, lease, "ndis.sys!NativeOnly") == &address);
-    CHECK(lookup(WK51_NATIVE_FIND, lease, "usbd.sys!#22") == &address);
-    CHECK(lookup(WK51_NATIVE_FIND, lease, "unknown.sys!NativeOnly") == NULL);
-    CHECK(!lookup(WK51_NATIVE_FIND, NULL, "usbd.sys!#22"));
-    lookup(WK51_NATIVE_CLOSE, lease, NULL);
+    CHECK(nativeLookup(WK51_NATIVE_FIND, lease, "ndis.sys!NativeOnly") == &address);
+    CHECK(nativeLookup(WK51_NATIVE_FIND, lease, "usbd.sys!#22") == &address);
+    CHECK(nativeLookup(WK51_NATIVE_FIND, lease, "unknown.sys!NativeOnly") == NULL);
+    CHECK(!nativeLookup(WK51_NATIVE_FIND, NULL, "usbd.sys!#22"));
+    nativeLookup(WK51_NATIVE_CLOSE, lease, NULL);
     CHECK(probeClosed == 1);
-    CHECK(!lookup(WK51_NATIVE_OPEN, NULL, "ABSENT.SYS.W51.SYS"));
+    CHECK(!nativeLookup(WK51_NATIVE_OPEN, NULL, "ABSENT.SYS.W51.SYS"));
 }
 
 static long WKW120_STDCALL initialize(void)
@@ -167,7 +183,11 @@ long WK_CDECL WkW120PeldrRemoveExportTable(unsigned long table, unsigned long li
     return 0;
 }
 
-const char *WK_CDECL WkW120ConfigDirectory(void) { return "C:\\WINDOWS"; }
+const char *WK_CDECL WkW120ConfigDirectory(void)
+{
+    CHECK(initDirectoryAvailable);
+    return initDirectoryAvailable ? initDirectory : NULL;
+}
 void WK_CDECL WkW120Debug(const char *message)
 {
     size_t used = strlen(logText);
@@ -183,6 +203,9 @@ static void reset(void)
     loads = libraries = released = initialized = added = published = publishedCount = 0;
     skipSecond = missingExport = missingPublish = failFree = failLibraryFree = failLoad = failAdd = 0;
     probeClosed = powerEvents = 0;
+    initDirectoryAvailable = 1;
+    strcpy(initDirectory, "C:\\WINDOWS");
+    nativeLookup = NULL;
     acLine = 1;
     powerHandler = NULL;
     skipIndex = 1;
@@ -194,6 +217,7 @@ int main(void)
 {
     reset();
     WkW120VxdDeviceInit();
+    probeAfterInit();
     CHECK(!strcmp(library, "C:\\WINDOWS\\SYSTEM\\WKN51\\WKN51L.SYS"));
     CHECK(strstr(logText, "WKN51: selected library: WKN51L.SYS"));
     CHECK(loads == WKN51_EXPORT_COUNT + 2 && libraries == 1 && initialized == 1);

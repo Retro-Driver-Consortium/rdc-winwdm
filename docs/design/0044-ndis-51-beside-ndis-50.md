@@ -88,7 +88,9 @@ form, each with or without its leading backslash. Unrelated service
 keys are refused because they do not identify one Net instance. The
 stub tries the original filename under `\SystemRoot\System` first
 and falls back to the DOS device path derived from the VMM's
-`Get_Config_Directory` (Windows 98 DDK `VMM.H`).
+`Get_Config_Directory` (Windows 98 DDK `VMM.H`). This is a
+`VMM_ICODE` service. WKN51.VXD keeps a resident copy from
+`Device_Init` for both routed paths.
 
 The binder takes its overrides first, then the PE loader's bound native
 imports, then the local supplement. Before adoption, run
