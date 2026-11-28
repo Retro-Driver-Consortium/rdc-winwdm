@@ -473,11 +473,11 @@ stream IRP and observes its completion while native KS owns the
 queue. An empty successful completion with the IRP cancel flag set
 returns STATUS_CANCELLED. During detach, the filter stops admitting
 reads, asks native KS to cancel pending reads and returns them with
-STATUS_DEVICE_REMOVED and zero bytes. It disables the active capture
-interfaces of that PDO before passing surprise or final removal to
-native KS. Native KS owns final factory and interface cleanup. Windows
-98 and Me issue final removal alone on physical unplug.
-[IoGetDeviceInterfaces](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-iogetdeviceinterfaces)
+STATUS_DEVICE_REMOVED and zero bytes. Native KS registers its interfaces
+through NTKERN. The supplement's interface APIs see only its own store,
+so the filter leaves withdrawal and factory cleanup to native KS. The
+post-detach SetupAPI scan is the guest check for withdrawal. Windows 98
+and Me issue final removal alone on physical unplug.
 [Windows remove IRP order](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/understanding-when-remove-irps-are-issued)
 
 The host fixture exercises both bindings with the pin closed and

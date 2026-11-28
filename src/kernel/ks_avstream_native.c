@@ -163,7 +163,7 @@ typedef struct {
 
 typedef struct {
     ULONG Signature;
-    PDEVICE_OBJECT Physical, Lower;
+    PDEVICE_OBJECT Lower;
     KSPIN_LOCK Lock;
     LIST_ENTRY Reads;
     KEVENT Submitted, Drained;
@@ -293,28 +293,6 @@ static VOID nativeCancelReads(AVS_NATIVE_FILTER *filter)
     }
 }
 
-/* Withdraw this PDO's capture links before entering native KS teardown.
- * Native KS still owns the factories, registration and final removal. */
-static VOID nativeHideCapture(PDEVICE_OBJECT pdo)
-{
-    /* XP DDK ksmedia.h, KSCATEGORY_CAPTURE. */
-    static const GUID capture = {0x65e8773d, 0x8f56, 0x11d0, {0xa3,0xb9,0x00,0xa0,0xc9,0x22,0x31,0x96}};
-    PWSTR links, path;
-    NTSTATUS status = IoGetDeviceInterfaces(&capture, pdo, 0, &links);
-    if (!NT_SUCCESS(status)) {
-        WkAvsTraceValue("WKW120: native capture interface lookup NTSTATUS=0x", status);
-        return;
-    }
-    for (path = links; *path; ) {
-        UNICODE_STRING link;
-        RtlInitUnicodeString(&link, path);
-        status = IoSetDeviceInterfaceState(&link, FALSE);
-        WkAvsTraceValue("WKW120: native capture interface disable NTSTATUS=0x", status);
-        path += link.Length / sizeof(WCHAR) + 1;
-    }
-    ExFreePool(links);
-}
-
 static NTSTATUS NTAPI nativeRemoveDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
 {
     (void)device;
@@ -338,7 +316,6 @@ static NTSTATUS nativeDetach(PDEVICE_OBJECT device, AVS_NATIVE_FILTER *filter, P
     filter->Final = final;
     KeReleaseSpinLock(&filter->Lock, old);
     nativeCancelReads(filter);
-    nativeHideCapture(filter->Physical);
 
     if (!final) {
         IoSkipCurrentIrpStackLocation(irp);
@@ -409,7 +386,6 @@ static NTSTATUS NTAPI nativeAdd(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     }
     filter = device->DeviceExtension;
     filter->Signature = AVS_NATIVE_SIGNATURE;
-    filter->Physical = pdo;
     KeInitializeSpinLock(&filter->Lock);
     InitializeListHead(&filter->Reads);
     KeInitializeEvent(&filter->Submitted, NotificationEvent, TRUE);

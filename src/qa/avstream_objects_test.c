@@ -1369,7 +1369,11 @@ static NTSTATUS NTAPI nativeKsPnp(PDEVICE_OBJECT dev, PIRP irp)
         assert(IoSetDeviceInterfaceState(&nativeLink, TRUE) == STATUS_SUCCESS);
     }
     if (minor == IRP_MN_SURPRISE_REMOVAL || minor == IRP_MN_REMOVE_DEVICE) {
-        assert(!K_InterfacesOn());
+        /* The lower provider owns withdrawal. An upper disable would
+         * make this interface inactive before the first removal IRP. */
+        assert(K_InterfacesOn() == !nativeSurprises);
+        if (!nativeSurprises) assert(IoSetDeviceInterfaceState(&nativeLink, FALSE) == STATUS_SUCCESS);
+
         if (nativeCompletesOnRemove) {
             PIRP read = nativeReadIrp;
             assert(read && read->Cancel);
@@ -1449,7 +1453,7 @@ static VOID nativeKsBinding(BOOLEAN holdRead, BOOLEAN surprise, BOOLEAN delayed)
     }
     expect(send(IRP_MJ_PNP, IRP_MN_REMOVE_DEVICE, NULL), STATUS_SUCCESS, 0);
     if (read) expect(read, STATUS_DEVICE_REMOVED, 0);
-    assert(nativeSurprises == surprise && nativeRemoves == 1 && fdo->Deleted);
+    assert(nativeSurprises == surprise && nativeRemoves == 1 && fdo->Deleted && !K_InterfacesOn());
     assert(!nativePin && !nativeReadIrp && !nativeFdo->AttachedDevice && !pdo->AttachedDevice);
     IoDeleteDevice(nativeFdo);
     end();
