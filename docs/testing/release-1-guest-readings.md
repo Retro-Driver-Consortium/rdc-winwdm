@@ -55,15 +55,25 @@ and did not capture the installed target text.
 On NT 3.1, `rel1r-0.10r-nt31-pci-r6` completed the same six NT3
 Setup and Uninstall selections. The installed kernel matched each
 selection, the live PCI diagnostic passed and the cycle cleaned up
-between selections. Info's installed target is still owed on NT 3.1.
+between selections. The Info job `rel1r-0.10r-nt31-info-target`
+produced no `TARGETS.TXT` because the launch command used a wait
+switch unsupported on NT 3.1. The replacement launch polls for the
+result. The `rel1r-0.10r-nt31-info-target-r2` result is still owed.
 
 On NT 3.51, `rel1r-0.10r-nt351-info-target` also captured Info
 displaying each of the six selected targets in `TARGETS.TXT`. Its
 Setup, kernel match, live PCI diagnostic and Uninstall cycle passed
 with the older `ww-next6` kit on NT3-INFO.IMG. This is provisional
-for release 1. The replacement NT3-CURRENT-KIT.IMG and
-NT3-INFO-KIT.IMG were staged with the coherent `probes-full` NT3
-build for the reruns. Results with those images are still owed.
+for release 1.
+
+The jobs `rel1r-0.10r-nt351-info-target-r2`,
+`rel1r-0.10r-nt351-nt3cycle-r2` and `rel1r-0.10r-nt40-nt3cycle-r2`
+reported `Target selection cycle FAIL`. The `probes-full` kit
+opened the optional components page, which PMCHECK's `/cycle` and
+`/infocycle` do not drive. NT3-CURRENT-KIT.IMG and NT3-INFO-KIT.IMG
+were rebuilt from the plain `probes27-msvc` kit with the 20,480-byte
+`SETUP.EXE`. Results are owed from `rel1r-0.10r-nt351-info-target-r3`,
+`rel1r-0.10r-nt351-nt3cycle-r3` and `rel1r-0.10r-nt40-nt3cycle-r3`.
 
 On NT 4.0, `rel1r-0.10r-nt40-info-target` installed the NT3 wizard's
 1.00 selection and created the WINWDM program group. `KITCHK.TXT`
@@ -73,8 +83,14 @@ cycle stopped. KITCHK expects the `Uninstall\WdmKit` entry with
 write it. The kit owner must decide whether the wizard writes the entry
 or KITCHK accepts its absence for a wizard install.
 
-The installed target text is still owed on both Windows 95 editions
-(`rel1r-0.10r-rtm-info-target`, `rel1r-0.10r-osr2-info-target`).
+On Windows 95, `rel1r-0.10r-rtm-info-target` and
+`rel1r-0.10r-osr2-info-target` reported empty Info text
+(`Info painted b''`). The `rel1r-0.10r-rtm-info-target-r2` and
+`rel1r-0.10r-osr2-info-target-r2` jobs reported the same result.
+The screenshots showed Windows still starting when the launch
+keystrokes were sent. The harness now waits 270 seconds. The
+installed target text is owed from `rel1r-0.10r-rtm-info-target-r3`
+and `rel1r-0.10r-osr2-info-target-r3`.
 The full KITCHK checks and the NT 4.0 `NTSVC.EXE`, `HOSTCTL tree`
 and `WAVETEST play` rows remain open.
 
@@ -127,9 +143,14 @@ runtime-added child was refused at `IoCreateDevice`. WKW110 mapped
 and started on the PCI test device on each of its three NT guests.
 Each reported 354 imported names, zero null entries and 61 checks
 with zero failures. `LEVEL.TXT` reported automatic and implemented
-WDM level 1.10. The NT probe images came from `wt/rel1r-probes`,
-with MSVC provenance reported by the builder. The NT jobs used
-the original probe builds.
+WDM level 1.10. The NT probe images came from `wt/rel1r-probes`.
+The binaries archived with all seven jobs matched the original
+`probes27-msvc` build outputs by SHA-256.
+
+| Binary | SHA-256 |
+|---|---|
+| `WKBUS.SYS` | `92370154897a22545db3a5f57bc49d3a09dee97a3bd6e04b151eb3c11e39625d` |
+| `WKW110.SYS` | `ce84b29579b01bc6b2aa47870e16ce88ea77d9b30c1201828f59496211e0851b` |
 
 On Windows 95 retail (`rel1r-1.4r-rtm-notify95-r2`) and OSR2
 (`rel1r-1.4r-osr2-notify95-r2`), the corrected WKNOTIFY.SYS was
@@ -361,10 +382,11 @@ hub in `TREE.TXT`.
 | NT 3.50, 3.51 and 4.0 | `rel1r-4.6r-nt35-missing-dep`, `rel1r-4.6r-nt351-missing-dep`, `rel1r-4.6r-nt40-missing-dep` | The host diagnosed the missing WKABSENT.SYS dependency and the unresolved import. |
 
 `SharedUserData->NtMajorVersion` matched the guest on NT 4.0
-(`rel1r-4.6r-nt40-shared`). The version fields are absent from the
-NT 3.x shared page. The probe read 0.0 on NT 3.50 and 3.51
-(`rel1r-4.6r-nt35-shared`, `rel1r-4.6r-nt351-shared`).
-The NT 3.1 reading is still owed. For the maintainers, under
+(`rel1r-4.6r-nt40-shared`). The probe read 0.0 where the version
+fields are absent on NT 3.1, 3.50 and 3.51
+(`rel1r-4.6r-nt31-shared-r3`, `rel1r-4.6r-nt35-shared`,
+`rel1r-4.6r-nt351-shared`). The NT 3.1 rerun reported 3.10 from
+`PsGetVersion`. For the maintainers, under
 [question 20](../roadmap.md#open-questions), should the host
 supply these fields, or should the row record their absence?
 
@@ -374,7 +396,8 @@ NT 3.1 hit `STOP 0x0D` (MUTEX_LEVEL_NUMBER_VIOLATION) in
 `rel1r-4.6r-nt31-ehci-r2` and `rel1r-4.6r-nt31-usbd-order-r2`.
 The WDMHOST fix is merged in `1410cf5`, which replaces the affected
 USB bridge mutexes with synchronization events. These jobs predate
-the fixed host image. Reruns are pending.
+the fixed host image. The shared-page rerun is recorded above.
+The other reruns are pending.
 
 The NT 3.1 EHCI and missing-dependency checks, the NT 3.1, 3.51
 and 4.0 USBD file-precedence checks, the bridge upper filter and
@@ -401,8 +424,8 @@ addition and removal checks are separate and remain owed.
 The Windows 95 desktop option jobs
 `rel1r-7.4r-rtm-desktop-options` and
 `rel1r-7.4r-osr2-desktop-options` verified the WDM and NDIS files
-and cleanup with NDIS off and on. Their forced-copy-failure phase
-failed the rig check, and the logs do not establish what the
+and cleanup with NDIS off and on. Their forced-copy-failure check
+failed. Those jobs' logs do not establish the cause or what the
 installer kept or rolled back. On NT 4.0
 (`rel1r-7.4r-nt40-desktop-options`), the staged NSIS 3.11
 installer returned without placing WINWDM.SYS. The desktop option
