@@ -193,7 +193,7 @@ shutil.copy2 = copy_built_image
 runpy.run_path("installer/build_gui.py", run_name="__main__")
 ```
 
-Write `build/FEAUDIO/QEMUAUD.INF` from `installer/QEMUAUD.INF` by converting LF to CRLF, as in the Makefile. The table below uses the Windows builds of the INF, three standalone EXEs, six GUI EXEs and refreshed `HOSTCTL.EXE`.
+Create `build/FEAUDIO` if absent and write `build/FEAUDIO/QEMUAUD.INF` from `installer/QEMUAUD.INF` by converting LF to CRLF, as in the Makefile. Section 12.2 compares that INF, the three standalone EXEs, the six GUI EXEs and the refreshed `HOSTCTL.EXE` from the Windows pass. Section 12.3 also compares the Windows build of `WDMWAVE.DLL`.
 
 | Tool | Version | Source and executable |
 |---|---|---|
