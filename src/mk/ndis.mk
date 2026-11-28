@@ -87,7 +87,15 @@ NDIS51_9X_IMAGES = build/N51/WKN51.VXD build/N51/WKN51L.SYS build/N51/WKN51M.SYS
 MSVC_IMAGES += $(NDIS51_9X_IMAGES)
 imports: $(NDIS51_9X_IMAGES)
 
-CHECK_TESTS += build/wkn51vxd_test
+CHECK_TESTS += build/wkn51vxd_test build/wkn51lib_test build/wkn51lib_safe_test
+
+# Both native library builds use the production source over host NDIS fakes.
+WKN51_LIB_TEST_SOURCES = qa/wkn51lib_test.c ndis/wkn51.c ndis/ndis51.c
+WKN51_LIB_TEST_HEADERS = qa/wkn51_host.h ndis/wkn51.h ndis/wkndisabi.h ndis/ndis51.h kernel/wkw120vxd.h kernel/pebind.h
+build/wkn51lib_safe_test: CPPFLAGS += -DWK51_QUERY_SAFE
+build/wkn51lib_test build/wkn51lib_safe_test: $(WKN51_LIB_TEST_SOURCES) $(WKN51_LIB_TEST_HEADERS) | build
+	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -O2 -DWK51_TEST -DWK51_9X $(filter %.c,$^) -o $@
+
 CHECK_SELFTESTS += qa/wkn51vxd_alter.py
 
 build/n51-test/wkn51names.c build/n51-test/wkn51detect.h &: installer/wkn51list.py installer/mkdetect.py | build

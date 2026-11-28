@@ -439,6 +439,14 @@ additional altered copies for the optional payload, edition gate,
 ownership mark and uninstallation guard. The Windows 2000 stub
 still passed its 350-check host test.
 
+The native library was also compiled over host NDIS fakes with each
+buffer mapper. The Second Edition build passed 16 checks and the Me
+build passed 18. Both checked lock initialization, case-sensitive
+lookup bounded by the published table, and replacement and clearing
+of the publication. The packet tests checked the selected mapper,
+the Me priority argument, and a partial copy when a later safe
+mapping failed. Eight altered library copies were caught.
+
 The plain and NDIS-only desktop installers both compiled. The
 payload check matched all 153 and 184 file entries respectively.
 The NDIS-only installer includes the VxD, both libraries and the
