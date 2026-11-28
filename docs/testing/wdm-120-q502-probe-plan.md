@@ -20,6 +20,9 @@ resolve to that export. For the other cases, public lookup must still
 withhold the name and the probe calls the private export.
 The tests run at PASSIVE_LEVEL except the device queue calls and the
 second pass of the event-state case, which run at DISPATCH_LEVEL.
+The named-event probes use two absolute names at the NTKERN object root,
+`\WkQ502Notification` and `\WkQ502Synchronization`, following the
+[fully qualified name form documented for ZwCreateEvent](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-zwcreateevent).
 The event probes log the declared Type field as a diagnostic. Acceptance
 is based on the documented calls and their results.
 
@@ -30,7 +33,7 @@ is based on the documented calls and their results.
 | IoReuseIrp | A one-slot native allocation and a four-slot quota-charged allocation retain their original AllocationFlags, size and stack count. Reuse resets the current stack location, clears the populated slot, status information and cancel flag, and applies the requested status. Both calls are followed by native IoFreeIrp. |
 | IoCreateNotificationEvent | The probe reads the initially signaled state through public KeReadStateEvent, resets the event and reopens the same name. The two handles refer to the same event. After closing the first handle, the probe reads zero and a zero-time wait times out. Setting the event gives a read of one and two consecutive successful native waits. |
 | IoCreateSynchronizationEvent | The named reopen and the public state reads follow the same sequence. After setting and reading the event, the first zero-time wait consumes the restored signal and the second times out. |
-| ZwDeleteValueKey | A fresh test key has two deletion targets and a control DWORD. The probe calls native RtlDeleteRegistryValue with RTL_REGISTRY_HANDLE and verifies deletion through the open handle. It calls the WKW120 wrapper on the second value and verifies its removal and preservation of the control. It deletes and closes the fixture key. |
+| ZwDeleteValueKey | A fresh test key has two deletion targets and a control DWORD. The probe calls native RtlDeleteRegistryValue with RTL_REGISTRY_HANDLE and verifies deletion through the fixture handle. It calls the WKW120 wrapper on the second value and verifies its removal and preservation of the control. Each delete call gets its own handle, and the probe records whether that handle survives. The wrapper must leave its handle open. The fixture handle verifies both deletions and is used to delete and close the key. |
 
 ## First emulator readings
 
@@ -58,9 +61,11 @@ native handle delete and the private wrapper are still owed.
 
 ## Follow-up emulator readings
 
-One r4 event-state run on each of Windows 98 First Edition, Second
-Edition and Millennium Edition bound the public KeReadStateEvent at
-PASSIVE_LEVEL. Each logged Type 0x00000002 for both event kinds after
+One event-state-r4 run per system from RERUN-q502fix3 bound the public
+KeReadStateEvent on Windows 98 First Edition, Second Edition and
+Millennium Edition. Those binaries used the PASSIVE_LEVEL-only probe
+from commit 2b1d21dd. The logs did not report the requested or measured
+IRQL for that pass. Each logged Type 0x00000002 for both event kinds after
 initialization. On each system the synchronization reads returned one
 then zero, and the following native wait timed out with 0x00000102.
 The Type-gated set was skipped and the first poll consumed the signal.
@@ -70,8 +75,16 @@ for the corrected implementation.
 The r3 notification-event and synchronization-event probes on all
 three systems failed on the first open under `\BaseNamedObjects`.
 The direct ZwCreateEvent diagnostic returned STATUS_OBJECT_PATH_NOT_FOUND
-(0xC000003A) in all six runs. The subsequent named reopen and wait
-observations require a successful first open.
+(0xC000003A) in all six runs because NTKERN lacks that directory. Guest
+readings of the root-level names, including reopen and waits, are owed.
+
+In each registry-handle-r3 run, creation, all three writes and the
+initial value queries succeeded. Native RtlDeleteRegistryValue
+returned STATUS_SUCCESS with RTL_REGISTRY_HANDLE. The next query on
+that handle returned STATUS_INVALID_HANDLE (0xC0000008), as did the
+wrapper called with the same handle. The revised fixture opens a
+fresh handle for each deletion and checks the values on a separate
+handle. Acceptance still requires the wrapper's handle to survive.
 
 ## Reproduction
 
@@ -90,5 +103,6 @@ the loader's completion line. The queue legs retain the debug, serial
 and emulator logs in each run folder. Separate jobs preserve the
 other cases when a guest stalls or a probe fails. RERUN46 supplied the
 first readings. RERUN-q502fix5 lists the follow-up runs for the corrected
-public event-state implementation and the two named-event probes in
-record 0041, section 4.2. The separate remove-lock checks are still owed.
+public event-state implementation. RERUN-q502fix6 lists the root-level
+named-event and isolated registry-handle reruns for question 502 in
+record 0041. The separate remove-lock checks are still owed.

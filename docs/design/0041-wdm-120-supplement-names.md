@@ -132,10 +132,18 @@ These names operate on native objects through the system's exported routines and
 - `KeRemoveByKeyDeviceQueueIfBusy` on the 98 family: the queue's `Busy` (98 `WDM.H`, 5184) read at DISPATCH_LEVEL, then the system's `KeRemoveByKeyDeviceQueue` (5306), which on one processor nothing can come between; on 2000 the packet start group (section 4.4).
 - `IoReuseIrp`: `kernel/irp.c`'s form, `IoInitializeIrp` (98 `WDM.H`, 9240) with the packet's `AllocationFlags` (8159) kept. That `NTKERN.VXD` keeps a packet's origin there and nowhere `IoInitializeIrp` clears is not read.
 - `IoCreateNotificationEvent` and `IoCreateSynchronizationEvent`: `ZwCreateEvent` with `OBJ_OPENIF` and `ObReferenceObjectByHandle` for `ExEventObjectType`, all common; that `NTKERN.VXD` opens an existing name so is not read. Its namespace has no view from Win32 programs on the 98 family (inference), so the name is shared between drivers, as the system's own named objects are.
-- `ZwDeleteValueKey` (section 4.1): that `NTKERN.VXD`'s `RtlDeleteRegistryValue` takes the handle form is not read.
+- `ZwDeleteValueKey` (section 4.1): the native handle form returned success
+  on the 98 family and subsequent queries on that handle returned
+  STATUS_INVALID_HANDLE (question 502). Microsoft documents that
+  [RtlDeleteRegistryValue closes the supplied handle on Windows 98 and Me][rtl-delete-ddi].
+  The wrapper passes the caller's handle directly to it. The probe checks
+  that the value was removed and that the caller's handle survives,
+  as required for [operations on an open registry key][registry-handle-ddi].
 
 [wait-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kewaitforsingleobject
 [set-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kesetevent
+[rtl-delete-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-rtldeleteregistryvalue
+[registry-handle-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/using-a-handle-to-a-registry-key-object
 
 ### 4.3 Over the system's objects: not supplied (question 499)
 
@@ -348,6 +356,13 @@ The checks `table` makes, each failing the operation: a kinds row for every pair
   For `KeReadStateEvent`, the maintainers decided (maintainers: "WKW120 supplies KeReadStateEvent on Windows 98 FE, 98 SE and Me using documented calls only. It must NOT read event+8 or any undocumented layout."). Section 4.2 records the approved implementation and the pending guest readings. The recommended option still applies to the other five names.
   The r4 readings ruled out using the kit's Type field for event state.
   Section 4.2 specifies the set after every successful poll.
+  The named-event readings under `\BaseNamedObjects` got
+  STATUS_OBJECT_PATH_NOT_FOUND from native ZwCreateEvent on all three
+  systems. NTKERN's namespace lacks that directory. The revised probes
+  use two absolute names directly under the object root, with creation,
+  reopen and wait observations owed. To account for the registry
+  behavior in section 4.2, the revised probe gives each delete call
+  its own handle and keeps a separate handle for queries and cleanup.
 - **503: groups a system splits** (section 4.5). (a) The absent member not supplied where its partners are the system's; (b) the whole group registered where one member is absent, replacing the system's members; (c) the absent member written over the lock's declared fields with its count rule inferred. **Recommended: (a)**: (b) replaces system names, against record 0039, section 3.6, and (c) rests on a rule no kit gives.
 - **504: detectors and refusals** (sections 5, 6). (a) One generated PE of 1024 bytes per listed name, installed in `System\WKW120\`, and on 2000 an install refused for a target importing a name recorded `none`; (b) one image of every name loaded by `_PELDR_LoadModule2`, not read; (c) detector images written by the VxD at run time into a temporary file. **Recommended: (a)**: the design 0039 took, generated with the lists so that they cannot disagree, its cost 75 small files; the refusal at install tells the user before a start fails.
 - **505: the time conversions on the 98 family** (section 4.7). (a) Not supplied until a guest reading shows what `NTKERN.VXD`'s system time is and that `ActiveTimeBias` is kept current; then exact over the registry; (b) supplied now, the system time taken as UTC. **Recommended: (a)**: (b) would be wrong by the bias if the system time is local, as the CMOS clock of these systems is.

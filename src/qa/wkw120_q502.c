@@ -195,16 +195,17 @@ static BOOLEAN probe(PVOID target)
     return small && quota;
 }
 #elif Q502_CASE == 4 || Q502_CASE == 5
+/* NTKERN on the 98 family has no BaseNamedObjects directory. */
 #if Q502_CASE == 4
 #define TARGET "IoCreateNotificationEvent"
 #define HELD L"IoCreateNotificationEvent"
-#define EVENT_NAME L"\\BaseNamedObjects\\WkQ502Notification"
+#define EVENT_NAME L"\\WkQ502Notification"
 #define EVENT_TYPE_NATIVE NotificationEvent
 #define SECOND_WAIT STATUS_SUCCESS
 #else
 #define TARGET "IoCreateSynchronizationEvent"
 #define HELD L"IoCreateSynchronizationEvent"
-#define EVENT_NAME L"\\BaseNamedObjects\\WkQ502Synchronization"
+#define EVENT_NAME L"\\WkQ502Synchronization"
 #define EVENT_TYPE_NATIVE SynchronizationEvent
 #define SECOND_WAIT STATUS_TIMEOUT
 #endif
@@ -342,17 +343,32 @@ static BOOLEAN setValue(const char *label, HANDLE key, PUNICODE_STRING name, ULO
     return NT_SUCCESS(status);
 }
 
+static NTSTATUS closeDeleteHandle(HANDLE key, PUNICODE_STRING control, const char *label)
+{
+    ULONG data[(FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(ULONG))/sizeof(ULONG)];
+    ULONG used;
+    NTSTATUS status;
+
+    /* Native deletion can consume the handle. Check before trying to close it. */
+    status = ZwQueryValueKey(key, control, KeyValuePartialInformation,
+        data, sizeof(data), &used);
+    if (status != STATUS_INVALID_HANDLE)
+        status = ZwClose(key);
+    value(label, status);
+    return status;
+}
+
 static BOOLEAN probe(PVOID target)
 {
     DELETE_VALUE deleteValue = (DELETE_VALUE)target;
     UNICODE_STRING path, native, wrapper, control;
     OBJECT_ATTRIBUTES attributes;
-    HANDLE key = NULL;
+    HANDLE key = NULL, deleteKey = NULL;
     ULONG disposition = 0xFFFFFFFFUL, data = 0x502;
     NTSTATUS status, removed, closed;
-    BOOLEAN ok = FALSE;
+    BOOLEAN nativeOk = FALSE, wrapperOk = FALSE;
     BOOLEAN nativeBefore, wrapperBefore, nativeDeleted, wrapperKept, wrapperDeleted, controlKept;
-    NTSTATUS nativeDelete, wrapperDelete;
+    NTSTATUS deleted, deleteClosed;
 
     RtlInitUnicodeString(&path, L"\\Registry\\Machine\\Software\\WkQ502Scratch");
     RtlInitUnicodeString(&native, L"NativeHandle");
@@ -383,22 +399,37 @@ static BOOLEAN probe(PVOID target)
         setValue("set-control", key, &control, data)) {
         nativeBefore = checkValue("query-native-before", key, &native, TRUE, data);
         wrapperBefore = checkValue("query-wrapper-before", key, &wrapper, TRUE, data);
-        nativeDelete = RtlDeleteRegistryValue(RTL_REGISTRY_HANDLE, (PCWSTR)key, native.Buffer);
-        value("rtl-with-handle", nativeDelete);
-        nativeDeleted = checkValue("query-native-deleted", key, &native, FALSE, 0);
-        wrapperKept = checkValue("query-wrapper-kept", key, &wrapper, TRUE, data);
-        wrapperDelete = deleteValue(key, &wrapper);
-        value("zw-with-handle", wrapperDelete);
-        wrapperDeleted = checkValue("query-wrapper-deleted", key, &wrapper, FALSE, 0);
-        controlKept = checkValue("query-control-kept", key, &control, TRUE, data);
-        ok = nativeBefore && wrapperBefore && NT_SUCCESS(nativeDelete) && nativeDeleted &&
-            wrapperKept && NT_SUCCESS(wrapperDelete) && wrapperDeleted && controlKept;
+        /* Keep the fixture handle for queries and cleanup after either deletion. */
+        status = ZwOpenKey(&deleteKey, KEY_ALL_ACCESS, &attributes);
+        value("open-native-delete-handle", status);
+        if (NT_SUCCESS(status) && deleteKey) {
+            deleted = RtlDeleteRegistryValue(RTL_REGISTRY_HANDLE, (PCWSTR)deleteKey, native.Buffer);
+            value("rtl-with-handle", deleted);
+            deleteClosed = closeDeleteHandle(deleteKey, &control, "native-handle-close-status");
+            nativeDeleted = checkValue("query-native-deleted", key, &native, FALSE, 0);
+            wrapperKept = checkValue("query-wrapper-kept", key, &wrapper, TRUE, data);
+            nativeOk = nativeBefore && NT_SUCCESS(deleted) && nativeDeleted &&
+                wrapperKept && (NT_SUCCESS(deleteClosed) || deleteClosed == STATUS_INVALID_HANDLE);
+        }
+
+        deleteKey = NULL;
+        status = ZwOpenKey(&deleteKey, KEY_ALL_ACCESS, &attributes);
+        value("open-wrapper-delete-handle", status);
+        if (NT_SUCCESS(status) && deleteKey) {
+            deleted = deleteValue(deleteKey, &wrapper);
+            value("zw-with-handle", deleted);
+            deleteClosed = closeDeleteHandle(deleteKey, &control, "wrapper-handle-close-status");
+            wrapperDeleted = checkValue("query-wrapper-deleted", key, &wrapper, FALSE, 0);
+            controlKept = checkValue("query-control-kept", key, &control, TRUE, data);
+            wrapperOk = wrapperBefore && NT_SUCCESS(deleted) && wrapperDeleted &&
+                controlKept && NT_SUCCESS(deleteClosed);
+        }
     }
     removed = ZwDeleteKey(key);
     value("delete-fixture-key", removed);
     closed = ZwClose(key);
     value("close-fixture-key", closed);
-    return NT_SUCCESS(removed) && NT_SUCCESS(closed) && ok;
+    return NT_SUCCESS(removed) && NT_SUCCESS(closed) && nativeOk && wrapperOk;
 }
 #else
 #error Select exactly one question 502 case.
