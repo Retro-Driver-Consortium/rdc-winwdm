@@ -1458,11 +1458,10 @@ static int setLevel(const char *name, const char *value)
     return 0;
 }
 
-/* HOSTCTL maxlevel [wdm|ndis LEVEL|auto]: the maximum reported level (design record 0006,
- * section 13): WdmMaxLevel (1.0, 1.10) and NdisMaxLevel (5.0) in the host's key, which lower
- * what the host and the NDIS layer report, from the next start of the system. A level above
- * what is reported there (1.20, 5.1) is not written: it would be ignored and logged. With no
- * arguments it prints the two settings. */
+/* HOSTCTL maxlevel [wdm|ndis LEVEL|auto] reads or writes the host's
+ * WdmMaxLevel and NdisMaxLevel settings (design record 0006, section 13).
+ * The ceilings take effect at the next start. WDM 1.20 requires the host
+ * opt-in, and the NDIS layer implements both 5.0 and 5.1. */
 static const char *maxName(DWORD kind, DWORD level)
 {
     return WkVerCapIsLevel(kind, level) ? WkVerCapName(kind, level) : "not a level";
@@ -1510,7 +1509,6 @@ static int maxLevel(int argc, char **argv)
         return 2;
     }
     if (kind == 0 && level > configuredWdmLevel()) { printf("%s is above what this host implements with the configured option; nothing was changed.\n", argv[3]); return 1; }
-    if (kind == 1 && level > 0x500) { printf("%s is above what the NDIS layer supports (5.0); nothing was changed.\n", argv[3]); return 1; }
     if ((result = RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &h)) != ERROR_SUCCESS) {
         printf("maxlevel: the host's key is not there, error %ld; nothing was changed.\n", result);
         return 1;
@@ -2474,7 +2472,7 @@ static int usage(void)
            "HOSTCTL hold PATH SECONDS   keep PATH open that long\n"
            "HOSTCTL level [NAME 1.0|1.10|1.20|auto]   the WDM level each image is told, or a driver's setting\n"
            "HOSTCTL wdm120 [on|off]   approximate WDM 1.20 services from the next start\n"
-           "HOSTCTL maxlevel [wdm 1.0|1.10|1.20|auto | ndis 5.0|auto]   the maximum WDM or NDIS level reported\n");
+           "HOSTCTL maxlevel [wdm 1.0|1.05|1.10|1.20|auto | ndis 5.0|5.1|auto]   the maximum WDM or NDIS level reported\n");
     return 2;
 }
 

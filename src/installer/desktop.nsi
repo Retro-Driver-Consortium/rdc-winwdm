@@ -11,6 +11,7 @@ SetCompressor zlib
 !include "setup_levels.nsh"
 Var NativeAddon
 Var WdmIniWritten
+Var ApproximateIniWritten
 Var NdisIniWritten
 ; Whether this run placed the WDM 1.20 supplement: 1 on Windows 98 or Me, 2 on 2000.
 Var Wdm120Placed
@@ -29,7 +30,7 @@ Var Wdm120Held
 ; Told when setup cannot take its mark away.
 !define W120BUSY "Setup could not take away its mark for the WDM 1.20 stubs, the key HKEY_LOCAL_MACHINE\Software\WdmKit\Wdm120Busy. Until it is deleted with the registry editor, HOSTCTL wdm120 adopt and release refuse and removing the kit stops."
 Var HostMade
-Var KitServiceMade
+Var KitServiceAttempted
 !include "Sections.nsh"
 !ifdef WITH_NDIS
 Var NdisStarted
@@ -189,11 +190,11 @@ Section "-WINWDM base"
     ${OrIf} $Approximate == 1
       Goto failed
     ${EndIf}
+    StrCpy $KitServiceAttempted "1"
     ExecWait '"$INSTDIR\NTSVC.EXE" install' $0
     IfErrors rollback
     StrCmp $0 0 +2
       Goto rollback
-    StrCpy $KitServiceMade "1"
   ${Else}
     File "../build/NT3/INFO.EXE"
     !insertmacro TargetDriver WIN3 386
@@ -218,25 +219,31 @@ Section "-WINWDM base"
     ClearErrors
     WriteRegStr HKLM "${VXD}" "StaticVxD" "$INSTDIR\WINWDM.386"
     IfErrors failed
-    ; A manual setting can predate this kit. Refuse to replace it.
-    ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel"
-    StrCmp $0 "" +2
-      Goto rollback
-    ClearErrors
-    WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel" "$Target"
-    IfErrors rollback
-    StrCpy $WdmIniWritten "1"
-    WriteRegDWORD HKLM "${ARP}" "WdmMaxLevelWritten" 1
-    IfErrors rollback
-    ${If} $Approximate == 1
-      ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate"
-      StrCmp $0 "" +2
-        Goto rollback
-      ClearErrors
-      WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate" "1"
-      IfErrors rollback
-      WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1
-      IfErrors rollback_approximate
+    ${If} ${IsWin95}
+      ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel"
+      ${If} $0 == ""
+        ClearErrors
+        WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel" "$Target"
+        IfErrors rollback
+        StrCpy $WdmIniWritten "1"
+        WriteRegDWORD HKLM "${ARP}" "WdmMaxLevelWritten" 1
+        IfErrors rollback
+      ${Else}
+        DetailPrint "Kept the existing SYSTEM.INI setting WdmMaxLevel=$0."
+      ${EndIf}
+      ${If} $Approximate == 1
+        ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate"
+        ${If} $0 == ""
+          ClearErrors
+          WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate" "1"
+          IfErrors rollback
+          StrCpy $ApproximateIniWritten "1"
+          WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1
+          IfErrors rollback
+        ${Else}
+          DetailPrint "Kept the existing SYSTEM.INI setting WdmApproximate=$0."
+        ${EndIf}
+      ${EndIf}
     ${EndIf}
     ${If} ${IsWin95}
       ; The client-exit reading gates legacy registration in ordinary Setup.
@@ -260,15 +267,12 @@ Section "-WINWDM base"
   WriteRegStr HKLM "${ARP}" "DisplayIcon" "$INSTDIR\UNINST.EXE,0"
   IfErrors rollback
   Goto finished
-  rollback_approximate:
-    DeleteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate"
   rollback:
     ${If} $WdmIniWritten == "1"
       DeleteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel"
-      ReadRegDWORD $0 HKLM "${ARP}" "WdmApproximate"
-      ${If} $0 == 1
-        DeleteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate"
-      ${EndIf}
+    ${EndIf}
+    ${If} $ApproximateIniWritten == "1"
+      DeleteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate"
     ${EndIf}
     Delete "$DESKTOP\WINWDM Info.lnk"
     ${If} ${IsNT}
@@ -288,10 +292,13 @@ Section "-WINWDM base"
         Abort
     ${EndIf}
     DeleteRegKey HKLM "${ARP}"
-    ${If} $KitServiceMade == "1"
+    ${If} $KitServiceAttempted == "1"
+      ClearErrors
       ExecWait '"$INSTDIR\NTSVC.EXE" remove' $0
-      StrCmp $0 0 +2
+      ${If} ${Errors}
+      ${OrIf} $0 != 0
         Abort "The service is still registered. Driver files were retained."
+      ${EndIf}
     ${ElseIf} ${IsWin95}
       DeleteRegValue HKLM "${VXD}" "StaticVxD"
       DeleteRegKey /ifempty HKLM "${VXD}"
@@ -351,10 +358,10 @@ Section /o "NDIS layer (optional)" SecNdis
   ${ElseIf} ${IsWinME}
     Goto ndis51_vxd
   ${ElseIf} ${IsWin98}
-    StrCpy $0 $NdisStates 1
-    StrCmp $0 "G" ndis_unavailable ndis51_vxd
+    ; The SE VxD requires NdisMRegisterDevice, absent on First Edition.
+    StrCmp $LevelSystem "WIN98SE" ndis51_vxd ndis_unavailable
   ${ElseIfNot} ${IsWin95}
-    ; Draft wording for the maintainers. First Edition also reaches this branch.
+    ; Draft wording for the maintainers.
     MessageBox MB_OK|MB_ICONINFORMATION "The NDIS layer was not installed." /SD IDOK
     Goto ndis_done
   ${EndIf}
@@ -440,14 +447,16 @@ Section /o "NDIS layer (optional)" SecNdis
     StrCpy $NdisCapWritten "1"
   ${ElseIf} ${IsWin95}
     ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "NdisMaxLevel"
-    StrCmp $0 "" +2
-      Goto ndis_failed
-    ClearErrors
-    WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "NdisMaxLevel" "$NdisLevel"
-    IfErrors ndis_failed
-    StrCpy $NdisIniWritten "1"
-    WriteRegDWORD HKLM "${ARP}" "NdisMaxLevelWritten" 1
-    IfErrors ndis_failed
+    ${If} $0 == ""
+      ClearErrors
+      WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "NdisMaxLevel" "$NdisLevel"
+      IfErrors ndis_failed
+      StrCpy $NdisIniWritten "1"
+      WriteRegDWORD HKLM "${ARP}" "NdisMaxLevelWritten" 1
+      IfErrors ndis_failed
+    ${Else}
+      DetailPrint "Kept the existing SYSTEM.INI setting NdisMaxLevel=$0."
+    ${EndIf}
   ${EndIf}
   Goto ndis_done
   ndis51_vxd:
@@ -553,14 +562,13 @@ Function WpaOption
   ${GetOptions} $0 "/WPA" $1
   IfErrors done
   ${IfNot} ${SectionIsSelected} ${SecNdis}
+    ${If} $NativeWdm != ""
+      Goto select
+    ${EndIf}
     ReadRegStr $2 HKLM "${ARP}" "InstallLocation"
     StrCmp $2 "" 0 +2
       StrCpy $2 "$WINDIR\WINWDM"
-    ${If} ${IsWin98}
-    ${OrIf} ${IsWinME}
-    ${OrIf} ${IsWin2000}
-      Goto select
-    ${ElseIf} ${IsNT}
+    ${If} ${IsNT}
       IfFileExists "$2\NDIS\OEMSETUP.INF" select
     ${ElseIf} ${IsWin95}
       IfFileExists "$2\NDIS\WKNDIS95.INF" select
@@ -780,13 +788,9 @@ FunctionEnd
 
 !endif
 
-; Draft wording for the maintainers, record 0040 section 5.2 (NT), record
-; 0042 section 3.6 (Windows 95) and section 4.7 (Windows 98 and Me). On
-; Windows 95 the choice is a line of SYSTEM.INI and a record of the kit's
-; key, which the uninstaller reads. On Windows 98 and Me the choice installs
-; the WDM 1.20 supplement beside the system's own WDM (design record 0039,
-; section 5, step 6): WKW120.VXD, WKW120.SYS and the detector images under
-; System\WKW120, where the VxD loads them, the VxD a static VxD of its own
+; On Windows 98 and Me this section installs the WDM 1.20 supplement beside
+; the system's own WDM (record 0039, section 5, step 6). The loader and detector
+; images go under System\WKW120, and WKW120.VXD has its own static VxD
 ; key; the kit's key records that this kit placed them (Wdm120Supplement),
 ; written before any file, so that the uninstaller and a failed run take
 ; back only what the kit placed. A supplement already there is left as
@@ -1036,7 +1040,6 @@ Function ConfigureLevelComponents
   ${If} $NdisOptionRequested == "1"
     !insertmacro SelectSection ${SecNdis}
   ${ElseIf} $NdisRequested != ""
-  ${AndIf} $NdisRequested != $NativeNdis
     Call InvalidLevels
   ${EndIf}
 !else
@@ -1044,7 +1047,6 @@ Function ConfigureLevelComponents
     Call InvalidLevels
   ${EndIf}
   ${If} $NdisRequested != ""
-  ${AndIf} $NdisRequested != $NativeNdis
     Call InvalidLevels
   ${EndIf}
 !endif
@@ -1076,6 +1078,9 @@ Function PlanNativeAddon
   ${EndIf}
 !ifdef WITH_NDIS
   ${If} ${SectionIsSelected} ${SecNdis}
+!ifdef WITH_WPA
+  ${OrIf} ${SectionIsSelected} ${SecWpa}
+!endif
     StrCpy $NativeAddon 1
   ${EndIf}
 !endif

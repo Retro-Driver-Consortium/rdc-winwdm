@@ -51,7 +51,7 @@ PCSTR WK_CDECL WkVmm31ProfileNext(PCSTR previous, PCSTR key);
 ULONG WkPlat31ReadSettings(WK_PROFILE_FIRST first, WK_PROFILE_NEXT next, PULONG refused);
 
 /* The maximum reported level (record 0006, section 13), on both platforms:
- * [WINWDM] WdmMaxLevel= and NdisMaxLevel=, one value each (1.0, 1.10, 1.20
+ * [WINWDM] WdmMaxLevel= and NdisMaxLevel=, one value each (1.0, 1.05, 1.10, 1.20
  * and 5.0, 5.1, or the registry's number, 0x110). Read at Device_Init by
  * WkPlat31Start. A value that is no level of its kind, or above what is
  * implemented, is ignored and logged. Beside them the WDM 1.20 opt-in

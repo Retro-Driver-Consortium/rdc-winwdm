@@ -285,9 +285,27 @@ def approximate_source(text):
     else:
         body = base.group(1)
         before = body[:re.search(ini, body).start()]
-        guard = before.rfind('${If} $Approximate == 1')
-        if guard < 0 or any(tag in before[guard:] for tag in ('${EndIf}', '${Else}')):
+        guards = []
+        for line in before.splitlines():
+            match = re.match(r"\s*\$\{(If|IfNot|EndIf|Else|ElseIf|ElseIfNot|AndIf|AndIfNot|OrIf|OrIfNot)\}\s*(.*)", line)
+            if not match:
+                continue
+            command, condition = match.groups()
+            if command in ("If", "IfNot"):
+                guards.append({condition} if command == "If" else set())
+            elif command == "EndIf":
+                guards.pop()
+            elif command in ("Else", "ElseIf", "ElseIfNot", "OrIf", "OrIfNot"):
+                guards[-1].clear()
+                if command == "ElseIf":
+                    guards[-1].add(condition)
+            elif command == "AndIf":
+                guards[-1].add(condition)
+        active = set().union(*guards)
+        if "$Approximate == 1" not in active:
             faults.append("the Windows 95 INI write is not guarded by the opt-in")
+        if "${IsWin95}" not in active:
+            faults.append("the approximate WDM INI write is not guarded by IsWin95")
     uninstaller = re.search(r'^Section "Uninstall"$(.*?)^SectionEnd$', text, re.M | re.S)
     if not uninstaller:
         faults.append("no Uninstall section in the source")
@@ -629,7 +647,12 @@ def check(makensis, build, scratch):
         # which a stored file's line names once.
         files = [(src, oname, int(compressed), int(usize or compressed))
                  for src, oname, compressed, usize in FILE_LINE.findall(log)
-                 if not oname.startswith("$PLUGINSDIR\\")]
+                 if (not oname.startswith("$PLUGINSDIR\\")
+                     or os.path.basename(src).lower() == "wpadet.exe")]
+        if label == "wpa" and not any(os.path.basename(src).lower() == "wpadet.exe"
+                                      for src, _, _, _ in files):
+            print("  FAIL WPADET.EXE is missing from the combined installer")
+            faults += 1
         if not files:
             print("  the compiler packed no File: the script names none")
             faults += 1

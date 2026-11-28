@@ -108,6 +108,8 @@ class Approximate(unittest.TestCase):
         text = (Path(cn.HERE) / "desktop.nsi").read_text()
         self.assertEqual(cn.approximate_source(text), [])
         for old, new in (
+            ('${If} ${IsWin95}\n      ReadINIStr', '${If} ${IsWin98}\n      ReadINIStr'),
+            ('${If} $Approximate == 1\n        ReadINIStr', '${If} $Approximate == 0\n        ReadINIStr'),
             ('WriteINIStr "$WINDIR\\SYSTEM.INI" "WINWDM" "WdmApproximate" "1"', ''),
             ('DeleteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate"', ''),
             ('IfErrors wdm120_ini_kept', ''),
@@ -255,6 +257,9 @@ class Approximate(unittest.TestCase):
                 line, line.replace('IntCmp $Wdm120Count %d ' % count, 'IntCmp $Wdm120Count %d ' % (count % 3 + 1)))))
 
 
+PROBE_LOG = 'File: "../build/WPADET.EXE"->"$PLUGINSDIR\\WPADET.EXE" [compress] 4 bytes' + "\n"
+
+
 class Scratch(unittest.TestCase):
     def setUp(self):
         self.parent = tempfile.mkdtemp(prefix="nsis-parent-")
@@ -263,6 +268,8 @@ class Scratch(unittest.TestCase):
             f.write(CALLER)
         with open(os.path.join(self.build, "TEST.BIN"), "wb") as f:
             f.write(b"ABCD")
+        with open(os.path.join(self.build, "WPADET.EXE"), "wb") as f:
+            f.write(b"PROB")
         self.real = cn.compile
 
     def tearDown(self):
@@ -286,15 +293,17 @@ class Scratch(unittest.TestCase):
 
     def test_a_passing_check_keeps_the_callers_files(self):
         def compile_(makensis, scratch, defines, script):
-            data = installer(([UNSELECTED] if script == "desktop.nsi" else []) + [b"ABCD", b"uninstaller"])
+            probe = [b"PROB"] if "-DWITH_WPA" in defines else []
+            data = installer(([UNSELECTED] if script == "desktop.nsi" else []) + [b"ABCD"] + probe + [b"uninstaller"])
             out = os.path.join(self.build, "DESKTOP", *(["WPA"] if script == "wpasetup.nsi" else []), "SETUP.EXE")
             with open(out, "wb") as f:
                 f.write(data)
-            return 0, LOG % (len(deflate(b"ABCD")), 4)
+            return 0, LOG % (len(deflate(b"ABCD")), 4) + (PROBE_LOG if "-DWITH_WPA" in defines else "")
         cn.compile = compile_
         code, out = self.run_check()
         self.assertEqual(code, 0, out)
         self.assertIn("check_nsis: passed", out)
+        self.assertIn("2 files, 2 matched the build", out)
         self.assertEqual(self.sentinel(), CALLER)
         self.assertEqual(self.children(), [])
 
@@ -306,12 +315,13 @@ class Scratch(unittest.TestCase):
             data = (b"\xef\xbe\xad\xde" + b"NullsoftInst" + b"\0" * 8
                     + (struct.pack("<I", 0x80000000 | len(first)) + first if first else b"")
                     + struct.pack("<I", 0x80000000 | len(deflate(b"ABCD"))) + deflate(b"ABCD")
+                    + (struct.pack("<I", 4) + b"PROB" if "-DWITH_WPA" in defines else b"")
                     + struct.pack("<I", 0x80000000 | len(deflate(b"body"))) + deflate(b"body")
                     + struct.pack("<I", len(b"\xef\xbe\xad\xdeNullsoftInst")) + b"\xef\xbe\xad\xdeNullsoftInst")
             out = os.path.join(self.build, "DESKTOP", *(["WPA"] if script == "wpasetup.nsi" else []), "SETUP.EXE")
             with open(out, "wb") as f:
                 f.write(data)
-            return 0, LOG % (len(deflate(b"ABCD")), 4)
+            return 0, LOG % (len(deflate(b"ABCD")), 4) + (PROBE_LOG if "-DWITH_WPA" in defines else "")
         cn.compile = compile_
         code, out = self.run_check()
         self.assertEqual(code, 0, out)
@@ -340,12 +350,25 @@ class Scratch(unittest.TestCase):
             out = os.path.join(self.build, "DESKTOP", *(["WPA"] if script == "wpasetup.nsi" else []), "SETUP.EXE")
             with open(out, "wb") as f:
                 f.write(installer(([UNSELECTED] if script == "desktop.nsi" else []) + [b"BAD!", b"uninstaller"]))
-            return 0, LOG % (len(deflate(b"BAD!")), 4)
+            return 0, LOG % (len(deflate(b"BAD!")), 4) + (PROBE_LOG if "-DWITH_WPA" in defines else "")
         cn.compile = compile_
         code, out = self.run_check()
         self.assertEqual(code, 1, out)
         self.assertIn("4 fault(s)", out)
         self.assertEqual(self.sentinel(), CALLER)
+
+    def test_reader_checks_the_probe_in_the_plugin_directory(self):
+        def compile_(makensis, scratch, defines, script):
+            out = os.path.join(self.build, "DESKTOP", "SETUP.EXE")
+            if "-DWITH_WPA" not in defines:
+                return 1, "outside this test"
+            with open(out, "wb") as f:
+                f.write(installer([UNSELECTED, b"ABCD", b"FAIL", b"uninstaller"]))
+            return 0, LOG % (len(deflate(b"ABCD")), 4) + PROBE_LOG
+        cn.compile = compile_
+        code, out = self.run_check()
+        self.assertEqual(code, 1, out)
+        self.assertRegex(out, r"FAIL WPADET.EXE .*not a built file")
 
     def test_variants_include_standalone_and_both_defines(self):
         self.assertEqual(cn.BUILDS[0], ("wpa-setup", (), "wpasetup.nsi"))

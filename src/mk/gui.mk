@@ -270,7 +270,10 @@ build/winmm95_ks_test: qa/winmm95_ks_test.c qa/winmm95_ks.h qa/vmm_pnplife_host/
     kernel/vxd_audio.c kernel/vxd_host.h kernel/vxd_audio_pm.h include/wk_audio.h include/protocol.h | build
 	$(CC) -Iinclude -Iqa/vmm_pnplife_host -fshort-wchar -std=c99 -Wall -Wextra -Werror -O2 $< -o $@
 
-CHECK_TESTS += build/setup_levels_test
+CHECK_TESTS += build/setup_levels_test build/setup_desktop_policy_test
+build/setup_desktop_policy_test: qa/setup_desktop_policy_test.py | build
+	tr -d '\r' < $< > $@
+	chmod +x $@
 CHECK_SELFTESTS += qa/setup_level_policy_test.py
 build/setup_levels_test: qa/setup_levels_test.c gui/setup_levels.h gui/setup_level_data.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@

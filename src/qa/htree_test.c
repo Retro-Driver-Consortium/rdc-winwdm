@@ -181,11 +181,19 @@ static void testVersion(void)
 static void testLevels(void)
 {
     WH_LEVEL_VALUE none = { 0, 0 }, own10 = { 1, 0x100 }, own110 = { 1, 0x110 }, own120 = { 1, 0x120 },
-                   bad = { 1, 0x105 }, zero = { 1, 0 };
+                   bad = { 1, 0x106 }, zero = { 1, 0 };
     unsigned why, notes;
     CHECK(WH_LEVEL_HOST == 0x110);
     /* Automatic without a value. */
     CHECK(WhLevelChoose(none, none, 0x110, 0, &why, &notes) == 0x110 && why == WH_WHY_AUTOMATIC && !notes);
+    /* 1.05 can be chosen for an image or as the system-wide default. */
+    {
+        WH_LEVEL_VALUE level105 = { 1, WH_LEVEL_105 };
+        CHECK(WhLevelChoose(level105, own110, WH_LEVEL_HOST, 0, &why, &notes) == WH_LEVEL_105 &&
+              why == WH_WHY_OWN && !notes);
+        CHECK(WhLevelChoose(none, level105, WH_LEVEL_HOST, 0, &why, &notes) == WH_LEVEL_105 &&
+              why == WH_WHY_SYSTEM && !notes);
+    }
     /* Its own value first, lowering. */
     CHECK(WhLevelChoose(own10, none, 0x110, 0, &why, &notes) == 0x100 && why == WH_WHY_OWN && !notes);
     CHECK(WhLevelChoose(own10, own110, 0x110, 0, &why, &notes) == 0x100 && why == WH_WHY_OWN && !notes);

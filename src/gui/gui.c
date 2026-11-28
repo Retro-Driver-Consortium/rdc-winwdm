@@ -365,18 +365,18 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
 #ifdef _WIN32
             unsigned i;
             for (i=0;i<WK_WDM_CHOICES;++i) {
-                wdmRadio[i]=CreateWindow("BUTTON",setupWdm[i].label,WS_CHILD|WS_TABSTOP|BS_RADIOBUTTON,
+                wdmRadio[i]=CreateWindow("BUTTON",setupWdm[i].label,WS_CHILD|WS_TABSTOP|BS_RADIOBUTTON|(i==0 ? WS_GROUP : 0),
                                          0,0,0,0,w,(HMENU)(BOX_WDM+i),app,NULL);
                 if (!wdmRadio[i]) return -1;
             }
             for (i=0;i<WK_NDIS_CHOICES;++i) {
-                ndisRadio[i]=CreateWindow("BUTTON",setupNdis[i].label,WS_CHILD|WS_TABSTOP|BS_RADIOBUTTON,
+                ndisRadio[i]=CreateWindow("BUTTON",setupNdis[i].label,WS_CHILD|WS_TABSTOP|BS_RADIOBUTTON|(i==0 ? WS_GROUP : 0),
                                           0,0,0,0,w,(HMENU)(BOX_NDIS_LEVEL+i),app,NULL);
                 if (!ndisRadio[i]) return -1;
             }
 #ifdef WK_NDIS
             ndisBox=CreateWindow("BUTTON","NDIS layer (optional)",
-                                 WS_CHILD|WS_TABSTOP|BS_AUTOCHECKBOX,
+                                 WS_CHILD|WS_TABSTOP|WS_GROUP|BS_AUTOCHECKBOX,
                                  98,89,210,17,w,(HMENU)BOX_NDIS,app,NULL);
             if (!ndisBox) return -1;
             SendMessage(ndisBox,BM_SETCHECK,levels.network,0);
@@ -384,7 +384,7 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
 #ifdef _WIN32
             /* Draft label, off by default; after the NDIS box, as the page shows them. */
             approximateBox=CreateWindow("BUTTON","Report WDM 1.20 (approximate)",
-                WS_CHILD|WS_TABSTOP|BS_AUTOCHECKBOX,
+                WS_CHILD|WS_TABSTOP|WS_GROUP|BS_AUTOCHECKBOX,
                 98,89,210,17,w,(HMENU)BOX_APPROXIMATE,app,NULL);
             if (!approximateBox) return -1;
             SendMessage(approximateBox,BM_SETCHECK,levels.approximate,0);
