@@ -896,6 +896,25 @@ static int netAdoptionWrite(void *context, int which, const HcValue *v)
     return r == ERROR_SUCCESS || (!v->present && r == ERROR_FILE_NOT_FOUND);
 }
 
+static int netShortCompanion(const char *path, char *leaf, unsigned capacity)
+{
+    typedef DWORD (WINAPI *SHORTPATH)(LPCSTR, LPSTR, DWORD);
+    SHORTPATH shortPath = (SHORTPATH)GetProcAddress(GetModuleHandle("KERNEL32.DLL"), "GetShortPathNameA");
+    char shortFull[MAX_PATH];
+    const char *name;
+    DWORD length;
+    if (!shortPath) return 0;
+    length = shortPath(path, shortFull, sizeof(shortFull));
+    if (!length || length >= sizeof(shortFull)) return 0;
+    name = strrchr(shortFull, '\\');
+    if (!name) return 0;
+    ++name;
+    length -= (DWORD)(name - shortFull);
+    if (length >= capacity) return 0;
+    memcpy(leaf, name, length + 1);
+    return (int)length;
+}
+
 static int ndis51Net(const char *target, int release)
 {
     HKEY key;
@@ -924,7 +943,7 @@ static int ndis51Net(const char *target, int release)
         result = 0;
     } else {
         ops.context = &key;
-        result = HcNdis51Net(&ops, system, target, release, &why);
+        result = HcNdis51Net(&ops, netShortCompanion, system, target, release, &why);
         RegCloseKey(key);
         printf("ndis51 %s: %s\n", target, why);
     }

@@ -96,6 +96,9 @@ ROUTE_ALTERED = (
     ("opt in with any nonzero value", "length == 4 && value == 1", "length == 4 && value != 0"),
     ("reject the opt-in value", "length == 4 && value == 1", "length == 4 && value == 0"),
     ("accept a nonnumeric Net instance", "path->Buffer[i] > L'9'", "path->Buffer[i] > L'z'"),
+    ("allow a non-leaf companion name",
+     "if (!WkN51DosCompanion(leaf, n - 1)) return 0;",
+     "(void)WkN51DosCompanion(leaf, n - 1);"),
     ("skip the bound native probe", "return WkN51NativeProbe(WK51_NATIVE_FIND, nativeLease, symbol);",
      "(void)symbol; return NULL;"),
     ("reject a single-send resource retry", "s->State == PREPARED || s->State == QUEUED", "s->State == PREPARED"),
@@ -167,8 +170,9 @@ PROBE_IO_ALTERED = (
      'unloading, "native close timed out", i)) (void)i;'),
 )
 NET_ADOPTION_ALTERED = (
-    ("adopt without a companion", "if (!ops->exists(ops->context, path)) return 0;\n        strcpy(path, system);",
-     "(void)path;\n        strcpy(path, system);"),
+    ("adopt without a companion", "if (!ops->exists(ops->context, path)) return 0;\n        length = shortName",
+     "(void)path;\n        length = shortName"),
+    ("omit the saved companion", "companion->present = 1;", "companion->present = 0;"),
     ("lose the original DeviceVxDs", "after[HC_NET_SAVED_VXDS] = before[HC_NET_VXDS];", "(void)before;"),
     ("discard the original DeviceVxDs on undo", "after[HC_NET_VXDS] = before[HC_NET_SAVED_VXDS];", "(void)before;"),
 )

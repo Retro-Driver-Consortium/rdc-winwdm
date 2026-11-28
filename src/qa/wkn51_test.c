@@ -489,6 +489,17 @@ static VOID registryPathCases(void)
     path[1] = 'x'; CHECK(!netInstance(&key, canonical));
     CHECK(!netInstance(NULL, canonical));
     {
+        WCHAR alias[] = { 'W', 'K', 'W', 'L', 'T', 'E', '~', '1', '.', 'S', 'Y', 'S', 0 };
+        char name[13];
+        i = sizeof(alias) / sizeof(*alias);
+        CHECK(companionAlias(alias, i, name) && !strcmp(name, "WKWLTE~1.SYS"));
+        CHECK(!companionAlias(alias, i - 1, name));
+        alias[0] = '/';
+        CHECK(!companionAlias(alias, i, name));
+        alias[0] = 0x198;
+        CHECK(!companionAlias(alias, i, name));
+    }
+    {
         static const char expected[] = "\\DosDevices\\D:\\WIN98\\SYSTEM\\N.SYS";
         const WCHAR leaf[] = { 'N', '.', 'S', 'Y', 'S', 0 };
         CHECK(dosSystemPath(canonical, 80, "D:\\WIN98", leaf, 6));

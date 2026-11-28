@@ -12,6 +12,9 @@
 #if defined(WK51_ROUTE_9X) && !defined(WK51_TEST)
 #include "../kernel/wkcc.h"
 #endif
+#ifdef WK51_ROUTE_9X
+#include "../include/wkn51path.h"
+#endif
 #ifdef WK51_9X
 #define WK51_LIBRARY
 #else
@@ -1217,6 +1220,21 @@ static int netInstance(PUNICODE_STRING path, PWSTR canonical)
     canonical[j] = 0;
     return 1;
 }
+
+static int companionAlias(const WCHAR *value, unsigned n, char *name)
+{
+    unsigned i;
+    char leaf[13];
+    if (n < 6 || n > sizeof(leaf) || value[n - 1]) return 0;
+    for (i = 0; i < n - 1; ++i) {
+        if (value[i] > 127) return 0;
+        leaf[i] = (char)value[i];
+    }
+    if (!WkN51DosCompanion(leaf, n - 1)) return 0;
+    leaf[n - 1] = 0;
+    copy(name, leaf, n);
+    return 1;
+}
 #endif
 #ifndef WK51_TEST
 #ifdef WK51_ROUTE_9X
@@ -1371,12 +1389,26 @@ static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
     if (NT_SUCCESS(status) && io.Information != *size) status = STATUS_DRIVER_UNABLE_TO_LOAD;
 #ifdef WK51_ROUTE_9X
     if (NT_SUCCESS(status)) {
+        NTSTATUS aliasStatus;
         for (i = 0; i < n - 1; ++i) {
             WCHAR c = ((PWSTR)v->Data)[i];
             if (c > 127) { status = STATUS_DRIVER_UNABLE_TO_LOAD; goto done; }
             companion[i] = (char)c;
         }
         copy(companion + i, ".W51.SYS", sizeof(".W51.SYS"));
+        RtlInitUnicodeString(&name, L"WkNdis51Companion");
+        aliasStatus = ZwQueryValueKey(parameters, &name, KeyValuePartialInformation,
+            value, sizeof(value), &returned);
+        routeStatus("companion alias query", aliasStatus);
+        if (aliasStatus != STATUS_OBJECT_NAME_NOT_FOUND &&
+            (!NT_SUCCESS(aliasStatus) || returned > sizeof(value) ||
+             returned < FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) ||
+             v->Type != REG_SZ || (v->DataLength % sizeof(WCHAR)) ||
+             v->DataLength > returned - FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) ||
+             !companionAlias((PWSTR)v->Data, v->DataLength / sizeof(WCHAR), companion))) {
+            status = STATUS_DRIVER_UNABLE_TO_LOAD;
+            goto done;
+        }
         nativeLease = WkN51NativeProbe(WK51_NATIVE_OPEN, NULL, companion);
         if (!nativeLease) status = STATUS_DRIVER_UNABLE_TO_LOAD;
         routeStatus("companion bind", status);

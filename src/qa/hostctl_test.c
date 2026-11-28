@@ -1025,6 +1025,16 @@ static int netExists(void *context, const char *path)
     return a->hasStub;
 }
 
+static const char *netAliasName;
+static int netAlias(const char *path, char *leaf, unsigned capacity)
+{
+    unsigned length = (unsigned)strlen(netAliasName);
+    CHECK(!strcmp(path, "SYSTEM\\vendor.sys.W51.SYS"));
+    if (length >= capacity) return 0;
+    memcpy(leaf, netAliasName, length + 1);
+    return (int)length;
+}
+
 static void netAdoption(void)
 {
     HcAdoption ops = {NULL, wdmAdoptRead, wdmAdoptWrite, NULL, netExists, NULL};
@@ -1040,32 +1050,42 @@ static void netAdoption(void)
         value(&a.values[HC_NET_DRIVER], "vendor.sys", 1);
         if (hasVxds) value(&a.values[HC_NET_VXDS], "VENDOR.SYS", 1);
         memcpy(original, a.values, sizeof(original));
-        CHECK(!HcNdis51Net(&ops, "SYSTEM", "000x", 0, &why));
+        netAliasName = "VENDOR~1.SYS";
+        CHECK(!HcNdis51Net(&ops, netAlias, "SYSTEM", "000x", 0, &why));
         a.hasSupplement = 0;
-        CHECK(!HcNdis51Net(&ops, "SYSTEM", "0007", 0, &why) && !a.writes);
+        CHECK(!HcNdis51Net(&ops, netAlias, "SYSTEM", "0007", 0, &why) && !a.writes);
         a.hasSupplement = 1;
+        netAliasName = "D:\\OTHER.SYS";
+        CHECK(!HcNdis51Net(&ops, netAlias, "SYSTEM", "0007", 0, &why) && !a.writes);
+        netAliasName = "VENDOR~1.SYS";
         value(&a.values[HC_NET_VXDS], "other.vxd,vendor.sys", 1);
-        CHECK(!HcNdis51Net(&ops, "SYSTEM", "0007", 0, &why) && !a.writes);
+        CHECK(!HcNdis51Net(&ops, netAlias, "SYSTEM", "0007", 0, &why) && !a.writes);
         memcpy(a.values, original, sizeof(original));
         for (i = 1; i <= HC_NET_VALUES; ++i) {
             a.writes = 0; a.failAt = i;
-            CHECK(!HcNdis51Net(&ops, "SYSTEM", "0007", 0, &why));
+            CHECK(!HcNdis51Net(&ops, netAlias, "SYSTEM", "0007", 0, &why));
             CHECK(sameValues6(a.values, original));
         }
         a.failAt = 0;
-        CHECK(HcNdis51Net(&ops, "SYSTEM", "0007", 0, &why) == 1);
+        CHECK(HcNdis51Net(&ops, netAlias, "SYSTEM", "0007", 0, &why) == 1);
         CHECK(!strcmp((char *)a.values[HC_NET_DRIVER].data, "WK510007.SYS"));
         CHECK(!strcmp((char *)a.values[HC_NET_VXDS].data, "WK510007.SYS"));
         CHECK(!strcmp((char *)a.values[HC_NET_IMAGE].data, "vendor.sys"));
-        CHECK(!HcNdis51Net(&ops, "SYSTEM", "0007", 0, &why));
+        CHECK(a.values[HC_NET_COMPANION].present && a.values[HC_NET_COMPANION].type == 1 &&
+              !strcmp((char *)a.values[HC_NET_COMPANION].data, "VENDOR~1.SYS"));
+        CHECK(!HcNdis51Net(&ops, netAlias, "SYSTEM", "0007", 0, &why));
         memcpy(adopted, a.values, sizeof(adopted));
         for (i = 1; i <= HC_NET_VALUES; ++i) {
             a.writes = 0; a.failAt = i;
-            CHECK(!HcNdis51Net(&ops, "SYSTEM", "0007", 1, &why));
+            CHECK(!HcNdis51Net(&ops, netAlias, "SYSTEM", "0007", 1, &why));
             CHECK(sameValues6(a.values, adopted));
         }
         a.failAt = 0;
-        CHECK(HcNdis51Net(&ops, "SYSTEM", "0007", 1, &why) == 1);
+        CHECK(HcNdis51Net(&ops, netAlias, "SYSTEM", "0007", 1, &why) == 1);
+        CHECK(sameValues6(a.values, original));
+        memcpy(a.values, adopted, sizeof(adopted));
+        a.values[HC_NET_COMPANION].present = 0;
+        CHECK(HcNdis51Net(&ops, netAlias, "SYSTEM", "0007", 1, &why) == 1);
         CHECK(sameValues6(a.values, original));
     }
 }

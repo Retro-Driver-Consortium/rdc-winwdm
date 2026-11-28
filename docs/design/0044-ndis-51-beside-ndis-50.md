@@ -109,8 +109,14 @@ native routine queries for names bound in that companion. Unresolved
 native imports prevent the routed driver from loading. The companion
 generator runs on the build machine and reports NDIS ordinal imports
 before it creates a companion. It also refuses delay imports.
-HOSTCTL runs later on the target and checks that the companion file
-exists. Keep the companion beside the matching driver revision. The
+HOSTCTL runs later on the target, checks that the companion exists, and
+resolves its DOS name with the Windows 98 DDK Win32
+`GetShortPathNameA` interface. VXDLDR may refuse the long filename.
+HOSTCTL stores the short `.SYS` leaf as `WkNdis51Companion` (REG_SZ)
+in the same Net key before switching the binding. The stub opens it in
+SYSTEM. Release removes that value along with the saved binding. A
+pre-existing adoption without it still uses the long name.
+Keep the companion beside the matching driver revision. The
 fixture and third-party images use the same path.
 No existing native name is replaced. Guest readings are still owed
 for the actual registry argument, path fallback, data exports, and

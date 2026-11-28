@@ -107,8 +107,9 @@ routed path, install the optional NDIS layer and restart Windows.
 3. Copy `SYSTEM\WKN51\WKN51R.SYS` to `SYSTEM\WK51NNNN.SYS`,
    using the actual four-digit instance number and an unused filename.
    From `SYSTEM\WKN51`, run `HOSTCTL ndis51 adopt NNNN`. HOSTCTL checks
-   the three files and writes `NTMPDriver`, `DeviceVxDs` and
-   `WkNdis51Image` (REG_SZ) in the Net key. The driver must use one
+   the three files and writes `NTMPDriver`, `DeviceVxDs`,
+   `WkNdis51Image` and the companion's short name in
+   `WkNdis51Companion` (REG_SZ) in the Net key. The driver must use one
    native SYS file. HOSTCTL saves its original values as
    `WkNdis51OriginalDriver` and, where present, `WkNdis51OriginalVxDs`.
 4. To select 5.1, run `HOSTCTL ndis51 version NNNN 1`. Zero or a
