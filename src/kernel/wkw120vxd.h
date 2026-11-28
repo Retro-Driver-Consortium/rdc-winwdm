@@ -73,6 +73,14 @@ enum {
     WK51_NATIVE_DIRECTORY, WK51_NATIVE_OPEN, WK51_NATIVE_FIND, WK51_NATIVE_CLOSE,
     WK51_POWER_ADD, WK51_POWER_REMOVE
 };
+#ifdef WK_N51_VXD
+/* Windows 98 DDK IFS.H: _WIN32_FIND_DATA returned by Ring0_FileIO. */
+typedef struct {
+    unsigned Attributes, Times[6], Size[2], Reserved[2];
+    unsigned short Name[260], Alternate[14];
+} WK51_FIND_DATA;
+int WK_CDECL WkN51FindFile(const char *path, WK51_FIND_DATA *found);
+#endif
 typedef struct WK51_POWER_LISTENER {
     struct WK51_POWER_LISTENER *Next;
     void (WKW120_STDCALL *Notify)(unsigned);

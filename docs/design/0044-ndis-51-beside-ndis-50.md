@@ -100,7 +100,14 @@ The companion contains a PE import table of the image's native imports
 by module and name or ordinal, and a data export for each corresponding
 IAT cell. It contains no vendor code. The VxD opens the companion from
 the Windows SYSTEM directory with `_PELDR_LoadModuleEx` and retains
-its handle for the routed image's lifetime. The native PE loader
+its handle for the routed image's lifetime. On
+`PELDR_ERR_FILE_UNABLETOOPEN` (Windows 98 DDK `VXDLDR.H`), it
+looks up the exact file's alternate DOS name using IFSMgr's
+`R0_FINDFIRSTFILE` and `R0_FINDCLOSEFILE`, then retries with that
+name in the same directory. The service registers are in the
+"IFSMgr_Ring0_FileIO" page of the Windows 98 DDK `HELP_OTHER.CHM`
+(`storage_60kx.htm`); `IFS.H` gives the wide find-data layout.
+The native PE loader
 resolves the imports against its own registered tables, as it does for
 the detectors in section 3.3. WKN51 looks up the exported cell on the
 companion handle and reads the bound address; it needs no handle for

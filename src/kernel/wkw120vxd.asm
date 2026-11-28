@@ -94,6 +94,31 @@ WKW120_VXDCALL _WkW120PeldrRemoveExportTable, 0027000Dh, 2 ; _PELDR_RemoveExport
 ; Windows 98 DDK VPOWERD.INC and Me DDK vpowerd.h.
 WKW120_VXDCALL _WkN51RegisterPower, 0026000Ah, 2 ; _VPOWERD_Register_Power_Handler
 WKW120_VXDCALL _WkN51GetPowerStatus, 0026000Ch, 1 ; _VPOWERD_W32_Get_System_Power_Status
+
+; Find one exact file and close its context. Windows 98 DDK IFS.H and
+; HELP_OTHER.CHM, IFSMgr_Ring0_FileIO: path in ESI, find data in EDX,
+; attribute mask in CX, and the returned handle in EAX.
+global _WkN51FindFile
+_WkN51FindFile:
+    push esi
+    push ebx
+    mov esi, [esp+12]
+    mov edx, [esp+16]
+    xor ecx, ecx
+    mov eax, 4E00h                      ; R0_FINDFIRSTFILE
+    int 20h
+    dd 00400032h                       ; IFSMgr_Ring0_FileIO
+    jc .result
+    mov ebx, eax
+    mov eax, 0DC00h                     ; R0_FINDCLOSEFILE
+    int 20h
+    dd 00400032h
+.result:
+    setnc al
+    movzx eax, al
+    pop ebx
+    pop esi
+    ret
 %endif
 
 ; ------------------------------------------------------------ VMM
