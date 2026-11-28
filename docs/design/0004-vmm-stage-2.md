@@ -272,7 +272,7 @@ resumes after replug and, separately, that UHCI serial I/O resumes.
 
 #### Windows 95 boot starts deferred for the software key
 
-Amendment status: proposed, awaiting independent review.
+Amendment status: agreed by independent review; maintainers' confirmation pending.
 
 A Windows 95 CONFIG_START continues to return after queuing the start.
 When the hosted PnP thread resolves the software key for first stack
@@ -325,15 +325,20 @@ or unresolved software key on retry ends the attempt. Without the key,
 replay could omit class filters and send an unusable registry path to
 the function driver. The retail reading reached AddDevice that way and
 failed before START_DEVICE. Report these terminal failures in the hosted
-node state and log, as for ordinary asynchronous start failures.
-CONFIGMG has already accepted CONFIG_START. The Windows 95 DDK's
+node state and log. Use the deferred failure helper of record 0057
+while the node still owns its devnode. A successful replay clears a
+start problem the helper published, if CONFIGMG still reports it.
+Windows 95 retail and OSR2 lack Set_DevNode_Problem. The Windows 95 DDK's
 Set_Private_Problem passes private data to the class installer
 (DDK Plug and Play help, CONFIGMG_Set_Private_Problem). The hosted
 failure report does not set a CONFIGMG problem code.
 
 Exercise readiness racing with lookup, prolonged boot, refused and
 absent workers, resource and identity checks, retry failure, and
-cancellation. In the four retail CONFIGMG power legs, read the VMM
+cancellation. With the problem service available in the host model,
+check that a failed replay reports code 10 for an owned devnode,
+a successful replay clears it, and a stale replay leaves it alone.
+In the four retail CONFIGMG power legs, read the VMM
 clock at Init_Complete, Kernel32_Initialized and the worker's first
 service pass. Check the driver reference result, successful software-key
 retry, Mode, AddDevice, START_DEVICE and each power outcome. Use OSR2

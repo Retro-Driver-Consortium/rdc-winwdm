@@ -5,7 +5,8 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 These QEMU emulator readings are indexed by task in the
 [release 1 readings](release-1-readings.md). Each job ID identifies a
 single reading unless two boots are specified. The job IDs identify
-the queue logs and guest artifacts.
+the queue logs and guest artifacts. Queue-log line references use
+`../guestq/logs/<job-id>.log` in the evidence directory layout.
 
 ## 0.9-R - Output names
 
@@ -104,6 +105,12 @@ and Add/Remove checks for target 1.00. Info showed 1.00 in the Info
 job. Both cycles stopped after selecting 1.05, before recording a
 successful check for that target.
 
+| NT 4.0 jobs | Evidence in the job's queue log | Result |
+|---|---|---|
+| `rel1r-0.10r-nt40-info-target-r7`, `rel1r-0.10r-nt40-nt3cycle-r7` | Installed image comparison and kernel check | 1.00 passed. Both 1.05 installs rolled back after `WkInstall` returned false. |
+| `rel1r-0.10r-nt40-info-target-r8`, `rel1r-0.10r-nt40-nt3cycle-r8` | Lines 12-35 and 49 (Info), 12-34 and 48 (cycle) | 1.00 passed image comparison and kernel checks. At 1.05, Program Manager's DDE `CreateGroup` transaction returned error `0x4009` and Setup rolled back. |
+| `rel1r-0.10r-nt40-info-target-r9`, `rel1r-0.10r-nt40-nt3cycle-r9` | Lines 4-14 | The probe expected a combo box and Setup used radio buttons. The cycle ended before the first selection or `WKINST.TXT`. A guest run with the matching probe is owed, including verification of the DDE retry. |
+
 On Windows 95, `rel1r-0.10r-rtm-info-target` and
 `rel1r-0.10r-osr2-info-target` reported empty Info text
 (`Info painted b''`). The `rel1r-0.10r-rtm-info-target-r2` and
@@ -185,6 +192,24 @@ The initial `rel1r-1.4r-rtm-notify95` and
 `rel1r-1.4r-osr2-notify95` jobs showed the same sequence.
 
 
+## 1.5-R - WDM 1.20 supplement
+
+| Guest and reading | Job | Evidence in the job's queue log |
+|---|---|---|
+| Windows 98 First Edition desktop option | `rel1r-1.5r-98fe-desktop-r6` | Lines 3-27 and 36-71. Default off and optional on both passed, including clean restarts, persisted settings and expected files. |
+| Windows 98 Second Edition desktop option | `rel1r-1.5r-98se-desktop-r3` | Lines 5-24. Both Setup choices and persisted file and registry checks passed. The host and option-key queries returned error 2. The pass covers the desktop option. |
+| Windows Me desktop option | `rel1r-1.5r-me-desktop-r6` | Lines 3-27 and 36-71. Default off and optional on both passed, including clean restarts, persisted settings and expected files. |
+| Windows 98 First Edition USB | `rel1r-1.5r-98fe-usb-r7` | Lines 37-40, 68-88, 101-115 and 133-140. Class install returned error 2. Fallback registry writes and the binding restart succeeded, but the read boot enumerated an Unknown device with problem 28 and an empty Driver field. XPSTOR load and I/O remain unread. |
+| Windows Me USB | `rel1r-1.5r-me-usb-r5` | Lines 30-81. INF binding persisted with `DevLoader=*ntkern` and `NTMPDriver=XPSTOR.SYS`. The devnode reported problem 2, with `DN_STARTED` clear. The diagnostic device open returned error 2 and never reached PELDR. XPSTOR load status, start and I/O remain unread. |
+| Windows 2000 RTM service modes | `rel1r-1.5r-w2k-adopt-r3` | Lines 41-119. REL1L and REL1U started and stopped with the option on and off. The XPSTOR service-only attempt returned 1058. |
+| Windows 2000 RTM XPSTOR PnP | `rel1r-1.5r-w2k-adopt-r6` | Lines 99-160, 375-460 and 562-578. PnP binding succeeded, the devnode reported `DN_STARTED` and problem 0, and removal and release restored the original demand-start service. The media scan missed the marker and retained no failing I/O status. |
+
+The desktop option row is read on all three Windows 98 and Me guests.
+See [the XP driver readings](wdm-120-xp-drivers.md) for earlier
+supplement and driver evidence and [question 502 below](#question-502---wdm-120-guest-facts)
+for the remaining named-event and registry-handle readings. The
+roadmap task 1.5-R lists the full supplement coverage required.
+
 ## 1.6-R - HOSTCTL level caps
 
 The `HOSTCTL maxlevel` jobs used the hosted `WKLEVEL.SYS` probe
@@ -229,6 +254,33 @@ The cleared phase was not run. The original NT 3.1 override and NDIS
 jobs stopped with `STOP 0x0D`. See
 [the host fix](#46-r---nt-hosted-hid-and-host-load).
 
+The Windows 95 cap reruns used the miniport-only 5.1 probe after the
+boot-cap handoff. Both editions completed default, capped and cleared
+boots. Default and clear reported `00050001` and accepted 5.1
+registration. The cap reported `00050000`, refused 5.1 with
+`C0010004` and accepted 5.0 with status `00000000`.
+
+| Guest | Job | Evidence in the job's queue log |
+|---|---|---|
+| Windows 95 retail | `rel1r-1.6r-rtm-ndis-r6` | Lines 207-208, 235, 441-443, 469, 675-676 and 703 |
+| Windows 95 OSR2 | `rel1r-1.6r-osr2-ndis-r6` | Lines 13-14, 40, 52-54, 79, 91-92 and 118 |
+
+The published cap and override readings are complete. For the additional
+matrix, Windows 98 SE, Me and 2000 have native levels only (maintainers).
+A default native level reading suffices on each. Those guests' capped
+NDIS variants are outside the required matrix.
+
+| Guest | Matrix jobs | Reading |
+|---|---|---|
+| Windows NT 3.51 and 4.0 | `rel1r-1.6m-{nt351,nt40}-{default,w100,w110,approx}-{audio,storage,ndis,n50-ndis}` | All 32 jobs passed. The queue logs (line 14) record the WDM level and non-silent playback, storage read and write/readback, or NDIS 5.1 registration and 5.0 fallback as applicable. |
+| Windows 98 Second Edition | `rel1r-1.6m-98se-default-storage-r2` | Queue log line 72. Native WDM 1.00 with the supplement, XPSTOR start, marker read and write/readback passed. |
+| Windows 95 OSR2 | `rel1r-1.6m-osr2-{default,w100,w110}-storage` | Queue log line 5 in each job. Driver start and file read/write with host readback passed at the default and both capped levels. |
+| Windows 95 OSR2 | `rel1r-1.6m-osr2-approx-storage-r3` | Queue log lines 4-10 and 14-31. WDM 1.20, driver start and the initial read from D: passed. Host readback recovered 8192 bytes. The guest timed out before `ST WRITE` and `ST END`. The write and completion verdict is owed. |
+| Windows 95 OSR2 | `rel1r-1.6m-osr2-{default,w100,w110,approx}-{ndis,n50-ndis}` | Queue log lines 3-5 and 46 in each job. All eight timed out awaiting version and 5.1 registration markers that the staged plain 5.0 probe lacked. The traffic and registration rows are owed with the 5.1 probe. |
+
+Default native NDIS level readings on Windows 98 SE, Me and 2000
+remain to be recorded in this matrix.
+
 ## 3.2-R - Windows 95 USB keyboard and removal
 
 On OSR2 (`rel1r-3.2r-osr2-uhci-kbd-r2`) and retail
@@ -253,8 +305,17 @@ rig. In `rel1r-3.2r-rtm-shutdown-r2` and
 controller each answered the power shutdown successfully. The log
 recorded three stacks told, zero passed over and the completed
 shutdown pass. The guest reached the Safe-to-turn-off screen.
-The xHCI stage-2 regression and `rdcuxhci.sys` checks, including
-retail interrupt delivery, are deferred and remain owed.
+| Guest | Job | Evidence in the job's queue log |
+|---|---|---|
+| Windows 95 OSR2 | `rel1r-3.2r-osr2-xhci-stage2` | Line 6. The stage-2 regression passed with the larger image. |
+| Windows 95 OSR2 | `rel1r-3.2r-osr2-xhci-live` | Lines 5-26. xHCI keyboard start, class input, removal, fresh start and clean shutdown passed. |
+| Windows 95 retail | `rel1r-3.2r-rtm-xhci-live` | Lines 5-26. The same live keyboard checks passed. |
+| Windows 95 retail and OSR2 | `rel1r-3.2r-rtm-xhci-cmstopstart-r4`, `rel1r-3.2r-osr2-xhci-cmstopstart-r4` | Lines 7-38 and 54-56. Stop and enable succeeded. The immediate status had `DN_STARTED` clear. The same devnode later completed `REQUEST_START` and `START_DEVICE` successfully and reported started. The early check ended the test before post-restart key input. |
+
+Live input after CONFIGMG restarts the same devnode remains owed on
+both editions. The live tests showed retail device enumeration and
+input. Explicit retail interrupt delivery and xHCI resource checks
+remain to be recorded.
 
 ## 3.3-R - Windows 95 USBSTOR and FTDI
 
@@ -389,6 +450,17 @@ hold the traces. The amended image and its boot timing trace remain owed.
 The xHCI configuration, shutdown and restart to MS-DOS, and OSR2
 hosted reboot trace remain owed.
 
+On retail, `rel1r-3.5r-rtm-{critical,noanswer,suspend,veto}-r7`
+missed the first PCI start marker. In the corresponding `-r8` jobs
+(queue log lines 4-8 and 122-130), the guest confirmed the candidate
+image. The Enum fallback open returned `A7`.
+`IoOpenDeviceRegistryKey(PLUGPLAY_REGKEY_DRIVER)` and the
+WKCMPOW `AddDevice` each returned `C0000010`. The stacks
+never reached the requested power operations. Retail hosted power
+and bounded shutdown, normal-suspend callbacks on both editions,
+the hosted reboot trace on OSR2, and the xHCI shutdown and
+restart-to-MS-DOS readings remain owed.
+
 ## 4.1-R - NT 3.50 and 3.51 audio playback and capture
 
 The NT 3.50 USB audio job `rel1r-4.1r-nt35-uhci-r3` passed
@@ -448,6 +520,32 @@ READ(10) returned 512 bytes from seeded LBA 0, beginning with
 FTDI's `ftserial.sys` calls the Win9x `VMM_Add_DDB` service
 from `DriverEntry` and is ineligible as an NT driver for 4.3-R.
 
+## 4.4-R - NT controller ownership
+
+All four boots passed on each of the four NT guests.
+
+| Guest | WINUSB first | Host first, default | Host first, demand | Host first, mask 8 |
+|---|---|---|---|---|
+| NT 3.1 | `rel1r-4.4r-nt31-xhci-winusb-first` | `rel1r-4.4r-nt31-xhci-default-r2` | `rel1r-4.4r-nt31-xhci-demand-r2` | `rel1r-4.4r-nt31-xhci-mask8-r4` |
+| NT 3.50 | `rel1r-4.4r-nt35-xhci-winusb-first` | `rel1r-4.4r-nt35-xhci-default-r2` | `rel1r-4.4r-nt35-xhci-demand-r2` | `rel1r-4.4r-nt35-xhci-mask8-r4` |
+| NT 3.51 | `rel1r-4.4r-nt351-xhci-winusb-first` | `rel1r-4.4r-nt351-xhci-default-r2` | `rel1r-4.4r-nt351-xhci-demand-r2` | `rel1r-4.4r-nt351-xhci-mask8-r4` |
+| NT 4.0 | `rel1r-4.4r-nt40-xhci-winusb-first` | `rel1r-4.4r-nt40-xhci-default-r2` | `rel1r-4.4r-nt40-xhci-demand-r2` | `rel1r-4.4r-nt40-xhci-mask8-r4` |
+
+The queue logs show both controllers reserved for WINUSB on its first
+boot and that already-loaded settings were ignored. The host-first
+default and demand jobs checked ownership with `WDMHOST Start=1`.
+Both controllers were left to WINUSB, and its start-state probe was
+present in the default boot and absent in the demand boot.
+
+In the split jobs (queue log lines 4-23 on NT 3.1 and 4-22 on the
+other guests), WINUSB owned EHCI and WDMHOST owned xHCI. Each
+controller's isolated USB mouse report reached the NT pointer class.
+The earlier `mask8-r3` jobs had captured an EHCI report without
+pointer motion. The `mask8-r4` jobs completed both input checks.
+
+WDMHOST users never have WINUSB/USBNT installed (maintainers).
+WINUSB-bridge-only behaviour is therefore outside this reading.
+
 ## 4.6-R - NT hosted HID and host load
 
 In `rel1r-4.6r-nt31-uhci`, `rel1r-4.6r-nt35-uhci` and
@@ -500,6 +598,47 @@ The NT 3.1 override and NDIS reruns passed, as recorded under
 
 The NT 3.1 missing-dependency check with the corrected host, the
 bridge upper filter and the xHCI HID and live input checks remain owed.
+
+The hosted xHCI keyboard reruns `rel1r-4.6r-nt31-xhci-hid-r2`,
+`rel1r-4.6r-nt35-xhci-hid-r2` and `rel1r-4.6r-nt40-xhci-hid-r2`
+passed enumeration, live input through the NT class driver and
+removal (queue log line 11 on NT 3.1 and line 10 on the other two).
+
+## 4.7-R - NT USB4 tunnel
+
+| Guests | Jobs | Reading |
+|---|---|---|
+| NT 3.1 and 4.0 | `rel1r-4.7r-nt31-xhci-tunnel`, `rel1r-4.7r-nt40-xhci-tunnel` | Attach reached tunnel-up, then bridge numbering refused with outcome 7 before publication. See `runs/rel1r-4.7r-nt31-xhci-tunnel/guest/debugcon.log` lines 957-962 and `runs/rel1r-4.7r-nt40-xhci-tunnel/guest/debugcon.log` lines 964-969. |
+| NT 3.1 and 4.0 | `rel1r-4.7r-nt31-xhci-tunnel-r5`, `rel1r-4.7r-nt40-xhci-tunnel-r5` | Queue log lines 3-16 record completion of the PCI walk. Trace setup failed on a duplicate command argument before cable attach. |
+| NT 3.50 and 3.51 | `rel1r-4.7r-nt35-xhci-tunnel-r4`, `rel1r-4.7r-nt351-xhci-tunnel-r4` | Queue log lines 12-20 record `STOP 0x7B` with second parameter `C0000034` before the driver-host query. |
+
+Tunnel publication, start, device operation and withdrawal, and a
+hosted configuration read on the newly numbered bus remain owed on
+all four guests. The all-guest check that the walk ends before any
+discovered stack starts remains open.
+
+## Question 502 - WDM 1.20 guest facts
+
+Each job pattern below covers Windows 98 First Edition (`98fe`),
+Second Edition (`98se`) and Me (`me`).
+
+| Jobs | Evidence in each job's queue log |
+|---|---|
+| `rel1r-q502-{98fe,98se,me}-device-queue`, `rel1r-q502-{98fe,98se,me}-irp-reuse` | Lines 19-34 and 19-33 respectively. The native device-queue and IRP reuse checks passed. |
+| `rel1r-q502-{98fe,98se,me}-event-state-r6` | Lines 18-22 and 47-56. With the public supplement binding, two synchronization-event reads returned 1. The native wait succeeded and the next read returned 0. This supersedes the `-r4` result in which the first read consumed the signal. |
+| `rel1r-q502-{98fe,98se,me}-{notification,synchronization}-event-r5` | Lines 19-28. Native `ZwCreateEvent` returned `C000003A` on the probe's named directory. |
+| `rel1r-q502-{98fe,98se,me}-{notification,synchronization}-event-r6` | Lines 16-25. The first public create with a root-level name produced no object, handle or status marker. The failing internal call is unknown. Creation, named reopen and waits remain unread. |
+| `rel1r-q502-{98fe,98se,me}-registry-handle-r4` | Lines 38-61. With independent fixture handles, `ZwDeleteValueKey` deleted the value and returned success, but its caller handle was closed (`ZwClose` returned `C0000008`). The control value stayed readable. Caller-handle preservation remains open. |
+
+## 6.10-R - Windows 98 First Edition native NDIS registration
+
+`rel1r-6.10r-fe-ndis50` (queue log lines 6-24) loaded the
+probe through native NTKERN. Native `NdisMRegisterMiniport` accepted
+the major-5, 60-byte NDIS 5.0 characteristics with status `00000000`.
+This completes the First Edition registration row. The NDIS 5.1
+traffic and shutdown rows on OSR2 and NT 4.0, the Second Edition
+export/import gate and Second Edition and Me traffic, and the Windows
+2000 RTM loader, power and surprise-removal checks remain owed.
 
 ## 7.4-R - NT 3.50 OEM option
 

@@ -31,6 +31,7 @@ typedef unsigned long WK_CONFIGRET;
 #define WK_CR_NO_MORE_LOG_CONF  0x0000000EUL  /* Windows 95 DDK CONFIGMG.INC */
 #define WK_CR_ALREADY_SUCH_DEVNODE 0x00000010UL
 #define WK_CR_NO_REGISTRY_HANDLE 0x0000001CUL
+#define WK_CR_INVALID_API       0x00000020UL
 #define WK_CR_NO_SUCH_VALUE     0x00000025UL
 #define WK_CR_BUFFER_SMALL      0x0000001AUL
 #define WK_CR_FAILURE           0x00000013UL
@@ -96,7 +97,10 @@ typedef unsigned long WK_CONFIGRET;
 #define WK_DN_HAS_PROBLEM       0x00000400UL
 #define WK_DN_DISABLEABLE       0x00002000UL
 #define WK_DN_REMOVABLE         0x00004000UL
+#define WK_CM_PROB_NONE         0x00000000UL
 #define WK_CM_PROB_FAILED_START 0x0000000AUL
+#define WK_CM_SET_DEVNODE_PROBLEM_NORMAL 0x00000000UL
+#define WK_CM_SET_DEVNODE_PROBLEM_OVERRIDE 0x00000001UL
 
 /* CMCONFIG, the allocated configuration of a devnode. */
 #define WK_MAX_MEM_REGISTERS 9
@@ -155,6 +159,7 @@ WK_CONFIGRET WK_CDECL WkCmGetDevNodeKey(WK_DEVNODE devnode, const char *subkey, 
     unsigned long length, unsigned long flags);
 WK_CONFIGRET WK_CDECL WkCmGetDevNodeStatus(unsigned long *status, unsigned long *problem,
     WK_DEVNODE devnode, unsigned long flags);
+WK_CONFIGRET WK_CDECL WkCmSetDevNodeProblem(WK_DEVNODE devnode, unsigned long problem, unsigned long flags);
 unsigned long WK_CDECL WkCmGetVersion(VOID);
 WK_CONFIGRET WK_CDECL WkCmGetDriverRef(WK_DEVNODE devnode, unsigned long *refData, unsigned long flags);
 WK_CONFIGRET WK_CDECL WkCmSetupDevNode(WK_DEVNODE devnode, unsigned long flags);
@@ -177,6 +182,8 @@ const char *WkWindowsDirectory(void);
 
 /* Whether a VxD of this eight-character device name is loaded (Get_DDB). */
 int WkVxdLoaded(const char *name);
+/* The loaded VxD's DDB must include this service index. */
+BOOLEAN WkVxdHasService(PCSTR paddedName, ULONG index);
 
 /* ------------------------------------------------------------------ */
 /* VPICD                                                               */

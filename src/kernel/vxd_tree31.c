@@ -325,6 +325,7 @@ const WK_TREE WkTree31 = {
     0,
     NULL,
     NULL,
+    NULL,
 };
 
 /* --------------------------------------------- handing a node over */

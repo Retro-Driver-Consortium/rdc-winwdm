@@ -42,7 +42,7 @@ On Windows 95, `WkImageFileOpen`, `WkImageFileSize`, `WkImageFileRead` and `WkIm
 
 #### Native worker readiness and Windows 95 boot starts
 
-Amendment status: proposed, awaiting independent review.
+Amendment status: agreed by independent review; maintainers' confirmation pending.
 
 The worker publishes readiness as it first enters its service loop,
 before it waits on the semaphore. That transition wakes the hosted PnP
