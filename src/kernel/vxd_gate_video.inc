@@ -788,6 +788,8 @@ static ULONG videoWait(WK_DIOC *p, const WK_GATE_WAIT_IN *q)
     if (sleep && q->WaitMs == WK_GATE_VIDEO_MAX_WAIT) {
         if (error == ERROR_OPERATION_ABORTED_)
             WkPlatDebug("WINWDM video gateway: long WAIT returned 995 and released its reference\r\n");
+        else if (error == VIDEO_TIMEOUT)
+            WkPlatDebug("WINWDM video gateway: long WAIT returned 1460 and released its reference\r\n");
         else if (error == 1167)
             WkPlatDebug("WINWDM video gateway: long WAIT returned 1167 and released its reference\r\n");
         else WkPlatDebug("WINWDM video gateway: long WAIT returned another result and released its reference\r\n");

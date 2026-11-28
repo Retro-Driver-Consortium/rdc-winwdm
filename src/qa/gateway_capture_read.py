@@ -36,10 +36,12 @@ DRIVER_DIR = WINDOWS + r"\SYSTEM32\DRIVERS"
 END = "##CAPTURE DONE##"
 WAIT_BLOCKED = "WINWDM video gateway: long WAIT blocked"
 WAIT_ABORTED = "WINWDM video gateway: long WAIT returned 995 and released its reference"
+WAIT_TIMEOUT = "WINWDM video gateway: long WAIT returned 1460 and released its reference"
 WAIT_REMOVED = "WINWDM video gateway: long WAIT returned 1167 and released its reference"
 CLOSE_NOTICE = "WINWDM video gateway: DIOC_CLOSEHANDLE"
 CLEANUP = "WINWDM video gateway: CLEANUP sent"
 CLOSE = "WINWDM video gateway: CLOSE sent"
+STREAM_OPEN = "WKSTRM: device SRB 257"  # SRB_OPEN_STREAM
 
 
 def inputs(phase):
@@ -162,6 +164,22 @@ def pattern(log, expression):
     return re.search(expression, log, re.M) is not None
 
 
+def exit_rundown(debug):
+    # The recovery pin's open bounds the exit trace. Recovery sends its own CLEANUP and CLOSE.
+    _, blocked, tail = debug.partition(WAIT_BLOCKED + "\n")
+    trace, recovery, _ = tail.partition(STREAM_OPEN + "\n")
+    events = trace.splitlines()
+    if not blocked or not recovery or any(events.count(event) != 2 for event in (CLOSE_NOTICE, CLEANUP, CLOSE)):
+        return False
+    # VWIN32 can defer close notices until the blocked thread returns at its own deadline.
+    notice = events.index(CLOSE_NOTICE)
+    returns = [(i, event) for i, event in enumerate(events) if event.startswith("WINWDM video gateway: long WAIT returned ")]
+    if len(returns) != 1:
+        return False
+    index, status = returns[0]
+    return (status == WAIT_TIMEOUT and index < notice) or (status == WAIT_ABORTED and index > notice)
+
+
 def checks(phase, serial, debug, child):
     steps = {name: step(serial, name) for name, _ in commands(phase)}
     found = {f"{name} command passed": bool(out) for name, out in steps.items()}
@@ -177,11 +195,8 @@ def checks(phase, serial, debug, child):
         ending = steps["exit"]
         before = re.search(r"^STRMTEST: exit (filter slot \d+ pin slot \d+)$", ending, re.M)
         after = re.search(r"^STRMTEST: recovery (filter slot \d+ pin slot \d+)$", recovery, re.M)
-        rundown = debug.partition(WAIT_BLOCKED)[2]
         found["client exited with WAIT blocked"] = "exiting with WAIT blocked and pin and filter open" in ending
-        found["WAIT returned and I/O manager closed both exit bindings"] = (
-            WAIT_ABORTED in rundown and rundown.count(CLOSE_NOTICE) == 2 and
-            rundown.count(CLEANUP) >= 2 and rundown.count(CLOSE) >= 2)
+        found["WAIT returned and I/O manager closed both exit bindings"] = exit_rundown(debug)
         found["new client reused both exit binding places"] = bool(before and after and before[1] == after[1])
     if phase == "stream":
         found["stream pin created and passed its state transitions"] = (
@@ -269,6 +284,17 @@ def selftest():
     require(not all(checks("large", serial.replace("large PASS", "large FAIL"), debug, "").values()),
             "unsuccessful client rejected")
     require(not step("##STEP alias##\n##STEP exit##\n##STATUS alias PASS##\n", "alias"), "wrong step rejected")
+    close = [CLOSE_NOTICE, CLEANUP, CLOSE]
+    recovered = [STREAM_OPEN, CLEANUP, CLOSE, CLEANUP, CLOSE, ""]
+    expired = "\n".join([WAIT_BLOCKED, WAIT_TIMEOUT, *close, *close, *recovered])
+    aborted = "\n".join([WAIT_BLOCKED, CLOSE_NOTICE, WAIT_ABORTED, CLEANUP, CLOSE, *close, *recovered])
+    require(exit_rundown(expired), "timeout before process close accepted")
+    require(exit_rundown(aborted), "close-driven abort accepted")
+    require(not exit_rundown(expired.replace(WAIT_TIMEOUT, WAIT_REMOVED)), "unrelated status rejected")
+    require(not exit_rundown(expired.replace(WAIT_TIMEOUT, WAIT_ABORTED)), "abort before close rejected")
+    require(not exit_rundown(aborted.replace(WAIT_ABORTED, WAIT_TIMEOUT)), "timeout after close rejected")
+    require(not exit_rundown(expired.replace(CLEANUP + "\n", "", 1)), "recovery cleanup cannot stand in for exit")
+    require(not exit_rundown(expired.replace(WAIT_TIMEOUT, "")), "missing WAIT return rejected")
     for phase in DRIVERS:
         media = batch(phase)
         require(b"\r\n" in media and b"GOTO FAILED" in media, f"{phase} batch and readiness timeout")
