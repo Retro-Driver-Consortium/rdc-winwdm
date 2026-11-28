@@ -160,6 +160,42 @@ static BOOL driverChange(const char *driver,BOOL install)
     return WkEditVxd(driver,install);
 #endif
 }
+#ifdef _WIN32
+static const char arpKey[]="Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit";
+
+static BOOL hasAddRemovePrograms(void)
+{
+    DWORD version=GetVersion();
+    return !(version & 0x80000000UL) && (version & 0xffUL)>=4;
+}
+
+static BOOL registerUninstaller(const char *dir,BOOL *opened)
+{
+    HKEY key;
+    LONG result;
+    char command[PATH_CAP];
+    static const char displayName[]=KIT_TITLE;
+
+    result=RegCreateKeyA(HKEY_LOCAL_MACHINE,arpKey,&key);
+    if (result!=ERROR_SUCCESS) return FALSE;
+    *opened=TRUE;
+    wsprintf(command,"\"%s\\UNINST.EXE\"",dir);
+    result=RegSetValueExA(key,"UninstallString",0,REG_SZ,
+                          (const BYTE *)command,strlen(command)+1);
+    if (result==ERROR_SUCCESS)
+        result=RegSetValueExA(key,"DisplayName",0,REG_SZ,
+                              (const BYTE *)displayName,sizeof(displayName));
+    RegCloseKey(key);
+    return result==ERROR_SUCCESS;
+}
+
+static BOOL unregisterUninstaller(void)
+{
+    LONG result=RegDeleteKeyA(HKEY_LOCAL_MACHINE,arpKey);
+    return result==ERROR_SUCCESS || result==ERROR_FILE_NOT_FOUND;
+}
+#endif
+
 BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate)
 {
     char dir[PATH_CAP],driver[PATH_CAP],manifest[PATH_CAP],source[PATH_CAP],to[PATH_CAP];
@@ -174,6 +210,7 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
     BOOL optionWritten=FALSE;
     char optionPath[PATH_CAP];
     BOOL optionMarked=FALSE;
+    BOOL arpOpened=FALSE;
 #endif
 
 #ifdef WK_NDIS
@@ -300,6 +337,9 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
     }
 #endif
     if (!WkGroup(w,dir,TRUE,wpa)) goto failed;
+#ifdef _WIN32
+    if (hasAddRemovePrograms() && !registerUninstaller(dir,&arpOpened)) goto failed;
+#endif
 #ifdef WK_NDIS
     if (ndis) {
         /* The translators are installed by the system's network setup from
@@ -316,6 +356,8 @@ failed:
         return error(w,"Could not remove the approximate WDM choice. Run Uninstall to retry.");
     if (optionMarked && remove(optionPath))
         return error(w,"Could not remove the approximate WDM marker. Run Uninstall to retry.");
+    if (arpOpened && !unregisterUninstaller())
+        return error(w,"Could not remove the Add/Remove Programs entry. Run Uninstall to retry.");
 #endif
     if (registered) { WkGroup(w,dir,FALSE,FALSE); if (!driverChange(driver,FALSE))
         return error(w,"Driver rollback failed. The driver files were retained. Run Uninstall to retry."); }
@@ -410,6 +452,8 @@ BOOL WkUninstall(HWND w)
         if (!WkApproximateChoice(FALSE)) return error(w,"Could not remove the approximate WDM choice.");
         if (remove(to)) return error(w,"Could not remove the approximate WDM marker.");
     }
+    if (hasAddRemovePrograms() && !unregisterUninstaller())
+        return error(w,"Could not remove the Add/Remove Programs entry. Retry the removal.");
 #endif
     if (!WkGroup(w,dir,FALSE,FALSE)) return error(w,"Program Manager could not remove the kit group.");
     for (i=0;i<3;++i) {

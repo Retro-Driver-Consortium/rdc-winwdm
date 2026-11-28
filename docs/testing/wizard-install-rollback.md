@@ -82,3 +82,22 @@ Eight altered copies of `install.c`, each compiled with the `WK_NDIS` Win32 test
 | the rollback goes on after the host's removal fails (the early return dropped) | rollback, host in use |
 
 Single runs, host only: nothing was installed or uninstalled in a guest, and section 5's limits stand; the fake disk also has no `DRIVERS` folder of a system's own, no read-only system folder, and no move across volumes.
+
+## 7. Add/Remove Programs on NT 4.0 and later
+
+The four configurations of the install rollback host test were built with
+the Makefile's flags under WSL. In each Win32 configuration, the fake
+registry recorded no Add/Remove Programs calls on NT 3.51. On NT 4.0 it
+recorded two terminated strings, including the quoted uninstaller path
+under a Windows directory with a space, and deletion on uninstall. A
+later NT version also registered the entry, and an absent key did not
+prevent uninstall. An injected failure opening the key or writing either
+value rolled back the kit. Failed key deletion retained the kit for
+uninstall and the retry succeeded.
+
+The plain NT kit built through `build_msvc.py` with MSVC 6.0 and Open
+Watcom 2. The import check passed for all ten kit files and the three
+probes. For the plain Setup and Uninstall executables, the check used
+copies of their package lists with the four WPA-only imports removed:
+`RegEnumKeyExA`, `RegOpenKeyExA`, `GetExitCodeProcess` and
+`WaitForSingleObject`. The NT 4.0 emulator readings are pending.

@@ -107,6 +107,7 @@ int vsprintf(char *out, const char *format, va_list a);
 
 /* The Windows names install.c calls. */
 UINT GetWindowsDirectory(char *dir, UINT cap);
+DWORD GetVersion(void);
 DWORD GetModuleFileName(HINSTANCE app, char *file, DWORD cap);
 int MessageBox(HWND w, const char *text, const char *title, UINT type);
 int wsprintf(char *out, const char *format, ...);
@@ -125,10 +126,11 @@ UINT WinExec(const char *command, UINT show);
 int lstrcmpi(const char *a, const char *b);
 int stricmp(const char *a, const char *b);
 
-/* The registry and process-wait names install.c's WPA component calls (the
+/* The registry and process-wait names install.c calls (the
  * values are the test's own, enough to compile; the fakes ignore them). */
 typedef void *HKEY;
 typedef long LONG;
+typedef unsigned char BYTE;
 typedef struct { DWORD lo, hi; } FILETIME;
 #define HKEY_LOCAL_MACHINE ((HKEY)0x80000002UL)
 #define KEY_READ 0x20019UL
@@ -138,11 +140,15 @@ typedef struct { DWORD lo, hi; } FILETIME;
 #define ERROR_FILE_NOT_FOUND 2L
 #define ERROR_NO_MORE_ITEMS 259L
 #define ERROR_ACCESS_DENIED 5L
+#define REG_SZ 1UL
 #define INFINITE 0xFFFFFFFFUL
 LONG RegOpenKeyExA(HKEY root, const char *key, DWORD reserved, DWORD access, HKEY *out);
 LONG RegEnumKeyExA(HKEY h, DWORD index, char *name, DWORD *n, DWORD *res, DWORD *cls,
                    DWORD *sub, FILETIME *t);
 LONG RegDeleteKeyA(HKEY root, const char *key);
+LONG RegCreateKeyA(HKEY root, const char *key, HKEY *out);
+LONG RegSetValueExA(HKEY h, const char *name, DWORD reserved, DWORD type,
+                    const BYTE *data, DWORD size);
 LONG RegCloseKey(HKEY h);
 DWORD WaitForSingleObject(HANDLE h, DWORD ms);
 BOOL GetExitCodeProcess(HANDLE h, DWORD *code);
