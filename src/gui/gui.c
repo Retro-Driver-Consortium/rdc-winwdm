@@ -210,8 +210,8 @@ static void layout(HWND window,HDC dc,BOOL draw)
 #else
             ""
 #endif
-#endif
             "The optional NDIS layer runs newer NDIS 5 network adapter drivers on older Windows. Tick it only if your adapter driver needs it. "
+#endif
             "Enable approximate WDM only if a driver needs it.";
     } else if (page==PAGE_TARGET) {
         title="Reported levels";

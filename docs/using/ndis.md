@@ -75,7 +75,7 @@ Windows 2000 loads NDIS drivers itself, with its own NDIS 5.0, and refuses a dri
 - `WkNdis51OriginalImagePath` in the service's `Parameters` subkey: the original `ImagePath`, with its original type, kept for the undo.
 - `WkNdis51Image` (REG_SZ) in the service's `Parameters` subkey: the file name of the driver's own `.SYS` in `System32\Drivers`, as its INF installed it, for example `rtwlanu.sys`; a name with no folder.
 
-A routed driver reports NDIS 5.0 by default. Setup keeps its 5.1 choice disabled. To select 5.1 manually, run `HOSTCTL ndis51 version SERVICE 1` on Windows 2000 or `HOSTCTL ndis51 version NNNN 1` for an adopted Net class instance on 98 Second Edition or Me. Use `0` to select 5.0 again. The command writes `WkNdis51ReportVersion` (REG_DWORD) in the service's `Parameters` or in `HKLM\System\CurrentControlSet\Services\Class\Net\NNNN` respectively. Restart Windows to apply the setting.
+A routed driver reports NDIS 5.0 by default. Setup keeps its 5.1 choice disabled. On 98 SE and Me, install the supplement and adopt the Net instance before setting its report with the installed HOSTCTL. To select 5.1 manually, run `HOSTCTL ndis51 version SERVICE 1` on Windows 2000 or `HOSTCTL ndis51 version NNNN 1` for an adopted Net class instance on 98 Second Edition or Me. Use `0` to select 5.0 again. The command writes `WkNdis51ReportVersion` (REG_DWORD) in the service's `Parameters` or in `HKLM\System\CurrentControlSet\Services\Class\Net\NNNN` respectively. Restart Windows to apply the setting.
 
 Restart Windows. To undo adoption and reset the version, run
 `HOSTCTL ndis51 version SERVICE 0` before

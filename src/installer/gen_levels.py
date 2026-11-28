@@ -14,7 +14,9 @@ HERE = Path(__file__).resolve().parent
 # readings/completion. Update the reason, then rerun this script.
 # Rows: native WDM/NDIS, WDM/NDIS defaults, WDM/NDIS states in label order.
 # O = offered, A = approximate, G = greyed. W/F/N refer to the three gates.
-GATES = {"W": ("WDM98", "A"), "F": ("NDIS98FE", "O"), "N": ("NDIS51", "O")}
+# H follows the NDIS51 gate but directs 98 SE/Me users to HOSTCTL.
+GATES = {"W": ("WDM98", "A"), "F": ("NDIS98FE", "O"),
+         "N": ("NDIS51", "O"), "H": ("NDIS51", "G")}
 NOTICE = ("Copyright (c) 2026 Retro Driver Consortium.",
           "SPDX-License-Identifier: GPL-2.0-or-later",
           "Generated from levels.json by gen_levels.py.")
@@ -43,6 +45,8 @@ def policy(data, row):
                 assert status in ("greyed", "offered")
                 if status == "greyed":
                     reasons[kind] = reason
+                elif code == "H":
+                    reasons[kind] = data["ndis51_9x_setup_reason"]
                 code = offered if status == "offered" else "G"
             state += code
         states.append(state)
