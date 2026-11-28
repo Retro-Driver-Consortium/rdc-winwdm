@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-What was read for design record 0025: the names of Windows 98 Second Edition's set that `WINWDM.386` lacked, those the record adds, their host tests and altered copies, the images and the import check. Host only: nothing here was run in a guest (section 5).
+What was read for design record 0025: the names of Windows 98 Second Edition's set that `WINWDM.386` lacked, those the record adds, their host tests and altered copies, the images and the import check. The checks in sections 1 to 4 ran on the host. Section 5 points to the Windows 95 OSR2 PortCls library reading.
 
 ## 1. The names counted
 
@@ -73,6 +73,11 @@ All 27 failed their test (a hang stopped after 60 seconds, or a crash, counted a
 
 **Observed:** the images linked; at the record's first commit (`a086145`) `WINWDM.386` and each `W1xx.386` were 212,317 bytes, `WINWDM.386` SHA-256 `b3a73fe4e91eb3bc5f3e65adca5be3605030ce785bbb84e2ae1d0580d9d8690a`, and with the check as it stood at the base the six VMM images failed: "imports vxd-8b00!02bc, which its list does not hold". The bytes at file offset 103AAh of that `WINWDM.386` are `88 14 CD 20 BC 02 00`, `mov [ecx*8+0002BC20h], dl`, whose SIB byte and the low byte of its relocated address read as `int 20h`. At the commit this record is committed with, built with WSL's binutils-mingw-w64 2.45.90: each VMM image 212,605 bytes, `WINWDM.386` SHA-256 `8a1579793bffd25e187936e37c90c14842c5a8b45a3d56c6a74055da01d68451` as built (the build is not yet reproducible, task 0.7); the same bytes came from a build with the binutils 2.41.90 of `docs/testing/build-reproduction.md`, section 1, bound in place of the system's (single build each); that image no longer holds those seven bytes. With the check of record 0025, section 5: "check-imports: 20 images, 0 failed", each VMM image "66 imports" against its list, so every listed service is still read. `scripts/check-text.py`: OK.
 
-## 5. Not read
+## 5. Guest readings
 
-No guest reading. The record's names are read by host test only; the regression of the larger image on Windows 95 OSR2 (the reading of `docs/testing/vmm-stage-2.md`, section 4.6, taken again) and `PORTCLS.SYS` mapped as a library there are listed for the guest round, not taken.
+A single Windows 95 OSR2 QEMU emulator reading started `rdcuxhci.sys`,
+mapped `PORTCLS.SYS` as a library and started the USB audio interface
+(task 5.1-R, [PortCls library reading](portcls-library-reading.md)).
+The individual names' behaviour is read by host tests. A repeat of the
+full reading in [vmm-stage-2.md](vmm-stage-2.md), section 4.6, remains
+unrecorded here.

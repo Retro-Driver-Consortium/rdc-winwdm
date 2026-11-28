@@ -2,9 +2,9 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `26b9a36` left it, and, with the code, with its later additions of the interface agreed with rdc-usb-windows' lane `wt/xhcis5` (sections 3.3, 3.4 and 3.8); each of its questions, roadmap questions 410 to 418, decided under the maintainers' standing instruction by its recommended option, not by the maintainers' own choice. Its guest readings (section 5) are owed.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `26b9a36` left it, and, with the code, with its later additions of the interface agreed with rdc-usb-windows' lane `wt/xhcis5` (sections 3.3, 3.4 and 3.8); each of its questions, roadmap questions 410 to 418, decided under the maintainers' standing instruction by its recommended option, not by the maintainers' own choice. Section 3.3.1 is agreed under the same blanket decision, an independent review agreeing with the section as commit `7651c8a` left it. Its orderly shutdown was read once on Windows 95 OSR2 in QEMU (task 6.10-R). The rest of its section 5 readings are owed (task 3.5-R).
 
-**Roadmap:** task 3.5 (new: system power at an APM standby or suspend on Windows 95, and the shutdown pass ended before the scheduler stops), with its reading task 3.5-R; a note to task 4.6 (the driver host's shutdown when its Plug and Play lock is held, looked at and left). For rdc-usb-windows: its tasks 19.6 (power) and 18.6 (the xHCI hand-back at the exit of Windows 95), its design record 0067, sections 4.2, 5.1 and 5.2, and its question 1681.
+**Roadmap:** task 3.5 (new: system power at an APM standby or suspend on Windows 95, and the shutdown pass ended before the scheduler stops), with its reading task 3.5-R; a note to task 4.6 (the driver host's shutdown when its Plug and Play lock is held, looked at and left). Task 6.10-R reads the hosted NDIS 5.1 shutdown handler for section 3.3.1. For rdc-usb-windows: its tasks 19.6 (power) and 18.6 (the xHCI hand-back at the exit of Windows 95), its design record 0067, sections 4.2, 5.1 and 5.2, and its question 1681.
 
 ## 1. What this record is
 
@@ -24,7 +24,7 @@ rdc-usb-windows' `rdcuxhci.sys` is to hand an xHCI controller back to the firmwa
 - **The Windows 2000 DDK**, `inc/wdm.h` (SHA-256 `abd023148d741609f266f7f15f8fdb855ac54c9a17b62e9cda8a893d9f739e85`): `SYSTEM_POWER_STATE` and `POWER_ACTION` (lines 3020 to 3040), `PCI_ENABLE_BUS_MASTER` `0x0004` (line 11567).
 - **rdc-usb-windows** at `e891b01e` (`wt/oldsys`), read only: design record 0067, sections 4.2, 5.1, 5.2 and 6.
 
-**Assumptions, not read, on which the guarantees below rest** (the standby's read in task 3.5-R, the rest not read in release 1; section 5): that Windows 95's CONFIGMG calls each devnode the host drives with `CONFIG_APM`, a test before a sleep, a `*_FAILED` after a veto, a `*_SUCCEEDED` before the sleep and a `RESUME_*` after it, from a context outside a dispatch pass where a caller may drive passes; and that the VMM's system time, which every bound here reads, advances at `CONFIG_SHUTDOWN`, at `System_Exit` and in the APM calls, as today's 5 s wait already assumes. Not read either: what Windows 98 sends a WDM stack for an APM standby or suspend; whether an APM BIOS keeps a PCI function's configuration over a suspend. Nothing here was run in a guest.
+**Assumptions, not read, on which the guarantees below rest** (the release 1 readings for standby, veto and suspend are owed under task 3.5-R; section 5): that Windows 95's CONFIGMG calls each devnode the host drives with `CONFIG_APM`, a test before a sleep, a `*_FAILED` after a veto, a `*_SUCCEEDED` before the sleep and a `RESUME_*` after it, from a context outside a dispatch pass where a caller may drive passes; and that the VMM's system time, which every bound here reads, advances at `CONFIG_SHUTDOWN`, at `System_Exit` and in the APM calls, as today's 5 s wait already assumes. Not read either: what Windows 98 sends a WDM stack for an APM standby or suspend; whether an APM BIOS keeps a PCI function's configuration over a suspend. Nothing here was run in a guest.
 
 **What no bound here can do.** The scheduler is cooperative: a pass runs a thread until the thread waits, and every bound is read between passes. A dispatch routine, work item or completion routine that runs without waiting holds the processor, and no bound of this record passes over it. The bounds cover stacks that pend their IRPs or wait (a dispatch that waits before it returns included, section 3.6); a stack that spins is outside them, as it is today.
 
@@ -49,7 +49,7 @@ Each power IRP is sent with a bound of 10 s (section 3.6). A query not answered 
 
 Each call is a request of the PnP thread, made through `runSync`, as `CONFIG_TEST` is today, with two changes. An APM request is committed when the PnP thread begins it: from then its caller waits for its end, however many stacks it has, as `PREREMOVE` is waited for after its commit, so a caller never answers a veto for a query that then goes on to agree, nor returns from a sleep's notification before the stacks have been told. A request the caller stops waiting for before it began (the PnP thread busy for 10 s) is withdrawn with nothing sent, and none is answered before it is done: a test is answered with a veto; a sleep or resume notification is answered `CR_SUCCESS` with its stacks not told, as today, logged; and so that the phase is not stranded by a notification that was withdrawn, the next APM request served first sends the working state to every stack that agreed or slept and makes the phase awake. Inside a dispatch pass `runSync` refuses at once (`STATUS_DEVICE_BUSY`), with the same answers: the callback context of section 2 is assumed to allow a wait, and where it does not, Windows 95's sleep is carried as today.
 
-`RESUME_CRITICAL` with nothing asleep follows a suspend no test announced: no stack was put to sleep, and nothing is sent (question 413). This carries nothing for a critical suspend: the stacks are driven on as if no sleep had come, as today, logged, and listed as not carried in `testing/untested-release-1.md`.
+`RESUME_CRITICAL` with nothing asleep follows a suspend no test announced: no stack was put to sleep, and nothing is sent (question 413). This carries nothing for a critical suspend: the stacks are driven on as if no sleep had come, as today, and the event is logged. The critical suspend reading is owed under task 3.5-R ([Release 1 readings owed](../testing/release-1-readings.md)).
 
 At each resume the host reads, for each root on a PCI function of its own, the command register and the first memory BAR and logs any difference from what it had at the start; it writes nothing (question 411's (a) relies on the BIOS for the function's configuration).
 
@@ -67,6 +67,97 @@ An APM standby is proposed as `PowerSystemSleeping1` and an APM suspend as `Powe
 - **What the pass sends.** `IRP_MJ_SHUTDOWN` to every registered device whose stack's PDO is not in the left-out subtree, then `IRP_MN_SET_POWER` for `PowerSystemShutdown`, `PowerActionShutdownOff`, to every started stack outside it, newest first. Each IRP is sent with a bound of 10 s (section 3.6); a stack that has not answered by then is passed over, logged, and its IRP left to its own completion. One line is logged per stack with its status, one per stack passed over, and one at the end with the counts.
 - **Who waits.** `CONFIG_SHUTDOWN` and `System_Exit` each wait, driving passes, until the pass has ended and every shutdown IRP given up on has completed, or until (N + 2) x 10 s + 5 s from the shutdown's beginning, N being the started stacks and the registrations for `IRP_MJ_SHUTDOWN` counted then, whichever comes first; the extra 10 s is the wait for the request in service. So while any shutdown IRP is still out, the containment of section 3.4 comes no earlier than that whole bound, at least 35 s with one stack. A `CONFIG_SHUTDOWN` that comes inside a dispatch pass or on a WINWDM thread cannot wait: it begins the shutdown and returns, and `System_Exit` waits. A second call finds the shutdown begun, and waits or returns. The bound holds as section 2 says: for stacks that pend or wait, and while the clock advances.
 - **Then, in `WkStage2Exit`, in this order with no pass between:** `WkPnpShutdown` returns once the pass has ended or its bound is reached, the hosted interrupts served throughout; interrupts are masked; the interrupt gate is closed (section 3.5); the containment of section 3.4 is made and read back; the time-outs and the event are cancelled, as today; the rest of the exit; interrupts are restored.
+
+#### <a name="331-shutdown-and-reboot-preremove-proposed-tasks-35-r-and-610-r"></a>3.3.1 Shutdown and reboot preremove (agreed, tasks 3.5-R and 6.10-R)
+
+In a single Windows 95 OSR2 emulator reading (`wwrel4-wkwl-osr2-2`,
+`debugcon.log` and `shutdown-offset.txt`), the USB Ethernet function and
+root hub received query-remove and stop IRPs after the shutdown boundary.
+The shutdown pass then counted only the PCI controller as started. The
+function's NDIS 5.1 shutdown handler was missing after that boundary.
+WKNDIS halts and withdraws the adapter on stop (record 0030, section 3.3),
+so sending power to a stopped stack would be too late to call the NDIS 5.1
+shutdown handler (record 0043, section 3.2). The trace identifies the WDM
+sequence. It does not identify which native preremove message caused it.
+
+The Windows 95 DDK's `INC32/CONFIGMG.H` (SHA-256 in section 2,
+lines 1301 to 1306) and the Windows 98 SE DDK's `CONFIGMG.H` (SHA-256
+in section 2, lines 1635 to 1640) define the same complete set of removal
+subfunctions: dynamic removal is 0, shutdown is 1 and reboot is 2. For both
+`CONFIG_PREREMOVE` and `CONFIG_PREREMOVE2`, use the subfunction alone as
+the system-exit test and return `CR_SUCCESS` for exactly 1 and 2 without
+querying or stopping the hosted subtree. The host logs the message and
+subfunction. The DDK names the values and leaves their delivery sequence
+unspecified. This assumes Windows 95 sends those two values only at system
+shutdown or restart, and that no `CONFIG_STOP` or `CONFIG_REMOVE(0)` for
+the acknowledged devnode follows before shutdown begins. The former still
+stops a started stack and the latter still removes it before the exit
+pass can reach it. The OSR2 run below gives evidence that neither stopped
+nor removed the function before its callback. The native sequence is owed
+a guest reading.
+
+Ordinarily a successful preremove tells CONFIGMG the devnode has stopped
+using its configuration (record 0004, section 3.9). At system exit the
+acknowledged stack still decodes I/O and may bus-master until the power
+pass and any required containment. The early acknowledgement is acceptable
+at system exit on the assumption that CONFIGMG keeps the configuration
+assigned to the stack and nothing else reuses it before the VMM exits. If
+the exit is cancelled after the acknowledgement, the stack keeps running
+with its existing configuration. The acknowledgement creates no state to
+roll back.
+
+Both messages share the dynamic preremove branch for subfunction 0, with
+its query, veto and stop. The DDK assigns no exit semantics to an unknown
+value. Use the dynamic branch so the stack can veto the request and is
+stopped only after a successful query. The existing `CONFIG_REMOVE` guard
+acknowledges every nonzero subfunction, so an unknown value cannot tear
+down the subtree through that message. The appy-time CONFIGMG removal
+(record 0004, section 3.9.1) still submits dynamic removal, and the WKNDIS
+halt path stays as before.
+
+The same change applies to devnodes WINWDM hosts on the CONFIGMG backend
+on Windows 98 (First and Second Edition) and Me (record 0004, section 3.9.1).
+This scope is provisional because section 3.9.1 is still proposed.
+The matching Windows 98 SE DDK values are the basis for expecting the
+same interpretation of the two exit subfunctions. The delivery sequence
+and outcome on these hosts are unread. Windows 98 and Me's native WDM
+and NDIS paths and the NT host are outside this change.
+
+Keep the acknowledgement separate from the start of the shutdown pass.
+Only `CONFIG_SHUTDOWN` or `System_Exit` sets the host's shutdown-begun
+flag and starts the once-only pass, which reaches started stacks children
+first. Starting at preremove could commit a system-wide shutdown while
+the exit can still be cancelled. Querying and skipping only the stop
+would still record a QueryRemove and call through the PnP thread without
+helping the exit. Sending S5 from preremove would run in CONFIGMG's
+context outside the bounded, children-first pass and leave the root and
+other stacks for the exit. Keeping the existing stop would again leave
+the function's shutdown handler unreachable.
+
+Exercise both preremove messages with both exit subfunctions in the PnP
+lifecycle host test. Check that no query-remove or stop occurs and that
+`CONFIG_SHUTDOWN` followed by `System_Exit` sends one shutdown power IRP
+per started stack, child before parent. Retain the existing dynamic
+removal tests and exercise the dynamic veto for both preremove messages
+with subfunction 0 and an unknown value. Check that `CONFIG_REMOVE` with
+that unknown value acknowledges the message without removing the stacks.
+For the OSR2 emulator rerun, require one WKWLTEST shutdown handler marker
+after the saved boundary, with the USB function told before the hub and
+controller. Read the native preremove message and subfunction in the
+same trace and verify that no `CONFIG_STOP` or `CONFIG_REMOVE(0)`
+follows before shutdown begins. Capture the CONFIGMG callbacks through
+that boundary, including any stop or remove, so the trace can establish
+the native sequence as well as the WDM IRP order.
+
+In the single fixed OSR2 QEMU run (`wwrel4-wkwl-osr2-3`), the rig
+recorded `WKWLTEST: AdapterShutdownHandler 00000000` after the orderly
+shutdown request. The run summary verifies the handler check. The native
+preremove function and subfunction, exact callback count, and ordering
+against the hub and controller still need the full guest trace. The
+reboot path is owed a guest reading (task 3.5-R). Windows 98 and Me
+devnodes hosted by WINWDM are owed the corresponding shutdown trace
+(task 6.10-R). See
+[the task 6.10-R testing record](../testing/ndis-final-round-readings.md#ndis-51-610-r).
 
 ### 3.4 What is contained (question 416)
 
@@ -111,11 +202,11 @@ Host tests, run by `make check`:
 
 The MSVC build of the images (`build_msvc.py vmm`, `host` and `w32`), `check-imports` and `make check`.
 
-The readings are task 3.5-R. In release 1's final round: on Windows 95 OSR2 on QEMU with its APM BIOS, an APM standby and its resume with `rdcuxhci.sys` and a device, the host's log showing the calls CONFIGMG makes for them (the test, the success and the resume of section 2's assumptions, and the context, whether a wait is possible), their order and the stacks told; a shutdown and a "Restart in MS-DOS mode" with the log showing every stack told, the pass ended and the clock advancing. Not read in release 1, and so assumptions still: CONFIGMG's calls at a refused sleep (the veto and `*_FAILED`) and at a suspend, a critical suspend, a stack that does not answer its shutdown, and Windows 95 retail; each listed in `testing/untested-release-1.md`.
+The readings are task 3.5-R. In release 1's final round: on Windows 95 OSR2 on QEMU with its APM BIOS, an APM standby and its resume with `rdcuxhci.sys` and a device, the host's log showing the calls CONFIGMG makes for them (the test, the success and the resume of section 2's assumptions, and the context, whether a wait is possible), their order and the stacks told; a shutdown and a "Restart in MS-DOS mode" with the log showing every stack told, the pass ended and the clock advancing. The maintainers' release 1 guest readings decision ([roadmap, Decided](../roadmap.md#decided)) also brings into task 3.5-R the readings of CONFIGMG's calls at a refused sleep (the veto and `*_FAILED`), suspend and critical suspend, a stack that does not answer its shutdown, and Windows 95 retail. These readings are owed and listed in [Release 1 readings owed](../testing/release-1-readings.md).
 
 ## 6. Questions
 
-- **410. How `CONFIG_APM` is translated** (section 3.1). (a) The whole tree at the first call of each phase, children first for the query and the sleep, parents first for the working state, a refusal vetoing with `CR_APM_VETOED` and the working state sent to those that agreed, a successful phase answered from its state, a veto not kept, each APM request committed once begun and its caller waiting for its end, one not begun in 10 s withdrawn (a test vetoed, a notification untold and the phase made good at the next request); (b) each devnode's call to its own stack alone; (c) every APM sleep vetoed while a stack is started. **Recommended: (a)**: as its proposed policy it gives the tree children before parents for a query and a sleep and parents before children for the working state, whatever order CONFIGMG calls the devnodes in, which is not read; (b) makes the order CONFIGMG's; (c) takes the sleep away. Its sequence of calls and their context are assumed; the standby's are read in task 3.5-R, the veto's and the suspend's are not read in release 1.
+- **410. How `CONFIG_APM` is translated** (section 3.1). (a) The whole tree at the first call of each phase, children first for the query and the sleep, parents first for the working state, a refusal vetoing with `CR_APM_VETOED` and the working state sent to those that agreed, a successful phase answered from its state, a veto not kept, each APM request committed once begun and its caller waiting for its end, one not begun in 10 s withdrawn (a test vetoed, a notification untold and the phase made good at the next request); (b) each devnode's call to its own stack alone; (c) every APM sleep vetoed while a stack is started. **Recommended: (a)**: as its proposed policy it gives the tree children before parents for a query and a sleep and parents before children for the working state, whatever order CONFIGMG calls the devnodes in, which is not read; (b) makes the order CONFIGMG's; (c) takes the sleep away. Its sequence of calls and their context are assumed; the readings for standby, veto and suspend are owed in release 1 under task 3.5-R.
 - **411. The sleeping states** (section 3.2). (a) Standby `PowerSystemSleeping1`, suspend `PowerSystemSleeping3`, the function's configuration left to the BIOS and its command register and first BAR logged at the resume; (b) both `PowerSystemSleeping3`; (c) as (a), the command register and BARs written back at the resume from what the start had. **Recommended: (a)**: the two keep their order and the host's PDO maps both to D3; (c) writes a function's configuration on a guess of what the BIOS did, which a reading should settle first.
 - **412. A query not answered in 10 s** (section 3.1). (a) A refusal: the sleep is vetoed, and when the late IRP completes, its stack is sent the working state from a request its completion queues, or counted for the next working state; (b) an agreement. **Recommended: (a)**: a stack that does not answer is not slept unasked, and none is left waiting for a sleep.
 - **413. `RESUME_CRITICAL` with nothing asleep** (section 3.1). (a) Nothing sent; the critical suspend not carried, listed as such; (b) a sleep then the working state to every started stack; (c) the working state alone to every started stack; (d) every started stack stopped and started again. **Recommended: (a)**, not as a recovery: (b) has a driver save a controller's state after it was lost; (c) is a request a stack in the working state already takes as nothing; (d) is the recovery, but a stop can be vetoed and a restart of a hub's tree removes and finds its devices, which is a design of its own beyond release 1.
