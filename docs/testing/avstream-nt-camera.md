@@ -4,10 +4,11 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 Task 5.5-R, [design record 0050, sections 5 and 7](../design/0050-avstream.md),
 covers these single QEMU readings on NT 4.0 and NT 3.51. The first
-reading on each system failed at driver entry. The NT 4.0 retries reached
-USB start with UVC 1.1, then passed capture and lifecycle checks with
-UVC 1.0 in a single reading. Removal with a read pending remains open.
-The NT 3.51 camera reading with the updated rig is pending.
+reading on each system failed at driver entry. In the split UVC 1.0
+retry, NT 4.0 passed capture, lifecycle and pending-read removal. NT 3.51
+delivered eight changing frames before stopping in pin close, and its
+separate removal leg passed. Readings with the pin close fixes and the
+same-boot reopen check are pending.
 
 ## Inputs and setup
 
@@ -224,6 +225,62 @@ again on a new pin. After each close the tests check the allocation,
 IRP, MDL, work item and pin instance counts. The v4 case also checks iso
 cancellation, alternate zero, reservation release, and rejection of the
 old pipe handle through the production URB handler.
+
+## Split capture and removal readings with UVC 1.0
+
+The single QEMU emulator reading `avs-55-nt40-6` exited 0. XP
+`usbvideo.sys` ran under WDMHOST with WINUSB client interface v4 and the
+simulated UVC 1.0 camera. The client received eight 160 x 120 YUY2 frames
+of 38400 bytes each. All seven consecutive checksum pairs differed. The
+client printed no valid presentation timestamps. The reading predates
+the pin stop fix in `5b9b504` and the bag callback fix in `9fce1ee`.
+It ran CAPTURE and CYCLE in the same boot and removal in a fresh
+overlay. The same-boot REOPEN check was added later in `e796099`.
+
+`nt/floppy/CAPTURE.TXT`
+
+```text
+AVSTEST: PASS 8 of 8 frames
+```
+
+`nt/floppy/CYCLE.TXT`
+
+```text
+PASS cancel on issuing thread exit
+PASS STOP with another thread's read pending
+PASS read after restart
+PASS close from another thread
+AVSTEST: PASS 8 of 8 frames
+```
+
+`unplug/floppy/UNPLUG.TXT`
+
+```text
+PASS pending read cancelled on removal: status c0000120 bytes 0
+AVSTEST: PASS unplug
+```
+
+`unplug/floppy/STATUS.TXT`
+
+```text
+PASS
+```
+
+`unplug/session.log` recorded the read pending in ACQUIRE and QMP
+accepting `device_del` for the camera. The host log recorded USB device 1
+departing, the capture link `\DosDevices\WDMIF1` being disabled, and
+surprise and final removal of node 0. `result.json` recorded no bridge
+frame-time observations or v4 isochronous refusals.
+
+The single NT 3.51 QEMU emulator reading `avs-55-nt351-3` exited 3.
+`nt/floppy/CAPTURE.TXT` records eight 38400-byte frames and
+`payload changed between 7 consecutive frame pairs`. Its last line
+is `closing capture pin`. The guest stopped during pin close in the
+object-bag free path, before the capture verdict or CYCLE. The separate
+removal leg passed, cancelling the pending read with status `c0000120`
+and zero bytes. Commit `9fce1ee` fixes the host's `PFNKSFREE` calling
+convention. The previous `NTAPI` declaration expected `__stdcall`.
+The host now calls the minidriver's free callback as `__cdecl`.
 
 ## Evidence in each run folder
 
