@@ -9,6 +9,7 @@
 #include <usbioctl.h>
 #include "kern.h"
 #include <assert.h>
+#include <stdarg.h>
 #include <stdio.h>
 
 #define ISO_ERROR ((USBD_STATUS)0xc0030000)
@@ -31,6 +32,7 @@ static BOOLEAN holdProviderCall, providerInCall;
 static const UC_FUNCTION_CLIENT *functionClient;
 static WH_NODE node, functionNodes[2], compositeNodes[4], compositeParent;
 static unsigned compositeCount, compositeRetired;
+static char compositeHeader[160];
 static WCHAR hardwareIds[] = L"USB\\VID_1234&PID_5678\0";
 static WH_DRIVER driver = {.HardwareIds = hardwareIds, .Service = L"usb", .CanAdd = TRUE};
 WH_DRIVER *WhDrivers = &driver;
@@ -81,7 +83,15 @@ BOOLEAN WhDriverIsFunction(WH_DRIVER *d, PCWSTR id)
     return !filterOnly;
 }
 
-void WhLog(const char *format, ...) { (void)format; }
+void WhLog(const char *format, ...)
+{
+    static const char prefix[] = "host: composite USB UVC ";
+    va_list args;
+    if (strncmp(format, prefix, sizeof(prefix) - 1)) return;
+    va_start(args, format);
+    vsnprintf(compositeHeader, sizeof(compositeHeader), format, args);
+    va_end(args);
+}
 void WhPnpLock(void) { assert(!pnpLocked && !K_SpinLocksHeld()); pnpLocked = TRUE; }
 void WhPnpUnlock(void) { assert(pnpLocked); pnpLocked = FALSE; }
 void WhPnpRun(void) { assert(pnpLocked); ++pnpRuns; }
@@ -1940,11 +1950,37 @@ static void compositePaths(void)
     urb.UrbIsochronousTransfer.Hdr.Length = sizeof(urb.UrbIsochronousTransfer);
     urb.UrbHeader.Function = URB_FUNCTION_ISOCH_TRANSFER;
     urb.UrbIsochronousTransfer.PipeHandle = &physicalPipe;
+    urb.UrbIsochronousTransfer.TransferFlags = USBD_TRANSFER_DIRECTION_IN;
     pending = compositeSubmit(video->Self, &urb, STATUS_PENDING);
     assert(pending == lowerTransfer);
     K_CancelIrp(pending);
     expect(pending, STATUS_CANCELLED);
     assert(!lowerTransfer);
+
+    {
+        /* The controller reports actual bytes separately from packet offsets. */
+        UCHAR payload[128] = {0};
+        struct _URB_ISOCH_TRANSFER *iso = &urb.UrbIsochronousTransfer;
+        iso->TransferBufferLength = sizeof(payload);
+        iso->TransferBuffer = payload;
+        iso->NumberOfPackets = 1;
+        iso->IsoPacket[0].Offset = 64;
+        pending = compositeSubmit(video->Self, &urb, STATUS_PENDING);
+        assert(pending == lowerTransfer);
+        lowerTransfer = NULL;
+        assert(IoSetCancelRoutine(pending, NULL) == cancelCompositeTransfer);
+        pending->PendingReturned = TRUE;
+        pending->IoStatus.Status = STATUS_SUCCESS;
+        iso->Hdr.Status = USBD_STATUS_SUCCESS;
+        iso->TransferBufferLength = iso->IsoPacket[0].Length = 3;
+        iso->IsoPacket[0].Status = USBD_STATUS_SUCCESS;
+        payload[64] = 2;
+        payload[65] = 0x83;
+        IoCompleteRequest(pending, IO_NO_INCREMENT);
+        assert(pending->Stack[1].Control & 1);
+        assert(strstr(compositeHeader, "headers 1 EOF 1 ERR 0 first length 2 flags 83"));
+        expect(pending, STATUS_SUCCESS);
+    }
 
     memset(&urb, 0, sizeof(urb));
     urb.UrbGetCurrentFrameNumber.Hdr.Length = sizeof(urb.UrbGetCurrentFrameNumber);

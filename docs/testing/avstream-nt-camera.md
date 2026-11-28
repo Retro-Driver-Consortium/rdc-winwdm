@@ -373,6 +373,55 @@ nonempty frames within the allocator extent. Both require changing payload
 checksums, a successful close, and the same mode and interface across the
 three stages. CYCLE also checks a frame after restarting.
 
+### NT 4.0 streaming timeout
+
+The single emulator run `avs-brio-nt40-3` used rdc-winwdm `b1802039`
+and the same rdcuehci image as the [X4 capture](hosted-nt-real-usb-audio.md).
+QMP attached the real Brio 100 to ICH9 EHCI port 1 at 480 Mb/s, with
+`usb-host` using `isobufs=16` and the default `isobsize=32`. The host
+bound the Brio video function to USBVIDEO and enabled `WDMIF10`.
+`CAPTURE.TXT` listed 76 ranges, 38 each for YUY2 and MJPEG. Its last
+lines show the negotiated format and the pending read.
+
+```text
+video 160 x 120 bits 16 compression 32595559 sample 38400 image 38400
+selected pin 0 format 2
+allocator framing items 1 extent 38400 queue 2
+setting state 1
+queueing 2 capture reads in ACQUIRE
+setting state 2
+setting state 3
+waiting for first capture read
+```
+
+The capture batch timed out with zero frames. `debugcon.log` records both
+queued AVStream reads and a successful completion of the RUN property IRP.
+Its last rdcuehci line is `usbdi: device 0: irp 804435a8 ioctl 220013`,
+`IOCTL_INTERNAL_USB_GET_PORT_STATUS` in the Windows 2000 DDK's `usbioctl.h`.
+The run did not record the selected streaming alternate, the corresponding
+endpoint interval and packet size, isochronous URB submits or completions,
+EHCI periodic descriptors, or UVC headers. The 48 lines in `qemu.log` all
+report `libusb_kernel_driver_active: -12 [NOT_SUPPORTED]`. The X4 reported
+the same diagnostic and moved data, with 86.42 percent of its captured
+virtual isochronous IN completions empty. The cause of the Brio timeout
+remains open.
+
+The `-4` retests keep 160 x 120 YUY2 as the first choice and increase
+QEMU's `isobsize` from 32 to 128 at the same `isobufs=16`. This gives
+each host transfer four times as many packet slots to test whether
+deeper buffering helps during gaps in Windows libusb event polling.
+The trace build records the UVC isochronous endpoint descriptors, the
+interface/alternate request and result, and the opened pipes. It samples
+the first 32 isochronous IN URBs and one in every 512 thereafter, logging
+packet counts, lengths, statuses, and candidate UVC header and EOF counts
+before the URB completes to USBVIDEO. The host fixture checks that this
+trace can read an EOF at a nonzero packet offset even when the controller
+reports only the actual bytes transferred, and that a pending completion
+continues up the same IRP. QEMU's `usb-trace.log` records SET_INTERFACE,
+periodic iTD endpoint, maximum packet and multiplier fields, and virtual
+USB completion statuses and lengths. Compare these with the guest trace to
+locate the first missing step and measure whether the larger buffer helps.
+
 ## Evidence in each run folder
 
 - `result.json` gives the selected simulator profile, package hashes,

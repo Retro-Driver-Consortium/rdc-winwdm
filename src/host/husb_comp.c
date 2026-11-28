@@ -37,6 +37,10 @@ struct WH_USB_COMPOSITE_FUNCTION {
     volatile LONG Online;
     UCHAR FirstInterface, InterfaceCount;
     BOOLEAN Selected;
+#ifdef WK_AVSTREAM_TRACE
+    BOOLEAN TraceVideo;
+    volatile LONG IsoRequests;
+#endif
     WORK_QUEUE_ITEM RetireWork;
 };
 
@@ -217,6 +221,21 @@ static NTSTATUS createFunction(WH_NODE *parent, const UC_DEVINFO *dev, const UC_
     f->View = view;
     f->FirstInterface = id->FirstInterface;
     f->InterfaceCount = id->InterfaceCount;
+#ifdef WK_AVSTREAM_TRACE
+    f->TraceVideo = id->Class == 0x0e;   /* USB video class */
+    if (f->TraceVideo) {
+        PUCHAR d = (PUCHAR)view + view->bLength, end = (PUCHAR)view + view->wTotalLength;
+        UCHAR number = 0, alt = 0;
+        for (; d < end; d += d[0]) {
+            if (d[1] == USB_INTERFACE_DESCRIPTOR_TYPE) { number = d[2]; alt = d[3]; }
+            if (d[1] == USB_ENDPOINT_DESCRIPTOR_TYPE && d[0] >= 7 && (d[3] & 3) == 1) {
+                USHORT maxPacket = (USHORT)(d[4] | (d[5] << 8));
+                WhLog("host: composite USB iso descriptor interface %u alt %u ep %02x interval %u wMaxPacketSize %04x\n",
+                      number, alt, d[2], d[6], maxPacket);
+            }
+        }
+    }
+#endif
     KeInitializeMutex(&f->Select, 0);
     ObReferenceObjectByPointer(f->Target, 0, NULL, KernelMode);
     device->StackSize = (CCHAR)(f->Target->StackSize + 1);
@@ -310,6 +329,21 @@ static BOOLEAN validInterface(const WH_USB_COMPOSITE_FUNCTION *f, PUSBD_INTERFAC
     return FALSE;
 }
 
+#ifdef WK_AVSTREAM_TRACE
+static void traceAlternate(PUSBD_INTERFACE_INFORMATION info, USHORT length, NTSTATUS status, USBD_STATUS usbd)
+{
+    ULONG i, capacity = (length - INTERFACE_HEADER) / sizeof(USBD_PIPE_INFORMATION);
+    WhLog("host: composite USB lower select interface %u alt %u status %08x USBD %08x\n",
+          info->InterfaceNumber, info->AlternateSetting, status, usbd);
+    if (!NT_SUCCESS(status)) return;
+    for (i = 0; i < info->NumberOfPipes && i < capacity; ++i) {
+        PUSBD_PIPE_INFORMATION p = &info->Pipes[i];
+        WhLog("host: composite USB pipe %p ep %02x type %u interval %u maximum %u\n",
+              p->PipeHandle, p->EndpointAddress, p->PipeType, p->Interval, p->MaximumPacketSize);
+    }
+}
+#endif
+
 static NTSTATUS selectInterface(WH_USB_COMPOSITE_FUNCTION *f, PUSBD_INTERFACE_INFORMATION info, PURB lower)
 {
     NTSTATUS status;
@@ -319,6 +353,9 @@ static NTSTATUS selectInterface(WH_USB_COMPOSITE_FUNCTION *f, PUSBD_INTERFACE_IN
     lower->UrbSelectInterface.ConfigurationHandle = f->Configuration;
     WhCopy(&lower->UrbSelectInterface.Interface, info, info->Length);
     status = submitUrb(f->Target, lower);
+#ifdef WK_AVSTREAM_TRACE
+    if (f->TraceVideo) traceAlternate(&lower->UrbSelectInterface.Interface, info->Length, status, lower->UrbHeader.Status);
+#endif
     if (NT_SUCCESS(status)) WhCopy(info, &lower->UrbSelectInterface.Interface, info->Length);
     return status;
 }
@@ -374,10 +411,20 @@ static NTSTATUS select(WH_USB_COMPOSITE_FUNCTION *f, PURB urb)
     else if (urb->UrbHeader.Length >= SELECT_HEADER &&
         urb->UrbSelectInterface.ConfigurationHandle == (USBD_CONFIGURATION_HANDLE)f && f->Selected &&
         validInterface(f, &urb->UrbSelectInterface.Interface, urb->UrbHeader.Length - SELECT_HEADER)) {
+#ifdef WK_AVSTREAM_TRACE
+        USHORT length = urb->UrbSelectInterface.Interface.Length;
+#endif
         urb->UrbSelectInterface.ConfigurationHandle = f->Configuration;
         status = submitUrb(f->Target, urb);
         urb->UrbSelectInterface.ConfigurationHandle = (USBD_CONFIGURATION_HANDLE)f;
+#ifdef WK_AVSTREAM_TRACE
+        if (f->TraceVideo) traceAlternate(&urb->UrbSelectInterface.Interface, length, status, urb->UrbHeader.Status);
+#endif
     }
+#ifdef WK_AVSTREAM_TRACE
+    if (f->TraceVideo)
+        WhLog("host: composite USB select function %04x status %08x\n", urb->UrbHeader.Function, status);
+#endif
     KeReleaseMutex(&f->Select, FALSE);
     return status;
 }
@@ -416,6 +463,14 @@ static VOID NTAPI selectWorker(PVOID context)
 static NTSTATUS dispatchSelect(WH_PDO *pdo, PIRP irp, PURB urb)
 {
     WH_USB_SELECT_WORK *w;
+#ifdef WK_AVSTREAM_TRACE
+    if (pdo->UsbFunction->TraceVideo && urb->UrbHeader.Function == URB_FUNCTION_SELECT_INTERFACE &&
+        urb->UrbHeader.Length >= SELECT_HEADER + INTERFACE_HEADER) {
+        PUSBD_INTERFACE_INFORMATION info = &urb->UrbSelectInterface.Interface;
+        WhLog("host: composite USB requested interface %u alt %u length %u IRQL %u\n",
+              info->InterfaceNumber, info->AlternateSetting, info->Length, KeGetCurrentIrql());
+    }
+#endif
     if (irp->Cancel) return completeUrb(irp, urb, STATUS_CANCELLED);
     if (KeGetCurrentIrql() == PASSIVE_LEVEL) return completeUrb(irp, urb, select(pdo->UsbFunction, urb));
     w = WhAlloc(NonPagedPool, sizeof(*w));
@@ -472,6 +527,82 @@ static BOOLEAN allowedControl(WH_USB_COMPOSITE_FUNCTION *f, PURB urb)
     }
 }
 
+#ifdef WK_AVSTREAM_TRACE
+/* USB Video Class specification, section 2.4.3.3: the payload header's
+ * first two bytes are bHeaderLength and bmHeaderInfo (FID, EOF, ERR). */
+static NTSTATUS NTAPI traceIsoDone(PDEVICE_OBJECT device, PIRP irp, PVOID context)
+{
+    PURB urb = IoGetCurrentIrpStackLocation(irp)->Parameters.Others.Argument1;
+    struct _URB_ISOCH_TRANSFER *t = &urb->UrbIsochronousTransfer;
+    ULONG limit = (t->Hdr.Length - FIELD_OFFSET(struct _URB_ISOCH_TRANSFER, IsoPacket)) /
+                  sizeof(USBD_ISO_PACKET_DESCRIPTOR);
+    ULONG i, ok = 0, empty = 0, bytes = 0, max = 0, headers = 0, eof = 0, err = 0;
+    ULONG firstError = 0, sampleLength = 0, sampleFlags = 0;
+    ULONG extent = (ULONG)(ULONG_PTR)context;
+    PUCHAR data = t->TransferBuffer;
+    PMDL mdl = t->TransferBufferMDL;
+    (void)device;
+    if (mdl) {
+        data = NULL;
+        if (extent > MmGetMdlByteCount(mdl)) extent = MmGetMdlByteCount(mdl);
+        /* The controller has already accessed the buffer. Inspect any
+         * existing system mapping without creating one at completion. */
+        if (mdl->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL))
+            data = MmGetSystemAddressForMdl(mdl);
+    }
+    for (i = 0; i < limit && i < t->NumberOfPackets; ++i) {
+        USBD_ISO_PACKET_DESCRIPTOR *p = &t->IsoPacket[i];
+        PUCHAR header;
+        if (p->Status != USBD_STATUS_SUCCESS) {
+            if (!firstError) firstError = p->Status;
+            continue;
+        }
+        ++ok;
+        if (!p->Length) ++empty;
+        bytes += p->Length;
+        if (p->Length > max) max = p->Length;
+        if (!data || p->Length < 2 || p->Offset >= extent || p->Length > extent - p->Offset) continue;
+        header = data + p->Offset;
+        if (header[0] < 2 || header[0] > p->Length) continue;
+        if (!headers) { sampleLength = header[0]; sampleFlags = header[1]; }
+        ++headers;
+        if (header[1] & 0x02) ++eof;
+        if (header[1] & 0x40) ++err;
+    }
+    WhLog("host: composite USB iso IN done IRP %p status %08x USBD %08x start %u packets %u ok %u empty %u bytes %u max %u errors %u first %08x\n",
+          irp, irp->IoStatus.Status, t->Hdr.Status, t->StartFrame, t->NumberOfPackets, ok, empty, bytes, max,
+          t->ErrorCount, firstError);
+    if (headers)
+        WhLog("host: composite USB UVC IRP %p headers %u EOF %u ERR %u first length %u flags %02x\n",
+              irp, headers, eof, err, sampleLength, sampleFlags);
+    if (irp->PendingReturned) IoMarkIrpPending(irp);
+    return STATUS_SUCCESS;
+}
+
+static void traceForward(WH_USB_COMPOSITE_FUNCTION *f, PIRP irp, PURB urb)
+{
+    if (!f->TraceVideo || !urb) return;
+    if (urb->UrbHeader.Function == URB_FUNCTION_ISOCH_TRANSFER) {
+        struct _URB_ISOCH_TRANSFER *t = &urb->UrbIsochronousTransfer;
+        ULONG seq;
+        if (t->Hdr.Length < FIELD_OFFSET(struct _URB_ISOCH_TRANSFER, IsoPacket) ||
+            !(t->TransferFlags & USBD_TRANSFER_DIRECTION_IN)) return;
+        /* Bound debug-port output during sustained capture. */
+        seq = (ULONG)WK_FETCH_ADD(&f->IsoRequests, 1);
+        if (seq >= 32 && (seq & 511)) return;
+        WhLog("host: composite USB iso IN forward %u IRP %p pipe %p flags %08x start %u packets %u bytes %u\n",
+              seq, irp, t->PipeHandle, t->TransferFlags, t->StartFrame, t->NumberOfPackets, t->TransferBufferLength);
+        /* The controller may replace TransferBufferLength with actual bytes.
+         * Keep the submitted extent for checking packet offsets at completion. */
+        IoSetCompletionRoutine(irp, traceIsoDone, (PVOID)(ULONG_PTR)t->TransferBufferLength, TRUE, TRUE, TRUE);
+    } else if (urb->UrbHeader.Function == URB_FUNCTION_CLASS_INTERFACE) {
+        struct _URB_CONTROL_VENDOR_OR_CLASS_REQUEST *r = &urb->UrbControlVendorClassRequest;
+        WhLog("host: composite USB class interface IRP %p request %02x value %04x index %04x bytes %u\n",
+              irp, r->Request, r->Value, r->Index, r->TransferBufferLength);
+    }
+}
+#endif
+
 NTSTATUS WhUsbCompositeDispatch(WH_PDO *pdo, PIRP irp)
 {
     WH_USB_COMPOSITE_FUNCTION *f = pdo->UsbFunction;
@@ -523,6 +654,9 @@ NTSTATUS WhUsbCompositeDispatch(WH_PDO *pdo, PIRP irp)
     }
     /* The controller completes and cancels the original transfer IRP. */
     IoCopyCurrentIrpStackLocationToNext(irp);
+#ifdef WK_AVSTREAM_TRACE
+    traceForward(f, irp, urb);
+#endif
     return IoCallDriver(f->Target, irp);
 
 complete:
