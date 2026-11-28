@@ -337,12 +337,16 @@ WH_U32 WhPubStatus(WH_U32 reason);
  * <function> in decimal; returns the characters written (12 at most). */
 WH_U32 WhPubKeyName(WH_U32 bus, WH_U32 device, WH_U32 function, WH_WCHAR *out, WH_U32 capacity);
 
+/* A grant's root and target are packed BDFs. The live identity, header
+ * and bus-number registers must still describe the granted bridge. */
+int WhTunnelRange(WH_U32 root, WH_U32 identity, WH_U32 live, WH_U32 header, WH_U32 numbers);
+int WhTunnelContains(WH_U32 root, WH_U32 numbers, WH_U32 target);
+/* The largest naturally aligned PCI width within the remaining bytes. */
+WH_U32 WhPciAccessWidth(WH_U32 offset, WH_U32 remaining);
+
 /* W2 (section 3.6): whether bus lies inside the range of one of the bridges
  * the walk found (each packed bus << 8 | device << 3 | function), read now
  * through read at offset 18h. */
-int WhTunnelRange(WH_U32 root, WH_U32 identity, WH_U32 live, WH_U32 header, WH_U32 numbers);
-int WhTunnelContains(WH_U32 root, WH_U32 numbers, WH_U32 target);
-WH_U32 WhPciAccessWidth(WH_U32 offset, WH_U32 remaining);
 int WhPubBusForwarded(const WH_U32 *bridges, WH_U32 count, WH_PCI_READ read, void *context, WH_U32 bus);
 
 /* How a configuration access to a bus is made (section 3.6): by the HAL, by
