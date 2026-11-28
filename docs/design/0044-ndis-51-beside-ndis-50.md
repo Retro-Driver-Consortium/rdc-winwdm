@@ -215,9 +215,11 @@ a guest reading.
   9x 5.0 registration reaches native OpenAdapter, which returns
   C0010006h for the wide name. The two native exports use the name
   buffer as a NUL-terminated byte string (testing record, section 22).
-  After that refusal the fixture converts the ASCII name to a counted
-  byte string for one retry, keeping the descriptor and buffer through
-  pending completion. Other open failures propagate unchanged.
+  After that refusal the fixture extracts the four-digit adapter
+  instance from the wide `\Device\NNNN` name and retries with the
+  counted byte name `NNNN` used by native NDIS. It keeps the descriptor
+  and buffer through pending completion. Other open failures propagate
+  unchanged.
   The Me target header's identity is in [the reference catalog](../references/README.md#ndis-roadmap-tasks-62-to-69).
 - `NdisGetPoolFromPacket` is available through the Windows 2000
   stub. The shared and routed 98 SE and Me paths both refuse it.

@@ -42,23 +42,29 @@ static NDIS_STATUS registerProbeProtocol(NDIS_HANDLE *protocol,
     return status;
 }
 
-/* The 98 SE and Me protocol open paths compare the name as bytes.
- * The fixture's native miniport name is supplied in UTF-16. */
+/* The 9x miniport handle holds a wide device path. Native
+ * NdisOpenAdapter instead takes the bare Net instance as bytes. */
 static BOOLEAN probeAnsiBinding(NDIS_STATUS status, unsigned version, const NDIS_STRING *wide,
                                 ANSI_STRING *ansi, char *storage, unsigned capacity)
 {
-    unsigned i, n = wide->Length / sizeof(WCHAR);
+    static const char prefix[] = "\\DEVICE\\";
+    unsigned i, path = sizeof(prefix) - 1;
     if (status != NDIS_STATUS_ADAPTER_NOT_FOUND || version != 5 ||
-        wide->Length % sizeof(WCHAR) || !n || n >= capacity) return FALSE;
-    for (i = 0; i < n; ++i) {
+        wide->Length != (path + 4) * sizeof(WCHAR) || capacity < 5) return FALSE;
+    for (i = 0; i < path; ++i) {
         WCHAR c = wide->Buffer[i];
-        if (!c || c > 127) return FALSE;
+        if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+        if (c != (WCHAR)prefix[i]) return FALSE;
+    }
+    for (i = 0; i < 4; ++i) {
+        WCHAR c = wide->Buffer[path + i];
+        if (c < '0' || c > '9') return FALSE;
         storage[i] = (char)c;
     }
-    storage[n] = 0;
+    storage[4] = 0;
     ansi->Buffer = storage;
-    ansi->Length = (USHORT)n;
-    ansi->MaximumLength = (USHORT)(n + 1);
+    ansi->Length = 4;
+    ansi->MaximumLength = 5;
     return TRUE;
 }
 

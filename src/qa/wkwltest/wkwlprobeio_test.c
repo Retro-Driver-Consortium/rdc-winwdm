@@ -84,15 +84,15 @@ static void registration(void)
 
 static void bindingName(void)
 {
-    WCHAR text[] = {'\\','D','e','v','i','c','e','\\','N','e','t',0};
+    WCHAR text[] = {'\\','D','e','v','i','c','e','\\','0','0','1','7',0};
     NDIS_STRING wide = {sizeof(text) - sizeof(*text), sizeof(text), text};
     ANSI_STRING ansi = {0};
-    char storage[sizeof(text) / sizeof(*text)];
+    char storage[5];
 
     memset(storage, 1, sizeof(storage));
 
     CHECK(probeAnsiBinding(NDIS_STATUS_ADAPTER_NOT_FOUND, 5, &wide, &ansi, storage, sizeof(storage)));
-    CHECK(!memcmp(storage, "\\Device\\Net", sizeof(storage)) && ansi.Buffer == storage &&
+    CHECK(!memcmp(storage, "0017", sizeof(storage)) && ansi.Buffer == storage &&
           ansi.Length == sizeof(storage) - 1 && ansi.MaximumLength == sizeof(storage));
     CHECK(!probeAnsiBinding(NDIS_STATUS_FAILURE, 5, &wide, &ansi, storage, sizeof(storage)));
     CHECK(!probeAnsiBinding(NDIS_STATUS_ADAPTER_NOT_FOUND, 3, &wide, &ansi, storage, sizeof(storage)));
@@ -100,9 +100,12 @@ static void bindingName(void)
     --wide.Length;
     CHECK(!probeAnsiBinding(NDIS_STATUS_ADAPTER_NOT_FOUND, 5, &wide, &ansi, storage, sizeof(storage)));
     ++wide.Length;
-    text[8] = 0x014e;
+    text[8] = 0x0130;
     CHECK(!probeAnsiBinding(NDIS_STATUS_ADAPTER_NOT_FOUND, 5, &wide, &ansi, storage, sizeof(storage)));
     text[8] = 0;
+    CHECK(!probeAnsiBinding(NDIS_STATUS_ADAPTER_NOT_FOUND, 5, &wide, &ansi, storage, sizeof(storage)));
+    text[8] = '0';
+    text[1] = 'N';
     CHECK(!probeAnsiBinding(NDIS_STATUS_ADAPTER_NOT_FOUND, 5, &wide, &ansi, storage, sizeof(storage)));
 }
 

@@ -20,7 +20,7 @@ static struct {
     NDIS_STRING BindingName;
     ANSI_STRING AnsiBindingName;
     WCHAR BindingNameStorage[260];
-    char AnsiBindingNameStorage[260];
+    char AnsiBindingNameStorage[5];
     NDIS_MEDIUM Medium;
     UINT Selected;
     NDIS_STATUS OpenError;

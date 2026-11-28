@@ -851,7 +851,18 @@ passes its buffer to 71B0h. That lookup calls 0400h, which scans one
 byte at a time up to NUL. Me's corresponding offsets are DF30h,
 D790h, 7120h and 03F0h. Each is a single static reading. The native
 open path therefore needs a byte buffer even though the miniport's
-name in the fixture is wide. The fixture retries an adapter-name
-refusal using the same name in ASCII, with a bounded buffer and a
-terminator. The host cases reject an unrelated error, a truncated
-buffer and a name that cannot be represented as ASCII.
+name in the fixture is wide.
+
+The u4 jobs also refused the complete byte path. In single
+read-only guest memory captures during the routed phase of
+`wkn51-98se-on-u4` and `wkn51-me-off-u4`, locate the native name
+lookup by matching its object bytes with the relocated operand
+masked. The absolute operand at offset 0Eh of the lookup names
+the head pointer. Follow the next pointer at offset 04h of each
+entry. The string record at offset 10h is the one passed to the
+lookup's comparison. Both lists contained the ASCII Net instance
+names 0001 and 0000. The adoption record identified 0001 as the
+test adapter. The fixture now accepts a wide `\Device\NNNN`
+name and retries with the four-digit byte name `NNNN`. Host
+cases check the prefix, digits, bound, terminator and refusal
+status.
