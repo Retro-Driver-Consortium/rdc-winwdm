@@ -90,17 +90,21 @@ VOID KeInitializeEvent(PRKEVENT event, EVENT_TYPE type, BOOLEAN state)
 }
 /* The poll fixture keeps native state outside the DDK header. */
 static PRKEVENT polledEvent;
+static EVENT_TYPE polledKind;
 static BOOLEAN polledSignaled;
 static int pollCalls, restoreCalls;
 
 LONG KeSetEvent(PRKEVENT event, KPRIORITY increment, BOOLEAN wait)
 {
     if (event == polledEvent) {
+        LONG previous = polledSignaled;
+
         CHECK(increment == IO_NO_INCREMENT && wait == FALSE);
-        CHECK(pollCalls == 1 && restoreCalls == 0 && !polledSignaled);
+        CHECK(pollCalls == 1 && restoreCalls == 0);
+        CHECK(polledSignaled == (polledKind == NotificationEvent));
         polledSignaled = TRUE;
         ++restoreCalls;
-        return 0;
+        return previous;
     }
     event->Header.SignalState = 1;
     return 0;
@@ -115,7 +119,7 @@ NTSTATUS KeWaitForSingleObject(PVOID object, KWAIT_REASON reason, KPROCESSOR_MOD
         ++pollCalls;
         if (!polledSignaled)
             return STATUS_TIMEOUT;
-        if (polledEvent->Header.Type == SynchronizationEvent)
+        if (polledKind == SynchronizationEvent)
             polledSignaled = FALSE;
     }
     return STATUS_SUCCESS;
@@ -1122,15 +1126,16 @@ static void nativeEventState(void)
     unsigned i, state;
 
     polledEvent = &event;
+    event.Header.Type = 2;  /* NTKERN reports the same byte for both kinds. */
     for (i = 0; i < sizeof(kinds) / sizeof(kinds[0]); ++i) {
-        event.Header.Type = (UCHAR)kinds[i];
+        polledKind = kinds[i];
         for (state = 0; state <= 1; ++state) {
             polledSignaled = (BOOLEAN)state;
             pollCalls = restoreCalls = 0;
-            CHECK((readState(&event) != 0) == (state != 0));
+            CHECK(readState(&event) == (LONG)state);
             CHECK(polledSignaled == state);
             CHECK(pollCalls == 1);
-            CHECK(restoreCalls == (state && kinds[i] == SynchronizationEvent));
+            CHECK(restoreCalls == (int)state);
         }
     }
     polledEvent = NULL;

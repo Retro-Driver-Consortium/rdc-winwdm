@@ -38,6 +38,7 @@ static BOOLEAN eventState(BOOLEAN atDispatch)
     KEVENT notification, synchronization;
     LARGE_INTEGER zero;
     KIRQL old = PASSIVE_LEVEL, level;
+    UCHAR notificationType, synchronizationType;
     LONG initial, signaled, reset, beforeSet, beforeReset;
     NTSTATUS initialWait, signaledWait, resetWait, consumedWait;
     LONG syncFirst, syncSecond, syncConsumed;
@@ -45,6 +46,8 @@ static BOOLEAN eventState(BOOLEAN atDispatch)
     zero.QuadPart = 0;
     KeInitializeEvent(&notification, NotificationEvent, FALSE);
     KeInitializeEvent(&synchronization, SynchronizationEvent, TRUE);
+    notificationType = notification.Header.Type;
+    synchronizationType = synchronization.Header.Type;
     value("event-state-requested-irql", atDispatch ? DISPATCH_LEVEL : PASSIVE_LEVEL);
     if (atDispatch)
         KeRaiseIrql(DISPATCH_LEVEL, &old);
@@ -67,8 +70,8 @@ static BOOLEAN eventState(BOOLEAN atDispatch)
     if (atDispatch)
         KeLowerIrql(old);
     value("event-state-irql", level);
-    value("notification-type", notification.Header.Type);
-    value("synchronization-type", synchronization.Header.Type);
+    value("notification-type", notificationType);
+    value("synchronization-type", synchronizationType);
     value("initial", initial);
     value("before-set", beforeSet);
     value("signaled", signaled);
@@ -82,8 +85,6 @@ static BOOLEAN eventState(BOOLEAN atDispatch)
     value("sync-native-wait", consumedWait);
     value("sync-consumed", syncConsumed);
     return level == (atDispatch ? DISPATCH_LEVEL : PASSIVE_LEVEL) &&
-        notification.Header.Type == NotificationEvent &&
-        synchronization.Header.Type == SynchronizationEvent &&
         initial == 0 && beforeSet == 0 && signaled == 1 &&
         beforeReset == 1 && reset == 0 && initialWait == STATUS_TIMEOUT &&
         signaledWait == STATUS_SUCCESS && resetWait == STATUS_TIMEOUT &&
@@ -265,9 +266,9 @@ static BOOLEAN probe(PVOID target, LOOKUP lookup)
         return FALSE;
     }
 
+    value("named-type", event->Header.Type);
     signaled = readState(event);
     initial = KeResetEvent(event);
-    value("named-type", event->Header.Type);
     value("named-read-signaled", signaled);
     value("initial-signaled", initial);
     reopened = create(&name, &second);
@@ -293,8 +294,8 @@ static BOOLEAN probe(PVOID target, LOOKUP lookup)
             value("wait-after-reopen", resetWait);
             value("wait-after-set", firstWait);
             value("wait-again", secondWait);
-            ok = reopened->Header.Type == EVENT_TYPE_NATIVE && signaled == 1 &&
-                initial == 1 && reset == 0 && set == 1 && resetWait == STATUS_TIMEOUT &&
+            ok = signaled == 1 && initial == 1 && reset == 0 && set == 1 &&
+                resetWait == STATUS_TIMEOUT &&
                 firstWait == STATUS_SUCCESS && secondWait == SECOND_WAIT;
         }
     }

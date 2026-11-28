@@ -474,8 +474,7 @@ static VOID NTAPI W120_KeFlushWriteBuffer(void)
 #endif
 }
 
-/* Record 0041, section 4.2: the zero timeout permits DISPATCH_LEVEL.
- * Only the event kind comes from the DDK's dispatcher header. */
+/* Record 0041, section 4.2: the zero timeout permits DISPATCH_LEVEL. */
 static LONG NTAPI W120_KeReadStateEvent(PRKEVENT event)
 {
     LARGE_INTEGER zero;
@@ -483,9 +482,9 @@ static LONG NTAPI W120_KeReadStateEvent(PRKEVENT event)
     zero.QuadPart = 0;
     if (KeWaitForSingleObject(event, Executive, KernelMode, FALSE, &zero) != STATUS_SUCCESS)
         return 0;
-    /* A synchronization wait consumed the signal. Restore it promptly. */
-    if (event->Header.Type == SynchronizationEvent)
-        KeSetEvent(event, IO_NO_INCREMENT, FALSE);
+    /* Restore a consumed synchronization signal. An already signaled
+     * notification event stays signaled. */
+    KeSetEvent(event, IO_NO_INCREMENT, FALSE);
     return 1;
 }
 
