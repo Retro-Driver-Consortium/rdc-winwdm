@@ -411,6 +411,35 @@ static WK_IMAGE *refuse(WK_IMAGE *image, NTSTATUS status)
     return image;
 }
 
+/* The devnode's software key, relative to HKEY_LOCAL_MACHINE. CONFIGMG gives
+ * none to a root-enumerated devnode on Windows 95 retail (OSR2 does), but the
+ * devnode's Driver value, when set, names it under the setup classes, as
+ * Windows 98's NTKERN reads it (record 0051). */
+static BOOLEAN softwareKey(WK_NODE *node, char *key, ULONG size)
+{
+    char driver[100];
+    unsigned long bytes = sizeof(driver);
+    ULONG i;
+    if (!node->Devnode) return FALSE;
+    if (WkTree->GetDevNodeKey(node->Devnode, NULL, key, size, WK_CM_REGISTRY_SOFTWARE) == WK_CR_SUCCESS) {
+        key[size - 1] = 0;
+        return TRUE;
+    }
+    if (WkTree->ReadRegistryValue(node->Devnode, NULL, "Driver", WK_REG_SZ, driver, &bytes,
+            WK_CM_REGISTRY_HARDWARE) != WK_CR_SUCCESS)
+        return FALSE;
+    driver[sizeof(driver) - 1] = 0;
+    if (!driver[0]) return FALSE;
+    for (i = 0; driver[i]; ++i)
+        if ((unsigned char)driver[i] < ' ' || driver[i] == '/' || driver[i] == ':' ||
+                (driver[i] == '.' && driver[i + 1] == '.') || (!i && driver[i] == '\\'))
+            return FALSE;
+    key[0] = 0;
+    append(key, size, "System\\CurrentControlSet\\Services\\Class\\");
+    append(key, size, driver);
+    return TRUE;
+}
+
 static WK_IMAGE *loadImage(WK_NODE *node, const char *fileName)
 {
     static const char *folders[] = { "SYSTEM32\\DRIVERS\\", "SYSTEM\\" };
@@ -526,7 +555,7 @@ static WK_IMAGE *loadImage(WK_NODE *node, const char *fileName)
         char full[240];
         full[0] = 0;
         key[0] = 0;
-        if (WkTree->GetDevNodeKey(node->Devnode, NULL, key, sizeof(key), WK_CM_REGISTRY_SOFTWARE) == WK_CR_SUCCESS)
+        if (softwareKey(node, key, sizeof(key)))
             append(full, sizeof(full), key);
         else
             append(full, sizeof(full), "System\\CurrentControlSet\\Services\\WinWdm");
@@ -858,9 +887,8 @@ static BOOLEAN openClassKey(WK_NODE *node, WK_HKEY *key, BOOLEAN *opened)
 {
     char path[260], *last = NULL, *p;
     LONG error;
-    WK_CONFIGRET result = WkTree->GetDevNodeKey(node->Devnode, NULL, path, sizeof(path), WK_CM_REGISTRY_SOFTWARE);
     *opened = FALSE;
-    if (result != WK_CR_SUCCESS) return TRUE;
+    if (!softwareKey(node, path, sizeof(path))) return TRUE;
     path[sizeof(path) - 1] = 0;
     for (p = path; *p; ++p) if (*p == '\\') last = p;
     if (!last || !last[1]) return TRUE;
@@ -2556,8 +2584,9 @@ static NTSTATUS NTAPI ioOpenDeviceRegistryKey(PDEVICE_OBJECT pdo, ULONG type, AC
     (void)access;
     *handle = NULL;
     if (!node || !node->Devnode) return STATUS_INVALID_DEVICE_REQUEST;
-    if (WkTree->GetDevNodeKey(node->Devnode, NULL, key, sizeof(key),
-            (type & PLUGPLAY_REGKEY_DRIVER) ? WK_CM_REGISTRY_SOFTWARE : WK_CM_REGISTRY_HARDWARE) != WK_CR_SUCCESS)
+    if (type & PLUGPLAY_REGKEY_DRIVER) {
+        if (!softwareKey(node, key, sizeof(key))) return STATUS_INVALID_DEVICE_REQUEST;
+    } else if (WkTree->GetDevNodeKey(node->Devnode, NULL, key, sizeof(key), WK_CM_REGISTRY_HARDWARE) != WK_CR_SUCCESS)
         return STATUS_INVALID_DEVICE_REQUEST;
     key[sizeof(key) - 1] = 0;
     return WkRegOpenAnsi((type & PLUGPLAY_REGKEY_CURRENT_HWPROFILE) ? WK_HKEY_CURRENT_CONFIG : WK_HKEY_LOCAL_MACHINE,

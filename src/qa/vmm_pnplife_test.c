@@ -57,6 +57,7 @@ static const char classPath[] = "System\\CurrentControlSet\\Services\\Class\\MOD
 static const char *filterValues[4];
 static unsigned filterBytes[4];
 static int classOpens, classCloses, noNodeKey;
+static const char *nodeDriver;    /* a Driver value every devnode has, when set */
 static ULONG filterType[4] = { 7, 7, 7, 7 };   /* REG_MULTI_SZ, as an INF's 0x00010000 writes it */
 
 static LONG filterValue(unsigned index, void *buffer, unsigned long *length)
@@ -578,6 +579,11 @@ WK_CONFIGRET WkCmReadRegistryValue(WK_DEVNODE devnode, const char *subkey, const
     }
     if (!strcmp(name, "Driver")) {
         ++driverReads;
+        if (nodeDriver) {
+            strncpy(buffer, nodeDriver, *length);
+            *length = (unsigned long)strlen(nodeDriver) + 1;
+            return WK_CR_SUCCESS;
+        }
         CHECK(flags == WK_CM_REGISTRY_HARDWARE && !subkey);
         if (!childInstalled || !dn(devnode)) return WK_CR_NO_SUCH_VALUE;
         strncpy(buffer, "Net\\0000", *length);
@@ -2535,6 +2541,34 @@ static void deviceFilterCases(void)
     CHECK(!strcmp(addOrder, "cF") && filterStarts == starts + 1 && classOpens == opens);
     filterEnd(node);
     noNodeKey = 0;
+
+    /* Retail Windows 95 gives a root-enumerated devnode no software key: the
+     * driver key is the class named by its Driver value, and a device with
+     * no such value has none. */
+    {
+        NTSTATUS (NTAPI *open)(PDEVICE_OBJECT, ULONG, ACCESS_MASK, PHANDLE) =
+            (NTSTATUS (NTAPI *)(PDEVICE_OBJECT, ULONG, ACCESS_MASK, PHANDLE))WkLoaderLookupTest("IoOpenDeviceRegistryKey");
+        HANDLE key;
+        node = filterNode("MODEL\\FILTERS\\15");
+        filterValues[0] = classOne;
+        filterBytes[0] = sizeof(classOne);
+        noNodeKey = 1;
+        nodeDriver = "MODEL\\9900";
+        filterStart(node);
+        CHECK(!strcmp(addOrder, "cF"));
+        keyPath[0] = 0;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_NOT_IMPLEMENTED);
+        CHECK(!strcmp(keyPath, "System\\CurrentControlSet\\Services\\Class\\MODEL\\9900"));
+        nodeDriver = "..\\x";
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        nodeDriver = NULL;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_INVALID_DEVICE_REQUEST);
+        noNodeKey = 0;
+        keyPath[0] = 0;
+        CHECK(open(filterPdo, PLUGPLAY_REGKEY_DRIVER, 0, &key) == STATUS_NOT_IMPLEMENTED);
+        CHECK(!strcmp(keyPath, "System\\CurrentControlSet\\Services\\Class\\MODEL\\0000"));
+        filterEnd(node);
+    }
 
     /* Each type of value, a device list longer than the first buffer, the
      * class value of another type. */

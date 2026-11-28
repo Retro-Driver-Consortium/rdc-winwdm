@@ -41,6 +41,13 @@ list order and pass the same PDO to each `AddDevice`. A name listed twice, in
 any letter case, or equal to the function driver is attached once, as the NT
 host does.
 
+Windows 95 retail's CONFIGMG gives a root-enumerated devnode no software
+key (OSR2's does). Where `CM_Get_DevNode_Key` fails for it, the software key,
+for the class lookup, the `RegistryPath` and `IoOpenDeviceRegistryKey` with
+`PLUGPLAY_REGKEY_DRIVER`, is `System\CurrentControlSet\Services\Class\` and
+the devnode's `Driver` value, as Windows 98's NTKERN reads it; without a
+usable `Driver` value there is none.
+
 Reuse the VMM image cache, import resolver, and first devnode software
 `RegistryPath` for every hosted image. Existing ownership rules, the
 Windows 3.x tree, image lifetime, and resource and power IRP routing
