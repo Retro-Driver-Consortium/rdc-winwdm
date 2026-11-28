@@ -579,7 +579,7 @@ typedef struct {
     int Kind;
     PDEVICE_OBJECT Lower;
     int Counts[32];
-    int Shutdowns;
+    int Shutdowns, ShutdownSeq;
     int VetoStop, VetoRemove, FailRelations, InvalidateChild;
     PDEVICE_OBJECT Child;              /* a root's one child PDO */
     int ChildPresent;
@@ -832,7 +832,7 @@ static void notePower(EXT *e, PIO_STACK_LOCATION stack)
         e->QueryState = state;
     } else if (stack->MinorFunction == IRP_MN_SET_POWER) {
         if (state == PowerSystemWorking) { ++e->Workings; e->WorkingSeq = ++powerSeq; }
-        else if (state == PowerSystemShutdown) ++e->Shutdowns;
+        else if (state == PowerSystemShutdown) { ++e->Shutdowns; e->ShutdownSeq = ++powerSeq; }
         else { ++e->Sleeps; e->SleepSeq = ++powerSeq; e->SleepState = state; e->SleepAction = stack->Parameters.Power.ShutdownType; }
     }
 }
@@ -2498,7 +2498,8 @@ int main(void)
         }
         CHECK(ext(ra->Child)->Counts[IRP_MN_REMOVE_DEVICE] == 0);      /* another controller's child untouched */
     }
-    /* A vetoed PREREMOVE leaves everything started, the agreed told to cancel. */
+    /* Both preremove messages honor a dynamic veto, including for a
+     * subfunction outside the DDK's 0, 1 and 2. */
     {
         WK_DEVNODE d;
         PDEVICE_OBJECT f[3];
@@ -2509,6 +2510,21 @@ int main(void)
         CHECK(stops[0] == 0 && ext(f[1])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 1 &&
               ext(f[0])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 1);
         CHECK(ext(f[0])->Counts[IRP_MN_STOP_DEVICE] == 0 && ext(f[1])->Counts[IRP_MN_STOP_DEVICE] == 0);
+        CHECK(config_(d, WK_CONFIG_PREREMOVE2, 0) == WK_CR_REMOVE_VETOED);
+        CHECK(stops[0] == 0 && ext(f[1])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 2 &&
+              ext(f[0])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 2);
+        CHECK(ext(f[0])->Counts[IRP_MN_STOP_DEVICE] == 0 && ext(f[1])->Counts[IRP_MN_STOP_DEVICE] == 0);
+        CHECK(config_(d, WK_CONFIG_PREREMOVE, 3) == WK_CR_REMOVE_VETOED);
+        CHECK(ext(f[1])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 3 &&
+              ext(f[0])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 3);
+        CHECK(config_(d, WK_CONFIG_PREREMOVE2, 3) == WK_CR_REMOVE_VETOED);
+        CHECK(ext(f[1])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 4 &&
+              ext(f[0])->Counts[IRP_MN_CANCEL_REMOVE_DEVICE] == 4);
+        CHECK(config_(d, WK_CONFIG_REMOVE, 3) == WK_CR_SUCCESS);
+        CHECK(stops[0] == 0 && ext(f[0])->Counts[IRP_MN_STOP_DEVICE] == 0 &&
+              ext(f[1])->Counts[IRP_MN_STOP_DEVICE] == 0);
+        CHECK(ext(f[0])->Counts[IRP_MN_REMOVE_DEVICE] == 0 &&
+              ext(f[1])->Counts[IRP_MN_REMOVE_DEVICE] == 0);
         ext(f[0])->VetoRemove = 0;
     }
     /* A PREREMOVE whose removal query outlives CONFIGMG's 10 s: CONFIGMG is
@@ -2771,7 +2787,19 @@ int main(void)
         WK_DEVNODE late;
         int addsBefore;
         ULONG start;
-        startController(&z, fz, 0);
+        WK_DEVNODE child, grandchild;
+        startController(&z, fz, 1);
+        child = childOf(z);
+        grandchild = childOf(child);
+        CHECK(config_(grandchild, WK_CONFIG_PREREMOVE, WK_CONFIG_REMOVE_SHUTDOWN) == WK_CR_SUCCESS);
+        CHECK(config_(grandchild, WK_CONFIG_PREREMOVE2, WK_CONFIG_REMOVE_SHUTDOWN) == WK_CR_SUCCESS);
+        CHECK(config_(child, WK_CONFIG_PREREMOVE, WK_CONFIG_REMOVE_REBOOT) == WK_CR_SUCCESS);
+        CHECK(config_(child, WK_CONFIG_PREREMOVE2, WK_CONFIG_REMOVE_REBOOT) == WK_CR_SUCCESS);
+        for (i = 0; i < 3; ++i) {
+            CHECK(ext(fz[i])->Counts[IRP_MN_QUERY_REMOVE_DEVICE] == 0);
+            CHECK(ext(fz[i])->Counts[IRP_MN_STOP_DEVICE] == 0);
+            CHECK(ext(fz[i])->Shutdowns == 0);
+        }
         /* A start queued before the shutdown and not yet served is
          * cancelled, not served. */
         late = newDevnode("PCI\\VEN_1234&DEV_0001\\BUS_00&DEV_1F&FUNC_00", 0);
@@ -2797,9 +2825,11 @@ int main(void)
         CHECK(strstr(debugText, "shutdown thread ") != NULL);
         CHECK(strstr(strstr(debugText, "shutdown thread ") + 1, "shutdown thread ") == NULL);
         CHECK(addDevices == addsBefore && strstr(debugText, "cancelled by the shutdown") != NULL);
-        CHECK(ext(fz[0])->Shutdowns == 1 && ext(fz[1])->Shutdowns == 1);
+        for (i = 0; i < 3; ++i) CHECK(ext(fz[i])->Shutdowns == 1);
+        CHECK(ext(fz[2])->ShutdownSeq < ext(fz[1])->ShutdownSeq &&
+              ext(fz[1])->ShutdownSeq < ext(fz[0])->ShutdownSeq);
         WkPnpShutdown();
-        CHECK(ext(fz[0])->Shutdowns == 1 && ext(fz[1])->Shutdowns == 1);
+        for (i = 0; i < 3; ++i) CHECK(ext(fz[i])->Shutdowns == 1);
         memset(contained, 0, sizeof(contained));
         WkPnpContain();
         for (i = 0; i < 256; ++i) any |= contained[i];
