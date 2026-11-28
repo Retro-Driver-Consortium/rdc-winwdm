@@ -50,7 +50,13 @@ if wpa:
     missing=[str(path) for name,path in WPA_STAGED if not path.is_file()]
     if missing: sys.exit("build_gui: --wpa: not built: "+", ".join(missing))
 
-platforms=(("QAINFO","nt","wcc386"),) if qa_info else (("WIN3","windows","wcc"), ("NT3","nt","wcc386"))
+if qa_info:
+    # --nt3-only limits edition builds. QAINFO has its own output directory.
+    platforms=(("QAINFO","nt","wcc386"),)
+else:
+    platforms=(("NT3","nt","wcc386"),)
+    if "--nt3-only" not in sys.argv:
+        platforms=(("WIN3","windows","wcc"),)+platforms
 for platform, target, cc in platforms:
     win16=platform=="WIN3"
     dest=out/platform; dest.mkdir(exist_ok=True)

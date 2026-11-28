@@ -29,7 +29,8 @@ The kit: `win98se_ddk.exe`, 26,377,712 bytes, SHA-256 `08318354cbac0b17d2e976a70
 | `INC_WIN98_VPICD.INC` | `5ba7515008b9c43f9d72e021fc54711b1340a3559038fba751da75c98af40a82` | VPICD's service table, `VPICD_IRQ_Descriptor` |
 | `INC_WIN98_VPICD.H` | `a17484ca17b0cdad4db6ee4f793a25a70c4bae066eeccb1cc5537048ecc8e645` | the `VPICD_OPT_` options |
 | `INC_WIN98_CONFIGMG.INC` | `c024d6665cbd7c12819f3d523d04b8a305a432b10b1f3c23d340d2560e5ad9f7` | CONFIGMG's service table, including `_CONFIGMG_Disable_DevNode` (40h) and `_CONFIGMG_Enable_DevNode` (41h) |
-| `INC_WIN98_CONFIGMG.H` | `e540ecb80a28f16f733be2280a3d99287aea1e9d3e89b473352d8ab40751d999` | `CMCONFIG`, the configuration handler's form, `CONFIG_`, `DLVXD_LOAD_`, `CM_REGISTRY_`, `CR_` and `CM_PROB_` values, the ring-0 signatures, `CM_DISABLE_POLITE` and `DN_STARTED` |
+| `INC_WIN98_CONFIGMG.H` | `e540ecb80a28f16f733be2280a3d99287aea1e9d3e89b473352d8ab40751d999` | `CMCONFIG`, the configuration handler's form, `CONFIGMG_VERSION` (040Ah outside `WIN40COMPAT`), `CONFIG_`, `DLVXD_LOAD_`, `CM_REGISTRY_`, `CR_` and `CM_PROB_` values, the ring-0 signatures, `CM_DISABLE_POLITE` and `DN_STARTED` |
+| `INC_WIN98_CFG.H` | `de057bc2469cd6ae91861ca1da2d8e1c8415b1a61ff1bbfc134bc99c76c90780` | devnode status bits used by record 0004's resident devloader amendment |
 | `INC_WIN98_IFSMGR.INC` | `1c3ab49e88b8a52a3a1c61786acbe98cbeabe6d7ac36fd79e032b59deed773a0` | `IFSMgr_Ring0_FileIO`'s number |
 | `INC_WIN98_IFS.H` | `52f04543122759b2dd035652735802850ecbebdad7cefc4e3b188ec7021ecbb8` | the `R0_` file functions |
 | `INC_WIN98_VMMREG.H` | `ab6eacce279df187d458d0cb7b639c8beb23f96d3fb03c4ff21795031017b83d` | the registry services' forms and the predefined keys |
@@ -37,6 +38,11 @@ The kit: `win98se_ddk.exe`, 26,377,712 bytes, SHA-256 `08318354cbac0b17d2e976a70
 | `INC_WIN98_VTD.INC` | `c777438fbb970919e7e31c0b66fb5d7daad829fec38754a71c8fa5c2c94511b6` | VTD's service table |
 | `INC_WIN98_PCI.H` | `0acdf32afe0cc5baca1d74d08638f4f02f744d4f7ed54edb10764c136feb34f9` | the PCI bus information CONFIGMG gives |
 | `INC_WIN98_CFGMGR32.H` | `a56f58eecaa4ab6a15b10c5770e4c017450daa5351df30e97a6b4e3853c89cb3` | `CR_NO_SUCH_DEVNODE` (0Dh) and `CR_ALREADY_SUCH_DEVNODE` (10h), for design record 0009's tree (`src/kernel/vxd_tree31.c`) |
+
+Record 0004's resident devloader amendment also reads `INC32/CONFIGMG.INC`
+from the Windows 95 DDK (see [provenance](../legal-provenance.md#ndis)).
+Its SHA-256 is `29b832e30e186d4f5c51151c078ba0b84836bc40b06449ea27e3b0b07b2ab07c`.
+It gives `CONFIGMG_VERSION` as 0400h and the CONFIGMG service table.
 
 Design record 0005 reads which names a WDM driver can import from two kits' import libraries, and the calling forms of those names from the first kit's `wdm.h`. Facts are taken; nothing is tracked or copied.
 

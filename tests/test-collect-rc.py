@@ -51,6 +51,7 @@ class CollectRc(unittest.TestCase):
         write(self.build, "WDMWAVE.DLL", b"dll")
         write(self.build, "NT3/WINWDM.SYS", b"nt3 image")
         write(self.build, "WIN95/PORTCLS.SYS", b"w95 portcls")
+        write(self.build, "WIN3/SETUP.EXE", b"development installer")
         for r in LEFT_OUT:
             write(self.build, r, b"left out")
 
@@ -91,6 +92,7 @@ class CollectRc(unittest.TestCase):
             self.assertIn(r, got)
         for r in LEFT_OUT:
             self.assertNotIn(r, got)
+        self.assertNotIn("WIN3/SETUP.EXE", got)
         self.assertIn("WKNDIS95.INF", got)
         self.assertEqual(len(got), len(cr.REQUIRED) + 3 + 1 + 1)
 

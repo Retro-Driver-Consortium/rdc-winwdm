@@ -224,11 +224,10 @@ the UHCI FTDI serial fixture:
   completed, and all 100 post-replug 32-byte pings returned. The rider
   has its own USB network replug investigation.
 
-The Windows 98 Second Edition and Me legs remain owed. In the attempted
-QEMU runs WINWDM reached the xHCI loader callback and read NTMPDriver,
-but CONFIGMG already reported DN_DRIVER_LOADED on the controller.
-WINWDM left the controller alone, so these runs did not reach the
-hosted PnP checks.
+The initial Windows 98 SE and Me QEMU runs reached the xHCI loader
+callback and read NTMPDriver. CONFIGMG already reported DN_DRIVER_LOADED
+on the controller, so WINWDM left it alone. Section 6 records the
+subsequent runs with the resident devloader amendment.
 
 For a real delayed appy delivery, leave the
 device installation wizard open beyond three seconds, unplug and replug
@@ -240,3 +239,55 @@ enumeration, registry accesses and new devnode delivery. Verify that
 passes and DPCs continue if appy delivery is inline and the native call
 is still outstanding. Verify that a parent restart resumes reenumeration
 and starts the same-ID replacement after a stop with native work queued.
+
+## 6. Resident devloader premark on Windows 98 SE and Me
+
+The single r0004 QEMU debugger reading on Windows 98 SE observed native
+`DLVXD_LOAD_DEVLOADER` dispatch to WDMKIT with node status 08000222,
+CONFIGMG's fallback configuration handler and zero driver reference.
+The baseline WINWDM refused the callback. In a one-shot probe, the
+debugger continued past the guard. CONFIGMG returned `CR_SUCCESS` from
+`Register_Device_Driver` with flags 3, stored the handler and reference,
+and reported status 08006a4a. The debugger read the reference from the
+guest's node. The probe exercised the registration service.
+
+The single r0004 QEMU reading `wwrel4-r0004-98se-normal-8`, using
+337f6f7, passed. The hosted xHCI controller, root hub and FTDI device
+started. The same FTDI ID started after unplug and replug, COM3 reopened,
+and the harness echoed 4096 bytes at each baud rate. The gateway
+reported successful removal.
+
+The following are single QEMU readings with this branch's diagnostic
+`WINWDM.386`. The normal image (no forced hold) had SHA-256
+`fa6b991224806d0a6a77ed7ab6b869a754b432e7bfcc89a1ef563106ad15c2f3`.
+The forced-delay image had SHA-256
+`c64cd9e9a44a32834943ce355212b0c1d6f2b4de127b015cd02bb25b97383250`.
+
+| Guest and mode | Run log | Result |
+|---|---|---|
+| Windows 98 SE normal | `wwrel4-r0004-98se-normal-9.log` | 7 of 7 checks passed |
+| Windows 98 SE forced delay | `wwrel4-r0004-98se-delayed-9.log` | 14 of 14 checks passed |
+| Windows Me normal | `wwrel4-r0004-me-normal-9.log` | 7 of 7 checks passed |
+| Windows Me forced delay | `wwrel4-r0004-me-delayed-9.log` | 14 of 14 checks passed |
+| Windows 95 OSR2 normal | `wwrel4-r0004-osr2-normal-9.log` | Queue PID only. No guest result or network rider result in the log. |
+| Windows 95 OSR2 forced delay | `wwrel4-r0004-osr2-delayed-9.log` | 12 of 12 serial and PnP checks passed |
+
+On Windows 98 SE and Me, the marked xHCI controller's callback logged
+`CONFIGMG loaded-node reference query 0, ref 0` before successful
+registration and start. The hosted controller, root hub and FTDI
+started. The same FTDI ID started again after replug, COM3 reopened and
+echoed 4,096 bytes at each baud rate, and gateway removal succeeded.
+
+The forced-delay runs on Windows 98 SE, Me and OSR2 held the native slot
+before CONFIGMG submission. The same-ID replacement waited behind the
+old devnode while passes, timers, DPCs and threads progressed for more
+than three guest seconds. Native submission ran outside the scheduler
+pass and appy removal finished without UI. Reenumeration started the
+replacement and a later gateway query and removal succeeded outside
+the pass without UI. The delayed checks accept the `gateway-busy` trace
+during the hold. COM1 error 170 is optional. OSR2 used the UHCI FTDI
+fixture and resumed serial I/O after replug. Its raw CONFIGMG version
+was not logged.
+
+Section 5 lists the outstanding interactive timing and parent-restart
+checks. The forced hold exercises the interval before native submission.

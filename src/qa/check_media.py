@@ -1,5 +1,5 @@
 """Check what the release ships as plain files to copy: every edition folder
-(WIN3, NT3, DESKTOP) and the driver host's files against the build, their loader
+(NT3, DESKTOP) and the driver host's files against the build, their loader
 headers and the 16-color icons. With the name of a release archive, check that
 the archive holds the same bytes under bin/ and the text beside the folders."""
 from pathlib import Path
@@ -9,13 +9,10 @@ import zipfile
 
 root = Path(__file__).resolve().parents[1]
 build = root / "build"
-EDITIONS = ("WIN3", "NT3", "DESKTOP")
 TARGETS = ("W100", "W105", "W110", "W120", "W130")
-files = {"WIN3": ["SETUP.EXE", "INFO.EXE", "UNINST.EXE", "WINWDM.386"],
-         "NT3": ["SETUP.EXE", "INFO.EXE", "UNINST.EXE", "WINWDM.SYS"],
+files = {"NT3": ["SETUP.EXE", "INFO.EXE", "UNINST.EXE", "WINWDM.SYS"],
          "DESKTOP": ["SETUP.EXE"]}
 for stem in TARGETS:
-    files["WIN3"].append(stem + ".386")
     files["NT3"].append(stem + ".SYS")
 host = {"WDMHOST.SYS": 1, "HOSTCTL.EXE": 3, "WDMWAVE.DLL": 2, "WAVETEST.EXE": 3, "STREAM.SYS": 1}
 
@@ -28,25 +25,20 @@ def require(ok, message):
 def check_header(data, path, edition):
     header, = struct.unpack_from("<I", data, 0x3c)
     kind = data[header:header + 2]
-    if edition == "WIN3":
-        require(kind == (b"LE" if path.endswith(".386") else b"NE"), path + " format")
-        if kind == b"NE":
-            require(data[header + 62:header + 64] == bytes((0, 3)), path + " Windows version")
-    else:
-        require(kind == b"PE" and data[header + 4:header + 6] == b"\x4c\x01", path + " x86 PE")
-        opt = header + 24
-        version = (4, 0) if edition == "DESKTOP" else (3, 10)
-        require(struct.unpack_from("<HH", data, opt + 48) == version, path + " subsystem version")
-        require(struct.unpack_from("<H", data, opt + 68)[0] ==
-                (1 if path.endswith(".SYS") else 2), path + " subsystem")
+    require(kind == b"PE" and data[header + 4:header + 6] == b"\x4c\x01", path + " x86 PE")
+    opt = header + 24
+    version = (4, 0) if edition == "DESKTOP" else (3, 10)
+    require(struct.unpack_from("<HH", data, opt + 48) == version, path + " subsystem version")
+    require(struct.unpack_from("<H", data, opt + 68)[0] ==
+            (1 if path.endswith(".SYS") else 2), path + " subsystem")
 
 
 count = 0
 shipped = {}  # path under bin/ -> the bytes built
-for edition in EDITIONS:
+for edition, edition_files in files.items():
     folder = build / edition
     require(folder.is_dir(), str(folder) + " is missing; run make package")
-    for name in files[edition]:
+    for name in edition_files:
         path = edition + "/" + name
         data = (build / path).read_bytes()
         check_header(data, path, edition)
@@ -75,7 +67,7 @@ for name in ("WDMWAV16.DRV", "WDMWAV16.INF"):
         require(data[ne + 62:ne + 64] == bytes((0, 4)), path + " Windows version")
         count += 1
     shipped[path] = data
-require(count == 25, "expected 25 executable files, found %d" % count)
+require(count == 16, "expected 16 executable files, found %d" % count)
 
 for name in ("kit.ico", "remove.ico"):
     data = (root / "resources" / name).read_bytes()
@@ -88,11 +80,14 @@ if len(sys.argv) > 1:
     shipped["README.TXT"] = (root / "installer/DISK.TXT").read_bytes()
     with zipfile.ZipFile(sys.argv[1]) as archive:
         names = set(archive.namelist())
+        for name in sorted(names):
+            require(not name.lower().startswith("winwdm/bin/win3/"),
+                    name + " is a WIN3 file; release 1 omits WIN3")
         for path, data in sorted(shipped.items()):
             entry = "WINWDM/bin/" + path
             require(entry in names, entry + " is not in the archive")
             require(archive.read(entry) == data, entry + " differs from the build")
         for stray in sorted(n for n in names if n.lower().endswith((".ima", ".img"))):
             require(False, stray + " is a floppy image; none is shipped")
-    print("PASS: the archive holds all %d files of the three editions and the host, and the text beside them." % len(shipped))
-print("PASS: all twenty-five executable files and the Windows 95 multimedia INF are built; loader headers and 16-color icons match.")
+    print("PASS: the archive holds %d checked files for NT3, DESKTOP, the host, Windows 95 audio and the kit text. It omits WIN3." % len(shipped))
+print("PASS: all sixteen executable files and the Windows 95 multimedia INF are built; loader headers and 16-color icons match.")
