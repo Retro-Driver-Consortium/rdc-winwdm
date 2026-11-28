@@ -26,31 +26,34 @@ The device must be on a controller assigned to the chosen USB stack.
 For a composite camera, bind the video function by its function ID so
 other functions, such as the microphone, can bind independently.
 Through the NT WINUSB bridge, capture from a real UVC camera such as the
-Logitech Brio 100 requires WINUSB client interface version 5 and the
-matching host bridge. Version 4 offers ASAP isochronous transfers on
-whole-device attachments. The Brio needs a separate video-function
-device object and USB frame scheduling. Follow the controller ownership
-rules in [record 0026](../design/0026-winusb-beside-the-host.md). See
-[the USB requirements](../testing/avstream-step-4.md) and
-[the driver host guide](wdm-driver-host.md) for setup and diagnostics.
+Logitech Brio 100 requires WINUSB client interface version 5. The
+WINWDM host implements its side of the version 5 bridge. The matching
+WINUSB provider is still pending. Version 4 offers ASAP isochronous
+transfers on whole-device attachments. The Brio needs a separate
+video-function device object and USB frame scheduling. Follow the
+controller ownership rules in
+[record 0026](../design/0026-winusb-beside-the-host.md). See
+[the version 5 bridge record](../testing/avstream-step-4b.md) and
+[the driver host guide](wdm-driver-host.md) for details.
 
 ## Windows 95
 
-Install the desktop kit and restart. Setup places the Windows 95
-`KS.SYS` library beside `WINWDM.386`. Use a Windows 95 INF matching the
-video function on the WINWDM-managed USB stack. Its device software key
-must name `DevLoader` as `*WDMKIT` and `NTMPDriver` as `usbvideo.sys`.
-Place the original image under Windows in `SYSTEM32\DRIVERS`. The
-stage-2 loader starts the driver on the matching device. See
-[the stage-2 loader](../design/0004-vmm-stage-2.md) and
-[the VMM gateway](vmm-gateway.md).
+The desktop kit places the Windows 95 `KS.SYS` library beside
+`WINWDM.386` for hosted drivers. The stage-2 loader uses the matching
+device's software key with `DevLoader` set to `*WDMKIT` and `NTMPDriver`
+naming the driver image, such as `usbvideo.sys`. The loader searches
+`SYSTEM32\DRIVERS` and then `SYSTEM` under the Windows directory. See
+[the stage-2 loader](../design/0004-vmm-stage-2.md).
 
-Win32 capture on Windows 95 requires the video operations of
-[record 0053](../design/0053-gateway-stream-pins.md), still pending.
-That path uses `\\.\WDMKIT` for capture filter and pin opens, selected KS
-properties and bounded copies of system-memory frames. The standard
-gateway supports ordinary controls. The current `AVSTEST.EXE` reports
-`WDMKIT video transport unavailable` on Windows 95.
+The video gateway in the agreed
+[record 0053](../design/0053-gateway-stream-pins.md) is implemented in the
+QA `WINWDM.386` image only. It uses `\\.\WDMKIT` to open capture filters and
+pins, pass selected KS properties and copy bounded system-memory frames.
+The release images refuse the video operations pending enablement under
+[roadmap question 323](../roadmap.md#open-questions). With a release image,
+`AVSTEST.EXE` reports `WDMKIT video transport unavailable`. The
+[gateway test record](../testing/gateway-stream-pins.md#guest-readings-owed)
+lists the required guest readings.
 
 ## Windows 98, 98 Second Edition, Me and 2000
 
@@ -72,8 +75,8 @@ driver's entire KS import group.
 - **Windows Me.** Install the minidriver on its native camera devnode.
   The intended binding uses Me's native KS for `usbvideo.sys` when all
   the names it needs are present and the supplement for WDM gaps.
-  Win32 capture on Me needs a native KS client. The current `AVSTEST.EXE`
-  selects its pending WDMKIT transport on Windows 9x.
+  Win32 capture on Me needs a native KS client. `AVSTEST.EXE` reports
+  `native Win9x capture transport unavailable` on Me.
 - **Windows 2000.** Install the driver on the native device stack, then
   run `HOSTCTL wdm120 adopt usbvideo` from the kit's `HOST` folder before
   loading the driver. Substitute the installed service name if it
@@ -103,7 +106,8 @@ and ranges it considers, negotiates VIDEOINFO or VIDEOINFO2 and reads
 eight frames by default. It prints the frame sizes, checksums and any
 valid presentation times. `/out` saves the first frame following its
 negotiated `KSDATAFORMAT` and format extension. The first four bytes
-give the frame's starting offset as a little-endian integer.
+hold the little-endian `FormatSize` field. It gives the total size of
+the format record in bytes and therefore the frame's offset in the file.
 
 `/synthetic` checks the project's counted test pattern. `/lifecycle`
 exercises read cancellation, STOP and restart, and close with a read
@@ -120,7 +124,7 @@ Run it separately from `/lifecycle` and `/out`. See
   A pin requiring DMA, a splitter or an unsupported memory class is
   refused. The filter-centric path has bounded pin and factory counts.
   See [the streaming record](../testing/avstream-step-3.md).
-- The planned Windows 95 transport is capture-only, with copied buffers
+- The Windows 95 QA transport is capture-only, with copied buffers
   and limits of 1 MiB per frame and seven live read requests. The client uses
   KS directly. DirectShow, KSProxy, a viewer and general compatibility
   with arbitrary XP minidrivers are outside the capture scope.
