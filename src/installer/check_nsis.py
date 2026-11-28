@@ -721,6 +721,7 @@ def dummy_inputs(build):
             import wkw120list
         finally:
             sys.path.pop(0)
+        names.add("detect/WKDUSBD.SYS")
         names.update("detect/WKD%05d.SYS" % e["detect"] for e in wkw120list.names() if e["detect"])
         patterns.discard("detect/WKD*.SYS")
     if "N51/detect/WKD*.SYS" in patterns:

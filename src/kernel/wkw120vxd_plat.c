@@ -15,6 +15,9 @@ void WK_CDECL WkW120HeapFree(void *address, unsigned long flags);
 long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file,
     unsigned long list, unsigned long flags);
 long WK_CDECL WkW120PeldrLoadModule(unsigned long *module, const char *file, unsigned long list);
+#ifndef WK_N51_VXD
+unsigned long WK_CDECL WkW120PeldrGetModuleHandle(const char *name);
+#endif
 long WK_CDECL WkW120PeldrFreeModule(unsigned long module, unsigned long list);
 void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name, unsigned long list);
 long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module,
@@ -51,7 +54,7 @@ long WK_CDECL WkW120RegFlushKey(unsigned long key);
 /* The mark to delete at Kernel32_Initialized, remembered when ReadOption
  * found it or wrote it (0042, section 4.5). */
 static int wkMarkDelete;
-
+static unsigned long wkUsbdTable;
 #endif
 
 /* The active supplement's SYSTEM subfolder, built once. */
@@ -130,6 +133,82 @@ static int wkLibraryPath(char *out, const char *file)
     *p = 0;
     return 1;
 }
+
+#ifndef WK_N51_VXD
+/* The class library is owned by the system. Match the resident handle
+ * before borrowing an address from any separately mapped file (0041, 4.9). */
+static unsigned long wkLoadUsbd(unsigned long resident)
+{
+    static const char *const suffixes[] = {
+        "SYSTEM32\\DRIVERS\\USBD.SYS", "SYSTEM\\USBD.SYS"
+    };
+    char path[280];
+    const char *dir = WkW120ConfigDirectory();
+    unsigned long length = 0;
+    unsigned i;
+    if (!dir || !dir[0]) return 0;
+    while (dir[length]) ++length;
+    if (length >= sizeof(path) - 32) return 0;
+    for (i = 0; i < sizeof(suffixes) / sizeof(suffixes[0]); ++i) {
+        const char *src = dir;
+        char *dst = path;
+        unsigned long module = 0;
+        while (*src) *dst++ = *src++;
+        if (dst[-1] != '\\') *dst++ = '\\';
+        src = suffixes[i];
+        while ((*dst++ = *src++) != 0) {}
+        if (WkW120PeldrLoadModuleEx(&module, path, 0, WKW120_PELDR_KEEP_INIT) != 0 || !module)
+            continue;
+        if (!resident || resident == module) return module;
+        WkW120PeldrFreeModule(module, 0);
+    }
+    return 0;
+}
+
+static void wkAddUsbdAlias(int option)
+{
+    static const char *names[] = { "USBD_CreateConfigurationRequestEx" };
+    static const unsigned short ordinals[] = { 0 };
+    static void *addresses[1];
+    unsigned long resident, native, fallback = 0, probe = 0, table = 0;
+    void *address;
+    char path[280];
+    long rc;
+
+    if (wkUsbdTable) return;
+    resident = WkW120PeldrGetModuleHandle("usbd.sys");
+    if (resident && WkW120PeldrGetProcAddress(resident, names[0], 0)) return;
+    native = wkLoadUsbd(resident);
+    if (!native) return;
+    if (WkW120PeldrGetProcAddress(native, names[0], 0) ||
+        !wkLibraryPath(path, "WKDUSBD.SYS")) goto release;
+    rc = WkW120PeldrLoadModule(&probe, path, 0);
+    if (rc == 0) WkW120PeldrFreeModule(probe, 0);
+    if (rc != WKW120_PELDR_UNDEFINEDIMPORT) goto release;
+
+    address = WkW120PeldrGetProcAddress(native, "_USBD_CreateConfigurationRequestEx@8", 0);
+    if (!address && option && resident && wkLibraryPath(path, WKW120_SUPPLEMENT)) {
+        if (WkW120PeldrLoadModuleEx(&fallback, path, 0, WKW120_PELDR_KEEP_INIT) != 0)
+            fallback = 0;
+        if (fallback)
+            address = WkW120PeldrGetProcAddress(fallback, "WkW120BuildUsbRequest", 0);
+    }
+    if (!address) goto release;
+
+    addresses[0] = address;
+    rc = WkW120PeldrAddExportTable(&table, "usbd.sys", 1, 1, 1, names, ordinals, addresses, 0);
+    if (rc == 0 && table) {
+        wkUsbdTable = table;
+        WkW120Debug("WKW120: USBD configuration alias registered\r\n");
+        return;
+    }
+    addresses[0] = 0;
+    WkW120Debug("WKW120: USBD configuration alias registration failed\r\n");
+release:
+    if (fallback) WkW120PeldrFreeModule(fallback, 0);
+    WkW120PeldrFreeModule(native, 0);
+}
+#endif
 
 static void *WK_CDECL wkAllocate(void *ctx, unsigned long bytes)
 {
@@ -302,7 +381,7 @@ static long WK_CDECL wkReadOption(void *ctx)
     unsigned long key = 0, type = 0, data = 0, size = 0;
     long rc;
     int option = 0;
-    (void)ctx;
+    if (ctx) *(int *)ctx = 0;
     rc = WkW120RegOpenKey(WKW120_HKEY_LOCAL_MACHINE, WKW120_KEY, &key);
     if (rc != 0 || !key) return 0;
     /* The size is the buffer's on the way in: a value longer than a DWORD
@@ -343,6 +422,7 @@ static long WK_CDECL wkReadOption(void *ctx)
         }
     }
     WkW120RegCloseKey(key);
+    if (ctx) *(int *)ctx = option;
     return option ? 1 : 0;
 }
 
@@ -366,8 +446,16 @@ void WK_CDECL WkW120VxdKernel32(void)
 
 void WK_CDECL WkW120VxdDeviceInit(void)
 {
-    static const WKW120_LOADER loader = {
-        (void *)0, wkAllocate, wkFree, wkLoad, wkResolve, wkDetect,
+#ifndef WK_N51_VXD
+    int option = 0;
+#endif
+    const WKW120_LOADER loader = {
+#ifdef WK_N51_VXD
+        (void *)0,
+#else
+        &option,
+#endif
+        wkAllocate, wkFree, wkLoad, wkResolve, wkDetect,
         wkAddTable, wkRemoveTable, wkFreeLibrary, wkLog, wkReadOption
     };
 #ifdef WK_N51_VXD
@@ -379,5 +467,6 @@ void WK_CDECL WkW120VxdDeviceInit(void)
     WkW120VxdRun(&loader, &entry, 1);
 #else
     WkW120VxdRun(&loader, WkW120Entries, WkW120EntryCount);
+    wkAddUsbdAlias(option);
 #endif
 }

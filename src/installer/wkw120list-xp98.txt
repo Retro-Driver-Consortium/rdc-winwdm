@@ -1,0 +1,4 @@
+# Copyright (c) 2026 Retro Driver Consortium.
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The compatibility data cell (design record 0041, section 4.8).
+ntoskrnl.exe WKW120.SYS WkW120Initialize MmHighestUserAddress
