@@ -2,7 +2,9 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Status: **proposed**. An independent review is to agree this record.
+Status: **agreed** under the maintainers' decision on proposed design records (roadmap question 11),
+an independent review having checked the helper protocol, lookup and
+collision handling against the implementation.
 Question 538 records the implemented collision policy; questions 539 and
 540 remain open.
 

@@ -27,7 +27,7 @@ The rule behind the list is `AGENTS.md:81`: the wizards, Info, the installers an
 
 ## 2. Installer and wizard strings
 
-Design record 0031, section 5, marks "the installer's wording" as a whole as a draft for the maintainers; that covers the strings below. Question 232 marks the components page text alone, and design record 0031, section 3.5, marks the after-copy messages. The record is proposed, but task 7.4 states the same draft independently.
+Design record 0031, section 5, marks "the installer's wording" as a whole as a draft for the maintainers; that covers the strings below. Question 232 marks the components page text alone, and design record 0031, section 3.5, marks the after-copy messages. The record is agreed. Task 7.4 states the same draft independently.
 
 | Where | What it is | Draft text, briefly | Marked by | Status |
 |---|---|---|---|---|
