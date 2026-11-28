@@ -46,7 +46,7 @@ CHECK_TESTS += build/rt_test
 RT_PROGRAMS = build/KITCHK.EXE build/UNTEST.EXE build/PMCHECK.EXE build/HDALOAD.EXE build/W9DEVS.EXE \
     build/ICHWAVE.EXE build/PCTEST.EXE build/VENDTEST.EXE build/NTCHECK.EXE build/W16CHECK.EXE build/HOSTCTL.EXE \
     build/WDMWAVE.DLL build/WIN95/WDMWAV16.DRV build/LOADTEST.EXE build/WAVETEST.EXE build/QAAGENT.EXE build/RTTEST.EXE build/GATETEST.EXE \
-    build/STRMTEST.EXE build/AVSTEST.EXE build/CMSHUT.EXE build/REBOOT95.EXE build/WKLVREG.EXE
+    build/STRMTEST.EXE build/AVSTEST.EXE build/CMSHUT.EXE build/CMSS.EXE build/REBOOT95.EXE build/WKLVREG.EXE
 # Setup, Info and Uninstall as the package builds them (without the NSIS
 # installer, so that a build host with no NSIS can check them).
 .PHONY: gui
@@ -216,6 +216,11 @@ build/STRMTEST.EXE: qa/stream_client.c qa/stream_pattern.h qa/stream_pin_propert
 build/AVSTEST.EXE: qa/avstream_client.c qa/avstream_pattern.h $(GATE_VIDEO_CLIENT) build/gate_video_client.obj | build
 	$(W32CC) -wx -we -fo=build/avstream_client.obj $<
 	$(W32_CON) name $@ option map=build/AVSTEST.map file build/avstream_client.obj,build/gate_video_client.obj library $(RT32),advapi32
+
+# Triggers the two appy-time phases of the CONFIGMG reading.
+build/CMSS.EXE: qa/cmss_client.c qa/cmss.h $(RT32) $(RT_GUI32) | build
+	$(W32CC) -wx -we -fo=build/cmss_client.obj $<
+	$(W32_WIN) name $@ option map=build/CMSS.map file build/cmss_client.obj library $(RT32)
 
 # Requests an orderly Windows 95 shutdown for the pending-IRP reading.
 build/CMSHUT.EXE: qa/cm_shutdown.c $(RT32) $(RT_GUI32) | build

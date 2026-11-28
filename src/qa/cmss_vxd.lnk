@@ -1,0 +1,8 @@
+# Copyright (c) 2026 Retro Driver Consortium.
+# SPDX-License-Identifier: GPL-2.0-or-later
+format windows vxd
+option quiet, modname=WKCMSS
+segment type code preload nondiscardable resident
+segment type data preload nondiscardable resident
+export _CmssDescriptor.1
+file cmss_vxd.obj,cmss_core.res.obj
