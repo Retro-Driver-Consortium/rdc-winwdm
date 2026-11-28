@@ -6,6 +6,12 @@
 #ifndef KS_AVSTREAM_TRACE_H
 #define KS_AVSTREAM_TRACE_H
 
+#if !defined(WK_AVS_QUALIFICATION) && (defined(WK_AVS_QEMU_TRACE) || \
+    defined(WK_AVS_QEMU_UHCI) || defined(WK_AVS_QEMU_WPP) || \
+    defined(WK_AVS_QEMU_MAP98) || defined(WK_AVS_QEMU_KS_START))
+#error AVStream QEMU fixtures require a qualification build
+#endif
+
 #ifdef WK_AVS_QEMU_TRACE
 #include "wkcc.h"
 

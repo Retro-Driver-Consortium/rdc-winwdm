@@ -494,6 +494,15 @@ restart and pending close pass.
 
 ## Running the rig
 
+Build the supplement for QEMU with `build_msvc.py --avstream-qualification
+--out <rig-build> w120 wkw120vxd`. The option enables the debug-port trace
+and requires a directory separate from `src/build`, which packaging reads.
+Set `WK_AVS_QEMU_UHCI`, `WK_AVS_QEMU_WPP`, `WK_AVS_QEMU_MAP98`, or
+`WK_AVS_QEMU_KS_START` to `1` only for the fixtures needed in that run.
+The earlier runs enabled `WK_AVS_QEMU_TRACE=1` along with those switches.
+The regular build rejects enabled `WK_AVS_QEMU_*` switches, including
+`WK_AVS_QEMU_TRACE=1`.
+
 Before the camera is attached, the Windows 98 and Me watcher answers
 native hardware setup prompts so the controller and hub can finish
 installation. On 98 Second Edition it leaves the UHCI wizard alone

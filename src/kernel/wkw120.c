@@ -30,6 +30,9 @@
 #include "wkcc.h"
 #include "wkw120opt.h"
 #include "wkw120ask.h"
+#ifdef WK_AVS_QEMU_MAP98
+#include "ks_avstream_trace.h"
+#endif
 
 /* VMM.H's MAXPRIVATELADDR, the 98-family application's address ceiling.
  * The loader binds the address of this cell, as XP's x86 ntddk.h declares
