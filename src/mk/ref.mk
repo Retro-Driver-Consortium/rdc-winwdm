@@ -63,9 +63,11 @@ CHECK_TESTS += build/portcls_resources_test
 build/portcls_resources_test: qa/portcls_resources_test.c kernel/portcls_resources.c kernel/portcls_x86.h kernel/wkddk.h qa/pcres_host/ntddk.h qa/pcres_host/portcls.h | build
 	$(CC) -Iqa/pcres_host -Ikernel -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
-# Target ABI is compiled by build_msvc.py class. This runs the hosted
-# availability policy and checks the map against both AVStream inventories.
+# Target ABI is compiled by build_msvc.py class. This runs the hosted linker
+# and checks the map against both AVStream inventories.
 CHECK_TESTS += build/avstream_bind_test
 CHECK_SELFTESTS += qa/avstream_imports.py
-build/avstream_bind_test: qa/avstream_bind_test.c kernel/ks_avstream_bind.c kernel/ks_avstream_bind.h kernel/ks_avstream_exports.inc | build
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+build/avstream_bind_test: qa/avstream_bind_test.c host/hload.c host/hmodules.h host/hpure.h host/htree.h \
+    kernel/wkpe.h kernel/wkcc.h kernel/wdmmodhook.h kernel/wdmpages.h \
+    kernel/ks_avstream_bind.c kernel/ks_avstream_bind.h kernel/ks_avstream_exports.inc | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< kernel/ks_avstream_bind.c -o $@
