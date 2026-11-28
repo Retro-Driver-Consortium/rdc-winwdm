@@ -274,42 +274,56 @@ On Windows 95 with the USB supplement, Microsoft's `NTKERN.VXD` hosts the devnod
 
 #### Proposed amendment: resident devloader dispatch on Windows 98 SE and Me
 
-The r0004 Windows 98 SE emulator debugger reading followed CONFIGMG's
-native `DLVXD_LOAD_DEVLOADER` dispatch to the resident WDMKIT VxD.
-CONFIGMG set `DN_DRIVER_LOADED` after reading the effective `DevLoader`
-and before dispatch, while the node still had the default configuration
-handler and zero driver reference data. A single debugger probe that
-continued past WINWDM's rejection reached a successful
-`CONFIGMG_Register_Device_Driver` call. The node offsets observed in the
-debugger are specific to that guest build.
+A Windows 98 SE emulator debugger reading saw CONFIGMG set
+`DN_DRIVER_LOADED` before dispatch to the resident WDMKIT devloader,
+while the node still had the default handler and zero driver reference
+data. A one-shot debugger probe reached successful registration.
+The baseline and the subsequent normal lifecycle reading of 337f6f7
+are recorded in [the stage-2 test record](../testing/vmm-stage-2.md).
 
-Permit this premark only on the CONFIGMG tree in the directed WDMKIT
-devloader callback. Read the instance hardware key's `DevLoader` first,
-falling back to the selected software key only for a missing value.
-Require a single case-insensitive `*WDMKIT` value. Refuse a started,
-disableable or removable node, any explicit `DeviceVxDs` binding, and a
-nonzero driver reference or a failed reference query. Use the public
-`CONFIGMG_Get_Device_Driver_Private_DWord` service for the reference.
-The Windows 98 SE DDK's `CONFIGMG.INC` names that service at slot 0048,
-and `CFGMGR32.H` defines the status bits. Microsoft KB 247251 specifies
-the static, disableable and removable registration modes. The service
-contract in Microsoft patent US5748980, table 3, describes the reference
-value as zero before registration and as the reference passed to the
-configuration handler afterward. The guard uses the directed dispatch
-as well as the binding checks, since zero reference data is also legal
-for a registered driver.
+Apply the exception to `DLVXD_LOAD_DEVLOADER` on CONFIGMG 4.10 and later
+(Windows 98 and Me). The Windows 98 SE DDK's `CONFIGMG.INC` lists
+`_CONFIGMG_Get_Version` at slot 0000 and
+`_CONFIGMG_Get_Device_Driver_Private_DWord` at slot 0048.
+`CONFIGMG.H` reads the version from AX as major and minor bytes (4.10
+is 040Ah). The Windows 95 DDK also lists both slots. The status bits
+come from `CFG.H` in the Windows 98 SE DDK.
 
-A repeated devloader callback for a node WINWDM already registered
-succeeds without replacing its handler. Keep the software-key
-`NTMPDriver` requirement, the registration flags and the registration
-path with a clear loaded bit, including Windows 95's usual dispatch.
-Keep the separate load-driver path's loaded-bit guard.
+Use CONFIGMG's instance and software key paths. Query `DeviceVxDs`
+in both keys with a real one-byte buffer and the registry service's
+returned type. Only value-not-found establishes absence. A value of
+any type or any ambiguous result refuses the premark. Use the hardware
+`DevLoader` value when present, falling back to the software value
+only when the hardware value is absent. Require an exact, terminated,
+case-insensitive `REG_SZ` value of `*WDMKIT`.
 
-Exercise the loaded-bit callback, registration and `CONFIG_START` in
-the PnP lifecycle host test, including a duplicate callback, hardware
-and software precedence, a foreign binding and the load-driver path.
-Read the normal and forced-delay variants on the 98 SE and Me r0004
-emulator fixtures.
+Refuse a started, disableable or removable node or one with native
+removal owed. The public driver-reference service must succeed before
+registration and write zero. A failed query, an unwritten output or a
+nonzero foreign reference leaves the existing binding alone. Zero is
+also legal for a registered static driver. The load type and current
+registry values provide an inference about CONFIGMG's dispatch, subject
+to the registry remaining stable since its lookup. A foreign static
+registration with zero reference, no explicit binding and no status
+markers can look the same. Debugger-observed node offsets are specific
+to the guest build and have no role in the production decision.
+
+On this path a failed status query refuses the node. A repeated callback
+with the loaded bit set succeeds only when CONFIGMG returns WINWDM's
+reference for the node. With the bit clear an already owned node retains
+its handler. If registration fails while the node is still in its
+initial owned state, return it to `NODE_NEW` so a callback can retry.
+CONFIGMG 4.0 and the other dispatch paths keep their original status
+guard and registration behavior. All paths still require `NTMPDriver`
+and register with the existing flags.
+
+The host lifecycle test covers the version boundary, typed and ambiguous
+registry bindings in both keys, status and reference failures, native
+removal owed, registration failure and retry, repeat dispatch, and
+`CONFIG_START`. Read normal and forced-delay r0004 variants on Windows
+98 SE and Me. Require a successful zero reference query in the marked
+controller's callback before successful registration and start, then
+check the FTDI replug and gateway removal.
 
 ### 3.12 Interfaces for Win32 programs
 

@@ -240,3 +240,21 @@ enumeration, registry accesses and new devnode delivery. Verify that
 passes and DPCs continue if appy delivery is inline and the native call
 is still outstanding. Verify that a parent restart resumes reenumeration
 and starts the same-ID replacement after a stop with native work queued.
+
+## Resident devloader premark on Windows 98 SE
+
+The single r0004 QEMU debugger reading on Windows 98 SE observed native
+`DLVXD_LOAD_DEVLOADER` dispatch to WDMKIT with node status 08000222,
+CONFIGMG's fallback configuration handler and zero driver reference.
+The baseline WINWDM refused the callback. In a one-shot probe, the
+debugger continued past the guard. CONFIGMG returned `CR_SUCCESS` from
+`Register_Device_Driver` with flags 3, stored the handler and reference,
+and reported status 08006a4a. The debugger read the reference from the
+guest's node. The probe exercised the registration service.
+
+The single r0004 QEMU reading `wwrel4-r0004-98se-normal-8`, using
+337f6f7, passed. The hosted xHCI controller, root hub and FTDI device
+started. The same FTDI ID started after unplug and replug, COM3 reopened,
+and the harness echoed 4096 bytes at each baud rate. The gateway
+reported successful removal. The revised guard's normal and forced-delay
+readings on Windows 98 SE and Me are owed.

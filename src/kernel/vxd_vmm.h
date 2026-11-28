@@ -153,6 +153,7 @@ WK_CONFIGRET WK_CDECL WkCmGetDevNodeKey(WK_DEVNODE devnode, const char *subkey, 
     unsigned long length, unsigned long flags);
 WK_CONFIGRET WK_CDECL WkCmGetDevNodeStatus(unsigned long *status, unsigned long *problem,
     WK_DEVNODE devnode, unsigned long flags);
+unsigned long WK_CDECL WkCmGetVersion(VOID);
 WK_CONFIGRET WK_CDECL WkCmGetDriverRef(WK_DEVNODE devnode, unsigned long *refData, unsigned long flags);
 WK_CONFIGRET WK_CDECL WkCmSetupDevNode(WK_DEVNODE devnode, unsigned long flags);
 WK_CONFIGRET WK_CDECL WkCmReenumerateDevNode(WK_DEVNODE devnode, unsigned long flags);
