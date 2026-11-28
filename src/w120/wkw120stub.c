@@ -250,12 +250,24 @@ done:
 static PVOID kernelAddress(PVOID context, const char *module, const char *name, unsigned ordinal)
 {
     WCHAR wide[128]; UNICODE_STRING u; unsigned i;
+#ifdef WK_AVS_QEMU_UHCI
+    PVOID address;
+#endif
     (void)context; (void)ordinal;
     if (!name || (!equal(module, "ntoskrnl.exe", 1) && !equal(module, "hal.dll", 1))) return NULL;
     for (i = 0; name[i]; ++i) { if (i == 127) return NULL; wide[i] = (WCHAR)(unsigned char)name[i]; }
     if (!WkW120MayAsk(name, i, 1)) return NULL;
     wide[i] = 0; u.Buffer = wide; u.Length = (USHORT)(i * sizeof(WCHAR)); u.MaximumLength = u.Length + sizeof(WCHAR);
+#ifdef WK_AVS_QEMU_UHCI
+    address = MmGetSystemRoutineAddress(&u);
+    if (address && equal(module, "ntoskrnl.exe", 1) && equal(name, "IofCallDriver", 0)) {
+        PVOID shim = ((PVOID (__stdcall *)(const char *))WkW120AvsAddress)("WkAvsUhciCall");
+        if (shim) return shim;
+    }
+    return address;
+#else
     return MmGetSystemRoutineAddress(&u);
+#endif
 }
 
 /* The resolver order of design record 0039, section 3.4: the override table
@@ -326,6 +338,12 @@ static PVOID native9x(PVOID context, const char *module, const char *name, unsig
     (void)ordinal;
     if (name && bind->State->api->Resolve(module, name, bind->State->leases, &address) < 0)
         bind->Indeterminate = 1;
+#ifdef WK_AVS_QEMU_UHCI
+    if (address && equal(module, "ntoskrnl.exe", 1) && equal(name, "IofCallDriver", 0)) {
+        PVOID shim = bind->State->api->PrivateKs("WkAvsUhciCall");
+        if (shim) return shim;
+    }
+#endif
     return address;
 }
 #endif

@@ -1045,6 +1045,7 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
     {
         AVS_REQUEST *request = NULL;
         status = lowerSync(ks->NextDeviceObject, irp, FALSE);
+        WkAvsTraceValue("AVStream: lower START NTSTATUS=0x", status);
         if (!NT_SUCCESS(status)) break;
         WkAvsLock(&device->Control);
         if (device->Removing || device->Surprise) status = STATUS_DELETE_PENDING;
@@ -1055,9 +1056,12 @@ static NTSTATUS NTAPI dispatchPnp(PDEVICE_OBJECT fdo, PIRP irp)
             else {
                 device->Starting = TRUE;
                 KeResetEvent(&device->StartIdle);
-                if (d && d->Start) status = d->Start(ks, request->Inner,
-                    stack->Parameters.StartDevice.AllocatedResourcesTranslated,
-                    stack->Parameters.StartDevice.AllocatedResources);
+                if (d && d->Start) {
+                    status = d->Start(ks, request->Inner,
+                        stack->Parameters.StartDevice.AllocatedResourcesTranslated,
+                        stack->Parameters.StartDevice.AllocatedResources);
+                    WkAvsTraceValue("AVStream: minidriver START NTSTATUS=0x", status);
+                }
             }
         }
         WkAvsUnlock(&device->Control);

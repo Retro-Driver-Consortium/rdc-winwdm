@@ -1060,7 +1060,12 @@ class Build:
 
     @staticmethod
     def avstream_trace():
-        return ['-DWK_AVS_QEMU_TRACE'] if os.environ.get('WK_AVS_QEMU_TRACE') == '1' else []
+        if os.environ.get('WK_AVS_QEMU_TRACE') != '1':
+            return []
+        flags = ['-DWK_AVS_QEMU_TRACE']
+        if os.environ.get('WK_AVS_QEMU_UHCI') == '1':
+            flags.append('-DWK_AVS_QEMU_UHCI')
+        return flags
 
     def group_w120stub(self):
         """Loader stubs (records 0039 and 0050): the L build uses kernel

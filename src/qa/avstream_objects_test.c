@@ -2592,6 +2592,119 @@ static VOID usbLifetime(BOOLEAN surprise)
     pathIs(surprise ? "rR" : "");
 }
 
+/* USBDI V0 and V1 as seen by the old hub and the adopted client. */
+typedef struct {
+    USHORT Size, Version;
+    PVOID Context;
+    VOID (NTAPI *Reference)(PVOID);
+    VOID (NTAPI *Dereference)(PVOID);
+    VOID (NTAPI *GetVersion)(PVOID, PULONG, PULONG);
+    NTSTATUS (NTAPI *QueryTime)(PVOID, PULONG);
+    NTSTATUS (NTAPI *SubmitIsoOut)(PVOID, PVOID);
+    NTSTATUS (NTAPI *QueryInformation)(PVOID, ULONG, PVOID, PULONG, PULONG);
+    BOOLEAN (NTAPI *IsHighSpeed)(PVOID);
+} TEST_USBDI;
+
+NTSTATUS FASTCALL WkAvsUhciCall(PDEVICE_OBJECT lower, PIRP irp);
+
+static NTSTATUS usbQueryStatus;
+static USHORT usbReplyVersion;
+static unsigned usbQueries, usbReferences;
+static PIRP usbCaller;
+static BOOLEAN usbPend, usbSawCaller;
+
+static VOID NTAPI usbReference(PVOID context) { assert(context == pdo); ++usbReferences; }
+static VOID NTAPI usbDereference(PVOID context) { assert(context == pdo && usbReferences); --usbReferences; }
+static BOOLEAN NTAPI usbHigh(PVOID context) { assert(context == pdo); return TRUE; }
+
+static VOID completeUsbQuery(PVOID context)
+{
+    PIRP irp = context;
+    WkAvsComplete(irp, usbQueryStatus);
+}
+
+static NTSTATUS lowerUsbQuery(PDEVICE_OBJECT dev, PIRP irp)
+{
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(irp);
+    TEST_USBDI *bus = stack->Parameters.QueryInterface.Interface;
+    ++usbQueries;
+    usbSawCaller = irp == usbCaller;
+    if (!usbSawCaller && NT_SUCCESS(usbQueryStatus)) {
+        bus->Size = usbReplyVersion == 1 ? sizeof(*bus) : FIELD_OFFSET(TEST_USBDI, IsHighSpeed);
+        bus->Version = usbReplyVersion;
+        bus->Context = dev;
+        bus->Reference = usbReference;
+        bus->Dereference = usbDereference;
+        if (usbReplyVersion == 1) bus->IsHighSpeed = usbHigh;
+        bus->Reference(bus->Context);
+    }
+    if (usbPend) {
+        IoMarkIrpPending(irp);
+        K_Spawn("USB query completion", completeUsbQuery, irp);
+        return STATUS_PENDING;
+    }
+    return WkAvsComplete(irp, usbQueryStatus);
+}
+
+static VOID queryUsb(const GUID *type, USHORT version, TEST_USBDI *bus, NTSTATUS expected)
+{
+    PIRP irp = K_NewIrp();
+    PIO_STACK_LOCATION stack = IoGetNextIrpStackLocation(irp);
+    usbCaller = irp;
+    stack->MajorFunction = IRP_MJ_PNP;
+    stack->MinorFunction = IRP_MN_QUERY_INTERFACE;
+    stack->Parameters.QueryInterface.InterfaceType = type;
+    stack->Parameters.QueryInterface.Size = sizeof(*bus);
+    stack->Parameters.QueryInterface.Version = version;
+    stack->Parameters.QueryInterface.Interface = bus;
+    assert(WkAvsUhciCall(pdo, irp) == expected);
+    expect(irp, expected, 0);
+    assert(!AvsIrps);
+}
+
+static VOID nativeUhciQuery(VOID)
+{
+    static const GUID usbBus = {0xb1a96a13, 0x3de0, 0x4574, {0x9b, 0x01, 0xc0, 0x8f, 0xea, 0xb3, 0x18, 0xd6}};
+    TEST_USBDI bus;
+
+    newFixture();
+    lowerDriver->MajorFunction[IRP_MJ_PNP] = lowerUsbQuery;
+    memset(&bus, 0, sizeof(bus));
+    usbQueryStatus = STATUS_SUCCESS;
+    queryUsb(&custom, 1, &bus, STATUS_SUCCESS);
+    assert(usbSawCaller && !bus.IsHighSpeed);
+    queryUsb(&usbBus, 0, &bus, STATUS_SUCCESS);
+    assert(usbSawCaller && !bus.IsHighSpeed);
+    usbPend = TRUE;
+    queryUsb(&usbBus, 1, &bus, STATUS_SUCCESS);
+    usbPend = FALSE;
+    assert(!usbSawCaller && bus.Size == sizeof(bus) && bus.Version == 1 && bus.Context == pdo);
+    assert(bus.Reference == usbReference && bus.Dereference == usbDereference && !bus.IsHighSpeed(bus.Context));
+    bus.Dereference(bus.Context);
+    usbReplyVersion = 1;
+    queryUsb(&usbBus, 1, &bus, STATUS_SUCCESS);
+    assert(bus.IsHighSpeed == usbHigh && bus.IsHighSpeed(bus.Context));
+    bus.Dereference(bus.Context);
+    usbReplyVersion = 2;
+    queryUsb(&usbBus, 1, &bus, STATUS_INVALID_DEVICE_STATE);
+    assert(!usbReferences && bus.IsHighSpeed == usbHigh);
+    usbQueryStatus = STATUS_NOT_SUPPORTED;
+    queryUsb(&usbBus, 1, &bus, STATUS_SUCCESS);
+    assert(AvsReferences == 1 && bus.Context == pdo && !bus.IsHighSpeed(bus.Context));
+    assert(bus.QueryTime(bus.Context, NULL) == STATUS_NOT_SUPPORTED);
+    bus.Reference(bus.Context);
+    assert(AvsReferences == 2);
+    bus.Dereference(bus.Context);
+    bus.Dereference(bus.Context);
+    usbQueryStatus = STATUS_INVALID_DEVICE_REQUEST;
+    queryUsb(&usbBus, 1, &bus, STATUS_INVALID_DEVICE_REQUEST);
+    AvsFailIrpAt = 1;
+    queryUsb(&usbBus, 1, &bus, STATUS_INSUFFICIENT_RESOURCES);
+    assert(usbQueries == 7 && !usbReferences);
+    end();
+    puts("avstream_objects_test: native USBDI pass-through, V0 adaptation and UHCI fallback passed");
+}
+
 int main(void)
 {
     deviceDescriptorVersions();
@@ -2616,6 +2729,7 @@ int main(void)
     allocatorFraming();
     usbLifetime(TRUE);
     usbLifetime(FALSE);
+    nativeUhciQuery();
     puts("avstream_objects_test: lower USB routing, stop/restart, removal rundown and power order passed");
     streamQueueLimits();
     allocatorLimits();

@@ -175,6 +175,37 @@ pending is only a dispatch witness. The capture-interface scan still
 requires an active interface. The rig saves the live guest's registers
 before removal if the interface or capture step fails.
 
+The eighth QEMU runs completed DriverEntry and AddDevice on all three
+guests. An enabled capture interface was unobserved on all three.
+
+| Guest | Last startup step observed |
+|---|---|
+| Windows 2000 RTM | Private START returned `AVStream: StartDevice completed NTSTATUS=0xc00000bb`. The timeout screen showed `STOP: 0x0000001E` and `KMODE_EXCEPTION_NOT_HANDLED`. |
+| Windows 98 Second Edition | Private START returned `AVStream: StartDevice completed NTSTATUS=0xc00000bb`. CONFIGMG reported `result 0 status 19806ea6 problem 10`. SetupAPI listed a capture interface with `flags 00000000` and no matching video interface. |
+| Windows Millennium Edition | After `WKW120: native AddDevice NTSTATUS=0x00000000`, the trace ended at `WKW120: native START dispatch entered`. SetupAPI logged `Interfaces installed.` and the camera was listed under `[Not configured]`. The simulator saw configuration 1 and streaming alternate 0. The screen showed `Error: 0D : 0028 : 00000003`. |
+
+The USB bus query is a startup prerequisite (see
+[step 4](avstream-step-4.md#camera-requirements)). It requests
+USBDI version 1, with a 36-byte x86 buffer. In the Me media's
+`USBD.SYS` identified in [step 6](avstream-step-6.md#media-and-provider-selection),
+the USB bus GUID comparison at RVA 0x78b selects the path at RVA
+0x710. That path returns success with version 0, size 32, and writes
+through offset 0x1c, leaving the version 1 speed callback unset. The
+eighth run did not record the USB bus query status on any guest.
+
+The ninth rig build adapts this query for its emulated full-speed UHCI
+camera. It asks the installed stack first and records the returned
+status, size and version. A valid version 1 answer passes through. A
+version 0 answer keeps the system's context and callbacks and adds the
+full-speed answer for the fixture. A stack that declines the query
+receives a fixture interface with the known USB link speed and
+reference-counted device context. Bus time, bandwidth and direct
+isochronous OUT are unavailable on this fallback. All URBs continue
+through the installed USB stack. The adapter is enabled only in the
+rig build and the capture checks still require the active interface and
+stream. The private provider also records the lower START and the
+minidriver callback status separately.
+
 Before the camera is attached, the Windows 98 and Me watcher answers
 native hardware setup prompts so the controller and hub can finish
 installation. On 98 Second Edition it leaves the UHCI wizard alone

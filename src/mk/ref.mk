@@ -74,7 +74,7 @@ build/avstream_bind_test: qa/avstream_bind_test.c host/hload.c host/hmodules.h h
 
 # The production AVStream object and dispatch paths over the deterministic
 # stream test kernel, including its fault injection and checked locks.
-AVS_TEST_SOURCES = $(filter-out kernel/ks_avstream_native.c,$(wildcard kernel/ks_avstream_*.c))
+AVS_TEST_SOURCES = $(wildcard kernel/ks_avstream_*.c)
 CHECK_TESTS += build/avstream_objects_test
 build/avstream_objects_test: qa/avstream_objects_test.c qa/avstream_mini.c qa/avstream_video.c qa/avstream_video.h qa/avstream_pattern.h \
     qa/avstream_kern.c qa/stream_kern.c qa/usb_bridge_host/usbioctl.h $(AVS_TEST_SOURCES) \
