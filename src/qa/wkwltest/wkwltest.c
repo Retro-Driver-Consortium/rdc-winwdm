@@ -971,13 +971,15 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     say("NdisGetVersion", version);
     if (queryVersion) say("NdisGetRoutineAddress version", queryVersion());
     setTimerEx = (WKWL_SET_TIMER_EX)NdisGetRoutineAddress(&timerName);
+#endif
+    NdisMInitializeWrapper(&wrapper, driver, path, NULL);
+    if (!wrapper) return STATUS_UNSUCCESSFUL;
+#ifdef WKWLTEST_51
     if (packetSize) {
         say("packet size (0)", packetSize(0));
         say("packet size (13)", packetSize(13));
     }
 #endif
-    NdisMInitializeWrapper(&wrapper, driver, path, NULL);
-    if (!wrapper) return STATUS_UNSUCCESSFUL;
     zero(&chars, sizeof(chars));
     c->MajorNdisVersion = 5;
 #ifdef WKWLTEST_51

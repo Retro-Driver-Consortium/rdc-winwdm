@@ -41,6 +41,15 @@ typedef struct { UCHAR MinorFunction; } IO_STACK_LOCATION;
 typedef struct IRP { IO_STACK_LOCATION Stack; } IRP, *PIRP;
 #define IoGetCurrentIrpStackLocation(i) (&(i)->Stack)
 #define IRP_MJ_PNP 27
+typedef struct { VOID (*Routine)(PVOID); PVOID Context; } WORK_QUEUE_ITEM;
+#define ExInitializeWorkItem(w, f, c) ((w)->Routine = (f), (w)->Context = (c))
+VOID ExQueueWorkItem(WORK_QUEUE_ITEM *, int);
+#define DelayedWorkQueue 0
+#define PO_CB_AC_STATUS 1
+#define IRP_MN_REMOVE_DEVICE 2
+#define IRP_MN_STOP_DEVICE 4
+#define IRP_MN_QUERY_REMOVE_DEVICE 1
+#define IRP_MN_CANCEL_REMOVE_DEVICE 3
 #define IRP_MN_SURPRISE_REMOVAL 0x17
 #define IO_NO_INCREMENT 0
 #define STATUS_SUCCESS 0

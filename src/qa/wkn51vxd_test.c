@@ -21,15 +21,36 @@ static char library[260];
 static char logText[2048];
 static int address;
 
-static void WKW120_STDCALL setLookup(void *(WK_CDECL *lookup)(const char *, const char *))
+static unsigned probeClosed, acLine, powerEvents, lastAc;
+static long (WK_CDECL *powerHandler)(unsigned long, unsigned long);
+int WK_CDECL WkN51GetPowerStatus(void *buffer)
 {
-    CHECK(lookup("ndis.sys", "NativeOnly") == &address);
-    CHECK(lookup("unknown.sys", "NativeOnly") == NULL);
+    *(unsigned char *)buffer = (unsigned char)acLine;
+    return 1;
 }
-
-unsigned long WK_CDECL WkW120PeldrGetModuleHandle(const char *name)
+long WK_CDECL WkN51RegisterPower(long (WK_CDECL *handler)(unsigned long, unsigned long),
+    unsigned long priority)
 {
-    return !strcmp(name, "ndis.sys") ? 21 : 0;
+    CHECK(priority == 0x80000000UL);
+    powerHandler = handler;
+    return 0;
+}
+static void WKW120_STDCALL powerSource(unsigned ac)
+{
+    ++powerEvents;
+    lastAc = ac;
+}
+static void WKW120_STDCALL setLookup(void *(WK_CDECL *lookup)(unsigned, void *, const char *))
+{
+    void *lease = lookup(WK51_NATIVE_OPEN, NULL, "DRIVER.SYS.W51.SYS");
+    CHECK(lease != NULL);
+    CHECK(lookup(WK51_NATIVE_FIND, lease, "ndis.sys!NativeOnly") == &address);
+    CHECK(lookup(WK51_NATIVE_FIND, lease, "usbd.sys!#22") == &address);
+    CHECK(lookup(WK51_NATIVE_FIND, lease, "unknown.sys!NativeOnly") == NULL);
+    CHECK(!lookup(WK51_NATIVE_FIND, NULL, "usbd.sys!#22"));
+    lookup(WK51_NATIVE_CLOSE, lease, NULL);
+    CHECK(probeClosed == 1);
+    CHECK(!lookup(WK51_NATIVE_OPEN, NULL, "ABSENT.SYS.W51.SYS"));
 }
 
 static long WKW120_STDCALL initialize(void)
@@ -64,8 +85,13 @@ void WK_CDECL WkW120HeapFree(void *p, unsigned long flags)
 long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file,
     unsigned long list, unsigned long flags)
 {
-    ++libraries;
     CHECK(!list && flags == 4);
+    if (!strcmp(file, "C:\\WINDOWS\\SYSTEM\\DRIVER.SYS.W51.SYS")) {
+        *module = 21;
+        return 0;
+    }
+    if (strstr(file, "ABSENT.SYS.W51.SYS")) return -9;
+    ++libraries;
     strcpy(library, file);
     if (failLoad) return -12;
     *module = 20;
@@ -85,15 +111,21 @@ long WK_CDECL WkW120PeldrLoadModule(unsigned long *module, const char *file, uns
 
 long WK_CDECL WkW120PeldrFreeModule(unsigned long module, unsigned long list)
 {
-    CHECK(!list && (module == 10 || module == 20));
+    CHECK(!list && (module == 10 || module == 20 || module == 21));
+    if (module == 21) { ++probeClosed; return 0; }
     if (module == 20) ++released;
     return (module == 20 ? failLibraryFree : failFree) ? -1 : 0;
 }
 
 void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name, unsigned long list)
 {
-    if (module == 21) { CHECK(!list); return !strcmp(name, "NativeOnly") ? &address : NULL; }
+    if (module == 21) {
+        static void *iat = &address;
+        CHECK(!list);
+        return !strcmp(name, "ndis.sys!NativeOnly") || !strcmp(name, "usbd.sys!#22") ? &iat : NULL;
+    }
     CHECK(module == 20 && !list);
+    if (!strcmp(name, "WkN51PowerSource")) return (void *)powerSource;
     if (!strcmp(name, "WkN51Initialize")) return (void *)initialize;
     if (!strcmp(name, "WkN51SetNativeLookup")) return (void *)setLookup;
     if (!strcmp(name, WKW120_SET_REGISTERED)) return missingPublish ? NULL : (void *)publish;
@@ -145,6 +177,9 @@ static void reset(void)
     detectors[WKN51_NATIVE_NDIS] = 0;
     loads = libraries = released = initialized = added = published = publishedCount = 0;
     skipSecond = missingExport = missingPublish = failFree = failLibraryFree = failLoad = failAdd = 0;
+    probeClosed = powerEvents = 0;
+    acLine = 1;
+    powerHandler = NULL;
     skipIndex = 1;
     library[0] = logText[0] = 0;
 }
@@ -157,6 +192,12 @@ int main(void)
     CHECK(strstr(logText, "WKN51: selected library: WKN51L.SYS"));
     CHECK(loads == WKN51_DETECTOR_COUNT && libraries == 1 && initialized == 1);
     CHECK(added == 1 && published == 1 && publishedCount == WKN51_EXPORT_COUNT && !released);
+    CHECK(powerHandler && powerEvents == 1 && lastAc == 1);
+    acLine = 0;
+    CHECK(!powerHandler(8, 0) && powerEvents == 1);
+    CHECK(!powerHandler(7, 0) && powerEvents == 2 && lastAc == 0);
+    acLine = 255;
+    CHECK(!powerHandler(7, 0) && powerEvents == 2);
 
     reset();
     detectors[WKN51_SAFE_QUERY] = 0;

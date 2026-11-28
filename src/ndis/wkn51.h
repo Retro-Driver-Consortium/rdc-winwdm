@@ -84,9 +84,7 @@ LONG WK51_API NdisInterlockedIncrement(PLONG);
 VOID WK51_API NdisQueryBuffer(PMDL, PVOID *, unsigned *);
 VOID WK51_API NdisQueryBufferSafe(PMDL, PVOID *, unsigned *, unsigned);
 #ifdef WK51_ROUTE_9X
-extern const WKPB_ENTRY Wk51RouteNdis[], Wk51RouteKernel[];
-extern const unsigned long Wk51RouteNdisCount, Wk51RouteKernelCount;
-PVOID WK51_API WkN51ResolveNative(const char *, const char *);
+PVOID WK51_API WkN51NativeProbe(unsigned, PVOID, const char *);
 #endif
 
 extern const WKPB_ENTRY Wk51SystemNdis[];

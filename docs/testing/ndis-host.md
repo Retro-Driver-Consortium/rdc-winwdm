@@ -559,7 +559,7 @@ An unrecognized version or too-short characteristics block returns
 
 ## 16. WKN51 native DMA alignment and fixture imports
 
-MSVC 6.0 built both Windows 2000 stubs, the Windows 98 Second Edition
+This records the DMA-alignment build before routed cancellation. MSVC 6.0 built both Windows 2000 stubs, the Windows 98 Second Edition
 and Me libraries, the WKN51 VxD and the NDIS 5.1 WKWLTEST fixture.
 All six images passed their import lists. The WKN51 host tests passed:
 351 stub checks, 18 Second Edition library checks, 20 Me library checks,
@@ -587,8 +587,7 @@ adapter wrappers as the Windows 2000 stub. The two host builds of
 event, surprise removal before native dispatch, rundown, timer contexts
 and the version returned through routine lookup. The 9x build also
 checks the Net class path and delegates native names to a fake PE
-loader. The version reader accepts a complete DWORD equal to 1. The
-runtime still returns 5.0 while the rest of 0044's contract is open.
+loader. The routed version is 5.1 for DWORD 1 and 5.0 by default.
 
 The fake allocator returns a shuffled order from a preallocated block.
 The size tests check the measured stride, unequal spacing, unequal
@@ -611,9 +610,13 @@ ordering and the packet-pool result on each host remain guest readings.
 
 `make check` runs both forms of `wkn51_test.c` over fake native NDIS.
 The Windows 2000 and Windows 98 SE/Me forms checked the boot-time default,
-the DWORD value and its size and type, and the version import and routine
-address. The 9x form also checked the relative and full Net key forms and
-native PE imports available without PE loader module lookup. The shared
+the value decoder with fake type, length and data, and the version import
+and routine address. The 9x form checked relative and machine-prefixed Net
+paths with and without their leading separator. The fake PE loader checked
+the bound companion by module, name and ordinal without a native module
+handle. The host suites bypass the real Zw registry and file calls in
+DriverEntry. Their failure statuses and actual path resolution still need
+guest readings. The shared
 9x library retained its 5.0 answer. `hostctl_test` checked both registry
 paths used by the setter and rejected invalid instance and service names.
 
@@ -621,8 +624,12 @@ The two bindings used the same cancel ID. Two A:X sends aborted, while
 A:Y and B:X completed successfully. A native send still awaiting
 dispatch returned an abort without entering the miniport. The tests
 also exercised cancellation during a serialized send, a native resource
-retry, completion on the wrong adapter, a repeated completion, and
-the XP cancel slot on both shadows. The native descriptor and its slot
+retry for both single and batch sends, release while native NDIS owns
+a pending send, duplicate dispatch, completion on the wrong adapter,
+a repeated completion, and the XP cancel slot on both shadows.
+Fake AC and battery notifications reached two live adapters; the routed
+9x test checked both an orderly remove and the surprise-before-halt
+fallback. The native descriptor and its slot
 retained their own values. `wkn51vxd_alter.py` caught changes to the
 binding check, ID check, token, cancellation transitions, completion
 mapping and rundown, version and the 9x resolver. Its catalog checks

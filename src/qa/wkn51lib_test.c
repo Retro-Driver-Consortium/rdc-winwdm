@@ -11,6 +11,8 @@
 #include "../kernel/wkw120vxd.h"
 
 long WK51_API WkN51Initialize(void);
+PVOID WK51_API resolveNative(unsigned, PVOID, const char *);
+VOID WK51_API WkN51PowerSource(unsigned);
 void WK51_API WkW120SetRegistered(const WKW120_REGISTERED *, unsigned long);
 ULONG WK51_API version(VOID);
 ULONG WK51_API dmaAlignment(PVOID);
@@ -129,10 +131,32 @@ static void checkMapping(void)
     CHECK(done == 5 && !memcmp(target, "bcdef", 5));
 }
 
+static unsigned powerEvents, lastAc;
+static void WKW120_STDCALL notifyPower(unsigned ac)
+{
+    ++powerEvents;
+    lastAc = ac;
+}
+static void checkPower(void)
+{
+    WK51_POWER_LISTENER listener = { NULL, notifyPower };
+    resolveNative(WK51_POWER_ADD, &listener, NULL);
+    CHECK(powerEvents == 1 && lastAc == 1);
+    resolveNative(WK51_POWER_ADD, &listener, NULL);
+    CHECK(powerEvents == 1);
+    WkN51PowerSource(0);
+    CHECK(powerEvents == 2 && !lastAc);
+    WkN51PowerSource(0);
+    CHECK(powerEvents == 2);
+    resolveNative(WK51_POWER_REMOVE, &listener, NULL);
+    WkN51PowerSource(1);
+    CHECK(powerEvents == 2);
+}
 int main(void)
 {
     CHECK(version() == 0x00050000);
     checkPublication();
+    checkPower();
     checkMapping();
     packetSizeCases();
     CHECK(dmaAlignment(NULL) == 1);

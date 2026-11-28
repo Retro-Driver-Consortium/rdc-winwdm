@@ -83,47 +83,7 @@ def generate(ndis, usbd):
     (ROOT / "src/ndis/wkn51sys.c").write_bytes(("\r\n".join(lines)).encode("ascii"))
 
 
-def generate_route(libraries, output):
-    """Bind the fixture's native imports with the same loader that binds WKN51R."""
-    imports = ROOT / "scripts/imports"
-    listing = (imports / "ndis51-wkwltest.sys.allow").read_text(encoding="ascii")
-    source = (ROOT / "src/ndis/wkn51.c").read_text(encoding="ascii")
-    overrides = set(re.findall(r'\bE\("(\w+)"', source))
-    lines = ['#include "pebind.h"']
-    for module, table, catalog, library in (
-        ("ndis.sys", "Ndis", "ndis.exp", "ndis.lib"),
-        ("ntoskrnl.exe", "Kernel", "ntoskrnl.exp", "ntoskrnl.lib"),
-    ):
-        prefix = module + "!"
-        names = [row[len(prefix):] for row in listing.splitlines() if row.startswith(prefix)]
-        native = set.intersection(*(set((imports / "systems" / system / catalog)
-                                        .read_text(encoding="ascii").splitlines())
-                                    for system in ("w98se", "me")))
-        symbols = decorations(Path(libraries) / library)
-        entries = []
-        for name in names:
-            if module == "ndis.sys" and name in overrides:
-                continue
-            if name not in native:
-                raise ValueError("routed native import absent on 98 SE or Me: " + name)
-            symbol, _ = symbols[name]
-            match = re.fullmatch(r"([_@])(\w+)@(\d+)", symbol)
-            if not match or match[2] != name or int(match[3]) % 4:
-                raise ValueError("unexpected routed import decoration: " + symbol)
-            convention = "__fastcall" if match[1] == "@" else "__stdcall"
-            args = ", ".join(["unsigned long"] * (int(match[3]) // 4)) or "void"
-            lines.append(f"__declspec(dllimport) void {convention} {name}({args});")
-            entries.append(f'    {{ "{name}", (void *)&{name} }},')
-        base = "Wk51Route" + table
-        lines.extend([f"const WKPB_ENTRY {base}[] = {{", *entries, "};",
-                      f"const unsigned long {base}Count = sizeof({base}) / sizeof({base}[0]);"])
-    Path(output).write_bytes(("\r\n".join(lines) + "\r\n").encode("ascii"))
-
-
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] == "--route":
-        generate_route(*sys.argv[2:])
-    elif len(sys.argv) == 3:
-        generate(*sys.argv[1:])
-    else:
+    if len(sys.argv) != 3:
         raise SystemExit(__doc__)
+    generate(*sys.argv[1:])

@@ -17,6 +17,10 @@
 
 static int checks, failures, allocations, registrations, deregistrations;
 static int profiles, surprises, halted, forwarded, completed, traffic, timerN;
+static unsigned expectedProfile = 1;
+static WORK_QUEUE_ITEM *queuedWork;
+VOID ExQueueWorkItem(WORK_QUEUE_ITEM *work, int queue)
+{ (void)queue; queuedWork = work; }
 static int initializeFail, initializeShutdown, initializeDeregister, failPool, unloadCalled;
 static unsigned attributes = WK51_SURPRISE_OK;
 static WK51_CHARS registered;
@@ -37,7 +41,7 @@ static WKN_PACKET *nativeSubmitted, *nativeCompleted, *probePackets[8];
 static unsigned probeCount, probeCancels, probeCompletions;
 static ULONG probeStatus;
 static PVOID probeBinding, probeId;
-static int testSending, cancelInSend, returnResources;
+static int testSending, cancelInSend, returnResources, synchronousSend;
 #define CHECK(x) do { __atomic_add_fetch(&checks, 1, __ATOMIC_RELAXED); if (!(x)) { __atomic_add_fetch(&failures, 1, __ATOMIC_RELAXED); printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
 #include "wkn51packet_host.h"
 static VOID callback(void) { assert(!locked); }
@@ -62,11 +66,6 @@ VOID ExFreePool(PVOID p)
 ULONG DbgPrint(const char *fmt, ...) { (void)fmt; return 0; }
 const WKPB_ENTRY Wk51SystemNdis[] = { { "SystemOnly", (PVOID)0x1234 } };
 const unsigned long Wk51SystemNdisCount = 1;
-#ifdef WK51_ROUTE_9X
-const WKPB_ENTRY Wk51RouteNdis[] = { { "NativeImport", (PVOID)0x5678 } };
-const WKPB_ENTRY Wk51RouteKernel[] = { { "NativeImport", (PVOID)0x9abc } };
-const unsigned long Wk51RouteNdisCount = 1, Wk51RouteKernelCount = 1;
-#endif
 #ifdef WK51_USBD
 const WKPB_ENTRY Wk51SystemUsbd[] = { { "UsbOnly", (PVOID)0x2468 } };
 const unsigned long Wk51SystemUsbdCount = 1;
@@ -93,7 +92,8 @@ VOID NdisMInitializeTimer(WKN_MINIPORT_TIMER *t, PVOID h, PVOID f, PVOID c)
 { callback(); t->Dpc.DeferredRoutine = (PVOID)0x5678; t->Dpc.DeferredContext = (PVOID)0x9876; t->Miniport = h; t->MiniportTimerFunction = f; t->MiniportTimerContext = c; }
 VOID NdisSetTimer(WKN_NDIS_TIMER *t, unsigned n) { callback(); (void)t; (void)n; ++timerN; }
 VOID NdisSend(PULONG status, PVOID h, WKN_PACKET *p)
-{ callback(); CHECK(h != NULL); nativeSubmitted = p; *status = WK51_PENDING; }
+{ callback(); CHECK(h != NULL); nativeSubmitted = p;
+  *status = synchronousSend ? registered.SendHandler(&contexts[0], p, 0) : WK51_PENDING; }
 VOID NdisMSendComplete(PVOID h, WKN_PACKET *p, ULONG s)
 {
     callback(); (void)h;
@@ -106,8 +106,16 @@ LONG NdisInterlockedIncrement(PLONG p) { return __atomic_add_fetch(p, 1, __ATOMI
 VOID NdisQueryBufferSafe(PMDL m, PVOID *p, unsigned *n, unsigned priority) { (void)priority; *p = m->Address; *n = m->ByteCount; }
 #ifdef WK51_ROUTE_9X
 VOID NdisQueryBuffer(PMDL m, PVOID *p, unsigned *n) { *p = m->Address; *n = m->ByteCount; }
-PVOID WkN51ResolveNative(const char *module, const char *name)
-{ return !strcmp(module, "ndis.sys") && !strcmp(name, "SystemOnly") ? (PVOID)0x1234 : NULL; }
+PVOID WkN51NativeProbe(unsigned operation, PVOID lease, const char *symbol)
+{
+    if (operation == WK51_NATIVE_CLOSE) return NULL;
+    CHECK(operation == WK51_NATIVE_FIND && lease == (PVOID)0x9123);
+    if (!strcmp(symbol, "ndis.sys!SystemOnly")) return (PVOID)0x1234;
+    if (!strcmp(symbol, "ndis.sys!NativeImport")) return (PVOID)0x5678;
+    if (!strcmp(symbol, "ntoskrnl.exe!NativeImport")) return (PVOID)0x9abc;
+    if (!strcmp(symbol, "usbd.sys!#123")) return (PVOID)0x7f12;
+    return NULL;
+}
 #endif
 VOID NdisAllocateSpinLock(WKN_SPIN_LOCK *l) { (void)l; }
 VOID NdisFreeSpinLock(WKN_SPIN_LOCK *l) { (void)l; }
@@ -182,7 +190,7 @@ static VOID miniCancel(PVOID c, PVOID id)
 static VOID miniEvent(PVOID c, int event, PVOID buffer, ULONG length)
 {
     callback(); CHECK(find(c, 0) != NULL);
-    if (event == WK51_PROFILE) { CHECK(length == 4); CHECK(*(unsigned *)buffer == 1); ++profiles; }
+    if (event == WK51_PROFILE) { CHECK(length == 4); CHECK(*(unsigned *)buffer == expectedProfile); ++profiles; }
     else {
         CHECK(event == WK51_SURPRISE); CHECK(!buffer && !length); CHECK(!holdSend || releaseSend);
         pthread_mutex_lock(&gate); ++surprises; eventInside = 1; pthread_cond_broadcast(&gateCond);
@@ -205,7 +213,47 @@ static WK51_CHARS sample(void)
 static VOID begin(WK51_CHARS *c)
 {
     CHECK(!adapters); memset(&object, 0, sizeof(object)); Wk51Start(&object);
+#ifdef WK51_ROUTE_9X
+    nativeLease = (PVOID)0x9123;
+#endif
     CHECK(Wk51Register(NULL, c, sizeof(*c)) == WK51_OK); Wk51WrapDriver(&object); Wk51WrapDriver(&object);
+}
+static VOID startAdapter(int i);
+static VOID stopAdapter(int i);
+static VOID powerCases(void)
+{
+    WK51_CHARS c = sample();
+    unsigned before;
+    begin(&c); startAdapter(0); startAdapter(1);
+    before = profiles;
+    powerChanged(NULL, (PVOID)(PO_CB_AC_STATUS + 1), NULL);
+    CHECK(!queuedWork && profiles == (int)before);
+    powerChanged(NULL, (PVOID)PO_CB_AC_STATUS, NULL);
+    CHECK(queuedWork && profileQueued && profiles == (int)before);
+    expectedProfile = 0;
+    queuedWork->Routine(queuedWork->Context); queuedWork = NULL;
+    CHECK(profiles == (int)before + 2 && !profileQueued);
+    powerChanged(NULL, (PVOID)PO_CB_AC_STATUS, (PVOID)1);
+    CHECK(queuedWork && profileQueued);
+    expectedProfile = 1;
+    queuedWork->Routine(queuedWork->Context); queuedWork = NULL;
+    CHECK(profiles == (int)before + 4);
+#ifdef WK51_ROUTE_9X
+    {
+        IRP irp = { { IRP_MN_QUERY_REMOVE_DEVICE } };
+        before = surprises;
+        CHECK(object.MajorFunction[IRP_MJ_PNP](&devices[0], &irp) == 77);
+        irp.Stack.MinorFunction = IRP_MN_REMOVE_DEVICE;
+        CHECK(object.MajorFunction[IRP_MJ_PNP](&devices[0], &irp) == 77);
+        stopAdapter(0);
+        CHECK(surprises == (int)before);
+        /* Native halt without a preceding orderly signal or PnP dispatch. */
+        stopAdapter(1);
+        CHECK(surprises == (int)before + 1);
+    }
+#else
+    stopAdapter(0); stopAdapter(1);
+#endif
 }
 static VOID startAdapter(int i)
 { ULONG e; unsigned selected, medium; CHECK(registered.InitializeHandler(&e, &selected, &medium, 1, &handles[i], NULL) == WK51_OK); }
@@ -371,6 +419,7 @@ static VOID resolverAndAttributesCases(void)
     CHECK(n == 3); kernel = 1;
     CHECK(r[kernel].Callback(NULL, "ndis.sys", "SystemOnly", 0) == (PVOID)0x1234);
     CHECK(!r[kernel].Callback(NULL, "ndis.sys", NULL, 1));
+    CHECK(r[kernel].Callback(NULL, "Usbd.Sys", NULL, 123) == (PVOID)0x7f12);
     CHECK(r[kernel].Callback(NULL, "NDIS.SYS", "NativeImport", 0) == (PVOID)0x5678);
     CHECK(r[kernel].Callback(NULL, "ntoskrnl.exe", "NativeImport", 0) == (PVOID)0x9abc);
     CHECK(!r[kernel].Callback(NULL, "hal.dll", "NativeImport", 0));
@@ -407,14 +456,29 @@ static VOID registryPathCases(void)
     WCHAR path[sizeof(samplePath)];
     UNICODE_STRING key = { sizeof(path) - sizeof(*path), sizeof(path), path };
     unsigned i;
+    WCHAR canonical[80];
+    const unsigned starts[] = { 0, 1, 17, 18 };
     for (i = 0; i < sizeof(samplePath); ++i) path[i] = samplePath[i];
-    CHECK(isNetInstance(&key));
-    { UNICODE_STRING relative = { key.Length - 18 * sizeof(WCHAR), key.Length, path + 18 };
-      CHECK(isNetInstance(&relative)); }
-    key.Length -= sizeof(*path); CHECK(!isNetInstance(&key)); key.Length += sizeof(*path);
-    path[i - 2] = 'x'; CHECK(!isNetInstance(&key)); path[i - 2] = '9';
-    path[1] = 'x'; CHECK(!isNetInstance(&key));
-    CHECK(!isNetInstance(NULL));
+    for (i = 0; i < sizeof(starts) / sizeof(starts[0]); ++i) {
+        unsigned start = starts[i];
+        UNICODE_STRING relative = { key.Length - start * sizeof(WCHAR), key.Length, path + start };
+        CHECK(netInstance(&relative, canonical));
+        CHECK(canonical[0] == 92 && canonical[18] == 'S' && canonical[sizeof(samplePath) - 2] == '1');
+    }
+    i = sizeof(samplePath);
+    key.Length -= sizeof(*path); CHECK(!netInstance(&key, canonical)); key.Length += sizeof(*path);
+    path[i - 2] = 'x'; CHECK(!netInstance(&key, canonical)); path[i - 2] = '9';
+    path[1] = 'x'; CHECK(!netInstance(&key, canonical));
+    CHECK(!netInstance(NULL, canonical));
+    {
+        static const char expected[] = "\\DosDevices\\D:\\WIN98\\SYSTEM\\N.SYS";
+        const WCHAR leaf[] = { 'N', '.', 'S', 'Y', 'S', 0 };
+        CHECK(dosSystemPath(canonical, 80, "D:\\WIN98", leaf, 6));
+        for (i = 0; i < sizeof(expected); ++i) CHECK(canonical[i] == expected[i]);
+        CHECK(dosSystemPath(canonical, 80, "D:\\WIN98\\", leaf, 6));
+        for (i = 0; i < sizeof(expected); ++i) CHECK(canonical[i] == expected[i]);
+        CHECK(!dosSystemPath(canonical, 18, "D:\\WIN98", leaf, 6));
+    }
 }
 #endif
 static VOID fakeUnload(PDRIVER_OBJECT d) { (void)d; CHECK(image != NULL); unloadCalled = 1; }
@@ -450,7 +514,8 @@ static VOID supplementCases(void)
     dest.Address = NULL; copyPackets(&dp, 0, 5, &sp, 0, &done, 0); CHECK(!done);
     setCancel(&sp, (PVOID)1); CHECK(!getCancel(&sp)); CHECK(routineAddress(&u) == (PVOID)0x1234);
     object.DriverUnload = fakeUnload; image = ExAllocatePoolWithTag(0, 16, 0); Wk51WrapDriver(&object); object.DriverUnload(&object); CHECK(unloadCalled && !image);
-    Wk51Start(&object); CHECK(queryVersion() == 0x50000);
+    Wk51Start(&object);
+    CHECK(queryVersion() == 0x50000);
 }
 static VOID cancellationCases(void)
 {
@@ -521,6 +586,24 @@ static VOID cancellationCases(void)
         releaseSendPacket(protocol[i]);
     }
     CHECK(!routedSends);
+    protocol[0] = prepareSend(bindingA, &native[0].Packet);
+    CHECK(protocol[0]);
+    setCancel(protocol[0], idX);
+    synchronousSend = returnResources = 1;
+    routeSend(&status, bindingA, protocol[0]);
+    CHECK(status == WK51_RESOURCES);
+    returnResources = 0;
+    setCancel(protocol[0], idY);
+    routeSend(&status, bindingA, protocol[0]);
+    CHECK(status == WK51_PENDING && probeCount == 6);
+    CHECK(registered.SendHandler(&contexts[0], &native[0].Packet, 0) == WK51_FAILURE);
+    releaseSendPacket(protocol[0]);
+    CHECK(routedSends && !prepareSend(bindingA, &native[0].Packet));
+    cancelSend(bindingA, idX);
+    CHECK(probeCompletions == 4);
+    cancelSend(bindingA, idY);
+    CHECK(probeCompletions == 5 && probeStatus == WK51_ABORTED && !routedSends);
+    synchronousSend = 0;
     testSending = 0; stopAdapter(0);
 }
 
@@ -528,7 +611,7 @@ int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     registrationCases(); lifecycleCases(); removalCases(); concurrentCases(); forwardingCases(); timerCases(); resolverAndAttributesCases(); supplementCases();
-    packetSizeCases(); cancellationCases();
+    packetSizeCases(); cancellationCases(); powerCases();
 #ifdef WK51_ROUTE_9X
     registryPathCases();
 #endif

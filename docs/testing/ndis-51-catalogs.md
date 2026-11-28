@@ -87,9 +87,9 @@ the original design record 0044, section 3.2, the layer supplied these 17:
 `NdisGetSharedDataAlignment`, `NdisGetVersion`,
 `NdisIMGetCurrentPacketStack`, `NdisIMNotifyPnPEvent`,
 `NdisQueryPendingIOCount`, `NdisSetPacketCancelId` and
-`NdisSetPacketStatus`. The five withheld names are
-`NdisDeregisterTdiCallBack`, `NdisGetPoolFromPacket`,
-`NdisMGetDmaAlignment`, `NdisPacketSize` and `NdisSetTimerEx`.
-Question 474's DMA alignment supplement now supplies `NdisMGetDmaAlignment`.
+`NdisSetPacketStatus`. Question 474 adds `NdisMGetDmaAlignment` and `NdisPacketSize` to that
+shared table, for 19 of the 22 additions. The routed stub also supplies
+`NdisGetPoolFromPacket` and `NdisSetTimerEx`. Both paths leave
+`NdisDeregisterTdiCallBack` unresolved.
 `NdisQueryBufferSafe` is in Me's table. Both contain `NdisQueryBuffer`
 and `NdisMRegisterMiniport`; registration remains with the system.

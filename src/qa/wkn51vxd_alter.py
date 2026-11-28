@@ -8,6 +8,7 @@ import os
 import re
 import runpy
 import shlex
+import struct
 import subprocess
 import sys
 import tempfile
@@ -25,12 +26,15 @@ ALTERED = (
     ("keep a native name", "return wkN51Detection[number - 1];", "return 0;"),
     ("ignore detector release failure", "if (WkW120PeldrFreeModule(module, 0) != 0) {",
      "if (WkW120PeldrFreeModule(module, 0) > 0) {"),
-    ("discard native lookup result", "return handle ? WkW120PeldrGetProcAddress(handle, name, 0) : (void *)0;",
-     "(void)handle; (void)name; return (void *)0;"),
+    ("return the native IAT cell itself", "return iat ? *iat : 0;", "return iat;"),
+    ("ignore AC notifications", "function == 7 &&", "function == 8 &&"),
+    ("accept unknown AC state", "status.AcLine <= 1", "status.AcLine != 0"),
+    ("lose native probe on unload", "if (handle) WkW120PeldrFreeModule(handle, 0);", "(void)handle;"),
 )
 
 
 LIBRARY_ALTERED = (
+    ("keep notifying a stopped subscriber", "*link = listener->Next;", "(void)link;"),
     ("report 5.1 to an unrouted driver", "return 0x00050000;", "return 0x00050001;"),
     ("use shared-data alignment for DMA", "return HalGetDmaAlignmentRequirement();", "return alignment();"),
     ("omit lock initialization", "KeInitializeSpinLock(&lock);\n    return 0;", "return 0;"),
@@ -56,8 +60,15 @@ ROUTE_ALTERED = (
     ("opt in with any nonzero value", "length == 4 && value == 1", "length == 4 && value != 0"),
     ("reject the opt-in value", "length == 4 && value == 1", "length == 4 && value == 0"),
     ("accept a nonnumeric Net instance", "path->Buffer[i] > L'9'", "path->Buffer[i] > L'z'"),
-    ("ignore the required native PE import table", "return address ? address : WkN51ResolveNative(module, name);",
-     "(void)address; return WkN51ResolveNative(module, name);"),
+    ("skip the bound native probe", "return WkN51NativeProbe(WK51_NATIVE_FIND, nativeLease, symbol);",
+     "(void)symbol; return NULL;"),
+    ("reject a single-send resource retry", "s->State == PREPARED || s->State == QUEUED", "s->State == PREPARED"),
+    ("drop the native ownership reference", "s->Refs += 2;", "s->Refs += 1;"),
+    ("send an ineligible native packet", "if (s && s->State != QUEUED) *status = WK51_FAILURE;",
+     "if (s && s->State != QUEUED) *status = WK51_OK;"),
+    ("omit the DOS device name", 'dos[] = "\\\\DosDevices\\\\"',
+     'dos[] = "\\\\SystemRoot\\\\"'),
+    ("refuse the rooted relative Net key", "start != 17 && ", ""),
     ("bypass the per-image version thunk", 'E("NdisGetVersion", version)',
      'E("NdisGetVersion", alignment)'),
     ("match only the ID", "s->Binding != binding || s->CancelId != id", "((void)binding, s->CancelId != id)"),
@@ -73,6 +84,8 @@ ROUTE_ALTERED = (
     ("submit 5.1 to native registration", "translated.MinorNdisVersion = 0;", "translated.MinorNdisVersion = 1;"),
     ("use another adapter's serialization", "else if (a->Attributes & WK51_DESERIALIZE)",
      "else if (adapters->Attributes & WK51_DESERIALIZE)"),
+    ("always report AC", "powerProfile = onAc ? 1 : 0;", "powerProfile = onAc ? 1 : 1;"),
+    ("skip the 9x halt notification", "if (notify) tellSurprise(a);", "(void)notify;"),
     ("mislabel surprise removal", "chars.PnPEventNotifyHandler(a->Context, WK51_SURPRISE, NULL, 0);",
      "chars.PnPEventNotifyHandler(a->Context, 6, NULL, 0);"),
 )
@@ -109,7 +122,8 @@ def check_definition(path):
         widths = {row["name"]: row["argument_bytes"] for row in csv.DictReader(source)}
     expected = ["EXPORTS"]
     expected.extend(f"{name}=_{symbol}@{widths[name]}" for name, symbol in LIBRARY_ENTRY_POINTS.items())
-    expected.extend(("WkN51ResolveNative=_resolveNative@8", "WkN51Initialize=_WkN51Initialize@0",
+    expected.extend(("WkN51NativeProbe=_resolveNative@12", "WkN51Initialize=_WkN51Initialize@0",
+                     "WkN51PowerSource=_WkN51PowerSource@4",
                      "WkN51SetNativeLookup=_WkN51SetNativeLookup@4",
                      "WkW120SetRegistered=_WkW120SetRegistered@8"))
 
@@ -151,7 +165,7 @@ def check_fixture_imports(root, stub):
     stub_names = set(re.findall(r'\bE\("([^"]+)"', stub))
     detectors = root / "detect"
     for number, name in ((18, "NdisMRegisterDevice"), (19, "NdisQueryBufferSafe"),
-                         (20, "NdisMGetDmaAlignment"), (21, "WkN51ResolveNative"), (22, "NdisPacketSize")):
+                         (20, "NdisMGetDmaAlignment"), (21, "WkN51NativeProbe"), (22, "NdisPacketSize")):
         image = detectors / f"WKD{number:05d}.SYS"
         if imports["imports"](image.read_bytes()) != {("ndis.sys", name)}:
             raise RuntimeError(f"{image.name} does not detect {name}")
@@ -182,13 +196,49 @@ def check_fixture_imports(root, stub):
             raise RuntimeError(f"{system} accepted the fixture without the version override")
     print("WKN51 fixture imports: six system catalogs, six altered tables refused")
     route = imports["parse_list"]((lists / "wkn51r.sys.allow").read_text(encoding="ascii"))
-    private = ("ndis.sys", "WkN51ResolveNative")
+    private = ("ndis.sys", "WkN51NativeProbe")
     if private not in route:
         raise RuntimeError("routed stub lacks its private resolver import")
     imports["check_systems"](route - {private}, ["w98se", "me"], native)
-    needed = {(module, name) for module, name in fixture if name not in stub_names}
-    if needed - route:
-        raise RuntimeError(f"native fixture imports absent from the 9x stub IAT: {needed - route}")
+    sys.path.insert(0, str(SRC / "installer"))
+    from wkn51probe import companion, required_imports
+    rows = {("ndis.sys", "NdisMRegisterMiniport"), ("ndis.sys", "NdisRegisterProtocol"),
+            ("usbd.sys", "#123"), ("vendor.sys", "VendorEntry")}
+    expected = rows - {("ndis.sys", "NdisMRegisterMiniport")}
+    data = companion(rows, "fixture.sys")
+    if imports["imports"](data) != rows or required_imports(data) != expected:
+        raise RuntimeError("native companion lost a module, ordinal or override")
+    probe = companion(expected, "fixture.sys.W51.SYS")
+    if imports["imports"](probe) != expected:
+        raise RuntimeError("native companion does not bind the required imports")
+
+    def cells(data):
+        pe = imports["Image"](data)
+        imports_by_cell = {}
+        for descriptor in pe.descriptors(1, 20):
+            ilt, _, _, module, iat = struct.unpack_from("<5I", data, descriptor)
+            thunk, = struct.unpack_from("<I", data, pe.offset(ilt, 4))
+            name = "#" + str(thunk & 0xffff) if thunk & 0x80000000 else pe.string(thunk + 2)
+            imports_by_cell[iat] = pe.string(module) + "!" + name
+        exports, = struct.unpack_from("<I", data, 0x40 + 24 + 0x60)
+        header = pe.offset(exports, 40)
+        _, names, addresses, strings, ordinals = struct.unpack_from("<5I", data, header + 20)
+        for i in range(names):
+            name_rva, = struct.unpack_from("<I", data, pe.offset(strings + i * 4, 4))
+            ordinal, = struct.unpack_from("<H", data, pe.offset(ordinals + i * 2, 2))
+            address, = struct.unpack_from("<I", data, pe.offset(addresses + ordinal * 4, 4))
+            if imports_by_cell.pop(address, None) != pe.string(name_rva):
+                return False
+        return not imports_by_cell
+
+    if not cells(probe):
+        raise RuntimeError("native probe exports do not point to their IAT cells")
+    altered = bytearray(probe)
+    export_rva, = struct.unpack_from("<I", probe, 0x40 + 24 + 0x60)
+    struct.pack_into("<I", altered, export_rva - 0x1000 + 0x200 + 40, 0)
+    if cells(altered):
+        raise RuntimeError("native probe test accepted an altered address")
+    print("WKN51 native probe: name and ordinal cells verified, altered export refused")
     try:
         check_tdi_catalogs(lambda system, file: native(system, file) | {"NdisDeregisterTdiCallBack"})
     except RuntimeError:

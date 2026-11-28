@@ -29,7 +29,7 @@ ORIGINAL_EXPORTS = (
 )
 GATES = ("NdisMRegisterDevice", "NdisQueryBufferSafe")
 ADDED_EXPORTS = (("NdisMGetDmaAlignment", "dmaAlignment", 4),
-                 ("WkN51ResolveNative", "resolveNative", 8),
+                 ("WkN51NativeProbe", "resolveNative", 12),
                  ("NdisPacketSize", "packetSize", 4))
 EXPORTS = tuple(sorted(ORIGINAL_EXPORTS + ADDED_EXPORTS))
 # Retain the original detector file names when Setup refreshes the kit.
@@ -58,6 +58,7 @@ def generate(directory):
               f"#define WKN51_NATIVE_NDIS {numbers[GATES[0]]}",
               f"#define WKN51_SAFE_QUERY {numbers[GATES[1]]}")
     exports.extend(("    WkN51Initialize=_WkN51Initialize@0",
+                    "    WkN51PowerSource=_WkN51PowerSource@4",
                     "    WkN51SetNativeLookup=_WkN51SetNativeLookup@4",
                     "    WkW120SetRegistered=_WkW120SetRegistered@8"))
     for file, lines in (("wkn51names.c", rows), ("wkn51detect.h", header),

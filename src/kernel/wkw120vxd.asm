@@ -79,7 +79,9 @@ global %1
 ; ------------------------------------------------------------ VXDLDR
 WKW120_VXDCALL _WkW120PeldrLoadModuleEx, 00270011h, 4    ; _PELDR_LoadModuleEx(module, name, list, flags): VXDLDR.H, service 11h
 WKW120_VXDCALL _WkW120PeldrLoadModule, 00270007h, 3      ; _PELDR_LoadModule(module, name, list)
+%ifndef WK_N51_VXD
 WKW120_VXDCALL _WkW120PeldrGetModuleHandle, 00270008h, 1 ; _PELDR_GetModuleHandle(name)
+%endif
 WKW120_VXDCALL _WkW120PeldrFreeModule, 0027000Eh, 2      ; _PELDR_FreeModule(module, list)
 %ifndef WK_N51_VXD
 WKW120_VXDCALL _WkW120PeldrGetEntryPoint, 0027000Ah, 1   ; _PELDR_GetEntryPoint(module)
@@ -87,6 +89,12 @@ WKW120_VXDCALL _WkW120PeldrGetEntryPoint, 0027000Ah, 1   ; _PELDR_GetEntryPoint(
 WKW120_VXDCALL _WkW120PeldrGetProcAddress, 0027000Bh, 3  ; _PELDR_GetProcAddress(module, name, list)
 WKW120_VXDCALL _WkW120PeldrAddExportTable, 0027000Ch, 9  ; _PELDR_AddExportTable
 WKW120_VXDCALL _WkW120PeldrRemoveExportTable, 0027000Dh, 2 ; _PELDR_RemoveExportTable(table, list)
+
+%ifdef WK_N51_VXD
+; Windows 98 DDK VPOWERD.INC and Me DDK vpowerd.h.
+WKW120_VXDCALL _WkN51RegisterPower, 0026000Ah, 2 ; _VPOWERD_Register_Power_Handler
+WKW120_VXDCALL _WkN51GetPowerStatus, 0026000Ch, 1 ; _VPOWERD_W32_Get_System_Power_Status
+%endif
 
 ; ------------------------------------------------------------ VMM
 WKW120_VXDCALL _WkW120HeapAllocate, 0001004Fh, 2    ; _HeapAllocate(bytes, flags)

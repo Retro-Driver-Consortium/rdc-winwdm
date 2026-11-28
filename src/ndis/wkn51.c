@@ -6,8 +6,10 @@
  */
 #include "wkn51.h"
 
-#ifdef WK51_9X
+#if defined(WK51_9X) || defined(WK51_ROUTE_9X)
 #include "../kernel/wkw120vxd.h"
+#endif
+#ifdef WK51_9X
 #define WK51_LIBRARY
 #else
 #define WK51_LIBRARY static
@@ -39,6 +41,18 @@ static VOID (*systemUnload)(PDRIVER_OBJECT);
 static PUCHAR image;
 static PVOID miniportDpc;
 static BOOLEAN reportVersion;
+static unsigned powerProfile;
+static BOOLEAN profileQueued;
+static WORK_QUEUE_ITEM profileWork;
+static KEVENT profileIdle;
+#if defined(WK51_ROUTE_9X) && !defined(WK51_TEST)
+static WK51_POWER_LISTENER powerListener;
+#elif !defined(WK51_TEST)
+static PVOID powerRegistration;
+#endif
+#ifdef WK51_ROUTE_9X
+static PVOID nativeLease;
+#endif
 
 typedef struct WK51_ADAPTER {
     struct WK51_ADAPTER *Next;
@@ -46,7 +60,8 @@ typedef struct WK51_ADAPTER {
     PDEVICE_OBJECT Device;
     ULONG Attributes;
     unsigned State, Calls, Refs;
-    BOOLEAN Shutdown;
+    BOOLEAN Shutdown, Orderly;
+    unsigned Profile;
     KEVENT Idle;
 } WK51_ADAPTER;
 static WK51_ADAPTER *adapters;
@@ -67,7 +82,7 @@ typedef struct WK51_SEND {
     WK51_SHADOW Protocol, Miniport;
     unsigned State, Refs;
     ULONG CompletionStatus;
-    BOOLEAN Cancelled, Released, Deserialized;
+    BOOLEAN Cancelled, Released, Deserialized, NativeOwned;
 } WK51_SEND;
 static WK51_SEND *routedSends;
 enum { PREPARED, QUEUED, DISPATCHING, MINIPORT_PENDING, COMPLETED };
@@ -122,6 +137,85 @@ static VOID waitIdle(WK51_ADAPTER *a, int callsOnly)
         KeWaitForSingleObject(&a->Idle, Executive, KernelMode, FALSE, NULL);
     }
 }
+/* Windows 2000 DDK ExRegisterCallback, PO_CB_AC_STATUS. Run the
+ * miniport event at PASSIVE_LEVEL even when the producer runs higher. */
+static VOID deliverProfiles(PVOID ignored)
+{
+    WK51_ADAPTER *a;
+    KIRQL old;
+    unsigned profile;
+    (void)ignored;
+    for (;;) {
+        KeAcquireSpinLock(&lock, &old);
+        profile = powerProfile;
+        for (a = adapters; a; a = a->Next)
+            if (a->State == LIVE && a->Profile != profile) break;
+        if (!a) {
+            profileQueued = FALSE;
+            KeSetEvent(&profileIdle, IO_NO_INCREMENT, FALSE);
+            KeReleaseSpinLock(&lock, old);
+            return;
+        }
+        a->Profile = profile;
+        ++a->Refs;
+        ++a->Calls;
+        KeClearEvent(&a->Idle);
+        KeReleaseSpinLock(&lock, old);
+        chars.PnPEventNotifyHandler(a->Context, WK51_PROFILE, &profile, sizeof(profile));
+        drop(a, 1);
+    }
+}
+static VOID powerChanged(PVOID context, PVOID type, PVOID onAc)
+{
+    KIRQL old;
+    BOOLEAN queue = FALSE;
+    (void)context;
+    if (type != (PVOID)PO_CB_AC_STATUS) return;
+    KeAcquireSpinLock(&lock, &old);
+    powerProfile = onAc ? 1 : 0;
+    if (!profileQueued && chars.PnPEventNotifyHandler) {
+        profileQueued = queue = TRUE;
+        KeClearEvent(&profileIdle);
+    }
+    KeReleaseSpinLock(&lock, old);
+    if (queue) ExQueueWorkItem(&profileWork, DelayedWorkQueue);
+}
+#if defined(WK51_ROUTE_9X) && !defined(WK51_TEST)
+static VOID WKW120_STDCALL profileFromVxd(unsigned ac)
+{
+    powerChanged(NULL, (PVOID)PO_CB_AC_STATUS, ac ? (PVOID)1 : NULL);
+}
+static VOID registerPower(VOID)
+{
+    powerListener.Notify = profileFromVxd;
+    WkN51NativeProbe(WK51_POWER_ADD, &powerListener, NULL);
+}
+static VOID unregisterPower(VOID)
+{
+    WkN51NativeProbe(WK51_POWER_REMOVE, &powerListener, NULL);
+    KeWaitForSingleObject(&profileIdle, Executive, KernelMode, FALSE, NULL);
+}
+#elif !defined(WK51_TEST)
+static VOID registerPower(VOID)
+{
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES oa;
+    PCALLBACK_OBJECT object;
+    RtlInitUnicodeString(&name, L"\\Callback\\PowerState");
+    InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (NT_SUCCESS(ExCreateCallback(&object, &oa, FALSE, FALSE))) {
+        powerRegistration = ExRegisterCallback(object, powerChanged, NULL);
+        ObDereferenceObject(object);
+    }
+}
+static VOID unregisterPower(VOID)
+{
+    if (!powerRegistration) return;
+    ExUnregisterCallback(powerRegistration);
+    powerRegistration = NULL;
+    KeWaitForSingleObject(&profileIdle, Executive, KernelMode, FALSE, NULL);
+}
+#endif
 static VOID discard(WK51_ADAPTER *a)
 {
     WK51_ADAPTER **p;
@@ -147,7 +241,7 @@ static WKN_PACKET *WK51_API prepareSend(PVOID binding, WKN_PACKET *native)
     s->Protocol.Packet.Private.NdisPacketOobOffset = FIELD_OFFSET(WK51_SHADOW, Oob);
     s->Miniport.Packet.Private.NdisPacketOobOffset = FIELD_OFFSET(WK51_SHADOW, Oob);
     KeAcquireSpinLock(&lock, &old);
-    for (p = routedSends; p && (p->Released || p->Native != native); p = p->Next) { }
+    for (p = routedSends; p && p->Native != native; p = p->Next) { }
     if (!p) { s->Next = routedSends; routedSends = s; }
     KeReleaseSpinLock(&lock, old);
     if (!p) return &s->Protocol.Packet;
@@ -179,16 +273,26 @@ static VOID WK51_API releaseSendPacket(WKN_PACKET *packet)
     KeReleaseSpinLock(&lock, old);
     if (s) putSend(s);
 }
+/* Transfer the ownership reference under the lock; the caller drops it
+ * outside the lock after its final use of the shadow. */
+static BOOLEAN endOwnership(WK51_SEND *s)
+{
+    BOOLEAN owned = s->NativeOwned;
+    s->NativeOwned = FALSE;
+    return owned;
+}
 static VOID WK51_API routeSend(PULONG status, PVOID binding, WKN_PACKET *packet)
 {
     WK51_SEND *s;
     KIRQL old;
     KeAcquireSpinLock(&lock, &old);
     for (s = routedSends; s && &s->Protocol.Packet != packet; s = s->Next) { }
-    if (s && !s->Released && s->Binding == binding && s->State == PREPARED) {
+    if (s && !s->Released && !s->NativeOwned && s->Binding == binding &&
+        (s->State == PREPARED || s->State == QUEUED)) {
         s->CancelId = s->Protocol.Extension[8];
         s->State = QUEUED;
-        ++s->Refs;
+        s->NativeOwned = TRUE;
+        s->Refs += 2; /* native ownership and this call */
     } else if (s) {
         KeReleaseSpinLock(&lock, old);
         *status = WK51_FAILURE;
@@ -196,18 +300,33 @@ static VOID WK51_API routeSend(PULONG status, PVOID binding, WKN_PACKET *packet)
     }
     KeReleaseSpinLock(&lock, old);
     NdisSend(status, binding, s ? s->Native : packet);
-    if (s) putSend(s);
+    if (s) {
+        BOOLEAN put = FALSE;
+        if (*status != WK51_PENDING) {
+            KeAcquireSpinLock(&lock, &old);
+            if (s->State == QUEUED) {
+                if (*status != WK51_RESOURCES) s->State = COMPLETED;
+                put = endOwnership(s);
+            }
+            KeReleaseSpinLock(&lock, old);
+        }
+        if (put) putSend(s);
+        putSend(s);
+    }
 }
 static WK51_SEND *beginSend(WK51_ADAPTER *a, WKN_PACKET *native, ULONG *status)
 {
     WK51_SEND *s;
     KIRQL old;
+    BOOLEAN put = FALSE;
     KeAcquireSpinLock(&lock, &old);
-    for (s = routedSends; s && (s->Released || s->Native != native); s = s->Next) { }
-    if (s && s->State == QUEUED) {
+    for (s = routedSends; s && s->Native != native; s = s->Next) { }
+    if (s && s->State != QUEUED) *status = WK51_FAILURE;
+    else if (s) {
         if (s->Cancelled) {
             s->State = COMPLETED;
             *status = WK51_ABORTED;
+            put = endOwnership(s);
         } else {
             s->Adapter = a->Handle;
             s->Deserialized = (BOOLEAN)((a->Attributes & WK51_DESERIALIZE) != 0);
@@ -221,11 +340,13 @@ static WK51_SEND *beginSend(WK51_ADAPTER *a, WKN_PACKET *native, ULONG *status)
         }
     }
     KeReleaseSpinLock(&lock, old);
+    if (put) putSend(s);
     return NULL;
 }
 static ULONG endSend(WK51_ADAPTER *a, WK51_SEND *s, ULONG status, BOOLEAN batch)
 {
     KIRQL old;
+    BOOLEAN put;
     KeAcquireSpinLock(&lock, &old);
     if (s->State == DISPATCHING && status == WK51_PENDING && s->Cancelled && chars.CancelSendPacketsHandler) {
         /* Leave the send in progress during this callback. A serialized
@@ -238,14 +359,17 @@ static ULONG endSend(WK51_ADAPTER *a, WK51_SEND *s, ULONG status, BOOLEAN batch)
     else if (status == WK51_PENDING) s->State = MINIPORT_PENDING;
     else if (status == WK51_RESOURCES) s->State = QUEUED;
     else s->State = COMPLETED;
+    put = s->State == COMPLETED && endOwnership(s);
     if (batch && !s->Deserialized) packetStatus(s->Native, status);
     KeReleaseSpinLock(&lock, old);
+    if (put) putSend(s);
     putSend(s);
     return status;
 }
 static VOID WK51_API routeSendComplete(PVOID handle, WKN_PACKET *packet, ULONG status)
 {
     WK51_SEND *s;
+    BOOLEAN put = FALSE;
     KIRQL old;
     KeAcquireSpinLock(&lock, &old);
     for (s = routedSends; s && &s->Miniport.Packet != packet; s = s->Next) { }
@@ -260,11 +384,13 @@ static VOID WK51_API routeSendComplete(PVOID handle, WKN_PACKET *packet, ULONG s
             KeReleaseSpinLock(&lock, old);
             return;
         }
+        put = endOwnership(s);
         s->State = COMPLETED;
         packet = s->Native;
     }
     KeReleaseSpinLock(&lock, old);
     NdisMSendComplete(handle, packet, status);
+    if (put) putSend(s);
 }
 static VOID WK51_API shutdown51(PVOID context)
 {
@@ -309,7 +435,8 @@ VOID WK51_API Wk51DeregisterShutdown(PVOID h)
 static ULONG WK51_API initialize(PULONG error, unsigned *selected, unsigned *media, unsigned count, PVOID h, PVOID config)
 {
     WK51_ADAPTER *a;
-    ULONG status; unsigned ac = 1;
+    ULONG status;
+    unsigned profile;
     KIRQL old;
     a = ExAllocatePoolWithTag(NonPagedPool, sizeof(*a), WK51_TAG);
     if (!a) return WK51_RESOURCES;
@@ -327,23 +454,46 @@ static ULONG WK51_API initialize(PULONG error, unsigned *selected, unsigned *med
     }
     /* Keep an owner reference through the initial event, so a concurrent
      * halt cannot reclaim the entry or the miniport context under it. */
-    KeAcquireSpinLock(&lock, &old); a->State = LIVE;
-    KeReleaseSpinLock(&lock, old);
     if (!a->Shutdown && chars.AdapterShutdownHandler) {
         NdisMRegisterAdapterShutdownHandler(h, a, (PVOID)shutdown51);
         KeAcquireSpinLock(&lock, &old); a->Shutdown = TRUE; KeReleaseSpinLock(&lock, old);
     }
-    if (chars.PnPEventNotifyHandler) chars.PnPEventNotifyHandler(a->Context, WK51_PROFILE, &ac, 4);
+    for (;;) {
+        KeAcquireSpinLock(&lock, &old);
+        profile = a->Profile = powerProfile;
+        KeReleaseSpinLock(&lock, old);
+        if (chars.PnPEventNotifyHandler)
+            chars.PnPEventNotifyHandler(a->Context, WK51_PROFILE, &profile, sizeof(profile));
+        KeAcquireSpinLock(&lock, &old);
+        if (profile == powerProfile || !chars.PnPEventNotifyHandler) break;
+        KeReleaseSpinLock(&lock, old);
+    }
+    if (a->State == INITIALIZING) a->State = LIVE;
+    KeReleaseSpinLock(&lock, old);
     drop(a, 1);
     return status;
+}
+static VOID tellSurprise(WK51_ADAPTER *a)
+{
+    if (chars.PnPEventNotifyHandler) chars.PnPEventNotifyHandler(a->Context, WK51_SURPRISE, NULL, 0);
 }
 static VOID WK51_API halt(PVOID c)
 {
     WK51_ADAPTER *a; KIRQL old;
+#ifdef WK51_ROUTE_9X
+    BOOLEAN notify;
+#endif
     KeAcquireSpinLock(&lock, &old); a = find(c, 0);
+#ifdef WK51_ROUTE_9X
+    /* NDIS.VXD owns the halt callback even on paths without PnP IRPs. */
+    notify = a && a->State == LIVE && !a->Orderly && (a->Attributes & WK51_SURPRISE_OK);
+#endif
     if (a) a->State = HALTING;
     KeReleaseSpinLock(&lock, old);
     if (a) waitIdle(a, 0);
+#ifdef WK51_ROUTE_9X
+    if (notify) tellSurprise(a);
+#endif
     chars.HaltHandler(c);
     if (!a) return;
     if (a->Shutdown) NdisMDeregisterAdapterShutdownHandler(a->Handle);
@@ -353,16 +503,32 @@ static NTSTATUS pnp(PDEVICE_OBJECT device, PIRP irp)
 {
     WK51_ADAPTER *a = NULL, *p;
     KIRQL old;
-    if (IoGetCurrentIrpStackLocation(irp)->MinorFunction == IRP_MN_SURPRISE_REMOVAL) {
+    UCHAR minor = IoGetCurrentIrpStackLocation(irp)->MinorFunction;
+#ifdef WK51_ROUTE_9X
+    if (minor == IRP_MN_QUERY_REMOVE_DEVICE || minor == IRP_MN_CANCEL_REMOVE_DEVICE ||
+        minor == IRP_MN_STOP_DEVICE) {
         KeAcquireSpinLock(&lock, &old);
         for (p = adapters; p; p = p->Next)
-            if (p->Device == device && p->State == LIVE && (p->Attributes & WK51_SURPRISE_OK)) {
+            if (p->Device == device) p->Orderly = minor != IRP_MN_CANCEL_REMOVE_DEVICE;
+        KeReleaseSpinLock(&lock, old);
+    }
+    if (minor == IRP_MN_REMOVE_DEVICE || minor == IRP_MN_SURPRISE_REMOVAL) {
+#else
+    if (minor == IRP_MN_SURPRISE_REMOVAL) {
+#endif
+        KeAcquireSpinLock(&lock, &old);
+        for (p = adapters; p; p = p->Next)
+            if (p->Device == device && p->State == LIVE && (p->Attributes & WK51_SURPRISE_OK)
+#ifdef WK51_ROUTE_9X
+                && (minor == IRP_MN_SURPRISE_REMOVAL || !p->Orderly)
+#endif
+                ) {
                 a = p; a->State = REMOVING; ++a->Refs; break;
             }
         KeReleaseSpinLock(&lock, old);
         if (a) {
             waitIdle(a, 1);
-            if (chars.PnPEventNotifyHandler) chars.PnPEventNotifyHandler(a->Context, WK51_SURPRISE, NULL, 0);
+            tellSurprise(a);
             drop(a, 0);
         }
     }
@@ -370,7 +536,14 @@ static NTSTATUS pnp(PDEVICE_OBJECT device, PIRP irp)
 }
 static VOID unload(PDRIVER_OBJECT d)
 {
+#ifndef WK51_TEST
+    unregisterPower();
+#endif
     if (systemUnload) systemUnload(d);
+#ifdef WK51_ROUTE_9X
+    WkN51NativeProbe(WK51_NATIVE_CLOSE, nativeLease, NULL);
+    nativeLease = NULL;
+#endif
     if (image) { ExFreePool(image); image = NULL; }
 }
 VOID Wk51WrapDriver(PDRIVER_OBJECT d)
@@ -386,6 +559,10 @@ VOID Wk51Start(PDRIVER_OBJECT d)
     initialPnp = d->MajorFunction[IRP_MJ_PNP]; zero(&chars, sizeof(chars)); adapters = NULL;
     KeInitializeSpinLock(&lock); systemPnp = NULL; systemUnload = NULL; image = NULL; miniportDpc = NULL;
     reportVersion = FALSE;
+    powerProfile = 1;
+    profileQueued = FALSE;
+    KeInitializeEvent(&profileIdle, NotificationEvent, TRUE);
+    ExInitializeWorkItem(&profileWork, deliverProfiles, NULL);
 }
 
 /* DIRQL callbacks are bounded by the miniport's interrupt deregistration. */
@@ -416,8 +593,8 @@ static ULONG WK51_API send(PVOID c, WKN_PACKET *packet, unsigned flags)
             r = WK51_OK;
             s = beginSend(a, packet, &r);
             if (s) r = endSend(a, s, chars.SendHandler(c, &s->Miniport.Packet, flags), FALSE);
-            else if (r != WK51_ABORTED) r = chars.SendHandler(c, packet, flags);
-            if (r == WK51_ABORTED && (a->Attributes & WK51_DESERIALIZE)) {
+            else if (r == WK51_OK) r = chars.SendHandler(c, packet, flags);
+            if ((r == WK51_ABORTED || r == WK51_FAILURE) && !s && (a->Attributes & WK51_DESERIALIZE)) {
                 NdisMSendComplete(a->Handle, packet, r);
                 r = WK51_PENDING;
             }
@@ -442,7 +619,7 @@ static VOID WK51_API sends(PVOID c, WKN_PACKET **packets, unsigned n)
         KeAcquireSpinLock(&lock, &old);
         for (s = routedSends; s && !routed; s = s->Next)
             for (i = 0; i < n; ++i)
-                if (!s->Released && packets[i] == s->Native) { routed = TRUE; break; }
+                if (packets[i] == s->Native) { routed = TRUE; break; }
         KeReleaseSpinLock(&lock, old);
         if (!routed) {
             chars.SendPacketsHandler(c, packets, n);
@@ -457,7 +634,7 @@ static VOID WK51_API sends(PVOID c, WKN_PACKET **packets, unsigned n)
         for (i = 0; i < n; ++i) {
             ULONG status = WK51_OK;
             WK51_SEND *s = beginSend(a, packets[i], &status);
-            if (status == WK51_ABORTED) {
+            if (status != WK51_OK) {
                 if (deserialized) NdisMSendComplete(a->Handle, packets[i], status);
                 else packetStatus(packets[i], status);
                 continue;
@@ -637,7 +814,7 @@ static VOID WK51_API cancelSend(PVOID binding, PVOID id)
         a = NULL;
         KeAcquireSpinLock(&lock, &old);
         for (s = routedSends; s; s = s->Next) {
-            if (s->Released || s->Binding != binding || s->CancelId != id || s->Cancelled || s->State == COMPLETED) continue;
+            if (s->Binding != binding || s->CancelId != id || s->Cancelled || s->State == COMPLETED) continue;
             s->Cancelled = TRUE;
             if (s->State != MINIPORT_PENDING || !chars.CancelSendPacketsHandler) continue;
             a = find(s->Adapter, 1);
@@ -757,17 +934,47 @@ WK51_LIBRARY VOID WK51_API copyPackets(WKN_PACKET *d, unsigned doff, unsigned by
 #ifdef WK51_9X
 static const WKW120_REGISTERED *published;
 static unsigned long publishedCount;
-typedef PVOID (__cdecl *WK51_NATIVE_LOOKUP)(const char *, const char *);
+typedef PVOID (__cdecl *WK51_NATIVE_LOOKUP)(unsigned, PVOID, const char *);
 static WK51_NATIVE_LOOKUP nativeLookup;
+static WK51_POWER_LISTENER *powerListeners;
+static unsigned currentAc = 1;
+
+VOID WK51_API WkN51PowerSource(unsigned ac)
+{
+    WK51_POWER_LISTENER *listener;
+    KIRQL old;
+    KeAcquireSpinLock(&lock, &old);
+    if (ac != currentAc) {
+        currentAc = ac;
+        for (listener = powerListeners; listener; listener = listener->Next)
+            listener->Notify(ac);
+    }
+    KeReleaseSpinLock(&lock, old);
+}
 
 VOID WK51_API WkN51SetNativeLookup(WK51_NATIVE_LOOKUP lookup)
 {
     nativeLookup = lookup;
 }
 
-PVOID WK51_API resolveNative(const char *module, const char *name)
+PVOID WK51_API resolveNative(unsigned operation, PVOID lease, const char *name)
 {
-    return nativeLookup ? nativeLookup(module, name) : NULL;
+    WK51_POWER_LISTENER *listener = lease, **link;
+    KIRQL old;
+    if (operation != WK51_POWER_ADD && operation != WK51_POWER_REMOVE)
+        return nativeLookup ? nativeLookup(operation, lease, name) : NULL;
+    if (!listener) return NULL;
+    KeAcquireSpinLock(&lock, &old);
+    for (link = &powerListeners; *link && *link != listener; link = &(*link)->Next) { }
+    if (operation == WK51_POWER_ADD && !*link) {
+        listener->Next = NULL;
+        *link = listener;
+        listener->Notify(currentAc);
+    } else if (operation == WK51_POWER_REMOVE && *link) {
+        *link = listener->Next;
+    }
+    KeReleaseSpinLock(&lock, old);
+    return NULL;
 }
 
 NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
@@ -849,16 +1056,30 @@ const unsigned long Wk51SupplementCount = sizeof(Wk51Supplement) / sizeof(Wk51Su
 static PVOID nativeAddress(PVOID context, const char *module, const char *name, unsigned ordinal)
 {
 #ifdef WK51_ROUTE_9X
-    PVOID address = NULL;
-    (void)context; (void)ordinal;
-    if (!name) return NULL;
-    /* The 9x PE loader can bind these imports even where module-handle
-     * lookups do not see the native provider's anonymous export table. */
-    if (equal(module, "ndis.sys", 1))
-        address = tableAddress(Wk51RouteNdis, Wk51RouteNdisCount, name);
-    else if (equal(module, "ntoskrnl.exe", 1))
-        address = tableAddress(Wk51RouteKernel, Wk51RouteKernelCount, name);
-    return address ? address : WkN51ResolveNative(module, name);
+    char symbol[256], digits[5];
+    unsigned i = 0, n = 0;
+    (void)context;
+    if (!nativeLease) return NULL;
+    while (*module && i < sizeof(symbol) - 8) {
+        char c = *module++;
+        symbol[i++] = c >= 'A' && c <= 'Z' ? (char)(c + 'a' - 'A') : c;
+    }
+    if (*module) return NULL;
+    symbol[i++] = '!';
+    if (name) {
+        while (*name && i < sizeof(symbol) - 1) symbol[i++] = *name++;
+        if (*name) return NULL;
+    } else {
+        if (ordinal > 0xffff) return NULL;
+        symbol[i++] = '#';
+        do {
+            digits[n++] = (char)('0' + ordinal % 10);
+            ordinal /= 10;
+        } while (ordinal);
+        while (n) symbol[i++] = digits[--n];
+    }
+    symbol[i] = 0;
+    return WkN51NativeProbe(WK51_NATIVE_FIND, nativeLease, symbol);
 #else
     WCHAR wide[128]; UNICODE_STRING u; unsigned i;
     (void)context; (void)ordinal;
@@ -885,15 +1106,30 @@ unsigned Wk51Resolvers(WKPB_RESOLVER *resolvers)
 }
 static int validEntry(ULONG rva, ULONG bytes) { return rva != 0 && rva < bytes; }
 #ifdef WK51_ROUTE_9X
-static int isNetInstance(PUNICODE_STRING path)
+static int dosSystemPath(PWSTR out, unsigned capacity, const char *dir, const WCHAR *leaf, unsigned n)
+{
+    static const char dos[] = "\\DosDevices\\", system[] = "SYSTEM\\";
+    unsigned i = 0, j;
+    if (!dir || !*dir || capacity <= sizeof(dos) + sizeof(system) ||
+        n >= capacity - sizeof(dos) - sizeof(system)) return 0;
+    for (j = 0; dos[j]; ++j) out[i++] = (WCHAR)dos[j];
+    while (*dir && i + n + sizeof(system) < capacity)
+        out[i++] = (WCHAR)(unsigned char)*dir++;
+    if (*dir) return 0;
+    if (out[i - 1] != '\\') out[i++] = '\\';
+    for (j = 0; system[j]; ++j) out[i++] = (WCHAR)system[j];
+    copy(out + i, leaf, n * sizeof(WCHAR));
+    return 1;
+}
+static int netInstance(PUNICODE_STRING path, PWSTR canonical)
 {
     static const char netClass[] = "\\Registry\\Machine\\System\\CurrentControlSet\\Services\\Class\\Net\\";
-    unsigned i, start, chars, root = sizeof(netClass) - 1;
+    unsigned i, j, start, chars, root = sizeof(netClass) - 1;
     if (!path || !path->Buffer || path->Length % sizeof(WCHAR)) return 0;
     chars = path->Length / sizeof(WCHAR);
-    if (chars == root + 4) start = 0;
-    else if (chars == root + 4 - 18) start = 18; /* skip \Registry\Machine\ */
-    else return 0;
+    if (chars > root + 4 || chars < root + 4 - 18) return 0;
+    start = root + 4 - chars;
+    if (start != 0 && start != 1 && start != 17 && start != 18) return 0;
     for (i = 0; i < root - start; ++i) {
         WCHAR a = path->Buffer[i], b = netClass[start + i];
         if (a >= L'A' && a <= L'Z') a += L'a' - L'A';
@@ -902,6 +1138,9 @@ static int isNetInstance(PUNICODE_STRING path)
     }
     for (; i < chars; ++i)
         if (path->Buffer[i] < L'0' || path->Buffer[i] > L'9') return 0;
+    for (j = 0; j < root; ++j) canonical[j] = netClass[j];
+    for (; j < root + 4; ++j) canonical[j] = path->Buffer[j - start];
+    canonical[j] = 0;
     return 1;
 }
 #endif
@@ -920,13 +1159,25 @@ static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
     FILE_STANDARD_INFORMATION info;
 #ifdef WK51_ROUTE_9X
     static const WCHAR prefix[] = L"\\SystemRoot\\System\\";
-    if (!isNetInstance(path)) return STATUS_DRIVER_UNABLE_TO_LOAD;
+    WCHAR key[80];
+    char companion[264];
+    UNICODE_STRING canonical;
+    if (!netInstance(path, key)) return STATUS_DRIVER_UNABLE_TO_LOAD;
+    RtlInitUnicodeString(&canonical, key);
+    InitializeObjectAttributes(&oa, &canonical, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    status = ZwOpenKey(&service, KEY_READ, &oa);
+    if (status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND ||
+        status == STATUS_OBJECT_PATH_SYNTAX_BAD || status == STATUS_INVALID_PARAMETER) {
+        /* Some NTKERN callers supply the CONFIGMG form. */
+        InitializeObjectAttributes(&oa, path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+        status = ZwOpenKey(&service, KEY_READ, &oa);
+    }
 #else
     static const WCHAR prefix[] = L"\\SystemRoot\\System32\\Drivers\\";
     if (!path || !path->Buffer || !path->Length) return STATUS_DRIVER_UNABLE_TO_LOAD;
-#endif
     InitializeObjectAttributes(&oa, path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     status = ZwOpenKey(&service, KEY_READ, &oa);
+#endif
     if (!NT_SUCCESS(status)) goto done;
 #ifdef WK51_ROUTE_9X
     parameters = service;
@@ -939,7 +1190,8 @@ static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
 #endif
     RtlInitUnicodeString(&name, L"WkNdis51ReportVersion");
     status = ZwQueryValueKey(parameters, &name, KeyValuePartialInformation, value, sizeof(value), &returned);
-    if (NT_SUCCESS(status) && returned >= FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(ULONG)) {
+    if (NT_SUCCESS(status) && returned <= sizeof(value) &&
+        returned >= FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(ULONG)) {
         reportVersion = reportEnabled(returned - FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data),
             v->Type, v->DataLength, *(PULONG)v->Data);
     }
@@ -947,7 +1199,7 @@ static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
     status = ZwQueryValueKey(parameters, &name, KeyValuePartialInformation, value, sizeof(value), &returned);
     if (!NT_SUCCESS(status)) goto done;
     status = STATUS_DRIVER_UNABLE_TO_LOAD;
-    if (returned < FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) || v->Type != REG_SZ ||
+    if (returned > sizeof(value) || returned < FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) || v->Type != REG_SZ ||
         v->DataLength < 4 || v->DataLength > 512 || (v->DataLength & 1) ||
         v->DataLength > returned - FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data)) goto done;
     n = v->DataLength / sizeof(WCHAR);
@@ -966,6 +1218,17 @@ static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
     InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     status = ZwCreateFile(&handle, GENERIC_READ | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL,
         FILE_SHARE_READ, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
+#ifdef WK51_ROUTE_9X
+    if (status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND ||
+        status == STATUS_OBJECT_PATH_SYNTAX_BAD || status == STATUS_INVALID_PARAMETER) {
+        const char *dir = WkN51NativeProbe(WK51_NATIVE_DIRECTORY, NULL, NULL);
+        if (!dosSystemPath(filename, sizeof(filename) / sizeof(*filename), dir, (PWSTR)v->Data, n))
+            goto done;
+        RtlInitUnicodeString(&name, filename);
+        status = ZwCreateFile(&handle, GENERIC_READ | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL,
+            FILE_SHARE_READ, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
+    }
+#endif
     if (!NT_SUCCESS(status)) goto done;
     status = ZwQueryInformationFile(handle, &io, &info, sizeof(info), FileStandardInformation);
     if (!NT_SUCCESS(status)) goto done;
@@ -976,6 +1239,18 @@ static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
     if (!*file) { status = STATUS_INSUFFICIENT_RESOURCES; goto done; }
     status = ZwReadFile(handle, NULL, NULL, NULL, &io, *file, *size, NULL, NULL);
     if (NT_SUCCESS(status) && io.Information != *size) status = STATUS_DRIVER_UNABLE_TO_LOAD;
+#ifdef WK51_ROUTE_9X
+    if (NT_SUCCESS(status)) {
+        for (i = 0; i < n - 1; ++i) {
+            WCHAR c = ((PWSTR)v->Data)[i];
+            if (c > 127) { status = STATUS_DRIVER_UNABLE_TO_LOAD; goto done; }
+            companion[i] = (char)c;
+        }
+        copy(companion + i, ".W51.SYS", sizeof(".W51.SYS"));
+        nativeLease = WkN51NativeProbe(WK51_NATIVE_OPEN, NULL, companion);
+        if (!nativeLease) status = STATUS_DRIVER_UNABLE_TO_LOAD;
+    }
+#endif
 done:
     if (!NT_SUCCESS(status)) DbgPrint("WKN51: file/registry failure NTSTATUS=0x%08lx\n", status);
     if (handle) ZwClose(handle);
@@ -1002,12 +1277,23 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     ExFreePool(file); file = NULL;
     initialPnp = d->MajorFunction[IRP_MJ_PNP];
     status = ((NTSTATUS (WK51_API *)(PDRIVER_OBJECT, PUNICODE_STRING))(image + result.EntryRva))(d, path);
-    if (!NT_SUCCESS(status)) { ExFreePool(image); image = NULL; return status; }
+    if (!NT_SUCCESS(status)) {
+#ifdef WK51_ROUTE_9X
+        WkN51NativeProbe(WK51_NATIVE_CLOSE, nativeLease, NULL);
+        nativeLease = NULL;
+#endif
+        ExFreePool(image); image = NULL; return status;
+    }
     Wk51WrapDriver(d);
+    registerPower();
     return status;
 failed:
     DbgPrint("WKN51: load refused module=%s name=%s ordinal=%u status=%d\n", result.Module, result.Name, result.Ordinal, result.Status);
     if (file) ExFreePool(file);
+#ifdef WK51_ROUTE_9X
+    WkN51NativeProbe(WK51_NATIVE_CLOSE, nativeLease, NULL);
+    nativeLease = NULL;
+#endif
     if (image) { ExFreePool(image); image = NULL; }
     return STATUS_DRIVER_UNABLE_TO_LOAD;
 }

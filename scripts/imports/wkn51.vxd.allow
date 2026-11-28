@@ -11,8 +11,10 @@ vxd-0001!0151   _RegQueryValueEx(key, name, reserved, &type, &data, &size)
 vxd-0001!0152   _RegSetValueEx(key, name, reserved, type, &data, size)
 vxd-0001!0155   _RegFlushKey(key)
 
+vxd-0026!000a   _VPOWERD_Register_Power_Handler
+vxd-0026!000c   _VPOWERD_W32_Get_System_Power_Status
+
 vxd-0027!0007   _PELDR_LoadModule: a detector image (design record 0041, section 6)
-vxd-0027!0008   _PELDR_GetModuleHandle(module)
 vxd-0027!000b   _PELDR_GetProcAddress(module, name, list)
 vxd-0027!000c   _PELDR_AddExportTable
 vxd-0027!000d   _PELDR_RemoveExportTable(table, list)

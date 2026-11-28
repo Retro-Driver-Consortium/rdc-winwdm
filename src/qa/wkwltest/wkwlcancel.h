@@ -40,13 +40,16 @@ static VOID (*cancelProbeSend)(NDIS_HANDLE, PVOID);
 static PVOID (*probeGetId)(PNDIS_PACKET);
 static VOID (*completeProbeSend)(NDIS_HANDLE, PNDIS_PACKET, NDIS_STATUS);
 
+typedef char WKWL_name_offset[(FIELD_OFFSET(NDIS_MINIPORT_BLOCK, MiniportName) == 16) ? 1 : -1];
+
 static VOID probeAdapter(NDIS_HANDLE adapter)
 {
-    /* Me and 2000 DDK ndis.h, NDIS_MINIPORT_BLOCK.MiniportName. NDIS
-     * offers the display name via NdisMQueryAdapterInstanceName, while
-     * NdisOpenAdapter requires the underlying adapter name. */
+    /* The Me and 2000 DDK ndis.h layouts both put MiniportName at
+     * byte 16 on x86. It is the native binding name, rather than the
+     * display name returned by NdisMQueryAdapterInstanceName. */
     PNDIS_STRING name = &((PNDIS_MINIPORT_BLOCK)adapter)->MiniportName;
-    if (!probe.Control || !name->Buffer || !name->Length || name->Length > sizeof(probe.Name)) return;
+    if (!probe.Control || !name->Buffer || !name->Length || name->Length % sizeof(WCHAR) ||
+        name->Length > name->MaximumLength || name->Length > sizeof(probe.Name)) return;
     NdisAcquireSpinLock(&probe.Lock);
     if (!probe.Adapter) {
         copy(probe.Name, name->Buffer, name->Length);
@@ -188,7 +191,12 @@ static NDIS_STATUS runProbe(PNDIS_STRING name, NDIS_HANDLE adapter)
     finishProbePackets(adapter, NULL, NDIS_STATUS_SUCCESS, TRUE);
     for (i = 0; i < submitted; ++i) {
         PROBE_SEND *s = &probe.Sends[i];
-        NdisWaitEvent(&s->Done, 0);
+        if (!NdisWaitEvent(&s->Done, 5000)) {
+            say("native send completion timed out", i);
+            result = NDIS_STATUS_FAILURE;
+            /* Native NDIS still owns the descriptor and the binding. */
+            NdisWaitEvent(&s->Done, 0);
+        }
         say(labels[i], (ULONG)s->Status);
         if (s->Completions != 1 || s->Status != (i < 2 ? NDIS_STATUS_REQUEST_ABORTED : NDIS_STATUS_SUCCESS))
             result = NDIS_STATUS_FAILURE;
