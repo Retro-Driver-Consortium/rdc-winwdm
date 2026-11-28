@@ -422,6 +422,8 @@ static NTSTATUS urbPassive(WH_USBDEV *u, PURB urb)
         return control(u, urb, 0x02, USB_REQUEST_CLEAR_FEATURE, USB_FEATURE_ENDPOINT_STALL, (USHORT)ep, NULL, NULL, &zero);
     }
     case URB_FUNCTION_GET_CURRENT_FRAME_NUMBER:
+        /* WINUSB v4 exposes no controller frame clock. The per-pipe
+         * logical positions on completed iso transfers are not that clock. */
         urb->UrbGetCurrentFrameNumber.FrameNumber = 0;
         urb->UrbHeader.Status = USBD_STATUS_SUCCESS;
         return STATUS_SUCCESS;
@@ -482,7 +484,6 @@ static void UC_CALL xferDone(UC_XFER *x)
         urb->UrbHeader.Status = x->Status == 0 && errors < w->IsoCount ? USBD_STATUS_SUCCESS :
                                 x->Status ? usbdStatus(x->Status) : USBD_STATUS_ISOCH_REQUEST_FAILED;
         irp->IoStatus.Status = urb->UrbHeader.Status == USBD_STATUS_SUCCESS ? STATUS_SUCCESS : ntStatus(x->Status ? x->Status : -8);
-        irp->IoStatus.Information = 0;
         if (IoSetCancelRoutine(irp, NULL)) WK_FETCH_ADD(&w->Refs, -1);
         IoCompleteRequest(irp, IO_NO_INCREMENT);
         xferPut(w);
@@ -491,7 +492,6 @@ static void UC_CALL xferDone(UC_XFER *x)
     urb->UrbBulkOrInterruptTransfer.TransferBufferLength = x->Status == 0 ? x->Actual : 0;
     urb->UrbHeader.Status = usbdStatus(x->Status);
     irp->IoStatus.Status = ntStatus(x->Status);
-    irp->IoStatus.Information = 0;
     if (IoSetCancelRoutine(irp, NULL)) WK_FETCH_ADD(&w->Refs, -1);   /* the cancel routine will not run */
     IoCompleteRequest(irp, IO_NO_INCREMENT);
     xferPut(w);
@@ -595,12 +595,18 @@ NTSTATUS WhUsbInternalControl(WH_PDO *pdo, PIRP irp)
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
     WH_USBDEV *u = pdo->Usb;
     NTSTATUS status;
+    irp->IoStatus.Information = 0;
     switch (s->Parameters.DeviceIoControl.IoControlCode) {
     case IOCTL_INTERNAL_USB_SUBMIT_URB: {
         PURB urb = (PURB)s->Parameters.Others.Argument1;
         if (!urb || !u) { status = STATUS_INVALID_PARAMETER; break; }
         if (urb->UrbHeader.Function == URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER ||
-            urb->UrbHeader.Function == URB_FUNCTION_ISOCH_TRANSFER) return bulkTransfer(u, irp, urb);
+            urb->UrbHeader.Function == URB_FUNCTION_ISOCH_TRANSFER) {
+            status = bulkTransfer(u, irp, urb);
+            /* The pending path owns completion, which can run inline. */
+            if (status == STATUS_PENDING) return status;
+            break;
+        }
         if (KeGetCurrentIrql() > PASSIVE_LEVEL) {
             WH_URBWORK *w = WhAlloc(NonPagedPool, sizeof(*w));
             if (!w) { status = STATUS_INSUFFICIENT_RESOURCES; break; }

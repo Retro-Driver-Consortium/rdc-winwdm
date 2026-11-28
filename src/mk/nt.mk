@@ -6,7 +6,7 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-CHECK_SELFTESTS += qa/hwdm_test.py
+CHECK_SELFTESTS += qa/hwdm_test.py qa/husb_test.py
 CHECK_TESTS += build/hiso_test
 
 build/hiso_test: qa/hiso_test.c host/hiso.h | build
