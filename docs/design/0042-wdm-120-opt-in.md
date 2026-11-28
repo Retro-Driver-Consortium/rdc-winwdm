@@ -148,6 +148,19 @@ Records 0039 and 0041 give `WKW120.SYS` two private exports, `WkW120Initialize` 
 
 Not taken in this lane; each is a guest reading, and the names it gates stay held, as section 4.3 says, until it is recorded. On each of 98 first edition, Second Edition and Millennium Edition: a start with the option, one without, and the start after a mark was left (the option ignored, then the mark removed); the mark's write and removal surviving a restart; the base's WDM drivers loaded by `Kernel32_Initialized`; a test driver's static `IoIsWdmVersionAvailable` and its lookup answering together, 1.20 with the option on a system whose set is complete and the system's level otherwise; question 502's facts, each of which ungates its name; on Second Edition and Millennium Edition the remove lock's protocol (the initial count, `RemoveEvent` at zero) with a removal under outstanding acquisitions, which ungates `IoReleaseRemoveLockAndWaitEx`; an advance of an unmapped MDL and its unlock, and a mapped MDL refused by `MmAdvanceMdl` then unmapped, unlocked and freed by the system as usual; an interrupt lock held across the device's interrupt. On 2000: an adopted driver loaded with and without the option, its static `IoIsWdmVersionAvailable` and its lookup answering 1.20 together with the option and 1.10 without; every adopted service unloaded and one loaded again after the setting changed, the new load taking the new setting; a Safe Mode start, minimal and with networking, with an adopted driver admitted by its service name and one admitted by its group, each loaded with the option off whatever the setting. Acceptance for each: the answer this record states, read in the guest's log.
 
+### 4.11 Boot dependencies of the common import table
+
+Record 0041, section 3.1 and question 509, drops four unused WMI
+forwarders from the static imports. `WMIDRV.sys` could not bind the
+first forwarder at the 98-family VxD's `Device_Init`; see
+`docs/testing/wdm-120-xp-drivers.md`. Registration still runs at
+`Device_Init` before CONFIGMG. The mark is still removed at
+`Kernel32_Initialized`. Test a supplied PE import just after
+registration, then the static and lookup levels and the mark at
+`Kernel32_Initialized`. The WMI imports are outside the partial
+lookup on the 98 family. They are native names and do not enter
+the question 502 gates or the opted-in completeness test.
+
 ## 5. What stays
 
 Without the option, every system as records 0006, 0039, 0040 and 0041 have it: no system name replaced on the 98 family, the system's level answered, the names recorded `none` refused. NT 3.1 to 4.0's option as record 0040 built it. Windows 3.x untouched.

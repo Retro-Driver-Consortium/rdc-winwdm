@@ -1,0 +1,2 @@
+<!-- question 509 -->
+509. **Common imports at boot** (task 1.5; design record 0041, section 3.1 and record 0042, section 4.11). (a) Exclude four WMI forwarders from the supplement's boot import set and register at `Device_Init` before CONFIGMG; (b) defer registration until the full set binds. **Recommended: (a)** because boot devnodes can need the exports before CONFIGMG initializes. **Decided** under the maintainers' standing instruction: (a); delegated.

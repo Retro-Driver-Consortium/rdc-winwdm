@@ -96,7 +96,7 @@
 
 <!-- question 508 -->
 508. **The level on 2000** (task 1.5; design record 0041, section 8). (a) The supplement's `IoIsWdmVersionAvailable` keeping the system's 1.10 while any of the 52 names is not exact, as record 0039, section 6, has it; (b) 1.20 under a user option, as the maintainers decided for NT 3.1 to 4.0 (record 0040, section 5.1). **Recommended: (a)**: the rule of record 0006; (b) is the maintainers' to take. **Answered** (maintainers, given to the lane through main): (b), widened to all four systems: by default each reports its own level (Windows 98 and 98 Second Edition 1.0, Millennium Edition 1.05, Windows 2000 1.10); opting in supplies the partial and approximate names and reports 1.20, the option's text saying they are approximate.
- <!-- questions 509 to 511 of the lane's numbers are not used -->
+ <!-- questions 510 and 511 of the lane's numbers are not used -->
 <!-- question 512 -->
 512. **The setting on Windows 95** (task 1.5; design record 0042, section 3.1). (a) `[WINWDM] WdmApproximate=1` in `SYSTEM.INI` beside `WdmMaxLevel`, read at `Device_Init` and ignored on Windows 3.x; (b) a registry value. **Recommended: (a)**: `WINWDM.386`'s settings are `SYSTEM.INI`'s, read where the level is chosen. **Decided** under the maintainers' standing instruction: (a); delegated.
 <!-- question 513 -->

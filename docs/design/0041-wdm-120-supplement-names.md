@@ -4,6 +4,8 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 **Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record once its detector coverage, its mapping bit, its dependency count and what a driver gets from partial and absent names were mended. Questions 497 to 507 are decided by the recommended option under the maintainers' standing instruction; question 508 is the maintainers' (section 11).
 
+An independent review agreed with the boot import revision in section 3.1 (question 509).
+
 **Roadmap:** task 1.5 (WDM 1.20), its part on the systems with a WDM of their own (design record 0039).
 
 ## 1. What this record is
@@ -25,13 +27,45 @@ It keeps record 0039's rule that no layout of a system object is read that the s
 
 **Not read:** no guest for this record. Each fact owed to a guest is named with the name that waits on it.
 
-## 3. The import set, and one image (questions 497, 498)
+## 3. The import set, and one image (questions 497, 498, 509)
 
-The supplement imports only pairs all seven systems have: 401 under `ntoskrnl.exe` (364) and `hal.dll` (37) by the catalogs of section 2, the common set. Every name the table's supplied rows call (`Over`) is in it, 43 names in all, which `table` checks and fails on otherwise. The calling conventions are the XP header's on all four, and the semantics the table relies on are those of names the four share. So one import set and one ABI serve the four, the condition record 0039, question 423, put on one image.
+The catalogs of section 2 list 401 pairs all seven systems have, under `ntoskrnl.exe` (364) and `hal.dll` (37). The boot import set is the subset in section 3.1. Every name the table's supplied rows call (`Over`) is in it, 43 names in all, which `table` checks and fails on otherwise. The calling conventions are the XP header's on all four, and the semantics the table relies on are those of names the four share. So one import set and one ABI serve the four, the condition record 0039, question 423, put on one image.
 
 - **The pointer 0039 left open.** On 2000 the supplement's `MmGetSystemRoutineAddress` calls the system's through a private pointer (0039, section 3.4), a name the 98 family lacks, so it cannot be a static import of one image. The stub, which imports `MmGetSystemRoutineAddress` itself (its own list is 2000's), gives it to the supplement by a second private export, `VOID __stdcall WkW120SetSystemLookup(PVOID)`, called before `WkW120Initialize`; it is in no table list (section 7) and never registered. On the 98 family no one calls it, and the supplement answers from its own tables.
-- **The import set is the whole common set**, not only the 43 names called: 0039, section 3.4, answers `MmGetSystemRoutineAddress` on the 98 family first from the system's names the supplement imports, so each common pair imported is a pair the lookup can answer. The allow list `scripts/imports/wkw120.sys.allow` is then the common set, generated (a further operation of `native_surface.py` in the step that builds the image) and held by `scripts/check-imports.py` and record 0044's `# systems:` line to the catalogs (0039, question 426). Until the module-qualified 98-family catalogs of 0039's step 1 exist, the 98 side of the set is `wdm9x.csv`'s.
-- **Names some systems have.** A name the running system has but outside the common set (on Millennium Edition `IoAllocateWorkItem`, for one) answers NULL at run time though a static import of it binds: 0039's stated limit, which is why the table has `MmGetSystemRoutineAddress` partial. The detector images (section 6) bind each listed name the system has; the VxD could read each bound address from the detector's own import table before freeing it and give the supplement a third table, of the listed names present (question 498, (b)). That would make the lookup answer every listed name the system has: the listed names are the supplied ones (section 7), so a 1.20 name supplied on no 98-family system, `PoRegisterSystemState` and `PoUnregisterSystemState` among them, has no detector and would still answer NULL. Writing `PoSetSystemState` over the system's pair on Second Edition and Millennium Edition (section 4.5) would further need two lookup-only entries, detectors of the pair that are never registered, and their tests; (b) as question 498 words it includes them.
+- **The import set includes names used only for lookup:** 0039, section 3.4, answers `MmGetSystemRoutineAddress` on the 98 family first from the system's names the supplement imports, so each common pair imported is a pair the lookup can answer. The allow list `scripts/imports/wkw120.sys.allow` covers the boot import set and is held by `scripts/check-imports.py` and record 0044's `# systems:` line to the catalogs (0039, question 426). Until the module-qualified 98-family catalogs of 0039's step 1 exist, the 98 side of the set is `wdm9x.csv`'s.
+- **Names some systems have.** A name the running system has but outside the boot import set (on Millennium Edition `IoAllocateWorkItem`, for one) answers NULL at run time though a static import of it binds: 0039's stated limit, which is why the table has `MmGetSystemRoutineAddress` partial. The detector images (section 6) bind each listed name the system has; the VxD could read each bound address from the detector's own import table before freeing it and give the supplement a third table, of the listed names present (question 498, (b)). That would make the lookup answer every listed name the system has: the listed names are the supplied ones (section 7), so a 1.20 name supplied on no 98-family system, `PoRegisterSystemState` and `PoUnregisterSystemState` among them, has no detector and would still answer NULL. Writing `PoSetSystemState` over the system's pair on Second Edition and Millennium Edition (section 4.5) would further need two lookup-only entries, detectors of the pair that are never registered, and their tests; (b) as question 498 words it includes them.
+
+### 3.1 Common imports available at Device_Init
+
+On single cold starts on Windows 98 first edition, Second Edition and
+Millennium Edition, `_PELDR_LoadModule2` named `WMIDRV.sys` and
+`IoWMIAllocateInstanceIds` with `PELDR_ERR_IMAGE_UNDEFINEDDLL` (-12).
+The system's `ntoskrnl.exe` table forwards that import to `WMIDRV.sys`.
+Single imports under `ntoskrnl.exe` and `hal.dll` bound at the same
+callback. The same supplement image mapped at
+`Kernel32_Initialized`. See
+`docs/testing/wdm-120-xp-drivers.md`, "Supplement startup".
+
+Keep the VxD at `Device_Init` before CONFIGMG so its added names can be
+bound by boot devnodes. Keep the 401 catalog pairs as input. Exclude
+the four WMI forwarders `IoWMIAllocateInstanceIds`,
+`IoWMIRegistrationControl`, `IoWMISuggestInstanceName` and
+`IoWMIWriteEvent` from the generated native import table and
+import libraries. No supplement implementation calls them. The
+397 remaining pairs (360 kernel and 37 HAL) serve one image for all
+four systems. The 98-family supplement lookup answers NULL for those
+four. Native static imports still bind through the system at the
+system's own load point. On 2000 the supplied lookup still uses
+the system lookup pointer. An expansion of the 98-family lookup
+uses a separate design under question 498.
+
+The generator checks the reduced import set and refuses a supplied
+name that depends on an excluded pair. Its self-test exercises the
+tracked catalog and the exclusion. Check the linked image's
+imports against the updated allow list. A cold start on each
+98-family guest must show a supplied name binding after the VxD's
+callback and before CONFIGMG, and the normal opt-in level and
+recovery mark handling of record 0042.
 
 ## 4. The names, by group
 
@@ -163,4 +197,6 @@ The checks `table` makes, each failing the operation: a kinds row for every pair
 - **507: `MmMapLockedPagesSpecifyCache` on the 98 family** (section 4.7). (a) Partial: `MmCached` by `MmMapLockedPages` with `MDL_MAPPING_CAN_FAIL` set around the call as the Millennium Edition's kit describes, another type NULL, the NULL on a failed map owed to a guest reading; (b) not supplied. **Recommended: (a)**: every driver built for XP that maps an MDL by `MmGetSystemAddressForMdlSafe` asks for `MmCached`; the other types are refused with an answer the contract allows, and the failure case is stated as unread.
 - **508: the level on 2000** (section 8). (a) The supplement's `IoIsWdmVersionAvailable` keeping the system's 1.10 while any of the 52 names is not exact, as record 0039, section 6, has it; (b) 1.20 under a user option, as the maintainers decided for NT 3.1 to 4.0 (record 0040, section 5.1). **Recommended: (a)**, the rule of record 0006; (b) is the maintainers' to take, and is asked of them. **Answered** (the maintainers' answer, given to the lane through main): (b), widened to all four systems. By default each reports its own level: Windows 98 and 98 Second Edition 1.0, Millennium Edition 1.05, Windows 2000 1.10. Opting in supplies the partial and approximate names and reports 1.20, and the option's text says they are approximate. The approximations of the names this record does not supply, and the opt-in's form on the 98 family, are still to be designed. On the 98 family the opt-in needs the supplement's `IoIsWdmVersionAvailable` registered over the system's, which the probe shows a later table can do (record 0039, section 2). Record 0039, section 6, keeps the system's answer only by default.
 
-Questions 509 to 511 of this record's numbers are not used.
+- **509: common imports at boot** (section 3.1). (a) Exclude the four native WMI forwarders from the supplement's boot imports and keep registration at `Device_Init`; (b) defer registration until the full import set binds. **Recommended: (a)** because boot devnodes can need the exports before CONFIGMG initializes. **Decided** under the maintainers' standing instruction: (a); delegated.
+
+Questions 510 and 511 of this record's numbers are not used.
