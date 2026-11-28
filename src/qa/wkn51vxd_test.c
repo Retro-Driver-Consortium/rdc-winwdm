@@ -26,9 +26,6 @@ static unsigned probeClosed, acLine, powerEvents, lastAc;
 static int initDirectoryAvailable;
 static char initDirectory[32];
 static void *(WK_CDECL *nativeLookup)(unsigned, void *, const char *);
-static long longOpenStatus;
-static unsigned aliasReads, aliasOpens;
-static const char *shortName;
 static long (WK_CDECL *powerHandler)(unsigned long, unsigned long);
 int WK_CDECL WkN51GetPowerStatus(void *buffer)
 {
@@ -71,23 +68,6 @@ static void probeAfterInit(void)
     nativeLookup(WK51_NATIVE_CLOSE, lease, NULL);
     CHECK(probeClosed == 1);
     CHECK(!nativeLookup(WK51_NATIVE_OPEN, NULL, "ABSENT.SYS.W51.SYS"));
-    CHECK(aliasReads == 0 && aliasOpens == 0);
-
-    longOpenStatus = -3;
-    lease = nativeLookup(WK51_NATIVE_OPEN, NULL, "DRIVER.SYS.W51.SYS");
-    CHECK(lease && aliasReads == 1 && aliasOpens == 1);
-    CHECK(nativeLookup(WK51_NATIVE_FIND, lease, "ndis.sys!NativeOnly") == &address);
-    nativeLookup(WK51_NATIVE_CLOSE, lease, NULL);
-    CHECK(probeClosed == 2);
-
-    shortName = "";
-    CHECK(!nativeLookup(WK51_NATIVE_OPEN, NULL, "DRIVER.SYS.W51.SYS"));
-    CHECK(aliasReads == 2 && aliasOpens == 1);
-    shortName = "X\\OTHER.SYS";
-    CHECK(!nativeLookup(WK51_NATIVE_OPEN, NULL, "DRIVER.SYS.W51.SYS"));
-    CHECK(aliasReads == 3 && aliasOpens == 1);
-    CHECK(!nativeLookup(WK51_NATIVE_OPEN, NULL, "*.SYS.W51.SYS"));
-    CHECK(aliasReads == 3 && aliasOpens == 1);
 }
 
 static long WKW120_STDCALL initialize(void)
@@ -124,12 +104,6 @@ long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file,
 {
     CHECK(!list && flags == 4);
     if (!strcmp(file, "C:\\WINDOWS\\SYSTEM\\DRIVER.SYS.W51.SYS")) {
-        if (longOpenStatus) return longOpenStatus;
-        *module = 21;
-        return 0;
-    }
-    if (!strcmp(file, "C:\\WINDOWS\\SYSTEM\\DRIVER~1.SYS")) {
-        ++aliasOpens;
         *module = 21;
         return 0;
     }
@@ -139,16 +113,6 @@ long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file,
     if (failLoad) return -12;
     *module = 20;
     return 0;
-}
-
-int WK_CDECL WkN51FindFile(const char *path, WK51_FIND_DATA *found)
-{
-    unsigned i;
-    ++aliasReads;
-    CHECK(!strcmp(path, "C:\\WINDOWS\\SYSTEM\\DRIVER.SYS.W51.SYS"));
-    memset(found, 0, sizeof(*found));
-    for (i = 0; shortName[i]; ++i) found->Alternate[i] = (unsigned char)shortName[i];
-    return 1;
 }
 
 long WK_CDECL WkW120PeldrLoadModule(unsigned long *module, const char *file, unsigned long list)
@@ -242,9 +206,6 @@ static void reset(void)
     initDirectoryAvailable = 1;
     strcpy(initDirectory, "C:\\WINDOWS");
     nativeLookup = NULL;
-    longOpenStatus = 0;
-    aliasReads = aliasOpens = 0;
-    shortName = "DRIVER~1.SYS";
     acLine = 1;
     powerHandler = NULL;
     skipIndex = 1;

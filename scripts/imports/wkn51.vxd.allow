@@ -20,5 +20,3 @@ vxd-0027!000c   _PELDR_AddExportTable
 vxd-0027!000d   _PELDR_RemoveExportTable(table, list)
 vxd-0027!000e   _PELDR_FreeModule(module, list)
 vxd-0027!0011   _PELDR_LoadModuleEx(module, name, list, flags): the library, PELDR_LOADFLAG_KEEP_INIT
-
-vxd-0040!0032   IFSMgr_Ring0_FileIO: read a routed companion's alternate DOS name

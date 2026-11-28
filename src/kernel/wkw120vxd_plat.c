@@ -38,10 +38,6 @@ long WK_CDECL WkW120RegFlushKey(unsigned long key);
 #define WKW120_HEAP_ZEROINIT 1UL     /* VMM.H, HEAPZEROINIT */
 #define WKW120_PELDR_KEEP_INIT 4UL
 #define WKW120_PELDR_UNDEFINEDIMPORT (-9L)
-#ifdef WK_N51_VXD
-#define WKN51_PELDR_UNABLETOOPEN (-3L) /* VXDLDR.H, PELDR_ERR_FILE_UNABLETOOPEN */
-#define WKN51_FILE_DIRECTORY 0x10U     /* Windows 98 DDK WINNT.H, FILE_ATTRIBUTE_DIRECTORY */
-#endif
 
 #ifndef WK_N51_VXD
 /* The kit's settings key and its values (0042, sections 4.1 and 4.5). */
@@ -263,27 +259,10 @@ static long WK_CDECL wkN51PowerEvent(unsigned long function, unsigned long flags
     return 0;  /* PR_SUCCESS: never veto a power transition */
 }
 
-static int wkN51ShortPath(char *path, char *leaf, unsigned capacity)
-{
-    WK51_FIND_DATA found;
-    unsigned i, n;
-    found.Alternate[0] = 0;
-    if (!WkN51FindFile(path, &found) || (found.Attributes & WKN51_FILE_DIRECTORY))
-        return 0;
-    for (n = 0; n < 13 && found.Alternate[n]; ++n) {
-        unsigned short c = found.Alternate[n];
-        if (c <= 32 || c > 126 || c == '\\' || c == '/' || c == ':' || c == '*' || c == '?')
-            return 0;
-    }
-    if (!n || n == 13 || n >= capacity) return 0;
-    for (i = 0; i <= n; ++i) leaf[i] = (char)found.Alternate[i];
-    return 1;
-}
-
 static void *WK_CDECL wkN51Lookup(unsigned operation, void *lease, const char *name)
 {
     const char *dir;
-    char path[300], *end = path, *leaf;
+    char path[300], *end = path;
     unsigned long handle = (unsigned long)lease;
     void **iat;
     long rc;
@@ -297,22 +276,11 @@ static void *WK_CDECL wkN51Lookup(unsigned operation, void *lease, const char *n
         if (*dir || end > path + sizeof(path) - 9) return 0;
         if (end[-1] != '\\') *end++ = '\\';
         for (dir = "SYSTEM\\"; *dir; ++dir) *end++ = *dir;
-        leaf = end;
-        while (*name && end < path + sizeof(path) - 1) {
-            char c = *name++;
-            if (c == '*' || c == '?' || c == '\\' || c == '/' || c == ':') return 0;
-            *end++ = c;
-        }
+        while (*name && end < path + sizeof(path) - 1) *end++ = *name++;
         if (*name) return 0;
         *end = 0;
         wkN51Log("companion file: ", path);
         rc = WkW120PeldrLoadModuleEx(&handle, path, 0, WKW120_PELDR_KEEP_INIT);
-        if (rc == WKN51_PELDR_UNABLETOOPEN &&
-            wkN51ShortPath(path, leaf, (unsigned)(path + sizeof(path) - leaf))) {
-            handle = 0;
-            wkN51Log("companion DOS file: ", path);
-            rc = WkW120PeldrLoadModuleEx(&handle, path, 0, WKW120_PELDR_KEEP_INIT);
-        }
         if (rc || !handle) {
             static const char digits[] = "0123456789abcdef";
             char status[9];
