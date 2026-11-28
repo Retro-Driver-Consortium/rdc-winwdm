@@ -49,6 +49,7 @@ The final round of readings is the minimal smoke set, the xHCI98 controls and on
 
 ### NDIS
 
+- Task 6.10-R's Windows 98 Second Edition loader gate, Second Edition and Me traffic, First Edition major-5 registration, and Windows 2000 RTM loader stub readings are owed ([NDIS final round readings](ndis-final-round-readings.md#readings-owed-for-610-r)).
 - The NDIS 5 network driver host was not tried on Windows 95 or Windows NT 3.1 to 4.0 (task 6.2).
 - The NDIS translators (WKNDIS95.SYS for Windows 95, WKNDIS3.SYS and WKNDIS31.SYS for Windows NT 3.1 to 4.0) were not tried on any system; they are host-tested only, and the hosted CDC-ECM miniport's TCP/IP ping was not read on Windows 95 OSR2 or Windows NT 3.51 (tasks 6.2 to 6.5 and 6.7; `95osr2-net`, `nt351-net`).
 - Installing the NDIS layer with Setup, adding its network adapter from the kit's NDIS folder (OEMSETUP.INF on Windows NT 3.1 to 4.0, WKNDIS95.INF on Windows 95) and removing them were not tried on any system (task 7.4).

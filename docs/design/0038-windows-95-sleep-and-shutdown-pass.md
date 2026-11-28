@@ -2,9 +2,9 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `26b9a36` left it, and, with the code, with its later additions of the interface agreed with rdc-usb-windows' lane `wt/xhcis5` (sections 3.3, 3.4 and 3.8); each of its questions, roadmap questions 410 to 418, decided under the maintainers' standing instruction by its recommended option, not by the maintainers' own choice. Its guest readings (section 5) are owed.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `26b9a36` left it, and, with the code, with its later additions of the interface agreed with rdc-usb-windows' lane `wt/xhcis5` (sections 3.3, 3.4 and 3.8); each of its questions, roadmap questions 410 to 418, decided under the maintainers' standing instruction by its recommended option, not by the maintainers' own choice. The independent review of the shutdown preremove change at commit `01e13d2` agrees with section 3.3.1 under the same blanket decision. Its orderly shutdown was read once on Windows 95 OSR2 in QEMU (task 6.10-R).
 
-**Roadmap:** task 3.5 (new: system power at an APM standby or suspend on Windows 95, and the shutdown pass ended before the scheduler stops), with its reading task 3.5-R; a note to task 4.6 (the driver host's shutdown when its Plug and Play lock is held, looked at and left). For rdc-usb-windows: its tasks 19.6 (power) and 18.6 (the xHCI hand-back at the exit of Windows 95), its design record 0067, sections 4.2, 5.1 and 5.2, and its question 1681.
+**Roadmap:** task 3.5 (new: system power at an APM standby or suspend on Windows 95, and the shutdown pass ended before the scheduler stops), with its reading task 3.5-R; a note to task 4.6 (the driver host's shutdown when its Plug and Play lock is held, looked at and left). Task 6.10-R reads the hosted NDIS 5.1 shutdown handler for section 3.3.1. For rdc-usb-windows: its tasks 19.6 (power) and 18.6 (the xHCI hand-back at the exit of Windows 95), its design record 0067, sections 4.2, 5.1 and 5.2, and its question 1681.
 
 ## 1. What this record is
 
@@ -68,7 +68,7 @@ An APM standby is proposed as `PowerSystemSleeping1` and an APM suspend as `Powe
 - **Who waits.** `CONFIG_SHUTDOWN` and `System_Exit` each wait, driving passes, until the pass has ended and every shutdown IRP given up on has completed, or until (N + 2) x 10 s + 5 s from the shutdown's beginning, N being the started stacks and the registrations for `IRP_MJ_SHUTDOWN` counted then, whichever comes first; the extra 10 s is the wait for the request in service. So while any shutdown IRP is still out, the containment of section 3.4 comes no earlier than that whole bound, at least 35 s with one stack. A `CONFIG_SHUTDOWN` that comes inside a dispatch pass or on a WINWDM thread cannot wait: it begins the shutdown and returns, and `System_Exit` waits. A second call finds the shutdown begun, and waits or returns. The bound holds as section 2 says: for stacks that pend or wait, and while the clock advances.
 - **Then, in `WkStage2Exit`, in this order with no pass between:** `WkPnpShutdown` returns once the pass has ended or its bound is reached, the hosted interrupts served throughout; interrupts are masked; the interrupt gate is closed (section 3.5); the containment of section 3.4 is made and read back; the time-outs and the event are cancelled, as today; the rest of the exit; interrupts are restored.
 
-#### 3.3.1 Shutdown and reboot preremove (proposed, task 6.10-R)
+#### 3.3.1 Shutdown and reboot preremove (agreed, task 6.10-R)
 
 In a single Windows 95 OSR2 emulator reading (`wwrel4-wkwl-osr2-2`,
 `debugcon.log` and `shutdown-offset.txt`), the USB Ethernet function and
@@ -102,7 +102,15 @@ per started stack, child before parent. Retain the existing dynamic
 removal tests. For the OSR2 emulator rerun, require one WKWLTEST shutdown
 handler marker after the saved boundary, with the USB function told
 before the hub and controller. Read the native preremove message in
-the same trace. A guest reading of the change is owed.
+the same trace.
+
+In the single fixed OSR2 QEMU run (`wwrel4-wkwl-osr2-3`), the rig
+recorded `WKWLTEST: AdapterShutdownHandler 00000000` after the orderly
+shutdown request. The run summary verifies the handler check. The native
+preremove function and subfunction, exact callback count, and ordering
+against the hub and controller still need the full guest trace. The
+reboot path is owed a guest reading. See
+[the task 6.10-R testing record](../testing/ndis-final-round-readings.md#ndis-51-610-r).
 
 ### 3.4 What is contained (question 416)
 
