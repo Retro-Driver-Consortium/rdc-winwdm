@@ -421,8 +421,34 @@ CONFIGMG trace image. The live PCI devnode had no software key
 value on its hardware key (CR_NO_SUCH_VALUE, 0x25). The probe's
 AddDevice failed when it tried to read its configuration. The rig
 now stages Enum entries under both PCI ID spellings. The retail
-`-r5` reruns are pending. The xHCI configuration, shutdown and
-restart to MS-DOS, and OSR2 hosted reboot trace remain owed.
+`-r5` reruns still failed to start the stacks. The original retail
+enumdump job exited before boot because the runner rejected its case.
+The single retail emulator rerun `rel1r-3.5r-rtm-enumdump-r2` exported
+`ENUMPCI.REG` (lines 105-121), with `Driver` at both exact short-form
+instance paths, and `USBCLASS.REG`, with both software keys and their
+`Mode` values. The debug log shows the devloader registering both PCI
+nodes (lines 4-5). That code path follows a successful `NTMPDriver` read.
+After `Init_Complete`, the same log shows both CONFIGMG errors and failed
+`AddDevice` calls (lines 9-29). The OSR2 enumdump job reported a successful export. Its
+export files were not available with the local artifacts.
+
+The four retail `-r8` emulator jobs reached the direct Enum lookup
+in record 0051. Their queue logs show RegOpenKey returning
+ERROR_LOCK_FAILED (0xA7), followed by the failed AddDevice.
+
+The four retail `-r9` emulator jobs used the `fe31ed4a` trace image
+(SHA-256 prefix `e8684f08f4cdb129`). DOS readback matched the staged
+image. Both PCI stacks replayed and reached START_DEVICE in each job.
+The replay's successful private-DWORD calls passed the driver-reference
+match that image required. The WKCMPOW log read Mode 0 for the observer and
+the selected Mode for the affected stack. The veto leg passed its power
+checks, including a later suspend and resume. The critical and suspend
+legs missed the BIOS state 2 marker. The no-answer leg passed over the
+pending shutdown requests and missed the containment completion marker.
+The queue logs for `rel1r-3.5r-rtm-{critical,noanswer,suspend,veto}-r9`
+hold the traces. The amended image and its boot timing trace remain owed.
+The xHCI configuration, shutdown and restart to MS-DOS, and OSR2
+hosted reboot trace remain owed.
 
 On retail, `rel1r-3.5r-rtm-{critical,noanswer,suspend,veto}-r7`
 missed the first PCI start marker. In the corresponding `-r8` jobs

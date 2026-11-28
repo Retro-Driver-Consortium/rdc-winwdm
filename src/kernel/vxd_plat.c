@@ -662,6 +662,11 @@ WK_CONFIGRET WK_CDECL WkStage2NewDevnode(WK_DEVNODE devnode, unsigned long loadT
 
 void WK_CDECL WkStage2InitComplete(void)
 {
+#ifdef WK_CM_TRACE
+    char line[80];
+    format(line, sizeof(line), "WINWDM: Init_Complete, VMM clock %08lx\r\n", WkPlatMilliseconds());
+    WkPlatDebug(line);
+#endif
     if (!WkStage2Init()) return;
     WkPlat31PublishCaps();
     WkFileStart();                     /* before the images are read (record 0008, 3.9) */
@@ -674,6 +679,11 @@ void WK_CDECL WkStage2InitComplete(void)
  * thread at ring 0, can be made (record 0021, section 3.2). */
 void WK_CDECL WkStage2Kernel32Initialized(void)
 {
+#ifdef WK_CM_TRACE
+    char line[80];
+    format(line, sizeof(line), "WINWDM: Kernel32_Initialized, VMM clock %08lx\r\n", WkPlatMilliseconds());
+    WkPlatDebug(line);
+#endif
     if (!started) return;
     WkFileKernel32();
 }

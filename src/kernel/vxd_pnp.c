@@ -33,7 +33,8 @@ VOID WkLoaderUnmap(ULONG pageHandle);
 
 enum { NODE_NEW, NODE_OWNED, NODE_STARTED, NODE_STOPPED, NODE_REMOVED, NODE_FAILED };
 enum { REQUEST_START = 1, REQUEST_RELATIONS, REQUEST_STOP, REQUEST_REMOVE, REQUEST_APM,
-    REQUEST_QUERY, REQUEST_CANCEL };
+    REQUEST_QUERY, REQUEST_CANCEL, REQUEST_REPLAY_START };
+enum { START_UNDEFERRED, START_WAITING_FOR_WORKER, START_REPLAY_QUEUED };
 /* REQUEST_QUERY's and REQUEST_CANCEL's argument. */
 enum { QUERY_STOP = 0, QUERY_REMOVE = 1 };
 enum { REQUEST_PREREMOVE = 20 };
@@ -58,6 +59,9 @@ typedef struct _WK_NODE {
     BOOLEAN OwnPdo;
     BOOLEAN Present;
     BOOLEAN StartPending;
+    UCHAR DeferredStart;
+    ULONG StartGeneration;
+    WK_CONFIGRET StartConfigResult;
     BOOLEAN Enumerator;
     BOOLEAN Added;                     /* AddDevice done: the stack exists */
     BOOLEAN Filtered;                  /* at least one filter was called */
@@ -133,6 +137,7 @@ static WK_IMAGE *images;
 static WK_INTERFACE *interfaces;
 static LIST_ENTRY requests;
 static KEVENT requestEvent;
+static KDPC fileWorkerChanged;
 static PDRIVER_OBJECT pnpDriver;
 static BOOLEAN initialized, filesReady;
 static volatile LONG shutdownBegun;     /* record 0038, section 3.3 */
@@ -181,6 +186,16 @@ static VOID plog(PCSTR format, ...)
     WkPlatDebug(line);
     WkPlatDebug("\r\n");
 }
+
+#ifdef WK_CM_TRACE
+static WK_CONFIGRET cmStartResult(const char *id, const char *call, WK_CONFIGRET result)
+{
+    plog("%s: %s %08lx", id, call, (ULONG)result);
+    return result;
+}
+#else
+#define cmStartResult(id, call, result) (result)
+#endif
 
 static VOID zero(PVOID p, ULONG n) { PUCHAR b = p; while (n--) *b++ = 0; }
 static VOID copy(PVOID d, const VOID *s, ULONG n) { PUCHAR a = d; const UCHAR *b = s; while (n--) *a++ = *b++; }
@@ -271,6 +286,114 @@ static BOOLEAN queueWithResult(UCHAR kind, WK_NODE *node, ULONG argument, WK_SYN
     WkPlatRestore(token);
     WvKeSetEvent(&requestEvent, 0, FALSE);
     return TRUE;
+}
+
+static BOOLEAN isWindows95(VOID)
+{
+    ULONG version = WkPlat31VmmVersion();
+    return version >= 0x0400 && version < 0x040A;
+}
+
+static VOID NTAPI wakePnpForFileWorker(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)context; (void)a1; (void)a2;
+    WvKeSetEvent(&requestEvent, 0, FALSE);
+}
+
+VOID WkPnpFileWorkerChanged(VOID)
+{
+    /* Readiness is published by a native thread. Wake the hosted thread
+     * in a dispatch pass, as for a completed native file request. */
+    if (initialized && isWindows95()) {
+#ifdef WK_CM_TRACE
+        if (WkFileWorkerStatus() == WK_FILE_WORKER_READY)
+            plog("native file worker ready, VMM clock %08lx", WkPlatMilliseconds());
+#endif
+        WvKeInsertQueueDpc(&fileWorkerChanged, NULL, NULL);
+    }
+}
+
+static VOID retireDeferredStart(WK_NODE *node)
+{
+    if (node->DeferredStart == START_UNDEFERRED) return;
+    node->DeferredStart = START_UNDEFERRED;
+    ++node->StartGeneration;
+}
+
+static BOOLEAN ownsStartDevnode(WK_NODE *node);
+
+static VOID finishStart(WK_NODE *node, BOOLEAN started, BOOLEAN deferred)
+{
+    WK_DEVNODE devnode = node->Devnode;
+    WK_CONFIGRET result = WK_CR_INVALID_API;
+    unsigned long status, problem;
+
+    if (node->State == NODE_REMOVED || node->RemoveOwed) return;
+    if (!started) {
+        node->StartPending = FALSE;
+        node->State = NODE_FAILED;
+        if (!deferred) return;
+        if (devnode && WkTree->SetDevNodeProblem) {
+            BOOLEAN problemFree = WkTree->GetDevNodeStatus(&status, &problem, devnode, 0)
+                == WK_CR_SUCCESS && !(status & WK_DN_HAS_PROBLEM);
+            result = WkTree->SetDevNodeProblem(devnode, WK_CM_PROB_FAILED_START,
+                WK_CM_SET_DEVNODE_PROBLEM_NORMAL);
+            if (result == WK_CR_SUCCESS && problemFree) node->StartProblemDevnode = devnode;
+        }
+        if (result == WK_CR_INVALID_API)
+            plog("%s: deferred start failed, CONFIGMG problem reporting unavailable", node->DeviceId);
+        else if (result != WK_CR_SUCCESS)
+            plog("%s: deferred start failed, Set_DevNode_Problem returned %08lx", node->DeviceId, result);
+        return;
+    }
+
+    if (!devnode || node->StartProblemDevnode != devnode || !WkTree->SetDevNodeProblem) return;
+    result = WkTree->GetDevNodeStatus(&status, &problem, devnode, 0);
+    if (result != WK_CR_SUCCESS) {
+        plog("%s: restarted, Get_DevNode_Status returned %08lx", node->DeviceId, result);
+        return;
+    }
+    /* CONFIGMG may already have cleared or replaced the problem. */
+    if ((status & WK_DN_HAS_PROBLEM) && problem == WK_CM_PROB_FAILED_START) {
+        result = WkTree->SetDevNodeProblem(devnode, WK_CM_PROB_NONE,
+            WK_CM_SET_DEVNODE_PROBLEM_OVERRIDE);
+        if (result != WK_CR_SUCCESS) {
+            plog("%s: restarted, clearing start problem returned %08lx", node->DeviceId, result);
+            return;
+        }
+    }
+    node->StartProblemDevnode = 0;
+}
+
+static VOID failDeferredStart(WK_NODE *node, PCSTR reason, BOOLEAN checkOwner)
+{
+    ULONG generation = node->StartGeneration;
+    BOOLEAN owned = checkOwner && ownsStartDevnode(node);
+    if (node->StartGeneration != generation) return;
+    retireDeferredStart(node);
+    finishStart(node, FALSE, owned);
+    plog("%s: deferred start failed: %s", node->DeviceId, reason);
+}
+
+static VOID queueDeferredStarts(VOID)
+{
+    WK_FILE_WORKER_STATUS worker = WkFileWorkerStatus();
+    WK_NODE *node;
+    if (worker == WK_FILE_WORKER_PENDING) return;
+    for (node = nodes; node; node = node->Next) {
+        ULONG generation;
+        if (node->DeferredStart != START_WAITING_FOR_WORKER) continue;
+        if (node->RemoveOwed) {
+            retireDeferredStart(node);
+        } else if (worker == WK_FILE_WORKER_READY) {
+            generation = node->StartGeneration;
+            node->DeferredStart = START_REPLAY_QUEUED;
+            if (!queueWithResult(REQUEST_REPLAY_START, node, generation, NULL) &&
+                node->StartGeneration == generation)
+                failDeferredStart(node, "could not queue replay", TRUE);
+        } else
+            failDeferredStart(node, "native worker unavailable", TRUE);
+    }
 }
 
 /* Interfaces' notices wait to be told in the PnP thread. A flag, which takes
@@ -412,52 +535,107 @@ static WK_IMAGE *refuse(WK_IMAGE *image, NTSTATUS status)
     return image;
 }
 
-/* The devnode's software key, relative to HKEY_LOCAL_MACHINE. Where
- * CM_Get_DevNode_Key fails for it (a hypothesis about Windows 95 retail that
- * record 0051 says a reading is to settle), the devnode's Driver value, <class>\<instance>, names it under the
- * setup classes. Only on the tree that holds filter lists. */
-static BOOLEAN softwareKey(WK_NODE *node, char *key, ULONG size)
+static BOOLEAN validDriverBinding(const char *driver)
 {
-    char driver[100];
-    unsigned long bytes = sizeof(driver);
     ULONG i, separators = 0;
-    WK_CONFIGRET result;
-    if (!node->Devnode) {
-        plog("%s: software key: no devnode", node->DeviceId);
-        return FALSE;
-    }
-    result = WkTree->GetDevNodeKey(node->Devnode, NULL, key, size, WK_CM_REGISTRY_SOFTWARE);
-    if (result == WK_CR_SUCCESS) {
-        key[size - 1] = 0;
-        return TRUE;
-    }
-    plog("%s: software key: CM_Get_DevNode_Key %08lx", node->DeviceId, (ULONG)result);
-    if (!WkTree->DeviceFilters) return FALSE;
-    driver[0] = 0;
-    result = WkTree->ReadRegistryValue(node->Devnode, NULL, "Driver", WK_REG_SZ, driver, &bytes,
-        WK_CM_REGISTRY_HARDWARE);
-    if (result != WK_CR_SUCCESS) {
-        plog("%s: software key: CM_Read_Registry_Value Driver %08lx", node->DeviceId, (ULONG)result);
-        return FALSE;
-    }
-    driver[sizeof(driver) - 1] = 0;
     /* <class>\<instance>: one separator, neither part empty. */
     for (i = 0; driver[i]; ++i) {
         if ((unsigned char)driver[i] < ' ' || driver[i] == '/' || driver[i] == ':' ||
                 (driver[i] == '.' && driver[i + 1] == '.'))
-            goto form;
+            return FALSE;
         if (driver[i] == '\\') {
-            if (!i || separators++ || !driver[i + 1]) goto form;
+            if (!i || separators++ || !driver[i + 1]) return FALSE;
         }
     }
-    if (!separators) goto form;
+    return separators != 0;
+}
+
+/* The Windows 95 DDK names Enum\<device ID> as the instance key. At
+ * Init_Complete retail CONFIGMG can report Driver missing even though
+ * that value is in this key (record 0051). Open only the existing key. */
+static LONG readEnumDriver(WK_NODE *node, char *driver, ULONG size)
+{
+    char path[sizeof(node->DeviceId) + sizeof("Enum\\") - 1] = "Enum\\";
+    WK_HKEY key;
+    ULONG type = 0, bytes = size;
+    LONG error;
+    char *id = path + sizeof("Enum\\") - 1;
+
+    if (cmStartResult(node->DeviceId, "Enum recovery: CM_Get_Device_ID",
+            WkTree->GetDeviceID(node->Devnode, id, sizeof(node->DeviceId), 0)) != WK_CR_SUCCESS || !id[0])
+        return WK_ERROR_FILE_NOT_FOUND;
+    path[sizeof(path) - 1] = 0;
+    error = WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, path, &key);
+#ifdef WK_CM_TRACE
+    plog("%s: Enum recovery: RegOpenKey %s %08lx", node->DeviceId, path, (ULONG)error);
+#endif
+    if (error != WK_ERROR_SUCCESS) return error;
+    error = WkPlatRegQueryValue(key, "Driver", &type, driver, &bytes);
+#ifdef WK_CM_TRACE
+    plog("%s: Enum recovery: RegQueryValue Driver %08lx type %lu bytes %lu",
+        node->DeviceId, (ULONG)error, type, bytes);
+#endif
+    WkPlatRegCloseKey(key);
+    if (error != WK_ERROR_SUCCESS) return error;
+    return type == WK_REG_SZ && bytes > 1 && bytes <= size && driver[bytes - 1] == 0 &&
+        length(driver) == bytes - 1 && validDriverBinding(driver) ? WK_ERROR_SUCCESS : WK_ERROR_FILE_NOT_FOUND;
+}
+
+/* The property lookup has no earlier software-key result to reuse. */
+static LONG readDriverBinding(WK_NODE *node, char *driver, ULONG size, const WK_CONFIGRET *keyResult)
+{
+    unsigned long bytes = size;
+    WK_CONFIGRET result;
+    driver[0] = 0;
+    result = cmStartResult(node->DeviceId, "CM_Read_Registry_Value Driver",
+        WkTree->ReadRegistryValue(node->Devnode, NULL, "Driver", WK_REG_SZ, driver, &bytes, WK_CM_REGISTRY_HARDWARE));
+    if (result == WK_CR_SUCCESS) {
+        driver[size - 1] = 0;
+        return WK_ERROR_SUCCESS;
+    }
+    plog("%s: software key: CM_Read_Registry_Value Driver %08lx", node->DeviceId, (ULONG)result);
+    if (!WkTree->DeviceFilters || result != WK_CR_NO_SUCH_VALUE) return WK_ERROR_FILE_NOT_FOUND;
+    if (!keyResult) {
+        char key[200];
+        if (cmStartResult(node->DeviceId, "Driver property: CM_Get_DevNode_Key software",
+                WkTree->GetDevNodeKey(node->Devnode, NULL, key, sizeof(key), WK_CM_REGISTRY_SOFTWARE))
+                != WK_CR_NO_REGISTRY_HANDLE)
+            return WK_ERROR_FILE_NOT_FOUND;
+    } else if (*keyResult != WK_CR_NO_REGISTRY_HANDLE) {
+        return WK_ERROR_FILE_NOT_FOUND;
+    }
+    return readEnumDriver(node, driver, size);
+}
+
+/* The devnode's software key, relative to HKEY_LOCAL_MACHINE. The
+ * fallback looks up the existing Driver link on the Windows 95 tree. */
+static LONG softwareKey(WK_NODE *node, char *key, ULONG size)
+{
+    char driver[100];
+    WK_CONFIGRET keyResult;
+    LONG error;
+    if (!node->Devnode) {
+        plog("%s: software key: no devnode", node->DeviceId);
+        return WK_ERROR_FILE_NOT_FOUND;
+    }
+    keyResult = cmStartResult(node->DeviceId, "CM_Get_DevNode_Key software",
+        WkTree->GetDevNodeKey(node->Devnode, NULL, key, size, WK_CM_REGISTRY_SOFTWARE));
+    if (keyResult == WK_CR_SUCCESS) {
+        key[size - 1] = 0;
+        return WK_ERROR_SUCCESS;
+    }
+    plog("%s: software key: CM_Get_DevNode_Key %08lx", node->DeviceId, (ULONG)keyResult);
+    if (!WkTree->DeviceFilters) return WK_ERROR_FILE_NOT_FOUND;
+    error = readDriverBinding(node, driver, sizeof(driver), &keyResult);
+    if (error != WK_ERROR_SUCCESS) return error;
+    if (!validDriverBinding(driver)) {
+        plog("%s: software key: Driver value \"%s\" is not <class>\\<instance>", node->DeviceId, driver);
+        return WK_ERROR_FILE_NOT_FOUND;
+    }
     key[0] = 0;
     append(key, size, "System\\CurrentControlSet\\Services\\Class\\");
     append(key, size, driver);
-    return TRUE;
-form:
-    plog("%s: software key: Driver value \"%s\" is not <class>\\<instance>", node->DeviceId, driver);
-    return FALSE;
+    return WK_ERROR_SUCCESS;
 }
 
 static WK_IMAGE *loadImage(WK_NODE *node, const char *fileName)
@@ -540,8 +718,9 @@ static WK_IMAGE *loadImage(WK_NODE *node, const char *fileName)
     if (NT_SUCCESS(status) && !missing && exceptions != WK_SEH_NONE) {
         char allow[8] = "";
         unsigned long bytesRead = sizeof(allow);
-        BOOLEAN allowed = WkTree->ReadRegistryValue(node->Devnode, NULL, "AllowExceptions", WK_REG_SZ, allow, &bytesRead,
-            WK_CM_REGISTRY_SOFTWARE) == WK_CR_SUCCESS && bytesRead <= 2 && allow[0] == '1' && !allow[1];   /* exactly "1" */
+        BOOLEAN allowed = cmStartResult(node->DeviceId, "CM_Read_Registry_Value AllowExceptions",
+            WkTree->ReadRegistryValue(node->Devnode, NULL, "AllowExceptions", WK_REG_SZ, allow, &bytesRead,
+                WK_CM_REGISTRY_SOFTWARE)) == WK_CR_SUCCESS && bytesRead <= 2 && allow[0] == '1' && !allow[1];   /* exactly "1" */
         plog("%s: %s at %08lx; %s", fileName, exceptions == WK_SEH_STORES ? "uses structured exceptions, a store at FS:[0]"
             : exceptions == WK_SEH_TABLE ? "uses structured exceptions, a table of handlers"
             : "cannot be looked through for structured exceptions", where,
@@ -575,7 +754,7 @@ static WK_IMAGE *loadImage(WK_NODE *node, const char *fileName)
         char full[240];
         full[0] = 0;
         key[0] = 0;
-        if (softwareKey(node, key, sizeof(key)))
+        if (softwareKey(node, key, sizeof(key)) == WK_ERROR_SUCCESS)
             append(full, sizeof(full), key);
         else
             append(full, sizeof(full), "System\\CurrentControlSet\\Services\\WinWdm");
@@ -873,7 +1052,9 @@ static VOID readDescription(WK_NODE *node)
     char text[128];
     unsigned long bytes = sizeof(text);
     if (node->Description) return;
-    if (WkTree->ReadRegistryValue(node->Devnode, NULL, "DeviceDesc", WK_REG_SZ, text, &bytes, WK_CM_REGISTRY_HARDWARE) == WK_CR_SUCCESS) {
+    if (cmStartResult(node->DeviceId, "CM_Read_Registry_Value DeviceDesc",
+            WkTree->ReadRegistryValue(node->Devnode, NULL, "DeviceDesc", WK_REG_SZ, text, &bytes,
+                WK_CM_REGISTRY_HARDWARE)) == WK_CR_SUCCESS) {
         text[sizeof(text) - 1] = 0;
         node->Description = widen(text);
     }
@@ -903,11 +1084,9 @@ static BOOLEAN addImage(WK_NODE *node, const char *file, const char *kind)
  * whose software key cannot be found has no class key (as one whose class
  * key is absent), so no class filters; any failure to open it is the same.
  * Returns whether one was opened. */
-static BOOLEAN openClassKey(WK_NODE *node, WK_HKEY *key)
+static BOOLEAN openClassKey(char *path, WK_HKEY *key)
 {
-    char path[260], *last = NULL, *p;
-    if (!softwareKey(node, path, sizeof(path))) return FALSE;
-    path[sizeof(path) - 1] = 0;
+    char *last = NULL, *p;
     for (p = path; *p; ++p) if (*p == '\\') last = p;
     if (!last || !last[1]) return FALSE;
     *last = 0;
@@ -960,6 +1139,10 @@ static BOOLEAN addFilters(WK_NODE *node, const char *kind, const char *value, BO
         } else {
             WK_CONFIGRET result = WkTree->ReadRegistryValue(node->Devnode, NULL, value,
                 filterTypes[attempt], list, &bytes, WK_CM_REGISTRY_HARDWARE);
+#ifdef WK_CM_TRACE
+            plog("%s: CM_Read_Registry_Value %s type %lu %08lx",
+                node->DeviceId, value, filterTypes[attempt], (ULONG)result);
+#endif
             grow = result == WK_CR_BUFFER_SMALL;
             if (!grow && result != WK_CR_SUCCESS) {
                 if (result == WK_CR_NO_SUCH_VALUE) ++absent;
@@ -1005,13 +1188,13 @@ done:
     return ok;
 }
 
-static BOOLEAN assembleStack(WK_NODE *node)
+static BOOLEAN assembleStack(WK_NODE *node, char *path)
 {
     WK_HKEY classKey = 0;
     BOOLEAN opened, ok;
     WK_SEEN seen;
     if (!WkTree->DeviceFilters) return addImage(node, node->Driver, NULL);
-    opened = openClassKey(node, &classKey);
+    opened = path && openClassKey(path, &classKey);
     node->Filtered = FALSE;
     seen.Count = 0;
     if (length(node->Driver) < WK_NAME_CHARS)
@@ -1038,76 +1221,139 @@ static BOOLEAN undoAssembly(WK_NODE *node)
     return WvIoGetAttachedDevice(node->Pdo) == node->Pdo && !pdoDeleted(node);
 }
 
-static VOID finishStart(WK_NODE *node, BOOLEAN started, BOOLEAN deferred)
+static BOOLEAN hasResources(const WK_CMCONFIG *config)
 {
-    WK_DEVNODE devnode = node->Devnode;
-    WK_CONFIGRET result = WK_CR_INVALID_API;
-    unsigned long status, problem;
-
-    if (node->State == NODE_REMOVED || node->RemoveOwed) return;
-    if (!started) {
-        node->StartPending = FALSE;
-        node->State = NODE_FAILED;
-        if (!deferred) return;
-        if (devnode && WkTree->SetDevNodeProblem) {
-            BOOLEAN problemFree = WkTree->GetDevNodeStatus(&status, &problem, devnode, 0)
-                == WK_CR_SUCCESS && !(status & WK_DN_HAS_PROBLEM);
-            result = WkTree->SetDevNodeProblem(devnode, WK_CM_PROB_FAILED_START,
-                WK_CM_SET_DEVNODE_PROBLEM_NORMAL);
-            if (result == WK_CR_SUCCESS && problemFree) node->StartProblemDevnode = devnode;
-        }
-        if (result == WK_CR_INVALID_API)
-            plog("%s: deferred start failed, CONFIGMG problem reporting unavailable", node->DeviceId);
-        else if (result != WK_CR_SUCCESS)
-            plog("%s: deferred start failed, Set_DevNode_Problem returned %08lx", node->DeviceId, result);
-        return;
-    }
-
-    if (!devnode || node->StartProblemDevnode != devnode || !WkTree->SetDevNodeProblem) return;
-    result = WkTree->GetDevNodeStatus(&status, &problem, devnode, 0);
-    if (result != WK_CR_SUCCESS) {
-        plog("%s: restarted, Get_DevNode_Status returned %08lx", node->DeviceId, result);
-        return;
-    }
-    /* CONFIGMG may already have cleared or replaced the problem. */
-    if ((status & WK_DN_HAS_PROBLEM) && problem == WK_CM_PROB_FAILED_START) {
-        result = WkTree->SetDevNodeProblem(devnode, WK_CM_PROB_NONE,
-            WK_CM_SET_DEVNODE_PROBLEM_OVERRIDE);
-        if (result != WK_CR_SUCCESS) {
-            plog("%s: restarted, clearing start problem returned %08lx", node->DeviceId, result);
-            return;
-        }
-    }
-    node->StartProblemDevnode = 0;
+    return config->wNumMemWindows || config->wNumIOPorts || config->wNumIRQs || config->wNumDMAs;
 }
 
-static VOID startNode(WK_NODE *node, BOOLEAN deferred)
+static BOOLEAN ownsStartDevnode(WK_NODE *node)
+{
+    char id[sizeof(node->DeviceId)] = { 0 };
+    unsigned long refData = 0;
+    WK_CONFIGRET result;
+    WK_DEVNODE devnode = node->Devnode;
+    if (!devnode || !node->DeviceId[0] || node->RemoveOwed ||
+        cmStartResult(node->DeviceId, "replay: CM_Get_Device_ID",
+            WkTree->GetDeviceID(devnode, id, sizeof(id), 0)) != WK_CR_SUCCESS)
+        return FALSE;
+    id[sizeof(id) - 1] = 0;
+    if (!same(id, node->DeviceId)) return FALSE;
+    if (WkTree->GetDriverRef) {
+        result = cmStartResult(node->DeviceId, "replay: CM_Get_Device_Driver_Private_DWord",
+            WkTree->GetDriverRef(devnode, &refData, 0));
+#ifdef WK_CM_TRACE
+        plog("%s: replay: driver reference %08lx expected %08lx", node->DeviceId,
+            refData, (unsigned long)(ULONG_PTR)node);
+#endif
+        if (result == WK_CR_INVALID_DEVNODE ||
+            (result == WK_CR_SUCCESS && refData && refData != (unsigned long)(ULONG_PTR)node))
+            return FALSE;
+    }
+    return node->Devnode == devnode && nodeOfDevnode(devnode) == node;
+}
+
+static WK_CONFIGRET readStartConfig(WK_NODE *node, WK_DEVNODE devnode, WK_CMCONFIG *config)
+{
+    zero(config, sizeof(*config));
+    if (node->Parent) return WK_CR_NO_MORE_LOG_CONF;
+    return WkTree->GetAllocLogConf(config, devnode, WK_CM_GET_ALLOC_LOG_CONF_ALLOC);
+}
+
+static BOOLEAN refreshStartConfig(WK_NODE *node, WK_CMCONFIG *config)
+{
+    WK_CONFIGRET result = cmStartResult(node->DeviceId, "replay: CM_Get_Alloc_Log_Conf",
+        readStartConfig(node, node->Devnode, config));
+    if (result == WK_CR_NO_MORE_LOG_CONF) zero(config, sizeof(*config));
+    if (result != WK_CR_SUCCESS && result != WK_CR_NO_MORE_LOG_CONF) return FALSE;
+    return config->wNumMemWindows <= WK_MAX_MEM_REGISTERS && config->wNumIOPorts <= WK_MAX_IO_PORTS &&
+        config->wNumIRQs <= WK_MAX_IRQS && config->wNumDMAs <= WK_MAX_DMA_CHANNELS;
+}
+
+static BOOLEAN startIsCurrent(WK_NODE *node, ULONG generation, BOOLEAN replay)
+{
+    if (node->StartGeneration != generation) return FALSE;
+    if (shutdownBegun || node->State == NODE_REMOVED || node->State == NODE_STARTED || node->RemoveOwed) {
+        if (replay) retireDeferredStart(node);
+        return FALSE;
+    }
+    return replay ? node->DeferredStart == START_REPLAY_QUEUED : node->DeferredStart == START_UNDEFERRED;
+}
+
+static VOID startNode(WK_NODE *node, ULONG generation, BOOLEAN replay, BOOLEAN deferred)
 {
     NTSTATUS status;
     ULONG raw, translated;
     PCM_RESOURCE_LIST rawList = NULL, translatedList = NULL;
-    if (node->State == NODE_STARTED) return;
+    if (!startIsCurrent(node, generation, replay)) return;
     if (!filesReady) {
         node->StartPending = TRUE;
         return;
     }
     node->StartPending = FALSE;
+    if (replay) {
+        BOOLEAN owned = ownsStartDevnode(node);
+        if (!startIsCurrent(node, generation, replay)) return;
+        if (!owned) {
+            failDeferredStart(node, "invalid devnode", FALSE);
+            return;
+        }
+    }
     if (!node->Pdo && !createOwnPdo(node)) {
+        if (replay) retireDeferredStart(node);
         finishStart(node, FALSE, deferred);
         return;
     }
     readDescription(node);
     /* A restart reuses the stack, including its filters. */
     if (pdoDeleted(node)) {
+        if (replay) retireDeferredStart(node);
         finishStart(node, FALSE, deferred);
         return;
     }
     if (!node->Added) {
+        char path[260];
+        LONG keyResult = WK_ERROR_FILE_NOT_FOUND;
         if (!undoAssembly(node)) {
+            if (replay) retireDeferredStart(node);
             finishStart(node, FALSE, deferred);
             return;
         }
-        if (!assembleStack(node)) {
+        if (WkTree->DeviceFilters) {
+            BOOLEAN pending = WkFileWorkerStatus() == WK_FILE_WORKER_PENDING;
+            keyResult = softwareKey(node, path, sizeof(path));
+            if (!startIsCurrent(node, generation, replay)) return;
+            if (!replay && pending && keyResult == WK_ERROR_LOCK_FAILED && isWindows95()) {
+                node->DeferredStart = START_WAITING_FOR_WORKER;
+                plog("%s: start deferred for software key (ERROR_LOCK_FAILED)", node->DeviceId);
+                return;
+            }
+        }
+        if (replay) {
+            WK_CMCONFIG config;
+            ULONG token;
+            BOOLEAN valid = keyResult == WK_ERROR_SUCCESS && ownsStartDevnode(node) &&
+                refreshStartConfig(node, &config);
+            token = WkPlatDisable();
+            if (!startIsCurrent(node, generation, replay)) {
+                WkPlatRestore(token);
+                return;
+            }
+            if (valid && !hasResources(&config))
+                valid = !hasResources(&node->Config) &&
+                    (node->StartConfigResult == WK_CR_SUCCESS || node->StartConfigResult == WK_CR_NO_MORE_LOG_CONF);
+            if (valid) {
+                node->Config = config;
+                retireDeferredStart(node);
+            }
+            WkPlatRestore(token);
+            if (!valid) {
+                failDeferredStart(node, keyResult != WK_ERROR_SUCCESS ?
+                    "software key retry failed" : "invalid devnode or allocated resources", TRUE);
+                return;
+            }
+            plog("%s: resuming deferred start", node->DeviceId);
+        }
+        if (!assembleStack(node, keyResult == WK_ERROR_SUCCESS ? path : NULL)) {
             undoAssembly(node);
             finishStart(node, FALSE, deferred);
             return;
@@ -1315,6 +1561,7 @@ static VOID removeNode(WK_NODE *node, BOOLEAN surprise)
 {
     WK_NODE *child;
     BOOLEAN deleted;
+    retireDeferredStart(node);
     for (child = nodes; child; child = child->Next) {
         if (child->Parent == node && child->State != NODE_REMOVED) removeNode(child, surprise);
         if (surprise && shutdownBegun) return;
@@ -1559,6 +1806,7 @@ static VOID cancelNode(WK_NODE *node)
 static NTSTATUS stopNode(WK_NODE *node)
 {
     NTSTATUS status;
+    retireDeferredStart(node);
     if (node->State != NODE_STARTED) return STATUS_SUCCESS;
     if (!node->QueryStop) {
         status = queryNode(node, QUERY_STOP);
@@ -1578,6 +1826,7 @@ static NTSTATUS stopNode(WK_NODE *node)
 static VOID stopSubtree(WK_NODE *node)
 {
     WK_NODE *child;
+    retireDeferredStart(node);
     for (child = nodes; child; child = child->Next)
         if (child->Parent == node) stopSubtree(child);
     if (node->State == NODE_STARTED) {
@@ -1739,14 +1988,6 @@ enum { APM_AWAKE, APM_QUERIED, APM_ASLEEP };
 static UCHAR apmPhase;
 static SYSTEM_POWER_STATE apmQueried;
 static BOOLEAN apmResync;               /* a notification was withdrawn: made good at the next request */
-
-/* Windows 95's CONFIGMG alone: Windows 98's (4.10) sends other
- * subfunctions with the same numbers (question 414). */
-static BOOLEAN apmTranslated(VOID)
-{
-    ULONG version = WkPlat31VmmVersion();
-    return version >= 0x0400 && version < 0x040A;
-}
 
 static SYSTEM_POWER_STATE sleepState(ULONG subFunction)
 {
@@ -2046,6 +2287,7 @@ static VOID beginShutdown(VOID)
     bound = (started + WkIoShutdownCount() + 2) * WK_SHUTDOWN_WAIT_MS + 5000;
     shutdownDeadline = WkPlatMilliseconds() + bound;
     shutdownBegun = 1;
+    for (node = nodes; node; node = node->Next) retireDeferredStart(node);
 #ifdef WK_CM_TRACE
     plog("shutdown clock start %lu deadline %lu", shutdownDeadline - bound, shutdownDeadline);
 #endif
@@ -2114,7 +2356,8 @@ static PVOID pnpThreadObject;          /* the PnP thread, for runSync's identity
 static NTSTATUS serveKind(UCHAR kind, WK_NODE *node, ULONG argument, BOOLEAN deferred)
 {
     switch (kind) {
-    case REQUEST_START: startNode(node, deferred); return STATUS_SUCCESS;
+    case REQUEST_START: startNode(node, argument, FALSE, deferred); return STATUS_SUCCESS;
+    case REQUEST_REPLAY_START: startNode(node, argument, TRUE, deferred); return STATUS_SUCCESS;
     case REQUEST_RELATIONS: relations(node); return STATUS_SUCCESS;
     case REQUEST_STOP: return stopNode(node);
     case REQUEST_REMOVE: return removeRequested(node);
@@ -2194,6 +2437,7 @@ static VOID NTAPI pnpThread(PVOID context)
             servingAny = FALSE;
             if (reconcileDue) untold = TRUE;     /* no memory for a reconciliation: again in 20 ms */
         }
+        if (!shutdownBegun && isWindows95()) queueDeferredStarts();
         token = WkPlatDisable();
         entry = requests.Flink;
         if (entry == &requests) {
@@ -2329,10 +2573,19 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
         }
     }
     switch (function) {
-    case WK_CONFIG_START:
-        zero(&node->Config, sizeof(node->Config));
-        if (!node->Parent) WkTree->GetAllocLogConf(&node->Config, devnode, WK_CM_GET_ALLOC_LOG_CONF_ALLOC);
-        return queueWithResult(REQUEST_START, node, 0, NULL) ? WK_CR_SUCCESS : WK_CR_OUT_OF_MEMORY;
+    case WK_CONFIG_START: {
+        WK_CMCONFIG config;
+        WK_CONFIGRET result = cmStartResult(node->DeviceId, "CM_Get_Alloc_Log_Conf",
+            readStartConfig(node, devnode, &config));
+        ULONG token = WkPlatDisable();
+        node->Config = config;
+        node->StartConfigResult = result;
+        WkPlatRestore(token);
+        if (node->DeferredStart == START_UNDEFERRED &&
+            !queueWithResult(REQUEST_START, node, node->StartGeneration, NULL))
+            return WK_CR_OUT_OF_MEMORY;
+        return WK_CR_SUCCESS;
+    }
     case WK_CONFIG_TEST:
         /* The stack decides: a refused query vetoes CONFIGMG's stop or removal. */
         status = runSync(REQUEST_QUERY, node, subFunction == WK_CONFIG_TEST_CAN_REMOVE ? QUERY_REMOVE : QUERY_STOP);
@@ -2340,8 +2593,15 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
     case WK_CONFIG_PREREMOVE: case WK_CONFIG_PREREMOVE2:
         plog("%s: CONFIGMG preremove %lu subfunction %lu", node->DeviceId, function, subFunction);
         /* Keep hosted stacks started so the shutdown pass can reach them. */
-        if (subFunction == WK_CONFIG_REMOVE_SHUTDOWN || subFunction == WK_CONFIG_REMOVE_REBOOT)
+        if (subFunction == WK_CONFIG_REMOVE_SHUTDOWN || subFunction == WK_CONFIG_REMOVE_REBOOT) {
+            WK_NODE *child;
+            ULONG token = WkPlatDisable();
+            for (child = nodes; child; child = child->Next)
+                if (child->DeferredStart != START_UNDEFERRED && within(child, node))
+                    retireDeferredStart(child);
+            WkPlatRestore(token);
             return WK_CR_SUCCESS;
+        }
         status = runSync(REQUEST_PREREMOVE, node, 0);
         return NT_SUCCESS(status) ? WK_CR_SUCCESS : WK_CR_REMOVE_VETOED;
     case WK_CONFIG_TEST_FAILED:
@@ -2367,7 +2627,9 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
         plog("%s: CONFIG_APM %lu raw %08lx flags %08lx pass %u thread %u irql %u",
             node->DeviceId, apm, subFunction, flags, WkSchedInPass(), WkSchedInThread(), WkIrql);
 #endif
-        if (!apmTranslated()) return WK_CR_DEFAULT;
+        /* Windows 98's CONFIGMG reuses these APM message numbers
+         * for other subfunctions (question 414). */
+        if (!isWindows95()) return WK_CR_DEFAULT;
         if (shutdownBegun || apm > WK_CONFIG_APM_RESUME_CRITICAL) return WK_CR_SUCCESS;
         status = runSync(REQUEST_APM, NULL, apm);
 #ifdef WK_CM_TRACE
@@ -2506,16 +2768,20 @@ WK_CONFIGRET WkPnpNewDevnode(WK_DEVNODE devnode, unsigned long loadType)
     BOOLEAN premarkDispatch;
     if (loadType != WK_DLVXD_LOAD_DEVLOADER && loadType != WK_DLVXD_LOAD_DRIVER) return WK_CR_DEFAULT;
     id[0] = 0;
-    WkTree->GetDeviceID(devnode, id, sizeof(id), 0);
+    r = WkTree->GetDeviceID(devnode, id, sizeof(id), 0);
     id[sizeof(id) - 1] = 0;
-    if (WkTree->ReadRegistryValue(devnode, NULL, "NTMPDriver", WK_REG_SZ, driver, &bytes, WK_CM_REGISTRY_SOFTWARE) != WK_CR_SUCCESS) {
+    (void)cmStartResult(id, "CM_Get_Device_ID", r);
+    if (cmStartResult(id, "CM_Read_Registry_Value NTMPDriver",
+            WkTree->ReadRegistryValue(devnode, NULL, "NTMPDriver", WK_REG_SZ, driver, &bytes,
+                WK_CM_REGISTRY_SOFTWARE)) != WK_CR_SUCCESS) {
         plog("%s: no NTMPDriver", id);
         return WK_CR_FAILURE;
     }
     driver[sizeof(driver) - 1] = 0;
     premarkDispatch = loadType == WK_DLVXD_LOAD_DEVLOADER && WkTree->GetVersion &&
         WkTree->GetVersion() >= 0x040a;  /* CONFIGMG 4.10, CONFIGMG.H */
-    r = WkTree->GetDevNodeStatus(&status, &problem, devnode, 0);
+    r = cmStartResult(id, "CM_Get_DevNode_Status",
+        WkTree->GetDevNodeStatus(&status, &problem, devnode, 0));
     if (premarkDispatch) {
         if (r != WK_CR_SUCCESS) return WK_CR_FAILURE;
         node = nodeOfDevnode(devnode);
@@ -2571,6 +2837,7 @@ VOID WkPnpInitialize(VOID)
     initialized = TRUE;
     requests.Flink = requests.Blink = &requests;
     WvKeInitializeEvent(&requestEvent, SynchronizationEvent, FALSE);
+    WvKeInitializeDpc(&fileWorkerChanged, wakePnpForFileWorker, NULL);
     {
         static const WCHAR name[] = { '\\','D','r','i','v','e','r','\\','W','i','n','W','d','m','P','n','p',0 };
         ULONG i;
@@ -2596,7 +2863,7 @@ VOID WkPnpInitComplete(VOID)
     plog("Init_Complete: %lu devnode(s) owned", nodeCount);
     for (node = nodes; node; node = node->Next)
         if (node->StartPending && node->State != NODE_REMOVED &&
-            !queueWithResult(REQUEST_START, node, 0, NULL))
+            !queueWithResult(REQUEST_START, node, node->StartGeneration, NULL))
             finishStart(node, FALSE, TRUE);
 }
 
@@ -2650,8 +2917,17 @@ static NTSTATUS putRegistry(WK_NODE *node, const char *name, BOOLEAN multi, PVOI
     char text[256];
     unsigned long n = sizeof(text);
     ULONG i, chars;
-    if (!node->Devnode || WkTree->ReadRegistryValue(node->Devnode, NULL, name, WK_REG_SZ, text, &n, WK_CM_REGISTRY_HARDWARE) != WK_CR_SUCCESS)
-        return STATUS_INVALID_DEVICE_REQUEST;
+    if (!node->Devnode) return STATUS_INVALID_DEVICE_REQUEST;
+    if (same(name, "Driver")) {
+        if (readDriverBinding(node, text, sizeof(text), NULL) != WK_ERROR_SUCCESS) return STATUS_INVALID_DEVICE_REQUEST;
+    } else {
+        WK_CONFIGRET status = WkTree->ReadRegistryValue(node->Devnode, NULL, name, WK_REG_SZ, text, &n,
+            WK_CM_REGISTRY_HARDWARE);
+#ifdef WK_CM_TRACE
+        plog("%s: CM_Read_Registry_Value %s %08lx", node->DeviceId, name, (ULONG)status);
+#endif
+        if (status != WK_CR_SUCCESS) return STATUS_INVALID_DEVICE_REQUEST;
+    }
     text[sizeof(text) - 1] = 0;
     for (i = 0; text[i]; ++i)
         if ((UCHAR)text[i] > 0x7f) return STATUS_INVALID_DEVICE_REQUEST;   /* ASCII only (D11) */
@@ -2747,12 +3023,14 @@ static NTSTATUS NTAPI ioOpenDeviceRegistryKey(PDEVICE_OBJECT pdo, ULONG type, AC
     *handle = NULL;
     if (!node || !node->Devnode) return STATUS_INVALID_DEVICE_REQUEST;
     if (type & PLUGPLAY_REGKEY_DRIVER) {
-        if (!softwareKey(node, key, sizeof(key))) {
+        if (softwareKey(node, key, sizeof(key)) != WK_ERROR_SUCCESS) {
             plog("%s: IoOpenDeviceRegistryKey(driver) has no software key", node->DeviceId);
             return STATUS_INVALID_DEVICE_REQUEST;
         }
-    } else if (WkTree->GetDevNodeKey(node->Devnode, NULL, key, sizeof(key), WK_CM_REGISTRY_HARDWARE) != WK_CR_SUCCESS)
+    } else if (cmStartResult(node->DeviceId, "CM_Get_DevNode_Key hardware",
+            WkTree->GetDevNodeKey(node->Devnode, NULL, key, sizeof(key), WK_CM_REGISTRY_HARDWARE)) != WK_CR_SUCCESS) {
         return STATUS_INVALID_DEVICE_REQUEST;
+    }
     key[sizeof(key) - 1] = 0;
     return WkRegOpenAnsi((type & PLUGPLAY_REGKEY_CURRENT_HWPROFILE) ? WK_HKEY_CURRENT_CONFIG : WK_HKEY_LOCAL_MACHINE,
         key, TRUE, handle);
