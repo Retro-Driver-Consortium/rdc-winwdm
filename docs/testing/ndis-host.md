@@ -751,8 +751,8 @@ is the last step that can make fixture initialization return failure.
    the Setup policy and build the NDIS Desktop installer. Install
    with those switches. In the reading build also verify `/S /NDIS`
    alone selects the native default and installs no FE supplement.
-   Verify the owned static VxD registration after explicit 5.0 installation
-   points to `SYSTEM\WKN51\WKN51.VXD`, and the folder holds
+   After explicit 5.0 installation, verify the owned static VxD
+   registration points to `SYSTEM\WKN51\WKN51.VXD`, and the folder holds
    `WKN50F.SYS` and the detectors.
 2. Reboot and check the debug console for selection of `WKN50F.SYS`
    and successful publication of `ndis.sys`. Attach QEMU's USB
@@ -779,18 +779,17 @@ is the last step that can make fixture initialization return failure.
    unplug, and require halt while the control handle is still open.
    Resume the probe and require cleanup and close. Then remove the
    fixture and observe provider unload cleanup after any native unload
-   callback,
-   and require the link and device to disappear and the driver's dispatch
+   callback. Require the link and device to disappear and the driver's dispatch
    and unload slots to be restored before unload returns. Reinstall and
    verify the control name can be registered again.
-6. Check one refused import. In a scratch copy of the FE fixture replace
-   the comparison against `NdisBufferLength(b)` with a comparison
-   against `NdisMRemoveMiniport(a->Handle)` and add
-   `NdisMRemoveMiniport@4` to the build's FE NDIS import library.
-   Verify the resulting PE import
-   and attempt to load that fixture on its own overlay. Require failed
-   binding before DriverEntry, with no adapter or control device. A
-   matching control build with the normal import must load.
+6. Check one refused import. In a scratch copy of the FE fixture, make
+   DriverEntry log the address of `NdisMRemoveMiniport` and return
+   `STATUS_UNSUCCESSFUL` before calling NDIS. Add
+   `NdisMRemoveMiniport@4` to the FE import library if the DDK library
+   does not supply it. Verify the PE imports `ndis.sys!NdisMRemoveMiniport`
+   and attempt to load the fixture on its own overlay. Require failed
+   binding before DriverEntry, with no address log, adapter or control
+   device. The ordinary fixture must load on the same system.
 7. Remove the fixture from Network settings, uninstall the test kit
    and restart. Require the owned VxD registration and FE files to be
    gone and the native networking configuration to be intact.
