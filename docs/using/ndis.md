@@ -86,32 +86,45 @@ routed path, install the optional NDIS layer and restart Windows.
 1. Install the driver with its vendor INF. Use the adapter's `Driver`
    value under `HKEY_LOCAL_MACHINE\Enum` to find
    `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\Net\NNNN`.
-   Export that Net key before editing it.
+   Use its four-digit instance number in the commands below.
 2. On the build machine, run
    `python -B src/installer/wkn51probe.py DRIVER.SYS OUTPUT_DIRECTORY`
    from the source tree with the miniport image in place of `DRIVER.SYS`.
    Copy the resulting `DRIVER.SYS.W51.SYS` companion beside that image
    in the Windows `SYSTEM` directory. Regenerate the companion for a
    new driver revision.
-3. Copy `SYSTEM\WKN51\WKN51R.SYS` to `SYSTEM\WK51DRV.SYS`, using
-   a distinct unused name for each adopted driver image. Set
-   `NTMPDriver` and `DeviceVxDs` to that stub filename in the Net key.
-   Set `WkNdis51Image` (REG_SZ) there to the original driver's filename
-   without any folder.
-4. To select 5.1, run `HOSTCTL ndis51 version NNNN 1` or set
-   `WkNdis51ReportVersion` (REG_DWORD) to 1 in the Net key. Zero or a
+3. Copy `SYSTEM\WKN51\WKN51R.SYS` to `SYSTEM\WK51NNNN.SYS`,
+   using the actual four-digit instance number and an unused filename.
+   From `SYSTEM\WKN51`, run `HOSTCTL ndis51 adopt NNNN`. HOSTCTL checks
+   the three files and writes `NTMPDriver`, `DeviceVxDs` and
+   `WkNdis51Image` (REG_SZ) in the Net key. The driver must use one
+   native SYS file. HOSTCTL saves its original values as
+   `WkNdis51OriginalDriver` and, where present, `WkNdis51OriginalVxDs`.
+4. To select 5.1, run `HOSTCTL ndis51 version NNNN 1`. Zero or a
    missing value selects 5.0. Restart Windows.
 
-To undo adoption, restore both original driver values from the exported
-key and delete the `WkNdis51Image` and `WkNdis51ReportVersion` values
-added for the stub. Restart, then remove the per-image stub copy and its
-generated companion. Undo adoption before removing the kit on these systems.
+To undo adoption, run `HOSTCTL ndis51 version NNNN 0` to reset the
+persistent choice, then `HOSTCTL ndis51 release NNNN` to restore the
+original driver values and remove the saved adoption values. Restart,
+then remove the per-instance stub copy and its generated companion.
+Undo adoption before removing the kit on these systems.
+
+Routed 98 Second Edition and Me miniports receive an initial AC or
+battery profile. Later changes depend on VPOWERD notifications.
+Removal reporting is best effort. If Windows halts the adapter
+without an orderly-stop indication, the wrapper may report a surprise
+removal. The 5.1 handler receives power-profile and surprise-removal
+events only.
 
 On all three routed systems, packet cancellation requires a cooperating
-protocol and miniport using WKN51's routed send and completion entry
-points. Shared-table and ordinary native packets have no WKN51 cancel
-ID. Drivers importing `NdisDeregisterTdiCallBack` cannot load through
-this layer.
+protocol and miniport using WKN51's routed `NdisSend` and completion
+entry points. Prepared shadows require single-packet protocol
+submission. Miniports receive a separate opaque cancellation token
+per packet and must accept it in place of the original protocol ID.
+Shared-table and ordinary native packets have no WKN51 cancel ID.
+Drivers importing `NdisDeregisterTdiCallBack` cannot load through
+this layer. On 98 Second Edition and Me the same applies to
+`NdisGetPoolFromPacket`.
 
 ## Removing it
 

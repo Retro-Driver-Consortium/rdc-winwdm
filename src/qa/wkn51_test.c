@@ -112,6 +112,7 @@ PVOID WkN51NativeProbe(unsigned operation, PVOID lease, const char *symbol)
     if (operation == WK51_NATIVE_CLOSE) return NULL;
     CHECK(operation == WK51_NATIVE_FIND && lease == (PVOID)0x9123);
     if (!strcmp(symbol, "ndis.sys!SystemOnly")) return (PVOID)0x1234;
+    if (!strcmp(symbol, "ndis.sys!NdisGetPoolFromPacket")) return (PVOID)0x1111;
     if (!strcmp(symbol, "ndis.sys!NativeImport")) return (PVOID)0x5678;
     if (!strcmp(symbol, "ntoskrnl.exe!NativeImport")) return (PVOID)0x9abc;
     if (!strcmp(symbol, "usbd.sys!#123")) return (PVOID)0x7f12;
@@ -423,6 +424,8 @@ static VOID resolverAndAttributesCases(void)
     CHECK(n == 3); kernel = 1;
     CHECK(r[kernel].Callback(NULL, "ndis.sys", "SystemOnly", 0) == (PVOID)0x1234);
     CHECK(!r[kernel].Callback(NULL, "ndis.sys", NULL, 1));
+    CHECK(!tableAddress(Wk51Supplement, Wk51SupplementCount, "NdisGetPoolFromPacket"));
+    CHECK(!r[kernel].Callback(NULL, "NDIS.SYS", "NdisGetPoolFromPacket", 0));
     CHECK(r[kernel].Callback(NULL, "Usbd.Sys", NULL, 123) == (PVOID)0x7f12);
     CHECK(r[kernel].Callback(NULL, "NDIS.SYS", "NativeImport", 0) == (PVOID)0x5678);
     CHECK(r[kernel].Callback(NULL, "ntoskrnl.exe", "NativeImport", 0) == (PVOID)0x9abc);
@@ -595,8 +598,12 @@ static VOID cancellationCases(void)
     setCancel(protocol[0], idX);
     synchronousSend = returnResources = cancelInSend = 1;
     routeSend(&status, bindingA, protocol[0]);
-    CHECK(status == WK51_RESOURCES);
+    CHECK(status == WK51_RESOURCES && routedSends->Cancelled);
     returnResources = cancelInSend = 0;
+    routedSends->Cancelled = FALSE;
+    cancelSend(bindingA, idX);
+    CHECK(!routedSends->Cancelled && !routedSends->NativeOwned);
+    routedSends->Cancelled = TRUE; /* the in-band cancellation on the first attempt */
     setCancel(protocol[0], idY);
     routeSend(&status, bindingA, protocol[0]);
     CHECK(status == WK51_PENDING && probeCount == 6);
@@ -611,6 +618,61 @@ static VOID cancellationCases(void)
     testSending = 0; stopAdapter(0);
 }
 
+static VOID retirementCases(void)
+{
+    WK51_CHARS c = sample();
+    WK51_SHADOW native[5] = {0};
+    WKN_PACKET *protocol[5], *reused;
+    PVOID binding = (PVOID)0x1000;
+    ULONG status;
+    unsigned i, count, completionsBefore;
+    int allocated;
+
+    puts("native_owned_send_retirement_and_descriptor_reuse");
+    begin(&c); startAdapter(0); startAdapter(1);
+    testSending = 1; probeCount = 0; completionsBefore = probeCompletions;
+    allocated = allocations;
+    for (i = 0; i < 5; ++i) {
+        native[i].Packet.Private.NdisPacketOobOffset = FIELD_OFFSET(WK51_SHADOW, Oob);
+        protocol[i] = prepareSend(binding, &native[i].Packet);
+        CHECK(protocol[i]);
+        if (i == 4) break;
+        setCancel(protocol[i], (PVOID)1);
+        routeSend(&status, binding, protocol[i]);
+        CHECK(status == WK51_PENDING);
+        if (i != 2) {
+            CHECK(registered.SendHandler(&contexts[i != 0], &native[i].Packet, 0) == WK51_PENDING);
+            if (i != 1) releaseSendPacket(protocol[i]);
+        }
+    }
+    surpriseAdapter(0);
+    CHECK(allocations == allocated + 5);
+    reused = prepareSend(binding, &native[0].Packet);
+    CHECK(reused);
+    routeSendComplete(&handles[0], probePackets[0], WK51_ABORTED);
+    CHECK(probeCompletions == completionsBefore);
+    releaseSendPacket(reused);
+    stopAdapter(0);
+    CHECK(allocations == allocated + 3);
+    CHECK(!prepareSend(binding, &native[1].Packet));
+    stopAdapter(1);
+    CHECK(allocations == allocated + 1);
+    reused = prepareSend(binding, &native[1].Packet);
+    CHECK(reused);
+    routeSend(&status, binding, protocol[1]);
+    CHECK(status == WK51_FAILURE);
+    releaseSendPacket(protocol[1]);
+
+    /* Native accepted packet 2 but never entered the miniport. The
+     * binding cannot be attributed to an adapter until SendHandler. */
+    releaseSendPacket(protocol[2]);
+    count = probeCount;
+    unload(&object);
+    CHECK(!routedSends && !allocations && count == 3);
+    CHECK(probeCompletions == completionsBefore);
+    testSending = 0;
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -618,7 +680,7 @@ int main(void)
      * dereference a descriptor that the deliberate defect invalidated. */
     failFast = getenv("WK51_TEST_FAIL_FAST") != NULL;
     registrationCases(); lifecycleCases(); removalCases(); concurrentCases(); forwardingCases(); timerCases(); resolverAndAttributesCases(); supplementCases();
-    packetSizeCases(); cancellationCases(); powerCases();
+    packetSizeCases(); cancellationCases(); retirementCases(); powerCases();
 #ifdef WK51_ROUTE_9X
     registryPathCases();
 #endif

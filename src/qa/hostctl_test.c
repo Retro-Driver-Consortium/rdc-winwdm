@@ -17,7 +17,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "hostctl_lib.h"
+#ifndef HOSTCTL_LIB_SOURCE
+#define HOSTCTL_LIB_SOURCE "hostctl_lib.h"
+#endif
+#include HOSTCTL_LIB_SOURCE
 
 static int checks, failures;
 
@@ -1013,6 +1016,60 @@ static int sameValues6(const HcValue *a, const HcValue *b)
     return 1;
 }
 
+static int netExists(void *context, const char *path)
+{
+    WdmAdopt *a = (WdmAdopt *)context;
+    if (!strcmp(path, "SYSTEM\\vendor.sys")) return a->hasDriver;
+    if (!strcmp(path, "SYSTEM\\vendor.sys.W51.SYS")) return a->hasSupplement;
+    CHECK(!strcmp(path, "SYSTEM\\WK510007.SYS"));
+    return a->hasStub;
+}
+
+static void netAdoption(void)
+{
+    HcAdoption ops = {NULL, wdmAdoptRead, wdmAdoptWrite, NULL, netExists, NULL};
+    WdmAdopt a;
+    HcValue original[6], adopted[6];
+    const char *why;
+    int i, hasVxds;
+
+    ops.context = &a;
+    for (hasVxds = 0; hasVxds <= 1; ++hasVxds) {
+        memset(&a, 0, sizeof(a));
+        a.hasDriver = a.hasStub = a.hasSupplement = 1;
+        value(&a.values[HC_NET_DRIVER], "vendor.sys", 1);
+        if (hasVxds) value(&a.values[HC_NET_VXDS], "VENDOR.SYS", 1);
+        memcpy(original, a.values, sizeof(original));
+        CHECK(!HcNdis51Net(&ops, "SYSTEM", "000x", 0, &why));
+        a.hasSupplement = 0;
+        CHECK(!HcNdis51Net(&ops, "SYSTEM", "0007", 0, &why) && !a.writes);
+        a.hasSupplement = 1;
+        value(&a.values[HC_NET_VXDS], "other.vxd,vendor.sys", 1);
+        CHECK(!HcNdis51Net(&ops, "SYSTEM", "0007", 0, &why) && !a.writes);
+        memcpy(a.values, original, sizeof(original));
+        for (i = 1; i <= HC_NET_VALUES; ++i) {
+            a.writes = 0; a.failAt = i;
+            CHECK(!HcNdis51Net(&ops, "SYSTEM", "0007", 0, &why));
+            CHECK(sameValues6(a.values, original));
+        }
+        a.failAt = 0;
+        CHECK(HcNdis51Net(&ops, "SYSTEM", "0007", 0, &why) == 1);
+        CHECK(!strcmp((char *)a.values[HC_NET_DRIVER].data, "WK510007.SYS"));
+        CHECK(!strcmp((char *)a.values[HC_NET_VXDS].data, "WK510007.SYS"));
+        CHECK(!strcmp((char *)a.values[HC_NET_IMAGE].data, "vendor.sys"));
+        CHECK(!HcNdis51Net(&ops, "SYSTEM", "0007", 0, &why));
+        memcpy(adopted, a.values, sizeof(adopted));
+        for (i = 1; i <= HC_NET_VALUES; ++i) {
+            a.writes = 0; a.failAt = i;
+            CHECK(!HcNdis51Net(&ops, "SYSTEM", "0007", 1, &why));
+            CHECK(sameValues6(a.values, adopted));
+        }
+        a.failAt = 0;
+        CHECK(HcNdis51Net(&ops, "SYSTEM", "0007", 1, &why) == 1);
+        CHECK(sameValues6(a.values, original));
+    }
+}
+
 static void wdm120Adoption(void)
 {
     static const char *paths[3] = {"vendor.sys", "System32\\Drivers\\vendor.sys", "\\SystemRoot\\System32\\Drivers\\vendor.sys"};
@@ -1904,6 +1961,7 @@ int main(int argc, char **argv)
     foreignImports();
     placement();
     adoption();
+    netAdoption();
     wdm120Adoption();
     inuse();
     wdm120InUse();

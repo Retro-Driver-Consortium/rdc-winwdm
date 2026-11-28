@@ -89,7 +89,8 @@ the original design record 0044, section 3.2, the layer supplied these 17:
 `NdisQueryPendingIOCount`, `NdisSetPacketCancelId` and
 `NdisSetPacketStatus`. Question 474 adds `NdisMGetDmaAlignment` and `NdisPacketSize` to that
 shared table, for 19 of the 22 additions. The routed stub also supplies
-`NdisGetPoolFromPacket` and `NdisSetTimerEx`. Both paths leave
+`NdisSetTimerEx` on 98 SE and Me. The Windows 2000 stub also
+supplies `NdisGetPoolFromPacket`, which both 9x paths refuse. All paths leave
 `NdisDeregisterTdiCallBack` unresolved.
 `NdisQueryBufferSafe` is in Me's table. Both contain `NdisQueryBuffer`
 and `NdisMRegisterMiniport`; registration remains with the system.

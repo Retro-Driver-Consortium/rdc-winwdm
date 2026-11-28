@@ -70,6 +70,7 @@ __declspec(dllimport) UINT NdisGetVersion(VOID);
 __declspec(dllimport) PVOID NdisGetRoutineAddress(PNDIS_STRING);
 typedef VOID (*WKWL_SET_TIMER_EX)(PNDIS_TIMER, UINT, PVOID);
 typedef UINT (*WKWL_PACKET_SIZE)(UINT);
+typedef ULONG (*WKWL_DMA_ALIGNMENT)(NDIS_HANDLE);
 static WKWL_SET_TIMER_EX setTimerEx;
 #define WKWL_SURPRISE_REMOVED 2     /* NdisDevicePnPEventSurpriseRemoved */
 #define WKWL_POWER_PROFILE 5        /* NdisDevicePnPEventPowerProfileChanged */
@@ -695,6 +696,13 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
     NdisMSetAttributesEx(handle, a, 0, NDIS_ATTRIBUTE_IGNORE_PACKET_TIMEOUT |
                          NDIS_ATTRIBUTE_IGNORE_REQUEST_TIMEOUT | registrationAttributes, NdisInterfaceInternal);
     NdisMGetDeviceProperty(handle, &a->Pdo, &a->Fdo, &a->Next, NULL, NULL);
+#ifdef WKWLTEST_51
+    {
+        NDIS_STRING name = NDIS_STRING_CONST("NdisMGetDmaAlignment");
+        WKWL_DMA_ALIGNMENT dma = (WKWL_DMA_ALIGNMENT)NdisGetRoutineAddress(&name);
+        if (dma) say("DMA alignment", dma(handle));
+    }
+#endif
     say("initialize, the device below", (ULONG)a->Next);
     if (!a->Next) {
         release(a, FALSE);

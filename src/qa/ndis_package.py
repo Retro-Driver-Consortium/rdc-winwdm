@@ -382,7 +382,7 @@ def check_installers(t, fail):
     if re.search(r"Rename\s+/REBOOTOK", section):
         fail("desktop.nsi: a Rename with /REBOOTOK may replace a host")
     native = nsi_block(section, "ndis51_vxd:", "ndis_failed:")
-    if packed(native) != {"WKN51.VXD", "WKN51L.SYS", "WKN51M.SYS", "WKN51R.SYS", "WKD*.SYS"}:
+    if packed(native) != {"WKN51.VXD", "WKN51L.SYS", "WKN51M.SYS", "WKN51R.SYS", "HOSTCTL.EXE", "WKD*.SYS"}:
         fail("desktop.nsi: the native NDIS layer payload is incomplete")
     if not has(section, "${ElseIf}", "${IsWinME}", "Goto", "ndis51_vxd"):
         fail("desktop.nsi: Me does not select the native layer")
@@ -414,8 +414,8 @@ def check_installers(t, fail):
                "WriteRegStr", "HKLM", '"${N51VXD}"', '"StaticVxD"', path, "IfErrors", "ndis_failed"):
         fail("desktop.nsi: VxD activation must follow the checked payload copies")
     for name in sorted(packed(copies)):
-        source = (("detect/" if name == "WKD*.SYS" else "") + name)
-        if not has(copies, "File", '"../build/N51/%s"' % source, "IfErrors", "ndis_failed"):
+        folder = "" if name == "HOSTCTL.EXE" else "N51/detect/" if name == "WKD*.SYS" else "N51/"
+        if not has(copies, "File", '"../build/%s%s"' % (folder, name), "IfErrors", "ndis_failed"):
             fail("desktop.nsi: the native copy of %s must check its own error" % name)
     native_cleanup = nsi_block(cleanup, '${If} $Ndis51VxdWritten == "1"', "${EndIf}")
     if not has(native_cleanup, "RMDir", r'"$SYSDIR\WKN51"', "IfFileExists", r'"$SYSDIR\WKN51\."',
@@ -563,6 +563,7 @@ ALTERED = (
     ("a stale host-service mark not taken back", "nsi", 'DeleteRegValue HKLM "${ARP}" "HostService"', ''),
     ("the made service not recorded", "nsi", 'StrCpy $HostMade "1"', 'StrCpy $HostMade "0"'),
     ("the Me library omitted", "nsi", '    File "../build/N51/WKN51M.SYS"\r\n', ""),
+    ("the 9x adoption tool omitted", "nsi", '    File "../build/HOSTCTL.EXE"\r\n    IfErrors ndis_failed\r\n', ""),
     ("the 9x adoption stub omitted", "nsi", '    File "../build/N51/WKN51R.SYS"\r\n', ""),
     ("native layer selected on First Edition", "nsi", "${AtLeastBuild} 2222", "${AtLeastBuild} 1998"),
     ("the native layer lacks an ownership mark", "nsi", '"Ndis51Vxd" 1', '"Ndis51Vxd" 0'),

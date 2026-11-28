@@ -82,7 +82,7 @@ typedef struct WK51_SEND {
     WK51_SHADOW Protocol, Miniport;
     unsigned State, Refs;
     ULONG CompletionStatus;
-    BOOLEAN Cancelled, Released, Deserialized, NativeOwned;
+    BOOLEAN Cancelled, Released, Deserialized, NativeOwned, RemovalHold;
 } WK51_SEND;
 static WK51_SEND *routedSends;
 enum { PREPARED, QUEUED, DISPATCHING, MINIPORT_PENDING, COMPLETED };
@@ -281,9 +281,50 @@ static BOOLEAN endOwnership(WK51_SEND *s)
     s->NativeOwned = FALSE;
     return owned;
 }
+/* After surprise notification, native NDIS owns any remaining completion.
+ * Keep the miniport shadow recognizable until Halt returns so a late
+ * completion cannot be mistaken for an ordinary native packet. */
+static VOID retireSends(PVOID handle, BOOLEAN surprise)
+{
+    WK51_SEND **link, *s, *freeList = NULL;
+    KIRQL old;
+    KeAcquireSpinLock(&lock, &old);
+    for (link = &routedSends; (s = *link) != NULL; ) {
+        if (!handle || s->Adapter == handle) {
+            if (surprise && !s->RemovalHold) {
+                s->RemovalHold = TRUE;
+                ++s->Refs;
+            }
+            s->State = COMPLETED;
+            s->Native = NULL;
+            if (endOwnership(s)) --s->Refs;
+            if (!surprise && s->RemovalHold) {
+                s->RemovalHold = FALSE;
+                --s->Refs;
+            }
+            if (!handle && !s->Released) {
+                s->Released = TRUE;
+                --s->Refs;
+            }
+            if (!s->Refs) {
+                *link = s->Next;
+                s->Next = freeList;
+                freeList = s;
+                continue;
+            }
+        }
+        link = &s->Next;
+    }
+    KeReleaseSpinLock(&lock, old);
+    while ((s = freeList) != NULL) {
+        freeList = s->Next;
+        ExFreePool(s);
+    }
+}
 static VOID WK51_API routeSend(PULONG status, PVOID binding, WKN_PACKET *packet)
 {
     WK51_SEND *s;
+    WKN_PACKET *native = packet;
     KIRQL old;
     KeAcquireSpinLock(&lock, &old);
     for (s = routedSends; s && &s->Protocol.Packet != packet; s = s->Next) { }
@@ -294,13 +335,14 @@ static VOID WK51_API routeSend(PULONG status, PVOID binding, WKN_PACKET *packet)
         s->State = QUEUED;
         s->NativeOwned = TRUE;
         s->Refs += 2; /* native ownership and this call */
+        native = s->Native;
     } else if (s) {
         KeReleaseSpinLock(&lock, old);
         *status = WK51_FAILURE;
         return;
     }
     KeReleaseSpinLock(&lock, old);
-    NdisSend(status, binding, s ? s->Native : packet);
+    NdisSend(status, binding, native);
     if (s) {
         BOOLEAN put = FALSE;
         if (*status != WK51_PENDING) {
@@ -497,6 +539,7 @@ static VOID WK51_API halt(PVOID c)
 #endif
     chars.HaltHandler(c);
     if (!a) return;
+    retireSends(a->Handle, FALSE);
     if (a->Shutdown) NdisMDeregisterAdapterShutdownHandler(a->Handle);
     discard(a);
 }
@@ -519,7 +562,7 @@ static NTSTATUS pnp(PDEVICE_OBJECT device, PIRP irp)
 #endif
         KeAcquireSpinLock(&lock, &old);
         for (p = adapters; p; p = p->Next)
-            if (p->Device == device && p->State == LIVE && (p->Attributes & WK51_SURPRISE_OK)
+            if (p->Device == device && p->State == LIVE
 #ifdef WK51_ROUTE_9X
                 && (minor == IRP_MN_SURPRISE_REMOVAL || !p->Orderly)
 #endif
@@ -529,7 +572,8 @@ static NTSTATUS pnp(PDEVICE_OBJECT device, PIRP irp)
         KeReleaseSpinLock(&lock, old);
         if (a) {
             waitIdle(a, 1);
-            tellSurprise(a);
+            if (a->Attributes & WK51_SURPRISE_OK) tellSurprise(a);
+            retireSends(a->Handle, TRUE);
             drop(a, 0);
         }
     }
@@ -541,6 +585,7 @@ static VOID unload(PDRIVER_OBJECT d)
     unregisterPower();
 #endif
     if (systemUnload) systemUnload(d);
+    retireSends(NULL, FALSE);
 #ifdef WK51_ROUTE_9X
     WkN51NativeProbe(WK51_NATIVE_CLOSE, nativeLease, NULL);
     nativeLease = NULL;
@@ -691,7 +736,6 @@ ULONG WK51_API Wk51Register(PVOID wrapper, WK51_CHARS *supplied, unsigned length
 #undef WRAP
     translated.InitializeHandler = initialize; translated.HaltHandler = halt;
     status = NdisMRegisterMiniport(wrapper, &translated, (unsigned)WK51_CHARS50);
-    DbgPrint("WKN51: native 5.%u registration status=0x%08lx\n", (unsigned)translated.MinorNdisVersion, status);
     if (status != WK51_OK) chars = saved;
     return status;
 }
@@ -873,7 +917,7 @@ done:
     NdisFreePacketPool(pool);
     return result;
 }
-#ifndef WK51_9X
+#if !defined(WK51_9X) && !defined(WK51_ROUTE_9X)
 static PVOID WK51_API packetPool(WKN_PACKET *p) { return p->Private.Pool; }
 #endif
 WK51_LIBRARY ULONG WK51_API alignment(VOID) { return 64; }
@@ -1050,7 +1094,10 @@ const WKPB_ENTRY Wk51Supplement[] = {
     E("NdisIMNotifyPnPEvent", notify), E("NdisSetPacketStatus", setStatus),
     E("NdisPacketSize", packetSize),
     E("NdisGetFirstBufferFromPacketSafe", firstBuffer), E("NdisCopyFromPacketToPacketSafe", copyPackets),
-    E("NdisGetPoolFromPacket", packetPool), E("NdisSetTimerEx", Wk51SetTimerEx),
+#ifndef WK51_ROUTE_9X
+    E("NdisGetPoolFromPacket", packetPool),
+#endif
+    E("NdisSetTimerEx", Wk51SetTimerEx),
     E("NdisGetSharedDataAlignment", alignment), E("NdisMGetDmaAlignment", dmaAlignment),
     E("WkN51PrepareSend", prepareSend), E("WkN51ReleaseSend", releaseSendPacket)
 };
@@ -1062,7 +1109,7 @@ static PVOID nativeAddress(PVOID context, const char *module, const char *name, 
     char symbol[256], digits[5];
     unsigned i = 0, n = 0;
     (void)context;
-    if (!nativeLease) return NULL;
+    if (!nativeLease || (name && equal(module, "ndis.sys", 1) && equal(name, "NdisGetPoolFromPacket", 0))) return NULL;
     while (*module && i < sizeof(symbol) - 8) {
         char c = *module++;
         symbol[i++] = c >= 'A' && c <= 'Z' ? (char)(c + 'a' - 'A') : c;

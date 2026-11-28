@@ -443,6 +443,8 @@ Section /o "NDIS layer (optional)" SecNdis
     IfErrors ndis_failed
     File "../build/N51/WKN51R.SYS"
     IfErrors ndis_failed
+    File "../build/HOSTCTL.EXE"
+    IfErrors ndis_failed
     File "../build/N51/detect/WKD*.SYS"
     IfErrors ndis_failed
     WriteRegStr HKLM "${N51VXD}" "StaticVxD" "$SYSDIR\WKN51\WKN51.VXD"
@@ -700,6 +702,7 @@ Function NdisCleanup
     Delete "$SYSDIR\WKN51\WKN51L.SYS"
     Delete "$SYSDIR\WKN51\WKN51M.SYS"
     Delete "$SYSDIR\WKN51\WKN51R.SYS"
+    Delete "$SYSDIR\WKN51\HOSTCTL.EXE"
     Delete "$SYSDIR\WKN51\WKD*.SYS"
     RMDir "$SYSDIR\WKN51"
     IfFileExists "$SYSDIR\WKN51\." ndis51_clean_done
@@ -1335,6 +1338,7 @@ Section "Uninstall"
     Delete /REBOOTOK "$SYSDIR\WKN51\WKN51L.SYS"
     Delete /REBOOTOK "$SYSDIR\WKN51\WKN51M.SYS"
     Delete /REBOOTOK "$SYSDIR\WKN51\WKN51R.SYS"
+    Delete /REBOOTOK "$SYSDIR\WKN51\HOSTCTL.EXE"
     Delete /REBOOTOK "$SYSDIR\WKN51\WKD*.SYS"
     RMDir /REBOOTOK "$SYSDIR\WKN51"
   ${EndIf}

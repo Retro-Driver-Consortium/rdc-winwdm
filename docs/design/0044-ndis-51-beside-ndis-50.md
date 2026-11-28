@@ -116,7 +116,8 @@ native binding of the companion.
   `NdisGetCacheFillSize` in terms of `HalGetDmaAlignmentRequirement`.
   The Windows 2000 DDK `ntddk.h` defines that macro as 1 on x86. This is
   the system requirement. Device-specific constraints remain the
-  miniport's responsibility. No private miniport block is read.
+  miniport's responsibility. The expected guest reading of
+  `NdisMGetDmaAlignment` is 1 on all three x86 hosts.
 - `NdisPacketSize` measures three descriptors in a fresh native packet
   pool with no overflow descriptors. The NDIS documentation for
   `NdisAllocatePacketPoolEx` describes the preallocated block of storage.
@@ -133,7 +134,13 @@ native binding of the companion.
   with the binding and native descriptor. Keep protocol-reserved storage and buffer-chain changes on the native
   descriptor. The protocol shadow is only a send/cancel handle and has
   no variable protocol reserve. It holds the original ID in the XP slot. Submit the shadow through the
-  routed `NdisSend`. Native NDIS takes the original descriptor and
+  routed `NdisSend`. Protocol-side `NdisSendPackets` does not arm
+  prepared shadows and is outside the routed contract. Native
+  `NdisSend` can dispatch through the miniport's `SendPacketsHandler`.
+  The batch bridge checks each descriptor against the global shadow
+  list under its lock, so its lookup cost grows with batch size and
+  outstanding shadows. The fixture uses single submissions. Native
+  NDIS takes the original descriptor and
   buffers. The miniport sees a separate shadow with a unique opaque
   token in the XP slot. The miniport returns pending sends through the
   routed `NdisMSendComplete` thunk or its address from the routine
@@ -151,18 +158,30 @@ native binding of the companion.
   callback can complete it without touching a send with the same
   protocol ID on another binding. The wrapper calls the miniport once per
   matching packet, passing that packet's opaque token. A recipient
-  that requires one callback for the protocol's original ID needs a
-  different contract. A pending native send holds a reference until
+  that requires the original protocol ID, including a single callback
+  for that ID, is outside the supported pairing. A pending native send holds a reference until
   completion, even after the sender releases its shadow reference.
   A synchronous resource refusal allows the same shadow to be resubmitted
   with its current cancel ID. Canceled sends complete with
   `NDIS_STATUS_REQUEST_ABORTED` (`C001000Ch` in the XP DDK's `ndis.h`).
   WKWLTEST opens two native bindings to the routed adapter, queues two
   A:X sends and one each of A:Y and B:X, cancels A:X, and logs each
-  native protocol completion. To bind the fixture, the Me and 2000 DDK
+  native protocol completion. Each probe event wait allows five
+  seconds. On timeout the control request fails, leaving in-flight
+  opens, sends and closes in fixture-owned storage until native NDIS
+  completes them. A later run reaps them before opening new bindings.
+  Unload waits for outstanding callbacks to avoid discarding their code.
+  A close failure retains the protocol and never reuses the binding
+  handle. See [NdisWaitEvent](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ndis/nf-ndis-ndiswaitevent)
+  and [NdisCloseAdapter](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ndis/nf-ndis-ndiscloseadapter).
+  To bind the fixture, the Me and 2000 DDK
   layouts both place `NDIS_MINIPORT_BLOCK.MiniportName` at byte 16 on
   x86. Use of that private name is confined to WKWLTEST. The related
-  live 98 SE layout and the binding must still be read.
+  live 98 SE layout and the binding must still be read. The Me
+  target header's identity is in [the reference catalog](../references/README.md#ndis-roadmap-tasks-62-to-69).
+- `NdisGetPoolFromPacket` is available through the Windows 2000
+  stub. The shared and routed 98 SE and Me paths both refuse it.
+  The corresponding native pool field remains unread on those hosts.
 - The requested gap list includes `NdisDeregisterTdiCallBack(void)`, declared
   by WDK 7.1's `inc/ddk/ndis.h` and exported by its XP import library.
   The original XP DDK's import library lacks it. The corresponding
@@ -180,17 +199,23 @@ native binding of the companion.
 - The routed 98 SE and Me timer path uses `NdisSetTimer` for both
   timer types, as the Me and XP DDKs' `NdisMSetTimer` macros do.
 - Surprise removal and power profile changes are the two documented
-  events for this miniport callback. Orderly query, cancel and remove
-  requests remain with native NDIS.
+  events in the requested 5.1 miniport callback. The stub delivers
+  those events. Orderly query, cancel and remove values are never
+  delivered to the 5.1 miniport handler.
   [NDIS 5.1 MiniportPnPEventNotify reference](https://learn.microsoft.com/en-us/previous-versions/windows/hardware/network/ff550487%28v%3Dvs.85%29).
 - The Windows 2000 DDK's `ntddk.h` and driver reference document
   `\Callback\PowerState` and `PO_CB_AC_STATUS`. The routed stub
   opens the system callback if it exists and delivers AC and battery
   transitions to live adapters at PASSIVE_LEVEL using a work item.
   On 98 SE and Me, the VxD registers with VPOWERD and samples the AC
-  line on `PF_POWER_STATUS_CHANGE`. The Windows 98 DDK's `VPOWERD.INC`
-  and the Me DDK's `vpowerd.h` define the handler, status query and
-  online, offline and unknown values. An unknown status keeps the
+  line on `PF_POWER_STATUS_CHANGE` (7). The Windows 98 SE DDK's
+  `VMM.INC` and `VPOWERD.INC` give device 0026h and the zero-based
+  service ordinals 0Ah (register) and 0Ch (Win32 status query).
+  The XP DDK's Me-target `vpowerd.h` declares the callback as
+  `POWERRET (__cdecl *)(POWERFUNC, DWORD)` with EBX, ESI, EDI and EBP
+  preserved and gives `PHPL_UNKNOWN` (80000000h) and the online,
+  offline and unknown AC values. Member hashes and kit sources are
+  in [the reference catalog](../references/README.md#ndis-roadmap-tasks-62-to-69). An unknown status keeps the
   prior profile. The shared library hands status changes to its
   subscribed routed stubs, which use the same passive worker as
   Windows 2000. Live notification delivery remains a guest reading.
@@ -281,15 +306,46 @@ A pure unit, `src/kernel/pebind.c` with `pebind.h`, written once and host-tested
 - **All routed hosts:** the stub gives an initial profile and follows AC/DC notifications where the system supplies them. The stub fails new sends given to a surprise-removed adapter. Section 3.2.1 describes the 9x halt fallback and its limits. Per-driver version reporting and the routed send boundary are in section 3.2.1.
 - **All:** the 802.11 OIDs reach the miniport from whatever asks the system's NDIS; the systems' own protocols ask none, and the supplicant's protocol asks them (record 0036). No WMI mapping of 5.1's 802.11 GUIDs is given.
 
+### 3.8 Routed lifecycle and 9x adoption
+
+After the surprise callback, the wrapper leaves any outstanding native
+completion to NDIS. The shadow carries a temporary reference through
+halt to recognize and ignore a late miniport completion, without
+claiming the native descriptor address. After HaltHandler returns,
+the wrapper releases all native ownership and removal references for
+that adapter. The sender can still release its own shadow reference. Native-owned
+sends that have never reached a miniport have no adapter association.
+Unload retires any of those that remain.
+At unload, after the native unload returns, the wrapper also discards
+unsubmitted shadows and any outstanding caller references.
+
+On 98 Second Edition and Me, HOSTCTL adopts a four-digit Net class
+instance with one native SYS image. It checks for the original image,
+its generated companion, and the private stub named WK51NNNN.SYS in
+SYSTEM. Setup supplies the stub template and the user stages the two
+per-image copies. HOSTCTL saves the original NTMPDriver and DeviceVxDs
+values and writes both routing values and WkNdis51Image. Release
+restores both original values, including absence of DeviceVxDs, and
+removes the adoption values. The version preference persists across release.
+Each transaction rolls back writes on
+failure. User steps and the persistent version setting are in
+`docs/using/ndis.md`.
+
 ## 4. What changes, what stays
 
 New: the separate static `WKN51.VXD` reusing record 0039's table loader, `WKN51L.SYS`, `WKN51M.SYS`, `WKN51R.SYS` and 22 detectors (17 original, two gates, three additions) for 98 Second Edition and Me, and their optional desktop NDIS installation path (section 3.3.1); `WKN51.SYS` and `WKN51U.SYS` for 2000; import lists for the VxD and libraries; `src/kernel/pebind.c`; the catalogs under `scripts/imports/systems/` and the check's `# systems:` line; `docs/testing/ndis-51-catalogs.md`; the per-image companion generator; the adoption and version settings in `docs/using/ndis.md` for all three systems. Unchanged: every system file, the systems' NDIS, the vendor's images and INFs, `WKNDIS.SYS` and its translators.
+
+The routed registration uses the fixture's own registration status
+output for guest readings. The stub logs registration refusals and
+other load errors.
 
 ## 5. How it will be tested
 
 - **Host tests** (`make check`): `src/qa/pebind_test.c`: images made in memory bound with resolvers in order, the first answer taken, a missing name failing with its module and name, ordinals, relocations moved by the distance, a bad relocation type, a site outside the image, a section past the file and a directory outside the image refused. The stub over a fake NDIS 5.0 and a fake driver object: 5.0 characteristics registered for a 5.1 miniport, each supplied connectionless handler wrapped, optional NULL slots preserved, initialize and halt handled as section 3.4 specifies, and a registration containing a connection-oriented handler refused; the entry made before the miniport's initialize, its attributes and a shutdown handler registered and deregistered during the initialize noted, a failed initialize leaving no entry and no registration, two adapters each with their entry; the power profile told after a successful initialize only; the 5.1 shutdown handler registered only where the miniport registered none, and deregistered at the halt; the surprise removal told before NDIS's entry for an adapter that asked it, once over two IRPs, not for one that did not, and not for a halting one; with a send handler of the miniport's already running on another processor when the surprise removal comes, the event called only after it returns, and a send, query, set, reset and hang check given meanwhile answered by the stub without entering the miniport, the sends failed by each of the three forms (a serialized `SendHandler`, a serialized `SendPacketsHandler`, a deserialized miniport's); a miniport with only `SendHandler`, one with `SendPacketsHandler`, and one with optional handlers absent, each registered with exactly its own slots; one with a connection-oriented handler refused; a halt waiting for an event in progress; a restart telling the profile again; the timer classification by the DPC's routine, an ordinary timer's deferred context and a miniport timer's context each written and the system's DPC routine left; every other IRP passed unchanged; the unload calling the kept routine before freeing the image. The 98 and Me table over a fake VxD loader: the `NdisMRegisterDevice` gate, the `NdisQueryBufferSafe` choice between the common and Me libraries, an unknown or unreleased detector leaving the table out, the kept names sorted and published, and a present name left out. Missing exports and a failed add release the library. The installer checks cover the edition gate, payload, ownership and per-copy failure branches. The names of section 3.2 over the pure tests of record 0043 and a fake system NDIS. Both 9x library builds read only published names and use their respective buffer mappers, including priority and a failed mapping on Me. `check-imports.py`'s cases gain a list naming systems: a row in every catalog passes, a row missing from one fails, a module with no catalog in a named system fails, `ntkern.exp` taken for both its modules. Altered copies of each rule show the tests catch a change.
 - **Routed send and event host cases:** native single-send and batch resource retries,
-  early shadow release and duplicate submission, fake AC/DC transitions
+  early shadow release, duplicate submission, and retirement at halt,
+  surprise removal and unload. These cases also cover descriptor reuse,
+  fixture open/send/close timeouts, Net adoption rollback and fake AC/DC transitions
   for two adapters, the 9x surprise event before halt, Net path
   normalization, and PE loader companion bindings for names and ordinals
   outside the fixture. Altered copies cover these decisions.
@@ -302,8 +358,8 @@ Questions 460 to 473, each decided by its recommended option under the maintaine
 
 Question 474 supersedes the earlier refusal of `NdisPacketSize` (463),
 the fixed 5.0 version of routed images (464 and 469), and the timer
-refusal for routed 98 SE and Me (471). It also adds the routed
-`NdisGetPoolFromPacket` path on 98 SE and Me. The shared-table
+refusal for routed 98 SE and Me (471). The 98 SE and Me refusal of
+`NdisGetPoolFromPacket` from question 463 still applies. The shared-table
 restrictions and 5.0 default remain in effect. Section 3.2.1 gives the
 routing and the remaining guest readings.
 

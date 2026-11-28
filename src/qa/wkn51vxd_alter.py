@@ -64,6 +64,13 @@ ROUTE_ALTERED = (
      "(void)symbol; return NULL;"),
     ("reject a single-send resource retry", "s->State == PREPARED || s->State == QUEUED", "s->State == PREPARED"),
     ("carry an old cancellation into a resubmission", "s->Cancelled = FALSE;", "(void)s;"),
+    ("cancel a resource-refused send", "if (!s->NativeOwned || s->Binding != binding", "if (s->Binding != binding"),
+    ("leave native sends attached at halt", "retireSends(a->Handle, FALSE);", "(void)a;"),
+    ("leave native sends attached on surprise removal", "retireSends(a->Handle, TRUE);", "(void)a;"),
+    ("discard the late-completion guard", "if (surprise && !s->RemovalHold)", "if (surprise && s->RemovalHold)"),
+    ("keep a stale native descriptor", "s->Native = NULL;", "(void)s;"),
+    ("leak unattached sends at unload", "retireSends(NULL, FALSE);", "(void)d;"),
+    ("look up an unsupported native pool query", ' || (name && equal(module, "ndis.sys", 1) && equal(name, "NdisGetPoolFromPacket", 0))', ""),
     ("drop the native ownership reference", "s->Refs += 2;", "s->Refs += 1;"),
     ("send an ineligible native packet", "if (s && s->State != QUEUED) *status = WK51_FAILURE;",
      "if (s && s->State != QUEUED) *status = WK51_OK;"),
@@ -89,6 +96,23 @@ ROUTE_ALTERED = (
     ("skip the 9x halt notification", "if (notify) tellSurprise(a);", "(void)notify;"),
     ("mislabel surprise removal", "chars.PnPEventNotifyHandler(a->Context, WK51_SURPRISE, NULL, 0);",
      "chars.PnPEventNotifyHandler(a->Context, 6, NULL, 0);"),
+)
+
+
+PROBE_IO_ALTERED = (
+    ("wait indefinitely in CREATE", "unloading ? 0 : PROBE_TIMEOUT", "unloading ? 0 : 0"),
+    ("free a pending send", 'unloading, "native send completion timed out", i)) return FALSE;',
+     'unloading, "native send completion timed out", i)) (void)i;'),
+    ("close during a pending open", 'unloading, "native open timed out", i)) return FALSE;',
+     'unloading, "native open timed out", i)) (void)i;'),
+    ("deregister during a pending close", 'unloading, "native close timed out", i)) return FALSE;',
+     'unloading, "native close timed out", i)) (void)i;'),
+)
+NET_ADOPTION_ALTERED = (
+    ("adopt without a companion", "if (!ops->exists(ops->context, path)) return 0;\n        strcpy(path, system);",
+     "(void)path;\n        strcpy(path, system);"),
+    ("lose the original DeviceVxDs", "after[HC_NET_SAVED_VXDS] = before[HC_NET_VXDS];", "(void)before;"),
+    ("discard the original DeviceVxDs on undo", "after[HC_NET_VXDS] = before[HC_NET_SAVED_VXDS];", "(void)before;"),
 )
 
 
@@ -290,6 +314,16 @@ def main():
             str(SRC / "ndis/ndis51.c"), "-o", str(exe),
         ]
         check_altered(library, source, exe, command, ROUTE_ALTERED)
+        command = compiler + [f'-DPROBE_IO_SOURCE="{source}"',
+                              str(SRC / "qa/wkwltest/wkwlprobeio_test.c"), "-o", str(exe)]
+        check_altered((SRC / "qa/wkwltest/wkwlprobeio.h").read_text(encoding="ascii"),
+                      source, exe, command, PROBE_IO_ALTERED)
+        command = compiler + [f'-DHOSTCTL_LIB_SOURCE="{source}"', "-I" + str(SRC / "qa"),
+                              str(SRC / "qa/hostctl_test.c"), "-o", str(exe)]
+        check_altered((SRC / "qa/hostctl_lib.h").read_text(encoding="ascii"),
+                      source, exe, command, NET_ADOPTION_ALTERED)
+    print(f"WKWLTEST completion waits: {len(PROBE_IO_ALTERED)} altered copies caught")
+    print(f"HOSTCTL Net adoption: {len(NET_ADOPTION_ALTERED)} altered copies caught")
     print(f"wkn51vxd altered copies: {len(ALTERED)} caught")
     print(f"wkn51 library altered copies: {len(LIBRARY_ALTERED + MAPPER_ALTERED + SAFE_ALTERED)} caught")
     print(f"wkn51 route altered copies: {len(ROUTE_ALTERED)} caught")
