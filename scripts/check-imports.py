@@ -12,7 +12,8 @@ The list of an image is scripts/imports/<folder>-<file>.allow, where <folder>
 is the name of the folder the image is in, if that list exists, and otherwise
 scripts/imports/<file>.allow; both names in lower case. The folder form is for
 two images of one name, as NT3/SETUP.EXE and DESKTOP/SETUP.EXE. An image with
-no list fails. scripts/imports/README.md gives the format of a list.
+no list fails. For the NT3 wizards, --nt3-variant selects the exact list
+for the build. scripts/imports/README.md gives the format of a list.
 
 The import table and the delay import table are read from the image's bytes,
 with no dumper; every table must lie in the bytes the file holds. Two other
@@ -46,11 +47,12 @@ memory, each with the result it must give; if one does not, nothing is
 checked and the exit is 1.
 
     python3 -I -B scripts/check-imports.py [--self-test] [--report]
-        [--lists DIR] IMAGE...
+        [--lists DIR] [--nt3-variant plain|ndis|wpa] IMAGE...
 
 --self-test runs the cases only. --report prints each image's imports as the
 rows of a list and checks nothing: it is how a list is drafted. --lists reads
 the lists from another folder (default: scripts/imports beside this script).
+--nt3-variant defaults to plain.
 Exit 0 when every image matches its list, 1 otherwise.
 
 Written for this repository, on the approach of rdc-usb-windows's
@@ -71,6 +73,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LISTS = os.path.join(HERE, "imports")
+NT3_VARIANTS = ("plain", "ndis", "wpa")
+NT3_WIZARDS = ("setup.exe", "info.exe", "uninst.exe", "ntsvc.exe")
+NT3_WPA_LISTS = ("setup.exe", "info.exe", "uninst.exe")
 
 # Only documented, module-specific ordinal aliases belong here.
 KNOWN_ORDINAL_ALIASES = {("comctl32.dll", 17): "InitCommonControls"}
@@ -522,10 +527,17 @@ def compare(imported, allowed):
     return faults
 
 
-def list_for(path, lists):
+def list_names(path, nt3_variant):
     folder = os.path.basename(os.path.dirname(os.path.abspath(path))).lower()
     name = os.path.basename(path).lower()
-    for candidate in (folder + "-" + name + ".allow", name + ".allow"):
+    if name in NT3_WIZARDS and (folder == "nt3" or (folder == "fail" and nt3_variant == "ndis")):
+        prefix = "nt3-wpa-" if nt3_variant == "wpa" and name in NT3_WPA_LISTS else "nt3-"
+        return (prefix + name + ".allow",)
+    return (folder + "-" + name + ".allow", name + ".allow")
+
+
+def list_for(path, lists, nt3_variant):
+    for candidate in list_names(path, nt3_variant):
         full = os.path.join(lists, candidate)
         if os.path.isfile(full):
             return full
@@ -814,6 +826,20 @@ def self_test():
          lambda: len(compare(imports(make_pe({"A.DLL": ["f"]})), parse_list("a.dll!F\r\n"))), 2),
         ("the module is matched without case",
          lambda: compare(imports(make_pe({"A.DLL": ["F"]})), parse_list("a.Dll!F\r\n")), []),
+        ("NT3 plain wizard has one list",
+         lambda: list_names("build/NT3/SETUP.EXE", "plain"), ("nt3-setup.exe.allow",)),
+        ("NT3 NDIS wizard shares the plain import surface",
+         lambda: list_names("other/NT3/UNINST.EXE", "ndis"), ("nt3-uninst.exe.allow",)),
+        ("NT3 WPA wizard has one list",
+         lambda: list_names("build/NT3/INFO.EXE", "wpa"), ("nt3-wpa-info.exe.allow",)),
+        ("NT3 WPA service helper shares the plain import surface",
+         lambda: list_names("build/NT3/NTSVC.EXE", "wpa"), ("nt3-ntsvc.exe.allow",)),
+        ("NT3 NDIS failure fixture shares the NDIS wizard list",
+         lambda: list_names("build/FAIL/SETUP.EXE", "ndis"), ("nt3-setup.exe.allow",)),
+        ("FAIL is special only for the NDIS cycle",
+         lambda: list_names("build/FAIL/SETUP.EXE", "plain"), ("fail-setup.exe.allow", "setup.exe.allow")),
+        ("non-NT3 folders keep their lookup with a variant",
+         lambda: list_names("build/DESKTOP/SETUP.EXE", "wpa"), ("desktop-setup.exe.allow", "setup.exe.allow")),
     ]
     rows = {("ndis.sys", "F")}
     both = lambda system, filename: {"F"} if filename == "ndis.exp" else None
@@ -871,6 +897,14 @@ def main(argv):
             return 1
         lists = args[at + 1]
         del args[at:at + 2]
+    nt3_variant = "plain"
+    if "--nt3-variant" in args:
+        at = args.index("--nt3-variant")
+        if at + 1 >= len(args) or args[at + 1] not in NT3_VARIANTS:
+            print("check-imports: --nt3-variant needs plain, ndis or wpa")
+            return 1
+        nt3_variant = args[at + 1]
+        del args[at:at + 2]
     bad_options = [a for a in args if a.startswith("--")]
     if bad_options:
         print("check-imports: unknown option " + bad_options[0])
@@ -896,7 +930,7 @@ def main(argv):
             for module, name in sorted(found, key=lambda k: (k[0], k[1] or "")):
                 print("{}!{}".format(module, name))
             continue
-        listed = list_for(path, lists)
+        listed = list_for(path, lists, nt3_variant)
         if listed is None:
             print("FAIL {}: no list in {}".format(path, lists))
             failed += 1

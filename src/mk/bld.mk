@@ -61,7 +61,7 @@ IMPORT_IMAGES = $(NT_IMAGES) $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload
 imports: $(IMPORT_IMAGES)
 	python3 -I -B ../scripts/check-imports.py $^
 imports-package: package
-	python3 -I -B ../scripts/check-imports.py $(patsubst %,build/NT3/%,$(notdir $(NT_IMAGES)) SETUP.EXE INFO.EXE UNINST.EXE NTSVC.EXE) \
+	python3 -I -B ../scripts/check-imports.py --nt3-variant wpa $(patsubst %,build/NT3/%,$(notdir $(NT_IMAGES)) SETUP.EXE INFO.EXE UNINST.EXE NTSVC.EXE) \
 	    $(VMM_IMAGES) build/DESKTOP/SETUP.EXE build/WIN95/WDMWAV16.DRV build/WIN95/KS.SYS build/W120/WKW120A.SYS build/W120/WKW1209.SYS
 check-imports:
 	@images="$(wildcard $(NE_LE_IMAGES))"; missing="$(filter-out $(wildcard $(NE_LE_IMAGES)),$(NE_LE_IMAGES))"; \
