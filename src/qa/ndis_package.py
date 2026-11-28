@@ -389,15 +389,44 @@ def check_installers(t, fail):
     if not has(section, "${ElseIf}", "${IsWin98}", "${AndIf}", "${AtLeastBuild}",
                "2222", "Goto", "ndis51_vxd"):
         fail("desktop.nsi: the Windows 98 section is not limited to Second Edition or later")
-    if not has(native, "WriteRegDWORD", "HKLM", '"${ARP}"', '"Ndis51Vxd"', "1",
-               "IfErrors", "ndis_failed", "WriteRegStr", "HKLM", '"${N51VXD}"',
-               '"StaticVxD"', r'"$SYSDIR\WKN51\WKN51.VXD"'):
-        fail("desktop.nsi: the ownership mark must precede VxD activation")
+    gate = nsi_block(native, "ndis51_vxd:", "ndis51_copy:")
+    path = r'"$SYSDIR\WKN51\WKN51.VXD"'
+    if not has(gate, "ClearErrors", "ReadRegDWORD", "$1", "HKLM", '"${ARP}"', '"Ndis51Vxd"',
+               "IfErrors", "0", "+2", "StrCpy", "$1", "0"):
+        fail("desktop.nsi: only a readable native ownership mark can allow repair")
+    if not has(gate, "ClearErrors", "ReadRegStr", "$0", "HKLM", '"${N51VXD}"', '"StaticVxD"',
+               "StrCmp", "$0", path, "ndis51_registered",
+               "StrCmp", "$0", '""', "0", "ndis_unavailable", "IfErrors", "0", "ndis_unavailable"):
+        fail("desktop.nsi: Setup must leave a foreign native registration alone")
+    if not has(gate, "StrCmp", "$1", "1", "ndis51_copy",
+               "IfFileExists", r'"$SYSDIR\WKN51\."', "ndis_unavailable", "ClearErrors",
+               "WriteRegDWORD", "HKLM", '"${ARP}"', '"Ndis51Vxd"', "1", "IfErrors", "ndis_unavailable",
+               "StrCpy", "$Ndis51VxdWritten", '"1"'):
+        fail("desktop.nsi: native repair requires ownership, and fresh copies require a new mark")
+    if not has(native, "ndis51_registered:", "StrCmp", "$1", "1", "ndis_done", "ndis_unavailable"):
+        fail("desktop.nsi: Setup must treat a matching owned registration as installed")
+    copies = nsi_block(native, "ndis51_copy:", "ndis51_registered:")
+    if packed(copies) != packed(native) or packed(gate):
+        fail("desktop.nsi: the ownership mark must precede all native copies")
+    if not has(copies, "SetOutPath", r'"$SYSDIR\WKN51"', "IfErrors", "ndis_failed"):
+        fail("desktop.nsi: the native output folder error must stop setup")
+    if not has(copies, 'File', '"../build/N51/detect/WKD*.SYS"', 'IfErrors', 'ndis_failed',
+               "WriteRegStr", "HKLM", '"${N51VXD}"', '"StaticVxD"', path, "IfErrors", "ndis_failed"):
+        fail("desktop.nsi: VxD activation must follow the checked payload copies")
+    for name in sorted(packed(copies)):
+        source = (("detect/" if name == "WKD*.SYS" else "") + name)
+        if not has(copies, "File", '"../build/N51/%s"' % source, "IfErrors", "ndis_failed"):
+            fail("desktop.nsi: the native copy of %s must check its own error" % name)
+    native_cleanup = nsi_block(cleanup, '${If} $Ndis51VxdWritten == "1"', "${EndIf}")
+    if not has(native_cleanup, "RMDir", r'"$SYSDIR\WKN51"', "IfFileExists", r'"$SYSDIR\WKN51\."',
+               "ndis51_clean_done", "DeleteRegValue", "HKLM", '"${ARP}"', '"Ndis51Vxd"'):
+        fail("desktop.nsi: rollback must keep the ownership mark until the native folder is gone")
     native_remove = nsi_block(uninstall_all, 'ReadRegDWORD $0 HKLM "${ARP}" "Ndis51Vxd"',
                               "ndis51_vxd_kept:")
     if not has(native_remove, "ReadRegStr", "$0", "HKLM", '"${N51VXD}"', '"StaticVxD"',
-               "StrCmp", "$0", r'"$SYSDIR\WKN51\WKN51.VXD"', "0", "ndis51_vxd_kept"):
-        fail("desktop.nsi: the native VxD registration must match the owned path")
+               "StrCmp", "$0", path, "ndis51_vxd_unregister", "StrCmp", "$0", '""', "0",
+               "ndis51_vxd_kept", "IfErrors", "ndis51_vxd_owned", "ndis51_vxd_kept"):
+        fail("desktop.nsi: removal must accept an owned unregistered folder and leave foreign registrations alone")
     everything = packed(section)
     if not everything:
         fail("desktop.nsi: no NDIS section")
@@ -536,8 +565,24 @@ ALTERED = (
     ("the Me library omitted", "nsi", '    File "../build/N51/WKN51M.SYS"\r\n', ""),
     ("native layer selected on First Edition", "nsi", "${AtLeastBuild} 2222", "${AtLeastBuild} 1998"),
     ("the native layer lacks an ownership mark", "nsi", '"Ndis51Vxd" 1', '"Ndis51Vxd" 0'),
-    ("native VxD ownership is ignored", "nsi", 'StrCmp $0 "$SYSDIR\\WKN51\\WKN51.VXD" 0 ndis51_vxd_kept',
-     'StrCmp $0 "$SYSDIR\\WKN51\\WKN51.VXD" ndis51_vxd_kept'),
+    ("native VxD ownership is ignored", "nsi", 'StrCmp $0 "$SYSDIR\\WKN51\\WKN51.VXD" ndis51_vxd_unregister',
+     'Goto ndis51_vxd_unregister'),
+    ("an unmarked native folder is repaired", "nsi",
+     'StrCmp $1 1 ndis51_copy', 'StrCmp $1 0 ndis51_copy'),
+    ("an installed native folder is rewritten", "nsi",
+     'StrCmp $1 1 ndis_done ndis_unavailable', 'StrCmp $1 1 ndis51_copy ndis_unavailable'),
+    ("a native file is copied before ownership", "nsi",
+     '    WriteRegDWORD HKLM "${ARP}" "Ndis51Vxd" 1\r\n    IfErrors ndis_unavailable\r\n'
+     '    StrCpy $Ndis51VxdWritten "1"\r\n  ndis51_copy:',
+     '  ndis51_copy:\r\n    WriteRegDWORD HKLM "${ARP}" "Ndis51Vxd" 1\r\n'
+     '    IfErrors ndis_unavailable\r\n    StrCpy $Ndis51VxdWritten "1"'),
+    ("a native copy error is ignored", "nsi",
+     '    File "../build/N51/WKN51L.SYS"\r\n    IfErrors ndis_failed',
+     '    File "../build/N51/WKN51L.SYS"'),
+    ("rollback drops the native mark while the folder remains", "nsi",
+     '    IfFileExists "$SYSDIR\\WKN51\\." ndis51_clean_done\r\n', ""),
+    ("an interrupted installation is kept at removal", "nsi",
+     'IfErrors ndis51_vxd_owned ndis51_vxd_kept', 'Goto ndis51_vxd_kept'),
     ("the made service not unregistered on a failed mark write", "nsi", 'WriteRegStr HKLM "${ARP}" "HostService" "1"\r\n    IfErrors rollback', 'WriteRegStr HKLM "${ARP}" "HostService" "1"\r\n    IfErrors failed'),
     ("the made service not unregistered on a failed NTSVC install", "nsi", 'ExecWait \'"$INSTDIR\\NTSVC.EXE" install\' $0\r\n    IfErrors rollback', 'ExecWait \'"$INSTDIR\\NTSVC.EXE" install\' $0\r\n    IfErrors failed'),
     ("the rollback unregisters the host unmarked", "nsi", 'StrCmp $HostMade "1" 0 rollback_host_kept', 'StrCmp $HostMade "0" 0 rollback_host_kept'),

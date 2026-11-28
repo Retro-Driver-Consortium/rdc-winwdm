@@ -336,6 +336,7 @@ Section /o "NDIS layer (optional)" SecNdis
     ${AndIf} ${AtLeastBuild} 2222
     Goto ndis51_vxd
   ${ElseIfNot} ${IsWin95}
+    ; Draft wording for the maintainers. First Edition also reaches this branch.
     MessageBox MB_OK|MB_ICONINFORMATION "The NDIS layer was not installed. WDM is installed." /SD IDOK
     Goto ndis_done
   ${EndIf}
@@ -410,22 +411,34 @@ Section /o "NDIS layer (optional)" SecNdis
   ${EndIf}
   Goto ndis_done
   ndis51_vxd:
-    IfFileExists "$SYSDIR\WKN51\." ndis_done
+    ClearErrors
+    ReadRegDWORD $1 HKLM "${ARP}" "Ndis51Vxd"
+    IfErrors 0 +2
+      StrCpy $1 0
     ClearErrors
     ReadRegStr $0 HKLM "${N51VXD}" "StaticVxD"
-    IfErrors 0 ndis_done
+    StrCmp $0 "$SYSDIR\WKN51\WKN51.VXD" ndis51_registered
+    StrCmp $0 "" 0 ndis_unavailable
+    IfErrors 0 ndis_unavailable
+    ; An owned folder without a registration can contain an interrupted copy.
+    StrCmp $1 1 ndis51_copy
+    IfFileExists "$SYSDIR\WKN51\." ndis_unavailable
     ClearErrors
-    CreateDirectory "$SYSDIR\WKN51"
-    IfErrors ndis_failed
-    StrCpy $Ndis51VxdWritten "1"
-    SetOutPath "$SYSDIR\WKN51"
-    SetOverwrite off
-    File "../build/N51/WKN51.VXD"
-    File "../build/N51/WKN51L.SYS"
-    File "../build/N51/WKN51M.SYS"
-    File "../build/N51/detect/WKD*.SYS"
-    IfErrors ndis_failed
     WriteRegDWORD HKLM "${ARP}" "Ndis51Vxd" 1
+    IfErrors ndis_unavailable
+    StrCpy $Ndis51VxdWritten "1"
+  ndis51_copy:
+    ClearErrors
+    SetOutPath "$SYSDIR\WKN51"
+    IfErrors ndis_failed
+    SetOverwrite try
+    File "../build/N51/WKN51.VXD"
+    IfErrors ndis_failed
+    File "../build/N51/WKN51L.SYS"
+    IfErrors ndis_failed
+    File "../build/N51/WKN51M.SYS"
+    IfErrors ndis_failed
+    File "../build/N51/detect/WKD*.SYS"
     IfErrors ndis_failed
     WriteRegStr HKLM "${N51VXD}" "StaticVxD" "$SYSDIR\WKN51\WKN51.VXD"
     IfErrors ndis_failed
@@ -433,10 +446,13 @@ Section /o "NDIS layer (optional)" SecNdis
     SetOutPath "$INSTDIR"
     SetRebootFlag true
     Goto ndis_done
+  ndis51_registered:
+    StrCmp $1 1 ndis_done ndis_unavailable
   ndis_failed:
     SetOverwrite lastused
     SetOutPath "$INSTDIR"
     Call NdisCleanup
+  ndis_unavailable:
     MessageBox MB_OK|MB_ICONSTOP "The NDIS layer could not be installed. WDM is installed." /SD IDOK
   ndis_done:
 SectionEnd
@@ -661,15 +677,26 @@ Function NdisCleanup
   RMDir "$INSTDIR\WPA"
 !endif
   ${If} $Ndis51VxdWritten == "1"
+    ClearErrors
+    ReadRegStr $0 HKLM "${N51VXD}" "StaticVxD"
+    StrCmp $0 "$SYSDIR\WKN51\WKN51.VXD" ndis51_clean_registration
+    StrCmp $0 "" 0 ndis51_clean_done
+    IfErrors ndis51_clean_files ndis51_clean_done
+    ndis51_clean_registration:
+    ClearErrors
     DeleteRegValue HKLM "${N51VXD}" "StaticVxD"
+    IfErrors ndis51_clean_done
     DeleteRegKey /ifempty HKLM "${N51VXD}"
-    DeleteRegValue HKLM "${ARP}" "Ndis51Vxd"
+    ndis51_clean_files:
     Delete "$SYSDIR\WKN51\WKN51.VXD"
     Delete "$SYSDIR\WKN51\WKN51L.SYS"
     Delete "$SYSDIR\WKN51\WKN51M.SYS"
     Delete "$SYSDIR\WKN51\WKD*.SYS"
     RMDir "$SYSDIR\WKN51"
+    IfFileExists "$SYSDIR\WKN51\." ndis51_clean_done
+    DeleteRegValue HKLM "${ARP}" "Ndis51Vxd"
     StrCpy $Ndis51VxdWritten ""
+    ndis51_clean_done:
   ${EndIf}
   ${If} $Ndis51Kept == ""
     ${If} $Ndis51Written == "2"
@@ -1212,12 +1239,17 @@ Section "Uninstall"
   ReadRegDWORD $0 HKLM "${ARP}" "Ndis51Vxd"
   IfErrors ndis51_vxd_kept
   StrCmp $0 1 0 ndis51_vxd_kept
+  ClearErrors
   ReadRegStr $0 HKLM "${N51VXD}" "StaticVxD"
-  StrCmp $0 "$SYSDIR\WKN51\WKN51.VXD" 0 ndis51_vxd_kept
+  StrCmp $0 "$SYSDIR\WKN51\WKN51.VXD" ndis51_vxd_unregister
+  StrCmp $0 "" 0 ndis51_vxd_kept
+  IfErrors ndis51_vxd_owned ndis51_vxd_kept
+  ndis51_vxd_unregister:
   ClearErrors
   DeleteRegValue HKLM "${N51VXD}" "StaticVxD"
   IfErrors ndis51_vxd_kept
   DeleteRegKey /ifempty HKLM "${N51VXD}"
+  ndis51_vxd_owned:
   StrCpy $Ndis51VxdWritten "1"
   ndis51_vxd_kept:
 !endif
