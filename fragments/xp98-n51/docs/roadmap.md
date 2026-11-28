@@ -1,0 +1,2 @@
+<!-- question 473 -->
+473. **Startup on Windows 98 Second Edition and Me** (design record 0044, section 3.3.1). (a) A separate static VxD at `54002001h`, reusing the table loader, with native imports detected before adding names; (b) per-miniport loader adoption. **Recommended: (a)**: the QEMU readings with PCnet show the temporary table registered before the adapter initializes, with native imports available. Windows retains its own miniport load and registration path. **Decided** under the maintainers' standing instruction: (a); delegated.

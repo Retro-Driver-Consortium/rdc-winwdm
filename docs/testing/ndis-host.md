@@ -396,13 +396,23 @@ bound in all four timing boots. Each table was removed and the test
 import failed again with -9. Return codes follow the Windows 98 DDK's
 `VXDLDR.H`.
 
-The shared VxD's existing order cannot load a library with native NDIS
-imports. The later order is after CONFIGMG's initialization order
-(`16400000h`), so the readings establish when both imports bind, but
-do not establish the required ordering relative to miniport loads
-(design record 0044, section 3.3). The layer needs an agreed
-initialization path and a probe with a miniport present at startup.
-The 5.1 traffic readings and the first-edition major-5 probe are owed.
+The shared VxD's early order cannot load a library with native NDIS
+imports. The later order follows CONFIGMG's initialization order
+(`16400000h`).
+
+A further single QEMU reading on each system attached an AMD PCnet PCI
+adapter at power-on with its boot ROM disabled. The probe's debug output
+and the emulator's PCnet I/O trace shared one ordered stream. The
+`54002001h` Device_Init ran, the `NdisMRegisterDevice` detector bound,
+and adding the test table returned 0. The test import again returned
+`57500003h`. The first `pcnet_init` on both systems followed the
+probe's Device_Init and Init_Complete. This shows the table available
+before the inbox driver issued the adapter's hardware initialization.
+The probe does not instrument the driver's entry point. The harness
+waited for another probe end marker after the restart, did not receive
+it on either system, and exited 3 in both runs. The first-boot events
+are recorded here. The production layer uses the separate late
+descriptor of design record 0044, section 3.3.1.
 
 The 5.0 and 5.1 WKWLTEST fixtures built with MSVC 6.0 and passed
 `scripts/check-imports.py` (27 and 25 imports). The existing binder,
