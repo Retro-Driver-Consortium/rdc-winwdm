@@ -97,8 +97,22 @@ collected AVSTEST and STRMTEST matched their built images and manifest
 entries by size and SHA-256. A Windows build-host smoke run rejected
 an invalid frame count with exit 2 and a missing filter path with exit 1.
 
-The NT guest readings, including process exit with active I/O, synthetic
-capture, camera capture and removal, are owed under section 7 of record 0050.
+## NT camera readings
+
+The [NT camera record](avstream-nt-camera.md) holds the QEMU readings
+under record 0050, section 7. On NT 4.0, the simulated UVC 1.0 camera
+passed capture, lifecycle, same-boot reopen and removal with a pending
+read through the historical WINUSB bridge. The two jobs
+(`avs-55-nt40-8` and `avs-55-nt40-9`) were single readings. The single
+NT 4.0 reading with the real Logitech Brio 100 (`avs-brio-nt40-6`)
+through `rdcuehci.sys` under WDMHOST passed capture, lifecycle and
+same-boot reopen. The hosted Brio path still owes unplug with a pending read.
+
+On NT 3.51 both cameras delivered frames, and the simulated camera
+passed its separate pending-read removal checks. Pin close stalled
+before lifecycle and same-boot reopen. The hosted synthetic stream
+and process exit with active I/O remain owed on NT. See the
+[release 1 untested list](untested-release-1.md#windows-nt-31-to-40).
 
 ## Windows 95 OSR2 WDMKIT reading
 
@@ -110,4 +124,4 @@ capture after STOP and restart, and a successful pin `Connect` on a
 freshly opened filter after filter-before-pin close. The job exited 0. The
 [gateway test record](gateway-stream-pins.md#windows-95-osr2-synthetic-avstream)
 records the build, guest, and proving lines. The OSR2 camera reading and
-the other guest legs in record 0050 section 7 remain owed.
+the release-image gate (question 323) remain owed.
