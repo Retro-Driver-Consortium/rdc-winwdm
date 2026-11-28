@@ -4,7 +4,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 **Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record once its detector coverage, its mapping bit, its dependency count and what a driver gets from partial and absent names were mended. Questions 497 to 507 are decided by the recommended option under the maintainers' standing instruction; question 508 is the maintainers' (section 11).
 
-An independent review agreed with the boot import revisions in sections 3.1 and 3.2 (questions 509 and 510).
+An independent review agreed with the boot import revisions in sections 3.1 and 3.2 (questions 509 and 510). An independent review agreed with the data export in section 4.8 (question 511).
 
 **Roadmap:** task 1.5 (WDM 1.20), its part on the systems with a WDM of their own (design record 0039).
 
@@ -159,6 +159,37 @@ Where a system has some names of a group and lacks another, the absent one must 
 - `ExVerifySuite` (question 506): on the 98 family FALSE, exact, no product suite existing there; on 2000 the `ProductSuite` value of the registry's `ProductOptions` key, read once by `WkW120Initialize` at PASSIVE_LEVEL (the stub calls it from `DriverEntry`), each string mapped to its `SUITE_TYPE` (XP `ntdef.h`, `inc/ddk/wxp/ntdef.h`, SHA-256 `777e3439f3e12008bd863d19586889b80dc32bf7b671a7a91efb5cf9f315a217`, 1507; the routine at XP `wdm.h`, 9049), the strings as 2000 writes them being an inference read in the guest readings.
 - `MmMapLockedPagesSpecifyCache` on the 98 family (question 507): `MmCached` by the system's `MmMapLockedPages` (98 `WDM.H`, 6875), the form XP's `MmGetSystemAddressForMdlSafe` asks for (XP `wdm.h`, 9890 to 9898); another cache type answered NULL, which the contract allows when `BugCheckOnFailure` is FALSE (9707). With `BugCheckOnFailure` FALSE a failed map must answer NULL. The Millennium Edition's kit tells WDM 1.0 drivers to get that from `MmMapLockedPages` by setting the MDL's `MDL_MAPPING_CAN_FAIL` around the call and providing synchronization (`inc/win_me/wdm.h`, 7562 to 7564); the supplement does so: it sets the bit only where the caller's flags lack it and, after the call, clears that bit alone when it set it, keeping every flag the mapper changed (`MDL_MAPPED_TO_SYSTEM_VA` among them) and the bit when the caller had it; the MDL being the caller's, whose mapping by two threads at once is the caller's error as it is for `MmMapLockedPages`. That `NTKERN.VXD` honours the bit, answering NULL where it would otherwise fail the system, is not read: a guest reading owed (a map made to fail, the answer NULL and the bit put back as the caller had it). Partial on every cache type, the `MmCached` path included, until that reading is recorded.
 
+### 4.8 The XP USBSTOR data import (question 511)
+
+The XP DDK 5.1.2600.1106 x86 declaration of
+`MmHighestUserAddress` is `extern NTKERNELAPI PVOID`
+(`inc/ddk/wxp/ntddk.h`, lines 9290 to 9295,
+SHA-256 `c33710ea20379bc2c57770b7bb8fb7fc924a2756eb1ee9624cb8fa8efebbdb86`).
+Windows 2000 provides the data itself. The 98 family has no native
+export at the sampled starts. Its application ceiling is the end
+of the VMM private arena, `MAXPRIVATELADDR` at `0x7FFFFFFF`
+(`inc/win_me/vmm.h`, line 3041, SHA-256
+`e8864dda0ce651169ad706a468b470ae9c56a9ed59d50eacf0bbc4be15c0a17d`).
+The ceiling is an address-space bound. It does not test whether an
+individual user buffer is accessible or writable.
+
+Initialize one resident, read-only pointer-sized variable in the
+supplement to that value. Export its address as PE data and register the address
+under `ntoskrnl.exe` only when the detector reports the native name
+absent. Preserve Windows 2000's native binding and the 2000 stub's
+existing binding sets. This is a supplemental import outside the XP
+WDK routine inventory. Record it separately in the surface list and
+append its detector after the existing detectors.
+
+The host check reads the generated export declaration and the
+linked export RVA to distinguish a data cell from a code thunk or
+pointer-to-pointer. The registration test covers the native name present and absent.
+The guest probe must bind and dereference the
+import on all three systems and compare the result with
+`GetSystemInfo`'s maximum application address. Compare the XP
+USBSTOR bindings before and after registration. The USBD spelling
+requires its own loader reading before adding a class-library table.
+
 ## 5. What a driver importing a name not supplied sees
 
 - **On the 98 family:** the name is in no table, so `VXDLDR` refuses the image with `PELDR_ERR_IMAGE_UNDEFINEDIMPORT` (`VXDLDR.H`, 272), as `WKPRBIMP.SYS` was refused in 0039's readings, and `NTKERN.VXD` fails the devnode's load as it does today for any missing name; the device shows the configuration manager's load failure. Nothing of the supplement's is involved, so the user documents say which names are not supplied and that a driver importing one does not load (0039, section 6).
@@ -228,4 +259,4 @@ The checks `table` makes, each failing the operation: a kinds row for every pair
 
 - **510: one import address table per module** (section 3.2). (a) Link the supplement with the generated import libraries alone and alias the C declarations to the same slots; (b) keep the second provider of import-library symbols. **Recommended: (a)** because the loader must bind every slot the initializer and the supplement can call. **Decided** under the maintainers' standing instruction: (a); delegated.
 
-Question 511 of this record's numbers is not used.
+- **511: XP USBSTOR data import** (section 4.8). (a) Supply the 98-family private application address ceiling as a data cell when the native name is absent; (b) use the XP value on every host; (c) omit the import. **Recommended: (a)** because the ceiling describes the running system and a caller imports the address of the cell. **Decided** under the maintainers' standing instruction: (a); delegated.
