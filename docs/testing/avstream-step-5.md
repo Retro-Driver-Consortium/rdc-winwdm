@@ -108,11 +108,12 @@ NT 4.0 reading with the real Logitech Brio 100 (`avs-brio-nt40-6`)
 through `rdcuehci.sys` under WDMHOST passed capture, lifecycle and
 same-boot reopen. The hosted Brio path still owes unplug with a pending read.
 
-On NT 3.51 both cameras delivered frames, and the simulated camera
-passed its separate pending-read removal checks. Pin close stalled
-before lifecycle and same-boot reopen. The hosted synthetic stream
-and process exit with active I/O remain owed on NT. See the
-[release 1 untested list](untested-release-1.md#windows-nt-31-to-40).
+On NT 3.51, each of the two simulated-camera runs and the real Brio
+run was a single QEMU reading. Both cameras delivered frames, and the
+simulated camera passed its separate pending-read removal checks. Pin
+close stalled before lifecycle and same-boot reopen. The hosted
+synthetic stream and process exit with active I/O remain owed on NT.
+See the [release 1 untested list](untested-release-1.md#windows-nt-31-to-40).
 
 ## Windows 95 OSR2 WDMKIT reading
 
