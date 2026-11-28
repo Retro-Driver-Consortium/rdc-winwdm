@@ -28,12 +28,14 @@ Written into <out> (default <src>/build), beside the kernel images:
                                             which make builds first (mk/wpaport.mk); not built without it
     W16CHECK.EXE                            built here (Win16)
     UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE   built here, with PCTEST VENDTEST NTCHECK
-    QAAGENT RTTEST                          (gui.mk's other Win32 programs)
+    QAAGENT RTTEST WKLVREG                  (gui.mk's other Win32 programs)
     WIN3/*.EXE NT3/*.EXE                    by installer/build_gui.py, which copies the kernel
                                             images from <out> and so is not run (and says so)
                                             when they are not there
     WKBUS.INF WKFILT.INF WKSTRM.INF         copied from src/qa/wkbus.inf, wkfilt.inf and wkstrm.inf
-    WKSCSIT.INF                             copied from src/qa/wkscsit.inf
+    WKSCSIT.INF WKCLASS.INF WK51SVC.INF     copied from src/qa/wkscsit.inf, wkclass.inf and wk51svc.inf
+    WKNOTIFY.REG                           copied from src/qa/wknotify.reg
+    QAINFO.EXE                             built separately by build_msvc.py info-probe
     RUN-LEVEL.TXT                           copied from docs/testing/reported-levels/run-level.txt
     RUN-NOTIFY.TXT RUN-NOTIFY31.TXT         copied from docs/testing/wdm-110-notify/run-notify.txt, run-notify31.txt
 The run time libraries and their objects are written to <out>/rt, the objects
@@ -88,6 +90,8 @@ COPIES = [('WKBUS.INF', 'src/qa/wkbus.inf'),
           ('WKSTRM.INF', 'src/qa/wkstrm.inf'),
           ('WKSCSIT.INF', 'src/qa/wkscsit.inf'),
           ('WKCLASS.INF', 'src/qa/wkclass.inf'),
+          ('WKNOTIFY.REG', 'src/qa/wknotify.reg'),
+          ('WK51SVC.INF', 'src/qa/wk51svc.inf'),
           ('RUN-LEVEL.TXT', 'docs/testing/reported-levels/run-level.txt'),
           ('RUN-NOTIFY.TXT', 'docs/testing/wdm-110-notify/run-notify.txt'),
           ('RUN-NOTIFY31.TXT', 'docs/testing/wdm-110-notify/run-notify31.txt')]
@@ -288,7 +292,7 @@ class W32:
         self.runtime()
         self.run('build_qa_info', [sys.executable, '-I', '-B', 'installer/build_gui.py',
                                    '--out', self.out, '--qa-info'])
-        return os.path.join(self.out, 'QAINFO', 'INFO.EXE')
+        return os.path.join(self.out, 'QAINFO.EXE')
 
     def copies(self):
         root = os.path.dirname(self.src)

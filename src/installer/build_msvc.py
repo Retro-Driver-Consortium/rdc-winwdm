@@ -21,6 +21,8 @@ GROUP is one of:
               host/hmath.asm's helpers in WKW110.SYS, WKW110V.SYS and
               WKGATE.SYS; needs the nt group's winwdm.lib and the class
               group's memory object first
+    rel1probes  WKNOTIFY.SYS, WKSTOP.SYS, WKSHARE.SYS, WKCLASS.SYS,
+                WKUSBD.SYS and WKMISS.SYS, the hosted release 1 probes
     selftest  the MSVC forms of kernel/wkcc.h, by qa/wkcc_test.c, and the
               helpers of host/hmath.asm, by qa/hmath_test.c, and the exception
               frame of host/hstrlock.asm, by qa/strlock_w32.c, each built as a
@@ -64,8 +66,12 @@ GROUP is one of:
               RUN-*.TXT files copied from their tracked paths, all into the same
               folder as the images
 
-With no GROUP the whole build runs: every group, in the order above with
-w32 last.
+    info-probe  QAINFO.EXE, the instrumented Info for the 0.10-R target
+                reading, built separately with Open Watcom 2
+
+With no GROUP the whole build runs: nt, class, host, tests, rel1probes,
+selftest, vmm, wkw120vxd, ndis, ndis51vxd, wpavxd, w32 and w120.
+Run wkwltest, wkwltest51 and info-probe explicitly for their QA readings.
 
 The kits are taken from the options, else from the environment (WK_MSVC6,
 WK_W2KDDK, WK_NT4DDK, and WK_NASM, NASM's executable, for the groups that

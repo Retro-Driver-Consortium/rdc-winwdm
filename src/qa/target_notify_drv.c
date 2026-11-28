@@ -25,6 +25,17 @@ static BOOLEAN same(const GUID *a, const GUID *b)
     return RtlCompareMemory(a, b, sizeof(*a)) == sizeof(*a);
 }
 
+static VOID releaseWatch(EXT *e)
+{
+    PFILE_OBJECT file = e->File;
+    if (e->Notification) {
+        IoUnregisterPlugPlayNotification(e->Notification);
+        e->Notification = NULL;
+    }
+    e->File = NULL;
+    ObDereferenceObject(file);
+}
+
 static NTSTATUS NTAPI notice(PVOID data, PVOID context)
 {
     TARGET_DEVICE_REMOVAL_NOTIFICATION *n = data;
@@ -39,14 +50,10 @@ static NTSTATUS NTAPI notice(PVOID data, PVOID context)
     } else if (same(&n->Event, &cancel))
         DbgPrint("WKNOTIFY: REMOVE_CANCELLED after %lu queries\n", e->Queries);
     else if (same(&n->Event, &complete)) {
-        PFILE_OBJECT file = e->File;
         DbgPrint("WKNOTIFY: REMOVE_COMPLETE after %lu queries\n", e->Queries);
-        IoUnregisterPlugPlayNotification(e->Notification);
-        e->Notification = NULL;
-        e->File = NULL;
         /* VMM completes the notification after the remove IRP. The file
          * kept this device extension alive until this last callback. */
-        ObDereferenceObject(file);
+        releaseWatch(e);
     }
     return STATUS_SUCCESS;
 }
@@ -81,8 +88,7 @@ static NTSTATUS NTAPI control(PDEVICE_OBJECT device, PIRP irp)
         device->DriverObject, notice, e, &e->Notification);
     DbgPrint("WKNOTIFY: registration %08lx\n", status);
     if (!NT_SUCCESS(status)) {
-        ObDereferenceObject(e->File);
-        e->File = NULL;
+        releaseWatch(e);
         return finish(irp, status);
     }
     RtlZeroMemory(&report, sizeof(report));
@@ -92,6 +98,7 @@ static NTSTATUS NTAPI control(PDEVICE_OBJECT device, PIRP irp)
     report.NameBufferOffset = -1;
     status = IoReportTargetDeviceChange(e->Pdo, &report);
     DbgPrint("WKNOTIFY: custom report %08lx\n", status);
+    if (!NT_SUCCESS(status)) releaseWatch(e);
     return finish(irp, status);
 }
 
