@@ -14,8 +14,11 @@ with the MSVC 6.0 script's `wkwltest51` group and take the image from
 Use QEMU usb-net (0525:A4A2) on the guest's USB controller, with QEMU's
 user network and the debug console at port E9h. Use the WKWLTEST install
 procedure from the [supplicant test record](wpa-test-miniport.md#1-what-it-is).
-On Windows 2000 RTM adopt service WKWLTEST with
-`HOSTCTL ndis51 adopt WKWLTEST` and restart the device.
+On Windows 2000 RTM, native `NDIS.SYS` lacks `NdisGetVersion`. Use the
+NDIS 5.0 WKWLTEST build for the initial SetupAPI bind. Disable the
+device, replace the installed fixture with the NDIS 5.1 build, adopt
+the service with `HOSTCTL ndis51 adopt WKWLTEST`, and restart the
+device. See the [Windows 2000 RTM guest reading](ndis-final-round-readings.md#windows-2000-rtm-loader-stub).
 On 98 first edition use the original 5.0 WKWLTEST when probing major 5
 registration, so that the missing NdisGetVersion import cannot prevent
 the registration from being reached.

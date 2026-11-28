@@ -174,6 +174,34 @@ The OSR2 fix keeps the hosted stacks started through shutdown and
 reboot preremove so the shutdown pass can reach them. See
 [design record 0038, section 3.3.1](../design/0038-windows-95-sleep-and-shutdown-pass.md#331-shutdown-and-reboot-preremove-proposed-tasks-35-r-and-610-r).
 
+### Windows 2000 RTM loader stub
+
+The main and control runs each used fresh QEMU overlays of Windows 2000
+Professional 5.00.2195 without a service pack. The pinned base image's
+SHA-256 was `84c23f8def5e8737c678e4d8372f09096ad87aef3cadb377cde098d29479d4fd`.
+Both stubs and `HOSTCTL.EXE` came from rdc-winwdm
+`30c472c528932a80936c85760713eb802df2460a`. The rig checked the stubs'
+static imports against the RTM exports before booting.
+
+The native `NDIS.SYS` lacks `NdisGetVersion`. SetupAPI first bound
+the NDIS 5.0 WKWLTEST build. The rig then disabled the device, replaced
+the fixture with the instrumented NDIS 5.1 build, adopted the service
+with `HOSTCTL ndis51 adopt WKWLTEST`, and restarted the device.
+
+All three phases verified build 5.00.2195, the selected stub loaded
+after adoption and restart, `NdisGetVersion 00050000` followed by
+`register 5.1 00000000`, the AC power profile (`00000001`), four
+replies from `10.0.2.2` through the USB adapter, and two independently
+initialized miniport timers with the same nonzero DPC routine address.
+
+| Run log and phase | Result |
+|---|---|
+| `wwrel4-wkwl-2krtm-3.log`, shutdown | 7 of 7 passed with `WKN51.SYS`. The live adapter logged `AdapterShutdownHandler 00000000` after the orderly shutdown request. |
+| `wwrel4-wkwl-2krtm-3.log`, surprise removal | 7 of 7 passed with `WKN51.SYS`. The adapter logged `surprise removal 00000000` once after QMP `device_del`. |
+| `wwrel4-wkwl-2krtm-ctl-3.log`, USBD control | 8 of 8 passed with `WKN51U.SYS`. Windows `USBD.SYS` was loaded and the adopted fixture called its imported `USBD_ParseConfigurationDescriptorEx` successfully. The live adapter logged its shutdown callback after the orderly shutdown request. |
+
+Each phase was a single emulator reading.
+
 ### Readings owed for 6.10-R
 
 - **Windows 95 OSR2 shutdown trace (record 0038, section 3.3.1).**
@@ -203,9 +231,3 @@ reboot preremove so the shutdown pass can reach them. See
 - **Windows 98 First Edition major-5 registration.** The native
   install-and-probe runner is missing. The existing loader probe stops
   short of calling native miniport registration.
-- **Windows 2000 RTM loader stub.** `WKN51`, `WKN51U` and the
-  fixture are built. The installed RTM base is unverified. The old rig
-  passed native traffic on SP4. The RTM rig still needs adoption and
-  device restart, traffic via the stub, power profile and orderly
-  shutdown, separate surprise removal, a miniport timer DPC comparison,
-  and a control for the stub's `USBD.SYS` exports.
