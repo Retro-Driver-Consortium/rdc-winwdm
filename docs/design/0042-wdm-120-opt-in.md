@@ -189,3 +189,8 @@ Without the option, every system as records 0006, 0039, 0040 and 0041 have it: n
 - **517: the names not supplied, under the option** (sections 4.3, 4.4). (a) Every name recorded `none` approximated as section 4.4 has it, with the option only; (b) only some, the rest still refused. **Recommended: (a)**: the maintainers' answer supplies the names that are partial or missing under approximations.
 - **518: the mark on the four** (section 4.5). (a) `LevelsPending` on the 98 family, written by the VxD and taken away at `Kernel32_Initialized`; none on 2000, where the option touches only the adopted drivers and the stub turns it off in Safe Mode; (b) a mark on 2000 as well, kept across loads of the supplement within a boot. **Recommended: (a)**: the 98 family's setting is reached only through the registry with the system up, while on 2000 Safe Mode, with the option off there, and `HOSTCTL` give the way back, and a mark across loads would need state outlasting the image.
 - **519: setup and afterwards on the four** (section 4.7). (a) The supplement's installer's unselected choice, `HOSTCTL wdm120` on 2000, the registry editor on the 98 family; (b) the installer only. **Recommended: (a)**: as NT's option is changed afterwards.
+
+
+### Question 565 and the Windows 95 ceilings
+
+The installer decision (user decision, 11-28) follows this record where question 53's older 1.00 policy differs. Setup defaults to WDM 1.00. With the explicit approximate opt-in it offers WDM 1.05, 1.10 and 1.20 with a warning. The opt-in enables the approximate services, and WdmMaxLevel sets the reported ceiling independently. See record 0006, section 13.
