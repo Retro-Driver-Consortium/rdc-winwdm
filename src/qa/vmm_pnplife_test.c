@@ -711,12 +711,13 @@ BOOLEAN WkVxdHasService(PCSTR paddedName, ULONG index)
 WK_CONFIGRET WkCmSetDevNodeProblem(WK_DEVNODE devnode, unsigned long problem, unsigned long flags)
 {
     DEVNODE_ *d = dn(devnode);
-    CHECK(d && !d->Removed && problem == 2 && flags == 0);
+    CHECK(d && !d->Removed && ((problem == 10 && flags == 0) || (problem == 0 && flags == 1)));
     ++problemCalls;
     if (problemResult) return problemResult;
-    if (d && !d->Problem) {
+    if (d && (!d->Problem || flags == 1)) {
         d->Problem = problem;
-        d->Status |= WK_DN_HAS_PROBLEM;
+        if (problem) d->Status |= WK_DN_HAS_PROBLEM;
+        else d->Status &= ~WK_DN_HAS_PROBLEM;
     }
     return WK_CR_SUCCESS;
 }
@@ -3071,7 +3072,7 @@ static void startQueueFailures(void)
     poolFailAt = 1;
     WkPnpInitComplete();
     drain();
-    CHECK(problemCalls == 1 && dn(node)->Problem == 2 && entries == 0);
+    CHECK(problemCalls == 1 && dn(node)->Problem == 10 && entries == 0);
     WkPnpInitComplete();
     drain();
     CHECK(problemCalls == 1 && entries == 0);
@@ -3091,7 +3092,7 @@ static void deferredStartProblems(void)
     CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
     CHECK(problemCalls == 0);
     drain();
-    CHECK(problemCalls == 1 && dn(node)->Problem == 2 && !dn(other)->Problem);
+    CHECK(problemCalls == 1 && dn(node)->Problem == 10 && !dn(other)->Problem);
 
     filterValues[0] = filter;
     filterBytes[0] = sizeof(filter);
@@ -3100,12 +3101,24 @@ static void deferredStartProblems(void)
     drain();
     CHECK(problemCalls == 2 && filterStarts == 1);
     CHECK(WkCmGetDevNodeStatus(&status, &problem, other, 0) == WK_CR_SUCCESS);
-    CHECK((status & WK_DN_HAS_PROBLEM) && problem == 2);
+    CHECK((status & WK_DN_HAS_PROBLEM) && problem == 10);
 
     failFilterStart = 0;
     CHECK(config_(other, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
     drain();
-    CHECK(problemCalls == 2 && filterStarts == 2);
+    CHECK(problemCalls == 3 && filterStarts == 2);
+    CHECK(WkCmGetDevNodeStatus(&status, &problem, other, 0) == WK_CR_SUCCESS);
+    CHECK(!(status & WK_DN_HAS_PROBLEM) && problem == 0);
+    CHECK(dn(node)->Problem == 10 && (dn(node)->Status & WK_DN_HAS_PROBLEM));
+
+    /* The native manager may replace a problem between attempts. */
+    dn(node)->Problem = 2;
+    filterPdo = NULL;
+    CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
+    drain();
+    CHECK(problemCalls == 3 && filterStarts == 3);
+    CHECK(WkCmGetDevNodeStatus(&status, &problem, node, 0) == WK_CR_SUCCESS);
+    CHECK((status & WK_DN_HAS_PROBLEM) && problem == 2);
 }
 
 static void deferredStartProblemFallback(void)

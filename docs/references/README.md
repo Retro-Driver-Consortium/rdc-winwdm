@@ -60,8 +60,9 @@ _CONFIGMG_Set_DevNode_Problem at index 7Ah, in the 4.1 service group.
 INC_WIN98_CONFIGMG.H declares a DEVNODE followed by the ULONG problem
 and flags. INC_WIN98_CFGMGR32.H defines normal flags as zero, retaining
 an existing problem, and override as one. INC_WIN98_CFG.H labels code
-0Ah (CM_PROB_FAILED_START) Windows 95 only. Its code 02h
-(CM_PROB_DEVLOADER_FAILED) describes a failed service load.
+0Ah (CM_PROB_FAILED_START) Windows 95 only. Native CONFIGMG on Windows
+98 SE returned that code after a failed WDM start in the QEMU reading
+identified in [record 0057](../design/0057-async-start-problem.md).
 
 The CONFIGMG.VXD service counts below were read from the device
 descriptor at the given file offset, using DDB_Service_Table_Size at
