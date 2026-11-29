@@ -6,8 +6,9 @@ Task 5.5-R covers these QEMU readings on NT 4.0 and NT 3.51.
 NT 4.0 passed every recorded check with the simulated UVC 1.0 camera
 in `avs-55-nt40-8` and `avs-55-nt40-9`, and with the physical Logitech
 Brio 100 in `avs-brio-nt40-6`. On NT 3.51, both cameras delivered
-eight changing frames before pin close stopped. The simulated camera's
-separate pending-read removal legs passed. See
+eight changing frames before pin close stopped, until the host kept the
+IRP list mark across a hosted driver's `IoInitializeIrp`; the simulated
+camera then passed every recorded check in `avs-nt351-fix-1`. See
 [design record 0050, sections 5 and 7](../design/0050-avstream.md).
 
 The simulated-camera runs below are historical WINUSB bridge readings.
@@ -525,7 +526,7 @@ AVSTEST: PASS 8 of 8 frames
 AVSTEST: PASS 8 of 8 frames
 ```
 
-## NT 3.51 pin close remains open
+## NT 3.51 pin close
 
 The simulated-camera runs `avs-55-nt351-6` and `avs-55-nt351-7` and the
 real Brio run `avs-brio-nt351-6` were single QEMU readings. All three
@@ -540,7 +541,49 @@ path. In `avs-55-nt351-7` and `avs-brio-nt351-6`, the text traces
 show the pin Close callback returning success and final close entering
 the bag drain. Several bag frees returned. Both traces end at a bag
 free call with routine `801144ac`, with no matching return logged.
-The cause of the NT 3.51 pin close fault remains open.
+
+The STOP screen of `avs-55-nt351-7` reads
+`*** STOP: 0x0000000A (0x00002C4D,0x00000002,0x00000000,0x8010D247)`.
+Routine `801144ac` is NT 3.51's `IoFreeIrp`, and the stack dump shows
+`IoFreeIrp` calling `ExFreePool` for item `fcd54c88`. The item lies
+among the I/O manager's listed IRPs, `0x130` bytes before the IRP
+`fcd54db8` of the same trace. XP's `usbvideo.sys` allocates IRPs with
+`IoAllocateIrp`, adds each to its pin's object bag with `IoFreeIrp` as
+the free routine and reinitializes them with `IoInitializeIrp`. The
+`NTOSKRNL.EXE` of NT 3.1, 3.5 and 3.51 marks a listed IRP in the byte the
+NT 4.0 DDK names `AllocationFlags`. Its `IoFreeIrp` returns a marked
+packet to the list and gives any other to `ExFreePool`. Its
+`IoInitializeIrp` clears the whole packet, so the bag drain at pin close
+gave `ExFreePool` a list entry that is not a pool block. NT 4.0's IRPs
+are pool blocks, so its `ExFreePool` takes them.
+
+On NT 3.1 to 3.51 the host now binds a hosted driver's `IoInitializeIrp`
+to its own routine in `src/kernel/irp.c`, which keeps that byte for a
+packet that already reads as an IRP of the given size and stack count.
+`src/qa/irp_test.c` models those kernels' IRP lists with a pool tracker
+that fails a free of anything that is not a live pool block.
+
+`avs-nt351-fix-1` (NT 3.51) and `avs-nt351-fix-2` (NT 4.0) were single
+QEMU emulator readings with the tracing host built from the fix, the
+simulated UVC 1.0 camera and the same reader. Both exited 0 and passed
+every `result.json` check: camera batch passed, WINUSB client v4
+registered, USBVIDEO imports linked and DriverEntry passed, simulated
+camera bound and capture interface enabled, AVSTEST selected the enabled
+capture interface, camera connected with UVC 1.0, UVC negotiation and
+isochronous stream, AVSTEST returned complete changing frames, cancel,
+STOP, restart and pending close passed, same-boot reopen returned
+complete changing frames, streaming alternate released after each
+capture, unplug batch passed, and pending read cancelled at camera
+removal. In both, `CAPTURE.TXT` and `REOPEN.TXT` gave
+`AVSTEST: PASS 8 of 8 frames`, `CYCLE.TXT` gave
+`PASS cancel on issuing thread exit`,
+`PASS STOP with another thread's read pending`,
+`PASS read after restart` and `PASS close from another thread`, and
+`UNPLUG.TXT` gave
+`PASS pending read cancelled on removal: status c00002b6 bytes 0` and
+`AVSTEST: PASS unplug`. The NT 3.51 trace logs 24 bag frees through
+routine `801144ac`, each followed by its return. The real Brio has not
+been read on NT 3.51 since the fix.
 
 ## Simulated camera evidence in each run folder
 
