@@ -24,3 +24,6 @@
 
 <!-- question 577 -->
 577. **Windows 3.x walk-through items 17 and 21.** Where do these items belong? **Answered** (maintainers: "#21 and #17 stay with Windows 3.x"). Both items stay with the later Windows 3.x work. The item titles and task references remain to be identified.
+
+<!-- question 578 -->
+578. **Full NDIS.VXD table lookup.** Keep the existing WINWDM NDIS work and schedule the full lookup? **Answered** (maintainers: "#23 keep, release-2 task to do the full NDIS.VXD table lookup"). Keep the existing work and add release 2 task 6.12 for the full lookup.
