@@ -31,6 +31,7 @@ Var Wdm120Held
 ; Told when setup cannot take its mark away.
 !define W120BUSY "Setup could not take away its mark for the WDM 1.20 stubs, the key HKEY_LOCAL_MACHINE\Software\WdmKit\Wdm120Busy. Until it is deleted with the registry editor, HOSTCTL wdm120 adopt and release refuse and removing the kit stops."
 !include "kit_version.nsh"
+Var AdoptLegacyKit
 Var InstalledNdis
 Var InstalledWpa
 Var InstalledWdm120
@@ -149,6 +150,12 @@ FunctionEnd
 
 Section "-WINWDM base"
   ${If} $Maintenance == 1
+    ${If} $AdoptLegacyKit == 1
+      ClearErrors
+      WriteRegStr HKLM "${ARP}" "DisplayVersion" "${KIT_VERSION}"
+      IfErrors 0 +2
+        Call MaintenanceFailed
+    ${EndIf}
     Call RemoveDeselectedComponents
     Goto finished
   ${EndIf}
@@ -1183,15 +1190,37 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; An empty ReadRegStr can also mean a different registry type or a failed
+; read. Only ERROR_FILE_NOT_FOUND from the value query admits a legacy kit.
+Function ReadInstallRecordState
+  System::Call 'advapi32::RegOpenKeyExA(i 0x80000002, t "${ARP}", i 0, i 0x20019, *i .r3) i .r2'
+  ${If} $2 == 0
+    System::Call 'advapi32::RegQueryValueExA(i r3, t "DisplayVersion", i 0, i 0, i 0, *i .r5) i .r4'
+    System::Call 'advapi32::RegCloseKey(i r3)'
+  ${EndIf}
+FunctionEnd
+
 Function ReadMaintenance
+  Call ReadInstallRecordState
+  StrCmp $2 2 done
+  StrCmp $2 0 0 refuse
   ReadRegStr $0 HKLM "${ARP}" "UninstallString"
-  StrCmp $0 "" done
-  ReadRegStr $1 HKLM "${ARP}" "DisplayVersion"
-  StrCmp $1 "${KIT_VERSION}" 0 done
   ReadRegStr $1 HKLM "${ARP}" "InstallLocation"
-  StrCmp $1 "" done
-  StrCmp $0 '$\"$1\UNINST.EXE$\"' 0 done
-  IfFileExists "$1\UNINST.EXE" 0 done
+  StrCmp $1 "" refuse
+  StrCmp $0 '$\"$1\UNINST.EXE$\"' 0 refuse
+  IfFileExists "$1\UNINST.EXE" 0 refuse
+  ReadRegStr $0 HKLM "${ARP}" "DisplayName"
+  StrCmp $0 "WINWDM" 0 refuse
+  ReadRegStr $0 HKLM "${ARP}" "DisplayVersion"
+  StrCmp $0 "${KIT_VERSION}" owned
+  StrCmp $4 2 0 refuse
+  StrCmp $NativeWdm "" refuse
+  ; The pre-maintenance DESKTOP kit always used this folder and icon.
+  StrCmp $1 "$WINDIR\WINWDM" 0 refuse
+  ReadRegStr $0 HKLM "${ARP}" "DisplayIcon"
+  StrCmp $0 "$1\UNINST.EXE,0" 0 refuse
+  StrCpy $AdoptLegacyKit 1
+  owned:
   StrCpy $INSTDIR $1
   StrCpy $Maintenance 1
   StrCpy $CurrentWdm $DefaultWdm
@@ -1259,6 +1288,12 @@ Function ReadMaintenance
     StrCpy $InstalledWpa 1
 !endif
   done:
+  Return
+  refuse:
+    ; Draft wording.
+    MessageBox MB_OK|MB_ICONSTOP "Setup could not identify this as a supported WINWDM installation. Use its original uninstaller before running Setup again." /SD IDOK
+    SetErrorLevel 2
+    Abort
 FunctionEnd
 
 Function ConfigureMaintenanceComponents
@@ -1422,7 +1457,16 @@ Function RemoveDeselectedComponents
   ${If} $InstalledWpa == 1
   ${AndIfNot} ${SectionIsSelected} ${SecWpa}
     ClearErrors
-    ExecWait '"$INSTDIR\WPA\UNINST.EXE" /S /KITMAINT _?=$INSTDIR\WPA' $0
+    ${If} $NativeWdm != ""
+      ; The pre-maintenance child ignores /KITMAINT and deletes its installed
+      ; image. Running a copy keeps that deletion off the reboot queue.
+      InitPluginsDir
+      CopyFiles /SILENT "$INSTDIR\WPA\UNINST.EXE" "$PLUGINSDIR"
+      IfErrors wpa_failed
+      ExecWait '"$PLUGINSDIR\UNINST.EXE" /S /KITMAINT _?=$PLUGINSDIR' $0
+    ${Else}
+      ExecWait '"$INSTDIR\WPA\UNINST.EXE" /S /KITMAINT _?=$INSTDIR\WPA' $0
+    ${EndIf}
     IfErrors wpa_failed
     StrCmp $0 0 wpa_removed
     wpa_failed:

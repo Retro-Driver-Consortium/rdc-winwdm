@@ -50,6 +50,9 @@ CASES = [
     ("WIN98", "/NDIS51=SERVICE", None),
     ("WIN98SE", "", ("1.00", "5.0", "0x100", "0x500", "0|0|0|0")),
     ("WIN98SE", "/NDIS", ("1.00", "5.0", "0x100", "0x500", "1|1|0|0")),
+    ("WIN98SE", "/NDIS /WPA", ("1.00", "5.0", "0x100", "0x500", "1|1|1|0")),
+    ("WINME", "/NDIS /WPA", ("1.05", "5.0", "0x105", "0x500", "1|1|1|0")),
+    ("WIN2000", "/NDIS /WPA", ("1.10", "5.0", "0x110", "0x500", "1|1|1|0")),
     ("WIN98SE", "/WPA", ("1.00", "5.0", "0x100", "0x500", "1|0|1|0")),
     ("WIN98SE", "/NDISLEVEL=5.0", None),
     ("WIN98SE", "/NDIS /NDISLEVEL=5.1", None),
@@ -112,7 +115,12 @@ RequestExecutionLevel user
 !include "setup_levels.nsh"
 !define WITH_NDIS
 !define WITH_WPA
-!define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit"
+!include "kit_version.nsh"
+!define ARP "kit"
+!define WPAARP "wpa"
+!define HOSTKEY "host"
+Var AdoptLegacyKit
+Var InstalledWdm120
 Var NativeAddon
 Var NativeAddonInstalled
 Var Wdm120Placed
@@ -145,6 +153,12 @@ Section
     Call WriteRoutedNdisVersion
   ${EndIf}
   Call PlanNativeAddon
+  IfFileExists "$EXEDIR\record.ini" 0 no_record
+    FileOpen $R2 "$EXEDIR\owned.txt" w
+    FileWrite $R2 "$Maintenance|$AdoptLegacyKit|$CurrentWdm|$CurrentNdis|$InstalledNdis|$InstalledWpa"
+    Call SaveMaintenanceLevels
+    FileClose $R2
+  no_record:
   StrCpy $1 0
   StrCpy $2 0
   StrCpy $3 0
@@ -267,6 +281,10 @@ def policy_program():
     preamble, marker, install_body = base.partition('\n  StrCpy $INSTDIR "$WINDIR\\WINWDM"')
     if not marker:
         raise RuntimeError("Missing DESKTOP base install path")
+    # Keep the actual adoption branch while recording its only registry write.
+    preamble = preamble.replace(
+        'WriteRegStr HKLM "${ARP}" "DisplayVersion" "${KIT_VERSION}"',
+        r'WriteINIStr "$EXEDIR\record.ini" "kit" "DisplayVersion" "${KIT_VERSION}"')
     # Use the actual WDM settings branch and record what it would do to the
     # service. The continuation marker is where Setup proceeds to NTSVC.
     start = "  host_service_kept:\n"
@@ -332,7 +350,8 @@ SectionEnd"""
     Quit
   ndis_installed:"""
     program = PROGRAM.replace("@BASE_SECTION@", base_section).replace("@NT_CAP@", nt_cap)
-    program += init.replace(probe, "Call TestSystem")
+    program += init.replace(probe, "Call TestSystem").replace(
+        "Call ReadMaintenance", "Call ReadTestMaintenance")
     program += '''
 Function TestSystem
   ${GetParameters} $0
@@ -340,7 +359,16 @@ Function TestSystem
   !insertmacro LoadLevelPolicy
 FunctionEnd
 
-Function ReadMaintenance
+Function ReadInstallRecordState
+  ReadINIStr $2 "$EXEDIR\\record.ini" "status" "key"
+  ReadINIStr $4 "$EXEDIR\\record.ini" "status" "version"
+FunctionEnd
+
+Function ReadTestMaintenance
+  IfFileExists "$EXEDIR\\record.ini" 0 simulated
+    Call ReadMaintenance
+    Return
+  simulated:
   ${GetParameters} $0
   ${GetOptions} $0 "/TESTMAINT=" $1
   ${If} $1 != ""
@@ -364,6 +392,22 @@ FunctionEnd
                  "RefreshNdisAvailability", "PlanNativeAddon", "WpaOption",
                  "ConfigureMaintenanceComponents"):
         program += function(source, name)
+    start = source.index("!macro ReadInstalledLevel")
+    program += source[start:source.index("!macroend\n", start) + len("!macroend\n")]
+    read = function(source, "ReadMaintenance")
+    read = re.sub(r'ReadReg(?:Str|DWORD) (\$\w+) HKLM (.*)',
+                  r'ReadINIStr \1 "$EXEDIR\\record.ini" \2', read)
+    read = read.replace(r"$WINDIR\WINWDM", r"$EXEDIR\kit")
+    save = function(source, "SaveMaintenanceLevels")
+    save = re.sub(r'^(\s*)(?:WriteINIStr|WriteRegDWORD|DeleteINIStr|DeleteRegValue) .*$',
+                  r'\1FileWrite $R2 "|wrote-level"', save, flags=re.M)
+    for is_win, system in (("IsWin95", "WIN95"), ("IsWinNT4", "NT4"), ("IsWin2000", "WIN2000")):
+        probe = "${"+is_win+"}"
+        condition = f'$LevelSystem == "{system}"'
+        read = read.replace(probe, condition)
+        save = save.replace(probe, condition)
+    program += read + save
+    program += 'Function MaintenanceFailed\n  SetErrorLevel 2\n  Quit\nFunctionEnd\n'
     finish = function(source, "FinishNativeAddon")
     # Model registry deletion with a scratch file. The production command
     # must be removed entirely so the harness never touches the real key.
@@ -379,7 +423,8 @@ def on_windows(makensis):
     with tempfile.TemporaryDirectory(prefix="desktop-policy-", dir=SRC / "build") as scratch:
         scratch = Path(scratch)
         environment = dict(os.environ, TEMP=str(scratch), TMP=str(scratch))
-        shutil.copyfile(INSTALLER / "setup_level_data.nsh", scratch / "setup_level_data.nsh")
+        for name in ("kit_version.nsh", "setup_level_data.nsh"):
+            shutil.copyfile(INSTALLER / name, scratch / name)
         levels = (INSTALLER / "setup_levels.nsh").read_text(encoding="ascii")
         show = "  nsDialogs::Show\n"
         if levels.count(show) != 1:
@@ -529,6 +574,77 @@ def on_windows(makensis):
                 raise RuntimeError(f"DESKTOP maintenance lost current levels: {result}")
         print(f"DESKTOP Setup maintenance: {len(maintenance_cases)} switch cases passed")
 
+        kit = scratch / "kit"
+        (kit / "WPA").mkdir(parents=True, exist_ok=True)
+        (kit / "WPA" / "UNINST.EXE").touch()
+        (kit / "UNINST.EXE").touch()
+        record = scratch / "record.ini"
+        ownership = scratch / "owned.txt"
+        records = (
+            ("legacy", "", 2, kit, "WINWDM", "0", 0, 1),
+            ("current", "1.1", 0, kit, "WINWDM", "0", 0, 0),
+            ("newer", "9.0", 0, kit, "WINWDM", "0", 2, 0),
+            ("empty version", "", 0, kit, "WINWDM", "0", 2, 0),
+            ("version unreadable", "", 5, kit, "WINWDM", "0", 2, 0),
+            ("foreign name", "", 2, kit, "Other", "0", 2, 0),
+            ("foreign icon", "", 2, kit, "WINWDM", "1", 2, 0),
+            ("wrong folder", "", 2, kit / "WPA", "WINWDM", "0", 2, 0),
+            ("missing uninstaller", "1.1", 0, kit / "missing", "WINWDM", "0", 2, 0),
+        )
+        count = 0
+        for system in ("WIN98SE", "WINME", "WIN2000", "WIN98", "NT4"):
+            for name, version, query, folder, display, icon, status, adopt in records:
+                if system == "NT4" and adopt:
+                    status, adopt = 2, 0
+                # The old First Edition payload could install WPA alone.
+                ndis = "" if system == "WIN98" else "1"
+                contents = (f"[status]\nkey=0\nversion={query}\n[kit]\n"
+                            f'InstallLocation={folder}\nUninstallString= "{folder}\\UNINST.EXE"\n'
+                            f"DisplayName={display}\nDisplayIcon={folder}\\UNINST.EXE,{icon}\n"
+                            f"Ndis51={ndis}\nNdis51Vxd={ndis}\n"
+                            f'[wpa]\nUninstallString= "{kit}\\WPA\\UNINST.EXE"\n')
+                if query == 0:
+                    contents = contents.replace("[wpa]", f"DisplayVersion={version}\n[wpa]")
+                # INI string readers strip an enclosing pair of quotes.
+                contents = contents.replace('= "', '=\'"').replace('EXE"\n', 'EXE"\'\n')
+                record.write_text(contents, encoding="ascii")
+                ownership.unlink(missing_ok=True)
+                args = [str(scratch / "plan.exe"), "/S", "/TESTOS=" + system]
+                run = subprocess.run(args, cwd=scratch, env=environment, timeout=15)
+                if run.returncode != status or ownership.exists() != (status == 0):
+                    raise RuntimeError(f"{system} {name}: unexpected status {run.returncode}")
+                if system in NATIVE_SYSTEMS and status == 0:
+                    wdm = {"WIN98": "1.00", "WIN98SE": "1.00", "WINME": "1.05",
+                           "WIN2000": "1.10"}[system]
+                    ndis_level = "" if system == "WIN98" else "5.0"
+                    expected = f"1|{'1' if adopt else ''}|{wdm}|{ndis_level}|{ndis}|1"
+                    if ownership.read_text(encoding="ascii") != expected:
+                        raise RuntimeError(f"{system} {name}: ownership or levels changed")
+                    if "DisplayVersion=1.1" not in record.read_text(encoding="ascii"):
+                        raise RuntimeError(f"{system} {name}: version marker missing")
+                count += 1
+        # Replay real native maintenance selection against the retained record.
+        for system, wdm in (("WIN98SE", "1.00"), ("WINME", "1.05"), ("WIN2000", "1.10")):
+            for wpa, switch, selected in ((False, "/WPA", "1|1|0"),
+                                          (True, "/REMOVE-WPA", "1|0|0"),
+                                          (True, "/REMOVE-NDIS", "0|0|0")):
+                contents = (f"[status]\nkey=0\nversion=0\n[kit]\n"
+                            f"InstallLocation={kit}\nUninstallString='\"{kit}\\UNINST.EXE\"'\n"
+                            f"DisplayName=WINWDM\nDisplayVersion=1.1\nNdis51=1\nNdis51Vxd=1\n")
+                if wpa:
+                    contents += f"[wpa]\nUninstallString='\"{kit}\\WPA\\UNINST.EXE\"'\n"
+                record.write_text(contents, encoding="ascii")
+                args = [str(scratch / "plan.exe"), "/S", "/TESTOS=" + system, switch]
+                subprocess.run(args, cwd=scratch, env=environment, timeout=15, check=True)
+                if not plan.read_text(encoding="ascii").endswith("|" + selected):
+                    raise RuntimeError(f"{system} {switch}: wrong maintenance selection")
+                expected = f"1||{wdm}|5.0|1|{'1' if wpa else ''}"
+                if ownership.read_text(encoding="ascii") != expected:
+                    raise RuntimeError(f"{system} {switch}: ownership or levels changed")
+                count += 1
+        record.unlink()
+        print(f"DESKTOP Setup adoption and native maintenance: {count} runtime cases passed")
+
         # Recompile with only the NDIS51 table gate opened.
         policy = json.loads((INSTALLER / "levels.json").read_text(encoding="ascii"))
         policy["gates"]["NDIS51"][0] = "offered"
@@ -581,6 +697,7 @@ def on_windows(makensis):
             ("", 0, "1.00||0x100||0|0|0|0"),
             ("/NDIS", 0, "1.00||0x100||0|0|0|0"),
             ("/NDIS /NDISLEVEL=5.0", 0, "1.00|5.0|0x100|0x500|1|1|0|0"),
+            ("/NDIS /NDISLEVEL=5.0 /WPA", 0, "1.00|5.0|0x100|0x500|1|1|1|0"),
             ("/NDIS /NDISLEVEL=5.1", 2, None),
             ("/NDIS51=0007 /NDISLEVEL=5.0", 2, None),
         )
