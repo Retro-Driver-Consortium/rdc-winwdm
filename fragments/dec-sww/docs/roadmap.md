@@ -21,3 +21,6 @@
 
 <!-- note to question 324 -->
     Question 576 places the capture driver in release 2.
+
+<!-- question 577 -->
+577. **Windows 3.x walk-through items 17 and 21.** Where do these items belong? **Answered** (maintainers: "#21 and #17 stay with Windows 3.x"). Both items stay with the later Windows 3.x work. The item titles and task references remain to be identified.
