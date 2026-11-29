@@ -27,3 +27,6 @@
 
 <!-- question 578 -->
 578. **Full NDIS.VXD table lookup.** Keep the existing WINWDM NDIS work and schedule the full lookup? **Answered** (maintainers: "#23 keep, release-2 task to do the full NDIS.VXD table lookup"). Keep the existing work and add release 2 task 6.12 for the full lookup.
+
+<!-- question 579 -->
+579. **Walk-through item 24.** In which release do its two parts belong? **Answered** (maintainers: "#24 both parts release 2"). Both parts move to release 2. Their titles and task references remain to be identified.
