@@ -1,0 +1,24 @@
+# WKSTRMD.SYS, the edu DMA stream guest fixture (design record 0033, question 325).
+
+hal.dll!KeGetCurrentIrql
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!InterlockedDecrement
+ntoskrnl.exe!InterlockedIncrement
+ntoskrnl.exe!IoAllocateIrp
+ntoskrnl.exe!IoFreeIrp
+ntoskrnl.exe!IofCallDriver
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!MmMapIoSpace
+ntoskrnl.exe!MmUnmapIoSpace
+ntoskrnl.exe!READ_REGISTER_ULONG
+ntoskrnl.exe!RtlCompareMemory
+ntoskrnl.exe!WRITE_REGISTER_ULONG
+stream.sys!StreamClassCallAtNewPriority
+stream.sys!StreamClassCompleteRequestAndMarkQueueReady
+stream.sys!StreamClassGetDmaBuffer
+stream.sys!StreamClassGetPhysicalAddress
+stream.sys!StreamClassRegisterAdapter
+stream.sys!StreamClassScheduleTimer
+stream.sys!StreamClassStreamNotification

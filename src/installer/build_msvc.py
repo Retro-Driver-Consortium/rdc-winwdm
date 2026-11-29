@@ -564,6 +564,8 @@ class Build:
         o['WKSTRM'] = [d('wkstrm', 'qa/stream_mini.c')]
         o['WKSTRMU'] = [d('wkstrmu', 'qa/stream_mini.c', '-DWK_STRM_UNSYNC')]
         o['WKSTRML'] = [d('wkstrml', 'qa/stream_mini.c', '-DWK_STRM_LARGE')]
+        o['WKSTRMD'] = [d('wkstrmd', 'qa/stream_mini.c', '-DWK_STRM_DMA')]
+        o['WKSTRDC'] = [d('wkstrdc', 'qa/stream_kclient.c', '-DWK_STRMC_DMA')]
         o['WKSTRMC'] = [d('wkstrmc', 'qa/stream_kclient.c')]
         o['WKAVST'] = [d('wkavst', 'qa/avstream_mini.c'), d('avstream_video', 'qa/avstream_video.c')]
         # The test images of the probe of design record 0039, step 0
@@ -626,6 +628,8 @@ class Build:
             ('WKSTRM', [ks_memory], lib('stream.lib', 'ntoskrnl.lib', 'hal.lib')),
             ('WKSTRMU', [ks_memory], lib('stream.lib', 'ntoskrnl.lib', 'hal.lib')),
             ('WKSTRML', [ks_memory], lib('stream.lib', 'ntoskrnl.lib', 'hal.lib')),
+            ('WKSTRMD', [ks_memory], lib('stream.lib', 'ntoskrnl.lib', 'hal.lib')),
+            ('WKSTRDC', [ks_memory], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKSTRMC', [ks_memory], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKPRBSYS', prbsys, []), ('WKPRBIMP', prbimp, []),
         ]

@@ -21,7 +21,8 @@
  *
  * When WKBUSCTL is present, also open a relative pin through the hosted
  * ZwCreateFile, wait for four held reads, and withdraw child 2.
- * This path runs in a kernel work item.
+ * This path runs in a kernel work item. The WKSTRDC variant also opens a
+ * DMA pin, checks six patterned samples and closes it before PCI removal.
  *
  * Declarations from the Windows 2000 DDK's ntddk.h and inc/ks.h.
  *
@@ -353,6 +354,78 @@ done:
     if (filterHandle) ZwClose(filterHandle);
 }
 
+#ifdef WK_STRMC_DMA
+static VOID readDma(PUNICODE_STRING link)
+{
+    HANDLE filter = NULL, pinHandle = NULL;
+    PFILE_OBJECT pin = NULL;
+    PDEVICE_OBJECT device = NULL;
+    REMOVE_READ *sample = NULL;
+    ULONG i;
+    NTSTATUS status = open(&filter, NULL, link);
+    if (NT_SUCCESS(status)) status = openPin(filter, &pinHandle);
+    if (NT_SUCCESS(status)) status = ObReferenceObjectByHandle(pinHandle, 0, NULL, KernelMode, (PVOID *)&pin, NULL);
+    result((BOOLEAN)NT_SUCCESS(status), "DMA pin opened", status, 0);
+    if (!NT_SUCCESS(status)) goto done;
+    device = IoGetRelatedDeviceObject(pin);
+    status = setPinState(pin, device, KSSTATE_ACQUIRE);
+    if (NT_SUCCESS(status)) status = setPinState(pin, device, KSSTATE_PAUSE);
+    if (NT_SUCCESS(status)) status = setPinState(pin, device, KSSTATE_RUN);
+    result((BOOLEAN)NT_SUCCESS(status), "DMA pin running", status, 0);
+    if (!NT_SUCCESS(status)) goto done;
+    sample = ExAllocatePool(NonPagedPool, sizeof(*sample));
+    if (!sample) {
+        result(FALSE, "allocate DMA sample", STATUS_INSUFFICIENT_RESOURCES, 0);
+        goto done;
+    }
+    for (i = 0; i < 6; ++i) {
+        PIRP irp = IoAllocateIrp(device->StackSize, FALSE);
+        PIO_STACK_LOCATION next;
+        ULONG number = ~0UL;
+        LARGE_INTEGER timeout;
+        if (!irp) {
+            result(FALSE, "allocate DMA read IRP", STATUS_INSUFFICIENT_RESOURCES, 0);
+            break;
+        }
+        RtlZeroMemory(sample, sizeof(*sample));
+        KeInitializeEvent(&sample->Done, NotificationEvent, FALSE);
+        sample->Header.Size = sizeof(sample->Header);
+        sample->Header.Data = sample->Frame;
+        sample->Header.FrameExtent = sizeof(sample->Frame);
+        irp->RequestorMode = KernelMode;
+        irp->UserBuffer = &sample->Header;
+        next = IoGetNextIrpStackLocation(irp);
+        next->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+        next->FileObject = pin;
+        next->Parameters.DeviceIoControl.IoControlCode = IOCTL_KS_READ_STREAM;
+        next->Parameters.DeviceIoControl.OutputBufferLength = sizeof(sample->Header);
+        IoSetCompletionRoutine(irp, readDone, sample, TRUE, TRUE, TRUE);
+        IoCallDriver(device, irp);
+        timeout.QuadPart = -100000000;
+        if (KeWaitForSingleObject(&sample->Done, Executive, KernelMode, FALSE, &timeout) == STATUS_TIMEOUT) {
+            result(FALSE, "DMA sample timed out", STATUS_TIMEOUT, 0);
+            IoCancelIrp(irp);
+            KeWaitForSingleObject(&sample->Done, Executive, KernelMode, FALSE, NULL);
+            IoFreeIrp(irp);
+            break;
+        }
+        result((BOOLEAN)(NT_SUCCESS(sample->Status) && sample->Header.DataUsed == sizeof(sample->Frame) &&
+                         wkspCheck(sample->Frame, sizeof(sample->Frame), &number) == WKSP_GOOD && number == i),
+               "DMA sample pattern and sequence", sample->Status, sample->Header.DataUsed);
+        IoFreeIrp(irp);
+    }
+done:
+    if (device) {
+        status = setPinState(pin, device, KSSTATE_STOP);
+        result((BOOLEAN)NT_SUCCESS(status), "DMA pin stopped", status, 0);
+    }
+    if (sample) ExFreePool(sample);
+    if (pin) ObDereferenceObject(pin);
+    if (pinHandle) ZwClose(pinHandle);
+    if (filter) ZwClose(filter);
+}
+#endif
+
 /* FALSE while the selected capture interface has not started yet. */
 static BOOLEAN readFirst(VOID)
 {
@@ -395,6 +468,9 @@ static BOOLEAN readFirst(VOID)
     if (NT_SUCCESS(status)) {
         readFilter(file, device);
         ObDereferenceObject(file);
+#ifdef WK_STRMC_DMA
+        readDma(&link);
+#endif
     }
     if (bus) {
         if (NT_SUCCESS(status)) readRemoval(&link, bus, busDevice);
