@@ -113,7 +113,7 @@ run was a single QEMU reading. Both cameras delivered frames, and the
 simulated camera passed its separate pending-read removal checks. Pin
 close stalled before lifecycle and same-boot reopen. The hosted
 synthetic stream and process exit with active I/O remain owed on NT.
-See the [release 1 untested list](untested-later-release.md#windows-nt-31-to-40).
+See the [later-release coverage list](untested-later-release.md#windows-nt-31-to-40-later-release).
 
 ## Windows 95 OSR2 WDMKIT reading
 
