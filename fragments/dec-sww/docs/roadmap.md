@@ -6,3 +6,6 @@
 
 <!-- end of list in section ## Decided -->
 - **RDC USB release 1 and WINWDM** (maintainers; question 574). Release 1 covers Windows 98 First Edition and later systems already in scope. All WINWDM tasks, readings and phase exits move to a later release. The earlier WINWDM release assignments, including question 573 and the earlier guest-reading decision, are kept as history.
+
+<!-- question 575 -->
+575. **Booting Windows 98 First Edition from USB.** Does release 1 include booting Windows 98 First Edition from a USB disk? **Answered** (maintainers). Booting Windows 98 First Edition from a USB disk moves to release 2. Native Windows 98 First Edition USB support stays in release 1. The Windows 98 Second Edition and Me USB-boot handoff remains open.
