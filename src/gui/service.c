@@ -98,6 +98,63 @@ BOOL WkApproximateChoice(BOOL install)
 static const char pendingLevels[]="Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit";
 static const char *const levelNames[]={"WdmMaxLevel","NdisMaxLevel"};
 
+#if defined(WK_SETUP) && !defined(WK_SERVICE_TOOL)
+static const char hostLevels[]="System\\CurrentControlSet\\Services\\WDMHOST";
+
+static BOOL openLevels(HKEY *key, REGSAM access)
+{
+    LONG result=RegOpenKeyExA(HKEY_LOCAL_MACHINE,hostLevels,0,access,key);
+    if (result==ERROR_FILE_NOT_FOUND)
+        result=RegOpenKeyExA(HKEY_LOCAL_MACHINE,pendingLevels,0,access,key);
+    return result==ERROR_SUCCESS;
+}
+
+static BOOL readLevel(HKEY key,const char *name,DWORD *value)
+{
+    DWORD type, bytes=sizeof(*value);
+    LONG result=RegQueryValueExA(key,name,NULL,&type,(BYTE *)value,&bytes);
+    if (result==ERROR_FILE_NOT_FOUND) { *value=0; return TRUE; }
+    return result==ERROR_SUCCESS && type==REG_DWORD && bytes==sizeof(*value);
+}
+
+BOOL WkReadLevels(unsigned *wdm,unsigned *ndis,BOOL *approximate)
+{
+    HKEY key;
+    DWORD w, n, a;
+    BOOL ok;
+    if (!openLevels(&key,KEY_QUERY_VALUE)) return FALSE;
+    ok=readLevel(key,levelNames[0],&w) && readLevel(key,levelNames[1],&n) &&
+       readLevel(key,"WdmApproximate",&a);
+    RegCloseKey(key);
+    if (!ok) return FALSE;
+    *wdm=w; *ndis=n; *approximate=(a!=0);
+    return TRUE;
+}
+
+BOOL WkChangeLevels(unsigned wdm,unsigned ndis,int optIn)
+{
+    HKEY key;
+    DWORD value;
+    BOOL ok=TRUE;
+    if (!wdm && !ndis && optIn<0) return TRUE;
+    if (!openLevels(&key,KEY_SET_VALUE)) return FALSE;
+    if (wdm) {
+        value=wdm;
+        ok=RegSetValueExA(key,levelNames[0],0,REG_DWORD,(BYTE *)&value,4)==ERROR_SUCCESS;
+    }
+    if (ok && ndis) {
+        value=ndis;
+        ok=RegSetValueExA(key,levelNames[1],0,REG_DWORD,(BYTE *)&value,4)==ERROR_SUCCESS;
+    }
+    if (ok && optIn>=0) {
+        value=optIn;
+        ok=RegSetValueExA(key,"WdmApproximate",0,REG_DWORD,(BYTE *)&value,4)==ERROR_SUCCESS;
+    }
+    RegCloseKey(key);
+    return ok;
+}
+#endif
+
 BOOL WkSaveLevels(unsigned wdm, unsigned ndis)
 {
     HKEY key;

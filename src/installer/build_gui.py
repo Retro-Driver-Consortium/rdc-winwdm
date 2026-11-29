@@ -5,6 +5,7 @@ Makefile's rt target first, and nothing of Open Watcom's library: -zl, -s,
 "option nodefaultlibs", the start-up from rt/ and rt/'s library; a link
 map is written beside each object for installer/check_rt.py."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,9 @@ if in_tools and str(watcom)==in_tools:
     # the tree found in tools/: the compilers it holds, and WATCOM for them, as an installed tree would give
     os.environ["WATCOM"]=str(watcom)
     os.environ["PATH"]=os.pathsep.join([str(watcom/("binnt64" if os.name=="nt" else "binl64")),os.environ.get("PATH","")])
+version_file=root/"installer"/"kit_version.nsh"
+version=re.search(r'^!define KIT_VERSION "([0-9.]+)"$',version_file.read_text(encoding="ascii"),re.M)
+if not version: sys.exit("build_gui: invalid kit version in "+str(version_file))
 out=root/"build"
 if "--out" in sys.argv: out=Path(sys.argv[sys.argv.index("--out")+1]).resolve()
 def run(*args, cwd=root, env=None):
@@ -76,6 +80,8 @@ for platform, target, cc in platforms:
         define={"INFO":"WK_INFO","UNINST":"WK_REMOVE"}.get(role,"WK_SETUP")
         defines=["-d"+define] + (["-dWK_NDIS"] if ndis and not win16 else []) + \
             (["-dWK_WPA"] if wpa and not win16 else [])
+        if role=="SETUP" and not win16: defines.append('-dWK_KIT_VERSION='+version[1])
+        if role=="NTSVC": defines.append("-dWK_SERVICE_TOOL")
         if qa_info: defines.append("-dWK_INFO_QA")
         if install_trace: defines.append("-dWK_INSTALL_TRACE")
         objects=[]

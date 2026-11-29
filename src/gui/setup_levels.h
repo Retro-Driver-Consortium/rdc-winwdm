@@ -46,7 +46,7 @@ static __inline const WK_SETUP_POLICY *WkSetupNtPolicy(unsigned long version,
 
 typedef struct {
     unsigned wdm, ndis;
-    int silent, approximate, network;
+    int silent, approximate, network, wireless, removeNetwork, removeWireless;
 } WK_SETUP_CHOICES;
 
 static __inline int WkSetupAllowed(char state, int optIn)
@@ -89,6 +89,7 @@ static __inline int WkSetupParse(const char *cmd, WK_SETUP_CHOICES *choices, int
     int valid = 1;
     choices->wdm = choices->ndis = 0;
     choices->silent = choices->approximate = choices->network = 0;
+    choices->wireless = choices->removeNetwork = choices->removeWireless = 0;
     wdm[0] = ndis[0] = 0;
     /* Even on error, find a trailing /S before the caller reports it. */
     while (*cmd) {
@@ -104,6 +105,9 @@ static __inline int WkSetupParse(const char *cmd, WK_SETUP_CHOICES *choices, int
         if (WkSetupToken(arg, "/S") && n == 2) choices->silent = 1;
         else if (WkSetupToken(arg, "/WDM120") && n == 7) choices->approximate = 1;
         else if (WkSetupToken(arg, "/NDIS") && n == 5 && haveNdis) choices->network = 1;
+        else if (WkSetupToken(arg, "/WPA") && n == 4 && haveNdis) choices->wireless = 1;
+        else if (WkSetupToken(arg, "/REMOVE-NDIS") && n == 12 && haveNdis) choices->removeNetwork = 1;
+        else if (WkSetupToken(arg, "/REMOVE-WPA") && n == 11 && haveNdis) choices->removeWireless = 1;
         else if (WkSetupToken(arg, "/WDM=") && n > 5 && !wdm[0]) {
             for (i = 5; i <= n; ++i) wdm[i - 5] = arg[i];
         } else if (WkSetupToken(arg, "/NDISLEVEL=") && n > 11 && !ndis[0]) {
@@ -118,8 +122,19 @@ static __inline int WkSetupParse(const char *cmd, WK_SETUP_CHOICES *choices, int
     }
     if (ndis[0]) {
         choices->ndis = WkSetupLevel(ndis, setupNdis, WK_NDIS_CHOICES, policy->ndisStates, 0);
-        if (!choices->ndis || !choices->network) return 0;
+        if (!choices->ndis) return 0;
     }
-    return 1;
+    return !(choices->removeNetwork && (choices->network || choices->wireless || choices->ndis)) &&
+           !(choices->removeWireless && choices->wireless);
+}
+
+static __inline int WkSetupComponents(WK_SETUP_CHOICES *choices, int maintenance,
+                                      int installedNdis, int installedWpa, int haveWpa)
+{
+    if ((!maintenance && (choices->removeNetwork || choices->removeWireless)) ||
+        (!haveWpa && (choices->wireless || choices->removeWireless))) return 0;
+    if (installedNdis && !choices->removeNetwork) choices->network = 1;
+    if (installedWpa && !choices->removeWireless && choices->network) choices->wireless = 1;
+    return (!choices->wireless && !choices->ndis) || choices->network;
 }
 #endif

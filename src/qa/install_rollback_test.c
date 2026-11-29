@@ -42,6 +42,28 @@ BOOL WkClearPendingLevels(void)
     return TRUE;
 }
 #endif
+#ifdef WK_INSTALL_MAINT_TEST
+#define WK_SETUP
+#define WK_KIT_VERSION 1.1
+static BOOL adapterInstalled;
+static int levelChanges;
+
+BOOL WkChangeLevels(unsigned wdm,unsigned ndis,int optIn)
+{
+    if (wdm || ndis || optIn>=0) {
+        ++levelChanges;
+        if (wdm) savedWdm=wdm;
+        if (ndis) savedNdis=ndis;
+    }
+    return TRUE;
+}
+
+BOOL WkWirelessGroup(HWND w,const char *dir,BOOL install)
+{
+    (void)w; (void)dir; (void)install;
+    return TRUE;
+}
+#endif
 #include "../gui/install.c"
 
 /* The one C library function this harness prints with; stdio.h is left out
@@ -240,6 +262,10 @@ static void reset(void)
     failGroup=FALSE; failService=FALSE;
 #ifdef WK_INSTALL_TRACE
     recoveredGroup=FALSE;
+#endif
+#ifdef WK_INSTALL_MAINT_TEST
+    adapterInstalled=FALSE;
+    levelChanges=0;
 #endif
 #ifdef _WIN32
     osVersion=0x3303UL;
@@ -602,6 +628,12 @@ LONG RegOpenKeyExA(HKEY root,const char *key,DWORD reserved,DWORD access,HKEY *o
     const char *base = regBase(root);
     (void)reserved; (void)access;
     if (base[0]) wsprintf(full,"%s\\%s",base,key); else logPath(full,key);
+#ifdef WK_INSTALL_MAINT_TEST
+    if (adapterInstalled && samePath(full,"System\\CurrentControlSet\\Services\\WKNDIS3")) {
+        *out=(HKEY)4;
+        return ERROR_SUCCESS;
+    }
+#endif
     if (!regPresent) return ERROR_FILE_NOT_FOUND;
     if (samePath(full,"SOFTWARE\\WINWDM\\Supplicant")) { *out=(HKEY)1; return ERROR_SUCCESS; }
     if (samePath(full,"SOFTWARE\\WINWDM\\Supplicant\\configs")) { *out=(HKEY)2; return ERROR_SUCCESS; }
@@ -1321,8 +1353,49 @@ static void caseArpRemovalRetry(void)
 }
 #endif
 
+#ifdef WK_INSTALL_MAINT_TEST
+static void maintenanceCases(void)
+{
+    BOOL ndis,wpa;
+    reset();
+    check(WkInstall(0,0,FALSE,FALSE,FALSE,0x105,0,FALSE),"install the base kit with a WDM ceiling");
+    check(WkInstalledComponents(&ndis,&wpa) && !ndis && !wpa,"read the version and the base selection");
+
+    logPath(failWriteName,NDISDIR "\\WKNDIS31.SYS");
+    check(!WkInstall(0,0,TRUE,TRUE,-1,0,0,FALSE),"a failing add is reported");
+    check(kitFilesExist() && !findDir(NDISDIR) && !findFile(HOSTFILE),"rollback keeps the base kit");
+    failWriteName[0]=0;
+
+    check(WkInstall(0,0,TRUE,TRUE,-1,0,0x500,FALSE),"add NDIS and WPA together");
+    check(WkInstalledComponents(&ndis,&wpa) && ndis && wpa,"read the added components");
+    check(savedWdm==0x105 && savedNdis==0x500 && levelChanges==1,"write only the changed ceiling");
+
+    adapterInstalled=TRUE;
+    check(!WkInstall(0,0,FALSE,FALSE,-1,0,0,FALSE),"refuse while a translator is registered");
+    check(findFile(HOSTFILE) && regPresent && execCalls==1,"refusal keeps both components and saved networks");
+    adapterInstalled=FALSE;
+
+    logPath(failRemoveName,NDISDIR "\\WKNDIS31.SYS");
+    check(!WkInstall(0,0,FALSE,FALSE,-1,0,0,FALSE),"report a locked translator");
+    check(WkInstalledComponents(&ndis,&wpa) && ndis && !wpa,"ownership survives a partial removal");
+    failRemoveName[0]=0;
+    check(WkInstall(0,0,FALSE,FALSE,-1,0,0,FALSE),"retry component removal");
+    check(kitFilesExist() && !findDir(NDISDIR),"remove the components and keep the base kit");
+    check(savedWdm==0x105 && savedNdis==0x500 && levelChanges==1 && driverCalls==1,
+          "removal preserves levels and the base driver registration");
+
+    seedFile(KITDIR "\\KIT.VER");
+    check(!WkInstalledComponents(&ndis,&wpa) && !runInstall(TRUE,FALSE),
+          "different versions cannot enter maintenance");
+}
+#endif
+
 int main(void)
 {
+#ifdef WK_INSTALL_MAINT_TEST
+    runCase("same-version component maintenance",maintenanceCases);
+    return failures ? 1 : 0;
+#endif
     optionCases();
 #ifdef _WIN32
     levelCases();

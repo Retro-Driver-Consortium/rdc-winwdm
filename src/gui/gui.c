@@ -26,7 +26,14 @@
 #define BOX_NDIS_LEVEL 140
 static HWND wdmRadio[WK_WDM_CHOICES], ndisRadio[WK_NDIS_CHOICES];
 static WK_SETUP_CHOICES levels;
+static BOOL maintenance, currentApproximate;
+static unsigned currentWdm, currentNdis;
 static const WK_SETUP_POLICY *levelPolicy;
+#ifdef WK_WPA
+#define SETUP_WPA 1
+#else
+#define SETUP_WPA 0
+#endif
 
 static const WK_SETUP_POLICY *detectLevelPolicy(void)
 {
@@ -120,7 +127,10 @@ static int placeLevels(HWND *buttons,const WK_SETUP_LEVEL *options,unsigned coun
     for (i=0;i<count;++i) {
         if (visible) {
             MoveWindow(buttons[i],left,top,width,bodyHeight+3,TRUE);
-            wsprintf(label,"%s%s",options[i].label,options[i].value==fallback ? " (default)" :
+            /* Draft wording for the installed level. */
+            wsprintf(label,"%s%s",options[i].label,
+                     maintenance && options[i].value==(options==setupNdis ? currentNdis : currentWdm) ?
+                     " (current)" : options[i].value==fallback ? " (default)" :
                      states[i]=='A' ? " - approximate" : "");
             SetWindowText(buttons[i],label);
             EnableWindow(buttons[i],WkSetupAllowed(states[i],optIn) &&
@@ -138,9 +148,13 @@ static BOOL installChoices(HWND w)
     unsigned i;
     unsigned wdm=levels.wdm ? levels.wdm : levelPolicy->wdmDefault;
     unsigned ndis=ndisChoice() ? (levels.ndis ? levels.ndis : levelPolicy->ndisDefault) : 0;
+    BOOL optIn=approximateChoice();
     for (i=0;i<WK_TARGET_COUNT;++i)
         if (WkTargets[i].version==wdm)
-            return WkInstall(w,i,ndisChoice(),wpaChoice(),approximateChoice(),wdm,ndis,levels.silent);
+            return WkInstall(w,i,ndisChoice(),wpaChoice(),
+                             maintenance && optIn==currentApproximate ? -1 : optIn,
+                             maintenance && wdm==currentWdm ? 0 : wdm,
+                             maintenance && ndis==currentNdis ? 0 : ndis,levels.silent);
     return FALSE;
 }
 #endif
@@ -303,6 +317,7 @@ static void layout(HWND window,HDC dc,BOOL draw)
 #ifdef WK_WPA
     if (wpaBox && page==PAGE_NDIS && !completed) {
         if (!draw) {
+            EnableWindow(wpaBox,ndisChoice());
             MoveWindow(wpaBox,left,top,right-left,bodyHeight+8,TRUE);
             ShowWindow(wpaBox,SW_SHOW);
         }
@@ -411,6 +426,7 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
                                 WS_CHILD|WS_TABSTOP|BS_AUTOCHECKBOX,
                                 98,89,210,17,w,(HMENU)BOX_WPA,app,NULL);
             if (!wpaBox) return -1;
+            SendMessage(wpaBox,BM_SETCHECK,levels.wireless,0);
 #endif
 #endif
         }
@@ -464,8 +480,9 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
         case BOX_NDIS:
             /* The supplicant is offered only with NDIS: an unticked NDIS
              * unticked the WPA box too. */
-            if (SendMessage(ndisBox,BM_GETCHECK,0,0)!=BST_CHECKED)
+            if (!ndisChoice())
                 SendMessage(wpaBox,BM_SETCHECK,BST_UNCHECKED,0);
+            EnableWindow(wpaBox,ndisChoice());
             return 0;
 #endif
 #ifdef WK_INFO
@@ -607,21 +624,58 @@ extern void WkCleanLauncher(HINSTANCE);
 int PASCAL WinMain(HINSTANCE h,HINSTANCE prev,LPSTR cmd,int show)
 {
     int result;
+#if defined(_WIN32) && !defined(WK_INFO)
+    HANDLE kitLock;
+#endif
 #ifdef WK_REMOVE
     result=WkRemoveLauncher(h,cmd);
     if (result>=0) return result;
 #elif defined(WK_INFO) && defined(_WIN32)
     if (cmd && *cmd) return (int)WkVendorCommand(cmd);
 #elif defined(_WIN32) && !defined(WK_INFO)
+    BOOL installedNdis, installedWpa;
     levelPolicy=detectLevelPolicy();
-    if (cmd && !WkSetupParse(cmd,&levels,SETUP_NDIS,levelPolicy)) {
+    if (!WkSetupParse(cmd ? cmd : "",&levels,SETUP_NDIS,levelPolicy)) {
         if (!levels.silent) MessageBox(NULL,"Invalid or unavailable reported level or Setup switch.",KIT_TITLE,MB_OK|MB_ICONEXCLAMATION);
         return 2;
     }
-#else
+#endif
+#if defined(_WIN32) && !defined(WK_INFO)
+    SetLastError(0);
+    kitLock=CreateMutexA(NULL,FALSE,"WINWDM-Kit-Setup");
+    if (!kitLock || GetLastError()==ERROR_ALREADY_EXISTS) {
+        if (kitLock) CloseHandle(kitLock);
+        /* Draft wording. */
+#if !defined(WK_REMOVE)
+        if (!levels.silent)
+#endif
+            MessageBox(NULL,"Another WINWDM Setup or Uninstall is running, or Setup could not lock the kit.",
+                       KIT_TITLE,MB_OK|MB_ICONEXCLAMATION);
+        return 2;
+    }
+#endif
+#if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
+    maintenance=WkInstalledComponents(&installedNdis,&installedWpa);
+    if ((maintenance && !WkReadLevels(&currentWdm,&currentNdis,&currentApproximate)) ||
+        !WkSetupComponents(&levels,maintenance,installedNdis,installedWpa,SETUP_WPA)) {
+        if (!levels.silent) MessageBox(NULL,"Invalid or unavailable reported level or Setup switch.",KIT_TITLE,MB_OK|MB_ICONEXCLAMATION);
+        CloseHandle(kitLock);
+        return 2;
+    }
+    if (maintenance) {
+        if (!currentWdm) currentWdm=levelPolicy->wdmDefault;
+        if (!currentNdis) currentNdis=levelPolicy->ndisDefault;
+        if (!levels.wdm) levels.wdm=currentWdm;
+        if (!levels.ndis) levels.ndis=currentNdis;
+        if (currentApproximate) levels.approximate=TRUE;
+    }
+#elif !defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
     (void)cmd;
 #endif
     result=run(h,prev,show);
+#if defined(_WIN32) && !defined(WK_INFO)
+    CloseHandle(kitLock);
+#endif
 #ifdef WK_REMOVE
     WkCleanLauncher(h);
 #endif

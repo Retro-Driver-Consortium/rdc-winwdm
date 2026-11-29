@@ -13,6 +13,7 @@ advapi32.dll!OpenServiceA
 advapi32.dll!QueryServiceStatus
 advapi32.dll!RegCloseKey
 advapi32.dll!RegDeleteKeyA
+advapi32.dll!RegOpenKeyExA
 advapi32.dll!StartServiceA
 gdi32.dll!CreateFontA
 gdi32.dll!CreateSolidBrush
@@ -26,6 +27,7 @@ gdi32.dll!SetTextColor
 kernel32.dll!CloseHandle
 kernel32.dll!CreateDirectoryA
 kernel32.dll!CreateFileA
+kernel32.dll!CreateMutexA
 kernel32.dll!CreateProcessA
 kernel32.dll!DeleteFileA
 kernel32.dll!DeviceIoControl
@@ -51,6 +53,7 @@ kernel32.dll!ReadFile
 kernel32.dll!RemoveDirectoryA
 kernel32.dll!SetCurrentDirectoryA
 kernel32.dll!SetFilePointer
+kernel32.dll!SetLastError
 kernel32.dll!Sleep
 kernel32.dll!WriteFile
 kernel32.dll!lstrcmpiA
