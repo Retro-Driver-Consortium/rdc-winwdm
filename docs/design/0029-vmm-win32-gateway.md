@@ -4,7 +4,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 **Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its branch's commit `20b74db` left it, its open points (section 8) kept open and its guest readings (section 5) release-blocking. A later change is agreed once an independent review agrees it. Of its ten questions, 181 to 190 of `docs/roadmap.md`, four were answered by the maintainers (181, 182, 187 and 188, each (a)); the other six are taken by the recommended option under the maintainers' standing instruction and recorded as delegated (section 9), not as the maintainers' picks. Question 181's option holds only once the guest readings of section 5 have shown what it rests on (section 8), as the maintainers' answer keeps it. Whether release images keep `WK_IOCTL_LOAD` was answered by the maintainers too: test builds only (section 8). It builds design record 0004's section 3.12 (slice 10 of that record's section 6), which question 41 left proposed until the gateway was built.
 
-Roadmap question 574 moves the gateway to a later release. The section 5 readings remain owed to qualify the gateway.
+Roadmap question 574 moves the gateway and its release gate to release 2. The section 5 readings remain owed to qualify the gateway for that release.
 
 **Agreed amendment:** [record 0053](0053-gateway-stream-pins.md) defines video level 2 with its own probe, controls and limits for the STREAM.SYS and AVStream Win32 clients. Its level 1 compatibility, private KernelMode KS exceptions and enablement conditions are specified there.
 
