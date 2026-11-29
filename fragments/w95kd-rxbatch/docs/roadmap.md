@@ -1,0 +1,2 @@
+<!-- question 573 -->
+573. **Receive delivery through an NDIS interrupt** (task 6.3-R, design record 0061). If the receive batch readings still lose replies or record failed VIP heap allocations, the accepted Windows 95 limitation for release 1 stands. Should a separate design use a VPICD-asserted virtual IRQ and the NDIS deferred interrupt handler for delivery? Windows 95 IRQ allocation is a risk to resolve in that record.
