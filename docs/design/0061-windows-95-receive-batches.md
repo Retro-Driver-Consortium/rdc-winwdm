@@ -2,7 +2,8 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Status: proposed.
+Status: agreed under the maintainers' decision on proposed design records
+(roadmap question 11) and the independent review's agreement.
 
 **Roadmap** - Task 6.3-R, the Windows 95 translator reading. The
 [maintainers' decision](../roadmap.md#decided) accepts the normal-build
