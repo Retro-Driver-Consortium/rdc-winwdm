@@ -35,10 +35,10 @@ import wdm_level_surface  # noqa: E402  (vmm_names: WINWDM.386's tables)
 SRC = Path(__file__).resolve().parents[1]
 ALLOW = SRC.parent / "scripts" / "imports" / "win95-portcls.sys.allow"
 STREAM_ALLOW = SRC.parent / "scripts" / "imports" / "stream.sys.allow"
-# STREAM.SYS (design record 0033, section 4): the eight names and the mark.
+# STREAM.SYS (design record 0033, section 4): the STREAMAPI entries and the mark.
 STREAM = ("StreamClassRegisterAdapter", "StreamClassDeviceNotification", "StreamClassStreamNotification",
           "StreamClassCompleteRequestAndMarkQueueReady", "StreamClassScheduleTimer", "StreamClassCallAtNewPriority",
-          "StreamClassDebugPrint", "StreamClassDebugAssert", "WinWdmStreamClass", "DllInitialize")
+          "StreamClassDebugPrint", "StreamClassDebugAssert", "StreamClassGetDmaBuffer", "StreamClassGetPhysicalAddress", "WinWdmStreamClass", "DllInitialize")
 
 # rdc-usb-windows src/wdm/usbd/rdcu_usbd.def (e774189a): the undecorated names.
 RDCUUSBD = ("USBD_CalculateUsbBandwidth", "USBD_CreateConfigurationRequest", "USBD_CreateConfigurationRequestEx",

@@ -389,7 +389,8 @@ class Build:
         self.cc('STREAM/stream_layout', 'kernel/stream_layout.c', flags)
         self.check_compiled()
         w2k = lambda *n: [os.path.join(self.w2k, 'libfre', 'i386', x) for x in n]
-        self.link_exports('STREAM.SYS', objs + [memory], w2k('ntoskrnl.lib', 'hal.lib'),
+        dma = self.import_lib('stream_dma', 'ntoskrnl.exe', ['WkDmaGetLegacyAdapter@4'], undecorate=True)
+        self.link_exports('STREAM.SYS', objs + [memory], w2k('ntoskrnl.lib', 'hal.lib') + [dma],
                           self.exports_def('kernel/stream.def', 'stream-msvc.def'))
 
     # The driver host's PortCls (HOST_SOURCES' pc* files) as the Windows 95

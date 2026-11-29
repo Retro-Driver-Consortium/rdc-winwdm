@@ -207,7 +207,7 @@ PDMA_ADAPTER WhGetDmaAdapter(PDEVICE_OBJECT device, PDEVICE_DESCRIPTION descript
         d.InterfaceType = pdo->Interface;
         d.BusNumber = pdo->Legacy ? 0 : pdo->Bus;
     } else if (d.InterfaceType == InterfaceTypeUndefined) d.InterfaceType = PCIBus;
-    if (d.Master) d.Dma32BitAddresses = TRUE;
+    if (d.Master && d.Dma64BitAddresses) d.Dma32BitAddresses = TRUE;
     if (!d.MaximumLength) d.MaximumLength = 0x10000;
     dma = WhAlloc(NonPagedPool, sizeof(*dma));
     if (!dma) return NULL;
@@ -226,6 +226,11 @@ PDMA_ADAPTER WhGetDmaAdapter(PDEVICE_OBJECT device, PDEVICE_DESCRIPTION descript
     if (mapRegisters) *mapRegisters = registers;
     WhLog("host: DMA adapter master=%u sg=%u max=%x map registers=%u\n", d.Master, d.ScatterGather, d.MaximumLength, registers);
     return &dma->Public;
+}
+
+PVOID NTAPI WhDmaGetLegacyAdapter(PDMA_ADAPTER adapter)
+{
+    return ((WH_DMA *)adapter)->Hal;
 }
 
 PDMA_ADAPTER NTAPI WhIoGetDmaAdapter(PDEVICE_OBJECT pdo, PDEVICE_DESCRIPTION description, PULONG mapRegisters)

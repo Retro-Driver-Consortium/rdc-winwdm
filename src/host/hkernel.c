@@ -792,6 +792,7 @@ const WH_EXPORT WhKernelFallback[] = {
     E("IoFreeWorkItem", ioFreeWorkItem),
     E("IoQueueWorkItem", ioQueueWorkItem),
     E("IoGetDmaAdapter", WhIoGetDmaAdapter),
+    E("WkDmaGetLegacyAdapter", WhDmaGetLegacyAdapter),
     E("IoGetDeviceProperty", WhIoGetDeviceProperty),
     E("IoRegisterDeviceInterface", WhIoRegisterDeviceInterface),
     E("IoSetDeviceInterfaceState", WhIoSetDeviceInterfaceState),

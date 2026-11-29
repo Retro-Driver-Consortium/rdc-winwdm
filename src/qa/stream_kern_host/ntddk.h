@@ -27,6 +27,7 @@
 #define OUT
 #define OPTIONAL
 #define WKS_STREAMAPI
+#define PAGE_SHIFT 12
 #define PAGE_SIZE 4096UL
 
 typedef void VOID;
@@ -49,9 +50,10 @@ typedef CCHAR KPROCESSOR_MODE;
 typedef ULONG ACCESS_MASK;
 
 typedef union _LARGE_INTEGER {
+    struct { ULONG LowPart; LONG HighPart; };
     struct { ULONG LowPart; LONG HighPart; } u;
     LONGLONG QuadPart;
-} LARGE_INTEGER, *PLARGE_INTEGER, PHYSICAL_ADDRESS;
+} LARGE_INTEGER, *PLARGE_INTEGER, PHYSICAL_ADDRESS, *PPHYSICAL_ADDRESS;
 
 ULONG KeQueryTimeIncrement(void);
 VOID KeQuerySystemTime(PLARGE_INTEGER time);
@@ -72,6 +74,7 @@ typedef const UNICODE_STRING *PCUNICODE_STRING;
 #define KernelMode 0
 #define UserMode 1
 
+#define STATUS_CONFLICTING_ADDRESSES ((NTSTATUS)0xC0000018UL)
 #define MAXULONG UINT32_MAX
 #define STATUS_NAME_TOO_LONG ((NTSTATUS)0xC0000106L)
 #define STATUS_OBJECT_NAME_INVALID ((NTSTATUS)0xC0000033L)
@@ -117,6 +120,18 @@ typedef enum { IoReadAccess, IoWriteAccess, IoModifyAccess } LOCK_OPERATION;
 typedef enum { DelayedWorkQueue, CriticalWorkQueue, HyperCriticalWorkQueue, MaximumWorkQueue } WORK_QUEUE_TYPE;
 typedef enum { Internal = 0, Isa = 1, PCIBus = 5 } INTERFACE_TYPE;
 typedef enum { LevelSensitive, Latched } KINTERRUPT_MODE;
+
+struct _KSPIN_LOCK;
+typedef struct _KINTERRUPT *PKINTERRUPT;
+typedef BOOLEAN (*PKSERVICE_ROUTINE)(PKINTERRUPT, PVOID);
+typedef BOOLEAN (*PKSYNCHRONIZE_ROUTINE)(PVOID);
+NTSTATUS IoConnectInterrupt(PKINTERRUPT *, PKSERVICE_ROUTINE, PVOID, struct _KSPIN_LOCK *, ULONG,
+                            KIRQL, KIRQL, KINTERRUPT_MODE, BOOLEAN, ULONG, BOOLEAN);
+BOOLEAN KeSynchronizeExecution(PKINTERRUPT, PKSYNCHRONIZE_ROUTINE, PVOID);
+VOID IoDisconnectInterrupt(PKINTERRUPT);
+PVOID MmAllocateContiguousMemory(SIZE_T, PHYSICAL_ADDRESS);
+VOID MmFreeContiguousMemory(PVOID);
+PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID);
 
 /* ---------------------------------------------------------- lists */
 
@@ -307,6 +322,41 @@ typedef struct _CM_FULL_RESOURCE_DESCRIPTOR {
     CM_PARTIAL_RESOURCE_LIST PartialResourceList;
 } CM_FULL_RESOURCE_DESCRIPTOR;
 typedef struct _CM_RESOURCE_LIST { ULONG Count; CM_FULL_RESOURCE_DESCRIPTOR List[1]; } CM_RESOURCE_LIST, *PCM_RESOURCE_LIST;
+
+#define CmResourceShareShared 3
+#define DEVICE_DESCRIPTION_VERSION 0
+#define MmGetMdlVirtualAddress(mdl) ((PVOID)((PUCHAR)(mdl)->StartVa + (mdl)->ByteOffset))
+
+typedef struct _DEVICE_DESCRIPTION {
+    ULONG Version;
+    BOOLEAN Master, ScatterGather, Dma32BitAddresses;
+    INTERFACE_TYPE InterfaceType;
+    ULONG BusNumber, DmaChannel, MaximumLength;
+} DEVICE_DESCRIPTION;
+
+typedef struct _SCATTER_GATHER_ELEMENT {
+    PHYSICAL_ADDRESS Address;
+    ULONG Length;
+    ULONG_PTR Reserved;
+} SCATTER_GATHER_ELEMENT;
+typedef struct _SCATTER_GATHER_LIST {
+    ULONG NumberOfElements;
+    SCATTER_GATHER_ELEMENT Elements[1];
+} SCATTER_GATHER_LIST, *PSCATTER_GATHER_LIST;
+
+struct _DMA_ADAPTER;
+typedef struct _DMA_ADAPTER *PDMA_ADAPTER;
+typedef VOID (*PDRIVER_LIST_CONTROL)(struct _DEVICE_OBJECT *, struct _IRP *, PSCATTER_GATHER_LIST, PVOID);
+typedef struct _DMA_OPERATIONS {
+    VOID (*PutDmaAdapter)(PDMA_ADAPTER);
+    PVOID (*AllocateCommonBuffer)(PDMA_ADAPTER, ULONG, PPHYSICAL_ADDRESS, BOOLEAN);
+    VOID (*FreeCommonBuffer)(PDMA_ADAPTER, ULONG, PHYSICAL_ADDRESS, PVOID, BOOLEAN);
+    NTSTATUS (*GetScatterGatherList)(PDMA_ADAPTER, struct _DEVICE_OBJECT *, PMDL, PVOID, ULONG,
+                                    PDRIVER_LIST_CONTROL, PVOID, BOOLEAN);
+    VOID (*PutScatterGatherList)(PDMA_ADAPTER, PSCATTER_GATHER_LIST, BOOLEAN);
+} DMA_OPERATIONS;
+typedef struct _DMA_ADAPTER { const DMA_OPERATIONS *DmaOperations; } DMA_ADAPTER;
+PDMA_ADAPTER IoGetDmaAdapter(struct _DEVICE_OBJECT *, DEVICE_DESCRIPTION *, PULONG);
 
 typedef ULONG FILE_INFORMATION_CLASS;
 typedef ULONG POWER_ACTION;

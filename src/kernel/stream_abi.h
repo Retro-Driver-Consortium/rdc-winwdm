@@ -57,6 +57,15 @@ typedef union WKS_COMMAND_DATA {
     ULONG Value;
 } WKS_COMMAND_DATA;
 
+typedef struct WKS_SCATTER_GATHER {
+    LONGLONG PhysicalAddress;
+    ULONG Length;
+} WKS_SCATTER_GATHER;
+
+#define WKS_DMA_REQUEST_EXTENSION 0
+#define WKS_DMA_COMMON_BUFFER     1
+#define WKS_DMA_SRB_DATA          2
+
 typedef struct WKS_SRB {
     ULONG SizeOfThisPacket;
     ULONG Command;                  /* SRB_COMMAND, an enumeration: 4 bytes */
@@ -73,7 +82,7 @@ typedef struct WKS_SRB {
     ULONG Flags;
     PVOID HwInstanceExtension;
     ULONG NumberOfBytesToTransfer;  /* also ActualBytesTransferred: one union */
-    PVOID ScatterGatherBuffer;
+    WKS_SCATTER_GATHER *ScatterGatherBuffer;
     ULONG NumberOfPhysicalPages;
     ULONG NumberOfScatterGatherElements;
     ULONG Reserved[1];

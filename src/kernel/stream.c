@@ -17,6 +17,10 @@
 #include <ks.h>
 #include "stream_core.h"
 
+/* The DDK's stream configuration carries a legacy PADAPTER_OBJECT.
+ * WINWDM's WDM adapter owns that handle for the lifetime of the device. */
+NTKERNELAPI PVOID NTAPI WkDmaGetLegacyAdapter(PDMA_ADAPTER adapter);
+
 /* KS's own handlers, compiled in from KS.SYS's sources (record 0033, section 3.1). */
 NTSTATUS NTAPI KsPinPropertyHandler(PIRP irp, PKSPROPERTY property, PVOID output, ULONG count, const KSPIN_DESCRIPTOR *pins);
 NTSTATUS NTAPI KsTopologyPropertyHandler(PIRP irp, PKSPROPERTY property, PVOID output, const KSTOPOLOGY *topology);
@@ -46,6 +50,22 @@ typedef struct STRM_DRIVER {
     WKS_INIT_DATA Init;
 } STRM_DRIVER;
 
+enum {
+    IRQ_DEVICE_READY, IRQ_DATA_READY, IRQ_CONTROL_READY, IRQ_PRIORITY,
+    IRQ_TIMER, IRQ_SLOT_COUNT, IRQ_DEVICE_DONE, IRQ_STREAM_DONE, IRQ_DONE_READY
+};
+
+typedef struct STRM_IRQ_ACTION {
+    LIST_ENTRY Link;
+    WKS_CB *Holder;
+    WKS_SRB *Srb;
+    WKS_STREAM *Stream;
+    WKS_CONTEXT_ROUTINE Routine;
+    PVOID Context;
+    ULONG Value;
+    UCHAR Kind;
+} STRM_IRQ_ACTION;
+
 /* The platform objects of a timer and priority holder. */
 typedef struct STRM_PLATCB {
     KTIMER Timer;
@@ -54,6 +74,7 @@ typedef struct STRM_PLATCB {
     PIO_WORKITEM Work;
     volatile ULONG ArmedGeneration;
     WKS_CB *Cb;
+    STRM_IRQ_ACTION Actions[IRQ_SLOT_COUNT];
     struct STRM_DEV *Dev;
 } STRM_PLATCB;
 
@@ -82,11 +103,25 @@ typedef struct STRM_DEV {
     WKS_DEVICE Core;
     LONG Refs;
     KSPIN_LOCK Lock;                    /* the core's */
+    KSPIN_LOCK ExtensionLock;           /* IRQ object publication and live SRB extensions */
     KSPIN_LOCK StateLock;               /* the pin list and counts */
     PDEVICE_OBJECT Fdo, Pdo, Lower;
     STRM_FDOEXT *FdoExt;
     STRM_DRIVER *Driver;
     BOOLEAN Started;
+    PKINTERRUPT Interrupt;
+    BOOLEAN InterruptEnabled, EnableOnCallback;
+    BOOLEAN CommonContiguous;
+    volatile LONG DmaActive;
+    PVOID volatile IrqOwner;
+    KDPC IrqDpc;
+    LIST_ENTRY IrqActions;
+    LIST_ENTRY Extensions;
+    volatile LONG IrqWork;
+    PDMA_ADAPTER Adapter;
+    PVOID CommonDma;
+    PHYSICAL_ADDRESS CommonLogical;
+    ULONG DmaLimit, DmaAlignment;
     WKS_STREAM_DESCRIPTOR *Desc;
     ULONG PinCount;
     KSPIN_DESCRIPTOR *Pins;
@@ -159,10 +194,16 @@ typedef struct STRM_DATA {
     PVOID Mapped;                       /* what MmMapLockedPages returned */
     PVOID KernelVa;                     /* the MDL's MappedSystemVa as the kernel set it */
     ULONG Length;
+    PSCATTER_GATHER_LIST Mapping;
+    PVOID Bounce;
+    PHYSICAL_ADDRESS BounceLogical;
+    ULONG FirstElement, Elements;
 } STRM_DATA;
 
 typedef struct STRM_REQ {
     WKS_REQ Core;
+    STRM_IRQ_ACTION IrqDone;
+    LIST_ENTRY ExtensionLink;
     KEVENT Event;
     STRM_DEV *Dev;
     STRM_PIN *Pin;
@@ -173,10 +214,11 @@ typedef struct STRM_REQ {
     LONG IrpRefs;
     BOOLEAN CancelRoutineGone;
     LIST_ENTRY DeferLink;
-    BOOLEAN Async, Write, CallerMdlTaken;
+    BOOLEAN Async, Write, CallerMdlTaken, Dma;
     PMDL CallerMdl;
     PMDL HeaderMdl;
     PVOID CallerHeaders;                /* mapped (a program's) or as given (a kernel caller's) */
+    WKS_SCATTER_GATHER *Scatter;
     PKSSTREAM_HEADER Headers;           /* the class's copy */
     ULONG HeaderBytes, HeaderCount, HeaderSize;
     STRM_DATA Data[MAX_HEADERS];
@@ -220,6 +262,148 @@ static VOID devRelease(STRM_DEV *d)
     if (d->DevCb.Work) IoFreeWorkItem(d->DevCb.Work);
     release(d->Links);
     release(d);
+}
+
+/* The IRQ lock protects this inbox, whose entries live in the SRB or
+ * callback holder. The DPC consumes it under the separate queue lock so
+ * client completions and kernel timer/work APIs always run below DIRQL. */
+static BOOLEAN inIrqCallback(STRM_DEV *d)
+{
+    return d->Interrupt && KeGetCurrentIrql() > DISPATCH_LEVEL &&
+           d->IrqOwner == (PVOID)KeGetCurrentThread();
+}
+
+static VOID irqKick(STRM_DEV *d)
+{
+    if (IsListEmpty(&d->IrqActions)) return;
+    InterlockedIncrement((PLONG)&d->IrqWork);
+    if (!KeInsertQueueDpc(&d->IrqDpc, NULL, NULL))
+        InterlockedDecrement((PLONG)&d->IrqWork);
+}
+
+typedef struct STRM_IRQ_READ {
+    STRM_DEV *Dev;
+    STRM_IRQ_ACTION Action;
+} STRM_IRQ_READ;
+
+static BOOLEAN NTAPI readIrqAction(PVOID context)
+{
+    STRM_IRQ_READ *read = context;
+    STRM_IRQ_ACTION *action;
+    PLIST_ENTRY entry;
+    if (IsListEmpty(&read->Dev->IrqActions)) return FALSE;
+    entry = read->Dev->IrqActions.Flink;
+    RemoveEntryList(entry);
+    action = CONTAINING_RECORD(entry, STRM_IRQ_ACTION, Link);
+    read->Action = *action;
+    action->Link.Flink = NULL;
+    return TRUE;
+}
+
+static VOID WKS_STREAMAPI applyIrqActions(PVOID context)
+{
+    STRM_DEV *d = context;
+    STRM_IRQ_READ read;
+    STRM_IRQ_ACTION *a = &read.Action;
+    read.Dev = d;
+    while (KeSynchronizeExecution(d->Interrupt, readIrqAction, &read)) {
+        switch (a->Kind) {
+        case IRQ_DEVICE_READY: WksDeviceNotify(&d->Core, WKS_ReadyForNextDeviceRequest, NULL); break;
+        case IRQ_DATA_READY: WksStreamNotify(a->Stream, WKS_ReadyForNextStreamDataRequest, NULL); break;
+        case IRQ_CONTROL_READY: WksStreamNotify(a->Stream, WKS_ReadyForNextStreamControlRequest, NULL); break;
+        case IRQ_PRIORITY: WksCallAtPriority(a->Holder, a->Value, a->Routine, a->Context); break;
+        case IRQ_TIMER: WksScheduleTimer(a->Holder, a->Value, a->Routine, a->Context); break;
+        case IRQ_DEVICE_DONE: WksDeviceNotify(&d->Core, WKS_DeviceRequestComplete, a->Srb); break;
+        case IRQ_STREAM_DONE: WksStreamNotify(a->Stream, WKS_StreamRequestComplete, a->Srb); break;
+        case IRQ_DONE_READY: WksCompleteAndReady(a->Srb); break;
+        }
+    }
+}
+
+static VOID NTAPI interruptDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    STRM_DEV *d = context;
+    (void)dpc; (void)a1; (void)a2;
+    WksRunSerialized(&d->Core, applyIrqActions, d);
+    InterlockedDecrement((PLONG)&d->IrqWork);
+}
+
+static VOID irqAction(STRM_DEV *d, UCHAR kind, WKS_CB *cb, WKS_STREAM *stream, WKS_SRB *srb,
+                      ULONG value, WKS_CONTEXT_ROUTINE routine, PVOID context)
+{
+    STRM_IRQ_ACTION *a;
+    if (srb) {
+        WKS_REQ *r = WksReqFromSrb(srb);
+        if (!r || r->Device != &d->Core) return;
+        a = &((STRM_REQ *)r)->IrqDone;
+    } else {
+        STRM_PLATCB *p = cb->PlatDefer;
+        a = &p->Actions[kind];
+    }
+    if (a->Link.Flink) {
+        if (kind != IRQ_TIMER) return;
+        RemoveEntryList(&a->Link);
+    }
+    a->Kind = kind;
+    a->Holder = cb;
+    a->Srb = srb;
+    a->Stream = stream;
+    a->Routine = routine;
+    a->Context = context;
+    a->Value = value;
+    InsertTailList(&d->IrqActions, &a->Link);
+}
+
+static BOOLEAN NTAPI streamInterrupt(PKINTERRUPT interrupt, PVOID context)
+{
+    STRM_DEV *d = context;
+    BOOLEAN claimed;
+    (void)interrupt;
+    if (!d->Interrupt || !d->InterruptEnabled) return FALSE;
+    d->IrqOwner = KeGetCurrentThread();
+    claimed = d->Driver->Init.HwInterrupt(d->Ext);
+    d->IrqOwner = NULL;
+    irqKick(d);
+    return claimed;
+}
+
+typedef struct STRM_IRQ_CALL {
+    STRM_DEV *Dev;
+    WKS_CONTEXT_ROUTINE Routine;
+    PVOID Context;
+} STRM_IRQ_CALL;
+
+static BOOLEAN NTAPI irqInvoke(PVOID context)
+{
+    STRM_IRQ_CALL *call = context;
+    STRM_DEV *d = call->Dev;
+    if (d->EnableOnCallback) {
+        d->EnableOnCallback = FALSE;
+        d->InterruptEnabled = TRUE;
+    }
+    d->IrqOwner = KeGetCurrentThread();
+    call->Routine(call->Context);
+    d->IrqOwner = NULL;
+    return TRUE;
+}
+
+static VOID synchronizedCallback(WKS_DEVICE *core, WKS_CONTEXT_ROUTINE routine, PVOID context)
+{
+    STRM_DEV *d = core->PlatContext;
+    STRM_IRQ_CALL call;
+    call.Dev = d;
+    call.Routine = routine;
+    call.Context = context;
+    KeSynchronizeExecution(d->Interrupt, irqInvoke, &call);
+    applyIrqActions(d);
+}
+
+static BOOLEAN NTAPI setInterruptEnabled(PVOID context)
+{
+    STRM_IRQ_CALL *call = context;
+    call->Dev->EnableOnCallback = FALSE;
+    call->Dev->InterruptEnabled = call->Context != NULL;
+    return TRUE;
 }
 
 /* ------------------------------------------------------------- the platform */
@@ -407,9 +591,62 @@ static VOID leavePower(STRM_FDOEXT *x) { InterlockedDecrement(&x->PowerActive); 
 
 /* ------------------------------------------------------------- requests */
 
+typedef struct STRM_EXTENSION {
+    STRM_DEV *Dev;
+    STRM_REQ *Request;
+    PVOID Address;
+    ULONG Offset;
+    BOOLEAN Insert;
+} STRM_EXTENSION;
+
+static BOOLEAN NTAPI extensionAction(PVOID context)
+{
+    STRM_EXTENSION *op = context;
+    PLIST_ENTRY e;
+    if (op->Request) {
+        if (op->Insert) {
+            InsertTailList(&op->Dev->Extensions, &op->Request->ExtensionLink);
+        } else {
+            RemoveEntryList(&op->Request->ExtensionLink);
+        }
+        return TRUE;
+    }
+    for (e = op->Dev->Extensions.Flink; e != &op->Dev->Extensions; e = e->Flink) {
+        STRM_REQ *r = CONTAINING_RECORD(e, STRM_REQ, ExtensionLink);
+        ULONG_PTR offset = (ULONG_PTR)op->Address - (ULONG_PTR)r->Core.Srb.SRBExtension;
+        if (offset < op->Dev->Driver->Init.PerRequestExtensionSize) {
+            op->Offset = (ULONG)offset;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static BOOLEAN accessExtensions(STRM_EXTENSION *op)
+{
+    STRM_DEV *d = op->Dev;
+    BOOLEAN result;
+    KIRQL old;
+    if (inIrqCallback(d)) return extensionAction(op);
+    KeAcquireSpinLock(&d->ExtensionLock, &old);
+    result = d->Interrupt ? KeSynchronizeExecution(d->Interrupt, extensionAction, op) : extensionAction(op);
+    KeReleaseSpinLock(&d->ExtensionLock, old);
+    return result;
+}
+
+static VOID linkExtension(STRM_REQ *r, BOOLEAN insert)
+{
+    STRM_EXTENSION op;
+    op.Dev = r->Dev;
+    op.Request = r;
+    op.Insert = insert;
+    (void)accessExtensions(&op);
+}
+
 static VOID reqRelease(STRM_REQ *r)
 {
     if (InterlockedDecrement(&r->Refs)) return;
+    if (r->Core.Srb.SRBExtension) linkExtension(r, FALSE);
     devRelease(r->Dev);
     release(r);
 }
@@ -433,6 +670,7 @@ static STRM_REQ *newReq(STRM_DEV *d, STRM_PIN *pin, UCHAR queue, ULONG command, 
     r->Refs = 1;
     if (pin && pin->Filter) r->Core.Srb.HwInstanceExtension = pin->Filter->InstanceExt;
     devRef(d);
+    if (r->Core.Srb.SRBExtension) linkExtension(r, TRUE);
     return r;
 }
 
@@ -455,6 +693,38 @@ static NTSTATUS deviceSrb(STRM_DEV *d, ULONG command, PVOID data, STRM_PIN *pin,
     status = runSync(r);
     reqRelease(r);
     return status;
+}
+
+static BOOLEAN dmaFits(STRM_DEV *d, PHYSICAL_ADDRESS logical, ULONG length)
+{
+    return length && !logical.HighPart && logical.LowPart <= d->DmaLimit &&
+           length - 1 <= d->DmaLimit - logical.LowPart;
+}
+
+static BOOLEAN dmaAligned(STRM_DEV *d, PHYSICAL_ADDRESS logical)
+{
+    return !(logical.LowPart & (d->DmaAlignment - 1));
+}
+
+static PVOID allocateBelow(STRM_DEV *d, ULONG length, PPHYSICAL_ADDRESS logical)
+{
+    PHYSICAL_ADDRESS highest;
+    PVOID p;
+    highest.QuadPart = d->DmaLimit;
+    p = MmAllocateContiguousMemory(length, highest);
+    if (!p) return NULL;
+    *logical = MmGetPhysicalAddress(p);
+    if (dmaFits(d, *logical, length) && dmaAligned(d, *logical)) return p;
+    MmFreeContiguousMemory(p);
+    return NULL;
+}
+
+static BOOLEAN offsetWithin(PVOID base, ULONG size, PVOID address, PULONG offset)
+{
+    ULONG_PTR start = (ULONG_PTR)base, at = (ULONG_PTR)address;
+    if (!base || at < start || at - start >= size) return FALSE;
+    *offset = (ULONG)(at - start);
+    return TRUE;
 }
 
 /* ------------------------------------------------------------- the exports */
@@ -514,6 +784,13 @@ VOID __cdecl StreamClassDeviceNotification(ULONG type, PVOID hwDeviceExtension, 
         srb = va_arg(args, WKS_SRB *);
         va_end(args);
     }
+    if (inIrqCallback(d)) {
+        if (type == WKS_DeviceRequestComplete && srb)
+            irqAction(d, IRQ_DEVICE_DONE, NULL, NULL, srb, 0, NULL, NULL);
+        else if (type == WKS_ReadyForNextDeviceRequest)
+            irqAction(d, IRQ_DEVICE_READY, &d->Core.Cb, NULL, NULL, 0, NULL, NULL);
+        return;
+    }
     WksDeviceNotify(&d->Core, type, srb);
 }
 
@@ -521,6 +798,7 @@ VOID __cdecl StreamClassStreamNotification(ULONG type, WKS_STREAM_OBJECT *object
 {
     WKS_STREAM *s = WksStreamFromObject(object);
     WKS_SRB *srb = NULL;
+    STRM_DEV *d;
     va_list args;
     if (!s) { note("a stream notification for a stream the class did not give, ignored\n"); return; }
     if (type == WKS_StreamRequestComplete) {
@@ -528,13 +806,26 @@ VOID __cdecl StreamClassStreamNotification(ULONG type, WKS_STREAM_OBJECT *object
         srb = va_arg(args, WKS_SRB *);
         va_end(args);
     }
+    d = s->Device->PlatContext;
+    if (inIrqCallback(d)) {
+        if (type == WKS_StreamRequestComplete && srb)
+            irqAction(d, IRQ_STREAM_DONE, NULL, s, srb, 0, NULL, NULL);
+        else if (type == WKS_ReadyForNextStreamDataRequest || type == WKS_ReadyForNextStreamControlRequest)
+            irqAction(d, (UCHAR)(type == WKS_ReadyForNextStreamDataRequest ? IRQ_DATA_READY : IRQ_CONTROL_READY),
+                      &s->Cb, s, NULL, 0, NULL, NULL);
+        return;
+    }
     WksStreamNotify(s, type, srb);
 }
 
 VOID WKS_STREAMAPI StreamClassCompleteRequestAndMarkQueueReady(WKS_SRB *srb)
 {
-    if (!WksReqFromSrb(srb)) { note("a completion of an SRB the class did not give, ignored\n"); return; }
-    WksCompleteAndReady(srb);
+    WKS_REQ *r = WksReqFromSrb(srb);
+    STRM_DEV *d;
+    if (!r) { note("a completion of an SRB the class did not give, ignored\n"); return; }
+    d = r->Device->PlatContext;
+    if (inIrqCallback(d)) irqAction(d, IRQ_DONE_READY, NULL, NULL, srb, 0, NULL, NULL);
+    else WksCompleteAndReady(srb);
 }
 
 VOID WKS_STREAMAPI StreamClassScheduleTimer(WKS_STREAM_OBJECT *object, PVOID hwDeviceExtension, ULONG microseconds,
@@ -543,7 +834,8 @@ VOID WKS_STREAMAPI StreamClassScheduleTimer(WKS_STREAM_OBJECT *object, PVOID hwD
     STRM_DEV *d = devFromExt(hwDeviceExtension);
     WKS_CB *cb = d ? WksCbFor(&d->Core, object) : NULL;
     if (!cb) { note("a timer for an object the class did not give, ignored\n"); return; }
-    WksScheduleTimer(cb, microseconds, routine, context);
+    if (inIrqCallback(d)) irqAction(d, IRQ_TIMER, cb, NULL, NULL, microseconds, routine, context);
+    else WksScheduleTimer(cb, microseconds, routine, context);
 }
 
 VOID WKS_STREAMAPI StreamClassCallAtNewPriority(WKS_STREAM_OBJECT *object, PVOID hwDeviceExtension, ULONG priority,
@@ -552,7 +844,63 @@ VOID WKS_STREAMAPI StreamClassCallAtNewPriority(WKS_STREAM_OBJECT *object, PVOID
     STRM_DEV *d = devFromExt(hwDeviceExtension);
     WKS_CB *cb = d ? WksCbFor(&d->Core, object) : NULL;
     if (!cb) { note("a priority routine for an object the class did not give, ignored\n"); return; }
-    WksCallAtPriority(cb, priority, routine, context);
+    if (inIrqCallback(d)) irqAction(d, IRQ_PRIORITY, cb, NULL, NULL, priority, routine, context);
+    else WksCallAtPriority(cb, priority, routine, context);
+}
+
+PVOID WKS_STREAMAPI StreamClassGetDmaBuffer(PVOID hwDeviceExtension)
+{
+    STRM_DEV *d = devFromExt(hwDeviceExtension);
+    return d ? d->CommonDma : NULL;
+}
+
+PHYSICAL_ADDRESS WKS_STREAMAPI StreamClassGetPhysicalAddress(PVOID hwDeviceExtension,
+    WKS_SRB *srb, PVOID address, ULONG type, PULONG length)
+{
+    STRM_DEV *d = devFromExt(hwDeviceExtension);
+    PHYSICAL_ADDRESS result;
+    ULONG offset, i, j, remaining;
+    WKS_REQ *core;
+    STRM_REQ *r;
+    result.QuadPart = 0;
+    if (!length) return result;
+    *length = 0;
+    if (!d || !address) return result;
+    if (type == WKS_DMA_COMMON_BUFFER &&
+        offsetWithin(d->CommonDma, d->Driver->Init.DmaBufferSize, address, &offset)) {
+        result = d->CommonLogical;
+        result.LowPart += offset;
+        *length = d->Driver->Init.DmaBufferSize - offset;
+    } else if (type == WKS_DMA_REQUEST_EXTENSION && d->Driver->Init.PerRequestExtensionSize) {
+        STRM_EXTENSION op;
+        op.Dev = d;
+        op.Request = NULL;
+        op.Address = address;
+        if (!accessExtensions(&op)) return result;
+        remaining = d->Driver->Init.PerRequestExtensionSize - op.Offset;
+        i = PAGE_SIZE - ((ULONG_PTR)address & (PAGE_SIZE - 1));
+        if (remaining > i) remaining = i;
+        result = MmGetPhysicalAddress(address);
+        if (dmaFits(d, result, remaining)) *length = remaining;
+        else result.QuadPart = 0;
+    } else if (type == WKS_DMA_SRB_DATA && (core = WksReqFromSrb(srb)) != NULL && core->Device == &d->Core) {
+        r = (STRM_REQ *)core;
+        for (i = 0; i < r->HeaderCount; ++i) {
+            STRM_DATA *b = &r->Data[i];
+            if (!b->Mdl || !offsetWithin(b->Mdl->MappedSystemVa, b->Length, address, &offset)) continue;
+            for (j = 0; j < b->Elements; ++j) {
+                const WKS_SCATTER_GATHER *segment = &r->Scatter[b->FirstElement + j];
+                if (offset < segment->Length) {
+                    result.QuadPart = segment->PhysicalAddress;
+                    result.LowPart += offset;
+                    *length = segment->Length - offset;
+                    return result;
+                }
+                offset -= segment->Length;
+            }
+        }
+    }
+    return result;
 }
 
 /* A free build of the class: both are ignored (record 0033, section 3.4). */
@@ -595,6 +943,7 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     d->Driver = drv;
     KeInitializeSpinLock(&d->Lock);
     KeInitializeSpinLock(&d->StateLock);
+    KeInitializeSpinLock(&d->ExtensionLock);
     KeInitializeEvent(&d->Teardown, SynchronizationEvent, TRUE);
     InitializeListHead(&d->Deferred);
     InitializeListHead(&d->PowerList);
@@ -602,6 +951,9 @@ static NTSTATUS NTAPI addDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     InitializeListHead(&d->FilterList);
     KeInitializeTimer(&d->Tick);
     KeInitializeDpc(&d->TickDpc, tickDpc, d);
+    KeInitializeDpc(&d->IrqDpc, interruptDpc, d);
+    InitializeListHead(&d->IrqActions);
+    InitializeListHead(&d->Extensions);
     d->ExtHeader = (STRM_EXTHDR *)((PUCHAR)d + head);
     d->ExtHeader->Dev = d;
     d->ExtHeader->Magic = WKS_DEVICE_MAGIC;
@@ -749,12 +1101,87 @@ static VOID registerInterfaces(STRM_DEV *d)
 
 /* ------------------------------------------------------------- start and stop */
 
+static VOID releaseHardware(STRM_DEV *d)
+{
+    PKINTERRUPT object = d->Interrupt;
+    if (object) {
+        STRM_IRQ_CALL call;
+        call.Dev = d;
+        call.Context = NULL;
+        KeSynchronizeExecution(object, setInterruptEnabled, &call);
+        while (d->IrqWork) pPause(d);
+    }
+    WksDrain(&d->Core.Cb);
+    if (object) {
+        KIRQL old;
+        KeAcquireSpinLock(&d->Lock, &old);
+        d->Core.Invoke = NULL;
+        KeReleaseSpinLock(&d->Lock, old);
+        KeAcquireSpinLock(&d->ExtensionLock, &old);
+        d->Interrupt = NULL;
+        KeReleaseSpinLock(&d->ExtensionLock, old);
+        IoDisconnectInterrupt(object);
+    }
+    if (d->Adapter) {
+        const DMA_OPERATIONS *ops = d->Adapter->DmaOperations;
+        while (d->DmaActive) pPause(d);
+        if (d->CommonDma) {
+            if (d->CommonContiguous) MmFreeContiguousMemory(d->CommonDma);
+            else ops->FreeCommonBuffer(d->Adapter, d->Driver->Init.DmaBufferSize,
+                                       d->CommonLogical, d->CommonDma, TRUE);
+            d->CommonDma = NULL;
+            d->CommonContiguous = FALSE;
+        }
+        ops->PutDmaAdapter(d->Adapter);
+        d->Adapter = NULL;
+    }
+}
+
+static NTSTATUS acquireDma(STRM_DEV *d, WKS_PORT_CONFIGURATION *config, BOOLEAN slave)
+{
+    const WKS_INIT_DATA *init = &d->Driver->Init;
+    DEVICE_DESCRIPTION desc;
+    const DMA_OPERATIONS *ops;
+    ULONG registers;
+    if (!init->BusMasterDMA && !init->DmaBufferSize) return STATUS_SUCCESS;
+    if (slave && !init->BusMasterDMA) return STATUS_NOT_SUPPORTED;
+    d->DmaAlignment = init->BufferAlignment ? init->BufferAlignment : 1;
+    if (d->DmaAlignment & (d->DmaAlignment - 1)) return STATUS_INVALID_PARAMETER;
+    RtlZeroMemory(&desc, sizeof(desc));
+    desc.Version = DEVICE_DESCRIPTION_VERSION;
+    desc.Master = TRUE;
+    desc.ScatterGather = init->BusMasterDMA;
+    desc.Dma32BitAddresses = !init->Dma24BitAddresses;
+    desc.InterfaceType = config->AdapterInterfaceType;
+    desc.BusNumber = config->SystemIoBusNumber;
+    desc.DmaChannel = config->DmaChannel;
+    desc.MaximumLength = init->DmaBufferSize > 0x10000UL ? init->DmaBufferSize : 0x10000UL;
+    d->Adapter = IoGetDmaAdapter(d->Pdo, &desc, &registers);
+    if (!d->Adapter) return STATUS_INSUFFICIENT_RESOURCES;
+    config->DmaAdapterObject = WkDmaGetLegacyAdapter(d->Adapter);
+    if (!init->DmaBufferSize) return STATUS_SUCCESS;
+    ops = d->Adapter->DmaOperations;
+    d->CommonDma = ops->AllocateCommonBuffer(d->Adapter, init->DmaBufferSize, &d->CommonLogical, TRUE);
+    if (d->CommonDma && (!dmaFits(d, d->CommonLogical, init->DmaBufferSize) ||
+                         !dmaAligned(d, d->CommonLogical))) {
+        ops->FreeCommonBuffer(d->Adapter, init->DmaBufferSize, d->CommonLogical, d->CommonDma, TRUE);
+        d->CommonDma = NULL;
+    }
+    if (!d->CommonDma && init->Dma24BitAddresses) {
+        d->CommonDma = allocateBelow(d, init->DmaBufferSize, &d->CommonLogical);
+        d->CommonContiguous = d->CommonDma != NULL;
+    }
+    if (!d->CommonDma) return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(d->CommonDma, init->DmaBufferSize);
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS uninitialize(STRM_DEV *d)
 {
     NTSTATUS status = deviceSrb(d, WKS_SRB_UNINITIALIZE_DEVICE, NULL, NULL, NULL);
     /* The device's timer and slot stayed usable until it was answered. */
     stopTick(d);
-    WksDrain(&d->Core.Cb);
+    releaseHardware(d);
     WksResetDeviceQueue(&d->Core);
     d->Started = FALSE;
     return status;
@@ -767,10 +1194,11 @@ static NTSTATUS startDevice(STRM_DEV *d, PIRP irp)
     WKS_PORT_CONFIGURATION *config;
     WKS_ACCESS_RANGE *ranges = NULL;
     ULONG count = 0, i, size;
-    BOOLEAN interrupt = FALSE;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR interrupt = NULL;
+    BOOLEAN slave = FALSE;
     NTSTATUS status;
     const WKS_INIT_DATA *init = &d->Driver->Init;
-    if (init->BusMasterDMA || init->DmaBufferSize) { note("a minidriver asking for DMA is not served\n"); return STATUS_NOT_SUPPORTED; }
+    d->DmaLimit = init->Dma24BitAddresses ? 0x00ffffffUL : 0xffffffffUL;
     config = alloc(sizeof(*config));
     if (!config) return STATUS_INSUFFICIENT_RESOURCES;
     if (list && list->Count) {
@@ -787,21 +1215,17 @@ static NTSTATUS startDevice(STRM_DEV *d, PIRP irp)
                 ranges[count].RangeInMemory = r->Type == CmResourceTypeMemory;
                 ++count;
             } else if (r->Type == CmResourceTypeInterrupt) {
-                interrupt = TRUE;
+                interrupt = r;
                 config->BusInterruptLevel = r->u.Interrupt.Level;
                 config->BusInterruptVector = r->u.Interrupt.Vector;
                 config->InterruptMode = (r->Flags & CM_RESOURCE_INTERRUPT_LATCHED) ? Latched : LevelSensitive;
             } else if (r->Type == CmResourceTypeDma) {
                 config->DmaChannel = r->u.Dma.Channel;
+                slave = TRUE;
             }
         }
     } else {
         config->AdapterInterfaceType = Internal;
-    }
-    if (interrupt && init->HwInterrupt) {
-        note("a minidriver with an interrupt is not served\n");
-        release(ranges); release(config);
-        return STATUS_NOT_SUPPORTED;
     }
     config->SizeOfThisPacket = sizeof(*config);
     config->HwDeviceExtension = d->Ext;
@@ -811,12 +1235,40 @@ static NTSTATUS startDevice(STRM_DEV *d, PIRP irp)
     config->NumberOfAccessRanges = count;
     config->AccessRanges = count ? ranges : NULL;
     config->Irp = irp;
+    status = acquireDma(d, config, slave);
+    if (!NT_SUCCESS(status)) goto failedHardware;
+    if (interrupt && init->HwInterrupt) {
+        STRM_IRQ_CALL call;
+        PKINTERRUPT object;
+        KIRQL old, level = (KIRQL)config->BusInterruptLevel;
+        status = IoConnectInterrupt(&object, streamInterrupt, d, NULL, config->BusInterruptVector,
+                                    level, level, (KINTERRUPT_MODE)config->InterruptMode,
+                                    (BOOLEAN)(interrupt->ShareDisposition == CmResourceShareShared),
+                                    interrupt->u.Interrupt.Affinity, FALSE);
+        if (!NT_SUCCESS(status)) goto failedHardware;
+        KeAcquireSpinLock(&d->ExtensionLock, &old);
+        d->Interrupt = object;
+        KeReleaseSpinLock(&d->ExtensionLock, old);
+        config->InterruptObject = object;
+        if (d->Core.Sync) {
+            d->EnableOnCallback = TRUE;
+            d->Core.Invoke = synchronizedCallback;
+        } else {
+            call.Dev = d;
+            call.Context = d;
+            KeSynchronizeExecution(object, setInterruptEnabled, &call);
+        }
+    }
     WksResetDeviceQueue(&d->Core);
     status = deviceSrb(d, WKS_SRB_INITIALIZE_DEVICE, config, NULL, NULL);
     size = config->StreamDescriptorSize;
     release(ranges);
     release(config);
-    if (!NT_SUCCESS(status)) return status;
+    if (!NT_SUCCESS(status)) {
+        releaseHardware(d);
+        WksResetDeviceQueue(&d->Core);
+        return status;
+    }
     d->Started = TRUE;                  /* from here a failure uninitializes */
     if (size < sizeof(WKS_STREAM_HEADER) || size > MAX_DESCRIPTOR) { status = STATUS_INVALID_PARAMETER; goto failed; }
     d->Desc = alloc(size);
@@ -832,6 +1284,11 @@ failed:
     startTick(d);                       /* SRB_UNINITIALIZE_DEVICE may be held and time out like any SRB */
     uninitialize(d);
     freeDescription(d);
+    return status;
+failedHardware:
+    release(ranges);
+    release(config);
+    releaseHardware(d);
     return status;
 }
 
@@ -1155,6 +1612,110 @@ static VOID giveBuffer(STRM_DATA *b)
     RtlZeroMemory(b, sizeof(*b));
 }
 
+/* Both hosted DMA backends deliver the list before returning success.
+ * Keep each mapping until completion and convert into the stream ABI's
+ * compact format, which differs from DMA_OPERATIONS' element layout. */
+static VOID NTAPI receiveMapping(PDEVICE_OBJECT device, PIRP irp, PSCATTER_GATHER_LIST list, PVOID context)
+{
+    (void)device; (void)irp;
+    ((STRM_DATA *)context)->Mapping = list;
+}
+
+static BOOLEAN usableMapping(STRM_DEV *d, STRM_DATA *b)
+{
+    ULONG i, left = b->Length;
+    for (i = 0; i < b->Mapping->NumberOfElements; ++i) {
+        const SCATTER_GATHER_ELEMENT *e = &b->Mapping->Elements[i];
+        if (e->Length > left || !dmaFits(d, e->Address, e->Length)) return FALSE;
+        left -= e->Length;
+    }
+    return !left && dmaAligned(d, b->Mapping->Elements[0].Address);
+}
+
+static VOID giveMappings(STRM_REQ *r, BOOLEAN copy)
+{
+    const DMA_OPERATIONS *ops = r->Dev->Adapter->DmaOperations;
+    ULONG i;
+    for (i = 0; i < r->HeaderCount; ++i) {
+        STRM_DATA *b = &r->Data[i];
+        if (b->Mapping) {
+            /* An unsubmitted or failed read has no device data to copy back. */
+            ops->PutScatterGatherList(r->Dev->Adapter, b->Mapping, (BOOLEAN)(r->Write || !copy));
+            b->Mapping = NULL;
+        }
+        if (b->Bounce) {
+            if (copy && !r->Write) {
+                PKSSTREAM_HEADER h = (PKSSTREAM_HEADER)((PUCHAR)r->Headers + i * r->HeaderSize);
+                ULONG used = h->DataUsed < b->Length ? h->DataUsed : b->Length;
+                RtlCopyMemory(bufferAddress(b), b->Bounce, used);
+            }
+            MmFreeContiguousMemory(b->Bounce);
+            b->Bounce = NULL;
+        }
+    }
+    release(r->Scatter);
+    r->Scatter = NULL;
+}
+
+static NTSTATUS makeMappings(STRM_REQ *r)
+{
+    STRM_DEV *d = r->Dev;
+    const DMA_OPERATIONS *ops = d->Adapter->DmaOperations;
+    ULONG i, j, pages = 0, count = 0;
+    NTSTATUS status;
+    for (i = 0; i < r->HeaderCount; ++i) {
+        STRM_DATA *b = &r->Data[i];
+        ULONG pageCount;
+        if (!b->Mdl) continue;
+        pageCount = 1 + ((b->Length - 1) >> PAGE_SHIFT) +
+                    ((b->Mdl->ByteOffset + ((b->Length - 1) & (PAGE_SIZE - 1))) >= PAGE_SIZE);
+        if (pages > 0xffffffffUL - pageCount) return STATUS_INVALID_BUFFER_SIZE;
+        pages += pageCount;
+        status = ops->GetScatterGatherList(d->Adapter, d->Fdo, b->Mdl, MmGetMdlVirtualAddress(b->Mdl),
+                                          b->Length, receiveMapping, b, r->Write);
+        if (!NT_SUCCESS(status)) return status;
+        if (!b->Mapping) return STATUS_UNSUCCESSFUL;
+        b->FirstElement = count;
+        if (usableMapping(d, b)) {
+            b->Elements = b->Mapping->NumberOfElements;
+        } else {
+            /* Early NT HALs can describe a PCI mapping above the device's
+             * ceiling. Bounce it in addressable memory before issuing the SRB. */
+            ops->PutScatterGatherList(d->Adapter, b->Mapping, TRUE);
+            b->Mapping = NULL;
+            if (KeGetCurrentIrql() > APC_LEVEL) return STATUS_CONFLICTING_ADDRESSES;
+            b->Bounce = allocateBelow(d, b->Length, &b->BounceLogical);
+            if (!b->Bounce) return STATUS_INSUFFICIENT_RESOURCES;
+            if (r->Write) RtlCopyMemory(b->Bounce, bufferAddress(b), b->Length);
+            b->Elements = 1;
+        }
+        if (count > 0xffffffffUL - b->Elements) return STATUS_INVALID_BUFFER_SIZE;
+        count += b->Elements;
+    }
+    if (count) {
+        if (count > 0xffffffffUL / sizeof(*r->Scatter)) return STATUS_INVALID_BUFFER_SIZE;
+        r->Scatter = alloc(count * sizeof(*r->Scatter));
+        if (!r->Scatter) return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    for (i = 0; i < r->HeaderCount; ++i) {
+        STRM_DATA *b = &r->Data[i];
+        for (j = 0; j < b->Elements; ++j) {
+            WKS_SCATTER_GATHER *e = &r->Scatter[b->FirstElement + j];
+            if (b->Bounce) {
+                e->PhysicalAddress = b->BounceLogical.QuadPart;
+                e->Length = b->Length;
+            } else {
+                e->PhysicalAddress = b->Mapping->Elements[j].Address.QuadPart;
+                e->Length = b->Mapping->Elements[j].Length;
+            }
+        }
+    }
+    r->Core.Srb.ScatterGatherBuffer = r->Scatter;
+    r->Core.Srb.NumberOfPhysicalPages = pages;
+    r->Core.Srb.NumberOfScatterGatherElements = count;
+    return STATUS_SUCCESS;
+}
+
 /* ------------------------------------------------------------- the filter and pins: create */
 
 static BOOLEAN filterName(PUNICODE_STRING name)
@@ -1236,7 +1797,8 @@ static NTSTATUS openPin(STRM_DEV *d, STRM_FILTER *f, PIRP irp, PFILE_OBJECT file
     opened = NT_SUCCESS(status);
     if (opened && (!pin->Stream->Object.ReceiveDataPacket || !pin->Stream->Object.ReceiveControlPacket))
         status = STATUS_INVALID_DEVICE_REQUEST;
-    else if (opened && (pin->Stream->Object.Dma || pin->Stream->Object.Allocator))
+    else if (opened && (pin->Stream->Object.Allocator ||
+                        (pin->Stream->Object.Dma && (!d->Adapter || !d->Driver->Init.BusMasterDMA))))
         status = STATUS_NOT_SUPPORTED;
     if (!NT_SUCCESS(status)) {
         /* A stream the minidriver opened and the class refuses is closed
@@ -1669,6 +2231,8 @@ static NTSTATUS propertyIoctl(STRM_DEV *d, PIRP irp, PIO_STACK_LOCATION s, PVOID
  * order, and every device set-power request handed to it carried out; it
  * ends once removal has asked it to and none is left, dropping the device's
  * reference it was made with last. */
+static VOID finishStreamBuffers(STRM_REQ *r);
+
 static VOID NTAPI completeThread(PVOID context)
 {
     STRM_DEV *d = context;
@@ -1684,6 +2248,10 @@ static VOID NTAPI completeThread(PVOID context)
                 e = RemoveHeadList(&d->Deferred);
                 KeReleaseSpinLock(&d->StateLock, old);
                 r = CONTAINING_RECORD(e, STRM_REQ, DeferLink);
+                if (r->Dma) {
+                    finishStreamBuffers(r);
+                    InterlockedDecrement((PLONG)&d->DmaActive);
+                }
                 IoCompleteRequest(r->Irp, IO_NO_INCREMENT);
                 reqRelease(r);
             } else if (!IsListEmpty(&d->PowerList)) {
@@ -1742,14 +2310,12 @@ static VOID finishIrp(STRM_REQ *r)
     KeReleaseSpinLock(&d->StateLock, old);
 }
 
-static VOID streamDone(WKS_REQ *core)
+static VOID finishStreamBuffers(STRM_REQ *r)
 {
-    STRM_REQ *r = (STRM_REQ *)core;
     PIRP irp = r->Irp;
     ULONG i;
     NTSTATUS status = r->Core.Srb.Status;
-    /* Taken off before it ran: it never will, its share dropped here. */
-    if (!r->CancelRoutineGone && IoSetCancelRoutine(irp, NULL)) InterlockedDecrement(&r->IrpRefs);
+    if (r->Dma) giveMappings(r, (BOOLEAN)NT_SUCCESS(status));
     /* Each header's fields but Data back to the caller, DataUsed bounded. */
     for (i = 0; i < r->HeaderCount; ++i) {
         PKSSTREAM_HEADER mine = (PKSSTREAM_HEADER)((PUCHAR)r->Headers + i * r->HeaderSize);
@@ -1770,6 +2336,13 @@ static VOID streamDone(WKS_REQ *core)
     r->Headers = NULL;
     irp->IoStatus.Status = status;
     irp->IoStatus.Information = NT_SUCCESS(status) ? r->HeaderBytes : 0;
+}
+
+static VOID streamDone(WKS_REQ *core)
+{
+    STRM_REQ *r = (STRM_REQ *)core;
+    if (!r->CancelRoutineGone && IoSetCancelRoutine(r->Irp, NULL)) InterlockedDecrement(&r->IrpRefs);
+    if (!r->Dma) finishStreamBuffers(r);
     finishIrp(r);
 }
 
@@ -1807,6 +2380,7 @@ static NTSTATUS streamIoctl(STRM_DEV *d, STRM_PIN *pin, PIRP irp, PIO_STACK_LOCA
     r->Irp = irp;
     r->Async = TRUE;
     r->Write = write;
+    r->Dma = pin->Stream->Object.Dma;
     r->Core.Srb.Irp = irp;
     /* The header array: a program's locked and mapped (Data[MAX_HEADERS - 1]
      * keeps its MDL), a kernel caller's as given. */
@@ -1842,12 +2416,18 @@ static NTSTATUS streamIoctl(STRM_DEV *d, STRM_PIN *pin, PIRP irp, PIO_STACK_LOCA
         if (length && !r->Data[i].Mdl) { status = STATUS_INVALID_USER_BUFFER; goto fail; }
         h->Data = bufferAddress(&r->Data[i]);
         if (!write) h->DataUsed = 0;
+        if (total > 0xffffffffUL - length) { status = STATUS_INVALID_BUFFER_SIZE; goto fail; }
         total += length;
         if (r->Data[i].Mdl) {
             r->Data[i].Mdl->Next = NULL;
             if (last) last->Next = r->Data[i].Mdl; else chain = r->Data[i].Mdl;
             last = r->Data[i].Mdl;
         }
+    }
+    if (r->Dma) {
+        status = makeMappings(r);
+        if (!NT_SUCCESS(status)) goto fail;
+        InterlockedIncrement((PLONG)&d->DmaActive);
     }
     r->CallerMdl = irp->MdlAddress;
     r->CallerMdlTaken = TRUE;
@@ -1876,6 +2456,7 @@ static NTSTATUS streamIoctl(STRM_DEV *d, STRM_PIN *pin, PIRP irp, PIO_STACK_LOCA
     *started = r;
     return STATUS_PENDING;
 fail:
+    if (r->Dma) giveMappings(r, FALSE);
     for (i = 0; i < r->HeaderCount; ++i) {
         if (r->Data[i].Mdl) r->Data[i].Mdl->Next = NULL;
         giveBuffer(&r->Data[i]);

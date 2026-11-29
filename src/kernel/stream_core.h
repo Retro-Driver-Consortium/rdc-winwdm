@@ -125,6 +125,7 @@ typedef struct WKS_DEVICE {
     PVOID PlatContext;
     const WKS_INIT_DATA *Init;
     BOOLEAN Sync;
+    VOID (*Invoke)(struct WKS_DEVICE *, WKS_CONTEXT_ROUTINE, PVOID);
     PVOID HwDeviceExtension;
     WKS_QUEUE Queue;
     WKS_LINK Held;                  /* every SRB the minidriver holds */
@@ -137,6 +138,7 @@ typedef struct WKS_DEVICE {
     ULONG LoggedEvents;             /* one line per kind of ignored notification */
 } WKS_DEVICE;
 
+VOID WksRunSerialized(WKS_DEVICE *dev, WKS_CONTEXT_ROUTINE routine, PVOID context);
 VOID WksDeviceInit(WKS_DEVICE *dev, const WKS_PLAT *plat, PVOID platContext, const WKS_INIT_DATA *init, PVOID hwDeviceExtension);
 VOID WksStreamInit(WKS_DEVICE *dev, WKS_STREAM *stream);
 VOID WksStreamRemove(WKS_STREAM *stream);
