@@ -616,4 +616,4 @@ Question 496 takes the supplicant's library out of this answer: the library is b
 
 A task that is superseded or is not to be ticked is moved here with its number and one line saying why: `- [~] N.M` and the reason. None is superseded now.
 
-The Windows 95 release 1 assignment is superseded by question 574. Question 573 records the earlier Windows 95 beta decision. See the [later-release coverage list](testing/untested-later-release.md#windows-95-later-release) for the remaining Windows 95 work.
+573. **Release 1 status of Windows 95.** Does Windows 95 stay in the first release, and must its open work be finished before the release? **Answered** (maintainers: "Beta, release doesn't wait"). **Superseded by question 574.** The decision kept Windows 95 in release 1 as BETA and allowed its open work to finish after that release. Windows 95 now belongs to release 2. See the [later-release coverage list](testing/untested-later-release.md#windows-95-later-release) for the remaining Windows 95 work.
