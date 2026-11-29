@@ -83,6 +83,7 @@ typedef struct {
     UCHAR Method;
     WK_SLOT *Slot;
     PFILE_OBJECT File;
+    ULONG Process;                     /* the caller's tagProcess */
     ULONG Code;
     ACCESS_MASK Access, Granted;
     PFILE_OBJECT Parent;
@@ -267,6 +268,22 @@ static VOID unbind(WK_SLOT *s)
     WkPlatRestore(token);
 }
 
+/* Every handle of a process that has begun to end, closed as its
+ * DIOC_CLOSEHANDLE would close it (section 3.7): CLEANUP lets a driver end
+ * what the process left pending, as NT's handle close at a process's end
+ * does. */
+static VOID closeProcess(ULONG process)
+{
+    ULONG i;
+    if (!process) return;
+    for (i = 0; i < WK_GATE_MAX_HANDLES; ++i) {
+        ULONG token = WkPlatDisable();
+        if ((slots[i].State == SLOT_OPENING || slots[i].State == SLOT_BOUND) && slots[i].Process == process)
+            unbind(&slots[i]);
+        WkPlatRestore(token);
+    }
+}
+
 static BOOLEAN isDoubtful(const WK_DIOC *p)
 {
     ULONG i;
@@ -286,9 +303,14 @@ static NTSTATUS NTAPI controlDone(PDEVICE_OBJECT device, PIRP irp, PVOID context
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
+/* How often a pending control's thread looks whether its caller's process
+ * has begun to end (section 3.7). */
+#define WK_GATE_EXIT_POLL_MS 250UL
+
 /* The IRP stays this thread's (section 3.3): its completion routine stops it
  * before IofCompleteRequest would copy or free anything; a control not done
- * in 30 seconds is cancelled once and waited for until it completes. */
+ * in 30 seconds is cancelled once and waited for until it completes. While
+ * it waits, a process that begins to end has its handles closed. */
 static VOID sendControl(WK_GATE_REQUEST *r)
 {
     PDEVICE_OBJECT top = WvIoGetAttachedDevice(r->File->DeviceObject);
@@ -341,10 +363,21 @@ static VOID sendControl(WK_GATE_REQUEST *r)
     status = WvIofCallDriver(top, irp);
     if (status == STATUS_PENDING || done.Header.SignalState) {
         if (!done.Header.SignalState) {
-            LARGE_INTEGER timeout;
-            timeout.QuadPart = -(LONGLONG)WK_GATE_TIMEOUT_MS * 10000;
-            if (WvKeWaitForSingleObject(&done, Executive, KernelMode, FALSE, &timeout) == STATUS_TIMEOUT &&
-                !done.Header.SignalState) {
+            LARGE_INTEGER step;
+            ULONG start = WkPlatMilliseconds();
+            BOOLEAN ending = FALSE;
+            step.QuadPart = -(LONGLONG)WK_GATE_EXIT_POLL_MS * 10000;
+            while (!done.Header.SignalState && WkPlatMilliseconds() - start < WK_GATE_TIMEOUT_MS) {
+                WvKeWaitForSingleObject(&done, Executive, KernelMode, FALSE, &step);
+                /* Windows 95 sends DIOC_CLOSEHANDLE for the process's handles
+                 * only once this control has returned (section 3.7). */
+                if (!ending && !done.Header.SignalState && WkPlatProcessEnding(r->Process)) {
+                    ending = TRUE;
+                    WkPlatDebug("WINWDM gateway: the caller's process is ending, its handles closed\r\n");
+                    closeProcess(r->Process);
+                }
+            }
+            if (!done.Header.SignalState) {
                 /* Windows 95 cannot end a thread blocked in ring 0, so NT's
                  * cancel at the thread's end never comes (question 186). */
                 WkPlatDebug("WINWDM gateway: a control not completed in 30 s, cancelled\r\n");
@@ -610,6 +643,7 @@ static ULONG deviceControl(WK_DIOC *p, WK_SLOT *s)
         return error;
     }
     r.Kind = REQUEST_CONTROL;
+    r.Process = p->Process;
     r.Method = (UCHAR)method;
     r.Code = p->Code;
     r.InputBytes = p->InBytes;

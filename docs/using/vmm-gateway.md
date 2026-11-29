@@ -24,6 +24,7 @@ To finish, send `WK_GATE_CLOSE` on the handle, then `CloseHandle`.
 - A control asking `FILE_READ_ACCESS` or `FILE_WRITE_ACCESS` needs the open to have asked for that access, as on NT.
 - At most 8 opens and controls at once across all programs; more are refused (`ERROR_BUSY`) and may be sent again. At most 64 handles bound at once.
 - A control the driver has not completed after 30 seconds is cancelled; if the driver honours the cancel the answer is `ERROR_OPERATION_ABORTED`.
+- When a program ends while one of its controls is still pending, its handles are closed at once, so a driver that ends pending work at `IRP_MJ_CLEANUP` lets the program end without waiting for the 30-second cancel.
 
 `ReadFile` and `WriteFile` do not reach a hosted driver.
 

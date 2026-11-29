@@ -183,6 +183,13 @@ ULONG WkPlatSemaphoreCreate(VOID)
     return i;
 }
 VOID WkPlatSemaphoreDestroy(ULONG s) { semaphoreUsed[s] = FALSE; --semaphoresOut; }
+/* The process that has begun to end, from the stand-in clock's endingAtMs
+ * (record 0029, section 3.7); none when endingProcess is 0. */
+static ULONG endingProcess, endingAtMs;
+BOOLEAN WkPlatProcessEnding(ULONG process)
+{
+    return endingProcess && process == endingProcess && clockMs >= endingAtMs;
+}
 VOID WkPlatSemaphoreSignal(ULONG s) { ++tokens[s]; }
 VOID WkPlatSemaphoreWait(ULONG s)
 {
@@ -273,6 +280,7 @@ static int retainNext;
 static PFILE_OBJECT retained;
 static PIRP held[16];
 static int heldCount;
+static int cleanupKeeps;               /* CLEANUP leaves what the file holds */
 static VOID (NTAPI *releaseCancel)(KIRQL);
 
 static void unhold(PIRP irp)
@@ -344,6 +352,7 @@ static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT device, PIRP irp)
 #ifdef WK_GATE_VIDEO_TEST
         if (!videoCleanupHolds)
 #endif
+        if (!cleanupKeeps)
         for (i = heldCount; i-- > 0;)
             if (IoGetCurrentIrpStackLocation(held[i])->FileObject == s->FileObject) completeHeld((int)i, STATUS_CANCELLED, 0);
         finish(irp, STATUS_SUCCESS, 0);
@@ -462,13 +471,14 @@ static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT device, PIRP irp)
 /* ------------------------------------------------------- the caller */
 
 #define PROCESS 0xC1000000UL
-static ULONG lastReturned;
+#define PROCESS2 0xC2000000UL
+static ULONG lastReturned, gateProcess = PROCESS;
 static ULONG gate(ULONG code, ULONG device, const void *in, ULONG inBytes, void *out, ULONG outBytes)
 {
     WK_DIOC p;
     memset(&p, 0, sizeof(p));
     p.Code = code;
-    p.Process = PROCESS;
+    p.Process = gateProcess;
     p.Device = device;
     p.In = (ULONG_PTR)in;
     p.InBytes = inBytes;
@@ -858,6 +868,59 @@ int main(void)
     passes(10);
     CHECK(cleanups == 1 && closes == 1);
     CHECK(gate(C_ECHO, 0x30, in, 1, out, 4) == WK_GATE_PASS);  /* unbound */
+
+    /* A process that ends while its control is held (section 3.7): Windows
+     * 95 sends no DIOC_CLOSEHANDLE until the control returns, so its
+     * handles are closed when the platform says it has begun to end. The
+     * driver ends the hold at CLEANUP, long before the 30 s cancel; the
+     * other process's handle on the same device number stays bound. */
+    CHECK(openAs(0x61, "GATE0", 0) == 0);
+    gateProcess = PROCESS2;
+    CHECK(openAs(0x60, "GATE0", 0) == 0 && openAs(0x62, "GATE0", 0) == 0);
+    cleanups = closes = cancels = 0;
+    endingProcess = PROCESS2;
+    endingAtMs = clockMs + 2000;
+    {
+        ULONG start = clockMs;
+        CHECK(gate(C_HOLD, 0x60, in, 1, out, 4) == 995 && lastReturned == 0);
+        CHECK(clockMs - start >= 2000 && clockMs - start < 3000);
+    }
+    CHECK(cancels == 0 && cleanups == 2);
+    passes(10);
+    CHECK(closes == 2);
+    CHECK(gate(C_ECHO, 0x62, in, 1, out, 4) == WK_GATE_PASS);  /* unbound */
+    CHECK(dioc(WK_DIOC_CLOSE, PROCESS2, 0x60) == WK_GATE_PASS && dioc(WK_DIOC_CLOSE, PROCESS2, 0x62) == WK_GATE_PASS);
+    passes(10);
+    CHECK(cleanups == 2 && closes == 2);                      /* the late notices close nothing again */
+    gateProcess = PROCESS;
+    CHECK(gate(C_ECHO, 0x61, in, 1, out, 4) == 0);
+    /* Another process's end leaves this process's control alone. */
+    completeAtMs = (int)clockMs + 5000;
+    completeWith = STATUS_SUCCESS;
+    endingAtMs = clockMs;
+    waitHook = hookComplete;
+    CHECK(gate(C_HOLD, 0x61, in, 1, out, 4) == 0 && cleanups == 2 && cancels == 0);
+    waitHook = NULL;
+    /* A driver that keeps the hold at CLEANUP: the cancel at 30 s stays. */
+    gateProcess = PROCESS2;
+    CHECK(openAs(0x63, "GATE0", 0) == 0);
+    cleanupKeeps = 1;
+    endingAtMs = clockMs + 2000;
+    {
+        ULONG start = clockMs;
+        CHECK(gate(C_HOLD, 0x63, in, 1, out, 4) == 995);
+        CHECK(clockMs - start >= 30000 && clockMs - start < 31000);
+    }
+    CHECK(cleanups == 3 && cancels == 1);
+    cleanupKeeps = 0;
+    endingProcess = 0;
+    passes(10);
+    CHECK(closes == 3);
+    CHECK(dioc(WK_DIOC_CLOSE, PROCESS2, 0x63) == WK_GATE_PASS);
+    gateProcess = PROCESS;
+    CHECK(dioc(WK_DIOC_CLOSE, PROCESS, 0x61) == WK_GATE_PASS);
+    passes(10);
+    CHECK(cleanups == 4 && closes == 4);
     /* WK_GATE_CLOSE then DIOC_CLOSEHANDLE: closed once. */
     CHECK(openAs(0x31, "GATE0", 0) == 0);
     cleanups = closes = 0;

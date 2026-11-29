@@ -182,6 +182,11 @@ ULONG WkPlatSemaphoreCreate(VOID);
 VOID WkPlatSemaphoreDestroy(ULONG semaphore);
 VOID WkPlatSemaphoreWait(ULONG semaphore);
 VOID WkPlatSemaphoreSignal(ULONG semaphore);
+/* TRUE once the Win32 process that VWIN32's tagProcess names has begun to
+ * end (record 0029, section 3.7): its exit code set. FALSE when that cannot
+ * be told. Asked only while a thread of the process blocks in the gateway,
+ * which keeps the process object in being. */
+BOOLEAN WkPlatProcessEnding(ULONG process);
 
 /* ------------------------------------------------------------------ */
 /* The scheduler (vxd_sched.c)                                         */
