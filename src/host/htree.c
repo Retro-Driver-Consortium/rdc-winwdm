@@ -578,6 +578,28 @@ WH_U32 WhPubKeyName(WH_U32 bus, WH_U32 device, WH_U32 function, WH_WCHAR *out, W
     return at;
 }
 
+int WhTunnelRange(WH_U32 root, WH_U32 identity, WH_U32 live, WH_U32 header, WH_U32 numbers)
+{
+    WH_U32 secondary = (numbers >> 8) & 0xff;
+    return identity == live && (live & 0xffffu) != 0xffffu &&
+           (live & 0xffffu) != 0 && ((header >> 16) & 0x7f) == 1 &&
+           (numbers & 0xff) == (root >> 8) &&
+           WhPubRangeHas(root >> 8, secondary, (numbers >> 16) & 0xff, secondary);
+}
+
+int WhTunnelContains(WH_U32 root, WH_U32 numbers, WH_U32 target)
+{
+    return target == root ||
+           WhPubRangeHas(root >> 8, (numbers >> 8) & 0xff, (numbers >> 16) & 0xff, target >> 8);
+}
+
+WH_U32 WhPciAccessWidth(WH_U32 offset, WH_U32 remaining)
+{
+    if (remaining >= 4 && (offset & 3) == 0) return 4;
+    if (remaining >= 2 && (offset & 1) == 0) return 2;
+    return 1;
+}
+
 int WhPubBusForwarded(const WH_U32 *bridges, WH_U32 count, WH_PCI_READ read, void *context, WH_U32 bus)
 {
     WH_U32 i;

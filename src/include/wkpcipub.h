@@ -27,6 +27,21 @@
 #define WK_IOCTL_PCI_WITHDRAW 0x002A2287UL   /* function 8A1h */
 #define WK_IOCTL_PCI_QUERY    0x002A228BUL   /* function 8A2h */
 
+/* Private tunnel route on the walked bridge PDO, at PASSIVE_LEVEL.
+ * Acquire returns a grant id. Access and Release require that id. */
+#define WK_IOCTL_PCI_TUNNEL   0x002A228FUL   /* function 8A3h */
+#define WK_PCI_TUNNEL_VERSION 1u
+#define WK_PCI_TUNNEL_ACQUIRE 1u
+#define WK_PCI_TUNNEL_RELEASE 2u
+#define WK_PCI_TUNNEL_READ    3u
+#define WK_PCI_TUNNEL_WRITE   4u
+
+typedef struct WK_PCI_TUNNEL {
+    unsigned int Size, Version, Operation, Grant;
+    unsigned int Bus, Device, Function, Offset, Length, Moved;
+    unsigned char Data[256];
+} WK_PCI_TUNNEL;
+
 #define WK_PCIPUB_VERSION 1u
 
 typedef struct WK_PCI_PUBLICATION {

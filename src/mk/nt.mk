@@ -39,6 +39,10 @@ build/vercap_test: qa/vercap_test.c include/wkvercap.h | build
 build/htree_test: qa/htree_test.c host/htree.c host/htree.h include/wkvercap.h include/wkpcipub.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
+CHECK_TESTS += build/hpcitun_test
+build/hpcitun_test: qa/hpcitun_test.c host/htree.c host/hpcitun.h host/htree.h include/wkpcipub.h | build
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
 build/hrundown_test: qa/hrundown_test.c host/hrundown.c host/hrundown.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread $(filter %.c,$^) -o $@
 
