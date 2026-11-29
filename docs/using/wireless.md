@@ -25,8 +25,9 @@ The installer that places the protocol for Windows 98, ME and 2000 is a later st
 Draft maintenance wording for the maintainers.
 
 On the first run, Setup leaves "WPA and WPA2 for Wi-Fi (optional)" unticked.
-On an installed kit, run the same version of DESKTOP or NT3 Setup and use
-the components page to add or remove the supplicant. To add it unattended,
+On an installed kit, use the components page in maintenance to add or
+remove the supplicant. DESKTOP Setup on Windows 98, Me and 2000 can also
+adopt the pre-maintenance kit. To add the supplicant unattended,
 use `/S /WPA` when NDIS is installed, or add both with `/S /NDIS /WPA`.
 To remove only the supplicant, use `/S /REMOVE-WPA`. See
 [Changing installed components](install.md#changing-installed-components).

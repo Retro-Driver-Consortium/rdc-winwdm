@@ -54,16 +54,23 @@ Draft wording for the maintainers.
 Run the same version of DESKTOP or NT3 Setup again. The components page
 checks the installed choices, and the levels page marks the current levels.
 Tick a component to add it or clear its box to remove it. Changing a
-component keeps the reported levels unless you choose new ones. A different
-version of Setup requires removing the existing kit first. Release 1 does
-not ship WIN3 Setup.
+component keeps the reported levels unless you choose new ones. On Windows
+98, Me and 2000, DESKTOP Setup also recognises the pre-maintenance WINWDM
+kit. Run Setup again to keep the installed components, levels and saved
+wireless networks. Setup records the current kit version while leaving
+installed drivers and programs in place. For other kit versions, remove
+the installed kit with its own uninstaller before running Setup again.
+The WINWDM release 2 kit includes DESKTOP and NT3 Setup.
 
 Remove hosted adapters through the system's network settings before removing
 NDIS in Setup. If the supplicant uses a protocol installed through those
 settings, remove the protocol there before removing the supplicant.
 Removing NDIS also removes its supplicant and saved wireless networks.
-On native WDM hosts, choose the native WDM level to remove the optional
-WDM 1.20 supplement where installed. Release adopted drivers and miniports
+On Windows 98 Second Edition, Me and 2000, Setup can add NDIS and WPA
+while keeping the native WDM level. In this configuration it leaves the
+system's WDM layer in place and writes neither WdmMaxLevel nor NdisMaxLevel.
+Choose the native WDM level to remove the optional WDM 1.20 supplement
+where installed. Release adopted drivers and miniports
 before removing the corresponding loader stubs.
 
 With `/S`, use `/NDIS` and `/WPA` to add components, or

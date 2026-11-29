@@ -111,7 +111,8 @@ No. Task 7.4 asks for WDM alone when NDIS is not chosen, an NDIS component offer
 
 ## Amendment - Maintaining an installed kit
 
-Amendment status: Proposed.
+Amendment status: Proposed. Roadmap question 574 supersedes the original
+release assignment. Tasks 7.7 and 7.7-R belong to release 2.
 
 The maintainers brought component maintenance into release 1 (roadmap question
 240; maintainers: "In release 1"). DESKTOP and NT 3.x Setup identify their own
@@ -124,7 +125,8 @@ uninstaller present and no version value. Setup records the running kit
 version and uses the existing component records. Installed programs and
 drivers stay at their installed versions. A foreign or malformed record or
 an explicit different version is refused. NT 3.x and the other DESKTOP
-hosts still require a matching version. WIN3 is outside release 1.
+hosts still require a matching version. This amendment applies to the DESKTOP
+and NT 3.x installers.
 
 Setup shows installed optional components checked. It adds newly selected
 components and removes deselected ones, leaving the base kit in place.
