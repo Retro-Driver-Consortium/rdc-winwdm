@@ -586,7 +586,7 @@ def _table(kind, name, entries):
         kind, name, "".join('    { "%s", (PVOID)0 },\n' % e for e in entries))
 
 
-HOST_RESOLVE_TABLES = ("WhMdlOverride", "WkSdExports", "WhIo120Override", "WhSecurityFallback", "WhKernelOverride", "halBusData", "WhExactInterlocked", "WhNt3Formats", "WhNt31Override",
+HOST_RESOLVE_TABLES = ("WhMdlOverride", "WkSdExports", "WhIo120Override", "WhSecurityFallback", "WhKernelOverride", "halBusData", "WhExactInterlocked", "WhNt3Formats", "WhNt3IrpOverride", "WhNt31Override",
                        "WhSehSet", "WhKernelFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback4",
                        "WhKernelFallback5", "WhHalFallback", "WhRegistryOverride", "WhFileFallback", "WhPsCreateOverride", "WhFsdOverride")
 

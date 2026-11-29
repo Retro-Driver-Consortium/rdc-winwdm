@@ -137,7 +137,7 @@ NTOSKRNL.EXE,IoGetDriverObjectExtension,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,IoGetInitialStack,,yes,yes,host,system,system,system
 NTOSKRNL.EXE,IoGetRelatedDeviceObject,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,IoGetStackLimits,,yes,yes,host,host,host,system
-NTOSKRNL.EXE,IoInitializeIrp,yes,yes,,system,system,system,system
+NTOSKRNL.EXE,IoInitializeIrp,yes,yes,yes,host,host,host,system
 NTOSKRNL.EXE,IoInitializeRemoveLockEx,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,IoInitializeTimer,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,IoInvalidateDeviceRelations,yes,yes,yes,host,host,host,host
