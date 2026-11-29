@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-What was read for design record 0029 (roadmap task 3.4): the gateway's host tests in its release build and in its `WK_KIT_LOAD` build, the Plug and Play manager's cases for it, the altered copies, the images, the import and run-time checks, and `kitload-check`. Host only: nothing here was run in a guest. The record's section 5 guest readings 1 to 6, on Windows 95 OSR2 and retail, are written as the branch's guest jobs and are release-blocking; until they pass, question 181's condition and the premise of the record's section 3.1 (a pass runs while a Win32 thread blocks in `W32_DEVICEIOCONTROL`) are not shown.
+What was read for design record 0029 (roadmap task 3.4): the gateway's host tests in its release build and in its `WK_KIT_LOAD` build, the Plug and Play manager's cases for it, the altered copies, the images, the import and run-time checks, and `kitload-check`. Host only: nothing here was run in a guest. The record's section 5 guest readings 1 to 6, on Windows 95 OSR2 and retail, are written as the branch's guest jobs and are non-gating for release 1 (Windows 95 beta; roadmap question 573). Until they pass, question 181's condition and the premise of the record's section 3.1 (a pass runs while a Win32 thread blocks in `W32_DEVICEIOCONTROL`) are not shown.
 
 ## 1. How it was run
 
@@ -56,7 +56,7 @@ The arena and page-entry checks themselves (`WkPlatCallerLock`, `vxd_plat.c`) ca
 
 ## 5. Not read
 
-No guest: the readings of the record's section 5 (1 to 5 on Windows 95 OSR2 and retail, 6 with `rdcuxhci.sys` on `qemu-xhci`) are the branch's guest jobs, release-blocking, not read yet in a guest. The second machine's wrapper for them and the test driver's root devnode entries are written with that round.
+No guest: the readings of the record's section 5 (1 to 5 on Windows 95 OSR2 and retail, 6 with `rdcuxhci.sys` on `qemu-xhci`) are the branch's guest jobs, not read as part of this record. They are non-gating for release 1 (Windows 95 beta; roadmap question 573). The second machine's wrapper for them and the test driver's root devnode entries are written with that round.
 
 ## 6. Reading 6's removal on Windows 95 retail, and the node left after it on OSR2
 
