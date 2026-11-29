@@ -1,2 +1,0 @@
-<!-- end of list in section ## Phase 6 - NDIS 5 miniports beside each system's NDIS -->
-- [ ] 6.12 Design and implement the full NDIS.VXD export table lookup for the WINWDM NDIS supplement (question 578). Keep the existing loader and companion-image work (design record 0044). Record how to read the full table and validate name and ordinal resolution, including missing exports, then verify the lookup on the applicable Windows 98 and Me guests.

@@ -6,7 +6,7 @@ Wording approval is recorded in roadmap question 566. What the optional NDIS lay
 
 The NDIS layer lets an NDIS 5 network driver run beside the system's own NDIS: `WKNDIS.SYS` hosts the NDIS 5 driver, and a translator presents each adapter it drives to the system as an ordinary network adapter, which the system's protocols, TCP/IP among them, bind to as to any other. The NDIS 5 driver itself, for example a USB network adapter's, is not part of WINWDM: it is installed with the USB stack that drives the adapter (on NT, through the driver host `WDMHOST.SYS`; see `HOSTCTL.EXE` in `README.md`).
 
-The WINWDM NDIS layer, including NDIS 5 support for Windows 98 First Edition, is later-release work. See the [RDC USB release scope](release-notes.md#release-scope).
+The WINWDM NDIS layer, including NDIS 5 support for Windows 98 First Edition, belongs to release 2. See the [RDC USB release scope](release-notes.md#release-scope).
 
 ## Which NDIS 5 drivers it takes
 

@@ -6,7 +6,7 @@ Draft notes for the first WINWDM kit, planned for a later RDC USB release. Wordi
 
 ## Release scope
 
-RDC USB release 1 covers Windows 98 First Edition, Windows 98 Second Edition, Windows Me, Windows 2000, Windows XP, and the x64 targets already in scope, including Windows XP x64 and Windows Server 2003 x64. It ships rdc-usb-core, rdc-usb-windows and rdc-usb-function-drivers. Windows 95 retail and OSR2, Windows NT 3.1, 3.50, 3.51 and 4.0, and all WINWDM-based support come in a later release. Windows 98 First Edition USB support uses native WDM. Its NDIS 5 support comes with WINWDM in a later release.
+RDC USB release 1 ships rdc-usb-core, rdc-usb-windows and rdc-usb-function-drivers for Windows 98 Second Edition, Windows Me, Windows 2000, Windows XP and the x64 targets already in scope, including Windows XP x64 and Windows Server 2003 x64. Windows 98 First Edition, Windows 95 retail and OSR2, Windows NT 3.1, 3.50, 3.51 and 4.0, and all of WINWDM belong to release 2. Windows 98 First Edition USB support uses native WDM. USB disk boot for First Edition and its WINWDM NDIS 5 support also belong to release 2.
 
 The later-release WINWDM kit covers the following systems and components.
 

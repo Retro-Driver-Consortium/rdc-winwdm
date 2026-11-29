@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-RDC USB release 1 contains no WINWDM components (roadmap question 574). See [WINWDM coverage gaps for a later release](untested-later-release.md).
+All WINWDM coverage gaps, including the Windows 98 First Edition supplements, belong to release 2 (roadmap questions 574 and 580). See [WINWDM coverage gaps for release 2](untested-later-release.md).
 
 <a id="windows-95-beta"></a>
 

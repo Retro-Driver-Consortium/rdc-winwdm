@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Question 574 moves WINWDM to a later release. The [reading matrix](release-1-readings.md) tracks remaining readings alongside prior results. The [test plan](test-plan.md#3-the-readings-per-kind) lists the readings by kind.
+Questions 574 and 580 place all WINWDM work in release 2. The [reading matrix](release-1-readings.md) tracks remaining readings alongside prior results. The [test plan](test-plan.md#3-the-readings-per-kind) lists the readings by kind.
 
 ### Windows 95 (later release)
 
@@ -59,5 +59,5 @@ The WIN3 installer and experimental host return in release 2. Roadmap question 2
 ### NDIS
 
 - Task 6.10-R's shutdown traces for WINWDM-hosted devnodes on Windows 98 First and Second Edition and Me are owed ([NDIS final round readings](ndis-final-round-readings.md#readings-owed-for-610-r)).
-- Task 6.10-R's Windows 98 Second Edition loader gate, Second Edition and Me traffic, and First Edition major-5 registration readings are owed ([NDIS final round readings](ndis-final-round-readings.md#readings-owed-for-610-r)).
+- For release 2 task 6.10-R, a single QEMU reading passed native major-5 registration on Windows 98 First Edition. Its NDIS 5.0 supplement still owes the provider, control, traffic and unplug checks in the [First Edition reading procedure](ndis-host.md#21-windows-98-first-edition-supplement-reading). Sections 12 and 14 of that record cover the Second Edition loader gate and the traffic readings on Second Edition and Me. The full NDIS.VXD table lookup is tracked in release 2 task 6.12.
 - [NDIS final-round readings](ndis-final-round-readings.md) records the NDIS host, translators and hosted CDC-ECM traffic on Windows 95 OSR2 and Windows NT 3.1, 3.51 and 4.0 (tasks 6.2-R, 6.3-R, 6.4-R and 6.7). See the Windows 95 list above for the Windows 95 gaps. Windows NT 3.50 readings are still owed in the [later-release reading matrix](release-1-readings.md).

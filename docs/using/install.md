@@ -6,7 +6,7 @@ Moved from README.md, where it was the section "Install". Wording approval is re
 
 ## Install
 
-This guide covers the later-release WINWDM kit. See the [RDC USB release scope](release-notes.md#release-scope).
+This guide covers the release 2 WINWDM kit. See the [RDC USB release scope](release-notes.md#release-scope).
 
 There is no installation disk. The kit comes from a release archive or from a build, never from the source tree. Copy the folder for the Windows guest, with everything in it, from the release archive's `bin/` (or from the `bin/` that a build stages, "Build on Linux") to the guest by any means, and run its installer there. The first column of the table names the folder. What each release held is recorded in [releases](../../releases/).
 
