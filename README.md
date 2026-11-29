@@ -6,7 +6,7 @@ WINWDM brings a source-compatible subset of the Windows Driver Model (WDM) to le
 
 RDC USB release 1 ships rdc-usb-core, rdc-usb-windows and rdc-usb-function-drivers for Windows 98 Second Edition, Windows Me, Windows 2000, Windows XP and the x64 targets already in scope, including Windows XP x64 and Windows Server 2003 x64. Windows 98 First Edition, Windows 95 retail and OSR2, Windows NT 3.1, 3.50, 3.51 and 4.0, and all of WINWDM belong to release 2. Windows 98 First Edition USB support uses native WDM. USB disk boot for First Edition and its WINWDM NDIS 5 support also belong to release 2.
 
-The reference is `wdm.h` from Microsoft.Windows.WDK.x64 **10.0.28000.2526**, which declares WDM major **6**, minor **0**. [Microsoft WDK package](https://www.nuget.org/packages/Microsoft.Windows.WDK.x64/10.0.28000.2526). Windows 98 First Edition and Second Edition already provide native WDM 1.00, and Windows 98 FE also has a native WDM loader in `NTKERN.VXD`; Windows 98 first edition and later are not in this project's scope, and WINWDM is not required there (maintainers: "Don't require it (Recommended)").
+The reference is `wdm.h` from Microsoft.Windows.WDK.x64 **10.0.28000.2526**, which declares WDM major **6**, minor **0**. [Microsoft WDK package](https://www.nuget.org/packages/Microsoft.Windows.WDK.x64/10.0.28000.2526). Windows 98 First Edition and Second Edition already provide native WDM 1.00. Windows 98 First Edition loads WDM drivers through `NTKERN.VXD` without requiring WINWDM (maintainers: "Don't require it (Recommended)"). Its optional WINWDM NDIS 5 supplement belongs to release 2.
 
 Supported:
 
