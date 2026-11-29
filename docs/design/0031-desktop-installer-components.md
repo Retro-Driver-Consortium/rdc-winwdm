@@ -116,12 +116,15 @@ Amendment status: Proposed.
 The maintainers brought component maintenance into release 1 (roadmap question
 240; maintainers: "In release 1"). DESKTOP and NT 3.x Setup identify their own
 installed kit by its uninstall or kit record and a matching kit version.
+Both installers take the release version from `src/installer/kit_version.nsh`.
 An older kit with no version record follows the different-version refusal.
 Neither installer has an in-place upgrade path. WIN3 is outside release 1.
 
 Setup shows installed optional components checked. It adds newly selected
 components and removes deselected ones, leaving the base kit in place.
-The supplicant needs NDIS, and removal of NDIS removes the supplicant first.
+Adding the supplicant in maintenance needs the NDIS component, and removing
+NDIS removes its supplicant first. A standalone native NDIS supplicant
+already present can still be removed on its own.
 Before removing NDIS, Setup checks for hosted adapters in Network Setup.
 Supplement removal checks for drivers still adopted through its stubs. The
 supplicant's own uninstaller checks for its installed protocol door where

@@ -202,3 +202,22 @@ entries respectively for standalone WPA, plain DESKTOP, DESKTOP with
 NDIS, and DESKTOP with NDIS and WPA. The NDIS builds include the 9x
 per-driver loader and its HOSTCTL. The three release gates remain closed.
 Guest installation and the resulting per-driver settings remain to be read.
+
+## Same-version component maintenance
+
+The DESKTOP compile check reads the plain, NDIS and NDIS/WPA editions and
+the standalone WPA installer with their real build payloads. It checks the
+maintenance level writes as well as the fresh-install writes.
+`setup_desktop_policy_test.py` runs the DESKTOP component selection code
+on the build host with seeded installed states. Its ten maintenance cases
+cover retaining the installed choices, add and remove switches, implied WPA
+removal, conflicts and the current level defaults. The registry and file
+changes in that policy executable are stubbed.
+
+The NT3 host test `install_maintenance_test` runs the real installer copy,
+rollback and removal paths over the installer's fake disk and registry. It
+reads a base install, a failed addition with the base kit kept, a successful
+addition, a refusal with a translator key present, a partial removal and
+retry, and version mismatch. It checks the level writes and base driver
+registration through those operations. The actual NT3 release installer
+was built with both optional components. Guest readings remain task 7.7-R.
