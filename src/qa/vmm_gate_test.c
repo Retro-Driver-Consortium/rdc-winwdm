@@ -190,6 +190,29 @@ BOOLEAN WkPlatProcessEnding(ULONG process)
 {
     return endingProcess && process == endingProcess && clockMs >= endingAtMs;
 }
+/* One page of the shared arena for WkGateProcessObjectEnding: its words,
+ * whether it is present, and the reads made. */
+#define MODEL_PAGE 0x81605UL
+static ULONG modelWords[1024];
+static BOOLEAN modelPresent = TRUE;
+static int modelReads, modelStray;
+static BOOLEAN modelAnyPage;           /* every page present, for the arena's bounds */
+static BOOLEAN modelPagePresent(ULONG page) { return (modelAnyPage || page == MODEL_PAGE) && modelPresent; }
+static ULONG modelRead(ULONG address)
+{
+    ++modelReads;
+    if (address >> 12 != MODEL_PAGE || (address & 3)) { ++modelStray; return 0; }
+    return modelWords[(address & 0xFFF) / 4];
+}
+static void modelObject(ULONG offset, ULONG type, ULONG exitCode)
+{
+    memset(modelWords, 0, sizeof(modelWords));
+    if (offset / 4 < 1024) modelWords[offset / 4] = type;
+    if ((offset + 0x10) / 4 < 1024) modelWords[(offset + 0x10) / 4] = exitCode;
+    modelPresent = TRUE;
+    modelReads = modelStray = 0;
+}
+static BOOLEAN objectEnding(ULONG address) { return WkGateProcessObjectEnding(address, modelPagePresent, modelRead); }
 VOID WkPlatSemaphoreSignal(ULONG s) { ++tokens[s]; }
 VOID WkPlatSemaphoreWait(ULONG s)
 {
@@ -869,6 +892,33 @@ int main(void)
     CHECK(cleanups == 1 && closes == 1);
     CHECK(gate(C_ECHO, 0x30, in, 1, out, 4) == WK_GATE_PASS);  /* unbound */
 
+    /* The process object's test (section 3.7): type 5 and an exit code that
+     * is not STILL_ACTIVE, in a present page of the shared arena, both
+     * doublewords in that page; nothing read where the address fails. */
+    modelObject(0x364, 5, 0x103);
+    CHECK(!objectEnding(0x81605364) && modelReads == 2);
+    modelObject(0x364, 5, 0);
+    CHECK(objectEnding(0x81605364) && !modelStray);
+    modelObject(0x364, 5, 1);
+    CHECK(objectEnding(0x81605364));
+    modelObject(0x364, 6, 0);
+    CHECK(!objectEnding(0x81605364));
+    modelObject(0x364, 5, 0);
+    modelPresent = FALSE;
+    CHECK(!objectEnding(0x81605364) && modelReads == 0);
+    modelObject(0x366, 5, 0);
+    CHECK(!objectEnding(0x81605366) && modelReads == 0);   /* unaligned */
+    modelObject(0xFEC, 5, 0);
+    CHECK(objectEnding(0x81605FEC) && !modelStray);        /* the exit code the page's last doubleword */
+    modelObject(0xFF0, 5, 0);
+    CHECK(!objectEnding(0x81605FF0) && modelReads == 0);   /* the exit code in the next page */
+    modelObject(0x364, 5, 0);
+    modelAnyPage = TRUE;
+    CHECK(!objectEnding(0x7FFFF364) && !objectEnding(0xC0000364) && !objectEnding(0) && modelReads == 0);
+    modelAnyPage = FALSE;
+    modelObject(0, 5, 0);
+    CHECK(objectEnding(0x81605000));
+
     /* A process that ends while its control is held (section 3.7): Windows
      * 95 sends no DIOC_CLOSEHANDLE until the control returns, so its
      * handles are closed when the platform says it has begun to end. The
@@ -879,11 +929,12 @@ int main(void)
     CHECK(openAs(0x60, "GATE0", 0) == 0 && openAs(0x62, "GATE0", 0) == 0);
     cleanups = closes = cancels = 0;
     endingProcess = PROCESS2;
-    endingAtMs = clockMs + 2000;
+    endingAtMs = clockMs + 2100;
     {
         ULONG start = clockMs;
         CHECK(gate(C_HOLD, 0x60, in, 1, out, 4) == 995 && lastReturned == 0);
-        CHECK(clockMs - start >= 2000 && clockMs - start < 3000);
+        /* Ended by the first poll after the notice: within 250 ms. */
+        CHECK(clockMs - start >= 2100 && clockMs - start <= 2100 + 250 + 50);
     }
     CHECK(cancels == 0 && cleanups == 2);
     passes(10);

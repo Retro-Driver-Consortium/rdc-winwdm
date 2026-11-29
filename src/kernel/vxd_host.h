@@ -187,6 +187,10 @@ VOID WkPlatSemaphoreSignal(ULONG semaphore);
  * be told. Asked only while a thread of the process blocks in the gateway,
  * which keeps the process object in being. */
 BOOLEAN WkPlatProcessEnding(ULONG process);
+/* The test of KERNEL32's process object at process, apart from the platform
+ * so that the host test reads it (vxd_gate.c): present(page) whether a
+ * page is present, read(address) the doubleword there. */
+BOOLEAN WkGateProcessObjectEnding(ULONG process, BOOLEAN (*present)(ULONG page), ULONG (*read)(ULONG address));
 
 /* ------------------------------------------------------------------ */
 /* The scheduler (vxd_sched.c)                                         */

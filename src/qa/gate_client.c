@@ -12,6 +12,8 @@
  *   GATETEST two <name> <name|interface>  two handles bound at once, each echoed
  *   GATETEST reuse <name>                 a handle closed and a new one opened and bound
  *   GATETEST child <name>                 a child process binds a handle and ends without closing
+ *   GATETEST childhold <name>             a child process holds WKGATE_HOLD on a second thread and ends
+ *                                         (ExitProcess) with the control still pending
  *   GATETEST interfaces <guid> [all]      the interfaces of a class
  *   GATETEST nodes                        the nodes stage 2 hosts
  *   GATETEST remove <device id>           a node removed safely
@@ -253,23 +255,46 @@ int main(int argc, char **argv)
         printf("child: ending without closing\n");
         ExitProcess(0);
     }
-    if (!stricmp(what, "child") && argc > 2) {
+    if (!stricmp(what, "holdexit") && argc > 2) {
+        DWORD id;
+        HANDLE worker;
+        if ((h = gateOpen(argv[2], 0)) == INVALID_HANDLE_VALUE) return 1;
+        if (echo(h, "child-before-hold")) return 1;
+        worker = CreateThread(NULL, 0, holdThread, h, 0, &id);
+        if (!worker || WaitForSingleObject(worker, 2000) != WAIT_TIMEOUT) {
+            printf("child: held worker did not stay blocked\n");
+            return 1;
+        }
+        /* The driver trace must independently prove the control was held. */
+        printf("child: exiting with held worker\n");
+        ExitProcess(0);
+    }
+    if ((!stricmp(what, "child") || !stricmp(what, "childhold")) && argc > 2) {
         char line[MAX_PATH + 400];
         STARTUPINFO si;
         PROCESS_INFORMATION pi;
+        int held = !stricmp(what, "childhold");
+        DWORD status = 1;
         memset(&si, 0, sizeof(si));
         si.cb = sizeof(si);
-        sprintf(line, "\"%s\" bindexit %s", self, argv[2]);
+        sprintf(line, "\"%s\" %s %s", self, held ? "holdexit" : "bindexit", argv[2]);
         if (!CreateProcess(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
             printf("child: CreateProcess error %lu\n", GetLastError());
             return 1;
         }
         WaitForSingleObject(pi.hProcess, INFINITE);
+        GetExitCodeProcess(pi.hProcess, &status);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        if (status) {
+            printf("child: exit error %lu\n", status);
+            return 1;
+        }
         printf("child: ended\n");
         if ((h = gateOpen(argv[2], 0)) == INVALID_HANDLE_VALUE) return 1;
-        echo(h, "parent");
+        status = (DWORD)echo(h, held ? "parent-after-hold" : "parent");
         gateClose(h);
-        return 0;
+        return (int)status;
     }
     if (!stricmp(what, "interfaces") && argc > 2) {
         WK_GATE_INTERFACES_REQUEST q;

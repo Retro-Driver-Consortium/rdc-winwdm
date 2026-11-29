@@ -7,6 +7,7 @@ kernel32.dll!CreateThread
 kernel32.dll!DeviceIoControl
 kernel32.dll!ExitProcess
 kernel32.dll!GetCommandLineA
+kernel32.dll!GetExitCodeProcess
 kernel32.dll!GetLastError
 kernel32.dll!GetModuleFileNameA
 kernel32.dll!GetStdHandle

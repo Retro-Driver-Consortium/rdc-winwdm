@@ -1,0 +1,8 @@
+the handles of an ending process left open: caught; vmm_gate_test: 192 checks, 7 failures; first FAIL qa/vmm_gate_test.c:937: clockMs - start >= 2100 && clockMs - start <= 2100 + 250 + 50
+the process poll every 500 ms: caught; vmm_gate_test: 192 checks, 1 failures; first FAIL qa/vmm_gate_test.c:937: clockMs - start >= 2100 && clockMs - start <= 2100 + 250 + 50
+the exit code not compared with STILL_ACTIVE: caught; vmm_gate_test: 192 checks, 1 failures; first FAIL qa/vmm_gate_test.c:899: !objectEnding(0x81605364) && modelReads == 2
+the object type not checked: caught; vmm_gate_test: 192 checks, 2 failures; first FAIL qa/vmm_gate_test.c:899: !objectEnding(0x81605364) && modelReads == 2
+the page-bound check off: caught; vmm_gate_test: 192 checks, 1 failures; first FAIL qa/vmm_gate_test.c:914: !objectEnding(0x81605FF0) && modelReads == 0
+the alignment check off: caught; vmm_gate_test: 192 checks, 1 failures; first FAIL qa/vmm_gate_test.c:910: !objectEnding(0x81605366) && modelReads == 0
+the present-page check off: caught; vmm_gate_test: 192 checks, 1 failures; first FAIL qa/vmm_gate_test.c:908: !objectEnding(0x81605364) && modelReads == 0
+the arena check off: caught; vmm_gate_test: 192 checks, 1 failures; first FAIL qa/vmm_gate_test.c:917: !objectEnding(0x7FFFF364) && !objectEnding(0xC0000364) && !objectEnding(0) && modelReads == 0

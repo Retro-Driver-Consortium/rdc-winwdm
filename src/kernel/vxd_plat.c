@@ -474,27 +474,20 @@ VOID WkPlatSemaphoreSignal(ULONG semaphore) { WkVmmSignalSemaphoreNoSwitch(semap
  * blocks in ring 0: no control message comes, VWIN32 sends
  * DIOC_CLOSEHANDLE only once that thread has returned, and the thread's
  * TCB and _GetThreadTerminationStatus do not change (record 0029, section
- * 3.7, the readings that showed it). KERNEL32's process object does: the
- * tagProcess VWIN32 gives is its address (VWIN32_GetCurrentProcessHandle's
- * value, read in the guest), its first doubleword the object type, 5 for
- * a process, and the doubleword at byte 10h its exit code, STILL_ACTIVE
- * (103h) until ExitProcess sets the code. The layout is undocumented, the
- * one reason being that there is no documented notice; it is read only
- * when its page is present, and a value it does not hold (another type,
- * an object out of the shared arena) answers FALSE, leaving the
- * gateway's 30-second cancel. */
-#define K32_PROCESS_TYPE    5UL
-#define K32_EXIT_CODE       4          /* doublewords: byte 10h */
-#define STILL_ACTIVE_CODE   0x103UL
-#define WK_SHARED_LOW       0x80000000UL
+ * 3.7, the readings that showed it). KERNEL32's process object does, which
+ * the gateway's WkGateProcessObjectEnding reads. Its layout is undocumented
+ * and was read on VMM 4.00 only (Windows 95 retail and OSR2), so no other
+ * VMM is asked: Windows 98, 98 SE and Me keep the 30-second cancel. */
+static BOOLEAN pagePresent(ULONG page)
+{
+    ULONG entry = 0;
+    return WkVmmCopyPageTable(page, 1, &entry, 0) && (entry & WK_PTE_PRESENT);
+}
+static ULONG readShared(ULONG address) { return *(const volatile ULONG *)(ULONG_PTR)address; }
 BOOLEAN WkPlatProcessEnding(ULONG process)
 {
-    const volatile ULONG *object = (const volatile ULONG *)(ULONG_PTR)process;
-    ULONG entry = 0;
-    if (WkPlatKind() != WK_PLATFORM_95 || process < WK_SHARED_LOW || process >= WK_ARENA_HIGH ||
-        (process & 3) || (process & 0xFFF) > 0x1000 - (K32_EXIT_CODE + 1) * sizeof(ULONG)) return FALSE;
-    if (!WkVmmCopyPageTable(process >> 12, 1, &entry, 0) || !(entry & WK_PTE_PRESENT)) return FALSE;
-    return object[0] == K32_PROCESS_TYPE && object[K32_EXIT_CODE] != STILL_ACTIVE_CODE;
+    if (WkPlatKind() != WK_PLATFORM_95 || WkPlat31VmmVersion() != 0x0400) return FALSE;
+    return WkGateProcessObjectEnding(process, pagePresent, readShared);
 }
 
 /* ------------------------------------------ the file worker (0008, 3.2) */

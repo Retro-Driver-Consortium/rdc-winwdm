@@ -284,6 +284,25 @@ static VOID closeProcess(ULONG process)
     }
 }
 
+/* KERNEL32's process object as VWIN32's tagProcess names it on VMM 4.00
+ * (section 3.7, read on Windows 95 retail and OSR2): its first doubleword
+ * the object type, 5 for a process; the doubleword at byte 10h its exit
+ * code, STILL_ACTIVE (103h) until ExitProcess sets the code. Read only in
+ * the shared arena, aligned, both doublewords in one present page; any
+ * other value answers FALSE, which leaves the 30-second cancel. */
+#define K32_PROCESS_TYPE  5UL
+#define K32_EXIT_CODE     0x10UL
+#define STILL_ACTIVE_CODE 0x103UL
+#define SHARED_LOW        0x80000000UL
+#define SHARED_HIGH       0xC0000000UL
+BOOLEAN WkGateProcessObjectEnding(ULONG process, BOOLEAN (*present)(ULONG page), ULONG (*read)(ULONG address))
+{
+    if (process < SHARED_LOW || process >= SHARED_HIGH || (process & 3) ||
+        (process & 0xFFF) > 0x1000 - K32_EXIT_CODE - sizeof(ULONG)) return FALSE;
+    if (!present(process >> 12)) return FALSE;
+    return read(process) == K32_PROCESS_TYPE && read(process + K32_EXIT_CODE) != STILL_ACTIVE_CODE;
+}
+
 static BOOLEAN isDoubtful(const WK_DIOC *p)
 {
     ULONG i;
