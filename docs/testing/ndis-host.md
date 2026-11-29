@@ -868,7 +868,7 @@ cases check the prefix, digits, bound, terminator and refusal
 status.
 
 
-The final QEMU jobs `wkn51-98se-off-u5`, `wkn51-98se-on-u5`,
+The QEMU jobs `wkn51-98se-off-u5`, `wkn51-98se-on-u5`,
 `wkn51-me-off-u5` and `wkn51-me-on-u5` each passed all 21
 checks on one fresh overlay. The fixture of `a3fb7c8a`
 registered 5.0 protocols and completed two opens using the byte
@@ -890,6 +890,14 @@ image import checks and the NSIS payload checks passed. The
 broader image audit reported an optional QAINFO import mismatch.
 The Windows 2000 stub images in the kit matched the earlier
 passing Windows 2000 payloads byte for byte.
+
+With the prepared native send trace capped by `b90f68c8`, the QEMU
+jobs `wkn51-98se-off-v1`, `wkn51-98se-on-v1`, `wkn51-me-off-v1`,
+`wkn51-me-on-v1`, `wkn51-2k-off-v1` and `wkn51-2k-on-v1` each
+passed all 21 checks on one fresh overlay. The four 9x routed logs
+each recorded four prepared sends returning pending. The host test
+exercised 26 prepared sends and saw 24 trace lines, with altered
+copies checking the cutoff and reported status.
 
 **Routed guest readings owed:** exercise the DOS fallback for opening
 the original driver on Windows 98 SE and Me. The recorded guest
