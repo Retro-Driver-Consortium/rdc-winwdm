@@ -82,8 +82,9 @@ How the two gates take it. Today a bus is served past the HAL in two places, eac
 
 #### Amendment for an exclusive tunnel grant
 
-Status of this amendment: agreed by independent review; maintainers'
-confirmation pending. The lane selected the explicit host-owned route for W1 and W2.
+Status of this amendment: agreed by independent review and approved by the
+maintainers (maintainers: "Approved"). The lane selected the explicit host-owned
+route for W1 and W2.
 In a single NT 4.0 emulator reading for 4.7-R, the late bridge at 04:00.0
 answered reads but neither the bus-number write nor its restore reached
 configuration offset 18h. The handle reported ACCESS (7) and UndoFailed=1.
