@@ -142,4 +142,4 @@ changes. New installer wording and the maintenance instructions are drafts
 for the maintainers.
 
 Host checks cover switches, dependencies, ownership, level writes and
-compilation. Task 7.5-R reads the three-run sequence and removal guards.
+compilation. Task 7.7-R reads the three-run sequence and removal guards.
