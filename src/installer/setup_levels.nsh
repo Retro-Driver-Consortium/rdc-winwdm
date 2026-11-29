@@ -33,6 +33,13 @@ Var Ndis51Service
 Var NdisRouteOffered
 Var NdisRouteTarget
 Var Ndis51Tool
+Var RemoveNdisRequested
+Var RemoveWpaRequested
+Var AddWpaRequested
+Var Maintenance
+Var CurrentWdm
+Var CurrentNdis
+Var CurrentApproximate
 
 !macro CheckLevel kind index version number label
   ${If} $Level${kind}Input == "${version}"
@@ -51,7 +58,11 @@ Var Ndis51Tool
 !macro LevelRadio kind index version number label
   StrCpy $0 "${label}"
   StrCpy $1 $${kind}States 1 ${index}
-  ${If} $Default${kind} == "${version}"
+  ; Draft wording for the installed level.
+  ${If} $Maintenance == 1
+  ${AndIf} $Current${kind} == "${version}"
+    StrCpy $0 "$0 (current)"
+  ${ElseIf} $Default${kind} == "${version}"
     StrCpy $0 "$0 (default)"
   ${ElseIf} $1 == "A"
     StrCpy $0 "$0 - approximate"
@@ -162,6 +173,12 @@ Function ReadLevelSwitches
         StrCpy $WdmRequested "1.00"
     ${ElseIf} $1 == "/WDM120"
       StrCpy $Approximate 1
+    ${ElseIf} $1 == "/REMOVE-NDIS"
+      StrCpy $RemoveNdisRequested 1
+    ${ElseIf} $1 == "/REMOVE-WPA"
+      StrCpy $RemoveWpaRequested 1
+    ${ElseIf} $1 == "/WPA"
+      StrCpy $AddWpaRequested 1
     ${ElseIf} $1 == "/NDIS"
       StrCpy $NdisOptionRequested 1
     ${Else}
@@ -341,8 +358,8 @@ Function TargetPage
 FunctionEnd
 
 Function TargetLeave
-  StrCpy $LevelWdmInput $DefaultWdm
-  StrCpy $LevelNdisInput $DefaultNdis
+  StrCpy $LevelWdmInput $Target
+  StrCpy $LevelNdisInput $NdisLevel
   !insertmacro WdmLevels ReadLevel
   !insertmacro NdisLevels ReadLevel
   StrCpy $Target $LevelWdmInput

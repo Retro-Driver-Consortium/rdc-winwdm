@@ -30,6 +30,10 @@ Var Wdm120Held
 !define W120STALE "If none is running, delete the key HKEY_LOCAL_MACHINE\Software\WdmKit\Wdm120Busy with the registry editor, then try again."
 ; Told when setup cannot take its mark away.
 !define W120BUSY "Setup could not take away its mark for the WDM 1.20 stubs, the key HKEY_LOCAL_MACHINE\Software\WdmKit\Wdm120Busy. Until it is deleted with the registry editor, HOSTCTL wdm120 adopt and release refuse and removing the kit stops."
+!include "kit_version.nsh"
+Var InstalledNdis
+Var InstalledWpa
+Var InstalledWdm120
 Var HostMade
 Var KitServiceAttempted
 !include "Sections.nsh"
@@ -79,12 +83,35 @@ Page custom TargetPage TargetLeave
 ; 0039, section 5, step 6).
 !define N51VXD "System\CurrentControlSet\Services\VxD\WKN51"
 !define W120VXD "System\CurrentControlSet\Services\VxD\WKW120"
+!define WPAARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKitWpa"
+!define NETCLASS "System\CurrentControlSet\Services\Class\Net"
 !define HOSTKEY "System\CurrentControlSet\Services\WDMHOST"
+; Keep the handle open until the process exits, across the wizard pages.
+; NT3 Setup and Uninstall use the same name on NT 4.0.
+!macro LockKit
+  System::Call 'kernel32::SetLastError(i 0)'
+  System::Call 'kernel32::CreateMutexA(i 0, i 0, t "WINWDM-Kit-Setup") i .r0 ?e'
+  Pop $1
+  ${If} $0 == 0
+  ${OrIf} $1 == 183
+    ; Draft wording.
+    MessageBox MB_OK|MB_ICONSTOP "Another WINWDM Setup or Uninstall is running, or Setup could not lock the kit." /SD IDOK
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
+!macroend
+
+Function un.onInit
+  !insertmacro LockKit
+FunctionEnd
+
 Function .onInit
+  !insertmacro LockKit
   Call DetectLevelSystem
   Call ReadLevelSwitches
   StrCpy $Target $DefaultWdm
   StrCpy $NdisLevel $DefaultNdis
+  Call ReadMaintenance
   StrCmp $WdmRequested "" +2
     StrCpy $Target $WdmRequested
   StrCmp $NdisRequested "" +2
@@ -101,6 +128,7 @@ Function .onInit
     Call InvalidLevels
   ${EndIf}
   Call ConfigureLevelComponents
+  Call ConfigureMaintenanceComponents
 !ifdef WITH_WPA
   Call WpaOption
   Call WpaDetect
@@ -120,6 +148,10 @@ FunctionEnd
 !macroend
 
 Section "-WINWDM base"
+  ${If} $Maintenance == 1
+    Call RemoveDeselectedComponents
+    Goto finished
+  ${EndIf}
   Call PlanNativeAddon
   ${If} $NativeWdm != ""
   ${AndIf} $NativeAddon != 1
@@ -265,6 +297,7 @@ Section "-WINWDM base"
   ${EndIf}
   WriteRegStr HKLM "${ARP}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${ARP}" "DisplayName" "WINWDM"
+  WriteRegStr HKLM "${ARP}" "DisplayVersion" "${KIT_VERSION}"
   WriteRegStr HKLM "${ARP}" "UninstallString" '"$INSTDIR\UNINST.EXE"'
   WriteRegStr HKLM "${ARP}" "DisplayIcon" "$INSTDIR\UNINST.EXE,0"
   IfErrors rollback
@@ -339,6 +372,7 @@ SectionEnd
 ; late static VxD adds the missing native NDIS names (record 0044, 3.3.1).
 ; The WPA supplicant component (task 6.9) follows it.
 Section /o "NDIS layer (optional)" SecNdis
+  StrCmp $InstalledNdis 1 ndis_done
   StrCpy $NdisStarted "1"
   StrCpy $NdisHostWritten ""
   StrCpy $Ndis51VxdWritten ""
@@ -449,6 +483,9 @@ Section /o "NDIS layer (optional)" SecNdis
   ${Else}
     MessageBox MB_OK|MB_ICONINFORMATION "When Windows finds a WINWDM network adapter, give the folder $INSTDIR\NDIS for its driver." /SD IDOK
   ${EndIf}
+  ${If} $Maintenance == 1
+    Goto ndis_installed
+  ${EndIf}
   ${If} ${IsWinNT4}
     ${If} $HostMade == "1"
       ClearErrors
@@ -534,11 +571,20 @@ Section /o "NDIS layer (optional)" SecNdis
   ndis_installed:
     StrCpy $NativeAddonInstalled 1
   ndis_done:
+    StrCmp $Maintenance 1 0 +2
+      StrCpy $NdisStarted ""
 SectionEnd
 !ifdef WITH_WPA
 ; Always off by default. The 98, ME and 2000 protocol doors belong to a
 ; later installer, not this desktop installer's NDIS component.
 Section /o "WPA and WPA2 for Wi-Fi (optional)" SecWpa
+  StrCmp $InstalledWpa 1 wpa_done
+  ${If} $Maintenance == 1
+  ${AndIf} $NativeWdm != ""
+  ${AndIf} $InstalledNdis != 1
+  ${AndIf} $NativeAddonInstalled != 1
+    Goto wpa_done
+  ${EndIf}
   ; NDIS failure already reports its cause; do not report a WPA failure too.
   ; The NDIS layer carries the door only on Windows 95 and NT 4.0; on 98, ME
   ; and 2000 the door is its own file, so the supplicant is offered there
@@ -577,10 +623,17 @@ Section /o "WPA and WPA2 for Wi-Fi (optional)" SecWpa
 SectionEnd
 
 Function .onSelChange
+  StrCmp $Maintenance 1 enforce_dependency
   ${If} ${IsWin98}
   ${OrIf} ${IsWinME}
   ${OrIf} ${IsWin2000}
     Goto keep
+  ${EndIf}
+  enforce_dependency:
+  ${If} $InstalledWpa == 1
+  ${AndIf} $InstalledNdis != 1
+  ${AndIf} $NativeWdm != ""
+    Return
   ${EndIf}
   ${IfNot} ${SectionIsSelected} ${SecNdis}
     !insertmacro UnselectSection ${SecWpa}
@@ -589,6 +642,7 @@ Function .onSelChange
 FunctionEnd
 
 Function WpaOption
+  StrCmp $Maintenance 1 done
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/WPA" $1
@@ -754,6 +808,7 @@ Function NdisCleanup
   ; host is deleted only where this run wrote it.
   SetOutPath "$INSTDIR"
 !ifdef WITH_WPA
+  StrCmp $Maintenance 1 wpa_preserved
   IfFileExists "$INSTDIR\WPA\UNINST.EXE" 0 wpa_removed
     ClearErrors
     ExecWait '"$INSTDIR\WPA\UNINST.EXE" /S _?=$INSTDIR\WPA' $0
@@ -765,6 +820,7 @@ Function NdisCleanup
   Delete "$INSTDIR\WPA\UNINST.EXE"
   Delete "$INSTDIR\WPA\SETUP.EXE"
   RMDir "$INSTDIR\WPA"
+  wpa_preserved:
 !endif
   ${If} $Ndis51VxdWritten == "1"
     ClearErrors
@@ -844,6 +900,10 @@ FunctionEnd
 ; kit's folder and then moved, under the same record; a driver is adopted
 ; afterwards with HOSTCTL wdm120 adopt SERVICE.
 Section /o "Report WDM 1.20 (approximate)" SecWdm120
+  ${If} $InstalledWdm120 != 0
+  ${AndIf} $InstalledWdm120 != ""
+    Return
+  ${EndIf}
   StrCpy $Wdm120Placed ""
   ${If} ${IsWin98}
   ${OrIf} ${IsWinME}
@@ -974,7 +1034,11 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
 SectionEnd
 
 Section "-Native add-on result"
-  Call FinishNativeAddon
+  ${If} $Maintenance == 1
+    Call SaveMaintenanceLevels
+  ${Else}
+    Call FinishNativeAddon
+  ${EndIf}
 SectionEnd
 
 ; Native defaults copied no base driver. Remove the registration when every
@@ -1105,13 +1169,380 @@ Function .onInstFailed
   Call Wdm120Cleanup
 FunctionEnd
 
+
+; These messages are draft wording for the maintainers.
+Function MaintenanceFailed
+  MessageBox MB_OK|MB_ICONSTOP "Setup could not complete the component change. Check Network Setup and close any programs using the component before trying again." /SD IDOK
+  SetErrorLevel 2
+  Abort
+FunctionEnd
+
+!macro ReadInstalledLevel kind index version number label
+  ${If} $0 = ${number}
+    StrCpy $Current${kind} "${version}"
+  ${EndIf}
+!macroend
+
+Function ReadMaintenance
+  ReadRegStr $0 HKLM "${ARP}" "UninstallString"
+  StrCmp $0 "" done
+  ReadRegStr $1 HKLM "${ARP}" "DisplayVersion"
+  StrCmp $1 "${KIT_VERSION}" 0 done
+  ReadRegStr $1 HKLM "${ARP}" "InstallLocation"
+  StrCmp $1 "" done
+  StrCmp $0 '$\"$1\UNINST.EXE$\"' 0 done
+  IfFileExists "$1\UNINST.EXE" 0 done
+  StrCpy $INSTDIR $1
+  StrCpy $Maintenance 1
+  StrCpy $CurrentWdm $DefaultWdm
+  StrCpy $CurrentNdis $DefaultNdis
+  ${If} ${IsWin95}
+    ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel"
+    StrCmp $0 "" +2
+      StrCpy $CurrentWdm $0
+    ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "NdisMaxLevel"
+    StrCmp $0 "" +2
+      StrCpy $CurrentNdis $0
+    ReadINIStr $CurrentApproximate "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate"
+  ${ElseIf} ${IsWinNT4}
+    ReadRegDWORD $0 HKLM "${HOSTKEY}" "WdmMaxLevel"
+    !insertmacro WdmLevels ReadInstalledLevel
+    ReadRegDWORD $0 HKLM "${HOSTKEY}" "NdisMaxLevel"
+    !insertmacro NdisLevels ReadInstalledLevel
+    ReadRegDWORD $CurrentApproximate HKLM "${HOSTKEY}" "WdmApproximate"
+  ${Else}
+    ReadRegDWORD $InstalledWdm120 HKLM "${ARP}" "Wdm120Supplement"
+    ${If} $InstalledWdm120 == 1
+    ${OrIf} $InstalledWdm120 == 2
+      StrCpy $CurrentWdm "1.20"
+    ${EndIf}
+  ${EndIf}
+  StrCmp $CurrentWdm "1.0" 0 +2
+    StrCpy $CurrentWdm "1.00"
+  StrCmp $CurrentApproximate 1 +2
+    StrCpy $CurrentApproximate ""
+  StrCpy $Target $CurrentWdm
+  StrCpy $NdisLevel $CurrentNdis
+  ${If} $CurrentApproximate == 1
+  ${AndIf} $Approximate == ""
+    StrCpy $Approximate 1
+  ${EndIf}
+!ifdef WITH_NDIS
+  ${If} ${IsWin2000}
+    ReadRegDWORD $InstalledNdis HKLM "${ARP}" "Ndis51"
+    ReadRegStr $Ndis51Service HKLM "${ARP}" "Ndis51Service"
+    ${If} $Ndis51Service != ""
+      ReadRegDWORD $0 HKLM "System\CurrentControlSet\Services\$Ndis51Service\Parameters" "WkNdis51ReportVersion"
+      StrCmp $0 1 0 +3
+        StrCpy $CurrentNdis "5.1"
+        StrCpy $NdisLevel $CurrentNdis
+    ${EndIf}
+  ${ElseIf} ${IsWinNT4}
+    IfFileExists "$INSTDIR\NDIS\OEMSETUP.INF" 0 +2
+      StrCpy $InstalledNdis 1
+  ${ElseIf} ${IsWin95}
+    IfFileExists "$INSTDIR\NDIS\WKNDIS95.INF" 0 +2
+      StrCpy $InstalledNdis 1
+  ${Else}
+    ReadRegDWORD $InstalledNdis HKLM "${ARP}" "Ndis51Vxd"
+    ${If} $LevelSystem == "WIN98"
+    ${AndIf} $InstalledNdis == 1
+      StrCpy $CurrentNdis "5.0"
+      StrCpy $NdisLevel $CurrentNdis
+    ${EndIf}
+  ${EndIf}
+!endif
+!ifdef WITH_NDIS
+  ReadRegStr $0 HKLM "${WPAARP}" "UninstallString"
+  StrCmp $0 '$\"$INSTDIR\WPA\UNINST.EXE$\"' 0 done
+  IfFileExists "$INSTDIR\WPA\UNINST.EXE" 0 done
+    StrCpy $InstalledWpa 1
+!endif
+  done:
+FunctionEnd
+
+Function ConfigureMaintenanceComponents
+  ${If} $Maintenance != 1
+    ${If} $RemoveNdisRequested == 1
+    ${OrIf} $RemoveWpaRequested == 1
+      Call InvalidLevels
+    ${EndIf}
+    Return
+  ${EndIf}
+!ifdef WITH_NDIS
+  ${If} $RemoveNdisRequested == 1
+    ${If} $NdisOptionRequested == 1
+    ${OrIf} $NdisRequested != ""
+    ${OrIf} $AddWpaRequested == 1
+      Call InvalidLevels
+    ${EndIf}
+    !insertmacro UnselectSection ${SecNdis}
+  ${ElseIf} $InstalledNdis == 1
+    !insertmacro SelectSection ${SecNdis}
+  ${EndIf}
+  ; Adoption is a separate operation once the stubs are present.
+  ${If} $InstalledNdis == 1
+  ${AndIf} $NdisAdoptRequested != ""
+    Call InvalidLevels
+  ${EndIf}
+!else
+  StrCmp $RemoveNdisRequested 1 0 +2
+    Call InvalidLevels
+!endif
+!ifdef WITH_WPA
+  ${If} $RemoveWpaRequested == 1
+    StrCmp $AddWpaRequested 1 0 +2
+      Call InvalidLevels
+  ${ElseIf} ${SectionIsSelected} ${SecNdis}
+    ${If} $InstalledWpa == 1
+    ${OrIf} $AddWpaRequested == 1
+      !insertmacro SelectSection ${SecWpa}
+    ${EndIf}
+  ${ElseIf} $AddWpaRequested == 1
+    Call InvalidLevels
+  ${ElseIf} $InstalledWpa == 1
+  ${AndIf} $InstalledNdis != 1
+    ; A standalone WPA installation may use the system's native NDIS.
+    !insertmacro SelectSection ${SecWpa}
+  ${EndIf}
+!else
+  ${If} $RemoveWpaRequested == 1
+  ${OrIf} $AddWpaRequested == 1
+    Call InvalidLevels
+  ${EndIf}
+!endif
+FunctionEnd
+
+!ifdef WITH_NDIS
+; The NT translator names come from oemsetup.inf. A registry read error
+; other than a missing key is treated as a refusal.
+!macro CheckNetworkKey key
+  System::Call 'advapi32::RegOpenKeyExA(i 0x80000002, t "${key}", i 0, i 0x20019, *i .r1) i .r0'
+  ${If} $0 == 0
+    System::Call 'advapi32::RegCloseKey(i r1)'
+  ${EndIf}
+!macroend
+
+Function CheckNdisRemoval
+  ${If} ${IsWinNT4}
+    !insertmacro CheckNetworkKey "System\CurrentControlSet\Services\WKNDIS3"
+    StrCmp $0 2 0 blocked
+    !insertmacro CheckNetworkKey "System\CurrentControlSet\Services\WKNDIS31"
+    StrCmp $0 2 0 blocked
+  ${ElseIf} ${IsWin2000}
+    ClearErrors
+    ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 inuse' $0
+    IfErrors blocked
+    StrCmp $0 0 done blocked
+  ${Else}
+    ; The 9x INFs and HOSTCTL's Net class adoption route write these
+    ; values on the adapter's software key.
+    System::Call 'advapi32::RegOpenKeyExA(i 0x80000002, t "${NETCLASS}", i 0, i 0x20019, *i .r1) i .r0'
+    StrCmp $0 2 done
+    StrCmp $0 0 0 blocked
+    StrCpy $2 0
+    next_adapter:
+      System::Call 'advapi32::RegEnumKeyA(i r1, i r2, t .r3, i ${NSIS_MAX_STRLEN}) i .r0'
+      StrCmp $0 259 close_done
+      StrCmp $0 0 0 close_blocked
+      ${If} ${IsWin95}
+        ReadRegStr $4 HKLM "${NETCLASS}\$3\Ndi" "DeviceID"
+        StrCmp $4 "WKNDIS\ADAPTER" close_blocked
+      ${Else}
+        ClearErrors
+        ReadRegStr $4 HKLM "${NETCLASS}\$3" "WkNdis51Image"
+        IfErrors +2
+          Goto close_blocked
+      ${EndIf}
+      IntOp $2 $2 + 1
+      Goto next_adapter
+    close_done:
+      System::Call 'advapi32::RegCloseKey(i r1)'
+      Goto done
+    close_blocked:
+      System::Call 'advapi32::RegCloseKey(i r1)'
+      Goto blocked
+  ${EndIf}
+  Goto done
+  blocked:
+    MessageBox MB_OK|MB_ICONSTOP "Remove the WINWDM network adapter in Network Setup, or release any adopted miniport, before removing NDIS." /SD IDOK
+    SetErrorLevel 2
+    Abort
+  done:
+FunctionEnd
+
+!macro RemoveOwnedFile path
+  Delete "${path}"
+  IfFileExists "${path}" 0 +2
+    Call MaintenanceFailed
+!macroend
+
+Function RemoveInstalledNdis
+  ${If} ${IsWinNT4}
+    !insertmacro RemoveOwnedFile "$SYSDIR\drivers\WKNDIS.SYS"
+    !insertmacro RemoveOwnedFile "$INSTDIR\NDIS\WKNDIS3.SYS"
+    !insertmacro RemoveOwnedFile "$INSTDIR\NDIS\WKNDIS31.SYS"
+    !insertmacro RemoveOwnedFile "$INSTDIR\NDIS\OEMSETUP.INF"
+  ${ElseIf} ${IsWin95}
+    !insertmacro RemoveOwnedFile "$INSTDIR\WKNDIS.SYS"
+    !insertmacro RemoveOwnedFile "$INSTDIR\NDIS\WKNDIS95.SYS"
+    !insertmacro RemoveOwnedFile "$INSTDIR\NDIS\WKNDIS95.INF"
+  ${ElseIf} ${IsWin2000}
+    !insertmacro RemoveOwnedFile "$SYSDIR\drivers\WKN51.SYS"
+    !insertmacro RemoveOwnedFile "$SYSDIR\drivers\WKN51U.SYS"
+    ClearErrors
+    DeleteRegValue HKLM "${ARP}" "Ndis51"
+    IfErrors 0 +2
+      Call MaintenanceFailed
+    DeleteRegValue HKLM "${ARP}" "Ndis51Service"
+  ${Else}
+    ; Reuse the rollback for exactly the VxD files the kit owns.
+    StrCpy $Ndis51VxdWritten 1
+    Call NdisCleanup
+    StrCmp $Ndis51VxdWritten "" +2
+      Call MaintenanceFailed
+  ${EndIf}
+  RMDir "$INSTDIR\NDIS"
+FunctionEnd
+!endif
+
+Function RemoveDeselectedComponents
+  SetOutPath "$INSTDIR"
+!ifdef WITH_NDIS
+  ${If} $InstalledNdis == 1
+  ${AndIfNot} ${SectionIsSelected} ${SecNdis}
+!ifndef WITH_WPA
+    StrCmp $InstalledWpa 1 0 +2
+      Call MaintenanceFailed
+!endif
+    Call CheckNdisRemoval
+  ${EndIf}
+!endif
+!ifdef WITH_WPA
+  ${If} $InstalledWpa == 1
+  ${AndIfNot} ${SectionIsSelected} ${SecWpa}
+    ClearErrors
+    ExecWait '"$INSTDIR\WPA\UNINST.EXE" /S /KITMAINT _?=$INSTDIR\WPA' $0
+    IfErrors wpa_failed
+    StrCmp $0 0 wpa_removed
+    wpa_failed:
+      Call MaintenanceFailed
+    wpa_removed:
+    !insertmacro RemoveOwnedFile "$INSTDIR\WPA\UNINST.EXE"
+    Delete "$INSTDIR\WPA\SETUP.EXE"
+    RMDir "$INSTDIR\WPA"
+  ${EndIf}
+!endif
+!ifdef WITH_NDIS
+  ${If} $InstalledNdis == 1
+  ${AndIfNot} ${SectionIsSelected} ${SecNdis}
+    Call RemoveInstalledNdis
+  ${EndIf}
+!endif
+  ${If} $InstalledWdm120 == 1
+  ${OrIf} $InstalledWdm120 == 2
+    ${IfNot} ${SectionIsSelected} ${SecWdm120}
+      ${If} $InstalledWdm120 == 2
+        ClearErrors
+        ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 mark' $0
+        IfErrors wdm_blocked
+        StrCmp $0 0 0 wdm_blocked
+        StrCpy $Wdm120Held 1
+        ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" wdm120 inuse' $0
+        IfErrors wdm_blocked
+        StrCmp $0 0 0 wdm_blocked
+        ClearErrors
+        ReadRegDWORD $Wdm120Moved HKLM "${ARP}" "Wdm120Moved"
+        IfErrors wdm_blocked
+        IntCmp $Wdm120Moved 4 wdm_remove 0 wdm_blocked
+        IntCmp $Wdm120Moved 0 wdm_remove wdm_blocked wdm_remove
+        wdm_blocked:
+          StrCmp $Wdm120Held 1 0 +3
+            DeleteRegKey HKLM "${W120MARK}"
+            StrCpy $Wdm120Held ""
+          Call MaintenanceFailed
+      ${EndIf}
+      wdm_remove:
+      StrCpy $Wdm120Placed $InstalledWdm120
+      Call Wdm120Cleanup
+      StrCmp $Wdm120Placed "" 0 wdm_blocked
+      DeleteRegValue HKLM "${ARP}" "WdmApproximate"
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function SaveMaintenanceLevels
+  ClearErrors
+  ${If} ${IsWin95}
+    ${If} $Target != $CurrentWdm
+      WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel" "$Target"
+      IfErrors failed
+      WriteRegDWORD HKLM "${ARP}" "WdmMaxLevelWritten" 1
+      IfErrors failed
+    ${EndIf}
+    ${If} $Approximate != $CurrentApproximate
+      ${If} $Approximate == 1
+        WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate" "1"
+        IfErrors failed
+        WriteRegDWORD HKLM "${ARP}" "WdmApproximate" 1
+      ${Else}
+        DeleteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate"
+        IfErrors failed
+        DeleteRegValue HKLM "${ARP}" "WdmApproximate"
+      ${EndIf}
+      IfErrors failed
+    ${EndIf}
+  ${ElseIf} ${IsWinNT4}
+    ${If} $Target != $CurrentWdm
+      WriteRegDWORD HKLM "${HOSTKEY}" "WdmMaxLevel" $WdmValue
+      IfErrors failed
+    ${EndIf}
+    ${If} $Approximate != $CurrentApproximate
+      ${If} $Approximate == 1
+        WriteRegDWORD HKLM "${HOSTKEY}" "WdmApproximate" 1
+      ${Else}
+        WriteRegDWORD HKLM "${HOSTKEY}" "WdmApproximate" 0
+      ${EndIf}
+      IfErrors failed
+    ${EndIf}
+  ${EndIf}
+!ifdef WITH_NDIS
+  ${If} ${SectionIsSelected} ${SecNdis}
+  ${AndIf} $NdisLevel != $CurrentNdis
+    ${If} $InstalledNdis != 1
+    ${AndIf} $NativeAddonInstalled != 1
+      Goto done
+    ${EndIf}
+    ${If} ${IsWin95}
+      WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "NdisMaxLevel" "$NdisLevel"
+      IfErrors failed
+      WriteRegDWORD HKLM "${ARP}" "NdisMaxLevelWritten" 1
+    ${ElseIf} ${IsWinNT4}
+      WriteRegDWORD HKLM "${HOSTKEY}" "NdisMaxLevel" $NdisValue
+    ${ElseIf} ${IsWin2000}
+    ${AndIf} $InstalledNdis == 1
+    ${AndIf} $Ndis51Service != ""
+      StrCpy $Ndis51Tool "$INSTDIR\HOST\HOSTCTL.EXE"
+      Call WriteRoutedNdisVersion
+    ${EndIf}
+    IfErrors failed
+  ${EndIf}
+  done:
+!endif
+  Return
+  failed:
+    Call MaintenanceFailed
+FunctionEnd
+
 Function ConfigureLevelComponents
   ; Keep the supplement section off in the package header. Only the level
   ; choice can select it.
   SectionSetText ${SecWdm120} ""
   SectionSetFlags ${SecWdm120} 0
 !ifdef WITH_NDIS
-  StrCpy $Ndis51Service $NdisAdoptRequested
+  ${If} $NdisAdoptRequested != ""
+    StrCpy $Ndis51Service $NdisAdoptRequested
+  ${EndIf}
   ${If} $NdisAdoptRequested != ""
   ${AndIf} $LevelSystem != "WIN2000"
     Call InvalidLevels
@@ -1139,6 +1570,7 @@ Function ConfigureLevelComponents
   ${If} $NdisOptionRequested == "1"
     !insertmacro SelectSection ${SecNdis}
   ${ElseIf} $NdisRequested != ""
+  ${AndIf} $InstalledNdis != 1
     Call InvalidLevels
   ${EndIf}
 !else

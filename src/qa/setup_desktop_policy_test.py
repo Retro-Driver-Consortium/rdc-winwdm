@@ -120,6 +120,10 @@ Var Ndis51Kept
 Var Ndis51VxdWritten
 Var NdisStarted
 Var HostMade
+Var InstalledNdis
+Var InstalledWpa
+!macro LockKit
+!macroend
 Var NdisCapWritten
 Var TestNativeLabel
 Var TestWdmReason
@@ -336,11 +340,29 @@ Function TestSystem
   !insertmacro LoadLevelPolicy
 FunctionEnd
 
+Function ReadMaintenance
+  ${GetParameters} $0
+  ${GetOptions} $0 "/TESTMAINT=" $1
+  ${If} $1 != ""
+    StrCpy $Maintenance 1
+    StrCpy $InstalledNdis $1 1
+    StrCpy $InstalledWpa $1 1 1
+    StrCpy $CurrentWdm 1.05
+    StrCpy $CurrentNdis 5.0
+    StrCpy $Target $CurrentWdm
+    StrCpy $NdisLevel $CurrentNdis
+  ${EndIf}
+FunctionEnd
+
+Function RemoveDeselectedComponents
+FunctionEnd
+
 Function WpaDetect
 FunctionEnd
 '''
     for name in ("ConfigureLevelComponents", "ApplyLevelComponents",
-                 "RefreshNdisAvailability", "PlanNativeAddon", "WpaOption"):
+                 "RefreshNdisAvailability", "PlanNativeAddon", "WpaOption",
+                 "ConfigureMaintenanceComponents"):
         program += function(source, name)
     finish = function(source, "FinishNativeAddon")
     # Model registry deletion with a scratch file. The production command
@@ -478,6 +500,34 @@ def on_windows(makensis):
             if result != want:
                 raise RuntimeError(f"{system} page: got {result}, expected {want}")
         print(f"DESKTOP Setup page: {len(PAGE_CASES)} runtime cases passed")
+
+
+        maintenance_cases = (
+            ("", "", 0, "0|0|0"),
+            ("", "/REMOVE-NDIS", 2, None),
+            ("00", "/NDIS /WPA", 0, "1|1|0"),
+            ("00", "/WPA", 2, None),
+            ("10", "/WPA", 0, "1|1|0"),
+            ("11", "", 0, "1|1|0"),
+            ("11", "/REMOVE-NDIS", 0, "0|0|0"),
+            ("11", "/REMOVE-WPA", 0, "1|0|0"),
+            ("11", "/NDIS /REMOVE-NDIS", 2, None),
+            ("11", "/WPA /REMOVE-WPA", 2, None),
+        )
+        plan = scratch / "plan.txt"
+        for installed, switches, status, selection in maintenance_cases:
+            plan.unlink(missing_ok=True)
+            args = [str(scratch / "plan.exe"), "/S", "/TESTOS=NT4"]
+            if installed:
+                args.append("/TESTMAINT=" + installed)
+            run = subprocess.run([*args, *switches.split()], cwd=scratch, env=environment, timeout=15)
+            result = plan.read_text(encoding="ascii").split("|") if plan.is_file() else None
+            actual = "|".join(result[-3:]) if result else None
+            if (run.returncode, actual) != (status, selection):
+                raise RuntimeError(f"DESKTOP maintenance {installed} {switches}: {run.returncode}, {result}")
+            if installed and result and result[:2] != ["1.05", "5.0"]:
+                raise RuntimeError(f"DESKTOP maintenance lost current levels: {result}")
+        print(f"DESKTOP Setup maintenance: {len(maintenance_cases)} switch cases passed")
 
         # Recompile with only the NDIS51 table gate opened.
         policy = json.loads((INSTALLER / "levels.json").read_text(encoding="ascii"))
