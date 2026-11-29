@@ -19,6 +19,7 @@
 
 #define W95_SENDS 64                     /* sends given to the host and not yet completed to the system */
 #define W95_FRAMES 16                    /* received frames waiting for the timer */
+#define W95_RECEIVE_BATCH 2
 #define W95_STATUSES 8
 #define W95_STATUS_BYTES 64
 #define W95_EVENTS (W95_SENDS + W95_FRAMES + W95_STATUSES + 8)
@@ -69,6 +70,7 @@ typedef struct {
     W95EVENT Event[W95_EVENTS];
     unsigned EventHead, EventCount;
     int StatusDone;
+    unsigned StatusPrefix;               /* queued events through the last status covered */
     unsigned Dropped;
     unsigned char FrameBusy[W95_FRAMES];
     unsigned FrameLength[W95_FRAMES];
@@ -141,12 +143,19 @@ W95STATUS Wkn95Status(unsigned long host)
 
 /* ------------------------------------------------------------ what the host's callbacks queue */
 
-/* Queues an event and sets the timer if it is not set; the caller holds
+/* Called with the lock held. A running pass checks for work before it leaves. */
+static int armIdleTimer(W95A *a)
+{
+    if (a->Halted || a->TimerArmed || a->TimerRunning) return 0;
+    return a->TimerArmed = 1;
+}
+
+/* Queues an event and sets the timer if idle; the caller holds
  * nothing. FALSE when there is no room (never, by W95_EVENTS, but checked). */
 static int post(W95A *a, unsigned char kind, unsigned index, W95STATUS status, unsigned long done, unsigned long needed)
 {
     unsigned long flags = Wkn95Lock();
-    int arm = 0, ok = 0;
+    int arm, ok = 0;
     if (a->EventCount < W95_EVENTS) {
         W95EVENT *e = &a->Event[(a->EventHead + a->EventCount) % W95_EVENTS];
         e->Kind = kind;
@@ -157,7 +166,7 @@ static int post(W95A *a, unsigned char kind, unsigned index, W95STATUS status, u
         ++a->EventCount;
         ok = 1;
     }
-    if (!a->TimerArmed) arm = a->TimerArmed = 1;
+    arm = armIdleTimer(a);
     Wkn95Unlock(flags);
     if (arm) NdisSetTimer((WKN_NDIS_TIMER *)&a->Timer, 0);
     return ok;
@@ -202,9 +211,13 @@ static void clStatusComplete(void *context)
 {
     W95A *a = context;
     unsigned long flags = Wkn95Lock();
-    int arm = 0;
+    unsigned prefix = a->EventCount;
+    int arm;
+    while (prefix && a->Event[(a->EventHead + prefix - 1) % W95_EVENTS].Kind != EV_STATUS)
+        --prefix;
+    a->StatusPrefix = prefix;
     a->StatusDone = 1;
-    if (!a->TimerArmed) arm = a->TimerArmed = 1;
+    arm = armIdleTimer(a);
     Wkn95Unlock(flags);
     if (arm) NdisSetTimer((WKN_NDIS_TIMER *)&a->Timer, 0);
 }
@@ -242,7 +255,7 @@ static void clReturned(void *context, void *adapter)
 
 /* ------------------------------------------------------------ the timer: what the system is given */
 
-static void completeSendsInOrder(W95A *a)
+static void completeSendsInOrder(W95A *a, int timer)
 {
     for (;;) {
         W95SEND *s;
@@ -250,7 +263,10 @@ static void completeSendsInOrder(W95A *a)
         W95STATUS status;
         unsigned long flags = Wkn95Lock();
         s = &a->Send[a->SendHead];
-        if (!a->SendCount || s->State != SEND_DONE) { Wkn95Unlock(flags); return; }
+        if ((timer && a->Halted) || !a->SendCount || s->State != SEND_DONE) {
+            Wkn95Unlock(flags);
+            return;
+        }
         p = s->Packet;
         status = s->Status;
         s->State = SEND_FREE;
@@ -284,31 +300,19 @@ static void finishRequest(W95A *a, W95STATUS status, unsigned long done, unsigne
  * system's block may be gone when the halt returns. */
 static void drain(W95A *a, int timer)
 {
-    int received = 0;
+    unsigned receives = 0;
+    int indicated = 0, notice;
+    unsigned long flags;
     void *filter;
     for (;;) {
         W95EVENT e;
-        int statusDone = 0, resources = 0;
-        unsigned long flags;
-        if (timer && a->Halted) return;
         flags = Wkn95Lock();
-        if (!a->EventCount) {
-            statusDone = a->StatusDone;
-            a->StatusDone = 0;
-            if (a->Starved && a->SendCount < W95_SENDS) { a->Starved = 0; resources = 1; }
-            Wkn95Unlock(flags);
-            if (timer && a->Halted) return;
-            if (received && (filter = ((WKN_MINIPORT_BLOCK *)a->Handle)->EthDB) != 0)
-                EthFilterDprIndicateReceiveComplete(filter);
-            if (timer && a->Halted) return;
-            if (statusDone) NdisMIndicateStatusComplete(a->Handle);
-            if (timer && a->Halted) return;
-            if (resources) NdisMSendResourcesAvailable(a->Handle);
-            return;
-        }
+        if (timer && a->Halted) { Wkn95Unlock(flags); return; }
+        if (!a->EventCount) { Wkn95Unlock(flags); break; }
         e = a->Event[a->EventHead];
         a->EventHead = (a->EventHead + 1) % W95_EVENTS;
         --a->EventCount;
+        if (a->StatusPrefix) --a->StatusPrefix;
         if (e.Kind == EV_SEND && e.Index < W95_SENDS && a->Send[e.Index].State == SEND_GIVEN) {
             a->Send[e.Index].State = SEND_DONE;
             a->Send[e.Index].Status = e.Status;
@@ -316,7 +320,7 @@ static void drain(W95A *a, int timer)
         Wkn95Unlock(flags);
         switch (e.Kind) {
         case EV_SEND:
-            completeSendsInOrder(a);
+            completeSendsInOrder(a, timer);
             break;
         case EV_REQUEST:
             if (a->RequestPending && e.Index == a->RequestGeneration) finishRequest(a, e.Status, e.Done, e.Needed);
@@ -338,11 +342,12 @@ static void drain(W95A *a, int timer)
                 unsigned n = a->FrameLength[e.Index];
                 EthFilterDprIndicateReceive(filter, (W95HANDLE)(unsigned long)(e.Index + 1), (char *)a->Frame[e.Index],
                     a->Frame[e.Index], W95_HEADER, a->Frame[e.Index] + W95_HEADER, n - W95_HEADER, n - W95_HEADER);
-                received = 1;
+                indicated = 1;
             }
             flags = Wkn95Lock();
             a->FrameBusy[e.Index] = 0;
             Wkn95Unlock(flags);
+            ++receives;
             break;
         case EV_STATUS:
             NdisMIndicateStatus(a->Handle, e.Status, a->StatusLength[e.Index] ? a->StatusData[e.Index] : 0,
@@ -354,7 +359,23 @@ static void drain(W95A *a, int timer)
         default:
             break;
         }
+        if (timer && receives == W95_RECEIVE_BATCH) break;
     }
+    if (timer && a->Halted) return;
+    if (indicated && (filter = ((WKN_MINIPORT_BLOCK *)a->Handle)->EthDB) != 0)
+        EthFilterDprIndicateReceiveComplete(filter);
+
+    flags = Wkn95Lock();
+    notice = !a->Halted && a->StatusDone && !a->StatusPrefix;
+    if (notice) a->StatusDone = 0;
+    Wkn95Unlock(flags);
+    if (notice) NdisMIndicateStatusComplete(a->Handle);
+
+    flags = Wkn95Lock();
+    notice = !a->Halted && a->Starved && a->SendCount < W95_SENDS;
+    if (notice) a->Starved = 0;
+    Wkn95Unlock(flags);
+    if (notice) NdisMSendResourcesAvailable(a->Handle);
 }
 
 static void W95API timerFunction(void *system1, void *context, void *system2, void *system3)
@@ -363,16 +384,33 @@ static void W95API timerFunction(void *system1, void *context, void *system2, vo
     unsigned long flags = Wkn95Lock();
     int halted;
     (void)system1; (void)system2; (void)system3;
-    a->TimerArmed = 0;                   /* what is queued from here on sets it again */
+    a->TimerArmed = 0;
     halted = a->Halted;
     if (!halted) a->TimerRunning = 1;
     Wkn95Unlock(flags);
     if (halted) return;                  /* a firing the halt's cancel did not stop: its record kept, nothing given */
     drain(a, 1);
     flags = Wkn95Lock();
+    if (!a->Halted && !a->TimerArmed &&
+        (a->EventCount || a->StatusDone || (a->Starved && a->SendCount < W95_SENDS))) {
+        a->TimerArmed = 1;
+        Wkn95Unlock(flags);
+        /* The zero-delay firing is deferred (record 0061). Halt can still
+         * reach this pass through NdisSetTimer, so keep TimerRunning set. */
+        NdisSetTimer((WKN_NDIS_TIMER *)&a->Timer, 0);
+        flags = Wkn95Lock();
+    }
     a->TimerRunning = 0;
     Wkn95Unlock(flags);
 }
+
+#ifdef WKN95_HOST_TEST
+unsigned Wkn95TestDropped(const void *context)
+{
+    const W95A *a = context;
+    return a->Dropped;
+}
+#endif
 
 /* ------------------------------------------------------------ finding the host and the node */
 
@@ -566,7 +604,7 @@ static void W95API mpHalt(void *context)
         }
     }
     Wkn95Unlock(flags);
-    completeSendsInOrder(a);
+    completeSendsInOrder(a, 0);
     if (a->RequestPending) finishRequest(a, WKN_FAILURE, 0, 0);
     if (a->ResetPending) { a->ResetPending = 0; NdisMResetComplete(a->Handle, WKN_FAILURE, 0); }
     if (!keep) NdisFreeMemory(a, sizeof(*a), 0);

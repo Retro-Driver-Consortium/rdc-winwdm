@@ -38,6 +38,7 @@ static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
 
 unsigned long DriverEntry(void *driver, void *registryPath);
+unsigned Wkn95TestDropped(const void *context);
 
 /* ------------------------------------------------------------ the fake NDIS.VXD */
 
@@ -52,6 +53,8 @@ static WKN_MINIPORT_BLOCK block;
 static int filter;                       /* what EthDB points at */
 static void *timerFn, *timerCtx;
 static int timerArmed, timerSets;
+static int haltInTimerSet;
+static void halt(void);
 static int cancelMisses;                 /* the cancel does not stop a firing already on its way */
 static long allocations;
 static unsigned errorLogs;
@@ -130,7 +133,19 @@ void NdisCloseConfiguration(W95HANDLE h)
     memset(readBuffer, 0xEE, sizeof(readBuffer));   /* NDIS's to take back */
 }
 void NdisMInitializeTimer(WKN_MINIPORT_TIMER *t, W95HANDLE h, void *fn, void *ctx) { (void)t; (void)h; timerFn = fn; timerCtx = ctx; timerArmed = 0; }
-void NdisSetTimer(WKN_NDIS_TIMER *t, unsigned ms) { (void)t; CHECK(ms == 0); timerArmed = 1; ++timerSets; }
+void NdisSetTimer(WKN_NDIS_TIMER *t, unsigned ms)
+{
+    (void)t;
+    CHECK(ms == 0 && !locked && !timerArmed);
+    timerArmed = 1;
+    ++timerSets;
+    if (haltInTimerSet) {
+        CHECK(inNdis);
+        haltInTimerSet = 0;
+        halt();
+        inNdis = 1;
+    }
+}
 void NdisMCancelTimer(WKN_MINIPORT_TIMER *t, W95BOOL *c) { (void)t; if (cancelMisses) { *c = 0; return; } *c = (W95BOOL)timerArmed; timerArmed = 0; }
 
 /* What the system was given, in order. */
@@ -149,16 +164,12 @@ void NdisMQueryInformationComplete(W95HANDLE h, W95STATUS s) { CHECK(h == &block
 void NdisMSetInformationComplete(W95HANDLE h, W95STATUS s) { CHECK(h == &block); give(G_SET, 0, s, 0, 0); }
 void NdisMResetComplete(W95HANDLE h, W95STATUS s, W95BOOL addressing) { CHECK(h == &block && !addressing); give(G_RESET, 0, s, 0, 0); }
 static unsigned givenAtHalt;             /* what the system had been given when a halt inside a status returned */
-static int haltInStatus;                 /* the halt comes while the timer's function gives a status; 2: a status posted first, setting the timer again */
-static void halt(void);
-static void postAgain(void);
+static int haltInStatus;                 /* the halt comes during a status indication */
 void NdisMIndicateStatus(W95HANDLE h, W95STATUS s, void *b, unsigned l)
 {
     (void)b; CHECK(h == &block); give(G_STATUS, 0, s, l, 0);
     if (haltInStatus) {
-        int again = haltInStatus == 2;
         haltInStatus = 0;
-        if (again) { inNdis = 0; postAgain(); }
         halt();
         givenAtHalt = givenCount;
         inNdis = 1;
@@ -208,7 +219,31 @@ void EthFilterDprIndicateReceive(void *f, W95HANDLE ctx, char *address, void *he
         transferCount = done;
     }
 }
-void EthFilterDprIndicateReceiveComplete(void *f) { CHECK(f == &filter); give(G_RXDONE, 0, 0, 0, 0); haltFrom(1); }
+static unsigned repostReceives;
+static int completeStatusInReceiveDone;
+static void queueFrame(unsigned byte);
+static void statusComplete(void);
+void EthFilterDprIndicateReceiveComplete(void *f)
+{
+    int sets = timerSets;
+    CHECK(f == &filter);
+    give(G_RXDONE, 0, 0, 0, 0);
+    if (repostReceives || completeStatusInReceiveDone) {
+        inNdis = 0;
+        if (repostReceives) {
+            --repostReceives;
+            queueFrame(90);
+            queueFrame(91);
+        }
+        if (completeStatusInReceiveDone) {
+            completeStatusInReceiveDone = 0;
+            statusComplete();
+        }
+        CHECK(timerSets == sets && !timerArmed);
+        inNdis = 1;
+    }
+    haltFrom(1);
+}
 void NdisWriteErrorLogEntry(W95HANDLE h, unsigned long code, unsigned long count, ...)
 {
     va_list v;
@@ -279,7 +314,14 @@ unsigned long Wkn95CmDeviceId(W95DEVNODE dn, char *b, unsigned long length, unsi
 
 static unsigned char nodeAddress[2][6] = { { 0x02, 0x00, 0x4C, 0x4F, 0x4F, 0x50 }, { 0x52, 0x54, 0x00, 0xAB, 0xCD, 0xEF } };
 static WKN_CLIENT client;
-static void postAgain(void) { client.Status(client.Context, WKN_RESET_START, 0, 0); }
+static void queueFrame(unsigned byte)
+{
+    unsigned char frame[60] = {0};
+    frame[14] = (unsigned char)byte;
+    client.Receive(client.Context, frame, sizeof(frame));
+}
+
+static void statusComplete(void) { client.StatusComplete(client.Context); }
 static int claimed, claimInstance, claimExact, claimHasNumber, released;
 static unsigned claimNumber, findCalls;
 static unsigned long findAnswer = WKN_SUCCESS, claimAnswer = WKN_SUCCESS;
@@ -398,6 +440,8 @@ static void freshWorld(void)
     sendAnswer = requestAnswer = resetAnswer = WKN_PENDING;
     claimed = released = 0; findCalls = 0; errorLogs = 0; givenCount = 0; sentCount = 0; sendCookies = 0;
     requests = resets = 0; timerArmed = 0; timerSets = 0; transferBytes = 0; cancelMisses = 0; haltInStatus = 0;
+    haltInTimerSet = haltInDone = completeStatusInReceiveDone = 0;
+    repostReceives = 0;
 }
 
 static W95STATUS initialize(void)
@@ -743,9 +787,22 @@ static void receives(void)
     fire();
     CHECK(givenCount == 0);
     /* the timer behind: sixteen frames waiting, the seventeenth lost */
-    for (i = 0; i < 17; ++i) { frame[14] = (unsigned char)i; client.Receive(client.Context, frame, 60); }
-    fire();
-    CHECK(givenCount == 17 && given[0].Byte == 0 && given[15].Byte == 15 && given[16].Kind == G_RXDONE);
+    CHECK(Wkn95TestDropped(client.Context) == 0);
+    for (i = 0; i < 17; ++i) queueFrame(i);
+    CHECK(Wkn95TestDropped(client.Context) == 1);
+    {
+        int sets = timerSets;
+        for (i = 0; i < 8; ++i) {
+            unsigned at = 3 * i;
+            CHECK(timerArmed);
+            fire();
+            CHECK(givenCount == at + 3 && given[at].Kind == G_RX && given[at].Byte == 2 * i &&
+                given[at + 1].Kind == G_RX && given[at + 1].Byte == 2 * i + 1 && given[at + 2].Kind == G_RXDONE);
+        }
+        CHECK(!timerArmed && timerSets == sets + 7);
+        fire();
+        CHECK(givenCount == 24);
+    }
     /* no filter yet: nothing indicated */
     givenCount = 0;
     block.EthDB = NULL;
@@ -759,6 +816,76 @@ static void receives(void)
     client.StatusComplete(client.Context);
     fire();
     CHECK(givenCount == 2 && given[0].Kind == G_STATUS && given[0].Status == WKN_RESET_START && given[1].Kind == G_STATUSDONE);
+    CHECK(!ndisOutside);
+    halt();
+}
+
+static void receiveBatches(void)
+{
+    unsigned long value = 0, done = 0, needed = 0;
+    unsigned i;
+    freshWorld();
+    CHECK(initialize() == WKN_SUCCESS);
+    CHECK(send(packet(0)) == WKN_PENDING);
+    CHECK(query(0, 0x00010107UL, &value, 4, &done, &needed) == WKN_PENDING);
+    queueFrame(1);
+    queueFrame(2);
+    client.SendDone(client.Context, sendCookie[0], WKN_SUCCESS);
+    client.Status(client.Context, WKN_RESET_START, NULL, 0);
+    client.RequestDone(client.Context, requestCookie, WKN_SUCCESS, 4, 0);
+    queueFrame(3);
+    client.Withdrawn(client.Context);
+    CHECK(timerSets == 1);
+    fire();
+    CHECK(givenCount == 3 && given[0].Kind == G_RX && given[0].Byte == 1 &&
+        given[1].Kind == G_RX && given[1].Byte == 2 && given[2].Kind == G_RXDONE);
+    CHECK(timerArmed && timerSets == 2);
+    fire();
+    CHECK(givenCount == 8 && given[3].Kind == G_SEND && given[4].Kind == G_STATUS &&
+        given[5].Kind == G_QUERY && done == 4 && !needed && given[6].Kind == G_RX &&
+        given[6].Byte == 3 && given[7].Kind == G_RXDONE);
+    CHECK(!timerArmed && timerSets == 2);
+    halt();
+
+    freshWorld();
+    CHECK(initialize() == WKN_SUCCESS);
+    queueFrame(1);
+    queueFrame(2);
+    completeStatusInReceiveDone = 1;
+    fire();
+    CHECK(givenCount == 4 && given[2].Kind == G_RXDONE && given[3].Kind == G_STATUSDONE);
+    CHECK(!timerArmed && timerSets == 1);
+    halt();
+
+    freshWorld();
+    CHECK(initialize() == WKN_SUCCESS);
+    for (i = 0; i < 64; ++i) CHECK(send(packet(i)) == WKN_PENDING);
+    CHECK(send(packet(64)) == WKN_RESOURCES);
+    client.SendDone(client.Context, sendCookie[0], WKN_SUCCESS);
+    queueFrame(1);
+    queueFrame(2);
+    client.Status(client.Context, WKN_RESET_START, NULL, 0);
+    client.StatusComplete(client.Context);
+    queueFrame(3);
+    queueFrame(4);
+    client.Status(client.Context, WKN_RESET_END, NULL, 0);
+    client.StatusComplete(client.Context);
+    repostReceives = 3;
+    fire();
+    CHECK(givenCount == 5 && given[0].Kind == G_SEND && given[1].Kind == G_RX &&
+        given[2].Kind == G_RX && given[3].Kind == G_RXDONE && given[4].Kind == G_RESOURCES);
+    CHECK(timerArmed && timerSets == 2);
+    fire();
+    CHECK(givenCount == 9 && given[5].Kind == G_STATUS && given[5].Status == WKN_RESET_START &&
+        given[6].Kind == G_RX && given[7].Kind == G_RX && given[8].Kind == G_RXDONE);
+    CHECK(timerArmed && timerSets == 3);
+    fire();
+    CHECK(givenCount == 14 && given[9].Kind == G_STATUS && given[9].Status == WKN_RESET_END &&
+        given[10].Kind == G_RX && given[11].Kind == G_RX && given[12].Kind == G_RXDONE && given[13].Kind == G_STATUSDONE);
+    CHECK(timerArmed && timerSets == 4);
+    fire();
+    fire();
+    CHECK(givenCount == 20 && !timerArmed && timerSets == 5);
     CHECK(!ndisOutside);
     halt();
 }
@@ -791,22 +918,27 @@ static void halting(void)
     halt();
     CHECK(released && allocations == before);
 
-    /* A firing the cancel does not stop (question 285): the record kept,
-     * and that firing, after the halt, gives the system nothing. */
-    freshWorld();
-    before = allocations;
-    CHECK(initialize() == WKN_SUCCESS && allocations == before + 1);
-    CHECK(send(packet(0)) == WKN_PENDING);
-    client.SendDone(client.Context, sendCookie[0], WKN_SUCCESS);
-    CHECK(timerArmed);
-    cancelMisses = 1;
-    halt();
-    CHECK(released && allocations == before + 1);
-    CHECK(givenCount == 1 && given[0].Packet == &packets[0] && given[0].Status == WKN_SUCCESS);
-    CHECK(timerArmed);
-    fire();
-    CHECK(givenCount == 1);
-    CHECK(!ndisOutside);
+    /* Halt with a follow-up queued, both with and without cancellation. */
+    {
+        int missed;
+        for (missed = 0; missed <= 1; ++missed) {
+            unsigned i;
+            freshWorld();
+            before = allocations;
+            CHECK(initialize() == WKN_SUCCESS && allocations == before + 1);
+            for (i = 0; i < 6; ++i) queueFrame(i);
+            fire();
+            CHECK(timerArmed && timerSets == 2 && givenCount == 3);
+            cancelMisses = missed;
+            halt();
+            CHECK(released && allocations == before + missed && timerArmed == missed);
+            CHECK(givenCount == 8 && given[7].Kind == G_RXDONE);
+            for (i = 0; i < 4; ++i)
+                CHECK(given[3 + i].Kind == G_RX && given[3 + i].Byte == i + 2);
+            fire();
+            CHECK(givenCount == 8 && timerSets == 2 && !timerArmed);
+        }
+    }
 
     /* The halt while the timer's function runs (question 285): nothing
      * set, but the record kept for the function still in it. */
@@ -821,17 +953,18 @@ static void halting(void)
     CHECK(released && !haltInStatus && allocations == before + 1);
     CHECK(!ndisOutside);
 
-    /* The same, the timer set again while its function runs and that
-     * firing stopped by the cancel: the record still kept for the function
-     * still in it (question 285). */
+    /* A halt reached by NdisSetTimer during the re-arm keeps the record. */
     freshWorld();
     before = allocations;
     CHECK(initialize() == WKN_SUCCESS && allocations == before + 1);
-    client.Status(client.Context, WKN_RESET_START, 0, 0);
-    CHECK(timerArmed);
-    haltInStatus = 2;
+    queueFrame(0);
+    queueFrame(1);
+    queueFrame(2);
+    haltInTimerSet = 1;
     fire();
-    CHECK(released && !haltInStatus && !timerArmed && allocations == before + 1);
+    CHECK(released && !haltInTimerSet && !timerArmed && allocations == before + 1);
+    CHECK(timerSets == 2 && givenCount == 5 && given[3].Kind == G_RX && given[3].Byte == 2 &&
+        given[4].Kind == G_RXDONE);
     CHECK(!ndisOutside);
 
     /* The halt inside a status the timer's function gives after a frame: the
@@ -857,24 +990,23 @@ static void halting(void)
     CHECK(givenAtHalt >= 2 && givenCount == givenAtHalt);
     CHECK(!ndisOutside);
 
-    /* The halt inside the completion of the frames' batch, a status
-     * completion still to give: it is not given. */
+    /* Halt inside receive completion drains the remaining frames once. */
     freshWorld();
     before = allocations;
     CHECK(initialize() == WKN_SUCCESS && allocations == before + 1);
     {
-        unsigned char frame[60];
-        memset(frame, 0, sizeof(frame));
-        transferBytes = 0;
-        client.Receive(client.Context, frame, sizeof(frame));
+        unsigned i;
+        for (i = 0; i < 6; ++i) queueFrame(i);
     }
     client.StatusComplete(client.Context);
-    cancelMisses = 1;
     haltInDone = 1;
     givenAtHalt = 0;
     fire();
     CHECK(released && !haltInDone && allocations == before + 1);
-    CHECK(givenAtHalt >= 2 && givenCount == givenAtHalt);
+    CHECK(givenAtHalt == 8 && givenCount == 8 && !timerArmed && timerSets == 1);
+    CHECK(given[2].Kind == G_RXDONE && given[3].Kind == G_RX && given[3].Byte == 2 &&
+        given[4].Kind == G_RX && given[4].Byte == 3 && given[5].Kind == G_RX && given[5].Byte == 4 &&
+        given[6].Kind == G_RX && given[6].Byte == 5 && given[7].Kind == G_RXDONE);
     CHECK(!ndisOutside);
 }
 
@@ -887,6 +1019,7 @@ int main(void)
     sends();
     requestsAndResets();
     receives();
+    receiveBatches();
     halting();
     printf("wkn95_test: %d checks, %d failures\n", checks, failures);
     return failures != 0;

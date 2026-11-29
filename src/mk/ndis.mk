@@ -38,7 +38,7 @@ wkndis-check: build/wkndis_test
 # The Windows 95 translator's host test (design record 0030, sections 3.5 to
 # 3.9): ndis/wkn95.c over a fake NDIS.VXD, VMM, CONFIGMG and host.
 build/wkn95_test: qa/wkn95_test.c ndis/wkn95.c ndis/wkn95.h ndis/wkndisif.h ndis/wkndisabi.h ndis/ndispure.c ndis/ndispure.h include/wkvercap.h | build
-	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -Indis $(filter %.c,$^) -o $@
+	$(CC) -std=c99 -Wall -Wextra -Werror -O2 -DWKN95_HOST_TEST -Indis $(filter %.c,$^) -o $@
 
 # The NT miniport translator's registration (design record 0030, section 3.7):
 # ndis/wkn3mini.c's DriverEntry over fakes of the system's NDIS names; no
