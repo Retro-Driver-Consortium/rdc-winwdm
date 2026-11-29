@@ -6,7 +6,7 @@ rdc-usb-class-drivers (now rdc-usb-function-drivers): the repository was renamed
 
 The tasks of release 2 and later, moved out of [roadmap.md](roadmap.md), which also holds the later-release phases. Each keeps the number it had, so that the design records, the test records and the questions that cite "task N.M" stay right; the two files hold every task number once (`scripts/README.md`, "The two roadmaps"). The goal, the decisions, the phases at a glance and the open questions are in [roadmap.md](roadmap.md); a phase named here is that phase there, and a question number is a question of that file.
 
-All WINWDM work belongs to release 2, including the phases and checks in the [main roadmap](roadmap.md#later-release-work). Questions 574 and 580 supersede earlier release 1 assignments. Windows 98 First Edition native USB support and USB disk boot also belong to release 2, and its NDIS 5 support comes with WINWDM.
+All WINWDM work belongs to release 2, including the phases and checks in the [main roadmap](roadmap.md#later-release-work). Questions 574 and 580 supersede earlier release 1 assignments. Windows 98 First Edition native USB support and USB disk boot also belong to release 2, and its NDIS 5 support comes with WINWDM. The Windows 98 Second Edition and Me USB-boot handoff is release 2 work in rdc-usb-windows and rdc-usb-function-drivers (question 581).
 
 The following paragraph records the earlier release assignments.
 
