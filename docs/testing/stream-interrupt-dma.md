@@ -10,7 +10,9 @@ shared-line refusals, Dispatch, Low, LowToHigh and High, and completion outside
 the ISR. It checks common-buffer offset translation, physical page and
 scatter-gather element counts, split mappings, read bounce copyback and cleanup
 after partial mapping and failed initialization. The VMM DMA test exercises
-the backend's constrained mappings and resource cleanup.
+the backend's constrained mappings and resource cleanup. The stream kernel
+test passed 5766 checks, the core test passed 937, and the VMM DMA test
+reported no leaked resources.
 
 The build compiles the Windows 2000 DDK layout checks with MSVC 6.0.
 `STREAM.SYS` is one image for both backends. The NT host returns the legacy

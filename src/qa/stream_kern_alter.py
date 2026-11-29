@@ -79,7 +79,7 @@ COPIES = [
     ("two-shares", "a read's IRP has two shares, not three (no dispatch's)",
      [("r->IrpRefs = 3;", "r->IrpRefs = 2;")]),
     ("cancel-routine-not-taken-off", "a completion does not take its cancel routine off",
-     [("if (!r->CancelRoutineGone && IoSetCancelRoutine(irp, NULL)) InterlockedDecrement(&r->IrpRefs);", "(void)0;")]),
+     [("if (!r->CancelRoutineGone && IoSetCancelRoutine(r->Irp, NULL)) InterlockedDecrement(&r->IrpRefs);", "(void)0;")]),
     ("cancel-before-ignored", "a cancel that came before the cancel routine was set is not seen",
      [("if (irp->Cancel && IoSetCancelRoutine(irp, NULL)) {", "if (0 && irp->Cancel && IoSetCancelRoutine(irp, NULL)) {")]),
     ("cancel-lock-kept", "the cancel routine does not let go of the cancel lock",
