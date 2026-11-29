@@ -17,7 +17,7 @@ The NDIS layer starts unticked on the components page where it is offered. On Wi
 | System | What Setup puts where |
 |---|---|
 | Windows NT 3.1 to 4.0 with Program Manager (`NT3\SETUP.EXE`) or NT 4.0 with Explorer (`DESKTOP\SETUP.EXE`) | `WKNDIS.SYS` in `System32\Drivers`; `OEMSETUP.INF`, `WKNDIS3.SYS` and `WKNDIS31.SYS` in the `NDIS` folder of the kit folder (`WINWDM` in the Windows folder) |
-| Windows 95 (`DESKTOP\SETUP.EXE`) | `WKNDIS.SYS` beside `WINWDM.386` in the kit folder; `WKNDIS95.INF` and `WKNDIS95.SYS` in its `NDIS` folder |
+| Windows 95 (BETA, `DESKTOP\SETUP.EXE`) | `WKNDIS.SYS` beside `WINWDM.386` in the kit folder; `WKNDIS95.INF` and `WKNDIS95.SYS` in its `NDIS` folder |
 | Windows 98 First Edition (DESKTOP) | The system supplies NDIS 4.1. Setup disables the NDIS 5.0 supplement pending its First Edition guest readings. |
 | Windows 98 Second Edition and Me (`DESKTOP\SETUP.EXE`) | The shared 5.1 supplement and the routed stub in the Windows `SYSTEM\WKN51` folder: `WKN51.VXD`, `WKN51L.SYS`, `WKN51M.SYS`, `WKN51R.SYS` and the detectors |
 | Windows 2000 (`DESKTOP\SETUP.EXE`) | `WKN51.SYS` and `WKN51U.SYS` in `System32\Drivers` for per-service adoption |

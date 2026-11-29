@@ -11,7 +11,7 @@ WINWDM is a source-compatible subset of the Windows Driver Model for legacy x86 
 This release runs on:
 
 - Windows NT 3.1, 3.50, 3.51 and 4.0, through the driver host `WDMHOST.SYS`.
-- Windows 95, through the loader in `WINWDM.386`.
+- Windows 95 (BETA), through the loader in `WINWDM.386`.
 
 The optional NDIS 5 layer runs on Windows 95 and on Windows NT 3.1 to 4.0. The Windows 3.x hosts and their WIN3 installer return in release 2. Windows 98 and later carry their own WDM loader; rdc-winwdm is not required there (`AGENTS.md`, "Purpose"). DESKTOP keeps the native defaults on Windows 98, Me and 2000. Windows 2000 offers an optional WDM 1.20 supplement for adopted drivers.
 

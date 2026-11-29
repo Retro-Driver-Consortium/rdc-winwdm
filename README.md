@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-WINWDM brings a source-compatible subset of the Windows Driver Model (WDM) to legacy x86 Windows. Release 1 includes the driver hosts for Windows 95 and Windows NT 3.1 to 4.0. The same software and PCI function-driver sources compile for the Windows Virtual Machine Manager (VMM) and the NT I/O Manager, and on NT 3.1 to 4.0 a driver host loads unchanged WDM driver binaries that the system's own loader rejects. An optional NDIS layer runs NDIS 5 network drivers beside each system's own NDIS.
+WINWDM brings a source-compatible subset of the Windows Driver Model (WDM) to legacy x86 Windows. Release 1 includes the driver hosts for Windows 95 (BETA) and Windows NT 3.1 to 4.0. The same software and PCI function-driver sources compile for the Windows Virtual Machine Manager (VMM) and the NT I/O Manager, and on NT 3.1 to 4.0 a driver host loads unchanged WDM driver binaries that the system's own loader rejects. An optional NDIS layer runs NDIS 5 network drivers beside each system's own NDIS.
 
 The reference is `wdm.h` from Microsoft.Windows.WDK.x64 **10.0.28000.2526**, which declares WDM major **6**, minor **0**. [Microsoft WDK package](https://www.nuget.org/packages/Microsoft.Windows.WDK.x64/10.0.28000.2526). Windows 98 First Edition and Second Edition already provide native WDM 1.00, and Windows 98 FE also has a native WDM loader in `NTKERN.VXD`; Windows 98 first edition and later are not in this project's scope, and WINWDM is not required there (maintainers: "Don't require it (Recommended)").
 
@@ -33,8 +33,8 @@ The target is WDM 1.20 and NDIS 5.1, the level of Windows XP. This release provi
 
 | Windows | Native | Makes available | Recommended | Note |
 | --- | --- | --- | --- | --- |
-| Windows 95 RTM | none | 1.0 | 1.0 | reports 1.0; WDM 1.20 planned |
-| Windows 95 OSR2 | none | 1.0 | 1.0 | reports 1.0; WDM 1.20 planned |
+| Windows 95 RTM (BETA) | none | 1.0 | 1.0 | reports 1.0; WDM 1.20 planned |
+| Windows 95 OSR2 (BETA) | none | 1.0 | 1.0 | reports 1.0; WDM 1.20 planned |
 | Windows NT 3.1 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
 | Windows NT 3.5 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
 | Windows NT 3.51 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
@@ -53,8 +53,8 @@ On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so 
 
 | Windows | Native | Makes available | Recommended | Note |
 | --- | --- | --- | --- | --- |
-| Windows 95 RTM | 3.1 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
-| Windows 95 OSR2 | 4.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
+| Windows 95 RTM (BETA) | 3.1 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
+| Windows 95 OSR2 (BETA) | 4.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
 | Windows NT 3.1 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
 | Windows NT 3.5 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
 | Windows NT 3.51 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
@@ -79,7 +79,7 @@ There is no installation disk. The kit comes from a release archive or from a bu
 | --- | --- | --- |
 | Windows NT 3.1, 3.50 or 3.51 with Program Manager (`NT3`) | `NT3\SETUP.EXE` | Open the WINWDM group for Info and Uninstall. |
 | Windows NT 4.0 with Program Manager (`NT3`) | `NT3\SETUP.EXE` | Open the WINWDM group for Info. To remove the kit, run Uninstall from the group or select WINWDM in Control Panel's Add/Remove Programs. |
-| Windows 95, 98, Me, NT 4.0 or 2000 with Explorer (`DESKTOP`) | `DESKTOP\SETUP.EXE` | On 95 and NT 4.0, open WINWDM Info on the desktop. Remove installed components through Control Panel, Add/Remove Programs. |
+| Windows 95 (BETA), 98, Me, NT 4.0 or 2000 with Explorer (`DESKTOP`) | `DESKTOP\SETUP.EXE` | On 95 and NT 4.0, open WINWDM Info on the desktop. Remove installed components through Control Panel, Add/Remove Programs. |
 
 Choose the reported WDM and NDIS levels in DESKTOP or NT3 Setup. On Windows 98, Me and 2000, the native defaults need no WINWDM components. See [Installing WINWDM](docs/using/install.md) for platform limits and unattended switches. Use an administrator account on NT. On Windows 9x, restart Windows before opening Info.
 
