@@ -2,18 +2,18 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-The release notes of WINWDM, the first release from this repository. Wording approval is recorded in roadmap question 566. The updated AVStream wording is draft. The notes describe the package. Test records are in `docs/testing/`.
+Draft notes for the first WINWDM kit, planned for a later RDC USB release. Wording approval for the earlier text is recorded in roadmap question 566.
 
-## What this is
+## Release scope
 
-WINWDM is a source-compatible subset of the Windows Driver Model for legacy x86 Windows. The same driver source builds for the Windows Virtual Machine Manager and for the NT I/O Manager, and unchanged WDM driver binaries can be loaded on systems that have no WDM loader of their own (`README.md`; `AGENTS.md`, "Purpose").
+RDC USB release 1 covers Windows 98 First Edition, Windows 98 Second Edition, Windows Me, Windows 2000, Windows XP, and the x64 targets already in scope, including Windows XP x64 and Windows Server 2003 x64. It ships rdc-usb-core, rdc-usb-windows and rdc-usb-function-drivers. Windows 95 retail and OSR2, Windows NT 3.1, 3.50, 3.51 and 4.0, and all WINWDM-based support come in a later release. Windows 98 First Edition USB support uses native WDM. Its NDIS 5 support comes with WINWDM in a later release.
 
-This release runs on:
+The later-release WINWDM kit covers the following systems and components.
 
-- Windows NT 3.1, 3.50, 3.51 and 4.0, through the driver host `WDMHOST.SYS`.
-- Windows 95 (BETA), through the loader in `WINWDM.386`.
-
-The optional NDIS 5 layer runs on Windows 95 and on Windows NT 3.1 to 4.0. The Windows 3.x hosts and their WIN3 installer return in release 2. Windows 98 and later carry their own WDM loader; rdc-winwdm is not required there (`AGENTS.md`, "Purpose"). DESKTOP keeps the native defaults on Windows 98, Me and 2000. Windows 2000 offers an optional WDM 1.20 supplement for adopted drivers.
+- Windows 95 retail and OSR2, through the loader in WINWDM.386.
+- Windows NT 3.1, 3.50, 3.51 and 4.0, through WDMHOST.
+- Windows 98 First Edition, Second Edition, Me and 2000, through optional WINWDM components where available. The Windows 2000 WDM 1.20 supplement applies to adopted drivers.
+- Windows 3.x, through the experimental host and WIN3 installer planned for release 2.
 
 ## What's new
 
@@ -34,9 +34,9 @@ There is no earlier release from this repository to compare with. The list is wh
 - **Add/Remove Programs on Windows NT 4.0.** After installing with the Program Manager wizard, you can remove WINWDM through Control Panel's Add/Remove Programs or through the WINWDM group. See [Installation](install.md).
 - **The package is built from source.** The kernel images and the driver host are built with Microsoft's compiler and the DDKs, and the Win16 and Win32 programs no longer need Open Watcom's run-time library.
 
-## Known limitations
+## Known limitations of the later-release kit
 
-See [Release 1 readings owed](../testing/release-1-readings.md) for the owed readings and [Untested in release 1](../testing/untested-release-1.md) for what remains untested.
+See the [later-release reading matrix](../testing/release-1-readings.md) and [later-release coverage gaps](../testing/untested-later-release.md).
 
 ### Limits of the code
 
@@ -56,11 +56,11 @@ See [Release 1 readings owed](../testing/release-1-readings.md) for the owed rea
 
 ## Release 2
 
-The maintainers placed these beyond the first release (`docs/roadmap.md`, "Decided"). The unfinished release-1 requirement above is not among them; moving it would take a recorded decision of the maintainers.
+The release 2 plan includes the following WINWDM work. See the [release decisions](../roadmap.md#decided).
 
 - **The Windows 3.x driver host.** The experimental host for Windows 3.1 and Windows for Workgroups 3.11 returns with the WIN3 installer. Task 2.3 also covers unchanged WDM 1.0 binaries on Windows 3.0 in 386 enhanced mode and standard Windows 3.11. See the [release 2 roadmap](../roadmap-release-2.md) and the [Windows 3.x host guide](win3x-driver-host.md).
 - **The Windows 3.x USB stack** that makes a USB device usable by Windows 3.x and its programs: the class drivers' upper sides, and a Setup that writes the `[WINWDM]` section.
-- **WDM 1.20 on Windows 3.x** (`docs/roadmap.md`, task 1.5; question 420). On Windows NT 4.0 and Windows 95 WDM 1.20 is in this release by the user's choice (above); the supplement for Windows 98, 98 Second Edition, Millennium Edition and 2000 is installed by that choice.
+- **WDM 1.20 on Windows 3.x** (`docs/roadmap.md`, task 1.5; question 420). WDM 1.20 on Windows 95 and NT, and the optional supplement for Windows 98, Windows 98 Second Edition, Me and 2000, also move with WINWDM.
 - **NDIS on Windows 3.x:** the translator for Windows for Workgroups 3.11, and the full NDIS layer for Windows 3.0 in 386 enhanced mode and plain Windows 3.1 (task 6.3 in `docs/roadmap.md`; tasks 6.6 and 6.8 in `docs/roadmap-release-2.md`).
 
-The NDIS 5.1 level and the WPA and WPA2 supplicant planned with it are not part of this release yet; the roadmap now places the supplicant in release 1 (task 6.9 and task 7.4 in `docs/roadmap.md`; design record 0036), its doors for Windows 95, 98, ME, NT 3.1 to 4.0 and 2000, its programs, its desktop installer component for Windows 95 and NT 4.0 and its port of wpa_supplicant written, with a test miniport for its emulator readings. The supplicant targets WPA and WPA2; a WPA3-only network cannot be joined through a hosted driver, and a network in WPA3 transition mode is joined over WPA2.
+NDIS 5.1 and the WPA and WPA2 supplicant move with WINWDM (tasks 6.9, 6.10 and 7.4). The supplicant targets WPA and WPA2. A WPA3-only network cannot be joined through a hosted driver. A network in WPA3 transition mode is joined over WPA2.

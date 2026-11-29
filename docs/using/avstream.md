@@ -130,5 +130,5 @@ Run it separately from `/lifecycle` and `/out`. See
   with arbitrary XP minidrivers are outside the capture scope.
 
 [Design record 0050](../design/0050-avstream.md) describes the supported
-contracts. The [release 1 coverage list](../testing/untested-release-1.md)
+contracts. The [release 1 coverage list](../testing/untested-later-release.md)
 links to the guest readings and lists the remaining gaps.

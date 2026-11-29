@@ -1,10 +1,8 @@
-# Release 1 readings
+# WINWDM later-release reading matrix
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-This list covers the readings moved into release 1 by the [maintainers' decision](../roadmap.md#decided) and the final-round readings still owed for the same tasks. The [roadmap](../roadmap.md) gives the final-round leg names. The [release 1 guest readings](release-1-guest-readings.md) record the QEMU runs and their limits. [Untested in release 1](untested-release-1.md) records other outstanding readings and gaps in coverage. The [test plan](test-plan.md#3-the-readings-per-kind) lists the readings by kind.
-
-Windows 95 is in release 1 as beta. Its open readings may be finished after release (roadmap question 573).
+This list covers the WINWDM readings now assigned to a later release under roadmap question 574. Earlier results are kept with the readings still owed. The [roadmap](../roadmap.md) gives the final-round leg names. The [release 1 guest readings](release-1-guest-readings.md) record the QEMU runs and their limits. [Later-release coverage gaps](untested-later-release.md) records other outstanding readings and gaps in coverage. The [test plan](test-plan.md#3-the-readings-per-kind) lists the readings by kind.
 
 | Item | Systems | What it checks | Status |
 |---|---|---|---|

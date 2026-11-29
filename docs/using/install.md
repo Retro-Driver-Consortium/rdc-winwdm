@@ -6,19 +6,21 @@ Moved from README.md, where it was the section "Install". Wording approval is re
 
 ## Install
 
+This guide covers the later-release WINWDM kit. See the [RDC USB release scope](release-notes.md#release-scope).
+
 There is no installation disk. The kit comes from a release archive or from a build, never from the source tree. Copy the folder for the Windows guest, with everything in it, from the release archive's `bin/` (or from the `bin/` that a build stages, "Build on Linux") to the guest by any means, and run its installer there. The first column of the table names the folder. What each release held is recorded in [releases](../../releases/).
 
 | Windows guest | Installer to run | Access after installation |
 | --- | --- | --- |
 | Windows NT 3.1, 3.50 or 3.51 with Program Manager (`NT3`) | `NT3\SETUP.EXE` | Open the WINWDM group for Info and Uninstall. |
 | Windows NT 4.0 with Program Manager (`NT3`) | `NT3\SETUP.EXE` | Open the WINWDM group for Info. To remove the kit, run Uninstall from the group or select WINWDM in Control Panel's Add/Remove Programs. |
-| Windows 95 (BETA), 98, Me, NT 4.0 or 2000 with Explorer (`DESKTOP`) | `DESKTOP\SETUP.EXE` | On 95 and NT 4.0, open WINWDM Info on the desktop. Remove installed components through Control Panel, Add/Remove Programs. |
+| Windows 95 (later release), 98, Me, NT 4.0 or 2000 with Explorer (`DESKTOP`) | `DESKTOP\SETUP.EXE` | On 95 and NT 4.0, open WINWDM Info on the desktop. Remove installed components through Control Panel, Add/Remove Programs. |
 
 DESKTOP and NT3 Setup show the system's native levels and mark the fully supported defaults.
 
 | System | WDM choices | NDIS choices |
 | --- | --- | --- |
-| Windows 95 retail and OSR2 (BETA) | 1.00 (default); 1.05, 1.10 and 1.20 with the approximate opt-in | Optional layer: 5.0 or 5.1 (default) |
+| Windows 95 retail and OSR2 (later release) | 1.00 (default); 1.05, 1.10 and 1.20 with the approximate opt-in | Optional layer: 5.0 or 5.1 (default) |
 | NT 3.1, 3.50, 3.51 and 4.0 | 1.00, 1.05, 1.10 (default); 1.20 with the approximate opt-in | Optional layer: 5.0 or 5.1 (default) |
 | Windows 98 First Edition | Native 1.00 (default) | Native 4.1; 5.0 pending a First Edition provider and readings; 5.1 unavailable |
 | Windows 98 Second Edition | Native 1.00 (default) | Native 5.0 (default); 5.1 reporting unavailable |

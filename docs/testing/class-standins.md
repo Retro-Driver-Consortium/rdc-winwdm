@@ -66,4 +66,4 @@ All eleven altered copies failed their test; the two unaltered ones passed.
   imports of `rdcuuac1.sys` and started the USB audio interface
   (task 5.1-R, [PortCls library reading](portcls-library-reading.md)).
   Playback, capture and device removal remain unread
-  ([untested in release 1](untested-release-1.md)).
+  ([untested in release 1](untested-later-release.md)).

@@ -130,7 +130,7 @@ readings with XP `usbvideo.sys` and a simulated UVC 1.0 camera.
   STOP with a pending read, restart and pending close unread in that
   run. Detach and guest-side interface withdrawal remain open.
 
-The [release 1 untested list](untested-release-1.md#windows-98-me-and-2000)
+The [release 1 untested list](untested-later-release.md#windows-98-me-and-2000)
 records the remaining task 5.5-R readings, including removal with a
 pending read and a second capture driver if available. The private
 provider inherits the queue, clock and allocator limits in design

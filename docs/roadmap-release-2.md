@@ -4,7 +4,11 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 rdc-usb-class-drivers (now rdc-usb-function-drivers): the repository was renamed. Records, ticked task lines, commit pins and merge messages keep the old name where they say what was true at the time; current descriptions use the new one.
 
-The tasks of release 2 and later, moved out of [roadmap.md](roadmap.md), which is release 1. Each keeps the number it had, so that the design records, the test records and the questions that cite "task N.M" stay right; the two files hold every task number once (`scripts/README.md`, "The two roadmaps"). The goal, the decisions, the phases at a glance and the open questions are in [roadmap.md](roadmap.md); a phase named here is that phase there, and a question number is a question of that file.
+The tasks of release 2 and later, moved out of [roadmap.md](roadmap.md), which also holds the later-release phases. Each keeps the number it had, so that the design records, the test records and the questions that cite "task N.M" stay right; the two files hold every task number once (`scripts/README.md`, "The two roadmaps"). The goal, the decisions, the phases at a glance and the open questions are in [roadmap.md](roadmap.md); a phase named here is that phase there, and a question number is a question of that file.
+
+All WINWDM work now belongs to a later release, including the phases and checks in the [main roadmap](roadmap.md#later-release-work). Question 574 supersedes the earlier release 1 assignments below.
+
+The following paragraph records the earlier release assignments.
 
 What release 2 holds, as the maintainers set it (maintainers: "Release 2 (Recommended)"; question 246): WDM 1.20 on every host, the Windows 3.x driver host once its own end is explained and the Windows 3.x NDIS layer, and the WPA and WPA2 supplicant; the supplicant, task 6.9, is since in release 1, the maintainers having brought it into the first release on Windows 95, 98, ME, NT 3.1 to 4.0 and 2000, and is in [roadmap.md](roadmap.md), its Windows 3.x form staying here with tasks 6.6 and 6.8 (design record 0036, section 3.14). The work already done on these tasks stays as recorded on their lines. Since question 420 (maintainers), WDM 1.20 (task 1.5) is release 1 on every host but Windows 3.x, beside the systems' own WDM on Windows 98, 98 Second Edition, Millennium Edition and 2000 too, and its task is in [roadmap.md](roadmap.md); on Windows 3.x it stays release 2.
 

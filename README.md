@@ -2,7 +2,9 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-WINWDM brings a source-compatible subset of the Windows Driver Model (WDM) to legacy x86 Windows. Release 1 includes the driver hosts for Windows 95 (BETA) and Windows NT 3.1 to 4.0. The same software and PCI function-driver sources compile for the Windows Virtual Machine Manager (VMM) and the NT I/O Manager, and on NT 3.1 to 4.0 a driver host loads unchanged WDM driver binaries that the system's own loader rejects. An optional NDIS layer runs NDIS 5 network drivers beside each system's own NDIS.
+WINWDM brings a source-compatible subset of the Windows Driver Model (WDM) to legacy x86 Windows. The same software and PCI function-driver sources compile for the Windows Virtual Machine Manager (VMM) and the NT I/O Manager, and on NT 3.1 to 4.0 a driver host loads unchanged WDM driver binaries that the system's own loader rejects. An optional NDIS layer runs NDIS 5 network drivers beside each system's own NDIS.
+
+RDC USB release 1 covers Windows 98 First Edition, Windows 98 Second Edition, Windows Me, Windows 2000, Windows XP, and the x64 targets already in scope, including Windows XP x64 and Windows Server 2003 x64. It ships rdc-usb-core, rdc-usb-windows and rdc-usb-function-drivers. Windows 95 retail and OSR2, Windows NT 3.1, 3.50, 3.51 and 4.0, and all WINWDM-based support come in a later release. Windows 98 First Edition USB support uses native WDM. Its NDIS 5 support comes with WINWDM in a later release.
 
 The reference is `wdm.h` from Microsoft.Windows.WDK.x64 **10.0.28000.2526**, which declares WDM major **6**, minor **0**. [Microsoft WDK package](https://www.nuget.org/packages/Microsoft.Windows.WDK.x64/10.0.28000.2526). Windows 98 First Edition and Second Edition already provide native WDM 1.00, and Windows 98 FE also has a native WDM loader in `NTKERN.VXD`; Windows 98 first edition and later are not in this project's scope, and WINWDM is not required there (maintainers: "Don't require it (Recommended)").
 
@@ -27,14 +29,14 @@ This repository is at the imported WINWDM 1.1-pre tree plus the work its roadmap
 
 For each Windows release, the table lists the level the system shipped with, the level rdc-winwdm makes available there, and the level recommended. A level marked (planned) is a roadmap target not yet provided.
 
-The target is WDM 1.20 and NDIS 5.1, the level of Windows XP. This release provides WDM 1.10 on Windows NT 3.1 to 4.0 and 1.0 on Windows 95, and NDIS 5.1 on Windows 95 and NT 3.1 to 4.0, with NDIS 5.1 drivers loaded beside Windows 2000's own NDIS; WDM 1.20 is planned for a later release.
+The target is WDM 1.20 and NDIS 5.1, the level of Windows XP. The later-release WINWDM kit provides WDM 1.10 on Windows NT 3.1 to 4.0 and 1.0 on Windows 95, and NDIS 5.1 on Windows 95 and NT 3.1 to 4.0, with NDIS 5.1 drivers loaded beside Windows 2000's own NDIS; WDM 1.20 is planned for a later release.
 
 ### WDM levels
 
 | Windows | Native | Makes available | Recommended | Note |
 | --- | --- | --- | --- | --- |
-| Windows 95 RTM (BETA) | none | 1.0 | 1.0 | reports 1.0; WDM 1.20 planned |
-| Windows 95 OSR2 (BETA) | none | 1.0 | 1.0 | reports 1.0; WDM 1.20 planned |
+| Windows 95 RTM (later release) | none | 1.0 | 1.0 | reports 1.0; WDM 1.20 planned |
+| Windows 95 OSR2 (later release) | none | 1.0 | 1.0 | reports 1.0; WDM 1.20 planned |
 | Windows NT 3.1 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
 | Windows NT 3.5 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
 | Windows NT 3.51 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
@@ -53,8 +55,8 @@ On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so 
 
 | Windows | Native | Makes available | Recommended | Note |
 | --- | --- | --- | --- | --- |
-| Windows 95 RTM (BETA) | 3.1 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
-| Windows 95 OSR2 (BETA) | 4.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
+| Windows 95 RTM (later release) | 3.1 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
+| Windows 95 OSR2 (later release) | 4.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
 | Windows NT 3.1 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
 | Windows NT 3.5 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
 | Windows NT 3.51 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
@@ -79,7 +81,7 @@ There is no installation disk. The kit comes from a release archive or from a bu
 | --- | --- | --- |
 | Windows NT 3.1, 3.50 or 3.51 with Program Manager (`NT3`) | `NT3\SETUP.EXE` | Open the WINWDM group for Info and Uninstall. |
 | Windows NT 4.0 with Program Manager (`NT3`) | `NT3\SETUP.EXE` | Open the WINWDM group for Info. To remove the kit, run Uninstall from the group or select WINWDM in Control Panel's Add/Remove Programs. |
-| Windows 95 (BETA), 98, Me, NT 4.0 or 2000 with Explorer (`DESKTOP`) | `DESKTOP\SETUP.EXE` | On 95 and NT 4.0, open WINWDM Info on the desktop. Remove installed components through Control Panel, Add/Remove Programs. |
+| Windows 95 (later release), 98, Me, NT 4.0 or 2000 with Explorer (`DESKTOP`) | `DESKTOP\SETUP.EXE` | On 95 and NT 4.0, open WINWDM Info on the desktop. Remove installed components through Control Panel, Add/Remove Programs. |
 
 Choose the reported WDM and NDIS levels in DESKTOP or NT3 Setup. On Windows 98, Me and 2000, the native defaults need no WINWDM components. See [Installing WINWDM](docs/using/install.md) for platform limits and unattended switches. Use an administrator account on NT. On Windows 9x, restart Windows before opening Info.
 
@@ -123,7 +125,7 @@ HOSTCTL boot
 - The optional class modules `bin/AUDIO/PORTCLS.SYS` and `KS.SYS` on native NT: general packet capture and queuing, the PortCls Wave and Topology ports, adapter registration, hardware playback on pre-WDM NT and a Win3.x/Win95 PE loader equivalent to NTKERN remain open; use them on a native NT test disk without an existing provider of the same name ([docs/using/source-interface.md](docs/using/source-interface.md)).
 - Hosted PortCls drivers on Windows 95/98: the host's PortCls and KS helpers are built as the library `WIN95/PORTCLS.SYS` for the VMM backend; the loader's second stage that they need is listed in `docs/roadmap.md`, task 3.2.
 - NDIS 5.1 drivers beside the system's NDIS on Windows 98 Second Edition and Me, and the protected-mode NDIS layer for Windows 3.0 and plain Windows 3.1, are planned; the WPA and WPA2 supplicant is not complete (roadmap task 6.9).
-- Known issues and field reports are in [docs/issues/](docs/issues/README.md). See [Release 1 readings owed](docs/testing/release-1-readings.md) and [Untested in release 1](docs/testing/untested-release-1.md). The release notes are [docs/using/release-notes.md](docs/using/release-notes.md).
+- Known issues and field reports are in [docs/issues/](docs/issues/README.md). See [Later-release reading matrix](docs/testing/release-1-readings.md) and [Later-release coverage gaps](docs/testing/untested-later-release.md). The release notes are [docs/using/release-notes.md](docs/using/release-notes.md).
 
 ## Building
 

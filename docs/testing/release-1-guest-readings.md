@@ -3,7 +3,7 @@
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 These QEMU emulator readings are indexed by task in the
-[release 1 readings](release-1-readings.md). Each job ID identifies a
+[later-release reading matrix](release-1-readings.md). The title records the scope when these runs were made. Each job ID identifies a
 single reading unless two boots are specified. The job IDs identify
 the queue logs and guest artifacts. Queue-log line references use
 `../guestq/logs/<job-id>.log` in the evidence directory layout.

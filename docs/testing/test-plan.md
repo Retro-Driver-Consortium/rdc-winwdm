@@ -49,8 +49,8 @@ Each row is a kind of reading, the systems it applies to, and the record that ho
 
 - Host tests (`make check`) run first on every change; a change a guest cannot show is host only and the record says so.
 - A guest reading follows a built, checked image. Readings are batched: one round on the combined image of a batch, not one per branch.
-- Before the first release, every row above is read on NT 3.1, 3.50, 3.51 and 4.0 wherever it applies to them. Windows 95 stays in the plan as beta. Its open rows do not gate release 1 (roadmap question 573). A row remains open for every applicable system and operation not covered by its cited records, including rows with host-only or partial readings.
-- Windows 3.x host and installer readings are release 2 work. Release 1 reads Windows 98 first edition as a reference where a first-release task needs it.
+- These readings qualify WINWDM for a later release (roadmap question 574). Read each row on all applicable Windows 95 and NT 3.1, 3.50, 3.51 and 4.0 systems. A row remains open for every applicable system and operation not covered by its cited records, including rows with host-only or partial readings.
+- Windows 3.x host and installer readings are release 2 work. Windows 98 First Edition remains a reference where a WINWDM task needs it.
 
 ## 5. What the plan does not decide
 
