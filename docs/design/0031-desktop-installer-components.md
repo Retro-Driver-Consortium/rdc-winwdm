@@ -117,8 +117,14 @@ The maintainers brought component maintenance into release 1 (roadmap question
 240; maintainers: "In release 1"). DESKTOP and NT 3.x Setup identify their own
 installed kit by its uninstall or kit record and a matching kit version.
 Both installers take the release version from `src/installer/kit_version.nsh`.
-An older kit with no version record follows the different-version refusal.
-Neither installer has an in-place upgrade path. WIN3 is outside release 1.
+On Windows 98, Me and 2000, DESKTOP also admits the pre-maintenance kit
+built from rdc-winwdm commit `f278b91d`. Its uninstall record has the
+WINWDM name, fixed install folder, uninstaller command and icon, with the
+uninstaller present and no version value. Setup records the running kit
+version and uses the existing component records. Installed programs and
+drivers stay at their installed versions. A foreign or malformed record or
+an explicit different version is refused. NT 3.x and the other DESKTOP
+hosts still require a matching version. WIN3 is outside release 1.
 
 Setup shows installed optional components checked. It adds newly selected
 components and removes deselected ones, leaving the base kit in place.
@@ -135,8 +141,12 @@ The levels page starts with the installed settings. A component change alone
 preserves them, including an existing ceiling when NDIS is removed. Setup
 writes changed levels through the same settings the installation uses. The
 level policy in record 0006 still decides which choices Setup can offer.
-On a native WDM host, switching to or from the optional WDM 1.20 level adds
-or removes its supplement.
+On a native WDM host, an NDIS or WPA component change uses the existing
+native routing and writes neither WdmMaxLevel nor NdisMaxLevel. Switching
+to or from the optional WDM 1.20 level adds or removes its supplement where
+offered. Maintenance runs the native WPA uninstaller from a temporary copy
+so the older uninstaller can remove its installed image without scheduling
+that path for deletion at restart.
 
 Unattended Setup uses /S with /NDIS or /WPA to add and /REMOVE-NDIS or
 /REMOVE-WPA to remove. Unspecified components and levels retain their current
@@ -146,3 +156,7 @@ for the maintainers.
 
 Host checks cover switches, dependencies, ownership, level writes and
 compilation. Task 7.7-R reads the three-run sequence and removal guards.
+On Windows 98 Second Edition, Me and 2000 it also reads adoption of the
+pre-maintenance kit, preservation of components, levels and saved values,
+and absence of the WDM layer and the two level settings. Read First Edition
+after the release gate for its NDIS 5.0 supplement opens.
