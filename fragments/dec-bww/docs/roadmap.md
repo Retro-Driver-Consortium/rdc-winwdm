@@ -28,3 +28,11 @@ The Windows 95 portions of tasks 5.1-R, 5.3, 5.3-R, 5.4, 5.4-R and 5.5-R are non
 
 <!-- note to task 6.10 -->
   The Windows 95 portion is non-gating for release 1 (beta; question 573).
+
+<!-- end of section ## Phase 1 - WDM 1.0 defined and measured, then 1.10 and 1.20 -->
+
+The Windows 95 portions of tasks 1.5-R and 1.6-R are non-gating for release 1 (beta; question 573).
+
+<!-- end of section ## Phase 7 - The first release from this repository -->
+
+The Windows 95 guest wrappers in task 7.6 may be finished after release 1 (beta; question 573).
