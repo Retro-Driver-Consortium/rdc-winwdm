@@ -710,6 +710,7 @@ static PVOID allocateBelow(STRM_DEV *d, ULONG length, PPHYSICAL_ADDRESS logical)
 {
     PHYSICAL_ADDRESS highest;
     PVOID p;
+    if (!length || length - 1 > d->DmaLimit) return NULL;
     highest.QuadPart = d->DmaLimit;
     p = MmAllocateContiguousMemory(length, highest);
     if (!p) return NULL;
@@ -1686,7 +1687,8 @@ static NTSTATUS makeMappings(STRM_REQ *r)
             if (KeGetCurrentIrql() > APC_LEVEL) return STATUS_CONFLICTING_ADDRESSES;
             b->Bounce = allocateBelow(d, b->Length, &b->BounceLogical);
             if (!b->Bounce) return STATUS_INSUFFICIENT_RESOURCES;
-            if (r->Write) RtlCopyMemory(b->Bounce, bufferAddress(b), b->Length);
+            /* Seed short reads, as the VMM adapter does for bounced pages. */
+            RtlCopyMemory(b->Bounce, bufferAddress(b), b->Length);
             b->Elements = 1;
         }
         if (count > 0xffffffffUL - b->Elements) return STATUS_INVALID_BUFFER_SIZE;
