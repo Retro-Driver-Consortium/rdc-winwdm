@@ -26,6 +26,8 @@ Questions 574 and 580 place all WINWDM work in release 2. The [reading matrix](r
 - **7.4-R.** Check interactive desktop NDIS choices and defaults, adapter addition and removal before kit uninstall on retail and OSR2, and the retail new hardware wizard using `WKNDIS95.INF`, translator start and traffic. Silent NDIS off/on, cleanup and forced-copy rollback passed. [Later-release reading matrix](release-1-readings.md).
 - **7.6.** Write the outstanding Windows 95 guest wrappers over the QA rigs, including the NDIS, stage 2 and stand-in readings. [Roadmap task 7.6](../roadmap.md#phase-7---the-first-release-from-this-repository).
 
+- **5.6-R.** Read stream class interrupts and bus-master DMA on Windows 95. Earlier edu stream readings used software transfers.
+
 ### Windows 3.x (release 3)
 
 - The driver host on Windows 3.1 and Windows for Workgroups 3.11 is experimental. It was tried in an emulator only, where test drivers and the package's USB controller driver started and the controller driver found a USB device. The emulator readings covered controller enumeration. A driver for a USB device and its integration with Windows 3.x programs remain outside those readings.
@@ -48,6 +50,8 @@ The WIN3 installer and experimental host return in release 3 (maintainers), with
 - The NT 3.51 stream class readings used floppy-staged kit files. They cover preservation and loading of an existing `STREAM.SYS` after `HOSTCTL install` and removal with reads outstanding, as do the NT 4.0 readings. A separate NT 4.0 emulator run read changing frames from the simulated camera. The NT 3.51 Program Manager installer path is outside these readings ([stream class final-round readings](stream-class-final-round-readings.md)).
 - For task 5.5-R, [NT 4.0 passed its simulated UVC 1.0 checks](avstream-nt-camera.md#nt-40-simulated-camera-passes) in QEMU (`avs-55-nt40-8` and `avs-55-nt40-9`, historical WINUSB bridge). The [single QEMU reading with the real Logitech Brio 100](avstream-nt-camera.md#nt-40-real-camera-pass) (`avs-brio-nt40-6`) passed its checks via `rdcuehci.sys` under WDMHOST. Both configurations used XP `usbvideo.sys`. [Pin close on NT 3.51](avstream-nt-camera.md#nt-351-pin-close-remains-open) remains an open fault after both cameras delivered frames, leaving the lifecycle and same-boot reopen incomplete. Unplug with a pending read through the hosted Brio path remains owed.
 - The hosted synthetic AVStream and process exit with active I/O readings are owed on NT, including 3.1 and 3.50. XP camera capture on NT 3.1 and 3.50 is outside the planned WINWDM readings. The hosted USB stack is the qualification path ([record 0050, sections 3.5 and 7](../design/0050-avstream.md)). Camera capture through the NT WINUSB bridge is not applicable (maintainers: "anyone using WDMHOST or RDC USB Windows will not have WINUSB or USBNT installed").
+
+- **5.6-R.** Read stream class interrupts and bus-master DMA on Windows NT 3.1 through 4.0. Earlier edu stream readings used software transfers.
 
 ### WINWDM supplements on Windows 98, Me and 2000
 
