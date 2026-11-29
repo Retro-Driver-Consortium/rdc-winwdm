@@ -351,7 +351,7 @@ int main(int argc, char **argv)
         CloseHandle(h);
         return 0;
     }
-    printf("usage: GATETEST version | echo | control | fill | timer | hold | holdclose | threads | two | reuse | child |"
+    printf("usage: GATETEST version | echo | control | fill | timer | hold | holdclose | threads | two | reuse | child | childhold |"
         " interfaces | nodes | remove (see gate_client.c)\n");
     return 2;
 }

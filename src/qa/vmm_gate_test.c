@@ -923,7 +923,7 @@ int main(void)
      * 95 sends no DIOC_CLOSEHANDLE until the control returns, so its
      * handles are closed when the platform says it has begun to end. The
      * driver ends the hold at CLEANUP, long before the 30 s cancel; the
-     * other process's handle on the same device number stays bound. */
+     * other process's handle on the same link, its own hDevice, stays bound. */
     CHECK(openAs(0x61, "GATE0", 0) == 0);
     gateProcess = PROCESS2;
     CHECK(openAs(0x60, "GATE0", 0) == 0 && openAs(0x62, "GATE0", 0) == 0);

@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-What was read for design record 0029 (roadmap task 3.4): the gateway's host tests in its release build and in its `WK_KIT_LOAD` build, the Plug and Play manager's cases for it, the altered copies, the images, the import and run-time checks, and `kitload-check`. Host only: sections 1 to 5 record the host work. Sections 6 and 7 record later emulator readings. The record's section 5 guest readings 1 to 6, on Windows 95 OSR2 and retail, are written as the branch's guest jobs and are owed for a later release (roadmap question 574). Until they pass, question 181's condition and the premise of the record's section 3.1 (a pass runs while a Win32 thread blocks in `W32_DEVICEIOCONTROL`) are not shown.
+What was read for design record 0029 (roadmap task 3.4): the gateway's host tests in its release build and in its `WK_KIT_LOAD` build, the Plug and Play manager's cases for it, the altered copies, the images, the import and run-time checks, and `kitload-check`. Host only: sections 1 to 5 record the host work. Sections 6 and 7 record later emulator readings. The record's section 5 guest readings 1 to 6, on Windows 95 OSR2 and retail, are written as the branch's guest jobs for a later release (roadmap question 574). Reading 5's held child was read on both editions. Until the remaining checks pass, question 181's condition and the premise of the record's section 3.1 (a pass runs while a Win32 thread blocks in `W32_DEVICEIOCONTROL`) are not shown.
 
 ## 1. How it was run
 
@@ -17,7 +17,7 @@ In a copy of `src` of branch `wt/wwnext10` under WSL 2: the build host's GCC 15.
 
 ## 3. Altered copies
 
-Each copy changes one place of a source in a copy of `src`, builds the test named with the build host's compiler and runs it; a copy is caught when its test fails. All 24 were caught ([vmm-gateway/altered.txt](vmm-gateway/altered.txt)), and the eight added with section 3.7's amendment (the last eight rows) were caught too, each by at least one failed check line of the release build ([vmm-gateway/altered-process-end.txt](vmm-gateway/altered-process-end.txt)); two of them (the caller's input address given to the driver, and reads left unchecked) were caught by the test crashing on the address it was given, not by a check line.
+Each copy changes one place of a source in a copy of `src`, builds the test named with the build host's compiler and runs it; a copy is caught when its test fails. All 24 were caught ([vmm-gateway/altered.txt](vmm-gateway/altered.txt)), and the eight added with section 3.7's amendment (the last eight rows) were caught too, each by at least one failed check line of the release build ([vmm-gateway/altered-process-end.txt](vmm-gateway/altered-process-end.txt)); two of the original 24 (the caller's input address given to the driver, and reads left unchecked) were caught by the test crashing on the address it was given, not by a check line.
 
 | Copy | Test |
 |---|---|
