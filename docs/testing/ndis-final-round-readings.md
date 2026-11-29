@@ -282,6 +282,8 @@ miniport's halt handler after surprise removal remains unread.
   The static layer is designed in record 0044 and has no implementation
   in the staged source. The test must exercise the 5.1 registration
   refusal, 5.0 fallback and traffic.
-- **Windows 98 First Edition major-5 registration.** The native
-  install-and-probe runner is missing. The existing loader probe stops
-  short of calling native miniport registration.
+- **Windows 98 First Edition NDIS 5.0 supplement (release 2).** A single
+  QEMU reading passed native major-5 registration
+  ([NDIS host readings, section 15](ndis-host.md)). The WINWDM supplement
+  still owes the provider, control, traffic and unplug checks in
+  [section 21](ndis-host.md#21-windows-98-first-edition-supplement-reading).

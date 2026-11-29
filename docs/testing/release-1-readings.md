@@ -1,10 +1,8 @@
-# Release 1 readings
+# WINWDM later-release reading matrix
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-This list covers the readings moved into release 1 by the [maintainers' decision](../roadmap.md#decided) and the final-round readings still owed for the same tasks. The [roadmap](../roadmap.md) gives the final-round leg names. The [release 1 guest readings](release-1-guest-readings.md) record the QEMU runs and their limits. [Untested in release 1](untested-release-1.md) records other outstanding readings and gaps in coverage. The [test plan](test-plan.md#3-the-readings-per-kind) lists the readings by kind.
-
-Windows 95 is in release 1 as beta. Its open readings may be finished after release (roadmap question 573).
+This list covers the WINWDM readings assigned to release 2 under roadmap questions 574 and 580. Earlier results are kept with the readings still owed. The [roadmap](../roadmap.md) gives the final-round leg names. The [release 1 guest readings](release-1-guest-readings.md) record the QEMU runs and their limits. [Later-release coverage gaps](untested-later-release.md) records other outstanding readings and gaps in coverage. The [test plan](test-plan.md#3-the-readings-per-kind) lists the readings by kind.
 
 | Item | Systems | What it checks | Status |
 |---|---|---|---|
@@ -57,6 +55,7 @@ Windows 95 is in release 1 as beta. Its open readings may be finished after rele
 | 4.7-R | Windows NT 3.1, 3.50, 3.51 and 4.0 | Check the driver host log shows the PCI bridge walk completes before any discovered stack starts, as in record 0037. | partial read. PCI walk completion seen on NT 3.1 and 4.0. The all-guest ordering check remains open. [Record](release-1-guest-readings.md#47-r---nt-usb4-tunnel). |
 | Question 502 | Windows 98 First Edition, Second Edition and Me | Read device queue, IRP reuse, event state, named events and registry-handle behaviour. | partial read. Native queue and IRP reuse and the supplement event-state reruns passed. Named create yielded no result and value deletion closed its caller handle. Named create, reopen and waits and caller-handle preservation remain open. [Record](release-1-guest-readings.md#question-502---wdm-120-guest-facts). |
 | 6.10-R | Windows 98 First Edition | Check native acceptance of an NDIS major-5 miniport registration. | read. Native 5.0 registration returned `00000000`. The remaining 6.10-R guests and checks are owed. [Record](release-1-guest-readings.md#610-r---windows-98-first-edition-native-ndis-registration). |
+| 6.10-R | Windows 98 First Edition | Read the WINWDM NDIS 5.0 supplement's provider, control device, traffic and unplug behaviour. | owed. [Procedure](ndis-host.md#21-windows-98-first-edition-supplement-reading). |
 | 7.4-R | Windows NT 4.0 | Copy the desktop installer to a floppy and check silent Setup, the listing and silent removal (`ww-next9-j1-nt4-desktop-copy`). | read with the staged desktop installer. Silent setup, listing and removal checked. [Record](release-1-guest-readings.md#74-r---nt-350-oem-option). |
 | 7.4-R | Windows NT 4.0 and Windows 95 | Run desktop Setup with and without NDIS through the components page and `/S /NDIS`. Check the default and file placement, force an NDIS-copy failure, then remove the adapter and uninstall both components (record 0031, section 5). | partial read. Silent NDIS off/on, file cleanup and forced-copy rollback passed on NT 4.0 and both Windows 95 editions. Interactive components and default, adapter addition and removal before kit uninstall are owed. [Record](release-1-guest-readings.md#74-r---nt-350-oem-option). |
 | 7.4-R | Windows NT 3.1, 3.50, 3.51 and 4.0 | Check the full MAC option on NT 3.1 and both listed choices on NT 3.50 to 4.0. Select the option for the running system (record 0031, section 3.5). Remove the adapter in Network Setup before kit uninstall. | partial read on NT 3.50. OEM option shown only. [Record](release-1-guest-readings.md#74-r---nt-350-oem-option). |
@@ -65,4 +64,4 @@ Windows 95 is in release 1 as beta. Its open readings may be finished after rele
 | 7.4-R | Windows 95 retail | Add `WKNDIS95.SYS` using the new hardware wizard and the kit's `WKNDIS95.INF`. Check that it starts and passes traffic. | owed |
 | 7.4-R | Windows 2000 RTM | Run the desktop NDIS component with `/NDIS51=SERVICE`. Check the loader stubs are placed, the named test miniport is adopted, and uninstall releases it. | read on QEMU with the stock NSIS 3.13 x86-Unicode installer. Both stubs were placed and `WKWLTEST` was adopted. Uninstall released it, removed both stubs and restored the original service image path and native driver image. [Record](release-1-guest-readings.md#74-r---nt-350-oem-option). |
 
-See [the NDIS coverage gaps](untested-release-1.md#ndis) for the outstanding translator and traffic checks. The installer rows above cover task 7.4-R.
+See [the NDIS coverage gaps](untested-later-release.md#ndis) for the outstanding translator and traffic checks. The installer rows above cover task 7.4-R.

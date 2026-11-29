@@ -123,7 +123,7 @@ owner or disappearing child. Reenter driver registration for a child
 from the parent's registration and check that the nested START returns
 before the child's stack starts, then publishes through ordinary appy
 reenumeration.
-Read Windows 95 OSR2 with the default IDE CD-ROM and the shipping shim. This beta reading does not gate WINWDM release 1 (roadmap question 573).
+Read Windows 95 OSR2 with the default IDE CD-ROM and the shipping shim. This reading qualifies WINWDM for a later release (roadmap question 574).
 Require the disk devnode, IOS attachment, drive letter, read and write
 compares, and pull and replug. Use the diagnostic image to check callback
 order and driver registration return. The Windows 95 OSR2 stick reading
