@@ -462,6 +462,7 @@ static PVOID portableForm(const char *name)
 
 static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name);
 PVOID WkW120AvsAccessCheckRoutine(VOID);
+PVOID WkW120AvsSafeMapRoutine(VOID);
 
 static void everyName(void)
 {
@@ -482,12 +483,18 @@ static void everyName(void)
     WkW120SetSystemLookup((PVOID)fakeSystemLookup);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(WkW120AvsAccessCheckRoutine() == (PVOID)0x8A00);
+    CHECK(WkW120AvsSafeMapRoutine() == (PVOID)0x8B00);
     for (i = 0; i < WkW120Count; ++i)
         CHECK(W120Target[i] != NULL);
     WkW120State = 0;
     WkW120SetSystemLookup(NULL);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(WkW120AvsAccessCheckRoutine() == NULL);
+#ifdef WK_AVS_QEMU_MAP98
+    CHECK(WkW120AvsSafeMapRoutine() == form("MmMapLockedPagesSpecifyCache"));
+#else
+    CHECK(WkW120AvsSafeMapRoutine() == NULL);
+#endif
 }
 
 /* ------------------------------------------------------------------ */
@@ -1228,10 +1235,15 @@ static int systemFaults;                /* 2000's search of a name below hal.dll
 static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
 {
     static const WCHAR accessName[] = { 'S','e','A','c','c','e','s','s','C','h','e','c','k' };
+    static const WCHAR mapName[] = {
+        'M','m','M','a','p','L','o','c','k','e','d','P','a','g','e','s','S','p','e','c','i','f','y','C','a','c','h','e'
+    };
     ULONG i;
     ++systemLookups;
     if (name->Length == sizeof(accessName) && !memcmp(name->Buffer, accessName, sizeof(accessName)))
         return (PVOID)0x8A00;
+    if (name->Length == sizeof(mapName) && !memcmp(name->Buffer, mapName, sizeof(mapName)))
+        return (PVOID)0x8B00;
     for (i = 0; sBelowHas[i] && i < name->Length / sizeof(WCHAR) && name->Buffer[i] == sBelowHas[i]; ++i)
         ;
     if (!sBelowHas[i] && i == name->Length / sizeof(WCHAR))

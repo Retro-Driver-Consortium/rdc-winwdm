@@ -65,10 +65,8 @@ user32.dll!GetDlgCtrlID
 user32.dll!GetFocus
 user32.dll!GetMessageA
 user32.dll!GetSystemMetrics
-user32.dll!GetWindowRect
 user32.dll!InvalidateRect
 user32.dll!IsDialogMessageA
-user32.dll!IsWindowVisible
 user32.dll!LoadCursorA
 user32.dll!LoadIconA
 user32.dll!MessageBoxA
@@ -77,7 +75,6 @@ user32.dll!PostMessageA
 user32.dll!PostQuitMessage
 user32.dll!RegisterClassA
 user32.dll!ReleaseDC
-user32.dll!SendMessageA
 user32.dll!SetFocus
 user32.dll!SetMenu
 user32.dll!SetRect

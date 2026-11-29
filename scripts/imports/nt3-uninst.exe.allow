@@ -1,4 +1,5 @@
 # nt3-uninst.exe.allow: the imports of src/build/NT3/UNINST.EXE, Uninstall for NT 3.x's Program Manager (scripts/check-imports.py; the format in README.md here).
+# Exact import list for the plain and NDIS builds (design record 0060).
 # Redrafted with check-imports.py --report from the image built from source with the run time of src/rt
 # in place of Open Watcom's (design record 0023, section 6); first drafted at commit 9d06ab2.
 # Whether the systems it runs on export each name is not read by this check (README.md here).
@@ -12,8 +13,6 @@ advapi32.dll!OpenServiceA
 advapi32.dll!QueryServiceStatus
 advapi32.dll!RegCloseKey
 advapi32.dll!RegDeleteKeyA
-advapi32.dll!RegEnumKeyExA
-advapi32.dll!RegOpenKeyExA
 advapi32.dll!StartServiceA
 gdi32.dll!CreateFontA
 gdi32.dll!CreateSolidBrush
@@ -35,7 +34,6 @@ kernel32.dll!FindClose
 kernel32.dll!FindFirstFileA
 kernel32.dll!FindNextFileA
 kernel32.dll!GetCommandLineA
-kernel32.dll!GetExitCodeProcess
 kernel32.dll!GetFileAttributesA
 kernel32.dll!GetLastError
 kernel32.dll!GetModuleFileNameA
@@ -53,7 +51,6 @@ kernel32.dll!RemoveDirectoryA
 kernel32.dll!SetCurrentDirectoryA
 kernel32.dll!SetFilePointer
 kernel32.dll!Sleep
-kernel32.dll!WaitForSingleObject
 kernel32.dll!WriteFile
 kernel32.dll!lstrcmpiA
 user32.dll!AdjustWindowRect
@@ -91,7 +88,6 @@ user32.dll!PostMessageA
 user32.dll!PostQuitMessage
 user32.dll!RegisterClassA
 user32.dll!ReleaseDC
-user32.dll!SendMessageA
 user32.dll!SetActiveWindow
 user32.dll!SetFocus
 user32.dll!SetRect

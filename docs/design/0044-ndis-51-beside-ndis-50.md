@@ -88,7 +88,9 @@ form, each with or without its leading backslash. Unrelated service
 keys are refused because they do not identify one Net instance. The
 stub tries the original filename under `\SystemRoot\System` first
 and falls back to the DOS device path derived from the VMM's
-`Get_Config_Directory` (Windows 98 DDK `VMM.H`).
+`Get_Config_Directory` (Windows 98 DDK `VMM.H`). This is a
+`VMM_ICODE` service. WKN51.VXD keeps a resident copy from
+`Device_Init` for both routed paths.
 
 The binder takes its overrides first, then the PE loader's bound native
 imports, then the local supplement. Before adoption, run
@@ -107,12 +109,31 @@ native routine queries for names bound in that companion. Unresolved
 native imports prevent the routed driver from loading. The companion
 generator runs on the build machine and reports NDIS ordinal imports
 before it creates a companion. It also refuses delay imports.
-HOSTCTL runs later on the target and checks that the companion file
-exists. Keep the companion beside the matching driver revision. The
+HOSTCTL runs later on the target, checks that the companion exists, and
+reads its DOS name from `WIN32_FIND_DATAA.cAlternateFileName` with
+`FindFirstFileA`, using `cFileName` when no alternate is present.
+The leaf must pass the DOS 8.3 check. VXDLDR may refuse the long
+filename. HOSTCTL uses the file enumeration calls also used by NT 3
+Setup so the same HOSTCTL image can load on NT 3.1.
+HOSTCTL stores the short `.SYS` leaf as `WkNdis51Companion` (REG_SZ)
+in the same Net key before switching the binding. WKN51.VXD opens it
+in SYSTEM on the stub's request. Release removes that value along with
+the saved binding. A
+pre-existing adoption without it still uses the long name.
+The routed stub deliberately retains its E9h loader trace in release
+builds, following the VxD loader's use of the port. It identifies the
+Net key, resolved files, native bind and entry status during emulator
+readings. It also traces the first native send returns and completions.
+The routed fixture traces control dispatch, send status,
+Ethernet indication and completion, and the entry to Halt.
+Keep the companion beside the matching driver revision. The
 fixture and third-party images use the same path.
-No existing native name is replaced. Guest readings are still owed
-for the actual registry argument, path fallback, data exports, and
-native binding of the companion.
+No existing native name is replaced. Single QEMU readings at each
+version setting on 98 SE and Me confirmed the registry argument,
+short-name companion load and native bindings
+(`docs/testing/ndis-host.md`, section 22). The DOS fallback for
+opening the original image was covered on the host and still needs
+a guest reading.
 
 - `NdisMGetDmaAlignment` uses the legacy x86 DMA alignment requirement.
   The Me and Windows 2000 DDK `ndis.h` headers define the predecessor
@@ -175,7 +196,12 @@ native binding of the companion.
   `NDIS_STATUS_REQUEST_ABORTED` (`C001000Ch` in the XP DDK's `ndis.h`).
   WKWLTEST opens two native bindings to the routed adapter, queues two
   A:X sends and one each of A:Y and B:X, cancels A:X, and logs each
-  native protocol completion. Each probe event wait allows five
+  native protocol completion. Windows 98 SE and Me rejected the fixture's
+  NDIS 3.0 protocol registration with `NDIS_STATUS_BAD_VERSION`.
+  The fixture tries native 5.0 on that status, with the full 5.0
+  characteristics block from the Windows 2000 and Me DDK `ndis.h`.
+  The host test checks both characteristic sizes and limits the retry
+  to the version refusal. Each probe event wait allows five
   seconds. On timeout the control request fails, leaving in-flight
   opens, sends and closes in fixture-owned storage until native NDIS
   completes them. A later run reaps them before opening new bindings.
@@ -186,8 +212,15 @@ native binding of the companion.
   To bind the fixture, the Me and 2000 DDK
   layouts both place `NDIS_MINIPORT_BLOCK.MiniportName` at byte 16 on
   x86. Use of that private name is confined to WKWLTEST. The related
-  live 98 SE layout and the binding must still be read. The Me
-  target header's identity is in [the reference catalog](../references/README.md#ndis-roadmap-tasks-62-to-69).
+  9x 5.0 registration reaches native OpenAdapter, which returns
+  C0010006h for the wide name. The two native exports use the name
+  buffer as a NUL-terminated byte string (testing record, section 22).
+  After that refusal the fixture extracts the four-digit adapter
+  instance from the wide `\Device\NNNN` name and retries with the
+  counted byte name `NNNN` used by native NDIS. It keeps the descriptor
+  and buffer through pending completion. Other open failures propagate
+  unchanged.
+  The Me target header's identity is in [the reference catalog](../references/README.md#ndis-roadmap-tasks-62-to-69).
 - `NdisGetPoolFromPacket` is available through the Windows 2000
   stub. The shared and routed 98 SE and Me paths both refuse it.
   The corresponding native pool field remains unread on those hosts.
@@ -445,14 +478,18 @@ other load errors.
   fixture open/send/close timeouts, Net adoption rollback and fake AC/DC transitions
   for two adapters, the 9x surprise event before halt, Net path
   normalization, and PE loader companion bindings for names and ordinals
-  outside the fixture. Altered copies cover these decisions.
+  outside the fixture. The host cases cover the saved short leaf, an
+  existing companion value, refusal and rollback, selection from the
+  registry response including absent and malformed values, and the
+  complete loader path with either form of the Windows directory.
+  Altered copies cover these decisions.
 - **Builds:** each image built with MSVC 6.0 (the VxD's assembly and link with the Windows 98 DDK's tools, recorded in `docs/build.md`), held to its list and its systems.
 - **First Edition host tests**: `src/qa/wkn50fe_test.c` exercises registration ordering, rollback, native dispatch forwarding, explicit deregistration and unload cleanup. `src/qa/wkn51vxd_test.c` exercises the First Edition detectors and the separate ordinal base. `src/qa/wkn51vxd_alter.py` verifies that altered copies fail.
 - **Guest readings** (task 6.10-R): QEMU on 98 Second Edition met the export-table gate of section 3.1. On Second Edition and Me the production table registered and a 5.1 fixture bound and called `NdisGetVersion`, registered through its 5.0 fallback and exchanged DHCP traffic (`docs/testing/ndis-host.md`, sections 12 and 14). A single QEMU reading on First Edition passed native major-5 registration (section 15 of that record). The gated provider still needs the fixture procedure in section 21 of that record (question 475). On 2000 RTM, single QEMU readings passed miniport adoption and restart, traffic, AC power profile, orderly shutdown, surprise removal, and a common nonzero DPC routine for two miniport timers. The control passed with `WKN51U.SYS` supplying the fixture's import from Windows `USBD.SYS`. See [the Windows 2000 RTM guest reading](../testing/ndis-final-round-readings.md#windows-2000-rtm-loader-stub).
 
-- **Routed guest readings owed:** on 98 SE and Me separately, record
-  the fixture's `NdisPacketSize` results and verify nonzero sizes for
-  the tested reserves. On Windows 2000, adopt two distinct services
+- **Routed guest readings owed:** see the 98 SE and Me readings and
+  open checks in `docs/testing/ndis-host.md`, section 22. On Windows
+  2000, adopt two distinct services
   using the same stub filename, with different version settings.
   Start both, check that each binds its own miniport and reports its
   configured version, then halt or release one and verify the other

@@ -38,6 +38,7 @@ long WK_CDECL WkW120RegFlushKey(unsigned long key);
 #define WKW120_HEAP_ZEROINIT 1UL     /* VMM.H, HEAPZEROINIT */
 #define WKW120_PELDR_KEEP_INIT 4UL
 #define WKW120_PELDR_UNDEFINEDIMPORT (-9L)
+#define WKW120_PELDR_UNDEFINEDDLL (-12L)
 
 #ifndef WK_N51_VXD
 /* The kit's settings key and its values (0042, sections 4.1 and 4.5). */
@@ -58,6 +59,9 @@ static unsigned long wkUsbdTable;
 /* The active supplement's SYSTEM subfolder, built once. */
 static char wkFolder[256];
 static int wkFolderReady;
+#ifdef WK_N51_VXD
+static char wkN51WindowsDirectory[sizeof(wkFolder) - 32 + 1];
+#endif
 
 /* Get_Config_Directory answers the Windows folder, with or without its
  * trailing backslash (vxd_plat.c's keepWindowsDirectory takes either); a
@@ -75,6 +79,14 @@ static const char *wkSystemFolder(void)
     if (!dir || !dir[0]) return (const char *)0;
     while (dir[n]) ++n;
     if (n > sizeof(wkFolder) - 32) return (const char *)0;
+#ifdef WK_N51_VXD
+    /* VMM.H marks Get_Config_Directory as VMM_ICODE. The routed
+     * callbacks can run after that service and its string are gone. */
+    {
+        unsigned long i;
+        for (i = 0; i <= n; ++i) wkN51WindowsDirectory[i] = dir[i];
+    }
+#endif
     p = wkFolder;
     while (*dir) *p++ = *dir++;
     if (p == wkFolder || p[-1] != '\\') *p++ = '\\';
@@ -227,6 +239,7 @@ typedef void *(WK_CDECL *WK51_LOOKUP)(unsigned, void *, const char *);
 typedef void (WKW120_STDCALL *WK51_SET_LOOKUP)(WK51_LOOKUP);
 typedef void (WKW120_STDCALL *WK51_POWER_SOURCE)(unsigned);
 static WK51_POWER_SOURCE wkN51Power;
+static void wkN51Log(const char *message, const char *name);
 
 typedef struct {
     unsigned char AcLine, BatteryFlag, BatteryPercent, Reserved;
@@ -253,11 +266,12 @@ static void *WK_CDECL wkN51Lookup(unsigned operation, void *lease, const char *n
     char path[300], *end = path;
     unsigned long handle = (unsigned long)lease;
     void **iat;
+    long rc;
     switch (operation) {
     case WK51_NATIVE_DIRECTORY:
-        return (void *)WkW120ConfigDirectory();
+        return wkN51WindowsDirectory[0] ? wkN51WindowsDirectory : 0;
     case WK51_NATIVE_OPEN:
-        dir = WkW120ConfigDirectory();
+        dir = wkN51WindowsDirectory;
         if (!dir || !*dir || !name || !*name) return 0;
         while (*dir && end < path + sizeof(path) - 1) *end++ = *dir++;
         if (*dir || end > path + sizeof(path) - 9) return 0;
@@ -266,8 +280,18 @@ static void *WK_CDECL wkN51Lookup(unsigned operation, void *lease, const char *n
         while (*name && end < path + sizeof(path) - 1) *end++ = *name++;
         if (*name) return 0;
         *end = 0;
-        if (WkW120PeldrLoadModuleEx(&handle, path, 0, WKW120_PELDR_KEEP_INIT) != 0)
+        wkN51Log("companion file: ", path);
+        rc = WkW120PeldrLoadModuleEx(&handle, path, 0, WKW120_PELDR_KEEP_INIT);
+        if (rc || !handle) {
+            static const char digits[] = "0123456789abcdef";
+            char status[9];
+            unsigned i;
+            for (i = 0; i < sizeof(status) - 1; ++i)
+                status[i] = digits[((unsigned long)rc >> (28 - i * 4)) & 15];
+            status[i] = 0;
+            wkN51Log("companion loader status: ", status);
             return 0;
+        }
         return (void *)handle;
     case WK51_NATIVE_FIND:
         if (!handle || !name) return 0;
@@ -384,25 +408,29 @@ static void *WK_CDECL wkResolve(void *ctx, unsigned long module, const char *nam
     return WkW120PeldrGetProcAddress(module, name, 0);
 }
 
-static long wkReadDetection(unsigned short number)
+static long wkDetectorStatus(unsigned short number)
 {
     char path[280];
     unsigned long module = 0;
     long rc;
-    if (!wkDetectorPath(path, number)) return -1;         /* cannot tell: kept out */
+    if (!wkDetectorPath(path, number)) return -1;
     rc = WkW120PeldrLoadModule(&module, path, 0);
-    if (rc == WKW120_PELDR_UNDEFINEDIMPORT) return 0;   /* absent */
-    if (rc != 0) return -1;                             /* cannot tell: kept out */
-#ifdef WK_N51_VXD
+    if (rc) return rc;
     if (!module) return -1;
     if (WkW120PeldrFreeModule(module, 0) != 0) {
+#ifdef WK_N51_VXD
         wkN51Log("could not release detector: ", path);
         return -1;
-    }
-#else
-    WkW120PeldrFreeModule(module, 0);
 #endif
-    return 1;
+    }
+    return 0;
+}
+
+static long wkReadDetection(unsigned short number)
+{
+    long rc = wkDetectorStatus(number);
+    if (rc == WKW120_PELDR_UNDEFINEDIMPORT) return 0;
+    return rc == 0 ? 1 : -1;
 }
 
 static long WK_CDECL wkDetect(void *ctx, unsigned short number)
@@ -542,6 +570,7 @@ void WK_CDECL WkW120VxdKernel32(void)
 #ifdef WK_AVS_9X
 #include "wkavs9x.h"
 #include "wkavs9x_names.h"
+#include "ks_avstream_trace.h"
 
 typedef char WK_AVS_LEASE_CAPACITY[(sizeof(wkAvsNames) / sizeof(wkAvsNames[0]) <= WK_AVS_9X_LEASES) ? 1 : -1];
 typedef void *(WKW120_STDCALL *WK_AVS_PROVIDER)(const char *);
@@ -640,6 +669,18 @@ static void *WK_CDECL wkAvsExport(void *ctx, unsigned long module, const char *n
     return wkAvsNameEqual(name, "WkAvs9xApi", 0) ? (void *)wkAvsApi : (void *)0;
 }
 
+static long WK_CDECL wkAvsDetect(void *ctx, unsigned short number)
+{
+    long rc = wkDetectorStatus(number);
+    (void)ctx;
+    WkAvsTraceValue("WKW120: AVStream bridge detector status=0x", rc);
+    /* VXDLDR.H distinguishes an undefined DLL from an undefined import.
+     * An absent private module is also safe to supply. */
+    if (rc == WKW120_PELDR_UNDEFINEDDLL || rc == WKW120_PELDR_UNDEFINEDIMPORT)
+        return 0;
+    return rc == 0 ? 1 : -1;
+}
+
 /* Publish one private entry only after the normal WDM registration. Its
  * rollback releases its own reference and leaves WDM's tables alone. */
 static void wkInstallAvsProbe(void)
@@ -647,10 +688,14 @@ static void wkInstallAvsProbe(void)
     static const WKW120_NAME name = { "WkAvs9xApi", WK_AVS_9X_GATE_DETECT, 0, -1 };
     static const WKW120_ENTRY entry = { WK_AVS_9X_MODULE, "AVStream probe", 0, &name, 1 };
     static const WKW120_LOADER loader = {
-        (void *)0, wkAllocate, wkFree, wkAvsLoad, wkAvsExport, wkDetect,
+        (void *)0, wkAllocate, wkFree, wkAvsLoad, wkAvsExport, wkAvsDetect,
         wkAddTable, wkRemoveTable, wkFreeLibrary, wkLog, 0
     };
     WkW120VxdRun(&loader, &entry, 1);
+#ifdef WK_AVS_QEMU_TRACE
+    WkAvsTraceValue("WKW120: AVStream bridge recheck status=0x",
+                    wkDetectorStatus(WK_AVS_9X_GATE_DETECT));
+#endif
 }
 #endif
 
@@ -683,6 +728,7 @@ void WK_CDECL WkW120VxdDeviceInit(void)
             wkN51Log("could not register power callback: ", entry.Library);
     }
 #else
+    WkW120Debug("WKW120: Device_Init\r\n");
     WkW120VxdRun(&loader, WkW120Entries, WkW120EntryCount);
     wkAddUsbdAlias(option);
 #ifdef WK_AVS_9X

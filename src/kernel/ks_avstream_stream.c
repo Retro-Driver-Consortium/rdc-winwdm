@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "ks_avstream_private.h"
+#include "ks_avstream_trace.h"
 
 #define AVS_STREAM_HEADERS 0x10000UL
 #define AVS_STREAM_FRAMES 64
@@ -207,9 +208,14 @@ static NTSTATUS finishStream(AVS_REQUEST *request, NTSTATUS status)
 {
     AVS_STREAM *stream = request->Stream;
     AVS_OBJECT *pin = request->Object;
+    AVS_OBJECT *device = pin->Device;
     PFNKSPINIRPCOMPLETION callback;
     KIRQL old;
     ULONG i;
+    KeAcquireSpinLock(&device->RemovalLock, &old);
+    if (device->Removing || device->Surprise) status = STATUS_DEVICE_REMOVED;
+    KeReleaseSpinLock(&device->RemovalLock, old);
+    if (!NT_SUCCESS(status)) request->Inner->IoStatus.Information = 0;
     if (NT_SUCCESS(status) && stream->Write) {
         for (i = 0; i < stream->Count; ++i)
             request->Inner->IoStatus.Information += stream->Frames[i].LeadingIn;
@@ -290,6 +296,8 @@ static NTSTATUS captureFrames(AVS_REQUEST *request, PVOID headerArray, ULONG byt
             return STATUS_INVALID_BUFFER_SIZE;
         RtlCopyMemory(&h, (PUCHAR)request->Input + offset, sizeof(h));
         if (h.Size < sizeof(h) || h.Size < pin->Public.Pin.StreamHeaderSize || h.Size > bytes - offset) {
+            WkAvsTraceValue("AVStream: rejected stream header size=0x", h.Size);
+            WkAvsTraceValue("AVStream: required stream header size=0x", pin->Public.Pin.StreamHeaderSize);
             AVS_TRACE(("host: AVStream pin %p IRP %p header size %u, pin minimum %u, available %u\n",
                        pin, irp, h.Size, pin->Public.Pin.StreamHeaderSize, bytes - offset));
             return STATUS_INVALID_BUFFER_SIZE;
@@ -403,6 +411,7 @@ NTSTATUS WkAvsStreamIo(AVS_OBJECT *pin, PIRP irp, BOOLEAN write)
                    pin, irp, (ULONG)status, bytes));
         return WkAvsReturnRequest(request, status);
     }
+    WkAvsTraceValue("AVStream: captured stream header bytes=0x", bytes);
     request->Cancel = cancelStream;
     if (!WkAvsAdmit(request)) return WkAvsReturnRequest(request, STATUS_DELETE_PENDING);
     request->Finish = finishStream;

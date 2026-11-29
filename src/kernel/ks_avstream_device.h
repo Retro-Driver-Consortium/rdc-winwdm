@@ -1,0 +1,75 @@
+/* AVStream device declarations from XP DDK 5.1.2600.1106 inc/crt/ks.h.
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef WK_KS_AVSTREAM_DEVICE_H
+#define WK_KS_AVSTREAM_DEVICE_H
+
+typedef PVOID KSOBJECT_BAG;
+typedef struct _KSDEVICE KSDEVICE, *PKSDEVICE;
+struct _KSFILTER_DESCRIPTOR;
+
+typedef NTSTATUS (NTAPI *PFNKSDEVICECREATE)(PKSDEVICE Device);
+typedef NTSTATUS (NTAPI *PFNKSDEVICEPNPSTART)(PKSDEVICE Device, PIRP Irp,
+    PCM_RESOURCE_LIST Translated, PCM_RESOURCE_LIST Untranslated);
+typedef NTSTATUS (NTAPI *PFNKSDEVICE)(PKSDEVICE Device);
+typedef NTSTATUS (NTAPI *PFNKSDEVICEIRP)(PKSDEVICE Device, PIRP Irp);
+typedef VOID (NTAPI *PFNKSDEVICEIRPVOID)(PKSDEVICE Device, PIRP Irp);
+typedef NTSTATUS (NTAPI *PFNKSDEVICEQUERYCAPABILITIES)(PKSDEVICE Device, PIRP Irp,
+    PDEVICE_CAPABILITIES Capabilities);
+typedef NTSTATUS (NTAPI *PFNKSDEVICEQUERYPOWER)(PKSDEVICE Device, PIRP Irp,
+    DEVICE_POWER_STATE DeviceTo, DEVICE_POWER_STATE DeviceFrom, SYSTEM_POWER_STATE SystemTo,
+    SYSTEM_POWER_STATE SystemFrom, POWER_ACTION Action);
+typedef VOID (NTAPI *PFNKSDEVICESETPOWER)(PKSDEVICE Device, PIRP Irp,
+    DEVICE_POWER_STATE To, DEVICE_POWER_STATE From);
+
+typedef struct _KSDEVICE_DISPATCH {
+    PFNKSDEVICECREATE Add;
+    PFNKSDEVICEPNPSTART Start;
+    PFNKSDEVICE PostStart;
+    PFNKSDEVICEIRP QueryStop;
+    PFNKSDEVICEIRPVOID CancelStop;
+    PFNKSDEVICEIRPVOID Stop;
+    PFNKSDEVICEIRP QueryRemove;
+    PFNKSDEVICEIRPVOID CancelRemove;
+    PFNKSDEVICEIRPVOID Remove;
+    PFNKSDEVICEQUERYCAPABILITIES QueryCapabilities;
+    PFNKSDEVICEIRPVOID SurpriseRemoval;
+    PFNKSDEVICEQUERYPOWER QueryPower;
+    PFNKSDEVICESETPOWER SetPower;
+    PFNKSDEVICEIRP QueryInterface;
+} KSDEVICE_DISPATCH;
+
+#define KSDEVICE_DESCRIPTOR_VERSION 0x100
+#define KSDEVICE_DESCRIPTOR_VERSION_2 0x110
+
+typedef struct _KSDEVICE_DESCRIPTOR {
+    const KSDEVICE_DISPATCH *Dispatch;
+    ULONG FilterDescriptorsCount;
+    const struct _KSFILTER_DESCRIPTOR *const *FilterDescriptors;
+    ULONG Version;
+} KSDEVICE_DESCRIPTOR;
+
+struct _KSDEVICE {
+    const KSDEVICE_DESCRIPTOR *Descriptor;
+    KSOBJECT_BAG Bag;
+    PVOID Context;
+    PDEVICE_OBJECT FunctionalDeviceObject;
+    PDEVICE_OBJECT PhysicalDeviceObject;
+    PDEVICE_OBJECT NextDeviceObject;
+    BOOLEAN Started;
+    SYSTEM_POWER_STATE SystemPowerState;
+    DEVICE_POWER_STATE DevicePowerState;
+};
+
+#ifdef WK_AVS_QEMU_KS_START
+typedef struct {
+    PVOID (NTAPI *CurrentThread)(VOID);
+    VOID (NTAPI *InitializeLock)(PKSPIN_LOCK);
+    KIRQL (FASTCALL *AcquireLock)(PKSPIN_LOCK);
+    VOID (FASTCALL *ReleaseLock)(PKSPIN_LOCK, KIRQL);
+} WK_AVS_START_OPS;
+#endif
+
+#endif

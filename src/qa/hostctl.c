@@ -896,6 +896,24 @@ static int netAdoptionWrite(void *context, int which, const HcValue *v)
     return r == ERROR_SUCCESS || (!v->present && r == ERROR_FILE_NOT_FOUND);
 }
 
+static int netShortCompanion(const char *path, char *leaf, unsigned capacity)
+{
+    WIN32_FIND_DATAA file;
+    HANDLE search;
+    const char *name;
+    size_t length;
+    /* HOSTCTL also loads on NT 3.1. FindFirstFileA supplies the DOS leaf
+     * without adding a dependency on GetShortPathNameA. */
+    search = FindFirstFileA(path, &file);
+    if (search == INVALID_HANDLE_VALUE) return 0;
+    FindClose(search);
+    name = file.cAlternateFileName[0] ? file.cAlternateFileName : file.cFileName;
+    length = strlen(name);
+    if (length >= capacity) return 0;
+    memcpy(leaf, name, length + 1);
+    return (int)length;
+}
+
 static int ndis51Net(const char *target, int release)
 {
     HKEY key;
@@ -924,7 +942,7 @@ static int ndis51Net(const char *target, int release)
         result = 0;
     } else {
         ops.context = &key;
-        result = HcNdis51Net(&ops, system, target, release, &why);
+        result = HcNdis51Net(&ops, netShortCompanion, system, target, release, &why);
         RegCloseKey(key);
         printf("ndis51 %s: %s\n", target, why);
     }

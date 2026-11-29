@@ -9,6 +9,12 @@
 #if defined(WK51_9X) || defined(WK51_ROUTE_9X)
 #include "../kernel/wkw120vxd.h"
 #endif
+#if defined(WK51_ROUTE_9X) && !defined(WK51_TEST)
+#include "../kernel/wkcc.h"
+#endif
+#ifdef WK51_ROUTE_9X
+#include "../include/wkn51path.h"
+#endif
 #ifdef WK51_9X
 #define WK51_LIBRARY
 #else
@@ -52,6 +58,9 @@ static PVOID powerRegistration;
 #endif
 #ifdef WK51_ROUTE_9X
 static PVOID nativeLease;
+#ifndef WK51_TEST
+static void routeStatus(const char *step, ULONG value);
+#endif
 #endif
 
 typedef struct WK51_ADAPTER {
@@ -346,6 +355,9 @@ static VOID WK51_API routeSend(PULONG status, PVOID binding, WKN_PACKET *packet)
     NdisSend(status, binding, native);
     if (s) {
         BOOLEAN put = FALSE;
+#if defined(WK51_ROUTE_9X) && !defined(WK51_TEST)
+        routeStatus("prepared native send", *status);
+#endif
         if (*status != WK51_PENDING) {
             KeAcquireSpinLock(&lock, &old);
             if (s->State == QUEUED) {
@@ -433,6 +445,12 @@ static VOID WK51_API routeSendComplete(PVOID handle, WKN_PACKET *packet, ULONG s
         packet = s->Native;
     }
     KeReleaseSpinLock(&lock, old);
+#if defined(WK51_ROUTE_9X) && !defined(WK51_TEST)
+    {
+        static LONG traces;
+        if ((ULONG)NdisInterlockedIncrement(&traces) <= 24) routeStatus("send complete", status);
+    }
+#endif
     NdisMSendComplete(handle, packet, status);
     if (put) putSend(s);
 }
@@ -651,6 +669,12 @@ static ULONG WK51_API send(PVOID c, WKN_PACKET *packet, unsigned flags)
         else if (a->Attributes & WK51_DESERIALIZE) { NdisMSendComplete(a->Handle, packet, WK51_FAILURE); r = WK51_PENDING; }
         drop(a, ok);
     }
+#if defined(WK51_ROUTE_9X) && !defined(WK51_TEST)
+    {
+        static LONG traces;
+        if ((ULONG)NdisInterlockedIncrement(&traces) <= 24) routeStatus("miniport send return", r);
+    }
+#endif
     /* Without an adapter entry there is no NDIS handle for a completion. */
     return r;
 }
@@ -1214,9 +1238,72 @@ static int netInstance(PUNICODE_STRING path, PWSTR canonical)
     canonical[j] = 0;
     return 1;
 }
+
+static int companionAlias(const WCHAR *value, unsigned n, char *name)
+{
+    unsigned i;
+    char leaf[13];
+    if (n < 6 || n > sizeof(leaf) || value[n - 1]) return 0;
+    for (i = 0; i < n - 1; ++i) {
+        if (value[i] > 127) return 0;
+        leaf[i] = (char)value[i];
+    }
+    if (!WkN51DosCompanion(leaf, n - 1)) return 0;
+    leaf[n - 1] = 0;
+    copy(name, leaf, n);
+    return 1;
+}
+
+static int selectCompanionAlias(NTSTATUS status, const KEY_VALUE_PARTIAL_INFORMATION *value,
+                                ULONG returned, ULONG capacity, char *name)
+{
+    ULONG header = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data);
+    if (status == STATUS_OBJECT_NAME_NOT_FOUND) return 1;
+    return NT_SUCCESS(status) && returned <= capacity && returned >= header &&
+        value->Type == REG_SZ && !(value->DataLength % sizeof(WCHAR)) &&
+        value->DataLength <= returned - header &&
+        companionAlias((const WCHAR *)value->Data, value->DataLength / sizeof(WCHAR), name);
+}
 #endif
 #ifndef WK51_TEST
 #ifdef WK51_ROUTE_9X
+/* NTKERN's DbgPrint is not captured by the guest's debug console. */
+static void routeText(const char *text)
+{
+    while (*text) WkCcOutByte(0xe9, (UCHAR)*text++);
+}
+
+static void routeStatus(const char *step, ULONG value)
+{
+    static const char digits[] = "0123456789abcdef";
+    int bit;
+    routeText("WKN51R: ");
+    routeText(step);
+    routeText(" ");
+    for (bit = 28; bit >= 0; bit -= 4)
+        WkCcOutByte(0xe9, digits[(value >> bit) & 15]);
+    routeText("\n");
+}
+
+static void routeName(const char *step, const UNICODE_STRING *name)
+{
+    unsigned i, count;
+    routeText("WKN51R: ");
+    routeText(step);
+    routeText(" ");
+    if (name && name->Buffer) {
+        count = name->Length / sizeof(WCHAR);
+        if (count > 300) count = 300;
+        for (i = 0; i < count; ++i) {
+            WCHAR c = name->Buffer[i];
+            WkCcOutByte(0xe9, (UCHAR)(c >= 32 && c <= 126 ? c : '?'));
+        }
+    } else {
+        routeText("(null)");
+    }
+    routeText("\n");
+}
+
 static BOOLEAN tryOtherPath(NTSTATUS status)
 {
     return (BOOLEAN)(status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND ||
@@ -1241,11 +1328,17 @@ static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
     WCHAR key[80];
     char companion[264];
     UNICODE_STRING canonical;
-    if (!netInstance(path, key)) return STATUS_DRIVER_UNABLE_TO_LOAD;
+    if (!netInstance(path, key)) {
+        routeStatus("Net key rejected", STATUS_DRIVER_UNABLE_TO_LOAD);
+        return STATUS_DRIVER_UNABLE_TO_LOAD;
+    }
+    RtlInitUnicodeString(&canonical, key);
+    routeName("Net key matched", &canonical);
     for (i = 0; i < sizeof(keyStarts) / sizeof(*keyStarts); ++i) {
         RtlInitUnicodeString(&canonical, key + keyStarts[i]);
         InitializeObjectAttributes(&oa, &canonical, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
         status = ZwOpenKey(&service, KEY_READ, &oa);
+        routeStatus("Net key open", status);
         if (!tryOtherPath(status)) break;
     }
 #else
@@ -1273,6 +1366,9 @@ static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
     }
     RtlInitUnicodeString(&name, L"WkNdis51Image");
     status = ZwQueryValueKey(parameters, &name, KeyValuePartialInformation, value, sizeof(value), &returned);
+#ifdef WK51_ROUTE_9X
+    routeStatus("image value query", status);
+#endif
     if (!NT_SUCCESS(status)) goto done;
     status = STATUS_DRIVER_UNABLE_TO_LOAD;
     if (returned > sizeof(value) || returned < FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) || v->Type != REG_SZ ||
@@ -1291,17 +1387,23 @@ static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
     i = sizeof(prefix) / sizeof(WCHAR) - 1;
     copy(filename, prefix, i * sizeof(WCHAR)); copy(filename + i, v->Data, v->DataLength);
     RtlInitUnicodeString(&name, filename);
+#ifdef WK51_ROUTE_9X
+    routeName("image file", &name);
+#endif
     InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     status = ZwCreateFile(&handle, GENERIC_READ | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL,
         FILE_SHARE_READ, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
 #ifdef WK51_ROUTE_9X
+    routeStatus("image file open", status);
     if (tryOtherPath(status)) {
         const char *dir = WkN51NativeProbe(WK51_NATIVE_DIRECTORY, NULL, NULL);
         if (!dosSystemPath(filename, sizeof(filename) / sizeof(*filename), dir, (PWSTR)v->Data, n))
             goto done;
         RtlInitUnicodeString(&name, filename);
+        routeName("DOS image file", &name);
         status = ZwCreateFile(&handle, GENERIC_READ | SYNCHRONIZE, &oa, &io, NULL, FILE_ATTRIBUTE_NORMAL,
             FILE_SHARE_READ, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
+        routeStatus("DOS image file open", status);
     }
 #endif
     if (!NT_SUCCESS(status)) goto done;
@@ -1316,17 +1418,30 @@ static NTSTATUS readImage(PUNICODE_STRING path, PUCHAR *file, PULONG size)
     if (NT_SUCCESS(status) && io.Information != *size) status = STATUS_DRIVER_UNABLE_TO_LOAD;
 #ifdef WK51_ROUTE_9X
     if (NT_SUCCESS(status)) {
+        NTSTATUS aliasStatus;
         for (i = 0; i < n - 1; ++i) {
             WCHAR c = ((PWSTR)v->Data)[i];
             if (c > 127) { status = STATUS_DRIVER_UNABLE_TO_LOAD; goto done; }
             companion[i] = (char)c;
         }
         copy(companion + i, ".W51.SYS", sizeof(".W51.SYS"));
+        RtlInitUnicodeString(&name, L"WkNdis51Companion");
+        aliasStatus = ZwQueryValueKey(parameters, &name, KeyValuePartialInformation,
+            value, sizeof(value), &returned);
+        routeStatus("companion alias query", aliasStatus);
+        if (!selectCompanionAlias(aliasStatus, v, returned, sizeof(value), companion)) {
+            status = STATUS_DRIVER_UNABLE_TO_LOAD;
+            goto done;
+        }
         nativeLease = WkN51NativeProbe(WK51_NATIVE_OPEN, NULL, companion);
         if (!nativeLease) status = STATUS_DRIVER_UNABLE_TO_LOAD;
+        routeStatus("companion bind", status);
     }
 #endif
 done:
+#ifdef WK51_ROUTE_9X
+    routeStatus("image read return", status);
+#endif
     if (!NT_SUCCESS(status)) DbgPrint("WKN51: file/registry failure NTSTATUS=0x%08lx\n", status);
     if (handle) ZwClose(handle);
     if (parameters) ZwClose(parameters);
@@ -1338,6 +1453,9 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     PUCHAR file = NULL; ULONG size = 0, bytes; NTSTATUS status;
     WKPB_RESULT result;
     WKPB_RESOLVER resolvers[5]; unsigned count = 0;
+#ifdef WK51_ROUTE_9X
+    routeName("DriverEntry registry path", path);
+#endif
     Wk51Start(d);
     status = readImage(path, &file, &size);
     zero(&result, sizeof(result));
@@ -1351,7 +1469,13 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     if (!validEntry(result.EntryRva, bytes)) goto failed;
     ExFreePool(file); file = NULL;
     initialPnp = d->MajorFunction[IRP_MJ_PNP];
+#ifdef WK51_ROUTE_9X
+    routeStatus("image entry call RVA", result.EntryRva);
+#endif
     status = ((NTSTATUS (WK51_API *)(PDRIVER_OBJECT, PUNICODE_STRING))(image + result.EntryRva))(d, path);
+#ifdef WK51_ROUTE_9X
+    routeStatus("image entry return", status);
+#endif
     if (!NT_SUCCESS(status)) {
 #ifdef WK51_ROUTE_9X
         WkN51NativeProbe(WK51_NATIVE_CLOSE, nativeLease, NULL);
@@ -1363,6 +1487,17 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
     registerPower();
     return status;
 failed:
+#ifdef WK51_ROUTE_9X
+    routeStatus("load refused, binder status", result.Status);
+    if (result.Status == WKPB_UNRESOLVED) {
+        routeText("WKN51R: unresolved ");
+        routeText(result.Module);
+        routeText("!");
+        routeText(result.Name);
+        routeText("\n");
+        if (!result.Name[0]) routeStatus("unresolved ordinal", result.Ordinal);
+    }
+#endif
     DbgPrint("WKN51: load refused module=%s name=%s ordinal=%u status=%d\n", result.Module, result.Name, result.Ordinal, result.Status);
     if (file) ExFreePool(file);
 #ifdef WK51_ROUTE_9X

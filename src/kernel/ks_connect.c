@@ -1,7 +1,12 @@
 /* Counted NT file names carry the pin class, a separator and binary create data. */
+#ifdef WK_AVS_QEMU_MAP98
+#include "ks_avstream_private.h"
+#include "ks_avstream_trace.h"
+#else
 #define _KSDDK_
 #include "nt_legacy.h"
 #include <ks.h>
+#endif
 #ifdef WK_AVS_NATIVE
 /* The supplement already imports the kernel's byte comparison. */
 #undef IsEqualGUID
@@ -90,6 +95,38 @@ static NTSTATUS supportsFormat(const KSPIN_DESCRIPTOR *pin, const KSDATAFORMAT *
     return STATUS_NO_MATCH;
 }
 
+#ifdef WK_AVS_QEMU_MAP98
+BOOLEAN WkW120AvsUses9xMapper(VOID);
+
+/* 98 SE's KSUSER passes the address of the connect request in the counted
+ * file name. Capture it through the same guarded mapper as KS properties. */
+static NTSTATUS capture9xConnect(const UCHAR *data, PKSPIN_CONNECT *result, PULONG bytes)
+{
+    struct { KSPIN_CONNECT Connect; KSDATAFORMAT Format; } prefix;
+    PVOID user, mapped, view;
+    PMDL mdl;
+    ULONG size;
+    NTSTATUS status;
+    RtlCopyMemory(&user, data, sizeof(user));
+    if (sizeof(ULONG_PTR) == 4 && (ULONG_PTR)user >= 0x80000000UL - AVS_MAX_BUFFER)
+        return STATUS_INVALID_USER_BUFFER;
+    status = WkAvsMap(user, sizeof(prefix), UserMode, IoReadAccess, &mdl, &mapped, &view);
+    if (!NT_SUCCESS(status)) return status;
+    RtlCopyMemory(&prefix, view, sizeof(prefix));
+    WkAvsUnmap(mdl, mapped);
+    size = prefix.Format.FormatSize;
+    if (size < sizeof(prefix.Format) || size > AVS_MAX_BUFFER - sizeof(prefix.Connect))
+        return STATUS_INVALID_BUFFER_SIZE;
+    *bytes = sizeof(prefix.Connect) + size;
+    status = WkAvsMap(user, *bytes, UserMode, IoReadAccess, &mdl, &mapped, &view);
+    if (!NT_SUCCESS(status)) return status;
+    *result = ExAllocatePool(NonPagedPool, *bytes);
+    if (*result) RtlCopyMemory(*result, view, *bytes);
+    WkAvsUnmap(mdl, mapped);
+    return *result ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
+#endif
+
 NTSTATUS NTAPI KsValidateConnectRequest(PIRP irp, ULONG count, const KSPIN_DESCRIPTOR *pins,
                                          PKSPIN_CONNECT *result)
 {
@@ -118,13 +155,22 @@ NTSTATUS NTAPI KsValidateConnectRequest(PIRP irp, ULONG count, const KSPIN_DESCR
     item.Length = item.MaximumLength = PIN_PREFIX_BYTES;
     RtlInitUnicodeString(&expected, pinName);
     if (!RtlEqualUnicodeString(&item, &expected, TRUE)) return STATUS_OBJECT_NAME_INVALID;
-    if (bytes < sizeof(*captured) + sizeof(*format)) return STATUS_INVALID_BUFFER_SIZE;
-    /* The I/O manager captured this counted name for IRP_MJ_CREATE. The binary
-     * tail can be only WCHAR-aligned. Copy it before accessing its fields. */
     data = (const UCHAR *)item.Buffer + PIN_PREFIX_BYTES;
-    captured = ExAllocatePool(NonPagedPool, bytes);
-    if (!captured) return STATUS_INSUFFICIENT_RESOURCES;
-    RtlCopyMemory(captured, data, bytes);
+#ifdef WK_AVS_QEMU_MAP98
+    if (bytes == sizeof(PVOID) && irp->RequestorMode == UserMode && WkW120AvsUses9xMapper()) {
+        status = capture9xConnect(data, &captured, &bytes);
+        WkAvsTraceValue("AVStream: 98-family pin connect capture NTSTATUS=0x", status);
+        if (!NT_SUCCESS(status)) return status;
+    } else
+#endif
+    {
+        if (bytes < sizeof(*captured) + sizeof(*format)) return STATUS_INVALID_BUFFER_SIZE;
+        /* The I/O manager captured the counted name. Its binary tail can
+         * be only WCHAR-aligned. */
+        captured = ExAllocatePool(NonPagedPool, bytes);
+        if (!captured) return STATUS_INSUFFICIENT_RESOURCES;
+        RtlCopyMemory(captured, data, bytes);
+    }
     format = (PKSDATAFORMAT)(captured + 1);
     status = STATUS_INVALID_BUFFER_SIZE;
     if (format->FormatSize < sizeof(*format) || format->FormatSize > bytes - sizeof(*captured)) goto fail;

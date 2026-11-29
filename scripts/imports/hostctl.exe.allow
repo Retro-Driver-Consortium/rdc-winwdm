@@ -30,6 +30,8 @@ kernel32.dll!CreateThread
 kernel32.dll!DeleteFileA
 kernel32.dll!DeviceIoControl
 kernel32.dll!ExitProcess
+kernel32.dll!FindClose
+kernel32.dll!FindFirstFileA
 kernel32.dll!GetCommandLineA
 kernel32.dll!GetFileAttributesA
 kernel32.dll!GetFileSize
