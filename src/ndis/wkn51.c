@@ -58,9 +58,7 @@ static PVOID powerRegistration;
 #endif
 #ifdef WK51_ROUTE_9X
 static PVOID nativeLease;
-#ifndef WK51_TEST
 static void routeStatus(const char *step, ULONG value);
-#endif
 #endif
 
 typedef struct WK51_ADAPTER {
@@ -336,6 +334,10 @@ static VOID WK51_API routeSend(PULONG status, PVOID binding, WKN_PACKET *packet)
     WK51_SEND *s;
     WKN_PACKET *native = packet;
     KIRQL old;
+#ifdef WK51_ROUTE_9X
+    static unsigned traces;
+    BOOLEAN trace = FALSE;
+#endif
     KeAcquireSpinLock(&lock, &old);
     for (s = routedSends; s && &s->Protocol.Packet != packet; s = s->Next) { }
     if (s && !s->Released && !s->NativeOwned && s->Binding == binding &&
@@ -346,6 +348,13 @@ static VOID WK51_API routeSend(PULONG status, PVOID binding, WKN_PACKET *packet)
         s->NativeOwned = TRUE;
         s->Refs += 2; /* native ownership and this call */
         native = s->Native;
+#ifdef WK51_ROUTE_9X
+        /* Reserve a line under the lock. Port I/O runs after native send. */
+        if (traces < 24) {
+            ++traces;
+            trace = TRUE;
+        }
+#endif
     } else if (s) {
         KeReleaseSpinLock(&lock, old);
         *status = WK51_FAILURE;
@@ -355,8 +364,8 @@ static VOID WK51_API routeSend(PULONG status, PVOID binding, WKN_PACKET *packet)
     NdisSend(status, binding, native);
     if (s) {
         BOOLEAN put = FALSE;
-#if defined(WK51_ROUTE_9X) && !defined(WK51_TEST)
-        routeStatus("prepared native send", *status);
+#ifdef WK51_ROUTE_9X
+        if (trace) routeStatus("prepared native send", *status);
 #endif
         if (*status != WK51_PENDING) {
             KeAcquireSpinLock(&lock, &old);
