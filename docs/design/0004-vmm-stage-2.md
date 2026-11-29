@@ -269,7 +269,7 @@ resumes after replug and, separately, that UHCI serial I/O resumes.
 
 #### Windows 95 boot starts deferred for the software key
 
-Amendment status: agreed by independent review; maintainers' confirmation pending.
+Amendment status: confirmed by the maintainers (maintainers: "Confirm").
 
 A Windows 95 CONFIG_START continues to return after queuing the start.
 When the hosted PnP thread resolves the software key for first stack

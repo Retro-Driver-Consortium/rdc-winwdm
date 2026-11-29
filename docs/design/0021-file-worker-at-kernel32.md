@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review of the record against the code in `dev` agreeing once the wording of its section 3.3 (image reads through the worker only on a WINWDM thread, Windows 3.x by its image tree) and section 8 (what the reading shows and what is inferred) was mended (`AGENTS.md`, "How work is done"). A later change is agreed once an independent review agrees it. Its three questions, 111 to 113 of `docs/roadmap.md`, are taken by the recommended option under the maintainers' standing instruction and recorded as delegated (section 7), not as the maintainers' picks. It changes design record 0008, sections 3.2 and 3.9, and question 64's answer in its queued part, and, in section 8, the width of the handle record 0008, section 2, reads from the open's AX; the rest of record 0008 stands. The registry retry paragraph in section 3.3 is an amendment agreed by independent review. The lane's MORNING item tracks maintainers' confirmation, which is pending.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review of the record against the code in `dev` agreeing once the wording of its section 3.3 (image reads through the worker only on a WINWDM thread, Windows 3.x by its image tree) and section 8 (what the reading shows and what is inferred) was mended (`AGENTS.md`, "How work is done"). A later change is agreed once an independent review agrees it. Its three questions, 111 to 113 of `docs/roadmap.md`, are taken by the recommended option under the maintainers' standing instruction and recorded as delegated (section 7), not as the maintainers' picks. It changes design record 0008, sections 3.2 and 3.9, and question 64's answer in its queued part, and, in section 8, the width of the handle record 0008, section 2, reads from the open's AX; the rest of record 0008 stands. The registry retry paragraph in section 3.3 is part of the Windows 95 NDIS boot-cap amendment confirmed by the maintainers (maintainers: "Confirm").
 
 ## 1. What this record is
 
@@ -42,7 +42,7 @@ On Windows 95, `WkImageFileOpen`, `WkImageFileSize`, `WkImageFileRead` and `WkIm
 
 #### Native worker readiness and Windows 95 boot starts
 
-Amendment status: agreed by independent review; maintainers' confirmation pending.
+Amendment status: confirmed by the maintainers (maintainers: "Confirm").
 
 The worker publishes readiness as it first enters its service loop,
 before it waits on the semaphore. That transition wakes the hosted PnP
