@@ -128,7 +128,9 @@ Design record 0025 takes the calling forms and the documented behaviour of the n
 
 ## The WDM 1.20 surface (roadmap task 1.5)
 
-An XP-level kit's `wdm.lib` and `wdm.h` (the Windows XP DDK or the Windows Server 2003 DDK). Not recorded yet.
+The Windows XP DDK 5.1.2600.1106 is recorded under "The stream class" below.
+The headers and XP-target libraries read for task 1.7 are listed by hash in
+[`docs/testing/xp-surface-audit.md`](../testing/xp-surface-audit.md).
 
 WDMEX 0.3, read for the names it supplies and facts about them (`docs/testing/wdm-120-moderate-names.md`, section 2): https://rloewelectronics.com/distribute/WDMEX/0.3/ (also linked from lonecrusader.x10host.com/rloew/wdmex.html). It states a copyright line and no licence grant, so it is read only and nothing of it is tracked.
 

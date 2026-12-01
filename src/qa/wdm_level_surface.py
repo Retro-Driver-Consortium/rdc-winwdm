@@ -36,7 +36,8 @@ they are carried over by name from the OUT.csv that cover replaces, and a
 name OUT.csv has no row for gets "unread". resolve rewrites the four columns
 of CSV from the systems' own files, EXPORTS being the folder that
 host_resolve.py --exports takes: "system", "host" or "missing", in that
-script's order of resolution.
+script's order of resolution. The readiness list identifies the host's
+partial implementations, including those available only with the option.
 
 levelcheck is the surface check and the readiness gate of design record 0040,
 section 5, which make check runs. It reads the tracked surface CSV, the
@@ -296,7 +297,7 @@ SURFACE_HEADER = ["Module", "Name", "In the 1.10 wdm.lib", "WINWDM.386 stage 2",
                   "NT 3.1", "NT 3.5", "NT 3.51", "NT 4.0"]
 NT_COLUMNS = SURFACE_HEADER[5:]
 NT_SYSTEMS = dict(zip(NT_COLUMNS, ("nt31", "nt35", "nt351", "nt40")))
-NT_VALUES = ("system", "host", "missing", "unread")
+NT_VALUES = ("system", "host", "partial", "missing", "unread")
 STATE_HEADER = ["Module", "Name", "VMM", "VMM record", "VMM approved", "Host", "Host record", "Host approved"]
 STATES = ("exact", "partial", "missing")
 QUESTION = re.compile(r"question \d+")
@@ -338,7 +339,7 @@ def cover(level, floor, out, src=SRC, shared=None):
         sum(1 for r in rows if (r[0], r[1]) in carried), sum(1 for r in rows if (r[0], r[1]) not in carried)))
 
 
-def resolve(exports, path, src=SRC):
+def resolve(exports, path, src=SRC, state=None):
     """Rewrite the four NT columns of the CSV at path by host_resolve.py's
     order over the systems' files in exports and the host's tables of src."""
     saved = host_resolve.HOST, host_resolve.KERNEL
@@ -351,14 +352,27 @@ def resolve(exports, path, src=SRC):
         where = host_resolve.resolve(str(exports), full)
     finally:
         host_resolve.HOST, host_resolve.KERNEL = saved
+    partial, optional = set(), set()
+    if state is not None:
+        partial = {(r[0], r[1]) for r in read_csv(state)[1] if r[5] == "partial" and r[7] == "option"}
+        optional = host_names(src, opted=True) - host_names(src)
     for row, name in zip(rows, full):
-        row[5:9] = [where[NT_SYSTEMS[c]][name] or "missing" for c in NT_COLUMNS]
+        values = [where[NT_SYSTEMS[c]][name] or "missing" for c in NT_COLUMNS]
+        if tuple(row[:2]) in partial:
+            if row[1] == "KeQueryRuntimeThread":
+                # The reading in wdm-120-s6.md identifies only NT 4.0
+                # kernels for the host's fallback.
+                values = [v if v != "host" else "partial" if c == "NT 4.0" else "missing"
+                          for c, v in zip(NT_COLUMNS, values)]
+            else:
+                values = ["partial" if v == "host" or (v == "missing" and row[1] in optional) else v for v in values]
+        row[5:9] = values
     write_csv(path, SURFACE_HEADER, rows)
     lines = []
     for c in NT_COLUMNS:
         values = [row[SURFACE_HEADER.index(c)] for row in rows]
-        lines.append("%-7s system %d, host %d, missing %d" % (c, values.count("system"), values.count("host"),
-                                                             values.count("missing")))
+        lines.append("%-7s system %d, host %d, partial %d, missing %d" %
+                     (c, *(values.count(v) for v in ("system", "host", "partial", "missing"))))
     return "\n".join(lines)
 
 
@@ -945,6 +959,16 @@ def selftest():
         assert "ZwLoadDriver" in vmm_names()
         checks += 1
         print("ZwLoadDriver: %d hosted import surface checks passed" % checks)
+
+        runtime = ["NTOSKRNL.EXE", "KeQueryRuntimeThread"]
+        write_csv(t.surface, SURFACE_HEADER, [runtime + [""] * 7])
+        write_csv(t.state, STATE_HEADER, [runtime + ["missing", "", "", "partial", "", "option"]])
+        _pe_exports(exports / "nt351" / "NTOSKRNL.EXE", [runtime[1]])
+        resolve(exports, t.surface, state=t.state)
+        assert read_csv(t.surface)[1][0][5:] == ["missing", "missing", "system", "partial"]
+        _pe_exports(exports / "nt40" / "NTOSKRNL.EXE", [runtime[1]])
+        resolve(exports, t.surface, state=t.state)
+        assert read_csv(t.surface)[1][0][5:] == ["missing", "missing", "system", "system"]
     finally:
         t.close()
     # The tree's own SHARED agrees with its build.
@@ -971,7 +995,7 @@ def main(argv):
     elif argv[1:2] == ["cover"] and len(argv) == 5:
         print(cover(argv[2], argv[3], argv[4]))
     elif argv[1:2] == ["resolve"] and len(argv) == 4:
-        print(resolve(argv[2], argv[3]))
+        print(resolve(argv[2], argv[3], state=STATE_CSV))
     else:
         print(__doc__)
         return 2
