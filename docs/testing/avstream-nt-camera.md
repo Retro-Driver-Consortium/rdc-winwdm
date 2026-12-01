@@ -679,3 +679,9 @@ refusal from `nt/debugcon.log` or `unplug/debugcon.log` and
 `v4_iso_refusals` in `result.json`. A frame-time query or an early refusal
 can be followed by successful capture if the driver falls back. Compare
 the guest and simulator traces before attributing a failure to the bridge.
+
+## Timed uvcsim capture
+
+For the AVStream readings in task 5.10-R, use the timed mode and compare
+each run with the simulator trace. The commands, format selection and
+per-frame and verdict fields are in [Timed uvcsim capture](stream-test-programs.md#5-timed-uvcsim-capture).

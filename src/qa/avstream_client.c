@@ -10,6 +10,8 @@
 #include <setupapi.h>
 #include <stddef.h>
 #include "wkrt.h"
+#include "camera_sample.h"
+#include "qa_number.h"
 #include "avstream_pattern.h"
 #include "avstream_format.h"
 #include "gate_video_client.h"
@@ -122,6 +124,7 @@ typedef union { LONGLONG Align; BYTE Bytes[CONTROL_BYTES]; } CONTROL_BUFFER;
 typedef struct {
     const char *Driver, *Path, *Output, *UnplugReady;
     ULONG Frames, Pin, Range, Yuy2Width, Yuy2Height;
+    CAMERA_OPTIONS Timed;
     BOOL Synthetic, Lifecycle, ExitActive, Native, InlinePin, Camera, CameraMjpeg;
 } OPTIONS;
 typedef struct {
@@ -604,14 +607,22 @@ static BOOL ntSubmit(HANDLE pin, READ *read)
     return FALSE;
 }
 
-static LONG ntWait(READ *read, DWORD *got)
+static LONG ntWaitBounded(READ *read, DWORD *got)
 {
     LONG status;
-    if (WaitForSingleObject(read->Ov.hEvent, WAIT_MS) != WAIT_OBJECT_0) timedOut("capture read");
+    *got = 0;
+    if (WaitForSingleObject(read->Ov.hEvent, WAIT_MS) != WAIT_OBJECT_0) return 0x103L;
     status = (LONG)read->Ov.Internal;
     *got = read->Ov.InternalHigh;
     CloseHandle(read->Ov.hEvent);
     read->Issued = FALSE;
+    return status;
+}
+
+static LONG ntWait(READ *read, DWORD *got)
+{
+    LONG status = ntWaitBounded(read, got);
+    if (read->Issued) timedOut("capture read");
     return status;
 }
 
@@ -755,11 +766,15 @@ static const BITMAPINFOHEADER *videoBitmap(const DATA_FORMAT *selected)
     return bitmap;
 }
 
-static ULONG videoExtent(const DATA_FORMAT *selected, const BITMAPINFOHEADER *bitmap,
+static ULONG videoExtent(DATA_FORMAT *selected, const DATA_FORMAT *range, const BITMAPINFOHEADER *bitmap,
                          const OPTIONS *options, ULONG *fixed, ULONG *pixels)
 {
     ULONG extent, stride, width = bitmap->biWidth;
     ULONG height = bitmap->biHeight > 0 ? (ULONG)bitmap->biHeight : 0UL - (ULONG)bitmap->biHeight;
+    if (options->Timed.seconds &&
+        !CameraSelectFormat(selected + 1, selected->FormatSize - sizeof(*selected),
+                            guidEqual(&selected->Specifier, &videoInfo2),
+                            range + 1, range->FormatSize - sizeof(*range), &options->Timed)) return 0;
     if (options->Yuy2Width &&
         !AvsMatchesYuy2(bitmap->biCompression, bitmap->biWidth, bitmap->biHeight,
                        (LONG)options->Yuy2Width, (LONG)options->Yuy2Height)) return 0;
@@ -836,7 +851,7 @@ static BOOL negotiate(const TRANSPORT *transport, HANDLE filter, const OPTIONS *
                       ULONG *pin, ULONG *extent, ULONG *fixed)
 {
     ULONG count, i, j, flow, communication, remaining, stride, bestPixels = 0, bestCompression = 0, bestRange = 0;
-    const DATA_FORMAT *candidate = (const DATA_FORMAT *)candidateFormat.Bytes;
+    DATA_FORMAT *candidate = (DATA_FORMAT *)candidateFormat.Bytes;
     const DATA_FORMAT *selected = (const DATA_FORMAT *)format.Bytes;
     const BITMAPINFOHEADER *bitmap;
 
@@ -868,7 +883,7 @@ static BOOL negotiate(const TRANSPORT *transport, HANDLE filter, const OPTIONS *
                 (guidEqual(&range->Specifier, &videoInfo) ||
                  (!transport->Gateway && guidEqual(&range->Specifier, &videoInfo2))) &&
                 tryFormat(transport, filter, i, range) && (bitmap = videoBitmap(candidate)) != NULL) {
-                ULONG oneFixed, pixels = 0, oneExtent = videoExtent(candidate, bitmap, options, &oneFixed, &pixels);
+                ULONG oneFixed, pixels = 0, oneExtent = videoExtent(candidate, range, bitmap, options, &oneFixed, &pixels);
                 if (oneExtent && (!options->Camera ||
                     AvsPreferCameraFormat(bitmap->biCompression, pixels, bestCompression, bestPixels,
                                           options->CameraMjpeg))) {
@@ -978,15 +993,15 @@ static BOOL submit(const TRANSPORT *transport, HANDLE pin, READ *read, ULONG ext
     return transport->Submit(pin, read);
 }
 
-static BOOL checkFrame(const TRANSPORT *transport, READ *read, ULONG extent, ULONG fixed,
-                       ULONG frame, LONGLONG expectedTime, ULONG *checksum)
+static BOOL receiveFrame(const TRANSPORT *transport, READ *read, ULONG extent, ULONG fixed,
+                         ULONG frame, DWORD *clock)
 {
     DWORD got;
-    LONG status = transport->Wait(read, &got);
+    LONG status = clock && !transport->Gateway ? ntWaitBounded(read, &got) : transport->Wait(read, &got);
     const STREAM_HEADER *h = &read->Frame.Header;
-    ULARGE_INTEGER time;
     ULONG i;
 
+    if (clock) *clock = GetTickCount();
     if (status != 0 || got != read->HeaderBytes || h->Size != read->HeaderBytes || h->Data != read->Data ||
         h->FrameExtent != extent || !h->DataUsed || h->DataUsed > extent ||
         (fixed && h->DataUsed != fixed) ||
@@ -1000,6 +1015,16 @@ static BOOL checkFrame(const TRANSPORT *transport, READ *read, ULONG extent, ULO
             printf("FAIL frame %lu wrote beyond extent\n", frame);
             return FALSE;
         }
+    return TRUE;
+}
+
+static BOOL checkFrame(const TRANSPORT *transport, READ *read, ULONG extent, ULONG fixed,
+                       ULONG frame, LONGLONG expectedTime, ULONG *checksum)
+{
+    const STREAM_HEADER *h = &read->Frame.Header;
+    ULARGE_INTEGER time;
+    ULONG i;
+    if (!receiveFrame(transport, read, extent, fixed, frame, NULL)) return FALSE;
     if (expectedTime) {
         if (h->DataUsed != AVS_VIDEO_BYTES ||
             (h->OptionsFlags & (TIME_VALID | DURATION_VALID)) != (TIME_VALID | DURATION_VALID) ||
@@ -1290,7 +1315,8 @@ static DWORD WINAPI closeFilter(void *context)
     return 0;
 }
 
-static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, ULONG *done)
+static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, ULONG *done,
+                          CAMERA_STATS *stats)
 {
     CAPTURE capture;
     FILTER_CLOSE filterClose;
@@ -1299,7 +1325,7 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
     ULONG pin, extent, fixed, depth, headerBytes, i, queued, checksum, previous = 0, changes = 0;
     LONGLONG expectedTime = 0;
     BOOL ok = FALSE, running = FALSE;
-    DWORD got, closerId;
+    DWORD got, closerId, start, at, limit = options->Timed.seconds * 1000;
 
     memset(&capture, 0, sizeof(capture));
     memset(&filterClose, 0, sizeof(filterClose));
@@ -1376,10 +1402,29 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
     flushProgress();
     for (queued = 0; queued < depth; ++queued)
         if (!submit(transport, capture.Pin, &reads[queued], extent)) goto finish;
-    if (!setState(transport, capture.Pin, KS_PAUSE) || !setState(transport, capture.Pin, KS_RUN)) goto finish;
+    if (!setState(transport, capture.Pin, KS_PAUSE)) goto finish;
+    start = limit ? GetTickCount() : 0;
+    if (!setState(transport, capture.Pin, KS_RUN)) goto finish;
     running = TRUE;
     printf("waiting for first capture read\n");
     flushProgress();
+    if (limit) {
+        for (i = 0; ; i = (i + 1) % depth) {
+            READ *read = &reads[i];
+            BOOL received = receiveFrame(transport, read, extent, fixed, stats->frames + 1, &at);
+            stats->elapsed = at - start;
+            if (!received) break;
+            if (stats->elapsed <= limit &&
+                !CameraFrame(stats, &options->Timed, read->Data, read->Frame.Header.DataUsed, stats->elapsed))
+                break;
+            if (stats->elapsed >= limit) {
+                ok = TRUE;
+                break;
+            }
+            if (!submit(transport, capture.Pin, read, extent)) break;
+        }
+        goto finish;
+    }
     while (*done < options->Frames) {
         READ *read = &reads[*done % depth];
         if (options->Synthetic) expectedTime += AVS_VIDEO_INTERVAL;
@@ -1405,7 +1450,7 @@ static BOOL captureFrames(const TRANSPORT *transport, const OPTIONS *options, UL
 
 finish:
     if (capture.Pin) {
-        if (!options->UnplugReady && (ok || (options->Native && running))) {
+        if (!options->UnplugReady && (ok || ((options->Native || limit) && running))) {
             if (!setState(transport, capture.Pin, KS_PAUSE) ||
                 !setState(transport, capture.Pin, KS_ACQUIRE) ||
                 !setState(transport, capture.Pin, KS_STOP)) ok = FALSE;
@@ -1433,24 +1478,10 @@ finish:
     return ok;
 }
 
-static BOOL number(const char *arg, ULONG min, ULONG max, ULONG *value)
-{
-    ULONG n = 0, digit;
-    if (!*arg) return FALSE;
-    for (; *arg; ++arg) {
-        if (*arg < '0' || *arg > '9') return FALSE;
-        digit = *arg - '0';
-        if (n > max / 10 || (n == max / 10 && digit > max % 10)) return FALSE;
-        n = n * 10 + digit;
-    }
-    if (n < min) return FALSE;
-    *value = n;
-    return TRUE;
-}
-
 static BOOL arguments(OPTIONS *options, int argc, char **argv)
 {
     const char *arg;
+    BOOL frameCount = FALSE;
     int i;
     for (i = 1; i < argc; ++i) {
         arg = argv[i];
@@ -1468,17 +1499,23 @@ static BOOL arguments(OPTIONS *options, int argc, char **argv)
             else if (!stricmp(arg, "/out")) options->Output = argv[i];
             else if (!stricmp(arg, "/unplug-ready")) options->UnplugReady = argv[i];
             else if (!stricmp(arg, "/frames")) {
-                if (!number(argv[i], 1, 100000, &options->Frames)) return FALSE;
+                frameCount = TRUE;
+                if (!QaNumber(argv[i], 1, 100000, &options->Frames)) return FALSE;
             } else if (!stricmp(arg, "/pin")) {
-                if (!number(argv[i], 0, 255, &options->Pin)) return FALSE;
+                if (!QaNumber(argv[i], 0, 255, &options->Pin)) return FALSE;
             } else if (!stricmp(arg, "/yuy2")) {
-                if (!number(argv[i], 1, 0x7fffffffUL, &options->Yuy2Width) ||
-                    ++i == argc || !number(argv[i], 1, 0x7fffffffUL, &options->Yuy2Height)) return FALSE;
+                if (!QaNumber(argv[i], 1, 0x7fffffffUL, &options->Yuy2Width) ||
+                    ++i == argc || !QaNumber(argv[i], 1, 0x7fffffffUL, &options->Yuy2Height)) return FALSE;
             } else if (!stricmp(arg, "/format")) {
-                if (!number(argv[i], 0, 255, &options->Range)) return FALSE;
-            } else return FALSE;
+                if (!QaNumber(argv[i], 0, 255, &options->Range)) return FALSE;
+            } else if (!CameraArgument(&options->Timed, arg, argv[i])) return FALSE;
         }
     }
+    if (options->Timed.seconds) {
+        if (options->CameraMjpeg || frameCount || options->Lifecycle || options->ExitActive ||
+            options->UnplugReady || options->Output || !CameraOptions(&options->Timed)) return FALSE;
+        options->Camera = TRUE;
+    } else if (options->Timed.width || options->Timed.height || options->Timed.fps) return FALSE;
     return !(options->Driver && options->Path) &&
         !(options->Native && (options->Driver || options->Path)) &&
         (!options->InlinePin || options->Native) &&
@@ -1492,6 +1529,7 @@ int main(int argc, char **argv)
     OPTIONS options;
     const TRANSPORT *transport;
     ULONG frames = 0;
+    CAMERA_STATS stats = {0};
     BOOL ok;
     if (argc == 3 && !stricmp(argv[1], "/stage-inf")) return stageInf(argv[2]);
     if (argc == 2 && !stricmp(argv[1], "/check-service")) return checkNativeService();
@@ -1508,6 +1546,7 @@ int main(int argc, char **argv)
     if (!arguments(&options, argc, argv)) {
         printf("Usage: AVSTEST [/driver NAME | /path LINK | /native] [/pin N] [/format N] [/frames N]\n"
                "               [/camera | /camera-mjpeg | /yuy2 WIDTH HEIGHT] [/native-inline-pin]\n"
+               "       AVSTEST [/driver NAME | /path LINK | /native] /camera /seconds N [/width W /height H /fps F]\n"
                "               [/out FILE] [/synthetic] [/lifecycle | /exit-active | /unplug-ready FILE]\n");
         return 2;
     }
@@ -1535,8 +1574,9 @@ int main(int argc, char **argv)
         printf("AVSTEST: use /path to select a WDMKIT capture interface\n");
         return 2;
     }
-    ok = captureFrames(transport, &options, &frames);
-    if (options.UnplugReady) printf("AVSTEST: %s unplug\n", ok ? "PASS" : "FAIL");
+    ok = captureFrames(transport, &options, &frames, &stats);
+    if (options.Timed.seconds) ok = CameraVerdict(&stats, &options.Timed, ok);
+    else if (options.UnplugReady) printf("AVSTEST: %s unplug\n", ok ? "PASS" : "FAIL");
     else printf("AVSTEST: %s %lu of %lu frames\n", ok ? "PASS" : "FAIL", frames, options.Frames);
     flushProgress();
     return ok ? 0 : 1;

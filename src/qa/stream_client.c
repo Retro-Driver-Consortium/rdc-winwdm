@@ -65,6 +65,7 @@
  */
 #include <windows.h>
 #include "wkrt.h"
+#include "camera_sample.h"
 #include "stream_pattern.h"
 #include "gate_video_client.h"
 
@@ -920,14 +921,14 @@ static void testRemove(void)
     }
 }
 
-/* Take the 160x120 YUY2 range the driver advertises through the hosted
- * filter, then use its own intersection to build the pin's connect format. */
+/* Use the hosted filter's intersection to build the pin's connect format. */
 #define CAMERA_BYTES (160UL * 120 * 2)
-static BOOL cameraFormat(HANDLE filter, KSDATAFORMAT *format)
+static BOOL cameraFormat(HANDLE filter, KSDATAFORMAT *format, const CAMERA_OPTIONS *options)
 {
     static BYTE ranges[16384];
     struct { KSP_PIN Pin; KSMULTIPLE_ITEM List; BYTE Range[MAX_CONNECT_FORMAT]; } query;
     static const GUID yuy2 = {0x32595559, 0, 0x10, {0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71}};
+    static const GUID videoInfo = {0x05589f80, 0xc356, 0x11ce, {0xbf, 1, 0, 0xaa, 0, 0x55, 0x59, 0x5a}};
     KSMULTIPLE_ITEM *list = (KSMULTIPLE_ITEM *)ranges;
     ULONG offset = sizeof(*list), i;
     DWORD got, error;
@@ -939,39 +940,47 @@ static BOOL cameraFormat(HANDLE filter, KSDATAFORMAT *format)
         if (list->Size - offset < sizeof(*range)) break;
         size = range->FormatSize;
         if (size < sizeof(*range) || size > list->Size - offset) break;
-        if (size <= sizeof(query.Range) && range->SampleSize == CAMERA_BYTES && sameGuid(&range->SubFormat, &yuy2)) {
+        if (size <= sizeof(query.Range) && (options || range->SampleSize == CAMERA_BYTES) &&
+            sameGuid(&range->SubFormat, &yuy2)) {
             memset(&query, 0, sizeof(query));
             query.List.Size = sizeof(query.List) + size;
             query.List.Count = 1;
             memcpy(query.Range, range, size);
-            return property(filter, &KSPROPSETID_Pin, PIN_DATAINTERSECTION, KSPROPERTY_TYPE_GET,
-                            &query, sizeof(query.Pin) + query.List.Size, format, MAX_CONNECT_FORMAT, &got, &error) &&
-                   got >= sizeof(*format) && got <= MAX_CONNECT_FORMAT && format->FormatSize >= sizeof(*format) &&
-                   format->FormatSize <= got && format->SampleSize == CAMERA_BYTES &&
-                   sameGuid(&format->SubFormat, &yuy2);
+            if (property(filter, &KSPROPSETID_Pin, PIN_DATAINTERSECTION, KSPROPERTY_TYPE_GET,
+                         &query, sizeof(query.Pin) + query.List.Size, format, MAX_CONNECT_FORMAT, &got, &error) &&
+                got >= sizeof(*format) && got <= MAX_CONNECT_FORMAT && format->FormatSize >= sizeof(*format) &&
+                format->FormatSize <= got && sameGuid(&format->SubFormat, &yuy2) &&
+                (options ? sameGuid(&format->Specifier, &videoInfo) &&
+                 CameraSelectFormat(format + 1, format->FormatSize - sizeof(*format), 0,
+                                    range + 1, size - sizeof(*range), options) :
+                 format->SampleSize == CAMERA_BYTES))
+                return TRUE;
+            if (!options) return FALSE;
         }
         offset += (size + 7) & ~7UL;
     }
     return FALSE;
 }
 
+/* Windows 2000 DDK inc/ksmedia.h: KS_FRAME_INFO follows KSSTREAM_HEADER. */
+typedef struct {
+    KSSTREAM_HEADER Header;
+    ULONG ExtendedHeaderSize, Flags;
+    LONGLONG Picture, Drops;
+    HANDLE DirectDraw, Surface;
+    RECT DrawRect;
+    ULONG Reserved[4];
+} CAMERA_HEADER;
+
 static void testCamera(void)
 {
-    /* Windows 2000 DDK inc/ksmedia.h: KS_FRAME_INFO follows KSSTREAM_HEADER. */
-    struct {
-        KSSTREAM_HEADER Header;
-        ULONG ExtendedHeaderSize, Flags;
-        LONGLONG Picture, Drops;
-        HANDLE DirectDraw, Surface;
-        RECT DrawRect;
-        ULONG Reserved[4];
-    } rx;
+    CAMERA_HEADER rx;
     static BYTE frame[CAMERA_BYTES], previous[CAMERA_BYTES];
     union { KSDATAFORMAT Format; BYTE Bytes[MAX_CONNECT_FORMAT]; } format;
     HANDLE filter = openFilter(), pin = NULL;
     ULONG i;
     if (filter == INVALID_HANDLE_VALUE) return;
-    if (!cameraFormat(filter, &format.Format) || createPin(filter, &format.Format, &pin) < 0) {
+    if (!cameraFormat(filter, &format.Format, NULL) || createPin(filter, &format.Format, &pin) < 0) {
         result(0, "camera YUY2 160x120 intersection and pin open", "");
         goto done;
     }
@@ -1023,6 +1032,117 @@ static void testCamera(void)
 done:
     if (pin) closeCapture(pin);
     closeCapture(filter);
+}
+
+#define CAMERA_QUEUE 4
+#define CAMERA_WAIT_MS 5000
+
+typedef struct {
+    CAMERA_HEADER Rx;
+    OVERLAPPED Ov;
+    WK_VIDEO_READ_HANDLE Read;
+    BYTE *Data;
+    DWORD Got;
+    BOOL Pending;
+} CAMERA_READ;
+
+static BOOL cameraSubmit(HANDLE pin, CAMERA_READ *slot, DWORD bytes)
+{
+    CAMERA_HEADER *rx = &slot->Rx;
+    memset(rx, 0, sizeof(*rx));
+    rx->Header.Size = sizeof(*rx);
+    rx->Header.FrameExtent = bytes;
+    rx->Header.Data = slot->Data;
+    rx->Header.PresentationTime.Numerator = rx->Header.PresentationTime.Denominator = 1;
+    rx->ExtendedHeaderSize = sizeof(*rx) - sizeof(rx->Header);
+    if (gateway)
+        return !WkVideoSubmit(pin, &slot->Read, 1, 1, &rx->Header.FrameExtent);
+    ResetEvent(slot->Ov.hEvent);
+    if (DeviceIoControl(pin, IOCTL_KS_READ_STREAM, NULL, 0, rx, sizeof(*rx), &slot->Got, &slot->Ov))
+        return TRUE;
+    slot->Pending = GetLastError() == ERROR_IO_PENDING;
+    return slot->Pending;
+}
+
+static BOOL cameraReceive(HANDLE pin, CAMERA_READ *slot)
+{
+    if (gateway) {
+        DWORD error = WkVideoFinish(&slot->Read, CAMERA_WAIT_MS, 1, 1, &slot->Rx, &slot->Got);
+        if (error == ERROR_TIMEOUT) {
+            WkVideoCancel(&slot->Read);
+            WkVideoRelease(&slot->Read, FALSE);
+        }
+        return !error;
+    }
+    if (slot->Pending) {
+        if (WaitForSingleObject(slot->Ov.hEvent, CAMERA_WAIT_MS) != WAIT_OBJECT_0) return FALSE;
+        slot->Pending = FALSE;
+        return GetOverlappedResult(pin, &slot->Ov, &slot->Got, FALSE);
+    }
+    return TRUE;
+}
+
+static int captureCamera(const CAMERA_OPTIONS *options)
+{
+    union { KSDATAFORMAT Format; BYTE Bytes[MAX_CONNECT_FORMAT]; } format;
+    CAMERA_READ slots[CAMERA_QUEUE];
+    CAMERA_STATS stats = {0};
+    HANDLE filter = openFilter(), pin = NULL;
+    DWORD bytes = options->width * options->height * 2;
+    DWORD start, limit = options->seconds * 1000;
+    unsigned i, depth = bytes > 153600 ? 1 : CAMERA_QUEUE;
+    BOOL ok = FALSE;
+
+    memset(slots, 0, sizeof(slots));
+    if (filter == INVALID_HANDLE_VALUE) goto done;
+    if (!cameraFormat(filter, &format.Format, options) || createPin(filter, &format.Format, &pin) < 0) {
+        printf("CAMERA ERROR format-or-pin width=%lu height=%lu fps=%lu\n",
+               options->width, options->height, options->fps);
+        goto done;
+    }
+    if (!setState(pin, KSSTATE_ACQUIRE)) goto done;
+    for (i = 0; i < depth; ++i) {
+        slots[i].Data = VirtualAlloc(NULL, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (!gateway) slots[i].Ov.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+        if (!slots[i].Data || (!gateway && !slots[i].Ov.hEvent) || !cameraSubmit(pin, &slots[i], bytes))
+            goto done;
+    }
+    if (!setState(pin, KSSTATE_PAUSE)) goto done;
+    start = GetTickCount();
+    if (!setState(pin, KSSTATE_RUN)) goto done;
+    for (i = 0; ; i = (i + 1) % depth) {
+        CAMERA_READ *slot = &slots[i];
+        BOOL received = cameraReceive(pin, slot);
+        stats.elapsed = GetTickCount() - start;
+        if (!received || slot->Got != sizeof(slot->Rx) || slot->Rx.Header.DataUsed != bytes ||
+            slot->Rx.Header.FrameExtent != bytes || slot->Rx.Header.Data != slot->Data) {
+            printf("CAMERA ERROR read guest_ms=%lu bytes=%lu\n", stats.elapsed, slot->Rx.Header.DataUsed);
+            break;
+        }
+        if (stats.elapsed <= limit && !CameraFrame(&stats, options, slot->Data, bytes, stats.elapsed)) break;
+        if (stats.elapsed >= limit) {
+            ok = TRUE;
+            break;
+        }
+        if (!cameraSubmit(pin, slot, bytes)) break;
+    }
+done:
+    if (pin) {
+        ULONG failed = failures;
+        stopPin(pin);
+        if (!closeCapture(pin) || failures != failed) ok = FALSE;
+    }
+    if (filter != INVALID_HANDLE_VALUE && !closeCapture(filter)) ok = FALSE;
+    for (i = 0; i < depth; ++i) {
+        if (slots[i].Pending && WaitForSingleObject(slots[i].Ov.hEvent, CAMERA_WAIT_MS) != WAIT_OBJECT_0) {
+            printf("CAMERA ERROR read-still-pending\n");
+            CameraVerdict(&stats, options, FALSE);
+            ExitProcess(1);
+        }
+        if (slots[i].Ov.hEvent) CloseHandle(slots[i].Ov.hEvent);
+        if (slots[i].Data) VirtualFree(slots[i].Data, 0, MEM_RELEASE);
+    }
+    return CameraVerdict(&stats, options, ok) ? 0 : 1;
 }
 
 /* ------------------------------------------------------------- bad buffers */
@@ -1363,6 +1483,7 @@ int main(int argc, char **argv)
 {
     int i, named = 0, first = 1;
     unsigned t;
+    CAMERA_OPTIONS camera = {0};
     if (argc > 1 && !stricmp(argv[1], "/seed")) {
         if (argc != 4) {
             printf("STRMTEST: /seed needs the destination and reference paths\n");
@@ -1394,6 +1515,15 @@ int main(int argc, char **argv)
         gatewayPath = argv[2];
         first = 3;
     }
+    if (first < argc && !stricmp(argv[first], "/camera")) {
+        for (i = first + 1; i + 1 < argc; i += 2)
+            if (!CameraArgument(&camera, argv[i], argv[i + 1])) break;
+        if (i != argc || !CameraOptions(&camera)) {
+            printf("STRMTEST [/driver NAME | /path LINK] /camera /seconds N [/width W /height H /fps F]\n");
+            return 2;
+        }
+        if (!gateway && !driverName[0]) strcpy(driverName, "rdcuvdu");
+    }
     if (gateway && driverName[0]) {
         printf("STRMTEST: use /path to select a WDMKIT capture interface\n");
         return 2;
@@ -1409,6 +1539,7 @@ int main(int argc, char **argv)
                     driverName[0] ? driverName : "wkstrm*", HOST_KEY);
         return 1;
     }
+    if (camera.seconds) return captureCamera(&camera);
     if (argc - first == 4 && !stricmp(argv[first], "alias-child"))
         return checkParentBinding(argv[first + 1], argv[first + 2], argv[first + 3]);
     for (i = first; i < argc; ++i) {

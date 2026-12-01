@@ -19,7 +19,7 @@ W16CC = INCLUDE="$(WATCOM)/h/win:$(WATCOM)/h" wcc -zq -bt=windows -ml -zw -2 -zl
 RT_WARN = -wx -we -os
 
 RT32_OBJS = $(addprefix build/rt/32/,rtstr.obj rtconv.obj rtfmt.obj rtfile.obj rtargs.obj rtw32.obj \
-    rtpath32.obj rtren32.obj rtfind32.obj rtmem32.obj rthelp32.obj)
+    rtpath32.obj rtren32.obj rtfind32.obj rtmem32.obj rtsha256.obj rthelp32.obj)
 RT16_OBJS = $(addprefix build/rt/16/,rtstr.obj rtfmt.obj rtfile.obj rtw16.obj rtint16.obj)
 RT32 = build/rt/wkrt32.lib
 RT16 = build/rt/wkrt16.lib
@@ -61,6 +61,7 @@ build/rt/32 build/rt/16:
 
 build/rt/32/%.obj: rt/%.c rt/wkrt.h | build/rt/32
 	$(W32CC) $(RT_WARN) -fo=$@ $<
+build/rt/32/rtsha256.obj: rt/rtsha256.h
 build/rt/16/%.obj: rt/%.c rt/wkrt.h | build/rt/16
 	$(W16CC) $(RT_WARN) -fo=$@ $<
 build/rt/32/rthelp32.obj: rt/rthelp32.asm | build/rt/32
@@ -219,13 +220,16 @@ GATE_VIDEO_CLIENT = qa/gate_video_client.h include/wk_gate.h
 build/gate_video_client.obj: qa/gate_video_client.c $(GATE_VIDEO_CLIENT) | build
 	$(W32CC) -wx -we -fo=$@ $<
 
-build/STRMTEST.EXE: qa/stream_client.c qa/stream_pattern.h qa/stream_pin_property.h $(GATE_VIDEO_CLIENT) build/gate_video_client.obj | build
-	$(W32CC) -wx -we -fo=build/stream_client.obj $<
-	$(W32_CON) name $@ option map=build/STRMTEST.map file build/stream_client.obj,build/gate_video_client.obj library $(RT32),advapi32
+build/camera_sample.obj: qa/camera_sample.c qa/camera_sample.h qa/qa_number.h rt/rtsha256.h rt/wkrt.h | build
+	$(W32CC) -wx -we -ox -fo=$@ $<
 
-build/AVSTEST.EXE: qa/avstream_client.c qa/avstream_pattern.h qa/avstream_format.h $(GATE_VIDEO_CLIENT) build/gate_video_client.obj | build
+build/STRMTEST.EXE: qa/stream_client.c qa/camera_sample.h build/camera_sample.obj qa/stream_pattern.h qa/stream_pin_property.h $(GATE_VIDEO_CLIENT) build/gate_video_client.obj | build
+	$(W32CC) -wx -we -fo=build/stream_client.obj $<
+	$(W32_CON) name $@ option map=build/STRMTEST.map file build/stream_client.obj,build/gate_video_client.obj,build/camera_sample.obj library $(RT32),advapi32
+
+build/AVSTEST.EXE: qa/avstream_client.c qa/camera_sample.h qa/qa_number.h build/camera_sample.obj qa/avstream_pattern.h qa/avstream_format.h $(GATE_VIDEO_CLIENT) build/gate_video_client.obj | build
 	$(W32CC) -wx -we -fo=build/avstream_client.obj $<
-	$(W32_CON) name $@ option map=build/AVSTEST.map file build/avstream_client.obj,build/gate_video_client.obj library $(RT32),advapi32
+	$(W32_CON) name $@ option map=build/AVSTEST.map file build/avstream_client.obj,build/gate_video_client.obj,build/camera_sample.obj library $(RT32),advapi32
 
 # Triggers the two appy-time phases of the CONFIGMG reading.
 build/CMSS.EXE: qa/cmss_client.c qa/cmss.h $(RT32) $(RT_GUI32) | build
@@ -247,9 +251,21 @@ CHECK_TESTS += build/stream_pattern_test
 build/stream_pattern_test: qa/stream_pattern_test.c qa/stream_pattern.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 qa/stream_pattern_test.c -o $@
 
-build/WAVETEST.EXE: qa/wave_client.c | build
-	$(W32CC) -fo=build/wave_client.obj $<
-	$(W32_CON) name $@ option map=build/WAVETEST.map file build/wave_client.obj library $(RT32),winmm
+CHECK_TESTS += build/soak_analysis_test build/camera_sample_test
+CHECK_SELFTESTS += qa/camera_verdict.py
+build/soak_analysis_test: qa/soak_analysis_test.c qa/soak_analysis.c qa/soak_analysis.h qa/qa_number.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -lm -o $@
+
+build/camera_sample_test: qa/camera_sample_test.c qa/camera_sample.c qa/camera_sample.h qa/qa_number.h rt/rtsha256.c rt/rtsha256.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -Irt $(filter %.c,$^) -o $@
+
+build/soak_analysis.obj: qa/soak_analysis.c qa/soak_analysis.h | build
+	$(W32CC) -wx -we -ox -fo=$@ $<
+build/wave_soak.obj: qa/wave_soak.c qa/wave_soak.h qa/soak_analysis.h qa/qa_number.h rt/wkrt.h | build
+	$(W32CC) -wx -we -ox -fo=$@ $<
+build/WAVETEST.EXE: qa/wave_client.c qa/wave_soak.h build/wave_soak.obj build/soak_analysis.obj | build
+	$(W32CC) -wx -we -fo=build/wave_client.obj $<
+	$(W32_CON) name $@ option map=build/WAVETEST.map file build/wave_client.obj,build/wave_soak.obj,build/soak_analysis.obj library $(RT32),winmm
 
 build/QAAGENT.EXE: qa/qaagent.c | build
 	$(W32CC) -fo=build/qaagent.obj $<

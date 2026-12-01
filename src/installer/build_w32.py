@@ -56,7 +56,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from kits import tools_kit, tools_file  # noqa: E402
 
 RT16_C = ['rtstr', 'rtfmt', 'rtfile', 'rtw16']
-RT32_C = ['rtstr', 'rtconv', 'rtfmt', 'rtfile', 'rtargs', 'rtw32', 'rtpath32', 'rtren32', 'rtfind32', 'rtmem32']
+RT32_C = ['rtstr', 'rtconv', 'rtfmt', 'rtfile', 'rtargs', 'rtw32', 'rtpath32', 'rtren32', 'rtfind32', 'rtmem32', 'rtsha256']
 RT_WARN = ['-wx', '-we', '-os']
 
 # (program, source, object stem, extra compile flags, extra libraries, console)
@@ -69,7 +69,7 @@ PROGRAMS = [('HOSTCTL', 'qa/hostctl.c', 'hostctl', [], ['advapi32'], True),
             ('CMSS', 'qa/cmss_client.c', 'cmss_client', ['-wx', '-we'], [], False),
             ('REBOOT95', 'qa/stream_reboot95.c', 'stream_reboot95', ['-wx', '-we'], [], False),
             ('KITCHK', 'qa/guest_check.c', 'guest_check', ['-i=include'], [], False),
-            ('WAVETEST', 'qa/wave_client.c', 'wave_client', [], ['winmm'], True),
+            ('WAVETEST', 'qa/wave_client.c', 'wave_client', ['-wx', '-we'], ['winmm'], True),
             ('UNTEST', 'qa/desktop_remove.c', 'desktop_remove', [], [], False),
             ('PMCHECK', 'qa/program_manager_check.c', 'program_manager_check', ['-i=include'], [], False),
             ('WKLVREG', 'qa/level_registry.c', 'level_registry', RT_WARN, ['advapi32'], True),
@@ -204,11 +204,20 @@ class W32:
         built = []
         video = os.path.join(self.out, 'gate_video_client.obj')
         self.cc('gate_video_client', os.path.join('qa', 'gate_video_client.c'), video, ['-wx', '-we'])
+        extras = {}
+        for stem in ('camera_sample', 'wave_soak', 'soak_analysis'):
+            obj = os.path.join(self.out, stem + '.obj')
+            self.cc(stem, os.path.join('qa', stem + '.c'), obj, ['-wx', '-we', '-ox'])
+            extras[stem] = obj
         for name, source, stem, flags, libs, console in PROGRAMS:
             obj = os.path.join(self.out, stem + '.obj')
             exe = os.path.join(self.out, name + '.EXE')
             self.cc(name, source.replace('/', os.sep), obj, flags)
-            objects = [obj, video] if name in ('STRMTEST', 'AVSTEST') else [obj]
+            objects = [obj]
+            if name in ('STRMTEST', 'AVSTEST'):
+                objects.extend([video, extras['camera_sample']])
+            if name == 'WAVETEST':
+                objects.extend([extras['wave_soak'], extras['soak_analysis']])
             (self.link_con if console else self.link_win)(name, exe, objects, [lib] + libs)
             built.append(exe)
         objs = []
