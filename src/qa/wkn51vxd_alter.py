@@ -98,6 +98,11 @@ SAFE_ALTERED = (
     ("discard copied bytes on mapping failure", "if (!dv || !sv) break;", "if (!dv || !sv) { *done = 0; break; }"),
 )
 ROUTE_ALTERED = (
+    ("trace a prepared native send past the limit", "if (traces < 24) {", "if (traces <= 24) {"),
+    ("drop the last prepared native send trace", "if (traces < 24) {", "if (traces < 23) {"),
+    ("trace the wrong native send status",
+     'if (trace) routeStatus("prepared native send", *status);',
+     'if (trace) routeStatus("prepared native send", WK51_FAILURE);'),
     ("accept a truncated DWORD", "available >= 4", "available >= 3"),
     ("opt in with any nonzero value", "length == 4 && value == 1", "length == 4 && value != 0"),
     ("reject the opt-in value", "length == 4 && value == 1", "length == 4 && value == 0"),

@@ -46,6 +46,16 @@ static int testSending, cancelInSend, returnResources, synchronousSend;
 #define CHECK(x) do { __atomic_add_fetch(&checks, 1, __ATOMIC_RELAXED); if (!(x)) { __atomic_add_fetch(&failures, 1, __ATOMIC_RELAXED); printf("FAIL line %d: %s\n", __LINE__, #x); if (failFast) exit(1); } } while (0)
 #include "wkn51packet_host.h"
 static VOID callback(void) { assert(!locked); }
+#ifdef WK51_ROUTE_9X
+static unsigned preparedSendTraces;
+static void routeStatus(const char *step, ULONG value)
+{
+    callback();
+    CHECK(!strcmp(step, "prepared native send"));
+    CHECK(value == WK51_PENDING);
+    ++preparedSendTraces;
+}
+#endif
 VOID KeInitializeSpinLock(KSPIN_LOCK *l) { *l = 0; }
 VOID KeAcquireSpinLock(KSPIN_LOCK *l, KIRQL *old) { (void)l; assert(!locked && !highIrql); pthread_mutex_lock(&spin); locked = 1; *old = 0; }
 VOID KeReleaseSpinLock(KSPIN_LOCK *l, KIRQL old) { (void)l; (void)old; assert(locked); locked = 0; pthread_mutex_unlock(&spin); }
@@ -806,12 +816,44 @@ static VOID retirementCases(void)
     testSending = 0;
 }
 
+#ifdef WK51_ROUTE_9X
+static VOID preparedSendTraceCases(void)
+{
+    WK51_SHADOW native;
+    WKN_PACKET *protocol;
+    PVOID binding = &native;
+    ULONG status;
+    unsigned i;
+
+    puts("prepared_native_send_trace_stops_after_24");
+    memset(&native, 0, sizeof(native));
+    routeSend(&status, binding, &native.Packet);
+    CHECK(status == WK51_PENDING && preparedSendTraces == 0);
+    for (i = 0; i < 26; ++i) {
+        protocol = prepareSend(binding, &native.Packet);
+        CHECK(protocol);
+        nativeSubmitted = NULL;
+        routeSend(&status, binding, protocol);
+        CHECK(status == WK51_PENDING && nativeSubmitted == &native.Packet);
+        CHECK(preparedSendTraces == (i < 24 ? i + 1 : 24));
+        releaseSendPacket(protocol);
+        retireSends(NULL, FALSE);
+    }
+    CHECK(!routedSends && !allocations);
+}
+#endif
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     /* Altered-copy tests stop at the failed invariant before they can
      * dereference a descriptor that the deliberate defect invalidated. */
     failFast = getenv("WK51_TEST_FAIL_FAST") != NULL;
+#ifdef WK51_ROUTE_9X
+    /* Run first: the trace counter is function-static, and this case
+     * requires each stub send to return PENDING. */
+    preparedSendTraceCases();
+#endif
     registrationCases(); lifecycleCases(); removalCases(); concurrentCases(); forwardingCases(); timerCases(); resolverAndAttributesCases(); supplementCases();
     packetSizeCases(); cancellationCases(); batchAllocationCases(); retirementCases(); powerCases();
 #ifdef WK51_ROUTE_9X
