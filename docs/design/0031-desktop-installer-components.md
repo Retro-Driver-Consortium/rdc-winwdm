@@ -114,8 +114,8 @@ No. Task 7.4 asks for WDM alone when NDIS is not chosen, an NDIS component offer
 Amendment status: Proposed. Roadmap question 574 supersedes the original
 release assignment. Tasks 7.7 and 7.7-R belong to release 2.
 
-The maintainers brought component maintenance into release 1 (roadmap question
-240; maintainers: "In release 1"). DESKTOP and NT 3.x Setup identify their own
+Question 240's original answer (since superseded by question 574) was
+(maintainers: "In release 1"). DESKTOP and NT 3.x Setup identify their own
 installed kit by its uninstall or kit record and a matching kit version.
 Both installers take the release version from `src/installer/kit_version.nsh`.
 On Windows 98, Me and 2000, DESKTOP also admits the pre-maintenance kit
@@ -143,6 +143,12 @@ The levels page starts with the installed settings. A component change alone
 preserves them, including an existing ceiling when NDIS is removed. Setup
 writes changed levels through the same settings the installation uses. The
 level policy in record 0006 still decides which choices Setup can offer.
+On NT 4.0, maintenance reads and writes the WDMHOST levels only if the
+kit's Add/Remove entry has the ownership mark `HostService` set to `1`.
+Otherwise Setup keeps the existing service settings and reports that
+in its details. On NT 3.x Setup uses the same mark for service access.
+Without it Setup reads and writes the pending choices in
+`Uninstall\WdmKit`, which HOSTCTL applies only when it creates WDMHOST.
 On a native WDM host, an NDIS or WPA component change uses the existing
 native routing and writes neither WdmMaxLevel nor NdisMaxLevel. Switching
 to or from the optional WDM 1.20 level adds or removes its supplement where

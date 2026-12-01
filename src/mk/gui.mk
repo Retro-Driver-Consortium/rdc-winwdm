@@ -168,8 +168,10 @@ build/install_rollback_ndis_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_NDIS qa/install_rollback_test.c -o $@
 build/install_rollback_wpa_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_NDIS -DWK_WPA qa/install_rollback_test.c -o $@
-build/install_maintenance_test: $(INSTALL_TEST_SOURCES) | build
-	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_NDIS -DWK_WPA -DWK_INSTALL_MAINT_TEST qa/install_rollback_test.c -o $@
+build/install_maintenance_levels.h: qa/setup_level_policy_test.py gui/service.c | build
+	python3 -B $< --maintenance-source > $@.tmp && mv $@.tmp $@
+build/install_maintenance_test: $(INSTALL_TEST_SOURCES) build/install_maintenance_levels.h | build
+	$(INSTALL_TEST_CC) -Ibuild -DWK_INSTALL_TEST_WIN32 -DWK_NDIS -DWK_WPA -DWK_INSTALL_MAINT_TEST qa/install_rollback_test.c -o $@
 
 build/install_rollback16_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) qa/install_rollback_test.c -o $@

@@ -157,6 +157,9 @@ Section
     FileOpen $R2 "$EXEDIR\owned.txt" w
     FileWrite $R2 "$Maintenance|$AdoptLegacyKit|$CurrentWdm|$CurrentNdis|$InstalledNdis|$InstalledWpa"
     Call SaveMaintenanceLevels
+    ${If} $LevelSystem == "NT4"
+      FileWrite $R2 "|approx=$CurrentApproximate"
+    ${EndIf}
     FileClose $R2
   no_record:
   StrCpy $1 0
@@ -399,6 +402,10 @@ FunctionEnd
                   r'ReadINIStr \1 "$EXEDIR\\record.ini" \2', read)
     read = read.replace(r"$WINDIR\WINWDM", r"$EXEDIR\kit")
     save = function(source, "SaveMaintenanceLevels")
+    save = re.sub(r'ReadRegStr (\$\w+) HKLM (.*)',
+                  r'ReadINIStr \1 "$EXEDIR\\record.ini" \2', save)
+    save = re.sub(r'^([ \t]*)DetailPrint "Kept the (WDM|NDIS) reporting settings.*$',
+                  r'\1FileWrite $R2 "|kept-\2"', save, flags=re.M)
     save = re.sub(r'^(\s*)(?:WriteINIStr|WriteRegDWORD|DeleteINIStr|DeleteRegValue) .*$',
                   r'\1FileWrite $R2 "|wrote-level"', save, flags=re.M)
     for is_win, system in (("IsWin95", "WIN95"), ("IsWinNT4", "NT4"), ("IsWin2000", "WIN2000")):
@@ -426,6 +433,8 @@ def on_windows(makensis):
         for name in ("kit_version.nsh", "setup_level_data.nsh"):
             shutil.copyfile(INSTALLER / name, scratch / name)
         levels = (INSTALLER / "setup_levels.nsh").read_text(encoding="ascii")
+        # TestSystem replaces this function in the generated harness.
+        levels = levels.replace(function(levels, "DetectLevelSystem"), "")
         show = "  nsDialogs::Show\n"
         if levels.count(show) != 1:
             raise RuntimeError("Missing DESKTOP level page show")
@@ -623,6 +632,32 @@ def on_windows(makensis):
                     if "DisplayVersion=1.1" not in record.read_text(encoding="ascii"):
                         raise RuntimeError(f"{system} {name}: version marker missing")
                 count += 1
+        (kit / "NDIS").mkdir(exist_ok=True)
+        (kit / "NDIS" / "OEMSETUP.INF").touch()
+        ownership_cases = (("", 1), ("0", 1), ("10", 1), ("1", 1), ("", 0), ("1", 0))
+        for mark, approximate in ownership_cases:
+            contents = (f"[status]\nkey=0\nversion=0\n[kit]\n"
+                        f"InstallLocation={kit}\nUninstallString='\"{kit}\\UNINST.EXE\"'\n"
+                        "DisplayName=WINWDM\nDisplayVersion=1.1\n"
+                        + (f"HostService={mark}\n" if mark else "")
+                        + f"[host]\nWdmMaxLevel=0x100\nNdisMaxLevel=0x500\nWdmApproximate={approximate}\n")
+            record.write_text(contents, encoding="ascii")
+            args = [str(scratch / "plan.exe"), "/S", "/TESTOS=NT4", "/NDIS",
+                    "/WDM=1.05", "/NDISLEVEL=5.1"]
+            if not approximate:
+                args.append("/WDM120")
+            subprocess.run(args, cwd=scratch, env=environment, timeout=15, check=True)
+            result = ownership.read_text(encoding="ascii").split("|")
+            if mark == "1":
+                expected = (["1.00", "5.0", "1", ""]
+                            + ["wrote-level"] * (2 if approximate else 3)
+                            + [f"approx={'1' if approximate else ''}"])
+            else:
+                expected = ["1.10", "5.1", "1", "", "kept-WDM", "kept-NDIS", "approx="]
+            if result[2:] != expected:
+                raise RuntimeError(f"NT 4.0 maintenance HostService={mark!r}: {result}")
+        print(f"DESKTOP Setup NT 4.0 maintenance: {len(ownership_cases)} ownership cases passed")
+
         # Replay real native maintenance selection against the retained record.
         for system, wdm in (("WIN98SE", "1.00"), ("WINME", "1.05"), ("WIN2000", "1.10")):
             for wpa, switch, selected in ((False, "/WPA", "1|1|0"),

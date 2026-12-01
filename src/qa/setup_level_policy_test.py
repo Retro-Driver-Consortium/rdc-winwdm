@@ -16,7 +16,7 @@ sys.path.insert(0, str(INSTALLER))
 from gen_levels import label, policy, render
 
 
-def storage_source():
+def storage_source(maintenance=False):
     """Compile the production writers against the C test's registry doubles."""
     pieces = (
         ("gui/service.c", r"^static const char pendingLevels\[\].*"),
@@ -27,6 +27,16 @@ def storage_source():
         ("qa/hostctl.c", r"^static int setLevel\(.*?^\}"),
         ("qa/hostctl.c", r"^static int applySetupLevels\(.*?^\}"),
     )
+    if maintenance:
+        pieces = tuple(piece for piece in pieces if piece[0] == "gui/service.c")[:2] + tuple(
+            ("gui/service.c", pattern) for pattern in (
+                r"^static const char hostLevels\[\].*",
+                r"^static LONG openLevels\(.*?^\}",
+                r"^static BOOL readLevel\(.*?^\}",
+                r"^BOOL WkReadLevels\(.*?^\}",
+                r"^BOOL WkChangeLevels\(.*?^\}",
+            )
+        )
     for path, pattern in pieces:
         source = (SRC / path).read_text(encoding="ascii")
         match = re.search(pattern, source, re.MULTILINE | (re.DOTALL if pattern.endswith(r"^\}") else 0))
@@ -110,5 +120,7 @@ class SetupPolicy(TestCase):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--storage-source"]:
         storage_source()
+    elif sys.argv[1:] == ["--maintenance-source"]:
+        storage_source(maintenance=True)
     else:
         main(argv=sys.argv[:1])

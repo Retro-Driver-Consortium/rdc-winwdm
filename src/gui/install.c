@@ -144,6 +144,17 @@ static BOOL error(HWND w,const char *msg)
     if (!silentInstall) MessageBox(w,msg,KIT_TITLE,MB_ICONEXCLAMATION|MB_OK);
     return FALSE;
 }
+
+#ifdef WK_NDIS
+static void showAdapterNote(HWND w,const char *ndisdir)
+{
+    /* Wording approval: roadmap question 566. */
+    char note[PATH_CAP+128];
+    if (silentInstall) return;
+    wsprintf(note,"To use a hosted network adapter, add it in Control Panel, Network: Add Adapter, <Other>, and give the folder %s.",ndisdir);
+    MessageBox(w,note,KIT_TITLE,MB_OK);
+}
+#endif
 static BOOL paths(char *dir,char *driver,char *manifest)
 {
     int n=GetWindowsDirectory(dir,PATH_CAP);
@@ -482,7 +493,12 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
         if (!removeComponents(w,dir,installedNdis && !ndis,installedWpa && !wpa))
             return FALSE;
 #ifdef WK_WPA
-        if (installedWpa && !wpa) WkWirelessGroup(w,dir,FALSE);
+        /* Draft wording. Component removal has already succeeded. */
+        if (installedWpa && !wpa && !WkWirelessGroup(w,dir,FALSE)) {
+            WK_TRACE("WkWirelessGroup","remove Wireless networks shortcut",1);
+            if (!silentInstall)
+                MessageBox(w,"Setup could not remove the Wireless networks shortcut.",KIT_TITLE,MB_ICONEXCLAMATION|MB_OK);
+        }
 #endif
         if ((ndis && !installedNdis) || (wpa && !installedWpa)) goto components;
 #endif
@@ -587,6 +603,9 @@ components:
 #if defined(_WIN32) && defined(WK_SETUP)
     if (maintenance) {
         if (!changeLevels(w,optionPath,wdmLevel,ndisLevel,approximate)) return FALSE;
+#ifdef WK_NDIS
+        if (ndis && !installedNdis) showAdapterNote(w,ndisdir);
+#endif
         goto installed;
     }
 #endif
@@ -631,13 +650,7 @@ components:
     (void)wdmLevel; (void)ndisLevel;
 #endif
 #ifdef WK_NDIS
-    if (ndis) {
-        /* The translators are installed by the system's network setup from
-         * the kit's NDIS folder (question 296); wording approval: roadmap question 566. */
-        char note[PATH_CAP+128];
-        wsprintf(note,"To use a hosted network adapter, add it in Control Panel, Network: Add Adapter, <Other>, and give the folder %s.",ndisdir);
-        if (!silentInstall) MessageBox(w,note,KIT_TITLE,MB_OK);
-    }
+    if (ndis) showAdapterNote(w,ndisdir);
 #endif
 #if defined(_WIN32) && defined(WK_SETUP)
 installed:

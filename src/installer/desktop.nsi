@@ -1234,11 +1234,14 @@ Function ReadMaintenance
       StrCpy $CurrentNdis $0
     ReadINIStr $CurrentApproximate "$WINDIR\SYSTEM.INI" "WINWDM" "WdmApproximate"
   ${ElseIf} ${IsWinNT4}
-    ReadRegDWORD $0 HKLM "${HOSTKEY}" "WdmMaxLevel"
-    !insertmacro WdmLevels ReadInstalledLevel
-    ReadRegDWORD $0 HKLM "${HOSTKEY}" "NdisMaxLevel"
-    !insertmacro NdisLevels ReadInstalledLevel
-    ReadRegDWORD $CurrentApproximate HKLM "${HOSTKEY}" "WdmApproximate"
+    ReadRegStr $0 HKLM "${ARP}" "HostService"
+    ${If} $0 == "1"
+      ReadRegDWORD $0 HKLM "${HOSTKEY}" "WdmMaxLevel"
+      !insertmacro WdmLevels ReadInstalledLevel
+      ReadRegDWORD $0 HKLM "${HOSTKEY}" "NdisMaxLevel"
+      !insertmacro NdisLevels ReadInstalledLevel
+      ReadRegDWORD $CurrentApproximate HKLM "${HOSTKEY}" "WdmApproximate"
+    ${EndIf}
   ${Else}
     ReadRegDWORD $InstalledWdm120 HKLM "${ARP}" "Wdm120Supplement"
     ${If} $InstalledWdm120 == 1
@@ -1516,6 +1519,18 @@ Function RemoveDeselectedComponents
 FunctionEnd
 
 Function SaveMaintenanceLevels
+  ${If} ${IsWinNT4}
+    ReadRegStr $0 HKLM "${ARP}" "HostService"
+    ${If} $0 != "1"
+      DetailPrint "Kept the WDM reporting settings of the existing WDMHOST service."
+!ifdef WITH_NDIS
+      ${If} ${SectionIsSelected} ${SecNdis}
+        DetailPrint "Kept the NDIS reporting settings of the existing WDMHOST service."
+      ${EndIf}
+!endif
+      Return
+    ${EndIf}
+  ${EndIf}
   ClearErrors
   ${If} ${IsWin95}
     ${If} $Target != $CurrentWdm
