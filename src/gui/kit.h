@@ -27,6 +27,7 @@ BOOL WkInstall(HWND owner, unsigned selection, BOOL ndis, BOOL wpa, BOOL approxi
 BOOL WkWirelessGroup(HWND owner,const char *dir,BOOL install);
 BOOL WkInstalledComponents(BOOL *ndis, BOOL *wpa);
 BOOL WkReadLevels(unsigned *wdm, unsigned *ndis, BOOL *approximate);
+BOOL WkHostKeepsLevels(BOOL *kept);
 BOOL WkChangeLevels(unsigned wdm, unsigned ndis, int optIn);
 BOOL WkSaveLevels(unsigned wdm, unsigned ndis);
 BOOL WkClearPendingLevels(void);

@@ -31,6 +31,8 @@ def storage_source(maintenance=False):
         pieces = tuple(piece for piece in pieces if piece[0] == "gui/service.c")[:2] + tuple(
             ("gui/service.c", pattern) for pattern in (
                 r"^static const char hostLevels\[\].*",
+                r"^static LONG hostOwnership\(.*?^\}",
+                r"^BOOL WkHostKeepsLevels\(.*?^\}",
                 r"^static LONG openLevels\(.*?^\}",
                 r"^static BOOL readLevel\(.*?^\}",
                 r"^BOOL WkReadLevels\(.*?^\}",

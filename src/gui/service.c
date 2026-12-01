@@ -101,7 +101,7 @@ static const char *const levelNames[]={"WdmMaxLevel","NdisMaxLevel"};
 #if defined(WK_SETUP) && !defined(WK_SERVICE_TOOL)
 static const char hostLevels[]="System\\CurrentControlSet\\Services\\WDMHOST";
 
-static LONG openLevels(HKEY *key, REGSAM access)
+static LONG hostOwnership(BOOL *owned)
 {
     HKEY settings;
     char mark[2];
@@ -110,12 +110,38 @@ static LONG openLevels(HKEY *key, REGSAM access)
     if (result==ERROR_SUCCESS) {
         result=RegQueryValueExA(settings,"HostService",NULL,&type,(BYTE *)mark,&bytes);
         RegCloseKey(settings);
-        if (result==ERROR_SUCCESS && type==REG_SZ && bytes==sizeof(mark) &&
-            mark[0]=='1' && mark[1]=='\0') {
-            result=RegOpenKeyExA(HKEY_LOCAL_MACHINE,hostLevels,0,access,key);
-            if (result!=ERROR_FILE_NOT_FOUND) return result;
-        }
+        *owned=result==ERROR_SUCCESS && type==REG_SZ && bytes==sizeof(mark) &&
+               mark[0]=='1' && mark[1]=='\0';
     } else if (result!=ERROR_FILE_NOT_FOUND) return result;
+    else *owned=FALSE;
+    return ERROR_SUCCESS;
+}
+
+BOOL WkHostKeepsLevels(BOOL *kept)
+{
+    HKEY key;
+    BOOL owned;
+    LONG result;
+    *kept=FALSE;
+    if (hostOwnership(&owned)!=ERROR_SUCCESS) return FALSE;
+    if (owned) return TRUE;
+    result=RegOpenKeyExA(HKEY_LOCAL_MACHINE,hostLevels,0,KEY_QUERY_VALUE,&key);
+    if (result==ERROR_FILE_NOT_FOUND) return TRUE;
+    if (result!=ERROR_SUCCESS) return FALSE;
+    RegCloseKey(key);
+    *kept=TRUE;
+    return TRUE;
+}
+
+static LONG openLevels(HKEY *key, REGSAM access)
+{
+    BOOL owned;
+    LONG result=hostOwnership(&owned);
+    if (result!=ERROR_SUCCESS) return result;
+    if (owned) {
+        result=RegOpenKeyExA(HKEY_LOCAL_MACHINE,hostLevels,0,access,key);
+        if (result!=ERROR_FILE_NOT_FOUND) return result;
+    }
     result=RegOpenKeyExA(HKEY_LOCAL_MACHINE,pendingLevels,0,access,key);
     if (result==ERROR_FILE_NOT_FOUND && access==KEY_SET_VALUE)
         result=RegCreateKeyA(HKEY_LOCAL_MACHINE,pendingLevels,key);

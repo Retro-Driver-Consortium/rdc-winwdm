@@ -147,8 +147,11 @@ On NT 4.0, maintenance reads and writes the WDMHOST levels only if the
 kit's Add/Remove entry has the ownership mark `HostService` set to `1`.
 Otherwise Setup keeps the existing service settings and reports that
 in its details. On NT 3.x Setup uses the same mark for service access.
-Without it Setup reads and writes the pending choices in
-`Uninstall\WdmKit`, which HOSTCTL applies only when it creates WDMHOST.
+Without it Setup uses pending choices in `Uninstall\WdmKit` for a
+future HOSTCTL installation. When WDMHOST already exists without the
+ownership mark, NT 3.x maintenance keeps both sets of levels and
+interactive Setup directs the user to HOSTCTL. The host test covers
+interactive and silent maintenance with an existing unowned service.
 On a native WDM host, an NDIS or WPA component change uses the existing
 native routing and writes neither WdmMaxLevel nor NdisMaxLevel. Switching
 to or from the optional WDM 1.20 level adds or removes its supplement where

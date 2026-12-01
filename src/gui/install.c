@@ -420,7 +420,7 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
     BOOL optionMarked=FALSE;
     BOOL arpOpened=FALSE, levelsSaved=FALSE;
 #ifdef WK_SETUP
-    BOOL maintenance, installedNdis, installedWpa, versionWritten=FALSE;
+    BOOL maintenance, installedNdis, installedWpa, versionWritten=FALSE, levelsKept=FALSE;
     char versionPath[PATH_CAP];
 #endif
 #endif
@@ -482,6 +482,10 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
     if (!leaf || leaf-source>PATH_CAP-16) return error(w,"The installation path is too long.");
 #if defined(_WIN32) && defined(WK_SETUP)
     if (maintenance) {
+        DWORD version=GetVersion();
+        if (!(version & 0x80000000UL) && (version & 0xffUL)==3 &&
+            !WkHostKeepsLevels(&levelsKept))
+            return error(w,"Setup could not read the reported levels.");
 #ifdef WK_NDIS
         /* Draft wording. Check every removal before taking back a component. */
 #ifndef WK_WPA
@@ -502,8 +506,7 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
 #endif
         if ((ndis && !installedNdis) || (wpa && !installedWpa)) goto components;
 #endif
-        if (!changeLevels(w,optionPath,wdmLevel,ndisLevel,approximate)) return FALSE;
-        goto installed;
+        goto maintainLevels;
     }
 #endif
     if (mkdir(dir) && !emptyFolder(dir))
@@ -602,7 +605,12 @@ components:
 #endif
 #if defined(_WIN32) && defined(WK_SETUP)
     if (maintenance) {
-        if (!changeLevels(w,optionPath,wdmLevel,ndisLevel,approximate)) return FALSE;
+maintainLevels:
+        if (levelsKept) {
+            /* Draft wording for the maintainers. */
+            if (!silentInstall)
+                MessageBox(w,"Setup kept the existing WDMHOST levels. Use HOSTCTL to change them.",KIT_TITLE,MB_OK);
+        } else if (!changeLevels(w,optionPath,wdmLevel,ndisLevel,approximate)) return FALSE;
 #ifdef WK_NDIS
         if (ndis && !installedNdis) showAdapterNote(w,ndisdir);
 #endif

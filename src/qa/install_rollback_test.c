@@ -1490,9 +1490,29 @@ static void maintenanceOwnership(void)
 }
 #endif
 
+#ifdef WK_INSTALL_MAINT_TEST
+static void maintenanceNt3Host(void)
+{
+    reset();
+    check(WkInstall(0,0,FALSE,FALSE,FALSE,0x105,0,TRUE),"install base kit on NT 3.x");
+    hostExists=TRUE;
+    hostWdm=0x100;
+    hostNdis=0x501;
+    check(WkInstall(0,0,FALSE,FALSE,TRUE,0x120,0x500,FALSE),"maintain an NT3 kit with a HOSTCTL service");
+    check(messageCount==1 && strstr(messages[0].path,"kept the existing WDMHOST levels") &&
+          strstr(messages[0].path,"Use HOSTCTL"),"explain how to change the existing levels");
+    check(!levelChanges && hostWdm==0x100 && hostNdis==0x501 &&
+          savedWdm==0x105 && !savedNdis && !pendingApproximate,
+          "preserve live and pending levels");
+    check(WkInstall(0,0,FALSE,FALSE,TRUE,0x120,0x500,TRUE),"maintain the same kit silently");
+    check(messageCount==1 && !levelChanges,"suppress the note and preserve levels in silent Setup");
+}
+#endif
+
 int main(void)
 {
 #ifdef WK_INSTALL_MAINT_TEST
+    runCase("NT 3.x maintenance with a HOSTCTL service",maintenanceNt3Host);
     runCase("same-version component maintenance",maintenanceCases);
     runCase("maintenance level ownership",maintenanceOwnership);
     return failures ? 1 : 0;

@@ -61,6 +61,7 @@ wireless networks. Setup records the current kit version while leaving
 installed drivers and programs in place. For other kit versions, remove
 the installed kit with its own uninstaller before running Setup again.
 The WINWDM release 2 kit includes DESKTOP and NT3 Setup.
+On NT 3.x, use HOSTCTL to change the levels of an existing WDMHOST service.
 
 Remove hosted adapters through the system's network settings before removing
 NDIS in Setup. If the supplicant uses a protocol installed through those
