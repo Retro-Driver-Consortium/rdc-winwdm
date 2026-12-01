@@ -82,3 +82,45 @@ Release 1 package removal is handled separately. The single-page WDM 1.00
 wizard starts with `&Install` and shows `&Finish` after a successful install.
 W16CHECK uses `/install=1.00` to press Install once and `/check=1.00` for the
 post-restart probe. These updated guest probes still await guest readings.
+
+## WAVETEST soak mode
+
+~~~text
+WAVETEST soak <seconds> [play|record|duplex] [rate] [bits] [channels] [tone Hz]
+WAVETEST soak 600 play 48000 16 2 997 > PLAY.LOG
+WAVETEST soak 600 record 48000 16 2 997 > RECORD.LOG
+WAVETEST soak 300 duplex 48000 16 2 997 > DUPLEX.LOG
+~~~
+
+The defaults are playback, 48000 Hz, 16-bit stereo and a 997 Hz tone.
+Playback puts the same phase-continuous tone on each channel. Set the
+model's capture tone to the frequency given on the command line. Device
+zero is used for each selected direction. An eight-buffer ring keeps
+about one second of PCM queued per direction. Each direction has its own
+guest-clock start time. The program resolves `timeGetTime` at run time
+and uses `GetTickCount` where it is absent. It records when each buffer
+is observed complete and saves the log until streaming has stopped.
+
+~~~text
+SOAK BUFFER play|record index=N guest_ms=T due_ms=D late_ms=L bytes=B
+SOAK WINDOW index=N tone_millihz=F zero_frames=Z PASS|FAIL
+SOAK ERROR call=NAME mmsyserr=CODE
+SOAK VERDICT PASS|FAIL threshold_ms=T target_bytes=B play_buffers=N play_late=N play_max_late_ms=L play_ms=T play_bytes=B play_clock_bytes=B record_buffers=N record_late=N record_max_late_ms=L record_ms=T record_bytes=B record_clock_bytes=B mmsyserr=CODE mm_errors=N failure=REASON
+~~~
+
+Lateness is measured from the end of the buffer's scheduled interval.
+The verdict counts buffers more than 20 ms late, and reports the largest
+positive lateness for each direction. `target_bytes` uses the command
+duration. The `*_clock_bytes` fields use the guest-clock duration.
+`mmsyserr` is the first nonzero WinMM result, with zero indicating no
+WinMM error. A capture window represents one second of PCM. A Goertzel
+scan around the requested tone and the crossing estimate finds the
+dominant tone. `zero_frames` is the longest run of digital silence in
+any channel, including a run that crosses into the current window.
+Capture requires every window within 0.5 Hz and at most 1 ms of silence,
+with recorded bytes within 0.5% of the guest-clock expectation.
+
+Keep the model's counters and its playback recording beside the guest
+log for tasks 5.7-R and 5.8-R. The model readings supply underrun,
+overrun, bad-packet and played-frame counts, playback gap and tone
+frequency, and cycle continuity. Guest readings for soak mode are owed.

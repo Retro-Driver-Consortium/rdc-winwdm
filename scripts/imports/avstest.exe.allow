@@ -21,6 +21,7 @@ kernel32.dll!GetModuleHandleA
 kernel32.dll!GetOverlappedResult
 kernel32.dll!GetProcAddress
 kernel32.dll!GetStdHandle
+kernel32.dll!GetTickCount
 kernel32.dll!GetVersion
 kernel32.dll!InitializeCriticalSection
 kernel32.dll!LeaveCriticalSection

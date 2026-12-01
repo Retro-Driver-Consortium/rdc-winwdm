@@ -9,6 +9,7 @@ kernel32.dll!CreateFileA
 kernel32.dll!ExitProcess
 kernel32.dll!GetCommandLineA
 kernel32.dll!GetLastError
+kernel32.dll!GetModuleHandleA
 kernel32.dll!GetPrivateProfileStringA
 kernel32.dll!GetProcAddress
 kernel32.dll!GetStdHandle

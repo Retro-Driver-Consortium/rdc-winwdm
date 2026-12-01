@@ -53,3 +53,60 @@ collect these logs, including the Win32 gateway reading recorded in
 `8c277a1`.
 The class's handling of a kernel caller's read is covered by the host
 test (record 0033, section 8, step 3).
+
+## 5. Timed uvcsim capture
+
+Use a simulated YUY2 camera with the requested dimensions and default frame
+rate. On NT, STRMTEST selects the hosted `rdcuvdu` capture interface by name.
+Use `/driver NAME` before `/camera` to select another hosted driver. On
+Windows 95, use `/path LINK` before `/camera` to select the WDMKIT interface
+when more than one capture filter is available. AVSTEST uses its existing
+AVStream interface and pin selection, including `/driver NAME` or `/path LINK`.
+
+~~~text
+STRMTEST /camera /seconds 120 /width 160 /height 120 /fps 15 > STREAM.LOG
+STRMTEST /camera /seconds 120 /width 320 /height 240 /fps 10 > STREAM.LOG
+AVSTEST /camera /seconds 120 /width 160 /height 120 /fps 15 > AVSTREAM.LOG
+AVSTEST /camera /seconds 120 /width 320 /height 240 /fps 10 > AVSTREAM.LOG
+python src/qa/camera_verdict.py STREAM.LOG UVCSIM.JSONL
+python src/qa/camera_verdict.py AVSTREAM.LOG UVCSIM.JSONL --stream 2
+~~~
+
+The defaults are 160x120 at 15 fps, or 320x240 at 10 fps when width is 320.
+The clients require an intersection with matching YUY2 dimensions and
+a default frame interval or advertised interval range supporting the
+requested fps. Set uvcsim's default rate with `--fps` for the leg. Capture
+starts at the transition to RUN. Each full frame read within the requested
+guest time gets a line. The next completion can establish the end of the
+interval when it falls between frames. Keep one guest log per run and
+retain the uvcsim JSON-lines trace from stream start through stream stop.
+Use `--stream N` to select the one-based start/stop pair when reusing a
+trace across restarts. Task 5.9-R calls for a stop, restart and removal.
+Task 5.10-R calls for three restarts in the same boot.
+
+~~~text
+CAMERA FRAME number=N bits=B guest_ms=T bytes=S sha256=HASH
+CAMERA VERDICT PASS|FAIL frames=N expected_milliframes=E increasing=0|1 gaps=G rate_millifps=R guest_ms=T fps=F seconds=D width=W height=H
+CAMERA HOST PASS stream=N frames=N first_seq=S gaps=G skipped=K model_frames=M guest_ms=T
+CAMERA HOST FAIL REASON
+~~~
+
+The `number` is the visible part of uvcsim's sequence and `bits` its width.
+uvcsim paints 16-pixel cells in the first eight rows of each frame, least
+significant bit first. 160x120 carries 10 bits and 320x240 carries 20.
+The guest accounts for wraparound and hashes the full payload. The host
+script requires one unambiguous alignment of the visible sequence and
+hashes to the simulator's full sequence. It checks the guest frame count
+against 95% of fps times elapsed guest time, strictly increasing numbers
+and at most 1% missing sequence positions between the first and last
+received frames. For the selected stream it also checks at most 1%
+simulator skips, using the change in the simulator's cumulative skipped
+counter and dividing by emitted plus skipped frames. Each guest frame's
+size and digest must match the simulator frame at the resolved sequence.
+
+The encoding and trace fields were read in usb-wdm-free's
+`src/video/uvc98/uvcsim.py` at commit
+`8f8ad83c33aa0f3f916b4b37bfa3caf1bdbee30b` (file SHA-256
+`12a46447381a87efc64a0c002261cf0dc446f60721a23c773d4de54fa135f76f`).
+The host build and synthetic checks cover this mode. Guest readings for
+the timed modes are owed.
