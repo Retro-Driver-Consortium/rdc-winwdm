@@ -42,6 +42,29 @@ BOOL WkClearPendingLevels(void)
     return TRUE;
 }
 #endif
+#ifdef WK_INSTALL_MAINT_TEST
+#define WK_SETUP
+#define WK_KIT_VERSION 1.1
+#define KEY_QUERY_VALUE 1UL
+#define KEY_SET_VALUE 2UL
+#define REG_DWORD 4UL
+#define TEST_PENDING_LEVELS ((HKEY)5)
+#define TEST_HOST_LEVELS ((HKEY)6)
+typedef DWORD REGSAM;
+static BOOL adapterInstalled, hostExists, failWirelessGroup;
+static const char *hostServiceMark;
+static DWORD pendingApproximate, hostWdm, hostNdis, hostApproximate;
+static int levelChanges, hostAccesses;
+
+LONG RegQueryValueExA(HKEY h,const char *name,DWORD *reserved,DWORD *type,BYTE *data,DWORD *size);
+#include "install_maintenance_levels.h"
+
+BOOL WkWirelessGroup(HWND w,const char *dir,BOOL install)
+{
+    (void)w; (void)dir; (void)install;
+    return !failWirelessGroup;
+}
+#endif
 #include "../gui/install.c"
 
 /* The one C library function this harness prints with; stdio.h is left out
@@ -240,6 +263,13 @@ static void reset(void)
     failGroup=FALSE; failService=FALSE;
 #ifdef WK_INSTALL_TRACE
     recoveredGroup=FALSE;
+#endif
+#ifdef WK_INSTALL_MAINT_TEST
+    adapterInstalled=FALSE;
+    levelChanges=hostAccesses=0;
+    hostExists=failWirelessGroup=FALSE;
+    hostServiceMark=NULL;
+    pendingApproximate=hostWdm=hostNdis=hostApproximate=0;
 #endif
 #ifdef _WIN32
     osVersion=0x3303UL;
@@ -451,6 +481,26 @@ LONG RegCreateKeyA(HKEY root,const char *key,HKEY *out)
 LONG RegSetValueExA(HKEY h,const char *name,DWORD reserved,DWORD type,
                     const BYTE *data,DWORD size)
 {
+#ifdef WK_INSTALL_MAINT_TEST
+    if (type==REG_DWORD && (h==TEST_PENDING_LEVELS || h==TEST_HOST_LEVELS)) {
+        unsigned int value;
+        check(size==sizeof(value),"write a four-byte level");
+        memcpy(&value,data,sizeof(value));
+        if (!strcmp(name,"WdmMaxLevel")) {
+            if (h==TEST_HOST_LEVELS) hostWdm=value;
+            else savedWdm=value;
+        } else if (!strcmp(name,"NdisMaxLevel")) {
+            if (h==TEST_HOST_LEVELS) hostNdis=value;
+            else savedNdis=value;
+        } else {
+            check(!strcmp(name,"WdmApproximate"),"write a recognized level");
+            if (h==TEST_HOST_LEVELS) hostApproximate=value;
+            else pendingApproximate=value;
+        }
+        ++levelChanges;
+        return ERROR_SUCCESS;
+    }
+#endif
     check(h==TEST_ARP_HANDLE && arpHandleOpen,"write to the open uninstall key");
     check(reserved==0 && type==REG_SZ && size==strlen((const char *)data)+1,
           "write a terminated REG_SZ value");
@@ -596,12 +646,58 @@ static const char *regBase(HKEY h)
     return "SOFTWARE\\WINWDM\\Supplicant\\configs";
 }
 
+#ifdef WK_INSTALL_MAINT_TEST
+LONG RegQueryValueExA(HKEY h,const char *name,DWORD *reserved,DWORD *type,BYTE *data,DWORD *size)
+{
+    DWORD value;
+    (void)reserved;
+    check(h==TEST_PENDING_LEVELS || h==TEST_HOST_LEVELS,"query a level key");
+    if (!strcmp(name,"HostService")) {
+        DWORD len;
+        check(h==TEST_PENDING_LEVELS,"query ownership in the uninstall key");
+        if (!hostServiceMark) return ERROR_FILE_NOT_FOUND;
+        len=strlen(hostServiceMark)+1;
+        if (len>*size) return 234L;  /* ERROR_MORE_DATA */
+        memcpy(data,hostServiceMark,len);
+        *size=len;
+        *type=REG_SZ;
+        return ERROR_SUCCESS;
+    }
+    if (!strcmp(name,"WdmMaxLevel")) value=h==TEST_HOST_LEVELS ? hostWdm : savedWdm;
+    else if (!strcmp(name,"NdisMaxLevel")) value=h==TEST_HOST_LEVELS ? hostNdis : savedNdis;
+    else {
+        check(!strcmp(name,"WdmApproximate"),"query a recognized level");
+        value=h==TEST_HOST_LEVELS ? hostApproximate : pendingApproximate;
+    }
+    check(*size==sizeof(value),"read the level into a DWORD");
+    memcpy(data,&value,sizeof(value));
+    *type=REG_DWORD;
+    return ERROR_SUCCESS;
+}
+#endif
+
 LONG RegOpenKeyExA(HKEY root,const char *key,DWORD reserved,DWORD access,HKEY *out)
 {
     char full[PATH_CAP];
     const char *base = regBase(root);
     (void)reserved; (void)access;
     if (base[0]) wsprintf(full,"%s\\%s",base,key); else logPath(full,key);
+#ifdef WK_INSTALL_MAINT_TEST
+    if (samePath(full,TEST_ARP_KEY)) {
+        *out=TEST_PENDING_LEVELS;
+        return ERROR_SUCCESS;
+    }
+    if (samePath(full,hostLevels)) {
+        ++hostAccesses;
+        if (!hostExists) return ERROR_FILE_NOT_FOUND;
+        *out=TEST_HOST_LEVELS;
+        return ERROR_SUCCESS;
+    }
+    if (adapterInstalled && samePath(full,"System\\CurrentControlSet\\Services\\WKNDIS3")) {
+        *out=(HKEY)4;
+        return ERROR_SUCCESS;
+    }
+#endif
     if (!regPresent) return ERROR_FILE_NOT_FOUND;
     if (samePath(full,"SOFTWARE\\WINWDM\\Supplicant")) { *out=(HKEY)1; return ERROR_SUCCESS; }
     if (samePath(full,"SOFTWARE\\WINWDM\\Supplicant\\configs")) { *out=(HKEY)2; return ERROR_SUCCESS; }
@@ -1321,8 +1417,106 @@ static void caseArpRemovalRetry(void)
 }
 #endif
 
+#ifdef WK_INSTALL_MAINT_TEST
+static void maintenanceCases(void)
+{
+    BOOL ndis,wpa;
+    reset();
+    check(WkInstall(0,0,FALSE,FALSE,FALSE,0x105,0,FALSE),"install the base kit with a WDM ceiling");
+    check(WkInstalledComponents(&ndis,&wpa) && !ndis && !wpa,"read the version and the base selection");
+
+    logPath(failWriteName,NDISDIR "\\WKNDIS31.SYS");
+    check(!WkInstall(0,0,TRUE,TRUE,-1,0,0,FALSE),"a failing add is reported");
+    check(kitFilesExist() && !findDir(NDISDIR) && !findFile(HOSTFILE),"rollback keeps the base kit");
+    failWriteName[0]=0;
+
+    messageCount=0;
+    check(WkInstall(0,0,TRUE,TRUE,-1,0,0x500,FALSE),"add NDIS and WPA together");
+    check(messageCount==1 && strstr(messages[0].path,"add it in Control Panel")!=0,
+          "show the adapter note when maintenance adds NDIS");
+    check(WkInstalledComponents(&ndis,&wpa) && ndis && wpa,"read the added components");
+    check(savedWdm==0x105 && savedNdis==0x500 && levelChanges==1,"write only the changed ceiling");
+
+    adapterInstalled=TRUE;
+    check(!WkInstall(0,0,FALSE,FALSE,-1,0,0,FALSE),"refuse while a translator is registered");
+    check(findFile(HOSTFILE) && regPresent && execCalls==1,"refusal keeps both components and saved networks");
+    adapterInstalled=FALSE;
+
+    logPath(failRemoveName,NDISDIR "\\WKNDIS31.SYS");
+    check(!WkInstall(0,0,FALSE,FALSE,-1,0,0,FALSE),"report a locked translator");
+    check(WkInstalledComponents(&ndis,&wpa) && ndis && !wpa,"ownership survives a partial removal");
+    failRemoveName[0]=0;
+    check(WkInstall(0,0,FALSE,FALSE,-1,0,0,FALSE),"retry component removal");
+    check(kitFilesExist() && !findDir(NDISDIR),"remove the components and keep the base kit");
+    check(savedWdm==0x105 && savedNdis==0x500 && levelChanges==1 && driverCalls==1,
+          "removal preserves levels and the base driver registration");
+
+    seedFile(KITDIR "\\KIT.VER");
+    check(!WkInstalledComponents(&ndis,&wpa) && !runInstall(TRUE,FALSE),
+          "different versions cannot enter maintenance");
+
+    reset();
+    check(WkInstall(0,0,FALSE,FALSE,FALSE,0x105,0,TRUE),"install the base kit silently");
+    check(WkInstall(0,0,TRUE,TRUE,-1,0,0x500,TRUE),"add NDIS and WPA silently");
+    check(!messageCount,"silent maintenance suppresses the adapter note");
+    failWirelessGroup=TRUE;
+    check(WkInstall(0,0,TRUE,FALSE,-1,0,0,FALSE),"remove WPA even if its shortcut remains");
+    check(messageCount==1 && strstr(messages[0].path,"Wireless networks shortcut")!=0,
+          "warn about the shortcut removal failure");
+}
+static void maintenanceOwnership(void)
+{
+    unsigned wdm, ndis, i;
+    BOOL approximate;
+    static const char *const marks[]={NULL,"0","10","1"};
+    for (i=0;i<sizeof(marks)/sizeof(marks[0]);++i) {
+        BOOL owned=i==3;
+        reset();
+        hostExists=TRUE;
+        hostServiceMark=marks[i];
+        hostWdm=0x100; hostNdis=0x501; hostApproximate=0;
+        savedWdm=0x105; savedNdis=0x500; pendingApproximate=1;
+        check(WkReadLevels(&wdm,&ndis,&approximate) &&
+              wdm==(owned ? 0x100U : 0x105U) && ndis==(owned ? 0x501U : 0x500U) &&
+              approximate==!owned,"read levels only from the selected key");
+        check(WkChangeLevels(0x120,owned ? 0x500 : 0x501,owned),"write all three maintenance settings");
+        check(hostAccesses==(owned ? 2 : 0),"access the host key only with its ownership mark");
+        check(hostWdm==(owned ? 0x120U : 0x100U) && hostNdis==(owned ? 0x500U : 0x501U) && hostApproximate==(DWORD)owned,
+              "preserve foreign WDMHOST settings");
+        check(savedWdm==(owned ? 0x105U : 0x120U) &&
+              savedNdis==(owned ? 0x500U : 0x501U) && pendingApproximate==(DWORD)owned,
+              "update pending levels only for an unowned service");
+    }
+}
+#endif
+
+#ifdef WK_INSTALL_MAINT_TEST
+static void maintenanceNt3Host(void)
+{
+    reset();
+    check(WkInstall(0,0,FALSE,FALSE,FALSE,0x105,0,TRUE),"install base kit on NT 3.x");
+    hostExists=TRUE;
+    hostWdm=0x100;
+    hostNdis=0x501;
+    check(WkInstall(0,0,FALSE,FALSE,TRUE,0x120,0x500,FALSE),"maintain an NT3 kit with a HOSTCTL service");
+    check(messageCount==1 && strstr(messages[0].path,"kept the existing WDMHOST levels") &&
+          strstr(messages[0].path,"Use HOSTCTL"),"explain how to change the existing levels");
+    check(!levelChanges && hostWdm==0x100 && hostNdis==0x501 &&
+          savedWdm==0x105 && !savedNdis && !pendingApproximate,
+          "preserve live and pending levels");
+    check(WkInstall(0,0,FALSE,FALSE,TRUE,0x120,0x500,TRUE),"maintain the same kit silently");
+    check(messageCount==1 && !levelChanges,"suppress the note and preserve levels in silent Setup");
+}
+#endif
+
 int main(void)
 {
+#ifdef WK_INSTALL_MAINT_TEST
+    runCase("NT 3.x maintenance with a HOSTCTL service",maintenanceNt3Host);
+    runCase("same-version component maintenance",maintenanceCases);
+    runCase("maintenance level ownership",maintenanceOwnership);
+    return failures ? 1 : 0;
+#endif
     optionCases();
 #ifdef _WIN32
     levelCases();

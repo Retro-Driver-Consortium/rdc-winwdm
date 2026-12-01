@@ -134,6 +134,25 @@ static void wkDisconnect(HWND owner)
 }
 #endif
 
+#if defined(WK_WPA) && defined(WK_SETUP)
+BOOL WkWirelessGroup(HWND owner,const char *dir,BOOL install)
+{
+    char command[2*PATH_CAP+90];
+    BOOL ok;
+    if (!wkConnect(owner,TRUE)) return FALSE;
+    ok=execute(owner,"[ShowGroup(WINWDM,1)]");
+    if (ok) {
+        if (install)
+            wsprintf(command,"[AddItem(%s\\NDIS\\WKWPA.EXE,Wireless networks,%s\\NDIS\\WKWPA.EXE,0)]",dir,dir);
+        else
+            strcpy(command,"[DeleteItem(Wireless networks)]");
+        ok=execute(owner,command);
+    }
+    wkDisconnect(owner);
+    return ok;
+}
+#endif
+
 BOOL WkGroup(HWND owner,const char *dir,BOOL install,BOOL wpa)
 {
     char command[2*PATH_CAP+90]; BOOL ok;

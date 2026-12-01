@@ -6,6 +6,7 @@
 Unicode false
 !include "LogicLib.nsh"
 !include "WinVer.nsh"
+!include "FileFunc.nsh"
 Name "WINWDM WPA supplicant"
 OutFile "../build/DESKTOP/WPA/SETUP.EXE"
 InstallDir "$WINDIR\WINWDM"
@@ -168,6 +169,17 @@ Section "Supplicant"
   done:
 SectionEnd
 
+Var KitMaintenance
+
+!macro DeleteWpaProgram name
+  ${If} $KitMaintenance == 1
+    Delete "$INSTDIR\NDIS\${name}"
+    IfFileExists "$INSTDIR\NDIS\${name}" keep
+  ${Else}
+    Delete /REBOOTOK "$INSTDIR\NDIS\${name}"
+  ${EndIf}
+!macroend
+
 ; Stop the service before deleting its executable or saved networks. If
 ; stopping fails, keep the uninstaller and files so removal can be retried.
 !macro Cleanup prefix
@@ -198,18 +210,22 @@ Function ${prefix}Cleanup
     stopped:
   ${EndIf}
   Delete "$DESKTOP\Wireless networks.lnk"
-  Delete /REBOOTOK "$INSTDIR\NDIS\WKWPA.EXE"
-  Delete /REBOOTOK "$INSTDIR\NDIS\WKWPASVC.EXE"
-  Delete /REBOOTOK "$INSTDIR\NDIS\WKNWPAP.SYS"
-  Delete /REBOOTOK "$INSTDIR\NDIS\WKNWPAP.INF"
-  Delete /REBOOTOK "$INSTDIR\NDIS\WKNWPA.VXD"
-  Delete /REBOOTOK "$INSTDIR\NDIS\WKNWPA.INF"
+  !insertmacro DeleteWpaProgram WKWPA.EXE
+  !insertmacro DeleteWpaProgram WKWPASVC.EXE
+  !insertmacro DeleteWpaProgram WKNWPAP.SYS
+  !insertmacro DeleteWpaProgram WKNWPAP.INF
+  !insertmacro DeleteWpaProgram WKNWPA.VXD
+  !insertmacro DeleteWpaProgram WKNWPA.INF
   DeleteRegKey HKLM "${SAVED}"
   DeleteRegKey HKLM "${ARP}"
   SetOutPath "$INSTDIR"
-  Delete /REBOOTOK "$INSTDIR\WPA\UNINST.EXE"
-  Delete "$INSTDIR\WPA\SETUP.EXE"
-  RMDir /REBOOTOK "$INSTDIR\WPA"
+  ; _?= keeps this image open. Setup removes it after the child exits.
+  ; Avoid a pending delete of a new copy if WPA is added again before reboot.
+  ${If} $KitMaintenance != 1
+    Delete /REBOOTOK "$INSTDIR\WPA\UNINST.EXE"
+    Delete "$INSTDIR\WPA\SETUP.EXE"
+    RMDir /REBOOTOK "$INSTDIR\WPA"
+  ${EndIf}
   StrCpy $Started ""
   Return
   keep:
@@ -227,6 +243,11 @@ Function .onInstFailed
     Call Cleanup
 FunctionEnd
 Function un.onInit
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/KITMAINT" $1
+  IfErrors +2
+    StrCpy $KitMaintenance 1
   ; Add/Remove does not supply _?=, so resolve the kit independently.
   ReadRegStr $0 HKLM "${KIT}" "InstallLocation"
   StrCmp $0 "" 0 +2

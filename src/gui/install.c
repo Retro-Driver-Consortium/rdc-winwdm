@@ -144,6 +144,17 @@ static BOOL error(HWND w,const char *msg)
     if (!silentInstall) MessageBox(w,msg,KIT_TITLE,MB_ICONEXCLAMATION|MB_OK);
     return FALSE;
 }
+
+#ifdef WK_NDIS
+static void showAdapterNote(HWND w,const char *ndisdir)
+{
+    /* Wording approval: roadmap question 566. */
+    char note[PATH_CAP+128];
+    if (silentInstall) return;
+    wsprintf(note,"To use a hosted network adapter, add it in Control Panel, Network: Add Adapter, <Other>, and give the folder %s.",ndisdir);
+    MessageBox(w,note,KIT_TITLE,MB_OK);
+}
+#endif
 static BOOL paths(char *dir,char *driver,char *manifest)
 {
     int n=GetWindowsDirectory(dir,PATH_CAP);
@@ -269,6 +280,129 @@ static BOOL unregisterUninstaller(void)
 }
 #endif
 
+#if defined(_WIN32) && defined(WK_SETUP)
+/* Match DESKTOP's release version. KIT.ID retains its original ownership
+ * format, including for the uninstaller of an older kit. */
+#define VERSION_TEXT(value) #value
+#define KIT_VERSION_TEXT(value) VERSION_TEXT(value)
+static const char kitVersion[]=KIT_VERSION_TEXT(WK_KIT_VERSION);
+#undef KIT_VERSION_TEXT
+#undef VERSION_TEXT
+
+static BOOL versionMatch(const char *path)
+{
+    FILE *f=fopen(path,"rb");
+    char version[sizeof(kitVersion)];
+    size_t bytes;
+    if (!f) return FALSE;
+    bytes=fread(version,1,sizeof(version),f);
+    fclose(f);
+    return bytes==sizeof(version)-1 && !memcmp(version,kitVersion,bytes);
+}
+
+BOOL WkInstalledComponents(BOOL *ndis, BOOL *wpa)
+{
+    char dir[PATH_CAP], path[PATH_CAP], manifest[PATH_CAP];
+    *ndis=*wpa=FALSE;
+    if (!paths(dir,path,manifest) || !owned(manifest)) return FALSE;
+    wsprintf(path,"%s\\KIT.VER",dir);
+    if (!versionMatch(path)) return FALSE;
+    wsprintf(path,"%s\\NDIS\\OEMSETUP.INF",dir);
+    *ndis=access(path,0)==0;
+    wsprintf(path,"%s\\NDIS\\WKWPASVC.EXE",dir);
+    *wpa=access(path,0)==0;
+    return TRUE;
+}
+
+static BOOL changeLevels(HWND w,const char *optionPath,unsigned wdm,unsigned ndis,int optIn)
+{
+    if (optIn>=0 && !owned(optionPath)) {
+        FILE *f=fopen(optionPath,"wb");
+        BOOL ok;
+        if (!f) return error(w,"Setup could not save the reported levels.");
+        ok=fwrite(marker,1,sizeof(marker)-1,f)==sizeof(marker)-1;
+        if (fclose(f) || !ok) {
+            remove(optionPath);
+            return error(w,"Setup could not save the reported levels.");
+        }
+    }
+    if (!WkChangeLevels(wdm,ndis,optIn))
+        return error(w,"Setup could not save the reported levels.");
+    return TRUE;
+}
+
+#ifdef WK_NDIS
+static BOOL networkClear(void)
+{
+    static const char *const keys[]={
+        "System\\CurrentControlSet\\Services\\WKNDIS3",
+        "System\\CurrentControlSet\\Services\\WKNDIS31"
+    };
+    unsigned i;
+    for (i=0;i<sizeof(keys)/sizeof(keys[0]);++i) {
+        HKEY key;
+        LONG result=RegOpenKeyExA(HKEY_LOCAL_MACHINE,keys[i],0,KEY_READ,&key);
+        if (result==ERROR_SUCCESS) RegCloseKey(key);
+        if (result!=ERROR_FILE_NOT_FOUND) return FALSE;
+    }
+    return TRUE;
+}
+#endif
+#endif
+
+#ifdef WK_NDIS
+static BOOL removeComponents(HWND w,const char *dir,BOOL removeNdis,BOOL removeWpa)
+{
+    char to[PATH_CAP];
+    int i;
+#ifdef WK_WPA
+    /* The supplicant, when it was installed, removed before the NDIS files:
+     * its service unregistered (whose own unreg leaves the Supplicant key,
+     * so this removal deletes the key, question 484), then its programs. A
+     * file in use keeps the kit for a retry, as the NDIS files do. */
+    wsprintf(to,"%s\\NDIS\\%s",dir,wpaFiles[1]);
+    if (removeWpa && access(to,0)==0) {
+        char ndis[PATH_CAP];
+        wsprintf(ndis,"%s\\NDIS",dir);
+        if (execWait(ndis,"WKWPASVC.EXE","unreg")!=0)
+            return error(w,"The supplicant service could not be removed. Close the window and retry.");
+        if (!regDeleteTree(HKEY_LOCAL_MACHINE,WPA_KEY))
+            return error(w,"The saved wireless networks could not be removed. Retry the removal.");
+        for (i=0;i<2;++i) {
+            wsprintf(to,"%s\\NDIS\\%s",dir,wpaFiles[i]);
+            if (access(to,0)==0 && remove(to)) return error(w,"A kit file is still in use. Close it and retry.");
+        }
+    }
+#else
+    (void)removeWpa;
+#endif
+    if (!removeNdis) return TRUE;
+    /* The optional NDIS component, when it was installed, removed before the
+     * group and UNINST.EXE, so that a file in use leaves the kit able to
+     * retry; a file that is not there is not an error, as desktop.nsi's
+     * uninstaller has it. The host in System32\Drivers is this kit's only
+     * when the component's INF is in the kit's NDIS folder, which is removed
+     * after it: the install never takes one it found there (question 295).
+     * What the system's network setup copied from that folder is the
+     * network settings' to remove (question 300). */
+    wsprintf(to,"%s\\NDIS\\%s",dir,ndisFiles[0]);
+    if (access(to,0)==0) {
+        char host[PATH_CAP];
+        if (ndisHostPath(host) && access(host,0)==0 && remove(host))
+            return error(w,"A kit file is still in use. Close it and retry.");
+    }
+    wsprintf(to,"%s\\NDIS\\" NDIS_STAGED,dir);
+    if (access(to,0)==0 && remove(to)) return error(w,"A kit file is still in use. Close it and retry.");
+    for (i=2;i>=0;--i) {
+        wsprintf(to,"%s\\NDIS\\%s",dir,ndisFiles[i]);
+        if (access(to,0)==0 && remove(to)) return error(w,"A kit file is still in use. Close it and retry.");
+    }
+    wsprintf(to,"%s\\NDIS",dir);
+    rmdir(to);
+    return TRUE;
+}
+#endif
+
 BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate,
                unsigned wdmLevel, unsigned ndisLevel, BOOL silent)
 {
@@ -285,6 +419,10 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
     char optionPath[PATH_CAP];
     BOOL optionMarked=FALSE;
     BOOL arpOpened=FALSE, levelsSaved=FALSE;
+#ifdef WK_SETUP
+    BOOL maintenance, installedNdis, installedWpa, versionWritten=FALSE, levelsKept=FALSE;
+    char versionPath[PATH_CAP];
+#endif
 #endif
 
 #ifdef WK_NDIS
@@ -324,6 +462,11 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
         strcat(to,"\\WDMKIT\\KIT.ID");
         if (!access(to,0)) return error(w,"Remove the earlier WDM Compatibility Kit before installing WINWDM.");
     }
+#if defined(_WIN32) && defined(WK_SETUP)
+    wsprintf(versionPath,"%s\\KIT.VER",dir);
+    maintenance=WkInstalledComponents(&installedNdis,&installedWpa);
+    if (!maintenance)
+#endif
     if (owned(manifest)) return error(w,"The kit is already installed. Run Uninstall before installing again.");
 #ifndef _WIN32
     if (!(GetWinFlags() & WF_ENHANCED))
@@ -337,6 +480,35 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
         return error(w,"Cannot locate the installation files.");
     leaf=strrchr(source,'\\');
     if (!leaf || leaf-source>PATH_CAP-16) return error(w,"The installation path is too long.");
+#if defined(_WIN32) && defined(WK_SETUP)
+    if (maintenance) {
+        DWORD version=GetVersion();
+        if (!(version & 0x80000000UL) && (version & 0xffUL)==3 &&
+            !WkHostKeepsLevels(&levelsKept))
+            return error(w,"Setup could not read the reported levels.");
+#ifdef WK_NDIS
+        /* Draft wording. Check every removal before taking back a component. */
+#ifndef WK_WPA
+        if (installedWpa && !ndis)
+            return error(w,"Use Setup with the supplicant component to remove this NDIS layer.");
+#endif
+        if (installedNdis && !ndis && !networkClear())
+            return error(w,"Remove the WINWDM adapter in Network Setup before removing NDIS.");
+        if (!removeComponents(w,dir,installedNdis && !ndis,installedWpa && !wpa))
+            return FALSE;
+#ifdef WK_WPA
+        /* Draft wording. Component removal has already succeeded. */
+        if (installedWpa && !wpa && !WkWirelessGroup(w,dir,FALSE)) {
+            WK_TRACE("WkWirelessGroup","remove Wireless networks shortcut",1);
+            if (!silentInstall)
+                MessageBox(w,"Setup could not remove the Wireless networks shortcut.",KIT_TITLE,MB_ICONEXCLAMATION|MB_OK);
+        }
+#endif
+        if ((ndis && !installedNdis) || (wpa && !installedWpa)) goto components;
+#endif
+        goto maintainLevels;
+    }
+#endif
     if (mkdir(dir) && !emptyFolder(dir))
         return error(w,"Setup needs an empty WINWDM folder under Windows.");
     for (i=0;i<3;++i) {
@@ -357,8 +529,22 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
         if (marked) WK_TRACE("marker close","KIT.ID",GetLastError());
         goto failed;
     }
+#if defined(_WIN32) && defined(WK_SETUP)
+    f=fopen(versionPath,"wb");
+    if (!f) goto failed;
+    versionWritten=TRUE;
+    i=(fwrite(kitVersion,1,sizeof(kitVersion)-1,f)==sizeof(kitVersion)-1);
+    if (fclose(f) || !i) goto failed;
 #ifdef WK_NDIS
+components:
+    if (ndis && (!maintenance || !installedNdis)) {
+#else
+    (void)installedNdis; (void)installedWpa;
+#endif
+#elif defined(WK_NDIS)
     if (ndis) {
+#endif
+#ifdef WK_NDIS
         wsprintf(ndisdir,"%s\\NDIS",dir);
         if (mkdir(ndisdir) && !emptyFolder(ndisdir)) goto failed;
         /* From here the folder may be removed on failure; before this point
@@ -387,12 +573,22 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
         }
         stagedMade=FALSE;
         hostWritten=TRUE;
+    }
 #ifdef WK_WPA
-        if (wpa) {
+#if defined(_WIN32) && defined(WK_SETUP)
+    if (ndis && wpa && (!maintenance || !installedWpa)) {
+        wsprintf(ndisdir,"%s\\NDIS",dir);
+#else
+    if (ndis && wpa) {
+#endif
             /* Refuse a Supplicant key already there before any WPA file is
              * written, so the rollback deletes only the key this run's
              * service made, not a previous install's saved networks. */
             if (regKeyExists(HKEY_LOCAL_MACHINE,WPA_KEY)) { why=wpaKeyThere; goto failed; }
+            for (i=0;i<2;++i) {
+                wsprintf(to,"%s\\%s",ndisdir,wpaFiles[i]);
+                if (!access(to,0)) { why=wpaKeyThere; goto failed; }
+            }
             for (i=0;i<2;++i) {
                 strcpy(leaf+1,wpaFiles[i]);
                 wsprintf(to,"%s\\%s",ndisdir,wpaFiles[i]);
@@ -401,8 +597,24 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
             }
             if (execWait(ndisdir,"WKWPASVC.EXE","reg")!=0) goto failed;
             wpaRegistered=TRUE;
-        }
+#if defined(_WIN32) && defined(WK_SETUP)
+            if (maintenance && !WkWirelessGroup(w,dir,TRUE)) goto failed;
 #endif
+    }
+#endif
+#endif
+#if defined(_WIN32) && defined(WK_SETUP)
+    if (maintenance) {
+maintainLevels:
+        if (levelsKept) {
+            /* Draft wording for the maintainers. */
+            if (!silentInstall)
+                MessageBox(w,"Setup kept the existing WDMHOST levels. Use HOSTCTL to change them.",KIT_TITLE,MB_OK);
+        } else if (!changeLevels(w,optionPath,wdmLevel,ndisLevel,approximate)) return FALSE;
+#ifdef WK_NDIS
+        if (ndis && !installedNdis) showAdapterNote(w,ndisdir);
+#endif
+        goto installed;
     }
 #endif
     registered=driverChange(driver,TRUE);
@@ -446,13 +658,10 @@ BOOL WkInstall(HWND w, unsigned selection, BOOL ndis, BOOL wpa, BOOL approximate
     (void)wdmLevel; (void)ndisLevel;
 #endif
 #ifdef WK_NDIS
-    if (ndis) {
-        /* The translators are installed by the system's network setup from
-         * the kit's NDIS folder (question 296); wording approval: roadmap question 566. */
-        char note[PATH_CAP+128];
-        wsprintf(note,"To use a hosted network adapter, add it in Control Panel, Network: Add Adapter, <Other>, and give the folder %s.",ndisdir);
-        if (!silentInstall) MessageBox(w,note,KIT_TITLE,MB_OK);
-    }
+    if (ndis) showAdapterNote(w,ndisdir);
+#endif
+#if defined(_WIN32) && defined(WK_SETUP)
+installed:
 #endif
 #ifdef WK_INSTALL_TRACE
     finishInstallTrace(NULL);
@@ -490,20 +699,27 @@ failed:
     }
 #endif
 #endif
+#if defined(_WIN32) && defined(WK_SETUP)
+    if (versionWritten) remove(versionPath);
+    if (!maintenance)
+#endif
     remove(manifest);
 #ifdef WK_NDIS
     /* A failure before the NDIS folder was reached, or with the component
      * unticked, must not name it at all. */
     if (stagedMade) remove(staged);
-    if (ndisMade) {
 #ifdef WK_WPA
-        for (i=0;i<wpaWritten;++i) { wsprintf(to,"%s\\%s",ndisdir,wpaFiles[i]); remove(to); }
+    for (i=0;i<wpaWritten;++i) { wsprintf(to,"%s\\%s",ndisdir,wpaFiles[i]); remove(to); }
 #endif
+    if (ndisMade) {
         for (i=0;i<ndisWritten;++i) { wsprintf(to,"%s\\%s",ndisdir,ndisFiles[i]); remove(to); }
         rmdir(ndisdir);
     }
 #endif
     for (i=0;i<written;++i) { wsprintf(to,"%s\\%s",dir,files[i]); remove(to); }
+#if defined(_WIN32) && defined(WK_SETUP)
+    if (!maintenance)
+#endif
     rmdir(dir);
     return error(w,why);
 }
@@ -515,47 +731,7 @@ BOOL WkUninstall(HWND w)
         return error(w,"Cannot verify the installed kit.");
     if (!driverChange(driver,FALSE)) return error(w,"Could not unregister the driver. Close WINWDM Info and retry.");
 #ifdef WK_NDIS
-#ifdef WK_WPA
-    /* The supplicant, when it was installed, removed before the NDIS files:
-     * its service unregistered (whose own unreg leaves the Supplicant key,
-     * so this removal deletes the key, question 484), then its programs. A
-     * file in use keeps the kit for a retry, as the NDIS files do. */
-    wsprintf(to,"%s\\NDIS\\%s",dir,wpaFiles[1]);
-    if (access(to,0)==0) {
-        char ndis[PATH_CAP];
-        wsprintf(ndis,"%s\\NDIS",dir);
-        if (execWait(ndis,"WKWPASVC.EXE","unreg")!=0)
-            return error(w,"The supplicant service could not be removed. Close the window and retry.");
-        if (!regDeleteTree(HKEY_LOCAL_MACHINE,WPA_KEY))
-            return error(w,"The saved wireless networks could not be removed. Retry the removal.");
-        for (i=0;i<2;++i) {
-            wsprintf(to,"%s\\NDIS\\%s",dir,wpaFiles[i]);
-            if (access(to,0)==0 && remove(to)) return error(w,"A kit file is still in use. Close it and retry.");
-        }
-    }
-#endif
-    /* The optional NDIS component, when it was installed, removed before the
-     * group and UNINST.EXE, so that a file in use leaves the kit able to
-     * retry; a file that is not there is not an error, as desktop.nsi's
-     * uninstaller has it. The host in System32\Drivers is this kit's only
-     * when the component's INF is in the kit's NDIS folder, which is removed
-     * after it: the install never takes one it found there (question 295).
-     * What the system's network setup copied from that folder is the
-     * network settings' to remove (question 300). */
-    wsprintf(to,"%s\\NDIS\\%s",dir,ndisFiles[0]);
-    if (access(to,0)==0) {
-        char host[PATH_CAP];
-        if (ndisHostPath(host) && access(host,0)==0 && remove(host))
-            return error(w,"A kit file is still in use. Close it and retry.");
-    }
-    wsprintf(to,"%s\\NDIS\\" NDIS_STAGED,dir);
-    if (access(to,0)==0 && remove(to)) return error(w,"A kit file is still in use. Close it and retry.");
-    for (i=0;i<3;++i) {
-        wsprintf(to,"%s\\NDIS\\%s",dir,ndisFiles[i]);
-        if (access(to,0)==0 && remove(to)) return error(w,"A kit file is still in use. Close it and retry.");
-    }
-    wsprintf(to,"%s\\NDIS",dir);
-    rmdir(to);
+    if (!removeComponents(w,dir,TRUE,TRUE)) return FALSE;
 #endif
 #ifdef _WIN32
     if (!WkClearPendingLevels()) return error(w,"Could not remove the pending reported levels.");
@@ -573,6 +749,10 @@ BOOL WkUninstall(HWND w)
         wsprintf(to,"%s\\%s",dir,files[i]);
         if (access(to,0)==0 && remove(to)) return error(w,"A kit file is still in use. Close it and retry.");
     }
+#ifdef _WIN32
+    wsprintf(to,"%s\\KIT.VER",dir);
+    if (access(to,0)==0 && remove(to)) return error(w,"Could not remove the installation version.");
+#endif
     if (remove(manifest)) return error(w,"Could not remove the installation marker.");
     /* A Program Manager item may make the kit directory the process working
      * directory. DOS cannot remove a directory while it is current. */

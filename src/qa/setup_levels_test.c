@@ -25,7 +25,7 @@ int main(void)
     WK_SETUP_CHOICES choice;
     const char *invalid[] = {
         "/S /WDM=1.30", "/S /WDM=6.0", "/S /WDM=1.20",
-        "/S /WDM=1.10 /WDM=6.0", "/S /WDM=", "/S /NDISLEVEL=5.1",
+        "/S /WDM=1.10 /WDM=6.0", "/S /WDM=",
         "/S /NDIS /NDISLEVEL=4.1", "/S /NDIS /NDISLEVEL=",
         "/S /NDISLEVEL=5.0 /NDIS /NDISLEVEL=5.1", "/S /NDIS51=SERVICE"
     };
@@ -57,6 +57,23 @@ int main(void)
     assert(!WkSetupParse("/TOO_LONG_FOR_A_REPORTED_LEVEL_SWITCH\t/S", &choice, 1, policy) &&
            choice.silent);
     assert(!WkSetupParse("/BADSWITCH /SILENT", &choice, 1, policy) && !choice.silent);
-    puts("NT3 installer level choices passed");
+    assert(WkSetupParse("/S /NDISLEVEL=5.1", &choice, 1, policy));
+    assert(!WkSetupComponents(&choice, 0, 0, 0, 1));
+    assert(WkSetupComponents(&choice, 1, 1, 1, 1));
+    assert(choice.network && choice.wireless && choice.ndis == 0x501);
+    assert(WkSetupParse("/S /REMOVE-NDIS", &choice, 1, policy));
+    assert(!WkSetupComponents(&choice, 0, 0, 0, 1));
+    assert(WkSetupComponents(&choice, 1, 1, 1, 1));
+    assert(!choice.network && !choice.wireless);
+    assert(WkSetupParse("/S /REMOVE-WPA", &choice, 1, policy));
+    assert(WkSetupComponents(&choice, 1, 1, 1, 1));
+    assert(choice.network && !choice.wireless);
+    assert(!WkSetupParse("/S /NDIS /REMOVE-NDIS", &choice, 1, policy));
+    assert(!WkSetupParse("/S /WPA /REMOVE-WPA", &choice, 1, policy));
+    assert(WkSetupParse("/S /WPA", &choice, 1, policy));
+    assert(!WkSetupComponents(&choice, 1, 1, 0, 0));
+    assert(!WkSetupComponents(&choice, 1, 0, 0, 1));
+    assert(WkSetupComponents(&choice, 1, 1, 0, 1) && choice.wireless);
+    puts("NT3 installer level and maintenance choices passed");
     return 0;
 }

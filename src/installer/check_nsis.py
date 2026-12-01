@@ -107,7 +107,7 @@ def prepare(scratch, build):
             text = PATH.sub(lambda m: '"' + m.group(1).replace("/", "\\") + '"', text)
         with open(os.path.join(installer, script), "wb") as f:
             f.write(text.encode("latin-1"))
-    for header in ("winmm95.nsh", "setup_levels.nsh", "setup_level_data.nsh"):
+    for header in ("winmm95.nsh", "setup_levels.nsh", "setup_level_data.nsh", "kit_version.nsh"):
         shutil.copyfile(os.path.join(HERE, header), os.path.join(installer, header))
     link(build, os.path.join(scratch, "build"))
     link(os.path.join(SRC, "resources"), os.path.join(scratch, "resources"))
@@ -216,12 +216,13 @@ def approximate_option(log, header):
     ini_writes = 0
     base_writes = 0
     vxd_writes = 0
+    maintenance = 'Function: "SaveMaintenanceLevels"'
     for line in log.splitlines():
-        if line.startswith("Section:"):
+        if line.startswith(("Section:", "Function:")):
             section = line
             if '"%s"' % APPROXIMATE in line:
                 found += 1
-        elif line.startswith("SectionEnd"):
+        elif line.startswith(("SectionEnd", "FunctionEnd")):
             section = None
         if line.startswith("WriteRegDWORD:") and "WdmApproximate" in line:
             if section and '"%s"' % APPROXIMATE in section:
@@ -233,11 +234,17 @@ def approximate_option(log, header):
                 if "Services\\WDMHOST\\WdmApproximate=1" not in line and \
                         "Uninstall\\WdmKit\\WdmApproximate=1" not in line:
                     faults.append("unexpected base WdmApproximate write")
+            elif section == maintenance:
+                if not line.endswith((r"Uninstall\WdmKit\WdmApproximate=1",
+                                      r"Services\WDMHOST\WdmApproximate=1",
+                                      r"Services\WDMHOST\WdmApproximate=0")):
+                    faults.append("unexpected maintenance WdmApproximate write")
             else:
                 faults.append("WdmApproximate written outside its install section")
         if line.startswith("WriteINIStr:") and "WdmApproximate" in line:
-            ini_writes += 1
-            if not section or '"-WINWDM base"' not in section:
+            if section != maintenance:
+                ini_writes += 1
+            if section != maintenance and (not section or '"-WINWDM base"' not in section):
                 faults.append("the Windows 95 INI write is outside the base section")
             if "SYSTEM.INI" not in line or "WINWDM" not in line or "WdmApproximate" not in line:
                 faults.append("the Windows 95 INI write is not SYSTEM.INI's [WINWDM]")
@@ -303,6 +310,24 @@ def maximum_level_options(log, with_ndis):
             f"DeleteINIStr: [WINWDM] NdisMaxLevel in {ini}",
             f"DeleteRegValue: {arp}\\NdisMaxLevelWritten",
         ]
+
+    if 'Function: "ReadMaintenance"' in log:
+        expected['Function: "ReadMaintenance"'] = [
+            f"ReadRegDWORD $0 {host}\\WdmMaxLevel",
+            f"ReadRegDWORD $0 {host}\\NdisMaxLevel",
+        ]
+        writes = [
+            f"WriteINIStr: [WINWDM] WdmMaxLevel=$Target in {ini}",
+            f"WriteRegDWORD: {arp}\\WdmMaxLevelWritten=1",
+            f"WriteRegDWORD: {host}\\WdmMaxLevel=$WdmValue",
+        ]
+        if with_ndis:
+            writes.extend((
+                f"WriteINIStr: [WINWDM] NdisMaxLevel=$NdisLevel in {ini}",
+                f"WriteRegDWORD: {arp}\\NdisMaxLevelWritten=1",
+                f"WriteRegDWORD: {host}\\NdisMaxLevel=$NdisValue",
+            ))
+        expected['Function: "SaveMaintenanceLevels"'] = writes
     actual = {}
     context = ""
     for line in log.splitlines():
@@ -336,7 +361,9 @@ def approximate_source(text):
         faults.append("no approximate WDM section in the source")
     base = re.search(r'^Section "-WINWDM base"$(.*?)^SectionEnd$', text, re.M | re.S)
     ini = r'WriteINIStr .*SYSTEM\.INI.*"WINWDM" "WdmApproximate" "1"'
-    if not base or len(re.findall(ini, base.group(1))) != 1 or len(re.findall(ini, text)) != 1:
+    maintenance = re.search(r'^Function SaveMaintenanceLevels$(.*?)^FunctionEnd$', text, re.M | re.S)
+    fresh = text if not maintenance else text[:maintenance.start()] + text[maintenance.end():]
+    if not base or len(re.findall(ini, base.group(1))) != 1 or len(re.findall(ini, fresh)) != 1:
         faults.append("the Windows 95 INI write is not in the base section, once")
     else:
         body = base.group(1)

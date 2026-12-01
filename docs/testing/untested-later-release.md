@@ -65,3 +65,15 @@ The WIN3 installer and experimental host return in release 3 (maintainers), with
 - Task 6.10-R's shutdown traces for WINWDM-hosted devnodes on Windows 98 First and Second Edition and Me are owed ([NDIS final round readings](ndis-final-round-readings.md#readings-owed-for-610-r)).
 - For release 2 task 6.10-R, a single QEMU reading passed native major-5 registration on Windows 98 First Edition. Its NDIS 5.0 supplement still owes the provider, control, traffic and unplug checks in the [First Edition reading procedure](ndis-host.md#21-windows-98-first-edition-supplement-reading). Sections 12 and 14 of that record cover the Second Edition loader gate and the traffic readings on Second Edition and Me. The full NDIS.VXD table lookup is tracked in release 2 task 6.12.
 - [NDIS final-round readings](ndis-final-round-readings.md) records the NDIS host, translators and hosted CDC-ECM traffic on Windows 95 OSR2 and Windows NT 3.1, 3.51 and 4.0 (tasks 6.2-R, 6.3-R, 6.4-R and 6.7). See the Windows 95 list above for the Windows 95 gaps. Windows NT 3.50 readings are still owed in the [later-release reading matrix](release-1-readings.md).
+
+### Installer maintenance
+
+Task 7.7-R owes guest readings of same-version maintenance on Windows 95,
+NT 4.0 and NT 3.x, including level preservation and the adapter-removal guard.
+It also owes the DESKTOP supplement maintenance and supplicant protocol guard
+where offered. Windows 98 Second Edition, Me and 2000 owe a fresh native
+component install, a maintenance add and remove cycle, and adoption of the
+kit built from f278b91d with its components, levels and saved values kept.
+Each sequence checks that Setup leaves native WDM in place and writes
+neither WdmMaxLevel nor NdisMaxLevel. The Windows 98 First Edition sequences
+are held until the NDIS 5.0 gate opens (task 6.10-R).

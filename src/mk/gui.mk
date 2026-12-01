@@ -160,7 +160,7 @@ build/W16CHECK.EXE: qa/win16_target_check.c gui/probe.c gui/target.c gui/kit.h i
 INSTALL_TEST_SOURCES = qa/install_rollback_test.c qa/install_host/shim.h gui/install.c
 INSTALL_TEST_CC = $(CC) -fno-builtin -Irt -std=c11 -Wall -Wextra -Werror -O2
 CHECK_TESTS += build/install_rollback_test build/install_rollback_ndis_test \
-    build/install_rollback_wpa_test build/install_rollback16_test
+    build/install_rollback_wpa_test build/install_rollback16_test build/install_maintenance_test
 
 build/install_rollback_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_INSTALL_TRACE qa/install_rollback_test.c -o $@
@@ -168,6 +168,11 @@ build/install_rollback_ndis_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_NDIS qa/install_rollback_test.c -o $@
 build/install_rollback_wpa_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_NDIS -DWK_WPA qa/install_rollback_test.c -o $@
+build/install_maintenance_levels.h: qa/setup_level_policy_test.py gui/service.c | build
+	python3 -B $< --maintenance-source > $@.tmp && mv $@.tmp $@
+build/install_maintenance_test: $(INSTALL_TEST_SOURCES) build/install_maintenance_levels.h | build
+	$(INSTALL_TEST_CC) -Ibuild -DWK_INSTALL_TEST_WIN32 -DWK_NDIS -DWK_WPA -DWK_INSTALL_MAINT_TEST qa/install_rollback_test.c -o $@
+
 build/install_rollback16_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) qa/install_rollback_test.c -o $@
 

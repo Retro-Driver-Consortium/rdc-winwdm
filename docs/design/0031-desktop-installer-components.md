@@ -20,7 +20,7 @@ Roadmap task 7.4, for the Explorer installer `src/installer/desktop.nsi` (the in
 ### 3.1 The base WDM component and native hosts
 
 - **Where Setup installs.** DESKTOP requests administrator rights and uses `$WINDIR\WINWDM`. The `-WINWDM base` section calls `PlanNativeAddon`. On Windows 98, Me and 2000 the system supplies WDM. The native defaults leave the machine untouched. When an add-on is selected, Setup prepares the kit's uninstaller and, on Windows 2000, stages HOSTCTL for the add-on.
-- **Refusals before the copy.** Setup refuses an existing uninstall entry, WINWDM Info desktop shortcut, or nonempty WINWDM folder. Use the existing kit's uninstaller before running Setup again.
+- **Refusals before the copy.** Setup refuses an existing uninstall entry, WINWDM Info desktop shortcut, or nonempty WINWDM folder. Use the existing kit's uninstaller before running a different version of Setup. See the proposed maintenance amendment below.
 - **The reported levels.** DESKTOP and NT3 offer WDM 1.00, 1.05, 1.10 and 1.20 as each system permits (record 0006, section 13). On Windows 95 and NT 4.0, `TargetDriver` extracts the selected image as `WINWDM.386` or `WINWDM.SYS`. On native hosts, the gated WKW120 supplement is a separate selection. ReadLevelSwitches rejects mistyped WDM and NDIS switches with exit code 2.
 - **On NT 4.0.** Setup places Info, the selected driver and NTSVC in the kit folder. The `HOST` folder holds WDMHOST, HOSTCTL, WDMWAVE, WAVETEST and STREAM. `HOSTCTL host register` creates the demand-start WDMHOST service when absent. Setup records ownership with `HostService` and writes the selected settings for the service it created. `NTSVC install` registers the selected kernel driver.
 - **On Windows 95.** Setup places Info, the selected image, PORTCLS, STREAM, KS and the Windows 95 audio files. The `StaticVxD` value under `System\CurrentControlSet\Services\VxD\WDMKIT` names the installed VxD. Setup writes missing level settings in `SYSTEM.INI` and records the values it owns.
@@ -37,7 +37,7 @@ Roadmap task 7.4, for the Explorer installer `src/installer/desktop.nsi` (the in
 
 ### 3.3 Uninstall
 
-The `Uninstall` section closes the Info window. On Windows 2000, before anything is deleted, it releases an NDIS 5.1 miniport the install adopted and asks `HOSTCTL ndis51 inuse` whether an adopted miniport is left (record 0044, question 466): a release that fails while the miniport is still adopted keeps the kit, a miniport already released by hand, whose `Parameters` has no `WkNdis51Image`, is a success, and HOSTCTL exits 0 when no adopted miniport is left, 1 when some remain (each named; a service counts as adopted when its `Parameters` hold `WkNdis51Image` or when its `ImagePath` still names `WKN51.SYS` or `WKN51U.SYS`, as a release whose own undo failed half-way can leave it) and 2 when the Services key, a service's key, its `Parameters` key or the value cannot be read, which NSIS's `EnumRegKey` could not tell apart; on anything but 0, or when HOSTCTL does not start, the uninstaller stops before the entry, `HOSTCTL.EXE`, the uninstaller and the `Ndis51` mark are deleted, so that the user can release the rest by hand and remove the kit again. Then on NT it removes the `WDMHOST` service with `HOSTCTL.EXE host unregister` when the `HostService` mark is set and keeps everything if that fails, stops and removes the service with `NTSVC.EXE remove` and keeps everything if that fails, on the other systems deletes the `StaticVxD` value, and deletes the shortcut, the Add/Remove entry and the kit's files, `PORTCLS.SYS` by name among them, `HOST` files after `HOSTCTL.EXE wave remove` on NT, and the kit folder, with `/REBOOTOK` where a file may be in use. In a build made with `/DWITH_NDIS` it also deletes the NDIS files by name and the `NDIS` folder, whether or not the component was installed (an absent file is harmless), on NT the host in `System32\Drivers` only when the component's `OEMSETUP.INF` is in the kit's `NDIS` folder, the mark that this kit placed it (question 295), and the stubs `WKN51.SYS` and `WKN51U.SYS` in `System32\Drivers` only where the entry's `Ndis51` mark is set, after `HOSTCTL ndis51 inuse` found no adopted miniport left. The NT 3.x wizard's uninstaller (`WkUninstall`) removes the NDIS files, the host first and the INF that marks it after, before it removes the Program Manager group and `UNINST.EXE`, so that a file in use there leaves the kit able to run its uninstaller again. In the plain build it does not name them. It removes only the folders it can empty (`RMDir`), so a file the user put in the kit folder stays. What the system's network setup or new hardware wizard installed from the `NDIS` folder (the adapter, its services or device node, the translator it copied into the system's folders) is left to the system's network settings (question 300; section 3.5). There is no way to add or remove the NDIS component after the install: a second install is refused (section 3.1), and removing the kit removes the component (question 240).
+The `Uninstall` section closes the Info window. On Windows 2000, before anything is deleted, it releases an NDIS 5.1 miniport the install adopted and asks `HOSTCTL ndis51 inuse` whether an adopted miniport is left (record 0044, question 466): a release that fails while the miniport is still adopted keeps the kit, a miniport already released by hand, whose `Parameters` has no `WkNdis51Image`, is a success, and HOSTCTL exits 0 when no adopted miniport is left, 1 when some remain (each named; a service counts as adopted when its `Parameters` hold `WkNdis51Image` or when its `ImagePath` still names `WKN51.SYS` or `WKN51U.SYS`, as a release whose own undo failed half-way can leave it) and 2 when the Services key, a service's key, its `Parameters` key or the value cannot be read, which NSIS's `EnumRegKey` could not tell apart; on anything but 0, or when HOSTCTL does not start, the uninstaller stops before the entry, `HOSTCTL.EXE`, the uninstaller and the `Ndis51` mark are deleted, so that the user can release the rest by hand and remove the kit again. Then on NT it removes the `WDMHOST` service with `HOSTCTL.EXE host unregister` when the `HostService` mark is set and keeps everything if that fails, stops and removes the service with `NTSVC.EXE remove` and keeps everything if that fails, on the other systems deletes the `StaticVxD` value, and deletes the shortcut, the Add/Remove entry and the kit's files, `PORTCLS.SYS` by name among them, `HOST` files after `HOSTCTL.EXE wave remove` on NT, and the kit folder, with `/REBOOTOK` where a file may be in use. In a build made with `/DWITH_NDIS` it also deletes the NDIS files by name and the `NDIS` folder, whether or not the component was installed (an absent file is harmless), on NT the host in `System32\Drivers` only when the component's `OEMSETUP.INF` is in the kit's `NDIS` folder, the mark that this kit placed it (question 295), and the stubs `WKN51.SYS` and `WKN51U.SYS` in `System32\Drivers` only where the entry's `Ndis51` mark is set, after `HOSTCTL ndis51 inuse` found no adopted miniport left. The NT 3.x wizard's uninstaller (`WkUninstall`) removes the NDIS files, the host first and the INF that marks it after, before it removes the Program Manager group and `UNINST.EXE`, so that a file in use there leaves the kit able to run its uninstaller again. In the plain build it does not name them. It removes only the folders it can empty (`RMDir`), so a file the user put in the kit folder stays. What the system's network setup or new hardware wizard installed from the `NDIS` folder (the adapter, its services or device node, the translator it copied into the system's folders) is left to the system's network settings (question 300; section 3.5). Removing the kit removes the component. See the proposed maintenance amendment for question 240.
 
 ### 3.4 The libraries in the kit's folder: the HID stand-in and the Windows 95 `PORTCLS.SYS`
 
@@ -108,3 +108,66 @@ The original check, before the level policy and native-skip changes (`docs/testi
 ## 7. Is task 7.4's exit met
 
 No. Task 7.4 asks for WDM alone when NDIS is not chosen, an NDIS component offered on every system where it applies, and a supplicant offered only with NDIS and removed with it. The first two are implemented and enabled by the `package` rule (the component in the Explorer installer and the NT 3.x wizard, off by default, each file where its loader looks, the translators' INFs written; the plain choice installs WDM alone); the third is not started. Missing before it can be ticked: the supplicant component (task 6.9) and the guest readings of section 5. The roadmap line stays open and points here.
+
+## Amendment - Maintaining an installed kit
+
+Amendment status: Proposed. Roadmap question 574 supersedes the original
+release assignment. Tasks 7.7 and 7.7-R belong to release 2.
+
+Question 240's original answer (since superseded by question 574) was
+(maintainers: "In release 1"). DESKTOP and NT 3.x Setup identify their own
+installed kit by its uninstall or kit record and a matching kit version.
+Both installers take the release version from `src/installer/kit_version.nsh`.
+On Windows 98, Me and 2000, DESKTOP also admits the pre-maintenance kit
+built from rdc-winwdm commit `f278b91d`. Its uninstall record has the
+WINWDM name, fixed install folder, uninstaller command and icon, with the
+uninstaller present and no version value. Setup records the running kit
+version and uses the existing component records. Installed programs and
+drivers stay at their installed versions. A foreign or malformed record or
+an explicit different version is refused. NT 3.x and the other DESKTOP
+hosts still require a matching version. This amendment applies to the DESKTOP
+and NT 3.x installers.
+
+Setup shows installed optional components checked. It adds newly selected
+components and removes deselected ones, leaving the base kit in place.
+Adding the supplicant in maintenance needs the NDIS component, and removing
+NDIS removes its supplicant first. A standalone native NDIS supplicant
+already present can still be removed on its own.
+Before removing NDIS, Setup checks for hosted adapters in Network Setup.
+Supplement removal checks for drivers still adopted through its stubs. The
+supplicant's own uninstaller checks for its installed protocol door where
+applicable (question 490). Network Setup owns the adapter and protocol
+registrations (question 300).
+
+The levels page starts with the installed settings. A component change alone
+preserves them, including an existing ceiling when NDIS is removed. Setup
+writes changed levels through the same settings the installation uses. The
+level policy in record 0006 still decides which choices Setup can offer.
+On NT 4.0, maintenance reads and writes the WDMHOST levels only if the
+kit's Add/Remove entry has the ownership mark `HostService` set to `1`.
+Otherwise Setup keeps the existing service settings and reports that
+in its details. On NT 3.x Setup uses the same mark for service access.
+Without it Setup uses pending choices in `Uninstall\WdmKit` for a
+future HOSTCTL installation. When WDMHOST already exists without the
+ownership mark, NT 3.x maintenance keeps both sets of levels and
+interactive Setup directs the user to HOSTCTL. The host test covers
+interactive and silent maintenance with an existing unowned service.
+On a native WDM host, an NDIS or WPA component change uses the existing
+native routing and writes neither WdmMaxLevel nor NdisMaxLevel. Switching
+to or from the optional WDM 1.20 level adds or removes its supplement where
+offered. Maintenance runs the native WPA uninstaller from a temporary copy
+so the older uninstaller can remove its installed image without scheduling
+that path for deletion at restart.
+
+Unattended Setup uses /S with /NDIS or /WPA to add and /REMOVE-NDIS or
+/REMOVE-WPA to remove. Unspecified components and levels retain their current
+state. Conflicting requests and unavailable choices fail before applying
+changes. New installer wording and the maintenance instructions are drafts
+for the maintainers.
+
+Host checks cover switches, dependencies, ownership, level writes and
+compilation. Task 7.7-R reads the three-run sequence and removal guards.
+On Windows 98 Second Edition, Me and 2000 it also reads adoption of the
+pre-maintenance kit, preservation of components, levels and saved values,
+and absence of the WDM layer and the two level settings. Read First Edition
+after the release gate for its NDIS 5.0 supplement opens.

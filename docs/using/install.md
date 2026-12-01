@@ -14,7 +14,7 @@ There is no installation disk. The kit comes from a release archive or from a bu
 | --- | --- | --- |
 | Windows NT 3.1, 3.50 or 3.51 with Program Manager (`NT3`) | `NT3\SETUP.EXE` | Open the WINWDM group for Info and Uninstall. |
 | Windows NT 4.0 with Program Manager (`NT3`) | `NT3\SETUP.EXE` | Open the WINWDM group for Info. To remove the kit, run Uninstall from the group or select WINWDM in Control Panel's Add/Remove Programs. |
-| Windows 95 (later release), 98, Me, NT 4.0 or 2000 with Explorer (`DESKTOP`) | `DESKTOP\SETUP.EXE` | On 95 and NT 4.0, open WINWDM Info on the desktop. Remove installed components through Control Panel, Add/Remove Programs. |
+| Windows 95 (later release), 98, Me, NT 4.0 or 2000 with Explorer (`DESKTOP`) | `DESKTOP\SETUP.EXE` | On 95 and NT 4.0, open WINWDM Info on the desktop. To remove the kit, use Control Panel, Add/Remove Programs. |
 
 DESKTOP and NT3 Setup show the system's native levels and mark the fully supported defaults.
 
@@ -29,7 +29,7 @@ DESKTOP and NT3 Setup show the system's native levels and mark the fully support
 
 Native defaults need no WINWDM components. The optional NDIS layer runs newer NDIS 5 network adapter drivers on older Windows. Tick it only if your adapter driver needs it. For hosted adapters on 95 and NT 3.x/4.0, use the kit's `NDIS` folder when Windows asks for the adapter driver. On 98 SE, Me and 2000 the optional WKN51 supplement adds limited support for 5.1-era drivers while retaining the 5.0 report. See [NDIS](ndis.md).
 
-Both installers accept `/S`, `/WDM=version`, `/NDISLEVEL=version`, `/NDIS` and, on legacy hosts, `/WDM120`. Use `1.00` (or `1.0`), `1.05`, `1.10` or `1.20` for WDM and `5.0` or `5.1` for NDIS where offered. `/WDM120` enables the approximate choices on 95 and NT 3.x/4.0. Pair it with the desired `/WDM=version`; omitting that switch keeps the fully supported default. A level switch for NDIS requires the optional component. Select it with `/NDIS` or, on Windows 2000, `/NDIS51=SERVICE`. Invalid, repeated or unavailable level switches exit with code 2 before installing files, including requests for WDM 1.30 or 6.0.
+Both installers accept `/S`, `/WDM=version`, `/NDISLEVEL=version`, `/NDIS` and, on legacy hosts, `/WDM120`. Use `1.00` (or `1.0`), `1.05`, `1.10` or `1.20` for WDM and `5.0` or `5.1` for NDIS where offered. `/WDM120` enables the approximate choices on 95 and NT 3.x/4.0. Pair it with the desired `/WDM=version`; omitting that switch keeps the fully supported default. A level switch for NDIS requires the optional component. On a first installation, select it with `/NDIS` or, on Windows 2000, `/NDIS51=SERVICE`. Invalid, repeated or unavailable level switches exit with code 2 before installing files, including requests for WDM 1.30 or 6.0.
 
 For example, `SETUP.EXE /S /WDM120 /WDM=1.10 /NDIS /NDISLEVEL=5.0` selects those ceilings on Windows 95. On Windows 2000, use `SETUP.EXE /S /WDM=1.20` to stage WKW120, then adopt the driver as described below. `/NDIS51=SERVICE` selects the separate WKN51 supplement and asks HOSTCTL to adopt that installed adapter service on Windows 2000.
 
@@ -47,6 +47,48 @@ Open **WINWDM Info -> Drivers -> Load SYS** and select the original x86 file. On
 
 The registration is demand-start. A driver without an unload entry can require a restart before its registration can be removed. The selected image must be acceptable to that NT loader and its dependencies must be present.
 
+## Changing installed components
+
+Draft wording for the maintainers.
+
+Run the same version of DESKTOP or NT3 Setup again. The components page
+checks the installed choices, and the levels page marks the current levels.
+Tick a component to add it or clear its box to remove it. Changing a
+component keeps the reported levels unless you choose new ones. On Windows
+98, Me and 2000, DESKTOP Setup also recognises the pre-maintenance WINWDM
+kit. Run Setup again to keep the installed components, levels and saved
+wireless networks. Setup records the current kit version while leaving
+installed drivers and programs in place. For other kit versions, remove
+the installed kit with its own uninstaller before running Setup again.
+The WINWDM release 2 kit includes DESKTOP and NT3 Setup.
+On NT 3.x, use HOSTCTL to change the levels of an existing WDMHOST service.
+
+Remove hosted adapters through the system's network settings before removing
+NDIS in Setup. If the supplicant uses a protocol installed through those
+settings, remove the protocol there before removing the supplicant.
+Removing NDIS also removes its supplicant and saved wireless networks.
+On Windows 98 Second Edition, Me and 2000, Setup can add NDIS and WPA
+while keeping the native WDM level. In this configuration it leaves the
+system's WDM layer in place and writes neither WdmMaxLevel nor NdisMaxLevel.
+Choose the native WDM level to remove the optional WDM 1.20 supplement
+where installed. Release adopted drivers and miniports
+before removing the corresponding loader stubs.
+
+With `/S`, use `/NDIS` and `/WPA` to add components, or
+`/REMOVE-NDIS` and `/REMOVE-WPA` to remove them. For example:
+
+```
+SETUP.EXE /S /NDIS /WPA
+SETUP.EXE /S /REMOVE-WPA
+SETUP.EXE /S /REMOVE-NDIS
+```
+
+Use `/WPA` with `/NDIS` or when the NDIS component is already installed.
+Omitted component switches and level switches keep the installed choices.
+To change an NDIS level, keep the NDIS component selected and pass
+`/NDISLEVEL=version`. An already adopted Windows 2000 miniport can be
+managed directly with HOSTCTL.
+
 ## The approximate WDM 1.20 option on NT
 
 Wording approval for this section and option is recorded in roadmap question 566 (design record 0040, section 5.2).
@@ -59,7 +101,7 @@ Wording approval for this section and option is recorded in roadmap question 566
 
 Enable approximate WDM on the **Reported levels** page to choose WDM 1.05, 1.10 or 1.20.
 
-Ticked, setup writes the line `WdmApproximate=1` into the `[WINWDM]` section of `SYSTEM.INI`, beside `WdmMaxLevel`, and records `WdmApproximate` = 1 in the kit's own settings, the REG_DWORD of `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit`. Removing the kit takes the `SYSTEM.INI` entry out when that key records it, then removes the key. `WINWDM.386` reads the line when Windows starts; a change takes effect at the next start. Afterwards the line is edited by hand in `SYSTEM.INI` (there is no `HOSTCTL` on Windows 95).
+Ticked, setup writes the line `WdmApproximate=1` into the `[WINWDM]` section of `SYSTEM.INI`, beside `WdmMaxLevel`, and records `WdmApproximate` = 1 in the kit's own settings, the REG_DWORD of `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit`. Removing the kit takes the `SYSTEM.INI` entry out when that key records it, then removes the key. `WINWDM.386` reads the line when Windows starts; a change takes effect at the next start. You can also edit the line by hand in `SYSTEM.INI` (there is no `HOSTCTL` on Windows 95).
 
 The option supplies three names that Windows 95 does not have as approximations: `ExSystemTimeToLocalTime` and `ExLocalTimeToSystemTime` take the system time as local time, and `ExIsProcessorFeaturePresent` does not test one processor feature. How it combines with the maximum reported level, and how to take the line out if a start fails, is in [maximum-level.md](maximum-level.md).
 

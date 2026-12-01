@@ -22,13 +22,21 @@ The installer that places the protocol for Windows 98, ME and 2000 is a later st
 
 ## Installing it
 
-This part is for Windows 95 and NT 4.0. On NT 3.1 to 3.51 the NT 3.x wizard's component, and on Windows 98, ME and 2000 their installer, are later steps.
+Draft maintenance wording for the maintainers.
 
-Setup offers it on its components page as a box "WPA and WPA2 for Wi-Fi (optional)" under the NDIS layer, never ticked for you; tick it to install it, which can be done only while the NDIS layer is ticked or already installed. `/WPA` selects it for an unattended install, and is refused where the NDIS layer is neither installed nor selected, that run doing nothing else.
+On the first run, Setup leaves "WPA and WPA2 for Wi-Fi (optional)" unticked.
+On an installed kit, use the components page in maintenance to add or
+remove the supplicant. DESKTOP Setup on Windows 98, Me and 2000 can also
+adopt the pre-maintenance kit. To add the supplicant unattended,
+use `/S /WPA` when NDIS is installed, or add both with `/S /NDIS /WPA`.
+To remove only the supplicant, use `/S /REMOVE-WPA`. See
+[Changing installed components](install.md#changing-installed-components).
 
-To add it to a kit already installed, run `WPA\SETUP.EXE` in the kit folder; it does the same as the box and is refused where the NDIS layer is not installed.
-
-Remove it alone from Control Panel, Add/Remove Programs, where its entry is "WINWDM WPA supplicant". Removing the NDIS layer or the kit removes the supplicant first.
+The DESKTOP package also supplies the separate `WPA\SETUP.EXE` and a
+"WINWDM WPA supplicant" entry in Add/Remove Programs after installation.
+Remove the protocol door through the system's network settings where one
+has been installed. Removing the NDIS layer or the kit removes the
+supplicant first.
 
 ## Using the window
 
