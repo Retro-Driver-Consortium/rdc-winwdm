@@ -17,7 +17,6 @@ static BOOL wkConnect(HWND owner,BOOL install)
     HSZ atom;
     UINT status;
     (void)owner;
-    (void)install;
     status=DdeInitialize(&instance,callback,APPCMD_CLIENTONLY,0);
     if (status!=DMLERR_NO_ERROR) {
         if (install) WK_TRACE("DdeInitialize","PROGMAN",status);
@@ -57,7 +56,7 @@ static BOOL createGroup(char *cmd)
     UINT status;
 
     /* On NT 4.0 the shell can accept the conversation and still reject the
-     * first CreateGroup after an uninstall (record 0056). The command also
+     * first CreateGroup after an uninstall (record 0062). The command also
      * opens an existing group, so replay it before sending any AddItem. */
     while (!transact(cmd,timeout)) {
         status=DdeGetLastError(instance);
