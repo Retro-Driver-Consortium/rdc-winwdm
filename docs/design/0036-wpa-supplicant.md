@@ -6,6 +6,8 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 The move from wpa_supplicant 2.11 to 2.12, its latest release, which the build takes (section 2), is the maintainers' (maintainers), and the independent review that agreed this record covered it.
 
+Release 3 (maintainers): the Windows 3.x form of the supplicant (section 3.14) moves to release 3, together with the full Windows 3.x NDIS layer of tasks 6.6 and 6.8 that it runs on (`docs/roadmap-release-2.md`). Where this record says release 2 for the supplicant on Windows for Workgroups 3.11, Windows 3.0 or 3.1 (the table of section 3.2, section 3.14, row 12 of the table of section 7, and section 9's line on questions 398 and 399), read release 3. Those lines keep their wording as agreed.
+
 ## 1. What this record is
 
 Roadmap task 6.9: the WPA and WPA2 supplicant that the maintainers asked to be planned with the NDIS 5.1 host (maintainers: "Plan it now"), one supplicant for every NDIS 5 Wi-Fi miniport the host carries that implements the WPA OIDs. It says where the supplicant runs on each system, how it reaches the miniport, how it joins a WPA-PSK or WPA2-PSK network (the 4-way and the group key handshakes), which OIDs it needs from the miniport, its user interface, where the keys are kept and how safe that is, where its crypto code comes from and under which licence, how it is installed and removed, the readings it needs, and the steps, each with a size. Section 3.14 covers tasks 6.6 and 6.8, the NDIS layer of Windows 3.0 in 386 enhanced mode and plain Windows 3.1, which stay release 2, as far as the supplicant meets them; their own record is still to come (record 0002, section 5).
