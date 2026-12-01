@@ -528,6 +528,8 @@ AVSTEST: PASS 8 of 8 frames
 
 ## NT 3.51 pin close
 
+NT 3.1 and 3.5 have no guest reading of the `IoInitializeIrp` fix.
+
 The simulated-camera runs `avs-55-nt351-6` and `avs-55-nt351-7` and the
 real Brio run `avs-brio-nt351-6` were single QEMU readings. All three
 returned eight 38400-byte YUY2 frames at 160 x 120, with changing
