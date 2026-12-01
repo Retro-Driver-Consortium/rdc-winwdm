@@ -72,4 +72,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0060](0060-nt3-wizard-import-variants.md) | Import lists for the NT 3.x wizard builds | agreed | 0.4 |
 | [0061](0061-windows-95-receive-batches.md) | Bound Windows 95 receive indications per timer firing | agreed | 6.3-R |
 | [0062](0062-nt-wizard-group-retry.md) | Retry NT wizard group creation | agreed | 0.10-R |
-| [0063](0063-wdm-120-xp-standard.md) | WDM 1.20 to the XP standard | proposed | 1.8, 1.8-R |
+| [0063](0063-wdm-120-xp-standard.md) | WDM 1.20 to the XP standard | agreed | 1.8, 1.8-R |
