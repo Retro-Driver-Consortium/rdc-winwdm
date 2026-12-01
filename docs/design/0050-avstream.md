@@ -6,6 +6,46 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 **Roadmap:** tasks 5.5 and 5.5-R, release 1.
 
+## NT 3.x IRP reinitialization
+
+On NT 3.1 through 3.51, hosted imports for `IoAllocateIrp` and
+`IoMakeAssociatedIrp` record the native allocator byte and shape in a
+bounded resident table. The initializer keeps the recorded byte only for
+a live allocation with an in-bounds request in the original zone class.
+The host logs an incompatible request once and leaves native initialization
+results. The free wrapper retires the entry and supplies the native free
+routine with the original zone information.
+
+A normal driver allocation is released by its owner. Associated packets can
+be released by the I/O manager after stack completion. The host wraps the
+last completion slot for submitted associated packets, preserving the
+caller's callback and invocation conditions. It retires the entry if
+completion proceeds to the I/O manager. A callback that stops completion
+keeps the entry until explicit free, resubmission, or final completion.
+Completion with no slots left retires before entering the kernel.
+
+The table uses a spin lock at or below DISPATCH_LEVEL. A new allocation
+replaces any record at its address, including records left by native
+completion. At capacity the host logs once and passes native pool
+packets through. For an ordinary zone packet it returns the packet to
+the kernel, allocates nonpaged pool of `IoSizeOfIrp(count)` bytes
+(charging quota on request), and initializes it with `IoInitializeIrp`.
+A zero allocator byte lets native free release the pool block. The quota
+allocator can raise on failure, which the host reports as a null IRP.
+An associated zone allocation still fails at capacity because it needs
+the native master association.
+
+The completion wrapper checks the record's IRP before restoring the
+callback and again before retiring the record. A driver callback that
+frees the packet and returns success cannot make the wrapper retire an
+empty record or a record for another packet. NT 4.0 keeps its original
+import bindings. Host checks cover native address reuse at full capacity,
+ordinary pool fallback with and without quota, retirement after callback
+free, and the version gate.
+[IoAllocateIrp](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioallocateirp)
+[ExAllocatePoolWithQuota](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-exallocatepoolwithquota)
+The NT 3.51 camera guest reading is owed for this revision.
+
 ## 1. Scope
 
 The maintainers put AVStream in release 1. The first target is the unmodified x86 Windows XP SP3 `usbvideo.sys`, running a UVC capture pin and delivering frames to a Win32 client. A second video capture minidriver is in scope if the tester can supply a suitable image and device. The [inventory](../testing/avstream-inventory.md) found a TV tuner component and several audio and transform drivers. It identified one AVStream video-frame capture driver. Use this project's own synthetic minidriver to exercise the class before depending on hardware and cover the second processing model even if a second video input is unavailable.

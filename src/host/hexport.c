@@ -10,7 +10,7 @@ extern const WH_EXPORT WhKernelFallback[], WhKernelFallback2[], WhKernelFallback
 extern const WH_EXPORT WhKernelFallback4[], WhKernelFallback5[], WhNt31Override[], WhNt3Formats[];
 extern const WH_EXPORT WhMdlOverride[], WhIo120Override[], WhSecurityFallback[], WhApcExports[];
 extern const WH_EXPORT WhRegistryOverride[], WhFileFallback[], WhApproximateExports[], WhPsCreateOverride[];
-extern const WH_EXPORT WhFsdOverride[];
+extern const WH_EXPORT WhFsdOverride[], WhNt3IrpOverride[];
 PVOID WhApcRoutine(VOID);
 BOOLEAN WhRuntimeAvailable(VOID);
 
@@ -58,6 +58,11 @@ static PVOID real(const char *module, const char *name)
     return m ? WhModuleExport(m, name, 0, FALSE) : NULL;
 }
 
+static PVOID nt3IrpOverride(const char *name)
+{
+    return WhNtVersion < 0x0400 ? lookup(WhNt3IrpOverride, name) : NULL;
+}
+
 PVOID WhResolveImport(const char *module, const char *name)
 {
     PVOID p;
@@ -74,6 +79,7 @@ PVOID WhResolveImport(const char *module, const char *name)
         if ((p = lookup((const WH_EXPORT *)WkSdExports, name))) return p;
         if (WhNtVersion < 0x0400 && (p = lookup(exactInterlocked, name))) return p;
         if (WhNtVersion < 0x0400 && listed(WhNt3Formats, name)) return lookup((const WH_EXPORT *)WkRtlExports, name);
+        if ((p = nt3IrpOverride(name))) return p;
         if (WhNtVersion < 0x0350 && (p = lookup(WhNt31Override, name))) return p;
         /* PsCreateSystemThread is an exception to the kernel's routine
          * first: on NT 3.1 to 4.0 the host answers it to clear

@@ -48,11 +48,14 @@ CHECK_SELFTESTS =
 build/dma_test: qa/dma_test.c kernel/dma.c include/wdm_dma.h qa/dma_host/ntddk.h | build
 	$(CC) -Iqa/dma_host -Iinclude -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
-# The IRP reuse the NT and VMM backends share (kernel/irp.c); IoInitializeIrp,
-# which the kernel and the VMM adapter supply, is the test's.
+# Shared IRP reuse and the NT 3.x host's native allocation wrappers.
 CHECK_TESTS += build/irp_test
-build/irp_test: qa/irp_test.c kernel/irp.c include/wdm_irp.h qa/units_host/ntddk.h | build
-	$(CC) -D_NTDDK_ -include qa/units_host/ntddk.h -Iqa/units_host -Iinclude -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+build/irp_resolver.h: qa/hwdm_test.py host/hexport.c host/hwdm.c | build
+	python3 -B $< --irp-resolver-source > $@.tmp && mv $@.tmp $@
+build/irp_test: qa/irp_test.c kernel/irp.c host/hirp.c host/hirp.h kernel/nt_legacy.h \
+    include/wdm_irp.h qa/units_host/ntddk.h build/irp_resolver.h | build
+	$(CC) -D_NTDDK_ -DWK_AVS_TEST -include qa/units_host/ntddk.h -Iqa/units_host -Iinclude -Ibuild \
+	    -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 build/vmm_remove_test: REMOVE_TARGET = -DWK_VMM
 build/remove_test build/vmm_remove_test: qa/remove_lock_test.c kernel/remove_lock.c kernel/vmm_event.h include/wdm_remove_lock.h qa/remove_host/wdm.h | build

@@ -7,6 +7,7 @@
  */
 #include "host.h"
 #include "hpure.h"
+#include "hirp.h"
 #include "hruntime.h"
 #include "../kernel/wdmshutdown.h"
 #include "../kernel/wdmsvc.h"
@@ -67,6 +68,19 @@ VOID NTAPI WkIoReleaseRemoveLockEx(PVOID lock, PVOID tag, ULONG size);
 VOID NTAPI WkIoReleaseRemoveLockAndWaitEx(PVOID lock, PVOID tag, ULONG size);
 /* kernel/irp.c, under the name a driver imports; no NT release exports it. */
 VOID NTAPI WkIoReuseIrp(PIRP irp, NTSTATUS status);
+/* These bindings cover allocation ownership through the final free. */
+const WH_EXPORT WhNt3IrpOverride[] = {
+    { "IoAllocateIrp", (PVOID)WhNt3AllocateIrp },
+    { "IoMakeAssociatedIrp", (PVOID)WhNt3MakeAssociatedIrp },
+    { "IoInitializeIrp", (PVOID)WkIoInitializeAllocatedIrp },
+    { "IoFreeIrp", (PVOID)WhNt3FreeIrp },
+    { "IoCallDriver", (PVOID)WhNt3CallDriver },
+    { "IofCallDriver", (PVOID)WhNt3CallDriverFast },
+    { "PoCallDriver", (PVOID)WhNt3CallDriver },
+    { "IoCompleteRequest", (PVOID)WhNt3CompleteRequest },
+    { "IofCompleteRequest", (PVOID)WhNt3CompleteRequestFast },
+    { NULL, NULL }
+};
 
 /* ------------------------------------------------------------------ */
 /* The current thread                                                  */
