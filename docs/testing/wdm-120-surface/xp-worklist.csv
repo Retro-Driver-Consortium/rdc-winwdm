@@ -2,12 +2,14 @@ backend,name,library,demand count,status
 WINWDM.386,HalSetBusDataByOffset,hal.lib,32,partial
 WINWDM.386,HalGetBusDataByOffset,hal.lib,27,partial
 WINWDM.386,HalTranslateBusAddress,hal.lib,22,partial
+WINWDM.386,SeAccessCheck,ntoskrnl.lib,19,missing
 WINWDM.386,HalGetBusData,hal.lib,17,partial
 WINWDM.386,IoSetHardErrorOrVerifyDevice,ntoskrnl.lib,16,partial
 WINWDM.386,IoQueryDeviceDescription,ntoskrnl.lib,15,missing
 WINWDM.386,ZwOpenFile,ntoskrnl.lib,15,missing
 WINWDM.386,KeSetTargetProcessorDpc,ntoskrnl.lib,13,partial
 WINWDM.386,MmAllocateContiguousMemorySpecifyCache,ntoskrnl.lib,13,partial
+WINWDM.386,SeAssignSecurity,ntoskrnl.lib,13,missing
 WINWDM.386,IoRaiseInformationalHardError,ntoskrnl.lib,12,partial
 WINWDM.386,MmUserProbeAddress,ntoskrnl.lib,12,missing
 WINWDM.386,PsGetCurrentProcess,ntoskrnl.lib,12,partial
@@ -16,6 +18,7 @@ WINWDM.386,HalGetInterruptVector,hal.lib,9,partial
 WINWDM.386,IoReportDetectedDevice,ntoskrnl.lib,9,missing
 WINWDM.386,RtlPrefixUnicodeString,ntoskrnl.lib,9,missing
 WINWDM.386,RtlVerifyVersionInfo,ntoskrnl.lib,9,missing
+WINWDM.386,SeDeassignSecurity,ntoskrnl.lib,9,missing
 WINWDM.386,VerSetConditionMask,ntoskrnl.lib,9,missing
 WINWDM.386,IoReportResourceUsage,ntoskrnl.lib,8,partial
 WINWDM.386,MmIsThisAnNtAsSystem,ntoskrnl.lib,8,missing
@@ -81,6 +84,7 @@ WINWDM.386,RtlCopyString,ntoskrnl.lib,2,missing
 WINWDM.386,RtlFindNextForwardRunClear,ntoskrnl.lib,2,missing
 WINWDM.386,RtlGetVersion,ntoskrnl.lib,2,missing
 WINWDM.386,RtlUpperString,ntoskrnl.lib,2,missing
+WINWDM.386,SeValidSecurityDescriptor,ntoskrnl.lib,2,missing
 WINWDM.386,Exfi386InterlockedDecrementLong,ntoskrnl.lib,1,missing
 WINWDM.386,HalSetBusData,hal.lib,1,partial
 WINWDM.386,IoCreateDisk,ntoskrnl.lib,1,missing
@@ -165,6 +169,7 @@ NT 3.1,MmSecureVirtualMemory,ntoskrnl.lib,2,missing
 NT 3.1,MmUnsecureVirtualMemory,ntoskrnl.lib,2,missing
 NT 3.1,RtlFindNextForwardRunClear,ntoskrnl.lib,2,missing
 NT 3.1,RtlGetVersion,ntoskrnl.lib,2,missing
+NT 3.1,SeValidSecurityDescriptor,ntoskrnl.lib,2,missing
 NT 3.1,Exfi386InterlockedDecrementLong,ntoskrnl.lib,1,missing
 NT 3.1,IoCreateDisk,ntoskrnl.lib,1,missing
 NT 3.1,IoReadDiskSignature,ntoskrnl.lib,1,missing
@@ -368,6 +373,7 @@ NT 4.0,vDbgPrintEx,ntoskrnl.lib,1,partial
 98 FE,HalGetBusDataByOffset,hal.lib,27,missing
 98 FE,KeNumberProcessors,ntoskrnl.lib,26,missing
 98 FE,PsGetCurrentProcessId,ntoskrnl.lib,20,missing
+98 FE,SeAccessCheck,ntoskrnl.lib,19,missing
 98 FE,KeQueryActiveProcessors,ntoskrnl.lib,18,missing
 98 FE,IoSetHardErrorOrVerifyDevice,ntoskrnl.lib,16,missing
 98 FE,RtlUpcaseUnicodeString,ntoskrnl.lib,16,missing
@@ -455,6 +461,7 @@ NT 4.0,vDbgPrintEx,ntoskrnl.lib,1,partial
 98 FE,RtlFindNextForwardRunClear,ntoskrnl.lib,2,missing
 98 FE,RtlGetVersion,ntoskrnl.lib,2,missing
 98 FE,RtlUpperString,ntoskrnl.lib,2,missing
+98 FE,SeValidSecurityDescriptor,ntoskrnl.lib,2,missing
 98 FE,Exfi386InterlockedDecrementLong,ntoskrnl.lib,1,missing
 98 FE,HalSetBusData,hal.lib,1,missing
 98 FE,InterlockedExchangeAdd,ntoskrnl.lib,1,missing
@@ -489,6 +496,7 @@ NT 4.0,vDbgPrintEx,ntoskrnl.lib,1,partial
 98 SE,HalGetBusDataByOffset,hal.lib,27,missing
 98 SE,KeNumberProcessors,ntoskrnl.lib,26,missing
 98 SE,PsGetCurrentProcessId,ntoskrnl.lib,20,missing
+98 SE,SeAccessCheck,ntoskrnl.lib,19,missing
 98 SE,KeQueryActiveProcessors,ntoskrnl.lib,18,missing
 98 SE,IoSetHardErrorOrVerifyDevice,ntoskrnl.lib,16,missing
 98 SE,RtlUpcaseUnicodeString,ntoskrnl.lib,16,missing
@@ -575,6 +583,7 @@ NT 4.0,vDbgPrintEx,ntoskrnl.lib,1,partial
 98 SE,RtlFindNextForwardRunClear,ntoskrnl.lib,2,missing
 98 SE,RtlGetVersion,ntoskrnl.lib,2,missing
 98 SE,RtlUpperString,ntoskrnl.lib,2,missing
+98 SE,SeValidSecurityDescriptor,ntoskrnl.lib,2,missing
 98 SE,Exfi386InterlockedDecrementLong,ntoskrnl.lib,1,missing
 98 SE,HalSetBusData,hal.lib,1,missing
 98 SE,InterlockedExchangeAdd,ntoskrnl.lib,1,missing
@@ -609,6 +618,7 @@ NT 4.0,vDbgPrintEx,ntoskrnl.lib,1,partial
 Me,HalGetBusDataByOffset,hal.lib,27,missing
 Me,KeNumberProcessors,ntoskrnl.lib,26,missing
 Me,PsGetCurrentProcessId,ntoskrnl.lib,20,missing
+Me,SeAccessCheck,ntoskrnl.lib,19,missing
 Me,KeQueryActiveProcessors,ntoskrnl.lib,18,missing
 Me,IoSetHardErrorOrVerifyDevice,ntoskrnl.lib,16,missing
 Me,RtlUpcaseUnicodeString,ntoskrnl.lib,16,missing
@@ -693,6 +703,7 @@ Me,RtlCopyString,ntoskrnl.lib,2,missing
 Me,RtlFindNextForwardRunClear,ntoskrnl.lib,2,missing
 Me,RtlGetVersion,ntoskrnl.lib,2,missing
 Me,RtlUpperString,ntoskrnl.lib,2,missing
+Me,SeValidSecurityDescriptor,ntoskrnl.lib,2,missing
 Me,Exfi386InterlockedDecrementLong,ntoskrnl.lib,1,missing
 Me,HalSetBusData,hal.lib,1,missing
 Me,InterlockedExchangeAdd,ntoskrnl.lib,1,missing

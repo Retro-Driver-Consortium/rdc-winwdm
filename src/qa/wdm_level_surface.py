@@ -359,11 +359,13 @@ def resolve(exports, path, src=SRC, state=None):
     for row, name in zip(rows, full):
         values = [where[NT_SYSTEMS[c]][name] or "missing" for c in NT_COLUMNS]
         if tuple(row[:2]) in partial:
-            values = ["partial" if v == "host" or (v == "missing" and row[1] in optional) else v for v in values]
             if row[1] == "KeQueryRuntimeThread":
-                # The release-specific reading in wdm-120-s6.md only
-                # identifies NT 4.0 kernels for the runtime export.
-                values = ["missing", "missing", "missing", "partial"]
+                # The reading in wdm-120-s6.md identifies only NT 4.0
+                # kernels for the host's fallback.
+                values = [v if v != "host" else "partial" if c == "NT 4.0" else "missing"
+                          for c, v in zip(NT_COLUMNS, values)]
+            else:
+                values = ["partial" if v == "host" or (v == "missing" and row[1] in optional) else v for v in values]
         row[5:9] = values
     write_csv(path, SURFACE_HEADER, rows)
     lines = []
@@ -957,6 +959,16 @@ def selftest():
         assert "ZwLoadDriver" in vmm_names()
         checks += 1
         print("ZwLoadDriver: %d hosted import surface checks passed" % checks)
+
+        runtime = ["NTOSKRNL.EXE", "KeQueryRuntimeThread"]
+        write_csv(t.surface, SURFACE_HEADER, [runtime + [""] * 7])
+        write_csv(t.state, STATE_HEADER, [runtime + ["missing", "", "", "partial", "", "option"]])
+        _pe_exports(exports / "nt351" / "NTOSKRNL.EXE", [runtime[1]])
+        resolve(exports, t.surface, state=t.state)
+        assert read_csv(t.surface)[1][0][5:] == ["missing", "missing", "system", "partial"]
+        _pe_exports(exports / "nt40" / "NTOSKRNL.EXE", [runtime[1]])
+        resolve(exports, t.surface, state=t.state)
+        assert read_csv(t.surface)[1][0][5:] == ["missing", "missing", "system", "system"]
     finally:
         t.close()
     # The tree's own SHARED agrees with its build.

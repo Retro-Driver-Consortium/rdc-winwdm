@@ -59,17 +59,19 @@ Their original input hashes are in [the catalog record](ndis-51-catalogs.md).
    image paths for the XP surface rows are also in the tracked CSV.
 3. Subtract the WDK 7.1 wdm.lib's module/name pairs from the kernel and HAL
    libraries. Match declarations, macro spellings and aliases against the
-   two XP headers, retaining source line numbers. IFS-only names and
-   file-system, cache-manager, security and process internals are excluded
-   by the classification rule in xp_surface.py. A public spelling can
+   two XP headers, retaining source line numbers. A spelling in wdm.h
+   qualifies. For names found only in ntddk.h, the classification rule in
+   xp_surface.py excludes file-system, cache-manager, security and process
+   internals. IFS-only names are out of scope. A public spelling can
    qualify even when the header implements it as a macro, as for
    PsGetCurrentProcess. Demand uses the actual import's module and
    name. A name is demanded if
    it is WDM-usable and at least one distinct x86 PE32 image imports that
    module/name pair.
 4. Use WINWDM.386's loader tables and WDMHOST.SYS's override, native and
-   fallback order, with the four NT kernel/HAL pairs. For 98 and Me use
-   the WKW120 generator's per-system binding sets and its data alias
+   fallback order, with the four NT kernel/HAL pairs. The NT 3.x IRP
+   overrides in WhNt3IrpOverride take precedence over system exports.
+   For 98 and Me use the WKW120 generator's per-system binding sets and its data alias
    (mkw120sys.py, wkw120list-xp98.txt). For 2000 use the stub generator's
    overrides and binding sets with each release's catalogs. The CSV
    records system for native resolution, exact for an ordinary project
@@ -92,7 +94,7 @@ exports retain precedence where the loader passes through to them.
 ## Results
 
 [The XP surface](wdm-120-surface/xp-surface.csv) records each of the
-1,110 extra module/name pairs. Of these, 198 are WDM-usable and 144 are
+1,110 extra module/name pairs. Of these, 203 are WDM-usable and 148 are
 demanded. The input sweep read 718 distinct x86 PE32 images and skipped
 15 DOS or other non-PE32 files. None of the x86 images had a delay-import
 directory. Across the three measured import modules
@@ -107,18 +109,18 @@ validates the class, demand count, image list and all backend fields.
 
 | Backend | Exact | Partial | Missing | System | Highest-demand missing names (images) |
 |---|---:|---:|---:|---:|---|
-| WINWDM.386 | 33 | 15 | 96 | 0 | `IoQueryDeviceDescription` (15), `ZwOpenFile` (15), `MmUserProbeAddress` (12) |
-| NT 3.1 | 18 | 12 | 64 | 50 | `PsGetCurrentProcessId` (20), `KeSetTargetProcessorDpc` (13), `PsGetCurrentProcess` (12) |
-| NT 3.50 | 17 | 12 | 57 | 58 | `PsGetCurrentProcessId` (20), `KeSetTargetProcessorDpc` (13), `PsGetCurrentProcess` (12) |
-| NT 3.51 | 16 | 11 | 46 | 71 | `PsGetCurrentProcessId` (20), `PsGetCurrentProcess` (12), `IoReportDetectedDevice` (9) |
-| NT 4.0 | 13 | 10 | 43 | 78 | `PsGetCurrentProcess` (12), `IoReportDetectedDevice` (9), `RtlVerifyVersionInfo` (9) |
-| 98 FE | 1 | 0 | 121 | 22 | `HalGetBusDataByOffset` (27), `KeNumberProcessors` (26), `PsGetCurrentProcessId` (20) |
-| 98 SE | 1 | 0 | 120 | 23 | `HalGetBusDataByOffset` (27), `KeNumberProcessors` (26), `PsGetCurrentProcessId` (20) |
-| Me | 1 | 0 | 118 | 25 | `HalGetBusDataByOffset` (27), `KeNumberProcessors` (26), `PsGetCurrentProcessId` (20) |
-| 2000 RTM | 0 | 0 | 26 | 118 | `PsGetCurrentThread` (16), `PsGetCurrentProcess` (12), `RtlVerifyVersionInfo` (9) |
-| 2000 SP1 | 0 | 0 | 26 | 118 | `PsGetCurrentThread` (16), `PsGetCurrentProcess` (12), `RtlVerifyVersionInfo` (9) |
-| 2000 SP3 | 0 | 0 | 26 | 118 | `PsGetCurrentThread` (16), `PsGetCurrentProcess` (12), `RtlVerifyVersionInfo` (9) |
-| 2000 SP4 | 0 | 0 | 26 | 118 | `PsGetCurrentThread` (16), `PsGetCurrentProcess` (12), `RtlVerifyVersionInfo` (9) |
+| WINWDM.386 | 33 | 15 | 100 | 0 | `SeAccessCheck` (19), `IoQueryDeviceDescription` (15), `ZwOpenFile` (15) |
+| NT 3.1 | 18 | 12 | 65 | 53 | `PsGetCurrentProcessId` (20), `KeSetTargetProcessorDpc` (13), `PsGetCurrentProcess` (12) |
+| NT 3.50 | 17 | 12 | 57 | 62 | `PsGetCurrentProcessId` (20), `KeSetTargetProcessorDpc` (13), `PsGetCurrentProcess` (12) |
+| NT 3.51 | 16 | 11 | 46 | 75 | `PsGetCurrentProcessId` (20), `PsGetCurrentProcess` (12), `IoReportDetectedDevice` (9) |
+| NT 4.0 | 13 | 10 | 43 | 82 | `PsGetCurrentProcess` (12), `IoReportDetectedDevice` (9), `RtlVerifyVersionInfo` (9) |
+| 98 FE | 1 | 0 | 123 | 24 | `HalGetBusDataByOffset` (27), `KeNumberProcessors` (26), `PsGetCurrentProcessId` (20) |
+| 98 SE | 1 | 0 | 122 | 25 | `HalGetBusDataByOffset` (27), `KeNumberProcessors` (26), `PsGetCurrentProcessId` (20) |
+| Me | 1 | 0 | 120 | 27 | `HalGetBusDataByOffset` (27), `KeNumberProcessors` (26), `PsGetCurrentProcessId` (20) |
+| 2000 RTM | 0 | 0 | 26 | 122 | `PsGetCurrentThread` (16), `PsGetCurrentProcess` (12), `RtlVerifyVersionInfo` (9) |
+| 2000 SP1 | 0 | 0 | 26 | 122 | `PsGetCurrentThread` (16), `PsGetCurrentProcess` (12), `RtlVerifyVersionInfo` (9) |
+| 2000 SP3 | 0 | 0 | 26 | 122 | `PsGetCurrentThread` (16), `PsGetCurrentProcess` (12), `RtlVerifyVersionInfo` (9) |
+| 2000 SP4 | 0 | 0 | 26 | 122 | `PsGetCurrentThread` (16), `PsGetCurrentProcess` (12), `RtlVerifyVersionInfo` (9) |
 
 ## Refreshed lists
 

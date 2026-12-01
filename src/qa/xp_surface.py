@@ -111,8 +111,9 @@ def classify(pairs, headers):
         decorated = FASTCALL.fullmatch(name)
         spelling = decorated[1] if decorated else name
         hits = [f"{header}:{lines[spelling]}" for header, lines in refs if spelling in lines]
-        public = any(spelling in lines for _, lines in refs[:2])
-        yield (module, name), USABLE if public and not EXCLUDED.match(spelling) else OTHER, " ".join(hits) or "-"
+        wdm_declared = spelling in refs[0][1]
+        ddk_eligible = spelling in refs[1][1] and not EXCLUDED.match(spelling)
+        yield (module, name), USABLE if wdm_declared or ddk_eligible else OTHER, " ".join(hits) or "-"
 
 
 def driver_demand(folder):
@@ -178,7 +179,7 @@ def nt_cover(pairs, exports):
         own = host_resolve.pe_exports(kernel) | host_resolve.pe_exports(hal)
         first = native_first.copy()
         if system != "nt40":
-            first |= tables["WhExactInterlocked"] | tables["WhNt3Formats"]
+            first |= tables["WhExactInterlocked"] | tables["WhNt3Formats"] | tables["WhNt3IrpOverride"]
         if system == "nt31":
             first |= tables["WhNt31Override"]
         last = native_last.copy()
@@ -354,14 +355,16 @@ def selftest():
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         headers = [root / h for h in ("wdm.h", "ntddk.h", "ntifs.h")]
-        headers[0].write_text("/*\nFake(\n*/\n#define Foo ExfFoo\nvoid\nIoTest (\n    int Arg);\n", encoding="ascii")
-        headers[1].write_text("extern void *Data;\nVOID CcTest(VOID);\n", encoding="ascii")
+        headers[0].write_text("/*\nFake(\n*/\n#define Foo ExfFoo\nvoid\nIoTest (\n    int Arg);\n"
+                              "VOID SeAccessCheck(VOID);\n", encoding="ascii")
+        headers[1].write_text("extern void *Data;\nVOID CcTest(VOID);\nVOID SeTest(VOID);\n", encoding="ascii")
         headers[2].write_text("VOID FsOnly(VOID);\n", encoding="ascii")
-        names = ["Fake", "@ExfFoo@4", "IoTest", "Data", "CcTest", "FsOnly"]
+        names = ["Fake", "@ExfFoo@4", "IoTest", "Data", "CcTest", "FsOnly", "SeAccessCheck", "SeTest"]
         rows = list(classify([("ntoskrnl.exe", n) for n in names], headers))
         assert [r[1:] for r in rows] == [
             (OTHER, "-"), (USABLE, "wdm.h:4"), (USABLE, "wdm.h:6"),
-            (USABLE, "ntddk.h:1"), (OTHER, "ntddk.h:2"), (OTHER, "ntifs.h:1")]
+            (USABLE, "ntddk.h:1"), (OTHER, "ntddk.h:2"), (OTHER, "ntifs.h:1"),
+            (USABLE, "wdm.h:8"), (OTHER, "ntddk.h:3")]
         libs = [root / lib for lib in ("wdm.lib", "ntoskrnl.lib", "hal.lib")]
         wdm._library(libs[0], [("NTOSKRNL.EXE", "Floor")])
         wdm._library(libs[1], [("NTOSKRNL.EXE", "Floor"), ("NTOSKRNL.EXE", "Extra")])
@@ -394,15 +397,19 @@ def selftest():
         assert imports["hal.dll", "Name"] == imports["ndis.sys", "#10"] == ["driver.sys"]
         assert not any(module == "other.sys" for module, _ in imports)
 
+        irp_names = host_resolve.host_table("WhNt3IrpOverride")
+        assert "IoMakeAssociatedIrp" in irp_names
+        irp_keys = [("ntoskrnl.exe", name) for name in sorted(irp_names)]
         for system in host_resolve.SYSTEMS:
             folder = root / system
             folder.mkdir()
-            wdm._pe_exports(folder / "ntoskrnl.exe", ["Native", "HalGetBusData"])
+            wdm._pe_exports(folder / "ntoskrnl.exe", ["Native", "HalGetBusData", *sorted(irp_names)])
             wdm._pe_exports(folder / "hal.dll", [])
         names = [("hal.dll", "Native"), ("hal.dll", "HalGetBusData"),
                  ("hal.dll", "KeAcquireInStackQueuedSpinLock"), ("ntoskrnl.exe", "NoExport")]
-        for statuses in nt_cover(names, root).values():
+        for backend, statuses in nt_cover(names + irp_keys, root).items():
             assert [statuses[key] for key in names] == ["system", "exact", "partial", "missing"]
+            assert all(statuses[key] == ("system" if backend == "NT 4.0" else "exact") for key in irp_keys)
         key = ("ntoskrnl.exe", mkw120sys.DATA_EXPORT)
         native = native_cover([key])
         assert native["98 FE"][key] == "exact" and native["2000 SP4"][key] == "system"
