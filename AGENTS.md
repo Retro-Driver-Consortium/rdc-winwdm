@@ -64,7 +64,7 @@ A move of `src/qa`'s evidence or tests into `docs/testing` or `tests`, as the ot
 - **One stack per controller.** The WINUSB bridge stays beside hosted host controller drivers, and a controller is driven by one of them, never both (maintainers: "Either, never both on one controller (Recommended)"; roadmap task 4.4).
 - **Beside, not instead.** No system file is replaced or removed. The optional class modules are for a system with no provider of the same name (`docs/using/source-interface.md`, "Kernel Streaming on native NT"); the NDIS work sits beside each system's NDIS (maintainers: "option B").
 - **No framework file of Windows is copied.** `PORTCLS.SYS`, `KS.SYS` and `USBD.SYS` here are this project's own code with the framework's names and exports. Microsoft's binaries named in the evidence (`ICHAUD.SYS`, `ES1370MP.SYS`, `HIDPARSE.SYS` and others) are supplied by the tester and are not tracked.
-- **Every value a driver reads from the registry or a configuration file** is written by its installer or by `HOSTCTL.EXE` and documented for the user. Proposed: documented under `docs/using/`, as the other RDC repositories do, once that folder exists.
+- **Every value a driver reads from the registry or a configuration file** is written by its installer or by `HOSTCTL.EXE` and documented for the user. Proposed: documented under `docs/using/`, as the other RDC repositories do.
 
 ### Names
 
