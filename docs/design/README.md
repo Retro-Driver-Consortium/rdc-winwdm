@@ -70,3 +70,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0058](0058-avstream-pin-stop-on-close.md) | Stop AVStream pins during close | agreed | 5.5-R |
 | [0059](0059-hosted-child-publication.md) | Enumerate hosted children through CONFIGMG | proposed | none; storage guest reading is task 5.3-R in rdc-usb-function-drivers |
 | [0060](0060-nt3-wizard-import-variants.md) | Import lists for the NT 3.x wizard builds | agreed | 0.4 |
+| [0061](0061-windows-95-receive-batches.md) | Bound Windows 95 receive indications per timer firing | agreed | 6.3-R |
