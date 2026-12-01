@@ -1,0 +1,830 @@
+backend,name,library,demand count,status
+WINWDM.386,HalSetBusDataByOffset,hal.lib,32,partial
+WINWDM.386,HalGetBusDataByOffset,hal.lib,27,partial
+WINWDM.386,HalTranslateBusAddress,hal.lib,22,partial
+WINWDM.386,HalGetBusData,hal.lib,17,partial
+WINWDM.386,IoSetHardErrorOrVerifyDevice,ntoskrnl.lib,16,partial
+WINWDM.386,IoQueryDeviceDescription,ntoskrnl.lib,15,missing
+WINWDM.386,ZwOpenFile,ntoskrnl.lib,15,missing
+WINWDM.386,KeSetTargetProcessorDpc,ntoskrnl.lib,13,partial
+WINWDM.386,MmAllocateContiguousMemorySpecifyCache,ntoskrnl.lib,13,partial
+WINWDM.386,IoRaiseInformationalHardError,ntoskrnl.lib,12,partial
+WINWDM.386,MmUserProbeAddress,ntoskrnl.lib,12,missing
+WINWDM.386,PsGetCurrentProcess,ntoskrnl.lib,12,partial
+WINWDM.386,ExRaiseAccessViolation,ntoskrnl.lib,11,missing
+WINWDM.386,HalGetInterruptVector,hal.lib,9,partial
+WINWDM.386,IoReportDetectedDevice,ntoskrnl.lib,9,missing
+WINWDM.386,RtlPrefixUnicodeString,ntoskrnl.lib,9,missing
+WINWDM.386,RtlVerifyVersionInfo,ntoskrnl.lib,9,missing
+WINWDM.386,VerSetConditionMask,ntoskrnl.lib,9,missing
+WINWDM.386,IoReportResourceUsage,ntoskrnl.lib,8,partial
+WINWDM.386,MmIsThisAnNtAsSystem,ntoskrnl.lib,8,missing
+WINWDM.386,RtlEqualString,ntoskrnl.lib,8,missing
+WINWDM.386,ExUuidCreate,ntoskrnl.lib,7,missing
+WINWDM.386,HalDispatchTable,ntoskrnl.lib,7,missing
+WINWDM.386,NlsMbOemCodePageTag,ntoskrnl.lib,7,missing
+WINWDM.386,RtlGetCallersAddress,ntoskrnl.lib,7,missing
+WINWDM.386,IoAssignResources,ntoskrnl.lib,6,missing
+WINWDM.386,KdDebuggerEnabled,ntoskrnl.lib,6,missing
+WINWDM.386,RtlLargeIntegerDivide,ntoskrnl.lib,6,missing
+WINWDM.386,ExRaiseDatatypeMisalignment,ntoskrnl.lib,5,missing
+WINWDM.386,IoRegisterBootDriverReinitialization,ntoskrnl.lib,5,missing
+WINWDM.386,IoReportResourceForDetection,ntoskrnl.lib,5,partial
+WINWDM.386,IoSetThreadHardErrorMode,ntoskrnl.lib,5,missing
+WINWDM.386,MmHighestUserAddress,ntoskrnl.lib,5,missing
+WINWDM.386,PsGetVersion,ntoskrnl.lib,5,missing
+WINWDM.386,RtlLargeIntegerNegate,ntoskrnl.lib,5,missing
+WINWDM.386,IoReadPartitionTableEx,ntoskrnl.lib,4,missing
+WINWDM.386,KeAcquireInStackQueuedSpinLock,hal.lib,4,missing
+WINWDM.386,KeReleaseInStackQueuedSpinLock,hal.lib,4,missing
+WINWDM.386,MmFreeContiguousMemorySpecifyCache,ntoskrnl.lib,4,partial
+WINWDM.386,ExfInterlockedCompareExchange64,ntoskrnl.lib,3,missing
+WINWDM.386,HalAssignSlotResources,hal.lib,3,missing
+WINWDM.386,IoCreateController,ntoskrnl.lib,3,missing
+WINWDM.386,IoDeleteController,ntoskrnl.lib,3,missing
+WINWDM.386,IoGetDeviceToVerify,ntoskrnl.lib,3,missing
+WINWDM.386,IoRaiseHardError,ntoskrnl.lib,3,missing
+WINWDM.386,IoVolumeDeviceToDosName,ntoskrnl.lib,3,missing
+WINWDM.386,KeDeregisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+WINWDM.386,KeFlushQueuedDpcs,ntoskrnl.lib,3,missing
+WINWDM.386,KeRegisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+WINWDM.386,KeSetBasePriorityThread,ntoskrnl.lib,3,missing
+WINWDM.386,RtlAddRange,ntoskrnl.lib,3,missing
+WINWDM.386,RtlCompareString,ntoskrnl.lib,3,missing
+WINWDM.386,RtlCopyRangeList,ntoskrnl.lib,3,missing
+WINWDM.386,RtlDeleteOwnersRanges,ntoskrnl.lib,3,missing
+WINWDM.386,RtlDeleteRange,ntoskrnl.lib,3,missing
+WINWDM.386,RtlFindRange,ntoskrnl.lib,3,missing
+WINWDM.386,RtlFreeRangeList,ntoskrnl.lib,3,missing
+WINWDM.386,RtlGetFirstRange,ntoskrnl.lib,3,missing
+WINWDM.386,RtlGetNextRange,ntoskrnl.lib,3,missing
+WINWDM.386,RtlInitializeRangeList,ntoskrnl.lib,3,missing
+WINWDM.386,RtlWalkFrameChain,ntoskrnl.lib,3,missing
+WINWDM.386,DbgBreakPointWithStatus,ntoskrnl.lib,2,missing
+WINWDM.386,DbgPrintEx,ntoskrnl.lib,2,partial
+WINWDM.386,HalAllocateCrashDumpRegisters,hal.lib,2,missing
+WINWDM.386,HalExamineMBR,ntoskrnl.lib,2,missing
+WINWDM.386,HalMakeBeep,hal.lib,2,missing
+WINWDM.386,IoAllocateController,ntoskrnl.lib,2,missing
+WINWDM.386,IoFreeController,ntoskrnl.lib,2,missing
+WINWDM.386,IoGetBootDiskInformation,ntoskrnl.lib,2,missing
+WINWDM.386,IoSetSystemPartition,ntoskrnl.lib,2,missing
+WINWDM.386,IoWritePartitionTableEx,ntoskrnl.lib,2,missing
+WINWDM.386,KdDisableDebugger,ntoskrnl.lib,2,missing
+WINWDM.386,KdEnableDebugger,ntoskrnl.lib,2,missing
+WINWDM.386,MmIsNonPagedSystemAddressValid,ntoskrnl.lib,2,missing
+WINWDM.386,MmMapUserAddressesToPage,ntoskrnl.lib,2,missing
+WINWDM.386,MmSecureVirtualMemory,ntoskrnl.lib,2,missing
+WINWDM.386,MmUnsecureVirtualMemory,ntoskrnl.lib,2,missing
+WINWDM.386,RtlCharToInteger,ntoskrnl.lib,2,missing
+WINWDM.386,RtlCopyString,ntoskrnl.lib,2,missing
+WINWDM.386,RtlFindNextForwardRunClear,ntoskrnl.lib,2,missing
+WINWDM.386,RtlGetVersion,ntoskrnl.lib,2,missing
+WINWDM.386,RtlUpperString,ntoskrnl.lib,2,missing
+WINWDM.386,Exfi386InterlockedDecrementLong,ntoskrnl.lib,1,missing
+WINWDM.386,HalSetBusData,hal.lib,1,partial
+WINWDM.386,IoCreateDisk,ntoskrnl.lib,1,missing
+WINWDM.386,IoReadDiskSignature,ntoskrnl.lib,1,missing
+WINWDM.386,IoReadPartitionTable,ntoskrnl.lib,1,missing
+WINWDM.386,IoSetPartitionInformation,ntoskrnl.lib,1,missing
+WINWDM.386,IoSetPartitionInformationEx,ntoskrnl.lib,1,missing
+WINWDM.386,IoVerifyPartitionTable,ntoskrnl.lib,1,missing
+WINWDM.386,KeAcquireInStackQueuedSpinLockAtDpcLevel,ntoskrnl.lib,1,missing
+WINWDM.386,KeAcquireSpinLock,hal.lib,1,missing
+WINWDM.386,KeReleaseInStackQueuedSpinLockFromDpcLevel,ntoskrnl.lib,1,missing
+WINWDM.386,KeReleaseSpinLock,hal.lib,1,missing
+WINWDM.386,MmAllocateNonCachedMemory,ntoskrnl.lib,1,missing
+WINWDM.386,MmFreeNonCachedMemory,ntoskrnl.lib,1,missing
+WINWDM.386,MmMapVideoDisplay,ntoskrnl.lib,1,missing
+WINWDM.386,MmMapViewInSessionSpace,ntoskrnl.lib,1,missing
+WINWDM.386,MmMapViewInSystemSpace,ntoskrnl.lib,1,missing
+WINWDM.386,MmSystemRangeStart,ntoskrnl.lib,1,missing
+WINWDM.386,MmUnmapVideoDisplay,ntoskrnl.lib,1,missing
+WINWDM.386,MmUnmapViewInSessionSpace,ntoskrnl.lib,1,missing
+WINWDM.386,MmUnmapViewInSystemSpace,ntoskrnl.lib,1,missing
+WINWDM.386,RtlInvertRangeList,ntoskrnl.lib,1,missing
+WINWDM.386,RtlIsRangeAvailable,ntoskrnl.lib,1,missing
+WINWDM.386,RtlUpperChar,ntoskrnl.lib,1,missing
+WINWDM.386,RtlVolumeDeviceToDosName,ntoskrnl.lib,1,missing
+WINWDM.386,ZwCancelTimer,ntoskrnl.lib,1,missing
+WINWDM.386,ZwCreateTimer,ntoskrnl.lib,1,missing
+WINWDM.386,ZwSetTimer,ntoskrnl.lib,1,missing
+WINWDM.386,vDbgPrintEx,ntoskrnl.lib,1,missing
+NT 3.1,PsGetCurrentProcessId,ntoskrnl.lib,20,missing
+NT 3.1,KeSetTargetProcessorDpc,ntoskrnl.lib,13,missing
+NT 3.1,MmAllocateContiguousMemorySpecifyCache,ntoskrnl.lib,13,partial
+NT 3.1,PsGetCurrentProcess,ntoskrnl.lib,12,missing
+NT 3.1,ExRaiseAccessViolation,ntoskrnl.lib,11,missing
+NT 3.1,IoReportDetectedDevice,ntoskrnl.lib,9,missing
+NT 3.1,RtlVerifyVersionInfo,ntoskrnl.lib,9,missing
+NT 3.1,VerSetConditionMask,ntoskrnl.lib,9,missing
+NT 3.1,MmIsThisAnNtAsSystem,ntoskrnl.lib,8,missing
+NT 3.1,ExUuidCreate,ntoskrnl.lib,7,missing
+NT 3.1,HalDispatchTable,ntoskrnl.lib,7,missing
+NT 3.1,NlsMbOemCodePageTag,ntoskrnl.lib,7,missing
+NT 3.1,IoAssignResources,ntoskrnl.lib,6,missing
+NT 3.1,PsGetCurrentThreadId,ntoskrnl.lib,6,missing
+NT 3.1,ExRaiseDatatypeMisalignment,ntoskrnl.lib,5,missing
+NT 3.1,IoRegisterBootDriverReinitialization,ntoskrnl.lib,5,missing
+NT 3.1,IoReportResourceForDetection,ntoskrnl.lib,5,missing
+NT 3.1,IoSetThreadHardErrorMode,ntoskrnl.lib,5,missing
+NT 3.1,IoReadPartitionTableEx,ntoskrnl.lib,4,missing
+NT 3.1,KeAcquireInStackQueuedSpinLock,hal.lib,4,partial
+NT 3.1,KeReleaseInStackQueuedSpinLock,hal.lib,4,partial
+NT 3.1,MmFreeContiguousMemorySpecifyCache,ntoskrnl.lib,4,partial
+NT 3.1,ExfInterlockedCompareExchange64,ntoskrnl.lib,3,missing
+NT 3.1,HalAssignSlotResources,hal.lib,3,missing
+NT 3.1,IoGetDeviceToVerify,ntoskrnl.lib,3,missing
+NT 3.1,IoVolumeDeviceToDosName,ntoskrnl.lib,3,missing
+NT 3.1,KeDeregisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+NT 3.1,KeFlushQueuedDpcs,ntoskrnl.lib,3,missing
+NT 3.1,KeRegisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+NT 3.1,KeSetImportanceDpc,ntoskrnl.lib,3,partial
+NT 3.1,RtlAddRange,ntoskrnl.lib,3,missing
+NT 3.1,RtlCopyRangeList,ntoskrnl.lib,3,missing
+NT 3.1,RtlDeleteOwnersRanges,ntoskrnl.lib,3,missing
+NT 3.1,RtlDeleteRange,ntoskrnl.lib,3,missing
+NT 3.1,RtlFindRange,ntoskrnl.lib,3,missing
+NT 3.1,RtlFreeRangeList,ntoskrnl.lib,3,missing
+NT 3.1,RtlGetFirstRange,ntoskrnl.lib,3,missing
+NT 3.1,RtlGetNextRange,ntoskrnl.lib,3,missing
+NT 3.1,RtlInitializeRangeList,ntoskrnl.lib,3,missing
+NT 3.1,RtlWalkFrameChain,ntoskrnl.lib,3,missing
+NT 3.1,DbgBreakPointWithStatus,ntoskrnl.lib,2,partial
+NT 3.1,DbgPrintEx,ntoskrnl.lib,2,partial
+NT 3.1,HalAllocateCrashDumpRegisters,hal.lib,2,missing
+NT 3.1,HalExamineMBR,ntoskrnl.lib,2,missing
+NT 3.1,IoGetBootDiskInformation,ntoskrnl.lib,2,missing
+NT 3.1,IoSetSystemPartition,ntoskrnl.lib,2,missing
+NT 3.1,IoWritePartitionTableEx,ntoskrnl.lib,2,missing
+NT 3.1,KdDisableDebugger,ntoskrnl.lib,2,partial
+NT 3.1,KdEnableDebugger,ntoskrnl.lib,2,partial
+NT 3.1,KePulseEvent,ntoskrnl.lib,2,missing
+NT 3.1,MmMapUserAddressesToPage,ntoskrnl.lib,2,missing
+NT 3.1,MmSecureVirtualMemory,ntoskrnl.lib,2,missing
+NT 3.1,MmUnsecureVirtualMemory,ntoskrnl.lib,2,missing
+NT 3.1,RtlFindNextForwardRunClear,ntoskrnl.lib,2,missing
+NT 3.1,RtlGetVersion,ntoskrnl.lib,2,missing
+NT 3.1,Exfi386InterlockedDecrementLong,ntoskrnl.lib,1,missing
+NT 3.1,IoCreateDisk,ntoskrnl.lib,1,missing
+NT 3.1,IoReadDiskSignature,ntoskrnl.lib,1,missing
+NT 3.1,IoSetPartitionInformationEx,ntoskrnl.lib,1,missing
+NT 3.1,IoVerifyPartitionTable,ntoskrnl.lib,1,missing
+NT 3.1,KeAcquireInStackQueuedSpinLockAtDpcLevel,ntoskrnl.lib,1,partial
+NT 3.1,KeReleaseInStackQueuedSpinLockFromDpcLevel,ntoskrnl.lib,1,partial
+NT 3.1,MmMapVideoDisplay,ntoskrnl.lib,1,missing
+NT 3.1,MmMapViewInSessionSpace,ntoskrnl.lib,1,missing
+NT 3.1,MmMapViewInSystemSpace,ntoskrnl.lib,1,missing
+NT 3.1,MmSystemRangeStart,ntoskrnl.lib,1,missing
+NT 3.1,MmUnmapVideoDisplay,ntoskrnl.lib,1,missing
+NT 3.1,MmUnmapViewInSessionSpace,ntoskrnl.lib,1,missing
+NT 3.1,MmUnmapViewInSystemSpace,ntoskrnl.lib,1,missing
+NT 3.1,RtlInvertRangeList,ntoskrnl.lib,1,missing
+NT 3.1,RtlIsRangeAvailable,ntoskrnl.lib,1,missing
+NT 3.1,RtlVolumeDeviceToDosName,ntoskrnl.lib,1,missing
+NT 3.1,ZwCancelTimer,ntoskrnl.lib,1,missing
+NT 3.1,ZwCreateTimer,ntoskrnl.lib,1,missing
+NT 3.1,ZwSetTimer,ntoskrnl.lib,1,missing
+NT 3.1,vDbgPrintEx,ntoskrnl.lib,1,partial
+NT 3.50,PsGetCurrentProcessId,ntoskrnl.lib,20,missing
+NT 3.50,KeSetTargetProcessorDpc,ntoskrnl.lib,13,missing
+NT 3.50,MmAllocateContiguousMemorySpecifyCache,ntoskrnl.lib,13,partial
+NT 3.50,PsGetCurrentProcess,ntoskrnl.lib,12,missing
+NT 3.50,ExRaiseAccessViolation,ntoskrnl.lib,11,missing
+NT 3.50,IoReportDetectedDevice,ntoskrnl.lib,9,missing
+NT 3.50,RtlVerifyVersionInfo,ntoskrnl.lib,9,missing
+NT 3.50,VerSetConditionMask,ntoskrnl.lib,9,missing
+NT 3.50,ExUuidCreate,ntoskrnl.lib,7,missing
+NT 3.50,HalDispatchTable,ntoskrnl.lib,7,missing
+NT 3.50,PsGetCurrentThreadId,ntoskrnl.lib,6,missing
+NT 3.50,ExRaiseDatatypeMisalignment,ntoskrnl.lib,5,missing
+NT 3.50,IoRegisterBootDriverReinitialization,ntoskrnl.lib,5,missing
+NT 3.50,IoReportResourceForDetection,ntoskrnl.lib,5,missing
+NT 3.50,IoSetThreadHardErrorMode,ntoskrnl.lib,5,missing
+NT 3.50,IoReadPartitionTableEx,ntoskrnl.lib,4,missing
+NT 3.50,KeAcquireInStackQueuedSpinLock,hal.lib,4,partial
+NT 3.50,KeReleaseInStackQueuedSpinLock,hal.lib,4,partial
+NT 3.50,MmFreeContiguousMemorySpecifyCache,ntoskrnl.lib,4,partial
+NT 3.50,ExfInterlockedCompareExchange64,ntoskrnl.lib,3,missing
+NT 3.50,IoVolumeDeviceToDosName,ntoskrnl.lib,3,missing
+NT 3.50,KeDeregisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+NT 3.50,KeFlushQueuedDpcs,ntoskrnl.lib,3,missing
+NT 3.50,KeRegisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+NT 3.50,KeSetImportanceDpc,ntoskrnl.lib,3,partial
+NT 3.50,RtlAddRange,ntoskrnl.lib,3,missing
+NT 3.50,RtlCopyRangeList,ntoskrnl.lib,3,missing
+NT 3.50,RtlDeleteOwnersRanges,ntoskrnl.lib,3,missing
+NT 3.50,RtlDeleteRange,ntoskrnl.lib,3,missing
+NT 3.50,RtlFindRange,ntoskrnl.lib,3,missing
+NT 3.50,RtlFreeRangeList,ntoskrnl.lib,3,missing
+NT 3.50,RtlGetFirstRange,ntoskrnl.lib,3,missing
+NT 3.50,RtlGetNextRange,ntoskrnl.lib,3,missing
+NT 3.50,RtlInitializeRangeList,ntoskrnl.lib,3,missing
+NT 3.50,RtlWalkFrameChain,ntoskrnl.lib,3,missing
+NT 3.50,DbgBreakPointWithStatus,ntoskrnl.lib,2,partial
+NT 3.50,DbgPrintEx,ntoskrnl.lib,2,partial
+NT 3.50,HalExamineMBR,ntoskrnl.lib,2,missing
+NT 3.50,IoGetBootDiskInformation,ntoskrnl.lib,2,missing
+NT 3.50,IoSetSystemPartition,ntoskrnl.lib,2,missing
+NT 3.50,IoWritePartitionTableEx,ntoskrnl.lib,2,missing
+NT 3.50,KdDisableDebugger,ntoskrnl.lib,2,partial
+NT 3.50,KdEnableDebugger,ntoskrnl.lib,2,partial
+NT 3.50,KePulseEvent,ntoskrnl.lib,2,missing
+NT 3.50,MmMapUserAddressesToPage,ntoskrnl.lib,2,missing
+NT 3.50,MmSecureVirtualMemory,ntoskrnl.lib,2,missing
+NT 3.50,MmUnsecureVirtualMemory,ntoskrnl.lib,2,missing
+NT 3.50,RtlFindNextForwardRunClear,ntoskrnl.lib,2,missing
+NT 3.50,RtlGetVersion,ntoskrnl.lib,2,missing
+NT 3.50,IoCreateDisk,ntoskrnl.lib,1,missing
+NT 3.50,IoReadDiskSignature,ntoskrnl.lib,1,missing
+NT 3.50,IoSetPartitionInformationEx,ntoskrnl.lib,1,missing
+NT 3.50,IoVerifyPartitionTable,ntoskrnl.lib,1,missing
+NT 3.50,KeAcquireInStackQueuedSpinLockAtDpcLevel,ntoskrnl.lib,1,partial
+NT 3.50,KeReleaseInStackQueuedSpinLockFromDpcLevel,ntoskrnl.lib,1,partial
+NT 3.50,MmMapVideoDisplay,ntoskrnl.lib,1,missing
+NT 3.50,MmMapViewInSessionSpace,ntoskrnl.lib,1,missing
+NT 3.50,MmMapViewInSystemSpace,ntoskrnl.lib,1,missing
+NT 3.50,MmSystemRangeStart,ntoskrnl.lib,1,missing
+NT 3.50,MmUnmapVideoDisplay,ntoskrnl.lib,1,missing
+NT 3.50,MmUnmapViewInSessionSpace,ntoskrnl.lib,1,missing
+NT 3.50,MmUnmapViewInSystemSpace,ntoskrnl.lib,1,missing
+NT 3.50,RtlInvertRangeList,ntoskrnl.lib,1,missing
+NT 3.50,RtlIsRangeAvailable,ntoskrnl.lib,1,missing
+NT 3.50,RtlVolumeDeviceToDosName,ntoskrnl.lib,1,missing
+NT 3.50,ZwCancelTimer,ntoskrnl.lib,1,missing
+NT 3.50,ZwCreateTimer,ntoskrnl.lib,1,missing
+NT 3.50,ZwSetTimer,ntoskrnl.lib,1,missing
+NT 3.50,vDbgPrintEx,ntoskrnl.lib,1,partial
+NT 3.51,PsGetCurrentProcessId,ntoskrnl.lib,20,missing
+NT 3.51,MmAllocateContiguousMemorySpecifyCache,ntoskrnl.lib,13,partial
+NT 3.51,PsGetCurrentProcess,ntoskrnl.lib,12,missing
+NT 3.51,IoReportDetectedDevice,ntoskrnl.lib,9,missing
+NT 3.51,RtlVerifyVersionInfo,ntoskrnl.lib,9,missing
+NT 3.51,VerSetConditionMask,ntoskrnl.lib,9,missing
+NT 3.51,ExUuidCreate,ntoskrnl.lib,7,missing
+NT 3.51,PsGetCurrentThreadId,ntoskrnl.lib,6,missing
+NT 3.51,IoRegisterBootDriverReinitialization,ntoskrnl.lib,5,missing
+NT 3.51,IoReportResourceForDetection,ntoskrnl.lib,5,missing
+NT 3.51,IoSetThreadHardErrorMode,ntoskrnl.lib,5,missing
+NT 3.51,IoReadPartitionTableEx,ntoskrnl.lib,4,missing
+NT 3.51,KeAcquireInStackQueuedSpinLock,hal.lib,4,partial
+NT 3.51,KeReleaseInStackQueuedSpinLock,hal.lib,4,partial
+NT 3.51,MmFreeContiguousMemorySpecifyCache,ntoskrnl.lib,4,partial
+NT 3.51,ExfInterlockedCompareExchange64,ntoskrnl.lib,3,missing
+NT 3.51,IoVolumeDeviceToDosName,ntoskrnl.lib,3,missing
+NT 3.51,KeDeregisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+NT 3.51,KeFlushQueuedDpcs,ntoskrnl.lib,3,missing
+NT 3.51,KeRegisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+NT 3.51,RtlAddRange,ntoskrnl.lib,3,missing
+NT 3.51,RtlCopyRangeList,ntoskrnl.lib,3,missing
+NT 3.51,RtlDeleteOwnersRanges,ntoskrnl.lib,3,missing
+NT 3.51,RtlDeleteRange,ntoskrnl.lib,3,missing
+NT 3.51,RtlFindRange,ntoskrnl.lib,3,missing
+NT 3.51,RtlFreeRangeList,ntoskrnl.lib,3,missing
+NT 3.51,RtlGetFirstRange,ntoskrnl.lib,3,missing
+NT 3.51,RtlGetNextRange,ntoskrnl.lib,3,missing
+NT 3.51,RtlInitializeRangeList,ntoskrnl.lib,3,missing
+NT 3.51,RtlWalkFrameChain,ntoskrnl.lib,3,missing
+NT 3.51,DbgBreakPointWithStatus,ntoskrnl.lib,2,partial
+NT 3.51,DbgPrintEx,ntoskrnl.lib,2,partial
+NT 3.51,HalExamineMBR,ntoskrnl.lib,2,missing
+NT 3.51,IoGetBootDiskInformation,ntoskrnl.lib,2,missing
+NT 3.51,IoSetSystemPartition,ntoskrnl.lib,2,missing
+NT 3.51,IoWritePartitionTableEx,ntoskrnl.lib,2,missing
+NT 3.51,KdDisableDebugger,ntoskrnl.lib,2,partial
+NT 3.51,KdEnableDebugger,ntoskrnl.lib,2,partial
+NT 3.51,MmMapUserAddressesToPage,ntoskrnl.lib,2,missing
+NT 3.51,RtlFindNextForwardRunClear,ntoskrnl.lib,2,missing
+NT 3.51,RtlGetVersion,ntoskrnl.lib,2,missing
+NT 3.51,IoCreateDisk,ntoskrnl.lib,1,missing
+NT 3.51,IoReadDiskSignature,ntoskrnl.lib,1,missing
+NT 3.51,IoSetPartitionInformationEx,ntoskrnl.lib,1,missing
+NT 3.51,IoVerifyPartitionTable,ntoskrnl.lib,1,missing
+NT 3.51,KeAcquireInStackQueuedSpinLockAtDpcLevel,ntoskrnl.lib,1,partial
+NT 3.51,KeReleaseInStackQueuedSpinLockFromDpcLevel,ntoskrnl.lib,1,partial
+NT 3.51,MmMapVideoDisplay,ntoskrnl.lib,1,missing
+NT 3.51,MmMapViewInSessionSpace,ntoskrnl.lib,1,missing
+NT 3.51,MmSystemRangeStart,ntoskrnl.lib,1,missing
+NT 3.51,MmUnmapVideoDisplay,ntoskrnl.lib,1,missing
+NT 3.51,MmUnmapViewInSessionSpace,ntoskrnl.lib,1,missing
+NT 3.51,RtlInvertRangeList,ntoskrnl.lib,1,missing
+NT 3.51,RtlIsRangeAvailable,ntoskrnl.lib,1,missing
+NT 3.51,RtlVolumeDeviceToDosName,ntoskrnl.lib,1,missing
+NT 3.51,ZwCancelTimer,ntoskrnl.lib,1,missing
+NT 3.51,vDbgPrintEx,ntoskrnl.lib,1,partial
+NT 4.0,MmAllocateContiguousMemorySpecifyCache,ntoskrnl.lib,13,partial
+NT 4.0,PsGetCurrentProcess,ntoskrnl.lib,12,missing
+NT 4.0,IoReportDetectedDevice,ntoskrnl.lib,9,missing
+NT 4.0,RtlVerifyVersionInfo,ntoskrnl.lib,9,missing
+NT 4.0,VerSetConditionMask,ntoskrnl.lib,9,missing
+NT 4.0,ExUuidCreate,ntoskrnl.lib,7,missing
+NT 4.0,IoRegisterBootDriverReinitialization,ntoskrnl.lib,5,missing
+NT 4.0,IoReportResourceForDetection,ntoskrnl.lib,5,missing
+NT 4.0,IoReadPartitionTableEx,ntoskrnl.lib,4,missing
+NT 4.0,KeAcquireInStackQueuedSpinLock,hal.lib,4,partial
+NT 4.0,KeReleaseInStackQueuedSpinLock,hal.lib,4,partial
+NT 4.0,MmFreeContiguousMemorySpecifyCache,ntoskrnl.lib,4,partial
+NT 4.0,ExfInterlockedCompareExchange64,ntoskrnl.lib,3,missing
+NT 4.0,IoVolumeDeviceToDosName,ntoskrnl.lib,3,missing
+NT 4.0,KeDeregisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+NT 4.0,KeFlushQueuedDpcs,ntoskrnl.lib,3,missing
+NT 4.0,KeRegisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+NT 4.0,RtlAddRange,ntoskrnl.lib,3,missing
+NT 4.0,RtlCopyRangeList,ntoskrnl.lib,3,missing
+NT 4.0,RtlDeleteOwnersRanges,ntoskrnl.lib,3,missing
+NT 4.0,RtlDeleteRange,ntoskrnl.lib,3,missing
+NT 4.0,RtlFindRange,ntoskrnl.lib,3,missing
+NT 4.0,RtlFreeRangeList,ntoskrnl.lib,3,missing
+NT 4.0,RtlGetFirstRange,ntoskrnl.lib,3,missing
+NT 4.0,RtlGetNextRange,ntoskrnl.lib,3,missing
+NT 4.0,RtlInitializeRangeList,ntoskrnl.lib,3,missing
+NT 4.0,RtlWalkFrameChain,ntoskrnl.lib,3,missing
+NT 4.0,DbgPrintEx,ntoskrnl.lib,2,partial
+NT 4.0,HalExamineMBR,ntoskrnl.lib,2,missing
+NT 4.0,IoGetBootDiskInformation,ntoskrnl.lib,2,missing
+NT 4.0,IoSetSystemPartition,ntoskrnl.lib,2,missing
+NT 4.0,IoWritePartitionTableEx,ntoskrnl.lib,2,missing
+NT 4.0,KdDisableDebugger,ntoskrnl.lib,2,partial
+NT 4.0,KdEnableDebugger,ntoskrnl.lib,2,partial
+NT 4.0,MmMapUserAddressesToPage,ntoskrnl.lib,2,missing
+NT 4.0,RtlFindNextForwardRunClear,ntoskrnl.lib,2,missing
+NT 4.0,RtlGetVersion,ntoskrnl.lib,2,missing
+NT 4.0,IoCreateDisk,ntoskrnl.lib,1,missing
+NT 4.0,IoReadDiskSignature,ntoskrnl.lib,1,missing
+NT 4.0,IoSetPartitionInformationEx,ntoskrnl.lib,1,missing
+NT 4.0,IoVerifyPartitionTable,ntoskrnl.lib,1,missing
+NT 4.0,KeAcquireInStackQueuedSpinLockAtDpcLevel,ntoskrnl.lib,1,partial
+NT 4.0,KeReleaseInStackQueuedSpinLockFromDpcLevel,ntoskrnl.lib,1,partial
+NT 4.0,MmMapViewInSessionSpace,ntoskrnl.lib,1,missing
+NT 4.0,MmSystemRangeStart,ntoskrnl.lib,1,missing
+NT 4.0,MmUnmapViewInSessionSpace,ntoskrnl.lib,1,missing
+NT 4.0,RtlInvertRangeList,ntoskrnl.lib,1,missing
+NT 4.0,RtlIsRangeAvailable,ntoskrnl.lib,1,missing
+NT 4.0,RtlVolumeDeviceToDosName,ntoskrnl.lib,1,missing
+NT 4.0,ZwCancelTimer,ntoskrnl.lib,1,missing
+NT 4.0,ZwCreateTimer,ntoskrnl.lib,1,missing
+NT 4.0,ZwSetTimer,ntoskrnl.lib,1,missing
+NT 4.0,vDbgPrintEx,ntoskrnl.lib,1,partial
+98 FE,HalGetBusDataByOffset,hal.lib,27,missing
+98 FE,KeNumberProcessors,ntoskrnl.lib,26,missing
+98 FE,PsGetCurrentProcessId,ntoskrnl.lib,20,missing
+98 FE,KeQueryActiveProcessors,ntoskrnl.lib,18,missing
+98 FE,IoSetHardErrorOrVerifyDevice,ntoskrnl.lib,16,missing
+98 FE,RtlUpcaseUnicodeString,ntoskrnl.lib,16,missing
+98 FE,IoQueryDeviceDescription,ntoskrnl.lib,15,missing
+98 FE,ZwOpenFile,ntoskrnl.lib,15,missing
+98 FE,KeSetTargetProcessorDpc,ntoskrnl.lib,13,missing
+98 FE,MmAllocateContiguousMemorySpecifyCache,ntoskrnl.lib,13,missing
+98 FE,IoRaiseInformationalHardError,ntoskrnl.lib,12,missing
+98 FE,MmUserProbeAddress,ntoskrnl.lib,12,missing
+98 FE,RtlCheckRegistryKey,ntoskrnl.lib,11,missing
+98 FE,RtlUpcaseUnicodeChar,ntoskrnl.lib,10,missing
+98 FE,IoRegisterDriverReinitialization,ntoskrnl.lib,9,missing
+98 FE,IoReportDetectedDevice,ntoskrnl.lib,9,missing
+98 FE,RtlPrefixUnicodeString,ntoskrnl.lib,9,missing
+98 FE,RtlVerifyVersionInfo,ntoskrnl.lib,9,missing
+98 FE,VerSetConditionMask,ntoskrnl.lib,9,missing
+98 FE,MmIsThisAnNtAsSystem,ntoskrnl.lib,8,missing
+98 FE,MmLockPagableSectionByHandle,ntoskrnl.lib,8,missing
+98 FE,RtlCreateRegistryKey,ntoskrnl.lib,8,missing
+98 FE,RtlEqualString,ntoskrnl.lib,8,missing
+98 FE,ExUuidCreate,ntoskrnl.lib,7,missing
+98 FE,HalDispatchTable,ntoskrnl.lib,7,missing
+98 FE,KeBugCheck,ntoskrnl.lib,7,missing
+98 FE,KeRaiseIrqlToDpcLevel,hal.lib,7,missing
+98 FE,MmIsAddressValid,ntoskrnl.lib,7,missing
+98 FE,NlsMbOemCodePageTag,ntoskrnl.lib,7,missing
+98 FE,RtlGetCallersAddress,ntoskrnl.lib,7,missing
+98 FE,IoAssignResources,ntoskrnl.lib,6,missing
+98 FE,KdDebuggerEnabled,ntoskrnl.lib,6,missing
+98 FE,PsGetCurrentThreadId,ntoskrnl.lib,6,missing
+98 FE,RtlLargeIntegerDivide,ntoskrnl.lib,6,missing
+98 FE,IoRegisterBootDriverReinitialization,ntoskrnl.lib,5,missing
+98 FE,IoReportResourceForDetection,ntoskrnl.lib,5,missing
+98 FE,IoSetThreadHardErrorMode,ntoskrnl.lib,5,missing
+98 FE,PsGetVersion,ntoskrnl.lib,5,missing
+98 FE,RtlLargeIntegerNegate,ntoskrnl.lib,5,missing
+98 FE,ExInterlockedFlushSList,ntoskrnl.lib,4,missing
+98 FE,ExTryToAcquireFastMutex,hal.lib,4,missing
+98 FE,IoReadPartitionTableEx,ntoskrnl.lib,4,missing
+98 FE,KeAcquireInStackQueuedSpinLock,hal.lib,4,missing
+98 FE,KeReleaseInStackQueuedSpinLock,hal.lib,4,missing
+98 FE,MmFreeContiguousMemorySpecifyCache,ntoskrnl.lib,4,missing
+98 FE,ExInitializeZone,ntoskrnl.lib,3,missing
+98 FE,ExfInterlockedCompareExchange64,ntoskrnl.lib,3,missing
+98 FE,IoCreateController,ntoskrnl.lib,3,missing
+98 FE,IoDeleteController,ntoskrnl.lib,3,missing
+98 FE,IoGetDeviceToVerify,ntoskrnl.lib,3,missing
+98 FE,IoRaiseHardError,ntoskrnl.lib,3,missing
+98 FE,IoVolumeDeviceToDosName,ntoskrnl.lib,3,missing
+98 FE,KeDeregisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+98 FE,KeFlushQueuedDpcs,ntoskrnl.lib,3,missing
+98 FE,KeRegisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+98 FE,KeSetBasePriorityThread,ntoskrnl.lib,3,missing
+98 FE,RtlAddRange,ntoskrnl.lib,3,missing
+98 FE,RtlCompareString,ntoskrnl.lib,3,missing
+98 FE,RtlCopyRangeList,ntoskrnl.lib,3,missing
+98 FE,RtlDeleteOwnersRanges,ntoskrnl.lib,3,missing
+98 FE,RtlDeleteRange,ntoskrnl.lib,3,missing
+98 FE,RtlFindRange,ntoskrnl.lib,3,missing
+98 FE,RtlFreeRangeList,ntoskrnl.lib,3,missing
+98 FE,RtlGetFirstRange,ntoskrnl.lib,3,missing
+98 FE,RtlGetNextRange,ntoskrnl.lib,3,missing
+98 FE,RtlInitializeRangeList,ntoskrnl.lib,3,missing
+98 FE,RtlWalkFrameChain,ntoskrnl.lib,3,missing
+98 FE,DbgBreakPointWithStatus,ntoskrnl.lib,2,missing
+98 FE,DbgPrintEx,ntoskrnl.lib,2,missing
+98 FE,ExExtendZone,ntoskrnl.lib,2,missing
+98 FE,HalAllocateCrashDumpRegisters,hal.lib,2,missing
+98 FE,HalExamineMBR,ntoskrnl.lib,2,missing
+98 FE,HalMakeBeep,hal.lib,2,missing
+98 FE,IoAllocateController,ntoskrnl.lib,2,missing
+98 FE,IoFreeController,ntoskrnl.lib,2,missing
+98 FE,IoGetBootDiskInformation,ntoskrnl.lib,2,missing
+98 FE,IoSetSystemPartition,ntoskrnl.lib,2,missing
+98 FE,IoWritePartitionTableEx,ntoskrnl.lib,2,missing
+98 FE,KdDisableDebugger,ntoskrnl.lib,2,missing
+98 FE,KdEnableDebugger,ntoskrnl.lib,2,missing
+98 FE,KePulseEvent,ntoskrnl.lib,2,missing
+98 FE,MmIsNonPagedSystemAddressValid,ntoskrnl.lib,2,missing
+98 FE,MmMapUserAddressesToPage,ntoskrnl.lib,2,missing
+98 FE,MmSecureVirtualMemory,ntoskrnl.lib,2,missing
+98 FE,MmUnsecureVirtualMemory,ntoskrnl.lib,2,missing
+98 FE,RtlCharToInteger,ntoskrnl.lib,2,missing
+98 FE,RtlCopyString,ntoskrnl.lib,2,missing
+98 FE,RtlFindNextForwardRunClear,ntoskrnl.lib,2,missing
+98 FE,RtlGetVersion,ntoskrnl.lib,2,missing
+98 FE,RtlUpperString,ntoskrnl.lib,2,missing
+98 FE,Exfi386InterlockedDecrementLong,ntoskrnl.lib,1,missing
+98 FE,HalSetBusData,hal.lib,1,missing
+98 FE,InterlockedExchangeAdd,ntoskrnl.lib,1,missing
+98 FE,IoCreateDisk,ntoskrnl.lib,1,missing
+98 FE,IoReadDiskSignature,ntoskrnl.lib,1,missing
+98 FE,IoReadPartitionTable,ntoskrnl.lib,1,missing
+98 FE,IoSetPartitionInformation,ntoskrnl.lib,1,missing
+98 FE,IoSetPartitionInformationEx,ntoskrnl.lib,1,missing
+98 FE,IoVerifyPartitionTable,ntoskrnl.lib,1,missing
+98 FE,KeAcquireInStackQueuedSpinLockAtDpcLevel,ntoskrnl.lib,1,missing
+98 FE,KeAcquireSpinLock,hal.lib,1,missing
+98 FE,KeReadStateMutex,ntoskrnl.lib,1,missing
+98 FE,KeReleaseInStackQueuedSpinLockFromDpcLevel,ntoskrnl.lib,1,missing
+98 FE,KeReleaseSpinLock,hal.lib,1,missing
+98 FE,MmAllocateNonCachedMemory,ntoskrnl.lib,1,missing
+98 FE,MmFreeNonCachedMemory,ntoskrnl.lib,1,missing
+98 FE,MmMapVideoDisplay,ntoskrnl.lib,1,missing
+98 FE,MmMapViewInSessionSpace,ntoskrnl.lib,1,missing
+98 FE,MmMapViewInSystemSpace,ntoskrnl.lib,1,missing
+98 FE,MmSystemRangeStart,ntoskrnl.lib,1,missing
+98 FE,MmUnmapVideoDisplay,ntoskrnl.lib,1,missing
+98 FE,MmUnmapViewInSessionSpace,ntoskrnl.lib,1,missing
+98 FE,MmUnmapViewInSystemSpace,ntoskrnl.lib,1,missing
+98 FE,RtlInvertRangeList,ntoskrnl.lib,1,missing
+98 FE,RtlIsRangeAvailable,ntoskrnl.lib,1,missing
+98 FE,RtlUpperChar,ntoskrnl.lib,1,missing
+98 FE,RtlVolumeDeviceToDosName,ntoskrnl.lib,1,missing
+98 FE,ZwCancelTimer,ntoskrnl.lib,1,missing
+98 FE,ZwCreateTimer,ntoskrnl.lib,1,missing
+98 FE,ZwSetTimer,ntoskrnl.lib,1,missing
+98 FE,vDbgPrintEx,ntoskrnl.lib,1,missing
+98 SE,HalGetBusDataByOffset,hal.lib,27,missing
+98 SE,KeNumberProcessors,ntoskrnl.lib,26,missing
+98 SE,PsGetCurrentProcessId,ntoskrnl.lib,20,missing
+98 SE,KeQueryActiveProcessors,ntoskrnl.lib,18,missing
+98 SE,IoSetHardErrorOrVerifyDevice,ntoskrnl.lib,16,missing
+98 SE,RtlUpcaseUnicodeString,ntoskrnl.lib,16,missing
+98 SE,IoQueryDeviceDescription,ntoskrnl.lib,15,missing
+98 SE,ZwOpenFile,ntoskrnl.lib,15,missing
+98 SE,KeSetTargetProcessorDpc,ntoskrnl.lib,13,missing
+98 SE,MmAllocateContiguousMemorySpecifyCache,ntoskrnl.lib,13,missing
+98 SE,IoRaiseInformationalHardError,ntoskrnl.lib,12,missing
+98 SE,MmUserProbeAddress,ntoskrnl.lib,12,missing
+98 SE,RtlCheckRegistryKey,ntoskrnl.lib,11,missing
+98 SE,RtlUpcaseUnicodeChar,ntoskrnl.lib,10,missing
+98 SE,IoRegisterDriverReinitialization,ntoskrnl.lib,9,missing
+98 SE,IoReportDetectedDevice,ntoskrnl.lib,9,missing
+98 SE,RtlPrefixUnicodeString,ntoskrnl.lib,9,missing
+98 SE,RtlVerifyVersionInfo,ntoskrnl.lib,9,missing
+98 SE,VerSetConditionMask,ntoskrnl.lib,9,missing
+98 SE,MmIsThisAnNtAsSystem,ntoskrnl.lib,8,missing
+98 SE,MmLockPagableSectionByHandle,ntoskrnl.lib,8,missing
+98 SE,RtlCreateRegistryKey,ntoskrnl.lib,8,missing
+98 SE,RtlEqualString,ntoskrnl.lib,8,missing
+98 SE,ExUuidCreate,ntoskrnl.lib,7,missing
+98 SE,HalDispatchTable,ntoskrnl.lib,7,missing
+98 SE,KeBugCheck,ntoskrnl.lib,7,missing
+98 SE,KeRaiseIrqlToDpcLevel,hal.lib,7,missing
+98 SE,MmIsAddressValid,ntoskrnl.lib,7,missing
+98 SE,NlsMbOemCodePageTag,ntoskrnl.lib,7,missing
+98 SE,RtlGetCallersAddress,ntoskrnl.lib,7,missing
+98 SE,IoAssignResources,ntoskrnl.lib,6,missing
+98 SE,KdDebuggerEnabled,ntoskrnl.lib,6,missing
+98 SE,PsGetCurrentThreadId,ntoskrnl.lib,6,missing
+98 SE,RtlLargeIntegerDivide,ntoskrnl.lib,6,missing
+98 SE,IoRegisterBootDriverReinitialization,ntoskrnl.lib,5,missing
+98 SE,IoReportResourceForDetection,ntoskrnl.lib,5,missing
+98 SE,IoSetThreadHardErrorMode,ntoskrnl.lib,5,missing
+98 SE,PsGetVersion,ntoskrnl.lib,5,missing
+98 SE,RtlLargeIntegerNegate,ntoskrnl.lib,5,missing
+98 SE,ExTryToAcquireFastMutex,hal.lib,4,missing
+98 SE,IoReadPartitionTableEx,ntoskrnl.lib,4,missing
+98 SE,KeAcquireInStackQueuedSpinLock,hal.lib,4,missing
+98 SE,KeReleaseInStackQueuedSpinLock,hal.lib,4,missing
+98 SE,MmFreeContiguousMemorySpecifyCache,ntoskrnl.lib,4,missing
+98 SE,ExInitializeZone,ntoskrnl.lib,3,missing
+98 SE,ExfInterlockedCompareExchange64,ntoskrnl.lib,3,missing
+98 SE,IoCreateController,ntoskrnl.lib,3,missing
+98 SE,IoDeleteController,ntoskrnl.lib,3,missing
+98 SE,IoGetDeviceToVerify,ntoskrnl.lib,3,missing
+98 SE,IoRaiseHardError,ntoskrnl.lib,3,missing
+98 SE,IoVolumeDeviceToDosName,ntoskrnl.lib,3,missing
+98 SE,KeDeregisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+98 SE,KeFlushQueuedDpcs,ntoskrnl.lib,3,missing
+98 SE,KeRegisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+98 SE,KeSetBasePriorityThread,ntoskrnl.lib,3,missing
+98 SE,RtlAddRange,ntoskrnl.lib,3,missing
+98 SE,RtlCompareString,ntoskrnl.lib,3,missing
+98 SE,RtlCopyRangeList,ntoskrnl.lib,3,missing
+98 SE,RtlDeleteOwnersRanges,ntoskrnl.lib,3,missing
+98 SE,RtlDeleteRange,ntoskrnl.lib,3,missing
+98 SE,RtlFindRange,ntoskrnl.lib,3,missing
+98 SE,RtlFreeRangeList,ntoskrnl.lib,3,missing
+98 SE,RtlGetFirstRange,ntoskrnl.lib,3,missing
+98 SE,RtlGetNextRange,ntoskrnl.lib,3,missing
+98 SE,RtlInitializeRangeList,ntoskrnl.lib,3,missing
+98 SE,RtlWalkFrameChain,ntoskrnl.lib,3,missing
+98 SE,DbgBreakPointWithStatus,ntoskrnl.lib,2,missing
+98 SE,DbgPrintEx,ntoskrnl.lib,2,missing
+98 SE,ExExtendZone,ntoskrnl.lib,2,missing
+98 SE,HalAllocateCrashDumpRegisters,hal.lib,2,missing
+98 SE,HalExamineMBR,ntoskrnl.lib,2,missing
+98 SE,HalMakeBeep,hal.lib,2,missing
+98 SE,IoAllocateController,ntoskrnl.lib,2,missing
+98 SE,IoFreeController,ntoskrnl.lib,2,missing
+98 SE,IoGetBootDiskInformation,ntoskrnl.lib,2,missing
+98 SE,IoSetSystemPartition,ntoskrnl.lib,2,missing
+98 SE,IoWritePartitionTableEx,ntoskrnl.lib,2,missing
+98 SE,KdDisableDebugger,ntoskrnl.lib,2,missing
+98 SE,KdEnableDebugger,ntoskrnl.lib,2,missing
+98 SE,KePulseEvent,ntoskrnl.lib,2,missing
+98 SE,MmIsNonPagedSystemAddressValid,ntoskrnl.lib,2,missing
+98 SE,MmMapUserAddressesToPage,ntoskrnl.lib,2,missing
+98 SE,MmSecureVirtualMemory,ntoskrnl.lib,2,missing
+98 SE,MmUnsecureVirtualMemory,ntoskrnl.lib,2,missing
+98 SE,RtlCharToInteger,ntoskrnl.lib,2,missing
+98 SE,RtlCopyString,ntoskrnl.lib,2,missing
+98 SE,RtlFindNextForwardRunClear,ntoskrnl.lib,2,missing
+98 SE,RtlGetVersion,ntoskrnl.lib,2,missing
+98 SE,RtlUpperString,ntoskrnl.lib,2,missing
+98 SE,Exfi386InterlockedDecrementLong,ntoskrnl.lib,1,missing
+98 SE,HalSetBusData,hal.lib,1,missing
+98 SE,InterlockedExchangeAdd,ntoskrnl.lib,1,missing
+98 SE,IoCreateDisk,ntoskrnl.lib,1,missing
+98 SE,IoReadDiskSignature,ntoskrnl.lib,1,missing
+98 SE,IoReadPartitionTable,ntoskrnl.lib,1,missing
+98 SE,IoSetPartitionInformation,ntoskrnl.lib,1,missing
+98 SE,IoSetPartitionInformationEx,ntoskrnl.lib,1,missing
+98 SE,IoVerifyPartitionTable,ntoskrnl.lib,1,missing
+98 SE,KeAcquireInStackQueuedSpinLockAtDpcLevel,ntoskrnl.lib,1,missing
+98 SE,KeAcquireSpinLock,hal.lib,1,missing
+98 SE,KeReadStateMutex,ntoskrnl.lib,1,missing
+98 SE,KeReleaseInStackQueuedSpinLockFromDpcLevel,ntoskrnl.lib,1,missing
+98 SE,KeReleaseSpinLock,hal.lib,1,missing
+98 SE,MmAllocateNonCachedMemory,ntoskrnl.lib,1,missing
+98 SE,MmFreeNonCachedMemory,ntoskrnl.lib,1,missing
+98 SE,MmMapVideoDisplay,ntoskrnl.lib,1,missing
+98 SE,MmMapViewInSessionSpace,ntoskrnl.lib,1,missing
+98 SE,MmMapViewInSystemSpace,ntoskrnl.lib,1,missing
+98 SE,MmSystemRangeStart,ntoskrnl.lib,1,missing
+98 SE,MmUnmapVideoDisplay,ntoskrnl.lib,1,missing
+98 SE,MmUnmapViewInSessionSpace,ntoskrnl.lib,1,missing
+98 SE,MmUnmapViewInSystemSpace,ntoskrnl.lib,1,missing
+98 SE,RtlInvertRangeList,ntoskrnl.lib,1,missing
+98 SE,RtlIsRangeAvailable,ntoskrnl.lib,1,missing
+98 SE,RtlUpperChar,ntoskrnl.lib,1,missing
+98 SE,RtlVolumeDeviceToDosName,ntoskrnl.lib,1,missing
+98 SE,ZwCancelTimer,ntoskrnl.lib,1,missing
+98 SE,ZwCreateTimer,ntoskrnl.lib,1,missing
+98 SE,ZwSetTimer,ntoskrnl.lib,1,missing
+98 SE,vDbgPrintEx,ntoskrnl.lib,1,missing
+Me,HalGetBusDataByOffset,hal.lib,27,missing
+Me,KeNumberProcessors,ntoskrnl.lib,26,missing
+Me,PsGetCurrentProcessId,ntoskrnl.lib,20,missing
+Me,KeQueryActiveProcessors,ntoskrnl.lib,18,missing
+Me,IoSetHardErrorOrVerifyDevice,ntoskrnl.lib,16,missing
+Me,RtlUpcaseUnicodeString,ntoskrnl.lib,16,missing
+Me,IoQueryDeviceDescription,ntoskrnl.lib,15,missing
+Me,ZwOpenFile,ntoskrnl.lib,15,missing
+Me,KeSetTargetProcessorDpc,ntoskrnl.lib,13,missing
+Me,MmAllocateContiguousMemorySpecifyCache,ntoskrnl.lib,13,missing
+Me,IoRaiseInformationalHardError,ntoskrnl.lib,12,missing
+Me,MmUserProbeAddress,ntoskrnl.lib,12,missing
+Me,RtlCheckRegistryKey,ntoskrnl.lib,11,missing
+Me,RtlUpcaseUnicodeChar,ntoskrnl.lib,10,missing
+Me,IoRegisterDriverReinitialization,ntoskrnl.lib,9,missing
+Me,IoReportDetectedDevice,ntoskrnl.lib,9,missing
+Me,RtlPrefixUnicodeString,ntoskrnl.lib,9,missing
+Me,RtlVerifyVersionInfo,ntoskrnl.lib,9,missing
+Me,VerSetConditionMask,ntoskrnl.lib,9,missing
+Me,MmIsThisAnNtAsSystem,ntoskrnl.lib,8,missing
+Me,MmLockPagableSectionByHandle,ntoskrnl.lib,8,missing
+Me,RtlCreateRegistryKey,ntoskrnl.lib,8,missing
+Me,RtlEqualString,ntoskrnl.lib,8,missing
+Me,ExUuidCreate,ntoskrnl.lib,7,missing
+Me,HalDispatchTable,ntoskrnl.lib,7,missing
+Me,KeBugCheck,ntoskrnl.lib,7,missing
+Me,KeRaiseIrqlToDpcLevel,hal.lib,7,missing
+Me,MmIsAddressValid,ntoskrnl.lib,7,missing
+Me,NlsMbOemCodePageTag,ntoskrnl.lib,7,missing
+Me,RtlGetCallersAddress,ntoskrnl.lib,7,missing
+Me,IoAssignResources,ntoskrnl.lib,6,missing
+Me,KdDebuggerEnabled,ntoskrnl.lib,6,missing
+Me,PsGetCurrentThreadId,ntoskrnl.lib,6,missing
+Me,RtlLargeIntegerDivide,ntoskrnl.lib,6,missing
+Me,IoRegisterBootDriverReinitialization,ntoskrnl.lib,5,missing
+Me,IoReportResourceForDetection,ntoskrnl.lib,5,missing
+Me,IoSetThreadHardErrorMode,ntoskrnl.lib,5,missing
+Me,PsGetVersion,ntoskrnl.lib,5,missing
+Me,RtlLargeIntegerNegate,ntoskrnl.lib,5,missing
+Me,ExTryToAcquireFastMutex,hal.lib,4,missing
+Me,IoReadPartitionTableEx,ntoskrnl.lib,4,missing
+Me,KeAcquireInStackQueuedSpinLock,hal.lib,4,missing
+Me,KeReleaseInStackQueuedSpinLock,hal.lib,4,missing
+Me,MmFreeContiguousMemorySpecifyCache,ntoskrnl.lib,4,missing
+Me,ExfInterlockedCompareExchange64,ntoskrnl.lib,3,missing
+Me,IoCreateController,ntoskrnl.lib,3,missing
+Me,IoDeleteController,ntoskrnl.lib,3,missing
+Me,IoGetDeviceToVerify,ntoskrnl.lib,3,missing
+Me,IoRaiseHardError,ntoskrnl.lib,3,missing
+Me,IoVolumeDeviceToDosName,ntoskrnl.lib,3,missing
+Me,KeDeregisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+Me,KeFlushQueuedDpcs,ntoskrnl.lib,3,missing
+Me,KeRegisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+Me,KeSetBasePriorityThread,ntoskrnl.lib,3,missing
+Me,RtlAddRange,ntoskrnl.lib,3,missing
+Me,RtlCompareString,ntoskrnl.lib,3,missing
+Me,RtlCopyRangeList,ntoskrnl.lib,3,missing
+Me,RtlDeleteOwnersRanges,ntoskrnl.lib,3,missing
+Me,RtlDeleteRange,ntoskrnl.lib,3,missing
+Me,RtlFindRange,ntoskrnl.lib,3,missing
+Me,RtlFreeRangeList,ntoskrnl.lib,3,missing
+Me,RtlGetFirstRange,ntoskrnl.lib,3,missing
+Me,RtlGetNextRange,ntoskrnl.lib,3,missing
+Me,RtlInitializeRangeList,ntoskrnl.lib,3,missing
+Me,RtlWalkFrameChain,ntoskrnl.lib,3,missing
+Me,DbgBreakPointWithStatus,ntoskrnl.lib,2,missing
+Me,DbgPrintEx,ntoskrnl.lib,2,missing
+Me,HalAllocateCrashDumpRegisters,hal.lib,2,missing
+Me,HalExamineMBR,ntoskrnl.lib,2,missing
+Me,HalMakeBeep,hal.lib,2,missing
+Me,IoAllocateController,ntoskrnl.lib,2,missing
+Me,IoFreeController,ntoskrnl.lib,2,missing
+Me,IoGetBootDiskInformation,ntoskrnl.lib,2,missing
+Me,IoSetSystemPartition,ntoskrnl.lib,2,missing
+Me,IoWritePartitionTableEx,ntoskrnl.lib,2,missing
+Me,KdDisableDebugger,ntoskrnl.lib,2,missing
+Me,KdEnableDebugger,ntoskrnl.lib,2,missing
+Me,KePulseEvent,ntoskrnl.lib,2,missing
+Me,MmIsNonPagedSystemAddressValid,ntoskrnl.lib,2,missing
+Me,MmMapUserAddressesToPage,ntoskrnl.lib,2,missing
+Me,MmSecureVirtualMemory,ntoskrnl.lib,2,missing
+Me,MmUnsecureVirtualMemory,ntoskrnl.lib,2,missing
+Me,RtlCharToInteger,ntoskrnl.lib,2,missing
+Me,RtlCopyString,ntoskrnl.lib,2,missing
+Me,RtlFindNextForwardRunClear,ntoskrnl.lib,2,missing
+Me,RtlGetVersion,ntoskrnl.lib,2,missing
+Me,RtlUpperString,ntoskrnl.lib,2,missing
+Me,Exfi386InterlockedDecrementLong,ntoskrnl.lib,1,missing
+Me,HalSetBusData,hal.lib,1,missing
+Me,InterlockedExchangeAdd,ntoskrnl.lib,1,missing
+Me,IoCreateDisk,ntoskrnl.lib,1,missing
+Me,IoReadDiskSignature,ntoskrnl.lib,1,missing
+Me,IoReadPartitionTable,ntoskrnl.lib,1,missing
+Me,IoSetPartitionInformation,ntoskrnl.lib,1,missing
+Me,IoSetPartitionInformationEx,ntoskrnl.lib,1,missing
+Me,IoVerifyPartitionTable,ntoskrnl.lib,1,missing
+Me,KeAcquireInStackQueuedSpinLockAtDpcLevel,ntoskrnl.lib,1,missing
+Me,KeAcquireSpinLock,hal.lib,1,missing
+Me,KeReadStateMutex,ntoskrnl.lib,1,missing
+Me,KeReleaseInStackQueuedSpinLockFromDpcLevel,ntoskrnl.lib,1,missing
+Me,KeReleaseSpinLock,hal.lib,1,missing
+Me,MmAllocateNonCachedMemory,ntoskrnl.lib,1,missing
+Me,MmFreeNonCachedMemory,ntoskrnl.lib,1,missing
+Me,MmMapVideoDisplay,ntoskrnl.lib,1,missing
+Me,MmMapViewInSessionSpace,ntoskrnl.lib,1,missing
+Me,MmMapViewInSystemSpace,ntoskrnl.lib,1,missing
+Me,MmSystemRangeStart,ntoskrnl.lib,1,missing
+Me,MmUnmapVideoDisplay,ntoskrnl.lib,1,missing
+Me,MmUnmapViewInSessionSpace,ntoskrnl.lib,1,missing
+Me,MmUnmapViewInSystemSpace,ntoskrnl.lib,1,missing
+Me,RtlInvertRangeList,ntoskrnl.lib,1,missing
+Me,RtlIsRangeAvailable,ntoskrnl.lib,1,missing
+Me,RtlUpperChar,ntoskrnl.lib,1,missing
+Me,RtlVolumeDeviceToDosName,ntoskrnl.lib,1,missing
+Me,ZwCancelTimer,ntoskrnl.lib,1,missing
+Me,ZwCreateTimer,ntoskrnl.lib,1,missing
+Me,ZwSetTimer,ntoskrnl.lib,1,missing
+Me,vDbgPrintEx,ntoskrnl.lib,1,missing
+2000 RTM,PsGetCurrentThread,ntoskrnl.lib,16,missing
+2000 RTM,PsGetCurrentProcess,ntoskrnl.lib,12,missing
+2000 RTM,RtlVerifyVersionInfo,ntoskrnl.lib,9,missing
+2000 RTM,VerSetConditionMask,ntoskrnl.lib,9,missing
+2000 RTM,IoReadPartitionTableEx,ntoskrnl.lib,4,missing
+2000 RTM,KeAcquireInStackQueuedSpinLock,hal.lib,4,missing
+2000 RTM,KeReleaseInStackQueuedSpinLock,hal.lib,4,missing
+2000 RTM,ExfInterlockedCompareExchange64,ntoskrnl.lib,3,missing
+2000 RTM,IoVolumeDeviceToDosName,ntoskrnl.lib,3,missing
+2000 RTM,KeDeregisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+2000 RTM,KeFlushQueuedDpcs,ntoskrnl.lib,3,missing
+2000 RTM,KeRegisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+2000 RTM,DbgPrintEx,ntoskrnl.lib,2,missing
+2000 RTM,HalExamineMBR,ntoskrnl.lib,2,missing
+2000 RTM,IoSetSystemPartition,ntoskrnl.lib,2,missing
+2000 RTM,IoWritePartitionTableEx,ntoskrnl.lib,2,missing
+2000 RTM,RtlGetVersion,ntoskrnl.lib,2,missing
+2000 RTM,IoCreateDisk,ntoskrnl.lib,1,missing
+2000 RTM,IoReadDiskSignature,ntoskrnl.lib,1,missing
+2000 RTM,IoReadPartitionTable,ntoskrnl.lib,1,missing
+2000 RTM,IoSetPartitionInformation,ntoskrnl.lib,1,missing
+2000 RTM,IoSetPartitionInformationEx,ntoskrnl.lib,1,missing
+2000 RTM,IoVerifyPartitionTable,ntoskrnl.lib,1,missing
+2000 RTM,KeAcquireInStackQueuedSpinLockAtDpcLevel,ntoskrnl.lib,1,missing
+2000 RTM,KeReleaseInStackQueuedSpinLockFromDpcLevel,ntoskrnl.lib,1,missing
+2000 RTM,vDbgPrintEx,ntoskrnl.lib,1,missing
+2000 SP1,PsGetCurrentThread,ntoskrnl.lib,16,missing
+2000 SP1,PsGetCurrentProcess,ntoskrnl.lib,12,missing
+2000 SP1,RtlVerifyVersionInfo,ntoskrnl.lib,9,missing
+2000 SP1,VerSetConditionMask,ntoskrnl.lib,9,missing
+2000 SP1,IoReadPartitionTableEx,ntoskrnl.lib,4,missing
+2000 SP1,KeAcquireInStackQueuedSpinLock,hal.lib,4,missing
+2000 SP1,KeReleaseInStackQueuedSpinLock,hal.lib,4,missing
+2000 SP1,ExfInterlockedCompareExchange64,ntoskrnl.lib,3,missing
+2000 SP1,IoVolumeDeviceToDosName,ntoskrnl.lib,3,missing
+2000 SP1,KeDeregisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+2000 SP1,KeFlushQueuedDpcs,ntoskrnl.lib,3,missing
+2000 SP1,KeRegisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+2000 SP1,DbgPrintEx,ntoskrnl.lib,2,missing
+2000 SP1,HalExamineMBR,ntoskrnl.lib,2,missing
+2000 SP1,IoSetSystemPartition,ntoskrnl.lib,2,missing
+2000 SP1,IoWritePartitionTableEx,ntoskrnl.lib,2,missing
+2000 SP1,RtlGetVersion,ntoskrnl.lib,2,missing
+2000 SP1,IoCreateDisk,ntoskrnl.lib,1,missing
+2000 SP1,IoReadDiskSignature,ntoskrnl.lib,1,missing
+2000 SP1,IoReadPartitionTable,ntoskrnl.lib,1,missing
+2000 SP1,IoSetPartitionInformation,ntoskrnl.lib,1,missing
+2000 SP1,IoSetPartitionInformationEx,ntoskrnl.lib,1,missing
+2000 SP1,IoVerifyPartitionTable,ntoskrnl.lib,1,missing
+2000 SP1,KeAcquireInStackQueuedSpinLockAtDpcLevel,ntoskrnl.lib,1,missing
+2000 SP1,KeReleaseInStackQueuedSpinLockFromDpcLevel,ntoskrnl.lib,1,missing
+2000 SP1,vDbgPrintEx,ntoskrnl.lib,1,missing
+2000 SP3,PsGetCurrentThread,ntoskrnl.lib,16,missing
+2000 SP3,PsGetCurrentProcess,ntoskrnl.lib,12,missing
+2000 SP3,RtlVerifyVersionInfo,ntoskrnl.lib,9,missing
+2000 SP3,VerSetConditionMask,ntoskrnl.lib,9,missing
+2000 SP3,IoReadPartitionTableEx,ntoskrnl.lib,4,missing
+2000 SP3,KeAcquireInStackQueuedSpinLock,hal.lib,4,missing
+2000 SP3,KeReleaseInStackQueuedSpinLock,hal.lib,4,missing
+2000 SP3,ExfInterlockedCompareExchange64,ntoskrnl.lib,3,missing
+2000 SP3,IoVolumeDeviceToDosName,ntoskrnl.lib,3,missing
+2000 SP3,KeDeregisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+2000 SP3,KeFlushQueuedDpcs,ntoskrnl.lib,3,missing
+2000 SP3,KeRegisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+2000 SP3,DbgPrintEx,ntoskrnl.lib,2,missing
+2000 SP3,HalExamineMBR,ntoskrnl.lib,2,missing
+2000 SP3,IoSetSystemPartition,ntoskrnl.lib,2,missing
+2000 SP3,IoWritePartitionTableEx,ntoskrnl.lib,2,missing
+2000 SP3,RtlGetVersion,ntoskrnl.lib,2,missing
+2000 SP3,IoCreateDisk,ntoskrnl.lib,1,missing
+2000 SP3,IoReadDiskSignature,ntoskrnl.lib,1,missing
+2000 SP3,IoReadPartitionTable,ntoskrnl.lib,1,missing
+2000 SP3,IoSetPartitionInformation,ntoskrnl.lib,1,missing
+2000 SP3,IoSetPartitionInformationEx,ntoskrnl.lib,1,missing
+2000 SP3,IoVerifyPartitionTable,ntoskrnl.lib,1,missing
+2000 SP3,KeAcquireInStackQueuedSpinLockAtDpcLevel,ntoskrnl.lib,1,missing
+2000 SP3,KeReleaseInStackQueuedSpinLockFromDpcLevel,ntoskrnl.lib,1,missing
+2000 SP3,vDbgPrintEx,ntoskrnl.lib,1,missing
+2000 SP4,PsGetCurrentThread,ntoskrnl.lib,16,missing
+2000 SP4,PsGetCurrentProcess,ntoskrnl.lib,12,missing
+2000 SP4,RtlVerifyVersionInfo,ntoskrnl.lib,9,missing
+2000 SP4,VerSetConditionMask,ntoskrnl.lib,9,missing
+2000 SP4,IoReadPartitionTableEx,ntoskrnl.lib,4,missing
+2000 SP4,KeAcquireInStackQueuedSpinLock,hal.lib,4,missing
+2000 SP4,KeReleaseInStackQueuedSpinLock,hal.lib,4,missing
+2000 SP4,ExfInterlockedCompareExchange64,ntoskrnl.lib,3,missing
+2000 SP4,IoVolumeDeviceToDosName,ntoskrnl.lib,3,missing
+2000 SP4,KeDeregisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+2000 SP4,KeFlushQueuedDpcs,ntoskrnl.lib,3,missing
+2000 SP4,KeRegisterBugCheckReasonCallback,ntoskrnl.lib,3,missing
+2000 SP4,DbgPrintEx,ntoskrnl.lib,2,missing
+2000 SP4,HalExamineMBR,ntoskrnl.lib,2,missing
+2000 SP4,IoSetSystemPartition,ntoskrnl.lib,2,missing
+2000 SP4,IoWritePartitionTableEx,ntoskrnl.lib,2,missing
+2000 SP4,RtlGetVersion,ntoskrnl.lib,2,missing
+2000 SP4,IoCreateDisk,ntoskrnl.lib,1,missing
+2000 SP4,IoReadDiskSignature,ntoskrnl.lib,1,missing
+2000 SP4,IoReadPartitionTable,ntoskrnl.lib,1,missing
+2000 SP4,IoSetPartitionInformation,ntoskrnl.lib,1,missing
+2000 SP4,IoSetPartitionInformationEx,ntoskrnl.lib,1,missing
+2000 SP4,IoVerifyPartitionTable,ntoskrnl.lib,1,missing
+2000 SP4,KeAcquireInStackQueuedSpinLockAtDpcLevel,ntoskrnl.lib,1,missing
+2000 SP4,KeReleaseInStackQueuedSpinLockFromDpcLevel,ntoskrnl.lib,1,missing
+2000 SP4,vDbgPrintEx,ntoskrnl.lib,1,missing

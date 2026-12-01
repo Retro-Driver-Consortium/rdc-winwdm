@@ -5,13 +5,14 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-CHECK_SELFTESTS += qa/wdm_level_surface.py
+CHECK_SELFTESTS += qa/wdm_level_surface.py qa/xp_surface.py
 # The surface check and the readiness gate of the levels the backends
 # report (design record 0040, section 5): WK_WDM_IMPLEMENTED, WH_WDM_MINOR
 # and WH_WDM_MINOR_OPTED held to the tracked surface and readiness lists.
 .PHONY: levelcheck
 levelcheck:
 	python3 -I -B qa/wdm_level_surface.py levelcheck
+	python3 -I -B qa/xp_surface.py levelcheck
 check: levelcheck
 # The WDM 1.0 surface: the names Windows 98's VxDs register (design record 0022).
 CHECK_SELFTESTS += qa/vxd_export_tables.py

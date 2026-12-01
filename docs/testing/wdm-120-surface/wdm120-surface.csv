@@ -19,8 +19,8 @@ NTOSKRNL.EXE,_wcsrev,yes,yes,yes,host,host,host,system
 NTOSKRNL.EXE,_wcsupr,yes,yes,yes,host,host,host,system
 NTOSKRNL.EXE,atoi,yes,yes,yes,host,system,system,system
 NTOSKRNL.EXE,atol,yes,yes,yes,host,system,system,system
-NTOSKRNL.EXE,CmRegisterCallback,,yes,yes,missing,missing,missing,missing
-NTOSKRNL.EXE,CmUnRegisterCallback,,yes,yes,missing,missing,missing,missing
+NTOSKRNL.EXE,CmRegisterCallback,,yes,yes,partial,partial,partial,partial
+NTOSKRNL.EXE,CmUnRegisterCallback,,yes,yes,partial,partial,partial,partial
 NTOSKRNL.EXE,DbgBreakPoint,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,DbgPrint,yes,yes,yes,host,host,host,host
 HAL.DLL,ExAcquireFastMutex,yes,yes,yes,host,system,system,system
@@ -220,7 +220,7 @@ NTOSKRNL.EXE,KeLeaveCriticalRegion,yes,yes,yes,host,system,system,system
 NTOSKRNL.EXE,KeQueryInterruptTime,yes,yes,yes,host,host,host,host
 HAL.DLL,KeQueryPerformanceCounter,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,KeQueryPriorityThread,yes,yes,yes,host,host,host,host
-NTOSKRNL.EXE,KeQueryRuntimeThread,,yes,yes,missing,missing,missing,missing
+NTOSKRNL.EXE,KeQueryRuntimeThread,,yes,yes,missing,missing,missing,partial
 NTOSKRNL.EXE,KeQuerySystemTime,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,KeQueryTimeIncrement,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,KeReadStateEvent,,yes,,system,system,system,system
@@ -261,11 +261,11 @@ NTOSKRNL.EXE,memset,yes,yes,yes,host,system,system,system
 NTOSKRNL.EXE,Mm64BitPhysicalAddress,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,MmAddVerifierThunks,,yes,yes,host,host,host,host
 NTOSKRNL.EXE,MmAdvanceMdl,,yes,yes,host,host,host,host
-NTOSKRNL.EXE,MmAllocateMappingAddress,,yes,,missing,missing,missing,missing
+NTOSKRNL.EXE,MmAllocateMappingAddress,,yes,,partial,partial,partial,partial
 NTOSKRNL.EXE,MmAllocatePagesForMdl,,yes,yes,host,host,host,host
 NTOSKRNL.EXE,MmBuildMdlForNonPagedPool,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,MmCreateMdl,yes,yes,,system,system,system,system
-NTOSKRNL.EXE,MmFreeMappingAddress,,yes,,missing,missing,missing,missing
+NTOSKRNL.EXE,MmFreeMappingAddress,,yes,,partial,partial,partial,partial
 NTOSKRNL.EXE,MmFreePagesFromMdl,,yes,yes,host,host,host,host
 NTOSKRNL.EXE,MmGetSystemRoutineAddress,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,MmIsDriverVerifying,,yes,yes,host,host,host,host
@@ -274,7 +274,7 @@ NTOSKRNL.EXE,MmLockPagableDataSection,yes,yes,yes,host,host,system,system
 NTOSKRNL.EXE,MmMapIoSpace,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,MmMapLockedPages,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,MmMapLockedPagesSpecifyCache,yes,yes,yes,host,host,host,host
-NTOSKRNL.EXE,MmMapLockedPagesWithReservedMapping,,yes,,missing,missing,missing,missing
+NTOSKRNL.EXE,MmMapLockedPagesWithReservedMapping,,yes,,partial,partial,partial,partial
 NTOSKRNL.EXE,MmPageEntireDriver,yes,yes,yes,host,host,system,system
 NTOSKRNL.EXE,MmProbeAndLockPages,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,MmProbeAndLockProcessPages,yes,yes,yes,host,host,host,host
@@ -286,7 +286,7 @@ NTOSKRNL.EXE,MmUnlockPagableImageSection,yes,yes,yes,host,system,system,system
 NTOSKRNL.EXE,MmUnlockPages,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,MmUnmapIoSpace,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,MmUnmapLockedPages,yes,yes,yes,host,host,host,host
-NTOSKRNL.EXE,MmUnmapReservedMapping,,yes,,missing,missing,missing,missing
+NTOSKRNL.EXE,MmUnmapReservedMapping,,yes,,partial,partial,partial,partial
 NTOSKRNL.EXE,NlsMbCodePageTag,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,NtClose,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,ObDereferenceSecurityDescriptor,,yes,yes,host,host,host,host
@@ -302,7 +302,7 @@ NTOSKRNL.EXE,PoCallDriver,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,PoRegisterDeviceForIdleDetection,yes,yes,yes,host,host,system,host
 NTOSKRNL.EXE,PoRegisterSystemState,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,PoRequestPowerIrp,yes,yes,yes,host,host,host,host
-NTOSKRNL.EXE,PoRequestShutdownEvent,,yes,yes,missing,missing,missing,missing
+NTOSKRNL.EXE,PoRequestShutdownEvent,,yes,yes,host,host,host,host
 NTOSKRNL.EXE,PoSetPowerState,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,PoSetSystemState,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,PoStartNextPowerIrp,yes,yes,yes,host,host,host,host
