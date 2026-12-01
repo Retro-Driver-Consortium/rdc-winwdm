@@ -95,11 +95,11 @@ def read_model(lines):
         if event == "connected":
             if frames is not None:
                 raise ValueError("new uvcsim connection before stream_stop")
-            totals = (0, 0)
         elif event == "stream_start":
             if frames is not None:
                 raise ValueError("overlapping uvcsim streams")
             frames, interval = {}, row["interval"]
+            start_frames, start_skipped = totals
         elif event == "frame":
             seq = row["seq"]
             if frames is None or (frames and seq != next(reversed(frames)) + 1):
@@ -107,9 +107,9 @@ def read_model(lines):
             frames[seq] = (row["bytes"], row["sha256"])
         elif event == "stream_stop":
             current = (row["frames"], row["skipped_frames"])
-            if frames is None or current[0] - totals[0] != len(frames) or current[1] < totals[1]:
+            if frames is None or current[0] - start_frames != len(frames) or current[1] < start_skipped:
                 raise ValueError("uvcsim stream_stop counters disagree with trace")
-            streams.append(Stream(interval, frames, current[1] - totals[1]))
+            streams.append(Stream(interval, frames, current[1] - start_skipped))
             frames, totals = None, current
     if frames is not None:
         raise ValueError("missing uvcsim stream_stop")
@@ -139,7 +139,11 @@ def compare(guest, model):
 
 
 def selftest():
+    from contextlib import redirect_stdout
+    from io import StringIO
+    from tempfile import TemporaryDirectory
     import unittest
+    from unittest.mock import patch
 
     class VerdictTest(unittest.TestCase):
         def setUp(self):
@@ -186,6 +190,29 @@ def selftest():
             self.records[-1]["skipped_frames"] = 2
             streams = read_model(json.dumps(row) for row in self.records + more)
             self.assertEqual([stream.skipped for stream in streams], [2, 1])
+
+        def test_replug_selects_second_stream(self):
+            self.records[-1]["skipped_frames"] = 2
+            numbers = [n + len(self.numbers) for n in self.numbers]
+            records = [
+                {"event": "connected"},
+                *self.records,
+                {"event": "connected"},
+                {"event": "stream_start", "interval": 500000},
+                *({"event": "frame", "seq": n, "bytes": 38400, "sha256": f"{n & 1023:064x}"}
+                  for n in numbers),
+                {"event": "stream_stop", "frames": 40, "skipped_frames": 2},
+            ]
+            with TemporaryDirectory() as directory:
+                guest = Path(directory) / "guest.log"
+                model = Path(directory) / "model.log"
+                guest.write_text("\n".join(self.guest(numbers)), encoding="ascii")
+                model.write_text("\n".join(map(json.dumps, records)), encoding="ascii")
+                args = ["camera_verdict.py", str(guest), str(model), "--stream", "2"]
+                with patch.object(sys, "argv", args), redirect_stdout(StringIO()) as output:
+                    result = main()
+                self.assertEqual(result, 0, output.getvalue())
+                self.assertIn("stream=2 frames=20 first_seq=1038 gaps=0 skipped=0", output.getvalue())
 
         def test_guest_criteria(self):
             with self.assertRaisesRegex(ValueError, "duration"):
