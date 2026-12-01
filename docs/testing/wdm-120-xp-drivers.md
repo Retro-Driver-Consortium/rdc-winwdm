@@ -592,31 +592,33 @@ and capture remain unread on all three systems. Task 1.5-R remains open.
 
 ## Task 1.5-R diagnostic follow-up
 
-In the Windows Me QEMU retry, SetupAPI applied the XP USBSTOR INF. The
-native UHCI and root hub both reported problem 0, while the XPSTOR
-devnode reported problem 2. The diagnostic VxD open returned Win32
-error 2 before recording a native PE load. The revised guest probe
-uses a dynamically linked VxD and records its initialization and
-the separate map request, including the unresolved library and
-symbol on a bind failure. XPSTOR device start and media I/O on Me
-remain unread.
+In the single Windows Me QEMU reading `rel1r-1.5r-me-usb-r8`, SetupAPI
+applied the XP USBSTOR INF. The native UHCI controller and root hub
+reported problem 0, and the XPSTOR devnode reported problem 2. Both
+diagnostic VxD opens returned Win32 error 2. XPSTOR PE loading, device
+start and media I/O remain unread.
 
-The Windows 2000 QEMU retry started and stopped both REL1 probes
-with each configured choice. Its exported probe values were
-01200120 with either choice, so the option-off level remains unread.
-The fixture installed XPSTOR as a demand-start service. HOSTCTL
-adoption checks Start and writes the image path and the two adoption
-values. The command to start XPSTOR returned 1058 with no USB
-devnode in the fixture. The follow-up uses a USB disk and records
-Start before adoption, after adoption, after device installation
-and after release. It clears the on-phase probe values before the
-off-phase starts to distinguish new values from stale evidence.
+In the single Windows 2000 QEMU reading `rel1r-1.5r-w2k-adopt-r9`, both
+REL1 probes started and stopped with each configured choice. The exports
+showed 01200120 with either choice, leaving the option-off level unread.
+The XPSTOR device reported problem 0 and the exports showed demand start.
+The release log records restoration of the original image paths. In the
+earlier single QEMU reading `rel1r-1.5r-w2k-adopt-r3`, the command to
+start XPSTOR returned error 1058 in the fixture without a USB devnode.
 
-The First Edition QEMU USB runs restarted during native PCI
-enumeration before the supplement Setup marker. The runner now
-retries a clean exit before actual Setup launch and still requires
-the separate Setup restart. The First Edition and Me desktop runs
-had incomplete exports. The follow-up records the stock wizard
-and compares Regedit exports across a normal reboot, as the 98-family
-setting is managed through the registry editor (design record 0042,
-section 4.7).
+In the single First Edition QEMU reading `rel1r-1.5r-98fe-usb-r10`, the
+runner saw restarts during native PCI enumeration, retried before
+supplement Setup, then recorded the Setup and bound-device restarts.
+The final report showed no started XP USB devnode.
+
+The following are diagnostic changes and plans, not guest readings.
+The revised Me probe dynamically links the diagnostic VxD and records
+its initialization separately from the map request, including the
+unresolved library and symbol on a bind failure. The Windows 2000
+fixture is intended to trace Start before and after adoption, device
+installation and release. Clearing the on-phase probe values before the
+off phase would distinguish fresh values from stale ones. The First
+Edition runner retries a clean exit before Setup and still requires the
+separate Setup restart. Follow-up to the incomplete First Edition and
+Me desktop exports calls for recording the stock wizard and comparing
+Regedit exports across a normal reboot (design record 0042, section 4.7).
