@@ -126,6 +126,7 @@ typedef struct WKS_DEVICE {
     const WKS_INIT_DATA *Init;
     BOOLEAN Sync;
     VOID (*Invoke)(struct WKS_DEVICE *, WKS_CONTEXT_ROUTINE, PVOID);
+    VOID (*BeforeInitialize)(struct WKS_DEVICE *);
     PVOID HwDeviceExtension;
     WKS_QUEUE Queue;
     WKS_LINK Held;                  /* every SRB the minidriver holds */

@@ -58,7 +58,7 @@ static struct {
     unsigned FailAdapter, FailCommon, FailList, FailLine, FailContiguous, MapHigh;
     ULONG Vector, Affinity;
     KINTERRUPT_MODE Mode;
-    BOOLEAN Shared, Dma32, Asserted;
+    BOOLEAN Shared, Dma32, Asserted, ProbeStart, ProbedBeforeInitialize;
     PUCHAR LastBounce;
     unsigned Interrupts;
     KIRQL Priorities[4];
@@ -91,6 +91,10 @@ BOOLEAN KeSynchronizeExecution(PKINTERRUPT object, PKSYNCHRONIZE_ROUTINE routine
     CHECK(hardware.Lines == 1 && object == &hardware.Interrupt && !object->Busy);
     KeRaiseIrql(object->Level, &old);
     object->Busy = TRUE;
+    if (hardware.ProbeStart && routine == extensionAction && !hardware.ProbedBeforeInitialize) {
+        hardware.ProbedBeforeInitialize = TRUE;
+        CHECK(!object->Routine(object, object->Context) && hardware.Asserted);
+    }
     value = routine(context);
     object->Busy = FALSE;
     KeLowerIrql(old);
@@ -455,6 +459,10 @@ static VOID WKS_STREAMAPI miniReceive(WKS_SRB *s)
     case WKS_SRB_INITIALIZE_DEVICE: {
         WKS_PORT_CONFIGURATION *c = s->CommandData.Pointer;
         mini.Uninited = 0;
+        if (hardware.ProbeStart) {
+            CHECK(KeGetCurrentIrql() <= DISPATCH_LEVEL && hardware.ProbedBeforeInitialize);
+            CHECK(KeSynchronizeExecution(c->InterruptObject, fire, c->InterruptObject));
+        }
         mini.HardwareConfig = *c;
         mini.NumRanges = c->NumberOfAccessRanges;
         if (c->NumberOfAccessRanges) { mini.Range0Start = c->AccessRanges[0].RangeStart; mini.Range0Length = c->AccessRanges[0].RangeLength; }
@@ -965,6 +973,33 @@ static void hardwareStream(void)
     removeDev(&x);
     CHECK(!hardware.Adapters && !hardware.Lines && !hardware.Common && !hardware.Lists);
     finish(&x, "stream hardware");
+}
+
+static BOOLEAN NTAPI notifyFromMiniSync(PVOID context)
+{
+    StreamClassCallAtNewPriority(NULL, context, WKS_PRIORITY_DISPATCH, irqDispatch, context);
+    return TRUE;
+}
+
+static void unsynchronizedHardware(void)
+{
+    DEV x;
+    begin(&x, 0, 0);
+    CHECK(addDev(&x) == STATUS_SUCCESS);
+    x.D->Driver->Init.HwInterrupt = miniInterrupt;
+    hardware.ProbeStart = hardware.Asserted = TRUE;
+    CHECK(startHardware(&x) == STATUS_SUCCESS);
+    CHECK(hardware.Interrupts == 1 && !hardware.Asserted);
+    CHECK(nlog == 3 && mlog[0].Irql <= DISPATCH_LEVEL);
+    K_Settle();
+    CHECK(hardware.Priorities[0] == DISPATCH_LEVEL && hardware.Priorities[1] == PASSIVE_LEVEL);
+    hardware.Priorities[0] = (KIRQL)0xff;
+    CHECK(KeSynchronizeExecution(&hardware.Interrupt, notifyFromMiniSync, x.D->Ext));
+    K_Settle();
+    CHECK(hardware.Priorities[0] == (KIRQL)0xff);
+    removeDev(&x);
+    CHECK(!hardware.Lines);
+    finish(&x, "unsynchronized stream interrupt");
 }
 
 static void hardwareErrors(void)
@@ -2721,7 +2756,8 @@ static void lateCreates(void)
 
 typedef struct { const char *Name; void (*Run)(void); } CASE;
 static const CASE cases[] = {
-    { "hardware", hardwareStream }, { "hardwareErrors", hardwareErrors },
+    { "hardware", hardwareStream }, { "unsynchronizedHardware", unsynchronizedHardware },
+    { "hardwareErrors", hardwareErrors },
     { "registration", registration }, { "addDevice", addDevice_ }, { "addDeviceNoThread", addDeviceNoThread },
     { "addDeviceThreadFails", addDeviceThreadFails }, { "startStop", startStop }, { "filterAndPins", filterAndPins },
     { "readsPending", readsPending }, { "completionThread", completionThread_ }, { "shares", shares }, { "sweeps", sweeps },

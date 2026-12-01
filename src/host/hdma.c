@@ -207,7 +207,7 @@ PDMA_ADAPTER WhGetDmaAdapter(PDEVICE_OBJECT device, PDEVICE_DESCRIPTION descript
         d.InterfaceType = pdo->Interface;
         d.BusNumber = pdo->Legacy ? 0 : pdo->Bus;
     } else if (d.InterfaceType == InterfaceTypeUndefined) d.InterfaceType = PCIBus;
-    if (d.Master && d.Dma64BitAddresses) d.Dma32BitAddresses = TRUE;
+    if (d.Master) d.Dma32BitAddresses = TRUE;
     if (!d.MaximumLength) d.MaximumLength = 0x10000;
     dma = WhAlloc(NonPagedPool, sizeof(*dma));
     if (!dma) return NULL;

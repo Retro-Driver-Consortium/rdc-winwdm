@@ -406,6 +406,15 @@ static BOOLEAN NTAPI setInterruptEnabled(PVOID context)
     return TRUE;
 }
 
+static VOID enableInitializeInterrupt(WKS_DEVICE *core)
+{
+    STRM_DEV *d = core->PlatContext;
+    STRM_IRQ_CALL call;
+    call.Dev = d;
+    call.Context = d;
+    KeSynchronizeExecution(d->Interrupt, setInterruptEnabled, &call);
+}
+
 /* ------------------------------------------------------------- the platform */
 
 static VOID pLock(PVOID c, PUCHAR old) { KIRQL k; KeAcquireSpinLock(&((STRM_DEV *)c)->Lock, &k); *old = k; }
@@ -792,7 +801,7 @@ VOID __cdecl StreamClassDeviceNotification(ULONG type, PVOID hwDeviceExtension, 
             irqAction(d, IRQ_DEVICE_READY, &d->Core.Cb, NULL, NULL, 0, NULL, NULL);
         return;
     }
-    WksDeviceNotify(&d->Core, type, srb);
+    if (KeGetCurrentIrql() <= DISPATCH_LEVEL) WksDeviceNotify(&d->Core, type, srb);
 }
 
 VOID __cdecl StreamClassStreamNotification(ULONG type, WKS_STREAM_OBJECT *object, ...)
@@ -816,7 +825,7 @@ VOID __cdecl StreamClassStreamNotification(ULONG type, WKS_STREAM_OBJECT *object
                       &s->Cb, s, NULL, 0, NULL, NULL);
         return;
     }
-    WksStreamNotify(s, type, srb);
+    if (KeGetCurrentIrql() <= DISPATCH_LEVEL) WksStreamNotify(s, type, srb);
 }
 
 VOID WKS_STREAMAPI StreamClassCompleteRequestAndMarkQueueReady(WKS_SRB *srb)
@@ -826,7 +835,7 @@ VOID WKS_STREAMAPI StreamClassCompleteRequestAndMarkQueueReady(WKS_SRB *srb)
     if (!r) { note("a completion of an SRB the class did not give, ignored\n"); return; }
     d = r->Device->PlatContext;
     if (inIrqCallback(d)) irqAction(d, IRQ_DONE_READY, NULL, NULL, srb, 0, NULL, NULL);
-    else WksCompleteAndReady(srb);
+    else if (KeGetCurrentIrql() <= DISPATCH_LEVEL) WksCompleteAndReady(srb);
 }
 
 VOID WKS_STREAMAPI StreamClassScheduleTimer(WKS_STREAM_OBJECT *object, PVOID hwDeviceExtension, ULONG microseconds,
@@ -836,7 +845,7 @@ VOID WKS_STREAMAPI StreamClassScheduleTimer(WKS_STREAM_OBJECT *object, PVOID hwD
     WKS_CB *cb = d ? WksCbFor(&d->Core, object) : NULL;
     if (!cb) { note("a timer for an object the class did not give, ignored\n"); return; }
     if (inIrqCallback(d)) irqAction(d, IRQ_TIMER, cb, NULL, NULL, microseconds, routine, context);
-    else WksScheduleTimer(cb, microseconds, routine, context);
+    else if (KeGetCurrentIrql() <= DISPATCH_LEVEL) WksScheduleTimer(cb, microseconds, routine, context);
 }
 
 VOID WKS_STREAMAPI StreamClassCallAtNewPriority(WKS_STREAM_OBJECT *object, PVOID hwDeviceExtension, ULONG priority,
@@ -846,7 +855,7 @@ VOID WKS_STREAMAPI StreamClassCallAtNewPriority(WKS_STREAM_OBJECT *object, PVOID
     WKS_CB *cb = d ? WksCbFor(&d->Core, object) : NULL;
     if (!cb) { note("a priority routine for an object the class did not give, ignored\n"); return; }
     if (inIrqCallback(d)) irqAction(d, IRQ_PRIORITY, cb, NULL, NULL, priority, routine, context);
-    else WksCallAtPriority(cb, priority, routine, context);
+    else if (KeGetCurrentIrql() <= DISPATCH_LEVEL) WksCallAtPriority(cb, priority, routine, context);
 }
 
 PVOID WKS_STREAMAPI StreamClassGetDmaBuffer(PVOID hwDeviceExtension)
@@ -1117,6 +1126,7 @@ static VOID releaseHardware(STRM_DEV *d)
         KIRQL old;
         KeAcquireSpinLock(&d->Lock, &old);
         d->Core.Invoke = NULL;
+        d->Core.BeforeInitialize = NULL;
         KeReleaseSpinLock(&d->Lock, old);
         KeAcquireSpinLock(&d->ExtensionLock, &old);
         d->Interrupt = NULL;
@@ -1239,7 +1249,6 @@ static NTSTATUS startDevice(STRM_DEV *d, PIRP irp)
     status = acquireDma(d, config, slave);
     if (!NT_SUCCESS(status)) goto failedHardware;
     if (interrupt && init->HwInterrupt) {
-        STRM_IRQ_CALL call;
         PKINTERRUPT object;
         KIRQL old, level = (KIRQL)config->BusInterruptLevel;
         status = IoConnectInterrupt(&object, streamInterrupt, d, NULL, config->BusInterruptVector,
@@ -1254,11 +1263,7 @@ static NTSTATUS startDevice(STRM_DEV *d, PIRP irp)
         if (d->Core.Sync) {
             d->EnableOnCallback = TRUE;
             d->Core.Invoke = synchronizedCallback;
-        } else {
-            call.Dev = d;
-            call.Context = d;
-            KeSynchronizeExecution(object, setInterruptEnabled, &call);
-        }
+        } else d->Core.BeforeInitialize = enableInitializeInterrupt;
     }
     WksResetDeviceQueue(&d->Core);
     status = deviceSrb(d, WKS_SRB_INITIALIZE_DEVICE, config, NULL, NULL);

@@ -4,4 +4,4 @@
 - [ ] 5.6-R Read task 5.6 in QEMU on Windows 95 and NT 3.1 through 4.0 with available guest bases. Open a stream on the edu test minidriver, transfer and verify data with DMA interrupts, and close and remove the device.
 
 <!-- note to question 325 -->
-    The maintainers superseded that decision (maintainers: "In release 1"). Roadmap question 574 supersedes the original release assignment. Option (b) and its guest readings belong to release 2 as tasks 5.6 and 5.6-R.
+    The maintainers moved question 325 to (b) in release 1 (maintainers: "In release 1"); question 574 then moved it to release 2. The work and readings are tasks 5.6 and 5.6-R.

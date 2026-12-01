@@ -285,6 +285,18 @@ int main(void)
         ops->PutScatterGatherList(narrow, seen.list, FALSE);
     }
     CHECK(!memcmp(va, "gathered inward!", 16) && liveContiguous == contiguousBefore);
+    /* A device can write only part of a bounced read. */
+    memcpy(va, "0123456789abcdef", 16);
+    memset(&seen, 0, sizeof(seen));
+    CHECK(ops->GetScatterGatherList(narrow, &device, high, va, 16, listControl, NULL, FALSE) == STATUS_SUCCESS);
+    CHECK(seen.list != NULL);
+    if (seen.list) {
+        PUCHAR page = pageOfFrame(seen.list->Elements[0].Address.LowPart >> 12);
+        CHECK(page != NULL);
+        if (page) memcpy(page, "test", 4);
+        ops->PutScatterGatherList(narrow, seen.list, FALSE);
+    }
+    CHECK(!memcmp(va, "test456789abcdef", 16) && liveContiguous == contiguousBefore);
     /* KeepObject: FreeAdapterChannel gives the registers back. */
     CHECK(ops->AllocateAdapterChannel(narrow, &device, 1, keepAll, NULL) == STATUS_SUCCESS);
     length = 16;
@@ -448,6 +460,7 @@ int main(void)
      * paths; slave DMA refused; an adapter not made here refused. */
     {
         typedef PVOID (*GET)(PDEVICE_DESCRIPTION, PULONG);
+        typedef PVOID (*GET_LEGACY)(PDMA_ADAPTER);
         typedef PHYSICAL_ADDRESS (*MAP)(PVOID, PMDL, PVOID, PVOID, PULONG, BOOLEAN);
         typedef BOOLEAN (*FLUSHB)(PVOID, PMDL, PVOID, PVOID, ULONG, BOOLEAN);
         typedef VOID (*FREEREG)(PVOID, PVOID, ULONG);
@@ -457,6 +470,7 @@ int main(void)
         typedef ULONG (*COUNTER)(PVOID);
         typedef NTSTATUS (*CHANNEL)(PVOID, PDEVICE_OBJECT, ULONG, PDRIVER_CONTROL, PVOID);
         GET get = (GET)dmaExport("HalGetAdapter");
+        GET_LEGACY legacy = (GET_LEGACY)dmaExport("WkDmaGetLegacyAdapter");
         MAP map = (MAP)dmaExport("IoMapTransfer");
         FLUSHB flush = (FLUSHB)dmaExport("IoFlushAdapterBuffers");
         FREEREG freeRegisters = (FREEREG)dmaExport("IoFreeMapRegisters");
@@ -488,6 +502,8 @@ int main(void)
         freeCommon(hal, 4096, logical, common, FALSE);
         CHECK(liveContiguous == contiguousBefore);
         CHECK(counter(hal) == 0);
+        CHECK(legacy && legacy(NULL) == NULL && legacy(narrow) == narrow);
+        if (legacy) CHECK(counter(legacy(narrow)) == 0);
 
         memset(&seen, 0, sizeof(seen));
         contiguousBefore = liveContiguous;

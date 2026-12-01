@@ -302,6 +302,7 @@ VOID WksDeviceInit(WKS_DEVICE *dev, const WKS_PLAT *plat, PVOID platContext, con
     dev->Init = init;
     dev->Sync = !init->TurnOffSynchronization;
     dev->Invoke = NULL;
+    dev->BeforeInitialize = NULL;
     dev->HwDeviceExtension = hwDeviceExtension;
     listInit(&dev->Queue.Waiting);
     dev->Queue.Ready = TRUE;
@@ -395,6 +396,8 @@ VOID WksSubmit(WKS_REQ *req)
     routine = routineOf(req);
     d->Plat->Ref(d->PlatContext);
     leave(&h);
+    if (req->Srb.Command == WKS_SRB_INITIALIZE_DEVICE && d->BeforeInitialize)
+        d->BeforeInitialize(d);
     routine(&req->Srb);
     enter(d, &h);
     if (!--req->Busy) afterBusy(&h, req);
