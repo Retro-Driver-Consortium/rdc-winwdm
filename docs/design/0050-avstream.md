@@ -6,6 +6,32 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 **Roadmap:** tasks 5.5 and 5.5-R, release 1.
 
+## NT 3.x IRP reinitialization
+
+On NT 3.1 through 3.51, hosted imports for `IoAllocateIrp` and
+`IoMakeAssociatedIrp` record the native allocator byte and shape in a
+bounded resident table. The initializer keeps the recorded byte only for
+a live allocation with an in-bounds request in the original zone class.
+The host logs an incompatible request once and leaves native initialization
+results. The free wrapper retires the entry and supplies the native free
+routine with the original zone information.
+
+A normal driver allocation is released by its owner. Associated packets can
+be released by the I/O manager after stack completion. The host wraps the
+last completion slot for submitted associated packets, preserving the
+caller's callback and invocation conditions. It retires the entry if
+completion proceeds to the I/O manager. A callback that stops completion
+keeps the entry until explicit free, resubmission, or final completion.
+Completion with no slots left retires before entering the kernel.
+
+The table uses a spin lock at or below DISPATCH_LEVEL. At capacity it logs
+once and returns native pool allocations without a record. It returns
+a zone allocation to the kernel and reports allocation failure, since an
+untracked zone packet could be misfreed after reinitialization. NT 4.0
+keeps its original import bindings. Host checks cover provenance, zone
+class, exhaustion, free and completion retirement, and the version gate.
+The NT 3.51 camera guest reading is owed for this revision.
+
 ## 1. Scope
 
 The maintainers put AVStream in release 1. The first target is the unmodified x86 Windows XP SP3 `usbvideo.sys`, running a UVC capture pin and delivering frames to a Win32 client. A second video capture minidriver is in scope if the tester can supply a suitable image and device. The [inventory](../testing/avstream-inventory.md) found a TV tuner component and several audio and transform drivers. It identified one AVStream video-frame capture driver. Use this project's own synthetic minidriver to exercise the class before depending on hardware and cover the second processing model even if a second video input is unavailable.

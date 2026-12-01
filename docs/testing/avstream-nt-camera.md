@@ -8,7 +8,8 @@ in `avs-55-nt40-8` and `avs-55-nt40-9`, and with the physical Logitech
 Brio 100 in `avs-brio-nt40-6`. On NT 3.51, both cameras delivered
 eight changing frames before pin close stopped, until the host kept the
 IRP list mark across a hosted driver's `IoInitializeIrp`; the simulated
-camera then passed every recorded check in `avs-nt351-fix-1`. See
+camera then passed every recorded check in `avs-nt351-fix-1` with the
+earlier shape-matching fix. A reading with allocation tracking is owed. See
 [design record 0050, sections 5 and 7](../design/0050-avstream.md).
 
 The simulated-camera runs below are historical WINUSB bridge readings.
@@ -559,15 +560,63 @@ packet to the list and gives any other to `ExFreePool`. Its
 gave `ExFreePool` a list entry that is not a pool block. NT 4.0's IRPs
 are pool blocks, so its `ExFreePool` takes them.
 
-On NT 3.1 to 3.51 the host now binds a hosted driver's `IoInitializeIrp`
-to its own routine in `src/kernel/irp.c`, which keeps that byte for a
-packet that already reads as an IRP of the given size and stack count.
-`src/qa/irp_test.c` models those kernels' IRP lists with a pool tracker
-that fails a free of anything that is not a live pool block.
+On NT 3.1 through 3.51, hosted allocations through `IoAllocateIrp` and
+`IoMakeAssociatedIrp` record the native byte, size and stack count in a
+resident 256-entry table protected by a spin lock. `IoInitializeIrp`
+restores the byte only for a live recorded pointer whose requested shape
+fits the original allocation and stays in the same zone class: one
+slot, or more than one. An incompatible shape leaves the native result
+and logs once. An exhausted table logs once, lets native pool
+allocations pass untracked and returns a zone packet to its native
+allocator before reporting allocation failure.
+
+The wrapped `IoFreeIrp` retires the record before native free and
+supplies the recorded zone information. The driver that allocated a
+regular IRP owns its release. If a lower driver completes it, the
+allocating driver's completion callback stops unwinding with
+`STATUS_MORE_PROCESSING_REQUIRED` and retains or frees the IRP.
+The native synchronous FSD and device-control builders return their
+own packets and are outside the table. [Driver allocation contract](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioallocateirp)
+
+All three NT 3.x reference kernels export `IoMakeAssociatedIrp`. Its
+packets can come from the same zones and can be freed inside native
+completion. The hosted submission wrappers take the last slot that
+native completion can reach. They chain its original callback using
+the original invocation conditions and retire before I/O manager
+disposal unless the callback stops completion. This also covers
+asynchronous completion by an unhosted lower driver. A hosted call
+that completes or resumes the associated IRP with no slots left
+retires it before entering the kernel.
+[Associated IRP contract](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/nf-ntddk-iomakeassociatedirp)
+
+The x86 `DDK/INC/NTDDK.H` references are NT 3.1 lines 6610 and
+7322-7419, NT 3.51 lines 10091 and 10891-10988, and NT 4.0 lines 11684
+and 12723-12828. They put Type at +0x00, Size at +0x02, StackCount at
++0x22 and Zoned (AllocationFlags on NT 4.0) at +0x27. The NT 3.50
+kernel uses the same offsets. The wrappers run at or below
+DISPATCH_LEVEL. WDK 7.1 `inc/ddk/wdm.h` lines 23577-23585 annotate
+the initializer. NT 4.0 retains its existing bindings.
+
+To check the associated allocator, read the PE exports with
+`objdump -p NTOSKRNL.EXE` and the body with
+`objdump -d --start-address=<VA> NTOSKRNL.EXE`.
+
+| Reference NTOSKRNL.EXE | IoMakeAssociatedIrp VA | SHA-256 |
+|---|---|---|
+| NT 3.1 | 0x80127B76 | `3a73765d37b3254ae711a9043cdcd03ba1d22a3ca6b12737775224dbc99a305f` |
+| NT 3.50 | 0x80113BE2 | `53fbab64fc65db823540bb6987ffeac0b869b09744739c94eb5cdd1ecf3eea58` |
+| NT 3.51 | 0x8011465A | `16a0f9e28f3e8fba93ff5383cb477667a0dc11b5726ca36805c5545836f20fe1` |
+
+xHCI98: handled by the UAS driver's private transfer-IRP pool in `src/uas/uas_mem.c`, which keeps `IoInitializeIrp` away from `IoAllocateIrp` packets.
+
+`src/qa/irp_test.c` models zone and pool frees with real stack-slot
+storage and checks pointer reuse after explicit and native completion
+frees, capacity handling and both sides of the NT version gate.
 
 `avs-nt351-fix-1` (NT 3.51) and `avs-nt351-fix-2` (NT 4.0) were single
-QEMU emulator readings with the tracing host built from the fix, the
-simulated UVC 1.0 camera and the same reader. Both exited 0 and passed
+QEMU emulator readings with the tracing host built from the earlier
+shape-matching fix, the simulated UVC 1.0 camera and the same reader.
+The NT 3.51 simulated camera needs a rerun with allocation tracking. Both exited 0 and passed
 every `result.json` check: camera batch passed, WINUSB client v4
 registered, USBVIDEO imports linked and DriverEntry passed, simulated
 camera bound and capture interface enabled, AVSTEST selected the enabled

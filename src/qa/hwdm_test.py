@@ -2,6 +2,8 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 import pathlib
+import re
+import sys
 import subprocess
 import tempfile
 
@@ -26,5 +28,20 @@ def selftest():
         subprocess.run([str(binary)], check=True, timeout=60)
 
 
+def irp_resolver_source():
+    root = pathlib.Path(__file__).resolve().parents[1]
+    wdm = (root / "host/hwdm.c").read_text(encoding="ascii")
+    resolver = (root / "host/hexport.c").read_text(encoding="ascii")
+    assert resolver.index("p = nt3IrpOverride(name)") < resolver.index('p = real("ntoskrnl.exe", name)')
+    print(re.search(r"^const WH_EXPORT WhNt3IrpOverride\[\] = \{.*?^\};",
+                    wdm, re.MULTILINE | re.DOTALL).group())
+    for name in ("lookup", "nt3IrpOverride"):
+        print(re.search(r"^static PVOID " + name + r"\(.*?^\}",
+                        resolver, re.MULTILINE | re.DOTALL).group())
+
+
 if __name__ == "__main__":
-    selftest()
+    if sys.argv[1:] == ["--irp-resolver-source"]:
+        irp_resolver_source()
+    else:
+        selftest()

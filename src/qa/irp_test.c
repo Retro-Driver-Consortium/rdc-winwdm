@@ -1,48 +1,378 @@
-/* Host test of kernel/irp.c: IoReuseIrp reinitializes an IRP through
- * IoInitializeIrp, keeps the allocator's flags and sets the status given.
- * The test supplies IoInitializeIrp, which the NT kernel and the VMM adapter
- * supply in the images, and records what IoReuseIrp hands it.
- * WkIoInitializeAllocatedIrp, the host's IoInitializeIrp on NT 3.1 to 3.51,
- * is read against a model of those kernels' IRP lists and a pool tracker
- * that fails a free of anything that is not a live pool block.
+/* Host tests of native IRP allocation and reuse. The allocator model keeps
+ * the two NT 3.x zone classes separate from native and private pool blocks.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include "ntddk.h"
 #include "wdm_irp.h"
+#include "../host/hirp.h"
 
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
-static int initCalls;
+typedef struct {
+    IRP Irp;
+    IO_STACK_LOCATION Stack[127];
+} PACKET;
+
+static USHORT packetSize(CCHAR count)
+{
+    return (USHORT)(sizeof(IRP) + (unsigned)count * sizeof(IO_STACK_LOCATION));
+}
+
+static int initCalls, held, fullLogs, shapeLogs;
 static PIRP initIrp;
 static USHORT initSize;
 static CCHAR initCount;
+static KIRQL irql;
 
-/* As the kernel's: the packet body is cleared, the allocator's flags with it,
- * and the size and stack count are the ones given. The status the reuse sets
- * is written after this returns. */
+VOID NTAPI KeAcquireSpinLock(PKSPIN_LOCK lock, PKIRQL old)
+{
+    (void)lock;
+    CHECK(!held && irql <= 2);
+    *old = irql;
+    irql = 2;
+    held = 1;
+}
+
+VOID NTAPI KeReleaseSpinLock(PKSPIN_LOCK lock, KIRQL old)
+{
+    (void)lock;
+    CHECK(held && irql == 2);
+    held = 0;
+    irql = old;
+}
+
+void WhLog(const char *format, ...)
+{
+    CHECK(!held);
+    if (strstr(format, "table full")) ++fullLogs;
+    else if (strstr(format, "zone class")) ++shapeLogs;
+    else CHECK(0);
+}
+
 VOID NTAPI IoInitializeIrp(PIRP irp, USHORT size, CCHAR count)
 {
+    CHECK(!held);
     ++initCalls;
     initIrp = irp;
     initSize = size;
     initCount = count;
-    memset(irp, 0, sizeof(*irp));
-    irp->Type = 6;
+    memset(irp, 0, size);
+    irp->Type = IO_TYPE_IRP;
     irp->Size = size;
     irp->StackCount = count;
     irp->CurrentLocation = (CCHAR)(count + 1);
+    irp->Tail.Overlay.CurrentStackLocation = (PIO_STACK_LOCATION)(irp + 1) + count;
     irp->IoStatus.Information = 99;
+}
+
+enum OWNER { AVAILABLE, ONE_ZONE, MANY_ZONE, NATIVE_POOL, PRIVATE_POOL };
+static PACKET packets[WH_NT3_IRP_LIMIT + 2];
+static enum OWNER owners[WH_NT3_IRP_LIMIT + 2];
+static enum OWNER nativeOwner = MANY_ZONE;
+static BOOLEAN nativeFails, quotaSeen;
+static int badFrees, zoneFrees, poolFrees;
+static PIRP masterSeen;
+
+static PIRP allocate(CCHAR count, enum OWNER owner)
+{
+    unsigned i;
+    for (i = 0; i < sizeof(owners) / sizeof(owners[0]); ++i) {
+        if (owners[i] == AVAILABLE) {
+            PIRP irp = &packets[i].Irp;
+            owners[i] = owner;
+            IoInitializeIrp(irp, packetSize(count), count);
+            irp->AllocationFlags = (owner == ONE_ZONE || owner == MANY_ZONE);
+            return irp;
+        }
+    }
+    return NULL;
+}
+
+PIRP NTAPI IoAllocateIrp(CCHAR count, BOOLEAN quota)
+{
+    CHECK(!held);
+    quotaSeen = quota;
+    if (nativeFails) return NULL;
+    return allocate(count, nativeOwner == MANY_ZONE && count == 1 ? ONE_ZONE : nativeOwner);
+}
+
+PIRP NTAPI IoMakeAssociatedIrp(PIRP master, CCHAR count)
+{
+    PIRP irp = IoAllocateIrp(count, FALSE);
+    masterSeen = master;
+    if (irp) irp->Flags = IRP_ASSOCIATED_IRP;
+    return irp;
+}
+
+static void release(PIRP irp, enum OWNER owner)
+{
+    unsigned i;
+    for (i = 0; i < sizeof(owners) / sizeof(owners[0]); ++i) {
+        if (irp == &packets[i].Irp && owner == owners[i]) {
+            owners[i] = AVAILABLE;
+            if (owner == ONE_ZONE || owner == MANY_ZONE) ++zoneFrees;
+            if (owner == NATIVE_POOL) ++poolFrees;
+            return;
+        }
+    }
+    ++badFrees;
+}
+
+VOID NTAPI IoFreeIrp(PIRP irp)
+{
+    CHECK(!held);
+    release(irp, irp->AllocationFlags ? (irp->StackCount == 1 ? ONE_ZONE : MANY_ZONE) : NATIVE_POOL);
+}
+
+NTSTATUS NTAPI IoCallDriver(PDEVICE_OBJECT device, PIRP irp)
+{
+    (void)device;
+    CHECK(!held && irp->CurrentLocation > 1);
+    --irp->CurrentLocation;
+    --irp->Tail.Overlay.CurrentStackLocation;
+    return STATUS_SUCCESS;
+}
+
+VOID NTAPI IoCompleteRequest(PIRP irp, CCHAR boost)
+{
+    PIO_STACK_LOCATION stack;
+    NTSTATUS status;
+    (void)boost;
+    CHECK(!held);
+    while (irp->CurrentLocation <= irp->StackCount) {
+        ++irp->CurrentLocation;
+        stack = irp->Tail.Overlay.CurrentStackLocation++;
+        if (stack->CompletionRoutine &&
+            ((stack->Control & (NT_SUCCESS(irp->IoStatus.Status) ? SL_INVOKE_ON_SUCCESS : SL_INVOKE_ON_ERROR)) ||
+             (irp->Cancel && (stack->Control & SL_INVOKE_ON_CANCEL)))) {
+            stack->Control = 0;
+            status = stack->CompletionRoutine(NULL, irp, stack->Context);
+            if (status == STATUS_MORE_PROCESSING_REQUIRED) return;
+        }
+    }
+    if (irp->Flags & IRP_ASSOCIATED_IRP) IoFreeIrp(irp);
+}
+
+static void allocatedIrps(void)
+{
+    PACKET embedded;
+    PIRP irp, reused;
+    irql = 2;
+
+    /* A shape match gives no information about either caller-owned buffer. */
+    IoInitializeIrp(&embedded.Irp, packetSize(2), 2);
+    embedded.Irp.AllocationFlags = 1;
+    embedded.Stack[1].Control = 0xff;
+    WkIoInitializeAllocatedIrp(&embedded.Irp, packetSize(2), 2);
+    CHECK(!embedded.Irp.AllocationFlags && !embedded.Stack[1].Control);
+    irp = allocate(2, PRIVATE_POOL);
+    irp->AllocationFlags = 1;
+    WkIoInitializeAllocatedIrp(irp, packetSize(2), 2);
+    CHECK(!irp->AllocationFlags);
+    release(irp, PRIVATE_POOL);
+
+    irp = WhNt3AllocateIrp(3, TRUE);
+    CHECK(irp && quotaSeen && irp->AllocationFlags);
+    if (!irp) return;
+    irp->Cancel = 1;
+    WkIoInitializeAllocatedIrp(irp, packetSize(3), 3);
+    CHECK(irp->AllocationFlags == 1 && !irp->Cancel);
+    WkIoInitializeAllocatedIrp(irp, packetSize(2), 2);
+    CHECK(irp->AllocationFlags == 1 && irp->Size == packetSize(2) && irp->StackCount == 2);
+    WhNt3FreeIrp(irp);
+    CHECK(zoneFrees == 1 && !badFrees);
+
+    /* Recycle the same backing address through a different allocator. */
+    reused = allocate(3, PRIVATE_POOL);
+    CHECK(reused == irp);
+    reused->AllocationFlags = 1;
+    WkIoInitializeAllocatedIrp(reused, packetSize(3), 3);
+    CHECK(!reused->AllocationFlags);
+    release(reused, PRIVATE_POOL);
+
+    irp = WhNt3AllocateIrp(3, FALSE);
+    CHECK(irp && !quotaSeen);
+    if (!irp) return;
+    WkIoInitializeAllocatedIrp(irp, packetSize(1), 1);
+    CHECK(!irp->AllocationFlags && irp->StackCount == 1 && shapeLogs == 1);
+    WkIoInitializeAllocatedIrp(irp, packetSize(1), 1);
+    CHECK(!irp->AllocationFlags && shapeLogs == 1);
+    WhNt3FreeIrp(irp);
+    CHECK(zoneFrees == 2 && !badFrees);
+
+    /* Native fallback leaves a live pool allocation straightforward to free. */
+    nativeOwner = NATIVE_POOL;
+    irp = WhNt3AllocateIrp(2, FALSE);
+    CHECK(irp && !irp->AllocationFlags);
+    if (!irp) return;
+    irp->AllocationFlags = 1;
+    WkIoInitializeAllocatedIrp(irp, packetSize(1), 1);
+    CHECK(!irp->AllocationFlags);
+    WhNt3FreeIrp(irp);
+    CHECK(poolFrees == 1 && !badFrees && irql == 2);
+    nativeOwner = MANY_ZONE;
+    irql = 0;
+}
+
+static int callbacks;
+static BOOLEAN stopCompletion, freeOnCompletion;
+
+static NTSTATUS NTAPI completed(PDEVICE_OBJECT device, PIRP irp, PVOID context)
+{
+    (void)device;
+    CHECK(!held && context == &callbacks);
+    ++callbacks;
+    if (freeOnCompletion) WhNt3FreeIrp(irp);
+    return stopCompletion ? STATUS_MORE_PROCESSING_REQUIRED : STATUS_SUCCESS;
+}
+
+static void registerCompletion(PIRP irp, UCHAR control)
+{
+    PIO_STACK_LOCATION top = (PIO_STACK_LOCATION)(irp + 1) + irp->StackCount - 1;
+    top->CompletionRoutine = completed;
+    top->Context = &callbacks;
+    top->Control = control;
+}
+
+static void checkRetired(PIRP irp)
+{
+    PIRP reused = allocate(2, PRIVATE_POOL);
+    CHECK(reused == irp);
+    reused->AllocationFlags = 1;
+    WkIoInitializeAllocatedIrp(reused, packetSize(2), 2);
+    CHECK(!reused->AllocationFlags);
+    release(reused, PRIVATE_POOL);
+}
+
+static void associatedIrps(void)
+{
+    PACKET master;
+    PIRP irp;
+    int before = zoneFrees;
+
+    irp = WhNt3MakeAssociatedIrp(&master.Irp, 2);
+    CHECK(irp && masterSeen == &master.Irp && irp->Flags == IRP_ASSOCIATED_IRP);
+    if (!irp) return;
+    registerCompletion(irp, SL_INVOKE_ON_ERROR);
+    WhNt3CallDriverFast(NULL, irp);
+    WhNt3CallDriver(NULL, irp);
+    IoCompleteRequest(irp, 0);  /* Native lower driver bypasses hosted imports. */
+    CHECK(!callbacks && zoneFrees == before + 1 && !badFrees);
+    checkRetired(irp);
+
+    irp = WhNt3MakeAssociatedIrp(&master.Irp, 2);
+    CHECK(irp != NULL);
+    if (!irp) return;
+    registerCompletion(irp, SL_INVOKE_ON_CANCEL);
+    irp->Cancel = TRUE;
+    stopCompletion = TRUE;
+    WhNt3CallDriver(NULL, irp);
+    IoCompleteRequest(irp, 0);
+    CHECK(callbacks == 1 && zoneFrees == before + 1);
+    WhNt3CompleteRequestFast(irp, 0);  /* Resume after the last slot stopped. */
+    CHECK(zoneFrees == before + 2 && !badFrees);
+    checkRetired(irp);
+
+    irp = WhNt3MakeAssociatedIrp(&master.Irp, 2);
+    CHECK(irp != NULL);
+    if (!irp) return;
+    registerCompletion(irp, SL_INVOKE_ON_SUCCESS);
+    freeOnCompletion = TRUE;
+    WhNt3CallDriver(NULL, irp);
+    IoCompleteRequest(irp, 0);
+    CHECK(callbacks == 2 && zoneFrees == before + 3 && !badFrees);
+    checkRetired(irp);
+
+    irp = WhNt3MakeAssociatedIrp(&master.Irp, 2);
+    CHECK(irp != NULL);
+    if (!irp) return;
+    WhNt3CompleteRequest(irp, 0);  /* No dispatch or completion callback. */
+    CHECK(zoneFrees == before + 4 && !badFrees);
+    checkRetired(irp);
+
+    irp = WhNt3MakeAssociatedIrp(&master.Irp, 2);
+    CHECK(irp != NULL);
+    if (!irp) return;
+    registerCompletion(irp, SL_INVOKE_ON_SUCCESS);
+    stopCompletion = freeOnCompletion = FALSE;
+    WhNt3CallDriver(NULL, irp);
+    IoCompleteRequest(irp, 0);
+    CHECK(callbacks == 3 && zoneFrees == before + 5 && !badFrees);
+    checkRetired(irp);
+
+    irp = WhNt3MakeAssociatedIrp(&master.Irp, 1);
+    CHECK(irp != NULL);
+    if (!irp) return;
+    registerCompletion(irp, SL_INVOKE_ON_SUCCESS);
+    stopCompletion = TRUE;
+    WhNt3CallDriver(NULL, irp);
+    IoCompleteRequest(irp, 0);
+    CHECK(callbacks == 4 && zoneFrees == before + 5);
+    WkIoInitializeAllocatedIrp(irp, packetSize(1), 1);
+    CHECK(irp->AllocationFlags == 1);
+    WhNt3FreeIrp(irp);
+    CHECK(zoneFrees == before + 6 && !badFrees);
+    checkRetired(irp);
+}
+
+static void tableFull(void)
+{
+    PIRP live[WH_NT3_IRP_LIMIT];
+    PIRP overflow;
+    unsigned i;
+    int before = zoneFrees;
+
+    nativeFails = TRUE;
+    CHECK(WhNt3AllocateIrp(2, FALSE) == NULL);
+    nativeFails = FALSE;
+    for (i = 0; i < WH_NT3_IRP_LIMIT; ++i) {
+        live[i] = WhNt3AllocateIrp(2, FALSE);
+        CHECK(live[i] != NULL);
+    }
+    CHECK(WhNt3AllocateIrp(2, FALSE) == NULL);
+    CHECK(zoneFrees == before + 1 && fullLogs == 1 && !badFrees);
+    nativeOwner = NATIVE_POOL;
+    overflow = WhNt3AllocateIrp(2, FALSE);
+    CHECK(overflow && fullLogs == 1);
+    if (overflow) {
+        overflow->AllocationFlags = 1;
+        WkIoInitializeAllocatedIrp(overflow, packetSize(2), 2);
+        CHECK(!overflow->AllocationFlags);
+        WhNt3FreeIrp(overflow);
+    }
+    for (i = 0; i < WH_NT3_IRP_LIMIT; ++i) if (live[i]) WhNt3FreeIrp(live[i]);
+    CHECK(zoneFrees == before + 1 + WH_NT3_IRP_LIMIT && !badFrees);
+}
+
+typedef struct { const char *Name; PVOID Address; } WH_EXPORT;
+static ULONG WhNtVersion;
+#include "irp_resolver.h"
+
+static void resolver(void)
+{
+    const WH_EXPORT *entry;
+    WhNtVersion = 0x0351;
+    CHECK(nt3IrpOverride("IoAllocateIrp") == (PVOID)WhNt3AllocateIrp);
+    CHECK(nt3IrpOverride("IoMakeAssociatedIrp") == (PVOID)WhNt3MakeAssociatedIrp);
+    CHECK(nt3IrpOverride("IoInitializeIrp") == (PVOID)WkIoInitializeAllocatedIrp);
+    CHECK(nt3IrpOverride("IoFreeIrp") == (PVOID)WhNt3FreeIrp);
+    CHECK(nt3IrpOverride("IoCallDriver") == (PVOID)WhNt3CallDriver);
+    CHECK(nt3IrpOverride("IofCallDriver") == (PVOID)WhNt3CallDriverFast);
+    CHECK(nt3IrpOverride("PoCallDriver") == (PVOID)WhNt3CallDriver);
+    CHECK(nt3IrpOverride("IoCompleteRequest") == (PVOID)WhNt3CompleteRequest);
+    CHECK(nt3IrpOverride("IofCompleteRequest") == (PVOID)WhNt3CompleteRequestFast);
+    WhNtVersion = 0x0400;
+    for (entry = WhNt3IrpOverride; entry->Name; ++entry) CHECK(!nt3IrpOverride(entry->Name));
 }
 
 static void fresh(PIRP irp, USHORT size, CCHAR count, UCHAR flags, NTSTATUS status)
 {
-    memset(irp, 0, sizeof(*irp));
+    memset(irp, 0, size);
     irp->Size = size;
     irp->StackCount = count;
     irp->CurrentLocation = (CCHAR)(count + 1);
@@ -53,197 +383,62 @@ static void fresh(PIRP irp, USHORT size, CCHAR count, UCHAR flags, NTSTATUS stat
     irp->Cancel = 1;
 }
 
-/* NT 3.1 to 3.51's packets: IoAllocateIrp takes one from the I/O
- * manager's list and sets the allocator's byte to 1, or takes one from pool
- * with the byte clear when the list is empty; IoFreeIrp puts a packet with
- * the byte set back on the list and gives any other to ExFreePool. */
-#define LISTED 4
-static IRP listed[LISTED];
-static BOOLEAN listedFree[LISTED];
-#define POOL 8
-static void *pool[POOL];
-static int badFrees, poolFrees;
-
-static void *exAllocatePool(size_t bytes)
-{
-    int i;
-    for (i = 0; i < POOL; ++i)
-        if (!pool[i]) return pool[i] = calloc(1, bytes);
-    return NULL;
-}
-
-/* The tracker: only the start of a live pool block may be freed. */
-static void exFreePool(void *block)
-{
-    int i;
-    for (i = 0; i < POOL; ++i)
-        if (pool[i] && pool[i] == block) {
-            free(pool[i]);
-            pool[i] = NULL;
-            ++poolFrees;
-            return;
-        }
-    ++badFrees;
-}
-
-static PIRP ioAllocateIrp3(CCHAR count)
-{
-    PIRP irp = NULL;
-    UCHAR fromList = 0;
-    int i;
-    for (i = 0; i < LISTED && !irp; ++i)
-        if (listedFree[i]) {
-            listedFree[i] = FALSE;
-            irp = &listed[i];
-            fromList = 1;
-        }
-    if (!irp && !(irp = exAllocatePool(sizeof(IRP)))) return NULL;
-    IoInitializeIrp(irp, sizeof(IRP), count);
-    irp->AllocationFlags = fromList;
-    return irp;
-}
-
-static void ioFreeIrp3(PIRP irp)
-{
-    if (irp->AllocationFlags) listedFree[irp - listed] = TRUE;
-    else exFreePool(irp);
-}
-
-static void resetModel(void)
-{
-    int i;
-    for (i = 0; i < LISTED; ++i) listedFree[i] = TRUE;
-    badFrees = poolFrees = 0;
-}
-
-static int listedCount(void)
-{
-    int i, n = 0;
-    for (i = 0; i < LISTED; ++i) n += listedFree[i];
-    return n;
-}
-
-static void allocatedIrps(void)
-{
-    PIRP irp, held[LISTED];
-    IRP ownIrp;
-    PIRP own = &ownIrp;
-    int i;
-
-    /* The fault: the kernel's IoInitializeIrp clears the byte of a listed
-     * packet and its IoFreeIrp gives the list entry to ExFreePool. */
-    resetModel();
-    irp = ioAllocateIrp3(3);
-    CHECK(irp == &listed[0] && irp->AllocationFlags == 1);
-    IoInitializeIrp(irp, sizeof(IRP), 3);
-    ioFreeIrp3(irp);
-    CHECK(badFrees == 1);
-    CHECK(listedCount() == LISTED - 1);
-
-    /* The host's keeps it, however often the driver reinitializes, and the
-     * packet goes back on the list. */
-    resetModel();
-    irp = ioAllocateIrp3(3);
-    irp->Cancel = 1;
-    irp->IoStatus.Status = STATUS_CANCELLED;
-    WkIoInitializeAllocatedIrp(irp, sizeof(IRP), 3);
-    CHECK(irp->AllocationFlags == 1);
-    CHECK(irp->Cancel == 0 && irp->IoStatus.Status == STATUS_SUCCESS);
-    CHECK(irp->Type == IO_TYPE_IRP && irp->Size == sizeof(IRP) && irp->StackCount == 3);
-    WkIoInitializeAllocatedIrp(irp, sizeof(IRP), 3);
-    CHECK(irp->AllocationFlags == 1);
-    ioFreeIrp3(irp);
-    CHECK(badFrees == 0 && poolFrees == 0);
-    CHECK(listedCount() == LISTED);
-
-    /* With the list empty the packet is pool; its clear byte stays clear and
-     * ExFreePool is given the block it allocated. */
-    resetModel();
-    for (i = 0; i < LISTED; ++i) held[i] = ioAllocateIrp3(1);
-    irp = ioAllocateIrp3(1);
-    CHECK(irp && irp->AllocationFlags == 0);
-    if (irp) {
-        WkIoInitializeAllocatedIrp(irp, sizeof(IRP), 1);
-        CHECK(irp->AllocationFlags == 0);
-        ioFreeIrp3(irp);
-    }
-    for (i = 0; i < LISTED; ++i) {
-        WkIoInitializeAllocatedIrp(held[i], sizeof(IRP), 1);
-        ioFreeIrp3(held[i]);
-    }
-    CHECK(badFrees == 0 && poolFrees == 1);
-    CHECK(listedCount() == LISTED);
-
-    /* Memory of the driver's own that does not read as such a packet is
-     * initialized as the kernel does, its byte cleared. */
-    memset(own, 0xA5, sizeof(*own));
-    WkIoInitializeAllocatedIrp(own, sizeof(IRP), 2);
-    CHECK(own->AllocationFlags == 0);
-    CHECK(own->Type == IO_TYPE_IRP && own->StackCount == 2);
-    /* An IRP of another stack count or size is not taken as this one. */
-    own->AllocationFlags = 1;
-    WkIoInitializeAllocatedIrp(own, sizeof(IRP), 4);
-    CHECK(own->AllocationFlags == 0);
-    own->AllocationFlags = 1;
-    own->Size = sizeof(IRP) - 1;
-    WkIoInitializeAllocatedIrp(own, sizeof(IRP), 4);
-    CHECK(own->AllocationFlags == 0);
-}
-
 int main(void)
 {
-    IRP irp;
+    PACKET packet;
+    PIRP irp = &packet.Irp;
 
     allocatedIrps();
+    associatedIrps();
+    tableFull();
+    resolver();
 
     /* A packet with flags, a size and a stack count of its own. */
-    fresh(&irp, 0x1234, 7, 0xAA, (NTSTATUS)0x7FFFFFFF);
+    fresh(irp, packetSize(7), 7, 0xAA, (NTSTATUS)0x7FFFFFFF);
     initCalls = 0;
     initIrp = NULL;
-    WkIoReuseIrp(&irp, (NTSTATUS)0xC0000001L);
+    WkIoReuseIrp(irp, (NTSTATUS)0xC0000001L);
     CHECK(initCalls == 1);
-    CHECK(initIrp == &irp);
-    CHECK(initSize == 0x1234);
+    CHECK(initIrp == irp);
+    CHECK(initSize == packetSize(7));
     CHECK(initCount == 7);
-    CHECK(irp.Size == 0x1234);
-    CHECK(irp.StackCount == 7);
-    CHECK(irp.AllocationFlags == 0xAA);
-    CHECK(irp.IoStatus.Status == (NTSTATUS)0xC0000001L);
-    CHECK(irp.IoStatus.Information == 99);
-    CHECK(irp.PendingReturned == 0);
-    CHECK(irp.Cancel == 0);
+    CHECK(irp->Size == packetSize(7));
+    CHECK(irp->StackCount == 7);
+    CHECK(irp->AllocationFlags == 0xAA);
+    CHECK(irp->IoStatus.Status == (NTSTATUS)0xC0000001L);
+    CHECK(irp->IoStatus.Information == 99);
+    CHECK(irp->PendingReturned == 0);
+    CHECK(irp->Cancel == 0);
 
     /* Flags of zero are kept as zero, and a success status stays as given. */
-    fresh(&irp, 0x00FF, 1, 0x00, (NTSTATUS)0xC0000001L);
-    WkIoReuseIrp(&irp, STATUS_SUCCESS);
-    CHECK(initSize == 0x00FF && initCount == 1);
-    CHECK(irp.AllocationFlags == 0x00);
-    CHECK(irp.IoStatus.Status == STATUS_SUCCESS);
-    CHECK(irp.IoStatus.Information == 99);
+    fresh(irp, packetSize(1), 1, 0x00, (NTSTATUS)0xC0000001L);
+    WkIoReuseIrp(irp, STATUS_SUCCESS);
+    CHECK(initSize == packetSize(1) && initCount == 1);
+    CHECK(irp->AllocationFlags == 0x00);
+    CHECK(irp->IoStatus.Status == STATUS_SUCCESS);
+    CHECK(irp->IoStatus.Information == 99);
 
     /* Every allocator flag bit and the largest stack count. */
-    fresh(&irp, 0xFFFF, 127, 0xFF, STATUS_SUCCESS);
-    WkIoReuseIrp(&irp, STATUS_CANCELLED);
-    CHECK(initSize == 0xFFFF && initCount == 127);
-    CHECK(irp.AllocationFlags == 0xFF);
-    CHECK(irp.IoStatus.Status == STATUS_CANCELLED);
+    fresh(irp, packetSize(127), 127, 0xFF, STATUS_SUCCESS);
+    WkIoReuseIrp(irp, STATUS_CANCELLED);
+    CHECK(initSize == packetSize(127) && initCount == 127);
+    CHECK(irp->AllocationFlags == 0xFF);
+    CHECK(irp->IoStatus.Status == STATUS_CANCELLED);
 
     /* A second reuse takes the packet as the first left it. */
-    fresh(&irp, 0x0100, 3, 0x5A, (NTSTATUS)0x40000000L);
-    WkIoReuseIrp(&irp, STATUS_SUCCESS);
-    CHECK(irp.AllocationFlags == 0x5A);
-    WkIoReuseIrp(&irp, (NTSTATUS)0x80000005L);
+    fresh(irp, packetSize(3), 3, 0x5A, (NTSTATUS)0x40000000L);
+    WkIoReuseIrp(irp, STATUS_SUCCESS);
+    CHECK(irp->AllocationFlags == 0x5A);
+    WkIoReuseIrp(irp, (NTSTATUS)0x80000005L);
     CHECK(initCalls == 5);
-    CHECK(initSize == 0x0100 && initCount == 3);
-    CHECK(irp.AllocationFlags == 0x5A);
-    CHECK(irp.IoStatus.Status == (NTSTATUS)0x80000005L);
+    CHECK(initSize == packetSize(3) && initCount == 3);
+    CHECK(irp->AllocationFlags == 0x5A);
+    CHECK(irp->IoStatus.Status == (NTSTATUS)0x80000005L);
 
     if (failures) {
         printf("FAIL: %d of %d IRP reuse and initialization checks\n", failures, checks);
         return 1;
     }
-    printf("PASS: %d IRP reuse and initialization checks: the packet is reinitialized with its own size and "
-           "stack count, the allocator's flags are kept and the status given is set; on NT 3.1 to 3.51 a listed "
-           "packet a driver reinitializes goes back to the list and the pool tracker sees no bad free.\n", checks);
+    printf("PASS: %d IRP reuse, provenance, retirement and resolver checks\n", checks);
     return 0;
 }

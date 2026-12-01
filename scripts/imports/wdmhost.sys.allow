@@ -54,6 +54,7 @@ ntoskrnl.exe!IoGetCurrentProcess
 ntoskrnl.exe!IoGetDeviceObjectPointer
 ntoskrnl.exe!IoGetRelatedDeviceObject
 ntoskrnl.exe!IoInitializeIrp
+ntoskrnl.exe!IoMakeAssociatedIrp
 ntoskrnl.exe!IoRegisterShutdownNotification
 ntoskrnl.exe!IoReleaseCancelSpinLock
 ntoskrnl.exe!IoReportResourceUsage

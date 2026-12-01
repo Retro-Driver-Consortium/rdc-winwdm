@@ -58,6 +58,11 @@ static PVOID real(const char *module, const char *name)
     return m ? WhModuleExport(m, name, 0, FALSE) : NULL;
 }
 
+static PVOID nt3IrpOverride(const char *name)
+{
+    return WhNtVersion < 0x0400 ? lookup(WhNt3IrpOverride, name) : NULL;
+}
+
 PVOID WhResolveImport(const char *module, const char *name)
 {
     PVOID p;
@@ -74,7 +79,7 @@ PVOID WhResolveImport(const char *module, const char *name)
         if ((p = lookup((const WH_EXPORT *)WkSdExports, name))) return p;
         if (WhNtVersion < 0x0400 && (p = lookup(exactInterlocked, name))) return p;
         if (WhNtVersion < 0x0400 && listed(WhNt3Formats, name)) return lookup((const WH_EXPORT *)WkRtlExports, name);
-        if (WhNtVersion < 0x0400 && (p = lookup(WhNt3IrpOverride, name))) return p;
+        if ((p = nt3IrpOverride(name))) return p;
         if (WhNtVersion < 0x0350 && (p = lookup(WhNt31Override, name))) return p;
         /* PsCreateSystemThread is an exception to the kernel's routine
          * first: on NT 3.1 to 4.0 the host answers it to clear

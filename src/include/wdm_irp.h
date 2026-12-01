@@ -10,7 +10,6 @@
 extern "C" {
 #endif
 VOID NTAPI IoReuseIrp(PIRP irp, NTSTATUS status);
-VOID NTAPI WkIoInitializeAllocatedIrp(PIRP irp, USHORT size, CCHAR count);
 #ifdef __cplusplus
 }
 #endif

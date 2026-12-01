@@ -7,6 +7,7 @@
  */
 #include "host.h"
 #include "hpure.h"
+#include "hirp.h"
 #include "hruntime.h"
 #include "../kernel/wdmshutdown.h"
 #include "../kernel/wdmsvc.h"
@@ -67,13 +68,17 @@ VOID NTAPI WkIoReleaseRemoveLockEx(PVOID lock, PVOID tag, ULONG size);
 VOID NTAPI WkIoReleaseRemoveLockAndWaitEx(PVOID lock, PVOID tag, ULONG size);
 /* kernel/irp.c, under the name a driver imports; no NT release exports it. */
 VOID NTAPI WkIoReuseIrp(PIRP irp, NTSTATUS status);
-VOID NTAPI WkIoInitializeAllocatedIrp(PIRP irp, USHORT size, CCHAR count);
-
-/* On NT 3.1 to 3.51 a hosted driver's IoInitializeIrp is the host's, which
- * keeps the byte those kernels' IoFreeIrp reads to give a packet back to
- * their IRP lists (kernel/irp.c; hexport.c binds it before the kernel's). */
+/* These bindings cover allocation ownership through the final free. */
 const WH_EXPORT WhNt3IrpOverride[] = {
+    { "IoAllocateIrp", (PVOID)WhNt3AllocateIrp },
+    { "IoMakeAssociatedIrp", (PVOID)WhNt3MakeAssociatedIrp },
     { "IoInitializeIrp", (PVOID)WkIoInitializeAllocatedIrp },
+    { "IoFreeIrp", (PVOID)WhNt3FreeIrp },
+    { "IoCallDriver", (PVOID)WhNt3CallDriver },
+    { "IofCallDriver", (PVOID)WhNt3CallDriverFast },
+    { "PoCallDriver", (PVOID)WhNt3CallDriver },
+    { "IoCompleteRequest", (PVOID)WhNt3CompleteRequest },
+    { "IofCompleteRequest", (PVOID)WhNt3CompleteRequestFast },
     { NULL, NULL }
 };
 
