@@ -80,26 +80,35 @@ static VOID enter(WKS_DEVICE *d, HOLD *h)
     h->Took = TRUE;
 }
 
-static VOID callSrb(WKS_DEVICE *d, WKS_SRB_ROUTINE routine, WKS_SRB *srb)
-{
-    PVOID was = d->CallOwner;
-    BOOLEAN in = d->InCall;
-    d->InCall = TRUE;
-    d->CallOwner = d->Plat->Owner();
-    routine(srb);
-    d->InCall = in;
-    d->CallOwner = was;
-}
-
 static VOID callContext(WKS_DEVICE *d, WKS_CONTEXT_ROUTINE routine, PVOID context)
 {
     PVOID was = d->CallOwner;
     BOOLEAN in = d->InCall;
     d->InCall = TRUE;
     d->CallOwner = d->Plat->Owner();
-    routine(context);
+    if (d->Invoke) d->Invoke(d, routine, context);
+    else routine(context);
     d->InCall = in;
     d->CallOwner = was;
+}
+
+typedef struct WKS_SRB_CALL {
+    WKS_SRB_ROUTINE Routine;
+    WKS_SRB *Srb;
+} WKS_SRB_CALL;
+
+static VOID WKS_STREAMAPI invokeSrb(PVOID context)
+{
+    WKS_SRB_CALL *call = context;
+    call->Routine(call->Srb);
+}
+
+static VOID callSrb(WKS_DEVICE *d, WKS_SRB_ROUTINE routine, WKS_SRB *srb)
+{
+    WKS_SRB_CALL call;
+    call.Routine = routine;
+    call.Srb = srb;
+    callContext(d, invokeSrb, &call);
 }
 
 static VOID afterBusy(HOLD *h, WKS_REQ *r);
@@ -254,6 +263,20 @@ static VOID leave(HOLD *h)
     d->Plat->Unref(d->PlatContext);
 }
 
+/* The interrupt DPC applies notifications under the queue lock, but only
+ * unwinds completions and resumes delivery once the batch has been read. */
+VOID WksRunSerialized(WKS_DEVICE *d, WKS_CONTEXT_ROUTINE routine, PVOID context)
+{
+    HOLD h;
+    enter(d, &h);
+    d->InCall = TRUE;
+    d->CallOwner = d->Plat->Owner();
+    routine(context);
+    d->InCall = FALSE;
+    d->CallOwner = NULL;
+    leave(&h);
+}
+
 /* ------------------------------------------------------------- set-up */
 
 static VOID cbInit(WKS_CB *cb, WKS_DEVICE *d)
@@ -278,6 +301,8 @@ VOID WksDeviceInit(WKS_DEVICE *dev, const WKS_PLAT *plat, PVOID platContext, con
     dev->PlatContext = platContext;
     dev->Init = init;
     dev->Sync = !init->TurnOffSynchronization;
+    dev->Invoke = NULL;
+    dev->BeforeInitialize = NULL;
     dev->HwDeviceExtension = hwDeviceExtension;
     listInit(&dev->Queue.Waiting);
     dev->Queue.Ready = TRUE;
@@ -371,6 +396,8 @@ VOID WksSubmit(WKS_REQ *req)
     routine = routineOf(req);
     d->Plat->Ref(d->PlatContext);
     leave(&h);
+    if (req->Srb.Command == WKS_SRB_INITIALIZE_DEVICE && d->BeforeInitialize)
+        d->BeforeInitialize(d);
     routine(&req->Srb);
     enter(d, &h);
     if (!--req->Busy) afterBusy(&h, req);

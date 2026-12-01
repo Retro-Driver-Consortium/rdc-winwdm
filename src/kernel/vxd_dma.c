@@ -386,6 +386,7 @@ static NTSTATUS NTAPI getScatterGatherList(PDMA_ADAPTER adapter, PDEVICE_OBJECT 
     PUCHAR at;
     BOOLEAN above;
     KIRQL previous;
+    (void)writeToDevice;
     if (!execution)
         return STATUS_INVALID_PARAMETER;
     if (!usableMdl(mdl))
@@ -414,7 +415,9 @@ static NTSTATUS NTAPI getScatterGatherList(PDMA_ADAPTER adapter, PDEVICE_OBJECT 
         run = left;
         address = runAt(a, mdl, at, &run, &above);
         if (above) {
-            address = bounce(a, tail->Slots, tail->Count, &tail->Used, mdl, at, run, writeToDevice);
+            /* A device can write just part of a mapped read buffer. Preserve
+             * the other bytes when PutScatterGatherList copies the run back. */
+            address = bounce(a, tail->Slots, tail->Count, &tail->Used, mdl, at, run, TRUE);
             if (address == 0xffffffffUL) {
                 for (i = 0; i < tail->Count; ++i)
                     if (tail->Slots[i].Page) WkContiguousFree(tail->Slots[i].Page);
@@ -582,6 +585,12 @@ static ULONG NTAPI halReadDmaCounter(PVOID adapter)
     return ours(adapter) ? readDmaCounter(adapter) : 0;
 }
 
+/* The VMM exports both DMA interfaces over the same adapter. */
+static PVOID NTAPI dmaGetLegacyAdapter(PDMA_ADAPTER adapter)
+{
+    return adapter;
+}
+
 const WK_EXPORT WkDmaExports[] = {
     { "HalGetAdapter", (PVOID)halGetAdapter },
     { "IoMapTransfer", (PVOID)ioMapTransfer },
@@ -593,5 +602,6 @@ const WK_EXPORT WkDmaExports[] = {
     { "HalReadDmaCounter", (PVOID)halReadDmaCounter },
     { "IoAllocateAdapterChannel", (PVOID)ioAllocateAdapterChannel },
     { "IoGetDmaAdapter", (PVOID)WvIoGetDmaAdapter },
+    { "WkDmaGetLegacyAdapter", (PVOID)dmaGetLegacyAdapter },
     { NULL, NULL }
 };

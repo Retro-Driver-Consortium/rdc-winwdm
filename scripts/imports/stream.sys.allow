@@ -19,12 +19,15 @@ ntoskrnl.exe!IoAllocateDriverObjectExtension
 ntoskrnl.exe!IoAllocateMdl
 ntoskrnl.exe!IoAllocateWorkItem
 ntoskrnl.exe!IoAttachDeviceToDeviceStack
+ntoskrnl.exe!IoConnectInterrupt
 ntoskrnl.exe!IoCreateDevice
 ntoskrnl.exe!IoDeleteDevice
 ntoskrnl.exe!IoDetachDevice
+ntoskrnl.exe!IoDisconnectInterrupt
 ntoskrnl.exe!IoFileObjectType
 ntoskrnl.exe!IoFreeMdl
 ntoskrnl.exe!IoFreeWorkItem
+ntoskrnl.exe!IoGetDmaAdapter
 ntoskrnl.exe!IoGetDriverObjectExtension
 ntoskrnl.exe!IoQueueWorkItem
 ntoskrnl.exe!IoRegisterDeviceInterface
@@ -43,7 +46,11 @@ ntoskrnl.exe!KeReadStateTimer
 ntoskrnl.exe!KeRemoveQueueDpc
 ntoskrnl.exe!KeSetEvent
 ntoskrnl.exe!KeSetTimer
+ntoskrnl.exe!KeSynchronizeExecution
 ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!MmAllocateContiguousMemory
+ntoskrnl.exe!MmFreeContiguousMemory
+ntoskrnl.exe!MmGetPhysicalAddress
 ntoskrnl.exe!MmMapLockedPages
 ntoskrnl.exe!MmProbeAndLockPages
 ntoskrnl.exe!MmUnlockPages
@@ -58,5 +65,6 @@ ntoskrnl.exe!PsTerminateSystemThread
 ntoskrnl.exe!RtlEqualUnicodeString
 ntoskrnl.exe!RtlFreeUnicodeString
 ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!WkDmaGetLegacyAdapter
 ntoskrnl.exe!ZwClose
 ntoskrnl.exe!_allmul

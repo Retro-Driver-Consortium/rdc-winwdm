@@ -42,6 +42,184 @@
 static unsigned checks, failures;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
+/* A scripted line and bus adapter. The line shares the caller's simulated
+ * CPU, but its lock and IRQL checks also catch illegal recursion into it. */
+struct _KINTERRUPT {
+    PKSERVICE_ROUTINE Routine;
+    PVOID Context;
+    KIRQL Level;
+    BOOLEAN Busy;
+};
+
+static struct {
+    struct _KINTERRUPT Interrupt;
+    PDMA_ADAPTER Adapter;
+    unsigned Adapters, Common, Lists, Lines, Contiguous;
+    unsigned FailAdapter, FailCommon, FailList, FailLine, FailContiguous, MapHigh;
+    ULONG Vector, Affinity;
+    KINTERRUPT_MODE Mode;
+    BOOLEAN Shared, Dma32, Asserted, ProbeStart, ProbedBeforeInitialize;
+    PUCHAR LastBounce;
+    unsigned Interrupts;
+    KIRQL Priorities[4];
+} hardware;
+
+NTSTATUS IoConnectInterrupt(PKINTERRUPT *out, PKSERVICE_ROUTINE routine, PVOID context,
+    PKSPIN_LOCK lock, ULONG vector, KIRQL level, KIRQL synchronize,
+    KINTERRUPT_MODE mode, BOOLEAN shared, ULONG affinity, BOOLEAN floating)
+{
+    K_RequireIrql("IoConnectInterrupt", PASSIVE_LEVEL);
+    CHECK(!hardware.Lines && !lock && level == synchronize && !floating);
+    if (hardware.FailLine) return STATUS_INSUFFICIENT_RESOURCES;
+    hardware.Interrupt.Routine = routine;
+    hardware.Interrupt.Context = context;
+    hardware.Interrupt.Level = level;
+    hardware.Vector = vector;
+    hardware.Affinity = affinity;
+    hardware.Shared = shared;
+    hardware.Mode = mode;
+    ++hardware.Lines;
+    *out = &hardware.Interrupt;
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN KeSynchronizeExecution(PKINTERRUPT object, PKSYNCHRONIZE_ROUTINE routine, PVOID context)
+{
+    KIRQL old;
+    BOOLEAN value;
+    K_RequireIrql("KeSynchronizeExecution", DISPATCH_LEVEL);
+    CHECK(hardware.Lines == 1 && object == &hardware.Interrupt && !object->Busy);
+    KeRaiseIrql(object->Level, &old);
+    object->Busy = TRUE;
+    if (hardware.ProbeStart && routine == extensionAction && !hardware.ProbedBeforeInitialize) {
+        hardware.ProbedBeforeInitialize = TRUE;
+        CHECK(!object->Routine(object, object->Context) && hardware.Asserted);
+    }
+    value = routine(context);
+    object->Busy = FALSE;
+    KeLowerIrql(old);
+    return value;
+}
+
+VOID IoDisconnectInterrupt(PKINTERRUPT object)
+{
+    K_RequireIrql("IoDisconnectInterrupt", PASSIVE_LEVEL);
+    CHECK(hardware.Lines == 1 && object == &hardware.Interrupt && !object->Busy);
+    --hardware.Lines;
+}
+
+static BOOLEAN fire(PVOID context)
+{
+    PKINTERRUPT irq = context;
+    return irq->Routine(irq, irq->Context);
+}
+
+PVOID MmAllocateContiguousMemory(SIZE_T size, PHYSICAL_ADDRESS highest)
+{
+    K_RequireIrql("MmAllocateContiguousMemory", APC_LEVEL);
+    CHECK(highest.QuadPart == 0x00ffffff || highest.QuadPart == 0xffffffff);
+    if (hardware.FailContiguous) return NULL;
+    ++hardware.Contiguous;
+    hardware.LastBounce = calloc(1, size);
+    return hardware.LastBounce;
+}
+
+VOID MmFreeContiguousMemory(PVOID address)
+{
+    K_RequireIrql("MmFreeContiguousMemory", APC_LEVEL);
+    CHECK(hardware.Contiguous > 0);
+    --hardware.Contiguous;
+    if (hardware.LastBounce == address) hardware.LastBounce = NULL;
+    free(address);
+}
+
+PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID address)
+{
+    PHYSICAL_ADDRESS physical;
+    physical.QuadPart = 0x20000 + (address == hardware.LastBounce ? 0 : ((ULONG_PTR)address & (PAGE_SIZE - 1)));
+    return physical;
+}
+
+static PVOID fakeCommon(PDMA_ADAPTER adapter, ULONG size, PPHYSICAL_ADDRESS logical, BOOLEAN cache)
+{
+    K_RequireIrql("AllocateCommonBuffer", PASSIVE_LEVEL);
+    CHECK(adapter == hardware.Adapter && cache);
+    if (hardware.FailCommon) return NULL;
+    ++hardware.Common;
+    logical->QuadPart = 0x40000;
+    return malloc(size);
+}
+
+static VOID freeCommon(PDMA_ADAPTER adapter, ULONG size, PHYSICAL_ADDRESS logical, PVOID buffer, BOOLEAN cache)
+{
+    K_RequireIrql("FreeCommonBuffer", PASSIVE_LEVEL);
+    CHECK(adapter == hardware.Adapter && hardware.Common == 1 && size && logical.QuadPart == 0x40000 && cache);
+    --hardware.Common;
+    free(buffer);
+}
+
+static NTSTATUS fakeList(PDMA_ADAPTER adapter, PDEVICE_OBJECT device, PMDL mdl, PVOID va,
+    ULONG size, PDRIVER_LIST_CONTROL callback, PVOID context, BOOLEAN write)
+{
+    PSCATTER_GATHER_LIST list;
+    ULONG first = PAGE_SIZE - mdl->ByteOffset;
+    KIRQL old;
+    (void)write;
+    CHECK(adapter == hardware.Adapter && va == MmGetMdlVirtualAddress(mdl) &&
+          size == mdl->ByteCount && (mdl->MdlFlags & MDL_PAGES_LOCKED));
+    if (hardware.FailList && --hardware.FailList == 0) return STATUS_INSUFFICIENT_RESOURCES;
+    list = calloc(1, sizeof(*list) + sizeof(list->Elements[0]));
+    list->NumberOfElements = first < size ? 2 : 1;
+    list->Elements[0].Address.QuadPart = (hardware.MapHigh ? 0x2000000 : 0x80000) + mdl->ByteOffset;
+    list->Elements[0].Length = first < size ? first : size;
+    if (first < size) {
+        list->Elements[1].Address.QuadPart = 0xc0000;
+        list->Elements[1].Length = size - first;
+    }
+    ++hardware.Lists;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    callback(device, NULL, list, context);
+    KeLowerIrql(old);
+    return STATUS_SUCCESS;
+}
+
+static VOID freeList(PDMA_ADAPTER adapter, PSCATTER_GATHER_LIST list, BOOLEAN write)
+{
+    (void)write;
+    CHECK(adapter == hardware.Adapter && hardware.Lists > 0 && list);
+    --hardware.Lists;
+    free(list);
+}
+
+static VOID putAdapter(PDMA_ADAPTER adapter)
+{
+    K_RequireIrql("PutDmaAdapter", PASSIVE_LEVEL);
+    CHECK(adapter == hardware.Adapter && hardware.Adapters == 1 &&
+          !hardware.Common && !hardware.Lists && !hardware.Lines);
+    --hardware.Adapters;
+    hardware.Adapter = NULL;
+}
+
+PVOID WkDmaGetLegacyAdapter(PDMA_ADAPTER adapter)
+{
+    CHECK(adapter == hardware.Adapter);
+    return &hardware.Adapter;
+}
+
+PDMA_ADAPTER IoGetDmaAdapter(PDEVICE_OBJECT pdo, DEVICE_DESCRIPTION *description, PULONG registers)
+{
+    static const DMA_OPERATIONS ops = { putAdapter, fakeCommon, freeCommon, fakeList, freeList };
+    static DMA_ADAPTER adapter = { &ops };
+    K_RequireIrql("IoGetDmaAdapter", PASSIVE_LEVEL);
+    CHECK(pdo && !hardware.Adapters && description->Master && description->ScatterGather);
+    if (hardware.FailAdapter) return NULL;
+    hardware.Dma32 = description->Dma32BitAddresses;
+    ++hardware.Adapters;
+    *registers = 4;
+    hardware.Adapter = &adapter;
+    return &adapter;
+}
+
 /* ------------------------------------------------------------- KS, as the image links it */
 
 static ULONG connectCalls;
@@ -93,6 +271,7 @@ static struct {
     int CloseStreamMode;                /* 0: answered at once; 1: kept for the test; 2: answered from a Low routine */
     int HoldSetState;                   /* SRB_SET_STREAM_STATE kept for the test */
     int NoReceiveRoutines;              /* OPEN_STREAM leaves ReceiveDataPacket null */
+    WKS_PORT_CONFIGURATION HardwareConfig;
     int OpenDma;                        /* OPEN_STREAM sets Dma */
     int OpenFailsAfterSet;              /* OPEN_STREAM sets its routines and fails */
     int PowerFromLow;                   /* SRB_CHANGE_POWER_STATE answered from a Low routine */
@@ -218,6 +397,49 @@ static VOID WKS_STREAMAPI miniCancel(WKS_SRB *s)
     else if (mini.CancelMode == 2) StreamClassCallAtNewPriority(s->StreamObject, s->HwDeviceExtension, WKS_PRIORITY_LOW, lowAnswer, s);
 }
 
+static VOID WKS_STREAMAPI irqHigh(PVOID ext)
+{
+    (void)ext;
+    hardware.Priorities[3] = KeGetCurrentIrql();
+}
+
+static VOID WKS_STREAMAPI irqLowToHigh(PVOID ext)
+{
+    hardware.Priorities[2] = KeGetCurrentIrql();
+    StreamClassCallAtNewPriority(NULL, ext, WKS_PRIORITY_HIGH, irqHigh, ext);
+}
+
+static VOID WKS_STREAMAPI irqLow(PVOID ext)
+{
+    hardware.Priorities[1] = KeGetCurrentIrql();
+    StreamClassCallAtNewPriority(NULL, ext, WKS_PRIORITY_LOW_TO_HIGH, irqLowToHigh, ext);
+}
+
+static VOID WKS_STREAMAPI irqDispatch(PVOID ext)
+{
+    hardware.Priorities[0] = KeGetCurrentIrql();
+    StreamClassCallAtNewPriority(NULL, ext, WKS_PRIORITY_LOW, irqLow, ext);
+}
+
+static BOOLEAN WKS_STREAMAPI miniInterrupt(PVOID ext)
+{
+    CHECK(KeGetCurrentIrql() == hardware.Interrupt.Level && hardware.Interrupt.Busy);
+    if (!hardware.Asserted) return FALSE;
+    hardware.Asserted = FALSE;
+    ++hardware.Interrupts;
+    if (nheld) {
+        WKS_SRB *r = held[0];
+        CHECK(r->HwDeviceExtension == ext);
+        if (hardware.LastBounce) memset(hardware.LastBounce, mini.Pattern, 8);
+        ((PKSSTREAM_HEADER)r->CommandData.Pointer)->DataUsed = 8;
+        heldRemove(r);
+        dataDone(r, STATUS_SUCCESS);
+    } else {
+        StreamClassCallAtNewPriority(NULL, ext, WKS_PRIORITY_DISPATCH, irqDispatch, ext);
+    }
+    return TRUE;
+}
+
 static VOID WKS_STREAMAPI miniReceive(WKS_SRB *s)
 {
     LOGENT *e = &mlog[nlog < MAXLOG ? nlog++ : MAXLOG - 1];
@@ -237,6 +459,11 @@ static VOID WKS_STREAMAPI miniReceive(WKS_SRB *s)
     case WKS_SRB_INITIALIZE_DEVICE: {
         WKS_PORT_CONFIGURATION *c = s->CommandData.Pointer;
         mini.Uninited = 0;
+        if (hardware.ProbeStart) {
+            CHECK(KeGetCurrentIrql() <= DISPATCH_LEVEL && hardware.ProbedBeforeInitialize);
+            CHECK(KeSynchronizeExecution(c->InterruptObject, fire, c->InterruptObject));
+        }
+        mini.HardwareConfig = *c;
         mini.NumRanges = c->NumberOfAccessRanges;
         if (c->NumberOfAccessRanges) { mini.Range0Start = c->AccessRanges[0].RangeStart; mini.Range0Length = c->AccessRanges[0].RangeLength; }
         c->StreamDescriptorSize = mini.BadDescriptorSize ? 4 : sizeof(DESCRIPTOR);
@@ -404,6 +631,8 @@ static void begin(DEV *x, int sync, int instanceSize)
     int i;
     K_Init();
     memset(&mini, 0, sizeof(mini));
+    memset(&hardware, 0, sizeof(hardware));
+    memset(hardware.Priorities, 0xff, sizeof(hardware.Priorities));
     mini.Sync = sync;
     mini.SizeOfInstance = instanceSize;
     mini.Pattern = 0x50;
@@ -597,6 +826,208 @@ static void finish(DEV *x, const char *name) { finishN(x, name, 0); }
 
 /* ------------------------------------------------------------- cases */
 
+static void removeDev(DEV *x);
+
+static PIRP submitDmaRead(DEV *x, PFILE_OBJECT pin, PKSSTREAM_HEADER headers, ULONG count, NTSTATUS *status)
+{
+    PIRP irp = newIrp(IRP_MJ_DEVICE_CONTROL, 0, pin);
+    PIO_STACK_LOCATION stack = &irp->Stack[1];
+    stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_KS_READ_STREAM;
+    stack->Parameters.DeviceIoControl.OutputBufferLength = count * sizeof(*headers);
+    irp->UserBuffer = headers;
+    *status = sendNow(x->Fdo, irp);
+    return irp;
+}
+
+static NTSTATUS startHardware(DEV *x)
+{
+    CM_RESOURCE_LIST list;
+    CM_PARTIAL_RESOURCE_DESCRIPTOR *irq;
+    PIRP irp;
+    NTSTATUS status;
+    memset(&list, 0, sizeof(list));
+    list.Count = 1;
+    list.List[0].InterfaceType = PCIBus;
+    list.List[0].PartialResourceList.Count = 1;
+    irq = &list.List[0].PartialResourceList.PartialDescriptors[0];
+    irq->Type = CmResourceTypeInterrupt;
+    irq->ShareDisposition = CmResourceShareShared;
+    irq->u.Interrupt.Level = 8;
+    irq->u.Interrupt.Vector = 0x3b;
+    irq->u.Interrupt.Affinity = 1;
+    irp = newIrp(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL);
+    irp->Stack[1].Parameters.StartDevice.AllocatedResourcesTranslated = &list;
+    status = sendNow(x->Fdo, irp);
+    K_FreeIrp(irp);
+    return status;
+}
+
+static void hardwareStream(void)
+{
+    DEV x;
+    PFILE_OBJECT filter, pin;
+    PHYSICAL_ADDRESS address;
+    PUCHAR common;
+    ULONG length, i;
+    NTSTATUS status;
+    READ rd;
+    WKS_SRB *srb;
+    begin(&x, 1, 0);
+    CHECK(addDev(&x) == STATUS_SUCCESS);
+    x.D->Driver->Init.HwInterrupt = miniInterrupt;
+    x.D->Driver->Init.BusMasterDMA = TRUE;
+    x.D->Driver->Init.Dma24BitAddresses = TRUE;
+    x.D->Driver->Init.DmaBufferSize = 16384;
+    CHECK(startHardware(&x) == STATUS_SUCCESS);
+    CHECK(mini.HardwareConfig.InterruptObject == &hardware.Interrupt && hardware.Vector == 0x3b &&
+          hardware.Affinity == 1 && hardware.Mode == LevelSensitive && hardware.Shared &&
+          mini.HardwareConfig.BusInterruptLevel == 8 && mini.HardwareConfig.BusInterruptVector == 0x3b);
+    CHECK(mini.HardwareConfig.DmaAdapterObject == &hardware.Adapter && !hardware.Dma32);
+    CHECK(nlog == 3 && mlog[0].Irql == 8 && mlog[1].Irql == 8 && mlog[2].Irql == 8);
+    common = StreamClassGetDmaBuffer(x.D->Ext);
+    CHECK(common != NULL && common[0] == 0 && common[16383] == 0);
+    address = StreamClassGetPhysicalAddress(x.D->Ext, NULL, common + 17, WKS_DMA_COMMON_BUFFER, &length);
+    CHECK(address.QuadPart == 0x40011 && length == 16384 - 17);
+    address = StreamClassGetPhysicalAddress(x.D->Ext, NULL, common + 16384, WKS_DMA_COMMON_BUFFER, &length);
+    CHECK(address.QuadPart == 0 && !length);
+    CHECK(!KeSynchronizeExecution(&hardware.Interrupt, fire, &hardware.Interrupt));
+    hardware.Asserted = TRUE;
+    CHECK(KeSynchronizeExecution(&hardware.Interrupt, fire, &hardware.Interrupt));
+    K_Settle();
+    CHECK(hardware.Priorities[0] == DISPATCH_LEVEL && hardware.Priorities[1] == PASSIVE_LEVEL &&
+          hardware.Priorities[2] == 8 && hardware.Priorities[3] == 8);
+
+    mini.OpenDma = 1;
+    filter = tOpenFilter(&x, &status);
+    CHECK(filter && status == STATUS_SUCCESS);
+    pin = tOpenPin(&x, filter, 0, &status);
+    CHECK(pin && status == STATUS_SUCCESS);
+    if (pin) {
+        PHYSICAL_ADDRESS translated;
+        hardware.FailList = 1;
+        sendRead(&x, pin, &rd, 64, &status);
+        CHECK(status == STATUS_INSUFFICIENT_RESOURCES && !hardware.Lists && !K_MdlLive() && !nheld);
+        K_FreeIrp(rd.Irp);
+        {
+            UCHAR data[2 * PAGE_SIZE + 64];
+            PUCHAR at = (PUCHAR)(((ULONG_PTR)data + PAGE_SIZE - 1) & ~(ULONG_PTR)(PAGE_SIZE - 1)) + PAGE_SIZE - 16;
+            KSSTREAM_HEADER headers[2];
+            PIRP irp;
+            memset(headers, 0, sizeof(headers));
+            for (i = 0; i < 2; ++i) {
+                headers[i].Size = sizeof(headers[0]);
+                headers[i].FrameExtent = 64;
+                headers[i].Data = at + i * 64;
+            }
+            hardware.FailList = 2;
+            irp = submitDmaRead(&x, pin, headers, 2, &status);
+            CHECK(status == STATUS_INSUFFICIENT_RESOURCES && !hardware.Lists && !K_MdlLive() && !nheld);
+            K_FreeIrp(irp);
+            irp = submitDmaRead(&x, pin, headers, 1, &status);
+            CHECK(status == STATUS_PENDING && nheld == 1);
+            srb = held[0];
+            CHECK(srb->NumberOfPhysicalPages == 2 && srb->NumberOfScatterGatherElements == 2 && hardware.Lists == 1);
+            CHECK(srb->ScatterGatherBuffer[0].PhysicalAddress == 0x80ff0 &&
+                  srb->ScatterGatherBuffer[0].Length == 16);
+            CHECK(srb->ScatterGatherBuffer[1].PhysicalAddress == 0xc0000 &&
+                  srb->ScatterGatherBuffer[1].Length == 48);
+            address = StreamClassGetPhysicalAddress(x.D->Ext, srb, at + 20, WKS_DMA_SRB_DATA, &length);
+            CHECK(address.QuadPart == 0xc0004 && length == 44);
+            translated = StreamClassGetPhysicalAddress(x.D->Ext, NULL, srb->SRBExtension,
+                                                       WKS_DMA_REQUEST_EXTENSION, &length);
+            CHECK(translated.QuadPart != 0 && length == 8);
+            hardware.Asserted = TRUE;
+            CHECK(KeSynchronizeExecution(&hardware.Interrupt, fire, &hardware.Interrupt));
+            CHECK(!irp->Completed && hardware.Lists == 1);
+            K_Settle();
+            CHECK(irp->Completed && irp->IoStatus.Status == STATUS_SUCCESS && !hardware.Lists);
+            K_FreeIrp(irp);
+        }
+
+        hardware.MapHigh = TRUE;
+        hardware.FailContiguous = TRUE;
+        sendRead(&x, pin, &rd, 64, &status);
+        CHECK(status == STATUS_INSUFFICIENT_RESOURCES && !hardware.Lists && !K_MdlLive() && !nheld);
+        K_FreeIrp(rd.Irp);
+        hardware.FailContiguous = FALSE;
+        sendRead(&x, pin, &rd, 64, &status);
+        CHECK(status == STATUS_PENDING && nheld == 1 && hardware.Contiguous == 1);
+        CHECK(held[0]->NumberOfScatterGatherElements == 1 &&
+              held[0]->ScatterGatherBuffer[0].PhysicalAddress == 0x20000 &&
+              held[0]->ScatterGatherBuffer[0].Length == 64);
+        hardware.Asserted = TRUE;
+        CHECK(KeSynchronizeExecution(&hardware.Interrupt, fire, &hardware.Interrupt));
+        K_Settle();
+        CHECK(rd.Irp->Completed && rd.Irp->IoStatus.Status == STATUS_SUCCESS && !hardware.Contiguous);
+        CHECK(rd.Header.DataUsed == 8 && rd.Buffer[8] == 0xee && hardware.Interrupts == 3);
+        for (i = 0; i < 8; ++i) CHECK(rd.Buffer[i] == mini.Pattern);
+        K_FreeIrp(rd.Irp);
+        cleanupAndClose(&x, pin);
+    }
+    cleanupAndClose(&x, filter);
+    CHECK(pnp(&x, IRP_MN_STOP_DEVICE) == STATUS_SUCCESS);
+    CHECK(!x.D->Interrupt && !x.D->Adapter && !StreamClassGetDmaBuffer(x.D->Ext));
+    CHECK(!hardware.Adapters && !hardware.Lines && !hardware.Common && !hardware.Lists);
+    x.D->Driver->Init.Dma24BitAddresses = FALSE;
+    CHECK(startHardware(&x) == STATUS_SUCCESS && hardware.Dma32);
+    removeDev(&x);
+    CHECK(!hardware.Adapters && !hardware.Lines && !hardware.Common && !hardware.Lists);
+    finish(&x, "stream hardware");
+}
+
+static BOOLEAN NTAPI notifyFromMiniSync(PVOID context)
+{
+    StreamClassCallAtNewPriority(NULL, context, WKS_PRIORITY_DISPATCH, irqDispatch, context);
+    return TRUE;
+}
+
+static void unsynchronizedHardware(void)
+{
+    DEV x;
+    begin(&x, 0, 0);
+    CHECK(addDev(&x) == STATUS_SUCCESS);
+    x.D->Driver->Init.HwInterrupt = miniInterrupt;
+    hardware.ProbeStart = hardware.Asserted = TRUE;
+    CHECK(startHardware(&x) == STATUS_SUCCESS);
+    CHECK(hardware.Interrupts == 1 && !hardware.Asserted);
+    CHECK(nlog == 3 && mlog[0].Irql <= DISPATCH_LEVEL);
+    K_Settle();
+    CHECK(hardware.Priorities[0] == DISPATCH_LEVEL && hardware.Priorities[1] == PASSIVE_LEVEL);
+    hardware.Priorities[0] = (KIRQL)0xff;
+    CHECK(KeSynchronizeExecution(&hardware.Interrupt, notifyFromMiniSync, x.D->Ext));
+    K_Settle();
+    CHECK(hardware.Priorities[0] == (KIRQL)0xff);
+    removeDev(&x);
+    CHECK(!hardware.Lines);
+    finish(&x, "unsynchronized stream interrupt");
+}
+
+static void hardwareErrors(void)
+{
+    unsigned scenario;
+    for (scenario = 0; scenario < 5; ++scenario) {
+        DEV x;
+        begin(&x, (scenario != 4), 0);
+        CHECK(addDev(&x) == STATUS_SUCCESS);
+        x.D->Driver->Init.HwInterrupt = miniInterrupt;
+        x.D->Driver->Init.BusMasterDMA = TRUE;
+        x.D->Driver->Init.DmaBufferSize = 256;
+        hardware.FailAdapter = scenario == 0;
+        hardware.FailCommon = scenario == 1;
+        hardware.FailLine = scenario == 2;
+        mini.HaveFail = scenario >= 3;
+        mini.FailCommand = scenario == 3 ? WKS_SRB_INITIALIZE_DEVICE : WKS_SRB_GET_STREAM_INFO;
+        mini.FailStatus = STATUS_UNSUCCESSFUL;
+        CHECK(startHardware(&x) == (scenario >= 3 ? STATUS_UNSUCCESSFUL : STATUS_INSUFFICIENT_RESOURCES));
+        CHECK(!x.D->Interrupt && !x.D->Adapter && !StreamClassGetDmaBuffer(x.D->Ext) && !x.D->Started);
+        CHECK(!hardware.Lines && !hardware.Adapters && !hardware.Common && !hardware.Lists);
+        CHECK(countCmd(WKS_SRB_UNINITIALIZE_DEVICE) == (scenario == 4 ? 1 : 0));
+        if (scenario == 4) CHECK(mlog[0].Irql == PASSIVE_LEVEL);
+        removeDev(&x);
+        finish(&x, "stream hardware errors");
+    }
+}
+
 static void registration(void)
 {
     DEV x;
@@ -787,31 +1218,6 @@ static void startStop(void)
     CHECK(mini.NumRanges == 1 && mini.Range0Start == 0x1234 && mini.Range0Length == 8);
     removeDev(&x);
     finish(&x, "start: resources");
-
-    /* DMA is not served: failed before anything is sent. */
-    begin(&x, 1, 0);
-    CHECK(addDev(&x) == STATUS_SUCCESS);
-    x.D->Driver->Init.BusMasterDMA = TRUE;
-    CHECK(startDev(&x) == STATUS_NOT_SUPPORTED);
-    CHECK(nlog == 0 && !x.D->Started && !x.D->Ticking);
-    removeDev(&x);
-    finish(&x, "start: dma");
-
-    /* An interrupt with a routine for it is not served. */
-    begin(&x, 1, 0);
-    CHECK(addDev(&x) == STATUS_SUCCESS);
-    x.D->Driver->Init.HwInterrupt = (WKS_INTERRUPT_ROUTINE)(void *)miniReceive;
-    memset(&list, 0, sizeof(list));
-    list.Count = 1;
-    list.List[0].PartialResourceList.Count = 1;
-    list.List[0].PartialResourceList.PartialDescriptors[0].Type = CmResourceTypeInterrupt;
-    irp = newIrp(IRP_MJ_PNP, IRP_MN_START_DEVICE, NULL);
-    irp->Stack[1].Parameters.StartDevice.AllocatedResourcesTranslated = &list;
-    CHECK(sendNow(x.Fdo, irp) == STATUS_NOT_SUPPORTED);
-    K_FreeIrp(irp);
-    CHECK(nlog == 0 && !x.D->Started);
-    removeDev(&x);
-    finish(&x, "start: interrupt");
 
     /* The device's own refusal of its initialization: no uninitialize follows, nothing was initialized. */
     begin(&x, 1, 0);
@@ -2350,6 +2756,8 @@ static void lateCreates(void)
 
 typedef struct { const char *Name; void (*Run)(void); } CASE;
 static const CASE cases[] = {
+    { "hardware", hardwareStream }, { "unsynchronizedHardware", unsynchronizedHardware },
+    { "hardwareErrors", hardwareErrors },
     { "registration", registration }, { "addDevice", addDevice_ }, { "addDeviceNoThread", addDeviceNoThread },
     { "addDeviceThreadFails", addDeviceThreadFails }, { "startStop", startStop }, { "filterAndPins", filterAndPins },
     { "readsPending", readsPending }, { "completionThread", completionThread_ }, { "shares", shares }, { "sweeps", sweeps },

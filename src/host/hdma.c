@@ -228,6 +228,11 @@ PDMA_ADAPTER WhGetDmaAdapter(PDEVICE_OBJECT device, PDEVICE_DESCRIPTION descript
     return &dma->Public;
 }
 
+PVOID NTAPI WhDmaGetLegacyAdapter(PDMA_ADAPTER adapter)
+{
+    return ((WH_DMA *)adapter)->Hal;
+}
+
 PDMA_ADAPTER NTAPI WhIoGetDmaAdapter(PDEVICE_OBJECT pdo, PDEVICE_DESCRIPTION description, PULONG mapRegisters)
 {
     return WhGetDmaAdapter(pdo, description, mapRegisters);

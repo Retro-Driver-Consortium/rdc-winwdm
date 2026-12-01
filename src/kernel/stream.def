@@ -6,6 +6,8 @@ EXPORTS
     StreamClassDebugAssert@16
     StreamClassDebugPrint
     StreamClassDeviceNotification
+    StreamClassGetDmaBuffer@4
+    StreamClassGetPhysicalAddress@20
     StreamClassRegisterAdapter@12
     StreamClassScheduleTimer@20
     StreamClassStreamNotification
