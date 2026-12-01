@@ -133,7 +133,7 @@ All tasks, checks and phase exits in this section qualify WINWDM for release 2 u
 
 **Aim:** WDM 1.0 drivers, from source and unchanged, on Windows 3.0, 3.1, 3.11 and Windows for Workgroups 3.11 in 386 enhanced mode, through the VMM backend.
 
-**Release 2** (maintainers: "Release 2 (Recommended)"; question 246): the Windows 3.x host tasks 2.2, 2.2-R and 2.3 are in [roadmap-release-2.md](roadmap-release-2.md). The question 304 follow-up places the experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and their WIN3 installer in release 2 (maintainers). Task 2.2's completed loader work and emulator readings are recorded there. The earlier test plan listed Windows 3.x as release 2 (task 0.8, question 234). Question 246 also placed WDM 1.20 in release 2 on every host. Since question 420 (maintainers), task 1.5 is release 1 in Phase 1, with WDM 1.20 on Windows 3.x still in release 2.
+**Release 2** (maintainers: "Release 2 (Recommended)"; question 246): the Windows 3.x host tasks 2.2, 2.2-R and 2.3 are in [roadmap-release-2.md](roadmap-release-2.md). The question 304 follow-up places the experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and their WIN3 installer in release 2 (maintainers). Task 2.2's completed loader work and emulator readings are recorded there. The earlier test plan listed Windows 3.x as release 2 (task 0.8, question 234). Question 246 also placed WDM 1.20 in release 2 on every host. Since question 420 (maintainers), task 1.5 is release 1 in Phase 1, with WDM 1.20 on Windows 3.x still in release 2. All Windows 3.x work, tasks 2.2-R and 2.3 with the WIN3 installer and WDM 1.20 on Windows 3.x, has since moved to release 3 (maintainers; [roadmap-release-2.md](roadmap-release-2.md)).
 
 **Tasks:**
 
