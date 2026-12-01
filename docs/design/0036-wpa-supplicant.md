@@ -6,7 +6,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 The move from wpa_supplicant 2.11 to 2.12, its latest release, which the build takes (section 2), is the maintainers' (maintainers), and the independent review that agreed this record covered it.
 
-Release 3 (maintainers): the Windows 3.x form of the supplicant (section 3.14) moves to release 3, together with the full Windows 3.x NDIS layer of tasks 6.6 and 6.8 that it runs on (`docs/roadmap-release-2.md`). Where this record says release 2 for the supplicant on Windows for Workgroups 3.11, Windows 3.0 or 3.1 (the table of section 3.2, section 3.14, row 12 of the table of section 7, and section 9's line on questions 398 and 399), read release 3. Those lines keep their wording as agreed.
+Release 3 (maintainers): the Windows 3.x form of the supplicant (section 3.14) moves to release 3, together with the full Windows 3.x NDIS layer of tasks 6.6 and 6.8 that it runs on (`docs/roadmap-release-2.md`). Where this record says release 2 for the supplicant on Windows for Workgroups 3.11, Windows 3.0 or 3.1 (sections 1 and 3.14, the table of section 3.2, row 12 of the table of section 7, question 489 and section 9's line on questions 398 and 399), read release 3. Those lines keep their wording as agreed.
 
 ## 1. What this record is
 
