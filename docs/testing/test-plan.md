@@ -4,7 +4,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 The following paragraph records the superseded release assignments.
 
-Roadmap task 0.8. For each system WINWDM targets: what is read on it, on what, and what is already recorded. A plan is not a result: the "Recorded in" column names the record that holds a reading, and "to read" means none is recorded in this repository yet. The release scope is the maintainers' (`docs/roadmap.md`, "Decided"): the NT 3.1 to 4.0 and Windows 95 rows are in the first release; the Windows 3.0 and 3.1x rows are release 2 (maintainers: "Out, release 2 (Recommended)", host rows of Phase 2).
+Roadmap task 0.8. For each system WINWDM targets: what is read on it, on what, and what is already recorded. A plan is not a result: the "Recorded in" column names the record that holds a reading, and "to read" means none is recorded in this repository yet. The release scope is the maintainers' (`docs/roadmap.md`, "Decided"): the NT 3.1 to 4.0 and Windows 95 rows are in the first release; the Windows 3.0 and 3.1x rows are release 2 (maintainers: "Out, release 2 (Recommended)", host rows of Phase 2). They have since moved to release 3 with all Windows 3.x work (maintainers; `docs/roadmap-release-2.md`).
 
 All WINWDM readings qualify release 2 (maintainers; roadmap questions 574 and 580).
 
