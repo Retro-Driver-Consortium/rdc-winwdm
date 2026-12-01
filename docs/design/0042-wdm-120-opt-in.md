@@ -173,11 +173,9 @@ described in sections 4.5 and 4.9.
 
 ### 4.12 PortCls interrupt synchronization before Connect
 
-**Status:** proposed, conditional on the maintainers approving question 582.
-Question 516 continues to govern the supported opt-in behavior while
-that question is open. The branch implementation is a prototype.
+**Status:** agreed by the maintainers' answer to question 582.
 
-If approved, with the option on the 98-family supplement would override
+With the option on, the 98-family supplement overrides
 `portcls.sys!PcNewInterruptSync`. An XP driver can call
 `IInterruptSync::CallSynchronizedRoutine` before `Connect` to access its
 device under a lock. The two Windows 98 PortCls versions pass a null
@@ -218,8 +216,8 @@ of the registration, including on opted-in boots without an audio
 device. The registration is private to the 98-family VxD and is outside
 the WDM level completeness check and the Windows 2000 stub lists.
 
-If question 582 is approved, the PortCls alias would be an additional
-opt-in exception to record 0039, sections 3.1 and 3.6.
+By question 582, the PortCls alias is an additional opt-in exception
+to record 0039, sections 3.1 and 3.6.
 `IoIsWdmVersionAvailable` remains the only override in the kernel
 routine lookup list of record 0039, section 3.4.
 
@@ -287,7 +285,7 @@ Without the option, every system as records 0006, 0039, 0040 and 0041 have it: n
 - **519: setup and afterwards on the four** (section 4.7). (a) The supplement's installer's unselected choice, `HOSTCTL wdm120` on 2000, the registry editor on the 98 family; (b) the installer only. **Recommended: (a)**: as NT's option is changed afterwards.
 
 
-- **582: additional PortCls override on the 98 family** (section 4.12). May the WDM 1.20 opt-in also override `portcls.sys!PcNewInterruptSync` for the recognized native PortCls builds? **Open for the maintainers.**
+- **582: additional PortCls override on the 98 family** (section 4.12). May the WDM 1.20 opt-in also override `portcls.sys!PcNewInterruptSync` for the recognized native PortCls builds? **Answered** (maintainers): yes.
 
 ### Question 565 and the Windows 95 ceilings
 
