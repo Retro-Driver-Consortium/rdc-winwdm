@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing; its questions 590 and 591 are open to the maintainers.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing. Its questions 590 and 591 are answered by the maintainers (section 6): 590 by (b), not the recommended (c), and 591 by (a). The amendment for the answers to 590 and 591 is agreed once its own independent review agrees it (`AGENTS.md`, "How work is done").
 
 **Roadmap:** 1.8 and 1.8-R, following task 1.7 and question 583.
 
@@ -60,11 +60,16 @@ version-specific gaps in section 7. The 98 family means FE, SE and Me,
 each with its own detection and registration. 2000 means the four
 measured stub profiles. For existing project bindings, apply the same
 contract tests as for a new binding. A proposed fallback applies where
-the corresponding native service is absent. Question 590 governs bindings
-with unsupported operations, including retention of the existing partial
-rows under the recommended option. A documented failure for an invalid input is part of an
-exact implementation. Failure on valid inputs that XP can handle is a
-limitation, even when the failure is safe.
+the corresponding native service is absent. Questions 590 and 593 govern
+partial bindings across both the 148 XP-extra pairs and the 466 names in
+`wdm.lib`. Step 2 qualifies exact forms needed for default loading before
+step 3 moves the remaining safe partial rows behind `WdmApproximate`.
+With the option off, refuse an import of an option-only row and name it.
+Question 316(b) also applies with the option on. Hold a name whose
+result could be mistaken for a security grant, a usable address, a real
+resource claim or a notification that cannot occur. Failure on invalid
+input can be part of an exact implementation. Failure on a valid input
+that XP handles remains a limitation.
 
 WINWDM's `vxd_loader.c:241` and `vxd_lookup.c:22` use common kernel
 and HAL tables. Check the imported module against the XP pair when adding
@@ -103,21 +108,27 @@ route is available. The client avoids the other resource APIs and
 cannot substitute for drivers that import them.
 
 - **95.** The four partial bus-data calls in `vxd_pci.c:98` serve PCI
-  only. Route by type/bus to validated CONFIGMG or PCI services, with
-  serialized access and correct absent-slot, offset and short-transfer
-  results. Keep unsupported bus types partial. For the two partial
-  translations (`vxd_irq.c:234-261`), use the assigned resource,
-  bridge window and IRQ routing for the device's bus; identity and a
-  PIC IRQ mapping suffice only for the verified subset. Refuse unknown
-  routes and unrepresentable physical addresses. For the two partial
-  `IoReportResource*` calls (`vxd_hio.c:1072-1089`), replace
-  success-without-arbitration with transactional claims, owner removal,
-  conflict reporting and override semantics against the system's
-  arbiter. Supply description, configuration and detected-device
-  queries over CONFIGMG and the hosted tree; supply assignment through
-  the same arbiter. Host-local claims cannot see all legacy system
-  owners, so the report and assignment APIs stay partial or held when
-  native arbitration cannot be reached.
+  only. In step 2 make `HalGetBusData` and `HalSetBusDataByOffset`
+  exact for PCI on retail and OSR2 (maintainers, question 592). Use
+  the validated bus owner, serialized access and XP's absent-slot,
+  offset and short-transfer results. Keep these two names in the
+  default binder at every step. Dispatch other bus types separately.
+  Serve them where exact, expose a safe partial bus-type route only
+  with the option, and leave an unsupported route unsupplied under
+  316(b). For the other two bus-data calls apply the same contract
+  tests, with step 2 qualifying them early if default loading needs
+  them. For the partial translations (`vxd_irq.c:234-261`), prove the
+  assigned resource, bridge window and IRQ routing for the device's
+  bus. Refuse unknown routes and unrepresentable physical addresses.
+  Supply description, configuration and detected-device queries over
+  CONFIGMG and the hosted tree. Assignment requires the system's
+  resource arbiter. `IoReportResourceUsage` and
+  `IoReportResourceForDetection` are held in both modes under 316(b)
+  (maintainers, question 594). Both return `STATUS_SUCCESS` with
+  `*conflict = FALSE` when the pointer is supplied, with no arbitration
+  (`src/kernel/vxd_hio.c:1072-1088`). Step 3 removes the existing
+  bindings. A host-local claim cannot account for all legacy owners.
+
 - **NT.** Keep `hexport.c:25-32` forwarding the four bus-data calls to
   native handlers with the hosted PCI route for buses the HAL lacks.
   Keep native translations and description queries. Detect the older
@@ -649,8 +660,13 @@ Use two gates. The task 1.5/1.6 readiness tests continue to cover the
 both surfaces to be exact, including validated native pass-throughs:
 no missing, partial, held or unknown row and no failed detection or
 registration. Never take an opt-in row as proof for the default. Retain
-the existing lower answers while this condition is false. Question 591
-covers the meaning of the existing opt-in during the transition.
+the existing lower answers while this condition is false. Under the
+maintainers' answer to question 591, (a), the opted-in 1.20 answer keeps
+its 466-name meaning through step 12, with XP readiness reported
+separately. From the final step, step 13, it also requires all 148
+pairs bound in the opted-in set. A qualified partial binding can count
+toward the opted-in set for its surface. Default 1.20 requires exact
+coverage, and a held pair prevents XP-standard readiness.
 
 Task 1.8's rule to report 1.20 "without the user's option"
 (maintainers; question 583) amends question 516(a) for the fully exact
@@ -697,35 +713,105 @@ The existing option remains required for an approximate 1.20 answer.
    fallback order. Alter a calling convention, one half of an
    acquire/release pair, the drain completion and the reported build.
 
-2. **Bus data, address translation and resource ownership** (13 pairs, 179
-   image imports). Add the remaining names in section 3.1. Exercise bridge
-   and arbiter tests. Alter a non-PCI request to succeed and remove one
-   HAL-module entry.
+2. **Exact bindings required for default loading** (4 XP-extra pairs,
+   66 image imports, plus `RtlQueryRegistryValues` from the 466 names).
+   Make `HalGetBusData` and `HalSetBusDataByOffset` exact for PCI on
+   95 retail and OSR2 (section 3.1). Make the SpecifyCache allocate/free
+   pair exact on each backend where possible (section 3.4). Verify the
+   native pair on 2000. For any backend where exactness cannot be
+   established, record the backend, affected drivers and missing
+   capability for the maintainers before deciding the gating change.
+   Make NT's `RtlQueryRegistryValues` exact, including the watched
+   path in `src/host/hreg.c:230-235`. Test expansion from the correct
+   environment, dispatch and table flags, missing keys, callbacks and
+   vetoes, and the native route on each NT release. A default binding
+   has to remain exact when the option is enabled too.
 
-3. **Memory and mappings** (19 pairs, 124 image imports). Add the remaining
-   names in sections 3.4. Exercise page ownership, placement and cache
-   tests. Alter the cache mode and free a foreign mapping.
+   Run the before/after import comparison in section 8 for both
+   surfaces. Bring forward any further exact binding needed to
+   preserve default loading. This includes checking the native
+   supplement's partial defaults and the registry write/delete
+   wrappers, and checking all protected images in section 8.4. Count
+   a pair once in its assigned group even if its default-load work
+   moves forward. Before each merge verify the previous step's
+   default-load set and the original baseline with the option off.
+   Require both rdc-usb-windows controllers to load by default on
+   Windows 95 retail and OSR2 at every step. Read the PCI contract and
+   controller start as well as import resolution. Test the NT and 95
+   class and storage drivers with their dependencies. Keep any new
+   unapproved regression out of the merged sequence and record
+   unresolved cases for the maintainers (section 8.6).
 
-4. **DPCs, dispatcher and locks** (14 pairs, 62 image imports). Add the
+3. **Gate the remaining partial bindings** (0 new XP pairs). Calculate
+   the move from the manifests as they stand when this step lands.
+   From section 7's 60 baseline partial rows, step 1 makes 16 NT rows
+   exact and step 2 targets two Windows 95 PCI bindings and ten
+   SpecifyCache rows. That leaves 32 XP rows across Windows 95 and
+   NT if those exactness targets pass and no further rows are
+   promoted. Two of the 32 are the held Windows 95 resource rows.
+   Recount for any further exact forms or unresolved rows. Also apply
+   the gate to the 466-name surface on each affected profile,
+   preserving exact and native providers and existing option-only
+   entries. Apply the same rule to a newly supplied partial contract.
+   Neither of the two protected PCI imports moves behind the option.
+   Review the baseline-to-step and previous-to-step comparisons.
+   Resolve every remaining default-load regression before landing,
+   except the explicit Windows 95 holds in question 594. Escalate
+   unresolved rows to the maintainers.
+
+   Route safe partial bindings through `WkApproximateExports`
+   (`src/kernel/vxd_approx.c`) on 95 and `WhApproximateExports`
+   (`src/host/hwdm.c`) on NT, with the relevant module and profile.
+   On 98/Me and the scoped 2000 stubs, use the independently generated
+   default and opted-in sets. Keep a verified native binding where
+   present, including NT's `KeSetImportanceDpc` on 3.51 and 4.0 and
+   `DbgBreakPointWithStatus` on 4.0. On 95 hold
+   `IoReportResourceUsage` and `IoReportResourceForDetection` under
+   316(b) in both modes (maintainers, question 594).
+   `src/kernel/vxd_hio.c:1072-1088` returns `STATUS_SUCCESS` and sets
+   `*conflict = FALSE` if supplied, without arbitrating in either case.
+   Review other partial results against 316(b), including hard-error
+   delivery, debugger control and cache policy.
+
+   For each changed row, test a single import with the option off
+   and on. The default refuses a safe partial row with the name in
+   the log, the opted-in resolver binds it, and both refuse a held
+   row. Exact and native forms bind in both modes. Alter a partial
+   row into the default set, drop one from the opted-in set, bind a
+   held row, replace a native provider with a partial form, and
+   change the 466-name meaning prematurely (591(a)).
+
+4. **Bus data, address translation and resource ownership** (11 pairs, 130
+   image imports). Finish section 3.1, excluding the two names counted in
+   step 2 and keeping the two Windows 95 resource-report names held.
+   Exercise bridge and arbiter tests. Alter a non-PCI request to succeed
+   and remove one HAL-module entry.
+
+5. **Memory and mappings** (17 pairs, 107 image imports). Finish section
+   3.4 beyond the two SpecifyCache names counted in step 2. Exercise page
+   ownership, placement and cache tests. Alter the cache mode and free a
+   foreign mapping.
+
+6. **DPCs, dispatcher and locks** (14 pairs, 62 image imports). Add the
    remaining callable names in section 3.3. Exercise dispatcher and
    interlocked tests. Alter affinity, DPC importance and the observed
    old value.
 
-5. **Process, thread and version** (8 pairs, 85 image imports). Add the
+7. **Process, thread and version** (8 pairs, 85 image imports). Add the
    remaining names in section 3.2. Exercise process identity and
    version-condition tests. Alter an NT version/capability pairing and an
    attached process ID.
 
-6. **Strings, arithmetic and bitmaps** (12 pairs, 66 image imports). Add the
+8. **Strings, arithmetic and bitmaps** (12 pairs, 66 image imports). Add the
    remaining names in section 3.10. Exercise counted strings, arithmetic
    and bitmap tests. Alter a case table, length update and carry.
 
-7. **Reinitialization, registry, timers, zones and UUIDs** (10 pairs, 48
+9. **Reinitialization, registry, timers, zones and UUIDs** (10 pairs, 48
    image imports). Add the remaining names in section 3.14. Exercise
    startup, object handle, zone and UUID tests. Alter the boot order, close
    path and restart sequence.
 
-8. **Security descriptors and access, Hard errors and verification, Data
+10. **Security descriptors and access, Hard errors and verification, Data
    exports** (16 pairs, 146 image imports). Add the remaining names in
    sections 3.6, 3.7 and 3.5, and bind `KeNumberProcessors` from section
    3.3 with the typed data-cell binder. Exercise security, verify and
@@ -733,18 +819,18 @@ The existing option remains required for an approximate 1.20 answer.
    address, and restore NT's wrong `MmUserProbeAddress` boundary of
    `0x7ffeffff` in an altered copy.
 
-9. **Files, disks and volume names, Exceptions, stack inspection and
+11. **Files, disks and volume names, Exceptions, stack inspection and
    debugger** (23 pairs, 72 image imports). Add the remaining names in
    sections 3.8, 3.9. Exercise file, disk, unwind and debugger tests. Alter
    a CRC, open disposition, exception status and debugger filter.
 
-10. **Range lists, DMA, controllers and beep, Bug checks and reason
+12. **Range lists, DMA, controllers and beep, Bug checks and reason
    callbacks** (27 pairs, 70 image imports). Add the remaining names in
    sections 3.12, 3.11, 3.13. Exercise range iteration, adapter ownership
    and crash dispatch. Alter an endpoint, a DMA address and a callback
    order.
 
-11. **Reporting and final probe** (0 new pairs). Check all 148 bindings with
+13. **Reporting and final probe** (0 new pairs). Check all 148 bindings with
    their generated declarations, then apply the gates in section 4.
    Under 591(a), switch the opted-in 1.20 answer here to require complete
    opted-in sets for both the 466 names and the 148 XP pairs. Exercise
@@ -752,6 +838,8 @@ The existing option remains required for an approximate 1.20 answer.
    and lookup with the option off, and the fallback when either gate
    fails or publication fails. Alter a partial row, an unverified data
    export and a failed registration into a falsely complete profile.
+   Confirm the final level gate preserves the required default loads,
+   including drivers that query the level during initialization.
    Record the 1.8-R legs separately.
 
 After each step run the host suites in `make check`, the generated
@@ -763,7 +851,8 @@ contract assertion and an applicable boundary, error, ownership or
 IRQL assertion. Use the group's cases above, with both sides of each
 pair and system inputs where they can cross the boundary. For a held
 name assert refusal and no side effects. For an approved partial name
-assert its exact supported subset and its documented limitation.
+assert its exact supported subset and its documented limitation, and
+that it binds only with the option (590(b)).
 Failure injection includes allocation, resolution and installation
 rollback. A host model cannot prove scheduler parity, firmware
 topology, hardware cache policy, or native object lifetime. Qualify
@@ -774,16 +863,16 @@ classed" to "no demanded name missing" on all 12 profiles. During
 implementation show the missing and partial pairs per profile, and
 fail the completion check for any missing pair, including one held
 for a proof. Check the default and opted-in manifests independently.
-In the proposed option policy, the all-name loading gate accepts only
-exact, native-verified or explicitly accepted, actually bound partial
-rows for that mode. The exact gate accepts only exact and native-verified
-rows. Regenerate and compare the work list without changing the task
+Under 590(b) the default manifest binds only exact and native-verified
+rows; the opted-in manifest also binds the documented partial rows, each
+actually bound only with the option. The exact gate accepts only exact
+and native-verified rows. Regenerate and compare the work list without changing the task
 1.7 demand set. Prove the checks with altered copies: drop a name or a
 backend, change a module or spelling, invent an exact or native row,
 delete an option note or test, make detection disagree with a catalog,
-remove a linked implementation, bind an option-only row by default,
-unbind a retained partial row by default under 590(c), publish a
-premature level, and substitute a code address for data.
+remove a linked implementation, bind an option-only or partial row by
+default against 590(b), publish a premature level, and substitute a code
+address for data.
 The actual image import checks remain required for each target.
 
 ### 5.1 Task 1.8-R emulator readings
@@ -840,6 +929,15 @@ leg keeps task 1.8-R open.
   mistake a result for a security grant, usable address, actual resource
   claim or notification that cannot occur. No partial row qualifies an exact
   level. Existing task 1.5 bindings retain their own decisions.
+  **Answered** (maintainers): (b), not the recommended (c). Every
+  approximate (partial) name, the 60 existing baseline partial rows and
+  every new one, goes behind the `WdmApproximate` option; a driver that
+  needs one does not load unless the option is on. Question 316(b)'s rule
+  stays: never return a false success. A name whose result could be
+  mistaken for a security grant, a usable address, a real resource claim
+  or a notification that cannot occur stays unsupplied even with the
+  option on. Questions 592-594 settle the scope, ordering and holds.
+  Sections 3-5 apply them and section 8 records the impact.
 
 - **591: Meaning of the opted-in 1.20 answer.** (a) Keep the 1.5/1.6
   opted-in answer through step 10 of record 0063, with the XP readiness
@@ -852,6 +950,39 @@ leg keeps task 1.8-R open.
   demanded pair to bind. It needs approved wording for the interim
   distinction. If a safe binding remains unavailable, record the blocker and
   keep XP-standard readiness open.
+  **Answered** (maintainers): (a). The 466-name meaning of the opted-in
+  1.20 answer holds through the last implementation step, step 12 of
+  record 0063 (step 10 when the question was put), and XP readiness is
+  reported separately. From the reporting step, step 13 (step 11 when
+  the question was put), the opted-in 1.20 answer also requires all 148
+  pairs. Applied in sections 4 and 5.
+
+- **592: Windows 95 PCI and contiguous memory.** **Answered** (maintainers):
+  Make `HalGetBusData` and `HalSetBusDataByOffset` exact for PCI on Windows
+  95 before gating partial bindings. Both names always bind by default.
+  Dispatch other bus types separately, exact where possible, otherwise
+  unsupplied or option-only under 316(b). Require `rdcuxhci.sys` and
+  `rdcuehci.sys` to load by default on retail and OSR2 at every step. Make
+  `MmAllocateContiguousMemorySpecifyCache` and
+  `MmFreeContiguousMemorySpecifyCache` exact where possible on each backend
+  and list unresolved cases for the maintainers.
+
+- **593: Scope and order of the partial-binding gate.** **Answered**
+  (maintainers): Apply 590(b) to both the 148 XP-extra pairs and the partial
+  names among the 466 `wdm.lib` names. Make `RtlQueryRegistryValues` exact
+  on the NT host first, along with any binding needed to preserve default
+  loading on NT 3.1 to 4.0 or Windows 95 for XP `portcls.sys`,
+  `USBSTOR.SYS`, `rdcuxhci.sys`, `rdcuehci.sys` and WINWDM's `STREAM.SYS`,
+  `PORTCLS.SYS`, `KS.SYS`, `USBD.SYS` and `WKNDIS.SYS`. Preserve default
+  loading at each merged step by qualifying the exact forms before gating
+  the remaining partial rows. Re-run the impact tables in that order. Report
+  any unresolved driver, backend, name and reason to the maintainers.
+
+- **594: Windows 95 resource reports.** **Answered** (maintainers): Hold
+  `IoReportResourceUsage` and `IoReportResourceForDetection` on Windows 95
+  in both modes under 316(b). Both return `STATUS_SUCCESS` and clear the
+  supplied conflict flag without arbitration
+  (`src/kernel/vxd_hio.c:1072-1088`).
 
 ## 7. Demanded names and baseline bindings
 
@@ -859,6 +990,8 @@ The order in each status vector is Windows 95 (WINWDM.386),
 NT 3.1 / 3.50 / 3.51 / 4.0, 98 FE / SE / Me, and 2000
 RTM / SP1 / SP3 / SP4. Each letter is the task 1.7 observation:
 S is system, E is exact in the audit, P is partial and M is missing.
+Step 3 acts on rows still partial after steps 1 and 2. A safe partial
+row binds only with the option and a held row binds in neither mode.
 E reflects the audit's source classification. The contract review in
 section 3 can downgrade it. The status vector is evidence for selecting
 each group's proposed path. It is not a new compatibility result.
@@ -1085,3 +1218,281 @@ by itself.
 | `ZwCancelTimer` | ntoskrnl.lib | 1 | M / MMMM / MMM / SSSS | ntddk.h:22493 | ntddk.h:13191 |
 | `ZwCreateTimer` | ntoskrnl.lib | 1 | M / MMSM / MMM / SSSS | ntddk.h:22478 | ntddk.h:13170 |
 | `ZwSetTimer` | ntoskrnl.lib | 1 | M / MMSM / MMM / SSSS | ntddk.h:22499 | ntddk.h:13200 |
+
+## 8. Drivers the answer to question 590 affects
+
+Questions 590 and 593 cover both import surfaces. The before/after
+comparison must distinguish an exact form, a safe opt-in binding and
+a hold. The import evidence below measures kernel and HAL binding.
+Full driver loading and device start are acceptance tests for the
+implementation steps.
+
+### 8.1 Migration note
+
+Draft for the maintainers: "A driver that imports a partially supported
+WDM service may need the approximate WDM option. On Windows 95 add
+`WdmApproximate=1` to `[WINWDM]` in `SYSTEM.INI`. The option also governs
+the reported WDM level. `WdmMaxLevel` can cap it at a lower level. On NT
+3.1 to 4.0 run `HOSTCTL wdm120 on`, or set the REG_DWORD
+`WdmApproximate` to 1 under
+`HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\WDMHOST`. Restart
+after changing the setting. On Windows 95, `SP3/parport.sys`,
+`SP3/rocket.sys` and `DRIVER/eqn.sys` cannot load even with the option
+because they import the held `IoReportResourceUsage`."
+The release notes carry draft wording. Update
+[maximum-level.md](../using/maximum-level.md) and
+[wdmhost-keys.md](../using/wdmhost-keys.md) with step 3.
+
+### 8.2 Import comparison and step impact
+
+Join the XP SP3 kernel and HAL imports from the task 1.7
+[audit](../testing/xp-surface-audit.md) to `xp-surface.csv`,
+`wdm120-state.csv`, the per-release native and host coverage, and the
+actual default versus option-only resolver tables. Of the 718 distinct
+x86 XP SP3 images audited, 652 import a kernel or HAL name. Compare
+each backend separately. The XP baseline P marks in section 7 cover
+24 names and 60 rows. Section 8.3 preserves the audit's baseline
+labels. Its asterisk marks a baseline kernel/HAL bind in the original
+148-pair comparison. It indicates exposure to a baseline partial row.
+A **held** marker means the row prevents binding even with the option
+from step 3. Imports from other modules and successful driver start
+require separate verification.
+
+The following is a static comparison, conditional on the explicitly
+sized exact work in steps 1 and 2. Step 3's exposure column shows the
+losses that would result if it gated every remaining partial row
+before the additional exact work. Count each image once per profile.
+Keep the non-held losses out of the merged steps. After step 3 the
+only recorded exception to the zero-regression target is the three
+Windows 95 images using the explicitly held resource API. Recompute
+against linked images and default manifests at every implementation
+step, including new images enabled by earlier steps.
+
+| Backend | Steps 1 and 2, projected new losses | Step 3, exposure before further exact work | Steps 3-13, cumulative permitted losses |
+|---|---:|---:|---:|
+| 95 retail | 0 | 32 | 3 |
+| 95 OSR2 | 0 | 32 | 3 |
+| NT 3.1 | 0 | 81 | 0 |
+| NT 3.50 | 0 | 82 | 0 |
+| NT 3.51 | 0 | 83 | 0 |
+| NT 4.0 | 0 | 82 | 0 |
+| 98 FE | 0 | 37 | 0 |
+| 98 SE | 0 | 36 | 0 |
+| Me | 0 | 36 | 0 |
+| 2000 RTM, SP1, SP3, SP4 (each, adopted drivers) | 0 | 0 | 0 |
+
+The 98/Me exposures come from the 466-name surface. The 2000
+comparison covers bindings visible through each adopted-image
+profile. The 98/Me and 2000 native WDM paths outside the supplement
+or adoption stub keep their own bindings. A remaining SpecifyCache limitation adds one
+projected loss on each 95 edition, NT 3.1 and NT 3.50, and nine each
+on NT 3.51 and 4.0 in the step 3 exposure scenario.
+
+### 8.3 XP SP3 images
+
+| XP SP3 image | Windows 95 | NT 3.1 | NT 3.50 | NT 3.51 | NT 4.0 |
+|---|---|---|---|---|---|
+| `DRIVER/3dfxvsm.sys` | `HalGetBusData` * | - | - | - | - |
+| `DRIVER/ac97intc.sys` | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` * |
+| `DRIVER/atimtai.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset` * | - | - | - | - |
+| `DRIVER/cdaudio.sys` | `IoSetHardErrorOrVerifyDevice` * | - | - | - | - |
+| `DRIVER/dgapci.sys` | `HalGetBusData`, `HalGetInterruptVector`, `HalSetBusDataByOffset`, `HalTranslateBusAddress` * | - | - | - | - |
+| `DRIVER/dimaint.sys` | `HalTranslateBusAddress` | - | - | - | - |
+| `DRIVER/diwan.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `KeSetTargetProcessorDpc` * | - | - | - | - |
+| `DRIVER/eqn.sys` | `HalTranslateBusAddress`, `IoReportResourceUsage` * **held** | - | - | - | - |
+| `DRIVER/ftdisk.sys` | `IoRaiseInformationalHardError` | - | - | - | - |
+| `DRIVER/g200m.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset` * | - | - | - | - |
+| `DRIVER/g400m.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset` * | - | - | - | - |
+| `DRIVER/memcard.sys` | `IoSetHardErrorOrVerifyDevice` * | - | - | - | - |
+| `DRIVER/mgaum.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset` * | - | - | - | - |
+| `DRIVER/mxcard.sys` | `HalTranslateBusAddress` * | - | - | - | - |
+| `DRIVER/mxport.sys` | `HalGetInterruptVector` * | - | - | - | - |
+| `DRIVER/ntapm.sys` | `HalTranslateBusAddress` | - | - | - | - |
+| `DRIVER/stlnata.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset` | - | - | - | - |
+| `DRIVER/trid3dm.sys` | `HalGetBusData`, `HalGetBusDataByOffset`, `HalSetBusDataByOffset` * | - | - | - | - |
+| `DRIVER/tridkbm.sys` | `HalGetBusData`, `HalGetBusDataByOffset`, `HalSetBusDataByOffset` * | - | - | - | - |
+| `DRIVER/tridxpm.sys` | `HalGetBusData`, `HalGetBusDataByOffset`, `HalSetBusDataByOffset` * | - | - | - | - |
+| `DRIVER/usr1801.sys` | `HalGetBusData`, `IoReportResourceUsage` **held** | - | - | - | - |
+| `DRIVER/usr1806.sys` | `HalGetBusData`, `IoReportResourceUsage` **held** | - | - | - | - |
+| `DRIVER/usr1806v.sys` | `HalGetBusData`, `IoReportResourceUsage` **held** | - | - | - | - |
+| `DRIVER/usrti.sys` | `HalGetBusData`, `IoReportResourceUsage` **held** | - | - | - | - |
+| `DRIVER/winacisa.sys` | `HalGetBusDataByOffset`, `HalGetInterruptVector`, `HalTranslateBusAddress` | - | - | - | - |
+| `loose/acpi.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset` | `KdDisableDebugger`, `KdEnableDebugger` | `KdDisableDebugger`, `KdEnableDebugger` | `KdDisableDebugger`, `KdEnableDebugger` | `KdDisableDebugger`, `KdEnableDebugger` |
+| `loose/afd.sys` | - | `KeAcquireInStackQueuedSpinLock`, `KeAcquireInStackQueuedSpinLockAtDpcLevel`, `KeReleaseInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLockFromDpcLevel` | `KeAcquireInStackQueuedSpinLock`, `KeAcquireInStackQueuedSpinLockAtDpcLevel`, `KeReleaseInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLockFromDpcLevel` | `KeAcquireInStackQueuedSpinLock`, `KeAcquireInStackQueuedSpinLockAtDpcLevel`, `KeReleaseInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLockFromDpcLevel` | `KeAcquireInStackQueuedSpinLock`, `KeAcquireInStackQueuedSpinLockAtDpcLevel`, `KeReleaseInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLockFromDpcLevel` |
+| `loose/atapi.sys` | `HalGetInterruptVector`, `HalTranslateBusAddress`, `IoReportResourceForDetection` **held** | - | - | - | - |
+| `loose/cdfs.sys` | `IoSetHardErrorOrVerifyDevice` | - | - | - | - |
+| `loose/cdrom.sys` | `IoSetHardErrorOrVerifyDevice` | - | - | - | - |
+| `loose/classpnp.sys` | `IoSetHardErrorOrVerifyDevice` | - | - | - | - |
+| `loose/disk.sys` | `IoSetHardErrorOrVerifyDevice` | - | - | - | - |
+| `loose/diskdump.sys` | `HalGetBusDataByOffset`, `HalTranslateBusAddress` | - | - | - | - |
+| `loose/dmio.sys` | `IoRaiseInformationalHardError` | - | - | - | - |
+| `loose/dxg.sys` | `PsGetCurrentProcess` | - | - | - | - |
+| `loose/fastfat.sys` | `IoRaiseInformationalHardError`, `IoSetHardErrorOrVerifyDevice` | - | - | - | - |
+| `loose/fdc.sys` | `HalGetInterruptVector`, `HalTranslateBusAddress`, `IoSetHardErrorOrVerifyDevice` | - | - | - | - |
+| `loose/flpydisk.sys` | `IoSetHardErrorOrVerifyDevice` | - | - | - | - |
+| `loose/fltmgr.sys` | `DbgPrintEx` | `DbgPrintEx`, `KeAcquireInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLock` | `DbgPrintEx`, `KeAcquireInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLock` | `DbgPrintEx`, `KeAcquireInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLock` | `DbgPrintEx`, `KeAcquireInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLock` |
+| `loose/hdaudbus.sys` | `HalGetBusData`, `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` |
+| `loose/http.sys` | `PsGetCurrentProcess` | `KeAcquireInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLock` | `KeAcquireInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLock` | `KeAcquireInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLock` | `KeAcquireInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLock` |
+| `loose/i8042prt.sys` | - | `DbgBreakPointWithStatus` * | `DbgBreakPointWithStatus` * | `DbgBreakPointWithStatus` * | - |
+| `loose/intelppm.sys` | `HalSetBusDataByOffset` | - | - | - | - |
+| `loose/isapnp.sys` | `HalTranslateBusAddress`, `IoReportResourceForDetection` **held** | - | - | - | - |
+| `loose/kbdhid.sys` | - | `DbgBreakPointWithStatus` * | `DbgBreakPointWithStatus` * | `DbgBreakPointWithStatus` * | - |
+| `loose/KSECDD.SYS` | `PsGetCurrentProcess` | - | - | - | - |
+| `loose/lbrtfdc.sys` | `HalGetInterruptVector`, `IoSetHardErrorOrVerifyDevice` | - | - | - | - |
+| `loose/mcd.sys` | `IoSetHardErrorOrVerifyDevice` * | - | - | - | - |
+| `loose/mrxdav.sys` | `IoRaiseInformationalHardError` | - | - | - | - |
+| `loose/mrxsmb.sys` | `IoRaiseInformationalHardError` | - | - | - | - |
+| `loose/mwsetupk.sys` | `HalGetBusData` * | - | - | - | - |
+| `loose/ndis.sys` | `HalTranslateBusAddress`, `KeSetTargetProcessorDpc` | `KeSetImportanceDpc` | `KeSetImportanceDpc` | - | - |
+| `loose/netbt.sys` | `PsGetCurrentProcess` | - | - | - | - |
+| `loose/NTFS.SYS` | `IoRaiseInformationalHardError` | `KeAcquireInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLock` | `KeAcquireInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLock` | `KeAcquireInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLock` | `KeAcquireInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLock` |
+| `loose/nwlnknb.sys` | `PsGetCurrentProcess` | - | - | - | - |
+| `loose/nwrdr.sys` | `IoRaiseInformationalHardError` | - | - | - | - |
+| `loose/pci.sys` | `HalGetBusDataByOffset`, `HalTranslateBusAddress` | `KdDisableDebugger`, `KdEnableDebugger` | `KdDisableDebugger`, `KdEnableDebugger` | `KdDisableDebugger`, `KdEnableDebugger` | `KdDisableDebugger`, `KdEnableDebugger` |
+| `loose/pcmcia.sys` | `HalTranslateBusAddress`, `IoRaiseInformationalHardError`, `IoReportResourceForDetection` **held** | - | - | - | - |
+| `loose/ramdisk.sys` | `PsGetCurrentProcess` | - | - | - | - |
+| `loose/rdbss.sys` | `IoRaiseInformationalHardError` | - | - | - | - |
+| `loose/rmcast.sys` | `PsGetCurrentProcess` | - | - | - | - |
+| `loose/scsiport.sys` | `DbgPrintEx`, `HalGetBusData`, `HalGetInterruptVector`, `HalSetBusDataByOffset`, `HalTranslateBusAddress`, `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` | `DbgPrintEx`, `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` | `DbgPrintEx`, `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` | `DbgPrintEx`, `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` | `DbgPrintEx`, `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` |
+| `loose/serial.sys` | `HalGetInterruptVector`, `HalTranslateBusAddress` | - | - | - | - |
+| `loose/setupdd.sys` | `PsGetCurrentProcess` | - | - | - | - |
+| `loose/sffdisk.sys` | `IoSetHardErrorOrVerifyDevice` * | - | - | - | - |
+| `loose/sfloppy.sys` | `IoSetHardErrorOrVerifyDevice` * | - | - | - | - |
+| `loose/srv.sys` | `KeSetTargetProcessorDpc` | - | - | - | - |
+| `loose/tape.sys` | `IoSetHardErrorOrVerifyDevice` * | - | - | - | - |
+| `loose/tcpip.sys` | `IoRaiseInformationalHardError`, `KeSetTargetProcessorDpc`, `PsGetCurrentProcess` | - | - | - | - |
+| `loose/tcpip6.sys` | `PsGetCurrentProcess` | - | - | - | - |
+| `loose/tffsport.sys` | `HalTranslateBusAddress`, `IoReportResourceForDetection` **held** | - | - | - | - |
+| `loose/udfs.sys` | `IoSetHardErrorOrVerifyDevice` | - | - | - | - |
+| `loose/usbport.sys` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` |
+| `loose/videoprt.sys` | `HalGetBusData`, `HalGetBusDataByOffset`, `HalGetInterruptVector`, `HalSetBusDataByOffset`, `HalTranslateBusAddress`, `IoRaiseInformationalHardError`, `IoReportResourceForDetection`, `IoReportResourceUsage`, `PsGetCurrentProcess` **held** | `vDbgPrintEx` | `vDbgPrintEx` | `vDbgPrintEx` | `vDbgPrintEx` |
+| `loose/win32k.sys` | `PsGetCurrentProcess` | - | - | - | - |
+| `SP3/agp440.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `KeSetTargetProcessorDpc`, `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` * |
+| `SP3/agpcpq.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `KeSetTargetProcessorDpc`, `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` * |
+| `SP3/alim1541.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `KeSetTargetProcessorDpc`, `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` * |
+| `SP3/amdagp.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `HalTranslateBusAddress`, `KeSetTargetProcessorDpc`, `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` * |
+| `SP3/amdk6.sys` | `HalSetBusDataByOffset` | - | - | - | - |
+| `SP3/amdk7.sys` | `HalSetBusDataByOffset` | - | - | - | - |
+| `SP3/ati2mtaa.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset` | - | - | - | - |
+| `SP3/ati2mtag.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `KeSetTargetProcessorDpc` | `KeSetImportanceDpc` | `KeSetImportanceDpc` | - | - |
+| `SP3/changer.sys` | `IoSetHardErrorOrVerifyDevice` * | - | - | - | - |
+| `SP3/crusoe.sys` | `HalSetBusDataByOffset` | - | - | - | - |
+| `SP3/gagp30kx.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `KeSetTargetProcessorDpc`, `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` * |
+| `SP3/i81xnt5.sys` | `HalGetBusData`, `HalSetBusData`, `HalTranslateBusAddress` | - | - | - | - |
+| `SP3/ks.sys` | - | `KeSetImportanceDpc` | `KeSetImportanceDpc` | - | - |
+| `SP3/mtxparhm.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `HalTranslateBusAddress` * | - | - | - | - |
+| `SP3/nv4_mini.sys` | `HalGetBusData`, `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `HalTranslateBusAddress`, `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` * |
+| `SP3/p3.sys` | `HalSetBusDataByOffset` | - | - | - | - |
+| `SP3/parport.sys` | `IoReportResourceUsage` * **held** | - | - | - | - |
+| `SP3/processr.sys` | `HalSetBusDataByOffset` | - | - | - | - |
+| `SP3/rdpdr.sys` | `IoRaiseInformationalHardError` | - | - | - | - |
+| `SP3/rocket.sys` | `HalGetBusData`, `HalTranslateBusAddress`, `IoReportResourceUsage` * **held** | - | - | - | - |
+| `SP3/s3gnbm.sys` | `HalGetBusData`, `HalGetBusDataByOffset`, `HalSetBusDataByOffset` | - | - | - | - |
+| `SP3/sisagp.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `KeSetTargetProcessorDpc`, `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` * |
+| `SP3/uagp35.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `KeSetTargetProcessorDpc`, `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` * |
+| `SP3/viaagp.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `KeSetTargetProcessorDpc`, `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` * |
+
+### 8.4 Known test drivers
+
+Read from the images where they exist and from the import list where
+they do not. The `nt-x86` and `98-me` copies of each rdc-usb driver are
+one image. Hashes (SHA-256): `rdcuaud.sys`
+`bb3a8f977edebf9831c300f927c5f5c4d850bb9ee917d9b1e2d73c058c8fe700` and
+`rdcuvdu.sys`
+`1ce12d441c4614f29779d9bd817d42247f59bebd8c2f58a97239dab07fa7babc`
+(rdc-usb-function-drivers at `0d0e3351`), `rdcuhdu.imports`
+`49554f1f82e8687538037865b717eaed8eb15248efe933243f5ca98f041ba699` (same
+commit), `rdcuxhci.sys`
+`f3c856b676dad5c5157e843b2d894409d72005e17fbb164f17bdcd6f811da785` and
+`rdcuehci.sys`
+`8aa15144f789af523e60393b17b991e74d70c71a64111c0d2a2eb1bd9b0b3565`
+(rdc-usb-windows release 0.1.1.0 at `b22e5a7c`); XP SP3 `ks.sys`
+`a8d600cd0c592dfb875de2d4f1aedb207b80a43cf724051b6552bb6e539e9afc`,
+`portcls.sys`
+`e142a0809525b34a376b3063b07b8822930056bbcb886b7cf1d7585bcec371a0`,
+`usbvideo.sys`
+`aeb89cf43376709cdd715d844e8cbb8f2be24d39795f45f7c84f21962f3a52ab`,
+`stream.sys`
+`4a4aac7c57bf523880959a39baa8b9bde92c5575d15be5e4931eadba5e4f1661`,
+`USBSTOR.SYS`
+`ed1dc52ee45f8ead3aec4b1f817bb25634141cf48295494c5947dce6cf7a9817` and
+`usb8023.sys`
+`eb03dab8e28bf82cd99207502fe04544587729c26a6b32a7460bc490e9c64dcb`.
+This repository's own images are taken from their import lists in
+`scripts/imports`, which `scripts/check-imports.py` holds each built
+image to.
+
+| Driver | Windows 95 | NT 3.1 | NT 3.50 | NT 3.51 | NT 4.0 |
+|---|---|---|---|---|---|
+| rdc-usb-function-drivers `rdcuaud.sys`, `releases/audio/nt-x86` and `98-me` | - | - | - | - | - |
+| rdc-usb-function-drivers `rdcuvdu.sys`, `releases/video/nt-x86` and `98-me` | - | - | - | - | - |
+| rdc-usb-function-drivers `rdcuhdu.sys`, its list `scripts/imports/rdcuhdu.imports` | - | - | - | - | - |
+| rdc-usb-windows `rdcuxhci.sys`, `releases/0.1.1.0/nt-x86` and `98-me` | `HalGetBusData` * | `RtlQueryRegistryValues` | `RtlQueryRegistryValues` | `RtlQueryRegistryValues` | `RtlQueryRegistryValues` |
+| rdc-usb-windows `rdcuehci.sys`, `releases/0.1.1.0/nt-x86` and `98-me` | `HalGetBusData`, `HalSetBusDataByOffset` * | `RtlQueryRegistryValues` | `RtlQueryRegistryValues` | `RtlQueryRegistryValues` | `RtlQueryRegistryValues` |
+| XP `usbvideo.sys` | - | - | - | - | - |
+| XP `ks.sys` | - | `KeSetImportanceDpc` | `KeSetImportanceDpc` | - | - |
+| XP `portcls.sys` | - | `RtlQueryRegistryValues` | `RtlQueryRegistryValues` | `RtlQueryRegistryValues` | `RtlQueryRegistryValues` |
+| XP `stream.sys` | - | - | - | - | - |
+| XP `USBSTOR.SYS` | - | `RtlQueryRegistryValues` | `RtlQueryRegistryValues` | `RtlQueryRegistryValues` | `RtlQueryRegistryValues` |
+| XP `usb8023.sys` | - | - | - | - | - |
+| this repository's `STREAM.SYS` (`stream.sys.allow`) | - | - | - | - | - |
+| this repository's `PORTCLS.SYS` (`portcls.sys.allow`, `win95-portcls.sys.allow`) | - | - | - | - | - |
+| this repository's `KS.SYS` (`ks.sys.allow`, `win95-ks.sys.allow`) | - | - | - | - | - |
+| this repository's `USBD.SYS` (`usbd.sys.allow`) | - | - | - | - | - |
+| this repository's `WKNDIS.SYS` (`wkndis.sys.allow`) | - | - | - | - | - |
+
+The table shows partial imports on the applicable NT and 95 builds.
+An asterisk marks a Windows 95 controller whose PCI imports must
+remain available by default at every step. The NT host's exact
+`RtlQueryRegistryValues` is a prerequisite for gating. The 95
+PortCls build uses the VMM's exact registry implementation.
+The other WINWDM class-driver lists show no partial imports on their
+applicable NT or 95 builds. XP `ks.sys` already has unresolved imports
+on NT 3.1 and 3.50, including `LdrAccessResource` and
+`LdrFindResource_U` on both and `IoGetFileObjectGenericMapping` on 3.1.
+For task 1.8-R recheck `USBSTOR.SYS` and `usb8023.sys` on each profile.
+On 98/Me, XP `USBSTOR.SYS`, `portcls.sys`, `stream.sys` and `ks.sys`
+import the supplement's partial `MmMapLockedPagesSpecifyCache`.
+Of those four, the baseline import comparison projects a new loss
+for `stream.sys` if the binding is gated without an exact replacement.
+
+### 8.5 Scope
+
+Both the 148 XP-extra pairs and the partial bindings among the 466
+`wdm.lib` names are covered (maintainers, question 593). Qualify exact
+forms before gating the remaining partial bindings, including the
+defaults identified by records 0040 and 0042. Keep the two Windows 95
+PCI import names available by default. Keep the two Windows 95
+resource-report names held under 316(b) (maintainers, question 594).
+
+Three partial names are outside both sets. The NT 3.1
+`_abnormal_termination` row is classified as non-WDM and imported by
+ten XP SP3 images, all of which also import `_except_handler3`.
+`_global_unwind2` has the same NT 3.1 audit classification and no
+audited importer. Keep the loader's matched compiler unwind set
+(`src/host/hload.c:982-988`, `src/host/hkernel.c:838-856`). Moving either
+helper independently would split the handler and its helpers, and
+withdrawing the set could affect the ten importers. The NT host's
+`vDbgPrintExWithPrefix` is partial on all four versions and has no
+audited importer. It remains outside this gate. Any later change to
+its scope needs a separate import and debugger-contract check.
+
+### 8.6 Leftovers for the maintainers
+
+| Driver or measured cohort | Backend | Name | Reason the exact form is held or still needs proof |
+|---|---|---|---|
+| `DRIVER/eqn.sys`, `SP3/parport.sys`, `SP3/rocket.sys`; the remaining held importers in section 8.3 already have another unresolved import | 95 retail and OSR2 | `IoReportResourceUsage`, `IoReportResourceForDetection` as marked in section 8.3 | Existing success without arbitration. The maintainers hold both names under 316(b). |
+| XP `ac97intc.sys` and other SpecifyCache importers, including the SP3 AGP miniports and `nv4_mini.sys` | 95, NT 3.1-4.0 and 98/Me | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` as imported | Exact placement, boundary, cache attributes and paired free need proof on 95 and NT. The cached-only forms cannot supply the XP cache contract. On 98/Me the pairs are missing and need verified native page ownership and cache semantics. Verify the native pairs on 2000. |
+| `DRIVER/atimtai.sys`, `DRIVER/dgapci.sys`, `DRIVER/diwan.sys` and other bus or DPC importers listed in section 8.3 | 95 | `HalGetBusDataByOffset`, `HalGetInterruptVector`, `HalTranslateBusAddress`, `KeSetTargetProcessorDpc` as imported | Exact coverage depends on a verified bus owner, translated routes and DPC targeting semantics. |
+| `DRIVER/cdaudio.sys`, `DRIVER/memcard.sys` and the other marked hard-error or verify importers | 95 | `IoSetHardErrorOrVerifyDevice` | The current no-op needs real per-thread verify-device state and lifetime. |
+| `loose/i8042prt.sys`, `loose/kbdhid.sys` | NT 3.1-3.51 | `DbgBreakPointWithStatus` | Logging lacks the debugger break and status contract. An equivalent native debugger path needs proof. |
+| `loose/ndiswan.sys` | 95 and NT 3.1-4.0 | `ExAllocatePoolWithTagPriority` | The current allocation path needs proof of XP priority and availability behaviour. |
+| `DRIVER/cwcosnt5.sys` on 95 and NT 3.1; `loose/imapi.sys` on NT 3.1 | 95 and NT 3.1 as listed | `ZwSetInformationFile` | On 95, file information and timestamp/allocation semantics need a verified provider. On NT 3.1 the fallback omits the I/O manager's lock and refuses rename/link. |
+| NT registry-writing importers, including `DRIVER/3cwmcru.sys` and `SP3/rocket.sys` | NT 3.1-4.0 | `RtlDeleteRegistryValue`, `RtlWriteRegistryValue` as imported | The watched path must find the proper caller's user root and honor notifications and veto results. |
+| XP `portcls.sys`, `USBSTOR.SYS`, `stream.sys`, `ks.sys` and other supplement importers | 98 FE, SE and Me | `MmMapLockedPagesSpecifyCache`, `KeReadStateEvent`, `MmGetSystemRoutineAddress` as imported | Cache and mapping semantics, non-consuming event-state reads and lookup of native names beyond the supplement's own tables need proof. |
+| Ten XP SP3 compiler-helper importers identified by `xp-surface.csv` | NT 3.1 | `_abnormal_termination` | A standalone default binding cannot assume the matching handler and local unwind registration. Preserve the matched set. No loss is projected under question 593. |
+
+Beyond the resource holds, these are proof dependencies. The
+import data alone cannot establish that a replacement is impossible.
+Record an unresolved case's driver, backend, exact name and reason
+before a gating step removes an existing binding.
