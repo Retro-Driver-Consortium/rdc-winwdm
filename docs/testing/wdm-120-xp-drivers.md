@@ -622,3 +622,53 @@ Edition runner retries a clean exit before Setup and still requires the
 separate Setup restart. Follow-up to the incomplete First Edition and
 Me desktop exports calls for recording the stock wizard and comparing
 Regedit exports across a normal reboot (design record 0042, section 4.7).
+
+## PortCls synchronization before Connect
+
+On Windows 98 FE, SE and Me, the relocated word at native vtable slot 8
+is `CInterruptSync::Init`, which `PcNewInterruptSync` calls before
+returning. The copy retains that entry before its bookkeeping fields.
+
+The host tests for design record 0042, section 4.12, ran with
+`make -C src check` on Linux. The WKW120.SYS test passed 741 checks,
+including argument forwarding, callback status and lock ownership, IRQL
+restoration, and sharing the copied interface table. The WKW120.VXD
+adapter test passed 121 checks, including the opt-in and release of
+module references after a failed registration.
+
+With `WKW120_PORTCLS_MEDIA` set to a directory holding the original
+PortCls files in its `98fe`, `98se` and `me` subdirectories, the
+optional checks matched the fixed prefix at all three media RVAs. The
+files were read as PE32 images with `src/qa/wkw120_alias_test.py selftest`.
+An ordinary `make check` skips the three media cases when
+`WKW120_PORTCLS_MEDIA` is unset.
+
+| Media file | File version | RVA | SHA-256 |
+|---|---|---|---|
+| Windows 98 FE `portcls.sys` | 4.10.1998 | 0x1940 | `255e3ffba8704391078572cc099b56639e3e30e88b396b7dcedaea28154c0809` |
+| Windows 98 SE `portcls.sys` | 4.10.2222 | 0x1DF0 | `c219603d7ba78ded4bbcd1d9636e68f9bc435d3914ac50f7a95d6c44e2c61b1e` |
+| Windows Me `portcls.sys` | 4.90.3000.1 | 0x263E | `1038db09f223428de255f703d5e4522c97a4ba58bac5f5a67adffa3bfbd63592` |
+
+In a single QEMU run per guest with the first override build
+(`f84e1164`) and the option on, Windows 98 SE and Me both logged
+`WKW120: PortCls interrupt synchronization alias registration failed`
+at Device_Init. A later probe at Kernel32_Initialized mapped the
+matching class images in dependency order, KS.SYS, DRMK.SYS where
+present, and PORTCLS.SYS. On Me the XP ES1370 driver still bound the
+native factory and stopped with exception 06 at start.
+
+At the branch head described by "Record the proposed PortCls override
+and current host results", the Linux host binaries passed 794
+WKW120.SYS checks and 239 WKW120.VXD adapter checks. The added cases exercise the native
+GetKInterrupt call, both recognized byte prefixes and a modified
+prefix, class dependency order, absent versus unbindable DRMK.SYS,
+and the registration log and reverse release. With the media present,
+all three PE32 cases also passed the relocation and slot 3 checks.
+At this head the optional check also found the relocated code pointer
+immediately following slot 7. For First Edition, Second Edition and Me
+the target RVAs were 0xF440, 0x15EB0 and 0x161DA, respectively. This
+static check leaves calls through that word unread.
+
+The follow-up images still need all three guest readings of the
+registration, factory binding and ES1370MP start in record 0042,
+section 4.12, with the option-off control.

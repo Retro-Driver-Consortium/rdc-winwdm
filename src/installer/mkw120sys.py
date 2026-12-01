@@ -13,10 +13,13 @@ writes, into build/W120/:
                   convention
   wkw120.def      the export directory: each name as Name=W120X_<Name>, the
                   private exports WkW120Initialize, WkW120SetOptions,
-                  WkW120SetRegistered, WkW120SetSystemLookup and
-                  WkW120AvsAddress by their
-                  decorated names, and no ordinals, so that the 2000 stub's
-                  import library binds every name by name
+                  WkW120SetRegistered, WkW120SetSystemLookup,
+                  WkW120AvsAddress, WkW120BuildUsbRequest,
+                  WkW120SetPortClsFactory and W120_PcNewInterruptSync
+                  by their decorated names, and no ordinals, so that the
+                  2000 stub's import library binds every name by name.
+                  The 98-family VxD registers W120_PcNewInterruptSync as
+                  the option's PortCls alias.
   wkw120tab.c     _W120Target, the table of (name, Form, In2000, Approx,
                   Override) that WkW120Initialize fills _W120Target from
                   (Form 1 a form of wkw120.c, Form 0 a name looked up in the
@@ -133,7 +136,8 @@ OVERRIDE_EXTRA = frozenset((
 # The private exports, in the order they are written and exported.
 PRIVATE = (("WkW120AvsAddress", 4), ("WkW120Initialize", 0), ("WkW120SetOptions", 4),
            ("WkW120SetRegistered", 8), ("WkW120SetSystemLookup", 4),
-           ("WkW120BuildUsbRequest", 8))
+           ("WkW120BuildUsbRequest", 8), ("WkW120SetPortClsFactory", 4),
+           ("W120_PcNewInterruptSync", 20))
 
 # The trees whose names are served by a form of wkw120.c (design record 0041,
 # section 4) or by a portable file's own non-static symbol (remove_lock.c).

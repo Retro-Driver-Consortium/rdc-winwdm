@@ -1,9 +1,12 @@
-"""Host check for the boot import aliases of design record 0041, section 3.2.
+"""Host checks for the boot aliases and opt-in PortCls override.
 
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
 """
 
+import os
+import re
+import struct
 import sys
 import unittest
 from pathlib import Path
@@ -11,7 +14,7 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SRC / "installer"))
 from build_msvc import Build, wkw120_alias_pairs
-from mkw120sys import BOOT_EXCLUDED, read_common
+from mkw120sys import BOOT_EXCLUDED, image_exports, image_layout, read_common
 
 
 class Capture:
@@ -41,6 +44,85 @@ class BootAliases(unittest.TestCase):
     def test_malformed_symbol_names_itself(self):
         with self.assertRaisesRegex(SystemExit, r"_KeInitializeEvent@bad"):
             wkw120_alias_pairs(("_KeInitializeEvent@bad",))
+
+
+class PortClsMedia(unittest.TestCase):
+    def highlow_fixups(self, data, opt, offset):
+        reloc_rva, reloc_size = struct.unpack_from("<II", data, opt + 96 + 5 * 8)
+        self.assertNotEqual(reloc_rva, 0)
+        self.assertGreaterEqual(reloc_size, 8)
+        at = offset(reloc_rva, reloc_size)
+        end = at + reloc_size
+        fixups = set()
+        while at < end:
+            self.assertGreaterEqual(end - at, 8)
+            page, size = struct.unpack_from("<II", data, at)
+            self.assertGreaterEqual(size, 8)
+            self.assertEqual(size % 2, 0)
+            self.assertLessEqual(size, end - at)
+            for (entry,) in struct.iter_unpack("<H", data[at + 8:at + size]):
+                kind = entry >> 12
+                self.assertIn(kind, (0, 3))  # IMAGE_REL_BASED_ABSOLUTE or HIGHLOW.
+                if kind == 3:
+                    fixups.add(page + (entry & 0xFFF))
+            at += size
+        return fixups
+
+    def check_prefix(self, edition, rva, slot, prefix, following_target):
+        root = os.environ.get("WKW120_PORTCLS_MEDIA")
+        if not root:
+            self.skipTest("WKW120_PORTCLS_MEDIA is unset")
+        path = Path(root) / edition / "portcls.sys"
+        if not path.is_file():
+            self.skipTest(edition + " PortCls media is absent")
+        source = (SRC / "kernel" / "wkw120.c").read_text(encoding="ascii")
+        array = re.search(r"\b" + prefix + r"\[\] = \{([^}]+)\}", source)
+        self.assertIsNotNone(array)
+        expected = bytes(int(value, 16) for value in re.findall(r"0x[\da-fA-F]{2}", array[1]))
+        self.assertGreaterEqual(len(expected), 32)
+        data = path.read_bytes()
+        opt, optional, offset = image_layout(data)
+        start = offset(rva, len(expected))
+        self.assertEqual(data[start:start + len(expected)], expected)
+        fixups = self.highlow_fixups(data, opt, offset)
+        self.assertFalse(any(r < rva + len(expected) and r + 4 > rva for r in fixups))
+
+        image_base = struct.unpack_from("<I", data, opt + 28)[0]
+        method = struct.unpack_from("<I", data, offset(slot, 4))[0]
+        self.assertEqual(method, image_base + rva)
+        self.assertIn(slot, fixups)
+
+        # All three originals have another relocated code pointer after
+        # the public eight slots. Static layout does not show whether this
+        # word is called through the same vptr.
+        following = slot + (8 - 3) * 4
+        self.assertIn(following, fixups)
+        target = struct.unpack_from("<I", data, offset(following, 4))[0] - image_base
+        self.assertEqual(target, following_target)
+        sections = struct.unpack_from("<H", data, opt - 18)[0]
+        for index in range(sections):
+            header = opt + optional + 40 * index
+            size, start_rva, raw_size = struct.unpack_from("<III", data, header + 8)
+            if start_rva <= target < start_rva + max(size, raw_size):
+                flags = struct.unpack_from("<I", data, header + 36)[0]
+                self.assertTrue(flags & 0x20000000)  # IMAGE_SCN_MEM_EXECUTE
+                break
+        else:
+            self.fail("following pointer is outside the image sections")
+        self.assertIn("PcNewInterruptSync", image_exports(data))
+
+        export_rva = struct.unpack_from("<I", data, opt + 96)[0]
+        base, count = struct.unpack_from("<II", data, offset(export_rva, 40) + 16)
+        self.assertLessEqual(base + count, 0x100)
+
+    def test_98_fe_prefix(self):
+        self.check_prefix("98fe", 0x1940, 0x6BB4, "W120InterruptSync98Prefix", 0xF440)
+
+    def test_98_se_prefix(self):
+        self.check_prefix("98se", 0x1DF0, 0xBC4C, "W120InterruptSync98Prefix", 0x15EB0)
+
+    def test_me_prefix(self):
+        self.check_prefix("me", 0x263E, 0xA7FC, "W120InterruptSyncMePrefix", 0x161DA)
 
 
 if __name__ == "__main__":
