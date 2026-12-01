@@ -343,6 +343,9 @@ static void completeHeld(int i, NTSTATUS status, ULONG_PTR information)
     finish(irp, status, information);
 }
 
+static BOOLEAN holdCreate;
+static PIRP pendingCreate;
+
 static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT device, PIRP irp)
 {
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
@@ -364,6 +367,11 @@ static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT device, PIRP irp)
             retainNext = 0;
             WkObjectReference(s->FileObject);
             retained = s->FileObject;
+        }
+        if (holdCreate) {
+            pendingCreate = irp;
+            IoMarkIrpPending(irp);
+            return STATUS_PENDING;
         }
         finish(irp, createAnswer, 0);
         return createAnswer;
@@ -563,6 +571,25 @@ static NTSTATUS completeWith;
 static void hookComplete(void)
 {
     if (heldCount && clockMs >= (ULONG)completeAtMs) completeHeld(0, completeWith, 0);
+}
+static void hookEndDuringCreate(void)
+{
+    if (!hookStep && heldCount) {
+        hookStep = 1;
+        holdCreate = TRUE;
+        CHECK(openAs(0x64, "GATE0", 0) == 6);  /* ERROR_INVALID_HANDLE */
+        holdCreate = FALSE;
+    }
+    if (pendingCreate && hookStep == 1) {
+        endingProcess = gateProcess;
+        endingAtMs = clockMs;
+        hookStep = 2;
+    }
+    if (pendingCreate && hookStep == 2 && !heldCount) {
+        PIRP irp = pendingCreate;
+        pendingCreate = NULL;
+        finish(irp, STATUS_SUCCESS, 0);
+    }
 }
 static void *goneRange;
 static void hookDropRange(void)
@@ -972,6 +999,22 @@ int main(void)
     CHECK(dioc(WK_DIOC_CLOSE, PROCESS, 0x61) == WK_GATE_PASS);
     passes(10);
     CHECK(cleanups == 4 && closes == 4);
+    /* The control's exit poll sees the same process with a CREATE pending.
+     * Completion of the successful CREATE must dispose of the opening slot. */
+    gateProcess = PROCESS2;
+    CHECK(openAs(0x65, "GATE0", 0) == 0);
+    cleanups = closes = 0;
+    hookStep = 0;
+    waitHook = hookEndDuringCreate;
+    CHECK(gate(C_HOLD, 0x65, in, 1, out, 4) == 995);
+    waitHook = NULL;
+    endingProcess = 0;
+    passes(10);
+    CHECK(hookStep == 2 && !pendingCreate);
+    CHECK(cleanups == 2);
+    CHECK(closes == 2);
+    CHECK(dioc(WK_DIOC_CLOSE, PROCESS2, 0x64) == WK_GATE_PASS);
+    gateProcess = PROCESS;
     /* WK_GATE_CLOSE then DIOC_CLOSEHANDLE: closed once. */
     CHECK(openAs(0x31, "GATE0", 0) == 0);
     cleanups = closes = 0;
