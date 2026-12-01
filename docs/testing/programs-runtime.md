@@ -77,7 +77,7 @@ four WDM labels and the WDM 1.10 default, enables the approximate opt-in for
 1.20, and compares the installed image and runs the live PCI check for each
 selection. The older six-target reading above records the earlier wizard.
 
-Windows 3.x and its WIN3 installer are deferred to release 2 (maintainers, roadmap note to question 304). WIN3 and W16CHECK remain development builds, and their guest readings are owed in release 2.
+Windows 3.x and its WIN3 installer are deferred to release 3 (maintainers; release 2 under the roadmap note to question 304). WIN3 and W16CHECK remain development builds, and their guest readings are owed in release 3.
 Release 1 package removal is handled separately. The single-page WDM 1.00
 wizard starts with `&Install` and shows `&Finish` after a successful install.
 W16CHECK uses `/install=1.00` to press Install once and `/check=1.00` for the

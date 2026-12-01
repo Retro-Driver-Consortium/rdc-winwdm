@@ -8,7 +8,7 @@ Wording approval is recorded in roadmap question 566. The experimental host and 
 
 In 386 enhanced mode, `WINWDM.386` starts WDM drivers for PCI devices. Windows 3.x has no registry and no Configuration Manager, so the devices and their drivers are named in a section `[WINWDM]` of `SYSTEM.INI`, which `WINWDM.386` reads when Windows starts (design record 0009, section 3.4). When Windows has finished starting, `WINWDM.386` looks at the PCI devices, reads the driver files named for them from `<Windows folder>\SYSTEM`, and starts them. A driver's writes to its settings are kept until Windows ends; nothing is written back to `SYSTEM.INI`.
 
-It does not make a USB device usable by Windows 3.x or its programs: the experimental host has no connection from a hosted driver to Windows 3.x's keyboard, mouse, disks or network, and no program can open a hosted driver. Setup does not write the `[WINWDM]` section. Windows 3.0 and the standard Windows 3.11 are also planned for release 2.
+It does not make a USB device usable by Windows 3.x or its programs: the experimental host has no connection from a hosted driver to Windows 3.x's keyboard, mouse, disks or network, and no program can open a hosted driver. Setup does not write the `[WINWDM]` section. Windows 3.0 and the standard Windows 3.11 are also planned for release 3.
 
 ## The settings
 

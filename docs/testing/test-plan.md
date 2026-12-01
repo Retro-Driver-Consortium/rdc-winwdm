@@ -24,8 +24,8 @@ Every guest reading so far is on QEMU (`AGENTS.md`, "How work is done": a readin
 | Windows NT 4.0 | target | NT image, driver host | QEMU | later release |
 | Windows 95 (OSR2 is the base the VMM records name) | target | VMM image, loader | QEMU | later release |
 | Windows 98 First Edition | native WDM reference and WINWDM supplement target | optional WDM and NDIS supplements | QEMU | release 2 |
-| Windows 3.1, Windows for Workgroups 3.11 (386 enhanced mode) | target | VMM image, loader client | QEMU | release 2, as an experimental driver host (roadmap question 304 follow-up) |
-| Windows 3.0, standard 3.11 (386 enhanced mode) | target | VMM image | QEMU | release 2 (Windows 3.0 exit still to be explained) |
+| Windows 3.1, Windows for Workgroups 3.11 (386 enhanced mode) | target | VMM image, loader client | QEMU | release 3, as an experimental driver host (maintainers; release 2 under the roadmap question 304 follow-up) |
+| Windows 3.0, standard 3.11 (386 enhanced mode) | target | VMM image | QEMU | release 3 (Windows 3.0 exit still to be explained) |
 
 ## 3. The readings, per kind
 
@@ -33,7 +33,7 @@ Each row is a kind of reading, the systems it applies to, and the record that ho
 
 | Reading | Applies to | Recorded in | State |
 |---|---|---|---|
-| Each kernel image (`WINWDM.SYS`, `WINWDM.386`, the `W1xx` targets) loads, answers its control codes, reports its target; the installed image equals the distribution's | NT 3.1 to 4.0; Windows 95; release 2: Windows 3.x | `nt-imported-readings.md`, `win3x-imported-readings.md`, `vmm-stage-2.md`, `readme-results.md` | recorded (imported readings as they stand) |
+| Each kernel image (`WINWDM.SYS`, `WINWDM.386`, the `W1xx` targets) loads, answers its control codes, reports its target; the installed image equals the distribution's | NT 3.1 to 4.0; Windows 95; release 3: Windows 3.x | `nt-imported-readings.md`, `win3x-imported-readings.md`, `vmm-stage-2.md`, `readme-results.md` | recorded (imported readings as they stand) |
 | The WDM 1.0 surface: the 320 names of the floor resolve | NT 3.1 to 4.0 (the driver host: 320 of 320 on each); the VMM backend (315 of 320: `ExRaiseStatus`, `ProbeForRead`, `ProbeForWrite`, `RtlRaiseException` and `RtlUnwind` are not supplied) | `wdm-10-surface.md`, `wdmhost-surface.md` | recorded, host only; incomplete on the VMM backend |
 | The WDM 1.10 surface and target device notification | NT 3.1 to 4.0; the VMM backend | `wdm-110-surface.md`, `wdm-110-notify.md` | recorded (QEMU) |
 | The PE loader of the VMM backend: map, relocate, link, `DriverEntry`, create, control, close, unload | Windows 95 (Windows 98 as a reference) | `vmm-pe-loader-readings.md` | recorded (QEMU, first stage) |
@@ -54,7 +54,7 @@ Each row is a kind of reading, the systems it applies to, and the record that ho
 - Host tests (`make check`) run first on every change; a change a guest cannot show is host only and the record says so.
 - A guest reading follows a built, checked image. Readings are batched: one round on the combined image of a batch, not one per branch.
 - These readings qualify WINWDM for release 2 (roadmap questions 574 and 580). Read each row on all applicable Windows 95 and NT 3.1, 3.50, 3.51 and 4.0 systems. A row remains open for every applicable system and operation not covered by its cited records, including rows with host-only or partial readings.
-- Windows 3.x host and installer readings are release 2 work. Windows 98 First Edition also serves as a native WDM reference. Read its WINWDM supplements under tasks 1.5-R, 5.5-R and 6.10-R.
+- Windows 3.x host and installer readings are release 3 work (maintainers). Windows 98 First Edition also serves as a native WDM reference. Read its WINWDM supplements under tasks 1.5-R, 5.5-R and 6.10-R.
 
 ## 5. What the plan does not decide
 
