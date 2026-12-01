@@ -60,9 +60,9 @@ version-specific gaps in section 7. The 98 family means FE, SE and Me,
 each with its own detection and registration. 2000 means the four
 measured stub profiles. For existing project bindings, apply the same
 contract tests as for a new binding. A proposed fallback applies where
-the corresponding native service is absent. An unsupported operation is
-a reason to hold the name unless a safe reduced contract is agreed under
-question 590. A documented failure for an invalid input is part of an
+the corresponding native service is absent. Question 590 governs bindings
+with unsupported operations, including retention of the existing partial
+rows under the recommended option. A documented failure for an invalid input is part of an
 exact implementation. Failure on valid inputs that XP can handle is a
 limitation, even when the failure is safe.
 
@@ -127,10 +127,12 @@ cannot substitute for drivers that import them.
   native arbitration and enumeration before exact classification.
 - **98/Me.** Preserve native pairs per edition. Detect CONFIGMG, PCI
   and resource services for the missing variants; translate resources
-  in the system's domain. An offset read can use a verified native
-  prefix read where byte-count semantics match. Do not synthesize an
-  offset write by writing back a configuration prefix. Missing bus or
-  arbitration services impose the same limits as on 95.
+  in the system's domain. Supply the missing `HalSetBusData` exactly
+  by forwarding to native `HalSetBusDataByOffset` at offset zero,
+  preserving the byte count (XP DDK `ntddk.h:19843-19864`). An offset
+  read can use a verified native prefix read where byte-count semantics
+  match. Missing bus or arbitration services impose the same limits as
+  on 95.
 - **2000.** All 13 are catalogued native. Verify native fallback
   addresses and that slot/claim calls belong to the running HAL.
 - **Tests.** Valid and absent bus/function, misaligned and truncated
@@ -231,16 +233,54 @@ derive processor facts from the running scheduler.
   queued names as one stub-scoped group with the same lock ownership
   rule. Flush requires a barrier reaching the system DPC queues.
   A stub-only sentinel cannot by itself prove the native drain.
+
+Supply the remaining callable gaps as follows:
+
+- `ExTryToAcquireFastMutex` (98/Me): portable fastcall try-acquire using the
+  native `FAST_MUTEX` layout (XP DDK `inc/win_me/wdm.h:6223-6229` and XP
+  `wdm.h:7905-7911`). Verify the protocol with native acquire and release.
+  Raise to APC_LEVEL, atomically claim a free mutex, record the owner and
+  saved IRQL on success and restore IRQL on failure. Hold until native
+  interoperability is verified.
+- `KeRaiseIrqlToDpcLevel` (98/Me): typed wrapper over native `KfRaiseIrql`
+  at DISPATCH_LEVEL, returning the old IRQL (XP DDK
+  `inc/win_me/wdm.h:6053-6059`).
+- `KePulseEvent` (98/Me and NT 3.1/3.50): held until a verified dispatcher
+  primitive can perform the pulse as one operation with XP wakeup,
+  prior-state and wait semantics.
+- `KeReadStateMutex` (98/Me): portable read of the native mutex's
+  `Header.SignalState` after verifying the dispatcher layout (XP DDK
+  `inc/win_me/wdm.h:5562-5569,5636-5642,5793`).
+- `KeSetBasePriorityThread` (95 and 98/Me): held until a verified scheduler
+  primitive can set the actual base priority with XP increment and
+  previous-value semantics.
+- `KeAcquireSpinLock` and `KeReleaseSpinLock` (95 and 98/Me): stdcall
+  `hal.lib` thunks over the host's verified `KfAcquireSpinLock` and
+  `KfReleaseSpinLock` fastcall targets. Store the acquired IRQL result
+  through the caller's old-IRQL pointer and pass that value to release, as
+  in the XP x86 macros (`wdm.h:7467-7468`).
+- `Exfi386InterlockedDecrementLong` (95, NT 3.1 and 98/Me): portable
+  fastcall wrapper over a verified atomic decrement, mapping its new value
+  to the XP negative, zero or positive result (`ntddk.h:6782-6802`).
+- `InterlockedExchangeAdd` (98/Me): portable fastcall atomic add using a
+  verified 32-bit compare-exchange retry loop, preserving ordering and
+  returning the old value (`ntddk.h:6844-6847`).
+- `ExfInterlockedCompareExchange64` (all 12 profiles, including 2000):
+  portable fastcall entry over locked CMPXCHG8B, returning the original
+  64-bit value (`ntddk.h:6864-6871`). Detect the instruction before binding,
+  using the capability behind `PF_COMPARE_EXCHANGE_DOUBLE` (`ntddk.h:9384`,
+  `src/kernel/wdmcpu.c`). On a CPU without CMPXCHG8B hold the name in both
+  modes, refuse imports and leave XP readiness incomplete.
+
 - **Tests.** Check x86 HAL fastcall and kernel import forms at the
   real call site. Exercise FIFO, three-way handoff, enqueue/release
   races, nesting, IRQL restoration, priority and target, queue
   cancellation and flush concurrent with insertion and execution.
-  Verify mutex, event, mask and priority returns. Implement the
-  compare-exchange, decrement, exchange-add and SList helpers with
-  exact old-value/result conventions, target-supported interlocked
-  primitives and ordering. Exercise alignment, contention, overflow,
-  CPU capability and unsupported-CPU handling. A private lock
-  fallback only serializes users sharing that lock.
+  Verify mutex, event, mask and priority returns, including a fast
+  mutex shared with native acquire and release. For compare-exchange,
+  decrement, exchange-add and SList, check XP old-value and result
+  conventions, alignment, contention, overflow and ordering. Verify
+  strict import refusal on a CPU without CMPXCHG8B.
 
 ### 3.4 Memory and mappings
 
@@ -318,9 +358,14 @@ driver gates offer no provider for the other five cells.
   `ntddk.h:9290-9297`, WDK `ntddk.h:7493-7500`). The highest address
   is inclusive; a probe boundary and the start of system space are
   different facts. Use the running system's verified native values.
-  Review NT's fixed `0x7ffeffff` fallbacks
-  (`hkernel.c:754-755,821-822`) and the 98 `0x7fffffff` alias
-  (`wkw120.c:46-47`) despite their E marks. On 95 and the 98 family,
+  Correct the NT fallback defect in `src/host/hkernel.c:754,822`:
+  it binds `MmUserProbeAddress` to `0x7ffeffff`, the highest user
+  address. Use a separate integer cell for the verified guard-page
+  boundary, `0x7fff0000` for the standard XP x86 address split
+  (XP DDK `inc/ddk/wxp/ntddk.h:9290-9297` for the XP data ABI
+  and `inc/ddk/w2k/ntddk.h:6049-6051` for the constants).
+  Review the 98 `0x7fffffff` alias (`wkw120.c:46-47`) against the
+  same distinction. On 95 and the 98 family,
   a hosted limit may only describe a deliberately enforced address
   domain with validated per-context probes. An address comparison by
   itself never proves ownership, access or residency. Hold a cell
@@ -607,6 +652,13 @@ registration. Never take an opt-in row as proof for the default. Retain
 the existing lower answers while this condition is false. Question 591
 covers the meaning of the existing opt-in during the transition.
 
+Task 1.8's rule to report 1.20 "without the user's option"
+(maintainers; question 583) amends question 516(a) for the fully exact
+case only. This changes record 0042 sections 4.2 and 4.6 for level
+reporting and completeness, section 4.9 for the published snapshot
+and stub table, and sections 4.8 and 4.10 for their tests and readings.
+The existing option remains required for an approximate 1.20 answer.
+
 - Windows 95 retail and OSR2 start at 1.0. `WkPlat31WdmImplemented` and
   `WkIoSetReportedLevel` publish the verified level, with
   `WdmMaxLevel` only lowering it. `IoIsWdmVersionAvailable` keeps its
@@ -627,8 +679,11 @@ covers the meaning of the existing opt-in during the transition.
 - 2000 RTM, SP1, SP3 and SP4 start at native 1.10. Only adopted drivers
   get the stub's raised answer, through both its static override and its
   lookup, after the matching runtime gate passes. An unrecognized build
-  uses the native answer until qualified. Preserve the Safe Mode and
-  option rules of 0042. On 98/Me and 2000 a raised answer gives TRUE for
+  uses the native answer until qualified. When both exact gates pass,
+  the stub's static answer and lookup report 1.20 without the option
+  under the same amendment. Apply 0042's Safe Mode and recovery rules
+  to the opt-in and retain the native answer during recovery. On
+  98/Me and 2000 a raised answer gives TRUE for
   major 1 through minor 0x20 and delegates other queries to the system
   as in 0042.
 
@@ -651,9 +706,10 @@ covers the meaning of the existing opt-in during the transition.
    names in sections 3.4. Exercise page ownership, placement and cache
    tests. Alter the cache mode and free a foreign mapping.
 
-4. **DPCs, dispatcher and locks** (15 pairs, 88 image imports). Add the
-   remaining names in section 3.3. Exercise dispatcher and interlocked
-   tests. Alter affinity, DPC importance and the observed old value.
+4. **DPCs, dispatcher and locks** (14 pairs, 62 image imports). Add the
+   remaining callable names in section 3.3. Exercise dispatcher and
+   interlocked tests. Alter affinity, DPC importance and the observed
+   old value.
 
 5. **Process, thread and version** (8 pairs, 85 image imports). Add the
    remaining names in section 3.2. Exercise process identity and
@@ -670,9 +726,12 @@ covers the meaning of the existing opt-in during the transition.
    path and restart sequence.
 
 8. **Security descriptors and access, Hard errors and verification, Data
-   exports** (15 pairs, 120 image imports). Add the remaining names in
-   sections 3.6, 3.7, 3.5. Exercise security, verify and data tests. Alter a
-   deny result, device reference and an IAT data address.
+   exports** (16 pairs, 146 image imports). Add the remaining names in
+   sections 3.6, 3.7 and 3.5, and bind `KeNumberProcessors` from section
+   3.3 with the typed data-cell binder. Exercise security, verify and
+   data tests. Alter a deny result, device reference and an IAT data
+   address, and restore NT's wrong `MmUserProbeAddress` boundary of
+   `0x7ffeffff` in an altered copy.
 
 9. **Files, disks and volume names, Exceptions, stack inspection and
    debugger** (23 pairs, 72 image imports). Add the remaining names in
@@ -686,9 +745,14 @@ covers the meaning of the existing opt-in during the transition.
    order.
 
 11. **Reporting and final probe** (0 new pairs). Check all 148 bindings with
-   their generated declarations, then apply the gates in section 4. Alter a
-   partial row, an unverified data export and a failed registration into a
-   falsely complete profile. Record the 1.8-R legs separately.
+   their generated declarations, then apply the gates in section 4.
+   Under 591(a), switch the opted-in 1.20 answer here to require complete
+   opted-in sets for both the 466 names and the 148 XP pairs. Exercise
+   the fully exact default on 98/Me and 2000 through static binding
+   and lookup with the option off, and the fallback when either gate
+   fails or publication fails. Alter a partial row, an unverified data
+   export and a failed registration into a falsely complete profile.
+   Record the 1.8-R legs separately.
 
 After each step run the host suites in `make check`, the generated
 exports and image import checks, and the XP audit selftest. Test each
@@ -717,8 +781,9 @@ rows. Regenerate and compare the work list without changing the task
 1.7 demand set. Prove the checks with altered copies: drop a name or a
 backend, change a module or spelling, invent an exact or native row,
 delete an option note or test, make detection disagree with a catalog,
-remove a linked implementation, force an opted-in row into default,
-publish a premature level, and substitute a code address for data.
+remove a linked implementation, bind an option-only row by default,
+unbind a retained partial row by default under 590(c), publish a
+premature level, and substitute a code address for data.
 The actual image import checks remain required for each target.
 
 ### 5.1 Task 1.8-R emulator readings
@@ -761,26 +826,32 @@ leg keeps task 1.8-R open.
 
 ## 6. Questions
 
-- **590: Partial XP contracts.** (a) Leave every new name without a safe
-  exact implementation held, so an image that imports it is refused. (b)
+- **590: Partial XP contracts.** (a) Require exact XP behaviour to bind any
+  of the 148 pairs, withdrawing existing partial bindings until exact. (b)
   Offer individually documented, safe partial contracts only under the
-  existing `WdmApproximate` option. **Recommended: (b).** A valid subset may
-  let a real image work. Hold a name if callers could mistake a result for a
-  security grant, usable address, actual resource claim or notification that
-  cannot occur. No partial row qualifies an exact level. Existing task 1.5
-  bindings retain their own decisions.
+  existing `WdmApproximate` option, moving existing partial bindings behind
+  it. (c) Retain the 60 baseline partial backend rows bound with or without
+  the option (including Windows 95's `HalGetBusData` and
+  `IoReportResourceUsage` and NT's in-stack queued locks). Count a retained
+  partial row toward 1.20 only with the option, as in record 0040 section
+  5.1 answer 2 and record 0042 section 3.4. Apply (b) to newly supplied safe
+  partial contracts. **Recommended: (c).** Drivers that bind today can still
+  load with their existing settings. Hold a new name if callers could
+  mistake a result for a security grant, usable address, actual resource
+  claim or notification that cannot occur. No partial row qualifies an exact
+  level. Existing task 1.5 bindings retain their own decisions.
 
 - **591: Meaning of the opted-in 1.20 answer.** (a) Keep the 1.5/1.6
-  opted-in answer during implementation, with the XP readiness result
-  reported separately. When enabling XP-standard reporting, require both
-  opted-in binding sets to be complete before the 1.20 answer. (b) Make the
-  XP binding gate a condition of the existing 1.20 option as soon as the
-  first 1.8 step lands, lowering the answer while the work proceeds.
-  **Recommended: (a).** This preserves the earlier option during staged work
-  and ensures the eventual XP-standard answer requires every demanded pair
-  to bind. It needs approved wording for the interim distinction. If a safe
-  binding remains unavailable, record the blocker and keep XP-standard
-  readiness open.
+  opted-in answer through step 10 of record 0063, with the XP readiness
+  result reported separately. In step 11, switch the opted-in 1.20 gate to
+  require both the 466-name and the 148-pair opted-in sets to be complete.
+  (b) Make the XP binding gate a condition of the existing 1.20 option as
+  soon as the first 1.8 step lands, lowering the answer while the work
+  proceeds. **Recommended: (a).** This preserves the earlier option during
+  staged work and ensures the eventual XP-standard answer requires every
+  demanded pair to bind. It needs approved wording for the interim
+  distinction. If a safe binding remains unavailable, record the blocker and
+  keep XP-standard readiness open.
 
 ## 7. Demanded names and baseline bindings
 
