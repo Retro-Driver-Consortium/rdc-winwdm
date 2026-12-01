@@ -8,6 +8,9 @@
 
 void WhLog(const char *format, ...);
 
+NTKERNELAPI PVOID NTAPI ExAllocatePool(POOL_TYPE pool, SIZE_T bytes);
+NTKERNELAPI PVOID NTAPI ExAllocatePoolWithQuota(POOL_TYPE pool, SIZE_T bytes);
+
 #ifndef WK_AVS_TEST
 /* NT 3.1 NTDDK.H 6610, 7322-7419; NT 3.51 10091, 10891-10988;
  * NT 4.0 11684, 12723-12828. The 2000 DDK uses the later field name. */
@@ -46,15 +49,16 @@ static WH_IRP_ALLOCATION *findAllocation(PIRP irp)
     return NULL;
 }
 
-static PIRP recordAllocation(PIRP irp, BOOLEAN associated)
+static BOOLEAN recordAllocation(PIRP irp, BOOLEAN associated)
 {
     WH_IRP_ALLOCATION *entry;
     BOOLEAN logFull = FALSE;
     KIRQL old;
 
-    if (!irp) return NULL;
     KeAcquireSpinLock(&allocationLock, &old);
-    entry = findAllocation(NULL);
+    /* Native completion can free a packet without retiring its record. */
+    entry = findAllocation(irp);
+    if (!entry) entry = findAllocation(NULL);
     if (entry) {
         entry->Irp = irp;
         entry->Size = irp->Size;
@@ -69,23 +73,52 @@ static PIRP recordAllocation(PIRP irp, BOOLEAN associated)
     KeReleaseSpinLock(&allocationLock, old);
     if (logFull) WhLog("host: NT 3.x IRP provenance table full\n");
 
-    /* A pool packet can still be released after native initialization. A
-     * zone packet without provenance cannot, so fail the allocation. */
-    if (!entry && irp->AllocationFlags) {
-        IoFreeIrp(irp);
-        return NULL;
-    }
-    return irp;
+    return entry != NULL;
 }
 
 PIRP NTAPI WhNt3AllocateIrp(CCHAR count, BOOLEAN quota)
 {
-    return recordAllocation(IoAllocateIrp(count, quota), FALSE);
+    PIRP irp = IoAllocateIrp(count, quota);
+    USHORT bytes;
+
+    if (!irp || recordAllocation(irp, FALSE) || !irp->AllocationFlags)
+        return irp;
+
+    /* Native free uses the zero allocator byte to select ExFreePool. */
+    IoFreeIrp(irp);
+    bytes = IoSizeOfIrp(count);
+    if (quota) {
+#if defined(_MSC_VER) && !defined(WK_AVS_TEST)
+        /* IoAllocateIrp reports exhaustion with a null return. */
+        __try {
+#endif
+            irp = (PIRP)ExAllocatePoolWithQuota(NonPagedPool, bytes);
+#if defined(_MSC_VER) && !defined(WK_AVS_TEST)
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            return NULL;
+        }
+#endif
+    } else {
+        irp = (PIRP)ExAllocatePool(NonPagedPool, bytes);
+    }
+    if (irp) {
+        IoInitializeIrp(irp, bytes, count);
+        irp->AllocationFlags = 0;
+        /* This address can also match a stale native pool record. */
+        recordAllocation(irp, FALSE);
+    }
+    return irp;
 }
 
 PIRP NTAPI WhNt3MakeAssociatedIrp(PIRP master, CCHAR count)
 {
-    return recordAllocation(IoMakeAssociatedIrp(master, count), TRUE);
+    PIRP irp = IoMakeAssociatedIrp(master, count);
+
+    if (!irp || recordAllocation(irp, TRUE) || !irp->AllocationFlags)
+        return irp;
+
+    IoFreeIrp(irp);
+    return NULL;
 }
 
 VOID NTAPI WkIoInitializeAllocatedIrp(PIRP irp, USHORT size, CCHAR count)
@@ -143,12 +176,17 @@ static NTSTATUS NTAPI completeAssociated(PDEVICE_OBJECT device, PIRP irp, PVOID 
 {
     WH_IRP_ALLOCATION *entry = (WH_IRP_ALLOCATION *)context;
     PIO_COMPLETION_ROUTINE routine;
-    PIO_STACK_LOCATION top = IoGetCurrentIrpStackLocation(irp) - 1;
+    PIO_STACK_LOCATION top;
     PVOID originalContext;
     UCHAR control;
     KIRQL old;
 
     KeAcquireSpinLock(&allocationLock, &old);
+    if (entry->Irp != irp) {
+        KeReleaseSpinLock(&allocationLock, old);
+        return STATUS_SUCCESS;
+    }
+    top = IoGetCurrentIrpStackLocation(irp) - 1;
     routine = entry->Completion;
     originalContext = entry->Context;
     control = entry->Control;
@@ -167,7 +205,7 @@ static NTSTATUS NTAPI completeAssociated(PDEVICE_OBJECT device, PIRP irp, PVOID 
     /* The last slot has unwound. Native completion can now free the IRP
      * and complete its master without going through the hosted free import. */
     KeAcquireSpinLock(&allocationLock, &old);
-    retireAllocation(entry);
+    if (entry->Irp == irp) retireAllocation(entry);
     KeReleaseSpinLock(&allocationLock, old);
     return STATUS_SUCCESS;
 }

@@ -92,7 +92,7 @@ NTOSKRNL.EXE,IoAcquireRemoveLockEx,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,IoAllocateAdapterChannel,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,IoAllocateDriverObjectExtension,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,IoAllocateErrorLogEntry,yes,yes,yes,host,host,host,host
-NTOSKRNL.EXE,IoAllocateIrp,yes,yes,,system,system,system,system
+NTOSKRNL.EXE,IoAllocateIrp,yes,yes,yes,host,host,host,system
 NTOSKRNL.EXE,IoAllocateMdl,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,IoAllocateWorkItem,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,IoAttachDevice,yes,yes,,system,system,system,system
@@ -118,12 +118,12 @@ NTOSKRNL.EXE,IoDeleteDevice,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,IoDeleteSymbolicLink,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,IoDetachDevice,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,IoDisconnectInterrupt,yes,yes,yes,host,host,host,host
-NTOSKRNL.EXE,IofCallDriver,yes,yes,yes,host,system,system,system
-NTOSKRNL.EXE,IofCompleteRequest,yes,yes,yes,host,system,system,system
+NTOSKRNL.EXE,IofCallDriver,yes,yes,yes,host,host,host,system
+NTOSKRNL.EXE,IofCompleteRequest,yes,yes,yes,host,host,host,system
 NTOSKRNL.EXE,IoFileObjectType,yes,yes,,system,system,system,system
 NTOSKRNL.EXE,IoForwardIrpSynchronously,,yes,yes,host,host,host,host
 NTOSKRNL.EXE,IoFreeErrorLogEntry,,yes,yes,host,host,host,host
-NTOSKRNL.EXE,IoFreeIrp,yes,yes,,system,system,system,system
+NTOSKRNL.EXE,IoFreeIrp,yes,yes,yes,host,host,host,system
 NTOSKRNL.EXE,IoFreeMdl,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,IoFreeWorkItem,yes,yes,yes,host,host,host,host
 NTOSKRNL.EXE,IoGetAttachedDeviceReference,yes,yes,yes,host,host,host,host

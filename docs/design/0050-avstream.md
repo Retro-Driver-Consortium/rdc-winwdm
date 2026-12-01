@@ -24,12 +24,26 @@ completion proceeds to the I/O manager. A callback that stops completion
 keeps the entry until explicit free, resubmission, or final completion.
 Completion with no slots left retires before entering the kernel.
 
-The table uses a spin lock at or below DISPATCH_LEVEL. At capacity it logs
-once and returns native pool allocations without a record. It returns
-a zone allocation to the kernel and reports allocation failure, since an
-untracked zone packet could be misfreed after reinitialization. NT 4.0
-keeps its original import bindings. Host checks cover provenance, zone
-class, exhaustion, free and completion retirement, and the version gate.
+The table uses a spin lock at or below DISPATCH_LEVEL. A new allocation
+replaces any record at its address, including records left by native
+completion. At capacity the host logs once and passes native pool
+packets through. For an ordinary zone packet it returns the packet to
+the kernel, allocates nonpaged pool of `IoSizeOfIrp(count)` bytes
+(charging quota on request), and initializes it with `IoInitializeIrp`.
+A zero allocator byte lets native free release the pool block. The quota
+allocator can raise on failure, which the host reports as a null IRP.
+An associated zone allocation still fails at capacity because it needs
+the native master association.
+
+The completion wrapper checks the record's IRP before restoring the
+callback and again before retiring the record. A driver callback that
+frees the packet and returns success cannot make the wrapper retire an
+empty record or a record for another packet. NT 4.0 keeps its original
+import bindings. Host checks cover native address reuse at full capacity,
+ordinary pool fallback with and without quota, retirement after callback
+free, and the version gate.
+[IoAllocateIrp](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioallocateirp)
+[ExAllocatePoolWithQuota](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-exallocatepoolwithquota)
 The NT 3.51 camera guest reading is owed for this revision.
 
 ## 1. Scope

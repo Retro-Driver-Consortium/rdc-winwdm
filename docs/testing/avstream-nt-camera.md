@@ -566,9 +566,12 @@ resident 256-entry table protected by a spin lock. `IoInitializeIrp`
 restores the byte only for a live recorded pointer whose requested shape
 fits the original allocation and stays in the same zone class: one
 slot, or more than one. An incompatible shape leaves the native result
-and logs once. An exhausted table logs once, lets native pool
-allocations pass untracked and returns a zone packet to its native
-allocator before reporting allocation failure.
+and logs once. Native allocation at a previously tracked address
+replaces that record. An exhausted table logs once and passes native
+pool allocations through. An ordinary zone packet is returned to its
+allocator and replaced by an initialized nonpaged pool packet, with
+quota charged when requested. An associated zone packet is returned
+to its allocator at capacity and the allocation fails.
 
 The wrapped `IoFreeIrp` retires the record before native free and
 supplies the recorded zone information. The driver that allocated a
@@ -611,7 +614,9 @@ xHCI98: handled by the UAS driver's private transfer-IRP pool in `src/uas/uas_me
 
 `src/qa/irp_test.c` models zone and pool frees with real stack-slot
 storage and checks pointer reuse after explicit and native completion
-frees, capacity handling and both sides of the NT version gate.
+frees, full-table pool fallback with and without quota, retirement
+after a callback frees the packet and returns success, and both sides
+of the NT version gate.
 
 `avs-nt351-fix-1` (NT 3.51) and `avs-nt351-fix-2` (NT 4.0) were single
 QEMU emulator readings with the tracing host built from the earlier

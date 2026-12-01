@@ -36,6 +36,7 @@ typedef ULONG_PTR KSPIN_LOCK, *PKSPIN_LOCK;
 typedef ULONG_PTR SIZE_T, *PSIZE_T;
 typedef PVOID HANDLE, *PHANDLE;
 typedef CCHAR KPROCESSOR_MODE;
+typedef enum { NonPagedPool, PagedPool } POOL_TYPE;
 
 typedef struct { ULONG LowPart; LONG HighPart; } LARGE_INTEGER, *PLARGE_INTEGER;
 typedef struct { NTSTATUS Status; ULONG_PTR Information; } IO_STATUS_BLOCK, *PIO_STATUS_BLOCK;
@@ -116,6 +117,7 @@ struct _IRP {
 
 #define RtlCopyMemory(destination, source, bytes) memcpy((destination), (source), (bytes))
 #define RtlZeroMemory(destination, bytes) memset((destination), 0, (bytes))
+#define IoSizeOfIrp(count) ((USHORT)(sizeof(IRP) + (unsigned)(count) * sizeof(IO_STACK_LOCATION)))
 #define IoGetCurrentIrpStackLocation(irp) ((irp)->Tail.Overlay.CurrentStackLocation)
 
 #if defined(__GNUC__)

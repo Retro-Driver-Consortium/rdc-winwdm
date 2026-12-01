@@ -74,7 +74,9 @@ enum OWNER { AVAILABLE, ONE_ZONE, MANY_ZONE, NATIVE_POOL, PRIVATE_POOL };
 static PACKET packets[WH_NT3_IRP_LIMIT + 2];
 static enum OWNER owners[WH_NT3_IRP_LIMIT + 2];
 static enum OWNER nativeOwner = MANY_ZONE;
-static BOOLEAN nativeFails, quotaSeen;
+static BOOLEAN nativeFails, quotaSeen, poolFails;
+static int poolCalls, quotaPoolCalls;
+static SIZE_T poolBytes;
 static int badFrees, zoneFrees, poolFrees;
 static PIRP masterSeen;
 
@@ -99,6 +101,25 @@ PIRP NTAPI IoAllocateIrp(CCHAR count, BOOLEAN quota)
     quotaSeen = quota;
     if (nativeFails) return NULL;
     return allocate(count, nativeOwner == MANY_ZONE && count == 1 ? ONE_ZONE : nativeOwner);
+}
+
+PVOID NTAPI ExAllocatePool(POOL_TYPE pool, SIZE_T bytes)
+{
+    PIRP irp;
+
+    CHECK(!held && pool == NonPagedPool);
+    ++poolCalls;
+    poolBytes = bytes;
+    if (poolFails) return NULL;
+    irp = allocate(1, NATIVE_POOL);
+    if (irp) irp->AllocationFlags = 0xff;
+    return irp;
+}
+
+PVOID NTAPI ExAllocatePoolWithQuota(POOL_TYPE pool, SIZE_T bytes)
+{
+    ++quotaPoolCalls;
+    return ExAllocatePool(pool, bytes);
 }
 
 PIRP NTAPI IoMakeAssociatedIrp(PIRP master, CCHAR count)
@@ -320,22 +341,88 @@ static void associatedIrps(void)
     checkRetired(irp);
 }
 
+static void callbackFreesOnSuccess(void)
+{
+    PACKET master;
+    PIRP irp = WhNt3MakeAssociatedIrp(&master.Irp, 2);
+    PIO_STACK_LOCATION top;
+    PIO_COMPLETION_ROUTINE wrapper;
+    PVOID context;
+    int before = zoneFrees;
+    int called = callbacks;
+
+    CHECK(irp != NULL);
+    if (!irp) return;
+    registerCompletion(irp, SL_INVOKE_ON_SUCCESS);
+    stopCompletion = FALSE;
+    freeOnCompletion = TRUE;
+    WhNt3CallDriver(NULL, irp);
+    top = IoGetCurrentIrpStackLocation(irp);
+    wrapper = top->CompletionRoutine;
+    context = top->Context;
+    ++irp->CurrentLocation;
+    ++irp->Tail.Overlay.CurrentStackLocation;
+
+    /* Exercise the wrapper alone. Native completion would continue on the
+     * freed packet after the invalid callback return. */
+    CHECK(wrapper(NULL, irp, context) == STATUS_SUCCESS);
+    CHECK(callbacks == called + 1 && zoneFrees == before + 1 && !badFrees);
+    top->Context = NULL;
+    CHECK(wrapper(NULL, irp, context) == STATUS_SUCCESS);
+    CHECK(top->Context == NULL && callbacks == called + 1);
+    freeOnCompletion = FALSE;
+    checkRetired(irp);
+}
+
 static void tableFull(void)
 {
     PIRP live[WH_NT3_IRP_LIMIT];
-    PIRP overflow;
+    PIRP overflow, reused;
     unsigned i;
-    int before = zoneFrees;
+    int before;
 
     nativeFails = TRUE;
     CHECK(WhNt3AllocateIrp(2, FALSE) == NULL);
     nativeFails = FALSE;
+
+    /* Native free leaves a record behind. Each allocation at that address
+     * must replace it, even when its stack count changes. */
+    reused = WhNt3AllocateIrp(1, FALSE);
+    CHECK(reused != NULL);
+    if (!reused) return;
+    IoFreeIrp(reused);
+    for (i = 0; i < WH_NT3_IRP_LIMIT; ++i) {
+        CCHAR count = (CCHAR)(2 + i % 2);
+        PIRP irp = WhNt3AllocateIrp(count, FALSE);
+        CHECK(irp && irp == reused && irp->AllocationFlags == 1);
+        if (irp) IoFreeIrp(irp);
+    }
+    before = zoneFrees;
     for (i = 0; i < WH_NT3_IRP_LIMIT; ++i) {
         live[i] = WhNt3AllocateIrp(2, FALSE);
-        CHECK(live[i] != NULL);
+        CHECK(live[i] && live[i]->AllocationFlags == 1);
     }
+    CHECK(fullLogs == 0 && poolCalls == 0 && !badFrees);
+    for (i = 0; i < 2; ++i) {
+        CCHAR count = (CCHAR)(i + 1);
+        int freed = poolFrees;
+
+        overflow = WhNt3AllocateIrp(count, (BOOLEAN)i);
+        CHECK(overflow && !overflow->AllocationFlags && overflow->Size == packetSize(count));
+        CHECK(poolCalls == (int)i + 1 && quotaPoolCalls == (int)i && poolBytes == packetSize(count));
+        CHECK(initIrp == overflow && initSize == packetSize(count) && initCount == count);
+        CHECK(zoneFrees == before + (int)i + 1 && fullLogs == 1 && !badFrees);
+        if (overflow) {
+            WkIoInitializeAllocatedIrp(overflow, packetSize(count), count);
+            IoFreeIrp(overflow);
+        }
+        CHECK(poolFrees == freed + 1 && !badFrees);
+    }
+    poolFails = TRUE;
     CHECK(WhNt3AllocateIrp(2, FALSE) == NULL);
-    CHECK(zoneFrees == before + 1 && fullLogs == 1 && !badFrees);
+    CHECK(zoneFrees == before + 3 && poolCalls == 3 && fullLogs == 1 && !badFrees);
+    poolFails = FALSE;
+
     nativeOwner = NATIVE_POOL;
     overflow = WhNt3AllocateIrp(2, FALSE);
     CHECK(overflow && fullLogs == 1);
@@ -346,7 +433,8 @@ static void tableFull(void)
         WhNt3FreeIrp(overflow);
     }
     for (i = 0; i < WH_NT3_IRP_LIMIT; ++i) if (live[i]) WhNt3FreeIrp(live[i]);
-    CHECK(zoneFrees == before + 1 + WH_NT3_IRP_LIMIT && !badFrees);
+    CHECK(zoneFrees == before + 3 + WH_NT3_IRP_LIMIT && !badFrees);
+    nativeOwner = MANY_ZONE;
 }
 
 typedef struct { const char *Name; PVOID Address; } WH_EXPORT;
@@ -390,6 +478,7 @@ int main(void)
 
     allocatedIrps();
     associatedIrps();
+    callbackFreesOnSuccess();
     tableFull();
     resolver();
 
