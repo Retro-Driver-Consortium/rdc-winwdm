@@ -35,6 +35,10 @@ ndis_cycle="--qa-ndis-cycle" in sys.argv
 ndis="--ndis" in sys.argv or "--wpa" in sys.argv or ndis_cycle
 wpa="--wpa" in sys.argv
 qa_info="--qa-info" in sys.argv
+install_trace="--qa-install-trace" in sys.argv
+if install_trace and ("--out" not in sys.argv or "--nt3-only" not in sys.argv
+                      or out == root/"build" or ndis or qa_info):
+    sys.exit("build_gui: --qa-install-trace needs a separate --out and plain --nt3-only")
 if ndis_cycle and (qa_info or wpa):
     sys.exit("build_gui: --qa-ndis-cycle cannot be combined with --qa-info or --wpa")
 NDIS_STAGED=(("WKNDIS.SYS",out/"WKNDIS.SYS"),("WKNDIS3.SYS",out/"WKNDIS3.SYS"),
@@ -61,7 +65,8 @@ for platform, target, cc in platforms:
     win16=platform=="WIN3"
     dest=out/platform; dest.mkdir(exist_ok=True)
     env=dict(os.environ,INCLUDE=os.pathsep.join(map(str,[watcom/"h"/("win" if win16 else "nt"),watcom/"h"])))
-    roles=("INFO",) if qa_info else ("INFO","SETUP","UNINST") + (() if win16 else ("NTSVC",))
+    roles=("SETUP",) if install_trace else (("INFO",) if qa_info else
+          ("INFO","SETUP","UNINST") + (() if win16 else ("NTSVC",)))
     for role in roles:
         objdir=out/"obj"/platform/role; objdir.mkdir(parents=True,exist_ok=True)
         sources=["gui","probe","target"]
@@ -72,6 +77,7 @@ for platform, target, cc in platforms:
         defines=["-d"+define] + (["-dWK_NDIS"] if ndis and not win16 else []) + \
             (["-dWK_WPA"] if wpa and not win16 else [])
         if qa_info: defines.append("-dWK_INFO_QA")
+        if install_trace: defines.append("-dWK_INSTALL_TRACE")
         objects=[]
         for src in sources:
             obj=objdir/(src+".obj"); objects.append(obj)
@@ -94,6 +100,8 @@ for platform, target, cc in platforms:
             res=objdir/"gui.res"
             run("wrc","-q","-r","-bt="+target,"-d"+define,"-fo="+str(res),"resources/gui.rc",env=env)
             run("wrc","-q","-bt="+target,*(["-30"] if win16 else []),str(res),str(exe),env=env)
+    if install_trace:
+        continue
     if qa_info:
         shutil.copyfile(dest/"INFO.EXE",out/"QAINFO.EXE")
         continue

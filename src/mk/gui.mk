@@ -163,13 +163,17 @@ CHECK_TESTS += build/install_rollback_test build/install_rollback_ndis_test \
     build/install_rollback_wpa_test build/install_rollback16_test
 
 build/install_rollback_test: $(INSTALL_TEST_SOURCES) | build
-	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 qa/install_rollback_test.c -o $@
+	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_INSTALL_TRACE qa/install_rollback_test.c -o $@
 build/install_rollback_ndis_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_NDIS qa/install_rollback_test.c -o $@
 build/install_rollback_wpa_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) -DWK_INSTALL_TEST_WIN32 -DWK_NDIS -DWK_WPA qa/install_rollback_test.c -o $@
 build/install_rollback16_test: $(INSTALL_TEST_SOURCES) | build
 	$(INSTALL_TEST_CC) qa/install_rollback_test.c -o $@
+
+CHECK_TESTS += build/dde_group_test
+build/dde_group_test: qa/dde_group_test.c qa/dde_host/ddeml.h gui/dde.c | build
+	$(CC) -Iqa/dde_host -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
 CHECK_TESTS += build/hostctl_test build/wavemidi_test
 build/wavemidi_test: qa/wavemidi_test.c mmdrv/wdmwave.c mmdrv/wavemidi_nt.h mmdrv/wavemidi_bytes.h \

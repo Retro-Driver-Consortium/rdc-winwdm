@@ -64,7 +64,7 @@ extern int printf(const char *format, ...);
 
 typedef struct {
     char path[PATH_CAP];
-    char data[256];
+    char data[1024];
     size_t size;
 } FsFile;
 typedef struct {
@@ -89,6 +89,9 @@ static FsPath removed[FS_LOG];
 static int removedCount;
 static FsPath goneDirs[FS_LOG];
 static int goneCount;
+#ifdef WK_INSTALL_TRACE
+static BOOL recoveredGroup;
+#endif
 static FsPath messages[FS_LOG];
 static int messageCount;
 
@@ -235,6 +238,9 @@ static void reset(void)
     fsFileCount=0; fsDirCount=0;
     removedCount=0; goneCount=0; messageCount=0;
     failGroup=FALSE; failService=FALSE;
+#ifdef WK_INSTALL_TRACE
+    recoveredGroup=FALSE;
+#endif
 #ifdef _WIN32
     osVersion=0x3303UL;
     windowsDir="C:\\WINDOWS";
@@ -538,7 +544,7 @@ BOOL CloseHandle(HANDLE h)
 
 DWORD GetLastError(void)
 {
-    return 0;
+    return ERROR_ACCESS_DENIED;
 }
 
 /* A move on the fake disk: never over a file that is there unless asked to
@@ -683,6 +689,10 @@ BOOL WkGroup(HWND w,const char *dir,BOOL install,BOOL wpa)
     (void)w; (void)dir;
     ++groupCalls;
     if (install) {
+#ifdef WK_INSTALL_TRACE
+        if (recoveredGroup)
+            WkInstallTrace("CreateGroup retry recovered","[CreateGroup(WINWDM)]",0);
+#endif
         logPath(groupItems[groupItemCount++],"WINWDM Info");
         logPath(groupItems[groupItemCount++],"Uninstall WINWDM");
         if (wpa) logPath(groupItems[groupItemCount++],"Wireless networks");
@@ -703,6 +713,29 @@ static int kitFilesExist(void)
            findFile(KITDIR "\\INFO.EXE") && findFile(KITDIR "\\UNINST.EXE");
 }
 
+#ifdef WK_INSTALL_TRACE
+#define TRACE_PATH "C:\\WINDOWS\\WKINST.TXT"
+
+static void checkTrace(const char *expected)
+{
+    FsFile *trace=findFile(TRACE_PATH);
+    check(trace && trace->size>=strlen(expected) &&
+          !memcmp(trace->data,expected,strlen(expected)),
+          "the trace retains the failed call and status");
+}
+
+static void checkTraceContains(const char *expected)
+{
+    FsFile *trace=findFile(TRACE_PATH);
+    size_t i,length=strlen(expected);
+    if (trace) {
+        for (i=0;i+length<=trace->size;++i)
+            if (!memcmp(trace->data+i,expected,length)) return;
+    }
+    check(FALSE,expected);
+}
+#endif
+
 static void caseKitCopyFails(void)
 {
     reset();
@@ -711,6 +744,9 @@ static void caseKitCopyFails(void)
     check(messageCount==1,"one message is shown");
     check(goneCount==1 && samePath(goneDirs[0].path,KITDIR),"only the kit folder is removed");
     check(removedCount==0,"no file is removed");
+#ifdef WK_INSTALL_TRACE
+    checkTrace("step=copy open destination detail=" KITDIR "\\" KERNEL_NAME " status=5 ");
+#endif
 #ifdef WK_NDIS
     check(!touchedNdis(),"the NDIS folder is not named");
 #endif
@@ -764,6 +800,9 @@ static void caseSucceeds(void)
     check(kitFilesExist(),"the kit files and marker are in place");
     check(!findDir(NDISDIR),"no NDIS folder is made");
     check(!groupAsked("Wireless networks"),"no Wireless networks item without the component");
+#ifdef WK_INSTALL_TRACE
+    check(!findFile(TRACE_PATH),"a successful install writes no failure trace");
+#endif
 }
 
 #ifdef WK_NDIS
@@ -1215,12 +1254,19 @@ static void caseArpRollback(void)
     reset();
     osVersion=4; arpCreateFails=1;
     check(!runInstall(FALSE,FALSE),"a registry open failure fails setup");
+#ifdef WK_INSTALL_TRACE
+    checkTrace("step=ARP RegCreateKeyA detail=WdmKit status=5 version=0x00000004");
+#endif
     check(!arpDeletes && !findDir(KITDIR) && driverCalls==2 && groupCalls==2,
           "a failed open rolls back files, service and group without deleting a key");
     for (write=1;write<=2;++write) {
         reset();
         osVersion=4; arpFailWrite=write;
         check(!runInstall(FALSE,FALSE),"a registry write failure fails setup");
+#ifdef WK_INSTALL_TRACE
+        checkTrace(write==1 ? "step=ARP RegSetValueExA detail=UninstallString status=5 "
+                            : "step=ARP RegSetValueExA detail=DisplayName status=5 ");
+#endif
         check(!arpExists && !arpHandleOpen && arpDeletes==1,"rollback deletes the incomplete key");
         check(!findDir(KITDIR) && driverCalls==2 && groupCalls==2,
               "registry failure rolls back files, service and group");
@@ -1229,11 +1275,37 @@ static void caseArpRollback(void)
     reset();
     osVersion=4; arpFailWrite=2; arpDeleteFails=1;
     check(!runInstall(FALSE,FALSE),"a failed registry rollback fails setup");
+#ifdef WK_INSTALL_TRACE
+    checkTrace("step=ARP RegSetValueExA detail=DisplayName status=5 ");
+#endif
     check(arpExists && findFile(KITDIR "\\UNINST.EXE") && findFile(KITDIR "\\KIT.ID"),
           "a failed registry rollback retains the uninstaller and marker");
     arpDeleteFails=0;
     check(WkUninstall(0) && !arpExists,"uninstall retries registry rollback");
 }
+
+#ifdef WK_INSTALL_TRACE
+static void caseInstallTrace(void)
+{
+    static const char retry[]="step=CreateGroup retry recovered detail=[CreateGroup(WINWDM)]";
+    reset();
+    osVersion=4; recoveredGroup=TRUE; arpCreateFails=1;
+    check(!runInstall(FALSE,FALSE),"registry failure after retry recovery fails Setup");
+    checkTrace(retry);
+    checkTraceContains("\nstep=ARP RegCreateKeyA detail=WdmKit status=5 ");
+    checkTraceContains("\nstep=Setup failed detail=");
+
+    arpCreateFails=0;
+    check(runInstall(FALSE,FALSE),"a second attempt succeeds after retry recovery");
+    checkTrace(retry);
+    checkTraceContains("\nstep=Setup succeeded detail=installation complete status=0 ");
+    check(WkUninstall(0),"uninstall after traced Setup");
+
+    recoveredGroup=FALSE;
+    check(runInstall(FALSE,FALSE),"Setup succeeds without a group retry");
+    check(!findFile(TRACE_PATH),"an untraced success clears the previous trace");
+}
+#endif
 
 static void caseArpRemovalRetry(void)
 {
@@ -1257,6 +1329,9 @@ int main(void)
     runCase("Add/Remove Programs by NT version",caseArpVersions);
     runCase("Add/Remove Programs install rollback",caseArpRollback);
     runCase("Add/Remove Programs removal retry",caseArpRemovalRetry);
+#ifdef WK_INSTALL_TRACE
+    runCase("Setup trace lifetime",caseInstallTrace);
+#endif
 #endif
     runCase("kit copy fails",caseKitCopyFails);
     runCase("marker fails",caseMarkerFails);
