@@ -1850,28 +1850,33 @@ static NTSTATUS newSync(PORTCLS_OBJECT *object, PINTERRUPTSYNC *out)
         7, InterruptSyncModeRepeat);
 }
 
+static void initSlot(void) { }
+
 static void portCls(void)
 {
-    static IInterruptSyncVtbl native = {
-        .Release = syncRelease, .CallSynchronizedRoutine = syncNativeCall,
-        .GetKInterrupt = syncGetKInterrupt, .Connect = syncConnect
-    };
-    static IInterruptSyncVtbl other = {
-        .Release = syncRelease, .CallSynchronizedRoutine = syncNativeCall
-    };
-    static IInterruptSyncVtbl unknown, me;
+    static struct {
+        IInterruptSyncVtbl Table;
+        void (*Init)(void);
+    } native = {
+        { .Release = syncRelease, .CallSynchronizedRoutine = syncNativeCall,
+          .GetKInterrupt = syncGetKInterrupt, .Connect = syncConnect },
+        initSlot
+    }, other = {
+        { .Release = syncRelease, .CallSynchronizedRoutine = syncNativeCall },
+        initSlot
+    }, unknown, me;
     UCHAR altered[sizeof(syncMeCode)];
-    PORTCLS_OBJECT first = { { &native }, NULL }, second = { { &native }, NULL };
-    PORTCLS_OBJECT unfamiliar = { { &unknown }, NULL }, different = { { &other }, NULL };
+    PORTCLS_OBJECT first = { { &native.Table }, NULL }, second = { { &native.Table }, NULL };
+    PORTCLS_OBJECT unfamiliar = { { &unknown.Table }, NULL }, different = { { &other.Table }, NULL };
     PINTERRUPTSYNC out = NULL;
-    PORTCLS_OBJECT meObject = { { &me }, NULL };
+    PORTCLS_OBJECT meObject = { { &me.Table }, NULL };
     IInterruptSyncVtbl *copy;
     KIRQL at;
 
     memcpy(altered, syncMeCode, sizeof(altered));
     altered[sizeof(altered) - 1] ^= 1;
-    unknown.CallSynchronizedRoutine = (SYNC_CALL)(PVOID)altered;
-    me.CallSynchronizedRoutine = (SYNC_CALL)(PVOID)syncMeCode;
+    unknown.Table.CallSynchronizedRoutine = (SYNC_CALL)(PVOID)altered;
+    me.Table.CallSynchronizedRoutine = (SYNC_CALL)(PVOID)syncMeCode;
     CHECK(newSync(&first, &out) == STATUS_UNSUCCESSFUL && !out);
 
     CHECK(WkW120SetPortClsFactory((PVOID)syncFactory) == STATUS_UNSUCCESSFUL);
@@ -1889,21 +1894,22 @@ static void portCls(void)
     watchSpinLock = 1;
 
     factoryStatus = STATUS_INVALID_PARAMETER;
-    CHECK(newSync(&first, &out) == STATUS_INVALID_PARAMETER && first.Interface.lpVtbl == &native);
+    CHECK(newSync(&first, &out) == STATUS_INVALID_PARAMETER && first.Interface.lpVtbl == &native.Table);
     factoryStatus = STATUS_PENDING;
     CHECK(newSync(&first, &out) == STATUS_PENDING && out == &first.Interface);
     copy = out->lpVtbl;
-    CHECK(copy != &native && copy->CallSynchronizedRoutine != syncNativeCall);
+    CHECK(copy != &native.Table && copy->CallSynchronizedRoutine != syncNativeCall);
     CHECK(copy->Release == syncRelease && copy->Connect == syncConnect);
-    CHECK(native.CallSynchronizedRoutine == syncNativeCall);
+    CHECK(((PVOID *)copy)[8] == (PVOID)initSlot);
+    CHECK(native.Table.CallSynchronizedRoutine == syncNativeCall);
 
     poolFails = 1;
     CHECK(newSync(&second, &out) == STATUS_PENDING && out == &second.Interface && out->lpVtbl == copy);
-    CHECK(newSync(&unfamiliar, &out) == STATUS_PENDING && out == &unfamiliar.Interface && out->lpVtbl == &unknown);
+    CHECK(newSync(&unfamiliar, &out) == STATUS_PENDING && out == &unfamiliar.Interface && out->lpVtbl == &unknown.Table);
     CHECK(newSync(&different, &out) == STATUS_INSUFFICIENT_RESOURCES && !out && syncReleases == 1);
     poolFails = 0;
     CHECK(newSync(&different, &out) == STATUS_PENDING && out->lpVtbl != copy);
-    CHECK(newSync(&meObject, &out) == STATUS_PENDING && out->lpVtbl != &me);
+    CHECK(newSync(&meObject, &out) == STATUS_PENDING && out->lpVtbl != &me.Table);
     CHECK(out->lpVtbl->CallSynchronizedRoutine == copy->CallSynchronizedRoutine);
 
     syncExpectedSelf = &first.Interface;

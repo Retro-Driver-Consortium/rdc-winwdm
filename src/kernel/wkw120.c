@@ -774,6 +774,7 @@ typedef NTSTATUS (NTAPI *W120_INTERRUPT_SYNC_CALL)(PINTERRUPTSYNC,
 
 typedef struct W120_INTERRUPT_SYNC_TABLE {
     IInterruptSyncVtbl Table;
+    PVOID Init;
     const IInterruptSyncVtbl *NativeTable;
     W120_INTERRUPT_SYNC_CALL NativeCall;
     struct W120_INTERRUPT_SYNC_TABLE *Next;
@@ -883,6 +884,7 @@ NTSTATUS NTAPI W120_PcNewInterruptSync(PINTERRUPTSYNC *out, PUNKNOWN outer,
         entry = W120FindInterruptSyncTable(native);
         if (!entry && fresh) {
             fresh->Table = *native;
+            fresh->Init = ((const PVOID *)native)[8];
             fresh->NativeTable = native;
             fresh->NativeCall = native->CallSynchronizedRoutine;
             fresh->Table.CallSynchronizedRoutine = W120_InterruptSyncCall;

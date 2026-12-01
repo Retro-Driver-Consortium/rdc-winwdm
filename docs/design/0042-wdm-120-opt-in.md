@@ -184,14 +184,11 @@ device under a lock. The two Windows 98 PortCls versions pass a null
 interrupt to `KeSynchronizeExecution`; Millennium Edition invokes the
 callback through an uninitialized record. The public PortCls interface
 gives no way to replace this one method on a native object. The supplement
-uses the native factory and copies only the eight slots of
-`IInterruptSyncVtbl` when slot 3 starts with a fixed, relocation-free
-prefix from one of the three media images. This assumes native
-`CInterruptSync` calls no virtual beyond slot 7 through that vptr.
-Each original image has a relocated code pointer immediately after
-slot 7. The guest reading must confirm the assumption by tracing
-the native calls through start, playback, capture and removal before
-the alias can be enabled. The two Windows 98 images
+uses the native factory and copies the eight slots of
+`IInterruptSyncVtbl` plus slot 8 when slot 3 starts with a fixed,
+relocation-free prefix from one of the three media images. Slot 8 is
+the native `CInterruptSync::Init` method that the factory calls before
+returning the object. The two Windows 98 images
 share a prefix. The saved native table's slot 4, `GetKInterrupt`,
 determines whether the object is connected.
 

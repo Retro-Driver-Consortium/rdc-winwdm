@@ -625,6 +625,10 @@ Regedit exports across a normal reboot (design record 0042, section 4.7).
 
 ## PortCls synchronization before Connect
 
+On Windows 98 FE, SE and Me, the relocated word at native vtable slot 8
+is `CInterruptSync::Init`, which `PcNewInterruptSync` calls before
+returning. The copy retains that entry before its bookkeeping fields.
+
 The host tests for design record 0042, section 4.12, ran with
 `make -C src check` on Linux. The WKW120.SYS test passed 741 checks,
 including argument forwarding, callback status and lock ownership, IRQL
