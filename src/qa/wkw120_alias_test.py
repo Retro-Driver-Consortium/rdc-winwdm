@@ -68,7 +68,7 @@ class PortClsMedia(unittest.TestCase):
             at += size
         return fixups
 
-    def check_prefix(self, edition, rva, slot, prefix):
+    def check_prefix(self, edition, rva, slot, prefix, following_target):
         root = os.environ.get("WKW120_PORTCLS_MEDIA")
         if not root:
             self.skipTest("WKW120_PORTCLS_MEDIA is unset")
@@ -81,7 +81,7 @@ class PortClsMedia(unittest.TestCase):
         expected = bytes(int(value, 16) for value in re.findall(r"0x[\da-fA-F]{2}", array[1]))
         self.assertGreaterEqual(len(expected), 32)
         data = path.read_bytes()
-        opt, _, offset = image_layout(data)
+        opt, optional, offset = image_layout(data)
         start = offset(rva, len(expected))
         self.assertEqual(data[start:start + len(expected)], expected)
         fixups = self.highlow_fixups(data, opt, offset)
@@ -91,6 +91,24 @@ class PortClsMedia(unittest.TestCase):
         method = struct.unpack_from("<I", data, offset(slot, 4))[0]
         self.assertEqual(method, image_base + rva)
         self.assertIn(slot, fixups)
+
+        # All three originals have another relocated code pointer after
+        # the public eight slots. Static layout does not show whether this
+        # word is called through the same vptr.
+        following = slot + (8 - 3) * 4
+        self.assertIn(following, fixups)
+        target = struct.unpack_from("<I", data, offset(following, 4))[0] - image_base
+        self.assertEqual(target, following_target)
+        sections = struct.unpack_from("<H", data, opt - 18)[0]
+        for index in range(sections):
+            header = opt + optional + 40 * index
+            size, start_rva, raw_size = struct.unpack_from("<III", data, header + 8)
+            if start_rva <= target < start_rva + max(size, raw_size):
+                flags = struct.unpack_from("<I", data, header + 36)[0]
+                self.assertTrue(flags & 0x20000000)  # IMAGE_SCN_MEM_EXECUTE
+                break
+        else:
+            self.fail("following pointer is outside the image sections")
         self.assertIn("PcNewInterruptSync", image_exports(data))
 
         export_rva = struct.unpack_from("<I", data, opt + 96)[0]
@@ -98,13 +116,13 @@ class PortClsMedia(unittest.TestCase):
         self.assertLessEqual(base + count, 0x100)
 
     def test_98_fe_prefix(self):
-        self.check_prefix("98fe", 0x1940, 0x6BB4, "W120InterruptSync98Prefix")
+        self.check_prefix("98fe", 0x1940, 0x6BB4, "W120InterruptSync98Prefix", 0xF440)
 
     def test_98_se_prefix(self):
-        self.check_prefix("98se", 0x1DF0, 0xBC4C, "W120InterruptSync98Prefix")
+        self.check_prefix("98se", 0x1DF0, 0xBC4C, "W120InterruptSync98Prefix", 0x15EB0)
 
     def test_me_prefix(self):
-        self.check_prefix("me", 0x263E, 0xA7FC, "W120InterruptSyncMePrefix")
+        self.check_prefix("me", 0x263E, 0xA7FC, "W120InterruptSyncMePrefix", 0x161DA)
 
 
 if __name__ == "__main__":

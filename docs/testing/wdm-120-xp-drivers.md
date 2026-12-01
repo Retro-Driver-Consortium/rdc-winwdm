@@ -653,12 +653,17 @@ matching class images in dependency order, KS.SYS, DRMK.SYS where
 present, and PORTCLS.SYS. On Me the XP ES1370 driver still bound the
 native factory and stopped with exception 06 at start.
 
-The follow-up `make -C src check` under Linux passed 755 WKW120.SYS
-checks and 212 VxD adapter checks. The added cases exercise the native
+At the branch head described by "Record the proposed PortCls override
+and current host results", the Linux host binaries passed 794
+WKW120.SYS checks and 239 WKW120.VXD adapter checks. The added cases exercise the native
 GetKInterrupt call, both recognized byte prefixes and a modified
 prefix, class dependency order, absent versus unbindable DRMK.SYS,
 and the registration log and reverse release. With the media present,
 all three PE32 cases also passed the relocation and slot 3 checks.
+At this head the optional check also found the relocated code pointer
+immediately following slot 7. For First Edition, Second Edition and Me
+the target RVAs were 0xF440, 0x15EB0 and 0x161DA, respectively. This
+static check leaves calls through that word unread.
 
 The follow-up images still need all three guest readings of the
 registration, factory binding and ES1370MP start in record 0042,

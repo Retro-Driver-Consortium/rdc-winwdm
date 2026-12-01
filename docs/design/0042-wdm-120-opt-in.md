@@ -67,7 +67,7 @@ One place on all four, the place the installers already keep the NT choice: REG_
 
 The supplement's `IoIsWdmVersionAvailable` answers TRUE for major 1 and a minor up to 0x20 with the option on a system whose opted-in binding set is complete (section 4.6), and otherwise gives the system's own answer, by its common import of the system's name (record 0039, section 6). A system whose set still lacks a name held for a reading (section 4.3) keeps its own level with the option until that reading is recorded; the option then supplies its other names. The user documents (wording approval in roadmap question 566) say which systems report 1.20 with the option and which wait on a reading.
 
-- **On the 98 family** the system's name is bound by default, never replaced (record 0039, section 3.6). With the option, and only when the running system's opted-in set is complete (section 4.6), the VxD registers the supplement's `IoIsWdmVersionAvailable` under `ntoskrnl.exe` in a table of its own after the other generated tables, so that the later table wins (section 2): the only kernel name of the system's that the supplement replaces, and only with the option (see also section 4.12). Without the option it is in no list.
+- **On the 98 family** the system's name is bound by default, never replaced (record 0039, section 3.6). With the option, and only when the running system's opted-in set is complete (section 4.6), the VxD registers the supplement's `IoIsWdmVersionAvailable` under `ntoskrnl.exe` in a table of its own after every other table of its own, so that the later table wins (section 2): the one name of the system's that the supplement replaces, and only with the option. Without the option it is in no list.
 - **On 2000** the name is already in the stub's override list (record 0039, section 3.4); its answer follows the option.
 - **The lookup agrees with the bind.** Record 0039, section 3.4's empty override list on the 98 family is the default. With the option, and only once the VxD has registered that table, `MmGetSystemRoutineAddress` answers `IoIsWdmVersionAvailable` with the supplement's before its native table, so that a static import and a lookup at run time get the same answer; the VxD passes it in the registered array (section 4.9) and the supplement takes it as the override for that name alone. Test: the static answer and the lookup's together, with and without the option, and with that table's registration failing.
 
@@ -173,20 +173,25 @@ described in sections 4.5 and 4.9.
 
 ### 4.12 PortCls interrupt synchronization before Connect
 
-**Status:** proposed. The dependency loading, binding precedence and
-acceptance criteria below address the open findings from the independent
-review of section 4.12.
+**Status:** proposed, conditional on the maintainers approving question 582.
+Question 516 continues to govern the supported opt-in behavior while
+that question is open. The branch implementation is a prototype.
 
-With the option on, the 98-family supplement attempts to override
+If approved, with the option on the 98-family supplement would override
 `portcls.sys!PcNewInterruptSync`. An XP driver can call
 `IInterruptSync::CallSynchronizedRoutine` before `Connect` to access its
 device under a lock. The two Windows 98 PortCls versions pass a null
 interrupt to `KeSynchronizeExecution`; Millennium Edition invokes the
 callback through an uninitialized record. The public PortCls interface
 gives no way to replace this one method on a native object. The supplement
-uses the native factory and substitutes a copy of its eight-entry
-interface table only when slot 3 starts with a fixed, relocation-free
-prefix from one of the three media images. The two Windows 98 images
+uses the native factory and copies only the eight slots of
+`IInterruptSyncVtbl` when slot 3 starts with a fixed, relocation-free
+prefix from one of the three media images. This assumes native
+`CInterruptSync` calls no virtual beyond slot 7 through that vptr.
+Each original image has a relocated code pointer immediately after
+slot 7. The guest reading must confirm the assumption by tracing
+the native calls through start, playback, capture and removal before
+the alias can be enabled. The two Windows 98 images
 share a prefix. The saved native table's slot 4, `GetKInterrupt`,
 determines whether the object is connected.
 
@@ -216,8 +221,8 @@ of the registration, including on opted-in boots without an audio
 device. The registration is private to the 98-family VxD and is outside
 the WDM level completeness check and the Windows 2000 stub lists.
 
-This section extends the opt-in exceptions in record 0039, sections 3.1
-and 3.6, and supersedes the single-override wording of question 516 below.
+If question 582 is approved, the PortCls alias would be an additional
+opt-in exception to record 0039, sections 3.1 and 3.6.
 `IoIsWdmVersionAvailable` remains the only override in the kernel
 routine lookup list of record 0039, section 3.4.
 
@@ -284,6 +289,8 @@ Without the option, every system as records 0006, 0039, 0040 and 0041 have it: n
 - **518: the mark on the four** (section 4.5). (a) `LevelsPending` on the 98 family, written by the VxD and taken away at `Kernel32_Initialized`; none on 2000, where the option touches only the adopted drivers and the stub turns it off in Safe Mode; (b) a mark on 2000 as well, kept across loads of the supplement within a boot. **Recommended: (a)**: the 98 family's setting is reached only through the registry with the system up, while on 2000 Safe Mode, with the option off there, and `HOSTCTL` give the way back, and a mark across loads would need state outlasting the image.
 - **519: setup and afterwards on the four** (section 4.7). (a) The supplement's installer's unselected choice, `HOSTCTL wdm120` on 2000, the registry editor on the 98 family; (b) the installer only. **Recommended: (a)**: as NT's option is changed afterwards.
 
+
+- **582: additional PortCls override on the 98 family** (section 4.12). May the WDM 1.20 opt-in also override `portcls.sys!PcNewInterruptSync` for the recognized native PortCls builds? **Open for the maintainers.**
 
 ### Question 565 and the Windows 95 ceilings
 
