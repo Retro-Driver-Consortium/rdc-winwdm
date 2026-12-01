@@ -182,6 +182,15 @@ ULONG WkPlatSemaphoreCreate(VOID);
 VOID WkPlatSemaphoreDestroy(ULONG semaphore);
 VOID WkPlatSemaphoreWait(ULONG semaphore);
 VOID WkPlatSemaphoreSignal(ULONG semaphore);
+/* TRUE once the Win32 process that VWIN32's tagProcess names has begun to
+ * end (record 0029, section 3.7): its exit code set. FALSE when that cannot
+ * be told. Asked only while a thread of the process blocks in the gateway,
+ * which keeps the process object in being. */
+BOOLEAN WkPlatProcessEnding(ULONG process);
+/* The test of KERNEL32's process object at process, apart from the platform
+ * so that the host test reads it (vxd_gate.c): present(page) whether a
+ * page is present, read(address) the doubleword there. */
+BOOLEAN WkGateProcessObjectEnding(ULONG process, BOOLEAN (*present)(ULONG page), ULONG (*read)(ULONG address));
 
 /* ------------------------------------------------------------------ */
 /* The scheduler (vxd_sched.c)                                         */

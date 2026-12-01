@@ -470,6 +470,26 @@ VOID WkPlatSemaphoreDestroy(ULONG semaphore) { if (semaphore) WkVmmDestroySemaph
 VOID WkPlatSemaphoreWait(ULONG semaphore) { WkVmmWaitSemaphore(semaphore, BLOCK_SVC_INTS | BLOCK_THREAD_IDLE); }
 VOID WkPlatSemaphoreSignal(ULONG semaphore) { WkVmmSignalSemaphoreNoSwitch(semaphore); }
 
+/* Windows 95 tells no VxD of a process's end while one of its threads
+ * blocks in ring 0: no control message comes, VWIN32 sends
+ * DIOC_CLOSEHANDLE only once that thread has returned, and the thread's
+ * TCB and _GetThreadTerminationStatus do not change (record 0029, section
+ * 3.7, the readings that showed it). KERNEL32's process object does, which
+ * the gateway's WkGateProcessObjectEnding reads. Its layout is undocumented
+ * and was read on VMM 4.00 only (Windows 95 retail and OSR2), so no other
+ * VMM is asked: Windows 98, 98 SE and Me keep the 30-second cancel. */
+static BOOLEAN pagePresent(ULONG page)
+{
+    ULONG entry = 0;
+    return WkVmmCopyPageTable(page, 1, &entry, 0) && (entry & WK_PTE_PRESENT);
+}
+static ULONG readShared(ULONG address) { return *(const volatile ULONG *)(ULONG_PTR)address; }
+BOOLEAN WkPlatProcessEnding(ULONG process)
+{
+    if (WkPlatKind() != WK_PLATFORM_95 || WkPlat31VmmVersion() != 0x0400) return FALSE;
+    return WkGateProcessObjectEnding(process, pagePresent, readShared);
+}
+
 /* ------------------------------------------ the file worker (0008, 3.2) */
 
 #define DDB_SERVICE_TABLE_SIZE 0x34    /* VxD_Desc_Block's DDB_Service_Table_Size */

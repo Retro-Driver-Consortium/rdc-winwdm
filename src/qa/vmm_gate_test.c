@@ -183,6 +183,36 @@ ULONG WkPlatSemaphoreCreate(VOID)
     return i;
 }
 VOID WkPlatSemaphoreDestroy(ULONG s) { semaphoreUsed[s] = FALSE; --semaphoresOut; }
+/* The process that has begun to end, from the stand-in clock's endingAtMs
+ * (record 0029, section 3.7); none when endingProcess is 0. */
+static ULONG endingProcess, endingAtMs;
+BOOLEAN WkPlatProcessEnding(ULONG process)
+{
+    return endingProcess && process == endingProcess && clockMs >= endingAtMs;
+}
+/* One page of the shared arena for WkGateProcessObjectEnding: its words,
+ * whether it is present, and the reads made. */
+#define MODEL_PAGE 0x81605UL
+static ULONG modelWords[1024];
+static BOOLEAN modelPresent = TRUE;
+static int modelReads, modelStray;
+static BOOLEAN modelAnyPage;           /* every page present, for the arena's bounds */
+static BOOLEAN modelPagePresent(ULONG page) { return (modelAnyPage || page == MODEL_PAGE) && modelPresent; }
+static ULONG modelRead(ULONG address)
+{
+    ++modelReads;
+    if (address >> 12 != MODEL_PAGE || (address & 3)) { ++modelStray; return 0; }
+    return modelWords[(address & 0xFFF) / 4];
+}
+static void modelObject(ULONG offset, ULONG type, ULONG exitCode)
+{
+    memset(modelWords, 0, sizeof(modelWords));
+    if (offset / 4 < 1024) modelWords[offset / 4] = type;
+    if ((offset + 0x10) / 4 < 1024) modelWords[(offset + 0x10) / 4] = exitCode;
+    modelPresent = TRUE;
+    modelReads = modelStray = 0;
+}
+static BOOLEAN objectEnding(ULONG address) { return WkGateProcessObjectEnding(address, modelPagePresent, modelRead); }
 VOID WkPlatSemaphoreSignal(ULONG s) { ++tokens[s]; }
 VOID WkPlatSemaphoreWait(ULONG s)
 {
@@ -273,6 +303,7 @@ static int retainNext;
 static PFILE_OBJECT retained;
 static PIRP held[16];
 static int heldCount;
+static int cleanupKeeps;               /* CLEANUP leaves what the file holds */
 static VOID (NTAPI *releaseCancel)(KIRQL);
 
 static void unhold(PIRP irp)
@@ -312,6 +343,9 @@ static void completeHeld(int i, NTSTATUS status, ULONG_PTR information)
     finish(irp, status, information);
 }
 
+static BOOLEAN holdCreate;
+static PIRP pendingCreate;
+
 static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT device, PIRP irp)
 {
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(irp);
@@ -334,6 +368,11 @@ static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT device, PIRP irp)
             WkObjectReference(s->FileObject);
             retained = s->FileObject;
         }
+        if (holdCreate) {
+            pendingCreate = irp;
+            IoMarkIrpPending(irp);
+            return STATUS_PENDING;
+        }
         finish(irp, createAnswer, 0);
         return createAnswer;
     }
@@ -344,6 +383,7 @@ static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT device, PIRP irp)
 #ifdef WK_GATE_VIDEO_TEST
         if (!videoCleanupHolds)
 #endif
+        if (!cleanupKeeps)
         for (i = heldCount; i-- > 0;)
             if (IoGetCurrentIrpStackLocation(held[i])->FileObject == s->FileObject) completeHeld((int)i, STATUS_CANCELLED, 0);
         finish(irp, STATUS_SUCCESS, 0);
@@ -462,13 +502,14 @@ static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT device, PIRP irp)
 /* ------------------------------------------------------- the caller */
 
 #define PROCESS 0xC1000000UL
-static ULONG lastReturned;
+#define PROCESS2 0xC2000000UL
+static ULONG lastReturned, gateProcess = PROCESS;
 static ULONG gate(ULONG code, ULONG device, const void *in, ULONG inBytes, void *out, ULONG outBytes)
 {
     WK_DIOC p;
     memset(&p, 0, sizeof(p));
     p.Code = code;
-    p.Process = PROCESS;
+    p.Process = gateProcess;
     p.Device = device;
     p.In = (ULONG_PTR)in;
     p.InBytes = inBytes;
@@ -530,6 +571,25 @@ static NTSTATUS completeWith;
 static void hookComplete(void)
 {
     if (heldCount && clockMs >= (ULONG)completeAtMs) completeHeld(0, completeWith, 0);
+}
+static void hookEndDuringCreate(void)
+{
+    if (!hookStep && heldCount) {
+        hookStep = 1;
+        holdCreate = TRUE;
+        CHECK(openAs(0x64, "GATE0", 0) == 6);  /* ERROR_INVALID_HANDLE */
+        holdCreate = FALSE;
+    }
+    if (pendingCreate && hookStep == 1) {
+        endingProcess = gateProcess;
+        endingAtMs = clockMs;
+        hookStep = 2;
+    }
+    if (pendingCreate && hookStep == 2 && !heldCount) {
+        PIRP irp = pendingCreate;
+        pendingCreate = NULL;
+        finish(irp, STATUS_SUCCESS, 0);
+    }
 }
 static void *goneRange;
 static void hookDropRange(void)
@@ -858,6 +918,103 @@ int main(void)
     passes(10);
     CHECK(cleanups == 1 && closes == 1);
     CHECK(gate(C_ECHO, 0x30, in, 1, out, 4) == WK_GATE_PASS);  /* unbound */
+
+    /* The process object's test (section 3.7): type 5 and an exit code that
+     * is not STILL_ACTIVE, in a present page of the shared arena, both
+     * doublewords in that page; nothing read where the address fails. */
+    modelObject(0x364, 5, 0x103);
+    CHECK(!objectEnding(0x81605364) && modelReads == 2);
+    modelObject(0x364, 5, 0);
+    CHECK(objectEnding(0x81605364) && !modelStray);
+    modelObject(0x364, 5, 1);
+    CHECK(objectEnding(0x81605364));
+    modelObject(0x364, 6, 0);
+    CHECK(!objectEnding(0x81605364));
+    modelObject(0x364, 5, 0);
+    modelPresent = FALSE;
+    CHECK(!objectEnding(0x81605364) && modelReads == 0);
+    modelObject(0x366, 5, 0);
+    CHECK(!objectEnding(0x81605366) && modelReads == 0);   /* unaligned */
+    modelObject(0xFEC, 5, 0);
+    CHECK(objectEnding(0x81605FEC) && !modelStray);        /* the exit code the page's last doubleword */
+    modelObject(0xFF0, 5, 0);
+    CHECK(!objectEnding(0x81605FF0) && modelReads == 0);   /* the exit code in the next page */
+    modelObject(0x364, 5, 0);
+    modelAnyPage = TRUE;
+    CHECK(!objectEnding(0x7FFFF364) && !objectEnding(0xC0000364) && !objectEnding(0) && modelReads == 0);
+    modelAnyPage = FALSE;
+    modelObject(0, 5, 0);
+    CHECK(objectEnding(0x81605000));
+
+    /* A process that ends while its control is held (section 3.7): Windows
+     * 95 sends no DIOC_CLOSEHANDLE until the control returns, so its
+     * handles are closed when the platform says it has begun to end. The
+     * driver ends the hold at CLEANUP, long before the 30 s cancel; the
+     * other process's handle on the same link, its own hDevice, stays bound. */
+    CHECK(openAs(0x61, "GATE0", 0) == 0);
+    gateProcess = PROCESS2;
+    CHECK(openAs(0x60, "GATE0", 0) == 0 && openAs(0x62, "GATE0", 0) == 0);
+    cleanups = closes = cancels = 0;
+    endingProcess = PROCESS2;
+    endingAtMs = clockMs + 2100;
+    {
+        ULONG start = clockMs;
+        CHECK(gate(C_HOLD, 0x60, in, 1, out, 4) == 995 && lastReturned == 0);
+        /* Ended by the first poll after the notice: within 250 ms. */
+        CHECK(clockMs - start >= 2100 && clockMs - start <= 2100 + 250 + 50);
+    }
+    CHECK(cancels == 0 && cleanups == 2);
+    passes(10);
+    CHECK(closes == 2);
+    CHECK(gate(C_ECHO, 0x62, in, 1, out, 4) == WK_GATE_PASS);  /* unbound */
+    CHECK(dioc(WK_DIOC_CLOSE, PROCESS2, 0x60) == WK_GATE_PASS && dioc(WK_DIOC_CLOSE, PROCESS2, 0x62) == WK_GATE_PASS);
+    passes(10);
+    CHECK(cleanups == 2 && closes == 2);                      /* the late notices close nothing again */
+    gateProcess = PROCESS;
+    CHECK(gate(C_ECHO, 0x61, in, 1, out, 4) == 0);
+    /* Another process's end leaves this process's control alone. */
+    completeAtMs = (int)clockMs + 5000;
+    completeWith = STATUS_SUCCESS;
+    endingAtMs = clockMs;
+    waitHook = hookComplete;
+    CHECK(gate(C_HOLD, 0x61, in, 1, out, 4) == 0 && cleanups == 2 && cancels == 0);
+    waitHook = NULL;
+    /* A driver that keeps the hold at CLEANUP: the cancel at 30 s stays. */
+    gateProcess = PROCESS2;
+    CHECK(openAs(0x63, "GATE0", 0) == 0);
+    cleanupKeeps = 1;
+    endingAtMs = clockMs + 2000;
+    {
+        ULONG start = clockMs;
+        CHECK(gate(C_HOLD, 0x63, in, 1, out, 4) == 995);
+        CHECK(clockMs - start >= 30000 && clockMs - start < 31000);
+    }
+    CHECK(cleanups == 3 && cancels == 1);
+    cleanupKeeps = 0;
+    endingProcess = 0;
+    passes(10);
+    CHECK(closes == 3);
+    CHECK(dioc(WK_DIOC_CLOSE, PROCESS2, 0x63) == WK_GATE_PASS);
+    gateProcess = PROCESS;
+    CHECK(dioc(WK_DIOC_CLOSE, PROCESS, 0x61) == WK_GATE_PASS);
+    passes(10);
+    CHECK(cleanups == 4 && closes == 4);
+    /* The control's exit poll sees the same process with a CREATE pending.
+     * Completion of the successful CREATE must dispose of the opening slot. */
+    gateProcess = PROCESS2;
+    CHECK(openAs(0x65, "GATE0", 0) == 0);
+    cleanups = closes = 0;
+    hookStep = 0;
+    waitHook = hookEndDuringCreate;
+    CHECK(gate(C_HOLD, 0x65, in, 1, out, 4) == 995);
+    waitHook = NULL;
+    endingProcess = 0;
+    passes(10);
+    CHECK(hookStep == 2 && !pendingCreate);
+    CHECK(cleanups == 2);
+    CHECK(closes == 2);
+    CHECK(dioc(WK_DIOC_CLOSE, PROCESS2, 0x64) == WK_GATE_PASS);
+    gateProcess = PROCESS;
     /* WK_GATE_CLOSE then DIOC_CLOSEHANDLE: closed once. */
     CHECK(openAs(0x31, "GATE0", 0) == 0);
     cleanups = closes = 0;
