@@ -850,6 +850,8 @@ int main(void)
      * dereference a descriptor that the deliberate defect invalidated. */
     failFast = getenv("WK51_TEST_FAIL_FAST") != NULL;
 #ifdef WK51_ROUTE_9X
+    /* Run first: the trace counter is function-static, and this case
+     * requires each stub send to return PENDING. */
     preparedSendTraceCases();
 #endif
     registrationCases(); lifecycleCases(); removalCases(); concurrentCases(); forwardingCases(); timerCases(); resolverAndAttributesCases(); supplementCases();

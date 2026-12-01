@@ -891,11 +891,12 @@ broader image audit reported an optional QAINFO import mismatch.
 The Windows 2000 stub images in the kit matched the earlier
 passing Windows 2000 payloads byte for byte.
 
-With the prepared native send trace capped by `b90f68c8`, the QEMU
-jobs `wkn51-98se-off-v1`, `wkn51-98se-on-v1`, `wkn51-me-off-v1`,
+The QEMU jobs `wkn51-98se-off-v1`, `wkn51-98se-on-v1`, `wkn51-me-off-v1`,
 `wkn51-me-on-v1`, `wkn51-2k-off-v1` and `wkn51-2k-on-v1` each
+ran on the pre-rebase tree with the same `wkn51.c` as the branch's
+"Limit prepared native send tracing on Windows 9x" commit. Each job
 passed all 21 checks on one fresh overlay. The four 9x routed logs
-each recorded four prepared sends returning pending. The host test
+each retain 21 PASS lines and the overall PASS result. The host test
 exercised 26 prepared sends and saw 24 trace lines, with altered
 copies checking the cutoff and reported status.
 
