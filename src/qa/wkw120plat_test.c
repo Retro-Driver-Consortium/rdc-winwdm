@@ -77,7 +77,9 @@ long WK_CDECL WkW120PeldrLoadModuleEx(unsigned long *module, const char *file, u
         *module = modules[i];
         if (i == 2 && !*module) return drmLoadFailure;
         if (i == 3) return -3;
-    } else if (usbdTest) {
+        return *module ? 0 : -12;
+    }
+    if (usbdTest) {
         if (strstr(file, "SYSTEM32")) *module = usbdDrivers;
         else if (strstr(file, "USBD.SYS")) *module = usbdSystem;
         else *module = usbdFallback ? 4 : 0;
