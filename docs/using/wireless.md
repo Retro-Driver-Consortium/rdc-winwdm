@@ -6,7 +6,7 @@ Approval of the inventoried guide and program wording, including the window's ti
 
 The supplicant is the one program that joins a Wi-Fi network for the NDIS 5 Wi-Fi drivers this kit carries that implement the WPA OIDs. It joins WPA-PSK and WPA2-PSK networks with TKIP or CCMP, and it joins a WPA3 network in transition mode over WPA2-PSK; a WPA3-only network cannot be joined. Open and WEP networks are joined through the same program. It does no WPA-Enterprise.
 
-It is not offered on Windows XP, which has its own wireless settings to use, and the Windows 3.x form is planned for release 2. The WINWDM supplicant is later-release work.
+It is not offered on Windows XP, which has its own wireless settings to use, and the Windows 3.x form is planned for release 3. The WINWDM supplicant is later-release work.
 
 ## The systems and what each needs
 

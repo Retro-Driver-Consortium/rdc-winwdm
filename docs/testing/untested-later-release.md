@@ -26,13 +26,13 @@ Questions 574 and 580 place all WINWDM work in release 2. The [reading matrix](r
 - **7.4-R.** Check interactive desktop NDIS choices and defaults, adapter addition and removal before kit uninstall on retail and OSR2, and the retail new hardware wizard using `WKNDIS95.INF`, translator start and traffic. Silent NDIS off/on, cleanup and forced-copy rollback passed. [Later-release reading matrix](release-1-readings.md).
 - **7.6.** Write the outstanding Windows 95 guest wrappers over the QA rigs, including the NDIS, stage 2 and stand-in readings. [Roadmap task 7.6](../roadmap.md#phase-7---the-first-release-from-this-repository).
 
-### Windows 3.x (release 2)
+### Windows 3.x (release 3)
 
 - The driver host on Windows 3.1 and Windows for Workgroups 3.11 is experimental. It was tried in an emulator only, where test drivers and the package's USB controller driver started and the controller driver found a USB device. The emulator readings covered controller enumeration. A driver for a USB device and its integration with Windows 3.x programs remain outside those readings.
 - The devices a driver is given are named by lines added to `SYSTEM.INI` by hand; Setup does not write them.
 - The standard Windows 3.11 was not tried. Windows 3.0 ended by itself after its drivers had started, and is not part of this release.
 
-The WIN3 installer and experimental host return in release 2. Roadmap question 246 and the question 304 follow-up cover the release scope. The [maintainers' release 1 guest readings decision](../roadmap.md#decided) records the placement of the Windows 3.x notification and level readings.
+The WIN3 installer and experimental host return in release 3 (maintainers), with all Windows 3.x work; release 2 was their earlier placement. Roadmap question 246 and the question 304 follow-up cover the release scope. The [maintainers' release 1 guest readings decision](../roadmap.md#decided) records the placement of the Windows 3.x notification and level readings.
 
 - 2.2-R: The Windows 3.0 exit, including a boot without `WINWDM.386`, the standard Windows 3.11, and `PageUseAlign` after VMM initialization.
 - 2.3: Start unchanged WDM 1.0 binaries on each Windows 3.x target. See the [release 2 task](../roadmap-release-2.md#phase-2---windows-30-and-31x-in-386-enhanced-mode).

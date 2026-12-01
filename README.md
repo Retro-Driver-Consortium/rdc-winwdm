@@ -17,7 +17,7 @@ Supported:
 - **NDIS:** an NDIS 5 miniport host (`WKNDIS.SYS`) beside the system's own NDIS 3.0 to 4.0, installed only when ticked. The target is NDIS 5.1 with 5.0 first (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"), and a WPA and WPA2 supplicant is planned with it (maintainers: "Plan it now")
 - **Installers:** a wizard for each of `NT3` (NT 3.1 to 4.0 with Program Manager) and `DESKTOP` (Windows 95, 98, Me, NT 4.0 and 2000 with Explorer)
 
-The experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and their WIN3 installer return in release 2.
+The experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and their WIN3 installer return in release 3.
 
 Independent hardware drivers may require interrupts, DMA, memory management, bus and class drivers, system-wide Plug and Play and power coordination, or additional kernel APIs. Full WDM 6.0 compatibility remains open, and loading independent, unmodified manufacturer WDM binaries on the requested legacy systems remains a release requirement. [Microsoft WDM version table](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable)
 
@@ -49,7 +49,7 @@ The target is WDM 1.20 and NDIS 5.1, the level of Windows XP. The later-release 
 
 Native versions: Microsoft, IoIsWdmVersionAvailable (wdm.h), https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable
 
-On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so rdc-winwdm is the provider and a host reports a level only once it is implemented: 1.0 through WINWDM.386 on Windows 95, 1.10 through WDMHOST.SYS on NT (design record 0006). Windows 98 first edition and later carry WDM of their own and are not in scope, and WINWDM is not required there (maintainers: "Don't require it (Recommended)"). WDM 1.20 is reported by the user's choice, with approximations where a service is not exact, on Windows 95 and NT 3.1 to 4.0, and on Windows 2000 to the drivers adopted through its loader stubs. On Windows 98, 98 Second Edition and Millennium Edition the same choice installs a supplement beside the system's own WDM that adds the WDM 1.20 services the system lacks; those systems report their own level, 1.0, 1.0 and 1.05. On Windows 3.x WDM 1.20 is release 2 (roadmap task 1.5).
+On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so rdc-winwdm is the provider and a host reports a level only once it is implemented: 1.0 through WINWDM.386 on Windows 95, 1.10 through WDMHOST.SYS on NT (design record 0006). Windows 98 first edition and later carry WDM of their own and are not in scope, and WINWDM is not required there (maintainers: "Don't require it (Recommended)"). WDM 1.20 is reported by the user's choice, with approximations where a service is not exact, on Windows 95 and NT 3.1 to 4.0, and on Windows 2000 to the drivers adopted through its loader stubs. On Windows 98, 98 Second Edition and Millennium Edition the same choice installs a supplement beside the system's own WDM that adds the WDM 1.20 services the system lacks; those systems report their own level, 1.0, 1.0 and 1.05. On Windows 3.x WDM 1.20 is release 3 (roadmap task 1.5 and the release 3 decision in `docs/roadmap-release-2.md`).
 
 ### NDIS levels
 
@@ -161,7 +161,7 @@ AGENTS.md       Maintainer and AI agent guide
 
 ## Documentation
 
-Everything is under [docs/](docs/README.md). Using WINWDM: [Installing](docs/using/install.md), [The NDIS layer](docs/using/ndis.md), [The source interface](docs/using/source-interface.md), [The WDM driver host](docs/using/wdm-driver-host.md), [Driver host registry keys](docs/using/wdmhost-keys.md), [The Windows 3.x driver host (release 2)](docs/using/win3x-driver-host.md), [The VMM gateway](docs/using/vmm-gateway.md), [VMM libraries](docs/using/vmm-libraries.md), [AVStream capture drivers](docs/using/avstream.md), [Release notes](docs/using/release-notes.md). Contributors: [AGENTS.md](AGENTS.md) (the rules for working here), [Building](docs/build.md), [Roadmap](docs/roadmap.md), [Design records](docs/design/README.md), [Test records](docs/testing/README.md), [Issues](docs/issues/README.md), [Legal and provenance](docs/legal-provenance.md).
+Everything is under [docs/](docs/README.md). Using WINWDM: [Installing](docs/using/install.md), [The NDIS layer](docs/using/ndis.md), [The source interface](docs/using/source-interface.md), [The WDM driver host](docs/using/wdm-driver-host.md), [Driver host registry keys](docs/using/wdmhost-keys.md), [The Windows 3.x driver host (release 3)](docs/using/win3x-driver-host.md), [The VMM gateway](docs/using/vmm-gateway.md), [VMM libraries](docs/using/vmm-libraries.md), [AVStream capture drivers](docs/using/avstream.md), [Release notes](docs/using/release-notes.md). Contributors: [AGENTS.md](AGENTS.md) (the rules for working here), [Building](docs/build.md), [Roadmap](docs/roadmap.md), [Design records](docs/design/README.md), [Test records](docs/testing/README.md), [Issues](docs/issues/README.md), [Legal and provenance](docs/legal-provenance.md).
 
 ## AI usage
 

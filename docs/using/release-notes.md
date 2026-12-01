@@ -13,7 +13,7 @@ The later-release WINWDM kit covers the following systems and components.
 - Windows 95 retail and OSR2, through the loader in WINWDM.386.
 - Windows NT 3.1, 3.50, 3.51 and 4.0, through WDMHOST.
 - Windows 98 First Edition, Second Edition, Me and 2000, through optional WINWDM components where available. The Windows 2000 WDM 1.20 supplement applies to adopted drivers.
-- Windows 3.x, through the experimental host and WIN3 installer planned for release 2.
+- Windows 3.x, through the experimental host and WIN3 installer planned for release 3.
 
 ## What's new
 
@@ -58,7 +58,7 @@ See the [later-release reading matrix](../testing/release-1-readings.md) and [la
 
 The release 2 plan includes the following WINWDM work. See the [release decisions](../roadmap.md#decided).
 
-- **The Windows 3.x driver host.** The experimental host for Windows 3.1 and Windows for Workgroups 3.11 returns with the WIN3 installer. Task 2.3 also covers unchanged WDM 1.0 binaries on Windows 3.0 in 386 enhanced mode and standard Windows 3.11. See the [release 2 roadmap](../roadmap-release-2.md) and the [Windows 3.x host guide](win3x-driver-host.md).
+- **The Windows 3.x driver host.** The experimental host for Windows 3.1 and Windows for Workgroups 3.11 returns with the WIN3 installer. Task 2.3 also covers unchanged WDM 1.0 binaries on Windows 3.0 in 386 enhanced mode and standard Windows 3.11. These tasks are planned for release 3 (maintainers); see the [later-release roadmap](../roadmap-release-2.md) and the [Windows 3.x host guide](win3x-driver-host.md).
 - **The Windows 3.x USB stack** that makes a USB device usable by Windows 3.x and its programs: the class drivers' upper sides, and a Setup that writes the `[WINWDM]` section.
 - **WDM 1.20 on Windows 3.x** (`docs/roadmap.md`, task 1.5; question 420). WDM 1.20 on Windows 95 and NT, and the optional supplement for Windows 98, Windows 98 Second Edition, Me and 2000, also move with WINWDM.
 - **NDIS on Windows 3.x:** the translator for Windows for Workgroups 3.11, and the full NDIS layer for Windows 3.0 in 386 enhanced mode and plain Windows 3.1 (task 6.3 in `docs/roadmap.md`; tasks 6.6 and 6.8 in `docs/roadmap-release-2.md`).
