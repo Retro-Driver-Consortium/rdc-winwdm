@@ -17,7 +17,7 @@ Supported:
 - **NDIS:** an NDIS 5 miniport host (`WKNDIS.SYS`) beside the system's own NDIS 3.0 to 4.0, installed only when ticked. The target is NDIS 5.1 with 5.0 first (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"), and a WPA and WPA2 supplicant is planned with it (maintainers: "Plan it now")
 - **Installers:** a wizard for each of `NT3` (NT 3.1 to 4.0 with Program Manager) and `DESKTOP` (Windows 95, 98, Me, NT 4.0 and 2000 with Explorer)
 
-The experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and their WIN3 installer return in release 2.
+The experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and their WIN3 installer return in release 3.
 
 Independent hardware drivers may require interrupts, DMA, memory management, bus and class drivers, system-wide Plug and Play and power coordination, or additional kernel APIs. Full WDM 6.0 compatibility remains open, and loading independent, unmodified manufacturer WDM binaries on the requested legacy systems remains a release requirement. [Microsoft WDM version table](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable)
 

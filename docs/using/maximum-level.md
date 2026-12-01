@@ -53,7 +53,7 @@ WdmMaxLevel=1.00
 NdisMaxLevel=5.0
 ```
 
-The number the registry takes (`0x110`) is accepted as well. `WINWDM.386` must be named in `[386Enh]` (`device=<folder>\WINWDM.386`); Setup does that on Windows 95. The Windows 3.x host and its settings are planned for [release 2](win3x-driver-host.md).
+The number the registry takes (`0x110`) is accepted as well. `WINWDM.386` must be named in `[386Enh]` (`device=<folder>\WINWDM.386`); Setup does that on Windows 95. The Windows 3.x host and its settings are planned for [release 3](win3x-driver-host.md).
 
 - **WDM:** these systems report 1.0 by default, and with the option `[WINWDM] WdmApproximate=1` (below) 1.20 is reported; `WdmMaxLevel` then lowers it. Without the option nothing is below 1.0, so no value lowers the answer, and `1.05`, `1.10` and `1.20` are above what is reported and are ignored, with a line on the debug port (0E9h).
 - **NDIS:** on Windows 95, `WINWDM.386` passes the `SYSTEM.INI` cap to `WKNDIS.SYS` at boot and mirrors it to `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\WinWdm`. A registry failure leaves the configured cap in force. A missing setting clears the cap even if an earlier value remains in the registry. An `IgnoreLevels` REG_DWORD of 1 overrides the cap after a verified publication. Make the cap setting in `SYSTEM.INI`.

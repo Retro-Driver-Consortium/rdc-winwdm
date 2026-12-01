@@ -37,7 +37,7 @@ DESKTOP installs and registers WDMHOST on NT 4.0. NT3 stages its choices for `HO
 
 WINWDM Info shows the installed diagnostic image target. The maximum settings apply to levels reported by the hosting components.
 
-The experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and their `WIN3` installer return in release 2 (maintainers; roadmap question 304).
+The experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and their `WIN3` installer return in release 3 (maintainers; roadmap question 304 and the release 3 decision in roadmap-release-2.md).
 
 Use an administrator account on NT. The wizard installs into the WINWDM directory under Windows. On Windows 9x, restart Windows before opening Info. The **Refresh** button issues another live kernel request. The two icon sizes (16 and 32 pixels) and the wizard illustration use the 16-color VGA palette. The removal icon draws a red cross over the application icon.
 

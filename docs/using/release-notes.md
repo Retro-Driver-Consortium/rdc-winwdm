@@ -13,7 +13,7 @@ The later-release WINWDM kit covers the following systems and components.
 - Windows 95 retail and OSR2, through the loader in WINWDM.386.
 - Windows NT 3.1, 3.50, 3.51 and 4.0, through WDMHOST.
 - Windows 98 First Edition, Second Edition, Me and 2000, through optional WINWDM components where available. The Windows 2000 WDM 1.20 supplement applies to adopted drivers.
-- Windows 3.x, through the experimental host and WIN3 installer planned for release 2.
+- Windows 3.x, through the experimental host and WIN3 installer planned for release 3.
 
 ## What's new
 
