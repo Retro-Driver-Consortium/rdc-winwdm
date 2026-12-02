@@ -361,6 +361,11 @@ static void hRelease(int instance)
     released = 1;
     claimed = 0;
 }
+static unsigned long hReleaseAborted(int instance)
+{
+    hRelease(instance);
+    return WKN_REQUEST_ABORTED;
+}
 static unsigned long sendAnswer = WKN_PENDING;
 static unsigned char sentFrame[16][1600];
 static unsigned sentLength[16], sentCount;
@@ -394,7 +399,7 @@ static unsigned long hRequest(void *adapter, int set, unsigned long oid, void *b
 static unsigned long resetAnswer = WKN_PENDING;
 static unsigned resets;
 static unsigned long hReset(void *adapter) { CHECK(adapter == (void *)0x1234); ++resets; return resetAnswer; }
-static WKN_HOST_INTERFACE table = { sizeof(WKN_HOST_INTERFACE), hClaim, hRelease, hRequest, hSend, hReset, hFind };
+static WKN_HOST_INTERFACE table = { sizeof(WKN_HOST_INTERFACE), hClaim, hRelease, hRequest, hSend, hReset, hFind, 0, 0, 0 };
 
 /* ------------------------------------------------------------ helpers */
 
@@ -432,6 +437,7 @@ static void freshWorld(void)
     anchor.Version = WKN_VERSION;
     anchor.Table = &table;
     table.Size = sizeof(WKN_HOST_INTERFACE);
+    table.ReleaseWithSendStatus = NULL;
     memset(ddb, 0, sizeof(ddb));
     memcpy(ddb + 0x2C, &p, sizeof(p));
     haveDdb = 1; vmmVersion = 0x400; failAllocate = 0;
@@ -552,7 +558,7 @@ static void initializeFailures(void)
     CHECK(initialize() == WKN_FAILURE);
     freshWorld(); anchor.Version = 1;
     CHECK(initialize() == WKN_FAILURE);
-    freshWorld(); table.Size = sizeof(WKN_HOST_INTERFACE) - sizeof(void *);
+    freshWorld(); table.Size = WKN_HOST_BASE_SIZE - sizeof(void *);
     CHECK(initialize() == WKN_FAILURE && !findCalls);
     /* no value (a node of another device's key) and two adapters' nodes: none claimed */
     freshWorld(); configNode = 4;
@@ -907,6 +913,16 @@ static void halting(void)
           given[2].Status == WKN_FAILURE);
     CHECK(allocations == before);
     CHECK(!ndisOutside);
+
+    freshWorld();
+    before = allocations;
+    table.ReleaseWithSendStatus = hReleaseAborted;
+    CHECK(initialize() == WKN_SUCCESS);
+    CHECK(send(packet(0)) == WKN_PENDING && send(packet(1)) == WKN_PENDING);
+    client.SendDone(client.Context, sendCookie[0], WKN_SUCCESS);
+    halt();
+    CHECK(released && !timerArmed && allocations == before);
+    CHECK(givenCount == 2 && given[0].Status == WKN_SUCCESS && given[1].Status == WKN_REQUEST_ABORTED);
 
     /* Nothing set at the halt and the cancel stopping nothing: the record freed. */
     freshWorld();

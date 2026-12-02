@@ -1,0 +1,59 @@
+/* Reading loaded NDIS.VXD export registrations (design record 0070).
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#ifndef WK_NDISEXP_H
+#define WK_NDISEXP_H
+
+/* Addresses, lengths and ordinals are 32-bit. Objects must be disjoint.
+ * The caller identifies the code objects from the LE object flags. */
+typedef struct {
+    unsigned Start;
+    unsigned Length;
+    int Code;
+} WKN_EXP_OBJECT;
+
+/* Map a checked range to stable, read-only bytes, or return null if it cannot
+ * be read. A successful name borrows its string from this mapping. Keep the
+ * mapped image stable while decoding and for as long as the names are used. */
+typedef const unsigned char *(*WKN_EXP_READ)(void *context, unsigned address,
+    unsigned length);
+
+typedef struct {
+    const char *Name;
+    unsigned Ordinal;
+    unsigned Address;
+} WKN_EXP_ENTRY;
+
+typedef struct {
+    unsigned Count;
+    unsigned HighestOrdinal;
+    unsigned LayerBase;
+} WKN_EXP_RESULT;
+
+typedef enum {
+    WKN_EXP_OK,
+    WKN_EXP_NO_EXPORTS,
+    WKN_EXP_OBJECTS,
+    WKN_EXP_UNREADABLE,
+    WKN_EXP_PUSHES,
+    WKN_EXP_POINTER,
+    WKN_EXP_TABLE,
+    WKN_EXP_ORDINAL,
+    WKN_EXP_DUPLICATE,
+    WKN_EXP_CAPACITY
+} WKN_EXP_STATUS;
+
+/* The caller supplies non-null read and result. When objectCount > 0,
+ * objects points to objectCount objects. When capacity > 0, entries
+ * points to space for capacity entries.
+ * On success result gives the named entry count, highest named ordinal,
+ * and layer base (the largest base plus function count of any accepted
+ * ndis.sys table, including unnamed slots). On refusal result is zeroed
+ * and any entries written during the scan must be discarded. */
+WKN_EXP_STATUS WkNdisReadExports(const WKN_EXP_OBJECT *objects, unsigned objectCount,
+    WKN_EXP_READ read, void *context, WKN_EXP_ENTRY *entries, unsigned capacity,
+    WKN_EXP_RESULT *result);
+
+#endif

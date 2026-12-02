@@ -1,4 +1,4 @@
-/* The routed WKWLTEST's cancellation probe. Included only in its 5.1 build.
+/* The routed WKWLTEST's cancellation probe, used by the native 5.1 fixture.
  * Layout of the cancel ID follows the XP DDK's NDIS_*_PACKET_CANCEL_ID.
  *
  * Copyright (c) 2026 Retro Driver Consortium.

@@ -164,6 +164,8 @@ static WKT_STATUS WKT_API closeAdapter(WKT_HANDLE macBinding)
     if (s != WKN_SUCCESS && s != WKT_CLOSING_INDICATING) {
         o->Next = a->Opens;
         a->Opens = o;
+    } else {
+        WkTrCancelBinding(&a->Nt.Core, o);
     }
     WktNtReleaseLock(&a->FilterLock);
     if (s == WKT_CLOSING_INDICATING) return WKN_PENDING;        /* closeAction completes it */
@@ -173,7 +175,16 @@ static WKT_STATUS WKT_API closeAdapter(WKT_HANDLE macBinding)
 
 static WKT_STATUS WKT_API send(WKT_HANDLE macBinding, WKN_PACKET *packet)
 {
-    return WktNtSendPacket(&((OPEN *)macBinding)->Adapter->Nt, packet);
+    OPEN *o = macBinding, *open;
+    ADAPTER *a = o->Adapter;
+    WKT_STATUS s = WKN_FAILURE;
+    /* Close removes the open under the same lock. A staged send must
+     * reach the host before close can mark that open's sends. */
+    WktNtAcquireLock(&a->FilterLock);
+    for (open = a->Opens; open && open != o; open = open->Next) ;
+    if (open) s = WktNtSendPacket(&a->Nt, packet, o);
+    WktNtReleaseLock(&a->FilterLock);
+    return s;
 }
 
 static WKT_STATUS WKT_API transferData(WKT_HANDLE macBinding, WKT_HANDLE receiveContext, unsigned offset, unsigned bytes,

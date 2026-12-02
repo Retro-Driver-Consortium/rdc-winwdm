@@ -10,6 +10,7 @@
 #ifndef WINWDM_WKNDISIF_H
 #define WINWDM_WKNDISIF_H
 
+#include <stddef.h>
 #include "ndispure.h"
 
 #define WKN_SIGNATURE 0x53444E57UL       /* "WNDS" */
@@ -66,7 +67,21 @@ typedef struct {
      * 3.8; question 266): WKN_SUCCESS, or WKN_ADAPTER_NOT_FOUND. A table
      * whose Size does not reach this member has none. */
     unsigned long (*Find)(const unsigned char address[6], unsigned *number);
+    /* Optional pair for a MAC with several protocol opens on one claim.
+     * The binding value is an opaque tag, never dereferenced by the host.
+     * The caller serializes sends on this tag with its close. */
+    unsigned long (*SendBound)(void *adapter, const WKN_PIECE *pieces, unsigned count, void *cookie, void *binding);
+    void (*CancelBinding)(void *adapter, void *binding);
+    /* Release, with the status for original sends still held by the
+     * translator. A 5.1 sweep returns WKN_REQUEST_ABORTED once any
+     * required cancel notifications have run. An elevated call that
+     * cannot wait for the sweep uses WKN_FAILURE. */
+    unsigned long (*ReleaseWithSendStatus)(int instance);
 } WKN_HOST_INTERFACE;
+
+#define WKN_HOST_BASE_SIZE offsetof(WKN_HOST_INTERFACE, SendBound)
+#define WKN_HAS_BOUND_SENDS(table) ((table)->Size >= offsetof(WKN_HOST_INTERFACE, ReleaseWithSendStatus) && \
+    (table)->SendBound && (table)->CancelBinding)
 
 typedef struct {
     unsigned long Signature;

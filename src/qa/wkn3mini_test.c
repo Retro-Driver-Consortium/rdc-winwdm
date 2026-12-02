@@ -62,7 +62,7 @@ WKT_STATUS WkTrReset(WKT *t) { (void)t; return 0; }
 void WktNtSettings(WKT_HANDLE c, int askVersion, WKT_SETTINGS *s) { (void)c; (void)askVersion; (void)s; }
 PVOID WktNtAllocate(ULONG n) { (void)n; return NULL; }
 void WktNtFree(PVOID p, ULONG n) { (void)p; (void)n; }
-WKT_STATUS WktNtSendPacket(WKT_NT *n, WKN_PACKET *p) { (void)n; (void)p; return 0; }
+WKT_STATUS WktNtSendPacket(WKT_NT *n, WKN_PACKET *p, void *binding) { (void)n; (void)p; (void)binding; return 0; }
 WKT_STATUS WktNtTransfer(WKT_NT *n, WKN_PACKET *p, unsigned o, unsigned b, unsigned *t)
 { (void)n; (void)p; (void)o; (void)b; (void)t; return 0; }
 void WktNtLock(void *c) { (void)c; }
