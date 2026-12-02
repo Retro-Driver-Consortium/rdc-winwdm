@@ -66,7 +66,15 @@ typedef struct {
      * 3.8; question 266): WKN_SUCCESS, or WKN_ADAPTER_NOT_FOUND. A table
      * whose Size does not reach this member has none. */
     unsigned long (*Find)(const unsigned char address[6], unsigned *number);
+    /* Optional pair for a MAC with several protocol opens on one claim.
+     * The binding value is an opaque tag, never dereferenced by the host.
+     * The caller serializes sends on this tag with its close. */
+    unsigned long (*SendBound)(void *adapter, const WKN_PIECE *pieces, unsigned count, void *cookie, void *binding);
+    void (*CancelBinding)(void *adapter, void *binding);
 } WKN_HOST_INTERFACE;
+
+#define WKN_HAS_BOUND_SENDS(table) ((table)->Size >= sizeof(WKN_HOST_INTERFACE) && \
+    (table)->SendBound && (table)->CancelBinding)
 
 typedef struct {
     unsigned long Signature;

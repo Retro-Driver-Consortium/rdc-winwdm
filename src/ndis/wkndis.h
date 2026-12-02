@@ -76,7 +76,7 @@ typedef struct _WKN_WORK {
 enum {
     WKN_W_SEND_DONE = 1, WKN_W_REQUEST_DONE, WKN_W_RESET_DONE, WKN_W_RESOURCES, WKN_W_RECEIVE,
     WKN_W_TRANSFER_DONE, WKN_W_STATUS, WKN_W_STATUS_DONE, WKN_W_RETURNS, WKN_W_TIMER, WKN_W_HANG,
-    WKN_W_WITHDRAW, WKN_W_RETURNED, WKN_W_SHUTDOWN
+    WKN_W_WITHDRAW, WKN_W_RETURNED, WKN_W_SHUTDOWN, WKN_W_CANCEL_SEND, WKN_W_ABORT_SEND
 };
 
 /* The owner of an operation: the instance (its index + 1) and the
@@ -92,11 +92,12 @@ typedef struct _WKN_SEND {
     struct _WKN_SEND *Next;              /* in the miniport, or abandoned */
     UCHAR State;
     BOOLEAN Completed;                   /* Item queued by the miniport's completion */
+    BOOLEAN CancelRequested, CancelIssued;
     WKN_STATUS CompleteStatus;
     ULONG ResetGeneration;               /* the adapter's when given to the miniport */
     ULONG GivenTick;                     /* the adapter's hang tick when given */
     WKN_OWNER Owner;
-    PVOID Cookie;
+    PVOID Cookie, Binding;
     PMDL Mdl;
     WKN_PACKET *Packet;
     UCHAR Frame[WKN_FRAME_MAX];
@@ -198,7 +199,7 @@ typedef struct _WKN_ADAPTER {
     WKN_SENDQ Sends;
     WKN_SEND *InMiniport;                /* given and not completed */
     WKN_SEND *Abandoned;                 /* settled at a reset, kept until the halt */
-    WKN_WORK ResourcesItem;
+    WKN_WORK ResourcesItem, CancelSendItem;
     /* requests */
     WKN_REQUEST *RequestHead, *RequestTail;
     WKN_REQUEST *ReplayHead, *ReplayTail;
