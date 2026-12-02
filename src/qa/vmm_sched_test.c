@@ -6,7 +6,6 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #define _GNU_SOURCE
-#include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -267,7 +266,7 @@ static VOID dpcRoutine(PKDPC dpc, PVOID ctx, PVOID a1, PVOID a2)
 typedef VOID (NTAPI *FLUSH_DPCS)(VOID);
 static FLUSH_DPCS flushDpcs;
 static KDPC flushFirst, flushLast, flushCancelled, flushLater;
-static int flushDone, flushLateDone;
+static int flushDone, flushLateDone, flushLatePassRequests;
 
 static int same(const char *a, const char *b) { return !strcmp(a, b); }
 
@@ -281,6 +280,7 @@ static VOID NTAPI flushRoutine(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
         WkSchedPass();                 /* no nested dispatcher during the drain */
         flushDpcs();                   /* dispatch-level invocation is refused */
         CHECK(!flushDone && !flushLateDone && WkIrql == DISPATCH_LEVEL);
+        flushLatePassRequests = passRequests;
     } else if (dpc == &flushLast) {
         flushDone = 1;
     } else {
@@ -293,7 +293,8 @@ static ULONG flushGateway(PVOID unused)
 {
     (void)unused;
     flushDpcs();
-    assert(flushDone && "DRAIN COMPLETION");
+    CHECK(flushDone);
+    CHECK(passRequests == flushLatePassRequests + 1);
     CHECK(!flushLateDone && WkIrql == PASSIVE_LEVEL && !masked);
     return 0;
 }
@@ -315,7 +316,8 @@ static VOID flushCases(VOID)
     CHECK(!WkVxdXpDpcLookup(0x030a, FALSE, TRUE, name, same));
     CHECK(!WkVxdXpDpcLookup(0x0400, FALSE, TRUE, "KeSetTargetProcessorDpc", same));
     flushDpcs = (FLUSH_DPCS)WkVxdXpDpcLookup(0x0400, FALSE, TRUE, name, same);
-    assert(flushDpcs);
+    CHECK(flushDpcs != NULL);
+    if (!flushDpcs) return;
     flushDpcs();                       /* empty queue */
     WvKeInitializeDpc(&flushFirst, flushRoutine, NULL);
     WvKeInitializeDpc(&flushLast, flushRoutine, NULL);
@@ -331,6 +333,13 @@ static VOID flushCases(VOID)
     CHECK(flushLateDone && WkIrql == PASSIVE_LEVEL);
     WkSchedDestroyThread(vmmThread);
     CHECK(NT_SUCCESS(WkSchedCreateThread(flushThread, NULL, NULL)));
+    WkSchedPass();
+    CHECK(flushDone && WkIrql == PASSIVE_LEVEL);
+
+    /* A raised caller can pump the normal pass outside the drain. */
+    flushDone = 0;
+    WkIrql = DISPATCH_LEVEL;
+    CHECK(WvKeInsertQueueDpc(&flushLast, NULL, NULL));
     WkSchedPass();
     CHECK(flushDone && WkIrql == PASSIVE_LEVEL);
 }

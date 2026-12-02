@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <assert.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include "../kernel/wdxpversion.h"
@@ -13,13 +14,13 @@ int main(void)
     } reply;
     WK_XP_VERSION_FACTS facts = { 5, 0, 2195, 2, NULL, 0, 4, 1, 0x102, 3, 1 };
     WK_XP_VERSION *basic = &reply.Version.Basic;
-    unsigned short csd[132];
+    unsigned short csd[127];
     unsigned int i;
 
     for (i = 0; i < sizeof(csd) / sizeof(csd[0]); ++i)
         csd[i] = (unsigned short)(0x400 + i);
     facts.Csd = csd;
-    facts.CsdUnits = sizeof(csd) / sizeof(csd[0]);
+    facts.CsdUnits = UINT_MAX;
     memset(&reply, 0xa5, sizeof(reply));
     basic->Size = sizeof(*basic);
     assert(WkXpGetVersion(&facts, basic) == 0);
@@ -32,7 +33,8 @@ int main(void)
     csd[1] = 0;
     basic->Size = sizeof(reply.Version);
     assert(WkXpGetVersion(&facts, basic) == 0);
-    assert(basic->Size == 284 && basic->Csd[0] == csd[0] && !basic->Csd[1] && !basic->Csd[127]);
+    assert(basic->Size == 284 && basic->Csd[0] == csd[0] && !basic->Csd[1]);
+    assert(!basic->Csd[2] && !basic->Csd[127]);
     assert(reply.Version.ServicePackMajor == 4 && reply.Version.ServicePackMinor == 1);
     assert(reply.Version.SuiteMask == 0x102 && reply.Version.ProductType == 3);
     assert(!reply.Version.Reserved && reply.Guard == 0xa5a5a5a5U);

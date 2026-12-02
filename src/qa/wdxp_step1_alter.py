@@ -16,7 +16,7 @@ FLAGS = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2"]
 
 
 def check(directory, case, source, old, new, test, flags, diagnostic=None,
-          helpers=(), assertion="Assertion"):
+          helpers=(), failure=None):
     original = (SRC / "kernel" / source).read_text(encoding="ascii")
     if old is not None and original.count(old) != 1:
         raise SystemExit("wdxp_step1_alter: ambiguous alteration for " + case)
@@ -35,7 +35,10 @@ def check(directory, case, source, old, new, test, flags, diagnostic=None,
     run = subprocess.run([str(image)], cwd=directory, capture_output=True, text=True, timeout=35)
     if old is None:
         run.check_returncode()
-    elif run.returncode != -signal.SIGABRT or assertion not in run.stderr:
+    elif failure is not None:
+        if run.returncode != 1 or failure not in run.stdout:
+            raise SystemExit("wdxp_step1_alter: expected test failure for " + case)
+    elif run.returncode != -signal.SIGABRT or "Assertion" not in run.stderr:
         raise SystemExit("wdxp_step1_alter: expected assertion failure for " + case)
 
 
@@ -51,6 +54,12 @@ def selftest():
               "acquire(", queue[1], queue_flags, "incompatible-pointer-types")
         check(directory, "missing release", queue[0], 'if (same(name, "KeReleaseInStackQueuedSpinLock"))',
               'if (same(name, "KeReleaseInStackQueuedSpinLockAltered"))', queue[1], queue_flags, None)
+        check(directory, "DPC acquire calling convention", queue[0], "FASTCALL acquireAtDpc(",
+              "acquireAtDpc(", queue[1], queue_flags, "incompatible-pointer-types")
+        check(directory, "missing DPC release", queue[0],
+              'if (same(name, "KeReleaseInStackQueuedSpinLockFromDpcLevel"))',
+              'if (same(name, "KeReleaseInStackQueuedSpinLockFromDpcLevelAltered"))',
+              queue[1], queue_flags)
         check(directory, "version control", version[0], None, None, version[1], [], None)
         check(directory, "reported build", version[0], "version->Build = facts->Build;",
               "version->Build = facts->Build + 1;", version[1], [], None)
@@ -60,10 +69,13 @@ def selftest():
         helpers = ("host/hmathc.c",)
         check(directory, "drain control", drain[0], None, None, drain[1], drain_flags,
               helpers=helpers)
-        check(directory, "drain completion", drain[0], "    runDpcs();",
+        check(directory, "drain completion", drain[0], "    runDpcs(DISPATCH_LEVEL);",
               "    /* Artificial early return from the drain. */", drain[1], drain_flags,
-              helpers=helpers, assertion="DRAIN COMPLETION")
-    print("wdxp_step1_alter: calling convention, missing release, drain completion and reported build rejected")
+              helpers=helpers, failure=": flushDone\n")
+        check(directory, "normal pass IRQL", drain[0], "runDpcs(PASSIVE_LEVEL)",
+              "runDpcs(WkIrql)", drain[1], drain_flags, helpers=helpers,
+              failure=": flushDone && WkIrql == PASSIVE_LEVEL\n")
+    print("wdxp_step1_alter: both lock pairs, drain completion, normal pass IRQL and reported build checked")
 
 
 if __name__ == "__main__":

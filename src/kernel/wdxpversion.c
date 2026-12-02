@@ -12,6 +12,7 @@ WK_STATIC_ASSERT(offsetof(WK_XP_VERSION_EX, ProductType) == 282);
 
 int WkXpGetVersion(const WK_XP_VERSION_FACTS *facts, WK_XP_VERSION *version)
 {
+    const unsigned int capacity = sizeof(version->Csd) / sizeof(version->Csd[0]);
     unsigned int i, count;
     if (!version || (version->Size != sizeof(*version) &&
                      version->Size != sizeof(WK_XP_VERSION_EX)))
@@ -24,9 +25,11 @@ int WkXpGetVersion(const WK_XP_VERSION_FACTS *facts, WK_XP_VERSION *version)
     version->Build = facts->Build;
     version->Platform = facts->Platform;
     count = facts->Csd ? facts->CsdUnits : 0;
-    for (i = 0; i < 127 && i < count && facts->Csd[i]; ++i)
+    if (count >= capacity)
+        count = capacity - 1;
+    for (i = 0; i < count && facts->Csd[i]; ++i)
         version->Csd[i] = facts->Csd[i];
-    for (; i < 128; ++i)
+    for (; i < capacity; ++i)
         version->Csd[i] = 0;
 
     if (version->Size == sizeof(WK_XP_VERSION_EX)) {

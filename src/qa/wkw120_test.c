@@ -1318,6 +1318,7 @@ static void version2000(void)
     NTSTATUS (NTAPI *version)(WK_XP_VERSION *);
     WK_XP_VERSION_EX result;
     UNICODE_STRING name;
+    WK_TEST_SHARED_DATA savedSharedData = WkTestSharedUserData;
     RtlInitUnicodeString(&name, versionName);
 
     WkW120State = 0;
@@ -1363,6 +1364,7 @@ static void version2000(void)
         result.Basic.Size++;
         CHECK(version(&result.Basic) == STATUS_INVALID_PARAMETER);
     }
+    WkTestSharedUserData = savedSharedData;
     WkW120State = 0;
     WkW120SetOptions(0);
     WkW120SetSystemLookup(NULL);

@@ -287,10 +287,9 @@ BOOLEAN NTAPI WvKeRemoveQueueDpc(PRKDPC dpc)
 static VOID NTAPI keSetImportanceDpc(PRKDPC dpc, KDPC_IMPORTANCE importance) { dpc->Importance = (UCHAR)importance; }
 static VOID NTAPI keSetTargetProcessorDpc(PRKDPC dpc, CCHAR number) { (void)dpc; (void)number; }
 
-static BOOLEAN runDpcs(VOID)
+static BOOLEAN runDpcs(KIRQL resumeIrql)
 {
     BOOLEAN ran = FALSE;
-    KIRQL old = WkIrql;
     for (;;) {
         ULONG token = WkPlatDisable();
         PLIST_ENTRY entry = dpcQueue.Flink;
@@ -308,7 +307,7 @@ static BOOLEAN runDpcs(VOID)
         WkIrql = DISPATCH_LEVEL;
         WkPlatRestore(token);
         dpc->DeferredRoutine(dpc, dpc->DeferredContext, a1, a2);
-        WkIrql = old;
+        WkIrql = resumeIrql;
         ran = TRUE;
     }
 }
@@ -332,7 +331,7 @@ static VOID NTAPI keFlushQueuedDpcs(VOID)
     WkIrql = DISPATCH_LEVEL;
     WkPlatRestore(token);
 
-    runDpcs();
+    runDpcs(DISPATCH_LEVEL);
 
     token = WkPlatDisable();
     listRemove(&barrier);
@@ -1161,7 +1160,8 @@ static VOID passBody(VOID)
     while (work && slices < WK_PASS_SLICES) {
         PLIST_ENTRY entry;
         work = expireTimers();
-        work |= runDpcs();
+        /* The normal pass can be pumped by a caller above PASSIVE_LEVEL. */
+        work |= runDpcs(PASSIVE_LEVEL);
         entry = listRemoveHead(&readyQueue);
         if (entry) {
             WK_THREAD *thread = CONTAINER(entry, WK_THREAD, ReadyEntry);
