@@ -49,7 +49,8 @@
 #endif
 static BOOLEAN ntqMoreStrings(const WCHAR *item, ULONG at, ULONG bytes)
 {
-    return (at + 1) * sizeof(WCHAR) < bytes && (NTQ_EMPTY_FIRST || item[at]);
+    /* Only a first string may be empty (vector 65 is all the system was read on). */
+    return (at + 1) * sizeof(WCHAR) < bytes && (item[at] || (NTQ_EMPTY_FIRST && !at));
 }
 
 typedef struct {
@@ -123,6 +124,7 @@ static NTSTATUS ntqDeliver(PRTL_QUERY_REGISTRY_TABLE entry, PWSTR name, ULONG ty
     BOOLEAN multi, noexpand = (entry->Flags & RTL_QUERY_REGISTRY_NOEXPAND) != 0;
     NTSTATUS status = STATUS_SUCCESS;
     if (type == WK_REG_NONE) return STATUS_SUCCESS;
+    if (!data) bytes = 0;               /* a default with no data: nothing to copy, nothing after it */
     if (type == WK_REG_EXPAND_SZ && !noexpand && data) {
         if (environment) {
             ULONG n;
@@ -133,7 +135,7 @@ static NTSTATUS ntqDeliver(PRTL_QUERY_REGISTRY_TABLE entry, PWSTR name, ULONG ty
         type = WK_REG_SZ;
     }
     multi = type == WK_REG_MULTI_SZ;
-    if (multi && noexpand) bytes += sizeof(WCHAR); /* the room after the data is zero */
+    if (multi && noexpand && data) bytes += sizeof(WCHAR); /* the room after the data is zero */
     if (entry->Flags & RTL_QUERY_REGISTRY_DIRECT) {
         if (regIsString(type)) {
             PUNICODE_STRING target = entry->EntryContext;
@@ -164,12 +166,12 @@ static NTSTATUS ntqDeliver(PRTL_QUERY_REGISTRY_TABLE entry, PWSTR name, ULONG ty
                     else target->MaximumLength = (USHORT)room;
                 } else if (bytes > target->MaximumLength) status = STATUS_BUFFER_TOO_SMALL;
                 if (NT_SUCCESS(status)) {
-                    regCopy(target->Buffer, data, bytes);
+                    if (bytes) regCopy(target->Buffer, data, bytes);
                     target->Length = (USHORT)(bytes >= sizeof(WCHAR) ? bytes - sizeof(WCHAR) : 0);
                 }
             }
         } else if (bytes <= sizeof(ULONG)) {
-            regCopy(entry->EntryContext, data, bytes);
+            if (bytes) regCopy(entry->EntryContext, data, bytes);
         } else {
             LONG size = *(PLONG)entry->EntryContext;
             if (size < 0) {
