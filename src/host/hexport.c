@@ -13,6 +13,7 @@ extern const WH_EXPORT WhRegistryOverride[], WhFileFallback[], WhApproximateExpo
 extern const WH_EXPORT WhFsdOverride[], WhNt3IrpOverride[];
 PVOID WhApcRoutine(VOID);
 BOOLEAN WhRuntimeAvailable(VOID);
+PVOID WhXpVersionFallback(void);
 
 /* InterlockedIncrement and InterlockedDecrement of NT 3.1 to 3.51 return a
  * value of the right sign only, not the result (exact from NT 4.0); drivers
@@ -91,6 +92,8 @@ PVOID WhResolveImport(const char *module, const char *name)
         if (WhNtVersion < 0x0500 && (p = lookup(WhFsdOverride, name))) return p;
         if ((p = real("ntoskrnl.exe", name))) return p;
         if ((p = real("hal.dll", name))) return p;      /* moved between modules across releases */
+        if (!WhStrICmp(name, "RtlGetVersion"))
+            return approximate ? WhXpVersionFallback() : NULL;
         if ((p = lookup(WhSecurityFallback, name)) &&
             WhSystemRoutine("ObOpenObjectByPointer") && WhSystemRoutine("ZwQuerySecurityObject")) return p;
         if ((p = lookup(WhFileFallback, name))) return p;

@@ -300,6 +300,18 @@ done:
 }
 
 #ifndef WKW120_9X
+static PVOID Wk120SupplementRoutine(PUNICODE_STRING name)
+{
+    unsigned long i;
+    for (i = 0; i < Wk120OverrideCount; ++i)
+        if (equal(Wk120Overrides[i].Name, "MmGetSystemRoutineAddress", 0)) {
+            PVOID (__stdcall *lookup)(PUNICODE_STRING) =
+                (PVOID (__stdcall *)(PUNICODE_STRING))Wk120Overrides[i].Address;
+            return lookup(name);
+        }
+    return NULL;
+}
+
 /* The system's names. A name the system's lookup could fault on is not
  * asked (kernel/wkw120ask.h): it answers NULL, and the next resolver or the
  * refusal follows. */
@@ -307,12 +319,14 @@ static PVOID kernelAddress(PVOID context, const char *module, const char *name, 
 {
     WCHAR wide[128]; UNICODE_STRING u; unsigned i;
     PVOID address;
-    (void)context; (void)ordinal;
+    (void)ordinal;
     if (!name || (!equal(module, "ntoskrnl.exe", 1) && !equal(module, "hal.dll", 1))) return NULL;
     for (i = 0; name[i]; ++i) { if (i == 127) return NULL; wide[i] = (WCHAR)(unsigned char)name[i]; }
     if (!WkW120MayAsk(name, i, 1)) return NULL;
     wide[i] = 0; u.Buffer = wide; u.Length = (USHORT)(i * sizeof(WCHAR)); u.MaximumLength = u.Length + sizeof(WCHAR);
     address = MmGetSystemRoutineAddress(&u);
+    if (!address && context && equal(module, "ntoskrnl.exe", 1) && equal(name, "RtlGetVersion", 0))
+        address = Wk120SupplementRoutine(&u);
 #ifdef WK_AVS_QEMU_UHCI
     if (address && equal(module, "ntoskrnl.exe", 1) && equal(name, "IofCallDriver", 0)) {
         PVOID shim = ((PVOID (__stdcall *)(const char *))WkW120AvsAddress)("WkAvsUhciCall");
@@ -335,6 +349,8 @@ unsigned Wk120Resolvers(WKPB_RESOLVER *resolvers, ULONG opted)
     zero(resolvers, 5 * sizeof(*resolvers));
     resolvers[count].Module = "ntoskrnl.exe"; resolvers[count].Table = Wk120Overrides;
     resolvers[count++].Count = Wk120OverrideCount;
+    /* A non-NULL context enables the scoped version fallback. */
+    resolvers[count].Context = opted ? resolvers : NULL;
     resolvers[count++].Callback = kernelAddress;
     resolvers[count].Module = "ntoskrnl.exe"; resolvers[count].Table = Wk120Supplement;
     resolvers[count++].Count = Wk120SupplementCount;
@@ -360,18 +376,13 @@ unsigned Wk120Resolvers(WKPB_RESOLVER *resolvers, ULONG opted)
  * that the static bind and a lookup at run time agree. */
 static ULONG Wk120OptionInForce(VOID)
 {
-    PVOID (__stdcall *lookup)(PUNICODE_STRING) = 0;
     WCHAR wide[128]; UNICODE_STRING u; unsigned long i;
     const char *name;
     if (!Wk120OptionCount) return 0;
-    for (i = 0; i < Wk120OverrideCount; ++i)
-        if (equal(Wk120Overrides[i].Name, "MmGetSystemRoutineAddress", 0))
-            lookup = (PVOID (__stdcall *)(PUNICODE_STRING))Wk120Overrides[i].Address;
-    if (!lookup) return 0;
     name = Wk120Option[0].Name;
     for (i = 0; name[i]; ++i) { if (i == 127) return 0; wide[i] = (WCHAR)(unsigned char)name[i]; }
     wide[i] = 0; u.Buffer = wide; u.Length = (USHORT)(i * sizeof(WCHAR)); u.MaximumLength = u.Length + sizeof(WCHAR);
-    return lookup(&u) ? 1 : 0;
+    return Wk120SupplementRoutine(&u) ? 1 : 0;
 }
 
 #endif /* WKW120_9X */

@@ -64,6 +64,8 @@
 /* Two values of DEVICE_REGISTRY_PROPERTY after the 2000 DDK's last. */
 #define DevicePropertyInstallState ((DEVICE_REGISTRY_PROPERTY)0x12)
 #define DevicePropertyRemovalPolicy ((DEVICE_REGISTRY_PROPERTY)0x13)
+#endif
+#if defined(_MSC_VER) || defined(WK_XP_QUEUE_HOST_TEST)
 /* The in-stack queued spin lock's handle (Windows XP's). */
 typedef struct _KSPIN_LOCK_QUEUE {
     struct _KSPIN_LOCK_QUEUE * volatile Next;
@@ -73,6 +75,8 @@ typedef struct _KLOCK_QUEUE_HANDLE {
     KSPIN_LOCK_QUEUE LockQueue;
     KIRQL OldIrql;
 } KLOCK_QUEUE_HANDLE, *PKLOCK_QUEUE_HANDLE;
+#endif
+#if defined(_MSC_VER)
 /* An S-list's entry, as WDK 7.1 names it on x86. */
 #define SLIST_ENTRY SINGLE_LIST_ENTRY
 #define _SLIST_ENTRY _SINGLE_LIST_ENTRY
