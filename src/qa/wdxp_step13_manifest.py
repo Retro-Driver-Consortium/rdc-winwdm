@@ -112,20 +112,26 @@ def matrix(demanded, read=rows, nt_exports=None):
     for step in STEPS:
         receipt = f"xp-step{step}-capabilities.csv"
         checked = set()
+        receipt_states = expected[step]
+        if step == 10:
+            receipt_states = receipt_states | {step10.VMM_CPU_ALIAS: step10.vmm_cpu_alias(receipt_states)}
         resolved.update(expected[step])
         for row in read(receipt):
             assert list(row) == ["module", "name", *PROFILES], receipt
             pair = row["module"], row["name"]
+            states = tuple(row[p] for p in PROFILES)
+            assert states == receipt_states.get(pair), (receipt, pair, states)
+            assert pair not in checked, (receipt, pair, "duplicate")
+            checked.add(pair)
+            if step == 10 and pair == step10.VMM_CPU_ALIAS:
+                continue
             assert pair in demanded or pair in floor, (receipt, pair)
             assert pair not in seen, (receipt, pair, "duplicate")
             seen.add(pair)
-            states = tuple(row[p] for p in PROFILES)
-            assert states == expected[step].get(pair), (receipt, pair, states)
             assert all(state in STATES for state in states), (receipt, pair, states)
-            checked.add(pair)
             landed[pair] = states
             origin[pair] = receipt
-        assert checked == expected[step].keys(), (receipt, expected[step].keys() - checked)
+        assert checked == receipt_states.keys(), (receipt, receipt_states.keys() - checked)
     assert not demanded & floor.keys() and demanded <= seen, demanded - seen
 
     # Step 3 projected a policy change. Its candidate columns do not

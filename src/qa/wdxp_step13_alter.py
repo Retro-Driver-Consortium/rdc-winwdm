@@ -43,6 +43,7 @@ def selftest():
     assert evaluate(complete, (floor, {})) == (True, False)
 
     pairs = {(LIB_MODULE[r["library"]], r["name"]) for r in results(SURFACE)[2]}
+    matrix(pairs)
     for alteration in ("drop", "module", "profile", "state", "invented-exact"):
         def read(path):
             records = rows(path)

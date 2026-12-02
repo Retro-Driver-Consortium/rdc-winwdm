@@ -259,7 +259,7 @@ PVOID WkLoaderLookup(const char *module, const char *name)
         return hook ? hook->Lookup(name) : NULL;
     }
     if (WkXpDataSize(name, same))
-        return same(module, "ntoskrnl.exe") && same(name, "KeNumberProcessors") ?
+        return same(name, "KeNumberProcessors") ?
             (PVOID)&WkVxdNumberProcessors : NULL;
     {
         ULONG vmmVersion = WkPlat31VmmVersion();

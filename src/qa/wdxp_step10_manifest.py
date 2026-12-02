@@ -26,10 +26,12 @@ MODE = "IoSetThreadHardErrorMode"
 VERIFY = {SET_VERIFY, INFO, MODE, "IoGetDeviceToVerify", "IoRaiseHardError"}
 TABLE = "HalDispatchTable"
 CPU = "KeNumberProcessors"
+VMM_CPU_ALIAS = "hal.dll", CPU
+KD = "KdDebuggerEnabled"
 HIGH = "MmHighestUserAddress"
 PROBE = "MmUserProbeAddress"
 RANGE = "MmSystemRangeStart"
-CELLS = {TABLE, CPU, HIGH, PROBE, RANGE, "KdDebuggerEnabled", "NlsMbOemCodePageTag"}
+CELLS = {TABLE, CPU, HIGH, PROBE, RANGE, KD, "NlsMbOemCodePageTag"}
 PAIRS = tuple((KERNEL, name) for name in sorted(SECURITY | VERIFY | CELLS))
 PROBES = {
     "wwxpadr": {HIGH, PROBE},
@@ -93,7 +95,7 @@ def check_paths():
     nt = source("host/hexport.c")
     assert nt.index("WhSystemData(name, bytes)") < nt.index('real("ntoskrnl.exe", name)')
     tables = source_tables([ROOT / "src/host/hkernel.c"], wdm.HOST_KINDS)
-    assert tables["WhXpDataFallback"] == {HIGH, PROBE}
+    assert tables["WhXpDataFallback"] == {HIGH, PROBE, KD}
     entry, = [row for row in wkw120list.names() if row["name"] == VALID]
     assert (entry["module"], entry["library"], entry["flags"]) == (KERNEL, "WKW120.SYS", wkw120list.W120_XP_EXTRA)
     registered = {row["name"] for row in wkw120list.names()}
@@ -135,6 +137,8 @@ def capability(original, nt_exports):
         nt = list(base[2:6])
         if name == VALID:
             nt[0] = "exact"
+        if name == KD:
+            nt = [state if state == "system" else "legacy-partial" for state in nt]
         if name == TABLE:
             nt[2:] = ["legacy-partial"] * 2
         later = tuple(native[p][pair] for p in PROFILES[6:])
@@ -145,6 +149,13 @@ def capability(original, nt_exports):
         adopted = ("legacy-partial",) * 4 if name == TABLE else later[3:]
         result[pair] = (vmm,) * 2 + tuple(nt) + (supplement,) * 3 + adopted
     return result
+
+
+def vmm_cpu_alias(canonical):
+    # This module spelling has no demand in the audited XP pairs.
+    after = canonical[KERNEL, CPU][:2]
+    assert all(map(default, after)), VMM_CPU_ALIAS
+    return after + ("",) * (len(PROFILES) - 2)
 
 
 def compare(imports, original, previous, current, detail=False):
@@ -188,7 +199,8 @@ def selftest(write=False, imports=None, nt_exports=None):
     detail, images = compare(audited_imports(audit), original, previous, current, detail=True)
     assert len(detail) == 146 * len(PROFILES)
     verify(DATA / "xp-step10-capabilities.csv", output(
-        ("module", "name", *PROFILES), ((*pair, *after[pair]) for pair in PAIRS),
+        ("module", "name", *PROFILES),
+        [(*pair, *after[pair]) for pair in PAIRS] + [(*VMM_CPU_ALIAS, *vmm_cpu_alias(after))],
     ), write)
     verify(DATA / "xp-step10-comparison.csv", output((
         "profile", "image", "module", "name", "original provider", "previous provider",

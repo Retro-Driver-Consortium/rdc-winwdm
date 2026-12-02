@@ -23,11 +23,13 @@ the three NTKERN profiles and the four adopted Windows 2000 profiles.
 Windows 95 gives FALSE for MmIsThisAnNtAsSystem. The default process
 pointer, process ID, thread pointer and thread ID remain the hosted
 forms. The process object is shared and the PID is fixed at 4. The
-thread pointer and thread ID track the current WINWDM scheduler object
-during hosted execution and use the shared system-thread identity
-outside it. These are baseline-retained partial rows. Native process
-lifetime, creator IDs and stable identities for foreign VMM contexts
-require a verified source. PsGetVersion and RtlVerifyVersionInfo are held
+thread pointer is the current WINWDM scheduler object. Each scheduler
+thread has a separate, stable ID. PsGetCurrentThreadId returns the same
+value that PsCreateSystemThread reports in CLIENT_ID.UniqueThread, and
+UniqueProcess matches the fixed PID. Execution outside scheduler threads
+uses a shared system-thread object and ID. These are baseline-retained
+partial rows. Native process lifetime, creator PIDs and per-thread
+identities for foreign VMM contexts require a verified source. PsGetVersion and RtlVerifyVersionInfo are held
 pending a source of actual version, build and maintenance facts.
 
 The NT host uses the running system's IoGetCurrentProcess export for
@@ -97,12 +99,14 @@ separate readings.
 
 ## Host tests
 
-The WSL make check run passed, including 306 scheduler checks and
-122 I/O manager checks. The linked PortCls media cases skipped
+The initial WSL make check run passed, including 122 I/O manager
+checks. The scheduler fixture now passes 315 checks. The linked PortCls media cases skipped
 without the optional media.
 
-The VMM tests exercise the shared process pointer and the switch to
-a distinct hosted thread identity with the same fixed process ID. The
+The VMM tests exercise the shared process pointer, compare hosted
+thread and process IDs with the returned CLIENT_ID, and check the
+thread object separately through the handle table. Successive
+threads receive distinct IDs, and the outside ID stays stable. The
 WKW120 fixture changes the attached object and observes the creator ID
 and thread staying stable through attach and detach. It also checks
 refusal of a missing alias and of the held 98-family lookups without a
@@ -132,6 +136,11 @@ Check the x86 stack cleanup and EDX:EAX condition mask across the call.
 | WWXPCOND | All 13 profiles, both modes | WWXPCOND: failures=0 |
 | WWXPVER | NT 4.0 and all four adopted 2000 profiles, option on | WWXPVER: failures=0 |
 | WWXPVER | All profiles with option off, and 95, NT 3.x, 98 and Me with option on | Refused load and no entry marker. PsGetVersion is also held on 95, 98 and Me. |
+
+On 95 retail and OSR2, also read a scheduler-created system thread
+in both modes. Compare its PsGetCurrentThreadId and
+PsGetCurrentProcessId with the creator's CLIENT_ID and check that
+its PsGetCurrentThread pointer differs from its ID.
 
 Read actual attach/detach in NT 4.0 and adopted 2000 separately
 from the WWXPID entry probe. Use a distinct, referenced process

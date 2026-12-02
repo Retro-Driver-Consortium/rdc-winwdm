@@ -15,3 +15,4 @@ ntoskrnl.exe,SeAccessCheck,held,held,system,system,system,system,held,held,held,
 ntoskrnl.exe,SeAssignSecurity,held,held,system,system,system,system,system,system,system,system,system,system,system
 ntoskrnl.exe,SeDeassignSecurity,held,held,system,system,system,system,system,system,system,system,system,system,system
 ntoskrnl.exe,SeValidSecurityDescriptor,exact,exact,exact,system,system,system,exact,exact,exact,system,system,system,system
+hal.dll,KeNumberProcessors,exact,exact,,,,,,,,,,,

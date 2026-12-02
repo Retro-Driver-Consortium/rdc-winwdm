@@ -776,7 +776,10 @@ extern char whAllmul[], whAlldiv[], whAulldiv[], whAllrem[], whAullrem[], whAlls
 
 #define E(name, fn) { name, (PVOID)(fn) }
 
+static BOOLEAN hostDebuggerEnabled = FALSE;
+
 const WH_EXPORT WhXpDataFallback[] = {
+    E("KdDebuggerEnabled", &hostDebuggerEnabled),
     E("MmHighestUserAddress", &hostHighestUserAddress),
     E("MmUserProbeAddress", &hostUserProbeAddress),
     { NULL, NULL }

@@ -4,10 +4,12 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 This checkpoint covers design record 0063 step 10. Its 16 pairs
 account for 146 XP image imports and occur in no earlier step's
-capability matrix. Use the [capability matrix](wdm-120-surface/xp-step10-capabilities.csv)
-for the state of each name, including each held name. Native in
-the table below identifies the system entry whose presence the
-inventory verifies. Native XP behavior still needs the guest
+capability matrix. The [capability matrix](wdm-120-surface/xp-step10-capabilities.csv)
+also records the Windows 95 compatibility spelling
+`hal.dll!KeNumberProcessors`. The XP inventory has no imports of that
+spelling, so the image comparisons and counts cover the 16 audited
+pairs. Native in the table below identifies a system entry whose
+presence the inventory verifies. Native XP behavior still needs the guest
 readings listed below. [Design record 0063](../design/0063-wdm-120-xp-standard.md).
 
 | Profile, each | Exact project providers | Native | Baseline-retained partial | Held |
@@ -46,7 +48,8 @@ stay default with WdmApproximate off and on.
   route with thread suppression. NT retains native calls where the
   local kernel exports them. The remaining NT gaps and 98-family
   hard-error and verify calls are held. [Microsoft verify setter](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/nf-ntddk-iosetharderrororverifydevice), [Microsoft thread hard-error mode](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntddk/nf-ntddk-iosetthreadharderrormode).
-- VMM binds the address of its resident CCHAR processor-count cell.
+- VMM binds the address of its resident CCHAR processor-count cell
+  for both ntoskrnl.exe and hal.dll in both option modes.
   Missing known VMM data imports stop the image before the diagnostic
   RUN path can call DriverEntry. The NT binder checks alignment,
   section bounds and readable, non-executable, non-discardable
@@ -54,7 +57,10 @@ stay default with WdmApproximate off and on.
   address limits use different cells. The last user address is
   0x7ffeffff and the integer probe boundary is 0x7fff0000. NT uses
   native debugger, processor and OEM cells where the verified
-  profiles export them. The 98-family MmHighestUserAddress DATA
+  profiles export them. If the NT debugger byte is unavailable, the
+  binder uses its resident FALSE byte as a baseline-retained partial
+  binding. The verified profiles export the native debugger byte
+  and retain their system classification. The 98-family MmHighestUserAddress DATA
   alias retains its 0x7fffffff value as a partial binding. Other
   95 and 98-family address cells stay held pending an enforced
   address domain and native probe evidence. The 98-family count,
@@ -115,8 +121,11 @@ references. The informational provider fixture checks delivery failure
 and the debug text both with a string and with NULL. The NT linker
 fixture checks the IAT slot addresses, distinct typed storage, the
 exact probe boundary and named refusal with no data-slot write.
-The adoption fixture checks the native cell addresses and visible
-changes to live byte cells. The four alterations catch an accepted
+The resolver fixture checks native debugger precedence, the resident
+FALSE byte on a native lookup miss, and both VMM processor-count
+spellings. It also checks that the other six known data names are
+held by the VMM for both modules. The adoption fixture checks the
+native cell addresses and visible changes to live byte cells. The four alterations catch an accepted
 malformed deny ACE, a leaked verify device reference, an IAT slot
 shifted by four bytes and the restored 0x7ffeffff probe boundary.
 
@@ -151,6 +160,14 @@ with the named unresolved diagnostic.
 | NT 4.0 hosted | WWXPSEC, WWXPCPU, WWXPADR, WWXPVDV, WWXPHRD | WWXPSYS on MmSystemRangeStart |
 | 98 FE, 98 SE and Me with supplement | WWXPSEC | WWXPCPU on KeNumberProcessors, WWXPADR on MmUserProbeAddress, WWXPVDV on IoGetDeviceToVerify, WWXPHRD on IoSetThreadHardErrorMode |
 | 2000 RTM, SP1, SP3 and SP4, adopted | WWXPSEC, WWXPCPU, WWXPADR, WWXPVDV, WWXPHRD, WWXPSYS | Use single-import negative controls with the corresponding provider removed in an altered test image |
+
+On 95 retail and OSR2, also run a WWXPCPU variant whose typed
+KeNumberProcessors import names hal.dll. Require the same single
+WWXPCPU success marker in both option modes. On hosted NT, use a
+single-import debugger-byte probe and read its IAT when the native
+lookup succeeds and when a controlled fixture makes it miss.
+Require the native cell address in the first case and a stable
+FALSE byte in the second.
 
 Run address probes with the standard x86 split. Read the 98-family
 highest address separately and confirm static registration and lookup
