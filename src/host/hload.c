@@ -7,6 +7,17 @@
 #endif
 #include "../kernel/wdxpdata.h"
 
+/* PE section flags (older DDK headers omit them). */
+#ifndef IMAGE_SCN_MEM_DISCARDABLE
+#define IMAGE_SCN_MEM_DISCARDABLE 0x02000000UL
+#endif
+#ifndef IMAGE_SCN_MEM_EXECUTE
+#define IMAGE_SCN_MEM_EXECUTE 0x20000000UL
+#endif
+#ifndef IMAGE_SCN_MEM_READ
+#define IMAGE_SCN_MEM_READ 0x40000000UL
+#endif
+
 static int sameDataImport(const char *a, const char *b)
 {
     return !WhStrICmp(a, b);
