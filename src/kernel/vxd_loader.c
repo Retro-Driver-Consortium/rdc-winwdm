@@ -246,7 +246,7 @@ PVOID WkLoaderLookup(const char *module, const char *name)
         return hook ? hook->Lookup(name) : NULL;
     }
     {
-        PVOID a = WkVxdXpLockLookup(WkPlat31VmmVersion(), same(module, "hal.dll"), name, same);
+        PVOID a = WkVxdXpLockLookup(WkPlat31VmmVersion(), (BOOLEAN)same(module, "hal.dll"), name, same);
         if (a) return a;
         a = WkLoaderLookupTables(stage2Exports, WkPlat31WdmOptedIn(), name);
         if (a) return a;
