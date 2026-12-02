@@ -283,21 +283,21 @@ void WK_CDECL WkN51ProbeObserve(unsigned frame)
     const char *phase;
     if (!observing) return;
     flags = WkN51ProbeMask();
-    stack = liveRead(0, frame, 4 + sizeof(args));
-    if (!stack) {
-        hookReading.Incomplete = 1;
-        probeLog("hook frame=%x status=unreadable", frame);
-        WkN51ProbeRestore(flags);
-        return;
-    }
-    caller = dword(stack);
-    for (i = 0; i < WKN_EXP_ARGUMENTS; ++i) args[i] = dword(stack + 4 + 4 * i);
     state = WkN51ProbeInitState();
     /* VMM.H SYSSTATE_* thresholds delimit the three boot broadcasts. */
     if (state < 0x10000000u) phase = "Sys_Critical_Init";
     else if (state < 0x20000000u) phase = "Device_Init";
     else if (state < 0x40000000u) phase = "Init_Complete";
     else phase = "after-Init_Complete";
+    stack = liveRead(0, frame, 4 + sizeof(args));
+    if (!stack) {
+        hookReading.Incomplete = 1;
+        probeLog("hook phase=%s state=%x frame=%x status=unreadable", phase, state, frame);
+        WkN51ProbeRestore(flags);
+        return;
+    }
+    caller = dword(stack);
+    for (i = 0; i < WKN_EXP_ARGUMENTS; ++i) args[i] = dword(stack + 4 + 4 * i);
     status = WkNdisInspectArgs(args, liveRead, 0, entries, sizeof(entries) / sizeof(entries[0]), &report);
     probeLog("hook phase=%s state=%x caller=%x status=%s module=\"%s\" handle=%x functions=%x names=%x base=%x",
         phase, state, caller, statusName(status), report.Module ? report.Module : "?",

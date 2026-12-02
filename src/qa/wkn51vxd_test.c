@@ -527,10 +527,12 @@ static void probeTest(void)
 
     probeSetup();
     WkN51ProbeControl(0);
+    probeState = 0x10000000;
     probeFrame = 0x7ffc;
     CHECK(registerNativeTable(PROBE_BASE + 0x2004, probeArgs) == 4);
     CHECK(probeCalls == 1 && !probeMasked);
-    CHECK(strstr(logText, "WKN51-PROBE hook frame=c1007ffc status=unreadable\r\n"));
+    CHECK(strstr(logText, "WKN51-PROBE hook phase=Device_Init state=10000000 "
+        "frame=c1007ffc status=unreadable\r\n"));
     CHECK(!strstr(logText, "caller=c1002004"));
     WkW120VxdDeviceInit();
     WkN51ProbeControl(2);

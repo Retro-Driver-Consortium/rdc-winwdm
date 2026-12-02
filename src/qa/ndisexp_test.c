@@ -350,8 +350,16 @@ static void badMappings(void)
 {
     FIXTURE f;
     REGISTRATION calls[3];
+    WKN_EXP_ENTRY entries[ENTRIES];
+    WKN_EXP_CALL_REPORT report;
 
     goodImage(&f, calls);
+    report.Ndis = 1;
+    report.Table.Count = 1;
+    check(WkNdisInspectCall(NULL, calls[0].Site, readImage, &f, entries, ENTRIES,
+        &report) == WKN_EXP_OBJECTS, "absent call object is refused");
+    check(!report.Ndis && !report.Table.Count && !f.InvalidReads,
+        "absent call object leaves an empty report and reads no bytes");
     f.Objects[3].Length = 129;
     expectRefused(&f, WKN_EXP_OBJECTS, ENTRIES, "object wraps past the address space");
     goodImage(&f, calls);

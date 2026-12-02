@@ -158,10 +158,12 @@ _WkN51ProbeUnhook:
     ret
 
 align 4
+; VMM.INC BeginProc HOOK_PROC places the eight-byte header before
+; the entry passed in ESI. VMM fills the slot named by its second jump.
+    jmp short probe_hook
+probe_chain:
+    jmp dword [probe_previous]
 probe_hook:
-    jmp short .observe
-    jmp dword [probe_previous]    ; VMM locates and fills the chain slot
-.observe:
     pushfd
     pushad
     cld
@@ -171,7 +173,7 @@ probe_hook:
     add esp, 4
     popad
     popfd
-    jmp dword [probe_previous]    ; original stack, flags and registers
+    jmp probe_chain               ; original stack, flags and registers
 
 _WkN51ProbeMask:
     pushfd

@@ -174,6 +174,9 @@ ROUTE_ALTERED = (
 
 
 EXPORT_PROBE_ALTERED = (
+    ("accept an absent call object",
+     "    if (!object || !object->Code",
+     "    if (!object) return WKN_EXP_OK;\n    if (!object->Code"),
     ("omit the signature hit", "++image->Result->ScanHits;", "(void)image->Result->ScanHits;"),
     ("count an unreadable call as accepted",
      "if (!call.HasPushes || call.Ambiguous) return WKN_EXP_PUSHES;",
@@ -220,6 +223,9 @@ LOOKUP_PROBE_ALTERED = (
     ("validate only the return address", "liveRead(0, frame, 4 + sizeof(args))", "liveRead(0, frame, 4)"),
     ("lose the hook failure report", '"hook install=%s"', '"hook install status=%s"'),
     ("label all calls Device_Init", 'phase = "Sys_Critical_Init";', 'phase = "Device_Init";'),
+    ("lose the phase of an unreadable hook frame",
+     'probeLog("hook phase=%s state=%x frame=%x status=unreadable", phase, state, frame);',
+     'probeLog("hook frame=%x status=unreadable", frame);'),
     ("omit the hook's table hash", '    recordTable("hook", caller, status, &report, &hookReading);',
      '    (void)hookReading;'),
     ("keep observing after unhook fails", "            observing = 0;", "            observing = 1;"),
@@ -232,6 +238,44 @@ LOOKUP_PROBE_ALTERED = (
     ("invert hash agreement", 'if (j == hookReading.Count) return "disagree";',
      'if (j == hookReading.Count) return "agree";'),
 )
+
+HOOK_ALTERED = (
+    ("pass the preamble as the hook entry", "mov esi, probe_hook", "mov esi, probe_hook - 8"),
+    ("pass the preamble to unhook", "mov esi, probe_hook\n    int 20h\n    dd 0001011Ch",
+     "mov esi, probe_hook - 8\n    int 20h\n    dd 0001011Ch"),
+    ("leave the observer flags on the stack", "    popfd\n    jmp probe_chain",
+     "    nop\n    jmp probe_chain"),
+)
+
+
+def check_hook_entry(root):
+    original = (SRC / "kernel/wkw120vxd.asm").read_text(encoding="ascii")
+    source, obj = root / "hook.asm", root / "hook.obj"
+    assembler = shlex.split(os.environ.get("NASM", "nasm"))
+    # In the COFF image the entry immediates are offsets in .text.
+    for label, old, new in (("unaltered", "", ""),) + HOOK_ALTERED:
+        if old and old not in original:
+            raise RuntimeError(f"{label}: original missing")
+        source.write_text(original.replace(old, new, 1) if old else original, encoding="ascii")
+        subprocess.run(assembler + ["-f", "win32", "-DWK_N51_VXD", "-o", str(obj), str(source)], check=True)
+        data = obj.read_bytes()
+        if data[20:28] != b".text\0\0\0":
+            raise RuntimeError("expected .text as the first COFF section")
+        size, offset = struct.unpack_from("<II", data, 36)
+        code = data[offset:offset + size]
+        entries = re.findall(rb"\xb8\x0c\x00\x27\x00\xbe(.{4})\xcd\x20(?:\x90\x00|\x1c\x01)\x01\x00",
+                             code, re.DOTALL)
+        matches = False
+        if len(entries) == 2 and entries[0] == entries[1]:
+            entry, = struct.unpack("<I", entries[0])
+            # The preamble skips its indirect jump. The tail returns to that
+            # same jump with the original frame, registers and flags restored.
+            matches = (code[entry - 8:entry - 4] == bytes.fromhex("eb 06 ff 25") and
+                       code[entry:entry + 9] == bytes.fromhex("9c 60 fc 8d 4c 24 24 51 e8") and
+                       code[entry + 13:entry + 20] == bytes.fromhex("83 c4 04 61 9d eb e6"))
+        if matches == bool(old):
+            raise RuntimeError(f"{label}: unexpected hook ABI match {matches}")
+    print(f"WKN51 hook entry and tail chain: {len(HOOK_ALTERED)} altered copies caught")
 
 
 STUB_ALTERED = (
@@ -508,6 +552,7 @@ def main():
     compiler = shlex.split(os.environ.get("CC", "cc")) + ["-std=c11", "-Wall", "-Wextra", "-Werror"]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
+        check_hook_entry(root)
         subprocess.run([sys.executable, "-B", str(SRC / "installer/wkn51list.py"), str(root)], check=True)
         check_definition(root / "wkn51l.def")
         check_fixture_imports(root, library)

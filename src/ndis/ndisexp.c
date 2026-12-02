@@ -384,7 +384,7 @@ WKN_EXP_STATUS WkNdisInspectCall(const WKN_EXP_OBJECT *object, unsigned site,
     unsigned length;
 
     startInspection(&image, object, read, context, entries, capacity, report);
-    if (!object->Code || !validObjects(object, 1) || site < object->Start ||
+    if (!object || !object->Code || !validObjects(object, 1) || site < object->Start ||
         site - object->Start >= object->Length) return WKN_EXP_OBJECTS;
     length = site - object->Start;
     if (!length) return WKN_EXP_PUSHES;

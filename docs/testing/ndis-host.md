@@ -1053,11 +1053,20 @@ registration still uses the same detectors and tables.
 
 At `Sys_Critical_Init` the probe attempts to hook
 `_PELDR_AddExportTable`. The hook logs calls and chains with the
-original stack, registers and flags. It takes the phase from
+original stack, registers and flags. The service takes nine stack
+arguments and the caller cleans them up (`VXDLDR.H`). The hook
+passes its entry after the `BeginProc HOOK_PROC` header to VMM.
+VMM fills the previous-handler slot referenced by the header.
+It takes the phase from
 `VMM_GetSystemInitState` using the `SYSSTATE_*` ranges. At WKN51's
 `Device_Init` it stops observing and tries to remove the hook. If
-removal fails, the hook continues to chain. A registration that
-preceded hook installation is outside the observation window.
+removal fails, the hook continues to chain. NDIS.VXD's order
+`54002000h` precedes WKN51's `54002001h` on the Second Edition and
+Me images read in section 12. A registration in NDIS.VXD's
+`Device_Init` is within the window if the hook installed. One in
+NDIS.VXD's earlier `Sys_Critical_Init` is outside it. The previous
+guest reading found the table already available at WKN51's
+`Device_Init`. The phase of the registration is still owed.
 
 At the same `Device_Init` the probe walks up to 256 DDBs, from device
 0028h, and logs a run of present pages around each NDIS anchor (up
@@ -1097,7 +1106,7 @@ include `bounds`, `pointer`, `unreadable`, `table`, `ordinal`,
 
 ```text
 WKN51-PROBE hook install=<ok|failed>
-WKN51-PROBE hook frame=<ptr> status=unreadable
+WKN51-PROBE hook phase=<phase> state=<state> frame=<ptr> status=unreadable
 WKN51-PROBE hook phase=<phase> state=<state> caller=<return> status=<status> module="<name>" handle=<ptr> functions=<n> names=<n> base=<n>
 WKN51-PROBE hook caller=<return> module-address=<ptr> name-array=<ptr> ordinal-array=<ptr> address-array=<ptr> list=<ptr>
 WKN51-PROBE hook remove=<ok|pass-through>
