@@ -256,7 +256,8 @@ static NTSTATUS ntqRead(HANDLE key, PCWSTR name, ULONG index, NTQ_VALUE *value)
     value->Name[info->NameLength / sizeof(WCHAR)] = 0;
     value->Type = info->Type;
     value->Bytes = info->DataLength;
-    value->Data = info->DataLength ? block + info->DataOffset : block; /* an empty value's offset may lie past the reply */
+    /* An empty value's offset may lie past the reply; use the zero-filled tail. */
+    value->Data = block + (info->DataLength ? info->DataOffset : needed);
     return STATUS_SUCCESS;
 }
 

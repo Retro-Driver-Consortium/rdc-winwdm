@@ -125,6 +125,7 @@ static NTSTATUS fill(VAL *v, KEY_VALUE_FULL_INFORMATION *info, ULONG length, PUL
     need = v->bytes ? offset + v->bytes : 20 + nameBytes; /* as the system's reply is sized for an empty value */
     *result = need;
     if (length < need) return grew && (growReads & 1) ? STATUS_BUFFER_OVERFLOW : STATUS_BUFFER_TOO_SMALL;
+    info->TitleIndex = 0xa5a5a5a5UL;
     info->Type = v->type;
     info->DataOffset = offset;
     info->DataLength = v->bytes;
@@ -374,6 +375,25 @@ static void growingValue(void)
     growReads = 0;
 }
 
+static void emptyMultiValue(void)
+{
+    HANDLE key = NULL;
+    ULONG disposition;
+    WCHAR data = 0xffff;
+    UNICODE_STRING target = { 0, sizeof(data), &data };
+    RTL_QUERY_REGISTRY_TABLE table[2] = { 0 };
+
+    CHECK(opCreate(u"EmptyMulti", &key, &disposition) == STATUS_SUCCESS);
+    CHECK(opSet(key, u"Empty", WK_REG_MULTI_SZ, &data, 0) == STATUS_SUCCESS);
+    table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_NOEXPAND;
+    table[0].Name = u"Empty";
+    table[0].EntryContext = &target;
+    CHECK(ntRtlQueryRegistryValues(RTL_REGISTRY_HANDLE, (PCWSTR)key, table, NULL, NULL) == STATUS_SUCCESS);
+    CHECK(data == 0);
+    CHECK(opDelete(key) == STATUS_SUCCESS);
+    CHECK(outstanding == 0);
+}
+
 static void longEnvironmentEntry(void)
 {
     static WCHAR environment[0x8010];
@@ -405,6 +425,7 @@ static void longEnvironmentEntry(void)
 int main(int argc, char **argv)
 {
     growingValue();
+    emptyMultiValue();
     longEnvironmentEntry();
     if (argc == 2 && strcmp(argv[1], "--skip-fixtures") == 0) {
         puts("SKIP ntreg fixtures (--skip-fixtures)");
