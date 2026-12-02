@@ -916,35 +916,44 @@ close leaves the open's sends alone. An adapter reset cancels
 submitted translator sends across its opens before calling the
 reset handler. Sends still queued for dispatch wait behind the
 reset. The export NdisCancelSendPackets selects a live host claim's
-sends by ID. The native protocol bindings remain with the system's
-NDIS, as specified by record 0043, section 3.1.
+sends by assigned ID. A NULL ID does nothing. Close uses an internal
+wildcard. The native protocol bindings remain with the system's NDIS,
+as specified by record 0043, section 3.1.
 
 The adapter loop calls the cancel handler at DISPATCH_LEVEL with no
 host spin lock held. Host copies already owned by the miniport use
 its completion, or the existing reset rundown. Cancelled copies
-still in the host queue complete as request aborted. At PASSIVE_LEVEL,
-Release waits for the notification before Windows 95 retires the
-unresolved original sends with request-aborted status. An elevated
-reentrant halt queues cancellation and uses the existing failure
-status for those originals. The NT translators still answer sends
-when the host takes the copy. Withdrawal issues cancellation before
-publishing withdrawal, so a surprise-removal notice or halt cannot
-overtake the cancellation.
+still in the host queue are removed on close or release and settle as
+request aborted, including with a 5.0 miniport, an absent handler or
+shutdown in effect. A send refused for resources during cancellation
+settles as request aborted. Only a serialized miniport stops the queue
+in that case. At PASSIVE_LEVEL, Release checks that any still-pending
+copy for the releasing claim had its cancel notification before Windows
+95 retires unresolved originals with request-aborted status. If orderly
+shutdown fenced a required notification, Release returns failure. An
+elevated reentrant halt queues cancellation and uses failure for those
+originals. The NT translators still answer sends when the host takes the
+copy. Withdrawal issues cancellation before publishing withdrawal, so a
+surprise-removal notice or halt cannot overtake the cancellation.
 
-The host test ran 1536 scenarios with zero failures. The new scenarios
-used 24 interleavings each and checked binding and ID isolation,
-repeat cancellation, stale claims, inline and late completions, reset
-ordering, the serialized resource stop, queue head and tail removal,
-the 5.0 and absent-handler cases, and a cancel queued behind orderly
-shutdown. Translator tests covered
+The host test ran 1584 scenarios with zero failures. The cancellation
+scenarios used 24 interleavings each and checked binding and ID
+isolation, repeat cancellation, stale claims, inline and late
+completions, reset ordering, the serialized resource stop, queue head
+and tail removal, and the 5.0 and absent-handler cases. They also
+checked canceled and uncanceled resource refusals on a deserialized
+miniport, close during a resource refusal without a cancel handler,
+release followed by a new claim, and release before and after the
+orderly shutdown fence. Translator tests covered
 accepted, deferred and failed NT 3.1 close, the older host table,
 and Windows 95 halt with both a pending original and an already
 queued completion. They passed 359 NT 3.1 MAC checks, 2193 common NT
 translator checks, 9 NT miniport translator checks and 3281 Windows 95
 translator checks. The 5.1 helper and pure NDIS tests passed 1344 and
-126 checks. Verification was limited to host tests.
+126 checks. The routed 9x stub and legacy-mapper library tests passed
+999 and 84 checks. Verification was limited to host tests.
 
-All 24 altered copies were caught. The changes omitted the slot 8
+All 30 altered copies were caught. The changes omitted the slot 8
 ID, passed the wrong ID, ignored the open or ID filter, dropped the
 cancel export or called the miniport twice, skipped the Release wait
 or waited at elevated IRQL, skipped withdrawal or reset cancellation,
@@ -953,7 +962,11 @@ queued sends, left a stale queue tail, reopened the resource-stopped
 queue, returned the wrong refused-send status, accepted an absent
 handler or used a padded 5.0 handler, lost the NT 3.1 send or close
 tag, lost the Windows 95 abort status, refused the older host table,
-or bypassed the common translator's bound send or cancel entry.
+or bypassed the common translator's bound send or cancel entry. The
+added copies lost the canceled deserialized refusal status, gated
+queue removal on the presence of a handler or on shutdown state,
+allowed a refused send to requeue after close, kept queued packets
+on release, or reported notification when shutdown had fenced it.
 
 For Windows 98 Second Edition and Me, question 474 supersedes the
 timer refusal in question 471 for the routed stub. The stub supplies
