@@ -8,6 +8,7 @@
 #include <string.h>
 #include "wkw120vxd.h"
 #include "wkn51detect.h"
+#include "../ndis/ndisexp.h"
 
 static unsigned checks, failures;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
@@ -19,8 +20,180 @@ static unsigned skipIndex;
 static const WKW120_ENTRY *expected;
 static int missingExport, missingPublish, failFree, failLibraryFree, failLoad, failAdd, skipSecond;
 static char library[260], companionPath[300];
-static char logText[2048];
+static char logText[32768];
 static int address;
+
+enum { PROBE_PAGE = 4096, PROBE_PAGES = 9 };
+#define PROBE_BASE 0xc1000000u
+static unsigned char probeImage[PROBE_PAGE * PROBE_PAGES];
+static unsigned char probePresent[PROBE_PAGES], probeChecked[PROBE_PAGES];
+static const unsigned char callSignature[] = { 0xcd, 0x20, 0x0c, 0, 0x27, 0 };
+static unsigned probeArgs[WKN_EXP_ARGUMENTS];
+static unsigned probeValue, probeType, probeSize, probeDdb;
+static unsigned probeHooks, probeUnhooks, probeReads, probeLookups, probeState;
+static unsigned probeRegReads, probeRegCloses, probeCalls;
+static unsigned probeFrame;
+static int probeMasked, probeInstalled, probeFailHook, probeFailUnhook, probeMissing;
+static int probeHugeRun, probeFailAllocation, probeDropPage;
+
+long WK_CDECL WkW120RegOpenKey(unsigned long key, const char *name, unsigned long *result)
+{
+    CHECK(key == 0x80000002UL);
+    CHECK(!strcmp(name, "System\\CurrentControlSet\\Services\\VxD\\WKN51"));
+    *result = 1;
+    return 0;
+}
+
+long WK_CDECL WkW120RegQueryValueEx(unsigned long key, const char *name, unsigned long *reserved,
+    unsigned long *type, void *value, unsigned long *size)
+{
+    CHECK(key == 1 && !strcmp(name, "FullLookupProbe") && !reserved && *size == 4);
+    ++probeRegReads;
+    if (probeMissing) return 2;
+    *type = probeType;
+    *size = probeSize;
+    *(unsigned *)value = probeValue;
+    return 0;
+}
+
+long WK_CDECL WkW120RegCloseKey(unsigned long key)
+{
+    CHECK(key == 1);
+    ++probeRegCloses;
+    return 0;
+}
+
+unsigned WK_CDECL WkN51ProbeCopyPageTable(unsigned page, unsigned count, unsigned *entry, unsigned flags)
+{
+    unsigned index = page - PROBE_BASE / PROBE_PAGE;
+    CHECK(count == 1 && flags == 0);
+    ++probeReads;
+    if (probeHugeRun && !probeMasked) {
+        *entry = 1;
+        return 1;
+    }
+    if (index >= PROBE_PAGES) return 0;
+    if (probeMasked) probeChecked[index] = 1;
+    *entry = probeMasked && probeDropPage && index == 5 ? 0 : probePresent[index];
+    return 1;
+}
+
+const unsigned char *WK_CDECL WkN51ProbeAddress(unsigned address, unsigned length)
+{
+    unsigned offset = address - PROBE_BASE, page, last;
+    CHECK(probeMasked && length && offset < sizeof(probeImage) && length <= sizeof(probeImage) - offset);
+    if (!length || offset >= sizeof(probeImage) || length > sizeof(probeImage) - offset) return NULL;
+    last = (offset + length - 1) / PROBE_PAGE;
+    for (page = offset / PROBE_PAGE; page <= last; ++page) {
+        CHECK(probeChecked[page] && (probePresent[page] & 1));
+        if (!(probePresent[page] & 1)) return NULL;
+    }
+    return probeImage + offset;
+}
+
+unsigned WK_CDECL WkN51ProbeMask(void)
+{
+    CHECK(!probeMasked);
+    probeMasked = 1;
+    memset(probeChecked, 0, sizeof(probeChecked));
+    return 0x200;
+}
+
+void WK_CDECL WkN51ProbeRestore(unsigned flags)
+{
+    CHECK(flags == 0x200 && probeMasked);
+    probeMasked = 0;
+}
+
+unsigned WK_CDECL WkN51ProbeGetDdb(unsigned id)
+{
+    CHECK(id == 0x28);
+    ++probeLookups;
+    return probeDdb;
+}
+
+int WK_CDECL WkN51ProbeHook(void)
+{
+    ++probeHooks;
+    return probeInstalled = !probeFailHook;
+}
+
+int WK_CDECL WkN51ProbeUnhook(void)
+{
+    CHECK(probeInstalled && !added);
+    ++probeUnhooks;
+    if (probeFailUnhook) return 0;
+    probeInstalled = 0;
+    return 1;
+}
+
+unsigned WK_CDECL WkN51ProbeInitState(void)
+{
+    return probeState;
+}
+
+static void putDword(unsigned offset, unsigned value)
+{
+    unsigned i;
+    for (i = 0; i < 4; ++i) probeImage[offset + i] = (unsigned char)(value >> (i * 8));
+}
+
+static unsigned registerNativeTable(unsigned caller, const unsigned *args)
+{
+    unsigned i;
+    if (probeInstalled) {
+        putDword(probeFrame, caller);
+        for (i = 0; i < WKN_EXP_ARGUMENTS; ++i) putDword(probeFrame + 4 + 4 * i, args[i]);
+        WkN51ProbeObserve(PROBE_BASE + probeFrame);
+    }
+    ++probeCalls;
+    return args[WKN_EXP_BASE];
+}
+
+static void makeProbeImage(void)
+{
+    unsigned i, offset = 0x1ffe;
+    memset(probeImage, 0, sizeof(probeImage));
+    memset(probePresent, 0, sizeof(probePresent));
+    probePresent[1] = probePresent[2] = probePresent[4] = probePresent[5] = 1;
+    probePresent[7] = 1;
+    probePresent[3] = 2; /* There is a PTE, but its P_PRES bit is clear. */
+    probeDdb = PROBE_BASE + 0x1100;
+    putDword(0x1100, PROBE_BASE + 0x2900);
+    probeImage[0x1106] = 0x28;
+    memcpy(probeImage + 0x110c, "NDIS    ", 8);
+    putDword(0x1114, 0x54002000);
+    putDword(0x1118, PROBE_BASE + 0x4100);
+    putDword(0x1130, PROBE_BASE + 0x2150);
+    putDword(0x2900, PROBE_BASE + 0x2ff8); /* Straddles the absent page. */
+    probeImage[0x2906] = 0x81;
+    memcpy(probeImage + 0x290c, "AFTERVXD", 8);
+    putDword(0x2914, 0x54002002);
+    putDword(0x2918, PROBE_BASE + 0x4500);
+    probeArgs[WKN_EXP_HANDLE] = PROBE_BASE + 0x2100;
+    probeArgs[WKN_EXP_MODULE] = PROBE_BASE + 0x2110;
+    probeArgs[WKN_EXP_FUNCTIONS] = 2;
+    probeArgs[WKN_EXP_NAMES] = 1;
+    probeArgs[WKN_EXP_BASE] = 4;
+    probeArgs[WKN_EXP_NAME_ARRAY] = PROBE_BASE + 0x2120;
+    probeArgs[WKN_EXP_ORDINAL_ARRAY] = PROBE_BASE + 0x2130;
+    probeArgs[WKN_EXP_ADDRESS_ARRAY] = PROBE_BASE + 0x2140;
+    probeArgs[WKN_EXP_LIST] = 0;
+    memcpy(probeImage + 0x2110, "NDIS.SYS", 9);
+    putDword(0x2120, PROBE_BASE + 0x2160);
+    probeImage[0x2130] = 1;
+    putDword(0x2140, PROBE_BASE + 0x2200);
+    putDword(0x2144, PROBE_BASE + 0x2210);
+    memcpy(probeImage + 0x2160, "NdisFoo", 8);
+    memcpy(probeImage + offset, callSignature, sizeof(callSignature));
+    for (i = 0; i < WKN_EXP_ARGUMENTS; ++i) {
+        offset -= 5;
+        probeImage[offset] = 0x68;
+        putDword(offset + 1, probeArgs[i]);
+    }
+    memcpy(probeImage + 0x4200, callSignature, sizeof(callSignature));
+    memcpy(probeImage + 0x3200, callSignature, sizeof(callSignature)); /* Hidden by the gap. */
+}
 
 static unsigned probeClosed, acLine, powerEvents, lastAc;
 static int initDirectoryAvailable;
@@ -91,6 +264,7 @@ static void WKW120_STDCALL publish(const WKW120_REGISTERED *names, unsigned long
 void *WK_CDECL WkW120HeapAllocate(unsigned long bytes, unsigned long flags)
 {
     CHECK(flags == 1);
+    if (probeFailAllocation && bytes >= PROBE_PAGE) return NULL;
     return calloc(1, bytes);
 }
 
@@ -194,7 +368,8 @@ const char *WK_CDECL WkW120ConfigDirectory(void)
 void WK_CDECL WkW120Debug(const char *message)
 {
     size_t used = strlen(logText);
-    snprintf(logText + used, sizeof(logText) - used, "%s", message);
+    if (used < sizeof(logText) - 1)
+        snprintf(logText + used, sizeof(logText) - used, "%s", message);
 }
 void WK_CDECL WkW120VxdDeviceInit(void);
 
@@ -214,6 +389,180 @@ static void reset(void)
     skipIndex = 1;
     expected = &WkW120Entries[0];
     library[0] = companionPath[0] = logText[0] = 0;
+}
+
+static void probeSetup(void)
+{
+    reset();
+    makeProbeImage();
+    probeValue = 1;
+    probeType = probeSize = 4;
+    probeFailHook = probeFailUnhook = probeMissing = probeInstalled = probeMasked = 0;
+    probeHugeRun = probeFailAllocation = probeDropPage = 0;
+    probeHooks = probeUnhooks = probeReads = probeLookups = probeCalls = 0;
+    probeRegReads = probeRegCloses = 0;
+    probeState = 0x10000000;
+    probeFrame = 0x7100;
+}
+
+static void probeOff(void)
+{
+    WkN51ProbeControl(0);
+    WkW120VxdDeviceInit();
+    WkN51ProbeControl(2);
+    CHECK(probeRegReads == 1 && probeRegCloses == 1);
+    CHECK(!probeHooks && !probeUnhooks && !probeReads && !probeLookups);
+    CHECK(!strstr(logText, "WKN51-PROBE "));
+    CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT);
+}
+
+static void probeTest(void)
+{
+    unsigned i;
+
+    probeSetup();
+    probeValue = 0;
+    probeOff();
+    probeSetup();
+    probeValue = 2;
+    probeOff();
+    probeSetup();
+    probeType = 1;
+    probeOff();
+    probeSetup();
+    probeSize = 2;
+    probeOff();
+    probeSetup();
+    probeMissing = 1;
+    probeOff();
+
+    probeSetup();
+    probeFailHook = 1;
+    WkN51ProbeControl(0);
+    CHECK(probeHooks == 1 && strstr(logText, "WKN51-PROBE hook install=failed\r\n"));
+    WkW120VxdDeviceInit();
+    WkN51ProbeControl(2);
+    CHECK(probeLookups == 1 && !probeUnhooks);
+    CHECK(strstr(logText, "WKN51-PROBE Get_DDB id=00000028 ddb=c1001100 order=54002000 "
+        "next=c1002900 control=c1004100 services=c1002150\r\n"));
+    CHECK(strstr(logText, "WKN51-PROBE chain id=00000028 name=\"NDIS    \" ddb=c1001100 "
+        "order=54002000 control=c1004100\r\n"));
+    CHECK(strstr(logText, "WKN51-PROBE chain id=00000081 name=\"AFTERVXD\" ddb=c1002900 "
+        "order=54002002 control=c1004500\r\n"));
+    CHECK(strstr(logText, "WKN51-PROBE chain stopped ddb=c1002ff8 reason=unreadable\r\n"));
+    CHECK(strstr(logText, "WKN51-PROBE run ddb start=c1001000 end=c1002fff\r\n"));
+    CHECK(strstr(logText, "WKN51-PROBE run control start=c1004000 end=c1005fff\r\n"));
+    CHECK(strstr(logText, "WKN51-PROBE scan ddb hit=c1001ffe status=accepted module=\"NDIS.SYS\" "
+        "functions=00000002 names=00000001 base=00000004\r\n"));
+    CHECK(strstr(logText, "WKN51-PROBE scan ndis.sys site=c1001ffe count=00000001 "
+        "highest=00000005 base=00000006 hash=c7a3fac2\r\n"));
+    CHECK(strstr(logText, "WKN51-PROBE scan ddb hits=00000001 logged=00000001\r\n"));
+    CHECK(strstr(logText, "WKN51-PROBE scan control hit=c1004200 status=pushes module=\"?\""));
+    CHECK(strstr(logText, "WKN51-PROBE scan control hits=00000001 logged=00000001\r\n"));
+    CHECK(!strstr(logText, "c1003200"));
+    CHECK(strstr(logText, "WKN51-PROBE hook saw ndis.sys: no\r\n"));
+    CHECK(strstr(logText, "WKN51-PROBE summary scan=yes hook=no hashes=unavailable\r\n"));
+    CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT);
+
+    for (i = 0; i < 2; ++i) {
+        probeSetup();
+        probeFailUnhook = (int)i;
+        WkN51ProbeControl(0);
+        CHECK(probeHooks == 1 && strstr(logText, "WKN51-PROBE hook install=ok\r\n"));
+        CHECK(!strstr(logText, "summary "));
+        probeState = 0;
+        probeArgs[WKN_EXP_MODULE] = PROBE_BASE + 0x2200;
+        memcpy(probeImage + 0x2200, "another.sys", 12);
+        CHECK(registerNativeTable(PROBE_BASE + 0x4444, probeArgs) == 4);
+        CHECK(strstr(logText, "WKN51-PROBE hook phase=Sys_Critical_Init state=00000000 "
+            "caller=c1004444 status=accepted module=\"another.sys\""));
+        probeState = 0x10000000;
+        probeArgs[WKN_EXP_MODULE] = PROBE_BASE + 0x2110;
+        probeArgs[WKN_EXP_BASE] += i;
+        CHECK(registerNativeTable(PROBE_BASE + 0x2004, probeArgs) == 4 + i);
+        CHECK(probeCalls == 2 && !probeMasked);
+        CHECK(strstr(logText, "WKN51-PROBE hook phase=Device_Init state=10000000 caller=c1002004 "
+            "status=accepted module=\"NDIS.SYS\""));
+        CHECK(strstr(logText, "WKN51-PROBE hook caller=c1002004 module-address=c1002110 name-array=c1002120 "
+            "ordinal-array=c1002130 address-array=c1002140 list=00000000\r\n"));
+        CHECK(strstr(logText, i ? "WKN51-PROBE hook ndis.sys site=c1002004 count=00000001 "
+            "highest=00000006 base=00000007 hash=7777bbb1\r\n" :
+            "WKN51-PROBE hook ndis.sys site=c1002004 count=00000001 "
+            "highest=00000005 base=00000006 hash=c7a3fac2\r\n"));
+        WkW120VxdDeviceInit();
+        CHECK(probeUnhooks == 1 && probeInstalled == (int)i);
+        CHECK(strstr(logText, i ? "WKN51-PROBE hook remove=pass-through\r\n" :
+            "WKN51-PROBE hook remove=ok\r\n"));
+        CHECK(registerNativeTable(PROBE_BASE + 0xdead, probeArgs) == 4 + i);
+        CHECK(probeCalls == 3 && !strstr(logText, "c100dead"));
+        WkN51ProbeControl(2);
+        CHECK(strstr(logText, "WKN51-PROBE hook saw ndis.sys: yes\r\n"));
+        CHECK(strstr(logText, i ? "WKN51-PROBE summary scan=yes hook=yes hashes=disagree\r\n" :
+            "WKN51-PROBE summary scan=yes hook=yes hashes=agree\r\n"));
+        CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT);
+    }
+
+    probeSetup();
+    putDword(0x2900, PROBE_BASE + 0x2900); /* A cycle tests the chain cap. */
+    for (i = 0; i < 66; ++i)
+        memcpy(probeImage + 0x4300 + 8 * i, callSignature, sizeof(callSignature));
+    WkN51ProbeControl(0);
+    probeArgs[WKN_EXP_ORDINAL_ARRAY] = PROBE_BASE + 0x3000;
+    registerNativeTable(PROBE_BASE + 0x2004, probeArgs);
+    WkW120VxdDeviceInit();
+    WkN51ProbeControl(2);
+    CHECK(strstr(logText, "WKN51-PROBE chain stopped ddb=c1002900 reason=limit\r\n"));
+    CHECK(strstr(logText, "WKN51-PROBE scan control hits=00000043 logged=00000040\r\n"));
+    CHECK(strstr(logText, "scan control hit=c10044f0") && !strstr(logText, "scan control hit=c10044f8"));
+    CHECK(strstr(logText, "caller=c1002004 status=unreadable module=\"NDIS.SYS\""));
+    CHECK(strstr(logText, "WKN51-PROBE summary scan=yes hook=yes hashes=unavailable\r\n"));
+
+    probeSetup();
+    putDword(0x1118, PROBE_BASE + 0x2200); /* Both anchors share one run. */
+    WkN51ProbeControl(0);
+    WkW120VxdDeviceInit();
+    WkN51ProbeControl(2);
+    CHECK(strstr(logText, "WKN51-PROBE run control start=c1001000 end=c1002fff\r\n"));
+    CHECK(!strstr(logText, "WKN51-PROBE scan control "));
+
+    probeSetup();
+    WkN51ProbeControl(0);
+    probeFrame = 0x7ffc;
+    CHECK(registerNativeTable(PROBE_BASE + 0x2004, probeArgs) == 4);
+    CHECK(probeCalls == 1 && !probeMasked);
+    CHECK(strstr(logText, "WKN51-PROBE hook frame=c1007ffc status=unreadable\r\n"));
+    CHECK(!strstr(logText, "caller=c1002004"));
+    WkW120VxdDeviceInit();
+    WkN51ProbeControl(2);
+    CHECK(strstr(logText, "WKN51-PROBE summary scan=yes hook=no hashes=unavailable\r\n"));
+
+    probeSetup();
+    probeDropPage = 1;
+    WkN51ProbeControl(0);
+    WkW120VxdDeviceInit();
+    WkN51ProbeControl(2);
+    CHECK(strstr(logText, "WKN51-PROBE scan control unavailable reason=page address=c1005000\r\n"));
+    CHECK(!strstr(logText, "scan control hit"));
+
+    probeSetup();
+    probeHugeRun = probeFailAllocation = 1;
+    WkN51ProbeControl(0);
+    WkW120VxdDeviceInit();
+    WkN51ProbeControl(2);
+    CHECK(strstr(logText, "WKN51-PROBE run ddb start=c0801000 end=c1801fff\r\n"));
+    CHECK(strstr(logText, "WKN51-PROBE run control start=c0804000 end=c1804fff\r\n"));
+    CHECK(strstr(logText, "WKN51-PROBE scan ddb unavailable reason=allocation\r\n"));
+    CHECK(strstr(logText, "WKN51-PROBE scan control unavailable reason=allocation\r\n"));
+    CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT);
+
+    probeSetup();
+    probeDdb = PROBE_BASE + 0x3000;
+    WkN51ProbeControl(0);
+    WkW120VxdDeviceInit();
+    WkN51ProbeControl(2);
+    CHECK(strstr(logText, "WKN51-PROBE Get_DDB id=00000028 ddb=c1003000 unavailable\r\n"));
+    CHECK(!strstr(logText, "WKN51-PROBE chain "));
+    CHECK(strstr(logText, "WKN51-PROBE summary scan=no hook=no hashes=unavailable\r\n"));
 }
 
 int main(int argc, char **argv)
@@ -389,6 +738,7 @@ int main(int argc, char **argv)
     WkW120VxdDeviceInit();
     CHECK(added == 1 && released == 1 && !published);
 
+    probeTest();
     printf("wkn51vxd: %u checks, %u failures\n", checks, failures);
     return failures != 0;
 }

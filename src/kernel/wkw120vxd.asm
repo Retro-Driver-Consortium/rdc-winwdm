@@ -15,6 +15,9 @@ section .text align=4
 global _WkW120Descriptor
 extern _WkW120VxdDeviceInit
 extern _WkW120VxdKernel32
+%ifdef WK_N51_VXD
+extern _WkN51ProbeControl, _WkN51ProbeObserve
+%endif
 
 ; The VxD_Desc_Block (Windows 98 DDK VMM.H) uses the build's name and
 ; order, no device number and only the control procedure.
@@ -38,6 +41,12 @@ _WkW120Descriptor:
 ; "Rollback").
 control:
     cld
+%ifdef WK_N51_VXD
+    cmp eax, 0                    ; Sys_Critical_Init (Windows 98 DDK VMM.INC)
+    je .probe
+    cmp eax, 2                    ; Init_Complete
+    je .probe
+%endif
     cmp eax, 1                    ; Device_Init
     jne .kernel32
     pushad
@@ -55,6 +64,15 @@ control:
 .done:
     clc
     ret
+%ifdef WK_N51_VXD
+.probe:
+    pushad
+    push eax
+    call _WkN51ProbeControl
+    add esp, 4
+    popad
+    jmp .done
+%endif
 
 ; A cdecl service of N stack arguments, called from C, as VXDCALL in
 ; vxd_seh.inc is but without its switch of FS: the arguments are copied so
@@ -94,6 +112,81 @@ WKW120_VXDCALL _WkW120PeldrRemoveExportTable, 0027000Dh, 2 ; _PELDR_RemoveExport
 ; Windows 98 DDK VPOWERD.INC and Me DDK vpowerd.h.
 WKW120_VXDCALL _WkN51RegisterPower, 0026000Ah, 2 ; _VPOWERD_Register_Power_Handler
 WKW120_VXDCALL _WkN51GetPowerStatus, 0026000Ch, 1 ; _VPOWERD_W32_Get_System_Power_Status
+
+; Windows 98 DDK VMM.INC, VMM service table and BeginProc HOOK_PROC.
+WKW120_VXDCALL _WkN51ProbeCopyPageTable, 00010061h, 4
+
+global _WkN51ProbeGetDdb, _WkN51ProbeInitState
+global _WkN51ProbeHook, _WkN51ProbeUnhook
+global _WkN51ProbeMask, _WkN51ProbeRestore
+
+_WkN51ProbeGetDdb:
+    push edi
+    mov eax, [esp+8]              ; device id in AX, no name needed
+    xor edi, edi
+    int 20h
+    dd 00010146h                  ; Get_DDB, ECX is DDB or zero
+    mov eax, ecx
+    pop edi
+    ret
+
+_WkN51ProbeInitState:
+    int 20h
+    dd 00010111h                  ; VMM_GetSystemInitState, EAX is SYSSTATE_*
+    ret
+
+_WkN51ProbeHook:
+    push esi
+    mov eax, 0027000Ch
+    mov esi, probe_hook
+    int 20h
+    dd 00010090h                  ; Hook_Device_Service
+    setnc al
+    movzx eax, al
+    pop esi
+    ret
+
+_WkN51ProbeUnhook:
+    push esi
+    mov eax, 0027000Ch
+    mov esi, probe_hook
+    int 20h
+    dd 0001011Ch                  ; Unhook_Device_Service
+    setnc al
+    movzx eax, al
+    pop esi
+    ret
+
+align 4
+probe_hook:
+    jmp short .observe
+    jmp dword [probe_previous]    ; VMM locates and fills the chain slot
+.observe:
+    pushfd
+    pushad
+    cld
+    lea ecx, [esp+36]             ; original return address and nine arguments
+    push ecx
+    call _WkN51ProbeObserve
+    add esp, 4
+    popad
+    popfd
+    jmp dword [probe_previous]    ; original stack, flags and registers
+
+_WkN51ProbeMask:
+    pushfd
+    cli
+    pop eax
+    ret
+
+_WkN51ProbeRestore:
+    push dword [esp+4]
+    popfd
+    ret
+
+section .data align=4
+probe_previous: dd 0
+section .text
 %endif
 
 ; ------------------------------------------------------------ VMM

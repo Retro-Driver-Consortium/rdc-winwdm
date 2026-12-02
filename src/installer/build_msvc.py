@@ -930,9 +930,11 @@ class Build:
         names = self.cc('n51/names', os.path.join(out, 'wkn51names.c'), flags)
         core = self.cc('n51/core', 'kernel/wkw120vxd.c', flags)
         platform = self.cc('n51/platform', 'kernel/wkw120vxd_plat.c', flags)
+        probe = self.cc('n51/probe', 'kernel/wkw120vxd_probe.c', flags)
+        decoder = self.cc('n51/ndisexp', 'ndis/ndisexp.c', flags)
         self.check_compiled()
         objs = [self.asm_def('n51/descriptor', 'kernel/wkw120vxd.asm', 'WK_N51_VXD')]
-        objs.extend(self.res(obj) for obj in (names, core, platform))
+        objs.extend(self.res(obj) for obj in (names, core, platform, probe, decoder))
         lnk = os.path.join(directory, 'wkn51.lnk')
         with open(os.path.join(self.src, 'kernel', 'wkw120vxd.lnk'), encoding='ascii') as f:
             text = f.read().split('file ', 1)[0].replace('modname=WKW120', 'modname=WKN51')

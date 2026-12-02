@@ -844,6 +844,7 @@ void WK_CDECL WkW120VxdDeviceInit(void)
     };
 #ifdef WK_N51_VXD
     /* Give the core the selected name so its load errors name the file it tried. */
+    WkN51ProbeControl(1);
     wkN51Power = 0;
     if (!wkN51Prepare(&entry, &firstEdition)) return;
     wkN51Log("selected library: ", entry.Library);

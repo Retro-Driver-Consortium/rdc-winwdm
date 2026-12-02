@@ -184,6 +184,55 @@ EXPORT_PROBE_ALTERED = (
     ("hash only the low half of each ordinal", "for (j = 0; j < 4; ++j)", "for (j = 0; j < 2; ++j)"),
 )
 
+LOOKUP_PROBE_ALTERED = (
+    ("ignore the probe value", "size == 4 && value == 1", "size == 4"),
+    ("ignore the probe type", "rc == 0 && type == 4 && size == 4", "rc == 0 && size == 4"),
+    ("ignore the probe size", "type == 4 && size == 4 && value == 1", "type == 4 && value == 1"),
+    ("miss critical init", "if (message == 0) {", "if (message == 3) {"),
+    ("walk even when the probe is off", "enabled && message == 1", "message == 1"),
+    ("report before Init_Complete", "enabled && message == 2", "enabled && message == 3"),
+    ("query a different DDB", "WkN51ProbeGetDdb(0x28)", "WkN51ProbeGetDdb(0x27)"),
+    ("drop the service table pointer", "control, dword(ddb + DDB_SERVICES)", "control, 0u"),
+    ("shorten the device name", "        name[8] = 0;", "        name[7] = name[8] = 0;"),
+    ("ignore DDB next", "next = dword(ddb + DDB_NEXT);", "next = 0;"),
+    ("walk one extra DDB", "i < DDB_LIMIT; ++i", "i <= DDB_LIMIT; ++i"),
+    ("read only the first PTE of a range", "page <= last; ++page", "page <= last; page += last - page + 1"),
+    ("accept a non-present PTE", "&& (entry & 1);", "&& entry;"),
+    ("read without masking interrupts", "unsigned i, flags = WkN51ProbeMask();", "unsigned i, flags = 0x200;"),
+    ("shorten the page runs", "8 * 1024 * 1024", "4 * 1024 * 1024"),
+    ("drop the upper page", "(last - first + 1) << PAGE_SHIFT", "(last - first) << PAGE_SHIFT"),
+    ("scan the DDB run twice", 'scanRun("control", &controlRun);', 'scanRun("control", &ddbRun);'),
+    ("scan matching runs twice",
+     "if (ddbRun.Object.Start != controlRun.Object.Start || ddbRun.Object.Length != controlRun.Object.Length)",
+     "if (controlRun.Object.Length)"),
+    ("skip the scan after a failed hook", '        scanNdis();', '        if (hookReading.Seen) scanNdis();'),
+    ("continue when a snapshot page disappears", "            goto release;",
+     "            if (!offset) goto release;\n            break;"),
+    ("scan only within each page", "        for (i = 0; i < sizeof(signature)",
+     "        if ((offset & (PAGE_BYTES - 1)) > PAGE_BYTES - sizeof(signature)) continue;\n"
+     "        for (i = 0; i < sizeof(signature)"),
+    ("scan for a different service", "{ 0xcd, 0x20, 0x0c, 0, 0x27, 0 }", "{ 0xcd, 0x20, 0x0d, 0, 0x27, 0 }"),
+    ("stop counting at the log cap", "if (++hits > HIT_LIMIT) continue;", "if (hits == HIT_LIMIT) break;\n        ++hits;"),
+    ("log more than 64 hits", "if (++hits > HIT_LIMIT) continue;", "if (++hits > HIT_LIMIT + 1) continue;"),
+    ("omit the scan's table hash", '        recordTable("scan", site, status, &report, &scanReading);',
+     '        (void)scanReading;'),
+    ("lose the hook's caller", "phase, state, caller, statusName(status)", "phase, state, 0u, statusName(status)"),
+    ("validate only the return address", "liveRead(0, frame, 4 + sizeof(args))", "liveRead(0, frame, 4)"),
+    ("lose the hook failure report", '"hook install=%s"', '"hook install status=%s"'),
+    ("label all calls Device_Init", 'phase = "Sys_Critical_Init";', 'phase = "Device_Init";'),
+    ("omit the hook's table hash", '    recordTable("hook", caller, status, &report, &hookReading);',
+     '    (void)hookReading;'),
+    ("keep observing after unhook fails", "            observing = 0;", "            observing = 1;"),
+    ("skip the unhook", "WkN51ProbeUnhook() ? ", "0 ? "),
+    ("report a refused hook table as unseen",
+     "    reading->Seen = 1;\n    if (status != WKN_EXP_OK)",
+     "    reading->Seen = status == WKN_EXP_OK;\n    if (status != WKN_EXP_OK)"),
+    ("ignore the names and ordinals hash",
+     "scanReading.Tables[i].Hash == hookReading.Tables[j].Hash", "hookReading.Tables[j].Hash"),
+    ("invert hash agreement", 'if (j == hookReading.Count) return "disagree";',
+     'if (j == hookReading.Count) return "agree";'),
+)
+
 
 STUB_ALTERED = (
     ("lose the Windows 2000 pool export", 'E("NdisGetPoolFromPacket", packetPool)',
@@ -464,12 +513,17 @@ def main():
         check_fixture_imports(root, library)
         source = root / "altered.c"
         exe = root / ("test.exe" if os.name == "nt" else "test")
-        command = compiler + [
-            "-DWK_N51_VXD", "-I" + str(root), "-I" + str(SRC / "kernel"), "-I" + str(SRC / "include"),
+        vxd_command = compiler + [
+            "-DWK_N51_VXD", "-DWK_N51_VXD_TEST", "-I" + str(root),
+            "-I" + str(SRC / "kernel"), "-I" + str(SRC / "include"),
             str(SRC / "qa/wkn51vxd_test.c"), str(SRC / "kernel/wkw120vxd.c"),
-            str(root / "wkn51names.c"), str(source), "-o", str(exe),
+            str(root / "wkn51names.c"), str(SRC / "ndis/ndisexp.c"), str(source), "-o", str(exe),
         ]
-        check_altered(platform, source, exe, command, ALTERED, runs=((), ("C:\\WINDOWS\\",)))
+        probe_file = SRC / "kernel/wkw120vxd_probe.c"
+        check_altered(platform, source, exe, vxd_command + [str(probe_file)], ALTERED,
+                      runs=((), ("C:\\WINDOWS\\",)))
+        check_altered(probe_file.read_text(encoding="ascii"), source, exe,
+                      vxd_command + [str(SRC / "kernel/wkw120vxd_plat.c")], LOOKUP_PROBE_ALTERED)
         decoder = (SRC / "ndis/ndisexp.c").read_text(encoding="ascii")
         command = compiler + ["-I" + str(SRC / "ndis"), str(SRC / "qa/ndisexp_test.c"),
                               str(source), "-o", str(exe)]
@@ -503,6 +557,7 @@ def main():
     print(f"HOSTCTL Net adoption: {len(NET_ADOPTION_ALTERED)} altered copies caught")
     print(f"wkn51vxd altered copies: {len(ALTERED)} caught")
     print(f"NDIS export probe diagnostics altered copies: {len(EXPORT_PROBE_ALTERED)} caught")
+    print(f"WKN51 full lookup probe altered copies: {len(LOOKUP_PROBE_ALTERED)} caught")
     print(f"wkn50fe control altered copies: {len(FE_ALTERED)} caught")
     print(f"wkn51 library altered copies: {len(LIBRARY_ALTERED + MAPPER_ALTERED + SAFE_ALTERED)} caught")
     print(f"wkn51 Windows 2000 stub altered copies: {len(STUB_ALTERED)} caught")

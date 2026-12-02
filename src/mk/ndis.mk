@@ -110,8 +110,8 @@ CHECK_SELFTESTS += qa/wkn51vxd_alter.py
 build/n51-test/wkn51names.c build/n51-test/wkn51detect.h &: installer/wkn51list.py installer/mkdetect.py | build
 	python3 -B installer/wkn51list.py build/n51-test
 
-build/wkn51vxd_test: qa/wkn51vxd_test.c kernel/wkw120vxd.c kernel/wkw120vxd_plat.c kernel/wkw120vxd.h include/wkvercap.h build/n51-test/wkn51names.c build/n51-test/wkn51detect.h
-	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -DWK_N51_VXD -Ikernel -Iinclude -Ibuild/n51-test $(filter %.c,$^) -o $@
+build/wkn51vxd_test: qa/wkn51vxd_test.c kernel/wkw120vxd.c kernel/wkw120vxd_plat.c kernel/wkw120vxd_probe.c kernel/wkw120vxd.h ndis/ndisexp.c ndis/ndisexp.h include/wkvercap.h build/n51-test/wkn51names.c build/n51-test/wkn51detect.h
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -DWK_N51_VXD -DWK_N51_VXD_TEST -Ikernel -Iinclude -Ibuild/n51-test $(filter %.c,$^) -o $@
 
 # The NT 3.1 MAC and its shared NT helpers over kernel lock and NDIS fakes.
 CHECK_TESTS += build/wkn31mac_test
