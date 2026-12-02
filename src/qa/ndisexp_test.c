@@ -163,7 +163,7 @@ static void expectRefused(FIXTURE *f, WKN_EXP_STATUS expectedStatus, unsigned ca
 }
 
 static void expectEntries(FIXTURE *f, const WKN_EXP_ENTRY *want, unsigned count,
-    const char *what)
+    unsigned layerBase, const char *what)
 {
     WKN_EXP_ENTRY entries[ENTRIES];
     WKN_EXP_RESULT result;
@@ -177,7 +177,7 @@ static void expectEntries(FIXTURE *f, const WKN_EXP_ENTRY *want, unsigned count,
     check(!f->InvalidReads, "no mapping outside the objects");
     if (status != WKN_EXP_OK) return;
     check(result.HighestOrdinal == highest, "highest named ordinal");
-    check(result.LayerBase == highest + 1, "layer ordinal base");
+    check(result.LayerBase == layerBase, "layer ordinal base");
     check(result.Count == count, "number of exports");
     if (result.Count != count) return;
     for (i = 0; i < count; ++i) {
@@ -201,21 +201,32 @@ static void goodCases(void)
         memcpy(near, service, sizeof(service));
         near[i] ^= 1;
     }
-    expectEntries(&f, expected, 3, "multiple calls, code objects and mixed-case modules");
+    expectEntries(&f, expected, 3, 43, "multiple calls, code objects and mixed-case modules");
     /* A complete argument block for a different module is ignored
      * after validating its argument pointers. Its table need not be usable. */
     f.Bytes[0][calls[1].Arg[NAMED] + 1] = 2;
-    expectEntries(&f, expected, 3, "ignore another module's table");
+    expectEntries(&f, expected, 3, 43, "ignore another module's table");
 
     goodImage(&f, calls);
     memset(f.Bytes[0], 0, BYTES);
     f.Count = 2;
     registration(&f, 0, 64, 0, "ndis.sys", 70000, 2, "Wide", NULL, 0);
-    expectEntries(&f, &wide, 1, "32-bit ordinal base");
+    expectEntries(&f, &wide, 1, 70002, "32-bit ordinal base");
     memset(f.Bytes[0], 0, BYTES);
     registration(&f, 0, 1, 0, "ndis.sys", 0, 3, "Zero", NULL, 0);
     f.Bytes[1][0x30] = 0;
-    expectEntries(&f, &zero, 1, "ordinal zero, with higher unnamed slots");
+    expectEntries(&f, &zero, 1, 3, "ordinal zero, with higher unnamed slots");
+
+    goodImage(&f, calls);
+    f.Bytes[2][calls[2].Arg[BASE] + 1] = 60;
+    f.Bytes[2][calls[2].Arg[NAMED] + 1] = 0;
+    expectEntries(&f, expected + 1, 2, 62, "highest table has only unnamed slots");
+
+    memset(f.Bytes[0], 0, BYTES);
+    f.Count = 2;
+    registration(&f, 0, 80, 0, "ndis.sys", UINT_MAX - 2, 2, "Wide", NULL, 0);
+    wide.Ordinal = UINT_MAX - 1;
+    expectEntries(&f, &wide, 1, UINT_MAX, "largest representable layer base");
 }
 
 static void badCalls(void)
@@ -320,7 +331,11 @@ static void badTables(void)
     memset(f.Bytes[0], 0, BYTES);
     f.Count = 2;
     registration(&f, 0, 80, 0, "ndis.sys", UINT_MAX, 1, "Overflow", NULL, 0);
-    expectRefused(&f, WKN_EXP_ORDINAL, ENTRIES, "highest ordinal cannot be advanced");
+    expectRefused(&f, WKN_EXP_ORDINAL, ENTRIES, "highest named ordinal cannot be advanced");
+    memset(f.Bytes[0], 0, BYTES);
+    registration(&f, 0, 80, 0, "ndis.sys", UINT_MAX - 1, 2, "Overflow", NULL, 0);
+    f.Bytes[1][0x30] = 0;
+    expectRefused(&f, WKN_EXP_ORDINAL, ENTRIES, "highest unnamed ordinal cannot be advanced");
 }
 
 static void badMappings(void)
@@ -364,7 +379,7 @@ static int vectorCase(void)
     FIXTURE f;
     WKN_EXP_ENTRY want[ENTRIES];
     char names[ENTRIES][BYTES];
-    unsigned count, i, start, length, code, status;
+    unsigned count, i, start, length, code, status, layerBase;
 
     memset(&f, 0, sizeof(f));
     if (!vectorWord(&count) || count > OBJECTS) return 0;
@@ -378,7 +393,8 @@ static int vectorCase(void)
         expectRefused(&f, WKN_EXP_PUSHES, ENTRIES, "oracle could not read a call");
         return 1;
     }
-    if (status || !vectorWord(&count) || !count || count > ENTRIES) return 0;
+    if (status || !vectorWord(&count) || !count || count > ENTRIES ||
+        !vectorWord(&layerBase)) return 0;
     for (i = 0; i < count; ++i) {
         if (!vectorWord(&want[i].Ordinal) || !vectorWord(&want[i].Address) ||
             !vectorWord(&length) || !length || length >= BYTES || !vectorBytes(names[i], length))
@@ -386,7 +402,7 @@ static int vectorCase(void)
         names[i][length] = 0;
         want[i].Name = names[i];
     }
-    expectEntries(&f, want, count, "loaded bytes agree with the offline oracle");
+    expectEntries(&f, want, count, layerBase, "loaded bytes agree with the offline oracle");
     return 1;
 }
 

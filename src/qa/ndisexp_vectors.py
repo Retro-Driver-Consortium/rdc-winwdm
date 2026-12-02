@@ -10,7 +10,7 @@ import sys
 from vxd_export_tables import ADD_EXPORT_TABLE, LE, pushes, tables
 
 
-def fixture(base=40, damage=None):
+def fixture(base=40, damage=None, first_index=2):
     """The C test's good image, with the operand fixups kept for the oracle."""
     image = LE.__new__(LE)
     image.objects = {k: bytearray(512) for k in range(1, 4)}
@@ -49,6 +49,7 @@ def fixture(base=40, damage=None):
         return pos + len(ADD_EXPORT_TABLE)
 
     register(1, 0, 0, b"nDiS.SyS", base, 3, (b"NdisZeta", b"Ndisalpha"))
+    data[0x30] = first_index
     register(1, 100, 128, b"ndis.sys.more", 90, 1, (b"Ignored",))
     end = register(3, 45, 256, b"NDIS.SYS", 12, 2, (b"NdisAlpha",), 0xFFFFFF80)
     del image.objects[3][end:]
@@ -62,6 +63,7 @@ def expected(image):
     # relevant to the runtime decoder.
     calls = iter(tables(image))
     result = []
+    layer_base = 0
     for k, code in sorted(image.objects.items()):
         site = code.find(ADD_EXPORT_TABLE)
         while site >= 0:
@@ -74,6 +76,7 @@ def expected(image):
             if module.lower() == "ndis.sys":
                 args = [value for value, _ in pushes(image, k, site)]
                 addr_array, ord_array, base = args[1], args[2], args[4]
+                layer_base = max(layer_base, base + args[6])
                 for i, name in enumerate(names):
                     buf = image.objects[ord_array // LE.BASE]
                     index, = struct.unpack_from("<H", buf, ord_array % LE.BASE + 2 * i)
@@ -81,7 +84,7 @@ def expected(image):
                                    image.dword(addr_array + 4 * index)))
             site = code.find(ADD_EXPORT_TABLE, site + 1)
     assert next(calls, None) is None
-    return sorted(result)
+    return sorted(result), layer_base
 
 
 def vector(image, want):
@@ -94,21 +97,22 @@ def vector(image, want):
     if want is None:
         yield struct.pack("<I", 1)
     else:
-        yield struct.pack("<II", 0, len(want))
-        for name, ordinal, address in want:
+        entries, layer_base = want
+        yield struct.pack("<III", 0, len(entries), layer_base)
+        for name, ordinal, address in entries:
             yield struct.pack("<III", ordinal, address, len(name))
             yield name
 
 
 def main(output):
-    fixtures = [(fixture(), True), (fixture(0x006A6800), True),
+    fixtures = [(fixture(), True), (fixture(0x006A6800, first_index=1), True),
                 (fixture(damage=4), False), (fixture(damage=0), False)]
     parts = [struct.pack("<I", len(fixtures))]
     for image, readable in fixtures:
         want = expected(image)
         assert (want is not None) == readable
         if readable:
-            assert len(want) == 3
+            assert len(want[0]) == 3
         parts.extend(vector(image, want))
     Path(output).write_bytes(b"".join(parts))
     print("ndisexp_vectors: %d oracle vectors written" % len(fixtures))

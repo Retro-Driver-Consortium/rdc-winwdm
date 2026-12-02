@@ -24,6 +24,7 @@ typedef struct {
     unsigned Capacity;
     unsigned Count;
     unsigned Highest;
+    unsigned LayerBase;
 } IMAGE;
 
 static unsigned word(const unsigned char *p)
@@ -173,14 +174,14 @@ static WKN_EXP_STATUS readTable(IMAGE *image, const unsigned *args)
 {
     const char *name;
     const unsigned char *names, *ordinals, *addresses;
-    unsigned i, index, ordinal, address;
+    unsigned i, index, ordinal, address, layerBase;
     WKN_EXP_STATUS status;
 
     status = stringAt(image, args[MODULE], &name);
     if (status != WKN_EXP_OK || !ndisModule(name)) return status;
     if (args[NAMES] > args[FUNCTIONS]) return WKN_EXP_TABLE;
-    if (args[FUNCTIONS] && args[FUNCTIONS] - 1 > UINT_MAX - args[BASE])
-        return WKN_EXP_ORDINAL;
+    if (args[FUNCTIONS] > UINT_MAX - args[BASE]) return WKN_EXP_ORDINAL;
+    layerBase = args[BASE] + args[FUNCTIONS];
     status = arrayAt(image, args[NAME_ARRAY], args[NAMES], 4, &names);
     if (status != WKN_EXP_OK) return status;
     status = arrayAt(image, args[ORDINAL_ARRAY], args[NAMES], 2, &ordinals);
@@ -198,13 +199,13 @@ static WKN_EXP_STATUS readTable(IMAGE *image, const unsigned *args)
         index = word(ordinals + 2 * i);
         if (index >= args[FUNCTIONS]) return WKN_EXP_ORDINAL;
         ordinal = args[BASE] + index;
-        if (ordinal == UINT_MAX) return WKN_EXP_ORDINAL;
         status = stringAt(image, dword(names + 4 * i), &name);
         if (status != WKN_EXP_OK) return status;
         address = dword(addresses + 4 * index);
         status = keepEntry(image, name, ordinal, address);
         if (status != WKN_EXP_OK) return status;
     }
+    if (layerBase > image->LayerBase) image->LayerBase = layerBase;
     return WKN_EXP_OK;
 }
 
@@ -266,7 +267,7 @@ WKN_EXP_STATUS WkNdisReadExports(const WKN_EXP_OBJECT *objects, unsigned objectC
     image.Context = context;
     image.Entries = entries;
     image.Capacity = capacity;
-    image.Count = image.Highest = 0;
+    image.Count = image.Highest = image.LayerBase = 0;
 
     for (i = 0; i < objectCount; ++i) {
         if (!objects[i].Code) continue;
@@ -276,6 +277,6 @@ WKN_EXP_STATUS WkNdisReadExports(const WKN_EXP_OBJECT *objects, unsigned objectC
     if (!image.Count) return WKN_EXP_NO_EXPORTS;
     result->Count = image.Count;
     result->HighestOrdinal = image.Highest;
-    result->LayerBase = image.Highest + 1;
+    result->LayerBase = image.LayerBase;
     return WKN_EXP_OK;
 }

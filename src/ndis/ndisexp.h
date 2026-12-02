@@ -45,9 +45,13 @@ typedef enum {
     WKN_EXP_CAPACITY
 } WKN_EXP_STATUS;
 
-/* The caller supplies the entry buffer. Only on success does result publish
- * its count, highest named ordinal, and layer base. On refusal result is
- * zeroed and any entries written during the scan must be discarded. */
+/* The caller supplies non-null read and result. When objectCount > 0,
+ * objects points to objectCount objects. When capacity > 0, entries
+ * points to space for capacity entries.
+ * On success result gives the named entry count, highest named ordinal,
+ * and layer base (the largest base plus function count of any accepted
+ * ndis.sys table, including unnamed slots). On refusal result is zeroed
+ * and any entries written during the scan must be discarded. */
 WKN_EXP_STATUS WkNdisReadExports(const WKN_EXP_OBJECT *objects, unsigned objectCount,
     WKN_EXP_READ read, void *context, WKN_EXP_ENTRY *entries, unsigned capacity,
     WKN_EXP_RESULT *result);
