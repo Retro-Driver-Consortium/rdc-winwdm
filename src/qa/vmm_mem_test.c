@@ -26,6 +26,7 @@ typedef PVOID (*CONTIG_CACHE)(SIZE_T, PHYSICAL_ADDRESS, PHYSICAL_ADDRESS, PHYSIC
 typedef VOID (*CONTIG_FREE)(PVOID);
 typedef VOID (*CONTIG_FREE_CACHE)(PVOID, SIZE_T, MEMORY_CACHING_TYPE);
 typedef PVOID (*MAP_IO)(PHYSICAL_ADDRESS, SIZE_T, MEMORY_CACHING_TYPE);
+typedef VOID (*UNMAP_IO)(PVOID, SIZE_T);
 typedef BOOLEAN (*VALID)(PVOID);
 typedef SIZE_T (*SIZE_MDL)(PVOID, SIZE_T);
 typedef VOID (*PARTIAL)(PMDL, PMDL, PVOID, ULONG);
@@ -228,6 +229,7 @@ static void testContiguousOwnership(void)
     CONTIG_FREE release = (CONTIG_FREE)find("MmFreeContiguousMemory");
     CONTIG_FREE_CACHE releaseCache = (CONTIG_FREE_CACHE)find("MmFreeContiguousMemorySpecifyCache");
     MAP_IO mapIo = (MAP_IO)find("MmMapIoSpace");
+    UNMAP_IO unmapIo = (UNMAP_IO)find("MmUnmapIoSpace");
     VALID valid = (VALID)find("MmIsAddressValid");
     VALID nonPaged = (VALID)WkMemoryApproximateExports[0].Address;
     PUCHAR owned, pool;
@@ -248,7 +250,7 @@ static void testContiguousOwnership(void)
     contigBase = 0;
     owned = allocate(4097, pa(0x1fff));
     CHECK(owned && WvMmGetPhysicalAddress(owned).QuadPart == 0 && valid(owned));
-    if (!owned) return;
+    if (!owned) goto restore;
     CHECK(WvMmGetPhysicalAddress(owned + 4096).QuadPart == 4096);
     CHECK(nonPaged(owned) && nonPaged(owned + 4096));
     CHECK(!nonPaged(owned + 4097) && !nonPaged(NULL));
@@ -258,6 +260,7 @@ static void testContiguousOwnership(void)
     CHECK(foreign && !nonPaged(foreign));
     release(foreign);
     CHECK(liveContiguous == 1 && valid(owned) && nonPaged(owned));
+    if (foreign) unmapIo(foreign, 4096);
     release(owned + 1);
     CHECK(liveContiguous == 1 && nonPaged(owned));
     WkPoolFree(pool);
@@ -270,6 +273,7 @@ static void testContiguousOwnership(void)
     CHECK(liveContiguous == 1 && nonPaged(owned)); /* cache attributes */
     releaseCache(owned, 4096, MmCached);
     CHECK(liveContiguous == 0 && !nonPaged(owned));
+restore:
     contigBase = savedBase;
 }
 

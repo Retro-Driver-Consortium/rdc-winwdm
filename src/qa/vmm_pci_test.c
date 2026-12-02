@@ -163,7 +163,8 @@ int main(void)
     CHECK(get(EisaConfiguration, 0, slot(4, 0), buffer, 4) == 0);
     memset(buffer, 0xee, sizeof(buffer));
     CHECK(getByOffset(EisaConfiguration, 0, slot(4, 0), buffer, 5, 7) == 0);
-    CHECK(buffer[0] == 0xee && buffer[6] == 0xee);
+    for (i = 0; i < sizeof(buffer); ++i)
+        CHECK(buffer[i] == 0xee);
     CHECK(set(EisaConfiguration, 0, slot(4, 0), data, 4) == 0);
     CHECK(set(Cmos, 0, slot(4, 0), data, 4) == 0);
     CHECK(setByOffset(EisaConfiguration, 0, slot(4, 0), data, 4, 2) == 0);

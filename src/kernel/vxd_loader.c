@@ -218,9 +218,6 @@ static const WK_EXPORT *const stage2Exports[] = {
 
 /* Question 594 holds these names in both modes on Windows 95. */
 static const WK_EXPORT *const win3ResourceExports[] = { WkResExports, NULL };
-static const WK_EXPORT *const xpMemoryApproximateExports[] = {
-    WkMemoryApproximateExports, NULL
-};
 
 /* ntpnp.sys: the module name under which Windows 95's NTKERN.VXD of the USB
  * supplement registers its Plug and Play calls, imported by that supplement's
@@ -262,10 +259,9 @@ PVOID WkLoaderLookup(const char *module, const char *name)
         if (WkPlatKind() == WK_PLATFORM_3X) {
             a = WkLoaderLookupTables(win3ResourceExports, FALSE, name);
             if (a) return a;
-        } else if (optedIn && !halModule) {
-            a = WkLoaderLookupTables(xpMemoryApproximateExports, FALSE, name);
-            if (a) return a;
         }
+        a = WkVxdXpMemoryLookup(vmmVersion, halModule, optedIn, name);
+        if (a) return a;
         a = WkLoaderLookupTables(stage2Exports, optedIn, name);
         if (a) return a;
     }

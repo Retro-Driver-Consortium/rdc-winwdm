@@ -51,9 +51,9 @@ def capabilities(audit):
     assert wdm.vmm_names() & NAMES == vmm_exact | {SECTION}
     assert wdm.vmm_names(opted=True) & NAMES == vmm_exact | {SECTION, OWNED}
     loader = (SRC / "kernel/vxd_loader.c").read_text(encoding="ascii")
-    assert "WkMemoryApproximateExports, NULL" in loader
-    assert """} else if (optedIn && !halModule) {
-            a = WkLoaderLookupTables(xpMemoryApproximateExports, FALSE, name);""" in loader
+    assert "WkVxdXpMemoryLookup(vmmVersion, halModule, optedIn, name)" in loader
+    lookup = (SRC / "kernel/vxd_lookup.c").read_text(encoding="ascii")
+    assert "WkMemoryApproximateExports, NULL" in lookup
     assert "WkMemoryApproximateExports" not in loader.split("stage2Exports[] = {", 1)[1].split("};", 1)[0]
     assert all(not ({name for _, name in HELD_REPORTS} & wdm.vmm_names(opted=opted))
                for opted in (False, True))

@@ -24,7 +24,16 @@ def selftest():
               "if (contiguous[slot].Address == address &&",
               "if (contiguous[slot].Bytes && (!specifyBytes || contiguous[slot].Address == address) &&",
               test, flags, failure="liveContiguous == 1 && valid(owned) && nonPaged(owned)")
-    print("wdxp_step5_alter: mismatched cache mode and foreign mapping free both caught")
+        lookup_flags = ["-I" + str(SRC / "qa/vmm_hio_host"), "-I" + str(SRC / "include")]
+        lookup_helpers = ("kernel/vxd_approx.c", "kernel/wdmcpu.c")
+        check(directory, "ownership lookup control", "vxd_lookup.c", None, None,
+              "vmm_approx_test.c", lookup_flags, helpers=lookup_helpers)
+        check(directory, "98/Me ownership lookup exposed", "vxd_lookup.c",
+              "if (vmmVersion != 0x0400 || halModule || !optedIn)",
+              "if (vmmVersion < 0x0400 || halModule || !optedIn)",
+              "vmm_approx_test.c", lookup_flags, helpers=lookup_helpers,
+              failure="WkVxdXpMemoryLookup(laterVmm[i], FALSE, TRUE, owned) == NULL")
+    print("wdxp_step5_alter: mismatched cache mode, foreign free and 98/Me opt-in binding caught")
 
 
 if __name__ == "__main__":

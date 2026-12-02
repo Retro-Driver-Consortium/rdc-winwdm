@@ -60,7 +60,9 @@ def capabilities(audit):
     assert "'__imp__HalSetBusDataByOffset@24'" in build
     catalog = mkw120stub.CATALOGS
     for edition in ("w98fe", "w98se", "me", *mkw120stub.RELEASES_2000):
-        assert "HalSetBusDataByOffset" in (catalog / edition / "hal.exp").read_text(encoding="ascii").splitlines()
+        exports = (catalog / edition / "hal.exp").read_text(encoding="ascii").splitlines()
+        assert "HalSetBusDataByOffset" in exports, edition
+        assert (SET_DATA[1] in exports) == (edition in mkw120stub.RELEASES_2000), edition
 
     loader = (SRC / "kernel/vxd_loader.c").read_text(encoding="ascii")
     default_tables = loader.split("stage2Exports[] = {", 1)[1].split("};", 1)[0]
@@ -106,7 +108,11 @@ def option(state):
     return int(default(state) or state == "opt-in-partial")
 
 
-def comparison(audit, after):
+def previous_providers(audit, step1, step2):
+    return {**{pair: original(audit, pair) for pair in audit}, **step1, **step2}
+
+
+def comparison(audit, after, previous):
     stream = io.StringIO()
     out = csv.writer(stream, lineterminator="\n")
     out.writerow(("surface", "profile", "image", "module", "name", "original provider",
@@ -119,12 +125,12 @@ def comparison(audit, after):
         total += len(images)
         before = original(audit, pair)
         for index, profile in enumerate(PROFILES):
-            prior, current = before[index], after[pair][index]
+            prior, current = previous[pair][index], after[pair][index]
             if default(prior) and not default(current):
                 assert profile.startswith("95 ") and pair in HELD_REPORTS
             for image in images:
-                out.writerow(("XP extra", profile, image, *pair, prior, prior, current,
-                              default(prior), default(prior), default(current), option(current)))
+                out.writerow(("XP extra", profile, image, *pair, before[index], prior, current,
+                              default(before[index]), default(prior), default(current), option(current)))
     assert total == 130
     # Carry the protected image and 466-name controls through from step 2.
     for row in rows("xp-step2-comparison.csv"):
@@ -137,13 +143,8 @@ def comparison(audit, after):
     return stream.getvalue()
 
 
-def image_comparison(audit, after, step2):
+def image_comparison(audit, after, prior_providers):
     """Recompute image deltas across all 148 demanded XP-extra pairs."""
-    step1 = {(row["module"], row["name"]): tuple(row[profile] for profile in PROFILES)
-             for row in rows("xp-step1-capabilities.csv")}
-    prior_providers = {pair: original(audit, pair) for pair in audit}
-    prior_providers.update(step2)
-    prior_providers.update(step1)
     images = defaultdict(list)
     for pair, row in audit.items():
         if row["class"] == USABLE and row["drivers"]:
@@ -184,7 +185,9 @@ def selftest(write=False):
     audit = {(LIB_MODULE[row["library"]], row["name"]): row for row in rows("xp-surface.csv")}
     assert set(PAIRS).isdisjoint((row["Module"].lower(), row["Name"]) for row in rows("wdm120-state.csv"))
     after = capabilities(audit)
-    step2 = step2_capabilities(audit)
+    step1 = {(row["module"], row["name"]): tuple(row[profile] for profile in PROFILES)
+             for row in rows("xp-step1-capabilities.csv")}
+    previous = previous_providers(audit, step1, step2_capabilities(audit))
     check_allowlist("wwxpbus", (SET_DATA, (HAL, "HalGetBusData"), (HAL, "HalSetBusDataByOffset"),
                                 (KERNEL, "DbgPrint")))
     check_allowlist("wwxpres", ((KERNEL, "IoReportResourceUsage"),))
@@ -195,8 +198,8 @@ def selftest(write=False):
     for pair, states in after.items():
         out.writerow((*pair, *states))
     verify(DATA / "xp-step4-capabilities.csv", stream.getvalue(), write)
-    verify(DATA / "xp-step4-comparison.csv", comparison(audit, after), write)
-    verify(DATA / "xp-step4-images.csv", image_comparison(audit, after, step2), write)
+    verify(DATA / "xp-step4-comparison.csv", comparison(audit, after, previous), write)
+    verify(DATA / "xp-step4-images.csv", image_comparison(audit, after, previous), write)
     print("wdxp_step4_manifest: 11 XP pairs, 130 imports, 13 profiles, three held-report losses per 95 edition")
 
 
