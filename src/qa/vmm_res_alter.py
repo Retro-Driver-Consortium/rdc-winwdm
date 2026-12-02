@@ -95,7 +95,7 @@ def run():
                 (directory / filename).write_text(data, encoding="ascii")
             subprocess.run([
                 *cc, "-DWK_HOST_TEST", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
-                "-I" + str(SRC / "kernel"), "-I" + str(SRC / "include"),
+                "-I" + str(directory), "-I" + str(SRC / "kernel"), "-I" + str(SRC / "include"),
                 "-I" + str(SRC / "qa" / "vmm_pnp_host"), str(SRC / "qa" / "vmm_res_test.c"),
                 str(directory / REPORT), str(directory / CONVERT), "-o", str(image),
             ], check=True)

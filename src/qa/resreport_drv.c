@@ -6,11 +6,16 @@
  *   WK_RR_ROLE 1   WKRRA.SYS   claims, replaces, releases, system resources
  *   WK_RR_ROLE 2   WKRRB.SYS   meets A's claims; fails a replace; detects
  *   WK_RR_ROLE 3   WKRRC.SYS   meets what B left behind
+ *   WK_RR_ROLE 4   WKRRD.SYS   a survey that claims nothing: detection of each interrupt,
+ *                  DMA channel and range the others use, so that a machine's own
+ *                  use of them shows (run first)
  *
  * Every call writes one line, "RR <role><id> <status> <conflict>", to
  * DbgPrint and to the file C:\RRES.TXT (when a file can be written), so that
  * the same image is read on Windows XP (the contract) and on WINWDM.386.
- * The image is an ordinary x86 driver and runs on both.
+ * The image is an ordinary x86 driver and runs on both. It has no
+ * DriverUnload, so that its devices and its claims stay while the next one
+ * loads.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -21,6 +26,10 @@
 #define WK_RR_ROLE 1
 #endif
 
+/* The interrupt the claims use: one a guest's own devices leave free (WKRRD.SYS shows which). */
+#ifndef WK_RR_IRQ
+#define WK_RR_IRQ 9
+#endif
 #define PORT_BASE 0x0700UL
 #define MEM_BASE  0xB0000000UL
 
@@ -105,7 +114,7 @@ static ULONG build(LIST *list, int count, const char *kinds, const ULONG *start,
     return sizeof(CM_RESOURCE_LIST) + (count > 1 ? (count - 1) * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR) : 0);
 }
 
-#define ROLE_NAME (WK_RR_ROLE == 1 ? "A" : WK_RR_ROLE == 2 ? "B" : "C")
+#define ROLE_NAME (WK_RR_ROLE == 1 ? "A" : WK_RR_ROLE == 2 ? "B" : WK_RR_ROLE == 3 ? "C" : "D")
 
 /* IoReportResourceUsage for the driver (use 0) or its device (use 1), or a release (count 0). */
 static NTSTATUS usage(const char *id, int forDevice, int count, const char *kinds, const ULONG *start,
@@ -162,7 +171,7 @@ static VOID roleA(VOID)
     s[0] = PORT_BASE + 0x10; l[0] = 8; h[0] = X;
     s[1] = PORT_BASE + 0x100; l[1] = 8; h[1] = S;
     s[2] = PORT_BASE + 0x200; l[2] = 8; h[2] = D;
-    s[3] = 9; l[3] = 1; h[3] = X;
+    s[3] = WK_RR_IRQ; l[3] = 1; h[3] = X;
     {
         LIST list;
         BOOLEAN conflict = 0;
@@ -202,9 +211,9 @@ static VOID roleB(VOID)
     usage("13", 0, 1, "p", s, l, h, FALSE);             /* driver exclusive: another driver */
     s[0] = PORT_BASE + 0x200; h[0] = S;
     usage("14", 0, 1, "p", s, l, h, FALSE);             /* shared against a driver exclusive claim */
-    s[0] = 9; l[0] = 1; h[0] = X;
+    s[0] = WK_RR_IRQ; l[0] = 1; h[0] = X;
     usage("15", 0, 1, "i", s, l, h, FALSE);             /* A's interrupt */
-    s[0] = 9; h[0] = S;
+    s[0] = WK_RR_IRQ; h[0] = S;
     usage("16", 0, 1, "i", s, l, h, FALSE);             /* the same, shared */
     usage("17", 0, 0, "", s, l, h, FALSE);
     s[0] = MEM_BASE; l[0] = 0x1000; h[0] = X;
@@ -223,9 +232,9 @@ static VOID roleB(VOID)
     detect("31", 1, "p", s, l, h);                      /* free */
     s[0] = PORT_BASE + 0x10;
     detect("32", 1, "p", s, l, h);                      /* A's claim again, after a free detection */
-    /* A usage report for what was just detected, from the same driver. */
+    /* A usage report for what was just detected, from the same driver, beside the driver's list. */
     s[0] = PORT_BASE + 0x400;
-    usage("33", 0, 1, "p", s, l, h, FALSE);
+    usage("33", 1, 1, "p", s, l, h, FALSE);             /* for the device: the driver's list keeps 0x300 */
     detect("34", 0, "", s, l, h);                       /* release the detection */
     s[0] = PORT_BASE + 0x500;
     detect("35", 1, "p", s, l, h);                      /* left held for C */
@@ -238,13 +247,39 @@ static VOID roleC(VOID)
     s[0] = PORT_BASE + 0x300; l[0] = 8; h[0] = X;
     usage("01", 0, 1, "p", s, l, h, FALSE);             /* what B held before its failed replace */
     s[0] = PORT_BASE + 0x400;
-    usage("02", 0, 1, "p", s, l, h, FALSE);             /* what B detected and then reported */
+    usage("02", 0, 1, "p", s, l, h, FALSE);             /* what B detected and then reported for its device */
     s[0] = PORT_BASE + 0x500;
     usage("03", 0, 1, "p", s, l, h, FALSE);             /* what B left claimed for detection */
     s[0] = PORT_BASE + 0x500;
     detect("04", 1, "p", s, l, h);
     s[0] = PORT_BASE + 0x10;
     usage("05", 0, 1, "p", s, l, h, FALSE);             /* A's, once more */
+}
+
+static VOID roleD(VOID)
+{
+    ULONG s[1], l[1];
+    UCHAR h[1];
+    char id[4];
+    int i;
+    h[0] = X; l[0] = 1;
+    for (i = 0; i < 16; ++i) {
+        s[0] = i; id[0] = '0'; id[1] = (char)('0' + i / 10); id[2] = (char)('0' + i % 10); id[3] = 0;
+        id[0] = 'I'; detect(id, 1, "i", s, l, h);
+        detect(id, 0, "", s, l, h);
+    }
+    for (i = 0; i < 8; ++i) {
+        s[0] = i; id[0] = 'M'; id[1] = '0'; id[2] = (char)('0' + i); id[3] = 0;
+        detect(id, 1, "d", s, l, h);
+        detect(id, 0, "", s, l, h);
+    }
+    for (i = 0; i < 6; ++i) {
+        s[0] = PORT_BASE + 0x100UL * i; l[0] = 0x20; id[0] = 'P'; id[1] = '0'; id[2] = (char)('0' + i); id[3] = 0;
+        detect(id, 1, "p", s, l, h);
+        detect(id, 0, "", s, l, h);
+    }
+    s[0] = MEM_BASE; l[0] = 0x1000; detect("MEM", 1, "m", s, l, h);
+    detect("MEM", 0, "", s, l, h);
 }
 
 static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT d, PIRP irp)
@@ -256,13 +291,6 @@ static NTSTATUS NTAPI dispatch(PDEVICE_OBJECT d, PIRP irp)
     return STATUS_SUCCESS;
 }
 
-static VOID NTAPI unload(PDRIVER_OBJECT driver)
-{
-    (void)driver;
-    if (device2) IoDeleteDevice(device2);
-    if (device) IoDeleteDevice(device);
-}
-
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
 {
     NTSTATUS status;
@@ -270,7 +298,6 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
     (void)registry;
     self = driver;
     for (i = 0; i <= IRP_MJ_MAXIMUM_FUNCTION; ++i) driver->MajorFunction[i] = dispatch;
-    driver->DriverUnload = unload;
     status = IoCreateDevice(driver, 0, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &device);
     if (!NT_SUCCESS(status)) return status;
     IoCreateDevice(driver, 0, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &device2);
@@ -280,8 +307,10 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
     roleA();
 #elif WK_RR_ROLE == 2
     roleB();
-#else
+#elif WK_RR_ROLE == 3
     roleC();
+#else
+    roleD();
 #endif
     if (logFile) { ZwClose(logFile); logFile = NULL; }
     return STATUS_SUCCESS;

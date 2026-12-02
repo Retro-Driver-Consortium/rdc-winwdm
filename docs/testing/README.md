@@ -69,3 +69,4 @@ The imported tree's own records are `src/qa/RESULTS.md` and `src/qa/evidence/`, 
 - [avstream-step-1.md](avstream-step-1.md) records the XP x86 ABI comparison, hosted loader refusal test and camera import gate for design record 0050, section 6, step 1.
 - [hosted-nt-midi.md](hosted-nt-midi.md) records design record 0049's host checks and the NT 3.51 and NT 4.0 QEMU xHCI duplex wave, MIDI, surprise removal and replug readings.
 - [hosted-zwloaddriver.md](hosted-zwloaddriver.md) records design record 0055's sampled NT kernel exports, VMM refusal tests and built-image import checks. The guest readings are owed.
+- [windows-95-resource-reports.md](windows-95-resource-reports.md) records design record 0064's host tests, the 44-call conflict reading on Windows 95 retail, OSR2 and OSR2.1, the loads of `eqn.sys`, `parport.sys` and `rocket.sys` and the controller start.
