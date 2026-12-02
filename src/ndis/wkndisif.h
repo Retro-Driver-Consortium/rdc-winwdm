@@ -73,7 +73,9 @@ typedef struct {
     unsigned long (*SendBound)(void *adapter, const WKN_PIECE *pieces, unsigned count, void *cookie, void *binding);
     void (*CancelBinding)(void *adapter, void *binding);
     /* Release, with the status for original sends still held by the
-     * translator. A 5.1 cancel sweep returns WKN_REQUEST_ABORTED. */
+     * translator. A 5.1 sweep returns WKN_REQUEST_ABORTED once any
+     * required cancel notifications have run. An elevated call that
+     * cannot wait for the sweep uses WKN_FAILURE. */
     unsigned long (*ReleaseWithSendStatus)(int instance);
 } WKN_HOST_INTERFACE;
 

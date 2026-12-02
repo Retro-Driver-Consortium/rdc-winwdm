@@ -3596,12 +3596,46 @@ static unsigned char resourceOpen;
 static NST cancelOnResources(MPA *a, WKN_PACKET *p)
 {
     ULONG length;
+    unsigned tag = packetData(p, &length)[0];
     (void)a;
-    if (packetData(p, &length)[0] == 1) {
-        host->CancelBinding(resourceClient->Handle, &resourceOpen);
-        return WKN_RESOURCES;
-    }
-    return WKN_SUCCESS;
+    if (tag == 1) host->CancelBinding(resourceClient->Handle, &resourceOpen);
+    return tag == 1 || tag == 2 ? WKN_RESOURCES : WKN_SUCCESS;
+}
+
+static void s51CancelResources(void *x)
+{
+    RIG r;
+    CLIENT c;
+    unsigned char otherOpen;
+    (void)x;
+    defaults();
+    conf.Ndis51 = 1;
+    conf.Attributes = DESERIALIZE;
+    conf.OnCancel = cancelMiniport;
+    conf.OnSend = cancelOnResources;
+    loadMiniport();
+    startAdapter(&r);
+    KCHECK(claim(&c, 1) == WKN_SUCCESS);
+    resourceClient = &c;
+    queueBound(&c, 1, &resourceOpen);
+    queueBound(&c, 2, &otherOpen);
+    queueBound(&c, 3, &otherOpen);
+    KCHECK(awaitDone(&c, 1, 100) && c.Status[(ULONG_PTR)cookie(&c, 1)] == WKN_REQUEST_ABORTED);
+    KCHECK(awaitDone(&c, 2, 100) && c.Status[(ULONG_PTR)cookie(&c, 2)] == WKN_RESOURCES);
+    KCHECK(awaitDone(&c, 3, 100) && c.Status[(ULONG_PTR)cookie(&c, 3)] == WKN_SUCCESS);
+    KCHECK(!cancelCount && r.A->SendCalls == 3);
+    host->Release(c.Id);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+static NST cancelUnsupportedSend(MPA *a, WKN_PACKET *p)
+{
+    ULONG length;
+    unsigned tag = packetData(p, &length)[0];
+    if (tag == 1) return cancelOnResources(a, p);
+    if (tag == 3 && a->SendCalls == 3) return WKN_RESOURCES;
+    return WKN_PENDING;
 }
 
 static void s51CancelQueued(void *x)
@@ -3642,23 +3676,40 @@ static void s51CancelQueued(void *x)
 static void cancelUnsupported(int ndis51)
 {
     RIG r;
-    CLIENT c;
+    CLIENT c, next;
     defaults();
     conf.Ndis51 = ndis51;
     conf.Junk51 = !ndis51;
-    conf.OnSend = cancelPendingSend;
+    conf.OnSend = cancelUnsupportedSend;
     loadMiniport();
     startAdapter(&r);
     KCHECK(claim(&c, 1) == WKN_SUCCESS);
-    KCHECK(sendFrame(&c, 1, 1));
-    awaitSends(r.A, 1);
-    KCHECK(host->Reset(c.Handle) == WKN_PENDING);
+    resourceClient = &c;
+    queueBound(&c, 1, &resourceOpen);
     KCHECK(awaitDone(&c, 1, 100) && c.Status[(ULONG_PTR)cookie(&c, 1)] == WKN_REQUEST_ABORTED);
-    KCHECK(mpCompleteSend(r.A, WKN_SUCCESS));
+    resourcesBody(r.A);
+
     KCHECK(sendFrame(&c, 2, 2));
     awaitSends(r.A, 2);
-    KCHECK(host->ReleaseWithSendStatus(c.Id) == WKN_FAILURE);
+    KCHECK(!cancelId(r.A->Pending[0]));
+    KCHECK(host->Reset(c.Handle) == WKN_PENDING);
+    KCHECK(awaitDone(&c, 2, 100) && c.Status[(ULONG_PTR)cookie(&c, 2)] == WKN_REQUEST_ABORTED);
     KCHECK(mpCompleteSend(r.A, WKN_SUCCESS));
+    queueBound(&c, 3, &resourceOpen);
+    awaitSends(r.A, 3);
+    queueBound(&c, 4, &resourceOpen);
+    host->CancelBinding(c.Handle, &resourceOpen);
+    KCHECK(awaitDone(&c, 4, 100) && c.Status[(ULONG_PTR)cookie(&c, 4)] == WKN_REQUEST_ABORTED);
+    queueBound(&c, 5, &resourceOpen);
+    KCHECK(host->ReleaseWithSendStatus(c.Id) == WKN_FAILURE);
+    KCHECK(claim(&next, 1) == WKN_SUCCESS);
+    KCHECK(sendFrame(&next, 6, 6));
+    resourcesBody(r.A);
+    awaitSends(r.A, 4);
+    KCHECK(r.A->Sent[3][0] == 6);
+    KCHECK(mpCompleteSend(r.A, WKN_SUCCESS));
+    KCHECK(awaitDone(&next, 6, 100));
+    host->Release(next.Id);
     removeAdapter(&r, 0);
     noLeaks();
 }
@@ -4114,6 +4165,59 @@ static void releaseShutdownSend51(void *x)
     }
     shutdownSendHold51 = 0;
 }
+static void shutdownBeforeRelease(void *x)
+{
+    RIG *r = x;
+    KCHECK(NT_SUCCESS(kern_power(r->Fdo, PowerSystemShutdown)));
+}
+
+static void unblockReleaseSend(void *x)
+{
+    WKN_ADAPTER *a = x;
+    while (a->Bound) kern_point();
+    shutdownSendHold51 = 0;
+}
+
+static void shutdownBody51(MPA *a);
+
+static void s51CancelShutdownRelease(void *x)
+{
+    RIG r;
+    CLIENT c, next;
+    WKN_ADAPTER *a;
+    int shutdown;
+    (void)x;
+    defaults();
+    conf.Ndis51 = 1;
+    conf.OnCancel = mpCancelNever;
+    conf.OnSend = shutdownSend51;
+    conf.OnShutdown = shutdownBody51;
+    loadMiniport();
+    startAdapter(&r);
+    a = r.A->Handle;
+    KCHECK(claim(&c, 1) == WKN_SUCCESS);
+    shutdownSendHold51 = 1;
+    KCHECK(sendFrame(&c, 1, 1));
+    while (!shutdownSendInside51) kern_point();
+    shutdown = kern_spawn(shutdownBeforeRelease, &r, "shutdown");
+    while (!a->Shutdown) kern_point();
+    KCHECK(!a->ShutdownTaken);
+    KCHECK(sendFrame(&c, 2, 2));
+    kern_spawn(unblockReleaseSend, a, "unblock-send");
+    KCHECK(host->ReleaseWithSendStatus(c.Id) == WKN_FAILURE);
+    while (!kern_done(shutdown)) kern_sleep(1);
+    KCHECK(a->ShutdownTaken && !a->Sends.Head && r.A->SendCalls == 1);
+    KCHECK(claim(&next, 1) == WKN_SUCCESS);
+    KCHECK(sendFrame(&next, 3, 3));
+    KCHECK(host->ReleaseWithSendStatus(next.Id) == WKN_FAILURE);
+    KCHECK(!a->Sends.Head && !a->Sends.Tail && !a->Sends.Queued);
+    KCHECK(mpCompleteSend(r.A, WKN_SUCCESS));
+    kern_quiesce();
+    KCHECK(!c.Done[(ULONG_PTR)cookie(&c, 1)] && !c.Done[(ULONG_PTR)cookie(&c, 2)]);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
 static void shutdownBody51(MPA *a)
 {
     WKN_ADAPTER *hostAdapter = a->Handle;
@@ -5053,6 +5157,8 @@ static const SCENARIO scenarios[] = {
     { "ndis51-cancel-binding", s51CancelBinding, 35, 0 },
     { "ndis51-cancel-reset", s51CancelReset, 35, 0 },
     { "ndis51-cancel-queued", s51CancelQueued, 35, 0 },
+    { "ndis51-cancel-resources", s51CancelResources, 35, 0 },
+    { "ndis51-cancel-shutdown-release", s51CancelShutdownRelease, 35, 0 },
     { "ndis51-cancel-null", s51CancelNull, 35, 0 },
     { "ndis51-cancel-version", s51CancelVersion, 35, 0 },
     { "ndis51-buffers", s51Buffers, 35, 0 },
