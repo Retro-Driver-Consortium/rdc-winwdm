@@ -60,19 +60,19 @@ build/vmm_obj_test: qa/vmm_obj_test.c kernel/vxd_obj.c kernel/vxd_host.h qa/vmm_
 	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $(filter %.c,$^) -o $@
 build/vmm_reg_test: kernel/vxd_plat31.h kernel/wdmregabi.h kernel/wdmregcb.h kernel/wdmregwrap.h kernel/wdmregrtl.h kernel/wdmregroot.h kernel/wdmregstr.h qa/vmm_reg_test.c kernel/vxd_reg.c kernel/vxd_host.h qa/vmm_reg_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_reg_host $(filter %.c,$^) -o $@
-build/vmm_mem_test: qa/vmm_mem_test.c kernel/vxd_mem.c kernel/vxd_host.h kernel/wdmpages.h qa/vmm_mem_host/model.h qa/vmm_mem_host/ntddk.h | build
+build/vmm_mem_test: qa/vmm_mem_test.c kernel/vxd_mem.c kernel/wdxpzone.h kernel/vxd_host.h kernel/wdmpages.h qa/vmm_mem_host/model.h qa/vmm_mem_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_mem_host $(filter %.c,$^) -o $@
 build/vmm_pci_test: qa/vmm_pci_test.c kernel/vxd_pci.c kernel/vxd_host.h qa/vmm_mem_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_mem_host $(filter %.c,$^) -o $@
-build/vmm_dma_test: qa/vmm_dma_test.c kernel/vxd_dma.c kernel/vxd_mem.c kernel/vxd_host.h kernel/wdmpages.h qa/vmm_mem_host/model.h qa/vmm_mem_host/ntddk.h | build
+build/vmm_dma_test: qa/vmm_dma_test.c kernel/vxd_dma.c kernel/vxd_mem.c kernel/wdxpzone.h kernel/vxd_host.h kernel/wdmpages.h qa/vmm_mem_host/model.h qa/vmm_mem_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_mem_host $(filter %.c,$^) -o $@
-build/vmm_hio_test: qa/vmm_hio_test.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h qa/vmm_hio_host/ntddk.h | build
+build/vmm_hio_test: qa/vmm_hio_test.c kernel/vxd_hio.c kernel/wdxpreinit.h kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h qa/vmm_hio_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_hio_host $(filter %.c,$^) -o $@
 build/vmm_res_test: qa/vmm_res_test.c kernel/vxd_res.c kernel/vxd_pnpid.c kernel/vxd_res.h kernel/vxd_host.h kernel/vxd_pnp.h kernel/vxd_tree.h kernel/vxd_vmm.h qa/vmm_pnp_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_pnp_host $(filter %.c,$^) -o $@
 build/vmm_irq_test: qa/vmm_irq_test.c kernel/vxd_irq.c kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_irq_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_irq_host $(filter %.c,$^) -o $@
-build/vmm_pnplife_test: qa/vmm_pnplife_test.c kernel/vxd_pnp.c kernel/vxd_cm95.c kernel/vxd_seh.c kernel/wdmnotify.c kernel/vxd_pnpid.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_pnp.h kernel/vxd_tree.h kernel/vxd_host.h kernel/vxd_vmm.h include/wk_gate.h include/wkdevcap.h qa/vmm_pnplife_host/ntddk.h | build
+build/vmm_pnplife_test: qa/vmm_pnplife_test.c kernel/vxd_pnp.c kernel/vxd_cm95.c kernel/vxd_seh.c kernel/wdmnotify.c kernel/vxd_pnpid.c kernel/vxd_hio.c kernel/wdxpreinit.h kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_pnp.h kernel/vxd_tree.h kernel/vxd_host.h kernel/vxd_vmm.h include/wk_gate.h include/wkdevcap.h qa/vmm_pnplife_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_pnplife_host $(filter %.c,$^) -o $@
 # The Plug and Play test driver for the edu device (docs/design/0009-vmm-windows-3x.md, section 5.4): its logic over a model of the device.
 build/edu_pnp_test: qa/edu_pnp_test.c qa/edu_pnp_core.c qa/edu_pnp_core.h qa/vmm_pnp_host/ntddk.h | build
@@ -80,7 +80,7 @@ build/edu_pnp_test: qa/edu_pnp_test.c qa/edu_pnp_core.c qa/edu_pnp_core.h qa/vmm
 # The gateway for Win32 programs (docs/design/0029-vmm-win32-gateway.md,
 # section 5): its release build and its WK_KIT_LOAD build.
 VMM_GATE_SOURCES = qa/vmm_gate_test.c kernel/vxd_gate.c kernel/vxd_file.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c
-VMM_GATE_HEADERS = kernel/vxd_gate_video.inc qa/vmm_gate_video_test.inc qa/vmm_gate_host/ks.h qa/vmm_gate_host/ksmedia.h
+VMM_GATE_HEADERS = kernel/wdxpreinit.h kernel/vxd_gate_video.inc qa/vmm_gate_video_test.inc qa/vmm_gate_host/ks.h qa/vmm_gate_host/ksmedia.h
 VMM2_TESTS += build/vmm_gate_video_test
 build/vmm_gate_video_test: $(VMM_GATE_SOURCES) $(VMM_GATE_HEADERS) qa/stream_pin_property.h qa/stream_pattern.h kernel/vxd_host.h include/wk_gate.h include/protocol.h qa/vmm_gate_host/ntddk.h qa/vmm_file_host/ntddk.h | build
 	$(VMM2_HOST_CC) -DWK_KIT_LOAD -DWK_GATE_VIDEO_TEST -Iqa/vmm_gate_host $(filter %.c,$^) -o $@
@@ -89,14 +89,14 @@ build/vmm_gate_test: $(VMM_GATE_SOURCES) $(VMM_GATE_HEADERS) kernel/vxd_host.h i
 build/vmm_gate_load_test: $(VMM_GATE_SOURCES) $(VMM_GATE_HEADERS) kernel/vxd_host.h include/wk_gate.h include/protocol.h qa/vmm_gate_host/ntddk.h qa/vmm_file_host/ntddk.h | build
 	$(VMM2_HOST_CC) -DWK_KIT_LOAD -Iqa/vmm_gate_host $(filter %.c,$^) -o $@
 # Files for hosted drivers (docs/design/0008-vmm-file-services.md, section 5).
-build/vmm_file_test: qa/vmm_file_test.c kernel/vxd_file.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_file_host/ntddk.h | build
+build/vmm_file_test: qa/vmm_file_test.c kernel/vxd_file.c kernel/vxd_hio.c kernel/wdxpreinit.h kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_file_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_file_host $(filter %.c,$^) -o $@
 # Names beyond WDM 1.0 in task 3.2's groups (docs/design/0025-vmm-stage-2-names.md, section 6).
 build/vmm_sync_test: $(WK_CC_HEADERS)
 build/vmm_sync_test: qa/vmm_sync_test.c kernel/vxd_sync.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h qa/vmm_sync_host/ntddk.h qa/vmm_hio_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_sync_host $(filter %.c,$^) -o $@
 build/vmm_wdm_test: kernel/devqueue.c
-build/vmm_wdm_test: qa/vmm_wdm_test.c kernel/vxd_wdm.c kernel/wdmsvc.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h kernel/wdmsvc.h kernel/wdmrtl.h qa/vmm_wdm_host/ntddk.h | build
+build/vmm_wdm_test: qa/vmm_wdm_test.c kernel/vxd_wdm.c kernel/wdmsvc.c kernel/vxd_hio.c kernel/wdxpreinit.h kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h kernel/wdmsvc.h kernel/wdmrtl.h qa/vmm_wdm_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_wdm_host $(filter-out kernel/devqueue.c,$(filter %.c,$^)) -o $@
 build/wdmrtl_test: qa/wdmrtl_test.c kernel/wdmrtl.c kernel/wdmsd.c host/hmathc.c kernel/wdmrtl.h kernel/wdmsd.h | build
 	$(VMM2_HOST_CC) $(filter %.c,$^) -o $@

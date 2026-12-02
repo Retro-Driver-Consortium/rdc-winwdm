@@ -551,6 +551,13 @@ class Build:
         o['WWXPDSP'] = [d('wwxpdsp', 'qa/wwxpdsp.c')]
         o['WWXPID'] = [d('wwxpid', 'qa/wwxpid.c')]
         o['WWXPCOND'] = [d('wwxpcond', 'qa/wwxpcond.c')]
+        o['WWXPZON'] = [d('wwxpzon', 'qa/wwxpzon.c')]
+        o['WWXPREG'] = [d('wwxpreg', 'qa/wwxpreg.c')]
+        o['WWXPTMR'] = [d('wwxptmr', 'qa/wwxptmr.c')]
+        o['WWXPCAN'] = [d('wwxpcan', 'qa/wwxptmr.c', '-DWK_XP_TIMER_CANCEL')]
+        o['WWXPUUI'] = [d('wwxpuui', 'qa/wwxpuui.c')]
+        o['WWXPREN'] = [d('wwxpren', 'qa/wwxpren.c')]
+        o['WWXPBST'] = [d('wwxpbst', 'qa/wwxpbst.c')]
         o['WWXPRTL'] = [d('wwxprtl', 'qa/wwxprtl.c')]
         o['WWXPNLS'] = [d('wwxpnls', 'qa/wwxpnls.c')]
         o['WWXPUP'] = [d('wwxpup', 'qa/wwxpup.c')]
@@ -624,6 +631,19 @@ class Build:
                                   ['PsGetCurrentProcess', 'PsGetCurrentThread',
                                    'IoGetCurrentProcess', 'KeGetCurrentThread'])
         wwxpcond = self.import_lib('wwxpcond-nt', 'ntoskrnl.exe', ['VerSetConditionMask'])
+        wwxpzon = self.import_lib('wwxpzon-nt', 'ntoskrnl.exe', ['ExInitializeZone',
+                                    'ExExtendZone'])
+        wwxpreg = self.import_lib('wwxpreg-nt', 'ntoskrnl.exe', ['RtlCheckRegistryKey',
+                                    'RtlCreateRegistryKey'])
+        wwxptmr = self.import_lib('wwxptmr-nt', 'ntoskrnl.exe', ['ZwCreateTimer',
+                                    'ZwSetTimer'])
+        wwxpcan = self.import_lib('wwxpcan-nt', 'ntoskrnl.exe', ['ZwCreateTimer',
+                                    'ZwSetTimer',
+                                    'ZwCancelTimer', 'ZwWaitForSingleObject'])
+        wwxpuui = self.import_lib('wwxpuui-nt', 'ntoskrnl.exe', ['ExUuidCreate'])
+        wwxpren = self.import_lib('wwxpren-nt', 'ntoskrnl.exe', ['IoRegisterDriverReinitialization'])
+        wwxpbst = self.import_lib('wwxpbst-nt', 'ntoskrnl.exe', ['IoRegisterBootDriverReinitialization',
+                                    'IoRegisterDriverReinitialization'])
         wwxprtl = self.import_lib('wwxprtl-nt', 'ntoskrnl.exe',
                                   ['RtlCharToInteger', 'RtlCopyString',
                                    'RtlFindNextForwardRunClear', 'RtlLargeIntegerNegate'])
@@ -678,6 +698,13 @@ class Build:
             ('WWXPCX8', [wwxpcx8], lib('ntoskrnl.lib')),
             ('WWXPID', [wwxpid], lib('ntoskrnl.lib')),
             ('WWXPCOND', [wwxpcond], lib('ntoskrnl.lib')),
+            ('WWXPZON', [wwxpzon], lib('ntoskrnl.lib')),
+            ('WWXPREG', [wwxpreg], lib('ntoskrnl.lib')),
+            ('WWXPTMR', [wwxptmr], lib('ntoskrnl.lib')),
+            ('WWXPCAN', [wwxpcan], lib('ntoskrnl.lib')),
+            ('WWXPUUI', [wwxpuui], lib('ntoskrnl.lib')),
+            ('WWXPREN', [wwxpren], lib('ntoskrnl.lib')),
+            ('WWXPBST', [wwxpbst], lib('ntoskrnl.lib')),
             ('WWXPRTL', [wwxprtl], lib('ntoskrnl.lib')),
             ('WWXPNLS', [wwxpnls], lib('ntoskrnl.lib')),
             ('WWXPUP', [wwxpnls], lib('ntoskrnl.lib')),

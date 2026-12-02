@@ -825,7 +825,7 @@ static WK_IMAGE *loadImage(WK_NODE *node, const char *fileName)
         image->RegistryPath.MaximumLength = (USHORT)(image->RegistryPath.Length + sizeof(WCHAR));
         plog("%s: DriverEntry with %s", fileName, full);
     }
-    image->EntryStatus = ((PDRIVER_INITIALIZE)entry)(image->Driver, &image->RegistryPath);
+    image->EntryStatus = WkXpRunDriverEntry((PDRIVER_INITIALIZE)entry, image->Driver, &image->RegistryPath);
     plog("%s: DriverEntry returned %08lx", fileName, image->EntryStatus);
     return image;
 }

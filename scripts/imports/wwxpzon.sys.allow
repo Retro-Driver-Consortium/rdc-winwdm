@@ -1,0 +1,4 @@
+# WWXPZON.SYS, XP step 9 probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExExtendZone
+ntoskrnl.exe!ExInitializeZone

@@ -240,6 +240,8 @@ VOID NTAPI WhStreamLockFailed(PMDL mdl, NTSTATUS code);
 
 /* hdriver.c */
 NTSTATUS WhCreateDriver(WH_DRIVER *driver);
+NTSTATUS WhXpRunDriverEntry(NTSTATUS (NTAPI *entry)(PDRIVER_OBJECT, PUNICODE_STRING),
+    PDRIVER_OBJECT driver, PUNICODE_STRING path);
 void WhDestroyDriver(WH_DRIVER *driver);
 void WhRetireModule(WH_MODULE *module);
 void WhQueueReload(void);

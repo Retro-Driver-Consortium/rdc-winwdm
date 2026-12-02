@@ -146,3 +146,7 @@ NTOSKRNL.EXE,RtlUpcaseUnicodeChar,absent,absent,absent,present,present,present,p
 NTOSKRNL.EXE,RtlUpcaseUnicodeString,absent,absent,absent,present,present,present,present,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
 NTOSKRNL.EXE,RtlUpperChar,absent,absent,absent,present,present,present,present,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
 NTOSKRNL.EXE,RtlUpperString,absent,absent,absent,present,present,present,present,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,ExExtendZone,absent,absent,present,present,present,present,present,portable,-,kernel/wkw120.c,exact,exact,-,-,XP x86 zone layout and segment checks,-
+NTOSKRNL.EXE,ExInitializeZone,absent,absent,present,present,present,present,present,portable,-,kernel/wkw120.c,exact,exact,-,-,XP x86 zone layout and segment checks,-
+NTOSKRNL.EXE,RtlCheckRegistryKey,absent,absent,absent,present,present,present,present,system-object,-,-,none,none,none,-,absolute machine keys using NTKERN handles,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlCreateRegistryKey,absent,absent,absent,present,present,present,present,system-object,-,-,none,none,none,-,absolute machine keys using NTKERN handles,kernel/wkw120opt.c

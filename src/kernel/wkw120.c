@@ -31,6 +31,7 @@
 #include "wdmrtl.h"
 #include "wdmsvc.h"
 #include "wdmext.h"
+#include "wdxpzone.h"
 #include "wdmsd.h"
 #include "wdmpages.h"
 #include "wdmcpu.h"
@@ -1620,6 +1621,8 @@ static LONG FASTCALL W120_InterlockedExchangeAdd(volatile LONG *value, LONG incr
 
 /* The forms of this file, by name, for the generated table's Form 1. */
 static const WK_RTL_EXPORT WkW120Forms[] = {
+    { "ExInitializeZone", (PVOID)wkExInitializeZone },
+    { "ExExtendZone", (PVOID)wkExExtendZone },
     { "ExFreePoolWithTag", (PVOID)W120_ExFreePoolWithTag },
     { "ExIsProcessorFeaturePresent", (PVOID)W120_ExIsProcessorFeaturePresent },
     { "ExVerifySuite", (PVOID)W120_ExVerifySuite },
@@ -1692,12 +1695,57 @@ static PVOID WkW120LookupForm(const char *name)
     return NULL;
 }
 
+/* NTKERN owns the key and its handle. This bridge covers absolute machine
+ * paths. A different root or borrowed handle must never reach ZwClose. */
+static NTSTATUS W120RegistryKey(ULONG relative, PCWSTR path, BOOLEAN create)
+{
+    static const char machine[] = "\\registry\\machine\\";
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES attributes;
+    HANDLE key;
+    ULONG chars;
+    NTSTATUS status;
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL) return STATUS_INVALID_DEVICE_STATE;
+    if (relative != RTL_REGISTRY_ABSOLUTE) return STATUS_NOT_SUPPORTED;
+    if (!path) return STATUS_INVALID_PARAMETER;
+    for (chars = 0; machine[chars]; ++chars) {
+        WCHAR c = path[chars];
+        if (c >= 'A' && c <= 'Z') c = (WCHAR)(c + ('a' - 'A'));
+        if (c != (WCHAR)machine[chars]) return STATUS_NOT_SUPPORTED;
+    }
+    if (!path[chars]) return STATUS_INVALID_PARAMETER;
+    while (chars < 0x7fff && path[chars]) ++chars;
+    if (chars == 0x7fff && path[chars]) return STATUS_NAME_TOO_LONG;
+    name.Buffer = (PWSTR)path;
+    name.Length = name.MaximumLength = (USHORT)(chars * sizeof(WCHAR));
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (create)
+        status = ZwCreateKey(&key, KEY_WRITE, &attributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+    else
+        status = ZwOpenKey(&key, KEY_READ, &attributes);
+    if (!NT_SUCCESS(status)) return status;
+    ZwClose(key);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI W120_RtlCheckRegistryKey(ULONG relative, PCWSTR path)
+{
+    return W120RegistryKey(relative, path, FALSE);
+}
+
+NTSTATUS NTAPI W120_RtlCreateRegistryKey(ULONG relative, PCWSTR path)
+{
+    return W120RegistryKey(relative, path, TRUE);
+}
+
 static PVOID WkW120LookupApprox(const char *name)
 {
     const WK_RTL_EXPORT *e;
     for (e = WkW120ApproxForms; e->Name; ++e)
         if (WkW120StrEq(e->Name, name))
             return e->Address;
+    if (WkW120StrEq(name, "RtlCheckRegistryKey")) return (PVOID)W120_RtlCheckRegistryKey;
+    if (WkW120StrEq(name, "RtlCreateRegistryKey")) return (PVOID)W120_RtlCreateRegistryKey;
     return WkRtlXpApproximateLookup(name, TRUE);
 }
 

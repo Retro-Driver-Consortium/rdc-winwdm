@@ -1,0 +1,4 @@
+# WWXPUUI.SYS, XP step 9 probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExUuidCreate
+ntoskrnl.exe!KeDelayExecutionThread

@@ -59,6 +59,11 @@ CHECK_SELFTESTS += qa/wdxp_step5_alter.py qa/wdxp_step5_manifest.py
 CHECK_SELFTESTS += qa/wdxp_step6_alter.py qa/wdxp_step6_manifest.py
 CHECK_SELFTESTS += qa/wdxp_step7_alter.py qa/wdxp_step7_manifest.py
 CHECK_SELFTESTS += qa/wdxp_step8_alter.py qa/wdxp_step8_manifest.py
+CHECK_SELFTESTS += qa/wdxp_step9_alter.py qa/wdxp_step9_manifest.py qa/wdxp_step9_judge.py
+CHECK_TESTS += build/wdxp_step9_test
+
+build/wdxp_step9_test: qa/wdxp_step9_test.c kernel/wdxpreinit.h kernel/wdxpzone.h host/hxptimer.h qa/wkw120_host/ntddk.h | build
+	$(CC) -m32 -Iqa/wkw120_host -Ikernel -Ihost -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
 build/wdxpversion_test: qa/wdxpversion_test.c kernel/wdxpversion.c kernel/wdxpversion.h kernel/wkcc.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
@@ -97,7 +102,7 @@ build/fileclass_test: qa/fileclass_test.c kernel/wdmfile.h qa/vmm_file_host/ntdd
 # WKW120.SYS over a fake system (design record 0041, section 10): the
 # supplement's forms and its private interfaces, over the generated table.
 CHECK_TESTS += build/wkw120_test
-build/wkw120_test: qa/wkw120_test.c kernel/wkw120.c kernel/wkw120opt.c kernel/wkw120opt.h kernel/wdmcpu.c kernel/wdxpversion.c kernel/wdxpversion.h kernel/wdxpntversion.h kernel/wdmrtl.c kernel/wdmsvc.c kernel/wdmext.c kernel/wdmsd.c kernel/bitmap.c kernel/csq.c kernel/remove_lock.c kernel/memory.c host/hmathc.c kernel/wkcc.h kernel/wkw120ask.h kernel/wdmpages.h kernel/wdmcpu.h kernel/wdmrtl.h kernel/wdmsvc.h kernel/wdmext.h kernel/wdmsd.h include/wdm_bitmap.h include/wdm_csq.h include/wdm_remove_lock.h qa/wkw120_host/ntddk.h installer/mkw120sys.py ../docs/testing/wdm-120-surface/native.csv kernel/wkw120.common | build
+build/wkw120_test: qa/wkw120_test.c kernel/wkw120.c kernel/wdxpzone.h kernel/wkw120opt.c kernel/wkw120opt.h kernel/wdmcpu.c kernel/wdxpversion.c kernel/wdxpversion.h kernel/wdxpntversion.h kernel/wdmrtl.c kernel/wdmsvc.c kernel/wdmext.c kernel/wdmsd.c kernel/bitmap.c kernel/csq.c kernel/remove_lock.c kernel/memory.c host/hmathc.c kernel/wkcc.h kernel/wkw120ask.h kernel/wdmpages.h kernel/wdmcpu.h kernel/wdmrtl.h kernel/wdmsvc.h kernel/wdmext.h kernel/wdmsd.h include/wdm_bitmap.h include/wdm_csq.h include/wdm_remove_lock.h qa/wkw120_host/ntddk.h installer/mkw120sys.py ../docs/testing/wdm-120-surface/native.csv kernel/wkw120.common | build
 	python3 -I -B installer/mkw120sys.py --out build/W120
 	$(CC) -D_NTDDK_ -DWKW120_TEST_HOOKS -DWK_AVS_QUALIFICATION -DWK_AVS_QEMU_MAP98 -include qa/wkw120_host/ntddk.h -Iqa/wkw120_host -Iinclude -Ikernel -std=c11 -Wall -Wextra -Werror -O2 -pthread \
 	    qa/wkw120_test.c kernel/wkw120.c kernel/wkw120opt.c kernel/wdmcpu.c kernel/wdxpversion.c build/W120/wkw120tab.c kernel/wdmrtl.c kernel/wdmsvc.c kernel/wdmext.c kernel/wdmsd.c kernel/bitmap.c kernel/csq.c kernel/remove_lock.c kernel/memory.c host/hmathc.c -o $@

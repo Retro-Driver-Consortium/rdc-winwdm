@@ -99,10 +99,12 @@ def extra(folder=HERE):
     return out
 
 
-XP_OPTION = frozenset((
+XP_CASE_OPTION = frozenset((
     "RtlCompareString", "RtlEqualString", "RtlPrefixUnicodeString",
     "RtlUpcaseUnicodeChar", "RtlUpcaseUnicodeString", "RtlUpperChar", "RtlUpperString",
 ))
+
+XP_OPTION = XP_CASE_OPTION | {"RtlCheckRegistryKey", "RtlCreateRegistryKey"}
 
 # Ordered to keep existing detector numbers as XP steps add rows.
 XP_EXTRA = (
@@ -120,7 +122,11 @@ XP_EXTRA = (
     ("ntoskrnl.exe", "RtlCopyString"),
     ("ntoskrnl.exe", "RtlFindNextForwardRunClear"),
     ("ntoskrnl.exe", "RtlLargeIntegerNegate"),
-    *(("ntoskrnl.exe", name) for name in sorted(XP_OPTION)),
+    *(("ntoskrnl.exe", name) for name in sorted(XP_CASE_OPTION)),
+    ("ntoskrnl.exe", "ExExtendZone"),
+    ("ntoskrnl.exe", "ExInitializeZone"),
+    ("ntoskrnl.exe", "RtlCheckRegistryKey"),
+    ("ntoskrnl.exe", "RtlCreateRegistryKey"),
 )
 
 

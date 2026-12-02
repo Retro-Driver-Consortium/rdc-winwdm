@@ -34,6 +34,7 @@ typedef int64_t LONGLONG;
 typedef uintptr_t ULONG_PTR, SIZE_T, *PSIZE_T, KSPIN_LOCK, *PKSPIN_LOCK;
 typedef PVOID HANDLE, *PHANDLE;
 typedef CCHAR KPROCESSOR_MODE;
+typedef enum { NotificationTimer, SynchronizationTimer } TIMER_TYPE;
 typedef enum {
     ConfigurationSpaceUndefined = -1,
     Cmos,
@@ -88,10 +89,17 @@ typedef struct { ULONG Length; HANDLE RootDirectory; PUNICODE_STRING ObjectName;
 #define STATUS_DELETE_PENDING ((NTSTATUS)0xc0000056L)
 #define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
 
+#define OBJ_KERNEL_HANDLE 0x00000200L
 #define OBJ_CASE_INSENSITIVE 0x00000040L
 #define OBJ_OPENIF 0x00000080L
 #define EVENT_ALL_ACCESS 0x1f0003
 #define KEY_READ 0x20019
+#define KEY_WRITE 0x20006
+#define RTL_REGISTRY_ABSOLUTE 0
+#define REG_OPTION_NON_VOLATILE 0
+#define STATUS_INVALID_DEVICE_STATE ((NTSTATUS)0xc0000184L)
+#define STATUS_OBJECT_NAME_NOT_FOUND ((NTSTATUS)0xc0000034L)
+#define STATUS_NAME_TOO_LONG ((NTSTATUS)0xc0000106L)
 #define IO_NO_INCREMENT 0
 #define PAGE_SIZE 4096
 
@@ -396,6 +404,8 @@ extern VOID KeBugCheckEx(ULONG code, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c, ULON
 extern NTSTATUS KeDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER interval);
 extern NTSTATUS IoReportTargetDeviceChange(PDEVICE_OBJECT device, PVOID structure);
 extern NTSTATUS ZwOpenKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes);
+extern NTSTATUS ZwCreateKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+    ULONG title, PUNICODE_STRING className, ULONG options, PULONG disposition);
 extern NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING value, KEY_VALUE_INFORMATION_CLASS class,
     PVOID info, ULONG bytes, PULONG result);
 extern BOOLEAN IoIsWdmVersionAvailable(USHORT major, USHORT minor);

@@ -28,6 +28,7 @@
 #include "wdmrtl.h"
 #include "wdmsvc.h"
 #include "wdmext.h"
+#include "wkw120opt.h"
 #include "wdmsd.h"
 #include "wdxpversion.h"
 #include "wkcc.h"
@@ -314,8 +315,35 @@ NTSTATUS IoReportTargetDeviceChange(PDEVICE_OBJECT device, PVOID structure)
     reportSeenVersion = structure ? ((PLUGPLAY_NOTIFICATION_HEADER *)structure)->Version : 0;
     return STATUS_SUCCESS;
 }
+static int watchRegistry, registryExists, registryOpens, registryCreates;
+static const WCHAR registryPath[] = u"\\Registry\\Machine\\Software\\WkXpProbe";
+
+static void checkRegistryAccess(ACCESS_MASK access, POBJECT_ATTRIBUTES attributes, ACCESS_MASK expected)
+{
+    CHECK(access == expected && !attributes->RootDirectory &&
+          attributes->Attributes == OBJ_CASE_INSENSITIVE);
+    CHECK(attributes->ObjectName->Length == sizeof(registryPath) - sizeof(WCHAR));
+    CHECK(!memcmp(attributes->ObjectName->Buffer, registryPath, sizeof(registryPath) - sizeof(WCHAR)));
+}
+
+NTSTATUS ZwCreateKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+    ULONG title, PUNICODE_STRING className, ULONG options, PULONG disposition)
+{
+    CHECK(watchRegistry && !title && !className && !options && !disposition);
+    checkRegistryAccess(access, attributes, KEY_WRITE);
+    ++registryCreates;
+    registryExists = 1;
+    *key = (HANDLE)0x99;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS ZwOpenKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
 {
+    if (watchRegistry) {
+        checkRegistryAccess(access, attributes, KEY_READ);
+        ++registryOpens;
+        if (!registryExists) return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
     (void)access;
     (void)attributes;
     *key = (HANDLE)0x88;
@@ -463,6 +491,8 @@ static PVOID form(const char *name)
 static PVOID approxForm(const char *name)
 {
     const WK_RTL_EXPORT *e;
+    if (!strcmp(name, "RtlCheckRegistryKey")) return (PVOID)W120_RtlCheckRegistryKey;
+    if (!strcmp(name, "RtlCreateRegistryKey")) return (PVOID)W120_RtlCreateRegistryKey;
     for (e = WkW120ApproxForms; e->Name; ++e)
         if (!strcmp(e->Name, name))
             return e->Address;
@@ -2186,12 +2216,42 @@ static void dispatcherStep6(void)
     watchSpinLock = 0;
 }
 
+static void registryStep9(void)
+{
+    typedef NTSTATUS (NTAPI *REGISTRY_KEY)(ULONG, PCWSTR);
+    REGISTRY_KEY check = (REGISTRY_KEY)form("RtlCheckRegistryKey");
+    REGISTRY_KEY create = (REGISTRY_KEY)form("RtlCreateRegistryKey");
+    int closes = closedCount;
+
+    CHECK(check && create);
+    if (!check || !create) return;
+    watchRegistry = 1;
+    irql = PASSIVE_LEVEL;
+    CHECK(check(RTL_REGISTRY_ABSOLUTE, registryPath) == STATUS_OBJECT_NAME_NOT_FOUND);
+    CHECK(!registryExists && registryOpens == 1 && closedCount == closes);
+    CHECK(create(RTL_REGISTRY_ABSOLUTE, registryPath) == STATUS_SUCCESS);
+    CHECK(registryExists && registryCreates == 1 && closedCount == closes + 1 &&
+          lastClosedHandle == (HANDLE)0x99);
+    CHECK(check(RTL_REGISTRY_ABSOLUTE, registryPath) == STATUS_SUCCESS);
+    CHECK(registryOpens == 2 && closedCount == closes + 2 && lastClosedHandle == (HANDLE)0x88);
+    CHECK(check(RTL_REGISTRY_HANDLE, (PCWSTR)0x44) == STATUS_NOT_SUPPORTED);
+    CHECK(create(RTL_REGISTRY_CONTROL, registryPath) == STATUS_NOT_SUPPORTED);
+    CHECK(create(RTL_REGISTRY_ABSOLUTE, u"\\Registry\\User\\Default") == STATUS_NOT_SUPPORTED);
+    irql = DISPATCH_LEVEL;
+    CHECK(check(RTL_REGISTRY_ABSOLUTE, registryPath) == STATUS_INVALID_DEVICE_STATE);
+    CHECK(create(RTL_REGISTRY_ABSOLUTE, registryPath) == STATUS_INVALID_DEVICE_STATE);
+    CHECK(registryOpens == 2 && registryCreates == 1 && closedCount == closes + 2);
+    irql = PASSIVE_LEVEL;
+    watchRegistry = 0;
+}
+
 int main(void)
 {
     alarm(60);
     everyName();
     halSetBusData();
     dispatcherStep6();
+    registryStep9();
     noImplementation();
     slist();
     workItem();

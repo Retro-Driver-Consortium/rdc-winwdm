@@ -146,3 +146,7 @@ NTOSKRNL.EXE,RtlUpcaseUnicodeChar,portable,-,-,none,none,none,-,limited case map
 NTOSKRNL.EXE,RtlUpcaseUnicodeString,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
 NTOSKRNL.EXE,RtlUpperChar,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
 NTOSKRNL.EXE,RtlUpperString,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,ExExtendZone,portable,-,kernel/wkw120.c,exact,exact,-,-,XP x86 zone layout and segment checks,-
+NTOSKRNL.EXE,ExInitializeZone,portable,-,kernel/wkw120.c,exact,exact,-,-,XP x86 zone layout and segment checks,-
+NTOSKRNL.EXE,RtlCheckRegistryKey,system-object,-,-,none,none,none,-,absolute machine keys using NTKERN handles,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlCreateRegistryKey,system-object,-,-,none,none,none,-,absolute machine keys using NTKERN handles,kernel/wkw120opt.c

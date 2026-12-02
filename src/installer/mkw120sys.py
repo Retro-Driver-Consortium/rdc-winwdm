@@ -801,10 +801,10 @@ def selftest():
     if len(data_entries) != 1 or data_entries[0]["module"] != "ntoskrnl.exe":
         return "the 98-family list lacks the kernel data export"
     names98 = {e["name"] for e in entries98}
-    if len(names98) != 148 or len(entries98) != len(names98):
-        return "the 98-family supplement list does not have 148 distinct names"
-    if len(exported) != 148:
-        return "the routine set is %d names, not 148" % len(exported)
+    if len(names98) != 152 or len(entries98) != len(names98):
+        return "the 98-family supplement list does not have 152 distinct names"
+    if len(exported) != 152:
+        return "the routine set is %d names, not 152" % len(exported)
     sets = binding_sets(tracked, exported)
     if any(sets[s][2] for s in SYSTEMS[:3]):
         return "a 98-family system marked complete while a held name is absent there"

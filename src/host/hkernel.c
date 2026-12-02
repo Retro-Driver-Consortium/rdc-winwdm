@@ -551,12 +551,27 @@ static NTSTATUS NTAPI ioReportResourceUsageShim(PUNICODE_STRING className, PDRIV
                                  deviceList, deviceSize, override, conflict);
 }
 
-typedef VOID (NTAPI *WH_REINIT)(PDRIVER_OBJECT, PVOID, ULONG);
-static VOID NTAPI ioRegisterDriverReinitialization(PDRIVER_OBJECT driver, WH_REINIT routine, PVOID context)
+static ULONG xpReinitLock(VOID)
 {
-    /* The host calls the routine once after the driver's entry point. */
-    WhLog("host: driver reinitialization requested\n");
-    routine(driver, context, 1);
+    KIRQL old;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    return old;
+}
+
+static VOID xpReinitUnlock(ULONG token) { KeReleaseSpinLock(&WhGlobalLock, (KIRQL)token); }
+#define xpReinitAlloc(bytes) WhAlloc(NonPagedPool, (bytes))
+#define xpReinitFree WhFree
+#define xpReinitIrql KeGetCurrentIrql
+#include "../kernel/wdxpreinit.h"
+
+NTSTATUS WhXpRunDriverEntry(WK_XP_DRIVER_ENTRY entry, PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    return xpRunEntry(entry, driver, path);
+}
+
+static VOID NTAPI ioRegisterDriverReinitialization(PDRIVER_OBJECT driver, WK_XP_REINITIALIZE routine, PVOID context)
+{
+    xpQueueReinit(driver, routine, context);
 }
 
 /* --------------------------------------------------------------- Power */

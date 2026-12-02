@@ -707,7 +707,8 @@ int WK_CDECL WkVxdLoad(DIOC_PARAMS *p)
             driver->Object.DriverExtension = &driver->Extension;
             driver->Extension.DriverObject = &driver->Object;
             RtlInitUnicodeString(&path, L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\WinWdmLoad");
-            r->EntryStatus = ((ENTRY)(image + nt->OptionalHeader.AddressOfEntryPoint))(&driver->Object, &path);
+            r->EntryStatus = WkXpRunDriverEntry((ENTRY)(image + nt->OptionalHeader.AddressOfEntryPoint),
+                &driver->Object, &path);
             debugText(NT_SUCCESS(r->EntryStatus) ? "WINWDM loader: DriverEntry succeeded\r\n" : "WINWDM loader: DriverEntry failed\r\n");
         }
     }

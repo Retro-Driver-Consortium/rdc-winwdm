@@ -5,6 +5,7 @@
 #include "../kernel/wdmsd.h"
 #include "hmodules.h"
 #include "htree.h"
+#include "hxptimer.h"
 
 extern const WH_EXPORT WhKernelFallback[], WhKernelFallback2[], WhKernelFallback3[], WhKernelOverride[], WhHalFallback[];
 extern const WH_EXPORT WhKernelFallback4[], WhKernelFallback5[], WhNt31Override[], WhNt3Formats[];
@@ -96,6 +97,12 @@ PVOID WhResolveImport(const char *module, const char *name)
         if (WhNtVersion < 0x0500 && (p = lookup(WhPsCreateOverride, name))) return p;
         if ((p = lookup(halBusData, name))) return p;
         if (WhNtVersion < 0x0500 && (p = lookup(WhFsdOverride, name))) return p;
+        if (WhNtVersion == 0x0351) {
+            if (!WhStrICmp(name, "ZwCreateTimer") && WhSystemRoutine("ZwCreateTimer"))
+                return (PVOID)xpCreateTimer351;
+            if (!WhStrICmp(name, "ZwSetTimer") && WhSystemRoutine("ZwSetTimer"))
+                return (PVOID)xpSetTimer351;
+        }
         if ((p = real("ntoskrnl.exe", name))) return p;
         if ((p = real("hal.dll", name))) return p;      /* moved between modules across releases */
         if (!WhStrICmp(name, "Exfi386InterlockedDecrementLong") && WhNtVersion == 0x0310)

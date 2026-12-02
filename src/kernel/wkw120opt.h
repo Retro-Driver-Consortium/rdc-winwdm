@@ -9,9 +9,8 @@
 #ifndef WK_W120OPT_H
 #define WK_W120OPT_H
 
-/* Every approximated name of native.csv (its Approx kernel/wkw120opt.c), by
- * name, ending { 0, 0 }; WkW120Initialize takes from it the names the
- * generated table marks Approx. */
+/* The base approximations by name, ending { 0, 0 }. XP-extra forms may
+ * be served by the library's other lookup tables. */
 extern const WK_RTL_EXPORT WkW120ApproxForms[];
 
 /* Called once by WkW120Initialize, at PASSIVE_LEVEL, with the settings it
@@ -25,4 +24,7 @@ VOID WkW120OptStackPage(ULONG_PTR sp, PULONG_PTR low, PULONG_PTR high);
 KIRQL WkW120OptIntToken(KIRQL irql, ULONG flags);
 LONGLONG WkW120OptBias(void);
 
+/* Step 9's NTKERN registry bridge lives with the common Zw imports. */
+NTSTATUS NTAPI W120_RtlCheckRegistryKey(ULONG relative, PCWSTR path);
+NTSTATUS NTAPI W120_RtlCreateRegistryKey(ULONG relative, PCWSTR path);
 #endif

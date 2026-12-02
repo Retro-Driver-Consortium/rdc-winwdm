@@ -844,9 +844,21 @@ static PVOID NTAPI ioGetDriverObjectExtension(PDRIVER_OBJECT driver, PVOID ident
     return NULL;
 }
 
-static VOID NTAPI ioRegisterDriverReinitialization(PDRIVER_OBJECT driver, PVOID routine, PVOID context)
+#define xpReinitLock WkPlatDisable
+#define xpReinitUnlock WkPlatRestore
+#define xpReinitAlloc WkPoolAllocate
+#define xpReinitFree WkPoolFree
+#define xpReinitIrql() WkIrql
+#include "wdxpreinit.h"
+
+NTSTATUS WkXpRunDriverEntry(WK_XP_DRIVER_ENTRY entry, PDRIVER_OBJECT driver, PUNICODE_STRING path)
 {
-    (void)driver; (void)routine; (void)context;
+    return xpRunEntry(entry, driver, path);
+}
+
+static VOID NTAPI ioRegisterDriverReinitialization(PDRIVER_OBJECT driver, WK_XP_REINITIALIZE routine, PVOID context)
+{
+    xpQueueReinit(driver, routine, context);
 }
 
 /* ------------------------------------------------------------------ */

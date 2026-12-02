@@ -823,7 +823,8 @@ The existing option remains required for an approximate 1.20 answer.
 9. **Reinitialization, registry, timers, zones and UUIDs** (10 pairs, 48
    image imports). Add the remaining names in section 3.14. Exercise
    startup, object handle, zone and UUID tests. Alter the boot order, close
-   path and restart sequence.
+   path and restart sequence. See the
+   [step 9 checkpoint](../testing/wdm-120-xp-step9.md).
 
 10. **Security descriptors and access, Hard errors and verification, Data
    exports** (16 pairs, 146 image imports). Add the remaining names in
