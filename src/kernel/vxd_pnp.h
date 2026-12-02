@@ -15,6 +15,10 @@
 
 BOOLEAN WkPnpDevnodeHostedBy(WK_DEVNODE devnode, PDRIVER_OBJECT driver);
 
+#ifdef WK_HOST_TEST
+BOOLEAN WkPnpTestStartWaitContextAvailable(VOID);
+#endif
+
 /* A CM_RESOURCE_LIST for config on bus, raw or translated; the bytes it
  * needs (0 when config holds no resource, NT's "no resources"). Written
  * only when bytes is large enough. */
