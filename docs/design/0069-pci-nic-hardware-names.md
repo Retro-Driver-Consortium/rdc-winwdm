@@ -1,4 +1,4 @@
-# 0067 - Hardware names of NDIS 5.1 miniports for PCI network adapters
+# 0069 - Hardware names of NDIS 5.1 miniports for PCI network adapters
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
@@ -35,7 +35,7 @@ Each entry point stays in `src/ndis`; the primitive it calls is a provider's. Gr
 
 Served in this release: resources, ports and memory space, interrupt, shared memory and DMA with scatter-gather, PCI slot data, and the immediate names of those groups (the PCI NIC group, 32 of the 42). The ISA DMA channel group is served on NT where the provider exists, after the PCI group is read; on Windows 95 it stays refused. The other-bus group (EISA, MCA, PCMCIA, five names) is a third class, answered as absent: the read names return `NDIS_STATUS_NOT_SUPPORTED` with no data, the attribute-memory names return zero bytes moved, each logged once per name; the host tests fix both answers. They are not counted among the refused names. A hosted miniport is classified by what it imports: one importing a refused name still loads, and its failure is then its own.
 
-**Recommended (question 625): the PCI group served, the ISA DMA channel group on NT only, the other buses answered as absent.** The test subjects of question 588 import only PCI-group names (section 7); no provider exists for the other buses.
+**Recommended (question 631): the PCI group served, the ISA DMA channel group on NT only, the other buses answered as absent.** The test subjects of question 588 import only PCI-group names (section 7); no provider exists for the other buses.
 
 ### 3.2 Resources
 
@@ -75,9 +75,9 @@ The code of this record needs lane A's providers from record 0063, steps 2, 4 an
 
 ## 8. Questions
 
-625. **What is served** (task 6.14; section 3.1). (a) The PCI group, the ISA DMA channel group on NT only, and the other buses answered as absent; (b) all 42 names served, the other buses by new providers; (c) the PCI group alone. **Recommended: (a)**: it covers every subject, serves the one group with a provider on a single host, and invents no provider for buses no test machine has. **Decided** under the maintainers' standing instruction: (a); delegated.
-626. **Where the interrupt's deferred work runs** (section 3.3). (a) In a per-adapter DPC feeding the adapter's existing work loop, under its serialization; (b) from the ISR path directly at dispatch level in the provider; (c) in a thread. **Recommended: (a)**: it is the NDIS contract's model and reuses the loop whose ordering records 0030 and 0043 already fix. **Decided** under the maintainers' standing instruction: (a); delegated.
-627. **The test subjects and licences** (section 7). (a) The three XP-era drivers kept outside the repository and cited by hash, RLTKLAN and a probe miniport of this project's own beside them; (b) a probe miniport alone; (c) ship the XP drivers. **Recommended: (a)**: question 588 names them as subjects "where the licences allow", and their licences do not allow redistribution. **Decided** under the maintainers' standing instruction: (a); delegated.
+631. **What is served** (task 6.14; section 3.1). (a) The PCI group, the ISA DMA channel group on NT only, and the other buses answered as absent; (b) all 42 names served, the other buses by new providers; (c) the PCI group alone. **Recommended: (a)**: it covers every subject, serves the one group with a provider on a single host, and invents no provider for buses no test machine has. **Decided** under the maintainers' standing instruction: (a); delegated.
+632. **Where the interrupt's deferred work runs** (section 3.3). (a) In a per-adapter DPC feeding the adapter's existing work loop, under its serialization; (b) from the ISR path directly at dispatch level in the provider; (c) in a thread. **Recommended: (a)**: it is the NDIS contract's model and reuses the loop whose ordering records 0030 and 0043 already fix. **Decided** under the maintainers' standing instruction: (a); delegated.
+633. **The test subjects and licences** (section 7). (a) The three XP-era drivers kept outside the repository and cited by hash, RLTKLAN and a probe miniport of this project's own beside them; (b) a probe miniport alone; (c) ship the XP drivers. **Recommended: (a)**: question 588 names them as subjects "where the licences allow", and their licences do not allow redistribution. **Decided** under the maintainers' standing instruction: (a); delegated.
 
 ## 9. Open points
 

@@ -984,7 +984,7 @@ library checks. See record 0044, sections 3.2 and 3.2.1.
 
 ## 24. Loaded NDIS.VXD export decoder
 
-Task 6.12 implements the host-testable decoder of record 0068,
+Task 6.12 implements the host-testable decoder of record 0070,
 section 3.2. It reads mapped LE object ranges, scans the code objects
 for the registration service, and decodes the nine immediate pushes
 backwards. Object bounds disambiguate instruction widths where the
@@ -1030,5 +1030,5 @@ tests passed 1344, 126, 999 and 84 checks respectively.
 
 The generated vectors are made-up images. Comparisons with real
 Windows 98 First Edition, Second Edition and Me images are still owed.
-The guest probe of record 0068, section 5, is still to be run. The VxD
+The guest probe of record 0070, section 5, is still to be run. The VxD
 side has yet to be written.

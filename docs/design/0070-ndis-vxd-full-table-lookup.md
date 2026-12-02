@@ -1,4 +1,4 @@
-# 0068 - Full NDIS.VXD table lookup on Windows 98 and Me
+# 0070 - Full NDIS.VXD table lookup on Windows 98 and Me
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
@@ -26,7 +26,7 @@ This record chooses how the layer reads the whole table at run time, so that it 
 - **(b) Read `NDIS.VXD` from its file** (the system folder, or inside `VMM32.VXD`, a W3 container) after the file system is up, with the offline rules and the file's fixups. Exact for the file, but later than the order at which the layer registers its table and dependent on a file the running image may not equal.
 - **(c) Keep detector images and add a built-in catalog of the three systems' tables** (from the offline reader) selected by the system's identity. Rejected by `AGENTS.md`, "Detect, do not assume", and by record 0039, section 3.6, "Not taken": a system file updated since the catalog was read would have a name of its replaced.
 
-**Recommended (question 623): (a)**, with the detector images kept as the cross-check and the fallback of section 3.3.
+**Recommended (question 629): (a)**, with the detector images kept as the cross-check and the fallback of section 3.3.
 
 ### 3.2 The reading
 
@@ -61,8 +61,8 @@ Changes: `WKN51.VXD` gains the reading; `src/qa` gains the decoder's host test. 
 
 ## 6. Questions
 
-623. **How the full table is read** (task 6.12; section 3.1). (a) By a scan of the loaded `NDIS.VXD`; (b) by reading its file; (c) by a built-in catalog. **Recommended: (a)**: no file access at the layer's early order, the running image's own bytes (record 0039, section 3.6), and the offline reader already decodes the same calls. **Decided** under the maintainers' standing instruction: (a); delegated.
-624. **When the scan and a detector disagree** (section 3.3). (a) The name is treated as present and logged; (b) the detector wins; (c) the scan wins. **Recommended: (a)**: a disagreement means one of the two readings is wrong, and the only safe error is never to shadow a system name. **Decided** under the maintainers' standing instruction: (a); delegated.
+629. **How the full table is read** (task 6.12; section 3.1). (a) By a scan of the loaded `NDIS.VXD`; (b) by reading its file; (c) by a built-in catalog. **Recommended: (a)**: no file access at the layer's early order, the running image's own bytes (record 0039, section 3.6), and the offline reader already decodes the same calls. **Decided** under the maintainers' standing instruction: (a); delegated.
+630. **When the scan and a detector disagree** (section 3.3). (a) The name is treated as present and logged; (b) the detector wins; (c) the scan wins. **Recommended: (a)**: a disagreement means one of the two readings is wrong, and the only safe error is never to shadow a system name. **Decided** under the maintainers' standing instruction: (a); delegated.
 
 ## 7. Open points
 

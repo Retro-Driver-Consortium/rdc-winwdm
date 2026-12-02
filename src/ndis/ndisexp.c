@@ -1,4 +1,4 @@
-/* Reading loaded NDIS.VXD export registrations (design record 0068).
+/* Reading loaded NDIS.VXD export registrations (design record 0070).
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
