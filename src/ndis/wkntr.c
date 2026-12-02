@@ -452,7 +452,7 @@ unsigned long WkTrStart(WKT *t, int hasNumber, unsigned number, unsigned waitSec
     unsigned long waited, limit = (unsigned long)waitSeconds * 1000UL;
     for (waited = 0;; waited += WKT_STEP_MS) {
         if (!t->Host) t->Host = t->Sys->FindHost(t->Sys->Context);
-        if (t->Host && t->Host->Size >= sizeof(WKN_HOST_INTERFACE)) {
+        if (t->Host && t->Host->Size >= WKN_HOST_BASE_SIZE) {
             void *handle = 0;
             unsigned long s;
             int whole;
@@ -690,7 +690,7 @@ unsigned long WkTrSet(WKT *t, unsigned long oid, const void *buffer, unsigned lo
     }
 }
 
-unsigned long WkTrSend(WKT *t, const WKN_PIECE *pieces, unsigned count)
+unsigned long WkTrSend(WKT *t, const WKN_PIECE *pieces, unsigned count, void *binding)
 {
     void *handle;
     unsigned long s;
@@ -709,7 +709,10 @@ unsigned long WkTrSend(WKT *t, const WKN_PIECE *pieces, unsigned count)
     ++t->Outstanding;
     handle = t->Handle;
     unlock(t);
-    s = t->Host->Send(handle, pieces, count, t);
+    if (binding && WKN_HAS_BOUND_SENDS(t->Host))
+        s = t->Host->SendBound(handle, pieces, count, t, binding);
+    else
+        s = t->Host->Send(handle, pieces, count, t);
     if (s == WKN_PENDING) return WKN_SUCCESS;    /* the host has its copy; SendDone follows */
     lock(t);
     if (t->Outstanding) --t->Outstanding;
@@ -718,6 +721,17 @@ unsigned long WkTrSend(WKT *t, const WKN_PIECE *pieces, unsigned count)
     unlock(t);
     if (room) kick(t);
     return s == WKN_SUCCESS ? WKN_SUCCESS : WKN_FAILURE;
+}
+
+void WkTrCancelBinding(WKT *t, void *binding)
+{
+    const WKN_HOST_INTERFACE *host;
+    void *handle;
+    lock(t);
+    handle = t->State == WKT_BOUND ? t->Handle : 0;
+    host = t->Host;
+    unlock(t);
+    if (handle && host && WKN_HAS_BOUND_SENDS(host)) host->CancelBinding(handle, binding);
 }
 
 unsigned long WkTrReset(WKT *t)

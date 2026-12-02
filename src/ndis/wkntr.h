@@ -200,7 +200,8 @@ unsigned long WkTrSet(WKT *t, unsigned long oid, const void *buffer, unsigned lo
     unsigned long *read, unsigned long *needed);
 /* A frame: WKN_SUCCESS once the host has its copy, WKN_RESOURCES (the
  * system told by SendResources when there is room), or WKN_FAILURE. */
-unsigned long WkTrSend(WKT *t, const WKN_PIECE *pieces, unsigned count);
+unsigned long WkTrSend(WKT *t, const WKN_PIECE *pieces, unsigned count, void *binding);
+void WkTrCancelBinding(WKT *t, void *binding);
 /* A reset: WKN_SUCCESS, or WKN_PENDING with ResetDone to follow. */
 unsigned long WkTrReset(WKT *t);
 /* Gives the system what is kept, and the host what an issuer left to it;

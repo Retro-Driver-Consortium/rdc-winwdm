@@ -61,6 +61,8 @@ typedef WKN_STATUS (NDISAPI *INITIALIZE)(WKN_STATUS *openError, PUINT selected, 
     PVOID handle, PVOID configuration);
 typedef VOID (NDISAPI *HALT)(PVOID context);
 typedef WKN_STATUS (NDISAPI *SEND)(PVOID context, WKN_PACKET *packet, UINT flags);
+/* The XP DDK's ndis.h adds this handler to the 5.1 characteristics. */
+typedef VOID (NDISAPI *CANCELSEND)(PVOID context, PVOID id);
 typedef VOID (NDISAPI *SENDPACKETS)(PVOID context, WKN_PACKET **packets, UINT count);
 typedef WKN_STATUS (NDISAPI *INFORMATION)(PVOID context, ULONG oid, PVOID buffer, ULONG length,
     PULONG done, PULONG needed);
@@ -96,6 +98,8 @@ static BOOLEAN started;
 static const WKN_HOST_INTERFACE hostInterface;
 static WKN_ADAPTER *enterMiniport(PVOID handle);
 static void exitMiniport(WKN_ADAPTER *a);
+PVOID NDISAPI NdisGetPacketCancelId(WKN_PACKET *packet);
+VOID NDISAPI NdisSetPacketCancelId(WKN_PACKET *packet, PVOID id);
 
 static void zero(PVOID p, ULONG n) { PUCHAR b = p; while (n--) *b++ = 0; }
 static void copy(PVOID d, const VOID *s, ULONG n) { PUCHAR a = d; const UCHAR *b = s; while (n--) *a++ = *b++; }
@@ -1439,6 +1443,91 @@ static void finishSend(WKN_ADAPTER *a, WKN_SEND *s, WKN_STATUS status)
     opDone(a);
 }
 
+static CANCELSEND cancelHandler(WKN_ADAPTER *a)
+{
+    WKN_CHARS *c = &a->Driver->Chars;
+    return c->MajorNdisVersion == 5 && c->MinorNdisVersion == 1 ? (CANCELSEND)c->CancelSendPacketsHandler : NULL;
+}
+
+static BOOLEAN matchesCancel(WKN_SEND *s, const WKN_OWNER *owner, PVOID binding, PVOID id)
+{
+    return s->Owner.Instance != WKN_OWNER_DOOR &&
+        (!owner || (s->Owner.Instance == owner->Instance && s->Owner.Generation == owner->Generation)) &&
+        (!binding || s->Binding == binding) && (!id || NdisGetPacketCancelId(s->Packet) == id);
+}
+
+typedef struct {
+    WKN_WORK Item;
+    KEVENT Done;
+    WKN_OWNER Owner;
+    BOOLEAN Notified;
+} WKN_CANCEL_DRAIN;
+
+/* Called with the adapter lock held. Only close or an explicit cancel
+ * removes unsent copies. A reset leaves the queue for normal dispatch. */
+static BOOLEAN markCancelsLocked(WKN_ADAPTER *a, const WKN_OWNER *owner, PVOID binding, PVOID id,
+    BOOLEAN abortQueued)
+{
+    WKN_SEND *s;
+    BOOLEAN marked = FALSE;
+    BOOLEAN canNotify = cancelHandler(a) && !a->ShutdownTaken && a->Phase == WKN_PHASE_READY;
+    for (s = a->InMiniport; s; s = s->Next) {
+        /* A refused send may go back to the queue after close has swept it. */
+        if ((canNotify || (abortQueued && s->State == WKN_OP_IN_HANDLER)) &&
+            !s->Completed && matchesCancel(s, owner, binding, id)) {
+            s->CancelRequested = TRUE;
+            marked = TRUE;
+        }
+    }
+    if (canNotify && marked && abortQueued) postLocked(a, &a->CancelSendItem, WKN_W_CANCEL_SEND);
+    if (abortQueued) {
+        WKN_NODE **link = &a->Sends.Head, *previous = NULL;
+        while (*link) {
+            WKN_NODE *node = *link;
+            s = CONTAINING_RECORD(node, WKN_SEND, Node);
+            if (matchesCancel(s, owner, binding, id)) {
+                *link = node->Next;
+                if (a->Sends.Tail == node) a->Sends.Tail = previous;
+                --a->Sends.Queued;
+                marked = TRUE;
+                postLocked(a, &s->Item, WKN_W_ABORT_SEND);
+            } else {
+                previous = node;
+                link = &node->Next;
+            }
+        }
+    }
+    return canNotify && marked;
+}
+
+/* The work loop owns the send records while calling the miniport. An
+ * inline NdisMSendComplete can post a completion but cannot free one. */
+static void cancelPendingSends(WKN_ADAPTER *a)
+{
+    CANCELSEND handler = cancelHandler(a);
+    WKN_SEND *s;
+    KIRQL old;
+    if (!handler) return;
+    for (;;) {
+        PVOID id = NULL;
+        KeAcquireSpinLock(&a->Lock, &old);
+        if (a->ShutdownTaken || a->Phase != WKN_PHASE_READY) {
+            KeReleaseSpinLock(&a->Lock, old);
+            return;
+        }
+        for (s = a->InMiniport; s; s = s->Next) {
+            if (s->State == WKN_OP_IN_MINIPORT && !s->Completed && s->CancelRequested && !s->CancelIssued) {
+                s->CancelIssued = TRUE;
+                id = NdisGetPacketCancelId(s->Packet);
+                break;
+            }
+        }
+        KeReleaseSpinLock(&a->Lock, old);
+        if (!s) return;
+        if (id) handler(ctxOf(a), id);
+    }
+}
+
 static void freeRequest(WKN_REQUEST *r) { ExFreePool(r); }
 
 /* A request's end: a translator's buffer written and its RequestDone given
@@ -1735,6 +1824,12 @@ static void doWithdraw(WKN_ADAPTER *a)
     WKN_RESET_WAITER *waiters = NULL, *served = NULL;
     KIRQL old;
     KeAcquireSpinLock(&a->Lock, &old);
+    markCancelsLocked(a, NULL, NULL, NULL, FALSE);
+    KeReleaseSpinLock(&a->Lock, old);
+    cancelPendingSends(a);
+    KeAcquireSpinLock(&a->Lock, &old);
+    /* Publish withdrawal after cancel handlers return so that the
+     * surprise-removal notification cannot run alongside them. */
     a->Phase = WKN_PHASE_WITHDRAWN;
     sends = WkNdisSendWithdraw(&a->Sends);
     requests = a->RequestHead;
@@ -1831,6 +1926,25 @@ static void doItem(WKN_ADAPTER *a, WKN_WORK *w)
         if (mine) settleReset(a, done, sends, request, status);
         break;
     }
+    case WKN_W_CANCEL_SEND:
+        cancelPendingSends(a);
+        break;
+    case WKN_W_CANCEL_DRAIN: {
+        WKN_CANCEL_DRAIN *drain = CONTAINING_RECORD(w, WKN_CANCEL_DRAIN, Item);
+        WKN_SEND *s;
+        KeAcquireSpinLock(&a->Lock, &old);
+        /* The loop has run the sweep, but shutdown may have fenced it.
+         * A send already completed needs no notification. */
+        for (s = a->InMiniport; s; s = s->Next)
+            if (!s->Completed && !s->CancelIssued && matchesCancel(s, &drain->Owner, NULL, NULL)) break;
+        drain->Notified = s == NULL;
+        KeReleaseSpinLock(&a->Lock, old);
+        KeSetEvent(&drain->Done, 0, FALSE);
+        break;
+    }
+    case WKN_W_ABORT_SEND:
+        finishSend(a, CONTAINING_RECORD(w, WKN_SEND, Item), WKN_REQUEST_ABORTED);
+        break;
     case WKN_W_RESOURCES:
         KeAcquireSpinLock(&a->Lock, &old);
         WkNdisSendResources(&a->Sends);
@@ -1929,6 +2043,12 @@ static int chooseLocked(WKN_ADAPTER *a, WKN_REQUEST **r, WKN_SEND **s)
     }
     if (a->ResetState == WKN_RESET_IDLE && (n = WkNdisSendTake(&a->Sends)) != NULL) {
         *s = CONTAINING_RECORD(n, WKN_SEND, Node);
+        /* Keep the send visible to a close even before its handler starts. */
+        (*s)->State = WKN_OP_IN_HANDLER;
+        (*s)->ResetGeneration = a->ResetGeneration;
+        (*s)->GivenTick = a->HangTick;
+        (*s)->Next = a->InMiniport;
+        a->InMiniport = *s;
         return GIVE_SEND;
     }
     return GIVE_NONE;
@@ -1951,7 +2071,9 @@ static void giveReset(WKN_ADAPTER *a)
     a->ResetServing = a->ResetWaiters;
     a->ResetWaiters = NULL;
     a->ResetCompleted = FALSE;
+    markCancelsLocked(a, NULL, NULL, NULL, FALSE);
     KeReleaseSpinLock(&a->Lock, old);
+    cancelPendingSends(a);
     WkNdisDoorStatus(a, WKN_RESET_START, NULL, 0);   /* the reset's start, to the door's session */
     st = ((RESET)a->Driver->Chars.ResetHandler)(&addressing, ctxOf(a));
     if (st != WKN_PENDING) {
@@ -2017,18 +2139,18 @@ static void giveSend(WKN_ADAPTER *a, WKN_SEND *s)
     if (s->Owner.Instance == WKN_OWNER_DOOR && !WkNdisDoorCurrent(s->Cookie, s->Owner.Generation)) {
         /* A door's frame of an ended epoch, discarded before the miniport sees it. */
         KeAcquireSpinLock(&a->Lock, &old);
+        s->CancelRequested = TRUE;
+        KeReleaseSpinLock(&a->Lock, old);
+    }
+    KeAcquireSpinLock(&a->Lock, &old);
+    if (s->CancelRequested) {
+        unlinkInMiniportLocked(a, s);
         WkNdisSendResult(&a->Sends, &s->Node, WKN_FAILURE);
         s->State = WKN_OP_DONE;
         KeReleaseSpinLock(&a->Lock, old);
         finishSend(a, s, WKN_REQUEST_ABORTED);
         return;
     }
-    KeAcquireSpinLock(&a->Lock, &old);
-    s->State = WKN_OP_IN_HANDLER;
-    s->ResetGeneration = a->ResetGeneration;
-    s->GivenTick = a->HangTick;
-    s->Next = a->InMiniport;
-    a->InMiniport = s;
     KeReleaseSpinLock(&a->Lock, old);
     if (a->Driver->Chars.SendPacketsHandler) {
         WKN_PACKET *one = s->Packet;
@@ -2043,7 +2165,7 @@ static void giveSend(WKN_ADAPTER *a, WKN_SEND *s)
         /* In the miniport; a completion already queued settles it. */
         WkNdisSendResult(&a->Sends, &s->Node, WKN_PENDING);
         s->State = WKN_OP_IN_MINIPORT;
-    } else if (st == WKN_RESOURCES && serialized(a)) {
+    } else if (st == WKN_RESOURCES && serialized(a) && !s->CancelRequested) {
         /* Back to the head, the queue stopped until a completion or
          * resources: one that came while the handler ran is queued to the
          * loop after this, so it is not lost. A withdrawal that came while
@@ -2055,6 +2177,11 @@ static void giveSend(WKN_ADAPTER *a, WKN_SEND *s)
         unlinkInMiniportLocked(a, s);
         WkNdisSendResult(&a->Sends, &s->Node, WKN_FAILURE);
         s->State = WKN_OP_DONE;
+        if (st == WKN_RESOURCES && s->CancelRequested) {
+            /* A serialized miniport still needs to announce room. */
+            if (serialized(a)) a->Sends.Stopped = TRUE;
+            st = WKN_REQUEST_ABORTED;
+        }
         finish = TRUE;
     }
     KeReleaseSpinLock(&a->Lock, old);
@@ -3221,15 +3348,33 @@ static unsigned long hostClaim(int instance, int hasNumber, unsigned number, int
     return a ? WKN_SUCCESS : WKN_ADAPTER_NOT_FOUND;
 }
 
-static void hostRelease(int instance)
+static unsigned long hostReleaseWithSendStatus(int instance)
 {
     KIRQL old;
     int i, index = -1;
     INSTANCE *in;
+    WKN_CANCEL_DRAIN drain;
+    BOOLEAN waitCancel = FALSE;
+    BOOLEAN canWait = KeGetCurrentIrql() == PASSIVE_LEVEL;
+    drain.Notified = FALSE;
+    zero(&drain.Item, sizeof(drain.Item));
+    KeInitializeEvent(&drain.Done, NotificationEvent, FALSE);
     KeAcquireSpinLock(&hostLock, &old);
     for (i = 0; i < WKN_MAX_INSTANCES; ++i) if (instances[i].Id == instance) { index = i; break; }
-    if (index < 0) { KeReleaseSpinLock(&hostLock, old); return; }
+    if (index < 0) { KeReleaseSpinLock(&hostLock, old); return WKN_FAILURE; }
     in = &instances[index];
+    if (in->Adapter) {
+        WKN_OWNER owner;
+        owner.Instance = index + 1;
+        owner.Generation = in->Generation;
+        KeAcquireSpinLockAtDpcLevel(&in->Adapter->Lock);
+        waitCancel = markCancelsLocked(in->Adapter, &owner, NULL, NULL, TRUE) && canWait;
+        if (waitCancel) {
+            drain.Owner = owner;
+            postLocked(in->Adapter, &drain.Item, WKN_W_CANCEL_DRAIN);
+        }
+        KeReleaseSpinLockFromDpcLevel(&in->Adapter->Lock);
+    }
     ++in->Generation;                    /* no callback for what it gave comes now */
     if (in->Adapter && in->Adapter->Bound == index + 1) in->Adapter->Bound = 0;
     in->Adapter = NULL;
@@ -3237,6 +3382,10 @@ static void hostRelease(int instance)
     in->State = IN_RELEASING;
     WkNdisRelease(&claims, instance);
     KeReleaseSpinLock(&hostLock, old);
+    /* The translator can retire its original packets as soon as Release
+     * returns. Order that after the cancel calls, without waiting for the
+     * miniport to return the host's copies. */
+    if (waitCancel) KeWaitForSingleObject(&drain.Done, Executive, KernelMode, FALSE, NULL);
     for (;;) {
         LONG calls;
         KeAcquireSpinLock(&hostLock, &old);
@@ -3247,9 +3396,14 @@ static void hostRelease(int instance)
             in->Generation = g;          /* kept, so that an old handle of the slot never matches again */
         }
         KeReleaseSpinLock(&hostLock, old);
-        if (!calls) return;
+        if (!calls) return waitCancel && drain.Notified ? WKN_REQUEST_ABORTED : WKN_FAILURE;
         sleepMs(1);
     }
+}
+
+static void hostRelease(int instance)
+{
+    hostReleaseWithSendStatus(instance);
 }
 
 static unsigned long hostRequest(void *adapter, int set, unsigned long oid, void *buffer, unsigned long length,
@@ -3291,7 +3445,7 @@ static unsigned long hostRequest(void *adapter, int set, unsigned long oid, void
     return WKN_PENDING;                  /* RequestDone always follows */
 }
 
-static unsigned long hostSend(void *adapter, const WKN_PIECE *pieces, unsigned count, void *cookie)
+static unsigned long hostSendBound(void *adapter, const WKN_PIECE *pieces, unsigned count, void *cookie, void *binding)
 {
     WKN_OWNER owner;
     WKN_ADAPTER *a = admit(adapter, &owner);
@@ -3299,12 +3453,14 @@ static unsigned long hostSend(void *adapter, const WKN_PIECE *pieces, unsigned c
     ULONG length;
     KIRQL old;
     int taken;
+    INSTANCE *in;
     if (!a) return WKN_ADAPTER_REMOVED;
     s = ExAllocatePoolWithTag(NonPagedPool, sizeof(*s), TAG);
     if (!s) { leaveCall(a); return WKN_RESOURCES; }
     zero(s, FIELD_OFFSET(WKN_SEND, Frame));
     length = WkNdisCopyFrame(s->Frame, WKN_FRAME_MAX, pieces, count);
     s->Cookie = cookie;
+    s->Binding = binding;
     s->Owner = owner;
     s->Packet = newPacket(NULL, 0);
     s->Mdl = length ? IoAllocateMdl(s->Frame, length, FALSE, FALSE, NULL) : NULL;
@@ -3314,13 +3470,42 @@ static unsigned long hostSend(void *adapter, const WKN_PIECE *pieces, unsigned c
     s->Packet->Private.Count = 1;
     s->Packet->Private.PhysicalCount = NDIS_BUFFER_TO_SPAN_PAGES(s->Mdl);
     s->Packet->Private.TotalLength = length;
-    KeAcquireSpinLock(&a->Lock, &old);
-    taken = a->Phase == WKN_PHASE_READY && WkNdisSendPut(&a->Sends, &s->Node);
+    /* The old protocols supply no cancel ID. A live host send record is
+     * unique, including across two NT 3.1 opens on the same adapter. */
+    if (cancelHandler(a)) NdisSetPacketCancelId(s->Packet, s);
+    KeAcquireSpinLock(&hostLock, &old);
+    in = &instances[owner.Instance - 1];
+    KeAcquireSpinLockAtDpcLevel(&a->Lock);
+    taken = in->State == IN_BOUND && in->Generation == owner.Generation &&
+        in->Adapter == a && a->Phase == WKN_PHASE_READY && WkNdisSendPut(&a->Sends, &s->Node);
     if (taken) { ++a->OpsOpen; wakeLocked(a); }
-    KeReleaseSpinLock(&a->Lock, old);
+    KeReleaseSpinLockFromDpcLevel(&a->Lock);
+    KeReleaseSpinLock(&hostLock, old);
     leaveCall(a);
     if (!taken) { freeSend(s); return WKN_ADAPTER_REMOVED; }
     return WKN_PENDING;                  /* SendDone always follows */
+}
+
+static unsigned long hostSend(void *adapter, const WKN_PIECE *pieces, unsigned count, void *cookie)
+{
+    return hostSendBound(adapter, pieces, count, cookie, NULL);
+}
+
+static void cancelBindingSends(void *adapter, PVOID binding, PVOID id)
+{
+    WKN_OWNER owner;
+    WKN_ADAPTER *a = admit(adapter, &owner);
+    KIRQL old;
+    if (!a) return;
+    KeAcquireSpinLock(&a->Lock, &old);
+    markCancelsLocked(a, &owner, binding, id, TRUE);
+    KeReleaseSpinLock(&a->Lock, old);
+    leaveCall(a);
+}
+
+static void hostCancelBinding(void *adapter, void *binding)
+{
+    if (binding) cancelBindingSends(adapter, binding, NULL);
 }
 
 /* A reset: one asked and not yet started takes every caller until it starts
@@ -3367,7 +3552,8 @@ static unsigned long hostFind(const unsigned char address[6], unsigned *number)
 }
 
 static const WKN_HOST_INTERFACE hostInterface = {
-    sizeof(WKN_HOST_INTERFACE), hostClaim, hostRelease, hostRequest, hostSend, hostReset, hostFind
+    sizeof(WKN_HOST_INTERFACE), hostClaim, hostRelease, hostRequest, hostSend, hostReset, hostFind,
+    hostSendBound, hostCancelBinding, hostReleaseWithSendStatus
 };
 
 /* What the Windows 95 loader publishes in WINWDM's descriptor (record 0030,
@@ -3706,8 +3892,13 @@ static PVOID *packetExtension(WKN_PACKET *p)
 VOID NDISAPI NdisSetPacketCancelId(WKN_PACKET *p, PVOID id) { packetExtension(p)[WK51_PACKET_CANCEL_ID_SLOT] = id; }
 /* Record 0043, section 3.1: leave the other nine extension slots alone. */
 PVOID NDISAPI NdisGetPacketCancelId(WKN_PACKET *p) { return packetExtension(p)[WK51_PACKET_CANCEL_ID_SLOT]; }
-/* Record 0043, section 3.1: this host issues no protocol binding handle. */
-VOID NDISAPI NdisCancelSendPackets(PVOID binding, PVOID id) { (void)binding; (void)id; }
+/* Only the live translator claim identifies a binding in this host.
+ * Native protocol handles belong to their system's NDIS. The export
+ * selects an assigned ID. The internal close path uses the wildcard. */
+VOID NDISAPI NdisCancelSendPackets(PVOID binding, PVOID id)
+{
+    if (id) cancelBindingSends(binding, NULL, id);
+}
 /* Record 0043, section 3.1: exactly the size allocated by the pools. */
 UINT NDISAPI NdisPacketSize(UINT reserved) { USHORT at; return (UINT)packetBytes(reserved, &at); }
 /* Record 0043, section 3.1: pool ownership is already in the private part. */

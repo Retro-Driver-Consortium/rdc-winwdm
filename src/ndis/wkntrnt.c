@@ -124,7 +124,7 @@ void WktNtSettings(WKT_HANDLE wrapperContext, int askVersion, WKT_SETTINGS *sett
 /* An NDIS buffer is the NT MDL: its next at offset 0. */
 static WKT_BUFFER nextBuffer(WKT_BUFFER b) { return *(WKT_BUFFER *)b; }
 
-WKT_STATUS WktNtSendPacket(WKT_NT *n, WKN_PACKET *packet)
+WKT_STATUS WktNtSendPacket(WKT_NT *n, WKN_PACKET *packet, void *binding)
 {
     WKN_PIECE pieces[WKT_PIECES];
     unsigned count = 0, total = 0;
@@ -161,11 +161,11 @@ WKT_STATUS WktNtSendPacket(WKT_NT *n, WKN_PACKET *packet)
         }
         whole.Data = n->Gather;
         whole.Length = at;
-        s = WkTrSend(&n->Core, &whole, 1);
+        s = WkTrSend(&n->Core, &whole, 1, binding);
         WktNtReleaseLock(&n->GatherLock);
         return s;
     }
-    return WkTrSend(&n->Core, pieces, count);
+    return WkTrSend(&n->Core, pieces, count, binding);
 }
 
 WKT_STATUS WktNtTransfer(WKT_NT *n, WKN_PACKET *packet, unsigned offset, unsigned bytes, unsigned *transferred)

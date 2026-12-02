@@ -72,7 +72,7 @@ void WktNtSettings(WKT_HANDLE wrapperContext, int askVersion, WKT_SETTINGS *sett
 /* A packet sent: its buffers as pieces for the host, those of a packet of
  * more than WKT_PIECES buffers gathered into the instance's frame first;
  * neither lock of the instance held. */
-WKT_STATUS WktNtSendPacket(WKT_NT *n, WKN_PACKET *packet);
+WKT_STATUS WktNtSendPacket(WKT_NT *n, WKN_PACKET *packet, void *binding);
 
 /* A transfer into a packet from the frame being indicated. */
 WKT_STATUS WktNtTransfer(WKT_NT *n, WKN_PACKET *packet, unsigned offset, unsigned bytes, unsigned *transferred);

@@ -54,7 +54,7 @@ typedef struct {
 } SYS;
 
 static SYS sys;
-static const WKN_HOST_INTERFACE hostTable;
+static WKN_HOST_INTERFACE hostTable;
 
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static _Thread_local int held;          /* this thread holds the instance's lock */
@@ -267,7 +267,21 @@ static unsigned long hReset(void *adapter)
     return host.resetResult;
 }
 
-static const WKN_HOST_INTERFACE hostTable = { sizeof(WKN_HOST_INTERFACE), hClaim, hRelease, hRequest, hSend, hReset, 0 };
+static void *sentBinding, *cancelledBinding;
+static unsigned long hSendBound(void *adapter, const WKN_PIECE *pieces, unsigned count, void *cookie, void *binding)
+{
+    sentBinding = binding;
+    return hSend(adapter, pieces, count, cookie);
+}
+static void hCancelBinding(void *adapter, void *binding)
+{
+    out();
+    CHECK(adapter == host.handle);
+    cancelledBinding = binding;
+}
+static WKN_HOST_INTERFACE hostTable = {
+    sizeof(WKN_HOST_INTERFACE), hClaim, hRelease, hRequest, hSend, hReset, 0, hSendBound, hCancelBinding, 0
+};
 
 /* ------------------------------------------------------------ helpers */
 
@@ -327,7 +341,7 @@ static unsigned long sendBytes(unsigned length)
     for (i = 0; i < length && i < sizeof(frame); ++i) frame[i] = (unsigned char)i;
     p[0].Data = frame; p[0].Length = length < 6 ? length : 6;
     p[1].Data = frame + p[0].Length; p[1].Length = length - p[0].Length;
-    return WkTrSend(tr, p, 2);
+    return WkTrSend(tr, p, 2, NULL);
 }
 
 static void frame(unsigned length, unsigned char tag)
@@ -348,6 +362,37 @@ static void common(void)
 }
 
 /* ------------------------------------------------------------ scenarios */
+
+static void boundSends(void)
+{
+    unsigned char frame[60] = { 0 };
+    WKN_PIECE p = { frame, sizeof(frame) };
+    int binding;
+    unsigned long status;
+    fresh("bound sends", 3, 0);
+    hostTable.Size = WKN_HOST_BASE_SIZE;
+    status = WkTrStart(tr, 0, 0, 5);
+    CHECK(status == WKN_SUCCESS);
+    if (status != WKN_SUCCESS) {
+        hostTable.Size = sizeof(WKN_HOST_INTERFACE);
+        return;
+    }
+    WkTrOpen(tr);
+    host.sendResult = WKN_SUCCESS;
+    CHECK(WkTrSend(tr, &p, 1, &binding) == WKN_SUCCESS && !sentBinding);
+    WkTrCancelBinding(tr, &binding);
+    CHECK(!cancelledBinding);
+    hostTable.Size = offsetof(WKN_HOST_INTERFACE, ReleaseWithSendStatus);
+    CHECK(WkTrSend(tr, &p, 1, &binding) == WKN_SUCCESS && sentBinding == &binding);
+    WkTrCancelBinding(tr, &binding);
+    CHECK(cancelledBinding == &binding);
+    WkTrStop(tr);
+    cancelledBinding = NULL;
+    WkTrCancelBinding(tr, &binding);
+    CHECK(!cancelledBinding);
+    hostTable.Size = sizeof(WKN_HOST_INTERFACE);
+    common();
+}
 
 static void startWait(void)
 {
@@ -1224,6 +1269,7 @@ static void image(void)
 int main(void)
 {
     startWait();
+    boundSends();
     startNoTimer();
     startPending();
     startTimeout();
