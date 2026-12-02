@@ -56,9 +56,9 @@ Record 0063 step 2 makes NT's `RtlQueryRegistryValues` exact, "including the wat
 
 ## 5. Questions
 
-- **620: REG_EXPAND_SZ while a callback is registered.** The system's routine faults here, so there is nothing to match. (a) expand against a given environment and leave the string as stored with none (as written); (b) always leave it as stored, typed `REG_EXPAND_SZ`; (c) never serve the call while a callback is registered, return the system's routine's result without notifications. **Recommended: (a).**
-- **621: NT 4.0 uncached contiguous blocks.** (a) leave `MmNonCached` refused on NT 4.0 (cached subset partial); (b) write a split of the 4 MB page, on its own record. **Recommended: (a).**
-- **622: WC, USWC, MP, PAE.** (a) leave refused and listed; (b) a record for PAT programming and one for multiprocessor shootdown. **Recommended: (a).**
+- **620: REG_EXPAND_SZ while a callback is registered. Answered (a), as written.** The system's routine faults here, so there is nothing to match. The walk expands `%NAME%` against the environment the caller gives and leaves the string as stored, typed `REG_SZ`, where it gives none. The maintainers asked for the widest support and left the call to main, which first asked whether, with no environment given, expanding against the system environment (`HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment`) matches Windows 2000 and XP. A read-only Codex answer from memory, not from a source, said that on 2000 and XP the call leaves `%NAME%` as written when no environment is given, and that substituting the system environment would add substitutions the system does not make; it could not say how NT 3.51 and 4.0 differ. That is a recollection with no reading behind it, so the fall-back (a) stands and no system-environment expansion is added.
+- **621: NT 4.0 uncached contiguous blocks. Answered (b): split the 4 MB large page so `MmNonCached` works; follow-up record to come.** Until it lands, `MmNonCached` stays refused on NT 4.0 as listed in section 4.
+- **622: WC, USWC, MP, PAE. Answered (b): PAT programming for `MmWriteCombined` and `MmUSWCCached`, multiprocessor shootdown and PAE walks; follow-up records to come.** Until they land, those cases stay refused as listed in section 4.
 
 ## 6. Readings and checks
 

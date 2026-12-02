@@ -31,14 +31,21 @@ int main(void)
     GET get = (GET)find("HalGetBusData");
     GET_BY_OFFSET setByOffset = (GET_BY_OFFSET)find("HalSetBusDataByOffset");
     GET set = (GET)find("HalSetBusData");
-    FUNCTION_MODEL *xhci, *f0, *f3;
+    FUNCTION_MODEL *xhci, *f0, *f3, *bridge, *alias;
     UCHAR buffer[300], data[8];
     ULONG i, n;
     int same;
 
     xhci = addFunction(0, 4, 0, 0x1b36, 0x000d);
+    xhci->space[0x0e] = 0x00;                            /* single-function header */
+    bridge = addFunction(0, 1, 0, 0x8086, 0x244e);       /* PCI-to-PCI bridge: buses 2 to 3 */
+    bridge->space[0x0e] = 0x01; bridge->space[0x18] = 0; bridge->space[0x19] = 2; bridge->space[0x1a] = 3;
     f0 = addFunction(2, 1, 0, 0x8086, 0x7112);           /* multi-function device on bus 2 */
+    f0->space[0x0e] = 0x80;
     f3 = addFunction(2, 1, 3, 0x8086, 0x7113);
+    f3->space[0x0e] = 0x00;
+    alias = addFunction(0, 4, 1, 0x1b36, 0x000d);        /* a single-function device answering function 1 too */
+    alias->space[0x0e] = 0x00;
 
     /* Whole header and odd pieces, byte-exact. */
     n = get(PCIConfiguration, 0, slot(4, 0), buffer, 64);
@@ -85,6 +92,34 @@ int main(void)
     CHECK(get(PCIConfiguration, 2, slot(1, 1), buffer, 4) == 2);    /* a missing function */
     CHECK(set(PCIConfiguration, 0, slot(5, 0), data, 4) == 0);
     CHECK(WkPciRead(0, 5, 0, 0, buffer, 4) == 0);
+
+    /* HalpValidPCISlot: reserved slot bits and a function of a single-function device. */
+    memset(buffer, 0, 8);
+    CHECK(get(PCIConfiguration, 0, slot(4, 0) | 0x100, buffer, 4) == 0);
+    CHECK(get(PCIConfiguration, 0, slot(4, 0) | 0x80000000UL, buffer, 4) == 0);
+    CHECK(get(PCIConfiguration, 0, slot(4, 1), buffer, 4) == 0);
+    CHECK(set(PCIConfiguration, 0, slot(4, 1), data, 4) == 0);
+    writeCount = 0;
+    CHECK(set(PCIConfiguration, 0, slot(4, 1), data, 4) == 0 && writeCount == 0);
+    CHECK(get(PCIConfiguration, 0, slot(4, 0), buffer, 4) == 4);
+    CHECK(get(PCIConfiguration, 0, slot(1, 0), buffer, 4) == 4 && buffer[0] == 0x86);   /* the bridge */
+    CHECK(get(PCIConfiguration, 2, slot(1, 3), buffer, 4) == 4);                        /* multi-function */
+
+    /* HalpValidPCISlot at the device limit and the buses a bridge makes. */
+    CHECK(get(PCIConfiguration, 0, 32, buffer, 4) == 0);                                /* function 1 of an empty device 0 */
+    CHECK(get(PCIConfiguration, 1, slot(1, 0), buffer, 4) == 0);                        /* no bus 1 */
+    CHECK(get(PCIConfiguration, 1, slot(1, 0), buffer, 64) == 0);
+    CHECK(set(PCIConfiguration, 1, slot(1, 0), data, 4) == 0);
+    CHECK(get(PCIConfiguration, 2, slot(7, 0), buffer, 64) == 2 && buffer[0] == 0xff);  /* empty slot on bus 2 */
+    CHECK(get(PCIConfiguration, 3, slot(7, 0), buffer, 64) == 2 && buffer[0] == 0xff);  /* bus 3 is behind the bridge too */
+    CHECK(get(PCIConfiguration, 4, slot(7, 0), buffer, 64) == 0);                       /* past the subordinate number */
+    CHECK(get(PCIConfiguration, 255, slot(7, 0), buffer, 64) == 0);
+
+    /* A bridge added later makes its bus appear (hot plug). */
+    bridge->space[0x1a] = 4;
+    CHECK(get(PCIConfiguration, 4, slot(7, 0), buffer, 64) == 2);
+    bridge->space[0x1a] = 3;
+    CHECK(get(PCIConfiguration, 4, slot(7, 0), buffer, 64) == 0);
 
     /* Out of range and other bus types. */
     CHECK(get(PCIConfiguration, 256, slot(4, 0), buffer, 4) == 0);

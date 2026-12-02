@@ -210,7 +210,7 @@ static const EXPORT kernelExports[] = {
 /* The second stage's services come first: where both stages give a name,
  * a hosted image takes the second stage's (its IRQL, its I/O manager). */
 static const WK_EXPORT *const stage2Exports[] = {
-    WkSchedExports, WkObjectExports, WkIoExports, WkMemoryExports, WkPciExports,
+    WkSchedExports, WkObjectExports, WkIoExports, WkResExports, WkMemoryExports, WkPciExports,
     WkDmaExports, WkRegistryExports, WkInterruptExports, WkPnpExports, WkWdmExports, WkFileExports, WkSyncExports,
     WkSehExports, (const WK_EXPORT *)WkSvcExports, (const WK_EXPORT *)WkRtlExports, (const WK_EXPORT *)WkSdExports,
     (const WK_EXPORT *)WkExtExports, NULL
@@ -692,13 +692,17 @@ int WK_CDECL WkVxdLoad(DIOC_PARAMS *p)
         }
         if (driver->Object.DriverUnload) {
             driver->Object.DriverUnload(&driver->Object);
+            WkResRelease(&driver->Object);
             r->Unloaded = 1;
         }
     }
     /* A driver that kept devices cannot have its image freed. */
     if (image && (!driver || !driver->Object.DeviceObject)) {
         returnImage(handle);
-        if (driver) WkResidentFree(driver);
+        if (driver) {
+            if (!r->Unloaded) WkResRelease(&driver->Object);
+            WkResidentFree(driver);
+        }
     }
     for (i = 0; i < sizeof(*r); ++i) ((PUCHAR)p->Out)[i] = ((PUCHAR)r)[i];
     if (p->Returned) *p->Returned = sizeof(*r);

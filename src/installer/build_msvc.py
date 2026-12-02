@@ -548,6 +548,8 @@ class Build:
         o['WKW110'] = [d('wkw110', 'qa/wdm110_test.c')]
         o['WKW110V'] = [d('wkw110v', 'qa/wdm110_test.c', '-DWK_VMM_NAMES')]
         o['WKLOADT'] = [d('wkloadt', 'qa/vmm_load_test.c')]
+        for role, name in ((1, 'A'), (2, 'B'), (3, 'C'), (4, 'D')):
+            o['WKRR' + name] = [d('wkrr' + name.lower(), 'qa/resreport_drv.c', '-DWK_RR_ROLE=%d' % role)]
         o['WKGATE'] = [d('wkgate', 'qa/gate_drv.c')]
         o['WKCMPOW'] = [d('wkcmpow', 'qa/cm_power.c')]
         o['WKEDUPNP'] = [d('edupnp_core', 'qa/edu_pnp_core.c'), d('edupnp', 'qa/edu_pnp.c')]
@@ -618,6 +620,7 @@ class Build:
             ('WKKS', [ks_memory], lib('ks.lib', 'ntoskrnl.lib', 'hal.lib')),
             ('WKW110', helpers + w110, []), ('WKW110V', helpers + w110v, []),
             ('WKLOADT', [], lib('ntoskrnl.lib')),
+            ('WKRRA', [], lib('ntoskrnl.lib')), ('WKRRB', [], lib('ntoskrnl.lib')), ('WKRRC', [], lib('ntoskrnl.lib')), ('WKRRD', [], lib('ntoskrnl.lib')),
             # The timer's 64-bit due time: MSVC calls _allmul.
             ('WKGATE', helpers, lib('ntoskrnl.lib')),
             ('WKEDUPNP', [], lib('ntoskrnl.lib', 'hal.lib')),
@@ -1199,7 +1202,7 @@ class Build:
             # build host's test.
             ('vxd_wkseh', 'kernel/wkseh.c'), ('vxd_wkseh_disp', 'kernel/wkseh_disp.c')]
     # VMM2_MODULES of src/mk/v95.mk and src/mk/w3x.mk.
-    VMM2 = ['sched', 'obj', 'hio', 'mem', 'pci', 'dma', 'reg', 'irq', 'pnp', 'pnpid', 'seh', 'plat', 'wdm', 'file',
+    VMM2 = ['sched', 'obj', 'hio', 'res', 'mem', 'pci', 'dma', 'reg', 'irq', 'pnp', 'pnpid', 'seh', 'plat', 'wdm', 'file',
             'cm95', 'sync', 'gate', 'ini31', 'plat31', 'tree31', 'sehx', 'approx', 'lookup']
 
     def vmm_tools(self):
