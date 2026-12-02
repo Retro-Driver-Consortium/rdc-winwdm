@@ -1,0 +1,57 @@
+# 0066. NT host: RtlQueryRegistryValues and the SpecifyCache pair
+
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+Status: proposed. It is agreed once an independent review agrees it (roadmap question 11).
+
+**Roadmap:** task 1.8 and its reading task, record 0063 step 2 ("exact bindings required for default loading"), the NT rows: `RtlQueryRegistryValues` and the Allocate/Free SpecifyCache pair on NT 3.1 to 4.0. The Windows 95 rows of the same step belong to other records.
+
+## 1. What was open
+
+Record 0063 step 2 makes NT's `RtlQueryRegistryValues` exact, "including the watched path in `src/host/hreg.c`", and the SpecifyCache pair exact where possible on each backend (section 3.4, "NT"; question 592). Two facts found at the start:
+
+- The host's `RtlQueryRegistryValues` is the system's own routine while no registry callback is registered (`regWatched()` false), so on that path it is exact by construction. While a callback is registered the host answers with the shared table walk of `kernel/wdmregrtl.h`, written for the VMM backend, so that every `Zw` call is seen. That walk is the partial row (`docs/testing/wdm-120-s5.md`, section 1: "has no environment to expand a REG_EXPAND_SZ against").
+- The SpecifyCache pair (`host/hwdm.c`) served `MmCached` only and filtered placement after one allocation.
+
+"Exact" is taken here as: the same results as the system's own routine, read on the guests, for every case the system answers; and for the pair, the placement and cache contract of the XP routine, with a matched free.
+
+## 2. RtlQueryRegistryValues
+
+**Reference.** The system's routine, read on the guests. `src/qa/qrv_vectors.h` is a battery of 129 table vectors (every flag of `RTL_QUERY_REGISTRY_TABLE`, defaults of every type, every value type delivered by routine and by `DIRECT`, `REG_MULTI_SZ` and `REG_EXPAND_SZ` forms, every `RelativeTo`, routine failures, a nested call, invalid tables), and `src/qa/qrvprobe.c` (`WKQRV.SYS`, hosted by `WDMHOST.SYS`) runs it twice in one driver: phase N with no callback registered (the system's routine) and phase W after `CmRegisterCallback` (the walk). The system's lines are kept as evidence (`docs/testing/evidence/qrv-nt40-native.txt`, `qrv-nt351-native.txt`).
+
+**Finding.** The VMM's walk differed from the system's on 51 of 129 vectors on NT 4.0. Among them: a table ends at the first entry with no routine and neither `SUBKEY` nor `DIRECT`; a missing subkey ends the call with `STATUS_OBJECT_NAME_NOT_FOUND` whether required or not; a missing value takes its default even when `REQUIRED`; the routine is given the value's name as stored and its data as stored (no terminators added, odd lengths kept); `REG_NONE` values are skipped; `REG_MULTI_SZ` goes to a routine one `REG_SZ` per string (the list's last terminator not a string) and, under `NOEXPAND`, whole with one more terminator; `DIRECT` multi strings fill an array of `UNICODE_STRING`; `DIRECT` with no name or with a routine is `STATUS_INVALID_PARAMETER`; an optional or missing key is `STATUS_OBJECT_NAME_NOT_FOUND`; an absolute path needs its leading backslash.
+
+**Change.** `src/host/hregnt.h` is a walk of its own for the host, used by `hostRtlQueryRegistryValues` while a callback is registered. It follows those readings, still through the notified `Zw` names. The VMM backend keeps `kernel/wdmregrtl.h` (record 0004's rules and `vmm_reg_test` are untouched). `kernel/wdmregrtl.h` still serves the host's four other `Rtl` registry names.
+
+**Not exact, and why.**
+
+- *REG_EXPAND_SZ.* The system's routine faulted (`c0000005`) on every expandable value and on a string default given no data, on the hosted driver's system thread, on NT 4.0 with an environment given or not, and stopped NT 3.51 (STOP 0x50). There is no answer to match. The walk expands `%NAME%` against the environment the caller passes (case-insensitive, an unknown name left as written, the result typed `REG_SZ`) and leaves the string as stored where none is passed. This is a decision for the maintainers (question 620).
+- *A NULL table* faults on NT 4.0; the walk returns `STATUS_INVALID_PARAMETER`.
+- *RTL_REGISTRY_USER* depends on the thread's token; the guest's own hive answered `STATUS_OBJECT_NAME_NOT_FOUND`. The walk keeps the host's `.Default` fallback.
+- The shared header's `RTL_REGISTRY_OPTIONAL` rule (success on a missing key) is not the system's; the host walk drops it.
+
+**Test.** `src/qa/ntreg_test.c` runs the same battery over an in-memory registry and compares each vector's lines with the evidence files; the faulting and user-hive vectors are skipped by name, each with its reason. It passes under gcc and clang with `-Wall -Wextra -Werror` (`make check` runs it).
+
+## 3. The SpecifyCache pair
+
+`host/hwdm.c` and `host/hpure.h`, with the pure parts tested in `src/qa/hpure_test.c`.
+
+- **Placement.** A search, not one try: candidates from the system's `MmAllocateContiguousMemory(bytes, highest)` are held while a block fitting lowest address and boundary is looked for (at most 16 tries and 16 MiB), then every rejected one is given back. `highest` is clamped to 4 GB less one.
+- **Cache types.** `MmCached` and `MmHardwareCoherentCached` are the cached block. `MmNonCached` and `MmNonCachedUnordered` retag the page table entries of that block's own mapping to uncached on a verified uniprocessor, non-PAE x86 host, after checking the self-map, every entry and the active directory for a second mapping, with the block rounded up to whole pages; no I/O mapping of cached RAM is made. `MmWriteCombined` and `MmUSWCCached` are refused (NULL): they need the PAT programmed and an alias proof.
+- **Free.** A 64-entry table keyed by base holds size, cache type and physical start; the free needs the same cache type, restores the entries to cached, flushes, then calls the system's free. An unknown or mismatched free is logged and does nothing.
+
+**Readings (emulator, single; `-cpu pentium`, uniprocessor).** NT 3.51: cached blocks pass; page-sized `MmNonCached` and `MmNonCachedUnordered` blocks read back with PCD and PWT set and the same pages read back cached after the free. NT 4.0: every `MmNonCached` block refused, because the system maps low contiguous memory with a 4 MB page (KSEG0, "large page alias" in the host log) and eight tries land in it too. The cached pair stays partial on NT 4.0 for those types until a page-splitting mapping is written. NT 3.1 and 3.5 were not read.
+
+## 4. What stays partial, for the maintainers
+
+| Name | Release | Missing |
+|---|---|---|
+| `RtlQueryRegistryValues` | NT 3.1 to 4.0, callback registered | the system's own behaviour for `REG_EXPAND_SZ` and string defaults with no data (it faults); question 620 |
+| `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` | NT 4.0 | `MmNonCached`, `MmNonCachedUnordered`: low blocks are large-page mapped; question 621 |
+| the same pair | all four | `MmWriteCombined`, `MmUSWCCached` (PAT programming and alias proof); multiprocessor and PAE hosts (shootdown, a PAE walk); question 622 |
+
+## 5. Questions
+
+- **620: REG_EXPAND_SZ while a callback is registered.** The system's routine faults here, so there is nothing to match. (a) expand against a given environment and leave the string as stored with none (as written); (b) always leave it as stored, typed `REG_EXPAND_SZ`; (c) never serve the call while a callback is registered, return the system's routine's result without notifications. **Recommended: (a).**
+- **621: NT 4.0 uncached contiguous blocks.** (a) leave `MmNonCached` refused on NT 4.0 (cached subset partial); (b) write a split of the 4 MB page, on its own record. **Recommended: (a).**
+- **622: WC, USWC, MP, PAE.** (a) leave refused and listed; (b) a record for PAT programming and one for multiprocessor shootdown. **Recommended: (a).**

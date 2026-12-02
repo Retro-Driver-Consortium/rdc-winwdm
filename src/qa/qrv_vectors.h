@@ -63,6 +63,8 @@ static const WCHAR qrvUnknown[] = QRV_TEXT("a%NOSUCHVAR%b");
 static const WCHAR qrvUnmatched[] = QRV_TEXT("a%QRVA");
 static const WCHAR qrvPercents[] = QRV_TEXT("a%%b");
 static const WCHAR qrvAdjacent[] = QRV_TEXT("%qrva%%SystemRoot%");
+/* QRV_BASE without its leading backslash. */
+static const WCHAR qrvNoSlash[] = QRV_TEXT("Registry\\Machine\\Software\\WdmKit\\QrvProbe\\Run");
 static const WCHAR qrvEnv[] = QRV_TEXT("QRVA=alpha\0SystemRoot=X:\\QRV\0");
 
 /* REG_LINK and REG_RESOURCE_LIST values from the 2000 DDK ntddk.h,
@@ -197,7 +199,7 @@ static const QRV_VECTOR qrvVectors[] = {
     { 22, QrvEmpty, QRV_ABS, QRV_MISSING, NULL, FALSE, FALSE, { QRV_ENUM(0) } },
     { 23, QrvEmpty, QRV_ABS | RTL_REGISTRY_OPTIONAL, QRV_MISSING,
         NULL, FALSE, FALSE, { QRV_ENUM(0), QRV_ENUM(QRV_NOVALUE) } },
-    QRV_RELATIVE(24, QRV_ABS, QRV_BASE + 1),
+    QRV_RELATIVE(24, QRV_ABS, qrvNoSlash),
     QRV_RELATIVE(25, RTL_REGISTRY_SERVICES, QRV_TEXT("")),
     QRV_RELATIVE(26, RTL_REGISTRY_CONTROL, QRV_TEXT("")),
     QRV_RELATIVE(27, RTL_REGISTRY_WINDOWS_NT, QRV_TEXT("")),

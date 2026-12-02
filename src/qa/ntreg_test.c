@@ -333,7 +333,19 @@ int main(int argc, char **argv)
     CHECK(completed == QRV_VECTOR_COUNT);
     for (i = 6; i < 16; ++i) CHECK(!keys[i].live);
     CHECK(outstanding == 0);
-    for (i = 1; i < argc; ++i) compare(argv[i]);
+    if (argc > 1) {
+        for (i = 1; i < argc; ++i) compare(argv[i]);
+    } else {
+        /* make runs in src: the recorded lines of each system that has them */
+        static const char *const defaults[] = { "../docs/testing/evidence/qrv-nt40-native.txt",
+            "../docs/testing/evidence/qrv-nt351-native.txt" };
+        for (i = 0; i < 2; ++i) {
+            FILE *probe = fopen(defaults[i], "rb");
+            if (!probe) continue;
+            fclose(probe);
+            compare(defaults[i]);
+        }
+    }
     printf("%s: %d ntreg checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
     return failures != 0;
 }

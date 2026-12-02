@@ -73,3 +73,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0061](0061-windows-95-receive-batches.md) | Bound Windows 95 receive indications per timer firing | agreed | 6.3-R |
 | [0062](0062-nt-wizard-group-retry.md) | Retry NT wizard group creation | agreed | 0.10-R |
 | [0063](0063-wdm-120-xp-standard.md) | WDM 1.20 to the XP standard | agreed | 1.8, 1.8-R |
+| [0066](0066-nt-host-registry-query-and-cache-pair.md) | NT host: RtlQueryRegistryValues and the SpecifyCache pair | proposed | 1.8, 1.8-R |
