@@ -403,6 +403,10 @@ extern VOID ExReleaseFastMutex(PFAST_MUTEX mutex);
 extern VOID KeBugCheckEx(ULONG code, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c, ULONG_PTR d);
 extern NTSTATUS KeDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER interval);
 extern NTSTATUS IoReportTargetDeviceChange(PDEVICE_OBJECT device, PVOID structure);
+#define FILE_OPEN 1
+extern NTSTATUS ZwCreateFile(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+    PIO_STATUS_BLOCK iosb, PLARGE_INTEGER allocation, ULONG fileAttributes, ULONG share, ULONG disposition,
+    ULONG options, PVOID ea, ULONG eaLength);
 extern NTSTATUS ZwOpenKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes);
 extern NTSTATUS ZwCreateKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
     ULONG title, PUNICODE_STRING className, ULONG options, PULONG disposition);

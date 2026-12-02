@@ -1037,6 +1037,15 @@ static PVOID NTAPI W120_MmGetSystemRoutineAddress(PUNICODE_STRING name)
                 RtlInitUnicodeString(&alias, thread);
                 return system(&alias);
             }
+            if (WkW120NameIs(name, "IoVolumeDeviceToDosName")) {
+                static const WCHAR volume[] = {
+                    'R','t','l','V','o','l','u','m','e','D','e','v','i','c','e',
+                    'T','o','D','o','s','N','a','m','e',0
+                };
+                /* The two DDIs have the same status and caller-owned pool buffer. */
+                RtlInitUnicodeString(&alias, volume);
+                return system(&alias);
+            }
             found = WkW120LookupOwn2000(name);
         }
         return found;
@@ -1619,8 +1628,17 @@ static LONG FASTCALL W120_InterlockedExchangeAdd(volatile LONG *value, LONG incr
     }
 }
 
+/* XP DDK ZwOpenFile is the FILE_OPEN form of ZwCreateFile. NTKERN
+ * owns the handles, object namespace, I/O status and allocation. */
+static NTSTATUS NTAPI W120_ZwOpenFile(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+    PIO_STATUS_BLOCK iosb, ULONG share, ULONG options)
+{
+    return ZwCreateFile(handle, access, attributes, iosb, NULL, 0, share, FILE_OPEN, options, NULL, 0);
+}
+
 /* The forms of this file, by name, for the generated table's Form 1. */
 static const WK_RTL_EXPORT WkW120Forms[] = {
+    { "ZwOpenFile", (PVOID)W120_ZwOpenFile },
     { "ExInitializeZone", (PVOID)wkExInitializeZone },
     { "ExExtendZone", (PVOID)wkExExtendZone },
     { "ExFreePoolWithTag", (PVOID)W120_ExFreePoolWithTag },

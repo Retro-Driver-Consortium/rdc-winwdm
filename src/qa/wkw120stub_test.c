@@ -103,6 +103,7 @@ static PVOID supplementLookup(PUNICODE_STRING u)
     static const WCHAR verify[] = L"RtlVerifyVersionInfo";
     static const WCHAR process[] = L"PsGetCurrentProcess";
     static const WCHAR thread[] = L"PsGetCurrentThread";
+    static const WCHAR volume[] = L"IoVolumeDeviceToDosName";
     size_t n = u->Length / sizeof(WCHAR);
     if (n == (sizeof(cm) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, cm, n))
         return supplementFrozen == 2 ? (PVOID)0x9101 : NULL;
@@ -114,6 +115,8 @@ static PVOID supplementLookup(PUNICODE_STRING u)
         return (PVOID)0x9104;
     if (n == (sizeof(thread) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, thread, n))
         return (PVOID)0x9105;
+    if (n == (sizeof(volume) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, volume, n))
+        return (PVOID)0x9106;
     return NULL;
 }
 
@@ -616,6 +619,23 @@ static void resolverCases(void)
     CHECK(kernelAddress(NULL, "ntoskrnl.exe", "IoCreateDevice", 0) == (PVOID)0x1234);
     CHECK(kernelAddress(NULL, "ntoskrnl.exe", "NoneName", 0) == NULL);
     CHECK(kernelAddress(NULL, "other.dll", "IoCreateDevice", 0) == NULL);
+    CHECK(kernelAddress(NULL, "ntoskrnl.exe", "IoVolumeDeviceToDosName", 0) == (PVOID)0x9106);
+    CHECK(kernelAddress(r, "ntoskrnl.exe", "IoVolumeDeviceToDosName", 0) == (PVOID)0x9106);
+    CHECK(kernelAddress(r, "hal.dll", "IoVolumeDeviceToDosName", 0) == NULL);
+    {
+        const char *const held[] = {
+            "HalExamineMBR", "IoCreateDisk", "IoReadDiskSignature", "IoReadPartitionTableEx",
+            "IoSetPartitionInformationEx", "IoSetSystemPartition", "IoVerifyPartitionTable",
+            "IoWritePartitionTableEx", "DbgPrintEx", "vDbgPrintEx"
+        };
+        unsigned i;
+        int before = allocations;
+        for (i = 0; i < sizeof(held) / sizeof(held[0]); ++i) {
+            CHECK(kernelAddress(NULL, "ntoskrnl.exe", held[i], 0) == NULL);
+            CHECK(kernelAddress(r, "ntoskrnl.exe", held[i], 0) == NULL);
+        }
+        CHECK(allocations == before);
+    }
     {
         int before = systemLookups;
         PVOID *highest = kernelAddress(NULL, "ntoskrnl.exe", "MmHighestUserAddress", 0);

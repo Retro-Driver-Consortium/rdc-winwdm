@@ -740,6 +740,33 @@ static BOOLEAN NTAPI keDeregisterBugCheckCallback(PKBUGCHECK_CALLBACK_RECORD rec
     return TRUE;
 }
 
+typedef VOID (NTAPI *WH_RAISE_STATUS)(NTSTATUS);
+
+static VOID xpRaiseStatus(NTSTATUS status)
+{
+    WH_RAISE_STATUS raise = (WH_RAISE_STATUS)WhSystemRoutine("ExRaiseStatus");
+    if (raise) raise(status);
+    KeBugCheckEx(0x1e, (ULONG)status, 0, 0, 0);
+}
+
+static VOID NTAPI xpRaiseAccessViolation(VOID)
+{
+    xpRaiseStatus(STATUS_ACCESS_VIOLATION);
+}
+
+static VOID NTAPI xpRaiseDatatypeMisalignment(VOID)
+{
+    xpRaiseStatus(STATUS_DATATYPE_MISALIGNMENT);
+}
+
+PVOID WhXpRaiseLookup(const char *name)
+{
+    PVOID address = NULL;
+    if (!WhStrICmp(name, "ExRaiseAccessViolation")) address = (PVOID)xpRaiseAccessViolation;
+    if (!WhStrICmp(name, "ExRaiseDatatypeMisalignment")) address = (PVOID)xpRaiseDatatypeMisalignment;
+    return address && WhSystemRoutine("ExRaiseStatus") ? address : NULL;
+}
+
 static VOID NTAPI dbgBreakPointWithStatus(ULONG status) { (void)status; WhLog("host: DbgBreakPointWithStatus(%x) ignored\n", status); }
 static NTSTATUS NTAPI kdDisableDebugger(VOID) { return STATUS_SUCCESS; }
 static NTSTATUS NTAPI kdEnableDebugger(VOID) { return STATUS_SUCCESS; }

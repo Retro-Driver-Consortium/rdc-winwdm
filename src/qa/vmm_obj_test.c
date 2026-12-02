@@ -80,6 +80,35 @@ static void format(char *out, size_t size, const char *fmt, ...)
     va_end(a);
 }
 
+static int sameName(const char *a, const char *b) { return !strcmp(a, b); }
+
+static ULONG xpDebug(ULONG level, PCSTR format, ...)
+{
+    typedef ULONG (NTAPI *PRINT)(ULONG, ULONG, PCSTR, va_list);
+    PRINT print = (PRINT)WkVxdXpDebugLookup("vDbgPrintEx", sameName);
+    ULONG result;
+    va_list args;
+    va_start(args, format);
+    result = print(77, level, format, args);
+    va_end(args);
+    return result;
+}
+
+static void testXpDebug(void)
+{
+    char longText[300];
+    memset(longText, 'x', sizeof(longText) - 1);
+    longText[sizeof(longText) - 1] = 0;
+    debugText[0] = 0;
+    CHECK(xpDebug(1, "filtered %u", 3U) == 0 && debugText[0] == 0);
+    CHECK(xpDebug(32, "filtered explicit mask") == 0 && debugText[0] == 0);
+    CHECK(xpDebug(0, "%s %lu", "error", 7UL) == 0 && !strcmp(debugText, "error 7"));
+    debugText[0] = 0;
+    CHECK(xpDebug(33, "%s", longText) == 0 && strlen(debugText) == 255);
+    debugText[0] = 0;
+    CHECK(!WkVxdXpDebugLookup("DbgBreakPointWithStatus", sameName) && debugText[0] == 0);
+}
+
 int main(void)
 {
     typedef LONG_PTR (*OBF)(PVOID);
@@ -206,6 +235,7 @@ int main(void)
         format(out, sizeof(out), "%s|%wZ", (char *)NULL, (PUNICODE_STRING)NULL);
         CHECK(!strcmp(out, "(null)|(null)"));
         debugText[0] = 0;
+        testXpDebug();
         ((ULONG (*)(PCSTR, ...))find("DbgPrint"))("rdcu: %s %d\n", "start", 3);
         CHECK(!strcmp(debugText, "rdcu: start 3\n"));
         debugText[0] = 0;

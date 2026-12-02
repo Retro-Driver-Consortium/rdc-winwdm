@@ -33,6 +33,8 @@ void WkSehRaiseRecord(WK_SEH_RECORD *record);
 void __cdecl WkSehRaiseCore(WK_SEH_RECORD *record, void *context);
 void __cdecl WkSehUnwindCore(WK_SEH_REG *target, WK_SEH_RECORD *record, void *context);
 void __stdcall WkExRaiseStatus(unsigned long status);
+void __stdcall WkExRaiseAccessViolation(void);
+void __stdcall WkExRaiseDatatypeMisalignment(void);
 void __stdcall WkProbeForRead(const void *address, unsigned long length, unsigned long alignment);
 void __stdcall WkProbeForWrite(void *address, unsigned long length, unsigned long alignment);
 

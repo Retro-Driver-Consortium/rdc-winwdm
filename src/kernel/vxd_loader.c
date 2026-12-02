@@ -285,6 +285,13 @@ PVOID WkLoaderLookup(const char *module, const char *name)
         if (vmmVersion == 0x0400 && !halModule) {
             a = WkRtlXpApproximateLookup(name, optedIn);
             if (a) return a;
+            if (optedIn) {
+                if (same(name, "ZwOpenFile")) return WkVxdXpOpenFile();
+                a = WkVxdXpRaiseLookup(name, same);
+                if (a) return a;
+                a = WkVxdXpDebugLookup(name, same);
+                if (a) return a;
+            }
         }
     }
     for (e = kernelExports; e->Name; ++e) if (same(e->Name, name)) return e->Address;

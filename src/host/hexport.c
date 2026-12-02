@@ -8,6 +8,8 @@
 #include "hxptimer.h"
 #include "../kernel/wdxpdata.h"
 
+PVOID WhXpRaiseLookup(const char *name);
+
 extern const WH_EXPORT WhKernelFallback[], WhKernelFallback2[], WhKernelFallback3[], WhKernelOverride[], WhHalFallback[];
 extern const WH_EXPORT WhKernelFallback4[], WhKernelFallback5[], WhNt31Override[], WhNt3Formats[];
 extern const WH_EXPORT WhMdlOverride[], WhIo120Override[], WhSecurityFallback[], WhApcExports[];
@@ -133,6 +135,7 @@ PVOID WhResolveImport(const char *module, const char *name)
         if ((p = lookup(WhSecurityFallback, name)) &&
             WhSystemRoutine("ObOpenObjectByPointer") && WhSystemRoutine("ZwQuerySecurityObject")) return p;
         if ((p = lookup(WhFileFallback, name))) return p;
+        if (approximate && (p = WhXpRaiseLookup(name))) return p;
         if (approximate && (p = lookup(approximate, name))) return p;
         if ((p = lookup(WhKernelFallback, name))) return p;
         if ((p = lookup(WhKernelFallback2, name))) return p;

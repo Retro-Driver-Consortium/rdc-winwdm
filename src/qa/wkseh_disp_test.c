@@ -420,6 +420,15 @@ int main(void)
     testGivenRecord();
     testCollided();
     testRaiseStatus();
+    {
+        int caught;
+        unsigned int code = probed(WkExRaiseAccessViolation, &caught);
+        check(caught && code == 0xc0000005u, "XP access violation raises without returning");
+        check(raisedFlags == WK_SEH_NONCONTINUABLE, "XP access violation is noncontinuable");
+        code = probed(WkExRaiseDatatypeMisalignment, &caught);
+        check(caught && code == 0x80000002u, "XP datatype misalignment raises without returning");
+        check(raisedFlags == WK_SEH_NONCONTINUABLE, "XP datatype misalignment is noncontinuable");
+    }
     testProbes();
     printf("wkseh_disp_test: %d checks, %d failures\n", checks, failures);
     return failures != 0;

@@ -558,6 +558,12 @@ class Build:
         o['WWXPVFY'] = [d('wwxpvfy', 'qa/wwxpvfy.c')]
         o['WWXPADR'] = [d('wwxpadr', 'qa/wwxpadr.c')]
         o['WWXPCPU'] = [d('wwxpcpu', 'qa/wwxpcpu.c')]
+        o['WWXPFIL'] = [d('wwxpfil', 'qa/wwxpfil.c')]
+        o['WWXPSEH'] = [d('wwxpseh', 'qa/wwxpseh.c')]
+        o['WWXPDSK'] = [d('wwxpdsk', 'qa/wwxpdsk.c')]
+        o['WWXPDSX'] = [d('wwxpdsx', 'qa/wwxpdsk.c', '-DWK_XP_DISK_EXTENDED')]
+        o['WWXPDBG'] = [d('wwxpdbg', 'qa/wwxpdbg.c')]
+        o['WWXPVOL'] = [d('wwxpvol', 'qa/wwxpvol.c')]
         o['WWXPSEC'] = [d('wwxpsec', 'qa/wwxpsec.c')]
         o['WWXPREG'] = [d('wwxpreg', 'qa/wwxpreg.c')]
         o['WWXPTMR'] = [d('wwxptmr', 'qa/wwxptmr.c')]
@@ -638,6 +644,14 @@ class Build:
                                   ['PsGetCurrentProcess', 'PsGetCurrentThread',
                                    'IoGetCurrentProcess', 'KeGetCurrentThread'])
         wwxpcond = self.import_lib('wwxpcond-nt', 'ntoskrnl.exe', ['VerSetConditionMask'])
+        wwxpfil = self.import_lib('wwxpfil-nt', 'ntoskrnl.exe', ['ZwOpenFile'])
+        wwxpseh = self.import_lib('wwxpseh-nt', 'ntoskrnl.exe',
+                                  ['ExRaiseAccessViolation', 'ExRaiseDatatypeMisalignment'])
+        wwxpdsk = self.import_lib('wwxpdsk-nt', 'ntoskrnl.exe', ['IoReadPartitionTable'])
+        wwxpdsx = self.import_lib('wwxpdsx-nt', 'ntoskrnl.exe', ['IoReadPartitionTableEx'])
+        wwxpdbg = self.import_lib('wwxpdbg-nt', 'ntoskrnl.exe', ['DbgPrintEx', 'vDbgPrintEx'])
+        wwxpvol = self.import_lib('wwxpvol-nt', 'ntoskrnl.exe',
+                                  ['IoVolumeDeviceToDosName', 'RtlVolumeDeviceToDosName'])
         wwxpsec = self.import_lib('wwxpsec-nt', 'ntoskrnl.exe', ['SeValidSecurityDescriptor'])
         wwxpcpu = self.import_lib('wwxpcpu-nt', 'ntoskrnl.exe', ['KeNumberProcessors DATA'])
         wwxpadr = self.import_lib('wwxpadr-nt', 'ntoskrnl.exe', ['MmHighestUserAddress DATA', 'MmUserProbeAddress DATA'])
@@ -722,6 +736,12 @@ class Build:
             ('WWXPVFY', [wwxpvfy], lib('ntoskrnl.lib')),
             ('WWXPADR', [wwxpadr], lib('ntoskrnl.lib')),
             ('WWXPCPU', [wwxpcpu], lib('ntoskrnl.lib')),
+            ('WWXPFIL', [wwxpfil], lib('ntoskrnl.lib')),
+            ('WWXPSEH', [wwxpseh], lib('ntoskrnl.lib')),
+            ('WWXPDSK', [wwxpdsk], lib('ntoskrnl.lib')),
+            ('WWXPDSX', [wwxpdsx], lib('ntoskrnl.lib')),
+            ('WWXPDBG', [wwxpdbg], lib('ntoskrnl.lib')),
+            ('WWXPVOL', [wwxpvol], lib('ntoskrnl.lib')),
             ('WWXPSEC', [wwxpsec], lib('ntoskrnl.lib')),
             ('WWXPREG', [wwxpreg], lib('ntoskrnl.lib')),
             ('WWXPTMR', [wwxptmr], lib('ntoskrnl.lib')),

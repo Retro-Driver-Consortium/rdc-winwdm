@@ -37,6 +37,14 @@ int WkSehActive(void)
     return value == WkSehSelector;
 }
 
+PVOID WkVxdXpRaiseLookup(const char *name, int (*same)(const char *, const char *))
+{
+    if (!WkSehBlock || !WkSehSelector) return NULL;
+    if (same(name, "ExRaiseAccessViolation")) return (PVOID)WkExRaiseAccessViolation;
+    if (same(name, "ExRaiseDatatypeMisalignment")) return (PVOID)WkExRaiseDatatypeMisalignment;
+    return NULL;
+}
+
 typedef VOID (NTAPI *BUG_CHECK)(ULONG, ULONG_PTR, ULONG_PTR, ULONG_PTR, ULONG_PTR);
 
 /* No handler took it: KMODE_EXCEPTION_NOT_HANDLED, as the kernel's

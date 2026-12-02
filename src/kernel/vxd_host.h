@@ -571,6 +571,9 @@ extern const WK_EXPORT WkInterruptExports[];
 extern const WK_EXPORT WkPnpExports[];
 extern const WK_EXPORT WkWdmExports[];
 extern const WK_EXPORT WkFileExports[];
+PVOID WkVxdXpOpenFile(VOID);
+PVOID WkVxdXpDebugLookup(const char *name, int (*same)(const char *, const char *));
+PVOID WkVxdXpRaiseLookup(const char *name, int (*same)(const char *, const char *));
 extern const WK_EXPORT WkSyncExports[];
 
 /* The address a hosted image's import links to (vxd_loader.c): every table

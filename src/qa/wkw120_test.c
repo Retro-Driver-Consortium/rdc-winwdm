@@ -337,6 +337,21 @@ NTSTATUS ZwCreateKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attribu
     return STATUS_SUCCESS;
 }
 
+static int xpFilePresent;
+
+NTSTATUS ZwCreateFile(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+    PIO_STATUS_BLOCK iosb, PLARGE_INTEGER allocation, ULONG fileAttributes, ULONG share, ULONG disposition,
+    ULONG options, PVOID ea, ULONG eaLength)
+{
+    CHECK(disposition == FILE_OPEN && !allocation && !fileAttributes && !ea && !eaLength);
+    CHECK(access == 0x123 && attributes && attributes->RootDirectory == (HANDLE)0x456);
+    CHECK(share == 1 && options == 0x20);
+    iosb->Status = xpFilePresent ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND;
+    iosb->Information = xpFilePresent ? 1 : 0;
+    if (xpFilePresent) *handle = (HANDLE)0x789;
+    return iosb->Status;
+}
+
 NTSTATUS ZwOpenKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
 {
     if (watchRegistry) {
@@ -561,6 +576,20 @@ static void everyName(void)
     for (i = 0; i < WkW120Count; ++i)
         if (WkW120Table[i].Approx & 1)
             CHECK(W120Target[i] == approxForm(WkW120Table[i].Name));
+    {
+        typedef NTSTATUS (NTAPI *OPEN)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, ULONG, ULONG);
+        OPEN open = (OPEN)form("ZwOpenFile");
+        OBJECT_ATTRIBUTES attributes = {0};
+        HANDLE handle = NULL;
+        IO_STATUS_BLOCK iosb;
+        attributes.RootDirectory = (HANDLE)0x456;
+        CHECK(open && open(&handle, 0x123, &attributes, &iosb, 1, 0x20) == STATUS_OBJECT_NAME_NOT_FOUND);
+        CHECK(!handle && iosb.Status == STATUS_OBJECT_NAME_NOT_FOUND && iosb.Information == 0);
+        xpFilePresent = 1;
+        CHECK(open && open(&handle, 0x123, &attributes, &iosb, 1, 0x20) == STATUS_SUCCESS);
+        CHECK(handle == (HANDLE)0x789 && iosb.Status == STATUS_SUCCESS && iosb.Information == 1);
+        xpFilePresent = 0;
+    }
     /* On 2000 too, the stub's lookup given. */
     WkW120State = 0;
     WkW120SetSystemLookup((PVOID)fakeSystemLookup);
@@ -661,6 +690,26 @@ static void child(int (*run)(ULONG, int, int), ULONG options, int registerLevel,
 
 /* The 2000 path: the stub's lookup given, the option as given, the 2000
  * set complete or not. */
+static const WCHAR sIoVolume[] = {
+    'I','o','V','o','l','u','m','e','D','e','v','i','c','e','T','o','D','o','s','N','a','m','e',0
+};
+static const WCHAR sRtlVolume[] = {
+    'R','t','l','V','o','l','u','m','e','D','e','v','i','c','e','T','o','D','o','s','N','a','m','e',0
+};
+static int nativeVolume;
+static NTSTATUS NTAPI volumeFixture(PVOID device, PUNICODE_STRING name)
+{
+    if (!device) return STATUS_INVALID_PARAMETER;
+    name->Buffer = ExAllocatePoolWithTag(PagedPool, 3 * sizeof(WCHAR), 0);
+    if (!name->Buffer) return STATUS_INSUFFICIENT_RESOURCES;
+    name->Buffer[0] = 'C';
+    name->Buffer[1] = ':';
+    name->Buffer[2] = 0;
+    name->Length = 2 * sizeof(WCHAR);
+    name->MaximumLength = 3 * sizeof(WCHAR);
+    return STATUS_SUCCESS;
+}
+
 static int start2000(ULONG options, int complete, int setAfter)
 {
     UNICODE_STRING level, cm;
@@ -686,6 +735,23 @@ static int start2000(ULONG options, int complete, int setAfter)
         CHECK(lookup(&cm) == form("CmRegisterCallback") && form("CmRegisterCallback") == approxForm("CmRegisterCallback"));
     else
         CHECK(lookup(&cm) == NULL);
+    {
+        typedef NTSTATUS (NTAPI *VOLUME)(PVOID, PUNICODE_STRING);
+        UNICODE_STRING request, output = {0};
+        VOLUME volume;
+        RtlInitUnicodeString(&request, sIoVolume);
+        CHECK(lookup(&request) == NULL);
+        nativeVolume = 1;
+        volume = (VOLUME)lookup(&request);
+        CHECK(volume == volumeFixture);
+        if (volume) {
+            CHECK(volume(NULL, &output) == STATUS_INVALID_PARAMETER && output.Buffer == NULL);
+            CHECK(volume((PVOID)1, &output) == STATUS_SUCCESS);
+            CHECK(output.Length == 2 * sizeof(WCHAR) && output.Buffer && output.Buffer[1] == ':');
+            ExFreePool(output.Buffer);
+        }
+        nativeVolume = 0;
+    }
     return failures;
 }
 
@@ -1364,6 +1430,8 @@ static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
     };
     ULONG i;
     ++systemLookups;
+    if (versionNameIs(name, sRtlVolume, sizeof(sRtlVolume)))
+        return nativeVolume ? (PVOID)volumeFixture : NULL;
     if (versionNameIs(name, sIoGetCurrentProcess, sizeof(sIoGetCurrentProcess)))
         return aliasAvailable ? (PVOID)currentProcessFixture : NULL;
     if (versionNameIs(name, sKeGetCurrentThread, sizeof(sKeGetCurrentThread)))

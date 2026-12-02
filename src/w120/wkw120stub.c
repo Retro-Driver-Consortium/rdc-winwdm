@@ -336,6 +336,8 @@ static PVOID kernelAddress(PVOID context, const char *module, const char *name, 
         return equal(module, "ntoskrnl.exe", 1) ? Wk120SupplementRoutine(&u) : NULL;
     if (!WkW120MayAsk(name, i, 1)) return NULL;
     address = MmGetSystemRoutineAddress(&u);
+    if (!address && equal(module, "ntoskrnl.exe", 1) && equal(name, "IoVolumeDeviceToDosName", 0))
+        return Wk120SupplementRoutine(&u);
     if (!address && context && equal(module, "ntoskrnl.exe", 1) &&
         (equal(name, "RtlGetVersion", 0) || equal(name, "RtlVerifyVersionInfo", 0)))
         address = Wk120SupplementRoutine(&u);

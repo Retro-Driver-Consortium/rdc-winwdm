@@ -151,3 +151,4 @@ NTOSKRNL.EXE,ExInitializeZone,absent,absent,present,present,present,present,pres
 NTOSKRNL.EXE,RtlCheckRegistryKey,absent,absent,absent,present,present,present,present,system-object,-,-,none,none,none,-,absolute machine keys using NTKERN handles,kernel/wkw120opt.c
 NTOSKRNL.EXE,RtlCreateRegistryKey,absent,absent,absent,present,present,present,present,system-object,-,-,none,none,none,-,absolute machine keys using NTKERN handles,kernel/wkw120opt.c
 NTOSKRNL.EXE,SeValidSecurityDescriptor,absent,absent,absent,present,present,present,present,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,bounded self-relative descriptor with a required owner,-
+NTOSKRNL.EXE,ZwOpenFile,absent,absent,absent,present,present,present,present,portable,-,kernel/wkw120.c,exact,exact,exact,-,native file open via ZwCreateFile with FILE_OPEN,-

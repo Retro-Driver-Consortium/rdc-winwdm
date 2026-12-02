@@ -931,6 +931,25 @@ static NTSTATUS NTAPI zwCreateFile(PHANDLE handle, ACCESS_MASK access, POBJECT_A
     return create(handle, access, attributes, iosb, allocation, fileAttributes, share, disposition, options, ea);
 }
 
+/* XP DDK ZwOpenFile: preserve the caller's access, sharing and options
+ * and force FILE_OPEN. The VMM worker's existing object domains apply. */
+static NTSTATUS NTAPI zwOpenFile(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+    PIO_STATUS_BLOCK iosb, ULONG share, ULONG options)
+{
+    const ULONG supported = FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_WRITE_THROUGH;
+    if (WkIrql != PASSIVE_LEVEL) return STATUS_INVALID_DEVICE_STATE;
+    if ((options & ~supported) || (share & ~(FILE_SHARE_READ | FILE_SHARE_WRITE)) ||
+        (attributes && (attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
+                        (attributes->Attributes & ~(OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE)))))
+        return STATUS_NOT_SUPPORTED;
+    return create(handle, access, attributes, iosb, NULL, 0, share, FILE_OPEN, options, NULL);
+}
+
+PVOID WkVxdXpOpenFile(VOID)
+{
+    return (PVOID)zwOpenFile;
+}
+
 /* ZwCreateFile with three more parameters; Options changes nothing, the
  * parameters being checked always (section 3.7). */
 static NTSTATUS NTAPI ioCreateFile(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,

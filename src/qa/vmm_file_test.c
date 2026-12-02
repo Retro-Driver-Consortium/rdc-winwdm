@@ -403,6 +403,40 @@ static void jobNoWorker(void)
     CHECK(open_(&h, "\\??\\C:\\A.TXT", GENERIC_READ, FILE_SHARE_READ, FILE_OPEN, 0, &iosb) == STATUS_NOT_SUPPORTED);
 }
 
+static void jobXpOpen(void)
+{
+    typedef NTSTATUS (NTAPI *OPEN)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, ULONG, ULONG);
+    OPEN open = (OPEN)WkVxdXpOpenFile();
+    HANDLE h = (HANDLE)1;
+    IO_STATUS_BLOCK iosb;
+    POBJECT_ATTRIBUTES name = named("\\??\\C:\\XPABSENT.TXT", NULL);
+    ULONG before = calls;
+    CHECK(open(&h, GENERIC_READ, name, &iosb, FILE_SHARE_READ, 0) ==
+          STATUS_OBJECT_NAME_NOT_FOUND);
+    CHECK(calls == before + 1 && lastAction == 1 && findFile("C:\\XPABSENT.TXT") < 0);
+    CHECK(h == (HANDLE)1 && iosb.Status == STATUS_OBJECT_NAME_NOT_FOUND && iosb.Information == 0);
+    name = named("\\??\\C:\\NEW.TXT", NULL);
+    CHECK(open(&h, GENERIC_READ, name, &iosb, FILE_SHARE_READ,
+                         FILE_SYNCHRONOUS_IO_NONALERT) == STATUS_SUCCESS);
+    CHECK(iosb.Status == STATUS_SUCCESS && iosb.Information == FILE_OPENED);
+    CHECK((lastMode & 0x70) == 0x20 && (lastMode & 3) == 0);
+    CHECK(zwClose(h) == STATUS_SUCCESS);
+    before = calls;
+    CHECK(open(&h, GENERIC_READ, name, &iosb, FILE_SHARE_READ, FILE_DIRECTORY_FILE) ==
+          STATUS_NOT_SUPPORTED);
+    name->SecurityDescriptor = &iosb;
+    CHECK(open(&h, GENERIC_READ, name, &iosb, FILE_SHARE_READ, 0) == STATUS_NOT_SUPPORTED);
+    name->SecurityDescriptor = NULL;
+    CHECK(calls == before);
+    {
+        KIRQL old = WvKfRaiseIrql(DISPATCH_LEVEL);
+        CHECK(open(&h, GENERIC_READ, (POBJECT_ATTRIBUTES)1, &iosb, FILE_SHARE_READ, 0) ==
+              STATUS_INVALID_DEVICE_STATE);
+        WvKfLowerIrql(old);
+        CHECK(calls == before);
+    }
+}
+
 static void jobDispositions(void)
 {
     HANDLE h;
@@ -1078,6 +1112,7 @@ int main(void)
     /* The worker running. */
     blocksBefore = blocksOut;
     inThread(jobDispositions);
+    inThread(jobXpOpen);
     inThread(jobNames);
     inThread(jobTransfers);
     CHECK(blocksOut == blocksBefore);

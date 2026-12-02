@@ -1,0 +1,9 @@
+# WWXPVOL.SYS, XP step 11 probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!IoGetDeviceObjectPointer
+ntoskrnl.exe!IoVolumeDeviceToDosName
+ntoskrnl.exe!ObfDereferenceObject
+ntoskrnl.exe!RtlEqualUnicodeString
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!RtlVolumeDeviceToDosName
