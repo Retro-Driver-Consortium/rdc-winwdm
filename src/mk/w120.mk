@@ -60,6 +60,7 @@ CHECK_SELFTESTS += qa/wdxp_step6_alter.py qa/wdxp_step6_manifest.py
 CHECK_SELFTESTS += qa/wdxp_step7_alter.py qa/wdxp_step7_manifest.py
 CHECK_SELFTESTS += qa/wdxp_step8_alter.py qa/wdxp_step8_manifest.py
 CHECK_SELFTESTS += qa/wdxp_step9_alter.py qa/wdxp_step9_manifest.py qa/wdxp_step9_judge.py
+CHECK_SELFTESTS += qa/wdxp_step10_alter.py qa/wdxp_step10_manifest.py qa/wdxp_step10_judge.py
 CHECK_TESTS += build/wdxp_step9_test
 
 build/wdxp_step9_test: qa/wdxp_step9_test.c kernel/wdxpreinit.h kernel/wdxpzone.h host/hxptimer.h qa/wkw120_host/ntddk.h | build
@@ -123,12 +124,12 @@ imports: build/W120/WKW120L.SYS build/W120/WKW120U.SYS build/W120/WKW120A.SYS bu
 # rule, the option, the supplement's private interfaces, the resolver order,
 # the target's DriverEntry, the unload wrap and two driver objects' state.
 CHECK_TESTS += build/wkw120stub_test
-build/wkw120stub_test: qa/wkw120stub_test.c qa/wkw120stub_host.h w120/wkw120stub.c kernel/pebind.h kernel/wkw120ask.h include/wkvercap.h | build
+build/wkw120stub_test: qa/wkw120stub_test.c qa/wkw120stub_host.h w120/wkw120stub.c w120/wkw120stubdata.c kernel/wdxpdata.h kernel/pebind.h kernel/wkw120ask.h include/wkvercap.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWKW120_TEST qa/wkw120stub_test.c -o $@
 
 # The AVStream bindings over fake 2000 and 98-family resolvers (record 0050).
 CHECK_TESTS += build/avstream_stub_test build/avstream_stub9x_test
 build/avstream_stub9x_test: AVS_STUB_DEFINES = -DWKW120_9X -DWK_AVS_QEMU_KS_START
 build/avstream_stub9x_test: kernel/wkavs9x.h kernel/wkcc.h kernel/ks_avstream_device.h
-build/avstream_stub_test build/avstream_stub9x_test: qa/wkw120stub_test.c qa/wkw120stub_host.h w120/wkw120stub.c kernel/pebind.h kernel/wkw120ask.h include/wkvercap.h | build
+build/avstream_stub_test build/avstream_stub9x_test: qa/wkw120stub_test.c qa/wkw120stub_host.h w120/wkw120stub.c w120/wkw120stubdata.c kernel/wdxpdata.h kernel/pebind.h kernel/wkw120ask.h include/wkvercap.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWKW120_TEST -DWKW120_AVS -DWK_AVS_QUALIFICATION -DWK_AVS_QEMU_WPP $(AVS_STUB_DEFINES) qa/wkw120stub_test.c -o $@

@@ -552,6 +552,13 @@ class Build:
         o['WWXPID'] = [d('wwxpid', 'qa/wwxpid.c')]
         o['WWXPCOND'] = [d('wwxpcond', 'qa/wwxpcond.c')]
         o['WWXPZON'] = [d('wwxpzon', 'qa/wwxpzon.c')]
+        o['WWXPSYS'] = [d('wwxpsys', 'qa/wwxpsys.c')]
+        o['WWXPVDV'] = [d('wwxpvdv', 'qa/wwxpvdv.c')]
+        o['WWXPHRD'] = [d('wwxphrd', 'qa/wwxphrd.c')]
+        o['WWXPVFY'] = [d('wwxpvfy', 'qa/wwxpvfy.c')]
+        o['WWXPADR'] = [d('wwxpadr', 'qa/wwxpadr.c')]
+        o['WWXPCPU'] = [d('wwxpcpu', 'qa/wwxpcpu.c')]
+        o['WWXPSEC'] = [d('wwxpsec', 'qa/wwxpsec.c')]
         o['WWXPREG'] = [d('wwxpreg', 'qa/wwxpreg.c')]
         o['WWXPTMR'] = [d('wwxptmr', 'qa/wwxptmr.c')]
         o['WWXPCAN'] = [d('wwxpcan', 'qa/wwxptmr.c', '-DWK_XP_TIMER_CANCEL')]
@@ -631,6 +638,16 @@ class Build:
                                   ['PsGetCurrentProcess', 'PsGetCurrentThread',
                                    'IoGetCurrentProcess', 'KeGetCurrentThread'])
         wwxpcond = self.import_lib('wwxpcond-nt', 'ntoskrnl.exe', ['VerSetConditionMask'])
+        wwxpsec = self.import_lib('wwxpsec-nt', 'ntoskrnl.exe', ['SeValidSecurityDescriptor'])
+        wwxpcpu = self.import_lib('wwxpcpu-nt', 'ntoskrnl.exe', ['KeNumberProcessors DATA'])
+        wwxpadr = self.import_lib('wwxpadr-nt', 'ntoskrnl.exe', ['MmHighestUserAddress DATA', 'MmUserProbeAddress DATA'])
+        wwxpvfy = self.import_lib('wwxpvfy-nt', 'ntoskrnl.exe', ['IoRaiseInformationalHardError', 'IoSetHardErrorOrVerifyDevice'])
+        wwxphrd = self.import_lib('wwxphrd-nt', 'ntoskrnl.exe', ['IoRaiseInformationalHardError', 'IoSetThreadHardErrorMode'])
+        wwxpvdv = self.import_lib('wwxpvdv-nt', 'ntoskrnl.exe',
+                                  ['IoGetDeviceToVerify', 'IoSetDeviceToVerify',
+                                   'IoSetHardErrorOrVerifyDevice', 'KeGetCurrentThread'])
+        wwxpsys = self.import_lib('wwxpsys-nt', 'ntoskrnl.exe',
+                                  ['HalDispatchTable DATA', 'KdDebuggerEnabled DATA', 'MmSystemRangeStart DATA', 'NlsMbOemCodePageTag DATA'])
         wwxpzon = self.import_lib('wwxpzon-nt', 'ntoskrnl.exe', ['ExInitializeZone',
                                     'ExExtendZone'])
         wwxpreg = self.import_lib('wwxpreg-nt', 'ntoskrnl.exe', ['RtlCheckRegistryKey',
@@ -699,6 +716,13 @@ class Build:
             ('WWXPID', [wwxpid], lib('ntoskrnl.lib')),
             ('WWXPCOND', [wwxpcond], lib('ntoskrnl.lib')),
             ('WWXPZON', [wwxpzon], lib('ntoskrnl.lib')),
+            ('WWXPSYS', [wwxpsys], lib('ntoskrnl.lib')),
+            ('WWXPVDV', [wwxpvdv], lib('ntoskrnl.lib')),
+            ('WWXPHRD', [wwxphrd], lib('ntoskrnl.lib')),
+            ('WWXPVFY', [wwxpvfy], lib('ntoskrnl.lib')),
+            ('WWXPADR', [wwxpadr], lib('ntoskrnl.lib')),
+            ('WWXPCPU', [wwxpcpu], lib('ntoskrnl.lib')),
+            ('WWXPSEC', [wwxpsec], lib('ntoskrnl.lib')),
             ('WWXPREG', [wwxpreg], lib('ntoskrnl.lib')),
             ('WWXPTMR', [wwxptmr], lib('ntoskrnl.lib')),
             ('WWXPCAN', [wwxpcan], lib('ntoskrnl.lib')),
@@ -1215,6 +1239,12 @@ class Build:
         ks_table = os.path.join(self.obj, 'W120', 'wkw120stubks.c')
         mkavstream.write_table(ks_table, ks_names)
         ks_lib = self.import_lib('W120/wkw120-ks', 'ks.sys', ks_names)
+        native_data = self.import_lib('W120/wkw120-data', 'ntoskrnl.exe', [
+            'HalDispatchTable DATA', 'KdDebuggerEnabled DATA', 'KeNumberProcessors DATA',
+            'MmHighestUserAddress DATA', 'MmSystemRangeStart DATA', 'MmUserProbeAddress DATA',
+            'NlsMbOemCodePageTag DATA',
+        ])
+        data_obj = self.cc('W120/wkw120stubdata', 'w120/wkw120stubdata.c', self.ddk())
         for suffix, flags in (('l', []), ('u', ['-DWKW120_USBD']),
                               ('a', ['-DWKW120_USBD', '-DWKW120_AVS'] + self.avstream_flags)):
             objs = [self.cc('W120/wkw120stub' + suffix, 'w120/wkw120stub.c', self.ddk(flags)),
@@ -1229,7 +1259,7 @@ class Build:
                 objs.append(self.cc('W120/wkw120stubks', ks_table, self.ddk(['-Ikernel'])))
                 libs.append(ks_lib)
             self.check_compiled()
-            self.link(os.path.join('W120', 'WKW120' + suffix.upper() + '.SYS'), objs + shared, libs)
+            self.link(os.path.join('W120', 'WKW120' + suffix.upper() + '.SYS'), objs + shared + [data_obj], [native_data] + libs)
 
         probe = self.cc('W120/wkw120stub9', 'w120/wkw120stub.c',
                         self.ddk(['-DWKW120_AVS', '-DWKW120_9X'] + self.avstream_flags))

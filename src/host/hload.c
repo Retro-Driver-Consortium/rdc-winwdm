@@ -5,6 +5,13 @@
 #ifndef WH_LINK_HOST_TEST
 #include "host.h"
 #endif
+#include "../kernel/wdxpdata.h"
+
+static int sameDataImport(const char *a, const char *b)
+{
+    return !WhStrICmp(a, b);
+}
+
 #include "hmodules.h"
 #include "htree.h"
 #include "hpure.h"
@@ -354,6 +361,42 @@ static PVOID moduleExport(WH_MODULE *module, const char *name, USHORT ordinal, B
 PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEAN byOrdinal)
 {
     return moduleExport(module, name, ordinal, byOrdinal, TRUE);
+}
+
+/* Find the native cell in readable, non-executable image data. Verify
+ * its full extent and never accept an export forwarder or a code address. */
+static PVOID moduleData(WH_MODULE *module, const char *name, ULONG bytes)
+{
+    PIMAGE_NT_HEADERS nt;
+    PIMAGE_SECTION_HEADER section;
+    PVOID address;
+    ULONG rva, i;
+    if (!module) return NULL;
+    nt = headers(module->Base);
+    if (!nt) return NULL;
+    address = moduleExport(module, name, 0, FALSE, FALSE);
+    if (!address) return NULL;
+    rva = (ULONG)((PUCHAR)address - module->Base);
+    if ((rva & (bytes - 1)) || rva >= module->Size || bytes > module->Size - rva)
+        return NULL;
+    section = IMAGE_FIRST_SECTION(nt);
+    if (!readable(section, nt->FileHeader.NumberOfSections * sizeof(*section))) return NULL;
+    for (i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section) {
+        ULONG size = section->Misc.VirtualSize ? section->Misc.VirtualSize : section->SizeOfRawData;
+        ULONG offset = rva - section->VirtualAddress;
+        ULONG flags = section->Characteristics;
+        if (offset < size && bytes <= size - offset && (flags & IMAGE_SCN_MEM_READ) &&
+            !(flags & (IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_DISCARDABLE)) &&
+            (readable(address, bytes) || residentOnTouch(module, rva, bytes)))
+            return address;
+    }
+    return NULL;
+}
+
+PVOID WhSystemData(const char *name, ULONG bytes)
+{
+    PVOID address = moduleData(WhFindModule("ntoskrnl.exe"), name, bytes);
+    return address ? address : moduleData(WhFindModule("hal.dll"), name, bytes);
 }
 
 PVOID WhSystemRoutine(const char *name)
@@ -994,7 +1037,8 @@ static NTSTATUS link(WH_MODULE *module, PIMAGE_NT_HEADERS nt, PCUNICODE_STRING p
                 const char *name = (const char *)(base + *lookup + 2);
                 address = target ? WhModuleExport(target, name, 0, FALSE) : WhResolveImport(dll, name);
                 if (!address) { WhLog("host: %s: unresolved %s!%s\n", module->Name, dll, name); ++missing; continue; }
-                if (!target) address = WhPortWrap(name, address);
+                if (!target && !WkXpDataSize(name, sameDataImport))
+                    address = WhPortWrap(name, address);
                 /* Bound to the routine of the image's level (record 0006). */
                 if (!target && !WhStrICmp(dll, "ntoskrnl.exe") && !WhStrICmp(name, "IoIsWdmVersionAvailable"))
                     address = WhLevelRoutine(module->Level);

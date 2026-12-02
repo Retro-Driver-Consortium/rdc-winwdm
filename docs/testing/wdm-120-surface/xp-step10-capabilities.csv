@@ -1,0 +1,17 @@
+module,name,95 retail,95 OSR2,NT 3.1,NT 3.50,NT 3.51,NT 4.0,98 FE,98 SE,Me,2000 RTM,2000 SP1,2000 SP3,2000 SP4
+ntoskrnl.exe,HalDispatchTable,held,held,held,held,legacy-partial,legacy-partial,held,held,held,legacy-partial,legacy-partial,legacy-partial,legacy-partial
+ntoskrnl.exe,IoGetDeviceToVerify,held,held,held,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,IoRaiseHardError,held,held,system,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,IoRaiseInformationalHardError,legacy-partial,legacy-partial,system,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,legacy-partial,legacy-partial,system,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,IoSetThreadHardErrorMode,held,held,held,held,held,system,held,held,held,system,system,system,system
+ntoskrnl.exe,KdDebuggerEnabled,held,held,system,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,KeNumberProcessors,exact,exact,system,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,MmHighestUserAddress,held,held,exact,exact,exact,exact,legacy-partial,legacy-partial,legacy-partial,system,system,system,system
+ntoskrnl.exe,MmSystemRangeStart,held,held,held,held,held,held,held,held,held,system,system,system,system
+ntoskrnl.exe,MmUserProbeAddress,held,held,exact,exact,exact,exact,held,held,held,system,system,system,system
+ntoskrnl.exe,NlsMbOemCodePageTag,held,held,held,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,SeAccessCheck,held,held,system,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,SeAssignSecurity,held,held,system,system,system,system,system,system,system,system,system,system,system
+ntoskrnl.exe,SeDeassignSecurity,held,held,system,system,system,system,system,system,system,system,system,system,system
+ntoskrnl.exe,SeValidSecurityDescriptor,exact,exact,exact,system,system,system,exact,exact,exact,system,system,system,system

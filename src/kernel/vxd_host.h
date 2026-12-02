@@ -575,6 +575,7 @@ extern const WK_EXPORT WkSyncExports[];
 
 /* The address a hosted image's import links to (vxd_loader.c): every table
  * above, the portable routines (wdmrtl.h, wdmsvc.h), then stage 1's. */
+extern const CCHAR WkVxdNumberProcessors;
 PVOID WkLoaderLookup(const char *module, const char *name);
 
 #endif

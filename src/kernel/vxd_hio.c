@@ -1081,6 +1081,8 @@ static VOID NTAPI ioInvalidateDeviceRelations(PDEVICE_OBJECT pdo, DEVICE_RELATIO
     WkPnpInvalidateRelations(pdo, type);
 }
 
+/* Record 0063 retains this binding for existing callers while no referral
+ * path spans hosted I/O and the native file systems. */
 static VOID NTAPI ioSetHardErrorOrVerifyDevice(PIRP irp, PDEVICE_OBJECT device) { (void)irp; (void)device; }
 static PVOID NTAPI ioGetCurrentProcess(VOID) { return currentProcess; }
 

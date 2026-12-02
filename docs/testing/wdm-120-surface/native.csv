@@ -150,3 +150,4 @@ NTOSKRNL.EXE,ExExtendZone,absent,absent,present,present,present,present,present,
 NTOSKRNL.EXE,ExInitializeZone,absent,absent,present,present,present,present,present,portable,-,kernel/wkw120.c,exact,exact,-,-,XP x86 zone layout and segment checks,-
 NTOSKRNL.EXE,RtlCheckRegistryKey,absent,absent,absent,present,present,present,present,system-object,-,-,none,none,none,-,absolute machine keys using NTKERN handles,kernel/wkw120opt.c
 NTOSKRNL.EXE,RtlCreateRegistryKey,absent,absent,absent,present,present,present,present,system-object,-,-,none,none,none,-,absolute machine keys using NTKERN handles,kernel/wkw120opt.c
+NTOSKRNL.EXE,SeValidSecurityDescriptor,absent,absent,absent,present,present,present,present,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,bounded self-relative descriptor with a required owner,-

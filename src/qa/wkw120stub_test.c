@@ -68,6 +68,15 @@ static int optKeyPresent = 1;
 #ifndef WKW120_9X
 /* Match the data export of the Windows 2000 kernel. */
 ULONG InitSafeBootMode;
+unsigned long HalDispatchTable[] = { 2 };
+unsigned char KdDebuggerEnabled;
+signed char KeNumberProcessors = 2;
+void *MmHighestUserAddress = (void *)0x7ffeffffUL;
+void *MmSystemRangeStart = (void *)0x80000000UL;
+unsigned long MmUserProbeAddress = 0x7fff0000UL;
+unsigned char NlsMbOemCodePageTag;
+
+#include "../w120/wkw120stubdata.c"
 
 /* The supplement's private exports, recording the order they are called. */
 static PVOID setLookupArg;
@@ -607,6 +616,25 @@ static void resolverCases(void)
     CHECK(kernelAddress(NULL, "ntoskrnl.exe", "IoCreateDevice", 0) == (PVOID)0x1234);
     CHECK(kernelAddress(NULL, "ntoskrnl.exe", "NoneName", 0) == NULL);
     CHECK(kernelAddress(NULL, "other.dll", "IoCreateDevice", 0) == NULL);
+    {
+        int before = systemLookups;
+        PVOID *highest = kernelAddress(NULL, "ntoskrnl.exe", "MmHighestUserAddress", 0);
+        unsigned long *probe = kernelAddress(NULL, "ntoskrnl.exe", "MmUserProbeAddress", 0);
+        signed char *processors = kernelAddress(NULL, "ntoskrnl.exe", "KeNumberProcessors", 0);
+        unsigned char *debugger = kernelAddress(NULL, "ntoskrnl.exe", "KdDebuggerEnabled", 0);
+        unsigned char *oem = kernelAddress(NULL, "ntoskrnl.exe", "NlsMbOemCodePageTag", 0);
+        CHECK(highest == &MmHighestUserAddress && *highest == (PVOID)0x7ffeffffUL);
+        CHECK(probe == &MmUserProbeAddress && *probe == 0x7fff0000UL);
+        CHECK(processors == &KeNumberProcessors && *processors == 2);
+        CHECK(debugger == &KdDebuggerEnabled && oem == &NlsMbOemCodePageTag);
+        KdDebuggerEnabled = NlsMbOemCodePageTag = 1;
+        CHECK(*debugger == 1 && *oem == 1);
+        KdDebuggerEnabled = NlsMbOemCodePageTag = 0;
+        CHECK(kernelAddress(NULL, "ntoskrnl.exe", "MmSystemRangeStart", 0) == &MmSystemRangeStart);
+        CHECK(kernelAddress(NULL, "ntoskrnl.exe", "HalDispatchTable", 0) == HalDispatchTable);
+        CHECK(kernelAddress(NULL, "hal.dll", "MmUserProbeAddress", 0) == NULL);
+        CHECK(kernelAddress(r, "hal.dll", "MmUserProbeAddress", 0) == NULL && systemLookups == before);
+    }
     /* Below hal.dll's first name, only a name every 2000 catalog has is
      * asked: CmRegisterCallback answers NULL without asking the system. */
     systemLookups = systemFaults = 0;

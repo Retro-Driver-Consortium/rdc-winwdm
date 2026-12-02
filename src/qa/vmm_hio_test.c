@@ -850,6 +850,21 @@ int main(void)
     ((INVALIDATE)find("IoInvalidateDeviceRelations"))(a, BusRelations);
     CHECK(invalidations == 1 && invalidatedPdo == a);
 
+    /* The retained verify setter neither completes the IRP nor owns a
+     * reference. The final pool balance detects a retained device. */
+    {
+        typedef VOID (*SET_VERIFY)(PIRP, PDEVICE_OBJECT);
+        SET_VERIFY set = (SET_VERIFY)find("IoSetHardErrorOrVerifyDevice");
+        IRP packet = {0};
+        packet.IoStatus.Status = STATUS_UNSUCCESSFUL;
+        packet.IoStatus.Information = 17;
+        CHECK(set != NULL && findIn(WkIoExports, "IoGetDeviceToVerify") == NULL);
+        set(&packet, a);
+        set(&packet, a2);
+        set(&packet, NULL);
+        CHECK(packet.IoStatus.Status == STATUS_UNSUCCESSFUL && packet.IoStatus.Information == 17);
+    }
+
     /* Deletion with a reference outstanding. */
     CHECK(((DELETE_LINK)find("IoDeleteSymbolicLink"))(&linkName) == STATUS_SUCCESS);
     CHECK(((DELETE_LINK)find("IoDeleteSymbolicLink"))(&linkName) == STATUS_OBJECT_NAME_NOT_FOUND);

@@ -1051,7 +1051,7 @@ static VOID NTAPI keBugCheckEx(ULONG code, ULONG_PTR p1, ULONG_PTR p2, ULONG_PTR
 
 static VOID NTAPI keBugCheck(ULONG code) { keBugCheckEx(code, 0, 0, 0, 0); }
 
-static const CCHAR numberProcessors = 1;
+const CCHAR WkVxdNumberProcessors = 1;
 /* The one processor's bit. */
 static ULONG_PTR NTAPI keQueryActiveProcessors(VOID) { return 1; }
 
@@ -1103,7 +1103,6 @@ const WK_EXPORT WkObjectExports[] = {
     { "KeBugCheck", (PVOID)keBugCheck },
     { "KeRegisterBugCheckCallback", (PVOID)keRegisterBugCheckCallback },
     { "KeDeregisterBugCheckCallback", (PVOID)keDeregisterBugCheckCallback },
-    { "KeNumberProcessors", (PVOID)&numberProcessors },
     { "KeQueryActiveProcessors", (PVOID)keQueryActiveProcessors },
     { "IoRaiseInformationalHardError", (PVOID)ioRaiseInformationalHardError },
     { NULL, NULL }

@@ -42,6 +42,8 @@ static char diagnosis[128];
 static const ULONG ksAddress = 0x12345678;
 static const ULONG initializeAddress = 0x23456789;
 static const ULONG streamAddress = 0x3456789a;
+#include "../host/hxpdata.h"
+static unsigned routineWraps;
 
 static WH_MODULE *WhFindModule(const char *name)
 {
@@ -60,6 +62,12 @@ static PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal,
 
 static PVOID WhResolveImport(const char *dll, const char *name)
 {
+    if (!WhStrICmp(dll, "ntoskrnl.exe")) {
+        if (!strcmp(name, "MmHighestUserAddress")) return (PVOID)&hostHighestUserAddress;
+        if (!strcmp(name, "MmUserProbeAddress")) return (PVOID)&hostUserProbeAddress;
+        assert(!strcmp(name, "MmSystemRangeStart"));
+        return NULL;
+    }
     assert(!WhStrICmp(dll, "ks.sys"));
     ++tableLookups;
     if (!strcmp(name, "KsInitializeDriver"))
@@ -73,6 +81,7 @@ static PVOID WhResolveImport(const char *dll, const char *name)
 static PVOID WhPortWrap(const char *name, PVOID address)
 {
     (void)name;
+    ++routineWraps;
     return address;
 }
 
@@ -111,14 +120,14 @@ typedef struct {
     IMAGE_NT_HEADERS nt;
     IMAGE_IMPORT_DESCRIPTOR imports[2];
     ULONG lookup[3], iat[3];
-    char dll[sizeof("KS.SYS")];
+    char dll[sizeof("ntoskrnl.exe")];
     struct {
         USHORT hint;
         char name[sizeof("KsStreamPointerClone")];
     } stream;
     struct {
         USHORT hint;
-        char name[sizeof("KsCreatePin")];
+        char name[sizeof("MmUserProbeAddress")];
     } legacy;
     struct {
         USHORT hint;
@@ -165,9 +174,51 @@ static void checkLink(void)
     assert(!moduleLookups && !exportLookups && tableLookups == 6);
 }
 
-int main(void)
+static void checkDataLink(void)
 {
-    checkLink();
+    TEST_IMAGE image = {
+        .imports = {{
+            .OriginalFirstThunk = offsetof(TEST_IMAGE, lookup),
+            .Name = offsetof(TEST_IMAGE, dll),
+            .FirstThunk = offsetof(TEST_IMAGE, iat),
+        }},
+        .lookup = {offsetof(TEST_IMAGE, stream), offsetof(TEST_IMAGE, legacy)},
+        .iat = {offsetof(TEST_IMAGE, stream), offsetof(TEST_IMAGE, legacy)},
+        .dll = "ntoskrnl.exe",
+        .stream = { .name = "MmHighestUserAddress" },
+        .legacy = { .name = "MmUserProbeAddress" },
+    };
+    WH_MODULE driver = { .Name = "xpdata.sys", .Base = (PUCHAR)&image };
+    PIMAGE_DATA_DIRECTORY dir = &image.nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    unsigned wrappers = routineWraps;
+    dir->VirtualAddress = offsetof(TEST_IMAGE, imports);
+    dir->Size = sizeof(image.imports);
+
+    assert(link(&driver, &image.nt, NULL) == STATUS_SUCCESS);
+    assert(image.iat[0] == (ULONG)(ULONG_PTR)&hostHighestUserAddress);
+    assert(image.iat[1] == (ULONG)(ULONG_PTR)&hostUserProbeAddress);
+    assert((ULONG_PTR)hostHighestUserAddress == 0x7ffeffffUL && hostUserProbeAddress == 0x7fff0000UL);
+    assert((ULONG_PTR)hostHighestUserAddress + 1 == hostUserProbeAddress);
+    assert(!((image.iat[0] | image.iat[1]) & 3) && image.iat[0] != image.iat[1]);
+#if UINTPTR_MAX == UINT32_MAX
+    assert(*(PVOID const *)(ULONG_PTR)image.iat[0] == hostHighestUserAddress);
+    assert(*(const ULONG *)(ULONG_PTR)image.iat[1] == hostUserProbeAddress);
+#endif
+    assert(!diagnosis[0] && routineWraps == wrappers);
+
+    strcpy(image.stream.name, "MmSystemRangeStart");
+    image.iat[0] = offsetof(TEST_IMAGE, stream);
+    assert(link(&driver, &image.nt, NULL) == STATUS_PROCEDURE_NOT_FOUND);
+    assert(!strcmp(diagnosis, "host: xpdata.sys: unresolved ntoskrnl.exe!MmSystemRangeStart\n"));
+    assert(image.iat[0] == offsetof(TEST_IMAGE, stream) && routineWraps == wrappers);
+}
+
+int main(int argc, char **argv)
+{
+    (void)argv;
+    if (argc == 1) checkLink();
+    checkDataLink();
+    puts("avstream_bind_test: typed XP IAT addresses, probe boundary and data refusal passed");
     puts("avstream_bind_test: streaming and legacy names bind through the hosted KS table");
     return 0;
 }

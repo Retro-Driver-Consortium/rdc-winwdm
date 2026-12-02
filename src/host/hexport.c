@@ -6,6 +6,7 @@
 #include "hmodules.h"
 #include "htree.h"
 #include "hxptimer.h"
+#include "../kernel/wdxpdata.h"
 
 extern const WH_EXPORT WhKernelFallback[], WhKernelFallback2[], WhKernelFallback3[], WhKernelOverride[], WhHalFallback[];
 extern const WH_EXPORT WhKernelFallback4[], WhKernelFallback5[], WhNt31Override[], WhNt3Formats[];
@@ -64,6 +65,11 @@ static PVOID real(const char *module, const char *name)
     return m ? WhModuleExport(m, name, 0, FALSE) : NULL;
 }
 
+static int sameImport(const char *a, const char *b)
+{
+    return !WhStrICmp(a, b);
+}
+
 static PVOID nt3IrpOverride(const char *name)
 {
     return WhNtVersion < 0x0400 ? lookup(WhNt3IrpOverride, name) : NULL;
@@ -73,6 +79,15 @@ PVOID WhResolveImport(const char *module, const char *name)
 {
     PVOID p;
     const WH_EXPORT *approximate = (const WH_EXPORT *)WhLevelApproximateTable(WhApproximate, WhApproximateExports);
+    unsigned bytes;
+    if (sameImport(module, "ntoskrnl.exe") || sameImport(module, "hal.dll")) {
+        bytes = WkXpDataSize(name, sameImport);
+        if (bytes) {
+            if (!sameImport(module, "ntoskrnl.exe")) return NULL;
+            p = WhSystemData(name, bytes);
+            return p ? p : lookup(WhXpDataFallback, name);
+        }
+    }
     if (!WhStrICmp(module, "ntoskrnl.exe")) {
         if (!WhStrICmp(name, "ExfInterlockedCompareExchange64"))
             return WhXpCompareExchange64();

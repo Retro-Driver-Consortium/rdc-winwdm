@@ -3,6 +3,7 @@
 #include "host.h"
 #include "hfsdpure.h"
 #include "hmsihlpr.h"
+#include "hxpdata.h"
 #include "htree.h"
 
 #undef ExAllocatePoolWithTag
@@ -768,16 +769,18 @@ static ULONG NTAPI halGetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG sl
     return got - offset;
 }
 
-/* Data exports newer kernels have: the host keeps their values. */
-static ULONG hostHighestUser = 0x7ffeffff;
-static PVOID hostHighestUserAddress = (PVOID)0x7ffeffff;
-static BOOLEAN hostDebuggerEnabled = FALSE;
 static ULONG hostBuildNumber = 0xf0000000 | 528;   /* only used by NT 3.1 (build 528) */
 
 extern char whAllmul[], whAlldiv[], whAulldiv[], whAllrem[], whAullrem[], whAllshl[], whAllshr[], whAullshr[],
             whAlldvrm[], whAulldvrm[];
 
 #define E(name, fn) { name, (PVOID)(fn) }
+
+const WH_EXPORT WhXpDataFallback[] = {
+    E("MmHighestUserAddress", &hostHighestUserAddress),
+    E("MmUserProbeAddress", &hostUserProbeAddress),
+    { NULL, NULL }
+};
 /* Used when the running kernel does not export the name. */
 const WH_EXPORT WhKernelFallback[] = {
     E("ExAllocatePoolWithTag", exAllocatePoolWithTag),
@@ -836,9 +839,6 @@ const WH_EXPORT WhKernelFallback[] = {
     E("_allmul", whAllmul), E("_alldiv", whAlldiv), E("_aulldiv", whAulldiv), E("_allrem", whAllrem),
     E("_aullrem", whAullrem), E("_allshl", whAllshl), E("_allshr", whAllshr), E("_aullshr", whAullshr),
     E("_alldvrm", whAlldvrm), E("_aulldvrm", whAulldvrm),
-    E("MmHighestUserAddress", &hostHighestUserAddress),
-    E("MmUserProbeAddress", &hostHighestUser),
-    E("KdDebuggerEnabled", &hostDebuggerEnabled),
     E("NtBuildNumber", &hostBuildNumber),
     { NULL, NULL }
 };

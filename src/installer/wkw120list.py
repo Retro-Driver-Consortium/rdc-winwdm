@@ -127,6 +127,7 @@ XP_EXTRA = (
     ("ntoskrnl.exe", "ExInitializeZone"),
     ("ntoskrnl.exe", "RtlCheckRegistryKey"),
     ("ntoskrnl.exe", "RtlCreateRegistryKey"),
+    ("ntoskrnl.exe", "SeValidSecurityDescriptor"),
 )
 
 

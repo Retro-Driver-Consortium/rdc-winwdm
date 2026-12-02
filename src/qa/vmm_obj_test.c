@@ -211,7 +211,17 @@ int main(void)
         debugText[0] = 0;
         ((VOID (*)(PVOID, PVOID, ULONG, PCHAR))find("RtlAssert"))("x != 0", "a.c", 42, NULL);
         CHECK(!strcmp(debugText, "WINWDM: assertion failed: x != 0 at a.c:42\r\n"));
-        CHECK(*(CCHAR *)find("KeNumberProcessors") == 1);
+        CHECK(WkVxdNumberProcessors == 1);
+        {
+            typedef BOOLEAN (*RAISE_INFO)(NTSTATUS, PUNICODE_STRING, PVOID);
+            RAISE_INFO raise = (RAISE_INFO)find("IoRaiseInformationalHardError");
+            debugText[0] = 0;
+            CHECK(!raise((NTSTATUS)0xc0000001, &us, NULL));
+            CHECK(!strcmp(debugText, "WINWDM: hard error C0000001 Hub\r\n"));
+            debugText[0] = 0;
+            CHECK(!raise((NTSTATUS)0xc0000001, NULL, NULL));
+            CHECK(!strcmp(debugText, "WINWDM: hard error C0000001\r\n"));
+        }
     }
 
     /* Directories: names of their own, gone with the last handle, or with

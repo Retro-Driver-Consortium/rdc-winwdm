@@ -315,12 +315,20 @@ static PVOID Wk120SupplementRoutine(PUNICODE_STRING name)
 /* The system's names. A name the system's lookup could fault on is not
  * asked (kernel/wkw120ask.h): it answers NULL, and the next resolver or the
  * refusal follows. */
+#include "../kernel/wdxpdata.h"
+
+PVOID Wk120NativeData(const char *name, int (*same)(const char *, const char *));
+
+static int sameDataName(const char *a, const char *b) { return equal(a, b, 0); }
+
 static PVOID kernelAddress(PVOID context, const char *module, const char *name, unsigned ordinal)
 {
     WCHAR wide[128]; UNICODE_STRING u; unsigned i;
     PVOID address;
     (void)ordinal;
     if (!name || (!equal(module, "ntoskrnl.exe", 1) && !equal(module, "hal.dll", 1))) return NULL;
+    if (WkXpDataSize(name, sameDataName))
+        return equal(module, "ntoskrnl.exe", 1) ? Wk120NativeData(name, sameDataName) : NULL;
     for (i = 0; name[i]; ++i) { if (i == 127) return NULL; wide[i] = (WCHAR)(unsigned char)name[i]; }
     wide[i] = 0; u.Buffer = wide; u.Length = (USHORT)(i * sizeof(WCHAR)); u.MaximumLength = u.Length + sizeof(WCHAR);
     if (equal(name, "ExfInterlockedCompareExchange64", 0) || equal(name, "VerSetConditionMask", 0) ||

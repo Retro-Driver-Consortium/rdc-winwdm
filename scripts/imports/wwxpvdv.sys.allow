@@ -1,0 +1,10 @@
+# WWXPVDV.SYS, XP step 10 probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!IoAllocateIrp
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoDeleteDevice
+ntoskrnl.exe!IoFreeIrp
+ntoskrnl.exe!IoGetDeviceToVerify
+ntoskrnl.exe!IoSetDeviceToVerify
+ntoskrnl.exe!IoSetHardErrorOrVerifyDevice
+ntoskrnl.exe!KeGetCurrentThread

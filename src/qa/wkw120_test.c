@@ -551,6 +551,13 @@ static void everyName(void)
     /* The level name is exported, and every approximation the table marks
      * selects a portable approximation (records 0042 and 0063). */
     CHECK(form("IoIsWdmVersionAvailable") != NULL);
+    {
+        typedef BOOLEAN (NTAPI *VALIDATE)(ULONG, PVOID);
+        VALIDATE validate = (VALIDATE)form("SeValidSecurityDescriptor");
+        ULONG descriptor[8] = {0x80040001, 20, 0, 0, 0, 0x101, 0x05000000, 18};
+        CHECK(validate && validate(sizeof(descriptor), descriptor));
+        CHECK(validate && !validate(sizeof(descriptor) - 1, descriptor));
+    }
     for (i = 0; i < WkW120Count; ++i)
         if (WkW120Table[i].Approx & 1)
             CHECK(W120Target[i] == approxForm(WkW120Table[i].Name));

@@ -28,6 +28,7 @@
 #include "wdmsvc.h"
 #include "wdmext.h"
 #include "wdmsd.h"
+#include "wdxpdata.h"
 #include "vxd_seh.h"
 #include "wdmmodhook.h"
 #include "vxd_libinit.h"
@@ -257,6 +258,9 @@ PVOID WkLoaderLookup(const char *module, const char *name)
         const WK_MODULE_HOOK *hook = WK_MODULE_HOOKS(loaderModules) ? WkModuleHookFind(loaderModules, module, same) : NULL;
         return hook ? hook->Lookup(name) : NULL;
     }
+    if (WkXpDataSize(name, same))
+        return same(module, "ntoskrnl.exe") && same(name, "KeNumberProcessors") ?
+            (PVOID)&WkVxdNumberProcessors : NULL;
     {
         ULONG vmmVersion = WkPlat31VmmVersion();
         BOOLEAN halModule = (BOOLEAN)same(module, "hal.dll");
@@ -598,8 +602,20 @@ static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *
                         slots[i] = (ULONG)(ULONG_PTR)address;
                         continue;
                     }
-                    address = library ? WkLibExport(library->Base, library->Size, (const char *)image + names[i] + 2,
-                        0, 0, &forwarded) : WkLoaderLookup(module, (const char *)image + names[i] + 2);
+                    {
+                        const char *name = (const char *)image + names[i] + 2;
+                        address = library ? WkLibExport(library->Base, library->Size, name,
+                            0, 0, &forwarded) : WkLoaderLookup(module, name);
+                        if (!address &&
+                            (same(module, "ntoskrnl.exe") || same(module, "hal.dll")) &&
+                            WkXpDataSize(name, same)) {
+                            ++*missing;
+                            note(context, module, name);
+                            WkReturnSystemPages(*pageHandle);
+                            *pageHandle = 0;
+                            return STATUS_PROCEDURE_NOT_FOUND;
+                        }
+                    }
                     if (!address) {
                         ++*missing;
                         note(context, module, (const char *)image + names[i] + 2);

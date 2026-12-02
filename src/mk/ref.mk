@@ -67,7 +67,7 @@ build/portcls_resources_test: qa/portcls_resources_test.c kernel/portcls_resourc
 # and checks the map against both AVStream inventories.
 CHECK_TESTS += build/avstream_bind_test
 CHECK_SELFTESTS += qa/avstream_imports.py
-build/avstream_bind_test: qa/avstream_bind_test.c host/hload.c host/hmodules.h host/hpure.h host/htree.h \
+build/avstream_bind_test: qa/avstream_bind_test.c host/hxpdata.h kernel/wdxpdata.h host/hload.c host/hmodules.h host/hpure.h host/htree.h \
     kernel/wkpe.h kernel/wkcc.h kernel/wdmmodhook.h kernel/wdmpages.h \
     kernel/ks_avstream_exports.inc | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@

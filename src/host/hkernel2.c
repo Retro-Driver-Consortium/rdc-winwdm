@@ -598,7 +598,7 @@ static VOID NTAPI probeForRead(const volatile VOID *address, SIZE_T length, ULON
 {
     EXRAISESTATUS raise = (EXRAISESTATUS)WhSystemRoutine("ExRaiseStatus");
     ULONG_PTR a = (ULONG_PTR)address;
-    PULONG_PTR limit = WhSystemRoutine("MmUserProbeAddress");
+    const ULONG *limit = WhSystemData("MmUserProbeAddress", sizeof(ULONG));
     if (!length) return;
     if (alignment > 1 && (a & (alignment - 1))) { if (raise) raise(STATUS_DATATYPE_MISALIGNMENT); return; }
     if (a + length < a || a + length > (limit ? *limit : 0x7fff0000UL)) { if (raise) raise(STATUS_ACCESS_VIOLATION); }

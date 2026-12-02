@@ -197,6 +197,8 @@ void WhLogWide(const char *prefix, PCWSTR text, ULONG chars);
 NTSTATUS WhFindSystemModules(PDRIVER_OBJECT self);
 WH_MODULE *WhFindModule(const char *name);
 PVOID WhModuleExport(WH_MODULE *module, const char *name, USHORT ordinal, BOOLEAN byOrdinal);
+PVOID WhSystemData(const char *name, ULONG bytes);
+extern const WH_EXPORT WhXpDataFallback[];
 PVOID WhSystemRoutine(const char *name);
 NTSTATUS WhLoadImage(PCUNICODE_STRING path, const char *baseName, WH_MODULE **out);
 NTSTATUS WhLoadFreshImage(PCUNICODE_STRING path, const char *baseName, WH_MODULE **out);
