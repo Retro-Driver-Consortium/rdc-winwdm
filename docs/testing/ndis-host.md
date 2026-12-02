@@ -903,3 +903,68 @@ copies checking the cutoff and reported status.
 **Routed guest readings owed:** exercise the DOS fallback for opening
 the original driver on Windows 98 SE and Me. The recorded guest
 opens used the primary path.
+
+## 23. Translator send cancellation
+
+Task 6.13 adds cancellation to the Windows 95 and NT 3.1 to 4.0
+translator paths in record 0030. The host puts a distinct cancel ID
+in slot 8 of each translator copy given to a 5.1 miniport with a
+cancel handler. The Windows 95 and NT 3.50 to 4.0 halt paths release
+the claim. The NT 3.1 MAC passes an open tag on each send and
+cancels that open on either successful or deferred close. A failed
+close leaves the open's sends alone. An adapter reset cancels
+submitted translator sends across its opens before calling the
+reset handler. Sends still queued for dispatch wait behind the
+reset. The export NdisCancelSendPackets selects a live host claim's
+sends by ID. The native protocol bindings remain with the system's
+NDIS, as specified by record 0043, section 3.1.
+
+The adapter loop calls the cancel handler at DISPATCH_LEVEL with no
+host spin lock held. Host copies already owned by the miniport use
+its completion, or the existing reset rundown. Cancelled copies
+still in the host queue complete as request aborted. At PASSIVE_LEVEL,
+Release waits for the notification before Windows 95 retires the
+unresolved original sends with request-aborted status. An elevated
+reentrant halt queues cancellation and uses the existing failure
+status for those originals. The NT translators still answer sends
+when the host takes the copy. Withdrawal issues cancellation before
+publishing withdrawal, so a surprise-removal notice or halt cannot
+overtake the cancellation.
+
+The host test ran 1536 scenarios with zero failures. The new scenarios
+used 24 interleavings each and checked binding and ID isolation,
+repeat cancellation, stale claims, inline and late completions, reset
+ordering, the serialized resource stop, queue head and tail removal,
+the 5.0 and absent-handler cases, and a cancel queued behind orderly
+shutdown. Translator tests covered
+accepted, deferred and failed NT 3.1 close, the older host table,
+and Windows 95 halt with both a pending original and an already
+queued completion. They passed 359 NT 3.1 MAC checks, 2193 common NT
+translator checks, 9 NT miniport translator checks and 3281 Windows 95
+translator checks. The 5.1 helper and pure NDIS tests passed 1344 and
+126 checks. Verification was limited to host tests.
+
+All 24 altered copies were caught. The changes omitted the slot 8
+ID, passed the wrong ID, ignored the open or ID filter, dropped the
+cancel export or called the miniport twice, skipped the Release wait
+or waited at elevated IRQL, skipped withdrawal or reset cancellation,
+called the miniport under the spin lock or after shutdown, retained
+queued sends, left a stale queue tail, reopened the resource-stopped
+queue, returned the wrong refused-send status, accepted an absent
+handler or used a padded 5.0 handler, lost the NT 3.1 send or close
+tag, lost the Windows 95 abort status, refused the older host table,
+or bypassed the common translator's bound send or cancel entry.
+
+For Windows 98 Second Edition and Me, question 474 supersedes the
+timer refusal in question 471 for the routed stub. The stub supplies
+NdisSetTimerEx in [wkn51.c](../../src/ndis/wkn51.c) through
+Wk51SetTimerEx and its supplemental export table. It distinguishes
+miniport timers by the DPC routine recorded by the wrapper for
+NdisMInitializeTimer. The shared supplement still leaves native
+timer classification to the system. Both supplements refuse
+NdisGetPoolFromPacket under question 463 because the native
+Private.Pool field has not been read on these systems. The routed
+resolver refuses the name and NDIS ordinal lookup. The Windows 2000
+stub supplies the pool query. The existing tests passed 999 routed
+9x stub checks, 694 Windows 2000 stub checks and 84 and 86 shared
+library checks. See record 0044, sections 3.2 and 3.2.1.
