@@ -112,8 +112,23 @@ static NTSTATUS opQuery(ULONG relative, PCWSTR path, PRTL_QUERY_REGISTRY_TABLE t
 
 static NTSTATUS opException(VOID) { NTSTATUS status = caught; caught = STATUS_SUCCESS; return status; }
 
+#ifdef WK_QRV_SAFE
+/* The vectors on which the system's routine faults: NT 4.0 reports the fault
+ * as an exception, NT 3.51 stops (STOP 0x50) on the first reached. */
+static BOOLEAN opSkip(ULONG id)
+{
+    static const UCHAR faulting[] = { 50, 51, 52, 53, 56, 74, 75, 76, 77, 82, 83, 120, 121, 122, 126, 127, 128, 129 };
+    ULONG i;
+    for (i = 0; i < sizeof(faulting); ++i) if (faulting[i] == id) return TRUE;
+    return FALSE;
+}
+#define QRV_SKIP opSkip
+#else
+#define QRV_SKIP NULL
+#endif
+
 static const QRV_OPS ops = { opQuery, NULL, opCreate, opOpen, opSet, opEnumerate, opDelete, opClose,
-    opFree, opException };
+    opFree, opException, QRV_SKIP };
 
 /* Registered only so that the host's registry names see a watcher. */
 static NTSTATUS NTAPI watcher(PVOID context, PVOID argument1, PVOID argument2)

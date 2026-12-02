@@ -218,10 +218,12 @@ static NTSTATUS regUserRoot(PSTR buffer, ULONG chars)
     return regUserRootResolve(&ops, buffer, chars);
 }
 #include "../kernel/wdmregrtl.h"
+#include "hregnt.h"
 
-/* With no routine registered the system's own Rtl names serve, with their
- * environment expansion and every table rule; the shared walk above serves
- * only while one is registered, so that its Zw calls are seen. */
+/* With no routine registered the system's own Rtl names serve, with every
+ * table rule; hregnt.h's walk serves only while one is registered, so that
+ * its Zw calls are seen (design record 0066). The other four names use the
+ * shared walk's helpers. */
 typedef NTSTATUS (NTAPI *RTL_QUERY)(ULONG, PCWSTR, PRTL_QUERY_REGISTRY_TABLE, PVOID, PVOID);
 typedef NTSTATUS (NTAPI *RTL_WRITE)(ULONG, PCWSTR, PCWSTR, ULONG, PVOID, ULONG);
 typedef NTSTATUS (NTAPI *RTL_DELETE)(ULONG, PCWSTR, PCWSTR);
@@ -232,7 +234,7 @@ static NTSTATUS NTAPI hostRtlQueryRegistryValues(ULONG relative, PCWSTR path,
 {
     RTL_QUERY system = (RTL_QUERY)regSystemRtl("RtlQueryRegistryValues");
     return system ? system(relative, path, table, context, environment)
-                  : wvRtlQueryRegistryValues(relative, path, table, context, environment);
+                  : ntRtlQueryRegistryValues(relative, path, table, context, environment);
 }
 static NTSTATUS NTAPI hostRtlWriteRegistryValue(ULONG relative, PCWSTR path, PCWSTR value,
     ULONG type, PVOID data, ULONG bytes)

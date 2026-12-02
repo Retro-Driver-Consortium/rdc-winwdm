@@ -534,6 +534,7 @@ class Build:
         o['WKSCSIT'] = [d('wkscsit', 'qa/usb_scsi_drv.c')]
         o['WKBUS'] = [d('wkbus', 'qa/bus_test.c')]
         o['WKQRV'] = [d('wkqrv', 'qa/qrvprobe.c')]
+        o['WKQRS'] = [d('wkqrs', 'qa/qrvprobe.c', '-DWK_QRV_SAFE')]
         o['WKQCP'] = [d('wkqcp', 'qa/qcprobe.c')]
         o['WKLVLIB'] = [d('wklvlib', 'qa/level_drv.c', '-DWK_LEVEL_LIB')]
         for x in ('A', 'B'):
@@ -582,7 +583,8 @@ class Build:
         helpers.append(self.asm('tests/hmath', 'host/hmath.asm'))
         # The import libraries of src/mk's dlltool rules and the libraries' links.
         wklvlib = self.import_lib('wklvlib', 'WKLVLIB.SYS', ['WkLevelAsk@0'])
-        wkqrvcm = self.import_lib('wkqrv-cm', 'ntoskrnl.exe', ['CmRegisterCallback@12', 'CmUnRegisterCallback@8'])
+        wkqrvcm = self.import_lib('wkqrv-cm', 'ntoskrnl.exe', ['CmRegisterCallback@12', 'CmUnRegisterCallback@8'],
+                                  undecorate=True)
         wklibt = self.import_lib('wklibt', 'WKLIBT.SYS', ['WkltValue', 'WkltPoke'])
         wklibx = self.lib_def('wklibx', os.path.join(self.src, 'qa', 'vmm_lib_absent.def'))
         w110 = [self.lib_def('wdm110-' + m, os.path.join(self.src, 'qa', 'wdm110_%s.def' % m)) for m in ('ntoskrnl', 'hal')]
@@ -607,6 +609,7 @@ class Build:
             ('WKSCSIT', [], lib('ntoskrnl.lib')),
             ('WKBUS', [], lib('ntoskrnl.lib')),
             ('WKQRV', [wkqrvcm], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKQRS', [wkqrvcm], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKQCP', [], lib('ntoskrnl.lib')),
             ('WKLVLA', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKLVLB', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),

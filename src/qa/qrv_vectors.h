@@ -31,6 +31,9 @@ typedef struct {
     VOID (*Free)(PVOID);
     /* The guest adapter reports a caught exception separately from a return. */
     NTSTATUS (*Exception)(VOID);
+    /* Optional: a vector the caller will not run (NT 3.51's system routine
+     * takes a blue screen on some where NT 4.0 faults catchably). */
+    BOOLEAN (*Skip)(ULONG id);
 } QRV_OPS;
 
 #define QRV_WDMKIT QRV_TEXT("\\Registry\\Machine\\Software\\WdmKit")
@@ -656,6 +659,7 @@ static NTSTATUS qrvRun(const QRV_OPS *ops, PVOID sink, QRV_WORK *work, PULONG co
     for (i = 0; i < QRV_VECTOR_COUNT; ++i) {
         const QRV_VECTOR *vector = &qrvVectors[i];
         id = vector->Id;
+        if (ops->Skip && ops->Skip(id)) continue;
         status = qrvSetup(ops, vector, &fixture);
         if (NT_SUCCESS(status)) {
             PCWSTR path = fixture.QueryKey ? (PCWSTR)fixture.QueryKey : vector->Path;
