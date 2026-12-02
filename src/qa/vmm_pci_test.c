@@ -25,6 +25,25 @@ static PVOID find(const char *name)
 
 static ULONG slot(ULONG device, ULONG function) { return device | (function << 5); }
 
+static void testCacheLineWrite(GET_BY_OFFSET get, GET_BY_OFFSET set, ULONG offset, ULONG length)
+{
+    UCHAR before[6] = {0}, after[6] = {0}, data[4], changed;
+    ULONG i;
+
+    CHECK(get(PCIConfiguration, 0, slot(4, 0), before, 0x0a, sizeof(before)) == sizeof(before));
+    for (i = 0; i < length; ++i)
+        data[i] = before[offset - 0x0a + i];
+    changed = (UCHAR)(before[2] ^ 0x10);
+    data[0x0c - offset] = changed;
+    CHECK(set(PCIConfiguration, 0, slot(4, 0), data, offset, length) == length);
+    CHECK(get(PCIConfiguration, 0, slot(4, 0), after, 0x0a, sizeof(after)) == sizeof(after));
+    for (i = 0; i < sizeof(after); ++i)
+        CHECK(after[i] == (i == 2 ? changed : before[i]));
+    CHECK(set(PCIConfiguration, 0, slot(4, 0), before, 0x0a, sizeof(before)) == sizeof(before));
+    CHECK(get(PCIConfiguration, 0, slot(4, 0), after, 0x0a, sizeof(after)) == sizeof(after));
+    CHECK(memcmp(before, after, sizeof(before)) == 0);
+}
+
 int main(void)
 {
     GET_BY_OFFSET getByOffset = (GET_BY_OFFSET)find("HalGetBusDataByOffset");
@@ -92,6 +111,9 @@ int main(void)
     CHECK(writeCount == 1);
     CHECK(WkPciWrite(0, 4, 0, 0x3c, data, 1) == 1 && xhci->space[0x3c] == 0x11);
     CHECK(WkPciRead(0, 4, 0, 0x3c, data + 4, 1) == 1 && data[4] == 0x11);
+    testCacheLineWrite(getByOffset, setByOffset, 0x0c, 1);
+    testCacheLineWrite(getByOffset, setByOffset, 0x0b, 2);
+    testCacheLineWrite(getByOffset, setByOffset, 0x0b, 4);
 
     /* An empty slot: the invalid vendor id at offset 0, nothing elsewhere. */
     memset(buffer, 0, 8);
@@ -143,6 +165,8 @@ int main(void)
     CHECK(setByOffset(EisaConfiguration, 0, slot(4, 0), data, 4, 2) == 0);
     CHECK(WkPciRead(0, 32, 0, 0, buffer, 4) == 0 && WkPciRead(0, 4, 8, 0, buffer, 4) == 0);
     CHECK(get(PCIConfiguration, 0, slot(4, 0), buffer, 0) == 0);
+    CHECK(get(PCIConfiguration, 0, slot(4, 0), NULL, 4) == 0);
+    CHECK(getByOffset(PCIConfiguration, 0, slot(4, 0), NULL, 0x0b, 2) == 0);
 
     CHECK(configAddress == 0x80001010 && badPortAccess == 0 && disableDepth == 0);
     if (failures) {

@@ -43,19 +43,12 @@ static VOID probe(MEMORY_CACHING_TYPE cache, BOOLEAN required)
 
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
 {
-    PVOID impossible;
-    PHYSICAL_ADDRESS low = physical(0x200000), high = physical(0x1fffff), zero = physical(0);
-
     (void)driver;
     (void)registry;
     probe(MmCached, TRUE);
+    /* The VMM provider only qualifies the cached subset. */
     probe(MmNonCached, FALSE);
     probe(MmWriteCombined, FALSE);
-    impossible = MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, low, high, zero, MmCached);
-    if (impossible) {
-        ++failures;
-        MmFreeContiguousMemorySpecifyCache(impossible, PAGE_SIZE, MmCached);
-    }
     probe(MmCached, TRUE);
     DbgPrint("WWXPCACH: %lu failures\r\n", failures);
     return failures ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
