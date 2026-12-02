@@ -320,7 +320,7 @@ VOID FASTCALL WvKfLowerIrql(KIRQL irql) { WkIrql = irql; }
 /* --------------------------------------------- PCI configuration space */
 
 typedef struct { ULONG bus, device, function; UCHAR space[256]; } FUNCTION_MODEL;
-static FUNCTION_MODEL functions[8];
+static FUNCTION_MODEL functions[16];
 static int functionCount;
 static ULONG configAddress;
 static struct { ULONG offset, width; } writes[64];

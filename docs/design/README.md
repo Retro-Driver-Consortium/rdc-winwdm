@@ -74,3 +74,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0062](0062-nt-wizard-group-retry.md) | Retry NT wizard group creation | agreed | 0.10-R |
 | [0063](0063-wdm-120-xp-standard.md) | WDM 1.20 to the XP standard | agreed | 1.8, 1.8-R |
 | [0064](0064-windows-95-resource-reports.md) | Windows 95 resource reports, exact | proposed | 1.8 |
+| [0065](0065-windows-95-pci-bus-data.md) | Windows 95 PCI bus data, exact | agreed | 1.8, 1.8-R |
