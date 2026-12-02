@@ -149,20 +149,22 @@ static void goodImage(FIXTURE *f, REGISTRATION *calls)
     memcpy(f->Bytes[1] + 0x1e0, service, sizeof(service));
 }
 
-static void expectRefused(FIXTURE *f, WKN_EXP_STATUS expectedStatus, unsigned capacity,
+static WKN_EXP_RESULT expectRefused(FIXTURE *f, WKN_EXP_STATUS expectedStatus, unsigned capacity,
     const char *what)
 {
     WKN_EXP_ENTRY entries[ENTRIES];
-    WKN_EXP_RESULT result = { 99, 99, 99 };
+    WKN_EXP_RESULT result = { 99, 99, 99, 99, 99, 99 };
     WKN_EXP_STATUS status;
 
     status = WkNdisReadExports(f->Objects, f->Count, readImage, f, entries, capacity, &result);
     check(status == expectedStatus, what);
-    check(!result.Count && !result.HighestOrdinal && !result.LayerBase, "refusal publishes no partial result");
+    check(!result.Count && !result.HighestOrdinal && !result.LayerBase && !result.Hash,
+          "refusal publishes no partial result or hash");
     check(!f->InvalidReads, "no mapping outside the objects");
+    return result;
 }
 
-static void expectEntries(FIXTURE *f, const WKN_EXP_ENTRY *want, unsigned count,
+static WKN_EXP_RESULT expectEntries(FIXTURE *f, const WKN_EXP_ENTRY *want, unsigned count,
     unsigned layerBase, const char *what)
 {
     WKN_EXP_ENTRY entries[ENTRIES];
@@ -175,16 +177,17 @@ static void expectEntries(FIXTURE *f, const WKN_EXP_ENTRY *want, unsigned count,
     status = WkNdisReadExports(f->Objects, f->Count, readImage, f, entries, count, &result);
     check(status == WKN_EXP_OK, what);
     check(!f->InvalidReads, "no mapping outside the objects");
-    if (status != WKN_EXP_OK) return;
+    if (status != WKN_EXP_OK) return result;
     check(result.HighestOrdinal == highest, "highest named ordinal");
     check(result.LayerBase == layerBase, "layer ordinal base");
     check(result.Count == count, "number of exports");
-    if (result.Count != count) return;
+    if (result.Count != count) return result;
     for (i = 0; i < count; ++i) {
         check(!strcmp(entries[i].Name, want[i].Name), "ascending export names");
         check(entries[i].Ordinal == want[i].Ordinal, "public ordinal");
         check(entries[i].Address == want[i].Address, "address indexed by ordinal");
     }
+    return result;
 }
 
 static void goodCases(void)
@@ -192,6 +195,7 @@ static void goodCases(void)
     FIXTURE f;
     REGISTRATION calls[3];
     unsigned i;
+    WKN_EXP_RESULT got;
     WKN_EXP_ENTRY wide = { "Wide", 70001, CODE + 0x22 };
     WKN_EXP_ENTRY zero = { "Zero", 0, CODE + 0x21 };
 
@@ -201,7 +205,9 @@ static void goodCases(void)
         memcpy(near, service, sizeof(service));
         near[i] ^= 1;
     }
-    expectEntries(&f, expected, 3, 43, "multiple calls, code objects and mixed-case modules");
+    got = expectEntries(&f, expected, 3, 43, "multiple calls, code objects and mixed-case modules");
+    check(got.ScanHits == 3 && got.AcceptedCalls == 3, "counts all code calls including another module");
+    check(got.Hash == 0x1504cfaeu, "FNV-1a of sorted NUL-terminated names and little-endian ordinals");
     /* A complete argument block for a different module is ignored
      * after validating its argument pointers. Its table need not be usable. */
     f.Bytes[0][calls[1].Arg[NAMED] + 1] = 2;
@@ -234,6 +240,7 @@ static void badCalls(void)
     FIXTURE f;
     REGISTRATION calls[3];
     unsigned i;
+    WKN_EXP_RESULT got;
     static const unsigned pointers[] = { ADDRS, ORDINALS, NAMES, MODULE, HANDLE };
 
     for (i = 0; i < sizeof(pointers) / sizeof(pointers[0]); ++i) {
@@ -257,7 +264,8 @@ static void badCalls(void)
     expectRefused(&f, WKN_EXP_PUSHES, ENTRIES, "register push between immediate arguments");
     goodImage(&f, calls);
     f.Bytes[2][calls[2].Arg[LIST]] = 0x90;
-    expectRefused(&f, WKN_EXP_PUSHES, ENTRIES, "only eight immediate pushes");
+    got = expectRefused(&f, WKN_EXP_PUSHES, ENTRIES, "only eight immediate pushes");
+    check(got.ScanHits == 3 && got.AcceptedCalls == 2, "counters stop at the refused call");
     goodImage(&f, calls);
     f.Bytes[0][calls[1].Arg[HANDLE]] = 0x50;
     expectRefused(&f, WKN_EXP_PUSHES, ENTRIES, "unreadable call to another module");
@@ -379,7 +387,8 @@ static int vectorCase(void)
     FIXTURE f;
     WKN_EXP_ENTRY want[ENTRIES];
     char names[ENTRIES][BYTES];
-    unsigned count, i, start, length, code, status, layerBase;
+    unsigned count, i, start, length, code, status, layerBase, hash;
+    WKN_EXP_RESULT got;
 
     memset(&f, 0, sizeof(f));
     if (!vectorWord(&count) || count > OBJECTS) return 0;
@@ -390,11 +399,12 @@ static int vectorCase(void)
     }
     if (!vectorWord(&status)) return 0;
     if (status == 1) {
-        expectRefused(&f, WKN_EXP_PUSHES, ENTRIES, "oracle could not read a call");
+        got = expectRefused(&f, WKN_EXP_PUSHES, ENTRIES, "oracle could not read a call");
+        check(got.ScanHits == 3 && got.AcceptedCalls == 2, "counters stop at the refused call");
         return 1;
     }
     if (status || !vectorWord(&count) || !count || count > ENTRIES ||
-        !vectorWord(&layerBase)) return 0;
+        !vectorWord(&layerBase) || !vectorWord(&hash)) return 0;
     for (i = 0; i < count; ++i) {
         if (!vectorWord(&want[i].Ordinal) || !vectorWord(&want[i].Address) ||
             !vectorWord(&length) || !length || length >= BYTES || !vectorBytes(names[i], length))
@@ -402,7 +412,9 @@ static int vectorCase(void)
         names[i][length] = 0;
         want[i].Name = names[i];
     }
-    expectEntries(&f, want, count, layerBase, "loaded bytes agree with the offline oracle");
+    got = expectEntries(&f, want, count, layerBase, "loaded bytes agree with the offline oracle");
+    check(got.ScanHits == 3 && got.AcceptedCalls == 3, "counts all code calls including another module");
+    check(got.Hash == hash, "sorted name and ordinal hash agrees with the offline oracle");
     return 1;
 }
 

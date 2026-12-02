@@ -173,6 +173,18 @@ ROUTE_ALTERED = (
 )
 
 
+EXPORT_PROBE_ALTERED = (
+    ("omit the signature hit", "++image->Result->ScanHits;", "(void)image->Result->ScanHits;"),
+    ("count an unreadable call as accepted",
+     "if (!call.HasPushes || call.Ambiguous) return WKN_EXP_PUSHES;",
+     "if (!call.HasPushes || call.Ambiguous) { ++image->Result->AcceptedCalls; return WKN_EXP_PUSHES; }"),
+    ("omit the name terminator from the hash",
+     "        do {\n            hash = (hash ^ *name) * 16777619u;\n        } while (*name++);",
+     "        while (*name) hash = (hash ^ *name++) * 16777619u;"),
+    ("hash only the low half of each ordinal", "for (j = 0; j < 4; ++j)", "for (j = 0; j < 2; ++j)"),
+)
+
+
 STUB_ALTERED = (
     ("lose the Windows 2000 pool export", 'E("NdisGetPoolFromPacket", packetPool)',
      'E("NdisGetPoolFromPacket", NULL), E("HiddenPool", packetPool)'),
@@ -458,6 +470,10 @@ def main():
             str(root / "wkn51names.c"), str(source), "-o", str(exe),
         ]
         check_altered(platform, source, exe, command, ALTERED, runs=((), ("C:\\WINDOWS\\",)))
+        decoder = (SRC / "ndis/ndisexp.c").read_text(encoding="ascii")
+        command = compiler + ["-I" + str(SRC / "ndis"), str(SRC / "qa/ndisexp_test.c"),
+                              str(source), "-o", str(exe)]
+        check_altered(decoder, source, exe, command, EXPORT_PROBE_ALTERED)
         command = compiler + ["-DWK50_TEST", "-I" + str(SRC / "qa"),
                               str(SRC / "qa/wkn50fe_test.c"), str(source), "-o", str(exe)]
         fe = (SRC / "ndis/wkn50fe.c").read_text(encoding="ascii")
@@ -486,6 +502,7 @@ def main():
     print(f"WKWLTEST completion waits: {len(PROBE_IO_ALTERED)} altered copies caught")
     print(f"HOSTCTL Net adoption: {len(NET_ADOPTION_ALTERED)} altered copies caught")
     print(f"wkn51vxd altered copies: {len(ALTERED)} caught")
+    print(f"NDIS export probe diagnostics altered copies: {len(EXPORT_PROBE_ALTERED)} caught")
     print(f"wkn50fe control altered copies: {len(FE_ALTERED)} caught")
     print(f"wkn51 library altered copies: {len(LIBRARY_ALTERED + MAPPER_ALTERED + SAFE_ALTERED)} caught")
     print(f"wkn51 Windows 2000 stub altered copies: {len(STUB_ALTERED)} caught")

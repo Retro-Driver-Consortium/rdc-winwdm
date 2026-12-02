@@ -1030,5 +1030,18 @@ tests passed 1344, 126, 999 and 84 checks respectively.
 
 The generated vectors are made-up images. Comparisons with real
 Windows 98 First Edition, Second Edition and Me images are still owed.
+
+The decoder reports the number of registration signatures seen before it
+stops and the number of calls it read successfully, including calls for
+other modules. A refusal retains those counters and clears the export
+summary. A successful reading includes a 32-bit FNV-1a hash. In ascending
+byte order by name, the input is each name including its NUL, then its
+public ordinal as four little-endian bytes. The `ndis-summary` command in
+`src/qa/vxd_export_tables.py` prints the file's SHA-256 and the offline
+count, highest named ordinal, layer base and hash for a standalone
+`NDIS.VXD`. The host test passed 215 checks, including hash agreement
+with the offline reader on the generated vectors. Four altered copies
+of the counters and hash were caught.
+
 The guest probe of record 0070, section 5, is still to be run. The VxD
 side has yet to be written.

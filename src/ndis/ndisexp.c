@@ -25,6 +25,7 @@ typedef struct {
     unsigned Count;
     unsigned Highest;
     unsigned LayerBase;
+    WKN_EXP_RESULT *Result;
 } IMAGE;
 
 static unsigned word(const unsigned char *p)
@@ -223,12 +224,14 @@ static WKN_EXP_STATUS scanCode(IMAGE *image, const WKN_EXP_OBJECT *object)
     for (site = 0; site <= object->Length - sizeof(service); ++site) {
         for (i = 0; i < sizeof(service) && code[site + i] == service[i]; ++i) {}
         if (i != sizeof(service)) continue;
+        ++image->Result->ScanHits;
         call.HasPushes = call.HasPointers = call.Ambiguous = 0;
         readPushes(image, code, site, site > 64 ? site - 64 : 0, 0, args, &call);
         if (!call.HasPushes || call.Ambiguous) return WKN_EXP_PUSHES;
         if (!call.HasPointers) return WKN_EXP_POINTER;
         status = readTable(image, call.Args);
         if (status != WKN_EXP_OK) return status;
+        ++image->Result->AcceptedCalls;
     }
     return WKN_EXP_OK;
 }
@@ -251,6 +254,25 @@ static int validObjects(const WKN_EXP_OBJECT *objects, unsigned count)
     return 1;
 }
 
+static unsigned hashEntries(const WKN_EXP_ENTRY *entries, unsigned count)
+{
+    unsigned i, j, ordinal, hash = 2166136261u;
+    const unsigned char *name;
+
+    for (i = 0; i < count; ++i) {
+        name = (const unsigned char *)entries[i].Name;
+        do {
+            hash = (hash ^ *name) * 16777619u;
+        } while (*name++);
+        ordinal = entries[i].Ordinal;
+        for (j = 0; j < 4; ++j) {
+            hash = (hash ^ (ordinal & 0xffu)) * 16777619u;
+            ordinal >>= 8;
+        }
+    }
+    return hash;
+}
+
 WKN_EXP_STATUS WkNdisReadExports(const WKN_EXP_OBJECT *objects, unsigned objectCount,
     WKN_EXP_READ read, void *context, WKN_EXP_ENTRY *entries, unsigned capacity,
     WKN_EXP_RESULT *result)
@@ -260,6 +282,7 @@ WKN_EXP_STATUS WkNdisReadExports(const WKN_EXP_OBJECT *objects, unsigned objectC
     WKN_EXP_STATUS status;
 
     result->Count = result->HighestOrdinal = result->LayerBase = 0;
+    result->ScanHits = result->AcceptedCalls = result->Hash = 0;
     if (!validObjects(objects, objectCount)) return WKN_EXP_OBJECTS;
     image.Objects = objects;
     image.ObjectCount = objectCount;
@@ -268,6 +291,7 @@ WKN_EXP_STATUS WkNdisReadExports(const WKN_EXP_OBJECT *objects, unsigned objectC
     image.Entries = entries;
     image.Capacity = capacity;
     image.Count = image.Highest = image.LayerBase = 0;
+    image.Result = result;
 
     for (i = 0; i < objectCount; ++i) {
         if (!objects[i].Code) continue;
@@ -278,5 +302,6 @@ WKN_EXP_STATUS WkNdisReadExports(const WKN_EXP_OBJECT *objects, unsigned objectC
     result->Count = image.Count;
     result->HighestOrdinal = image.Highest;
     result->LayerBase = image.LayerBase;
+    result->Hash = hashEntries(entries, image.Count);
     return WKN_EXP_OK;
 }

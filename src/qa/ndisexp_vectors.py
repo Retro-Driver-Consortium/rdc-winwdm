@@ -7,7 +7,7 @@ from pathlib import Path
 import struct
 import sys
 
-from vxd_export_tables import ADD_EXPORT_TABLE, LE, pushes, tables
+from vxd_export_tables import ADD_EXPORT_TABLE, LE, ndis_exports, ndis_hash
 
 
 def fixture(base=40, damage=None, first_index=2):
@@ -58,33 +58,10 @@ def fixture(base=40, damage=None, first_index=2):
 
 
 def expected(image):
-    """Use the oracle's calls and names, then read its indexes and addresses."""
-    # The offline reader scans every object. Only code registrations are
-    # relevant to the runtime decoder.
-    calls = iter(tables(image))
-    result = []
-    layer_base = 0
-    for k, code in sorted(image.objects.items()):
-        site = code.find(ADD_EXPORT_TABLE)
-        while site >= 0:
-            module, names = next(calls)
-            if k == 2:
-                site = code.find(ADD_EXPORT_TABLE, site + 1)
-                continue
-            if module is None:
-                return None
-            if module.lower() == "ndis.sys":
-                args = [value for value, _ in pushes(image, k, site)]
-                addr_array, ord_array, base = args[1], args[2], args[4]
-                layer_base = max(layer_base, base + args[6])
-                for i, name in enumerate(names):
-                    buf = image.objects[ord_array // LE.BASE]
-                    index, = struct.unpack_from("<H", buf, ord_array % LE.BASE + 2 * i)
-                    result.append((name.encode("ascii"), base + index,
-                                   image.dword(addr_array + 4 * index)))
-            site = code.find(ADD_EXPORT_TABLE, site + 1)
-    assert next(calls, None) is None
-    return sorted(result), layer_base
+    try:
+        return ndis_exports(image, {k: len(image.objects[k]) for k in (1, 3)})
+    except ValueError:
+        return None
 
 
 def vector(image, want):
@@ -98,7 +75,7 @@ def vector(image, want):
         yield struct.pack("<I", 1)
     else:
         entries, layer_base = want
-        yield struct.pack("<III", 0, len(entries), layer_base)
+        yield struct.pack("<IIII", 0, len(entries), layer_base, ndis_hash(entries))
         for name, ordinal, address in entries:
             yield struct.pack("<III", ordinal, address, len(name))
             yield name
