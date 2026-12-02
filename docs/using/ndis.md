@@ -88,6 +88,11 @@ persists across release and readoption. HOSTCTL restores the saved
 
 ## NDIS 5.1 drivers on Windows 98 Second Edition and Me
 
+The WKN51 boot diagnostics setting is the DWORD `FullLookupProbe` in
+`HKLM\System\CurrentControlSet\Services\VxD\WKN51`. Set it to 1 and
+restart to log the system's NDIS export registration to the debug
+console. Set it to 0 and restart to turn off the probe.
+
 The shared supplement adds missing imports to the system's loader and
 reports 5.0. A driver on this path must register as 5.0. To use the
 routed path, install the optional NDIS layer and restart Windows.

@@ -67,3 +67,5 @@ Changes: `WKN51.VXD` gains the reading; `src/qa` gains the decoder's host test. 
 ## 7. Open points
 
 How the descriptor block and the loader's bounds describe the image of a static VxD on these three systems is not read: it is the first guest reading of section 5, and a refused probe amends this record. Windows 98 first edition's `NDIS.VXD` is read only for its table; whether the layer is served there is record 0044, section 3.3.2.
+
+The probe is built into `WKN51.VXD`, and its guest result decides between the loaded-image scan, the service hook and the file reading.

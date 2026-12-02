@@ -1043,5 +1043,98 @@ count, highest named ordinal, layer base and hash for a standalone
 with the offline reader on the generated vectors. Four altered copies
 of the counters and hash were caught.
 
-The guest probe of record 0070, section 5, is still to be run. The VxD
-side has yet to be written.
+### WKN51 boot probe
+
+For a guest reading, set the DWORD `FullLookupProbe` in
+`HKLM\System\CurrentControlSet\Services\VxD\WKN51` to 1 and restart.
+Setup writes 0 on a new registration. A missing value or any value
+other than the DWORD 1 leaves the probe off. The supplement's
+registration still uses the same detectors and tables.
+
+At `Sys_Critical_Init` the probe attempts to hook
+`_PELDR_AddExportTable`. The hook logs calls and chains with the
+original stack, registers and flags. It takes the phase from
+`VMM_GetSystemInitState` using the `SYSSTATE_*` ranges. At WKN51's
+`Device_Init` it stops observing and tries to remove the hook. If
+removal fails, the hook continues to chain. A registration that
+preceded hook installation is outside the observation window.
+
+At the same `Device_Init` the probe walks up to 256 DDBs, from device
+0028h, and logs a run of present pages around each NDIS anchor (up
+to 8 MiB on either side). It checks the present bit in
+`_CopyPageTable` results, then takes a checked snapshot of each
+distinct run. The DDB reads and page copies mask interrupts between
+checking and reading. The hook checks the caller's frame and the
+pages for its arguments' data while masked. A snapshot that cannot
+be allocated or copied is reported as unavailable. The scan counts
+all literal service signatures in a snapshot and logs the first 64
+per run, decoding each against that run as a single code object.
+A page run can include unrelated devices and data, and serves as a
+guest diagnostic for finding the image bounds.
+
+The Windows 98 Second Edition DDK in
+[the reference inventory](../references/README.md#the-windows-98-second-edition-ddk-for-the-vmm-backends-second-stage)
+supplies the VMM service ordinals, PTE and DDB layout, and
+`BeginProc HOOK_PROC` header in `VMM.INC`, the boot states in
+`VMM.H`, and the registration ABI in `VXDLDR.H`. See the
+`HELP_OTHER.CHM` topics for the individual services. The DDB's
+reserved `Next` field is needed to observe neighboring devices in
+the chain because `Get_DDB` returns one descriptor. The registry
+documentation describes HKLM availability during initialization.
+Registry access at WKN51's critical-init entry and service
+dispatch through the hook on each guest are pending readings.
+
+The debug-console formats follow. Angle brackets indicate fields,
+and numbers are eight lowercase hex digits. Run ends are inclusive.
+The module is printed as `?` if unreadable or undecoded. DDB names
+occupy eight characters. The logger prints dots for nonprintable
+characters and embedded double quotes. Phase values are
+`Sys_Critical_Init`, `Device_Init`, `Init_Complete`, and
+`after-Init_Complete`. A `pushes` status means the nine pushes
+were missing or ambiguous. Other statuses used for refusals
+include `bounds`, `pointer`, `unreadable`, `table`, `ordinal`,
+`duplicate`, and `capacity`.
+
+```text
+WKN51-PROBE hook install=<ok|failed>
+WKN51-PROBE hook frame=<ptr> status=unreadable
+WKN51-PROBE hook phase=<phase> state=<state> caller=<return> status=<status> module="<name>" handle=<ptr> functions=<n> names=<n> base=<n>
+WKN51-PROBE hook caller=<return> module-address=<ptr> name-array=<ptr> ordinal-array=<ptr> address-array=<ptr> list=<ptr>
+WKN51-PROBE hook remove=<ok|pass-through>
+WKN51-PROBE Get_DDB id=00000028 ddb=<ptr> order=<order> next=<ptr> control=<ptr> services=<ptr>
+WKN51-PROBE Get_DDB id=00000028 ddb=<ptr> unavailable
+WKN51-PROBE chain id=<id> name="<name>" ddb=<ptr> order=<order> control=<ptr>
+WKN51-PROBE chain stopped ddb=<ptr> reason=<unreadable|limit>
+WKN51-PROBE run <ddb|control> start=<address> end=<address>
+WKN51-PROBE run <ddb|control> unavailable anchor=<address>
+WKN51-PROBE scan <ddb|control> hit=<address> status=<status> module="<name>" functions=<n> names=<n> base=<n>
+WKN51-PROBE scan <ddb|control> hits=<n> logged=<n>
+WKN51-PROBE scan <ddb|control> unavailable reason=allocation
+WKN51-PROBE scan <ddb|control> unavailable reason=page address=<address>
+WKN51-PROBE <scan|hook> ndis.sys site=<address> count=<n> highest=<n> base=<n> hash=<fnv>
+WKN51-PROBE hook saw ndis.sys: <yes|no>
+WKN51-PROBE summary scan=<yes|no> hook=<yes|no> hashes=<agree|disagree|unavailable>
+```
+
+The hit and hook lines show the supplied ordinal base. The hash
+line uses the offline report's `count`, `highest`, `base`, and
+`hash` fields for each decoded table, with `base` set to the next
+ordinal after its function slots. At `Init_Complete`, the probe
+compares the per-table counts and hashes without regard to
+registration order. Overlapping scan runs contribute each
+decoded call site once. The comparison is unavailable when either
+side has no hash, an identified NDIS table or hook frame is refused,
+a snapshot fails, or a reporting cap truncates the reading. Each
+source retains up to 64 table hashes. Table decoding allows 512
+names, 4096 function slots, and 128 bytes per string including its
+terminator. The seen markers say whether the probe identified the
+module name.
+
+The fake VMM tests passed 13388 checks with either form of the
+Windows directory, including a disabled probe, a DDB chain and
+its limits, two different page runs, a non-present PTE, a
+disappearing page, a hit across a page boundary, an unreadable
+hook frame, a failed hook, pass-through after failed removal,
+and matching and differing hashes. All 35 altered probe copies
+were caught. The guest readings of record 0070, section 5, are
+still owed.
