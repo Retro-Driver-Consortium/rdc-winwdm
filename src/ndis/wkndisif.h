@@ -10,6 +10,7 @@
 #ifndef WINWDM_WKNDISIF_H
 #define WINWDM_WKNDISIF_H
 
+#include <stddef.h>
 #include "ndispure.h"
 
 #define WKN_SIGNATURE 0x53444E57UL       /* "WNDS" */
@@ -71,9 +72,13 @@ typedef struct {
      * The caller serializes sends on this tag with its close. */
     unsigned long (*SendBound)(void *adapter, const WKN_PIECE *pieces, unsigned count, void *cookie, void *binding);
     void (*CancelBinding)(void *adapter, void *binding);
+    /* Release, with the status for original sends still held by the
+     * translator. A 5.1 cancel sweep returns WKN_REQUEST_ABORTED. */
+    unsigned long (*ReleaseWithSendStatus)(int instance);
 } WKN_HOST_INTERFACE;
 
-#define WKN_HAS_BOUND_SENDS(table) ((table)->Size >= sizeof(WKN_HOST_INTERFACE) && \
+#define WKN_HOST_BASE_SIZE offsetof(WKN_HOST_INTERFACE, SendBound)
+#define WKN_HAS_BOUND_SENDS(table) ((table)->Size >= offsetof(WKN_HOST_INTERFACE, ReleaseWithSendStatus) && \
     (table)->SendBound && (table)->CancelBinding)
 
 typedef struct {

@@ -148,7 +148,7 @@ static WKT_STATUS WKT_API set(PVOID context, WKN_U32 oid, PVOID buffer, WKN_U32 
 static WKT_STATUS WKT_API send(PVOID context, WKN_PACKET *packet, unsigned flags)
 {
     (void)flags;
-    return WktNtSendPacket(&((MINI *)context)->Nt, packet);
+    return WktNtSendPacket(&((MINI *)context)->Nt, packet, NULL);
 }
 
 /* A reset is the host's (record 0030, section 3.4b): it gives the

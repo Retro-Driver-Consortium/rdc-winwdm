@@ -100,13 +100,24 @@ WKT_STATUS WkTrQuery(WKT *t, WKN_U32 o, void *b, WKN_U32 n, WKN_U32 *w, WKN_U32 
 WKT_STATUS WkTrSet(WKT *t, WKN_U32 o, const void *b, WKN_U32 n, WKN_U32 *r, WKN_U32 *need)
 { (void)t; (void)o; (void)b; (void)n; (void)r; (void)need; return 0; }
 WKT_STATUS WkTrReset(WKT *t) { (void)t; return 0; }
-WKT_STATUS WkTrSend(WKT *t, const WKN_PIECE *p, unsigned n)
+static void *cancelledBinding, *sentBinding;
+static unsigned cancels;
+void WkTrCancelBinding(WKT *t, void *binding)
 {
     WKT_NT *a = (WKT_NT *)t;
-    CHECK(a->GatherLock.SpinLock && held == 1 && irql == DISPATCH_LEVEL);
+    CHECK(a->Lock.SpinLock == 0 && held == 1 && irql == DISPATCH_LEVEL);
+    cancelledBinding = binding;
+    ++cancels;
+}
+WKT_STATUS WkTrSend(WKT *t, const WKN_PIECE *p, unsigned n, void *binding)
+{
+    WKT_NT *a = (WKT_NT *)t;
+    int levels = binding ? 2 : 1;
+    sentBinding = binding;
+    CHECK(a->GatherLock.SpinLock && held == levels && irql == DISPATCH_LEVEL);
     CHECK(n == 1 && p->Length == WKT_PIECES + 1);
     WktNtLock(a);
-    CHECK(held == 2);
+    CHECK(held == levels + 1);
     WktNtUnlock(a);
     CHECK(irql == DISPATCH_LEVEL);
     return deleteStatus;
@@ -120,7 +131,7 @@ static void paths(KIRQL entry)
 {
     ADAPTER a;
     WKT_STATUS error;
-    WKT_HANDLE binding;
+    WKT_HANDLE binding, other;
     WKT_REQUEST r;
     unsigned selected, i;
     int media = 0;
@@ -128,6 +139,7 @@ static void paths(KIRQL entry)
     BUFFER buffers[WKT_PIECES + 1];
     WKN_PACKET packet;
     memset(&a, 0, sizeof(a));
+    cancels = 0;
     irql = entry;
     KeInitializeSpinLock((PKSPIN_LOCK)&a.FilterLock.SpinLock);
     KeInitializeSpinLock((PKSPIN_LOCK)&a.Nt.Lock.SpinLock);
@@ -157,13 +169,15 @@ static void paths(KIRQL entry)
     }
     deleteStatus = WKN_FAILURE;
     CHECK(closeAdapter(binding) == WKN_FAILURE);
-    CHECK(a.Opens == binding && !held && irql == entry);
+    CHECK(a.Opens == binding && !held && irql == entry && !cancels);
     deleteStatus = WKN_SUCCESS;
     CHECK(closeAdapter(binding) == WKN_SUCCESS);
+    CHECK(cancels == 1 && cancelledBinding == binding);
     CHECK(!a.Opens && !allocations && !held && irql == entry);
     CHECK(openAdapter(&error, &binding, &selected, &media, 1, &a, &a, 0, NULL) == WKN_SUCCESS);
     deleteStatus = WKT_CLOSING_INDICATING;
     CHECK(closeAdapter(binding) == WKN_PENDING);
+    CHECK(cancels == 2 && cancelledBinding == binding);
     /* The filter library calls closeAction with its lock acquired at DPC. */
     irql = DISPATCH_LEVEL;
     WktNtAcquireLock(&a.FilterLock);
@@ -179,11 +193,19 @@ static void paths(KIRQL entry)
     }
     packet.Private.Head = buffers;
     deleteStatus = WKN_FAILURE;
-    CHECK(WktNtSendPacket(&a.Nt, &packet) == WKN_FAILURE);
+    CHECK(WktNtSendPacket(&a.Nt, &packet, NULL) == WKN_FAILURE);
     CHECK(!held && irql == entry);
     deleteStatus = WKN_SUCCESS;
-    CHECK(WktNtSendPacket(&a.Nt, &packet) == WKN_SUCCESS);
+    CHECK(WktNtSendPacket(&a.Nt, &packet, NULL) == WKN_SUCCESS);
     CHECK(!held && irql == entry);
+    CHECK(openAdapter(&error, &binding, &selected, &media, 1, &a, &a, 0, NULL) == WKN_SUCCESS);
+    CHECK(openAdapter(&error, &other, &selected, &media, 1, &a, &a, 0, NULL) == WKN_SUCCESS);
+    CHECK(send(binding, &packet) == WKN_SUCCESS && sentBinding == binding);
+    CHECK(send(other, &packet) == WKN_SUCCESS && sentBinding == other);
+    CHECK(closeAdapter(binding) == WKN_SUCCESS && cancelledBinding == binding);
+    CHECK(send(other, &packet) == WKN_SUCCESS && sentBinding == other);
+    CHECK(closeAdapter(other) == WKN_SUCCESS && cancelledBinding == other);
+    CHECK(!held && !allocations && irql == entry);
 }
 
 int main(void)

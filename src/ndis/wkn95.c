@@ -575,12 +575,16 @@ static void W95API mpHalt(void *context)
 {
     W95A *a = context;
     W95BOOL cancelled = 0;
+    W95STATUS sendStatus = WKN_FAILURE;
     unsigned long flags;
     int keep;
     /* No callback after this; the completions of what is still in the
-     * host are dropped there and given to the system here, failed
-     * (question 270). */
-    a->Host->Release(a->Instance);
+     * host are dropped there. This translator retires those original
+     * packets with the status from Release (question 270, task 6.13). */
+    if (a->Host->Size >= sizeof(WKN_HOST_INTERFACE) && a->Host->ReleaseWithSendStatus)
+        sendStatus = a->Host->ReleaseWithSendStatus(a->Instance);
+    else
+        a->Host->Release(a->Instance);
     flags = Wkn95Lock();
     a->Halted = 1;
     Wkn95Unlock(flags);
@@ -600,7 +604,7 @@ static void W95API mpHalt(void *context)
         unsigned i;
         for (i = 0; i < a->SendCount; ++i) {
             W95SEND *s = &a->Send[(a->SendHead + i) % W95_SENDS];
-            if (s->State == SEND_GIVEN) { s->State = SEND_DONE; s->Status = WKN_FAILURE; }
+            if (s->State == SEND_GIVEN) { s->State = SEND_DONE; s->Status = sendStatus; }
         }
     }
     Wkn95Unlock(flags);
