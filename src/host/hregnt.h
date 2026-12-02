@@ -39,6 +39,7 @@
 #define WK_HREGNT_H
 
 #define NTQ_EXTRA (2 * sizeof(WCHAR))
+#define NTQ_LIMIT 0x1000000UL /* the largest value or string the walk takes in */
 
 /* NT 4.0 delivers a REG_MULTI_SZ list that starts with the empty string as
  * one empty string; NT 3.51 delivers nothing (vectors 65, 117 to 119). The
@@ -65,8 +66,10 @@ static WCHAR ntqUpper(WCHAR c) { return c >= 'a' && c <= 'z' ? (WCHAR)(c - 'a' +
  * Returns a block with the result and its byte length, NUL-ended. */
 static PWSTR ntqExpand(const WCHAR *environment, const WCHAR *text, ULONG bytes, PULONG outBytes)
 {
-    ULONG chars = bytes / sizeof(WCHAR), i = 0, n = 0, capacity = chars * 2 + 64;
+    ULONG chars = bytes / sizeof(WCHAR), i = 0, n = 0, capacity;
     PWSTR out = NULL;
+    if (bytes > NTQ_LIMIT) return NULL;
+    capacity = chars * 2 + 64;
     for (;;) {
         PWSTR grown = regAlloc(capacity * sizeof(WCHAR));
         if (!grown) { if (out) regFree(out); return NULL; }
@@ -89,6 +92,7 @@ static PWSTR ntqExpand(const WCHAR *environment, const WCHAR *text, ULONG bytes,
                 }
             }
             if (value) {
+                if (valueChars > NTQ_LIMIT) { regFree(out); return NULL; }
                 if (n + valueChars + 2 > capacity) { capacity = (n + valueChars + chars + 8) * 2; goto again; }
                 for (k = 0; k < valueChars; ++k) out[n++] = value[k];
                 i = close + 1;
@@ -140,6 +144,7 @@ static NTSTATUS ntqDeliver(PRTL_QUERY_REGISTRY_TABLE entry, PWSTR name, ULONG ty
                     ULONG chars = 0, size;
                     while (at + chars < total && item[at + chars]) ++chars;
                     size = (chars + 1) * sizeof(WCHAR);
+                    if (size > 0xfffe) { status = STATUS_BUFFER_TOO_SMALL; break; }
                     if (!target->Buffer) {
                         target->Buffer = regAlloc(size);
                         if (!target->Buffer) { status = STATUS_INSUFFICIENT_RESOURCES; break; }
@@ -168,11 +173,11 @@ static NTSTATUS ntqDeliver(PRTL_QUERY_REGISTRY_TABLE entry, PWSTR name, ULONG ty
         } else {
             LONG size = *(PLONG)entry->EntryContext;
             if (size < 0) {
-                if ((ULONG)-size < bytes) status = STATUS_BUFFER_TOO_SMALL;
+                if ((ULONG)0 - (ULONG)size < bytes) status = STATUS_BUFFER_TOO_SMALL;
                 else regCopy(entry->EntryContext, data, bytes);
             } else {
                 PULONG header = entry->EntryContext;
-                if ((ULONG)size < bytes + 2 * sizeof(ULONG)) status = STATUS_BUFFER_TOO_SMALL;
+                if ((ULONG)size < 2 * sizeof(ULONG) || bytes > (ULONG)size - 2 * sizeof(ULONG)) status = STATUS_BUFFER_TOO_SMALL;
                 else { header[0] = bytes; header[1] = type; regCopy(header + 2, data, bytes); }
             }
         }
@@ -210,13 +215,20 @@ static NTSTATUS ntqRead(HANDLE key, PCWSTR name, ULONG index, NTQ_VALUE *value)
         status = regZwEnumerateValueKey(key, index, KeyValueFullInformation, NULL, 0, &needed);
     }
     if (status != STATUS_BUFFER_TOO_SMALL && status != STATUS_BUFFER_OVERFLOW) return NT_SUCCESS(status) ? STATUS_UNSUCCESSFUL : status;
+    /* A value is a driver parameter, not a file: refuse a size that could wrap the sums below. */
+    if (needed > NTQ_LIMIT) return STATUS_INSUFFICIENT_RESOURCES;
     block = regAlloc(needed + NTQ_EXTRA + sizeof(WCHAR));
     if (!block) return STATUS_INSUFFICIENT_RESOURCES;
     for (i = 0; i < needed + NTQ_EXTRA + sizeof(WCHAR); ++i) block[i] = 0;
     info = (KEY_VALUE_FULL_INFORMATION *)block;
     if (name) status = regZwQueryValueKey(key, &text, KeyValueFullInformation, info, needed, &needed);
     else status = regZwEnumerateValueKey(key, index, KeyValueFullInformation, info, needed, &needed);
-    if (!NT_SUCCESS(status)) { regFree(block); return status; }
+    if (status != STATUS_SUCCESS) { regFree(block); return NT_SUCCESS(status) ? STATUS_UNSUCCESSFUL : status; }
+    if (info->NameLength > needed || 20 + info->NameLength > needed ||
+        info->DataOffset > needed || info->DataLength > needed - info->DataOffset) {
+        regFree(block);
+        return STATUS_UNSUCCESSFUL;
+    }
     value->Block = block;
     /* A copy: the name's end can run straight into the data. */
     value->Name = regAlloc(info->NameLength + sizeof(WCHAR));
@@ -260,7 +272,20 @@ static NTSTATUS ntqQueryValue(PRTL_QUERY_REGISTRY_TABLE entry, HANDLE key, PVOID
     if (status != STATUS_OBJECT_NAME_NOT_FOUND) return status;
     if (entry->DefaultType != WK_REG_NONE) {
         ULONG bytes = ntqDefaultBytes(entry);
-        return ntqDeliver(entry, (PWSTR)entry->Name, entry->DefaultType, entry->DefaultData, bytes, context, environment);
+        PVOID copy = NULL;
+        /* The data is the caller's, with nothing known after it: hand over a copy that has the zeros a stored value has. */
+        if (entry->DefaultData && bytes <= NTQ_LIMIT) {
+            ULONG i;
+            copy = regAlloc(bytes + NTQ_EXTRA);
+            if (!copy) return STATUS_INSUFFICIENT_RESOURCES;
+            regCopy(copy, entry->DefaultData, bytes);
+            for (i = 0; i < NTQ_EXTRA; ++i) ((PUCHAR)copy)[bytes + i] = 0;
+        } else if (entry->DefaultData) {
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        status = ntqDeliver(entry, (PWSTR)entry->Name, entry->DefaultType, copy, bytes, context, environment);
+        if (copy) regFree(copy);
+        return status;
     }
     return (entry->Flags & RTL_QUERY_REGISTRY_REQUIRED) ? STATUS_OBJECT_NAME_NOT_FOUND : STATUS_SUCCESS;
 }
@@ -281,7 +306,9 @@ static NTSTATUS ntqEnumerate(PRTL_QUERY_REGISTRY_TABLE entry, HANDLE key, PVOID 
         any = TRUE;
         status = ntqDeliver(entry, value.Name, value.Type, value.Data, value.Bytes, context, environment);
         if (NT_SUCCESS(status) && (entry->Flags & RTL_QUERY_REGISTRY_DELETE)) {
-            if (regString(value.Name, &name) == STATUS_SUCCESS) status = regZwDeleteValueKey(key, &name);
+            /* The value must go, or the same index would come back for ever. */
+            status = regString(value.Name, &name);
+            if (NT_SUCCESS(status)) status = regZwDeleteValueKey(key, &name);
         } else ++index;
         ntqFree(&value);
         if (!NT_SUCCESS(status)) break;

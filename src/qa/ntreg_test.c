@@ -292,8 +292,9 @@ static void compare(const char *golden)
                 while (gi < gotCount && gotId[gi] != id) ++gi;
                 if (wi >= wantCount) break;
                 /* the evidence file cuts a line at 150 characters */
-                len = strlen(want[wi]) > 150 ? 150 : strlen(want[wi]);
-                if (strncmp(want[wi], got[gi], len)) { ok = 0; break; }
+                len = strlen(want[wi]);
+                /* a shorter line must match whole; a cut one, in its first 150 characters */
+                if (len < 150 ? strcmp(want[wi], got[gi]) : strncmp(want[wi], got[gi], 150)) { ok = 0; break; }
                 ++wi;
                 ++gi;
             }
