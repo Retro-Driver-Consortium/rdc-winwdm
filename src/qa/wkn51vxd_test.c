@@ -410,6 +410,30 @@ static void probeSetup(void)
     probeFrame = 0x7100;
 }
 
+static void probeTraceTest(void)
+{
+    static const char prefix[] = "WKN51-PROBE control msg=";
+    char expectedLine[48];
+    unsigned count = 0, i, message;
+
+    probeSetup();
+    probeValue = 0;
+    WkN51ProbeControl(0);
+    for (i = 0; i < 64; ++i) {
+        message = i < 3 ? i : 0x89abc000u + i;
+        logText[0] = 0;
+        WkN51ProbeTrace(message, &count);
+        snprintf(expectedLine, sizeof(expectedLine), "%s%08x\r\n", prefix, message);
+        CHECK(!strcmp(logText, expectedLine) && count == i + 1);
+    }
+    logText[0] = 0;
+    WkN51ProbeTrace(0x31, &count);
+    WkN51ProbeTrace(0xffffffffu, &count);
+    CHECK(!logText[0] && count == 64);
+    CHECK(probeRegOpens == 1 && probeRegReads == 1 && probeRegCloses == 1 &&
+        !probeHooks && !probeAllocations);
+}
+
 /* The Device_Init control dispatch calls these in this order. */
 static void probeDeviceInit(void)
 {
@@ -843,6 +867,7 @@ int main(int argc, char **argv)
     CHECK(added == 1 && released == 1 && !published);
 
     probeTest();
+    probeTraceTest();
     printf("wkn51vxd: %u checks, %u failures\n", checks, failures);
     return failures != 0;
 }

@@ -1104,6 +1104,15 @@ documentation describes HKLM availability during initialization.
 Registry access at WKN51's critical-init entry and service
 dispatch through the hook on each guest are pending readings.
 
+On each load, the control entry writes its first 64 messages to port
+E9h before testing the message number, reading the registry, or
+installing the hook. This trace is independent of `FullLookupProbe`.
+It prints the original EAX as eight lowercase hex digits followed by
+CRLF. For example, `WKN51-PROBE control msg=00000000` identifies
+`Sys_Critical_Init`. A control line shows that VMM reached the entry.
+A control line for 0 or 1 without its gate line narrows the missing
+output to the path before the gate report.
+
 The debug-console formats follow. Angle brackets indicate fields,
 and numbers are eight lowercase hex digits. Run ends are inclusive.
 The module is printed as `?` if unreadable or undecoded. DDB names
@@ -1116,6 +1125,7 @@ include `bounds`, `pointer`, `unreadable`, `table`, `ordinal`,
 `duplicate`, and `capacity`.
 
 ```text
+WKN51-PROBE control msg=<eax>
 WKN51-PROBE gate msg=<0|1> read=<open>/<query|skip>/<close|skip> value=<dword|none>
 WKN51-PROBE hook install=<ok|failed>
 WKN51-PROBE hook phase=<phase> state=<state> frame=<ptr> status=unreadable
@@ -1151,12 +1161,14 @@ names, 4096 function slots, and 128 bytes per string including its
 terminator. The seen markers say whether the probe identified the
 module name.
 
-The fake VMM tests passed 14834 checks with either form of the
-Windows directory. They cover early open, query and close failures,
+The fake VMM tests passed 14904 checks with either form of the
+Windows directory. They check the control trace with the probe off,
+including general message values, all 64 lines, and suppression
+beginning with call 65. They cover early open, query and close failures,
 the Device_Init retry, silent discard, the eight-call cap, and replay
 after the caller's frame and module string have changed. The tests also
 cover the DDB chain and its limits, page runs, unreadable pages and
 frames, a failed hook, pass-through after failed removal, and matching
-and differing hashes. All 54 altered probe copies and five altered
-control dispatch and hook copies were caught. The guest readings of
+and differing hashes. All 59 altered probe copies and nine altered
+control entry, dispatch and hook copies were caught. The guest readings of
 record 0070, section 5, are still owed.

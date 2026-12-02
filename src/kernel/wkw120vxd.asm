@@ -16,7 +16,7 @@ global _WkW120Descriptor
 extern _WkW120VxdDeviceInit
 extern _WkW120VxdKernel32
 %ifdef WK_N51_VXD
-extern _WkN51ProbeControl, _WkN51ProbeObserve
+extern _WkN51ProbeTrace, _WkN51ProbeControl, _WkN51ProbeObserve
 %endif
 
 ; The VxD_Desc_Block (Windows 98 DDK VMM.H) uses the build's name and
@@ -40,6 +40,18 @@ _WkW120Descriptor:
 ; and the VxD stays loaded whatever the list's answer is (0039, section 3.5,
 ; "Rollback").
 control:
+%ifdef WK_N51_VXD
+    ; Report the incoming message before dispatch or any VMM service call.
+    pushfd
+    pushad
+    cld
+    push dword probe_control_count
+    push eax
+    call _WkN51ProbeTrace
+    add esp, 8
+    popad
+    popfd
+%endif
     cld
 %ifdef WK_N51_VXD
     cmp eax, 0                    ; Sys_Critical_Init (Windows 98 DDK VMM.INC)
@@ -194,6 +206,7 @@ _WkN51ProbeRestore:
 
 section .data align=4
 probe_previous: dd 0
+probe_control_count: dd 0
 section .text
 %endif
 

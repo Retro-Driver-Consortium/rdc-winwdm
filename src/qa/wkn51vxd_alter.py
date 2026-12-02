@@ -188,6 +188,13 @@ EXPORT_PROBE_ALTERED = (
 )
 
 LOOKUP_PROBE_ALTERED = (
+    ("gate the entry trace on the registry value", 'probeLog("control msg=%x", message);',
+     'if (enabled) probeLog("control msg=%x", message);'),
+    ("omit the entry trace", 'probeLog("control msg=%x", message);', "(void)message;"),
+    ("trace the count instead of the message", 'probeLog("control msg=%x", message);',
+     '(void)message; probeLog("control msg=%x", *count);'),
+    ("cap the control trace at 63", "if (*count >= 64) return;", "if (*count >= 63) return;"),
+    ("cap the control trace at 65", "if (*count >= 64) return;", "if (*count >= 65) return;"),
     ("ignore the probe value", "size == 4 && value == 1", "size == 4"),
     ("ignore a close failure", "queryStatus == 0 && closeStatus == 0", "queryStatus == 0"),
     ("misreport the failed open status", "(unsigned)openStatus, query, close, data", "0u, query, close, data"),
@@ -268,6 +275,13 @@ LOOKUP_PROBE_ALTERED = (
 )
 
 HOOK_ALTERED = (
+    ("omit the call at control entry", "    call _WkN51ProbeTrace", "    times 5 nop"),
+    ("pass the wrong message register", "    push eax\n    call _WkN51ProbeTrace",
+     "    push ebx\n    call _WkN51ProbeTrace"),
+    ("lose the entry flags", "    popfd\n%endif\n    cld", "    add esp, 4\n%endif\n    cld"),
+    ("place the trace after the critical message check",
+     "    pushfd\n    pushad\n    cld\n    push dword probe_control_count",
+     "    cmp eax, 0\n    je .probe\n    pushfd\n    pushad\n    cld\n    push dword probe_control_count"),
     ("skip the critical gate dispatch", "cmp eax, 0                    ; Sys_Critical_Init",
      "cmp eax, 3                    ; Sys_Critical_Init"),
     ("skip the device gate dispatch", "    push eax\n    call _WkN51ProbeControl\n    add esp, 4",
@@ -297,12 +311,14 @@ def check_hook_entry(root):
         code = data[offset:offset + size]
         entries = re.findall(rb"\xb8\x0c\x00\x27\x00\xbe(.{4})\xcd\x20(?:\x90\x00|\x1c\x01)\x01\x00",
                              code, re.DOTALL)
-        # Critical init branches to the common probe. Device init probes
-        # first, then calls the supplement's normal initialization.
-        dispatch = re.search(
+        # Start at the DDB's control pointer. Trace with the original EAX
+        # before any dispatch and restore the stack, flags and registers.
+        control, = struct.unpack_from("<I", code, 24)
+        dispatch = re.match(
+            rb"\x9c\x60\xfc\x68.{4}\x50\xe8.{4}\x83\xc4\x08\x61\x9d"
             rb"\xfc\x83\xf8\x00\x74.\x83\xf8\x02\x74.\x83\xf8\x01\x75."
             rb"\x60\xfc\x50\xe8.{4}\x83\xc4\x04\xe8.{4}\x61",
-            code, re.DOTALL)
+            code[control:], re.DOTALL)
         matches = False
         if len(entries) == 2 and entries[0] == entries[1]:
             entry, = struct.unpack("<I", entries[0])
@@ -313,7 +329,7 @@ def check_hook_entry(root):
                        code[entry + 13:entry + 20] == bytes.fromhex("83 c4 04 61 9d eb e6"))
         if (matches and bool(dispatch)) == bool(old):
             raise RuntimeError(f"{label}: unexpected hook ABI match {matches}")
-    print(f"WKN51 gate dispatch and hook chain: {len(HOOK_ALTERED)} altered copies caught")
+    print(f"WKN51 control trace, gate dispatch and hook chain: {len(HOOK_ALTERED)} altered copies caught")
 
 
 STUB_ALTERED = (

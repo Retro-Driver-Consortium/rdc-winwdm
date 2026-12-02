@@ -401,6 +401,13 @@ static PROBE_GATE probeGate(unsigned message)
     return gate;
 }
 
+void WK_CDECL WkN51ProbeTrace(unsigned message, unsigned *count)
+{
+    if (*count >= 64) return;
+    ++*count;
+    probeLog("control msg=%x", message);
+}
+
 void WK_CDECL WkN51ProbeControl(unsigned message)
 {
     PROBE_GATE gate;
