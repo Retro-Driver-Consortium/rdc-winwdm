@@ -75,7 +75,7 @@ WDMHOST had already created `\Device\Msi4Hlpr` and served the endpoint.
 
 ## Owed readings
 
-NT 3.1 and 3.5 guest runs remain owed. The reported runs exercise the
+NT 3.1 and 3.5 guest runs remain owed. (NT 3.1 and 3.50 are read since: the unchanged msi4nt 1.0.0 sample passes 1,000 of 1,000 and a soak on both, see [wwusb-usb-readings.md](wwusb-usb-readings.md), section "4.8-R and 4.9-R".) The reported runs exercise the
 callable reply through the sample and show interrupt delivery. Separate
 checks remain owed for reply fields, hosted and system addresses,
 unknown-name lookup, dispatch at both IRQLs, MSI teardown, and host
