@@ -396,6 +396,7 @@ WK_STATIC_ASSERT(MmNonCached == WH_NONCACHED && MmCached == WH_CACHED &&
     MmWriteCombined == WH_WRITE_COMBINED && MmHardwareCoherentCached == WH_HARDWARE_COHERENT &&
     MmNonCachedUnordered == WH_NONCACHED_UNORDERED && MmUSWCCached == WH_USWC);
 
+#define WH_RETAG_TRIES 8
 static KSPIN_LOCK contiguousLock;     /* zero is free */
 static WH_CONTIGUOUS contiguous[WH_CONTIGUOUS_SLOTS];
 
@@ -648,7 +649,8 @@ static PVOID NTAPI mmAllocateContiguousMemorySpecifyCache(SIZE_T bytes, PHYSICAL
     int policy = WhContiguousCache(cache, 1, 0);
     KIRQL old;
     WK_U64 physical;
-    PVOID base;
+    PVOID base, result = NULL, held[WH_RETAG_TRIES];
+    ULONG attempt, heldCount = 0;
     WH_CONTIGUOUS *slot;
     if (policy == WH_CACHE_REFUSE || !bytes || lowest.QuadPart < 0 ||
         highest.QuadPart < 0 || boundary.QuadPart < 0) return NULL;
@@ -667,20 +669,27 @@ static PVOID NTAPI mmAllocateContiguousMemorySpecifyCache(SIZE_T bytes, PHYSICAL
         }
     }
 
-    base = WhContiguousSearch(&ops, (ULONG)bytes, (WK_U64)lowest.QuadPart,
-        (WK_U64)highest.QuadPart, (WK_U64)boundary.QuadPart, &physical);
-    if (!base) { WhLog("host: contiguous search found no block (cache %d)\n", (int)cache); return NULL; }
-    KeAcquireSpinLock(&contiguousLock, &old);
-    slot = WhContiguousInsert(contiguous, base, (ULONG)bytes, cache, physical);
-    if (slot && policy == WH_CACHE_RETAG && !contiguousRetag(slot, TRUE)) {
-        WhContiguousRemove(slot);
-        slot = NULL;
+    /* A block the system maps with a 4 MB page (low memory on NT 4.0) cannot
+     * be retagged page by page. Keep such blocks while the next try is made, so
+     * that it lands elsewhere, then give them all back. */
+    for (attempt = 0; attempt < WH_RETAG_TRIES; ++attempt) {
+        base = WhContiguousSearch(&ops, (ULONG)bytes, (WK_U64)lowest.QuadPart,
+            (WK_U64)highest.QuadPart, (WK_U64)boundary.QuadPart, &physical);
+        if (!base) { WhLog("host: contiguous search found no block (cache %d)\n", (int)cache); break; }
+        KeAcquireSpinLock(&contiguousLock, &old);
+        slot = WhContiguousInsert(contiguous, base, (ULONG)bytes, cache, physical);
+        if (slot && policy == WH_CACHE_RETAG && !contiguousRetag(slot, TRUE)) {
+            WhContiguousRemove(slot);
+            slot = NULL;
+        }
+        KeReleaseSpinLock(&contiguousLock, old);
+        if (slot) { result = base; break; }
+        WhLog("host: contiguous block %p refused (table full or retag failed)\n", base);
+        if (policy != WH_CACHE_RETAG) { MmFreeContiguousMemory(base); break; }
+        held[heldCount++] = base;
     }
-    KeReleaseSpinLock(&contiguousLock, old);
-    if (slot) return base;
-    WhLog("host: contiguous block %p refused (table full or retag failed)\n", base);
-    MmFreeContiguousMemory(base);
-    return NULL;
+    while (heldCount) MmFreeContiguousMemory(held[--heldCount]);
+    return result;
 }
 
 static VOID NTAPI mmFreeContiguousMemorySpecifyCache(PVOID base, SIZE_T bytes, MEMORY_CACHING_TYPE cache)
