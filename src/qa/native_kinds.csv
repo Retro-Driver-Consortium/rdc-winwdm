@@ -1,4 +1,5 @@
 Module,Name,Kind,Over,Tree,98 FE,98 SE,ME,2000,Why,Approx
+HAL.DLL,HalSetBusData,system-object,hal:HalSetBusDataByOffset,kernel/wkw120.c,exact,exact,exact,-,native offset-zero write with its byte count,-
 HAL.DLL,KeFlushWriteBuffer,portable,-,kernel/wkw120.c,exact,exact,exact,-,a serializing instruction; the system's own is under ntoskrnl.exe only,-
 NTOSKRNL.EXE,_purecall,portable,KeBugCheckEx,kernel/wdmrtl.c,exact,-,-,-,"the C++ pure call, a bug check as on the backends",-
 NTOSKRNL.EXE,CmRegisterCallback,hard,-,-,none,none,none,none,no exported routine sees the system's registry operations; a list never called would state something false (question 500),kernel/wkw120opt.c

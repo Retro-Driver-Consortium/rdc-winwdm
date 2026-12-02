@@ -54,6 +54,7 @@ NTOSKRNL.EXE,KeAcquireSpinLockAtDpcLevel,absent,absent,absent,present,present,pr
 NTOSKRNL.EXE,KeAreApcsDisabled,absent,absent,absent,absent,absent,absent,absent,system-object,-,-,none,none,none,none,"the thread's APC disable count, which no kit of the four declares (question 499)",kernel/wkw120opt.c
 NTOSKRNL.EXE,KeDeregisterBugCheckCallback,absent,absent,absent,present,present,present,present,system-object,-,-,none,none,none,-,with KeRegisterBugCheckCallback (question 499),kernel/wkw120opt.c
 NTOSKRNL.EXE,KeEnterCriticalRegion,absent,present,present,present,present,present,present,system-object,-,-,none,-,-,-,"the thread's APC disable count, which the 98 kit does not declare (question 499)",kernel/wkw120opt.c
+HAL.DLL,HalSetBusData,absent,absent,absent,present,present,present,present,system-object,hal:HalSetBusDataByOffset,kernel/wkw120.c,exact,exact,exact,-,native offset-zero write with its byte count,-
 HAL.DLL,KeFlushWriteBuffer,absent,absent,absent,present,present,present,present,portable,-,kernel/wkw120.c,exact,exact,exact,-,a serializing instruction; the system's own is under ntoskrnl.exe only,-
 NTOSKRNL.EXE,KeGetRecommendedSharedDataAlignment,absent,absent,absent,absent,absent,absent,absent,portable,-,kernel/wdmsvc.c,exact,exact,exact,exact,"a recommendation: 64, a Pentium's cache line, as on the backends",-
 NTOSKRNL.EXE,KeLeaveCriticalRegion,absent,present,present,present,present,present,present,system-object,-,-,none,-,-,-,with KeEnterCriticalRegion (question 499),kernel/wkw120opt.c

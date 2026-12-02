@@ -54,6 +54,7 @@ SUPPLIED = ("exact", "partial")
 W120_HELD = 1
 W120_OPTION = 2
 W120_LEVEL = 4
+W120_XP_EXTRA = 8
 # The approximation's file (0042, section 4.6): a row recorded none on a
 # 98-family system with it joins the list as an option name.
 APPROX_FILE = "kernel/wkw120opt.c"
@@ -101,11 +102,17 @@ def names(native=NATIVE, folder=HERE):
     """The list in order, each name numbered by position (its detector)."""
     supplied = []
     option = []
+    late = []
     with open(native, newline="", encoding="ascii") as f:
         for r in csv.DictReader(f):
             states = (r["State 98 FE"], r["State 98 SE"], r["State ME"])
             if any(s in SUPPLIED for s in states):
-                supplied.append((module_of(r["Module"]), r["Name"]))
+                entry = module_of(r["Module"]), r["Name"]
+                # Append the XP detector after the existing extra entries.
+                if entry == ("hal.dll", "HalSetBusData"):
+                    late.append(entry)
+                else:
+                    supplied.append(entry)
             elif any(s == "none" for s in states) and r["Approx"] == APPROX_FILE:
                 option.append((module_of(r["Module"]), r["Name"]))
     supplied.sort(key=lambda mn: (MODULES.index(mn[0]), mn[1]))
@@ -138,6 +145,13 @@ def names(native=NATIVE, folder=HERE):
         seen.add((module, name, library))
         out.append({"module": module, "library": library, "init": init, "name": name,
                     "detect": len(out) + 1, "flags": 0, "requires": None})
+    for module, name in late:
+        key = module, name, "WKW120.SYS"
+        if key in seen:
+            raise SystemExit("wkw120list: %s %s twice" % (module, name))
+        seen.add(key)
+        out.append({"module": module, "library": "WKW120.SYS", "init": "WkW120Initialize",
+                    "name": name, "detect": len(out) + 1, "flags": W120_XP_EXTRA, "requires": None})
     # The level name, its own entry at the end of the list (0042, sections
     # 4.2 and 4.6): no detector, registered only with the option and a
     # complete set.
@@ -296,7 +310,10 @@ def selftest():
     # and the one split name requiring its partner), then the option names,
     # then the level entry (0041, section 7; 0042, sections 4.2 and 4.3).
     real = names(NATIVE, None)
-    defaults = [g for g in real if g["detect"] and not (g["flags"] & W120_OPTION)]
+    xp = [g for g in names() if g["name"] == "HalSetBusData"]
+    if len(xp) != 1 or (xp[0]["module"], xp[0]["flags"], xp[0]["detect"]) != ("hal.dll", W120_XP_EXTRA, 127):
+        return "the XP HAL detector is missing or changed"
+    defaults = [g for g in real if 0 < g["detect"] <= 75 and not (g["flags"] & W120_OPTION)]
     nt = [g for g in defaults if g["module"] == "ntoskrnl.exe"]
     hal = [g for g in defaults if g["module"] == "hal.dll"]
     if len(nt) != 74 or len(hal) != 1 or hal[0]["name"] != "KeFlushWriteBuffer":

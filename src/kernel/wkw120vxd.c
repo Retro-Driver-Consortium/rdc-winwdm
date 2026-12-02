@@ -296,14 +296,15 @@ void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entr
 
     /* The opted-in set is complete when, on the running system, every listed
      * name of the default and option sets detected absent is kept (none held
-     * absent, 0042, section 4.6); the level name is not part of those sets. */
+     * absent, 0042, section 4.6). The level name and the XP additions
+     * are outside this gate (0063, section 4). */
     complete = 1;
     for (e = 0; e < count; ++e) {
         unsigned short k;
         if (!wkEq(entries[e].Library, WKW120_SUPPLEMENT)) continue;
         if (!states[e].Present) { complete = 0; continue; }
         for (k = 0; k < entries[e].Count; ++k) {
-            if (entries[e].Names[k].Flags & WKW120_FLAG_LEVEL) continue;
+            if (entries[e].Names[k].Flags & (WKW120_FLAG_LEVEL | WKW120_FLAG_XP_EXTRA)) continue;
             /* A name not told may be absent and not bound (0042, 4.6). */
             if (states[e].Present[k] == WK_UNKNOWN) complete = 0;
             if (!states[e].Present[k] && !wkKept(&states[e], k, option, 1)) complete = 0;

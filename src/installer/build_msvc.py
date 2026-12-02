@@ -537,6 +537,9 @@ class Build:
         o['WKQRS'] = [d('wkqrs', 'qa/qrvprobe.c', '-DWK_QRV_SAFE')]
         o['WKQCP'] = [d('wkqcp', 'qa/qcprobe.c')]
         o['WWXPPCI'] = [d('wwxppci', 'qa/wwxppci.c')]
+        o['WWXPBUS'] = [d('wwxpbus', 'qa/wwxpbus.c')]
+        o['WWXPRES'] = [d('wwxpres', 'qa/wwxpres.c')]
+        o['WWXPDET'] = [d('wwxpdet', 'qa/wwxpdet.c')]
         o['WWXPCACH'] = [d('wwxpcach', 'qa/wwxpcach.c')]
         o['WWXPLOCK'] = [d('wwxplock', 'qa/wwxplock.c')]
         o['WKLVLIB'] = [d('wklvlib', 'qa/level_drv.c', '-DWK_LEVEL_LIB')]
@@ -624,6 +627,9 @@ class Build:
             ('WKQRS', [wkqrvcm], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKQCP', [], lib('ntoskrnl.lib')),
             ('WWXPPCI', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WWXPBUS', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WWXPRES', [], lib('ntoskrnl.lib')),
+            ('WWXPDET', [], lib('ntoskrnl.lib')),
             ('WWXPCACH', [], lib('ntoskrnl.lib')),
             ('WWXPLOCK', wwxplock, lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLVLA', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
@@ -1018,6 +1024,7 @@ class Build:
             '__imp__ExAllocatePoolWithTag@12',
             '__imp__ExFreePool@4',
             '__imp__ExQueueWorkItem@8',
+            '__imp__HalSetBusDataByOffset@24',
             '__imp__IoAcquireCancelSpinLock@4',
             '__imp__IoAllocateDriverObjectExtension@16',
             '__imp__IoAllocateErrorLogEntry@8',

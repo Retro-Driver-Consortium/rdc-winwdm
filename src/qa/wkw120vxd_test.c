@@ -511,6 +511,34 @@ static void testOptionOnUnknown(void)
     CHECK(world.Registered[0].Name && strcmp(world.Registered[0].Name, "NameB") != 0);
 }
 
+static void testXpHalRegistration(void)
+{
+    static const WKW120_NAME busWrite[] = {
+        { "HalSetBusData", 1, WKW120_FLAG_XP_EXTRA, -1 },
+    };
+    static const WKW120_ENTRY busEntries[] = {
+        { "hal.dll", "WKW120.SYS", "WkW120Initialize", busWrite, 1 },
+        { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", levelName, 1 },
+    };
+    static const char *const writeKept[] = { "HalSetBusData" };
+    int option, detection;
+
+    for (option = 0; option <= 1; ++option) {
+        for (detection = -1; detection <= 1; ++detection) {
+            reset(0, 0);
+            world.Option = option;
+            world.Present[1] = detection;
+            WkW120VxdRun(&loader, busEntries, 2);
+            CHECK(world.Detects == 1);
+            CHECK(world.Adds == (detection == 0) + option);
+            if (!detection)
+                CHECK(addedIs(0, "hal.dll", writeKept, 1));
+            if (option)
+                CHECK(addedIs(detection == 0, "ntoskrnl.exe", levelKept, 1));
+        }
+    }
+}
+
 static void testOptionOnIncomplete(void)
 {
     reset(0, 0);
@@ -567,6 +595,7 @@ int main(void)
     testNoMemory();
     testOptionOff();
     testOptionOnComplete();
+    testXpHalRegistration();
     testOptionOnIncomplete();
     if (failures) { printf("FAIL: %d of %d WKW120.VXD checks\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.VXD checks: one name under two modules, only the absent names registered,\n"

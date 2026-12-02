@@ -210,7 +210,11 @@ VMM_APPROXIMATE = ("WkApproximateExports",)
 
 def vmm_names(src=SRC, shared=None, opted=False):
     files = sorted((Path(src) / "kernel").glob("vxd_*.c"))
-    skip = () if opted else VMM_APPROXIMATE
+    # Record 0064's arbiter remains testable even while question 594
+    # keeps its exports out of both Windows 95 binding modes.
+    skip = ("WkResExports",)
+    if not opted:
+        skip += VMM_APPROXIMATE
     return table_names(files + shared_files("vmm", src, shared), VMM_KINDS, skip)
 
 

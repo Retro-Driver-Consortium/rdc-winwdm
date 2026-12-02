@@ -1,0 +1,12 @@
+module,name,95 retail,95 OSR2,NT 3.1,NT 3.50,NT 3.51,NT 4.0,98 FE,98 SE,Me,2000 RTM,2000 SP1,2000 SP3,2000 SP4
+hal.dll,HalAssignSlotResources,held,held,held,system,system,system,system,system,system,system,system,system,system
+hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,hosted-pending,hosted-pending,hosted-pending,hosted-pending,held,held,held,system,system,system,system
+hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,system,system,system,system,system,system,system,system,system,system,system
+hal.dll,HalSetBusData,legacy-partial,legacy-partial,hosted-pending,hosted-pending,hosted-pending,hosted-pending,exact,exact,exact,system,system,system,system
+hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,system,system,system,system,system,system,system,system,system,system,system
+ntoskrnl.exe,IoAssignResources,held,held,held,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,IoGetConfigurationInformation,hosted-pending,hosted-pending,system,system,system,system,system,system,system,system,system,system,system
+ntoskrnl.exe,IoQueryDeviceDescription,held,held,system,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,IoReportDetectedDevice,held,held,held,held,held,held,held,held,held,system,system,system,system
+ntoskrnl.exe,IoReportResourceForDetection,held,held,held,held,held,held,held,held,held,system,system,system,system
+ntoskrnl.exe,IoReportResourceUsage,held,held,hosted-pending,hosted-pending,hosted-pending,hosted-pending,system,system,system,system,system,system,system

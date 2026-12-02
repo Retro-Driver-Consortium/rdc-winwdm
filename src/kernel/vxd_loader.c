@@ -210,11 +210,14 @@ static const EXPORT kernelExports[] = {
 /* The second stage's services come first: where both stages give a name,
  * a hosted image takes the second stage's (its IRQL, its I/O manager). */
 static const WK_EXPORT *const stage2Exports[] = {
-    WkSchedExports, WkObjectExports, WkIoExports, WkResExports, WkMemoryExports, WkPciExports,
+    WkSchedExports, WkObjectExports, WkIoExports, WkMemoryExports, WkPciExports,
     WkDmaExports, WkRegistryExports, WkInterruptExports, WkPnpExports, WkWdmExports, WkFileExports, WkSyncExports,
     WkSehExports, (const WK_EXPORT *)WkSvcExports, (const WK_EXPORT *)WkRtlExports, (const WK_EXPORT *)WkSdExports,
     (const WK_EXPORT *)WkExtExports, NULL
 };
+
+/* Question 594 holds these names in both modes on Windows 95. */
+static const WK_EXPORT *const win3ResourceExports[] = { WkResExports, NULL };
 
 /* ntpnp.sys: the module name under which Windows 95's NTKERN.VXD of the USB
  * supplement registers its Plug and Play calls, imported by that supplement's
@@ -253,6 +256,10 @@ PVOID WkLoaderLookup(const char *module, const char *name)
         if (a) return a;
         a = WkVxdXpDpcLookup(vmmVersion, halModule, optedIn, name, same);
         if (a) return a;
+        if (WkPlatKind() == WK_PLATFORM_3X) {
+            a = WkLoaderLookupTables(win3ResourceExports, FALSE, name);
+            if (a) return a;
+        }
         a = WkLoaderLookupTables(stage2Exports, optedIn, name);
         if (a) return a;
     }

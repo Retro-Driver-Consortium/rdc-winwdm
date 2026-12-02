@@ -140,13 +140,15 @@ PVOID WkW120AvsAddress(const char *name)
 #ifndef WKW120_9X
 /* The system's lookup as 2000 has it: a name it lacks that sorts before
  * hal.dll's first name, ExAcquireFastMutex, faults in its search. */
-static int systemLookups, systemFaults;
+static int systemLookups, systemFaults, missingSlotArbiter;
 PVOID MmGetSystemRoutineAddress(PUNICODE_STRING u)
 {
     static const WCHAR ioCreateDevice[] = L"IoCreateDevice";
     static const WCHAR dbgPrint[] = L"DbgPrint";
     static const WCHAR cacheAllocate[] = L"MmAllocateContiguousMemorySpecifyCache";
     static const WCHAR cacheFree[] = L"MmFreeContiguousMemorySpecifyCache";
+    static const WCHAR busWrite[] = L"HalSetBusData";
+    static const WCHAR slotArbiter[] = L"HalAssignSlotResources";
     static const WCHAR first[] = L"ExAcquireFastMutex";
     size_t n = u->Length / sizeof(WCHAR), i;
     ++systemLookups;
@@ -158,6 +160,10 @@ PVOID MmGetSystemRoutineAddress(PUNICODE_STRING u)
         return (PVOID)0x1400;
     if (n == sizeof(cacheFree) / sizeof(WCHAR) - 1 && !wcsncmp(u->Buffer, cacheFree, n))
         return (PVOID)0x1500;
+    if (n == sizeof(busWrite) / sizeof(WCHAR) - 1 && !wcsncmp(u->Buffer, busWrite, n))
+        return (PVOID)0x1600;
+    if (n == sizeof(slotArbiter) / sizeof(WCHAR) - 1 && !wcsncmp(u->Buffer, slotArbiter, n))
+        return missingSlotArbiter ? NULL : (PVOID)0x1700;
 #ifdef WK_AVS_QEMU_WPP
     if (n == 24 && !wcsncmp(u->Buffer, L"IoWMIRegistrationControl", n))
         return (PVOID)fakeWmiRegister;
@@ -510,6 +516,16 @@ static void resolverCases(void)
                             "MmAllocateContiguousMemorySpecifyCache", 0) == (PVOID)0x1400);
         CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe",
                             "MmFreeContiguousMemorySpecifyCache", 0) == (PVOID)0x1500);
+    }
+
+    puts("native_hal_write_and_slot_arbiter_in_both_modes");
+    for (opted = 0; opted <= 1; ++opted) {
+        Wk120Resolvers(r, opted);
+        CHECK(r[1].Callback(r[1].Context, "hal.dll", "HalSetBusData", 0) == (PVOID)0x1600);
+        CHECK(r[1].Callback(r[1].Context, "hal.dll", "HalAssignSlotResources", 0) == (PVOID)0x1700);
+        missingSlotArbiter = 1;
+        CHECK(r[1].Callback(r[1].Context, "hal.dll", "HalAssignSlotResources", 0) == NULL);
+        missingSlotArbiter = 0;
     }
 
     puts("resolver_order_override_system_supplement_and_none_refused");
