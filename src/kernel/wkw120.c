@@ -914,6 +914,19 @@ NTSTATUS NTAPI W120_PcNewInterruptSync(PINTERRUPTSYNC *out, PUNKNOWN outer,
     return status;
 }
 
+/* XP DDK ntddk.h:6864-6871. The resolver and the 98-family
+ * registration pass both require CX8 before publishing the address. */
+ULONG NTAPI WkW120HasCx8(VOID)
+{
+    return W120_ExIsProcessorFeaturePresent(WK_PF_COMPARE_EXCHANGE_DOUBLE);
+}
+
+static LONGLONG FASTCALL W120_ExfInterlockedCompareExchange64(volatile LONGLONG *destination,
+    LONGLONG *exchange, LONGLONG *comparand)
+{
+    return WkCcCompareExchange64(destination, *exchange, *comparand);
+}
+
 /* A name the supplement answers on 2000: by default its In2000 names, and
  * with the option in force for this load its option names (record 0042,
  * section 4.3). */
@@ -984,6 +997,9 @@ static PVOID NTAPI W120_MmGetSystemRoutineAddress(PUNICODE_STRING name)
                 return W120Target[i];
         if (WkW120NameIs(name, "MmGetSystemRoutineAddress"))
             return (PVOID)W120_MmGetSystemRoutineAddress;
+        if (WkW120NameIs(name, "ExfInterlockedCompareExchange64"))
+            return WkW120HasCx8() ?
+                (PVOID)W120_ExfInterlockedCompareExchange64 : NULL;
         /* A name the system's lookup could fault on is not asked
          * (wkw120ask.h). */
         found = WkW120MayAsk(name->Buffer, (name->Length & 1) ? 0 : name->Length / sizeof(WCHAR), 2) ?
@@ -1530,12 +1546,59 @@ static ULONG NTAPI W120_HalSetBusData(BUS_DATA_TYPE type, ULONG bus, ULONG slot,
     return HalSetBusDataByOffset(type, bus, slot, buffer, 0, length);
 }
 
+/* XP DDK inc/win_me/wdm.h:5562-5569,5636-5642,5793,6053-6059.
+ * The native mutex owns its state and the native HAL owns IRQL. */
+static LONG NTAPI W120_KeReadStateMutex(PRKMUTEX mutex)
+{
+    return mutex->Header.SignalState;
+}
+
+static KIRQL NTAPI W120_KeRaiseIrqlToDpcLevel(VOID)
+{
+    return KfRaiseIrql(DISPATCH_LEVEL);
+}
+
+static VOID NTAPI W120_KeAcquireSpinLock(PKSPIN_LOCK lock, PKIRQL old)
+{
+    *old = KfAcquireSpinLock(lock);
+}
+
+static VOID NTAPI W120_KeReleaseSpinLock(PKSPIN_LOCK lock, KIRQL old)
+{
+    KfReleaseSpinLock(lock, old);
+}
+
+static LONG FASTCALL W120_Exfi386InterlockedDecrementLong(PLONG value)
+{
+    return WkCcDecrementResult(value);
+}
+
+/* XP DDK ntddk.h:6844-6847. Addition wraps in 32 bits, and a retry
+ * starts from the value that the failed compare-exchange observed. */
+static LONG FASTCALL W120_InterlockedExchangeAdd(volatile LONG *value, LONG increment)
+{
+    LONG before = *value, observed;
+    for (;;) {
+        LONG updated = (LONG)((ULONG)before + (ULONG)increment);
+        observed = WK_CMPXCHG(value, updated, before);
+        if (observed == before) return observed;
+        before = observed;
+    }
+}
+
 /* The forms of this file, by name, for the generated table's Form 1. */
 static const WK_RTL_EXPORT WkW120Forms[] = {
     { "ExFreePoolWithTag", (PVOID)W120_ExFreePoolWithTag },
     { "ExIsProcessorFeaturePresent", (PVOID)W120_ExIsProcessorFeaturePresent },
     { "ExVerifySuite", (PVOID)W120_ExVerifySuite },
     { "HalSetBusData", (PVOID)W120_HalSetBusData },
+    { "ExfInterlockedCompareExchange64", (PVOID)W120_ExfInterlockedCompareExchange64 },
+    { "Exfi386InterlockedDecrementLong", (PVOID)W120_Exfi386InterlockedDecrementLong },
+    { "InterlockedExchangeAdd", (PVOID)W120_InterlockedExchangeAdd },
+    { "KeAcquireSpinLock", (PVOID)W120_KeAcquireSpinLock },
+    { "KeRaiseIrqlToDpcLevel", (PVOID)W120_KeRaiseIrqlToDpcLevel },
+    { "KeReadStateMutex", (PVOID)W120_KeReadStateMutex },
+    { "KeReleaseSpinLock", (PVOID)W120_KeReleaseSpinLock },
     { "InterlockedPopEntrySList", (PVOID)W120_InterlockedPopEntrySList },
     { "InterlockedPushEntrySList", (PVOID)W120_InterlockedPushEntrySList },
     { "IoAcquireRemoveLockEx", (PVOID)WkIoAcquireRemoveLockEx },

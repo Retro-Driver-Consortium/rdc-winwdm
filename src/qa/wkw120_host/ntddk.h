@@ -137,6 +137,7 @@ typedef VOID (*PIO_WORKITEM_ROUTINE)(struct _DEVICE_OBJECT *, PVOID);
 
 typedef struct _KDEVICE_QUEUE { CSHORT Type; CSHORT Size; LIST_ENTRY DeviceListHead; KSPIN_LOCK Lock; BOOLEAN Busy; }
     KDEVICE_QUEUE, *PKDEVICE_QUEUE;
+typedef struct { DISPATCHER_HEADER Header; } KMUTEX, *PRKMUTEX;
 typedef struct _KDEVICE_QUEUE_ENTRY { LIST_ENTRY DeviceListEntry; ULONG SortKey; BOOLEAN Inserted; }
     KDEVICE_QUEUE_ENTRY, *PKDEVICE_QUEUE_ENTRY;
 typedef struct { struct { BOOLEAN Removed; LONG IoCount; KEVENT RemoveEvent; } Common; } IO_REMOVE_LOCK, *PIO_REMOVE_LOCK;

@@ -55,6 +55,7 @@ W120_HELD = 1
 W120_OPTION = 2
 W120_LEVEL = 4
 W120_XP_EXTRA = 8
+W120_CX8 = 16
 # The approximation's file (0042, section 4.6): a row recorded none on a
 # 98-family system with it joins the list as an option name.
 APPROX_FILE = "kernel/wkw120opt.c"
@@ -98,6 +99,18 @@ def extra(folder=HERE):
     return out
 
 
+XP_EXTRA = {
+    ("hal.dll", "HalSetBusData"),
+    ("hal.dll", "KeAcquireSpinLock"),
+    ("hal.dll", "KeRaiseIrqlToDpcLevel"),
+    ("hal.dll", "KeReleaseSpinLock"),
+    ("ntoskrnl.exe", "ExfInterlockedCompareExchange64"),
+    ("ntoskrnl.exe", "Exfi386InterlockedDecrementLong"),
+    ("ntoskrnl.exe", "InterlockedExchangeAdd"),
+    ("ntoskrnl.exe", "KeReadStateMutex"),
+}
+
+
 def names(native=NATIVE, folder=HERE):
     """The list in order, each name numbered by position (its detector)."""
     supplied = []
@@ -109,7 +122,7 @@ def names(native=NATIVE, folder=HERE):
             if any(s in SUPPLIED for s in states):
                 entry = module_of(r["Module"]), r["Name"]
                 # Append the XP detector after the existing extra entries.
-                if entry == ("hal.dll", "HalSetBusData"):
+                if entry in XP_EXTRA:
                     late.append(entry)
                 else:
                     supplied.append(entry)
@@ -145,13 +158,14 @@ def names(native=NATIVE, folder=HERE):
         seen.add((module, name, library))
         out.append({"module": module, "library": library, "init": init, "name": name,
                     "detect": len(out) + 1, "flags": 0, "requires": None})
-    for module, name in late:
+    for module, name in sorted(late):
         key = module, name, "WKW120.SYS"
         if key in seen:
             raise SystemExit("wkw120list: %s %s twice" % (module, name))
         seen.add(key)
         out.append({"module": module, "library": "WKW120.SYS", "init": "WkW120Initialize",
-                    "name": name, "detect": len(out) + 1, "flags": W120_XP_EXTRA, "requires": None})
+                    "name": name, "detect": len(out) + 1, "requires": None,
+                    "flags": W120_XP_EXTRA | (W120_CX8 if name == "ExfInterlockedCompareExchange64" else 0)})
     # The level name, its own entry at the end of the list (0042, sections
     # 4.2 and 4.6): no detector, registered only with the option and a
     # complete set.

@@ -36,6 +36,20 @@ static BOOLEAN NTAPI exIsProcessorFeaturePresent(ULONG feature)
     return (BOOLEAN)WkCpuFeature(feature, &cpuInfo);
 }
 
+/* XP DDK ntddk.h:6864-6871. The two register arguments are pointers,
+ * and EDX:EAX returns the value that was in destination. */
+static LONGLONG FASTCALL compareExchange64(volatile LONGLONG *destination,
+    LONGLONG *exchange, LONGLONG *comparand)
+{
+    return WkCcCompareExchange64(destination, *exchange, *comparand);
+}
+
+PVOID WkVxdXpCompareExchange64(VOID)
+{
+    return exIsProcessorFeaturePresent(WK_PF_COMPARE_EXCHANGE_DOUBLE) ?
+        (PVOID)compareExchange64 : NULL;
+}
+
 const WK_EXPORT WkApproximateExports[] = {
     { "ExSystemTimeToLocalTime", (PVOID)exSystemTimeToLocalTime },
     { "ExLocalTimeToSystemTime", (PVOID)exLocalTimeToSystemTime },

@@ -1,0 +1,15 @@
+module,name,95 retail,95 OSR2,NT 3.1,NT 3.50,NT 3.51,NT 4.0,98 FE,98 SE,Me,2000 RTM,2000 SP1,2000 SP3,2000 SP4
+hal.dll,ExTryToAcquireFastMutex,exact,exact,exact,system,system,system,held,held,held,system,system,system,system
+hal.dll,KeAcquireSpinLock,exact,exact,system,system,system,system,exact,exact,exact,system,system,system,system
+hal.dll,KeRaiseIrqlToDpcLevel,exact,exact,exact,exact,exact,system,exact,exact,exact,system,system,system,system
+hal.dll,KeReleaseSpinLock,exact,exact,system,system,system,system,exact,exact,exact,system,system,system,system
+ntoskrnl.exe,ExInterlockedFlushSList,exact,exact,hosted-pending,hosted-pending,hosted-pending,hosted-pending,held,system,system,system,system,system,system
+ntoskrnl.exe,ExfInterlockedCompareExchange64,exact,exact,exact,exact,exact,exact,exact,exact,exact,exact,exact,exact,exact
+ntoskrnl.exe,Exfi386InterlockedDecrementLong,exact,exact,exact,system,system,system,exact,exact,exact,system,system,system,system
+ntoskrnl.exe,InterlockedExchangeAdd,exact,exact,exact,exact,exact,system,exact,exact,exact,system,system,system,system
+ntoskrnl.exe,KePulseEvent,hosted-pending,hosted-pending,held,held,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,KeQueryActiveProcessors,exact,exact,hosted-pending,hosted-pending,hosted-pending,hosted-pending,held,held,held,system,system,system,system
+ntoskrnl.exe,KeReadStateMutex,exact,exact,system,system,system,system,exact,exact,exact,system,system,system,system
+ntoskrnl.exe,KeSetBasePriorityThread,held,held,system,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,KeSetImportanceDpc,hosted-pending,hosted-pending,held,held,system,system,system,system,system,system,system,system,system
+ntoskrnl.exe,KeSetTargetProcessorDpc,opt-in-partial,opt-in-partial,held,held,system,system,held,held,held,system,system,system,system

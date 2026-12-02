@@ -110,9 +110,10 @@ static LONG interlockedAdd(volatile LONG *v, LONG add, BOOLEAN returnOld)
 {
     KIRQL l = WkMaskInterrupts();
     LONG old = *v;
-    *v = old + add;
+    LONG updated = (LONG)((ULONG)old + (ULONG)add);
+    *v = updated;
     WkRestoreInterrupts(l);
-    return returnOld ? old : old + add;
+    return returnOld ? old : updated;
 }
 static LONG __fastcall interlockedIncrement(volatile LONG *v) { return interlockedAdd(v, 1, FALSE); }
 static LONG __fastcall interlockedDecrement(volatile LONG *v) { return interlockedAdd(v, -1, FALSE); }
@@ -252,7 +253,10 @@ PVOID WkLoaderLookup(const char *module, const char *name)
         ULONG vmmVersion = WkPlat31VmmVersion();
         BOOLEAN halModule = (BOOLEAN)same(module, "hal.dll");
         BOOLEAN optedIn = WkPlat31WdmOptedIn();
-        PVOID a = WkVxdXpLockLookup(vmmVersion, halModule, name, same);
+        PVOID a;
+        if (same(name, "ExfInterlockedCompareExchange64"))
+            return vmmVersion == 0x0400 && !halModule ? WkVxdXpCompareExchange64() : NULL;
+        a = WkVxdXpLockLookup(vmmVersion, halModule, name, same);
         if (a) return a;
         a = WkVxdXpDpcLookup(vmmVersion, halModule, optedIn, name, same);
         if (a) return a;

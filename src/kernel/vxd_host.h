@@ -555,6 +555,7 @@ PVOID WkVxdXpLockLookup(ULONG vmmVersion, BOOLEAN halModule, const char *name,
                        int (*same)(const char *, const char *));
 /* vxd_lookup.c: the stage-2 tables, then the approximations with the option. */
 PVOID WkLoaderLookupTables(const WK_EXPORT *const *tables, BOOLEAN optedIn, const char *name);
+PVOID WkVxdXpCompareExchange64(VOID);
 PVOID WkVxdXpMemoryLookup(ULONG vmmVersion, BOOLEAN halModule, BOOLEAN optedIn, const char *name);
 extern const WK_EXPORT WkIoExports[];
 extern const WK_EXPORT WkResExports[];

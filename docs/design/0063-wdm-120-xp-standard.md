@@ -806,7 +806,7 @@ The existing option remains required for an approximate 1.20 answer.
 6. **DPCs, dispatcher and locks** (14 pairs, 62 image imports). Add the
    remaining callable names in section 3.3. Exercise dispatcher and
    interlocked tests. Alter affinity, DPC importance and the observed
-   old value.
+   old value. See the [step 6 checkpoint](../testing/wdm-120-xp-step6.md).
 
 7. **Process, thread and version** (8 pairs, 85 image imports). Add the
    remaining names in section 3.2. Exercise process identity and
