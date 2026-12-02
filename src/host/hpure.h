@@ -263,9 +263,158 @@ static __inline int WhContiguousFits(WK_U64 physical, unsigned long bytes, WK_U6
     if (!bytes || physical < lowest) return 0;
     last = physical + bytes - 1;
     if (last < physical) return 0;
-    if (!boundary || boundary >= WK_U64C(0x100000000)) return 1;
+    if (!boundary) return 1;
     if (boundary & (boundary - 1)) return 0;
+    if (boundary >= WK_U64C(0x100000000)) return 1;
     return (physical & ~(boundary - 1)) == (last & ~(boundary - 1));
+}
+
+#define WH_CONTIGUOUS_TRIES 16
+#define WH_CONTIGUOUS_BUDGET (16UL * 1024 * 1024)
+#define WH_CONTIGUOUS_SLOTS 64
+
+typedef struct {
+    void *Context;
+    void *(*Allocate)(void *context, unsigned long bytes, WK_U64 highest);
+    WK_U64 (*Physical)(void *context, void *block);
+    void (*Free)(void *context, void *block);
+} WH_CONTIGUOUS_OPS;
+
+static __inline void *WhContiguousSearch(const WH_CONTIGUOUS_OPS *ops, unsigned long bytes,
+    WK_U64 lowest, WK_U64 highest, WK_U64 boundary, WK_U64 *physical)
+{
+    void *held[WH_CONTIGUOUS_TRIES], *block = 0;
+    unsigned count = 0, tries = 1;
+    if (highest > 0xffffffffUL) highest = 0xffffffffUL;
+    if (!bytes || lowest > highest || bytes - 1 > highest - lowest ||
+        (boundary && ((boundary & (boundary - 1)) || bytes > boundary))) return 0;
+
+    /* Allow one native request at any size. Limit the page-rounded total
+     * across candidates when retrying, since NT uses scarce contiguous RAM. */
+    if (bytes <= WH_CONTIGUOUS_BUDGET) {
+        unsigned long rounded = (bytes + 4095) & ~4095UL;
+        unsigned long limit = WH_CONTIGUOUS_BUDGET / rounded;
+        tries = limit < WH_CONTIGUOUS_TRIES ? (unsigned)limit : WH_CONTIGUOUS_TRIES;
+    }
+    while (count < tries) {
+        WK_U64 start;
+        block = ops->Allocate(ops->Context, bytes, highest);
+        if (!block) break;
+        start = ops->Physical(ops->Context, block);
+        if (start <= highest && bytes - 1 <= highest - start &&
+            WhContiguousFits(start, bytes, lowest, boundary)) {
+            *physical = start;
+            break;
+        }
+        /* Keep misses allocated so the next attempt cannot get them again. */
+        held[count++] = block;
+        block = 0;
+    }
+    while (count) ops->Free(ops->Context, held[--count]);
+    return block;
+}
+
+typedef struct {
+    void *Base;
+    unsigned long Bytes;
+    unsigned Cache;
+    WK_U64 Physical;
+} WH_CONTIGUOUS;
+
+static __inline WH_CONTIGUOUS *WhContiguousLookup(WH_CONTIGUOUS *table, void *base)
+{
+    unsigned i;
+    if (base) for (i = 0; i < WH_CONTIGUOUS_SLOTS; ++i) {
+        if (table[i].Base == base) return &table[i];
+    }
+    return 0;
+}
+
+static __inline WH_CONTIGUOUS *WhContiguousInsert(WH_CONTIGUOUS *table, void *base,
+    unsigned long bytes, unsigned cache, WK_U64 physical)
+{
+    WH_CONTIGUOUS *slot;
+    unsigned i;
+    if (!base || WhContiguousLookup(table, base)) return 0;
+    for (i = 0; i < WH_CONTIGUOUS_SLOTS; ++i) {
+        slot = &table[i];
+        if (!slot->Base) {
+            slot->Base = base;
+            slot->Bytes = bytes;
+            slot->Cache = cache;
+            slot->Physical = physical;
+            return slot;
+        }
+    }
+    return 0;
+}
+
+static __inline WH_CONTIGUOUS *WhContiguousMatch(WH_CONTIGUOUS *table, void *base,
+    unsigned long bytes, unsigned cache)
+{
+    WH_CONTIGUOUS *slot = WhContiguousLookup(table, base);
+    return slot && slot->Cache == cache && slot->Bytes == bytes ? slot : 0;
+}
+
+static __inline void WhContiguousRemove(WH_CONTIGUOUS *slot)
+{
+    slot->Base = 0;
+}
+
+/* MEMORY_CACHING_TYPE, Windows 2000 DDK NTDDK.H. */
+enum {
+    WH_NONCACHED, WH_CACHED, WH_WRITE_COMBINED, WH_HARDWARE_COHERENT,
+    WH_NONCACHED_UNORDERED, WH_USWC
+};
+enum {
+    WH_CACHE_REFUSE, WH_CACHE_NATIVE, WH_CACHE_RETAG
+};
+
+static __inline int WhContiguousCache(unsigned cache, int uniprocessor, int pae)
+{
+    switch (cache) {
+    case WH_CACHED:
+    case WH_HARDWARE_COHERENT:
+        return WH_CACHE_NATIVE;
+    case WH_NONCACHED:
+    case WH_NONCACHED_UNORDERED:
+        return uniprocessor && !pae ? WH_CACHE_RETAG : WH_CACHE_REFUSE;
+    case WH_WRITE_COMBINED:
+    case WH_USWC:
+    default:
+        return WH_CACHE_REFUSE;
+    }
+}
+
+#define WH_X86_PRESENT 0x01UL
+#define WH_X86_WRITE 0x02UL
+#define WH_X86_CACHE 0x18UL             /* PCD and PWT */
+#define WH_X86_PS 0x80UL                /* PAT on a 4 KB leaf instead */
+#define WH_X86_FRAME 0xfffff000UL
+
+static __inline unsigned long WhContiguousCacheBits(unsigned long pte, unsigned long cacheBits)
+{
+    return (pte & ~WH_X86_CACHE) | (cacheBits & WH_X86_CACHE);
+}
+
+/* Intel SDM vol. 3A, 32-bit paging and PAT selection. PS is tested in the
+ * directory entry, since the same bit in a leaf is the PAT selector. */
+static __inline int WhContiguousPte(unsigned long pde, unsigned long pte,
+    unsigned long cacheBits, unsigned long *updated, unsigned long *oldBits)
+{
+    if ((pde & (WH_X86_PRESENT | WH_X86_PS)) != WH_X86_PRESENT ||
+        !(pte & WH_X86_PRESENT)) return 0;
+    *oldBits = pte & WH_X86_CACHE;
+    *updated = WhContiguousCacheBits(pte, cacheBits);
+    return 1;
+}
+
+/* A large mapping can alias our frames even when the allocation itself
+ * uses 4 KB pages. Treat PSE-36's low address as a possible alias too. */
+static __inline int WhContiguousLargeAlias(unsigned long pde, unsigned long first, unsigned long last)
+{
+    unsigned long frame = pde & 0xffc00000UL;
+    return frame <= last && (frame | 0x003fffffUL) >= first;
 }
 
 /* MmAllocatePagesForMdl on NT 3.1 to 4.0, which have none (design record
