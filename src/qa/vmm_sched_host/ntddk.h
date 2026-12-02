@@ -13,7 +13,11 @@
 #include <stdarg.h>
 
 #define NTAPI
+#ifdef WK_XP_QUEUE_HOST_TEST
+#define FASTCALL __attribute__((fastcall))
+#else
 #define FASTCALL
+#endif
 #define __cdecl
 #define IN
 #define OUT

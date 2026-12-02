@@ -60,6 +60,7 @@ typedef struct _WK_THREAD {
 volatile KIRQL WkIrql = PASSIVE_LEVEL;
 
 static LIST_ENTRY dpcQueue;
+static PLIST_ENTRY dpcBarrier;
 static LIST_ENTRY timerList;
 static LIST_ENTRY readyQueue;
 static WK_THREAD *current;
@@ -263,7 +264,7 @@ BOOLEAN NTAPI WvKeInsertQueueDpc(PRKDPC dpc, PVOID argument1, PVOID argument2)
     dpc->SystemArgument1 = argument1;
     dpc->SystemArgument2 = argument2;
     if (dpc->Importance == 2)          /* HighImportance runs first */
-        listInsertBefore(dpcQueue.Flink, &dpc->DpcListEntry);
+        listInsertBefore(dpcBarrier ? dpcBarrier->Flink : dpcQueue.Flink, &dpc->DpcListEntry);
     else
         listInsertTail(&dpcQueue, &dpc->DpcListEntry);
     WkPlatRestore(token);
@@ -286,28 +287,67 @@ BOOLEAN NTAPI WvKeRemoveQueueDpc(PRKDPC dpc)
 static VOID NTAPI keSetImportanceDpc(PRKDPC dpc, KDPC_IMPORTANCE importance) { dpc->Importance = (UCHAR)importance; }
 static VOID NTAPI keSetTargetProcessorDpc(PRKDPC dpc, CCHAR number) { (void)dpc; (void)number; }
 
-static BOOLEAN runDpcs(VOID)
+static BOOLEAN runDpcs(KIRQL resumeIrql)
 {
     BOOLEAN ran = FALSE;
     for (;;) {
         ULONG token = WkPlatDisable();
-        PLIST_ENTRY entry = listRemoveHead(&dpcQueue);
+        PLIST_ENTRY entry = dpcQueue.Flink;
         PKDPC dpc;
         PVOID a1, a2;
-        if (!entry) {
+        if (entry == &dpcQueue || entry == dpcBarrier) {
             WkPlatRestore(token);
             return ran;
         }
+        listRemove(entry);
         dpc = CONTAINER(entry, KDPC, DpcListEntry);
         dpc->DpcData = NULL;
         a1 = dpc->SystemArgument1;
         a2 = dpc->SystemArgument2;
-        WkPlatRestore(token);
         WkIrql = DISPATCH_LEVEL;
+        WkPlatRestore(token);
         dpc->DeferredRoutine(dpc, dpc->DeferredContext, a1, a2);
-        WkIrql = PASSIVE_LEVEL;
+        WkIrql = resumeIrql;
         ran = TRUE;
     }
+}
+
+/* XP DDK 5.1.2600.1106, inc/ddk/wdm/wxp/wdm.h:7113.
+ * A PASSIVE_LEVEL caller on this UP scheduler cannot overlap a running
+ * DPC. Keep later insertions on the far side of the marker, even at high
+ * importance, so a DPC that requeues itself cannot delay the barrier.
+ * VMM callbacks outside this queue are outside the drain. */
+static VOID NTAPI keFlushQueuedDpcs(VOID)
+{
+    LIST_ENTRY barrier;
+    ULONG token = WkPlatDisable();
+
+    if (!initialized || WkIrql != PASSIVE_LEVEL) {
+        WkPlatRestore(token);
+        return;
+    }
+    listInsertTail(&dpcQueue, &barrier);
+    dpcBarrier = &barrier;
+    WkIrql = DISPATCH_LEVEL;
+    WkPlatRestore(token);
+
+    runDpcs(DISPATCH_LEVEL);
+
+    token = WkPlatDisable();
+    listRemove(&barrier);
+    dpcBarrier = NULL;
+    WkIrql = PASSIVE_LEVEL;
+    WkPlatRestore(token);
+    WkPlatRequestPass();
+}
+
+PVOID WkVxdXpDpcLookup(ULONG vmmVersion, BOOLEAN halModule, BOOLEAN optedIn,
+                      const char *name, int (*same)(const char *, const char *))
+{
+    VOID (NTAPI *flush)(VOID) = keFlushQueuedDpcs;
+    if (vmmVersion == 0x0400 && !halModule && optedIn && same(name, "KeFlushQueuedDpcs"))
+        return (PVOID)flush;
+    return NULL;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1120,7 +1160,8 @@ static VOID passBody(VOID)
     while (work && slices < WK_PASS_SLICES) {
         PLIST_ENTRY entry;
         work = expireTimers();
-        work |= runDpcs();
+        /* The normal pass can be pumped by a caller above PASSIVE_LEVEL. */
+        work |= runDpcs(PASSIVE_LEVEL);
         entry = listRemoveHead(&readyQueue);
         if (entry) {
             WK_THREAD *thread = CONTAINER(entry, WK_THREAD, ReadyEntry);
@@ -1157,7 +1198,7 @@ static VOID passEntry(VOID)
 
 VOID WkSchedPass(VOID)
 {
-    if (!initialized || inPass) return;
+    if (!initialized || inPass || dpcBarrier) return;
     inPass = TRUE;
     passThread = WkPlatCurrentThread();
     WkPlatSwitch(passCaller, passContext);

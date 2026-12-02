@@ -263,6 +263,87 @@ static VOID dpcRoutine(PKDPC dpc, PVOID ctx, PVOID a1, PVOID a2)
     (void)a1;
 }
 
+typedef VOID (NTAPI *FLUSH_DPCS)(VOID);
+static FLUSH_DPCS flushDpcs;
+static KDPC flushFirst, flushLast, flushCancelled, flushLater;
+static int flushDone, flushLateDone, flushLatePassRequests;
+
+static int same(const char *a, const char *b) { return !strcmp(a, b); }
+
+static VOID NTAPI flushRoutine(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    (void)context; (void)a1; (void)a2;
+    CHECK(WkIrql == DISPATCH_LEVEL && !masked);
+    if (dpc == &flushFirst) {
+        CHECK(WvKeRemoveQueueDpc(&flushCancelled));
+        CHECK(WvKeInsertQueueDpc(&flushLater, NULL, NULL));
+        WkSchedPass();                 /* no nested dispatcher during the drain */
+        flushDpcs();                   /* dispatch-level invocation is refused */
+        CHECK(!flushDone && !flushLateDone && WkIrql == DISPATCH_LEVEL);
+        flushLatePassRequests = passRequests;
+    } else if (dpc == &flushLast) {
+        flushDone = 1;
+    } else {
+        CHECK(dpc == &flushLater && flushDone);
+        flushLateDone = 1;
+    }
+}
+
+static ULONG flushGateway(PVOID unused)
+{
+    (void)unused;
+    flushDpcs();
+    CHECK(flushDone);
+    CHECK(passRequests == flushLatePassRequests + 1);
+    CHECK(!flushLateDone && WkIrql == PASSIVE_LEVEL && !masked);
+    return 0;
+}
+
+static VOID NTAPI flushThread(PVOID unused)
+{
+    (void)unused;
+    flushDone = 0;
+    CHECK(WvKeInsertQueueDpc(&flushLast, NULL, NULL));
+    flushDpcs();
+    CHECK(flushDone && WkIrql == PASSIVE_LEVEL);
+}
+
+static VOID flushCases(VOID)
+{
+    const char *name = "KeFlushQueuedDpcs";
+    CHECK(!WkVxdXpDpcLookup(0x0400, FALSE, FALSE, name, same));
+    CHECK(!WkVxdXpDpcLookup(0x0400, TRUE, TRUE, name, same));
+    CHECK(!WkVxdXpDpcLookup(0x030a, FALSE, TRUE, name, same));
+    CHECK(!WkVxdXpDpcLookup(0x0400, FALSE, TRUE, "KeSetTargetProcessorDpc", same));
+    flushDpcs = (FLUSH_DPCS)WkVxdXpDpcLookup(0x0400, FALSE, TRUE, name, same);
+    CHECK(flushDpcs != NULL);
+    if (!flushDpcs) return;
+    flushDpcs();                       /* empty queue */
+    WvKeInitializeDpc(&flushFirst, flushRoutine, NULL);
+    WvKeInitializeDpc(&flushLast, flushRoutine, NULL);
+    WvKeInitializeDpc(&flushCancelled, flushRoutine, NULL);
+    WvKeInitializeDpc(&flushLater, flushRoutine, NULL);
+    flushLater.Importance = HighImportance;
+    CHECK(WvKeInsertQueueDpc(&flushFirst, NULL, NULL));
+    CHECK(WvKeInsertQueueDpc(&flushCancelled, NULL, NULL));
+    CHECK(WvKeInsertQueueDpc(&flushLast, NULL, NULL));
+    CHECK(WkSchedEntry(flushGateway, NULL) == 0);
+    CHECK(!WvKeRemoveQueueDpc(&flushCancelled) && !WvKeRemoveQueueDpc(&flushLast));
+    WkSchedPass();
+    CHECK(flushLateDone && WkIrql == PASSIVE_LEVEL);
+    WkSchedDestroyThread(vmmThread);
+    CHECK(NT_SUCCESS(WkSchedCreateThread(flushThread, NULL, NULL)));
+    WkSchedPass();
+    CHECK(flushDone && WkIrql == PASSIVE_LEVEL);
+
+    /* A raised caller can pump the normal pass outside the drain. */
+    flushDone = 0;
+    WkIrql = DISPATCH_LEVEL;
+    CHECK(WvKeInsertQueueDpc(&flushLast, NULL, NULL));
+    WkSchedPass();
+    CHECK(flushDone && WkIrql == PASSIVE_LEVEL);
+}
+
 /* KeQueryRuntimeThread's cases: the thread moves the test's clock itself
  * while it runs. */
 static KEVENT runGate;
@@ -460,6 +541,8 @@ int main(void)
     CHECK(orderCount == 2 && order[0] == 3 && order[1] == 1);
     CHECK(WkIrql == PASSIVE_LEVEL);
     orderCount = 0;
+
+    flushCases();
 
     /* Timers: relative, ordering, cancel, periodic, absolute, signal state. */
     CALL(INIT_TIMER, "KeInitializeTimer")(&timer);
@@ -847,7 +930,7 @@ int main(void)
         printf("FAIL: %d of %d scheduler checks\n", failures, checks);
         return 1;
     }
-    printf("PASS: %d scheduler checks: DPC order and importance, timers relative, absolute, periodic and cancelled, "
+    printf("PASS: %d scheduler checks: DPC order, importance and flush, timers relative, absolute, periodic and cancelled, "
            "events, semaphores, mutexes, fast mutexes, waits on several objects, timeouts, sleeps, thread ends, "
            "work items, spin locks, the tick count, KeQueryRuntimeThread's slices "
            "and the stacks of a thread, the pass and gateway entries (nested, overlapping, made and freed).\n", checks);

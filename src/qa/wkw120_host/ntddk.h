@@ -48,6 +48,10 @@ typedef union {
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
 typedef struct { USHORT Length, MaximumLength; PWSTR Buffer; } UNICODE_STRING, *PUNICODE_STRING;
 typedef const UNICODE_STRING *PCUNICODE_STRING;
+
+typedef struct { ULONG NtProductType; BOOLEAN ProductTypeIsValid; ULONG SuiteMask; } WK_TEST_SHARED_DATA;
+extern WK_TEST_SHARED_DATA WkTestSharedUserData;
+#define SharedUserData (&WkTestSharedUserData)
 typedef struct { USHORT Length, MaximumLength; PCHAR Buffer; } ANSI_STRING, *PANSI_STRING;
 typedef struct { ULONG Length; HANDLE RootDirectory; PUNICODE_STRING ObjectName; ULONG Attributes;
     PVOID SecurityDescriptor, SecurityQualityOfService; } OBJECT_ATTRIBUTES, *POBJECT_ATTRIBUTES;

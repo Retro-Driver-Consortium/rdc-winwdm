@@ -211,12 +211,20 @@ derive processor facts from the running scheduler.
   acquire saves old IRQL, normal release restores it; AtDpcLevel
   variants leave it alone. Preserve queue handoff and ordering on
   supported CPUs, including a release racing an enqueue; no pool
-  allocation. The partial target setter in `vxd_sched.c:287` can
+  allocation. On 95 retail and OSR2, bind both pairs by default. The normal
+  pair uses hal.dll and the AtDpcLevel pair uses ntoskrnl.exe, as in the XP
+  import audit. The hosted plain spin-lock entries use UP IRQL exclusion
+  without putting a plain-lock sentinel in the queued lock word.
+  The partial target setter in `vxd_sched.c:287` can
   target the sole supported processor and reject invalid indices
   according to the verified XP contract. Qualify the UP contract
   independently and report it partial until the setter gives the XP
   result on every valid input for that backend. Give flush a scheduler barrier for queued
-  callbacks, including the running callback and correct IRQL. Review
+  callbacks, including the running callback and correct IRQL. The XP flush
+  contract requires PASSIVE_LEVEL at entry. The hosted implementation
+  also requires an initialized scheduler and refuses other calls.
+  [Microsoft KeFlushQueuedDpcs reference](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-keflushqueueddpcs)
+  Review
   low/medium/high importance, pulse, priorities, mutex reads,
   affinity masks and processor count against the scheduler, rather
   than crediting a field store alone.

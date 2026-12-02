@@ -201,6 +201,9 @@ static VOID __fastcall kfLowerIrql(KIRQL level) { KeLowerIrql(level); }
 static KIRQL NTAPI keRaiseIrqlToDpcLevel(void) { return kfRaiseIrql(DISPATCH_LEVEL); }
 static KIRQL NTAPI keRaiseIrqlToSynchLevel(void) { return kfRaiseIrql(DISPATCH_LEVEL + 1); }
 
+/* A hosted import does not establish lock ownership. Locks can also
+ * reach native NT plain-lock users. Keep all four calls on that protocol
+ * until the resolver can prove that every user of a lock is queued. */
 static VOID NTAPI keAcquireInStackQueuedSpinLock(PKSPIN_LOCK lock, PKLOCK_QUEUE_HANDLE handle)
 {
     handle->LockQueue.Lock = lock;

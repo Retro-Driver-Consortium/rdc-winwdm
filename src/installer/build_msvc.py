@@ -424,7 +424,7 @@ class Build:
                     'htree', 'hrundown', 'hpnp', 'hpnp_pdo', 'hdma', 'hwdm', 'hirp', 'hio120', 'hreg', 'hfile', 'husb', 'husb_urb', 'husb_comp', 'hksusb', 'hport',
                     'pcadapter', 'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert', 'hstrlockc']
     HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',
-                   'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl', 'wdmsd', 'wdmcpu', 'csq', 'irp']
+                   'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl', 'wdmsd', 'wdmcpu', 'wdxpversion', 'csq', 'irp']
 
     def group_host(self):
         """WDMHOST.SYS (src/mk/nt.mk)."""
@@ -536,6 +536,7 @@ class Build:
         o['WKQRV'] = [d('wkqrv', 'qa/qrvprobe.c')]
         o['WKQRS'] = [d('wkqrs', 'qa/qrvprobe.c', '-DWK_QRV_SAFE')]
         o['WKQCP'] = [d('wkqcp', 'qa/qcprobe.c')]
+        o['WWXPLOCK'] = [d('wwxplock', 'qa/wwxplock.c')]
         o['WKLVLIB'] = [d('wklvlib', 'qa/level_drv.c', '-DWK_LEVEL_LIB')]
         for x in ('A', 'B'):
             o['WKLVL' + x] = [d('wklvl' + x.lower(), 'qa/level_drv.c', '-DWK_LEVEL_NAME="%s"' % x)]
@@ -587,6 +588,13 @@ class Build:
         wklvlib = self.import_lib('wklvlib', 'WKLVLIB.SYS', ['WkLevelAsk@0'])
         wkqrvcm = self.import_lib('wkqrv-cm', 'ntoskrnl.exe', ['CmRegisterCallback@12', 'CmUnRegisterCallback@8'],
                                   undecorate=True)
+        wwxplock = [
+            self.import_lib('wwxplock-hal', 'hal.dll',
+                            ['KeAcquireInStackQueuedSpinLock', 'KeReleaseInStackQueuedSpinLock']),
+            self.import_lib('wwxplock-nt', 'ntoskrnl.exe',
+                            ['KeAcquireInStackQueuedSpinLockAtDpcLevel',
+                             'KeReleaseInStackQueuedSpinLockFromDpcLevel']),
+        ]
         wklibt = self.import_lib('wklibt', 'WKLIBT.SYS', ['WkltValue', 'WkltPoke'])
         wklibx = self.lib_def('wklibx', os.path.join(self.src, 'qa', 'vmm_lib_absent.def'))
         w110 = [self.lib_def('wdm110-' + m, os.path.join(self.src, 'qa', 'wdm110_%s.def' % m)) for m in ('ntoskrnl', 'hal')]
@@ -613,6 +621,7 @@ class Build:
             ('WKQRV', [wkqrvcm], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKQRS', [wkqrvcm], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKQCP', [], lib('ntoskrnl.lib')),
+            ('WWXPLOCK', wwxplock, lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLVLA', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKLVLB', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKHID', [ks_memory], lib('hidparse.lib', 'ntoskrnl.lib', 'hal.lib')),
@@ -920,6 +929,7 @@ class Build:
         objs = [self.cc('W120/wkw120', 'kernel/wkw120.c', self.nt(self.avstream_flags)),
                 self.cc('W120/wkw120opt', 'kernel/wkw120opt.c', self.nt()),
                 self.cc('W120/wdmcpu', 'kernel/wdmcpu.c', self.driver()),
+                self.cc('W120/wdxpversion', 'kernel/wdxpversion.c', self.driver()),
                 self.cc('W120/wkw120tab', os.path.join(out, 'wkw120tab.c'), self.nt()),
                 self.cc('W120/wdmrtl', 'kernel/wdmrtl.c', self.driver()),
                 self.cc('W120/wdmsvc', 'kernel/wdmsvc.c', self.nt()),
@@ -1313,6 +1323,8 @@ class Build:
         res.append(self.cc('vxd_wdmsd', 'kernel/wdmsd.c', drv('-DWK_VMM')))
         res.append(self.cc('vxd_wdmext', 'kernel/wdmext.c', drv()))
         res.append(self.cc('vxd_wdmcpu', 'kernel/wdmcpu.c', drv()))
+        res.append(self.cc('vxd_xplock', 'kernel/vxd_xplock.c', vmm()))
+        res.append(self.cc('vxd_wdxpqlock', 'kernel/wdxpqlock.c', vmm()))
         fs_plat = self.cc(os.path.join('fsdiag', 'vxd2_plat'), 'kernel/vxd_plat.c', vmm('-DWK_FS_COUNT'))
         # CONFIGMG call, context and shutdown timing for record 0038's guest readings.
         cmtrace = [self.cc(os.path.join('cmtrace', 'vxd2_' + part),
