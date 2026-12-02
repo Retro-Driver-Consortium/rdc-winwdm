@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Readings for design record [0064](../design/0064-windows-95-pci-bus-data.md): the four bus-data calls of `WINWDM.386` exact for PCI. All guest readings are emulator readings (QEMU), each a single reading; nothing here was read on a real machine, and no Windows XP guest was read.
+Readings for design record [0065](../design/0065-windows-95-pci-bus-data.md): the four bus-data calls of `WINWDM.386` exact for PCI. All guest readings are emulator readings (QEMU), each a single reading; nothing here was read on a real machine, and no Windows XP guest was read.
 
 ## 1. Host
 
@@ -36,4 +36,4 @@ The same two cases read with the package's original `WINWDM.386` (SHA-256 `d4006
 
 - Keys and pointer movement: the `hid-keys` reading stopped with a Python error in the rig's trace call (`Drive.qmp() got multiple values for argument 'name'`, `run_clswdm.py` line 1808 of the staged copy), before the guest ran; it is a fault of the staged rig and not a guest result. The keyboard's start was read, its input was not.
 - The stick's trace checks (`v1`, `v2`, `v3`, `v4`, `v8`) read lines that this rig expects from a diagnostic `WINWDM.386`; with the release image they are empty, which the controls show: they fail the same way.
-- No Windows XP guest was read to compare the call results with the native HAL; the rules are the documented contract (record 0064, section 2).
+- No Windows XP guest was read to compare the call results with the native HAL; the rules are the documented contract (record 0065, section 2).

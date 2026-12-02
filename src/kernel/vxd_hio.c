@@ -1069,24 +1069,6 @@ static VOID NTAPI ioInvalidateDeviceRelations(PDEVICE_OBJECT pdo, DEVICE_RELATIO
     WkPnpInvalidateRelations(pdo, type);
 }
 
-static NTSTATUS NTAPI ioReportResourceUsage(PUNICODE_STRING className, PDRIVER_OBJECT driver, PVOID driverList,
-    ULONG driverListSize, PDEVICE_OBJECT device, PVOID deviceList, ULONG deviceListSize,
-    BOOLEAN overrideConflict, PBOOLEAN conflict)
-{
-    (void)className; (void)driver; (void)driverList; (void)driverListSize; (void)device;
-    (void)deviceList; (void)deviceListSize; (void)overrideConflict;
-    if (conflict) *conflict = FALSE;
-    return STATUS_SUCCESS;
-}
-
-static NTSTATUS NTAPI ioReportResourceForDetection(PDRIVER_OBJECT driver, PVOID driverList, ULONG driverListSize,
-    PDEVICE_OBJECT device, PVOID deviceList, ULONG deviceListSize, PBOOLEAN conflict)
-{
-    (void)driver; (void)driverList; (void)driverListSize; (void)device; (void)deviceList; (void)deviceListSize;
-    if (conflict) *conflict = FALSE;
-    return STATUS_SUCCESS;
-}
-
 static VOID NTAPI ioSetHardErrorOrVerifyDevice(PIRP irp, PDEVICE_OBJECT device) { (void)irp; (void)device; }
 static PVOID NTAPI ioGetCurrentProcess(VOID) { return currentProcess; }
 
@@ -1135,8 +1117,6 @@ const WK_EXPORT WkIoExports[] = {
     { "IoIsWdmVersionAvailable", (PVOID)ioIsWdmVersionAvailable },
     { "IoWMIRegistrationControl", (PVOID)ioWMIRegistrationControl },
     { "IoInvalidateDeviceRelations", (PVOID)ioInvalidateDeviceRelations },
-    { "IoReportResourceUsage", (PVOID)ioReportResourceUsage },
-    { "IoReportResourceForDetection", (PVOID)ioReportResourceForDetection },
     { "IoSetHardErrorOrVerifyDevice", (PVOID)ioSetHardErrorOrVerifyDevice },
     { "IoGetCurrentProcess", (PVOID)ioGetCurrentProcess },
     { "PsGetCurrentProcess", (PVOID)ioGetCurrentProcess },

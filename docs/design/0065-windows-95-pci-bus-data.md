@@ -1,4 +1,4 @@
-# 0064 - Windows 95 PCI bus data, exact
+# 0065 - Windows 95 PCI bus data, exact
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 

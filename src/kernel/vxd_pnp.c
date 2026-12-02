@@ -279,6 +279,22 @@ static WK_NODE *nodeOfDevnode(WK_DEVNODE devnode)
     return NULL;
 }
 
+BOOLEAN WkPnpDevnodeHostedBy(WK_DEVNODE devnode, PDRIVER_OBJECT driver)
+{
+    ULONG token = WkPlatDisable();
+    const WK_NODE *node = nodeOfDevnode(devnode);
+    PDEVICE_OBJECT device = node ? node->Pdo : NULL;
+    BOOLEAN hosted = FALSE;
+    for (; device; device = device->AttachedDevice) {
+        if (device->DriverObject == driver) {
+            hosted = TRUE;
+            break;
+        }
+    }
+    WkPlatRestore(token);
+    return hosted;
+}
+
 static BOOLEAN isStartRequest(UCHAR kind)
 {
     return kind == REQUEST_START || kind == REQUEST_START_PULL;

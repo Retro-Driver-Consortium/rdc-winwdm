@@ -1,0 +1,19 @@
+##RRBEGIN load## 
+## EQN.SYS 
+C:\WINDOWS\WINWDM\EQN.SYS: 629952 bytes, loader status 00000000, image 630784 bytes, 69 import(s), 0 missing
+DriverEntry 00000000, 1 device(s)
+create 00000000, control c000000d reply 12345678 (0 bytes), close 00000000, unloaded 1
+## PARPORT.SYS 
+C:\WINDOWS\WINWDM\PARPORT.SYS: 80128 bytes, loader status 00000000, image 81920 bytes, 103 import(s), 3 missing
+missing:
+WMILIB.SYS!WmiSystemControl
+WMILIB.SYS!WmiCompleteRequest
+fs!structured exceptions
+DriverEntry 00000000, 0 device(s)
+create 00000103, control 00000103 reply 00000000 (0 bytes), close 00000103, unloaded 1
+## ROCKET.SYS 
+C:\WINDOWS\WINWDM\ROCKET.SYS: 79104 bytes, loader status 00000000, image 81920 bytes, 75 import(s), 0 missing
+DriverEntry 00000000, 0 device(s)
+create 00000103, control 00000103 reply 00000000 (0 bytes), close 00000103, unloaded 1
+##RRFILE## 
+##RRDONE## 
