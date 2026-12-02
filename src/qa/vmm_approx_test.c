@@ -7,6 +7,7 @@
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include "vxd_host.h"
@@ -15,11 +16,11 @@
 static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 
-static int gathers;
+static int gathers, cx8;
 VOID WK_CDECL WkPlatCpuInfo(WK_CPU_INFO *info)
 {
     ++gathers;
-    info->Features = (1u << 4) | (1u << 25) | 1u;   /* RDTSC, SSE, an FPU */
+    info->Features = (1u << 4) | (1u << 25) | 1u | (cx8 ? 1u << 8 : 0);   /* RDTSC, SSE, an FPU */
     info->FeaturesEcx = 0;
     info->Extended = 0;
     info->Cr4 = 0x200u;                             /* OSFXSR */
@@ -55,11 +56,55 @@ static void testXpMemoryLookup(void)
 typedef VOID (NTAPI *CONVERT)(PLARGE_INTEGER, PLARGE_INTEGER);
 typedef BOOLEAN (NTAPI *FEATURE)(ULONG);
 
-int main(void)
+typedef LONGLONG (FASTCALL *COMPARE)(volatile LONGLONG *, LONGLONG *, LONGLONG *);
+static COMPARE compare64;
+static _Alignas(8) volatile LONGLONG count64;
+
+static void *countExchanges(void *unused)
+{
+    LONGLONG sentinel = -1;
+    int i;
+    (void)unused;
+    for (i = 0; i < 2000; ++i) {
+        LONGLONG old = compare64(&count64, &sentinel, &sentinel);
+        for (;;) {
+            LONGLONG replacement = old + 1;
+            LONGLONG observed = compare64(&count64, &replacement, &old);
+            if (observed == old) break;
+            old = observed;
+        }
+    }
+    return NULL;
+}
+
+int main(int argc, char **argv)
 {
     LARGE_INTEGER a, b;
     CONVERT toLocal, toSystem;
     FEATURE feature;
+    if (argc == 2 && !strcmp(argv[1], "cx8")) {
+        _Alignas(8) LONGLONG value = 0x1234567811223344LL;
+        LONGLONG exchange = 0x4433221187654321LL, expected = value;
+        COMPARE compare;
+        cx8 = 1;
+        compare = (COMPARE)WkVxdXpCompareExchange64();
+        CHECK(compare != NULL);
+        if (compare) {
+            CHECK(compare(&value, &exchange, &expected) == expected && value == exchange);
+            CHECK(compare(&value, &expected, &expected) == exchange && value == exchange);
+        }
+        if (!failures) {
+            pthread_t worker;
+            compare64 = compare;
+            if (pthread_create(&worker, NULL, countExchanges, NULL) != 0) return 1;
+            countExchanges(NULL);
+            CHECK(pthread_join(worker, NULL) == 0);
+            CHECK(count64 == 4000);
+        }
+        if (!failures) puts("PASS: CX8 old value on hit and miss, and 4000 concurrent updates");
+        return failures != 0;
+    }
+    CHECK(WkVxdXpCompareExchange64() == NULL);
     testXpMemoryLookup();
     CHECK(WkApproximateLookup(FALSE, "ExSystemTimeToLocalTime") == NULL);
     CHECK(WkApproximateLookup(FALSE, "ExIsProcessorFeaturePresent") == NULL);

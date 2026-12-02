@@ -1400,7 +1400,9 @@ static void lookup2000(void)
 {
     typedef PVOID (NTAPI *LOOKUP)(PUNICODE_STRING);
     LOOKUP lookup = (LOOKUP)form("MmGetSystemRoutineAddress");
-    UNICODE_STRING native, absent, self, override, below, belowHas, first;
+    static const char cx8Name[] = "ExfInterlockedCompareExchange64";
+    WCHAR cx8Wide[sizeof(cx8Name)];
+    UNICODE_STRING native, absent, self, override, below, belowHas, first, cx8;
     ULONG i;
     int seen = 0;
     WkW120State = 0;
@@ -1430,6 +1432,10 @@ static void lookup2000(void)
     CHECK(lookup(&override) != (PVOID)0x9900);
     systemLookups = 0;
     CHECK(lookup(&self) == (PVOID)lookup && systemLookups == 0);
+    for (i = 0; i < sizeof(cx8Name); ++i)
+        cx8Wide[i] = (WCHAR)cx8Name[i];
+    RtlInitUnicodeString(&cx8, cx8Wide);
+    CHECK(lookup(&cx8) == NULL && systemLookups == 0);  /* host CPU fixture has no CX8 */
     for (i = 0; i < WkW120Count && !seen; ++i)
         if (WkW120Table[i].In2000) {
             WCHAR wide[64];
@@ -2041,11 +2047,44 @@ static void portCls(void)
     CHECK(WkW120SetPortClsFactory(NULL) == STATUS_SUCCESS);
 }
 
+static void dispatcherStep6(void)
+{
+    typedef LONG (NTAPI *READ_MUTEX)(PRKMUTEX);
+    typedef KIRQL (NTAPI *RAISE)(VOID);
+    typedef VOID (NTAPI *ACQUIRE)(PKSPIN_LOCK, PKIRQL);
+    typedef VOID (NTAPI *RELEASE)(PKSPIN_LOCK, KIRQL);
+    typedef LONG (FASTCALL *ADD)(volatile LONG *, LONG);
+    KMUTEX mutex;
+    KSPIN_LOCK lock = 0;
+    KIRQL old;
+    LONG value = 2147483647L;
+    RAISE raise = (RAISE)form("KeRaiseIrqlToDpcLevel");
+    ACQUIRE acquire = (ACQUIRE)form("KeAcquireSpinLock");
+    RELEASE release = (RELEASE)form("KeReleaseSpinLock");
+    ADD add = (ADD)form("InterlockedExchangeAdd");
+
+    mutex.Header.SignalState = -2;
+    CHECK(((READ_MUTEX)form("KeReadStateMutex"))(&mutex) == -2);
+    CHECK(add(&value, 1) == 2147483647L && value == (-2147483647L - 1));
+    CHECK(add(&value, -1) == (-2147483647L - 1) && value == 2147483647L);
+    irql = PASSIVE_LEVEL;
+    old = raise();
+    CHECK(old == PASSIVE_LEVEL && irql == DISPATCH_LEVEL);
+    KfLowerIrql(old);
+    watchSpinLock = 1;
+    acquire(&lock, &old);
+    CHECK(old == PASSIVE_LEVEL && irql == DISPATCH_LEVEL && heldSpinLock == &lock);
+    release(&lock, old);
+    CHECK(irql == PASSIVE_LEVEL && heldSpinLock == NULL);
+    watchSpinLock = 0;
+}
+
 int main(void)
 {
     alarm(60);
     everyName();
     halSetBusData();
+    dispatcherStep6();
     noImplementation();
     slist();
     workItem();

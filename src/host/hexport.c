@@ -14,6 +14,8 @@ extern const WH_EXPORT WhFsdOverride[], WhNt3IrpOverride[];
 PVOID WhApcRoutine(VOID);
 BOOLEAN WhRuntimeAvailable(VOID);
 PVOID WhXpVersionFallback(void);
+PVOID WhXpCompareExchange64(VOID);
+PVOID WhXpDecrementLongFallback(VOID);
 
 /* InterlockedIncrement and InterlockedDecrement of NT 3.1 to 3.51 return a
  * value of the right sign only, not the result (exact from NT 4.0); drivers
@@ -69,6 +71,8 @@ PVOID WhResolveImport(const char *module, const char *name)
     PVOID p;
     const WH_EXPORT *approximate = (const WH_EXPORT *)WhLevelApproximateTable(WhApproximate, WhApproximateExports);
     if (!WhStrICmp(module, "ntoskrnl.exe")) {
+        if (!WhStrICmp(name, "ExfInterlockedCompareExchange64"))
+            return WhXpCompareExchange64();
         if (!WhStrICmp(name, "KeQueryRuntimeThread") && !WhRuntimeAvailable()) return NULL;
         if (listed(WhApcExports, name)) return WhApcRoutine();
         if ((p = lookup(WhIo120Override, name))) return p;
@@ -92,6 +96,8 @@ PVOID WhResolveImport(const char *module, const char *name)
         if (WhNtVersion < 0x0500 && (p = lookup(WhFsdOverride, name))) return p;
         if ((p = real("ntoskrnl.exe", name))) return p;
         if ((p = real("hal.dll", name))) return p;      /* moved between modules across releases */
+        if (!WhStrICmp(name, "Exfi386InterlockedDecrementLong") && WhNtVersion == 0x0310)
+            return WhXpDecrementLongFallback();
         if (!WhStrICmp(name, "RtlGetVersion"))
             return approximate ? WhXpVersionFallback() : NULL;
         if ((p = lookup(WhSecurityFallback, name)) &&

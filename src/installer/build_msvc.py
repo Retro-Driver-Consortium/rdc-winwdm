@@ -547,6 +547,9 @@ class Build:
         o['WWXPNC'] = [d('wwxpnc', 'qa/wwxpnc.c')]
         o['WWXPSECT'] = [d('wwxpsect', 'qa/wwxpsect.c')]
         o['WWXPLOCK'] = [d('wwxplock', 'qa/wwxplock.c')]
+        o['WWXPCX8'] = [d('wwxpcx8', 'qa/wwxpcx8.c')]
+        o['WWXPDSP'] = [d('wwxpdsp', 'qa/wwxpdsp.c')]
+        o['WWXPDPC'] = [d('wwxpdpc', 'qa/wwxpdpc.c')]
         o['WKLVLIB'] = [d('wklvlib', 'qa/level_drv.c', '-DWK_LEVEL_LIB')]
         for x in ('A', 'B'):
             o['WKLVL' + x] = [d('wklvl' + x.lower(), 'qa/level_drv.c', '-DWK_LEVEL_NAME="%s"' % x)]
@@ -605,6 +608,10 @@ class Build:
                             ['KeAcquireInStackQueuedSpinLockAtDpcLevel',
                              'KeReleaseInStackQueuedSpinLockFromDpcLevel']),
         ]
+        wwxpcx8 = self.import_lib('wwxpcx8-nt', 'ntoskrnl.exe',
+                                   ['ExfInterlockedCompareExchange64'])
+        wwxpdsp = self.import_lib('wwxpdsp-hal', 'hal.dll',
+                                  ['KeAcquireSpinLock@8', 'KeReleaseSpinLock@8'], undecorate=True)
         wklibt = self.import_lib('wklibt', 'WKLIBT.SYS', ['WkltValue', 'WkltPoke'])
         wklibx = self.lib_def('wklibx', os.path.join(self.src, 'qa', 'vmm_lib_absent.def'))
         w110 = [self.lib_def('wdm110-' + m, os.path.join(self.src, 'qa', 'wdm110_%s.def' % m)) for m in ('ntoskrnl', 'hal')]
@@ -642,6 +649,9 @@ class Build:
             ('WWXPNC', [], lib('ntoskrnl.lib')),
             ('WWXPSECT', [], lib('ntoskrnl.lib')),
             ('WWXPLOCK', wwxplock, lib('ntoskrnl.lib', 'hal.lib')),
+            ('WWXPCX8', [wwxpcx8], lib('ntoskrnl.lib')),
+            ('WWXPDSP', [wwxpdsp], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WWXPDPC', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLVLA', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKLVLB', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKHID', [ks_memory], lib('hidparse.lib', 'ntoskrnl.lib', 'hal.lib')),

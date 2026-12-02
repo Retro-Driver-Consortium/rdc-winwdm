@@ -1,0 +1,10 @@
+# WWXPDPC.SYS, the affinity and targeted DPC probe.
+hal.dll!KeRaiseIrqlToDpcLevel
+hal.dll!KfLowerIrql
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!KeInitializeDpc
+ntoskrnl.exe!KeInsertQueueDpc
+ntoskrnl.exe!KeQueryActiveProcessors
+ntoskrnl.exe!KeRemoveQueueDpc
+ntoskrnl.exe!KeSetImportanceDpc
+ntoskrnl.exe!KeSetTargetProcessorDpc

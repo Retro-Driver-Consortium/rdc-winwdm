@@ -290,6 +290,15 @@ void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entr
             {
                 long d = loader->Detect(loader->Ctx, n->Detect);
                 states[e].Present[k] = (unsigned char)(d < 0 ? WK_UNKNOWN : d != 0);
+                if (!d && (n->Flags & WKW120_FLAG_CX8)) {
+                    typedef unsigned long (WKW120_STDCALL *HAS_CX8)(void);
+                    HAS_CX8 hasCx8;
+                    for (l = 0; l < nLib; ++l)
+                        if (wkEq(libs[l].Library, entries[e].Library)) break;
+                    hasCx8 = l < nLib && libs[l].Module ? (HAS_CX8)loader->Resolve(
+                        loader->Ctx, libs[l].Module, "WkW120HasCx8") : (HAS_CX8)0;
+                    if (!hasCx8 || !hasCx8()) states[e].Present[k] = WK_UNKNOWN;
+                }
             }
         }
     }

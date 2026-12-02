@@ -230,6 +230,12 @@ static KIRQL NTAPI keRaiseIrqlToSynchLevel(VOID) { return WvKfRaiseIrql(DISPATCH
 static VOID NTAPI keInitializeSpinLock(PKSPIN_LOCK lock) { *lock = 0; }
 static KIRQL FASTCALL kfAcquireSpinLock(PKSPIN_LOCK lock) { (void)lock; return WvKfRaiseIrql(DISPATCH_LEVEL); }
 static VOID FASTCALL kfReleaseSpinLock(PKSPIN_LOCK lock, KIRQL old) { (void)lock; WvKfLowerIrql(old); }
+/* XP x86 wdm.h:7467-7468 and :7502. The HAL library also has
+ * stdcall entries with the old IRQL passed through caller storage. */
+static VOID NTAPI keAcquireSpinLock(PKSPIN_LOCK lock, PKIRQL old) { *old = kfAcquireSpinLock(lock); }
+static VOID NTAPI keReleaseSpinLock(PKSPIN_LOCK lock, KIRQL old) { kfReleaseSpinLock(lock, old); }
+static LONG FASTCALL exfi386InterlockedDecrementLong(PLONG value) { return WkCcDecrementResult(value); }
+
 static VOID FASTCALL kefAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock) { (void)lock; }
 static VOID FASTCALL kefReleaseSpinLockFromDpcLevel(PKSPIN_LOCK lock) { (void)lock; }
 static VOID NTAPI keAcquireSpinLockAtDpcLevel(PKSPIN_LOCK lock) { (void)lock; }
@@ -256,6 +262,7 @@ VOID NTAPI WvKeInitializeDpc(PRKDPC dpc, PKDEFERRED_ROUTINE routine, PVOID conte
 BOOLEAN NTAPI WvKeInsertQueueDpc(PRKDPC dpc, PVOID argument1, PVOID argument2)
 {
     ULONG token = WkPlatDisable();
+    BOOLEAN request;
     if (dpc->DpcData) {
         WkPlatRestore(token);
         return FALSE;
@@ -267,8 +274,11 @@ BOOLEAN NTAPI WvKeInsertQueueDpc(PRKDPC dpc, PVOID argument1, PVOID argument2)
         listInsertBefore(dpcBarrier ? dpcBarrier->Flink : dpcQueue.Flink, &dpc->DpcListEntry);
     else
         listInsertTail(&dpcQueue, &dpc->DpcListEntry);
+    /* Low importance can ride the periodic scheduler tick. Medium
+     * and high importance request a pass on the supported processor. */
+    request = (BOOLEAN)(dpc->Importance != LowImportance);
     WkPlatRestore(token);
-    WkPlatRequestPass();
+    if (request) WkPlatRequestPass();
     return TRUE;
 }
 
@@ -285,7 +295,12 @@ BOOLEAN NTAPI WvKeRemoveQueueDpc(PRKDPC dpc)
 }
 
 static VOID NTAPI keSetImportanceDpc(PRKDPC dpc, KDPC_IMPORTANCE importance) { dpc->Importance = (UCHAR)importance; }
-static VOID NTAPI keSetTargetProcessorDpc(PRKDPC dpc, CCHAR number) { (void)dpc; (void)number; }
+/* The scheduler owns processor zero only (XP DDK ntddk.h:10864).
+ * An unsupported processor number leaves the existing target intact. */
+static VOID NTAPI keSetTargetProcessorDpc(PRKDPC dpc, CCHAR number)
+{
+    if (number == 0) dpc->Number = 0;
+}
 
 static BOOLEAN runDpcs(KIRQL resumeIrql)
 {
@@ -345,8 +360,17 @@ PVOID WkVxdXpDpcLookup(ULONG vmmVersion, BOOLEAN halModule, BOOLEAN optedIn,
                       const char *name, int (*same)(const char *, const char *))
 {
     VOID (NTAPI *flush)(VOID) = keFlushQueuedDpcs;
-    if (vmmVersion == 0x0400 && !halModule && optedIn && same(name, "KeFlushQueuedDpcs"))
-        return (PVOID)flush;
+    if (vmmVersion != 0x0400) return NULL;
+    if (halModule) {
+        if (same(name, "KeAcquireSpinLock")) return (PVOID)keAcquireSpinLock;
+        if (same(name, "KeReleaseSpinLock")) return (PVOID)keReleaseSpinLock;
+    } else {
+        if (same(name, "Exfi386InterlockedDecrementLong"))
+            return (PVOID)exfi386InterlockedDecrementLong;
+        if (optedIn && same(name, "KeFlushQueuedDpcs")) return (PVOID)flush;
+        if (optedIn && same(name, "KeSetTargetProcessorDpc"))
+            return (PVOID)keSetTargetProcessorDpc;
+    }
     return NULL;
 }
 
@@ -1320,9 +1344,12 @@ static PVOID NTAPI ioGetInitialStack(VOID)
 
 VOID WkSchedTick(VOID)
 {
+    ULONG token = WkPlatDisable();
+    BOOLEAN queued = (BOOLEAN)!listEmpty(&dpcQueue);
+    WkPlatRestore(token);
     updateTickCount();
-    if (!listEmpty(&timerList) &&
-        CONTAINER(timerList.Flink, KTIMER, TimerListEntry)->DueTime.QuadPart <= WkSchedInterruptTime())
+    if (queued || (!listEmpty(&timerList) &&
+        CONTAINER(timerList.Flink, KTIMER, TimerListEntry)->DueTime.QuadPart <= WkSchedInterruptTime()))
         WkPlatRequestPass();
 }
 
@@ -1442,7 +1469,6 @@ const WK_EXPORT WkSchedExports[] = {
     { "KeInsertQueueDpc", (PVOID)WvKeInsertQueueDpc },
     { "KeRemoveQueueDpc", (PVOID)WvKeRemoveQueueDpc },
     { "KeSetImportanceDpc", (PVOID)keSetImportanceDpc },
-    { "KeSetTargetProcessorDpc", (PVOID)keSetTargetProcessorDpc },
     { "KeInitializeEvent", (PVOID)WvKeInitializeEvent },
     { "KeSetEvent", (PVOID)WvKeSetEvent },
     { "KeResetEvent", (PVOID)keResetEvent },

@@ -322,8 +322,10 @@ static PVOID kernelAddress(PVOID context, const char *module, const char *name, 
     (void)ordinal;
     if (!name || (!equal(module, "ntoskrnl.exe", 1) && !equal(module, "hal.dll", 1))) return NULL;
     for (i = 0; name[i]; ++i) { if (i == 127) return NULL; wide[i] = (WCHAR)(unsigned char)name[i]; }
-    if (!WkW120MayAsk(name, i, 1)) return NULL;
     wide[i] = 0; u.Buffer = wide; u.Length = (USHORT)(i * sizeof(WCHAR)); u.MaximumLength = u.Length + sizeof(WCHAR);
+    if (equal(name, "ExfInterlockedCompareExchange64", 0))
+        return equal(module, "ntoskrnl.exe", 1) ? Wk120SupplementRoutine(&u) : NULL;
+    if (!WkW120MayAsk(name, i, 1)) return NULL;
     address = MmGetSystemRoutineAddress(&u);
     if (!address && context && equal(module, "ntoskrnl.exe", 1) && equal(name, "RtlGetVersion", 0))
         address = Wk120SupplementRoutine(&u);

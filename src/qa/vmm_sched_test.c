@@ -314,7 +314,6 @@ static VOID flushCases(VOID)
     CHECK(!WkVxdXpDpcLookup(0x0400, FALSE, FALSE, name, same));
     CHECK(!WkVxdXpDpcLookup(0x0400, TRUE, TRUE, name, same));
     CHECK(!WkVxdXpDpcLookup(0x030a, FALSE, TRUE, name, same));
-    CHECK(!WkVxdXpDpcLookup(0x0400, FALSE, TRUE, "KeSetTargetProcessorDpc", same));
     flushDpcs = (FLUSH_DPCS)WkVxdXpDpcLookup(0x0400, FALSE, TRUE, name, same);
     CHECK(flushDpcs != NULL);
     if (!flushDpcs) return;
@@ -526,6 +525,58 @@ int main(void)
     CHECK(WkSchedInitialize());
     WkSchedPass();                     /* the work thread parks */
 
+    /* A low DPC waits for the next scheduler tick unless another source
+     * requests a pass first. Unsupported targets preserve the old value. */
+    {
+        VOID (*target)(PRKDPC, CCHAR) = (VOID (*)(PRKDPC, CCHAR))
+            WkVxdXpDpcLookup(0x0400, FALSE, TRUE, "KeSetTargetProcessorDpc", same);
+        int before = passRequests;
+        WvKeInitializeDpc(&d1, dpcRoutine, (PVOID)9);
+        d1.Number = 7;
+        CHECK(target != NULL);
+        if (target) {
+            target(&d1, 1);
+            CHECK(d1.Number == 7);
+            target(&d1, 0);
+            CHECK(d1.Number == 0);
+        }
+        CHECK(!WkVxdXpDpcLookup(0x0400, FALSE, FALSE, "KeSetTargetProcessorDpc", same));
+        CHECK(!WkVxdXpDpcLookup(0x0400, TRUE, TRUE, "KeSetTargetProcessorDpc", same));
+        CHECK(!WkVxdXpDpcLookup(0x040a, FALSE, TRUE, "KeSetTargetProcessorDpc", same));
+        ((void (*)(PRKDPC, KDPC_IMPORTANCE))find("KeSetImportanceDpc"))(&d1, LowImportance);
+        CHECK(WvKeInsertQueueDpc(&d1, NULL, NULL));
+        CHECK(passRequests == before);
+        WkSchedTick();
+        CHECK(passRequests == before + 1);
+        WkSchedPass();
+        CHECK(orderCount == 1 && order[0] == 9);
+        orderCount = 0;
+    }
+
+    {
+        VOID (NTAPI *acquire)(PKSPIN_LOCK, PKIRQL) = (VOID (NTAPI *)(PKSPIN_LOCK, PKIRQL))
+            WkVxdXpDpcLookup(0x0400, TRUE, FALSE, "KeAcquireSpinLock", same);
+        VOID (NTAPI *release)(PKSPIN_LOCK, KIRQL) = (VOID (NTAPI *)(PKSPIN_LOCK, KIRQL))
+            WkVxdXpDpcLookup(0x0400, TRUE, FALSE, "KeReleaseSpinLock", same);
+        LONG (FASTCALL *decrement)(PLONG) = (LONG (FASTCALL *)(PLONG))
+            WkVxdXpDpcLookup(0x0400, FALSE, FALSE, "Exfi386InterlockedDecrementLong", same);
+        KSPIN_LOCK lock = 0;
+        KIRQL old = 0xff;
+        LONG value = 2;
+        CHECK(acquire && release && decrement);
+        if (acquire && release && decrement) {
+            acquire(&lock, &old);
+            CHECK(old == PASSIVE_LEVEL && WkIrql == DISPATCH_LEVEL && lock == 0);
+            release(&lock, old);
+            CHECK(WkIrql == PASSIVE_LEVEL);
+            CHECK(decrement(&value) == 0 && value == 1);
+            CHECK(decrement(&value) == 0x4000 && value == 0);
+            CHECK(decrement(&value) == 0x8000 && value == -1);
+            value = (-2147483647L - 1);
+            CHECK(decrement(&value) == 0 && value == 2147483647L);
+        }
+    }
+
     /* DPCs: order, once-only queueing, importance, removal. */
     WvKeInitializeDpc(&d1, dpcRoutine, (PVOID)1);
     WvKeInitializeDpc(&d2, dpcRoutine, (PVOID)2);
@@ -602,6 +653,21 @@ int main(void)
     CHECK(done.Header.SignalState == 1);
     CHECK(orderCount == 1 && order[0] == 100);
     orderCount = 0;
+
+    /* A synchronization pulse wakes one queued waiter and preserves
+     * the prior-state return while clearing the event for future waits. */
+    {
+        LONG (*pulse)(PRKEVENT, KPRIORITY, BOOLEAN) =
+            (LONG (*)(PRKEVENT, KPRIORITY, BOOLEAN))find("KePulseEvent");
+        CHECK(NT_SUCCESS(WkSchedCreateThread(syncWaiter, NULL, NULL)));
+        WkSchedPass();
+        CHECK(pulse(&sync, 0, FALSE) == 0);
+        WkSchedPass();
+        CHECK(syncWakes == 1 && sync.Header.SignalState == 0);
+        CHECK(WvKeSetEvent(&sync, 0, FALSE) == 0);
+        CHECK(pulse(&sync, 0, FALSE) == 1 && sync.Header.SignalState == 0);
+        syncWakes = 0;
+    }
 
     /* A synchronization event wakes one waiter per set. */
     CHECK(NT_SUCCESS(WkSchedCreateThread(syncWaiter, NULL, NULL)));
