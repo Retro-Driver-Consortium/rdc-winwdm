@@ -22,6 +22,8 @@ The contract is the NT DDK's, as `ntddk.h` of the XP DDK 5.1.2600.1106 declares 
 
 **Resources.** In each `CM_FULL_RESOURCE_DESCRIPTOR` of a list: ports (`CmResourceTypePort`, `Start` and `Length`), memory (`CmResourceTypeMemory`), interrupts (`CmResourceTypeInterrupt`, `Level` and `Vector` are the same number on Windows 95: the IRQ) and DMA channels (`CmResourceTypeDma`, `Channel`). Other types (device specific, bus number) are accepted and not compared. Windows 95 has one resource space, CONFIGMG's, so the interface type and bus number of a full descriptor do not separate two resources.
 
+**DMA channels** are never shared: two claims on one channel conflict even when both say shared (the intended choice, `vxd_res.h`).
+
 **Sharing** (`ShareDisposition`): `CmResourceShareDeviceExclusive` conflicts with any overlapping resource of another owner; `CmResourceShareDriverExclusive` conflicts with any overlapping resource of another driver (the same driver's own claims do not count, as above); `CmResourceShareShared` conflicts with an overlapping resource that is not shared. An interrupt is shared only when both claims say shared; a system interrupt is shared when CONFIGMG marks it `WK_FIRQD_SHARE`.
 
 **What a claim is compared with.**
@@ -53,6 +55,7 @@ One table of claims in the VMM backend, new file `src/kernel/vxd_res.c` with the
 - The XP arbiter also maps bridge windows and the PCI bus's translation; Windows 95's resources are the bus-relative values CONFIGMG gives, and nothing is translated.
 - The registry map `HARDWARE\RESOURCEMAP` of the NT I/O manager is not written; no driver in the audit reads it.
 - Two devices of one driver never conflict with each other, whatever their sharing, and a driver's detection claims belong to the driver whatever `DeviceObject` the call names; both follow the owner model of section 2. A non-empty pointer with a size of 0, and a null pointer with a size, are taken as no list (the pointer is what the DDK's routines read).
+- The exclusion of the reporting driver's own hosted nodes applies once the driver is attached to the node's device chain. A report made from `DriverEntry`, before `AddDevice`, of resources CONFIGMG has already allocated to the driver's own devnode conflicts with that allocation, as on NT for resources the Plug and Play manager owns.
 - The walk of CONFIGMG's tree is bounded (4096 nodes, a loop guard). A walk cut short by the bound, a loop or a CONFIGMG failure sees only the nodes it reached; it does not refuse the report.
 
 ## 5. How it is tested
