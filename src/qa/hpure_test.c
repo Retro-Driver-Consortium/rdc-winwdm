@@ -1077,6 +1077,187 @@ static void touchSections(void)
     CHECK(WhTouchSection(0, 1, 0x9d6c0, 4, size, kernel, n) == 1);
 }
 
+typedef struct {
+    WK_U64 Physical;
+    int Live;
+} CONTIGUOUS_CANDIDATE;
+
+typedef struct {
+    CONTIGUOUS_CANDIDATE Candidates[WH_CONTIGUOUS_TRIES];
+    unsigned Available, Allocations, Frees;
+    unsigned long Bytes;
+    WK_U64 Highest;
+} CONTIGUOUS_FAKE;
+
+static void *contiguousFakeAllocate(void *context, unsigned long bytes, WK_U64 highest)
+{
+    CONTIGUOUS_FAKE *fake = context;
+    unsigned i;
+    ++fake->Allocations;
+    fake->Bytes = bytes;
+    fake->Highest = highest;
+    for (i = 0; i < fake->Available; ++i) {
+        CONTIGUOUS_CANDIDATE *candidate = &fake->Candidates[i];
+        if (!candidate->Live) {
+            candidate->Live = 1;
+            return candidate;
+        }
+    }
+    return NULL;
+}
+
+static WK_U64 contiguousFakePhysical(void *context, void *block)
+{
+    CONTIGUOUS_CANDIDATE *candidate = block;
+    (void)context;
+    return candidate->Physical;
+}
+
+static void contiguousFakeFree(void *context, void *block)
+{
+    CONTIGUOUS_FAKE *fake = context;
+    CONTIGUOUS_CANDIDATE *candidate = block;
+    CHECK(candidate->Live);
+    candidate->Live = 0;
+    ++fake->Frees;
+}
+
+static void contiguousSearch(void)
+{
+    CONTIGUOUS_FAKE fake = {0};
+    WH_CONTIGUOUS_OPS ops = { &fake, contiguousFakeAllocate, contiguousFakePhysical, contiguousFakeFree };
+    WK_U64 phys = 0;
+    unsigned i, remaining;
+    fake.Available = 3;
+    fake.Candidates[0].Physical = 0x10000;
+    fake.Candidates[1].Physical = 0x1f000;
+    fake.Candidates[2].Physical = 0x20000;
+
+    remaining = WhContiguousTries(0x2000);
+    CHECK(WhContiguousSearch(&ops, 0x2000, 0, 0x1ffffffffULL, 0, &phys, &remaining) == &fake.Candidates[0]);
+    CHECK(fake.Highest == 0xffffffffUL && fake.Bytes == 0x2000 && phys == 0x10000);
+    CHECK(fake.Allocations == 1 && fake.Frees == 0 && fake.Candidates[0].Live);
+    contiguousFakeFree(&fake, &fake.Candidates[0]);
+    fake.Allocations = fake.Frees = 0;
+
+    remaining = WhContiguousTries(0x2000);
+    CHECK(WhContiguousSearch(&ops, 0x2000, 0x11000, 0x2ffff, 0x10000, &phys, &remaining) == &fake.Candidates[2]);
+    CHECK(phys == 0x20000 && fake.Highest == 0x2ffff);
+    CHECK(fake.Allocations == 3 && fake.Frees == 2);
+    CHECK(!fake.Candidates[0].Live && !fake.Candidates[1].Live && fake.Candidates[2].Live);
+    contiguousFakeFree(&fake, &fake.Candidates[2]);
+
+    fake.Allocations = fake.Frees = 0;
+    fake.Available = WH_CONTIGUOUS_TRIES;
+    for (i = 0; i < fake.Available; ++i) fake.Candidates[i].Physical = i * 0x2000;
+    remaining = WhContiguousTries(0x2000);
+    CHECK(!WhContiguousSearch(&ops, 0x2000, 0x30000, 0x3ffff, 0, &phys, &remaining));
+    CHECK(fake.Allocations == WH_CONTIGUOUS_TRIES && fake.Frees == WH_CONTIGUOUS_TRIES);
+    for (i = 0; i < fake.Available; ++i) CHECK(!fake.Candidates[i].Live);
+
+    fake.Allocations = fake.Frees = 0;
+    remaining = WhContiguousTries(0x500001);
+    CHECK(!WhContiguousSearch(&ops, 0x500001, 0x100000, 0xffffff, 0, &phys, &remaining));
+    CHECK(fake.Allocations == 3 && fake.Frees == 3);
+    for (i = 0; i < fake.Available; ++i) CHECK(!fake.Candidates[i].Live);
+
+    fake.Allocations = fake.Frees = 0;
+    fake.Available = 1;
+    fake.Candidates[0].Physical = 0xfffff000UL;
+    remaining = WhContiguousTries(0x1001);
+    CHECK(!WhContiguousSearch(&ops, 0x1001, 0, 0x1ffffffffULL, 0, &phys, &remaining));
+    CHECK(fake.Allocations == 2 && fake.Frees == 1 && !fake.Candidates[0].Live);
+
+    fake.Allocations = 0;
+    CHECK(!WhContiguousSearch(&ops, 0, 0, 0xffffffffUL, 0, &phys, &remaining));
+    CHECK(!WhContiguousSearch(&ops, 0x1000, 0x20000, 0x1ffff, 0, &phys, &remaining));
+    CHECK(!WhContiguousSearch(&ops, 0x1000, 0, 0xffffffffUL, 0x100001000ULL, &phys, &remaining));
+    CHECK(!fake.Allocations);
+
+    /* Keep the first two candidates as failed retags, then spend the rest of
+     * the same budget on placement misses. The fitting fifth block is unused. */
+    fake.Frees = 0;
+    fake.Available = 5;
+    fake.Candidates[0].Physical = 0x400000;
+    fake.Candidates[1].Physical = 0x800000;
+    fake.Candidates[2].Physical = 0;
+    fake.Candidates[3].Physical = 0;
+    fake.Candidates[4].Physical = 0xc00000;
+    remaining = WhContiguousTries(0x400000);
+    CHECK(WhContiguousSearch(&ops, 0x400000, 0x400000, 0xffffffffUL, 0, &phys, &remaining) == &fake.Candidates[0]);
+    CHECK(WhContiguousSearch(&ops, 0x400000, 0x400000, 0xffffffffUL, 0, &phys, &remaining) == &fake.Candidates[1]);
+    CHECK(!WhContiguousSearch(&ops, 0x400000, 0x400000, 0xffffffffUL, 0, &phys, &remaining));
+    CHECK(remaining == 0 && fake.Allocations == 4 && fake.Frees == 2);
+    CHECK(fake.Candidates[0].Live && fake.Candidates[1].Live && !fake.Candidates[4].Live);
+    contiguousFakeFree(&fake, &fake.Candidates[0]);
+    contiguousFakeFree(&fake, &fake.Candidates[1]);
+    CHECK(WhContiguousTries(WH_CONTIGUOUS_BUDGET + 1) == 1);
+}
+
+static void contiguousRecords(void)
+{
+    WH_CONTIGUOUS table[WH_CONTIGUOUS_SLOTS] = {{0}};
+    char blocks[WH_CONTIGUOUS_SLOTS + 1];
+    WH_CONTIGUOUS *slot;
+    unsigned i;
+    slot = WhContiguousInsert(table, &blocks[0], 4096, WH_NONCACHED, 0x123000);
+    CHECK(slot == &table[0]);
+    CHECK(WhContiguousLookup(table, &blocks[0]) == slot);
+    CHECK(slot && slot->Physical == 0x123000 && slot->Bytes == 4096 && slot->Cache == WH_NONCACHED);
+    CHECK(!WhContiguousInsert(table, &blocks[0], 4096, WH_CACHED, 0x123000));
+    CHECK(!WhContiguousMatch(table, &blocks[0], 4096, WH_NONCACHED_UNORDERED));
+    CHECK(!WhContiguousMatch(table, &blocks[0], 4095, WH_NONCACHED));
+    CHECK(!WhContiguousMatch(table, &blocks[1], 4096, WH_NONCACHED));
+    CHECK(!WhContiguousLookup(table, NULL));
+    for (i = 1; i < WH_CONTIGUOUS_SLOTS; ++i)
+        CHECK(WhContiguousInsert(table, &blocks[i], 4096, WH_CACHED, i * 4096));
+    CHECK(!WhContiguousInsert(table, &blocks[i], 4096, WH_CACHED, i * 4096));
+
+    slot = WhContiguousMatch(table, &blocks[0], 4096, WH_NONCACHED);
+    CHECK(slot == &table[0]);
+    if (slot) WhContiguousRemove(slot);
+    CHECK(!WhContiguousMatch(table, &blocks[0], 4096, WH_NONCACHED));
+    CHECK(WhContiguousInsert(table, &blocks[i], 8192, WH_CACHED, i * 4096) == &table[0]);
+    CHECK(WhContiguousMatch(table, &blocks[i], 8192, WH_CACHED) == &table[0]);
+}
+
+static void contiguousCachePolicy(void)
+{
+    unsigned mp, pae;
+    const unsigned long cached = 0x00abf367UL;
+    unsigned long uncached = 0, restored = 0, old = 0;
+    for (mp = 0; mp < 2; ++mp) {
+        for (pae = 0; pae < 2; ++pae) {
+            int policy = mp || pae ? WH_CACHE_REFUSE : WH_CACHE_RETAG;
+            CHECK(WhContiguousCache(WH_CACHED, !mp, pae) == WH_CACHE_NATIVE);
+            CHECK(WhContiguousCache(WH_HARDWARE_COHERENT, !mp, pae) == WH_CACHE_NATIVE);
+            CHECK(WhContiguousCache(WH_NONCACHED, !mp, pae) == policy);
+            CHECK(WhContiguousCache(WH_NONCACHED_UNORDERED, !mp, pae) == policy);
+            CHECK(WhContiguousCache(WH_WRITE_COMBINED, !mp, pae) == WH_CACHE_REFUSE);
+            CHECK(WhContiguousCache(WH_USWC, !mp, pae) == WH_CACHE_REFUSE);
+        }
+    }
+    CHECK(WhContiguousCache(6, 1, 0) == WH_CACHE_REFUSE);
+    CHECK(WhContiguousRetagPages(1) == 1);
+    CHECK(WhContiguousRetagPages(63) == 63);
+    CHECK(WhContiguousRetagPages(64) == 64);
+    CHECK(WhContiguousRetagPages(65) == 64);
+    CHECK(WhContiguousRetagPages(0x80000) == 64);
+    CHECK(WhContiguousPte(0x77, cached, WH_X86_CACHE, &uncached, &old));
+    CHECK(old == 0 && (uncached ^ cached) == WH_X86_CACHE);
+    CHECK(WhContiguousPte(0x77, uncached, old, &restored, &old));
+    CHECK(restored == cached && old == WH_X86_CACHE);
+    CHECK(!WhContiguousPte(0x77, cached & ~1UL, WH_X86_CACHE, &restored, &old));
+    CHECK(!WhContiguousPte(0x76, cached, WH_X86_CACHE, &restored, &old));
+    CHECK(!WhContiguousPte(0xf7, cached, WH_X86_CACHE, &restored, &old));
+    CHECK(restored == cached && old == WH_X86_CACHE);
+    CHECK(WhContiguousPte(0x77, cached | WH_X86_PS, WH_X86_CACHE, &uncached, &old));
+    CHECK(uncached == (cached | WH_X86_PS | WH_X86_CACHE));
+    CHECK(WhContiguousLargeAlias(0x80400083, 0x803ff000, 0x80400000));
+    CHECK(WhContiguousLargeAlias(0x80400083, 0x807ff000, 0x80800000));
+    CHECK(!WhContiguousLargeAlias(0x80400083, 0x80800000, 0x80801000));
+}
+
 int main(void)
 {
     unsigned long v = 77;
@@ -1125,7 +1306,10 @@ int main(void)
     CHECK(!WhContiguousFits(0x10000, 0x1000, 0, 0x3000));
     CHECK(!WhContiguousFits(0x10000, 0, 0, 0));
     CHECK(!WhContiguousFits(0xfffffffffffff000ULL, 0x2000, 0, 0));
+    contiguousSearch();
+    contiguousRecords();
+    contiguousCachePolicy();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
-    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, a device's class, the images given the compiler's handlers, the contiguous block's lowest address and boundary, the ranges and pages for an MDL, an advanced MDL's span and record, the tree line's class and capability fields, the boot provider's name and the wait for the tree, the kernel and the HAL found with no record of the host's own, a system module's bytes read where they are not valid.\n", checks);
+    printf("PASS: %d checks of the driver host's pure pieces: interface links, the host's own threads ended before it goes, the module hook, usbd.sys from a file before the table, the image that gets the host's MmProbeAndLockPages, a device's class, the images given the compiler's handlers, contiguous placement, ownership and cache policy, the ranges and pages for an MDL, an advanced MDL's span and record, the tree line's class and capability fields, the boot provider's name and the wait for the tree, the kernel and the HAL found with no record of the host's own, a system module's bytes read where they are not valid.\n", checks);
     return 0;
 }

@@ -6,7 +6,7 @@ Status: **agreed** under the maintainers' decision on proposed design records (r
 an independent review having checked the helper protocol, lookup and
 collision handling against the implementation.
 Question 538 records the implemented collision policy; questions 539 and
-540 remain open.
+540 are answered by the maintainers (option (a) each).
 
 ## 1. What changes
 
@@ -130,6 +130,8 @@ the guest readings on NT 3.51 and NT 4.0 and the checks still owed.
 ## 8. Questions
 
 Question 538 in fragments/wwrel/docs/roadmap.md records that name
-collisions now skip the helper and keep the host loading. Open questions
-539 and 540 cover lookup IRQL and host lifetime. Their recommended
-options are not maintainer decisions.
+collisions now skip the helper and keep the host loading. Questions
+539 and 540 cover lookup IRQL and host lifetime. The maintainers chose option (a) for both:
+the helper query is nonpaged and works up to DISPATCH_LEVEL, the returned Unicode lookup works at
+PASSIVE_LEVEL only and returns NULL above it (539); the helper device is kept for the host's lifetime
+with no unload callback and is deleted only on startup rollback (540).

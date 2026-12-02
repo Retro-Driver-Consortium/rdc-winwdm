@@ -15,7 +15,7 @@ GROUP is one of:
               arithmetic from host/hmath.asm and host/hmathc.c, STREAM.SYS's
               locking routine from host/hstrlock.asm and host/hstrlockc.c
     tests     the test drivers of src/mk/nt.mk, ref.mk, w120.mk and v95.mk
-              (WKS064.SYS to WKLIBV.SYS, WKGATE.SYS and WKEDUPNP.SYS), STREAM.SYS's
+              (WKS064.SYS to WKLIBV.SYS, WKGATE.SYS, WKEDUPNP.SYS, WKQRV.SYS and WKQCP.SYS), STREAM.SYS's
               test minidriver in its two builds (WKSTRM.SYS, WKSTRMU.SYS) and
               its kernel client (WKSTRMC.SYS), and the import
               libraries they link, against the 2000 DDK's libraries,
@@ -533,6 +533,9 @@ class Build:
         o['WKUSBT'] = [d('wkusbt', 'qa/usb_test_drv.c')]
         o['WKSCSIT'] = [d('wkscsit', 'qa/usb_scsi_drv.c')]
         o['WKBUS'] = [d('wkbus', 'qa/bus_test.c')]
+        o['WKQRV'] = [d('wkqrv', 'qa/qrvprobe.c')]
+        o['WKQRS'] = [d('wkqrs', 'qa/qrvprobe.c', '-DWK_QRV_SAFE')]
+        o['WKQCP'] = [d('wkqcp', 'qa/qcprobe.c')]
         o['WKLVLIB'] = [d('wklvlib', 'qa/level_drv.c', '-DWK_LEVEL_LIB')]
         for x in ('A', 'B'):
             o['WKLVL' + x] = [d('wklvl' + x.lower(), 'qa/level_drv.c', '-DWK_LEVEL_NAME="%s"' % x)]
@@ -582,6 +585,8 @@ class Build:
         helpers.append(self.asm('tests/hmath', 'host/hmath.asm'))
         # The import libraries of src/mk's dlltool rules and the libraries' links.
         wklvlib = self.import_lib('wklvlib', 'WKLVLIB.SYS', ['WkLevelAsk@0'])
+        wkqrvcm = self.import_lib('wkqrv-cm', 'ntoskrnl.exe', ['CmRegisterCallback@12', 'CmUnRegisterCallback@8'],
+                                  undecorate=True)
         wklibt = self.import_lib('wklibt', 'WKLIBT.SYS', ['WkltValue', 'WkltPoke'])
         wklibx = self.lib_def('wklibx', os.path.join(self.src, 'qa', 'vmm_lib_absent.def'))
         w110 = [self.lib_def('wdm110-' + m, os.path.join(self.src, 'qa', 'wdm110_%s.def' % m)) for m in ('ntoskrnl', 'hal')]
@@ -605,6 +610,9 @@ class Build:
             ('WKUSBT', [], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKSCSIT', [], lib('ntoskrnl.lib')),
             ('WKBUS', [], lib('ntoskrnl.lib')),
+            ('WKQRV', [wkqrvcm], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKQRS', [wkqrvcm], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKQCP', [], lib('ntoskrnl.lib')),
             ('WKLVLA', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKLVLB', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKHID', [ks_memory], lib('hidparse.lib', 'ntoskrnl.lib', 'hal.lib')),
