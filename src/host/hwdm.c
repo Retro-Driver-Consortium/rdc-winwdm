@@ -502,6 +502,8 @@ static BOOLEAN contiguousCpu(int *pae)
     }
 #endif
     *pae = (cr4value & 0x20UL) != 0;
+    if ((cr0value & 0x60000000UL) || (pat & 0xff0000ffUL) != 6)
+        WhLog("host: noncached refused: cr0 %08x pat %08x features %08x\n", cr0value, pat, features);
     return !(cr0value & 0x60000000UL) && (pat & 0xff0000ffUL) == 6;
 }
 
@@ -537,11 +539,15 @@ static volatile ULONG *contiguousDirectory(void)
 #endif
     /* Verify the recursive slot against CR3 before trusting the layout. */
     root &= WH_X86_FRAME;
-    if (!MmIsAddressValid((PVOID)directory)) return NULL;
+    if (!MmIsAddressValid((PVOID)directory)) { WhLog("host: noncached refused: self-map invalid\n"); return NULL; }
     physical = MmGetPhysicalAddress((PVOID)directory);
     if (physical.HighPart || physical.LowPart != root ||
         (directory[0x300] & (WH_X86_FRAME | WH_X86_PRESENT | WH_X86_WRITE | WH_X86_PS)) !=
-        (root | WH_X86_PRESENT | WH_X86_WRITE)) return NULL;
+        (root | WH_X86_PRESENT | WH_X86_WRITE)) {
+        WhLog("host: noncached refused: self-map cr3 %08x phys %08x pde300 %08x\n", root,
+              physical.LowPart, (ULONG)directory[0x300]);
+        return NULL;
+    }
     return directory;
 }
 
@@ -562,7 +568,10 @@ static BOOLEAN contiguousUnaliased(volatile ULONG *directory, ULONG base, ULONG 
         volatile ULONG *table;
         if (!(pde & WH_X86_PRESENT)) continue;
         if (pde & WH_X86_PS) {
-            if (WhContiguousLargeAlias(pde, first, last)) return FALSE;
+            if (WhContiguousLargeAlias(pde, first, last)) {
+                WhLog("host: noncached refused: large page alias pde[%u] %08x\n", dir, pde);
+                return FALSE;
+            }
             continue;
         }
         table = contiguousTable(dir);
@@ -570,7 +579,10 @@ static BOOLEAN contiguousUnaliased(volatile ULONG *directory, ULONG base, ULONG 
             ULONG pte = table[index], frame = pte & WH_X86_FRAME;
             ULONG address = (dir << 22) | (index << 12);
             if ((pte & WH_X86_PRESENT) && frame >= first && frame <= last &&
-                (address < base || address - base != frame - first)) return FALSE;
+                (address < base || address - base != frame - first)) {
+                WhLog("host: noncached refused: alias va %08x pte %08x of frame %08x\n", address, pte, frame);
+                return FALSE;
+            }
         }
     }
     return TRUE;
@@ -589,18 +601,27 @@ static BOOLEAN contiguousRetag(const WH_CONTIGUOUS *block, BOOLEAN uncached)
     ULONG cacheBits = uncached ? WH_X86_CACHE : 0;
     volatile ULONG *directory = contiguousDirectory();
     if (!directory || ((base | first) & 0xfffUL) || base < 0x80000000UL ||
-        base + last < base) return FALSE;
+        base + last < base) {
+        WhLog("host: noncached refused: dir %p base %08x phys %08x\n", directory, base, first);
+        return FALSE;
+    }
     if (uncached && !contiguousUnaliased(directory, base, first, first + last)) return FALSE;
 
     for (;;) {
         address = base + offset;
         pde = directory[address >> 22];
         if ((pde & (WH_X86_PRESENT | WH_X86_WRITE | WH_X86_PS)) !=
-            (WH_X86_PRESENT | WH_X86_WRITE)) return FALSE;
+            (WH_X86_PRESENT | WH_X86_WRITE)) {
+            WhLog("host: retag refused: va %08x pde %08x\n", address, pde);
+            return FALSE;
+        }
         pte = contiguousTable(address >> 22)[(address >> 12) & 0x3ffUL];
         if (!WhContiguousPte(pde, pte, cacheBits, &updated, &oldBits) ||
             (pte & WH_X86_PS) || (pte & WH_X86_FRAME) != first + offset ||
-            oldBits != (uncached ? 0 : WH_X86_CACHE)) return FALSE;
+            oldBits != (uncached ? 0 : WH_X86_CACHE)) {
+            WhLog("host: retag refused: va %08x pde %08x pte %08x expect frame %08x\n", address, pde, pte, first + offset);
+            return FALSE;
+        }
         if (offset == last) break;
         offset += PAGE_SIZE;
     }
@@ -631,18 +652,24 @@ static PVOID NTAPI mmAllocateContiguousMemorySpecifyCache(SIZE_T bytes, PHYSICAL
     WH_CONTIGUOUS *slot;
     if (policy == WH_CACHE_REFUSE || !bytes || lowest.QuadPart < 0 ||
         highest.QuadPart < 0 || boundary.QuadPart < 0) return NULL;
+    /* A retagged block must own whole pages: the system hands a sub-page
+     * request a pool block that shares its page with other data. */
+    if (policy == WH_CACHE_RETAG) bytes = (bytes + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1);
     if (policy == WH_CACHE_RETAG) {
         PCCHAR count = WhSystemRoutine("KeNumberProcessors");
         int pae = 0;
         /* A missing count cannot establish UP. MP would need a global cache
          * and TLB shootdown. PAE needs a different walk and PTE update. */
         if (!count || *count != 1 || !contiguousCpu(&pae) ||
-            WhContiguousCache(cache, 1, pae) != WH_CACHE_RETAG) return NULL;
+            WhContiguousCache(cache, 1, pae) != WH_CACHE_RETAG) {
+            WhLog("host: noncached refused: cpus %p/%d cpu-ok-or-pae %d\n", count, count ? (int)*count : -1, pae);
+            return NULL;
+        }
     }
 
     base = WhContiguousSearch(&ops, (ULONG)bytes, (WK_U64)lowest.QuadPart,
         (WK_U64)highest.QuadPart, (WK_U64)boundary.QuadPart, &physical);
-    if (!base) return NULL;
+    if (!base) { WhLog("host: contiguous search found no block (cache %d)\n", (int)cache); return NULL; }
     KeAcquireSpinLock(&contiguousLock, &old);
     slot = WhContiguousInsert(contiguous, base, (ULONG)bytes, cache, physical);
     if (slot && policy == WH_CACHE_RETAG && !contiguousRetag(slot, TRUE)) {
@@ -651,6 +678,7 @@ static PVOID NTAPI mmAllocateContiguousMemorySpecifyCache(SIZE_T bytes, PHYSICAL
     }
     KeReleaseSpinLock(&contiguousLock, old);
     if (slot) return base;
+    WhLog("host: contiguous block %p refused (table full or retag failed)\n", base);
     MmFreeContiguousMemory(base);
     return NULL;
 }
@@ -660,6 +688,7 @@ static VOID NTAPI mmFreeContiguousMemorySpecifyCache(PVOID base, SIZE_T bytes, M
     WH_CONTIGUOUS *slot;
     KIRQL old;
     BOOLEAN freeBlock = FALSE, restoreFailed = FALSE;
+    if (WhContiguousCache(cache, 1, 0) == WH_CACHE_RETAG) bytes = (bytes + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1);
     KeAcquireSpinLock(&contiguousLock, &old);
     slot = WhContiguousMatch(contiguous, base, (ULONG)bytes, cache);
     if (slot) {
