@@ -7,7 +7,13 @@
 extern NTSTATUS (NTAPI *_imp__ZwOpenFile)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES,
     PIO_STATUS_BLOCK, ULONG, ULONG);
 
-NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
+/* File calls on Windows 95 are accepted only in a WINWDM thread (not in DriverEntry), as in
+ * the file reads of the earlier probes, so the checks run in a system thread and
+ * DriverEntry waits for it. */
+static KEVENT done;
+static ULONG failures;
+
+static VOID NTAPI check(PVOID context)
 {
     HANDLE file;
     IO_STATUS_BLOCK io;
@@ -15,10 +21,8 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
     UNICODE_STRING name;
     LARGE_INTEGER offset;
     UCHAR bytes[8];
-    ULONG failures = 0;
     NTSTATUS status;
-    (void)driver;
-    (void)registry;
+    (void)context;
     RtlInitUnicodeString(&name, L"\\DosDevices\\C:\\XP11FILE.TXT");
     InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
     status = _imp__ZwOpenFile(&file, GENERIC_READ | SYNCHRONIZE, &attributes, &io,
@@ -35,6 +39,23 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
     status = _imp__ZwOpenFile(&file, GENERIC_READ, &attributes, &io, FILE_SHARE_READ, 0);
     if (status != STATUS_OBJECT_NAME_NOT_FOUND) ++failures;
     if (NT_SUCCESS(status)) ZwClose(file);
+    KeSetEvent(&done, 0, FALSE);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
+{
+    HANDLE thread;
+    LARGE_INTEGER timeout;
+    (void)driver;
+    (void)registry;
+    KeInitializeEvent(&done, NotificationEvent, FALSE);
+    if (!NT_SUCCESS(PsCreateSystemThread(&thread, 0, NULL, NULL, NULL, check, NULL))) ++failures;
+    else {
+        timeout.QuadPart = -300000000;        /* 30 s */
+        if (KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, &timeout) != STATUS_SUCCESS) ++failures;
+        ZwClose(thread);
+    }
     DbgPrint("WWXPFIL: failures=%lu\r\n", failures);
     return failures ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
 }
