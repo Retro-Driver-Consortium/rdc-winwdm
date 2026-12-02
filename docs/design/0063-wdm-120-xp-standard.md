@@ -752,15 +752,21 @@ The existing option remains required for an approximate 1.20 answer.
 
 3. **Gate the remaining partial bindings** (0 new XP pairs). Calculate
    the move from the manifests as they stand when this step lands.
-   From section 7's 60 baseline partial rows, step 1 makes 16 NT rows
-   exact and step 2 targets two Windows 95 PCI bindings and ten
-   SpecifyCache rows. Record 0064 makes two more Windows 95 rows exact.
-   That leaves 30 XP rows across Windows 95 and NT if the step 2
-   targets pass and no further rows are promoted. Recount for any
-   further exact forms or unresolved rows. Also apply
-   the gate to the 466-name surface on each affected profile,
-   preserving exact and native providers and existing option-only
-   entries. Apply the same rule to a newly supplied partial contract.
+   Section 7's 60 baseline partial rows count the two Windows 95
+   editions once. The step 1 checkpoint still classifies all 16 NT
+   queued-lock rows as partial. Of the 12 rows targeted by step 2,
+   the two protected PCI names keep their default bindings and all ten
+   SpecifyCache rows remain partial. Record 0064 moves two Windows 95
+   report rows from partial to exact and supersedes their hold. This
+   leaves 56 baseline partial rows still default-bound, or 67 when
+   counting each Windows 95 edition separately. An additional seven
+   XP rows are already option-only (step 1 adds six and step 5 adds
+   one, counting Windows 95 once). See the step 3 preflight in section
+   8.2 for per-profile counts and projected exposure.
+
+   Also apply the gate to the 466-name surface on each affected
+   profile, preserving exact and native providers and existing
+   option-only entries. Apply the same rule to a newly supplied partial contract.
    Neither of the two protected PCI imports moves behind the option.
    Review the baseline-to-step and previous-to-step comparisons.
    Resolve every remaining default-load regression before landing.
@@ -997,7 +1003,8 @@ The order in each status vector is Windows 95 (WINWDM.386),
 NT 3.1 / 3.50 / 3.51 / 4.0, 98 FE / SE / Me, and 2000
 RTM / SP1 / SP3 / SP4. Each letter is the task 1.7 observation:
 S is system, E is exact in the audit, P is partial and M is missing.
-Step 3 acts on rows still partial after steps 1 and 2 and record 0064.
+Step 3 acts on rows still partial after the step 1, 2, 4 and 5
+checkpoints, including record 0064.
 A safe partial row binds only with the option and a held row binds
 in neither mode.
 E reflects the audit's source classification. The contract review in
@@ -1299,6 +1306,13 @@ or adoption stub keep their own bindings. A remaining SpecifyCache limitation ad
 projected loss on each 95 edition, NT 3.1 and NT 3.50, and nine each
 on NT 3.51 and 4.0 in the step 3 exposure scenario.
 
+The [step 3 preflight](../testing/wdm-120-xp-step3.md) uses the landed
+manifests in place of those targets. It compares the original and
+previous default sets with a projected gate across the 148 and 466
+surfaces together. Its image comparison lists each unresolved
+regression by profile and module/name. Keep the earlier table as
+the projection under its stated assumptions.
+
 ### 8.3 XP SP3 images
 
 | XP SP3 image | Windows 95 | NT 3.1 | NT 3.50 | NT 3.51 | NT 4.0 |
@@ -1506,3 +1520,8 @@ These rows identify proof dependencies. The import data alone
 cannot establish that a replacement is impossible.
 Record an unresolved case's driver, backend, exact name and reason
 before a gating step removes an existing binding.
+
+The [step 3 preflight](../testing/wdm-120-xp-step3.md) extends this
+list with the importer, profile and name for each projected loss
+among the two audited surfaces. Its contract review identifies
+the remaining exactness and opt-in questions.
