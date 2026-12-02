@@ -69,3 +69,21 @@ Changes: `WKN51.VXD` gains the reading; `src/qa` gains the decoder's host test. 
 How the descriptor block and the loader's bounds describe the image of a static VxD on these three systems is not read: it is the first guest reading of section 5, and a refused probe amends this record. Windows 98 first edition's `NDIS.VXD` is read only for its table; whether the layer is served there is record 0044, section 3.3.2.
 
 The probe is built into `WKN51.VXD`, and its guest result decides between the loaded-image scan, the service hook and the file reading.
+
+### Boot probe gate diagnostic
+
+The first Second Edition and Me emulator boots produced no probe output,
+so the gate read and control dispatch could not be distinguished. The
+probe reports the registry results at both Sys_Critical_Init and
+Device_Init. A failed early registry call allows the hook to chain while
+keeping the first eight observations in locked storage, including copies
+of the module names and decoded table results. The observer emits no
+output or allocations in this mode. At Device_Init, a DWORD 1 permits
+replay before the scan. Otherwise the observations are discarded.
+A readable early setting still selects the live hook only for DWORD 1.
+The supplement's registration remains independent of the probe.
+
+The host fake exercises open, query and close failures, retries at
+Device_Init, checks the recording bound, and checks the enabled replay
+and disabled discard paths. The next guest reading checks the two gate
+lines and any recovered hook observations.

@@ -1051,10 +1051,21 @@ Setup writes 0 on a new registration. A missing value or any value
 other than the DWORD 1 leaves the probe off. The supplement's
 registration still uses the same detectors and tables.
 
-At `Sys_Critical_Init` the probe attempts to hook
-`_PELDR_AddExportTable`. The hook logs calls and chains with the
-original stack, registers and flags. The service takes nine stack
-arguments and the caller cleans them up (`VXDLDR.H`). The hook
+The probe emits one gate line at each of `Sys_Critical_Init` (0) and
+`Device_Init` (1). The read field lists open, query and close
+statuses in that order. A call skipped after an unsuccessful open
+is shown as `skip`. A successful DWORD query displays its value even
+if close fails. Other queries display `none`. With a zero or absent
+setting throughout boot, these are the only probe lines.
+
+A readable DWORD 1 at `Sys_Critical_Init` installs a live hook
+on `_PELDR_AddExportTable`. A failed registry call at that phase
+instead installs the hook in recording mode. It holds the first eight
+observations in locked static storage without output or allocation.
+The `Device_Init` read enables replay before the scan only for
+DWORD 1. Otherwise it silently discards the records. The hook always
+chains with the original stack, registers and flags. The service
+takes nine stack arguments and the caller cleans them up (`VXDLDR.H`). The hook
 passes its entry after the `BeginProc HOOK_PROC` header to VMM.
 VMM fills the previous-handler slot referenced by the header.
 It takes the phase from
@@ -1068,7 +1079,7 @@ NDIS.VXD's earlier `Sys_Critical_Init` is outside it. The previous
 guest reading found the table already available at WKN51's
 `Device_Init`. The phase of the registration is still owed.
 
-At the same `Device_Init` the probe walks up to 256 DDBs, from device
+When enabled at `Device_Init` the probe walks up to 256 DDBs, from device
 0028h, and logs a run of present pages around each NDIS anchor (up
 to 8 MiB on either side). It checks the present bit in
 `_CopyPageTable` results, then takes a checked snapshot of each
@@ -1105,6 +1116,7 @@ include `bounds`, `pointer`, `unreadable`, `table`, `ordinal`,
 `duplicate`, and `capacity`.
 
 ```text
+WKN51-PROBE gate msg=<0|1> read=<open>/<query|skip>/<close|skip> value=<dword|none>
 WKN51-PROBE hook install=<ok|failed>
 WKN51-PROBE hook phase=<phase> state=<state> frame=<ptr> status=unreadable
 WKN51-PROBE hook phase=<phase> state=<state> caller=<return> status=<status> module="<name>" handle=<ptr> functions=<n> names=<n> base=<n>
@@ -1139,11 +1151,12 @@ names, 4096 function slots, and 128 bytes per string including its
 terminator. The seen markers say whether the probe identified the
 module name.
 
-The fake VMM tests passed 13388 checks with either form of the
-Windows directory, including a disabled probe, a DDB chain and
-its limits, two different page runs, a non-present PTE, a
-disappearing page, a hit across a page boundary, an unreadable
-hook frame, a failed hook, pass-through after failed removal,
-and matching and differing hashes. All 35 altered probe copies
-were caught. The guest readings of record 0070, section 5, are
-still owed.
+The fake VMM tests passed 14834 checks with either form of the
+Windows directory. They cover early open, query and close failures,
+the Device_Init retry, silent discard, the eight-call cap, and replay
+after the caller's frame and module string have changed. The tests also
+cover the DDB chain and its limits, page runs, unreadable pages and
+frames, a failed hook, pass-through after failed removal, and matching
+and differing hashes. All 54 altered probe copies and five altered
+control dispatch and hook copies were caught. The guest readings of
+record 0070, section 5, are still owed.

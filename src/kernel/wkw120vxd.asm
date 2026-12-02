@@ -51,6 +51,12 @@ control:
     jne .kernel32
     pushad
     cld
+%ifdef WK_N51_VXD
+    ; Read the gate and stop the observer before registering our own table.
+    push eax
+    call _WkN51ProbeControl
+    add esp, 4
+%endif
     call _WkW120VxdDeviceInit
     popad
     jmp .done

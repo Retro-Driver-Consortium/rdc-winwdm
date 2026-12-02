@@ -39,7 +39,7 @@ enum {
     DDB_CONTROL = 24, DDB_SERVICES = 48, DDB_BYTES = 52,
     PAGE_SHIFT = 12, PAGE_BYTES = 1 << PAGE_SHIFT,
     PAGE_LIMIT = (8 * 1024 * 1024) / PAGE_BYTES,
-    HIT_LIMIT = 64, DDB_LIMIT = 256
+    HIT_LIMIT = 64, DDB_LIMIT = 256, RECORD_LIMIT = 8
 };
 
 static const unsigned char signature[] = { 0xcd, 0x20, 0x0c, 0, 0x27, 0 };
@@ -62,17 +62,38 @@ typedef struct {
     unsigned char *Bytes;
 } SNAPSHOT;
 
-static int enabled, observing;
+typedef struct {
+    unsigned State, Frame, Caller;
+    int Readable;
+    WKN_EXP_STATUS Status;
+    WKN_EXP_CALL_REPORT Report;
+    char Module[128]; /* The inspection bounds module strings to 128 bytes. */
+} HOOK_CALL;
+
+typedef enum { GATE_OFF, GATE_ON, GATE_UNREADABLE } PROBE_GATE;
+
+static int enabled, observing, recording;
+/* The VxD links its data resident, including uninitialised static storage. */
+static HOOK_CALL recorded[RECORD_LIMIT];
+static unsigned recordedCount;
 static READING scanReading, hookReading;
 static WKN_EXP_ENTRY entries[512];
+
+static void hexDword(char *out, unsigned value)
+{
+    static const char hex[] = "0123456789abcdef";
+    unsigned shift;
+
+    for (shift = 32; shift;) *out++ = hex[(value >> (shift -= 4)) & 15];
+    *out = 0;
+}
 
 static void probeLog(const char *format, ...)
 {
     static const char prefix[] = "WKN51-PROBE ";
-    static const char hex[] = "0123456789abcdef";
     char line[384], *out = line;
     const char *s;
-    unsigned value, shift;
+    char number[9];
     va_list args;
 
     for (s = prefix; *s; ++s) *out++ = *s;
@@ -84,9 +105,8 @@ static void probeLog(const char *format, ...)
         }
         ++format;
         if (*format++ == 'x') {
-            value = va_arg(args, unsigned);
-            for (shift = 32; shift && out < line + sizeof(line) - 3;)
-                *out++ = hex[(value >> (shift -= 4)) & 15];
+            hexDword(number, va_arg(args, unsigned));
+            for (s = number; *s && out < line + sizeof(line) - 3;) *out++ = *s++;
         } else {
             s = va_arg(args, const char *);
             while (*s && out < line + sizeof(line) - 3) {
@@ -272,40 +292,70 @@ static void scanNdis(void)
         scanRun("control", &controlRun);
 }
 
-/* The assembly thunk preserves the caller's original frame and tail-chains
- * even when the observer is off or refuses a table. */
-void WK_CDECL WkN51ProbeObserve(unsigned frame)
+static void logHook(const HOOK_CALL *call)
 {
-    WKN_EXP_CALL_REPORT report;
+    const unsigned *args = call->Report.Args;
+    unsigned state = call->State, caller;
     WKN_EXP_STATUS status;
-    const unsigned char *stack;
-    unsigned state, flags, caller, i, args[WKN_EXP_ARGUMENTS];
     const char *phase;
-    if (!observing) return;
-    flags = WkN51ProbeMask();
-    state = WkN51ProbeInitState();
+
     /* VMM.H SYSSTATE_* thresholds delimit the three boot broadcasts. */
     if (state < 0x10000000u) phase = "Sys_Critical_Init";
     else if (state < 0x20000000u) phase = "Device_Init";
     else if (state < 0x40000000u) phase = "Init_Complete";
     else phase = "after-Init_Complete";
-    stack = liveRead(0, frame, 4 + sizeof(args));
-    if (!stack) {
+    if (!call->Readable) {
         hookReading.Incomplete = 1;
-        probeLog("hook phase=%s state=%x frame=%x status=unreadable", phase, state, frame);
-        WkN51ProbeRestore(flags);
+        probeLog("hook phase=%s state=%x frame=%x status=unreadable", phase, state, call->Frame);
         return;
     }
-    caller = dword(stack);
-    for (i = 0; i < WKN_EXP_ARGUMENTS; ++i) args[i] = dword(stack + 4 + 4 * i);
-    status = WkNdisInspectArgs(args, liveRead, 0, entries, sizeof(entries) / sizeof(entries[0]), &report);
+    caller = call->Caller;
+    status = call->Status;
     probeLog("hook phase=%s state=%x caller=%x status=%s module=\"%s\" handle=%x functions=%x names=%x base=%x",
-        phase, state, caller, statusName(status), report.Module ? report.Module : "?",
+        phase, state, caller, statusName(status), call->Module,
         args[WKN_EXP_HANDLE], args[WKN_EXP_FUNCTIONS], args[WKN_EXP_NAMES], args[WKN_EXP_BASE]);
     probeLog("hook caller=%x module-address=%x name-array=%x ordinal-array=%x address-array=%x list=%x",
         caller, args[WKN_EXP_MODULE], args[WKN_EXP_NAME_ARRAY], args[WKN_EXP_ORDINAL_ARRAY],
         args[WKN_EXP_ADDRESS_ARRAY], args[WKN_EXP_LIST]);
-    recordTable("hook", caller, status, &report, &hookReading);
+    recordTable("hook", caller, status, &call->Report, &hookReading);
+}
+
+/* The assembly thunk preserves the caller's original frame and tail-chains
+ * even when the observer is off or refuses a table. */
+void WK_CDECL WkN51ProbeObserve(unsigned frame)
+{
+    HOOK_CALL live, *call = &live;
+    const unsigned char *stack;
+    const char *module;
+    unsigned flags, i, args[WKN_EXP_ARGUMENTS];
+
+    if (!observing) return;
+    flags = WkN51ProbeMask();
+    if (recording) {
+        if (recordedCount == RECORD_LIMIT) {
+            hookReading.Incomplete = 1;
+            WkN51ProbeRestore(flags);
+            return;
+        }
+        call = &recorded[recordedCount++];
+    }
+    call->State = WkN51ProbeInitState();
+    call->Frame = frame;
+    stack = liveRead(0, frame, 4 + sizeof(args));
+    call->Readable = stack != 0;
+    if (stack) {
+        call->Caller = dword(stack);
+        for (i = 0; i < WKN_EXP_ARGUMENTS; ++i) args[i] = dword(stack + 4 + 4 * i);
+        call->Status = WkNdisInspectArgs(args, liveRead, 0, entries,
+            sizeof(entries) / sizeof(entries[0]), &call->Report);
+        /* The caller's name storage can change as soon as the hook returns. */
+        module = call->Report.Module ? call->Report.Module : "?";
+        for (i = 0; i < sizeof(call->Module) - 1 && module[i]; ++i)
+            call->Module[i] = module[i];
+        call->Module[i] = 0;
+        call->Report.Module = 0;
+    }
+    if (!recording) logHook(call);
     WkN51ProbeRestore(flags);
 }
 
@@ -327,33 +377,59 @@ static const char *hashAgreement(void)
     return "agree";
 }
 
-static int probeEnabled(void)
+static PROBE_GATE probeGate(unsigned message)
 {
     static const char keyName[] = "System\\CurrentControlSet\\Services\\VxD\\WKN51";
     unsigned long key = 0, type = 0, size = 4;
     unsigned value = 0;
-    long rc;
-    if (WkW120RegOpenKey(0x80000002UL, keyName, &key) != 0 || !key) return 0;
-    rc = WkW120RegQueryValueEx(key, "FullLookupProbe", 0, &type, &value, &size);
-    WkW120RegCloseKey(key);
-    return rc == 0 && type == 4 && size == 4 && value == 1;
+    long openStatus, queryStatus, closeStatus;
+    char query[9] = "skip", close[9] = "skip", data[9] = "none";
+    PROBE_GATE gate = GATE_UNREADABLE;
+
+    openStatus = WkW120RegOpenKey(0x80000002UL, keyName, &key);
+    if (openStatus == 0 && key) {
+        queryStatus = WkW120RegQueryValueEx(key, "FullLookupProbe", 0, &type, &value, &size);
+        closeStatus = WkW120RegCloseKey(key);
+        hexDword(query, (unsigned)queryStatus);
+        hexDword(close, (unsigned)closeStatus);
+        if (queryStatus == 0 && type == 4 && size == 4) hexDword(data, value);
+        if (queryStatus == 0 && closeStatus == 0)
+            gate = type == 4 && size == 4 && value == 1 ? GATE_ON : GATE_OFF;
+    }
+    probeLog("gate msg=%s read=%x/%s/%s value=%s", message ? "1" : "0",
+        (unsigned)openStatus, query, close, data);
+    return gate;
 }
 
 void WK_CDECL WkN51ProbeControl(unsigned message)
 {
+    PROBE_GATE gate;
+    unsigned i;
+    int removed;
+
     if (message == 0) {              /* Sys_Critical_Init */
-        enabled = probeEnabled();
-        if (!enabled) return;
+        gate = probeGate(message);
+        enabled = gate == GATE_ON;
+        recording = gate == GATE_UNREADABLE;
+        recordedCount = 0;
         scanReading.Seen = scanReading.Count = scanReading.Incomplete = 0;
         hookReading.Seen = hookReading.Count = hookReading.Incomplete = 0;
-        observing = WkN51ProbeHook();
-        probeLog("hook install=%s", observing ? "ok" : "failed");
-    } else if (enabled && message == 1) { /* Device_Init */
+        if (enabled || recording) observing = WkN51ProbeHook();
+        if (enabled) probeLog("hook install=%s", observing ? "ok" : "failed");
+    } else if (message == 1) {       /* Device_Init */
+        gate = probeGate(message);
+        enabled = gate == GATE_ON;
+        if (recording && enabled) probeLog("hook install=%s", observing ? "ok" : "failed");
         if (observing) {
             observing = 0;
-            probeLog("hook remove=%s", WkN51ProbeUnhook() ? "ok" : "pass-through");
+            removed = WkN51ProbeUnhook();
+            if (enabled) probeLog("hook remove=%s", removed ? "ok" : "pass-through");
         }
-        scanNdis();
+        if (enabled)
+            for (i = 0; i < recordedCount; ++i) logHook(&recorded[i]);
+        recordedCount = 0;
+        recording = 0;
+        if (enabled) scanNdis();
     } else if (enabled && message == 2) { /* Init_Complete */
         probeLog("hook saw ndis.sys: %s", hookReading.Seen ? "yes" : "no");
         probeLog("summary scan=%s hook=%s hashes=%s", scanReading.Seen ? "yes" : "no",

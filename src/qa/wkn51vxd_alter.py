@@ -189,10 +189,37 @@ EXPORT_PROBE_ALTERED = (
 
 LOOKUP_PROBE_ALTERED = (
     ("ignore the probe value", "size == 4 && value == 1", "size == 4"),
-    ("ignore the probe type", "rc == 0 && type == 4 && size == 4", "rc == 0 && size == 4"),
+    ("ignore a close failure", "queryStatus == 0 && closeStatus == 0", "queryStatus == 0"),
+    ("misreport the failed open status", "(unsigned)openStatus, query, close, data", "0u, query, close, data"),
+    ("swap the query and close statuses", "(unsigned)openStatus, query, close, data",
+     "(unsigned)openStatus, close, query, data"),
+    ("omit the late gate line",
+     '    probeLog("gate msg=%s read=%x/%s/%s value=%s",',
+     '    if (!message) probeLog("gate msg=%s read=%x/%s/%s value=%s",'),
+    ("omit the early gate line",
+     '    probeLog("gate msg=%s read=%x/%s/%s value=%s",',
+     '    if (message) probeLog("gate msg=%s read=%x/%s/%s value=%s",'),
+    ("hook a readable off gate", "if (enabled || recording) observing", "if (gate != GATE_ON || enabled) observing"),
+    ("skip the hook after an early read failure", "if (enabled || recording) observing", "if (enabled) observing"),
+    ("log the recording install early", 'if (enabled) probeLog("hook install=%s"',
+     'if (enabled || recording) probeLog("hook install=%s"'),
+    ("log the recorded call early", "if (!recording) logHook(call);", "logHook(call);"),
+    ("allocate while recording", "        call = &recorded[recordedCount++];",
+     "        WkW120HeapFree(WkW120HeapAllocate(32, 1), 0);\n        call = &recorded[recordedCount++];"),
+    ("allow a ninth recording", "RECORD_LIMIT = 8", "RECORD_LIMIT = 9"),
+    ("keep only seven recordings", "RECORD_LIMIT = 8", "RECORD_LIMIT = 7"),
+    ("lose the module snapshot", "call->Module[i] = module[i];", "call->Module[i] = '?';"),
+    ("replace recorded state with the replay phase", "unsigned state = call->State, caller;",
+     "unsigned state = recording ? WkN51ProbeInitState() : call->State, caller;"),
+    ("skip replay", "i < recordedCount; ++i", "i + 1 < recordedCount; ++i"),
+    ("replay twice", "++i) logHook(&recorded[i]);", "++i) { logHook(&recorded[i]); logHook(&recorded[i]); }"),
+    ("replay an off gate", "if (enabled)\n            for (i", "if (enabled || recording)\n            for (i"),
+    ("log removal when off", 'if (enabled) probeLog("hook remove=%s"',
+     'if (enabled || recording) probeLog("hook remove=%s"'),
+    ("ignore the probe type", "type == 4 && size == 4 && value == 1", "size == 4 && value == 1"),
     ("ignore the probe size", "type == 4 && size == 4 && value == 1", "type == 4 && value == 1"),
     ("miss critical init", "if (message == 0) {", "if (message == 3) {"),
-    ("walk even when the probe is off", "enabled && message == 1", "message == 1"),
+    ("walk even when the probe is off", "if (enabled) scanNdis();", "scanNdis();"),
     ("report before Init_Complete", "enabled && message == 2", "enabled && message == 3"),
     ("query a different DDB", "WkN51ProbeGetDdb(0x28)", "WkN51ProbeGetDdb(0x27)"),
     ("drop the service table pointer", "control, dword(ddb + DDB_SERVICES)", "control, 0u"),
@@ -208,7 +235,7 @@ LOOKUP_PROBE_ALTERED = (
     ("scan matching runs twice",
      "if (ddbRun.Object.Start != controlRun.Object.Start || ddbRun.Object.Length != controlRun.Object.Length)",
      "if (controlRun.Object.Length)"),
-    ("skip the scan after a failed hook", '        scanNdis();', '        if (hookReading.Seen) scanNdis();'),
+    ("skip the scan after a failed hook", '        if (enabled) scanNdis();', '        if (enabled && hookReading.Seen) scanNdis();'),
     ("continue when a snapshot page disappears", "            goto release;",
      "            if (!offset) goto release;\n            break;"),
     ("scan only within each page", "        for (i = 0; i < sizeof(signature)",
@@ -221,15 +248,16 @@ LOOKUP_PROBE_ALTERED = (
      '        (void)scanReading;'),
     ("lose the hook's caller", "phase, state, caller, statusName(status)", "phase, state, 0u, statusName(status)"),
     ("validate only the return address", "liveRead(0, frame, 4 + sizeof(args))", "liveRead(0, frame, 4)"),
-    ("lose the hook failure report", '"hook install=%s"', '"hook install status=%s"'),
+    ("lose the hook failure report", 'if (enabled) probeLog("hook install=%s"',
+     'if (enabled) probeLog("hook install status=%s"'),
     ("label all calls Device_Init", 'phase = "Sys_Critical_Init";', 'phase = "Device_Init";'),
     ("lose the phase of an unreadable hook frame",
-     'probeLog("hook phase=%s state=%x frame=%x status=unreadable", phase, state, frame);',
-     'probeLog("hook frame=%x status=unreadable", frame);'),
-    ("omit the hook's table hash", '    recordTable("hook", caller, status, &report, &hookReading);',
+     'probeLog("hook phase=%s state=%x frame=%x status=unreadable", phase, state, call->Frame);',
+     'probeLog("hook frame=%x status=unreadable", call->Frame);'),
+    ("omit the hook's table hash", '    recordTable("hook", caller, status, &call->Report, &hookReading);',
      '    (void)hookReading;'),
     ("keep observing after unhook fails", "            observing = 0;", "            observing = 1;"),
-    ("skip the unhook", "WkN51ProbeUnhook() ? ", "0 ? "),
+    ("skip the unhook", "removed = WkN51ProbeUnhook();", "removed = 0;"),
     ("report a refused hook table as unseen",
      "    reading->Seen = 1;\n    if (status != WKN_EXP_OK)",
      "    reading->Seen = status == WKN_EXP_OK;\n    if (status != WKN_EXP_OK)"),
@@ -240,6 +268,10 @@ LOOKUP_PROBE_ALTERED = (
 )
 
 HOOK_ALTERED = (
+    ("skip the critical gate dispatch", "cmp eax, 0                    ; Sys_Critical_Init",
+     "cmp eax, 3                    ; Sys_Critical_Init"),
+    ("skip the device gate dispatch", "    push eax\n    call _WkN51ProbeControl\n    add esp, 4",
+     "    push eax\n    times 5 nop\n    add esp, 4"),
     ("pass the preamble as the hook entry", "mov esi, probe_hook", "mov esi, probe_hook - 8"),
     ("pass the preamble to unhook", "mov esi, probe_hook\n    int 20h\n    dd 0001011Ch",
      "mov esi, probe_hook - 8\n    int 20h\n    dd 0001011Ch"),
@@ -265,6 +297,12 @@ def check_hook_entry(root):
         code = data[offset:offset + size]
         entries = re.findall(rb"\xb8\x0c\x00\x27\x00\xbe(.{4})\xcd\x20(?:\x90\x00|\x1c\x01)\x01\x00",
                              code, re.DOTALL)
+        # Critical init branches to the common probe. Device init probes
+        # first, then calls the supplement's normal initialization.
+        dispatch = re.search(
+            rb"\xfc\x83\xf8\x00\x74.\x83\xf8\x02\x74.\x83\xf8\x01\x75."
+            rb"\x60\xfc\x50\xe8.{4}\x83\xc4\x04\xe8.{4}\x61",
+            code, re.DOTALL)
         matches = False
         if len(entries) == 2 and entries[0] == entries[1]:
             entry, = struct.unpack("<I", entries[0])
@@ -273,9 +311,9 @@ def check_hook_entry(root):
             matches = (code[entry - 8:entry - 4] == bytes.fromhex("eb 06 ff 25") and
                        code[entry:entry + 9] == bytes.fromhex("9c 60 fc 8d 4c 24 24 51 e8") and
                        code[entry + 13:entry + 20] == bytes.fromhex("83 c4 04 61 9d eb e6"))
-        if matches == bool(old):
+        if (matches and bool(dispatch)) == bool(old):
             raise RuntimeError(f"{label}: unexpected hook ABI match {matches}")
-    print(f"WKN51 hook entry and tail chain: {len(HOOK_ALTERED)} altered copies caught")
+    print(f"WKN51 gate dispatch and hook chain: {len(HOOK_ALTERED)} altered copies caught")
 
 
 STUB_ALTERED = (
