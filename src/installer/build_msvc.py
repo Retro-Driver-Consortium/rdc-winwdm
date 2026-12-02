@@ -1202,6 +1202,7 @@ class Build:
             '__imp__RtlQueryRegistryValues@20',
             '__imp__ZwClose@4',
             '__imp__ZwCreateFile@44',
+            '__imp__ZwCreateKey@28',
             '__imp__ZwOpenKey@12',
             '__imp__ZwQueryValueKey@24',
             '__imp__ZwSetValueKey@24',
