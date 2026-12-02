@@ -167,24 +167,46 @@ static void testContiguous(void)
     CHECK(b && lastHighestPage == 0xfffff);
     contigFree(b);
 
-    CHECK(contigCache(4096, pa(0x7fff0000LL), pa(0xffffffffLL), pa(0), MmCached) == NULL);
+    CHECK(contigCache(4096, pa(0x7fff0000LL), pa(0x7ffeffffLL), pa(0), MmCached) == NULL);
     CHECK(contigCache(4096, pa(0x100000000LL), pa(0xffffffffLL), pa(0), MmCached) == NULL);
-    contigBase = 0x30f;                                   /* 2 pages across 0x310000 */
-    CHECK(contigCache(8192, pa(0), pa(0xffffffffLL), pa(0x10000), MmCached) == NULL);
-    contigBase = 0x31e;
-    b = contigCache(8192, pa(0), pa(0xffffffffLL), pa(0x10000), MmCached);
-    CHECK(b != NULL);
-    contigFree(b);
+    CHECK(contigCache(8192, pa(0), pa(-1), pa(4096), MmCached) == NULL);
+    CHECK(contigCache(4096, pa(0), pa(-1), pa(0x3000), MmCached) == NULL);
+    contigBase = 0x30f;                                   /* first block crosses 0x310000 */
+    b = contigCache(8192, pa(0), pa(-1), pa(0x10000), MmCached);
+    CHECK(b && lastAlign == 2 && WvMmGetPhysicalAddress(b).QuadPart == 0x312000);
+    contigFreeCache(b, 8192, MmCached);
+    b = contigCache(8192, pa(0x400001), pa(0x403fff), pa(0), MmCached);
+    CHECK(b && WvMmGetPhysicalAddress(b).QuadPart == 0x401000);
+    contigFree(b);                                       /* the documented cached free */
+    contigBase = 0xfffff;
+    b = contigCache(4096, pa(0xfffff000LL), pa(0x100000000LL), pa(0x100000000LL), MmCached);
+    CHECK(b && WvMmGetPhysicalAddress(b).QuadPart == 0xfffff000LL);
+    contigFreeCache(b, 4096, MmCached);
+    CHECK(contigCache(8192, pa(0xfffff000LL), pa(-1), pa(0), MmCached) == NULL);
+    contigBase = 0;
+    b = contigCache(1, pa(0), pa(0xfff), pa(1), MmCached);
+    CHECK(b && WvMmGetPhysicalAddress(b).QuadPart == 0);
+    contigFreeCache(b, 1, MmCached);
     CHECK(liveContiguous == 1);
-    /* WDM 1.20's free of the SpecifyCache form gives the block back by its
-     * address, whatever length and type it is told. */
-    b = contigCache(8192, pa(0), pa(0xffffffffLL), pa(0), MmNonCached);
-    CHECK(b != NULL && liveContiguous == 2);
-    contigFreeCache(b, 8192, MmNonCached);
+
+    CHECK(contigCache(8192, pa(0), pa(-1), pa(0), MmNonCached) == NULL);
+    CHECK(contigCache(8192, pa(0), pa(-1), pa(0), MmWriteCombined) == NULL);
     CHECK(liveContiguous == 1);
-    b = contigCache(4096, pa(0), pa(0xffffffffLL), pa(0), MmCached);
+    b = contigCache(4096, pa(0), pa(-1), pa(0), MmCached);
     CHECK(b != NULL && liveContiguous == 2);
-    contigFreeCache(b, 1, MmWriteCombined);
+    contigFreeCache(b, 4096, MmWriteCombined);
+    CHECK(liveContiguous == 2);
+    contigFreeCache(b, 1, MmCached);
+    CHECK(liveContiguous == 2);
+    contigFreeCache(a, 3 * 4096 + 1, MmCached);            /* plain contiguous allocation */
+    CHECK(liveContiguous == 2);
+    c = WkPoolAllocate(4096);
+    contigFreeCache(c, 4096, MmCached);                    /* foreign mapping */
+    CHECK(liveBlocks == 1 && liveContiguous == 2);
+    WkPoolFree(c);
+    contigFreeCache(b, 4096, MmCached);
+    CHECK(liveContiguous == 1);
+    contigFreeCache(b, 4096, MmCached);
     CHECK(liveContiguous == 1);
 
     failPages = 1;

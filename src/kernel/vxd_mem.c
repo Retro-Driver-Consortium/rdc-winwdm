@@ -198,7 +198,7 @@ static NTSTATUS NTAPI wkExInterlockedExtendZone(WK_ZONE *zone, PVOID segment, UL
 typedef struct {
     PVOID Address;
     ULONG Handle;
-    ULONG Pages;
+    SIZE_T SpecifyBytes;
 } CONTIGUOUS;
 
 static CONTIGUOUS contiguous[WK_CONTIGUOUS_SLOTS];
@@ -211,13 +211,18 @@ static ULONG lastFrame(ULONG highest)
     return (highest >> 12) ? (highest >> 12) - 1 : 0;
 }
 
-PVOID WkContiguousAllocate(SIZE_T bytes, ULONG highest, PULONG physical)
+static PVOID contiguousAllocate(SIZE_T bytes, ULONG lowest, ULONG highest, ULONG boundary,
+    BOOLEAN specify, PULONG physical)
 {
-    ULONG pages, handle = 0, frame = 0, slot, token;
+    ULONG pages, handle = 0, frame = 0, slot, token, firstPage, lastPage, align = 1;
     PVOID address;
     if (!bytes || bytes > WK_MDL_MAX_PAGES * WK_PAGE || highest < WK_PAGE_MASK)
         return NULL;
     pages = (ULONG)((bytes + WK_PAGE_MASK) >> 12);
+    firstPage = (lowest >> 12) + ((lowest & WK_PAGE_MASK) != 0);
+    lastPage = lastFrame(highest);
+    if (firstPage > lastPage || pages - 1 > lastPage - firstPage)
+        return NULL;
     token = WkPlatDisable();
     for (slot = 0; slot < WK_CONTIGUOUS_SLOTS && contiguous[slot].Address; ++slot)
         ;
@@ -228,35 +233,55 @@ PVOID WkContiguousAllocate(SIZE_T bytes, ULONG highest, PULONG physical)
         WkPlatDebug("WINWDM: contiguous memory table full\r\n");
         return NULL;
     }
-    address = WkPlatAllocatePages(pages, lastFrame(highest), 1, &handle);
-    /* The platform is asked for the limit; its answer is checked anyway,
-     * since a device would write wherever the frame says. */
-    if (address && (!WkPlatPageFrame(address, &frame) || frame + pages - 1 > lastFrame(highest) ||
-                    frame + pages - 1 < frame)) {
+    for (;;) {
+        address = WkPlatAllocatePages(pages, firstPage, lastPage, align, &handle);
+        if (!address)
+            break;
+        /* Check the VMM's answer before giving it to a DMA client. */
+        if (!WkPlatPageFrame(address, &frame) || frame < firstPage ||
+            frame > lastPage || pages - 1 > lastPage - frame) {
+            WkPlatFreePages(handle);
+            address = NULL;
+            break;
+        }
+        if (!boundary || ((frame << 12) & (boundary - 1)) <= boundary - bytes)
+            break;
         WkPlatFreePages(handle);
         address = NULL;
+        if (align != 1 || pages == 1)
+            break;
+        /* A power-of-two alignment at least as wide as the run is enough
+         * to keep it within a power-of-two boundary. */
+        while (align < pages)
+            align <<= 1;
     }
-    if (!address) {
-        contiguous[slot].Address = NULL;
-        return NULL;
-    }
-    contiguous[slot].Handle = handle;
-    contiguous[slot].Pages = pages;
+    token = WkPlatDisable();
+    contiguous[slot].Handle = address ? handle : 0;
+    contiguous[slot].SpecifyBytes = address && specify ? bytes : 0;
     contiguous[slot].Address = address;
+    WkPlatRestore(token);
+    if (!address)
+        return NULL;
     if (physical)
         *physical = frame << 12;
     return address;
 }
 
-VOID WkContiguousFree(PVOID address)
+PVOID WkContiguousAllocate(SIZE_T bytes, ULONG highest, PULONG physical)
+{
+    return contiguousAllocate(bytes, 0, highest, 0, FALSE, physical);
+}
+
+static VOID contiguousFree(PVOID address, SIZE_T specifyBytes)
 {
     ULONG slot, handle = 0, token;
     BOOLEAN found = FALSE;
-    if (!address)
+    if (!address || address == (PVOID)1)
         return;
     token = WkPlatDisable();
     for (slot = 0; slot < WK_CONTIGUOUS_SLOTS; ++slot)
-        if (contiguous[slot].Address == address) {
+        if (contiguous[slot].Address == address &&
+            (!specifyBytes || contiguous[slot].SpecifyBytes == specifyBytes)) {
             handle = contiguous[slot].Handle;
             contiguous[slot].Address = NULL;
             found = TRUE;
@@ -266,7 +291,12 @@ VOID WkContiguousFree(PVOID address)
     if (found)
         WkPlatFreePages(handle);
     else
-        WkPlatDebug("WINWDM: MmFreeContiguousMemory of an unknown address\r\n");
+        WkPlatDebug("WINWDM: contiguous free of an unknown or mismatched allocation\r\n");
+}
+
+VOID WkContiguousFree(PVOID address)
+{
+    contiguousFree(address, 0);
 }
 
 /* A highest acceptable address of 4 GB or more means no limit below 4 GB. */
@@ -286,24 +316,16 @@ static PVOID NTAPI wkMmAllocateContiguousMemorySpecifyCache(SIZE_T bytes,
     PHYSICAL_ADDRESS lowest, PHYSICAL_ADDRESS highest, PHYSICAL_ADDRESS boundary,
     MEMORY_CACHING_TYPE cache)
 {
-    ULONG physical = 0, last;
-    PVOID address;
-    (void)cache;
-    if (lowest.HighPart || lowest.QuadPart < 0)
+    ULONG multiple = boundary.HighPart ? 0 : boundary.LowPart;
+    ULONGLONG span = (ULONGLONG)boundary.QuadPart;
+
+    /* _PageAllocate supplies cached RAM. Remapping it with a second
+     * cache policy would leave an alias with conflicting attributes. */
+    if (cache != MmCached || lowest.HighPart ||
+        (highest.QuadPart < 0 && highest.QuadPart != -1) ||
+        (span && (span & (span - 1))) || (multiple && bytes > multiple))
         return NULL;
-    address = WkContiguousAllocate(bytes, highestOf(highest), &physical);
-    if (!address)
-        return NULL;
-    /* The platform takes no lower limit or boundary; a block that misses
-     * them is refused rather than handed to a device that cannot use it. */
-    last = physical + (ULONG)bytes - 1;
-    if (physical < lowest.LowPart ||
-        (boundary.LowPart && !boundary.HighPart &&
-         (physical & ~(boundary.LowPart - 1)) != (last & ~(boundary.LowPart - 1)))) {
-        WkContiguousFree(address);
-        return NULL;
-    }
-    return address;
+    return contiguousAllocate(bytes, lowest.LowPart, highestOf(highest), multiple, TRUE, NULL);
 }
 
 static VOID NTAPI wkMmFreeContiguousMemory(PVOID address)
@@ -311,12 +333,10 @@ static VOID NTAPI wkMmFreeContiguousMemory(PVOID address)
     WkContiguousFree(address);
 }
 
-/* The block is known by its address; the length and the type it was asked
- * with change nothing here. */
 static VOID NTAPI wkMmFreeContiguousMemorySpecifyCache(PVOID address, SIZE_T bytes, MEMORY_CACHING_TYPE cache)
 {
-    (void)bytes; (void)cache;
-    WkContiguousFree(address);
+    if (cache == MmCached && bytes)
+        contiguousFree(address, bytes);
 }
 
 /* ------------------------------------------------------- addresses */

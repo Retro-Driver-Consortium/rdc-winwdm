@@ -145,6 +145,8 @@ PVOID MmGetSystemRoutineAddress(PUNICODE_STRING u)
 {
     static const WCHAR ioCreateDevice[] = L"IoCreateDevice";
     static const WCHAR dbgPrint[] = L"DbgPrint";
+    static const WCHAR cacheAllocate[] = L"MmAllocateContiguousMemorySpecifyCache";
+    static const WCHAR cacheFree[] = L"MmFreeContiguousMemorySpecifyCache";
     static const WCHAR first[] = L"ExAcquireFastMutex";
     size_t n = u->Length / sizeof(WCHAR), i;
     ++systemLookups;
@@ -152,6 +154,10 @@ PVOID MmGetSystemRoutineAddress(PUNICODE_STRING u)
         return (PVOID)0x1234;
     if (n == (sizeof(dbgPrint) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, dbgPrint, n))
         return (PVOID)0x1300;
+    if (n == sizeof(cacheAllocate) / sizeof(WCHAR) - 1 && !wcsncmp(u->Buffer, cacheAllocate, n))
+        return (PVOID)0x1400;
+    if (n == sizeof(cacheFree) / sizeof(WCHAR) - 1 && !wcsncmp(u->Buffer, cacheFree, n))
+        return (PVOID)0x1500;
 #ifdef WK_AVS_QEMU_WPP
     if (n == 24 && !wcsncmp(u->Buffer, L"IoWMIRegistrationControl", n))
         return (PVOID)fakeWmiRegister;
@@ -495,6 +501,17 @@ static void resolverCases(void)
 {
     WKPB_RESOLVER r[5];
     unsigned n;
+    unsigned opted;
+
+    puts("specify_cache_native_pair_with_option_off_and_on");
+    for (opted = 0; opted <= 1; ++opted) {
+        Wk120Resolvers(r, opted);
+        CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe",
+                            "MmAllocateContiguousMemorySpecifyCache", 0) == (PVOID)0x1400);
+        CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe",
+                            "MmFreeContiguousMemorySpecifyCache", 0) == (PVOID)0x1500);
+    }
+
     puts("resolver_order_override_system_supplement_and_none_refused");
     n = Wk120Resolvers(r, 1);
     CHECK(n == 4);

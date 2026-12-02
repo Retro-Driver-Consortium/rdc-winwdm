@@ -536,6 +536,8 @@ class Build:
         o['WKQRV'] = [d('wkqrv', 'qa/qrvprobe.c')]
         o['WKQRS'] = [d('wkqrs', 'qa/qrvprobe.c', '-DWK_QRV_SAFE')]
         o['WKQCP'] = [d('wkqcp', 'qa/qcprobe.c')]
+        o['WWXPPCI'] = [d('wwxppci', 'qa/wwxppci.c')]
+        o['WWXPCACH'] = [d('wwxpcach', 'qa/wwxpcach.c')]
         o['WWXPLOCK'] = [d('wwxplock', 'qa/wwxplock.c')]
         o['WKLVLIB'] = [d('wklvlib', 'qa/level_drv.c', '-DWK_LEVEL_LIB')]
         for x in ('A', 'B'):
@@ -621,6 +623,8 @@ class Build:
             ('WKQRV', [wkqrvcm], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKQRS', [wkqrvcm], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKQCP', [], lib('ntoskrnl.lib')),
+            ('WWXPPCI', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WWXPCACH', [], lib('ntoskrnl.lib')),
             ('WWXPLOCK', wwxplock, lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLVLA', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKLVLB', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),

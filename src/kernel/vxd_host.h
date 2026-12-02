@@ -69,7 +69,7 @@ VOID WkPlatFree(PVOID address);
 /* Physically contiguous locked pages, zeroed, every page frame at or below
  * highestPage, the first aligned to alignPages (a power of two, 1 for any).
  * *handle frees them. */
-PVOID WkPlatAllocatePages(ULONG pages, ULONG highestPage, ULONG alignPages, PULONG handle);
+PVOID WkPlatAllocatePages(ULONG pages, ULONG lowestPage, ULONG highestPage, ULONG alignPages, PULONG handle);
 VOID WkPlatFreePages(ULONG handle);
 /* One locked page, zeroed, its frame from lowestPage to highestPage; its
  * frame in *frame, *handle frees it by WkPlatFreePages. NULL when none. */
