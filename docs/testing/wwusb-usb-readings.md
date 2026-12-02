@@ -145,3 +145,4 @@ SHA-256 `775c1aca8d92bd944b41c8b06a8a6f2bea59b01f5c05c3e0a13c9940c1f8e897`):
 Windows 98 SE and Me are unchanged by the fix (host test of the same nested case under their version
 setting; no guest reading in this lane). The usb-net child that wwlan2 saw stall in the same way is
 for that lane to read with this image.
+| `wwusb-rtm-uhci-msc-r3`, `wwusb-osr2-uhci-msc-r1` | storage (rdcumsc IOS side): 10 and 4..10 checks pass; the drive-letter withdrawal and return checks fail on both ("no ST GONE line", "no ST DRIVE2 line"), a known open row (FD 5.5-R, order rerun owed); not changed by the fix |
