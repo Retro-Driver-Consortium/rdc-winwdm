@@ -133,3 +133,5 @@ NTOSKRNL.EXE,ExfInterlockedCompareExchange64,absent,absent,absent,absent,absent,
 NTOSKRNL.EXE,Exfi386InterlockedDecrementLong,absent,absent,absent,present,present,present,present,system-object,-,kernel/wkw120.c,exact,exact,exact,-,locked decrement with the x86 sign and zero result,-
 NTOSKRNL.EXE,InterlockedExchangeAdd,absent,absent,absent,present,present,present,present,system-object,-,kernel/wkw120.c,exact,exact,exact,-,32-bit compare-exchange loop with wrapping addition and old value,-
 NTOSKRNL.EXE,KeReadStateMutex,absent,absent,absent,present,present,present,present,system-object,-,kernel/wkw120.c,exact,exact,exact,-,native dispatcher signal state at the verified offset,-
+NTOSKRNL.EXE,MmIsThisAnNtAsSystem,absent,absent,absent,present,present,present,present,portable,-,kernel/wkw120.c,exact,exact,exact,-,FALSE on the 98 family,-
+NTOSKRNL.EXE,VerSetConditionMask,absent,absent,absent,absent,absent,absent,absent,portable,-,kernel/wkw120.c,exact,exact,exact,exact,three-bit conditions for the eight XP fields,-

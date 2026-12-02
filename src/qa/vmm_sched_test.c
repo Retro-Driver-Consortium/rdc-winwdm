@@ -580,9 +580,16 @@ static VOID zeroedMultiWaiter(PVOID ctx)
 }
 
 static int terminated;
+typedef PVOID (NTAPI *IDENTITY)(VOID);
+static PVOID endingIdentity;
+
 static VOID ender(PVOID ctx)
 {
     (void)ctx;
+    endingIdentity = CALL(IDENTITY, "PsGetCurrentThread")();
+    CHECK(endingIdentity == WkSchedSelf());
+    CHECK(CALL(IDENTITY, "PsGetCurrentThreadId")() == endingIdentity);
+    CHECK(CALL(IDENTITY, "PsGetCurrentProcessId")() == (PVOID)(ULONG_PTR)4);
     terminated = 1;
     CALL(TERMINATE, "PsTerminateSystemThread")(STATUS_SUCCESS);
     terminated = 2;                    /* never reached */
@@ -850,10 +857,14 @@ int main(void)
     CHECK(multiAll == STATUS_SUCCESS && b.Header.SignalState == 0 && a.Header.SignalState == 1);
 
     /* System threads: handle, termination, waiting on the thread object. */
+    CHECK(CALL(IDENTITY, "PsGetCurrentThread")() == WkSchedSelf());
+    CHECK(CALL(IDENTITY, "PsGetCurrentThreadId")() == WkSchedSelf());
+    CHECK(CALL(IDENTITY, "PsGetCurrentProcessId")() == (PVOID)(ULONG_PTR)4);
     CHECK(NT_SUCCESS(CALL(CREATE_THREAD, "PsCreateSystemThread")(&h, 0, NULL, NULL, NULL, ender, NULL)));
     CHECK(WkHandleLookup(h, WK_HANDLE_OBJECT, (ULONG_PTR *)&thread));
     WkSchedPass();
     CHECK(terminated == 1);
+    CHECK(endingIdentity == thread && endingIdentity != WkSchedSelf());
     CHECK(WvKeWaitForSingleObject(thread, Executive, KernelMode, FALSE, NULL) == STATUS_SUCCESS);
     due.QuadPart = 0;
     CHECK(CALL(ZWAIT, "ZwWaitForSingleObject")(h, FALSE, &due) == STATUS_SUCCESS);

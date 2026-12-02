@@ -715,6 +715,23 @@ static NTSTATUS NTAPI W120_RtlGetVersion(WK_XP_VERSION *version)
     return WkXpNtGetVersion(WkW120PsGetVersion, version, product, SharedUserData->SuiteMask);
 }
 
+static BOOLEAN NTAPI W120_MmIsThisAnNtAsSystem(VOID) { return FALSE; }
+
+static WK_XP_CONDITIONS NTAPI W120_VerSetConditionMask(WK_XP_CONDITIONS mask, ULONG type, UCHAR condition)
+{
+    return WkXpSetCondition(mask, type, condition);
+}
+
+static NTSTATUS NTAPI W120_RtlVerifyVersionInfo(const WK_XP_VERSION_EX *wanted, ULONG types,
+                                               WK_XP_CONDITIONS mask)
+{
+    WK_XP_VERSION current;
+    NTSTATUS status;
+    current.Size = sizeof(current);
+    status = W120_RtlGetVersion(&current);
+    return NT_SUCCESS(status) ? WkXpVerifyBasicVersion(&current, wanted, types, mask) : status;
+}
+
 PVOID WkW120AvsSafeMapRoutine(VOID)
 {
     return WkW120AvsMapAddress;
@@ -938,6 +955,8 @@ static PVOID WkW120LookupOwn2000(PCUNICODE_STRING name)
         WK_XP_GET_VERSION version = W120_RtlGetVersion;
         return (PVOID)version;
     }
+    if (opted && WkW120PsGetVersion && WkW120NameIs(name, "RtlVerifyVersionInfo"))
+        return (PVOID)W120_RtlVerifyVersionInfo;
     for (i = 0; i < WkW120Count; ++i)
         if ((WkW120Table[i].In2000 || (opted && (WkW120Table[i].Approx & WK_W120_APPROX_2000))) &&
             WkW120NameIs(name, WkW120Table[i].Name))
@@ -1004,8 +1023,21 @@ static PVOID NTAPI W120_MmGetSystemRoutineAddress(PUNICODE_STRING name)
          * (wkw120ask.h). */
         found = WkW120MayAsk(name->Buffer, (name->Length & 1) ? 0 : name->Length / sizeof(WCHAR), 2) ?
             system(name) : NULL;
-        if (!found)
+        if (!found) {
+            static const WCHAR process[] = { 'I','o','G','e','t','C','u','r','r','e','n','t','P','r','o','c','e','s','s',0 };
+            static const WCHAR thread[] = { 'K','e','G','e','t','C','u','r','r','e','n','t','T','h','r','e','a','d',0 };
+            UNICODE_STRING alias;
+            /* The older spellings return the same borrowed native objects. */
+            if (WkW120NameIs(name, "PsGetCurrentProcess")) {
+                RtlInitUnicodeString(&alias, process);
+                return system(&alias);
+            }
+            if (WkW120NameIs(name, "PsGetCurrentThread")) {
+                RtlInitUnicodeString(&alias, thread);
+                return system(&alias);
+            }
             found = WkW120LookupOwn2000(name);
+        }
         return found;
     }
 }
@@ -1593,6 +1625,8 @@ static const WK_RTL_EXPORT WkW120Forms[] = {
     { "ExVerifySuite", (PVOID)W120_ExVerifySuite },
     { "HalSetBusData", (PVOID)W120_HalSetBusData },
     { "ExfInterlockedCompareExchange64", (PVOID)W120_ExfInterlockedCompareExchange64 },
+    { "MmIsThisAnNtAsSystem", (PVOID)W120_MmIsThisAnNtAsSystem },
+    { "VerSetConditionMask", (PVOID)W120_VerSetConditionMask },
     { "Exfi386InterlockedDecrementLong", (PVOID)W120_Exfi386InterlockedDecrementLong },
     { "InterlockedExchangeAdd", (PVOID)W120_InterlockedExchangeAdd },
     { "KeAcquireSpinLock", (PVOID)W120_KeAcquireSpinLock },

@@ -14,6 +14,8 @@ extern const WH_EXPORT WhFsdOverride[], WhNt3IrpOverride[];
 PVOID WhApcRoutine(VOID);
 BOOLEAN WhRuntimeAvailable(VOID);
 PVOID WhXpVersionFallback(void);
+PVOID WhXpVerifyVersionFallback(void);
+PVOID WhXpConditionMask(void);
 PVOID WhXpCompareExchange64(VOID);
 PVOID WhXpDecrementLongFallback(VOID);
 
@@ -98,6 +100,12 @@ PVOID WhResolveImport(const char *module, const char *name)
         if ((p = real("hal.dll", name))) return p;      /* moved between modules across releases */
         if (!WhStrICmp(name, "Exfi386InterlockedDecrementLong") && WhNtVersion == 0x0310)
             return WhXpDecrementLongFallback();
+        if (!WhStrICmp(name, "PsGetCurrentProcess"))
+            return real("ntoskrnl.exe", "IoGetCurrentProcess");
+        if (!WhStrICmp(name, "VerSetConditionMask"))
+            return WhXpConditionMask();
+        if (!WhStrICmp(name, "RtlVerifyVersionInfo"))
+            return approximate ? WhXpVerifyVersionFallback() : NULL;
         if (!WhStrICmp(name, "RtlGetVersion"))
             return approximate ? WhXpVersionFallback() : NULL;
         if ((p = lookup(WhSecurityFallback, name)) &&

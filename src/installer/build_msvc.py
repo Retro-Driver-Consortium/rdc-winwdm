@@ -549,6 +549,11 @@ class Build:
         o['WWXPLOCK'] = [d('wwxplock', 'qa/wwxplock.c')]
         o['WWXPCX8'] = [d('wwxpcx8', 'qa/wwxpcx8.c')]
         o['WWXPDSP'] = [d('wwxpdsp', 'qa/wwxpdsp.c')]
+        o['WWXPID'] = [d('wwxpid', 'qa/wwxpid.c')]
+        o['WWXPCOND'] = [d('wwxpcond', 'qa/wwxpcond.c')]
+        o['WWXPVER'] = [d('wwxpver', 'qa/wwxpver.c')]
+        o['WWXPSKU'] = [d('wwxpsku', 'qa/wwxpsku.c')]
+        o['WWXPPID'] = [d('wwxppid', 'qa/wwxppid.c')]
         o['WWXPDPC'] = [d('wwxpdpc', 'qa/wwxpdpc.c')]
         o['WKLVLIB'] = [d('wklvlib', 'qa/level_drv.c', '-DWK_LEVEL_LIB')]
         for x in ('A', 'B'):
@@ -610,6 +615,14 @@ class Build:
         ]
         wwxpcx8 = self.import_lib('wwxpcx8-nt', 'ntoskrnl.exe',
                                    ['ExfInterlockedCompareExchange64'])
+        wwxpid = self.import_lib('wwxpid-nt', 'ntoskrnl.exe',
+                                  ['PsGetCurrentProcess', 'PsGetCurrentThread',
+                                   'IoGetCurrentProcess', 'KeGetCurrentThread'])
+        wwxpcond = self.import_lib('wwxpcond-nt', 'ntoskrnl.exe', ['VerSetConditionMask'])
+        wwxpver = self.import_lib('wwxpver-nt', 'ntoskrnl.exe', ['RtlVerifyVersionInfo'])
+        wwxpsku = self.import_lib('wwxpsku-nt', 'ntoskrnl.exe', ['MmIsThisAnNtAsSystem'])
+        wwxppid = self.import_lib('wwxppid-nt', 'ntoskrnl.exe',
+                                  ['PsGetCurrentProcessId', 'PsGetCurrentThreadId'])
         wwxpdsp = self.import_lib('wwxpdsp-hal', 'hal.dll',
                                   ['KeAcquireSpinLock@8', 'KeReleaseSpinLock@8'], undecorate=True)
         wklibt = self.import_lib('wklibt', 'WKLIBT.SYS', ['WkltValue', 'WkltPoke'])
@@ -650,6 +663,11 @@ class Build:
             ('WWXPSECT', [], lib('ntoskrnl.lib')),
             ('WWXPLOCK', wwxplock, lib('ntoskrnl.lib', 'hal.lib')),
             ('WWXPCX8', [wwxpcx8], lib('ntoskrnl.lib')),
+            ('WWXPID', [wwxpid], lib('ntoskrnl.lib')),
+            ('WWXPCOND', [wwxpcond], lib('ntoskrnl.lib')),
+            ('WWXPVER', [wwxpver], lib('ntoskrnl.lib')),
+            ('WWXPSKU', [wwxpsku], lib('ntoskrnl.lib')),
+            ('WWXPPID', [wwxppid], lib('ntoskrnl.lib')),
             ('WWXPDSP', [wwxpdsp], lib('ntoskrnl.lib', 'hal.lib')),
             ('WWXPDPC', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLVLA', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
@@ -1356,6 +1374,7 @@ class Build:
         res.append(self.cc('vxd_wdmcpu', 'kernel/wdmcpu.c', drv()))
         res.append(self.cc('vxd_xplock', 'kernel/vxd_xplock.c', vmm()))
         res.append(self.cc('vxd_wdxpqlock', 'kernel/wdxpqlock.c', vmm()))
+        res.append(self.cc('vxd_wdxpversion', 'kernel/wdxpversion.c', drv()))
         fs_plat = self.cc(os.path.join('fsdiag', 'vxd2_plat'), 'kernel/vxd_plat.c', vmm('-DWK_FS_COUNT'))
         # CONFIGMG call, context and shutdown timing for record 0038's guest readings.
         cmtrace = [self.cc(os.path.join('cmtrace', 'vxd2_' + part),

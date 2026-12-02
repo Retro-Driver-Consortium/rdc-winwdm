@@ -323,11 +323,13 @@ static PVOID kernelAddress(PVOID context, const char *module, const char *name, 
     if (!name || (!equal(module, "ntoskrnl.exe", 1) && !equal(module, "hal.dll", 1))) return NULL;
     for (i = 0; name[i]; ++i) { if (i == 127) return NULL; wide[i] = (WCHAR)(unsigned char)name[i]; }
     wide[i] = 0; u.Buffer = wide; u.Length = (USHORT)(i * sizeof(WCHAR)); u.MaximumLength = u.Length + sizeof(WCHAR);
-    if (equal(name, "ExfInterlockedCompareExchange64", 0))
+    if (equal(name, "ExfInterlockedCompareExchange64", 0) || equal(name, "VerSetConditionMask", 0) ||
+        equal(name, "PsGetCurrentProcess", 0) || equal(name, "PsGetCurrentThread", 0))
         return equal(module, "ntoskrnl.exe", 1) ? Wk120SupplementRoutine(&u) : NULL;
     if (!WkW120MayAsk(name, i, 1)) return NULL;
     address = MmGetSystemRoutineAddress(&u);
-    if (!address && context && equal(module, "ntoskrnl.exe", 1) && equal(name, "RtlGetVersion", 0))
+    if (!address && context && equal(module, "ntoskrnl.exe", 1) &&
+        (equal(name, "RtlGetVersion", 0) || equal(name, "RtlVerifyVersionInfo", 0)))
         address = Wk120SupplementRoutine(&u);
 #ifdef WK_AVS_QEMU_UHCI
     if (address && equal(module, "ntoskrnl.exe", 1) && equal(name, "IofCallDriver", 0)) {

@@ -18,6 +18,7 @@
  * still missing. A module an image imports that the backend does not answer
  * itself is a library, loaded from WINWDM's own folder (design record 0020,
  * vxd_modlib.h). */
+#include "wdxpversion.h"
 #include <ntddk.h>
 #include "wkpe.h"
 #include "protocol.h"
@@ -242,6 +243,13 @@ static const WK_MODULE_HOOK loaderModules[] = {
     { NULL, NULL }
 };
 
+static BOOLEAN NTAPI vmmIsNtAsSystem(VOID) { return FALSE; }
+
+static WK_XP_CONDITIONS NTAPI vmmSetConditionMask(WK_XP_CONDITIONS mask, ULONG type, UCHAR condition)
+{
+    return WkXpSetCondition(mask, type, condition);
+}
+
 PVOID WkLoaderLookup(const char *module, const char *name)
 {
     const EXPORT *e;
@@ -254,6 +262,10 @@ PVOID WkLoaderLookup(const char *module, const char *name)
         BOOLEAN halModule = (BOOLEAN)same(module, "hal.dll");
         BOOLEAN optedIn = WkPlat31WdmOptedIn();
         PVOID a;
+        if (vmmVersion == 0x0400 && !halModule) {
+            if (same(name, "MmIsThisAnNtAsSystem")) return (PVOID)vmmIsNtAsSystem;
+            if (same(name, "VerSetConditionMask")) return (PVOID)vmmSetConditionMask;
+        }
         if (same(name, "ExfInterlockedCompareExchange64"))
             return vmmVersion == 0x0400 && !halModule ? WkVxdXpCompareExchange64() : NULL;
         a = WkVxdXpLockLookup(vmmVersion, halModule, name, same);

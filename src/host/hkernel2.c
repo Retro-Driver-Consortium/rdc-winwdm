@@ -561,6 +561,31 @@ static NTSTATUS NTAPI whRtlGetVersion(WK_XP_VERSION *version)
     return WkXpNtGetVersion((WK_XP_PS_VERSION)WhSystemRoutine("PsGetVersion"), version, 0, 0);
 }
 
+static WK_XP_CONDITIONS NTAPI whVerSetConditionMask(WK_XP_CONDITIONS mask, ULONG type, UCHAR condition)
+{
+    return WkXpSetCondition(mask, type, condition);
+}
+
+static NTSTATUS NTAPI whRtlVerifyVersionInfo(const WK_XP_VERSION_EX *wanted, ULONG types,
+                                            WK_XP_CONDITIONS mask)
+{
+    WK_XP_VERSION current;
+    NTSTATUS status;
+    current.Size = sizeof(current);
+    status = whRtlGetVersion(&current);
+    return NT_SUCCESS(status) ? WkXpVerifyBasicVersion(&current, wanted, types, mask) : status;
+}
+
+PVOID WhXpVerifyVersionFallback(void)
+{
+    return WhSystemRoutine("PsGetVersion") ? (PVOID)whRtlVerifyVersionInfo : NULL;
+}
+
+PVOID WhXpConditionMask(void)
+{
+    return (PVOID)whVerSetConditionMask;
+}
+
 PVOID WhXpVersionFallback(void)
 {
     WK_XP_GET_VERSION version = whRtlGetVersion;

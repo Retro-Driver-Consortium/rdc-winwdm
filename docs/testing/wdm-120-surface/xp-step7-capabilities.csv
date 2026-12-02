@@ -1,0 +1,9 @@
+module,name,95 retail,95 OSR2,NT 3.1,NT 3.50,NT 3.51,NT 4.0,98 FE,98 SE,Me,2000 RTM,2000 SP1,2000 SP3,2000 SP4
+ntoskrnl.exe,MmIsThisAnNtAsSystem,exact,exact,held,system,system,system,exact,exact,exact,system,system,system,system
+ntoskrnl.exe,PsGetCurrentProcess,legacy-partial,legacy-partial,exact,exact,exact,exact,system,system,system,exact,exact,exact,exact
+ntoskrnl.exe,PsGetCurrentProcessId,legacy-partial,legacy-partial,held,held,held,system,held,held,held,system,system,system,system
+ntoskrnl.exe,PsGetCurrentThread,legacy-partial,legacy-partial,exact,exact,exact,exact,system,system,system,exact,exact,exact,exact
+ntoskrnl.exe,PsGetCurrentThreadId,legacy-partial,legacy-partial,held,held,held,system,held,held,held,system,system,system,system
+ntoskrnl.exe,PsGetVersion,held,held,legacy-partial,legacy-partial,legacy-partial,system,held,held,held,system,system,system,system
+ntoskrnl.exe,RtlVerifyVersionInfo,held,held,held,held,held,opt-in-partial,held,held,held,opt-in-partial,opt-in-partial,opt-in-partial,opt-in-partial
+ntoskrnl.exe,VerSetConditionMask,exact,exact,exact,exact,exact,exact,exact,exact,exact,exact,exact,exact,exact

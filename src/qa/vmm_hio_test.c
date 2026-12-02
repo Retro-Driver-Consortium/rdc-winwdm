@@ -383,6 +383,14 @@ int main(void)
     WkSchedInitialize();
     WkSchedPass();
     baseline = blocksOut;
+    {
+        typedef PVOID (NTAPI *IDENTITY)(VOID);
+        IDENTITY process = (IDENTITY)find("PsGetCurrentProcess");
+        IDENTITY nativeSpelling = (IDENTITY)find("IoGetCurrentProcess");
+        PVOID borrowed = process();
+        CHECK(borrowed && process() == borrowed && nativeSpelling() == borrowed);
+        CHECK(blocksOut == baseline);
+    }
 
     lowerDriver = WkIoCreateDriver((PCWSTR)u"\\Driver\\Lower");
     filterDriver = WkIoCreateDriver((PCWSTR)u"\\Driver\\Filter");

@@ -99,7 +99,8 @@ def extra(folder=HERE):
     return out
 
 
-XP_EXTRA = {
+# Ordered to keep existing detector numbers as XP steps add rows.
+XP_EXTRA = (
     ("hal.dll", "HalSetBusData"),
     ("hal.dll", "KeAcquireSpinLock"),
     ("hal.dll", "KeRaiseIrqlToDpcLevel"),
@@ -108,7 +109,9 @@ XP_EXTRA = {
     ("ntoskrnl.exe", "Exfi386InterlockedDecrementLong"),
     ("ntoskrnl.exe", "InterlockedExchangeAdd"),
     ("ntoskrnl.exe", "KeReadStateMutex"),
-}
+    ("ntoskrnl.exe", "MmIsThisAnNtAsSystem"),
+    ("ntoskrnl.exe", "VerSetConditionMask"),
+)
 
 
 def names(native=NATIVE, folder=HERE):
@@ -158,7 +161,9 @@ def names(native=NATIVE, folder=HERE):
         seen.add((module, name, library))
         out.append({"module": module, "library": library, "init": init, "name": name,
                     "detect": len(out) + 1, "flags": 0, "requires": None})
-    for module, name in sorted(late):
+    for module, name in XP_EXTRA:
+        if (module, name) not in late:
+            continue
         key = module, name, "WKW120.SYS"
         if key in seen:
             raise SystemExit("wkw120list: %s %s twice" % (module, name))

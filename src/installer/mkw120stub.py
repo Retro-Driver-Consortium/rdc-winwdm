@@ -85,8 +85,8 @@ def supplement_names(path):
         for row in csv.DictReader(f):
             if row["State 2000"] in ("exact", "partial"):
                 names.append(row["Name"])
-    # The CPU-qualified entry uses the callback so it can refuse a bind.
-    overrides = set(OVERRIDE_NAMES) | {"ExfInterlockedCompareExchange64"}
+    # These use the callback for the same address as runtime lookup.
+    overrides = set(OVERRIDE_NAMES) | {"ExfInterlockedCompareExchange64", "VerSetConditionMask"}
     names = sorted(n for n in names if n not in overrides)
     return names
 

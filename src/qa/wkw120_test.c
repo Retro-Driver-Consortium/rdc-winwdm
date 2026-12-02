@@ -1297,6 +1297,27 @@ static BOOLEAN NTAPI fakePsGetVersion(PULONG major, PULONG minor, PULONG build, 
 
 static const WCHAR versionName[] = { 'R','t','l','G','e','t','V','e','r','s','i','o','n',0 };
 
+static const WCHAR sPsGetCurrentProcess[] = { 'P','s','G','e','t','C','u','r','r','e','n','t','P','r','o','c','e','s','s',0 };
+static const WCHAR sIoGetCurrentProcess[] = { 'I','o','G','e','t','C','u','r','r','e','n','t','P','r','o','c','e','s','s',0 };
+static const WCHAR sPsGetCurrentThread[] = { 'P','s','G','e','t','C','u','r','r','e','n','t','T','h','r','e','a','d',0 };
+static const WCHAR sKeGetCurrentThread[] = { 'K','e','G','e','t','C','u','r','r','e','n','t','T','h','r','e','a','d',0 };
+static const WCHAR sRtlVerifyVersionInfo[] = { 'R','t','l','V','e','r','i','f','y','V','e','r','s','i','o','n','I','n','f','o',0 };
+static const WCHAR sPsGetCurrentProcessId[] = { 'P','s','G','e','t','C','u','r','r','e','n','t','P','r','o','c','e','s','s','I','d',0 };
+static const WCHAR sPsGetCurrentThreadId[] = { 'P','s','G','e','t','C','u','r','r','e','n','t','T','h','r','e','a','d','I','d',0 };
+static const WCHAR sPsGetVersion[] = { 'P','s','G','e','t','V','e','r','s','i','o','n',0 };
+
+static int aliasAvailable;
+static int processObjects[2], threadObject;
+static void *attachedProcess;
+static PVOID NTAPI currentProcessFixture(VOID) { return attachedProcess; }
+static PVOID NTAPI currentThreadFixture(VOID) { return &threadObject; }
+static PVOID NTAPI creatorIdFixture(VOID) { return (PVOID)81; }
+
+static int versionNameIs(PUNICODE_STRING name, const WCHAR *expected, size_t bytes)
+{
+    return name->Length == bytes - sizeof(WCHAR) && !memcmp(name->Buffer, expected, name->Length);
+}
+
 static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
 {
     static const WCHAR psName[] = { 'P','s','G','e','t','V','e','r','s','i','o','n' };
@@ -1306,6 +1327,12 @@ static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
     };
     ULONG i;
     ++systemLookups;
+    if (versionNameIs(name, sIoGetCurrentProcess, sizeof(sIoGetCurrentProcess)))
+        return aliasAvailable ? (PVOID)currentProcessFixture : NULL;
+    if (versionNameIs(name, sKeGetCurrentThread, sizeof(sKeGetCurrentThread)))
+        return aliasAvailable ? (PVOID)currentThreadFixture : NULL;
+    if (versionNameIs(name, sPsGetCurrentProcessId, sizeof(sPsGetCurrentProcessId)))
+        return (PVOID)creatorIdFixture;
     if (name->Length == sizeof(psName) && !memcmp(name->Buffer, psName, sizeof(psName)))
         return noPsVersion ? NULL : (PVOID)fakePsGetVersion;
     if (name->Length == sizeof(versionName) - sizeof(WCHAR) &&
@@ -1338,21 +1365,72 @@ static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
     return NULL;
 }
 
+static void identity2000(PVOID (NTAPI *lookup)(PUNICODE_STRING))
+{
+    typedef PVOID (NTAPI *IDENTITY)(VOID);
+    UNICODE_STRING name;
+    IDENTITY process, thread, creator;
+    RtlInitUnicodeString(&name, sPsGetCurrentProcess);
+    attachedProcess = &processObjects[0];
+    CHECK(lookup(&name) == NULL);
+    CHECK(attachedProcess == &processObjects[0]);
+    aliasAvailable = 1;
+    process = (IDENTITY)lookup(&name);
+    CHECK(process == currentProcessFixture);
+    RtlInitUnicodeString(&name, sPsGetCurrentThread);
+    thread = (IDENTITY)lookup(&name);
+    CHECK(thread == currentThreadFixture);
+    RtlInitUnicodeString(&name, sPsGetCurrentProcessId);
+    creator = (IDENTITY)lookup(&name);
+    CHECK(creator == creatorIdFixture);
+    if (process && thread && creator) {
+        CHECK(process() == &processObjects[0] && thread() == &threadObject && creator() == (PVOID)81);
+        attachedProcess = &processObjects[1];
+        CHECK(process() == &processObjects[1] && thread() == &threadObject && creator() == (PVOID)81);
+        attachedProcess = &processObjects[0];
+        CHECK(process() == &processObjects[0] && creator() == (PVOID)81);
+    }
+    aliasAvailable = 0;
+}
+
+static void heldIdentity98(PVOID (NTAPI *lookup)(PUNICODE_STRING))
+{
+    UNICODE_STRING name;
+    BOOLEAN (NTAPI *advanced)(VOID) = (BOOLEAN (NTAPI *)(VOID))form("MmIsThisAnNtAsSystem");
+    WK_XP_CONDITIONS (NTAPI *mask)(WK_XP_CONDITIONS, ULONG, UCHAR) =
+        (WK_XP_CONDITIONS (NTAPI *)(WK_XP_CONDITIONS, ULONG, UCHAR))form("VerSetConditionMask");
+    int lookups = systemLookups;
+    const WCHAR *held[] = { sPsGetCurrentProcessId, sPsGetCurrentThreadId, sPsGetVersion,
+                           sRtlVerifyVersionInfo };
+    unsigned int i;
+    CHECK(advanced != NULL && !advanced() && !advanced());
+    CHECK(mask != NULL && mask(27, 0x80, 1) == 0x20001b && mask(27, 0, 1) == 27);
+    for (i = 0; i < sizeof(held) / sizeof(held[0]); ++i) {
+        RtlInitUnicodeString(&name, held[i]);
+        CHECK(lookup(&name) == NULL);
+        CHECK(systemLookups == lookups);
+    }
+}
+
 static void version2000(void)
 {
     typedef PVOID (NTAPI *LOOKUP)(PUNICODE_STRING);
     LOOKUP lookup = (LOOKUP)form("MmGetSystemRoutineAddress");
     NTSTATUS (NTAPI *version)(WK_XP_VERSION *);
+    NTSTATUS (NTAPI *verify)(const WK_XP_VERSION_EX *, ULONG, WK_XP_CONDITIONS);
     WK_XP_VERSION_EX result;
-    UNICODE_STRING name;
+    UNICODE_STRING name, verifyName;
     WK_TEST_SHARED_DATA savedSharedData = WkTestSharedUserData;
     RtlInitUnicodeString(&name, versionName);
+    RtlInitUnicodeString(&verifyName, sRtlVerifyVersionInfo);
 
     WkW120State = 0;
     WkW120SetSystemLookup((PVOID)fakeSystemLookup);
     WkW120SetOptions(0);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(lookup(&name) == NULL);
+    CHECK(lookup(&verifyName) == NULL);
+    identity2000(lookup);
     nativeVersion = 1;
     CHECK(lookup(&name) == (PVOID)0x8C00);
     nativeVersion = 0;
@@ -1362,11 +1440,25 @@ static void version2000(void)
     noPsVersion = 1;
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(lookup(&name) == NULL);
+    CHECK(lookup(&verifyName) == NULL);
     noPsVersion = 0;
     WkW120State = 0;
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     version = (NTSTATUS (NTAPI *)(WK_XP_VERSION *))lookup(&name);
     CHECK(version != NULL);
+    verify = (NTSTATUS (NTAPI *)(const WK_XP_VERSION_EX *, ULONG, WK_XP_CONDITIONS))lookup(&verifyName);
+    CHECK(verify != NULL);
+    if (verify) {
+        memset(&result, 0, sizeof(result));
+        result.Basic.Size = sizeof(result);
+        result.Basic.Build = 2195;
+        CHECK(verify(&result, 4, 1U << 6) == STATUS_SUCCESS);
+        versionBuild = 2196;
+        CHECK(verify(&result, 4, 1U << 6) == (NTSTATUS)0xc0000059U);
+        CHECK(verify(&result, 32, 1U << 15) == STATUS_NOT_SUPPORTED);
+        CHECK(result.Basic.Build == 2195);
+        versionBuild = 2195;
+    }
     if (version) {
         result.Basic.Size = sizeof(result.Basic);
         versionCsdLength = 6;
@@ -1395,6 +1487,14 @@ static void version2000(void)
     WkW120State = 0;
     WkW120SetOptions(0);
     WkW120SetSystemLookup(NULL);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    heldIdentity98(lookup);
+    WkW120State = 0;
+    WkW120SetOptions(1);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    heldIdentity98(lookup);
+    WkW120State = 0;
+    WkW120SetOptions(0);
 }
 
 /* The 2000 path: the system's names first, then the supplement's 2000

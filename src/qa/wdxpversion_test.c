@@ -6,6 +6,36 @@
 #include <string.h>
 #include "../kernel/wdxpversion.h"
 
+static void versionConditions(void)
+{
+    WK_XP_VERSION current = { sizeof(current), 5, 0, 2195, 2, { 0 } };
+    WK_XP_VERSION_EX wanted = { { sizeof(wanted), 4, 99, 2195, 2, { 0 } }, 0, 0, 0, 0, 0 };
+    WK_XP_CONDITIONS mask = WkXpSetCondition(0, 2, 3);
+    WK_XP_CONDITIONS high = (WK_XP_CONDITIONS)1 << 63;
+    mask = WkXpSetCondition(mask, 1, 3);
+    mask = WkXpSetCondition(mask, 4, 1);
+    mask = WkXpSetCondition(mask, 8, 1);
+    assert(mask == 603);
+    assert(WkXpSetCondition(high | mask, 0x80, 1) == (high | mask | (1U << 21)));
+    assert(WkXpSetCondition(mask, 0, 3) == mask);
+    assert(WkXpSetCondition(mask, 3, 3) == mask);
+    assert(WkXpSetCondition(mask, 0x100, 3) == mask);
+    assert(WkXpSetCondition(mask, 8, 8) == mask);
+    assert(WkXpVerifyBasicVersion(&current, &wanted, 15, mask) == 0);
+    wanted.Basic.Major = 5;
+    assert(WkXpVerifyBasicVersion(&current, &wanted, 15, mask) == (int)0xc0000059U);
+    wanted.Basic.Minor = 0;
+    assert(WkXpVerifyBasicVersion(&current, &wanted, 15, mask) == 0);
+    wanted.Basic.Build++;
+    assert(WkXpVerifyBasicVersion(&current, &wanted, 15, mask) == (int)0xc0000059U);
+    assert(WkXpVerifyBasicVersion(&current, &wanted, 15, 0) == (int)0xc000000dU);
+    assert(WkXpVerifyBasicVersion(&current, &wanted, 3, (3U << 3) | 4U) == (int)0xc00000bbU);
+    assert(WkXpVerifyBasicVersion(&current, &wanted, 0x2f, mask) == (int)0xc00000bbU);
+    assert(WkXpVerifyBasicVersion(NULL, &wanted, 15, mask) == (int)0xc00000bbU);
+    wanted.Basic.Size = sizeof(wanted.Basic);
+    assert(WkXpVerifyBasicVersion(&current, &wanted, 15, mask) == (int)0xc000000dU);
+}
+
 int main(void)
 {
     struct {
@@ -58,6 +88,7 @@ int main(void)
     assert(WkXpGetVersion(&facts, NULL) == (int)0xc000000dU);
     basic->Size = sizeof(*basic);
     assert(WkXpGetVersion(NULL, basic) == (int)0xc00000bbU && basic->Build == 0);
-    puts("XP version buffers: ok");
+    versionConditions();
+    puts("XP version buffers and conditions: ok");
     return 0;
 }
