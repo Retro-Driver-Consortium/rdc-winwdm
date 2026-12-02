@@ -162,7 +162,11 @@ static void say(const char *what, ULONG value)
 
 #ifdef WKWLTEST_51
 #include "wkwlreg51.h"
+/* The native cancellation probe needs protocol services outside WKNDIS. */
+#ifndef WKWLTEST_NOPROBE
+#define WKWLTEST_CANCEL_PROBE
 #include "wkwlcancel.h"
+#endif
 
 static void traceFrame(const char *step, ULONG length, unsigned *remaining)
 {
@@ -688,7 +692,9 @@ static VOID pnpEvent(NDIS_HANDLE context, int event, PVOID information, ULONG le
         a->Gone = TRUE;
         NdisReleaseSpinLock(&a->Lock);
         say("surprise removal", 0);
+#ifdef WKWLTEST_CANCEL_PROBE
         finishProbePackets(a->Handle, NULL, NDIS_STATUS_REQUEST_ABORTED, TRUE);
+#endif
     } else if (event == WKWL_POWER_PROFILE && information && length == sizeof(ULONG)) {
         say("power profile", *(ULONG *)information);
     }
@@ -815,7 +821,7 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
     } else
 #endif
         NdisMSetTimer(&a->Timer, 500);
-#ifdef WKWLTEST_51
+#ifdef WKWLTEST_CANCEL_PROBE
     probeAdapter(a->Handle);
 #endif
     say("initialized, AutoJoin", join);
@@ -857,7 +863,7 @@ static VOID halt(NDIS_HANDLE context)
     NdisAcquireSpinLock(&a->Lock);
     a->Halting = TRUE;
     NdisReleaseSpinLock(&a->Lock);
-#ifdef WKWLTEST_51
+#ifdef WKWLTEST_CANCEL_PROBE
     finishProbePackets(a->Handle, NULL, NDIS_STATUS_REQUEST_ABORTED, TRUE);
     if (probe.Control) {
         NdisAcquireSpinLock(&probe.Lock);
@@ -969,6 +975,8 @@ static NDIS_STATUS send(NDIS_HANDLE context, PNDIS_PACKET packet, UINT flags)
     WKWL_IO *io;
 #ifdef WKWLTEST_51
     static unsigned sendTraces = 24;
+#endif
+#ifdef WKWLTEST_CANCEL_PROBE
     NDIS_STATUS probeResult;
     if (holdProbePacket(a->Handle, packet, &probeResult)) return probeResult;
     probeAdapter(a->Handle);
@@ -1079,8 +1087,10 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
 #endif
     zero(&chars, sizeof(chars));
     c->MajorNdisVersion = 5;
-#ifdef WKWLTEST_51
+#ifdef WKWLTEST_CANCEL_PROBE
     chars.CancelSendPacketsHandler = cancelProbePackets;
+#endif
+#ifdef WKWLTEST_51
     chars.PnPEventNotifyHandler = pnpEvent;
     chars.AdapterShutdownHandler = shutdown;
 #endif
@@ -1101,7 +1111,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
         NdisTerminateWrapper(wrapper, NULL);
         return STATUS_UNSUCCESSFUL;
     }
-#ifdef WKWLTEST_51
+#ifdef WKWLTEST_CANCEL_PROBE
     registerProbe(driver, wrapper);
 #endif
     return STATUS_SUCCESS;

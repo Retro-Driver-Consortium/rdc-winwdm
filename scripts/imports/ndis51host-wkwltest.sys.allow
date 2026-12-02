@@ -1,0 +1,31 @@
+# Copyright (c) 2026 Retro Driver Consortium.
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# WKWLTEST.SYS for NDIS 5.1 readings under WKNDIS.SYS (build/ndis51host).
+# WKNDIS supplies the NDIS names and the host kernel supplies the IRP services.
+ndis.sys!NDIS_BUFFER_TO_SPAN_PAGES
+ndis.sys!NdisAcquireSpinLock
+ndis.sys!NdisAllocateMemoryWithTag
+ndis.sys!NdisAllocateSpinLock
+ndis.sys!NdisFreeMemory
+ndis.sys!NdisFreeSpinLock
+ndis.sys!NdisGetRoutineAddress
+ndis.sys!NdisGetVersion
+ndis.sys!NdisInitializeEvent
+ndis.sys!NdisInitializeWrapper
+ndis.sys!NdisMCancelTimer
+ndis.sys!NdisMGetDeviceProperty
+ndis.sys!NdisMInitializeTimer
+ndis.sys!NdisMRegisterMiniport
+ndis.sys!NdisMSetAttributesEx
+ndis.sys!NdisMSleep
+ndis.sys!NdisQueryBuffer
+ndis.sys!NdisQueryBufferOffset
+ndis.sys!NdisReleaseSpinLock
+ndis.sys!NdisSetEvent
+ndis.sys!NdisSetTimer
+ndis.sys!NdisTerminateWrapper
+ndis.sys!NdisWaitEvent
+ntoskrnl.exe!IoCancelIrp
+ntoskrnl.exe!IoInitializeIrp
+ntoskrnl.exe!IofCallDriver

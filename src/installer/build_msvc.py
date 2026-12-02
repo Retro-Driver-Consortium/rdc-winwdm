@@ -59,6 +59,8 @@ GROUP is one of:
               not part of the whole build
     wkwltest51  ndis51/WKWLTEST.SYS, the 5.1 variant for task 6.10-R, a test
                 build only and not part of the whole build
+    wkwltest51host  ndis51host/WKWLTEST.SYS, the WKNDIS 5.1 reading fixture
+                    with the native cancellation probe disabled
     wkwltestfe  ndisfe/WKWLTEST.SYS, the First Edition 5.0 reading fixture.
     w32       HOSTCTL.EXE, LOADTEST.EXE, GATETEST.EXE, STRMTEST.EXE, AVSTEST.EXE, KITCHK.EXE,
               WAVETEST.EXE, WDMWAVE.DLL and the Win16 W16CHECK.EXE with Open
@@ -73,7 +75,8 @@ GROUP is one of:
 
 With no GROUP the whole build runs: nt, class, host, tests, rel1probes,
 selftest, vmm, wkw120vxd, ndis, ndis51vxd, wpavxd, w32 and w120.
-Run wkwltest, wkwltest51, wkwltestfe and info-probe explicitly for their QA readings.
+Run wkwltest, wkwltest51, wkwltest51host, wkwltestfe and info-probe explicitly
+for their QA readings.
 
 The kits are taken from the options, else from the environment (WK_MSVC6,
 WK_W2KDDK, WK_NT4DDK, and WK_NASM, NASM's executable, for the groups that
@@ -1429,10 +1432,13 @@ class Build:
     def group_wkwltest51(self):
         self.group_wkwltest(ndis51=True)
 
+    def group_wkwltest51host(self):
+        self.group_wkwltest(ndis51=True, hosted=True)
+
     def group_wkwltestfe(self):
         self.group_wkwltest(first_edition=True)
 
-    def group_wkwltest(self, ndis51=False, first_edition=False):
+    def group_wkwltest(self, ndis51=False, first_edition=False, hosted=False):
         """WKWLTEST.SYS, the test miniport of the supplicant's emulator
         readings (design record 0036, section 5; docs/testing/wpa-test-miniport.md),
         a test build only, never part of a release, so not in the whole build:
@@ -1448,7 +1454,12 @@ class Build:
         if ndis51:
             name += '51'
             flags.append('-DWKWLTEST_51')
-            image = 'ndis51/' + image
+            if hosted:
+                name += 'host'
+                flags.append('-DWKWLTEST_NOPROBE')
+                image = 'ndis51host/' + image
+            else:
+                image = 'ndis51/' + image
         elif first_edition:
             name += 'fe'
             flags.append('-DWKWLTEST_FE')
@@ -1579,7 +1590,7 @@ def main(argv):
     p.add_argument('--keep-going', action='store_true', help='compile every file of a group before stopping')
     p.add_argument('--watcom', default=os.environ.get('WATCOM') or tools_kit(['watcom'], 'h/stdio.h'))
     p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'wkw120vxd', 'ndis', 'wpavxd', 'w32',
-                                                 'w120', 'wkwltest', 'wkwltest51', 'wkwltestfe', 'ndis51vxd',
+                                                 'w120', 'wkwltest', 'wkwltest51', 'wkwltest51host', 'wkwltestfe', 'ndis51vxd',
                                                  'rel1probes', 'info-probe'])
     args = p.parse_args(argv)
     if not args.groups:
@@ -1608,7 +1619,7 @@ def main(argv):
             (args.nt4ddk, 'lib/i386/free/ntoskrnl.lib', '--nt4ddk, WK_NT4DDK or tools/nt4ddk')]
     if args.groups in (['w32'], ['info-probe']):
         need = []
-    elif set(args.groups) <= {'wkwltest', 'wkwltest51', 'wkwltestfe', 'rel1probes'}:
+    elif set(args.groups) <= {'wkwltest', 'wkwltest51', 'wkwltest51host', 'wkwltestfe', 'rel1probes'}:
         need = need[:2]  # These test images link only 2000 DDK libraries.
     if {'w32', 'info-probe'} & set(args.groups) and not (args.watcom and os.path.isfile(os.path.join(args.watcom, 'h', 'stdio.h'))):
         print('build_msvc: no h/stdio.h under %r (--watcom, WATCOM or tools/watcom)' % args.watcom)

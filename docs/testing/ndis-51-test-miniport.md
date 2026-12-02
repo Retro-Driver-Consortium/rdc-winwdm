@@ -10,6 +10,10 @@ The variant starts on the open test network, so it needs no supplicant.
 It uses the existing test INFs and the same installed file name. Build
 with the MSVC 6.0 script's `wkwltest51` group and take the image from
 `src/build/ndis51/WKWLTEST.SYS`. Keep this image with the test media.
+For Windows 95 and NT 3.1 to 4.0 readings under WKNDIS, the
+`wkwltest51host` group builds `src/build/ndis51host/WKWLTEST.SYS` with
+5.1 registration, version and shutdown markers, and traffic support,
+with the native protocol-side cancellation probe disabled.
 
 Use QEMU usb-net (0525:A4A2) on the guest's USB controller, with QEMU's
 user network and the debug console at port E9h. Use the WKWLTEST install
