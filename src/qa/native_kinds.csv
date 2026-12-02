@@ -1,4 +1,5 @@
 Module,Name,Kind,Over,Tree,98 FE,98 SE,ME,2000,Why,Approx
+HAL.DLL,HalSetBusData,system-object,hal:HalSetBusDataByOffset,kernel/wkw120.c,exact,exact,exact,-,native offset-zero write with its byte count,-
 HAL.DLL,KeFlushWriteBuffer,portable,-,kernel/wkw120.c,exact,exact,exact,-,a serializing instruction; the system's own is under ntoskrnl.exe only,-
 NTOSKRNL.EXE,_purecall,portable,KeBugCheckEx,kernel/wdmrtl.c,exact,-,-,-,"the C++ pure call, a bug check as on the backends",-
 NTOSKRNL.EXE,CmRegisterCallback,hard,-,-,none,none,none,none,no exported routine sees the system's registry operations; a list never called would state something false (question 500),kernel/wkw120opt.c
@@ -125,3 +126,10 @@ NTOSKRNL.EXE,ZwFlushKey,system-object,-,-,none,none,none,-,the registry is the V
 NTOSKRNL.EXE,ZwOpenSymbolicLinkObject,system-object,-,-,none,none,none,-,the links are NTKERN's namespace; no exported routine opens one (question 499),kernel/wkw120opt.c
 NTOSKRNL.EXE,ZwQuerySymbolicLinkObject,system-object,-,-,none,none,none,-,with ZwOpenSymbolicLinkObject,kernel/wkw120opt.c
 NTOSKRNL.EXE,ZwSetInformationFile,system-object,-,-,none,none,none,-,the file objects are NTKERN's over IFSMgr; no exported routine sets their information (question 499),kernel/wkw120opt.c
+HAL.DLL,KeAcquireSpinLock,system-object,hal:KfAcquireSpinLock,kernel/wkw120.c,exact,exact,exact,-,stdcall thunk with caller old IRQL storage,-
+HAL.DLL,KeRaiseIrqlToDpcLevel,system-object,hal:KfRaiseIrql,kernel/wkw120.c,exact,exact,exact,-,native raise to DISPATCH_LEVEL with its old IRQL,-
+HAL.DLL,KeReleaseSpinLock,system-object,hal:KfReleaseSpinLock,kernel/wkw120.c,exact,exact,exact,-,stdcall thunk restoring the supplied IRQL,-
+NTOSKRNL.EXE,ExfInterlockedCompareExchange64,portable,-,kernel/wkw120.c,exact,exact,exact,exact,requires CPUID CX8 on 98 and Me and scoped 2000 adoption,-
+NTOSKRNL.EXE,Exfi386InterlockedDecrementLong,system-object,-,kernel/wkw120.c,exact,exact,exact,-,locked decrement with the x86 sign and zero result,-
+NTOSKRNL.EXE,InterlockedExchangeAdd,system-object,-,kernel/wkw120.c,exact,exact,exact,-,32-bit compare-exchange loop with wrapping addition and old value,-
+NTOSKRNL.EXE,KeReadStateMutex,system-object,-,kernel/wkw120.c,exact,exact,exact,-,native dispatcher signal state at the verified offset,-

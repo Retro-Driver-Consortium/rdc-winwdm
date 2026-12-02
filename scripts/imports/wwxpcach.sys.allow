@@ -1,0 +1,5 @@
+# WWXPCACH.SYS, the SpecifyCache allocation and free guest probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache
+ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache
+ntoskrnl.exe!MmGetPhysicalAddress

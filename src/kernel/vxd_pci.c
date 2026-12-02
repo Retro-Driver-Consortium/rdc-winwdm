@@ -20,7 +20,9 @@
  * allows, never a read-modify-write of a wider register: a dword written
  * back over the Status register would clear its write-one-to-clear bits.
  * The address and data cycles of one access run with interrupts masked, so
- * an ISR touching configuration space cannot slip between them.
+ * an ISR touching configuration space cannot slip between them. Restore
+ * the selector before unmasking so a system PCI owner can resume a cycle
+ * interrupted by a WINWDM handler.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -35,6 +37,7 @@
 #define CONFIG_MULTIFUNCTION    0x80
 #define CONFIG_BRIDGE_HEADER    1
 #define CONFIG_CARDBUS_HEADER   2
+#define CONFIG_PRIMARY_BUS      0x18
 #define CONFIG_SECONDARY_BUS    0x19
 #define CONFIG_SUBORDINATE_BUS  0x1a
 #define MAX_BRIDGE_DEPTH        8
@@ -47,8 +50,10 @@ static ULONG addressOf(ULONG bus, ULONG device, ULONG function, ULONG offset)
 static ULONG readOne(ULONG bus, ULONG device, ULONG function, ULONG offset, ULONG width)
 {
     ULONG token = WkPlatDisable(), value;
+    ULONG selector = WkPlatPortRead(CONFIG_ADDRESS, 4);
     WkPlatPortWrite(CONFIG_ADDRESS, 4, addressOf(bus, device, function, offset));
     value = WkPlatPortRead((USHORT)(CONFIG_DATA + (offset & 3)), width);
+    WkPlatPortWrite(CONFIG_ADDRESS, 4, selector);
     WkPlatRestore(token);
     return value;
 }
@@ -56,8 +61,10 @@ static ULONG readOne(ULONG bus, ULONG device, ULONG function, ULONG offset, ULON
 static VOID writeOne(ULONG bus, ULONG device, ULONG function, ULONG offset, ULONG width, ULONG value)
 {
     ULONG token = WkPlatDisable();
+    ULONG selector = WkPlatPortRead(CONFIG_ADDRESS, 4);
     WkPlatPortWrite(CONFIG_ADDRESS, 4, addressOf(bus, device, function, offset));
     WkPlatPortWrite((USHORT)(CONFIG_DATA + (offset & 3)), width, value);
+    WkPlatPortWrite(CONFIG_ADDRESS, 4, selector);
     WkPlatRestore(token);
 }
 
@@ -140,13 +147,17 @@ static BOOLEAN scanBus(ULONG bus, ULONG target, UCHAR depth, PUCHAR depths)
             if (header != CONFIG_BRIDGE_HEADER && header != CONFIG_CARDBUS_HEADER)
                 continue;
 
+            if (readOne(bus, device, function, CONFIG_PRIMARY_BUS, 1) != bus)
+                continue;
             secondary = readOne(bus, device, function, CONFIG_SECONDARY_BUS, 1);
             subordinate = readOne(bus, device, function, CONFIG_SUBORDINATE_BUS, 1);
+            if (secondary <= bus || subordinate < secondary)
+                continue;
             if (secondary <= target && target <= subordinate)
                 return TRUE;
             if (depth == MAX_BRIDGE_DEPTH)
                 continue;
-            next = secondary > bus ? secondary : bus + 1;
+            next = secondary;
             for (; next <= subordinate && next < target; ++next) {
                 if (!depths[next] || nextDepth < depths[next])
                     depths[next] = nextDepth;
@@ -177,11 +188,11 @@ static BOOLEAN validBus(ULONG target)
     return FALSE;
 }
 
-static BOOLEAN validHalRequest(BUS_DATA_TYPE type, ULONG bus, ULONG slot, ULONG offset, ULONG length)
+static BOOLEAN validHalRequest(ULONG bus, ULONG slot, ULONG offset, ULONG length)
 {
     ULONG device = slotDevice(slot);
 
-    if ((ULONG)type != PCI_CONFIGURATION || bus > 255 || slot > 255 ||
+    if (bus > 255 || slot > 255 ||
         offset >= CONFIG_BYTES || !length || !validBus(bus))
         return FALSE;
     if (slotFunction(slot) == 0)
@@ -194,7 +205,7 @@ static ULONG NTAPI wkHalGetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG 
     PVOID buffer, ULONG offset, ULONG length)
 {
     ULONG device = slotDevice(slot), function = slotFunction(slot);
-    if (!validHalRequest(type, bus, slot, offset, length))
+    if ((ULONG)type != PCI_CONFIGURATION || !buffer || !validHalRequest(bus, slot, offset, length))
         return 0;
     /* NT's answer for an empty slot: the invalid vendor id, two bytes. */
     if (!present(bus, device, function)) {
@@ -216,7 +227,7 @@ static ULONG NTAPI wkHalGetBusData(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PV
 static ULONG NTAPI wkHalSetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG slot,
     PVOID buffer, ULONG offset, ULONG length)
 {
-    if (!validHalRequest(type, bus, slot, offset, length))
+    if ((ULONG)type != PCI_CONFIGURATION || !buffer || !validHalRequest(bus, slot, offset, length))
         return 0;
     return WkPciWrite(bus, slotDevice(slot), slotFunction(slot), offset, buffer, length);
 }

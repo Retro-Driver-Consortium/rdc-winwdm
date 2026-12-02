@@ -64,6 +64,37 @@ static __inline long WkCcLoad(volatile long *p)
 static __inline void WkCcStore(volatile long *p, long v)
 { __asm { mov ecx, p } __asm { mov eax, v } __asm { mov [ecx], eax } }
 
+/* The caller must check CPUID.01h:EDX.CX8 before publishing this entry. */
+static __inline WK_S64 WkCcCompareExchange64(volatile WK_S64 *p, WK_S64 v, WK_S64 c)
+{
+    __asm {
+        mov esi, p
+        mov ebx, dword ptr v
+        mov ecx, dword ptr v[4]
+        mov eax, dword ptr c
+        mov edx, dword ptr c[4]
+        lock cmpxchg8b qword ptr [esi]
+        mov dword ptr c, eax
+        mov dword ptr c[4], edx
+    }
+    return c;
+}
+
+/* XP DDK ntddk.h:6782-6802 encodes the result in the x86 SF/ZF
+ * positions of the saved flags byte. LOCK DEC also runs on a 386. */
+static __inline long WkCcDecrementResult(volatile long *p)
+{
+    long result;
+    __asm {
+        mov ecx, p
+        lock dec dword ptr [ecx]
+        lahf
+        and eax, 0c000h
+        mov result, eax
+    }
+    return result;
+}
+
 #define WK_XCHG(p, v) WkCcExchange((volatile long *)(p), (long)(v))
 #define WK_XCHG_PTR(p, v) ((void *)WkCcExchange((volatile long *)(p), (long)(v)))
 #define WK_LOAD(p) WkCcLoad((volatile long *)(p))
@@ -108,6 +139,14 @@ static __inline__ void WkCcRestore(unsigned long f)
 static __inline__ void WkCcEnable(void) { __asm__ volatile ("sti" : : : "memory"); }
 static __inline__ void WkCcPause(void) { __asm__ volatile ("pause"); }
 #endif
+
+#define WkCcCompareExchange64(p, v, c) __sync_val_compare_and_swap((p), (c), (v))
+
+static __inline long WkCcDecrementResult(volatile int *p)
+{
+    int value = __atomic_sub_fetch(p, 1, __ATOMIC_SEQ_CST);
+    return value < 0 ? 0x8000 : value == 0 ? 0x4000 : 0;
+}
 
 #define WK_XCHG(p, v) __atomic_exchange_n((p), (v), __ATOMIC_ACQ_REL)
 #define WK_XCHG_PTR(p, v) __atomic_exchange_n((p), (v), __ATOMIC_ACQ_REL)

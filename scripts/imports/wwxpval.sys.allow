@@ -1,0 +1,6 @@
+# WWXPVAL.SYS, the contiguous-placement probe with the present-page query.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!MmAllocateContiguousMemory
+ntoskrnl.exe!MmFreeContiguousMemory
+ntoskrnl.exe!MmGetPhysicalAddress
+ntoskrnl.exe!MmIsAddressValid

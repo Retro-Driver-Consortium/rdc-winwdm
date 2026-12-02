@@ -54,6 +54,7 @@ NTOSKRNL.EXE,KeAcquireSpinLockAtDpcLevel,absent,absent,absent,present,present,pr
 NTOSKRNL.EXE,KeAreApcsDisabled,absent,absent,absent,absent,absent,absent,absent,system-object,-,-,none,none,none,none,"the thread's APC disable count, which no kit of the four declares (question 499)",kernel/wkw120opt.c
 NTOSKRNL.EXE,KeDeregisterBugCheckCallback,absent,absent,absent,present,present,present,present,system-object,-,-,none,none,none,-,with KeRegisterBugCheckCallback (question 499),kernel/wkw120opt.c
 NTOSKRNL.EXE,KeEnterCriticalRegion,absent,present,present,present,present,present,present,system-object,-,-,none,-,-,-,"the thread's APC disable count, which the 98 kit does not declare (question 499)",kernel/wkw120opt.c
+HAL.DLL,HalSetBusData,absent,absent,absent,present,present,present,present,system-object,hal:HalSetBusDataByOffset,kernel/wkw120.c,exact,exact,exact,-,native offset-zero write with its byte count,-
 HAL.DLL,KeFlushWriteBuffer,absent,absent,absent,present,present,present,present,portable,-,kernel/wkw120.c,exact,exact,exact,-,a serializing instruction; the system's own is under ntoskrnl.exe only,-
 NTOSKRNL.EXE,KeGetRecommendedSharedDataAlignment,absent,absent,absent,absent,absent,absent,absent,portable,-,kernel/wdmsvc.c,exact,exact,exact,exact,"a recommendation: 64, a Pentium's cache line, as on the backends",-
 NTOSKRNL.EXE,KeLeaveCriticalRegion,absent,present,present,present,present,present,present,system-object,-,-,none,-,-,-,with KeEnterCriticalRegion (question 499),kernel/wkw120opt.c
@@ -125,3 +126,10 @@ NTOSKRNL.EXE,ZwFlushKey,absent,absent,absent,present,present,present,present,sys
 NTOSKRNL.EXE,ZwOpenSymbolicLinkObject,absent,absent,absent,present,present,present,present,system-object,-,-,none,none,none,-,the links are NTKERN's namespace; no exported routine opens one (question 499),kernel/wkw120opt.c
 NTOSKRNL.EXE,ZwQuerySymbolicLinkObject,absent,absent,absent,present,present,present,present,system-object,-,-,none,none,none,-,with ZwOpenSymbolicLinkObject,kernel/wkw120opt.c
 NTOSKRNL.EXE,ZwSetInformationFile,absent,absent,absent,present,present,present,present,system-object,-,-,none,none,none,-,the file objects are NTKERN's over IFSMgr; no exported routine sets their information (question 499),kernel/wkw120opt.c
+HAL.DLL,KeAcquireSpinLock,absent,absent,absent,present,present,present,present,system-object,hal:KfAcquireSpinLock,kernel/wkw120.c,exact,exact,exact,-,stdcall thunk with caller old IRQL storage,-
+HAL.DLL,KeRaiseIrqlToDpcLevel,absent,absent,absent,present,present,present,present,system-object,hal:KfRaiseIrql,kernel/wkw120.c,exact,exact,exact,-,native raise to DISPATCH_LEVEL with its old IRQL,-
+HAL.DLL,KeReleaseSpinLock,absent,absent,absent,present,present,present,present,system-object,hal:KfReleaseSpinLock,kernel/wkw120.c,exact,exact,exact,-,stdcall thunk restoring the supplied IRQL,-
+NTOSKRNL.EXE,ExfInterlockedCompareExchange64,absent,absent,absent,absent,absent,absent,absent,portable,-,kernel/wkw120.c,exact,exact,exact,exact,requires CPUID CX8 on 98 and Me and scoped 2000 adoption,-
+NTOSKRNL.EXE,Exfi386InterlockedDecrementLong,absent,absent,absent,present,present,present,present,system-object,-,kernel/wkw120.c,exact,exact,exact,-,locked decrement with the x86 sign and zero result,-
+NTOSKRNL.EXE,InterlockedExchangeAdd,absent,absent,absent,present,present,present,present,system-object,-,kernel/wkw120.c,exact,exact,exact,-,32-bit compare-exchange loop with wrapping addition and old value,-
+NTOSKRNL.EXE,KeReadStateMutex,absent,absent,absent,present,present,present,present,system-object,-,kernel/wkw120.c,exact,exact,exact,-,native dispatcher signal state at the verified offset,-

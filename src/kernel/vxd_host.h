@@ -69,7 +69,7 @@ VOID WkPlatFree(PVOID address);
 /* Physically contiguous locked pages, zeroed, every page frame at or below
  * highestPage, the first aligned to alignPages (a power of two, 1 for any).
  * *handle frees them. */
-PVOID WkPlatAllocatePages(ULONG pages, ULONG highestPage, ULONG alignPages, PULONG handle);
+PVOID WkPlatAllocatePages(ULONG pages, ULONG lowestPage, ULONG highestPage, ULONG alignPages, PULONG handle);
 VOID WkPlatFreePages(ULONG handle);
 /* One locked page, zeroed, its frame from lowestPage to highestPage; its
  * frame in *frame, *handle frees it by WkPlatFreePages. NULL when none. */
@@ -555,10 +555,13 @@ PVOID WkVxdXpLockLookup(ULONG vmmVersion, BOOLEAN halModule, const char *name,
                        int (*same)(const char *, const char *));
 /* vxd_lookup.c: the stage-2 tables, then the approximations with the option. */
 PVOID WkLoaderLookupTables(const WK_EXPORT *const *tables, BOOLEAN optedIn, const char *name);
+PVOID WkVxdXpCompareExchange64(VOID);
+PVOID WkVxdXpMemoryLookup(ULONG vmmVersion, BOOLEAN halModule, BOOLEAN optedIn, const char *name);
 extern const WK_EXPORT WkIoExports[];
 extern const WK_EXPORT WkResExports[];
 VOID WkResRelease(PDRIVER_OBJECT driver);
 extern const WK_EXPORT WkMemoryExports[];
+extern const WK_EXPORT WkMemoryApproximateExports[];
 extern const WK_EXPORT WkPciExports[];
 extern const WK_EXPORT WkDmaExports[];
 extern const WK_EXPORT WkRegistryExports[];

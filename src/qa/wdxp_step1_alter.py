@@ -16,7 +16,7 @@ FLAGS = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2"]
 
 
 def check(directory, case, source, old, new, test, flags, diagnostic=None,
-          helpers=(), failure=None):
+          helpers=(), failure=None, args=()):
     original = (SRC / "kernel" / source).read_text(encoding="ascii")
     if old is not None and original.count(old) != 1:
         raise SystemExit("wdxp_step1_alter: ambiguous alteration for " + case)
@@ -32,7 +32,7 @@ def check(directory, case, source, old, new, test, flags, diagnostic=None,
             raise SystemExit("wdxp_step1_alter: expected compiler refusal for " + case)
         return
     build.check_returncode()
-    run = subprocess.run([str(image)], cwd=directory, capture_output=True, text=True, timeout=35)
+    run = subprocess.run([str(image), *args], cwd=directory, capture_output=True, text=True, timeout=35)
     if old is None:
         run.check_returncode()
     elif failure is not None:

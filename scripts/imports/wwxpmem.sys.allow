@@ -1,0 +1,5 @@
+# WWXPMEM.SYS, the common contiguous-placement probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!MmAllocateContiguousMemory
+ntoskrnl.exe!MmFreeContiguousMemory
+ntoskrnl.exe!MmGetPhysicalAddress

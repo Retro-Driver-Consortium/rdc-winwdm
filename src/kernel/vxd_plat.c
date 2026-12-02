@@ -216,13 +216,13 @@ VOID WkPlatPortWrite(USHORT port, ULONG width, ULONG value)
 PVOID WkPlatAllocate(ULONG bytes) { return bytes ? WkVmmHeapAllocate(bytes, HEAPZEROINIT) : NULL; }
 VOID WkPlatFree(PVOID address) { if (address) WkVmmHeapFree(address, 0); }
 
-PVOID WkPlatAllocatePages(ULONG pages, ULONG highestPage, ULONG alignPages, PULONG handle)
+PVOID WkPlatAllocatePages(ULONG pages, ULONG lowestPage, ULONG highestPage, ULONG alignPages, PULONG handle)
 {
     ULONG physical = 0;
     PVOID linear;
     *handle = 0;
     if (!pages) return NULL;
-    linear = WkVmmPageAllocate(pages, PG_SYS, 0, alignPages ? alignPages - 1 : 0, 0, highestPage,
+    linear = WkVmmPageAllocate(pages, PG_SYS, 0, alignPages ? alignPages - 1 : 0, lowestPage, highestPage,
         &physical, PAGEZEROINIT | PAGEUSEALIGN | PAGECONTIG | PAGEFIXED, handle);
     if (!linear) *handle = 0;
     return linear;

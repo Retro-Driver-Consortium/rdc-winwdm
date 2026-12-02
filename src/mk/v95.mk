@@ -25,7 +25,7 @@
 # (qa/pldrprobe_img.c, the tests group).
 MSVC_IMAGES += build/winwdm-vmm.lib build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/WKPRBSYS.SYS build/WKPRBIMP.SYS     build/WKLOADT.SYS build/WKRRA.SYS build/WKRRB.SYS build/WKRRC.SYS build/WKRRD.SYS build/WKGATE.SYS build/WKSTRML.SYS build/WKAVST.SYS build/WKEDUPNP.SYS build/WKSEHT.SYS build/WKSEHC.SYS build/WKSEHF.SYS build/WKSEHS.SYS build/WKLIBT.SYS build/WKLIBU.SYS build/WKLIBV.SYS
 # The APM and shutdown reading of design record 0038.
-MSVC_IMAGES += build/cmtrace/WINWDM.386 build/WKCMPOW.SYS build/WWXPLOCK.SYS
+MSVC_IMAGES += build/cmtrace/WINWDM.386 build/WKCMPOW.SYS build/WWXPLOCK.SYS build/WWXPPCI.SYS build/WWXPBUS.SYS build/WWXPRES.SYS build/WWXPDET.SYS build/WWXPCACH.SYS
 fsdiag: build/fsdiag/WINWDM.386
 kitload: build/kitload/WINWDM.386
 pldrprobe: build/pldrprobe/WINWDM.386
@@ -54,8 +54,8 @@ VMM2_HOST_CC = $(CC) -DWK_HOST_TEST -Ikernel -Iinclude -std=c11 -Wall -Wextra -W
 CHECK_TESTS += build/vxd_worker_test
 build/vxd_worker_test: qa/vxd_worker_test.c kernel/vxd_worker.c kernel/queue.h kernel/wkcc.h qa/units_host/ntddk.h | build
 	$(VMM2_HOST_CC) -D_NTDDK_ -include qa/units_host/ntddk.h -Iqa/units_host $(filter %.c,$^) -o $@
-build/vmm_sched_test: qa/vmm_sched_test.c kernel/vxd_sched.c host/hmathc.c kernel/vxd_host.h qa/vmm_sched_host/ntddk.h | build
-	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $(filter %.c,$^) -o $@
+build/vmm_sched_test: qa/vmm_sched_test.c qa/wwxpdpc.c kernel/vxd_sched.c host/hmathc.c kernel/vxd_host.h kernel/wkcc.h qa/vmm_sched_host/ntddk.h | build
+	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $(filter-out qa/wwxpdpc.c,$(filter %.c,$^)) -o $@
 build/vmm_obj_test: qa/vmm_obj_test.c kernel/vxd_obj.c kernel/vxd_host.h qa/vmm_sched_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $(filter %.c,$^) -o $@
 build/vmm_reg_test: kernel/vxd_plat31.h kernel/wdmregabi.h kernel/wdmregcb.h kernel/wdmregwrap.h kernel/wdmregrtl.h kernel/wdmregroot.h kernel/wdmregstr.h qa/vmm_reg_test.c kernel/vxd_reg.c kernel/vxd_host.h qa/vmm_reg_host/ntddk.h | build
@@ -105,8 +105,8 @@ CHECK_TESTS += build/wdmcpu_test
 build/wdmcpu_test: qa/wdmcpu_test.c kernel/wdmcpu.c kernel/wdmcpu.h | build
 	$(VMM2_HOST_CC) $(filter %.c,$^) -o $@
 CHECK_TESTS += build/vmm_approx_test
-build/vmm_approx_test: qa/vmm_approx_test.c kernel/vxd_lookup.c kernel/vxd_approx.c kernel/wdmcpu.c kernel/wdmcpu.h kernel/vxd_host.h qa/vmm_hio_host/ntddk.h | build
-	$(VMM2_HOST_CC) -Iqa/vmm_hio_host $(filter %.c,$^) -o $@
+build/vmm_approx_test: qa/vmm_approx_test.c kernel/vxd_lookup.c kernel/vxd_approx.c kernel/wdmcpu.c kernel/wdmcpu.h kernel/vxd_host.h kernel/wkcc.h qa/vmm_hio_host/ntddk.h | build
+	$(VMM2_HOST_CC) -pthread -Iqa/vmm_hio_host $(filter %.c,$^) -o $@
 build/vmm_pnp_test: qa/vmm_pnp_test.c kernel/vxd_pnpid.c kernel/vxd_pnp.h kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_pnp_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_pnp_host $(filter %.c,$^) -o $@
 

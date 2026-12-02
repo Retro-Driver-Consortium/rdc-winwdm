@@ -290,20 +290,30 @@ void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entr
             {
                 long d = loader->Detect(loader->Ctx, n->Detect);
                 states[e].Present[k] = (unsigned char)(d < 0 ? WK_UNKNOWN : d != 0);
+                if (!d && (n->Flags & WKW120_FLAG_CX8)) {
+                    typedef unsigned long (WKW120_STDCALL *HAS_CX8)(void);
+                    HAS_CX8 hasCx8;
+                    for (l = 0; l < nLib; ++l)
+                        if (wkEq(libs[l].Library, entries[e].Library)) break;
+                    hasCx8 = l < nLib && libs[l].Module ? (HAS_CX8)loader->Resolve(
+                        loader->Ctx, libs[l].Module, "WkW120HasCx8") : (HAS_CX8)0;
+                    if (!hasCx8 || !hasCx8()) states[e].Present[k] = WK_UNKNOWN;
+                }
             }
         }
     }
 
     /* The opted-in set is complete when, on the running system, every listed
      * name of the default and option sets detected absent is kept (none held
-     * absent, 0042, section 4.6); the level name is not part of those sets. */
+     * absent, 0042, section 4.6). The level name and the XP additions
+     * are outside this gate (0063, section 4). */
     complete = 1;
     for (e = 0; e < count; ++e) {
         unsigned short k;
         if (!wkEq(entries[e].Library, WKW120_SUPPLEMENT)) continue;
         if (!states[e].Present) { complete = 0; continue; }
         for (k = 0; k < entries[e].Count; ++k) {
-            if (entries[e].Names[k].Flags & WKW120_FLAG_LEVEL) continue;
+            if (entries[e].Names[k].Flags & (WKW120_FLAG_LEVEL | WKW120_FLAG_XP_EXTRA)) continue;
             /* A name not told may be absent and not bound (0042, 4.6). */
             if (states[e].Present[k] == WK_UNKNOWN) complete = 0;
             if (!states[e].Present[k] && !wkKept(&states[e], k, option, 1)) complete = 0;

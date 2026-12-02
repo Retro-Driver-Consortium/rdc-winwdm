@@ -14,7 +14,11 @@
 #include <stdarg.h>
 
 #define NTAPI
+#if defined(WK_XP_CX8_HOST_TEST)
+#define FASTCALL __attribute__((fastcall))
+#else
 #define FASTCALL
+#endif
 #define __cdecl
 #define IN
 #define OUT

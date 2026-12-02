@@ -539,7 +539,20 @@ class Build:
         o['WKQRV'] = [d('wkqrv', 'qa/qrvprobe.c')]
         o['WKQRS'] = [d('wkqrs', 'qa/qrvprobe.c', '-DWK_QRV_SAFE')]
         o['WKQCP'] = [d('wkqcp', 'qa/qcprobe.c')]
+        o['WWXPPCI'] = [d('wwxppci', 'qa/wwxppci.c')]
+        o['WWXPBUS'] = [d('wwxpbus', 'qa/wwxpbus.c')]
+        o['WWXPRES'] = [d('wwxpres', 'qa/wwxpres.c')]
+        o['WWXPDET'] = [d('wwxpdet', 'qa/wwxpdet.c')]
+        o['WWXPCACH'] = [d('wwxpcach', 'qa/wwxpcach.c')]
+        o['WWXPMEM'] = [d('wwxpmem', 'qa/wwxpmem.c')]
+        o['WWXPVAL'] = [d('wwxpval', 'qa/wwxpmem.c', '-DWK_PROBE_VALID')]
+        o['WWXPOWN'] = [d('wwxpown', 'qa/wwxpmem.c', '-DWK_PROBE_OWNED')]
+        o['WWXPNC'] = [d('wwxpnc', 'qa/wwxpnc.c')]
+        o['WWXPSECT'] = [d('wwxpsect', 'qa/wwxpsect.c')]
         o['WWXPLOCK'] = [d('wwxplock', 'qa/wwxplock.c')]
+        o['WWXPCX8'] = [d('wwxpcx8', 'qa/wwxpcx8.c')]
+        o['WWXPDSP'] = [d('wwxpdsp', 'qa/wwxpdsp.c')]
+        o['WWXPDPC'] = [d('wwxpdpc', 'qa/wwxpdpc.c')]
         o['WKLVLIB'] = [d('wklvlib', 'qa/level_drv.c', '-DWK_LEVEL_LIB')]
         for x in ('A', 'B'):
             o['WKLVL' + x] = [d('wklvl' + x.lower(), 'qa/level_drv.c', '-DWK_LEVEL_NAME="%s"' % x)]
@@ -598,6 +611,10 @@ class Build:
                             ['KeAcquireInStackQueuedSpinLockAtDpcLevel',
                              'KeReleaseInStackQueuedSpinLockFromDpcLevel']),
         ]
+        wwxpcx8 = self.import_lib('wwxpcx8-nt', 'ntoskrnl.exe',
+                                   ['ExfInterlockedCompareExchange64'])
+        wwxpdsp = self.import_lib('wwxpdsp-hal', 'hal.dll',
+                                  ['KeAcquireSpinLock@8', 'KeReleaseSpinLock@8'], undecorate=True)
         wklibt = self.import_lib('wklibt', 'WKLIBT.SYS', ['WkltValue', 'WkltPoke'])
         wklibx = self.lib_def('wklibx', os.path.join(self.src, 'qa', 'vmm_lib_absent.def'))
         w110 = [self.lib_def('wdm110-' + m, os.path.join(self.src, 'qa', 'wdm110_%s.def' % m)) for m in ('ntoskrnl', 'hal')]
@@ -624,7 +641,20 @@ class Build:
             ('WKQRV', [wkqrvcm], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKQRS', [wkqrvcm], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKQCP', [], lib('ntoskrnl.lib')),
+            ('WWXPPCI', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WWXPBUS', [], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WWXPRES', [], lib('ntoskrnl.lib')),
+            ('WWXPDET', [], lib('ntoskrnl.lib')),
+            ('WWXPCACH', [], lib('ntoskrnl.lib')),
+            ('WWXPMEM', [], lib('ntoskrnl.lib')),
+            ('WWXPVAL', [], lib('ntoskrnl.lib')),
+            ('WWXPOWN', [], lib('ntoskrnl.lib')),
+            ('WWXPNC', [], lib('ntoskrnl.lib')),
+            ('WWXPSECT', [], lib('ntoskrnl.lib')),
             ('WWXPLOCK', wwxplock, lib('ntoskrnl.lib', 'hal.lib')),
+            ('WWXPCX8', [wwxpcx8], lib('ntoskrnl.lib')),
+            ('WWXPDSP', [wwxpdsp], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WWXPDPC', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLVLA', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKLVLB', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKHID', [ks_memory], lib('hidparse.lib', 'ntoskrnl.lib', 'hal.lib')),
@@ -1017,6 +1047,7 @@ class Build:
             '__imp__ExAllocatePoolWithTag@12',
             '__imp__ExFreePool@4',
             '__imp__ExQueueWorkItem@8',
+            '__imp__HalSetBusDataByOffset@24',
             '__imp__IoAcquireCancelSpinLock@4',
             '__imp__IoAllocateDriverObjectExtension@16',
             '__imp__IoAllocateErrorLogEntry@8',

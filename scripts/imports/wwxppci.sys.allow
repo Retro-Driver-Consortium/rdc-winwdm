@@ -1,0 +1,4 @@
+# WWXPPCI.SYS, the PCI bus-data guest probe.
+hal.dll!HalGetBusData
+hal.dll!HalSetBusDataByOffset
+ntoskrnl.exe!DbgPrint

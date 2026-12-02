@@ -1,0 +1,18 @@
+module,name,95 retail,95 OSR2,NT 3.1,NT 3.50,NT 3.51,NT 4.0,98 FE,98 SE,Me,2000 RTM,2000 SP1,2000 SP3,2000 SP4
+ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,system,system,system,system,system,system,system,system,system,system,system
+ntoskrnl.exe,MmAllocateNonCachedMemory,held,held,system,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,system,system,system,system,system,system,system,system,system,system,system
+ntoskrnl.exe,MmFreeNonCachedMemory,held,held,system,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,system,system,system,system,system,system,system,system,system,system,system
+ntoskrnl.exe,MmIsAddressValid,exact,exact,system,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,MmIsNonPagedSystemAddressValid,opt-in-partial,opt-in-partial,system,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,MmLockPagableSectionByHandle,hosted-pending,hosted-pending,hosted-pending,hosted-pending,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,held,held,held,held,held,held,system,system,system,system
+ntoskrnl.exe,MmMapVideoDisplay,held,held,held,held,held,system,held,held,held,system,system,system,system
+ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,held,held,held,held,held,held,system,system,system,system
+ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,held,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,held,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,held,held,system,held,held,held,system,system,system,system
+ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,held,held,held,held,held,held,system,system,system,system
+ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,held,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,held,system,system,held,held,held,system,system,system,system

@@ -1,0 +1,11 @@
+# WWXPDSP.SYS, the XP dispatcher and interlocked call forms.
+hal.dll!KeAcquireSpinLock
+hal.dll!KeGetCurrentIrql
+hal.dll!KeRaiseIrqlToDpcLevel
+hal.dll!KeReleaseSpinLock
+hal.dll!KfLowerIrql
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!Exfi386InterlockedDecrementLong
+ntoskrnl.exe!InterlockedExchangeAdd
+ntoskrnl.exe!KeInitializeMutex
+ntoskrnl.exe!KeReadStateMutex

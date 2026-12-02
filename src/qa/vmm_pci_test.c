@@ -25,6 +25,25 @@ static PVOID find(const char *name)
 
 static ULONG slot(ULONG device, ULONG function) { return device | (function << 5); }
 
+static void testCacheLineWrite(GET_BY_OFFSET get, GET_BY_OFFSET set, ULONG offset, ULONG length)
+{
+    UCHAR before[6] = {0}, after[6] = {0}, data[4], changed;
+    ULONG i;
+
+    CHECK(get(PCIConfiguration, 0, slot(4, 0), before, 0x0a, sizeof(before)) == sizeof(before));
+    for (i = 0; i < length; ++i)
+        data[i] = before[offset - 0x0a + i];
+    changed = (UCHAR)(before[2] ^ 0x10);
+    data[0x0c - offset] = changed;
+    CHECK(set(PCIConfiguration, 0, slot(4, 0), data, offset, length) == length);
+    CHECK(get(PCIConfiguration, 0, slot(4, 0), after, 0x0a, sizeof(after)) == sizeof(after));
+    for (i = 0; i < sizeof(after); ++i)
+        CHECK(after[i] == (i == 2 ? changed : before[i]));
+    CHECK(set(PCIConfiguration, 0, slot(4, 0), before, 0x0a, sizeof(before)) == sizeof(before));
+    CHECK(get(PCIConfiguration, 0, slot(4, 0), after, 0x0a, sizeof(after)) == sizeof(after));
+    CHECK(memcmp(before, after, sizeof(before)) == 0);
+}
+
 int main(void)
 {
     GET_BY_OFFSET getByOffset = (GET_BY_OFFSET)find("HalGetBusDataByOffset");
@@ -46,6 +65,8 @@ int main(void)
     f3->space[0x0e] = 0x00;
     alias = addFunction(0, 4, 1, 0x1b36, 0x000d);        /* a single-function device answering function 1 too */
     alias->space[0x0e] = 0x00;
+
+    configAddress = 0x80001010;
 
     /* Whole header and odd pieces, byte-exact. */
     n = get(PCIConfiguration, 0, slot(4, 0), buffer, 64);
@@ -80,9 +101,19 @@ int main(void)
         same &= xhci->space[0x11 + i] == data[i];
     CHECK(same && xhci->space[0x10] == (UCHAR)(0x10 ^ 0x5a) && xhci->space[0x18] == (UCHAR)(0x18 ^ 0x5a));
     data[0] = 0x11; data[1] = 0x22; data[2] = 0x33; data[3] = 0x44;
-    CHECK(set(PCIConfiguration, 2, slot(1, 3), data, 4) == 4 && f3->space[3] == 0x44);
+    CHECK(set(PCIConfiguration, 2, slot(1, 3), data, 4) == 4 && f3->space[3] == 0x71);
+    writeCount = 0;
+    CHECK(setByOffset(PCIConfiguration, 0, slot(4, 0), data, 255, 0xffffffffUL) == 1);
+    CHECK(writeCount == 1 && writes[0].offset == 255 && writes[0].width == 1 &&
+          xhci->space[255] == data[0]);
+    CHECK(setByOffset(PCIConfiguration, 0, slot(4, 0), data, 256, 1) == 0);
+    CHECK(setByOffset(PCIConfiguration, 0, slot(4, 0), data, 255, 0) == 0);
+    CHECK(writeCount == 1);
     CHECK(WkPciWrite(0, 4, 0, 0x3c, data, 1) == 1 && xhci->space[0x3c] == 0x11);
     CHECK(WkPciRead(0, 4, 0, 0x3c, data + 4, 1) == 1 && data[4] == 0x11);
+    testCacheLineWrite(getByOffset, setByOffset, 0x0c, 1);
+    testCacheLineWrite(getByOffset, setByOffset, 0x0b, 2);
+    testCacheLineWrite(getByOffset, setByOffset, 0x0b, 4);
 
     /* An empty slot: the invalid vendor id at offset 0, nothing elsewhere. */
     memset(buffer, 0, 8);
@@ -121,16 +152,28 @@ int main(void)
     bridge->space[0x1a] = 3;
     CHECK(get(PCIConfiguration, 4, slot(7, 0), buffer, 64) == 0);
 
+    bridge->space[0x18] = 1;
+    CHECK(get(PCIConfiguration, 2, slot(1, 3), buffer, 4) == 0);
+    bridge->space[0x18] = 0;
+
     /* Out of range and other bus types. */
     CHECK(get(PCIConfiguration, 256, slot(4, 0), buffer, 4) == 0);
     CHECK(set(PCIConfiguration, 256, slot(4, 0), data, 4) == 0);
     CHECK(get(Cmos, 0, slot(4, 0), buffer, 4) == 0);
     CHECK(get(EisaConfiguration, 0, slot(4, 0), buffer, 4) == 0);
+    memset(buffer, 0xee, sizeof(buffer));
+    CHECK(getByOffset(EisaConfiguration, 0, slot(4, 0), buffer, 5, 7) == 0);
+    for (i = 0; i < sizeof(buffer); ++i)
+        CHECK(buffer[i] == 0xee);
+    CHECK(set(EisaConfiguration, 0, slot(4, 0), data, 4) == 0);
     CHECK(set(Cmos, 0, slot(4, 0), data, 4) == 0);
+    CHECK(setByOffset(EisaConfiguration, 0, slot(4, 0), data, 4, 2) == 0);
     CHECK(WkPciRead(0, 32, 0, 0, buffer, 4) == 0 && WkPciRead(0, 4, 8, 0, buffer, 4) == 0);
     CHECK(get(PCIConfiguration, 0, slot(4, 0), buffer, 0) == 0);
+    CHECK(get(PCIConfiguration, 0, slot(4, 0), NULL, 4) == 0);
+    CHECK(getByOffset(PCIConfiguration, 0, slot(4, 0), NULL, 0x0b, 2) == 0);
 
-    CHECK(badPortAccess == 0 && disableDepth == 0);
+    CHECK(configAddress == 0x80001010 && badPortAccess == 0 && disableDepth == 0);
     if (failures) {
         printf("FAIL: %d check(s) of the stage-2 PCI configuration services\n", failures);
         return 1;

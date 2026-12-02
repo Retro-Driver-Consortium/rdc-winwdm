@@ -1,0 +1,2352 @@
+surface,profile,module,name,baseline provider,previous provider,projected provider,baseline default,previous default,projected default,projected option
+XP extra,95 retail,hal.dll,ExTryToAcquireFastMutex,exact,exact,exact,1,1,1,1
+XP extra,95 retail,hal.dll,HalAllocateCommonBuffer,exact,exact,exact,1,1,1,1
+XP extra,95 retail,hal.dll,HalAllocateCrashDumpRegisters,held,held,held,0,0,0,0
+XP extra,95 retail,hal.dll,HalAssignSlotResources,held,held,held,0,0,0,0
+XP extra,95 retail,hal.dll,HalFreeCommonBuffer,exact,exact,exact,1,1,1,1
+XP extra,95 retail,hal.dll,HalGetAdapter,exact,exact,exact,1,1,1,1
+XP extra,95 retail,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 retail,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 retail,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,95 retail,hal.dll,HalMakeBeep,held,held,held,0,0,0,0
+XP extra,95 retail,hal.dll,HalSetBusData,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 retail,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 retail,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,95 retail,hal.dll,IoFlushAdapterBuffers,exact,exact,exact,1,1,1,1
+XP extra,95 retail,hal.dll,IoFreeAdapterChannel,exact,exact,exact,1,1,1,1
+XP extra,95 retail,hal.dll,IoFreeMapRegisters,exact,exact,exact,1,1,1,1
+XP extra,95 retail,hal.dll,IoMapTransfer,exact,exact,exact,1,1,1,1
+XP extra,95 retail,hal.dll,KeAcquireInStackQueuedSpinLock,held,hosted-pending,hosted-pending,0,1,1,1
+XP extra,95 retail,hal.dll,KeAcquireSpinLock,held,held,held,0,0,0,0
+XP extra,95 retail,hal.dll,KeRaiseIrqlToDpcLevel,exact,exact,exact,1,1,1,1
+XP extra,95 retail,hal.dll,KeReleaseInStackQueuedSpinLock,held,hosted-pending,hosted-pending,0,1,1,1
+XP extra,95 retail,hal.dll,KeReleaseSpinLock,held,held,held,0,0,0,0
+466,95 retail,ntoskrnl.exe,CmRegisterCallback,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,95 retail,ntoskrnl.exe,CmUnRegisterCallback,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 retail,ntoskrnl.exe,DbgBreakPointWithStatus,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,DbgPrintEx,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,95 retail,ntoskrnl.exe,ExAllocatePoolWithTagPriority,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 retail,ntoskrnl.exe,ExExtendZone,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,ExInitializeZone,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,ExInterlockedFlushSList,exact,exact,exact,1,1,1,1
+466,95 retail,ntoskrnl.exe,ExIsProcessorFeaturePresent,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,95 retail,ntoskrnl.exe,ExLocalTimeToSystemTime,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,95 retail,ntoskrnl.exe,ExRaiseAccessViolation,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,ExRaiseDatatypeMisalignment,held,held,held,0,0,0,0
+466,95 retail,ntoskrnl.exe,ExSystemTimeToLocalTime,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,95 retail,ntoskrnl.exe,ExUuidCreate,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,ExfInterlockedCompareExchange64,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,Exfi386InterlockedDecrementLong,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,HalDispatchTable,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,HalExamineMBR,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,InterlockedExchangeAdd,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,IoAllocateController,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoCreateController,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoCreateDisk,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoDeleteController,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoFreeController,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoGetBootDiskInformation,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoGetConfigurationInformation,exact,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,IoGetDeviceToVerify,held,held,held,0,0,0,0
+466,95 retail,ntoskrnl.exe,IoGetInitialStack,legacy-partial,legacy-partial,review,1,1,0,pending
+466,95 retail,ntoskrnl.exe,IoGetStackLimits,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,95 retail,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoRaiseHardError,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoRaiseInformationalHardError,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 retail,ntoskrnl.exe,IoReadDiskSignature,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoReadPartitionTable,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoReadPartitionTableEx,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoRegisterBootDriverReinitialization,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoRegisterDriverReinitialization,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoReportResourceForDetection,legacy-partial,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,95 retail,ntoskrnl.exe,IoSetPartitionInformation,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoSetPartitionInformationEx,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoSetSystemPartition,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoSetThreadHardErrorMode,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoVerifyPartitionTable,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,IoWritePartitionTableEx,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,KdDebuggerEnabled,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,KdDisableDebugger,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,KdEnableDebugger,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,held,hosted-pending,hosted-pending,0,1,1,1
+XP extra,95 retail,ntoskrnl.exe,KeBugCheck,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,KeDeregisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,KeFlushQueuedDpcs,held,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,95 retail,ntoskrnl.exe,KeNumberProcessors,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,KePulseEvent,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,KeQueryActiveProcessors,exact,exact,exact,1,1,1,1
+466,95 retail,ntoskrnl.exe,KeQueryRuntimeThread,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 retail,ntoskrnl.exe,KeReadStateMutex,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,KeRegisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,held,hosted-pending,hosted-pending,0,1,1,1
+XP extra,95 retail,ntoskrnl.exe,KeSetBasePriorityThread,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,KeSetImportanceDpc,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,KeSetTargetProcessorDpc,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,95 retail,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 retail,ntoskrnl.exe,MmAllocateNonCachedMemory,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 retail,ntoskrnl.exe,MmFreeNonCachedMemory,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,MmHighestUserAddress,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,MmIsAddressValid,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,95 retail,ntoskrnl.exe,MmIsThisAnNtAsSystem,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,hosted-pending,hosted-pending,1,1,1,1
+466,95 retail,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,MmSystemRangeStart,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,MmUserProbeAddress,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,NlsMbOemCodePageTag,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,PsGetCurrentProcess,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,95 retail,ntoskrnl.exe,PsGetCurrentProcessId,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,PsGetCurrentThread,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,PsGetCurrentThreadId,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,PsGetVersion,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlAddRange,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlCharToInteger,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlCheckRegistryKey,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,RtlCompareString,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlCopyRangeList,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlCopyString,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlCreateRegistryKey,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,RtlDeleteOwnersRanges,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlDeleteRange,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlEqualString,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlFindNextForwardRunClear,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlFindRange,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlFreeRangeList,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlGetCallersAddress,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlGetFirstRange,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlGetNextRange,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlGetVersion,held,held,held,0,0,0,0
+466,95 retail,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 retail,ntoskrnl.exe,RtlInitializeRangeList,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlInvertRangeList,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlIsRangeAvailable,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlLargeIntegerDivide,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlLargeIntegerNegate,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlPrefixUnicodeString,held,held,held,0,0,0,0
+466,95 retail,ntoskrnl.exe,RtlQueryRegistryValues,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,RtlUpcaseUnicodeChar,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,RtlUpcaseUnicodeString,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,RtlUpperChar,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlUpperString,held,held,held,0,0,0,0
+466,95 retail,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,legacy-partial,held,1,1,0,0
+466,95 retail,ntoskrnl.exe,RtlValidSecurityDescriptor,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlVerifyVersionInfo,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlVolumeDeviceToDosName,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,RtlWalkFrameChain,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,SeAccessCheck,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,SeAssignSecurity,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,SeDeassignSecurity,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,SeValidSecurityDescriptor,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,ZwCancelTimer,held,held,held,0,0,0,0
+XP extra,95 retail,ntoskrnl.exe,ZwCreateTimer,held,held,held,0,0,0,0
+466,95 retail,ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,95 retail,ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,ZwOpenFile,held,held,held,0,0,0,0
+466,95 retail,ntoskrnl.exe,ZwSetInformationFile,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,95 retail,ntoskrnl.exe,ZwSetTimer,held,held,held,0,0,0,0
+466,95 retail,ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+XP extra,95 retail,ntoskrnl.exe,vDbgPrintEx,held,held,held,0,0,0,0
+XP extra,95 OSR2,hal.dll,ExTryToAcquireFastMutex,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,hal.dll,HalAllocateCommonBuffer,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,hal.dll,HalAllocateCrashDumpRegisters,held,held,held,0,0,0,0
+XP extra,95 OSR2,hal.dll,HalAssignSlotResources,held,held,held,0,0,0,0
+XP extra,95 OSR2,hal.dll,HalFreeCommonBuffer,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,hal.dll,HalGetAdapter,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 OSR2,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,95 OSR2,hal.dll,HalMakeBeep,held,held,held,0,0,0,0
+XP extra,95 OSR2,hal.dll,HalSetBusData,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 OSR2,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,95 OSR2,hal.dll,IoFlushAdapterBuffers,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,hal.dll,IoFreeAdapterChannel,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,hal.dll,IoFreeMapRegisters,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,hal.dll,IoMapTransfer,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,hal.dll,KeAcquireInStackQueuedSpinLock,held,hosted-pending,hosted-pending,0,1,1,1
+XP extra,95 OSR2,hal.dll,KeAcquireSpinLock,held,held,held,0,0,0,0
+XP extra,95 OSR2,hal.dll,KeRaiseIrqlToDpcLevel,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,hal.dll,KeReleaseInStackQueuedSpinLock,held,hosted-pending,hosted-pending,0,1,1,1
+XP extra,95 OSR2,hal.dll,KeReleaseSpinLock,held,held,held,0,0,0,0
+466,95 OSR2,ntoskrnl.exe,CmRegisterCallback,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,95 OSR2,ntoskrnl.exe,CmUnRegisterCallback,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 OSR2,ntoskrnl.exe,DbgBreakPointWithStatus,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,DbgPrintEx,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,95 OSR2,ntoskrnl.exe,ExAllocatePoolWithTagPriority,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 OSR2,ntoskrnl.exe,ExExtendZone,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,ExInitializeZone,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,ExInterlockedFlushSList,exact,exact,exact,1,1,1,1
+466,95 OSR2,ntoskrnl.exe,ExIsProcessorFeaturePresent,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,95 OSR2,ntoskrnl.exe,ExLocalTimeToSystemTime,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,95 OSR2,ntoskrnl.exe,ExRaiseAccessViolation,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,ExRaiseDatatypeMisalignment,held,held,held,0,0,0,0
+466,95 OSR2,ntoskrnl.exe,ExSystemTimeToLocalTime,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,95 OSR2,ntoskrnl.exe,ExUuidCreate,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,ExfInterlockedCompareExchange64,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,Exfi386InterlockedDecrementLong,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,HalDispatchTable,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,HalExamineMBR,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,InterlockedExchangeAdd,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,IoAllocateController,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoCreateController,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoCreateDisk,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoDeleteController,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoFreeController,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoGetBootDiskInformation,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoGetConfigurationInformation,exact,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,IoGetDeviceToVerify,held,held,held,0,0,0,0
+466,95 OSR2,ntoskrnl.exe,IoGetInitialStack,legacy-partial,legacy-partial,review,1,1,0,pending
+466,95 OSR2,ntoskrnl.exe,IoGetStackLimits,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,95 OSR2,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoRaiseHardError,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoRaiseInformationalHardError,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 OSR2,ntoskrnl.exe,IoReadDiskSignature,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoReadPartitionTable,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoReadPartitionTableEx,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoRegisterBootDriverReinitialization,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoRegisterDriverReinitialization,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoReportResourceForDetection,legacy-partial,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoSetPartitionInformation,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoSetPartitionInformationEx,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoSetSystemPartition,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoSetThreadHardErrorMode,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoVerifyPartitionTable,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,IoWritePartitionTableEx,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,KdDebuggerEnabled,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,KdDisableDebugger,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,KdEnableDebugger,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,held,hosted-pending,hosted-pending,0,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,KeBugCheck,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,KeDeregisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,KeFlushQueuedDpcs,held,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,95 OSR2,ntoskrnl.exe,KeNumberProcessors,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,KePulseEvent,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,KeQueryActiveProcessors,exact,exact,exact,1,1,1,1
+466,95 OSR2,ntoskrnl.exe,KeQueryRuntimeThread,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 OSR2,ntoskrnl.exe,KeReadStateMutex,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,KeRegisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,held,hosted-pending,hosted-pending,0,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,KeSetBasePriorityThread,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,KeSetImportanceDpc,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,KeSetTargetProcessorDpc,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,95 OSR2,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 OSR2,ntoskrnl.exe,MmAllocateNonCachedMemory,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 OSR2,ntoskrnl.exe,MmFreeNonCachedMemory,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,MmHighestUserAddress,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,MmIsAddressValid,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,95 OSR2,ntoskrnl.exe,MmIsThisAnNtAsSystem,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,hosted-pending,hosted-pending,1,1,1,1
+466,95 OSR2,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,MmSystemRangeStart,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,MmUserProbeAddress,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,NlsMbOemCodePageTag,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,PsGetCurrentProcess,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,95 OSR2,ntoskrnl.exe,PsGetCurrentProcessId,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,PsGetCurrentThread,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,PsGetCurrentThreadId,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,PsGetVersion,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlAddRange,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlCharToInteger,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlCheckRegistryKey,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,RtlCompareString,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlCopyRangeList,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlCopyString,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlCreateRegistryKey,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,RtlDeleteOwnersRanges,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlDeleteRange,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlEqualString,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlFindNextForwardRunClear,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlFindRange,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlFreeRangeList,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlGetCallersAddress,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlGetFirstRange,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlGetNextRange,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlGetVersion,held,held,held,0,0,0,0
+466,95 OSR2,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,95 OSR2,ntoskrnl.exe,RtlInitializeRangeList,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlInvertRangeList,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlIsRangeAvailable,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlLargeIntegerDivide,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlLargeIntegerNegate,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlPrefixUnicodeString,held,held,held,0,0,0,0
+466,95 OSR2,ntoskrnl.exe,RtlQueryRegistryValues,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,RtlUpcaseUnicodeChar,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,RtlUpcaseUnicodeString,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,RtlUpperChar,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlUpperString,held,held,held,0,0,0,0
+466,95 OSR2,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,legacy-partial,held,1,1,0,0
+466,95 OSR2,ntoskrnl.exe,RtlValidSecurityDescriptor,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlVerifyVersionInfo,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlVolumeDeviceToDosName,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,RtlWalkFrameChain,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,SeAccessCheck,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,SeAssignSecurity,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,SeDeassignSecurity,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,SeValidSecurityDescriptor,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,ZwCancelTimer,held,held,held,0,0,0,0
+XP extra,95 OSR2,ntoskrnl.exe,ZwCreateTimer,held,held,held,0,0,0,0
+466,95 OSR2,ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,95 OSR2,ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,ZwOpenFile,held,held,held,0,0,0,0
+466,95 OSR2,ntoskrnl.exe,ZwSetInformationFile,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,95 OSR2,ntoskrnl.exe,ZwSetTimer,held,held,held,0,0,0,0
+466,95 OSR2,ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,ntoskrnl.exe,vDbgPrintEx,held,held,held,0,0,0,0
+XP extra,NT 3.1,hal.dll,ExTryToAcquireFastMutex,exact,exact,exact,1,1,1,1
+XP extra,NT 3.1,hal.dll,HalAllocateCommonBuffer,system,system,system,1,1,1,1
+XP extra,NT 3.1,hal.dll,HalAllocateCrashDumpRegisters,held,held,held,0,0,0,0
+XP extra,NT 3.1,hal.dll,HalAssignSlotResources,held,held,held,0,0,0,0
+XP extra,NT 3.1,hal.dll,HalFreeCommonBuffer,system,system,system,1,1,1,1
+XP extra,NT 3.1,hal.dll,HalGetAdapter,system,system,system,1,1,1,1
+XP extra,NT 3.1,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.1,hal.dll,HalGetBusDataByOffset,exact,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.1,hal.dll,HalMakeBeep,system,system,system,1,1,1,1
+XP extra,NT 3.1,hal.dll,HalSetBusData,exact,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.1,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,hal.dll,IoFlushAdapterBuffers,system,system,system,1,1,1,1
+XP extra,NT 3.1,hal.dll,IoFreeAdapterChannel,system,system,system,1,1,1,1
+XP extra,NT 3.1,hal.dll,IoFreeMapRegisters,system,system,system,1,1,1,1
+XP extra,NT 3.1,hal.dll,IoMapTransfer,system,system,system,1,1,1,1
+XP extra,NT 3.1,hal.dll,KeAcquireInStackQueuedSpinLock,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.1,hal.dll,KeAcquireSpinLock,system,system,system,1,1,1,1
+XP extra,NT 3.1,hal.dll,KeRaiseIrqlToDpcLevel,exact,exact,exact,1,1,1,1
+XP extra,NT 3.1,hal.dll,KeReleaseInStackQueuedSpinLock,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.1,hal.dll,KeReleaseSpinLock,system,system,system,1,1,1,1
+466,NT 3.1,ntoskrnl.exe,CmRegisterCallback,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,NT 3.1,ntoskrnl.exe,CmUnRegisterCallback,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 3.1,ntoskrnl.exe,DbgBreakPointWithStatus,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 3.1,ntoskrnl.exe,DbgPrintEx,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,NT 3.1,ntoskrnl.exe,ExAllocatePoolWithTagPriority,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 3.1,ntoskrnl.exe,ExExtendZone,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,ExInitializeZone,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,ExInterlockedFlushSList,exact,exact,exact,1,1,1,1
+466,NT 3.1,ntoskrnl.exe,ExIsProcessorFeaturePresent,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 3.1,ntoskrnl.exe,ExRaiseAccessViolation,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,ExRaiseDatatypeMisalignment,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,ExUuidCreate,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,ExfInterlockedCompareExchange64,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,Exfi386InterlockedDecrementLong,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,HalDispatchTable,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,HalExamineMBR,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,InterlockedExchangeAdd,exact,exact,exact,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,IoAllocateController,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,IoCreateController,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,IoCreateDisk,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,IoDeleteController,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,IoFreeController,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,IoGetBootDiskInformation,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,IoGetDeviceToVerify,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,IoRaiseHardError,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,IoRaiseInformationalHardError,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,IoReadDiskSignature,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,IoReadPartitionTable,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,IoReadPartitionTableEx,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,IoRegisterBootDriverReinitialization,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,IoRegisterDriverReinitialization,exact,exact,exact,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,IoReportResourceUsage,exact,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,IoSetPartitionInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,IoSetPartitionInformationEx,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,IoSetSystemPartition,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,IoSetThreadHardErrorMode,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,IoVerifyPartitionTable,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,IoWritePartitionTableEx,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,KdDebuggerEnabled,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,KdDisableDebugger,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 3.1,ntoskrnl.exe,KdEnableDebugger,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 3.1,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.1,ntoskrnl.exe,KeBugCheck,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,KeDeregisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,KeFlushQueuedDpcs,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,KeNumberProcessors,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,KePulseEvent,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,KeQueryActiveProcessors,exact,exact,exact,1,1,1,1
+466,NT 3.1,ntoskrnl.exe,KeQueryRuntimeThread,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 3.1,ntoskrnl.exe,KeReadStateMutex,system,system,system,1,1,1,1
+466,NT 3.1,ntoskrnl.exe,KeRegisterBugCheckCallback,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 3.1,ntoskrnl.exe,KeRegisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.1,ntoskrnl.exe,KeSetBasePriorityThread,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,KeSetImportanceDpc,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 3.1,ntoskrnl.exe,KeSetTargetProcessorDpc,held,held,held,0,0,0,0
+466,NT 3.1,ntoskrnl.exe,MmAdvanceMdl,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.1,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,NT 3.1,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,NT 3.1,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,NT 3.1,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,NT 3.1,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,MmHighestUserAddress,exact,exact,exact,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,MmIsThisAnNtAsSystem,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,hosted-pending,hosted-pending,1,1,1,1
+466,NT 3.1,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,NT 3.1,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,NT 3.1,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,MmSystemRangeStart,held,held,held,0,0,0,0
+466,NT 3.1,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,NT 3.1,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,MmUserProbeAddress,exact,exact,exact,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,NlsMbOemCodePageTag,held,held,held,0,0,0,0
+466,NT 3.1,ntoskrnl.exe,ObGetObjectSecurity,legacy-partial,legacy-partial,review,1,1,0,pending
+466,NT 3.1,ntoskrnl.exe,ObReleaseObjectSecurity,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.1,ntoskrnl.exe,PsGetCurrentProcess,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,PsGetCurrentProcessId,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,PsGetCurrentThread,exact,exact,exact,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,PsGetCurrentThreadId,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,PsGetVersion,exact,exact,exact,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,RtlAddRange,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,RtlCharToInteger,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,RtlCheckRegistryKey,exact,exact,exact,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,RtlCompareString,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,RtlCopyRangeList,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,RtlCopyString,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,RtlCreateRegistryKey,exact,exact,exact,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,RtlDeleteOwnersRanges,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,RtlDeleteRange,held,held,held,0,0,0,0
+466,NT 3.1,ntoskrnl.exe,RtlDeleteRegistryValue,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.1,ntoskrnl.exe,RtlEqualString,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,RtlFindNextForwardRunClear,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,RtlFindRange,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,RtlFreeRangeList,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,RtlGetCallersAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,RtlGetFirstRange,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,RtlGetNextRange,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,RtlGetVersion,held,held,held,0,0,0,0
+466,NT 3.1,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 3.1,ntoskrnl.exe,RtlInitializeRangeList,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,RtlInvertRangeList,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,RtlIsRangeAvailable,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,RtlLargeIntegerDivide,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,RtlLargeIntegerNegate,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,RtlPrefixUnicodeString,system,system,system,1,1,1,1
+466,NT 3.1,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,RtlUpcaseUnicodeChar,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,RtlUpcaseUnicodeString,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,RtlUpperChar,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,RtlUpperString,system,system,system,1,1,1,1
+466,NT 3.1,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 3.1,ntoskrnl.exe,RtlVerifyVersionInfo,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,RtlVolumeDeviceToDosName,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,RtlWalkFrameChain,held,held,held,0,0,0,0
+466,NT 3.1,ntoskrnl.exe,RtlWriteRegistryValue,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.1,ntoskrnl.exe,SeAccessCheck,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,SeAssignSecurity,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,SeDeassignSecurity,system,system,system,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,SeValidSecurityDescriptor,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,ZwCancelTimer,held,held,held,0,0,0,0
+XP extra,NT 3.1,ntoskrnl.exe,ZwCreateTimer,held,held,held,0,0,0,0
+466,NT 3.1,ntoskrnl.exe,ZwDeleteKey,system,exact,exact,1,1,1,1
+466,NT 3.1,ntoskrnl.exe,ZwDeleteValueKey,system,exact,exact,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,ZwOpenFile,system,system,system,1,1,1,1
+466,NT 3.1,ntoskrnl.exe,ZwSetInformationFile,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.1,ntoskrnl.exe,ZwSetTimer,held,held,held,0,0,0,0
+466,NT 3.1,ntoskrnl.exe,ZwSetValueKey,system,exact,exact,1,1,1,1
+XP extra,NT 3.1,ntoskrnl.exe,vDbgPrintEx,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 3.50,hal.dll,ExTryToAcquireFastMutex,system,system,system,1,1,1,1
+XP extra,NT 3.50,hal.dll,HalAllocateCommonBuffer,system,system,system,1,1,1,1
+XP extra,NT 3.50,hal.dll,HalAllocateCrashDumpRegisters,system,system,system,1,1,1,1
+XP extra,NT 3.50,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,NT 3.50,hal.dll,HalFreeCommonBuffer,system,system,system,1,1,1,1
+XP extra,NT 3.50,hal.dll,HalGetAdapter,system,system,system,1,1,1,1
+XP extra,NT 3.50,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,hal.dll,HalGetBusDataByOffset,exact,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.50,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.50,hal.dll,HalMakeBeep,system,system,system,1,1,1,1
+XP extra,NT 3.50,hal.dll,HalSetBusData,exact,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.50,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,hal.dll,IoFlushAdapterBuffers,system,system,system,1,1,1,1
+XP extra,NT 3.50,hal.dll,IoFreeAdapterChannel,system,system,system,1,1,1,1
+XP extra,NT 3.50,hal.dll,IoFreeMapRegisters,system,system,system,1,1,1,1
+XP extra,NT 3.50,hal.dll,IoMapTransfer,system,system,system,1,1,1,1
+XP extra,NT 3.50,hal.dll,KeAcquireInStackQueuedSpinLock,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.50,hal.dll,KeAcquireSpinLock,system,system,system,1,1,1,1
+XP extra,NT 3.50,hal.dll,KeRaiseIrqlToDpcLevel,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,hal.dll,KeReleaseInStackQueuedSpinLock,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.50,hal.dll,KeReleaseSpinLock,system,system,system,1,1,1,1
+466,NT 3.50,ntoskrnl.exe,CmRegisterCallback,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,NT 3.50,ntoskrnl.exe,CmUnRegisterCallback,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 3.50,ntoskrnl.exe,DbgBreakPointWithStatus,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 3.50,ntoskrnl.exe,DbgPrintEx,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,NT 3.50,ntoskrnl.exe,ExAllocatePoolWithTagPriority,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 3.50,ntoskrnl.exe,ExExtendZone,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,ExInitializeZone,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,ExInterlockedFlushSList,exact,exact,exact,1,1,1,1
+466,NT 3.50,ntoskrnl.exe,ExIsProcessorFeaturePresent,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 3.50,ntoskrnl.exe,ExRaiseAccessViolation,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,ExRaiseDatatypeMisalignment,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,ExUuidCreate,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,ExfInterlockedCompareExchange64,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,Exfi386InterlockedDecrementLong,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,HalDispatchTable,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,HalExamineMBR,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,InterlockedExchangeAdd,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,IoAllocateController,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,IoCreateController,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,IoCreateDisk,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,IoDeleteController,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,IoFreeController,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,IoGetBootDiskInformation,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,IoGetDeviceToVerify,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,IoRaiseHardError,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,IoRaiseInformationalHardError,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,IoReadDiskSignature,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,IoReadPartitionTable,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,IoReadPartitionTableEx,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,IoRegisterBootDriverReinitialization,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,IoRegisterDriverReinitialization,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,IoReportResourceUsage,exact,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,IoSetPartitionInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,IoSetPartitionInformationEx,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,IoSetSystemPartition,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,IoSetThreadHardErrorMode,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,IoVerifyPartitionTable,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,IoWritePartitionTableEx,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,KdDebuggerEnabled,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,KdDisableDebugger,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 3.50,ntoskrnl.exe,KdEnableDebugger,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 3.50,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,legacy-partial,legacy-partial,review,1,1,0,pending
+466,NT 3.50,ntoskrnl.exe,KeAreApcsDisabled,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 3.50,ntoskrnl.exe,KeBugCheck,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,KeDeregisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,KeFlushQueuedDpcs,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,KeNumberProcessors,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,KePulseEvent,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,KeQueryActiveProcessors,exact,exact,exact,1,1,1,1
+466,NT 3.50,ntoskrnl.exe,KeQueryRuntimeThread,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 3.50,ntoskrnl.exe,KeReadStateMutex,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,KeRegisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.50,ntoskrnl.exe,KeSetBasePriorityThread,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,KeSetImportanceDpc,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 3.50,ntoskrnl.exe,KeSetTargetProcessorDpc,held,held,held,0,0,0,0
+466,NT 3.50,ntoskrnl.exe,MmAdvanceMdl,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.50,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,NT 3.50,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,NT 3.50,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,NT 3.50,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,NT 3.50,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,MmHighestUserAddress,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,MmIsThisAnNtAsSystem,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,hosted-pending,hosted-pending,1,1,1,1
+466,NT 3.50,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,NT 3.50,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,NT 3.50,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,MmSystemRangeStart,held,held,held,0,0,0,0
+466,NT 3.50,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,NT 3.50,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,MmUserProbeAddress,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,NlsMbOemCodePageTag,system,system,system,1,1,1,1
+466,NT 3.50,ntoskrnl.exe,ObGetObjectSecurity,legacy-partial,legacy-partial,review,1,1,0,pending
+466,NT 3.50,ntoskrnl.exe,ObReleaseObjectSecurity,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.50,ntoskrnl.exe,PsGetCurrentProcess,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,PsGetCurrentProcessId,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,PsGetCurrentThread,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,PsGetCurrentThreadId,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,PsGetVersion,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,RtlAddRange,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,RtlCharToInteger,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,RtlCheckRegistryKey,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,RtlCompareString,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,RtlCopyRangeList,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,RtlCopyString,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,RtlCreateRegistryKey,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,RtlDeleteOwnersRanges,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,RtlDeleteRange,held,held,held,0,0,0,0
+466,NT 3.50,ntoskrnl.exe,RtlDeleteRegistryValue,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.50,ntoskrnl.exe,RtlEqualString,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,RtlFindNextForwardRunClear,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,RtlFindRange,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,RtlFreeRangeList,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,RtlGetCallersAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,RtlGetFirstRange,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,RtlGetNextRange,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,RtlGetVersion,held,held,held,0,0,0,0
+466,NT 3.50,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 3.50,ntoskrnl.exe,RtlInitializeRangeList,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,RtlInvertRangeList,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,RtlIsRangeAvailable,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,RtlLargeIntegerDivide,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,RtlLargeIntegerNegate,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,RtlPrefixUnicodeString,system,system,system,1,1,1,1
+466,NT 3.50,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,RtlUpcaseUnicodeChar,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,RtlUpcaseUnicodeString,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,RtlUpperChar,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,RtlUpperString,system,system,system,1,1,1,1
+466,NT 3.50,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 3.50,ntoskrnl.exe,RtlVerifyVersionInfo,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,RtlVolumeDeviceToDosName,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,RtlWalkFrameChain,held,held,held,0,0,0,0
+466,NT 3.50,ntoskrnl.exe,RtlWriteRegistryValue,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.50,ntoskrnl.exe,SeAccessCheck,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,SeAssignSecurity,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,SeDeassignSecurity,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,SeValidSecurityDescriptor,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,ZwCancelTimer,held,held,held,0,0,0,0
+XP extra,NT 3.50,ntoskrnl.exe,ZwCreateTimer,held,held,held,0,0,0,0
+466,NT 3.50,ntoskrnl.exe,ZwDeleteKey,system,exact,exact,1,1,1,1
+466,NT 3.50,ntoskrnl.exe,ZwDeleteValueKey,system,exact,exact,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,ZwOpenFile,system,system,system,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,ZwSetTimer,held,held,held,0,0,0,0
+466,NT 3.50,ntoskrnl.exe,ZwSetValueKey,system,exact,exact,1,1,1,1
+XP extra,NT 3.50,ntoskrnl.exe,vDbgPrintEx,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 3.51,hal.dll,ExTryToAcquireFastMutex,system,system,system,1,1,1,1
+XP extra,NT 3.51,hal.dll,HalAllocateCommonBuffer,system,system,system,1,1,1,1
+XP extra,NT 3.51,hal.dll,HalAllocateCrashDumpRegisters,system,system,system,1,1,1,1
+XP extra,NT 3.51,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,NT 3.51,hal.dll,HalFreeCommonBuffer,system,system,system,1,1,1,1
+XP extra,NT 3.51,hal.dll,HalGetAdapter,system,system,system,1,1,1,1
+XP extra,NT 3.51,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,hal.dll,HalGetBusDataByOffset,exact,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.51,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.51,hal.dll,HalMakeBeep,system,system,system,1,1,1,1
+XP extra,NT 3.51,hal.dll,HalSetBusData,exact,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.51,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,hal.dll,IoFlushAdapterBuffers,system,system,system,1,1,1,1
+XP extra,NT 3.51,hal.dll,IoFreeAdapterChannel,system,system,system,1,1,1,1
+XP extra,NT 3.51,hal.dll,IoFreeMapRegisters,system,system,system,1,1,1,1
+XP extra,NT 3.51,hal.dll,IoMapTransfer,system,system,system,1,1,1,1
+XP extra,NT 3.51,hal.dll,KeAcquireInStackQueuedSpinLock,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.51,hal.dll,KeAcquireSpinLock,system,system,system,1,1,1,1
+XP extra,NT 3.51,hal.dll,KeRaiseIrqlToDpcLevel,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,hal.dll,KeReleaseInStackQueuedSpinLock,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.51,hal.dll,KeReleaseSpinLock,system,system,system,1,1,1,1
+466,NT 3.51,ntoskrnl.exe,CmRegisterCallback,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,NT 3.51,ntoskrnl.exe,CmUnRegisterCallback,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 3.51,ntoskrnl.exe,DbgBreakPointWithStatus,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 3.51,ntoskrnl.exe,DbgPrintEx,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,NT 3.51,ntoskrnl.exe,ExAllocatePoolWithTagPriority,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 3.51,ntoskrnl.exe,ExExtendZone,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,ExInitializeZone,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,ExInterlockedFlushSList,exact,exact,exact,1,1,1,1
+466,NT 3.51,ntoskrnl.exe,ExIsProcessorFeaturePresent,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 3.51,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,ExUuidCreate,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,ExfInterlockedCompareExchange64,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,Exfi386InterlockedDecrementLong,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,HalDispatchTable,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,HalExamineMBR,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,InterlockedExchangeAdd,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,IoAllocateController,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,IoCreateController,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,IoCreateDisk,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,IoDeleteController,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,IoFreeController,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,IoGetBootDiskInformation,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,IoGetDeviceToVerify,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,IoRaiseHardError,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,IoRaiseInformationalHardError,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,IoReadDiskSignature,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,IoReadPartitionTable,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,IoReadPartitionTableEx,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,IoRegisterBootDriverReinitialization,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,IoRegisterDriverReinitialization,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,IoReportResourceUsage,exact,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,IoSetPartitionInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,IoSetPartitionInformationEx,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,IoSetSystemPartition,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,IoSetThreadHardErrorMode,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,IoVerifyPartitionTable,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,IoWritePartitionTableEx,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,KdDebuggerEnabled,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,KdDisableDebugger,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 3.51,ntoskrnl.exe,KdEnableDebugger,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 3.51,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,legacy-partial,legacy-partial,review,1,1,0,pending
+466,NT 3.51,ntoskrnl.exe,KeAreApcsDisabled,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 3.51,ntoskrnl.exe,KeBugCheck,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,KeDeregisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,KeFlushQueuedDpcs,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,KeNumberProcessors,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,KePulseEvent,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,KeQueryActiveProcessors,exact,exact,exact,1,1,1,1
+466,NT 3.51,ntoskrnl.exe,KeQueryRuntimeThread,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 3.51,ntoskrnl.exe,KeReadStateMutex,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,KeRegisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.51,ntoskrnl.exe,KeSetBasePriorityThread,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,KeSetImportanceDpc,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,KeSetTargetProcessorDpc,system,system,system,1,1,1,1
+466,NT 3.51,ntoskrnl.exe,MmAdvanceMdl,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.51,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,NT 3.51,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,NT 3.51,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,NT 3.51,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,NT 3.51,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,MmHighestUserAddress,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,MmIsThisAnNtAsSystem,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+466,NT 3.51,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,NT 3.51,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,NT 3.51,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,MmMapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,MmSystemRangeStart,held,held,held,0,0,0,0
+466,NT 3.51,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,NT 3.51,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,MmUnmapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,MmUserProbeAddress,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,NlsMbOemCodePageTag,system,system,system,1,1,1,1
+466,NT 3.51,ntoskrnl.exe,ObGetObjectSecurity,legacy-partial,legacy-partial,review,1,1,0,pending
+466,NT 3.51,ntoskrnl.exe,ObReleaseObjectSecurity,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.51,ntoskrnl.exe,PsGetCurrentProcess,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,PsGetCurrentProcessId,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,PsGetCurrentThread,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,PsGetCurrentThreadId,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,PsGetVersion,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,RtlAddRange,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,RtlCharToInteger,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,RtlCheckRegistryKey,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,RtlCompareString,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,RtlCopyRangeList,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,RtlCopyString,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,RtlCreateRegistryKey,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,RtlDeleteOwnersRanges,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,RtlDeleteRange,held,held,held,0,0,0,0
+466,NT 3.51,ntoskrnl.exe,RtlDeleteRegistryValue,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.51,ntoskrnl.exe,RtlEqualString,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,RtlFindNextForwardRunClear,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,RtlFindRange,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,RtlFreeRangeList,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,RtlGetCallersAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,RtlGetFirstRange,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,RtlGetNextRange,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,RtlGetVersion,held,held,held,0,0,0,0
+466,NT 3.51,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 3.51,ntoskrnl.exe,RtlInitializeRangeList,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,RtlInvertRangeList,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,RtlIsRangeAvailable,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,RtlLargeIntegerDivide,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,RtlLargeIntegerNegate,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,RtlPrefixUnicodeString,system,system,system,1,1,1,1
+466,NT 3.51,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,RtlUpcaseUnicodeChar,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,RtlUpcaseUnicodeString,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,RtlUpperChar,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,RtlUpperString,system,system,system,1,1,1,1
+466,NT 3.51,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 3.51,ntoskrnl.exe,RtlVerifyVersionInfo,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,RtlVolumeDeviceToDosName,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,RtlWalkFrameChain,held,held,held,0,0,0,0
+466,NT 3.51,ntoskrnl.exe,RtlWriteRegistryValue,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 3.51,ntoskrnl.exe,SeAccessCheck,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,SeAssignSecurity,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,SeDeassignSecurity,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,SeValidSecurityDescriptor,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,ZwCancelTimer,held,held,held,0,0,0,0
+XP extra,NT 3.51,ntoskrnl.exe,ZwCreateTimer,system,system,system,1,1,1,1
+466,NT 3.51,ntoskrnl.exe,ZwDeleteKey,system,exact,exact,1,1,1,1
+466,NT 3.51,ntoskrnl.exe,ZwDeleteValueKey,system,exact,exact,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,ZwOpenFile,system,system,system,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,ZwSetTimer,system,system,system,1,1,1,1
+466,NT 3.51,ntoskrnl.exe,ZwSetValueKey,system,exact,exact,1,1,1,1
+XP extra,NT 3.51,ntoskrnl.exe,vDbgPrintEx,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 4.0,hal.dll,ExTryToAcquireFastMutex,system,system,system,1,1,1,1
+XP extra,NT 4.0,hal.dll,HalAllocateCommonBuffer,system,system,system,1,1,1,1
+XP extra,NT 4.0,hal.dll,HalAllocateCrashDumpRegisters,system,system,system,1,1,1,1
+XP extra,NT 4.0,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,NT 4.0,hal.dll,HalFreeCommonBuffer,system,system,system,1,1,1,1
+XP extra,NT 4.0,hal.dll,HalGetAdapter,system,system,system,1,1,1,1
+XP extra,NT 4.0,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,hal.dll,HalGetBusDataByOffset,exact,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 4.0,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 4.0,hal.dll,HalMakeBeep,system,system,system,1,1,1,1
+XP extra,NT 4.0,hal.dll,HalSetBusData,exact,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 4.0,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,hal.dll,IoFlushAdapterBuffers,system,system,system,1,1,1,1
+XP extra,NT 4.0,hal.dll,IoFreeAdapterChannel,system,system,system,1,1,1,1
+XP extra,NT 4.0,hal.dll,IoFreeMapRegisters,system,system,system,1,1,1,1
+XP extra,NT 4.0,hal.dll,IoMapTransfer,system,system,system,1,1,1,1
+XP extra,NT 4.0,hal.dll,KeAcquireInStackQueuedSpinLock,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 4.0,hal.dll,KeAcquireSpinLock,system,system,system,1,1,1,1
+XP extra,NT 4.0,hal.dll,KeRaiseIrqlToDpcLevel,system,system,system,1,1,1,1
+XP extra,NT 4.0,hal.dll,KeReleaseInStackQueuedSpinLock,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 4.0,hal.dll,KeReleaseSpinLock,system,system,system,1,1,1,1
+466,NT 4.0,ntoskrnl.exe,CmRegisterCallback,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,NT 4.0,ntoskrnl.exe,CmUnRegisterCallback,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 4.0,ntoskrnl.exe,DbgBreakPointWithStatus,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,DbgPrintEx,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,NT 4.0,ntoskrnl.exe,ExAllocatePoolWithTagPriority,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 4.0,ntoskrnl.exe,ExExtendZone,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,ExInitializeZone,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,ExInterlockedFlushSList,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,ExUuidCreate,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,ExfInterlockedCompareExchange64,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,Exfi386InterlockedDecrementLong,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,HalDispatchTable,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,HalExamineMBR,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,InterlockedExchangeAdd,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,IoAllocateController,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,IoCreateController,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,IoCreateDisk,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,IoDeleteController,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,IoFreeController,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,IoGetBootDiskInformation,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,IoGetDeviceToVerify,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,IoRaiseHardError,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,IoRaiseInformationalHardError,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,IoReadDiskSignature,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,IoReadPartitionTable,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,IoReadPartitionTableEx,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,IoRegisterBootDriverReinitialization,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,IoRegisterDriverReinitialization,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,IoReportResourceUsage,exact,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,IoSetPartitionInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,IoSetPartitionInformationEx,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,IoSetSystemPartition,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,IoSetThreadHardErrorMode,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,IoVerifyPartitionTable,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,IoWritePartitionTableEx,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,KdDebuggerEnabled,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,KdDisableDebugger,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 4.0,ntoskrnl.exe,KdEnableDebugger,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 4.0,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,legacy-partial,legacy-partial,review,1,1,0,pending
+466,NT 4.0,ntoskrnl.exe,KeAreApcsDisabled,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 4.0,ntoskrnl.exe,KeBugCheck,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,KeDeregisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,KeFlushQueuedDpcs,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,KeNumberProcessors,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,KePulseEvent,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,KeQueryActiveProcessors,exact,exact,exact,1,1,1,1
+466,NT 4.0,ntoskrnl.exe,KeQueryRuntimeThread,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 4.0,ntoskrnl.exe,KeReadStateMutex,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,KeRegisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 4.0,ntoskrnl.exe,KeSetBasePriorityThread,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,KeSetImportanceDpc,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,KeSetTargetProcessorDpc,system,system,system,1,1,1,1
+466,NT 4.0,ntoskrnl.exe,MmAdvanceMdl,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 4.0,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,NT 4.0,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,NT 4.0,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,NT 4.0,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,NT 4.0,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,MmHighestUserAddress,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,MmIsThisAnNtAsSystem,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+466,NT 4.0,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,NT 4.0,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,NT 4.0,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,MmMapVideoDisplay,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,MmMapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,MmSystemRangeStart,held,held,held,0,0,0,0
+466,NT 4.0,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,NT 4.0,ntoskrnl.exe,MmUnmapVideoDisplay,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,MmUnmapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,MmUserProbeAddress,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,NlsMbOemCodePageTag,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,PsGetCurrentProcess,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,PsGetCurrentProcessId,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,PsGetCurrentThread,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,PsGetCurrentThreadId,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,PsGetVersion,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,RtlAddRange,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,RtlCharToInteger,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,RtlCheckRegistryKey,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,RtlCompareString,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,RtlCopyRangeList,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,RtlCopyString,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,RtlCreateRegistryKey,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,RtlDeleteOwnersRanges,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,RtlDeleteRange,held,held,held,0,0,0,0
+466,NT 4.0,ntoskrnl.exe,RtlDeleteRegistryValue,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 4.0,ntoskrnl.exe,RtlEqualString,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,RtlFindNextForwardRunClear,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,RtlFindRange,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,RtlFreeRangeList,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,RtlGetCallersAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,RtlGetFirstRange,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,RtlGetNextRange,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,RtlGetVersion,held,opt-in-partial,opt-in-partial,0,0,0,1
+466,NT 4.0,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,NT 4.0,ntoskrnl.exe,RtlInitializeRangeList,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,RtlInvertRangeList,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,RtlIsRangeAvailable,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,RtlLargeIntegerDivide,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,RtlLargeIntegerNegate,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,RtlPrefixUnicodeString,system,system,system,1,1,1,1
+466,NT 4.0,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,RtlUpcaseUnicodeChar,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,RtlUpcaseUnicodeString,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,RtlUpperChar,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,RtlUpperString,system,system,system,1,1,1,1
+466,NT 4.0,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,NT 4.0,ntoskrnl.exe,RtlVerifyVersionInfo,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,RtlVolumeDeviceToDosName,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,RtlWalkFrameChain,held,held,held,0,0,0,0
+466,NT 4.0,ntoskrnl.exe,RtlWriteRegistryValue,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,NT 4.0,ntoskrnl.exe,SeAccessCheck,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,SeAssignSecurity,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,SeDeassignSecurity,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,SeValidSecurityDescriptor,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,ZwCancelTimer,held,held,held,0,0,0,0
+XP extra,NT 4.0,ntoskrnl.exe,ZwCreateTimer,held,held,held,0,0,0,0
+466,NT 4.0,ntoskrnl.exe,ZwDeleteKey,system,exact,exact,1,1,1,1
+466,NT 4.0,ntoskrnl.exe,ZwDeleteValueKey,system,exact,exact,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,ZwOpenFile,system,system,system,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,ZwSetTimer,held,held,held,0,0,0,0
+466,NT 4.0,ntoskrnl.exe,ZwSetValueKey,system,exact,exact,1,1,1,1
+XP extra,NT 4.0,ntoskrnl.exe,vDbgPrintEx,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,98 FE,hal.dll,ExTryToAcquireFastMutex,held,held,held,0,0,0,0
+XP extra,98 FE,hal.dll,HalAllocateCommonBuffer,system,system,system,1,1,1,1
+XP extra,98 FE,hal.dll,HalAllocateCrashDumpRegisters,held,held,held,0,0,0,0
+XP extra,98 FE,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,98 FE,hal.dll,HalFreeCommonBuffer,system,system,system,1,1,1,1
+XP extra,98 FE,hal.dll,HalGetAdapter,system,system,system,1,1,1,1
+XP extra,98 FE,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 FE,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 FE,hal.dll,HalMakeBeep,held,held,held,0,0,0,0
+XP extra,98 FE,hal.dll,HalSetBusData,held,exact,exact,0,1,1,1
+XP extra,98 FE,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 FE,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,hal.dll,IoFlushAdapterBuffers,system,system,system,1,1,1,1
+XP extra,98 FE,hal.dll,IoFreeAdapterChannel,system,system,system,1,1,1,1
+XP extra,98 FE,hal.dll,IoFreeMapRegisters,system,system,system,1,1,1,1
+XP extra,98 FE,hal.dll,IoMapTransfer,system,system,system,1,1,1,1
+XP extra,98 FE,hal.dll,KeAcquireInStackQueuedSpinLock,held,held,held,0,0,0,0
+XP extra,98 FE,hal.dll,KeAcquireSpinLock,held,held,held,0,0,0,0
+XP extra,98 FE,hal.dll,KeRaiseIrqlToDpcLevel,held,held,held,0,0,0,0
+XP extra,98 FE,hal.dll,KeReleaseInStackQueuedSpinLock,held,held,held,0,0,0,0
+XP extra,98 FE,hal.dll,KeReleaseSpinLock,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,CmRegisterCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,CmUnRegisterCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,DbgBreakPointWithStatus,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,DbgPrintEx,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,ExAcquireSharedStarveExclusive,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,ExAcquireSharedWaitForExclusive,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,ExConvertExclusiveToSharedLite,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,ExExtendZone,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,ExInitializeZone,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,ExInterlockedFlushSList,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,ExIsProcessorFeaturePresent,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,98 FE,ntoskrnl.exe,ExLocalTimeToSystemTime,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1
+XP extra,98 FE,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,system,1,1,1,1
+466,98 FE,ntoskrnl.exe,ExReleaseResourceForThreadLite,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,ExSetResourceOwnerPointer,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,ExSystemTimeToLocalTime,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,ExUuidCreate,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,ExfInterlockedCompareExchange64,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,Exfi386InterlockedDecrementLong,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,HalDispatchTable,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,HalExamineMBR,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,InterlockedExchangeAdd,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoAllocateController,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoCreateController,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoCreateDisk,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoDeleteController,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoFreeController,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,IoFreeErrorLogEntry,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,IoGetBootDiskInformation,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,ntoskrnl.exe,IoGetDeviceToVerify,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,IoGetInitialStack,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,IoGetStackLimits,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoRaiseHardError,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoRaiseInformationalHardError,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoReadDiskSignature,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoReadPartitionTable,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoReadPartitionTableEx,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoRegisterBootDriverReinitialization,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoRegisterDriverReinitialization,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+466,98 FE,ntoskrnl.exe,IoRequestDeviceEject,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoSetPartitionInformation,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoSetPartitionInformationEx,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,IoSetStartIoAttributes,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,IoSetSystemPartition,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoSetThreadHardErrorMode,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoVerifyPartitionTable,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,IoWMIDeviceObjectToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,IoWMIExecuteMethod,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,IoWMIHandleToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,IoWMIOpenBlock,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,IoWMIQueryAllData,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,IoWMIQueryAllDataMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,IoWMIQuerySingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,IoWMIQuerySingleInstanceMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,IoWMISetNotificationCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,IoWMISetSingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,IoWMISetSingleItem,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,IoWritePartitionTableEx,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,KdDebuggerEnabled,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,KdDisableDebugger,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,KdEnableDebugger,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,KeAcquireInterruptSpinLock,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,KeAreApcsDisabled,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,KeBugCheck,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,KeDeregisterBugCheckCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,KeDeregisterBugCheckReasonCallback,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,KeEnterCriticalRegion,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,KeFlushQueuedDpcs,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,KeLeaveCriticalRegion,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,KeNumberProcessors,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,KePulseEvent,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,KeQueryActiveProcessors,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,KeQueryPriorityThread,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,KeQueryRuntimeThread,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,KeReadStateEvent,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,98 FE,ntoskrnl.exe,KeReadStateMutex,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,KeRegisterBugCheckCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,KeRegisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,KeReleaseInterruptSpinLock,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,KeSetBasePriorityThread,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,KeSetImportanceDpc,system,system,system,1,1,1,1
+XP extra,98 FE,ntoskrnl.exe,KeSetTargetProcessorDpc,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,MmAdvanceMdl,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,MmAllocateNonCachedMemory,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,MmFreeNonCachedMemory,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+466,98 FE,ntoskrnl.exe,MmGetSystemRoutineAddress,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,98 FE,ntoskrnl.exe,MmHighestUserAddress,exact,exact,exact,1,1,1,1
+XP extra,98 FE,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,MmIsThisAnNtAsSystem,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,review,1,1,0,pending
+466,98 FE,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,MmProtectMdlSystemAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,MmSystemRangeStart,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,MmUserProbeAddress,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,NlsMbOemCodePageTag,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,ObGetObjectSecurity,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,ObReleaseObjectSecurity,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,PoRegisterSystemState,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,PoRequestShutdownEvent,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,PoSetSystemState,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,PoUnregisterSystemState,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,PsGetCurrentProcess,system,system,system,1,1,1,1
+XP extra,98 FE,ntoskrnl.exe,PsGetCurrentProcessId,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,PsGetCurrentThread,system,system,system,1,1,1,1
+XP extra,98 FE,ntoskrnl.exe,PsGetCurrentThreadId,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,PsGetVersion,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlAddRange,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlCharToInteger,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlCheckRegistryKey,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlCompareString,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlCopyRangeList,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlCopyString,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlCreateRegistryKey,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlDeleteOwnersRanges,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlDeleteRange,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlEqualString,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlFindNextForwardRunClear,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlFindRange,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlFreeRangeList,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlGetCallersAddress,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlGetFirstRange,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlGetNextRange,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlGetVersion,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,98 FE,ntoskrnl.exe,RtlInitializeRangeList,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlInvertRangeList,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlIsRangeAvailable,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlLargeIntegerDivide,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlLargeIntegerNegate,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlPrefixUnicodeString,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+XP extra,98 FE,ntoskrnl.exe,RtlUpcaseUnicodeChar,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlUpcaseUnicodeString,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlUpperChar,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlUpperString,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,legacy-partial,held,1,1,0,0
+466,98 FE,ntoskrnl.exe,RtlValidSecurityDescriptor,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlVerifyVersionInfo,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlVolumeDeviceToDosName,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,RtlWalkFrameChain,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,SeAccessCheck,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,SeAssignSecurity,system,system,system,1,1,1,1
+XP extra,98 FE,ntoskrnl.exe,SeDeassignSecurity,system,system,system,1,1,1,1
+XP extra,98 FE,ntoskrnl.exe,SeValidSecurityDescriptor,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,ZwCancelTimer,held,held,held,0,0,0,0
+XP extra,98 FE,ntoskrnl.exe,ZwCreateTimer,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,98 FE,ntoskrnl.exe,ZwDeleteValueKey,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,ZwFlushKey,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,ZwOpenFile,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,ZwOpenSymbolicLinkObject,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,ZwQuerySymbolicLinkObject,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 FE,ntoskrnl.exe,ZwSetInformationFile,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 FE,ntoskrnl.exe,ZwSetTimer,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+XP extra,98 FE,ntoskrnl.exe,vDbgPrintEx,held,held,held,0,0,0,0
+XP extra,98 SE,hal.dll,ExTryToAcquireFastMutex,held,held,held,0,0,0,0
+XP extra,98 SE,hal.dll,HalAllocateCommonBuffer,system,system,system,1,1,1,1
+XP extra,98 SE,hal.dll,HalAllocateCrashDumpRegisters,held,held,held,0,0,0,0
+XP extra,98 SE,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,98 SE,hal.dll,HalFreeCommonBuffer,system,system,system,1,1,1,1
+XP extra,98 SE,hal.dll,HalGetAdapter,system,system,system,1,1,1,1
+XP extra,98 SE,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 SE,hal.dll,HalMakeBeep,held,held,held,0,0,0,0
+XP extra,98 SE,hal.dll,HalSetBusData,held,exact,exact,0,1,1,1
+XP extra,98 SE,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,hal.dll,IoFlushAdapterBuffers,system,system,system,1,1,1,1
+XP extra,98 SE,hal.dll,IoFreeAdapterChannel,system,system,system,1,1,1,1
+XP extra,98 SE,hal.dll,IoFreeMapRegisters,system,system,system,1,1,1,1
+XP extra,98 SE,hal.dll,IoMapTransfer,system,system,system,1,1,1,1
+XP extra,98 SE,hal.dll,KeAcquireInStackQueuedSpinLock,held,held,held,0,0,0,0
+XP extra,98 SE,hal.dll,KeAcquireSpinLock,held,held,held,0,0,0,0
+XP extra,98 SE,hal.dll,KeRaiseIrqlToDpcLevel,held,held,held,0,0,0,0
+XP extra,98 SE,hal.dll,KeReleaseInStackQueuedSpinLock,held,held,held,0,0,0,0
+XP extra,98 SE,hal.dll,KeReleaseSpinLock,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,CmRegisterCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,CmUnRegisterCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,DbgBreakPointWithStatus,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,DbgPrintEx,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,ExAcquireSharedStarveExclusive,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,ExAcquireSharedWaitForExclusive,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,ExConvertExclusiveToSharedLite,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,ExExtendZone,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,ExInitializeZone,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,ExInterlockedFlushSList,system,system,system,1,1,1,1
+466,98 SE,ntoskrnl.exe,ExIsProcessorFeaturePresent,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,98 SE,ntoskrnl.exe,ExLocalTimeToSystemTime,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1
+XP extra,98 SE,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,system,1,1,1,1
+466,98 SE,ntoskrnl.exe,ExReleaseResourceForThreadLite,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,ExSetResourceOwnerPointer,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,ExSystemTimeToLocalTime,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,ExUuidCreate,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,ExfInterlockedCompareExchange64,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,Exfi386InterlockedDecrementLong,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,HalDispatchTable,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,HalExamineMBR,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,InterlockedExchangeAdd,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoAllocateController,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoCreateController,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoCreateDisk,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoDeleteController,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoFreeController,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,IoFreeErrorLogEntry,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,IoGetBootDiskInformation,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,ntoskrnl.exe,IoGetDeviceToVerify,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,IoGetInitialStack,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,IoGetStackLimits,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoRaiseHardError,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoRaiseInformationalHardError,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoReadDiskSignature,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoReadPartitionTable,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoReadPartitionTableEx,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoRegisterBootDriverReinitialization,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoRegisterDriverReinitialization,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,98 SE,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoSetPartitionInformation,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoSetPartitionInformationEx,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,IoSetStartIoAttributes,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,IoSetSystemPartition,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoSetThreadHardErrorMode,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoVerifyPartitionTable,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,IoWMIDeviceObjectToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,IoWMIExecuteMethod,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,IoWMIHandleToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,IoWMIOpenBlock,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,IoWMIQueryAllData,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,IoWMIQueryAllDataMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,IoWMIQuerySingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,IoWMIQuerySingleInstanceMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,IoWMISetNotificationCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,IoWMISetSingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,IoWMISetSingleItem,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,IoWritePartitionTableEx,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,KdDebuggerEnabled,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,KdDisableDebugger,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,KdEnableDebugger,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,KeAcquireInterruptSpinLock,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,KeAreApcsDisabled,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,KeBugCheck,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,KeDeregisterBugCheckCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,KeDeregisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,KeFlushQueuedDpcs,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,KeNumberProcessors,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,KePulseEvent,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,KeQueryActiveProcessors,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,KeQueryPriorityThread,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,KeQueryRuntimeThread,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,KeReadStateEvent,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,98 SE,ntoskrnl.exe,KeReadStateMutex,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,KeRegisterBugCheckCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,KeRegisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,KeReleaseInterruptSpinLock,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,KeSetBasePriorityThread,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,KeSetImportanceDpc,system,system,system,1,1,1,1
+XP extra,98 SE,ntoskrnl.exe,KeSetTargetProcessorDpc,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,MmAdvanceMdl,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,MmAllocateNonCachedMemory,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,MmFreeNonCachedMemory,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+466,98 SE,ntoskrnl.exe,MmGetSystemRoutineAddress,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,98 SE,ntoskrnl.exe,MmHighestUserAddress,exact,exact,exact,1,1,1,1
+XP extra,98 SE,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,MmIsThisAnNtAsSystem,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,review,1,1,0,pending
+466,98 SE,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,MmProtectMdlSystemAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,MmSystemRangeStart,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,MmUserProbeAddress,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,NlsMbOemCodePageTag,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,ObGetObjectSecurity,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,ObReleaseObjectSecurity,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,PoRequestShutdownEvent,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,PoSetSystemState,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,PsGetCurrentProcess,system,system,system,1,1,1,1
+XP extra,98 SE,ntoskrnl.exe,PsGetCurrentProcessId,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,PsGetCurrentThread,system,system,system,1,1,1,1
+XP extra,98 SE,ntoskrnl.exe,PsGetCurrentThreadId,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,PsGetVersion,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlAddRange,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlCharToInteger,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlCheckRegistryKey,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlCompareString,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlCopyRangeList,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlCopyString,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlCreateRegistryKey,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlDeleteOwnersRanges,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlDeleteRange,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlEqualString,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlFindNextForwardRunClear,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlFindRange,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlFreeRangeList,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlGetCallersAddress,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlGetFirstRange,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlGetNextRange,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlGetVersion,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,98 SE,ntoskrnl.exe,RtlInitializeRangeList,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlInvertRangeList,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlIsRangeAvailable,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlLargeIntegerDivide,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlLargeIntegerNegate,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlPrefixUnicodeString,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+XP extra,98 SE,ntoskrnl.exe,RtlUpcaseUnicodeChar,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlUpcaseUnicodeString,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlUpperChar,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlUpperString,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,legacy-partial,held,1,1,0,0
+466,98 SE,ntoskrnl.exe,RtlValidSecurityDescriptor,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlVerifyVersionInfo,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlVolumeDeviceToDosName,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,RtlWalkFrameChain,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,SeAccessCheck,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,SeAssignSecurity,system,system,system,1,1,1,1
+XP extra,98 SE,ntoskrnl.exe,SeDeassignSecurity,system,system,system,1,1,1,1
+XP extra,98 SE,ntoskrnl.exe,SeValidSecurityDescriptor,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,ZwCancelTimer,held,held,held,0,0,0,0
+XP extra,98 SE,ntoskrnl.exe,ZwCreateTimer,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,98 SE,ntoskrnl.exe,ZwDeleteValueKey,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,ZwFlushKey,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,ZwOpenFile,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,ZwOpenSymbolicLinkObject,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,ZwQuerySymbolicLinkObject,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,98 SE,ntoskrnl.exe,ZwSetInformationFile,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,98 SE,ntoskrnl.exe,ZwSetTimer,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+XP extra,98 SE,ntoskrnl.exe,vDbgPrintEx,held,held,held,0,0,0,0
+XP extra,Me,hal.dll,ExTryToAcquireFastMutex,held,held,held,0,0,0,0
+XP extra,Me,hal.dll,HalAllocateCommonBuffer,system,system,system,1,1,1,1
+XP extra,Me,hal.dll,HalAllocateCrashDumpRegisters,held,held,held,0,0,0,0
+XP extra,Me,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,Me,hal.dll,HalFreeCommonBuffer,system,system,system,1,1,1,1
+XP extra,Me,hal.dll,HalGetAdapter,system,system,system,1,1,1,1
+XP extra,Me,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,Me,hal.dll,HalMakeBeep,held,held,held,0,0,0,0
+XP extra,Me,hal.dll,HalSetBusData,held,exact,exact,0,1,1,1
+XP extra,Me,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,hal.dll,IoFlushAdapterBuffers,system,system,system,1,1,1,1
+XP extra,Me,hal.dll,IoFreeAdapterChannel,system,system,system,1,1,1,1
+XP extra,Me,hal.dll,IoFreeMapRegisters,system,system,system,1,1,1,1
+XP extra,Me,hal.dll,IoMapTransfer,system,system,system,1,1,1,1
+XP extra,Me,hal.dll,KeAcquireInStackQueuedSpinLock,held,held,held,0,0,0,0
+XP extra,Me,hal.dll,KeAcquireSpinLock,held,held,held,0,0,0,0
+XP extra,Me,hal.dll,KeRaiseIrqlToDpcLevel,held,held,held,0,0,0,0
+XP extra,Me,hal.dll,KeReleaseInStackQueuedSpinLock,held,held,held,0,0,0,0
+XP extra,Me,hal.dll,KeReleaseSpinLock,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,CmRegisterCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,CmUnRegisterCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,DbgBreakPointWithStatus,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,DbgPrintEx,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,ExAcquireSharedStarveExclusive,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,ExAcquireSharedWaitForExclusive,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,ExConvertExclusiveToSharedLite,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,ExExtendZone,system,system,system,1,1,1,1
+XP extra,Me,ntoskrnl.exe,ExInitializeZone,system,system,system,1,1,1,1
+XP extra,Me,ntoskrnl.exe,ExInterlockedFlushSList,system,system,system,1,1,1,1
+466,Me,ntoskrnl.exe,ExIsProcessorFeaturePresent,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+466,Me,ntoskrnl.exe,ExLocalTimeToSystemTime,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1
+XP extra,Me,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,system,1,1,1,1
+466,Me,ntoskrnl.exe,ExReleaseResourceForThreadLite,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,ExSetResourceOwnerPointer,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,ExSystemTimeToLocalTime,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,ExUuidCreate,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,ExfInterlockedCompareExchange64,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,Exfi386InterlockedDecrementLong,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,HalDispatchTable,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,HalExamineMBR,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,InterlockedExchangeAdd,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoAllocateController,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoCreateController,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoCreateDisk,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoDeleteController,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoFreeController,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,IoFreeErrorLogEntry,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,IoGetBootDiskInformation,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,ntoskrnl.exe,IoGetDeviceToVerify,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,IoGetInitialStack,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,IoGetStackLimits,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoRaiseHardError,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoRaiseInformationalHardError,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoReadDiskSignature,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoReadPartitionTable,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoReadPartitionTableEx,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoRegisterBootDriverReinitialization,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoRegisterDriverReinitialization,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,Me,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoSetPartitionInformation,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoSetPartitionInformationEx,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,IoSetStartIoAttributes,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,IoSetSystemPartition,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoSetThreadHardErrorMode,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoVerifyPartitionTable,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,IoWMIDeviceObjectToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,IoWMIExecuteMethod,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,IoWMIHandleToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,IoWMIOpenBlock,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,IoWMIQueryAllData,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,IoWMIQueryAllDataMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,IoWMIQuerySingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,IoWMIQuerySingleInstanceMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,IoWMISetNotificationCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,IoWMISetSingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,IoWMISetSingleItem,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,IoWritePartitionTableEx,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,KdDebuggerEnabled,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,KdDisableDebugger,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,KdEnableDebugger,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,KeAcquireInterruptSpinLock,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,KeAreApcsDisabled,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,KeBugCheck,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,KeDeregisterBugCheckCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,KeDeregisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,KeFlushQueuedDpcs,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,KeNumberProcessors,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,KePulseEvent,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,KeQueryActiveProcessors,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,KeQueryPriorityThread,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,KeQueryRuntimeThread,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,KeReadStateEvent,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,Me,ntoskrnl.exe,KeReadStateMutex,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,KeRegisterBugCheckCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,KeRegisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,KeReleaseInterruptSpinLock,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,KeSetBasePriorityThread,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,KeSetImportanceDpc,system,system,system,1,1,1,1
+XP extra,Me,ntoskrnl.exe,KeSetTargetProcessorDpc,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,MmAdvanceMdl,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,MmAllocateNonCachedMemory,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,MmFreeNonCachedMemory,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+466,Me,ntoskrnl.exe,MmGetSystemRoutineAddress,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,Me,ntoskrnl.exe,MmHighestUserAddress,exact,exact,exact,1,1,1,1
+XP extra,Me,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,MmIsThisAnNtAsSystem,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,review,1,1,0,pending
+466,Me,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,MmProtectMdlSystemAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,MmSystemRangeStart,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,MmUserProbeAddress,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,NlsMbOemCodePageTag,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,ObGetObjectSecurity,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,ObReleaseObjectSecurity,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,PoRequestShutdownEvent,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,PoSetSystemState,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,PsGetCurrentProcess,system,system,system,1,1,1,1
+XP extra,Me,ntoskrnl.exe,PsGetCurrentProcessId,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,PsGetCurrentThread,system,system,system,1,1,1,1
+XP extra,Me,ntoskrnl.exe,PsGetCurrentThreadId,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,PsGetVersion,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlAddRange,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlCharToInteger,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlCheckRegistryKey,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlCompareString,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlCopyRangeList,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlCopyString,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlCreateRegistryKey,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlDeleteOwnersRanges,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlDeleteRange,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlEqualString,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlFindNextForwardRunClear,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlFindRange,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlFreeRangeList,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlGetCallersAddress,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlGetFirstRange,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlGetNextRange,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlGetVersion,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,Me,ntoskrnl.exe,RtlInitializeRangeList,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlInvertRangeList,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlIsRangeAvailable,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlLargeIntegerDivide,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlLargeIntegerNegate,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlPrefixUnicodeString,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+XP extra,Me,ntoskrnl.exe,RtlUpcaseUnicodeChar,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlUpcaseUnicodeString,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlUpperChar,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlUpperString,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,legacy-partial,held,1,1,0,0
+466,Me,ntoskrnl.exe,RtlValidSecurityDescriptor,legacy-partial,legacy-partial,held,1,1,0,0
+XP extra,Me,ntoskrnl.exe,RtlVerifyVersionInfo,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlVolumeDeviceToDosName,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,RtlWalkFrameChain,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,SeAccessCheck,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,SeAssignSecurity,system,system,system,1,1,1,1
+XP extra,Me,ntoskrnl.exe,SeDeassignSecurity,system,system,system,1,1,1,1
+XP extra,Me,ntoskrnl.exe,SeValidSecurityDescriptor,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,ZwCancelTimer,held,held,held,0,0,0,0
+XP extra,Me,ntoskrnl.exe,ZwCreateTimer,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,Me,ntoskrnl.exe,ZwDeleteValueKey,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,ZwFlushKey,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,ZwOpenFile,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,ZwOpenSymbolicLinkObject,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,ZwQuerySymbolicLinkObject,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,Me,ntoskrnl.exe,ZwSetInformationFile,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,Me,ntoskrnl.exe,ZwSetTimer,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+XP extra,Me,ntoskrnl.exe,vDbgPrintEx,held,held,held,0,0,0,0
+XP extra,2000 RTM,hal.dll,ExTryToAcquireFastMutex,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,HalAllocateCommonBuffer,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,HalAllocateCrashDumpRegisters,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,HalFreeCommonBuffer,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,HalGetAdapter,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,HalMakeBeep,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,HalSetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,IoFlushAdapterBuffers,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,IoFreeAdapterChannel,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,IoFreeMapRegisters,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,IoMapTransfer,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,KeAcquireInStackQueuedSpinLock,held,held,held,0,0,0,0
+XP extra,2000 RTM,hal.dll,KeAcquireSpinLock,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,KeRaiseIrqlToDpcLevel,system,system,system,1,1,1,1
+XP extra,2000 RTM,hal.dll,KeReleaseInStackQueuedSpinLock,held,held,held,0,0,0,0
+XP extra,2000 RTM,hal.dll,KeReleaseSpinLock,system,system,system,1,1,1,1
+466,2000 RTM,ntoskrnl.exe,CmRegisterCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 RTM,ntoskrnl.exe,CmUnRegisterCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 RTM,ntoskrnl.exe,DbgBreakPointWithStatus,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,DbgPrintEx,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,ExExtendZone,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,ExInitializeZone,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,ExInterlockedFlushSList,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,ExUuidCreate,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,ExfInterlockedCompareExchange64,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,Exfi386InterlockedDecrementLong,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,HalDispatchTable,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,HalExamineMBR,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,InterlockedExchangeAdd,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoAllocateController,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoCreateController,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoCreateDisk,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,IoDeleteController,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoFreeController,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoGetBootDiskInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoGetDeviceToVerify,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoRaiseHardError,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoRaiseInformationalHardError,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoReadDiskSignature,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,IoReadPartitionTable,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,IoReadPartitionTableEx,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,IoRegisterBootDriverReinitialization,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoRegisterDriverReinitialization,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoSetPartitionInformation,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,IoSetPartitionInformationEx,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,IoSetSystemPartition,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,IoSetThreadHardErrorMode,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,IoVerifyPartitionTable,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
+466,2000 RTM,ntoskrnl.exe,IoWMIDeviceObjectToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 RTM,ntoskrnl.exe,IoWMIExecuteMethod,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 RTM,ntoskrnl.exe,IoWMIHandleToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 RTM,ntoskrnl.exe,IoWMIOpenBlock,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 RTM,ntoskrnl.exe,IoWMIQueryAllData,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 RTM,ntoskrnl.exe,IoWMIQueryAllDataMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 RTM,ntoskrnl.exe,IoWMIQuerySingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 RTM,ntoskrnl.exe,IoWMIQuerySingleInstanceMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 RTM,ntoskrnl.exe,IoWMISetNotificationCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 RTM,ntoskrnl.exe,IoWMISetSingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 RTM,ntoskrnl.exe,IoWMISetSingleItem,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 RTM,ntoskrnl.exe,IoWritePartitionTableEx,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,KdDebuggerEnabled,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,KdDisableDebugger,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,KdEnableDebugger,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,held,held,held,0,0,0,0
+466,2000 RTM,ntoskrnl.exe,KeAreApcsDisabled,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 RTM,ntoskrnl.exe,KeBugCheck,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,KeDeregisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,KeFlushQueuedDpcs,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,KeNumberProcessors,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,KePulseEvent,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,KeQueryActiveProcessors,system,system,system,1,1,1,1
+466,2000 RTM,ntoskrnl.exe,KeQueryRuntimeThread,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 RTM,ntoskrnl.exe,KeReadStateMutex,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,KeRegisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,KeSetBasePriorityThread,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,KeSetImportanceDpc,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,KeSetTargetProcessorDpc,system,system,system,1,1,1,1
+466,2000 RTM,ntoskrnl.exe,MmAddVerifierThunks,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 RTM,ntoskrnl.exe,MmAdvanceMdl,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,2000 RTM,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+466,2000 RTM,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 RTM,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+466,2000 RTM,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 RTM,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,MmHighestUserAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,MmIsThisAnNtAsSystem,system,system,system,1,1,1,1
+466,2000 RTM,ntoskrnl.exe,MmIsVerifierEnabled,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 RTM,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+466,2000 RTM,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,system,system,system,1,1,1,1
+466,2000 RTM,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 RTM,ntoskrnl.exe,MmMapUserAddressesToPage,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,MmMapVideoDisplay,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,MmMapViewInSessionSpace,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,MmMapViewInSystemSpace,system,system,system,1,1,1,1
+466,2000 RTM,ntoskrnl.exe,MmProtectMdlSystemAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 RTM,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,MmSystemRangeStart,system,system,system,1,1,1,1
+466,2000 RTM,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 RTM,ntoskrnl.exe,MmUnmapVideoDisplay,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,MmUnmapViewInSessionSpace,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,MmUnmapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,MmUserProbeAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,NlsMbOemCodePageTag,system,system,system,1,1,1,1
+466,2000 RTM,ntoskrnl.exe,PoRequestShutdownEvent,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 RTM,ntoskrnl.exe,PsGetCurrentProcess,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,PsGetCurrentProcessId,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,PsGetCurrentThread,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,PsGetCurrentThreadId,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,PsGetVersion,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlAddRange,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlCharToInteger,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlCheckRegistryKey,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlCompareString,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlCopyRangeList,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlCopyString,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlCreateRegistryKey,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlDeleteOwnersRanges,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlDeleteRange,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlEqualString,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlFindNextForwardRunClear,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlFindRange,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlFreeRangeList,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlGetCallersAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlGetFirstRange,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlGetNextRange,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlGetVersion,held,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 RTM,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlInitializeRangeList,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlInvertRangeList,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlIsRangeAvailable,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlLargeIntegerDivide,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlLargeIntegerNegate,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlPrefixUnicodeString,system,system,system,1,1,1,1
+466,2000 RTM,ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlUpcaseUnicodeChar,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlUpcaseUnicodeString,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlUpperChar,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlUpperString,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlVerifyVersionInfo,held,held,held,0,0,0,0
+XP extra,2000 RTM,ntoskrnl.exe,RtlVolumeDeviceToDosName,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,RtlWalkFrameChain,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,SeAccessCheck,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,SeAssignSecurity,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,SeDeassignSecurity,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,SeValidSecurityDescriptor,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
+466,2000 RTM,ntoskrnl.exe,WmiQueryTraceInformation,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 RTM,ntoskrnl.exe,WmiTraceMessage,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 RTM,ntoskrnl.exe,WmiTraceMessageVa,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 RTM,ntoskrnl.exe,ZwCancelTimer,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,ZwCreateTimer,system,system,system,1,1,1,1
+466,2000 RTM,ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,2000 RTM,ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,ZwOpenFile,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,ZwSetTimer,system,system,system,1,1,1,1
+466,2000 RTM,ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+XP extra,2000 RTM,ntoskrnl.exe,vDbgPrintEx,held,held,held,0,0,0,0
+XP extra,2000 SP1,hal.dll,ExTryToAcquireFastMutex,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,HalAllocateCommonBuffer,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,HalAllocateCrashDumpRegisters,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,HalFreeCommonBuffer,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,HalGetAdapter,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,HalMakeBeep,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,HalSetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,IoFlushAdapterBuffers,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,IoFreeAdapterChannel,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,IoFreeMapRegisters,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,IoMapTransfer,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,KeAcquireInStackQueuedSpinLock,held,held,held,0,0,0,0
+XP extra,2000 SP1,hal.dll,KeAcquireSpinLock,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,KeRaiseIrqlToDpcLevel,system,system,system,1,1,1,1
+XP extra,2000 SP1,hal.dll,KeReleaseInStackQueuedSpinLock,held,held,held,0,0,0,0
+XP extra,2000 SP1,hal.dll,KeReleaseSpinLock,system,system,system,1,1,1,1
+466,2000 SP1,ntoskrnl.exe,CmRegisterCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP1,ntoskrnl.exe,CmUnRegisterCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP1,ntoskrnl.exe,DbgBreakPointWithStatus,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,DbgPrintEx,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,ExExtendZone,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,ExInitializeZone,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,ExInterlockedFlushSList,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,ExUuidCreate,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,ExfInterlockedCompareExchange64,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,Exfi386InterlockedDecrementLong,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,HalDispatchTable,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,HalExamineMBR,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,InterlockedExchangeAdd,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoAllocateController,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoCreateController,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoCreateDisk,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,IoDeleteController,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoFreeController,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoGetBootDiskInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoGetDeviceToVerify,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoRaiseHardError,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoRaiseInformationalHardError,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoReadDiskSignature,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,IoReadPartitionTable,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,IoReadPartitionTableEx,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,IoRegisterBootDriverReinitialization,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoRegisterDriverReinitialization,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoSetPartitionInformation,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,IoSetPartitionInformationEx,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,IoSetSystemPartition,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,IoSetThreadHardErrorMode,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,IoVerifyPartitionTable,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
+466,2000 SP1,ntoskrnl.exe,IoWMIDeviceObjectToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP1,ntoskrnl.exe,IoWMIExecuteMethod,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP1,ntoskrnl.exe,IoWMIHandleToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP1,ntoskrnl.exe,IoWMIOpenBlock,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP1,ntoskrnl.exe,IoWMIQueryAllData,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP1,ntoskrnl.exe,IoWMIQueryAllDataMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP1,ntoskrnl.exe,IoWMIQuerySingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP1,ntoskrnl.exe,IoWMIQuerySingleInstanceMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP1,ntoskrnl.exe,IoWMISetNotificationCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP1,ntoskrnl.exe,IoWMISetSingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP1,ntoskrnl.exe,IoWMISetSingleItem,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP1,ntoskrnl.exe,IoWritePartitionTableEx,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,KdDebuggerEnabled,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,KdDisableDebugger,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,KdEnableDebugger,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,held,held,held,0,0,0,0
+466,2000 SP1,ntoskrnl.exe,KeAreApcsDisabled,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP1,ntoskrnl.exe,KeBugCheck,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,KeDeregisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,KeFlushQueuedDpcs,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,KeNumberProcessors,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,KePulseEvent,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,KeQueryActiveProcessors,system,system,system,1,1,1,1
+466,2000 SP1,ntoskrnl.exe,KeQueryRuntimeThread,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP1,ntoskrnl.exe,KeReadStateMutex,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,KeRegisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,KeSetBasePriorityThread,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,KeSetImportanceDpc,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,KeSetTargetProcessorDpc,system,system,system,1,1,1,1
+466,2000 SP1,ntoskrnl.exe,MmAddVerifierThunks,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP1,ntoskrnl.exe,MmAdvanceMdl,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,2000 SP1,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+466,2000 SP1,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP1,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+466,2000 SP1,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP1,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,MmHighestUserAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,MmIsThisAnNtAsSystem,system,system,system,1,1,1,1
+466,2000 SP1,ntoskrnl.exe,MmIsVerifierEnabled,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP1,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+466,2000 SP1,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,system,system,system,1,1,1,1
+466,2000 SP1,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP1,ntoskrnl.exe,MmMapUserAddressesToPage,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,MmMapVideoDisplay,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,MmMapViewInSessionSpace,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,MmMapViewInSystemSpace,system,system,system,1,1,1,1
+466,2000 SP1,ntoskrnl.exe,MmProtectMdlSystemAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP1,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,MmSystemRangeStart,system,system,system,1,1,1,1
+466,2000 SP1,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP1,ntoskrnl.exe,MmUnmapVideoDisplay,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,MmUnmapViewInSessionSpace,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,MmUnmapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,MmUserProbeAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,NlsMbOemCodePageTag,system,system,system,1,1,1,1
+466,2000 SP1,ntoskrnl.exe,PoRequestShutdownEvent,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP1,ntoskrnl.exe,PsGetCurrentProcess,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,PsGetCurrentProcessId,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,PsGetCurrentThread,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,PsGetCurrentThreadId,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,PsGetVersion,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlAddRange,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlCharToInteger,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlCheckRegistryKey,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlCompareString,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlCopyRangeList,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlCopyString,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlCreateRegistryKey,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlDeleteOwnersRanges,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlDeleteRange,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlEqualString,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlFindNextForwardRunClear,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlFindRange,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlFreeRangeList,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlGetCallersAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlGetFirstRange,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlGetNextRange,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlGetVersion,held,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP1,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlInitializeRangeList,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlInvertRangeList,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlIsRangeAvailable,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlLargeIntegerDivide,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlLargeIntegerNegate,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlPrefixUnicodeString,system,system,system,1,1,1,1
+466,2000 SP1,ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlUpcaseUnicodeChar,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlUpcaseUnicodeString,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlUpperChar,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlUpperString,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlVerifyVersionInfo,held,held,held,0,0,0,0
+XP extra,2000 SP1,ntoskrnl.exe,RtlVolumeDeviceToDosName,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,RtlWalkFrameChain,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,SeAccessCheck,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,SeAssignSecurity,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,SeDeassignSecurity,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,SeValidSecurityDescriptor,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
+466,2000 SP1,ntoskrnl.exe,WmiQueryTraceInformation,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP1,ntoskrnl.exe,WmiTraceMessage,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP1,ntoskrnl.exe,WmiTraceMessageVa,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP1,ntoskrnl.exe,ZwCancelTimer,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,ZwCreateTimer,system,system,system,1,1,1,1
+466,2000 SP1,ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,2000 SP1,ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,ZwOpenFile,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,ZwSetTimer,system,system,system,1,1,1,1
+466,2000 SP1,ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+XP extra,2000 SP1,ntoskrnl.exe,vDbgPrintEx,held,held,held,0,0,0,0
+XP extra,2000 SP3,hal.dll,ExTryToAcquireFastMutex,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,HalAllocateCommonBuffer,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,HalAllocateCrashDumpRegisters,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,HalFreeCommonBuffer,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,HalGetAdapter,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,HalMakeBeep,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,HalSetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,IoFlushAdapterBuffers,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,IoFreeAdapterChannel,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,IoFreeMapRegisters,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,IoMapTransfer,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,KeAcquireInStackQueuedSpinLock,held,held,held,0,0,0,0
+XP extra,2000 SP3,hal.dll,KeAcquireSpinLock,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,KeRaiseIrqlToDpcLevel,system,system,system,1,1,1,1
+XP extra,2000 SP3,hal.dll,KeReleaseInStackQueuedSpinLock,held,held,held,0,0,0,0
+XP extra,2000 SP3,hal.dll,KeReleaseSpinLock,system,system,system,1,1,1,1
+466,2000 SP3,ntoskrnl.exe,CmRegisterCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP3,ntoskrnl.exe,CmUnRegisterCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP3,ntoskrnl.exe,DbgBreakPointWithStatus,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,DbgPrintEx,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,ExExtendZone,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,ExInitializeZone,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,ExInterlockedFlushSList,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,ExUuidCreate,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,ExfInterlockedCompareExchange64,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,Exfi386InterlockedDecrementLong,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,HalDispatchTable,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,HalExamineMBR,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,InterlockedExchangeAdd,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoAllocateController,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoCreateController,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoCreateDisk,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,IoDeleteController,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoFreeController,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoGetBootDiskInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoGetDeviceToVerify,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoRaiseHardError,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoRaiseInformationalHardError,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoReadDiskSignature,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,IoReadPartitionTable,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,IoReadPartitionTableEx,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,IoRegisterBootDriverReinitialization,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoRegisterDriverReinitialization,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoSetPartitionInformation,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,IoSetPartitionInformationEx,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,IoSetSystemPartition,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,IoSetThreadHardErrorMode,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,IoVerifyPartitionTable,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
+466,2000 SP3,ntoskrnl.exe,IoWMIDeviceObjectToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP3,ntoskrnl.exe,IoWMIExecuteMethod,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP3,ntoskrnl.exe,IoWMIHandleToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP3,ntoskrnl.exe,IoWMIOpenBlock,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP3,ntoskrnl.exe,IoWMIQueryAllData,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP3,ntoskrnl.exe,IoWMIQueryAllDataMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP3,ntoskrnl.exe,IoWMIQuerySingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP3,ntoskrnl.exe,IoWMIQuerySingleInstanceMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP3,ntoskrnl.exe,IoWMISetNotificationCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP3,ntoskrnl.exe,IoWMISetSingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP3,ntoskrnl.exe,IoWMISetSingleItem,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP3,ntoskrnl.exe,IoWritePartitionTableEx,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,KdDebuggerEnabled,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,KdDisableDebugger,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,KdEnableDebugger,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,held,held,held,0,0,0,0
+466,2000 SP3,ntoskrnl.exe,KeAreApcsDisabled,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP3,ntoskrnl.exe,KeBugCheck,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,KeDeregisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,KeFlushQueuedDpcs,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,KeNumberProcessors,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,KePulseEvent,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,KeQueryActiveProcessors,system,system,system,1,1,1,1
+466,2000 SP3,ntoskrnl.exe,KeQueryRuntimeThread,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP3,ntoskrnl.exe,KeReadStateMutex,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,KeRegisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,KeSetBasePriorityThread,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,KeSetImportanceDpc,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,KeSetTargetProcessorDpc,system,system,system,1,1,1,1
+466,2000 SP3,ntoskrnl.exe,MmAddVerifierThunks,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP3,ntoskrnl.exe,MmAdvanceMdl,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,2000 SP3,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+466,2000 SP3,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP3,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+466,2000 SP3,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP3,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,MmHighestUserAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,MmIsThisAnNtAsSystem,system,system,system,1,1,1,1
+466,2000 SP3,ntoskrnl.exe,MmIsVerifierEnabled,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP3,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+466,2000 SP3,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,system,system,system,1,1,1,1
+466,2000 SP3,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP3,ntoskrnl.exe,MmMapUserAddressesToPage,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,MmMapVideoDisplay,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,MmMapViewInSessionSpace,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,MmMapViewInSystemSpace,system,system,system,1,1,1,1
+466,2000 SP3,ntoskrnl.exe,MmProtectMdlSystemAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP3,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,MmSystemRangeStart,system,system,system,1,1,1,1
+466,2000 SP3,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP3,ntoskrnl.exe,MmUnmapVideoDisplay,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,MmUnmapViewInSessionSpace,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,MmUnmapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,MmUserProbeAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,NlsMbOemCodePageTag,system,system,system,1,1,1,1
+466,2000 SP3,ntoskrnl.exe,PoRequestShutdownEvent,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP3,ntoskrnl.exe,PsGetCurrentProcess,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,PsGetCurrentProcessId,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,PsGetCurrentThread,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,PsGetCurrentThreadId,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,PsGetVersion,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlAddRange,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlCharToInteger,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlCheckRegistryKey,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlCompareString,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlCopyRangeList,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlCopyString,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlCreateRegistryKey,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlDeleteOwnersRanges,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlDeleteRange,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlEqualString,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlFindNextForwardRunClear,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlFindRange,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlFreeRangeList,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlGetCallersAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlGetFirstRange,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlGetNextRange,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlGetVersion,held,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP3,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlInitializeRangeList,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlInvertRangeList,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlIsRangeAvailable,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlLargeIntegerDivide,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlLargeIntegerNegate,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlPrefixUnicodeString,system,system,system,1,1,1,1
+466,2000 SP3,ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlUpcaseUnicodeChar,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlUpcaseUnicodeString,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlUpperChar,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlUpperString,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlVerifyVersionInfo,held,held,held,0,0,0,0
+XP extra,2000 SP3,ntoskrnl.exe,RtlVolumeDeviceToDosName,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,RtlWalkFrameChain,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,SeAccessCheck,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,SeAssignSecurity,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,SeDeassignSecurity,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,SeValidSecurityDescriptor,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
+466,2000 SP3,ntoskrnl.exe,WmiQueryTraceInformation,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP3,ntoskrnl.exe,WmiTraceMessage,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP3,ntoskrnl.exe,WmiTraceMessageVa,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP3,ntoskrnl.exe,ZwCancelTimer,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,ZwCreateTimer,system,system,system,1,1,1,1
+466,2000 SP3,ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,2000 SP3,ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,ZwOpenFile,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,ZwSetTimer,system,system,system,1,1,1,1
+466,2000 SP3,ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+XP extra,2000 SP3,ntoskrnl.exe,vDbgPrintEx,held,held,held,0,0,0,0
+XP extra,2000 SP4,hal.dll,ExTryToAcquireFastMutex,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,HalAllocateCommonBuffer,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,HalAllocateCrashDumpRegisters,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,HalFreeCommonBuffer,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,HalGetAdapter,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,HalMakeBeep,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,HalSetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,IoFlushAdapterBuffers,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,IoFreeAdapterChannel,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,IoFreeMapRegisters,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,IoMapTransfer,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,KeAcquireInStackQueuedSpinLock,held,held,held,0,0,0,0
+XP extra,2000 SP4,hal.dll,KeAcquireSpinLock,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,KeRaiseIrqlToDpcLevel,system,system,system,1,1,1,1
+XP extra,2000 SP4,hal.dll,KeReleaseInStackQueuedSpinLock,held,held,held,0,0,0,0
+XP extra,2000 SP4,hal.dll,KeReleaseSpinLock,system,system,system,1,1,1,1
+466,2000 SP4,ntoskrnl.exe,CmRegisterCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP4,ntoskrnl.exe,CmUnRegisterCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP4,ntoskrnl.exe,DbgBreakPointWithStatus,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,DbgPrintEx,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,ExExtendZone,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,ExInitializeZone,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,ExInterlockedFlushSList,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,ExRaiseAccessViolation,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,ExRaiseDatatypeMisalignment,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,ExUuidCreate,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,ExfInterlockedCompareExchange64,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,Exfi386InterlockedDecrementLong,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,HalDispatchTable,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,HalExamineMBR,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,InterlockedExchangeAdd,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoAllocateController,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoCreateController,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoCreateDisk,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,IoDeleteController,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoFreeController,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoGetBootDiskInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoGetDeviceToVerify,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoRaiseHardError,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoRaiseInformationalHardError,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoReadDiskSignature,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,IoReadPartitionTable,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,IoReadPartitionTableEx,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,IoRegisterBootDriverReinitialization,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoRegisterDriverReinitialization,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoSetPartitionInformation,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,IoSetPartitionInformationEx,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,IoSetSystemPartition,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,IoSetThreadHardErrorMode,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,IoVerifyPartitionTable,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,0,0,0,0
+466,2000 SP4,ntoskrnl.exe,IoWMIDeviceObjectToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP4,ntoskrnl.exe,IoWMIExecuteMethod,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP4,ntoskrnl.exe,IoWMIHandleToInstanceName,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP4,ntoskrnl.exe,IoWMIOpenBlock,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP4,ntoskrnl.exe,IoWMIQueryAllData,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP4,ntoskrnl.exe,IoWMIQueryAllDataMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP4,ntoskrnl.exe,IoWMIQuerySingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP4,ntoskrnl.exe,IoWMIQuerySingleInstanceMultiple,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP4,ntoskrnl.exe,IoWMISetNotificationCallback,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP4,ntoskrnl.exe,IoWMISetSingleInstance,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP4,ntoskrnl.exe,IoWMISetSingleItem,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP4,ntoskrnl.exe,IoWritePartitionTableEx,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,KdDebuggerEnabled,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,KdDisableDebugger,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,KdEnableDebugger,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,KeAcquireInStackQueuedSpinLockAtDpcLevel,held,held,held,0,0,0,0
+466,2000 SP4,ntoskrnl.exe,KeAreApcsDisabled,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP4,ntoskrnl.exe,KeBugCheck,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,KeDeregisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,KeFlushQueuedDpcs,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,KeNumberProcessors,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,KePulseEvent,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,KeQueryActiveProcessors,system,system,system,1,1,1,1
+466,2000 SP4,ntoskrnl.exe,KeQueryRuntimeThread,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP4,ntoskrnl.exe,KeReadStateMutex,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,KeRegisterBugCheckReasonCallback,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,KeReleaseInStackQueuedSpinLockFromDpcLevel,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,KeSetBasePriorityThread,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,KeSetImportanceDpc,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,KeSetTargetProcessorDpc,system,system,system,1,1,1,1
+466,2000 SP4,ntoskrnl.exe,MmAddVerifierThunks,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP4,ntoskrnl.exe,MmAdvanceMdl,legacy-partial,legacy-partial,review,1,1,0,pending
+XP extra,2000 SP4,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+466,2000 SP4,ntoskrnl.exe,MmAllocateMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP4,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+466,2000 SP4,ntoskrnl.exe,MmFreeMappingAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP4,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,MmHighestUserAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,MmIsThisAnNtAsSystem,system,system,system,1,1,1,1
+466,2000 SP4,ntoskrnl.exe,MmIsVerifierEnabled,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP4,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+466,2000 SP4,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,system,system,system,1,1,1,1
+466,2000 SP4,ntoskrnl.exe,MmMapLockedPagesWithReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP4,ntoskrnl.exe,MmMapUserAddressesToPage,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,MmMapVideoDisplay,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,MmMapViewInSessionSpace,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,MmMapViewInSystemSpace,system,system,system,1,1,1,1
+466,2000 SP4,ntoskrnl.exe,MmProtectMdlSystemAddress,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP4,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,MmSystemRangeStart,system,system,system,1,1,1,1
+466,2000 SP4,ntoskrnl.exe,MmUnmapReservedMapping,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP4,ntoskrnl.exe,MmUnmapVideoDisplay,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,MmUnmapViewInSessionSpace,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,MmUnmapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,MmUserProbeAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,NlsMbOemCodePageTag,system,system,system,1,1,1,1
+466,2000 SP4,ntoskrnl.exe,PoRequestShutdownEvent,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP4,ntoskrnl.exe,PsGetCurrentProcess,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,PsGetCurrentProcessId,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,PsGetCurrentThread,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,PsGetCurrentThreadId,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,PsGetVersion,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlAddRange,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlCharToInteger,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlCheckRegistryKey,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlCompareString,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlCopyRangeList,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlCopyString,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlCreateRegistryKey,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlDeleteOwnersRanges,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlDeleteRange,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlEqualString,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlFindNextForwardRunClear,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlFindRange,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlFreeRangeList,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlGetCallersAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlGetFirstRange,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlGetNextRange,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlGetVersion,held,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP4,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlInitializeRangeList,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlInvertRangeList,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlIsRangeAvailable,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlLargeIntegerDivide,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlLargeIntegerNegate,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlPrefixUnicodeString,system,system,system,1,1,1,1
+466,2000 SP4,ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlUpcaseUnicodeChar,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlUpcaseUnicodeString,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlUpperChar,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlUpperString,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlVerifyVersionInfo,held,held,held,0,0,0,0
+XP extra,2000 SP4,ntoskrnl.exe,RtlVolumeDeviceToDosName,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,RtlWalkFrameChain,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,SeAccessCheck,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,SeAssignSecurity,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,SeDeassignSecurity,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,SeValidSecurityDescriptor,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
+466,2000 SP4,ntoskrnl.exe,WmiQueryTraceInformation,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP4,ntoskrnl.exe,WmiTraceMessage,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+466,2000 SP4,ntoskrnl.exe,WmiTraceMessageVa,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
+XP extra,2000 SP4,ntoskrnl.exe,ZwCancelTimer,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,ZwCreateTimer,system,system,system,1,1,1,1
+466,2000 SP4,ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,2000 SP4,ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,ZwOpenFile,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,ZwSetTimer,system,system,system,1,1,1,1
+466,2000 SP4,ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+XP extra,2000 SP4,ntoskrnl.exe,vDbgPrintEx,held,held,held,0,0,0,0

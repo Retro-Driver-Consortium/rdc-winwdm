@@ -24,6 +24,36 @@ static void check(int ok, const char *what)
 WK_STATIC_ASSERT(sizeof(WK_U64) == 8);
 WK_STATIC_ASSERT(sizeof(WK_S64) == 8);
 
+static int hasCx8(void)
+{
+    unsigned long features;
+    __asm {
+        pushfd
+        pop ecx
+        mov eax, ecx
+        xor eax, 200000h
+        push eax
+        popfd
+        pushfd
+        pop edx
+        push ecx
+        popfd
+        xor edx, ecx
+        and edx, 200000h
+        jz done
+        xor eax, eax
+        cpuid
+        xor edx, edx
+        test eax, eax
+        jz done
+        mov eax, 1
+        cpuid
+    done:
+        mov features, edx
+    }
+    return (features & 0x100UL) != 0;
+}
+
 int __cdecl main(void)
 {
     volatile long value = 5;
@@ -32,6 +62,8 @@ int __cdecl main(void)
     void *was;
     WK_U64 big = WK_U64C(0x123456789abcdef0);
     WK_S64 negative = WK_S64C(-2);
+    volatile WK_S64 destination = WK_S64C(0x123456789abcdef0);
+    WK_S64 replacement = WK_S64C(0x234567890fedcba9), observed;
 
     before = WK_XCHG(&value, 9);
     check(before == 5 && value == 9, "exchange gives the value before and stores the new one");
@@ -60,6 +92,20 @@ int __cdecl main(void)
     check(before == 7 && value == 7, "a compare-exchange that fails stores nothing and gives the value");
     before = WK_CMPXCHG(&value, 8, 7);
     check(before == 7 && value == 8, "a compare-exchange that succeeds stores and gives the old value");
+
+    value = 2;
+    before = WkCcDecrementResult(&value);
+    check(before == 0 && value == 1, "positive decrement result");
+    before = WkCcDecrementResult(&value);
+    check(before == 0x4000 && value == 0, "zero decrement result");
+    before = WkCcDecrementResult(&value);
+    check(before == 0x8000 && value == -1, "negative decrement result");
+    if (hasCx8()) {
+        observed = WkCcCompareExchange64(&destination, replacement, negative);
+        check(observed == (WK_S64)big && destination == (WK_S64)big, "failed 64-bit compare-exchange");
+        observed = WkCcCompareExchange64(&destination, replacement, (WK_S64)big);
+        check(observed == (WK_S64)big && destination == replacement, "successful 64-bit compare-exchange");
+    }
 
     WkCcPause();
     check((unsigned long)(big >> 32) == 0x12345678UL && (unsigned long)big == 0x9abcdef0UL, "64-bit constant");

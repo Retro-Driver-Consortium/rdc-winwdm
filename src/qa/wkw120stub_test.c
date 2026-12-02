@@ -140,11 +140,30 @@ PVOID WkW120AvsAddress(const char *name)
 #ifndef WKW120_9X
 /* The system's lookup as 2000 has it: a name it lacks that sorts before
  * hal.dll's first name, ExAcquireFastMutex, faults in its search. */
-static int systemLookups, systemFaults;
+static int systemLookups, systemFaults, missingSlotArbiter;
+static const WCHAR *const xpMemoryNames[] = {
+    L"MmAllocateContiguousMemory", L"MmAllocateNonCachedMemory",
+    L"MmFreeContiguousMemory", L"MmFreeNonCachedMemory",
+    L"MmGetPhysicalAddress", L"MmIsAddressValid",
+    L"MmIsNonPagedSystemAddressValid", L"MmLockPagableSectionByHandle",
+    L"MmMapUserAddressesToPage", L"MmMapVideoDisplay",
+    L"MmMapViewInSessionSpace", L"MmMapViewInSystemSpace",
+    L"MmSecureVirtualMemory", L"MmUnmapVideoDisplay",
+    L"MmUnmapViewInSessionSpace", L"MmUnmapViewInSystemSpace",
+    L"MmUnsecureVirtualMemory"
+};
+#define XP_MEMORY_NAMES (sizeof(xpMemoryNames) / sizeof(xpMemoryNames[0]))
+static UCHAR xpMemoryAddresses[XP_MEMORY_NAMES];
+static int missingMemoryMapping;
+
 PVOID MmGetSystemRoutineAddress(PUNICODE_STRING u)
 {
     static const WCHAR ioCreateDevice[] = L"IoCreateDevice";
     static const WCHAR dbgPrint[] = L"DbgPrint";
+    static const WCHAR cacheAllocate[] = L"MmAllocateContiguousMemorySpecifyCache";
+    static const WCHAR cacheFree[] = L"MmFreeContiguousMemorySpecifyCache";
+    static const WCHAR busWrite[] = L"HalSetBusData";
+    static const WCHAR slotArbiter[] = L"HalAssignSlotResources";
     static const WCHAR first[] = L"ExAcquireFastMutex";
     size_t n = u->Length / sizeof(WCHAR), i;
     ++systemLookups;
@@ -152,6 +171,20 @@ PVOID MmGetSystemRoutineAddress(PUNICODE_STRING u)
         return (PVOID)0x1234;
     if (n == (sizeof(dbgPrint) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, dbgPrint, n))
         return (PVOID)0x1300;
+    if (n == sizeof(cacheAllocate) / sizeof(WCHAR) - 1 && !wcsncmp(u->Buffer, cacheAllocate, n))
+        return (PVOID)0x1400;
+    if (n == sizeof(cacheFree) / sizeof(WCHAR) - 1 && !wcsncmp(u->Buffer, cacheFree, n))
+        return (PVOID)0x1500;
+    if (n == sizeof(busWrite) / sizeof(WCHAR) - 1 && !wcsncmp(u->Buffer, busWrite, n))
+        return (PVOID)0x1600;
+    if (n == sizeof(slotArbiter) / sizeof(WCHAR) - 1 && !wcsncmp(u->Buffer, slotArbiter, n))
+        return missingSlotArbiter ? NULL : (PVOID)0x1700;
+    for (i = 0; i < XP_MEMORY_NAMES; ++i) {
+        const WCHAR *name = xpMemoryNames[i];
+        if (n == wcslen(name) && !wcsncmp(u->Buffer, name, n))
+            return missingMemoryMapping && !wcscmp(name, L"MmMapViewInSessionSpace") ?
+                NULL : &xpMemoryAddresses[i];
+    }
 #ifdef WK_AVS_QEMU_WPP
     if (n == 24 && !wcsncmp(u->Buffer, L"IoWMIRegistrationControl", n))
         return (PVOID)fakeWmiRegister;
@@ -495,6 +528,44 @@ static void resolverCases(void)
 {
     WKPB_RESOLVER r[5];
     unsigned n;
+    unsigned opted;
+
+    puts("native_xp_memory_addresses_and_held_mapping_in_both_modes");
+    for (opted = 0; opted <= 1; ++opted) {
+        size_t i;
+        Wk120Resolvers(r, opted);
+        for (i = 0; i < XP_MEMORY_NAMES; ++i) {
+            char name[80];
+            size_t length = wcstombs(name, xpMemoryNames[i], sizeof(name));
+            CHECK(length < sizeof(name));
+            if (length >= sizeof(name)) continue;
+            CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe", name, 0) == &xpMemoryAddresses[i]);
+            CHECK(r[1].Callback(r[1].Context, "hal.dll", name, 0) == &xpMemoryAddresses[i]);
+        }
+        missingMemoryMapping = 1;
+        CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe", "MmMapViewInSessionSpace", 0) == NULL);
+        missingMemoryMapping = 0;
+    }
+
+    puts("specify_cache_native_pair_with_option_off_and_on");
+    for (opted = 0; opted <= 1; ++opted) {
+        Wk120Resolvers(r, opted);
+        CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe",
+                            "MmAllocateContiguousMemorySpecifyCache", 0) == (PVOID)0x1400);
+        CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe",
+                            "MmFreeContiguousMemorySpecifyCache", 0) == (PVOID)0x1500);
+    }
+
+    puts("native_hal_write_and_slot_arbiter_in_both_modes");
+    for (opted = 0; opted <= 1; ++opted) {
+        Wk120Resolvers(r, opted);
+        CHECK(r[1].Callback(r[1].Context, "hal.dll", "HalSetBusData", 0) == (PVOID)0x1600);
+        CHECK(r[1].Callback(r[1].Context, "hal.dll", "HalAssignSlotResources", 0) == (PVOID)0x1700);
+        missingSlotArbiter = 1;
+        CHECK(r[1].Callback(r[1].Context, "hal.dll", "HalAssignSlotResources", 0) == NULL);
+        missingSlotArbiter = 0;
+    }
+
     puts("resolver_order_override_system_supplement_and_none_refused");
     n = Wk120Resolvers(r, 1);
     CHECK(n == 4);

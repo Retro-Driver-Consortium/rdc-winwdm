@@ -453,9 +453,13 @@ static ULONG indexOf(const char *name)
         if (!strcmp(WkW120Table[i].Name, name))
             return i;
     CHECK(!"name in the table");
-    return 0;
+    return WkW120Count;
 }
-static PVOID form(const char *name) { return W120Target[indexOf(name)]; }
+static PVOID form(const char *name)
+{
+    ULONG i = indexOf(name);
+    return i < WkW120Count ? W120Target[i] : NULL;
+}
 static PVOID approxForm(const char *name)
 {
     const WK_RTL_EXPORT *e;
@@ -482,6 +486,29 @@ static PVOID portableForm(const char *name)
 static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name);
 PVOID WkW120AvsAccessCheckRoutine(VOID);
 PVOID WkW120AvsSafeMapRoutine(VOID);
+
+typedef ULONG (NTAPI *HAL_SET_BUS_DATA)(BUS_DATA_TYPE, ULONG, ULONG, PVOID, ULONG);
+static ULONG halWriteCalls, halWriteResult;
+static UCHAR halWriteBuffer[8];
+
+ULONG HalSetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG slot,
+    PVOID buffer, ULONG offset, ULONG length)
+{
+    ++halWriteCalls;
+    CHECK((type == PCIConfiguration || type == EisaConfiguration) && bus == 2 && slot == 35);
+    CHECK(buffer == halWriteBuffer && offset == 0 && length == sizeof(halWriteBuffer));
+    return halWriteResult;
+}
+
+static void halSetBusData(void)
+{
+    HAL_SET_BUS_DATA write = (HAL_SET_BUS_DATA)form("HalSetBusData");
+    halWriteResult = 3;
+    CHECK(write(PCIConfiguration, 2, 35, halWriteBuffer, sizeof(halWriteBuffer)) == 3);
+    halWriteResult = 0;
+    CHECK(write(EisaConfiguration, 2, 35, halWriteBuffer, sizeof(halWriteBuffer)) == 0);
+    CHECK(halWriteCalls == 2);
+}
 
 static void everyName(void)
 {
@@ -1377,7 +1404,9 @@ static void lookup2000(void)
 {
     typedef PVOID (NTAPI *LOOKUP)(PUNICODE_STRING);
     LOOKUP lookup = (LOOKUP)form("MmGetSystemRoutineAddress");
-    UNICODE_STRING native, absent, self, override, below, belowHas, first;
+    static const char cx8Name[] = "ExfInterlockedCompareExchange64";
+    WCHAR cx8Wide[sizeof(cx8Name)];
+    UNICODE_STRING native, absent, self, override, below, belowHas, first, cx8;
     ULONG i;
     int seen = 0;
     WkW120State = 0;
@@ -1403,10 +1432,14 @@ static void lookup2000(void)
     CHECK(lookup(&below) == NULL && systemLookups == 2);
     CHECK(systemFaults == 0);
     /* An override name answers the supplement's form before the system's. */
-    CHECK(lookup(&override) == W120Target[indexOf("IoStartPacket")]);
+    CHECK(lookup(&override) == form("IoStartPacket"));
     CHECK(lookup(&override) != (PVOID)0x9900);
     systemLookups = 0;
     CHECK(lookup(&self) == (PVOID)lookup && systemLookups == 0);
+    for (i = 0; i < sizeof(cx8Name); ++i)
+        cx8Wide[i] = (WCHAR)cx8Name[i];
+    RtlInitUnicodeString(&cx8, cx8Wide);
+    CHECK(lookup(&cx8) == NULL && systemLookups == 0);  /* host CPU fixture has no CX8 */
     for (i = 0; i < WkW120Count && !seen; ++i)
         if (WkW120Table[i].In2000) {
             WCHAR wide[64];
@@ -2018,10 +2051,47 @@ static void portCls(void)
     CHECK(WkW120SetPortClsFactory(NULL) == STATUS_SUCCESS);
 }
 
+static void dispatcherStep6(void)
+{
+    typedef LONG (NTAPI *READ_MUTEX)(PRKMUTEX);
+    typedef KIRQL (NTAPI *RAISE)(VOID);
+    typedef VOID (NTAPI *ACQUIRE)(PKSPIN_LOCK, PKIRQL);
+    typedef VOID (NTAPI *RELEASE)(PKSPIN_LOCK, KIRQL);
+    typedef LONG (FASTCALL *ADD)(volatile LONG *, LONG);
+    KMUTEX mutex;
+    KSPIN_LOCK lock = 0;
+    KIRQL old;
+    LONG value = 2147483647L;
+    READ_MUTEX readMutex = (READ_MUTEX)form("KeReadStateMutex");
+    RAISE raise = (RAISE)form("KeRaiseIrqlToDpcLevel");
+    ACQUIRE acquire = (ACQUIRE)form("KeAcquireSpinLock");
+    RELEASE release = (RELEASE)form("KeReleaseSpinLock");
+    ADD add = (ADD)form("InterlockedExchangeAdd");
+
+    CHECK(readMutex && raise && acquire && release && add);
+    if (!readMutex || !raise || !acquire || !release || !add) return;
+    mutex.Header.SignalState = -2;
+    CHECK(readMutex(&mutex) == -2);
+    CHECK(add(&value, 1) == 2147483647L && value == (-2147483647L - 1));
+    CHECK(add(&value, -1) == (-2147483647L - 1) && value == 2147483647L);
+    irql = PASSIVE_LEVEL;
+    old = raise();
+    CHECK(old == PASSIVE_LEVEL && irql == DISPATCH_LEVEL);
+    KfLowerIrql(old);
+    watchSpinLock = 1;
+    acquire(&lock, &old);
+    CHECK(old == PASSIVE_LEVEL && irql == DISPATCH_LEVEL && heldSpinLock == &lock);
+    release(&lock, old);
+    CHECK(irql == PASSIVE_LEVEL && heldSpinLock == NULL);
+    watchSpinLock = 0;
+}
+
 int main(void)
 {
     alarm(60);
     everyName();
+    halSetBusData();
+    dispatcherStep6();
     noImplementation();
     slist();
     workItem();

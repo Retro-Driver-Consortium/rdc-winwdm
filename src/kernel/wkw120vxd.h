@@ -43,6 +43,8 @@
 #define WKW120_FLAG_LEVEL  4u    /* IoIsWdmVersionAvailable: registered last,
                                   * only with the option and a complete set
                                   * (0042, sections 4.2 and 4.6) */
+#define WKW120_FLAG_XP_EXTRA 8u /* outside the 466-name level gate (0063, section 4) */
+#define WKW120_FLAG_CX8 16u  /* requires the CMPXCHG8B instruction */
 typedef struct {
     const char *Name;
     unsigned short Detect;

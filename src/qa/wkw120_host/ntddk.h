@@ -34,6 +34,16 @@ typedef int64_t LONGLONG;
 typedef uintptr_t ULONG_PTR, SIZE_T, *PSIZE_T, KSPIN_LOCK, *PKSPIN_LOCK;
 typedef PVOID HANDLE, *PHANDLE;
 typedef CCHAR KPROCESSOR_MODE;
+typedef enum {
+    ConfigurationSpaceUndefined = -1,
+    Cmos,
+    EisaConfiguration,
+    Pos,
+    CbusConfiguration,
+    PCIConfiguration
+} BUS_DATA_TYPE;
+ULONG HalSetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG slot,
+    PVOID buffer, ULONG offset, ULONG length);
 
 typedef union {
     struct { ULONG LowPart; LONG HighPart; } u;
@@ -127,6 +137,7 @@ typedef VOID (*PIO_WORKITEM_ROUTINE)(struct _DEVICE_OBJECT *, PVOID);
 
 typedef struct _KDEVICE_QUEUE { CSHORT Type; CSHORT Size; LIST_ENTRY DeviceListHead; KSPIN_LOCK Lock; BOOLEAN Busy; }
     KDEVICE_QUEUE, *PKDEVICE_QUEUE;
+typedef struct { DISPATCHER_HEADER Header; } KMUTEX, *PRKMUTEX;
 typedef struct _KDEVICE_QUEUE_ENTRY { LIST_ENTRY DeviceListEntry; ULONG SortKey; BOOLEAN Inserted; }
     KDEVICE_QUEUE_ENTRY, *PKDEVICE_QUEUE_ENTRY;
 typedef struct { struct { BOOLEAN Removed; LONG IoCount; KEVENT RemoveEvent; } Common; } IO_REMOVE_LOCK, *PIO_REMOVE_LOCK;

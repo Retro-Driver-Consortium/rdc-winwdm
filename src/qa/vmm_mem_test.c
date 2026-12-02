@@ -26,6 +26,7 @@ typedef PVOID (*CONTIG_CACHE)(SIZE_T, PHYSICAL_ADDRESS, PHYSICAL_ADDRESS, PHYSIC
 typedef VOID (*CONTIG_FREE)(PVOID);
 typedef VOID (*CONTIG_FREE_CACHE)(PVOID, SIZE_T, MEMORY_CACHING_TYPE);
 typedef PVOID (*MAP_IO)(PHYSICAL_ADDRESS, SIZE_T, MEMORY_CACHING_TYPE);
+typedef VOID (*UNMAP_IO)(PVOID, SIZE_T);
 typedef BOOLEAN (*VALID)(PVOID);
 typedef SIZE_T (*SIZE_MDL)(PVOID, SIZE_T);
 typedef VOID (*PARTIAL)(PMDL, PMDL, PVOID, ULONG);
@@ -167,24 +168,46 @@ static void testContiguous(void)
     CHECK(b && lastHighestPage == 0xfffff);
     contigFree(b);
 
-    CHECK(contigCache(4096, pa(0x7fff0000LL), pa(0xffffffffLL), pa(0), MmCached) == NULL);
+    CHECK(contigCache(4096, pa(0x7fff0000LL), pa(0x7ffeffffLL), pa(0), MmCached) == NULL);
     CHECK(contigCache(4096, pa(0x100000000LL), pa(0xffffffffLL), pa(0), MmCached) == NULL);
-    contigBase = 0x30f;                                   /* 2 pages across 0x310000 */
-    CHECK(contigCache(8192, pa(0), pa(0xffffffffLL), pa(0x10000), MmCached) == NULL);
-    contigBase = 0x31e;
-    b = contigCache(8192, pa(0), pa(0xffffffffLL), pa(0x10000), MmCached);
-    CHECK(b != NULL);
-    contigFree(b);
+    CHECK(contigCache(8192, pa(0), pa(-1), pa(4096), MmCached) == NULL);
+    CHECK(contigCache(4096, pa(0), pa(-1), pa(0x3000), MmCached) == NULL);
+    contigBase = 0x30f;                                   /* first block crosses 0x310000 */
+    b = contigCache(8192, pa(0), pa(-1), pa(0x10000), MmCached);
+    CHECK(b && lastAlign == 2 && WvMmGetPhysicalAddress(b).QuadPart == 0x312000);
+    contigFreeCache(b, 8192, MmCached);
+    b = contigCache(8192, pa(0x400001), pa(0x403fff), pa(0), MmCached);
+    CHECK(b && WvMmGetPhysicalAddress(b).QuadPart == 0x401000);
+    contigFree(b);                                       /* the documented cached free */
+    contigBase = 0xfffff;
+    b = contigCache(4096, pa(0xfffff000LL), pa(0x100000000LL), pa(0x100000000LL), MmCached);
+    CHECK(b && WvMmGetPhysicalAddress(b).QuadPart == 0xfffff000LL);
+    contigFreeCache(b, 4096, MmCached);
+    CHECK(contigCache(8192, pa(0xfffff000LL), pa(-1), pa(0), MmCached) == NULL);
+    contigBase = 0;
+    b = contigCache(1, pa(0), pa(0xfff), pa(1), MmCached);
+    CHECK(b && WvMmGetPhysicalAddress(b).QuadPart == 0);
+    contigFreeCache(b, 1, MmCached);
     CHECK(liveContiguous == 1);
-    /* WDM 1.20's free of the SpecifyCache form gives the block back by its
-     * address, whatever length and type it is told. */
-    b = contigCache(8192, pa(0), pa(0xffffffffLL), pa(0), MmNonCached);
-    CHECK(b != NULL && liveContiguous == 2);
-    contigFreeCache(b, 8192, MmNonCached);
+
+    CHECK(contigCache(8192, pa(0), pa(-1), pa(0), MmNonCached) == NULL);
+    CHECK(contigCache(8192, pa(0), pa(-1), pa(0), MmWriteCombined) == NULL);
     CHECK(liveContiguous == 1);
-    b = contigCache(4096, pa(0), pa(0xffffffffLL), pa(0), MmCached);
+    b = contigCache(4096, pa(0), pa(-1), pa(0), MmCached);
     CHECK(b != NULL && liveContiguous == 2);
-    contigFreeCache(b, 1, MmWriteCombined);
+    contigFreeCache(b, 4096, MmWriteCombined);
+    CHECK(liveContiguous == 2);
+    contigFreeCache(b, 1, MmCached);
+    CHECK(liveContiguous == 2);
+    contigFreeCache(a, 3 * 4096 + 1, MmCached);            /* plain contiguous allocation */
+    CHECK(liveContiguous == 2);
+    c = WkPoolAllocate(4096);
+    contigFreeCache(c, 4096, MmCached);                    /* foreign mapping */
+    CHECK(liveBlocks == 1 && liveContiguous == 2);
+    WkPoolFree(c);
+    contigFreeCache(b, 4096, MmCached);
+    CHECK(liveContiguous == 1);
+    contigFreeCache(b, 4096, MmCached);
     CHECK(liveContiguous == 1);
 
     failPages = 1;
@@ -197,6 +220,61 @@ static void testContiguous(void)
     CHECK(debugCount == before + 1);
     WkContiguousFree(a);
     CHECK(liveContiguous == 0);
+}
+
+static void testContiguousOwnership(void)
+{
+    CONTIG allocate = (CONTIG)find("MmAllocateContiguousMemory");
+    CONTIG_CACHE allocateCache = (CONTIG_CACHE)find("MmAllocateContiguousMemorySpecifyCache");
+    CONTIG_FREE release = (CONTIG_FREE)find("MmFreeContiguousMemory");
+    CONTIG_FREE_CACHE releaseCache = (CONTIG_FREE_CACHE)find("MmFreeContiguousMemorySpecifyCache");
+    MAP_IO mapIo = (MAP_IO)find("MmMapIoSpace");
+    UNMAP_IO unmapIo = (UNMAP_IO)find("MmUnmapIoSpace");
+    VALID valid = (VALID)find("MmIsAddressValid");
+    VALID nonPaged = (VALID)WkMemoryApproximateExports[0].Address;
+    PUCHAR owned, pool;
+    PVOID foreign;
+    ULONG savedBase = contigBase;
+
+    CHECK(!strcmp(WkMemoryApproximateExports[0].Name, "MmIsNonPagedSystemAddressValid"));
+    gapInContiguous = 1;
+    CHECK(allocate(8192, pa(0xffffff)) == NULL && liveContiguous == 0);
+    gapInContiguous = 0;
+    missingContiguousPage = 1;
+    CHECK(allocate(8192, pa(0xffffff)) == NULL && liveContiguous == 0);
+    missingContiguousPage = 0;
+    CHECK(allocate((SIZE_T)-1, pa(-1)) == NULL && liveContiguous == 0);
+    contigBase = 0xfffff;
+    CHECK(allocate(8192, pa(0x100000000LL)) == NULL && liveContiguous == 0);
+
+    contigBase = 0;
+    owned = allocate(4097, pa(0x1fff));
+    CHECK(owned && WvMmGetPhysicalAddress(owned).QuadPart == 0 && valid(owned));
+    if (!owned) goto restore;
+    CHECK(WvMmGetPhysicalAddress(owned + 4096).QuadPart == 4096);
+    CHECK(nonPaged(owned) && nonPaged(owned + 4096));
+    CHECK(!nonPaged(owned + 4097) && !nonPaged(NULL));
+    pool = WkPoolAllocate(4096);
+    CHECK(pool && valid(pool) && !nonPaged(pool));
+    foreign = mapIo(pa(0x2000000), 4096, MmCached);
+    CHECK(foreign && !nonPaged(foreign));
+    release(foreign);
+    CHECK(liveContiguous == 1 && valid(owned) && nonPaged(owned));
+    if (foreign) unmapIo(foreign, 4096);
+    release(owned + 1);
+    CHECK(liveContiguous == 1 && nonPaged(owned));
+    WkPoolFree(pool);
+    release(owned);
+    CHECK(liveContiguous == 0 && !nonPaged(owned));
+
+    owned = allocateCache(4096, pa(0), pa(0xffffff), pa(0), MmCached);
+    CHECK(owned && nonPaged(owned));
+    releaseCache(owned, 4096, MmNonCached);
+    CHECK(liveContiguous == 1 && nonPaged(owned)); /* cache attributes */
+    releaseCache(owned, 4096, MmCached);
+    CHECK(liveContiguous == 0 && !nonPaged(owned));
+restore:
+    contigBase = savedBase;
 }
 
 static void testAddresses(void)
@@ -704,6 +782,7 @@ static void testRegistersAndRuntime(void)
 int main(void)
 {
     testPool();
+    testContiguousOwnership();
     testContiguous();
     testZones();
     testAddresses();
@@ -721,7 +800,7 @@ int main(void)
     printf("PASS: stage-2 memory: pool, contiguous limits (4 GB, 16 MB, lower and boundary), "
            "physical addresses, MMIO rounding and refusals, full, partial, chained, mapped and "
            "unmapped MDLs, page locks (dirty for device writes, failures marked and refused), registers and run-time routines, "
-           "zones initialized and extended; "
+           "owned contiguous ranges, foreign free and cache checks, zones initialized and extended; "
            "MDLs advanced, reserved mappings, pages for an MDL; nothing leaked.\n");
     return 0;
 }

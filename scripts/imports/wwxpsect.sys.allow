@@ -1,0 +1,5 @@
+# WWXPSECT.SYS, the section lock, unlock and relock probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!MmLockPagableDataSection
+ntoskrnl.exe!MmLockPagableSectionByHandle
+ntoskrnl.exe!MmUnlockPagableImageSection

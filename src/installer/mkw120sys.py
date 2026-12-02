@@ -135,7 +135,7 @@ OVERRIDE_EXTRA = frozenset((
 
 # The private exports, in the order they are written and exported.
 PRIVATE = (("WkW120AvsAddress", 4), ("WkW120Initialize", 0), ("WkW120SetOptions", 4),
-           ("WkW120SetRegistered", 8), ("WkW120SetSystemLookup", 4),
+           ("WkW120SetRegistered", 8), ("WkW120SetSystemLookup", 4), ("WkW120HasCx8", 0),
            ("WkW120BuildUsbRequest", 8), ("WkW120SetPortClsFactory", 4),
            ("W120_PcNewInterruptSync", 20))
 
@@ -232,8 +232,8 @@ def approx_bits(r):
 
 
 def in2000(name, r):
-    """A name the supplement answers on 2000 by default: supplied there."""
-    return 1 if r["State 2000"] in SUPPLIED else 0
+    """Unconditional forms for the 2000 supplement table."""
+    return int(r["State 2000"] in SUPPLIED and name != "ExfInterlockedCompareExchange64")
 
 
 def binding_sets(rows, names):
@@ -245,7 +245,10 @@ def binding_sets(rows, names):
     for system, state in zip(SYSTEMS, STATES):
         default, opted = {}, {}
         complete = True
-        for r in rows:
+        # The adopted stub resolves this XP-extra name through a CPU
+        # check. An unconditional entry here would bypass that check.
+        candidates = [r for r in rows if system != "2000" or r["Name"] != "ExfInterlockedCompareExchange64"]
+        for r in candidates:
             if r["Module"].lower() not in MODULES:
                 continue
             name, s = r["Name"], r[state]
@@ -270,7 +273,7 @@ def binding_sets(rows, names):
                 if name in opted:
                     raise GenError("%s: the held name %s is bound" % (system, name))
         if complete:
-            for r in rows:
+            for r in candidates:
                 if r["Module"].lower() in MODULES and r[state] != "-" and r["Name"] not in opted:
                     raise GenError("%s: marked complete with %s absent" % (system, r["Name"]))
         out[system] = (default, opted, complete)
@@ -798,10 +801,10 @@ def selftest():
     if len(data_entries) != 1 or data_entries[0]["module"] != "ntoskrnl.exe":
         return "the 98-family list lacks the kernel data export"
     names98 = {e["name"] for e in entries98}
-    if len(names98) != 127 or len(entries98) != len(names98):
-        return "the 98-family supplement list does not have 127 distinct names"
-    if len(exported) != 127:
-        return "the routine set is %d names, not 127" % len(exported)
+    if len(names98) != 135 or len(entries98) != len(names98):
+        return "the 98-family supplement list does not have 135 distinct names"
+    if len(exported) != 135:
+        return "the routine set is %d names, not 135" % len(exported)
     sets = binding_sets(tracked, exported)
     if any(sets[s][2] for s in SYSTEMS[:3]):
         return "a 98-family system marked complete while a held name is absent there"
