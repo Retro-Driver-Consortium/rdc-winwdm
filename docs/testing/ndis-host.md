@@ -993,28 +993,34 @@ Two distinct in-bounds readings refuse the whole scan. The decoder
 checks the pointers for every hit, then reads the arrays for
 `ndis.sys`, matched without case. It returns the names in ascending
 byte order with their public ordinals and addresses, and gives the
-layer the highest named ordinal plus one. Refusal publishes no
-entries or ordinal base.
+layer the largest base plus function count across the system's
+accepted `ndis.sys` tables, including unnamed slots. Refusal
+publishes no entries or ordinal base.
 
-The host test passed 184 checks, including four generated vectors
+The host test passed 206 checks, including four generated vectors
 whose code bytes were read by both decoders. It checked multiple
 registrations and code objects, another module, mixed-case module
 names, the last possible call position, both immediate widths, signed
 extension, and a push whose operand resembles another instruction.
-It checked refusal for malformed and ambiguous calls, bad or
-unreadable pointers, duplicate names, truncated arrays, too many
-names, invalid ordinal ranges, and an empty image or a scan with no
-NDIS exports. With the vectors absent, it printed its skip message
-and passed the remaining 149 checks.
+It checked unnamed slots above the last named ordinal, a table
+with only unnamed slots, the largest representable layer base,
+and refusal when advancing past a named or unnamed slot would
+wrap. It also checked refusal for malformed and ambiguous calls,
+bad or unreadable pointers, duplicate names, truncated arrays, too
+many names, invalid ordinal ranges, and an empty image or a scan
+with no NDIS exports. With the vectors absent, it printed its skip
+message and passed the remaining 171 checks.
 
-All 38 altered copies were caught by assertions. They weakened the
+All 40 altered copies were caught by assertions. They weakened the
 signature or code scan, accepted incomplete or ambiguous arguments,
 used the wrong immediate width or extension, skipped pointer or
 object validation, relaxed module matching, truncated mappings or
 accepted truncated arrays and unterminated names, skipped address or
 ordinal checks, accepted duplicate names, changed sort order or
-address indexing, chose the wrong highest ordinal or layer base,
-ignored the output capacity, or published an empty or partial result.
+address indexing, chose the wrong highest ordinal, used the highest
+named ordinal plus one or the last table's end for the layer base,
+used an off-by-one layer base, ignored the output capacity, or
+published an empty or partial result.
 
 The existing NDIS host and translator tests passed 1584 host
 scenarios, 3281 Windows 95 translator checks, 2193 common translator
