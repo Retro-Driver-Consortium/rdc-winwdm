@@ -49,6 +49,15 @@ imports: build/WKW120.VXD
 # The name list (installer/wkw120list.py) and the detector images
 # (installer/mkdetect.py), each with its self-test.
 CHECK_SELFTESTS += installer/wkw120list.py installer/mkdetect.py
+# Version buffer handling and the x86 queued-lock protocol (0063, step 1).
+CHECK_TESTS += build/wdxpversion_test build/wdxpqlock_test
+
+build/wdxpversion_test: qa/wdxpversion_test.c kernel/wdxpversion.c kernel/wdxpversion.h kernel/wkcc.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
+
+build/wdxpqlock_test: qa/wdxpqlock_test.c kernel/vxd_xplock.c kernel/vxd_host.h kernel/wdxpqlock.c kernel/wdxpqlock.h kernel/wkcc.h kernel/wkddk.h qa/vmm_sched_host/ntddk.h | build
+	$(CC) -m32 -DWK_XP_QUEUE_HOST_TEST -Iqa/vmm_sched_host -Iinclude -std=c11 -Wall -Wextra -Werror -O2 -pthread $< kernel/vxd_xplock.c -o $@
+
 # The table list's core over a fake loader (0039, section 8; 0041, section 10).
 CHECK_TESTS += build/wkw120vxd_test
 build/wkw120vxd_test: qa/wkw120vxd_test.c kernel/wkw120vxd.c kernel/wkw120vxd.h kernel/wkcc.h | build

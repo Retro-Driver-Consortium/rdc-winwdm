@@ -1313,6 +1313,8 @@ class Build:
         res.append(self.cc('vxd_wdmsd', 'kernel/wdmsd.c', drv('-DWK_VMM')))
         res.append(self.cc('vxd_wdmext', 'kernel/wdmext.c', drv()))
         res.append(self.cc('vxd_wdmcpu', 'kernel/wdmcpu.c', drv()))
+        res.append(self.cc('vxd_xplock', 'kernel/vxd_xplock.c', vmm()))
+        res.append(self.cc('vxd_wdxpqlock', 'kernel/wdxpqlock.c', vmm()))
         fs_plat = self.cc(os.path.join('fsdiag', 'vxd2_plat'), 'kernel/vxd_plat.c', vmm('-DWK_FS_COUNT'))
         # CONFIGMG call, context and shutdown timing for record 0038's guest readings.
         cmtrace = [self.cc(os.path.join('cmtrace', 'vxd2_' + part),

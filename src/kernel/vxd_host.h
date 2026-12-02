@@ -549,6 +549,8 @@ extern const WK_EXPORT WkObjectExports[];
 extern const WK_EXPORT WkSehExports[];     /* vxd_sehx.c: structured exceptions (record 0007) */
 extern const WK_EXPORT WkApproximateExports[]; /* vxd_approx.c: the opt-in's approximations (record 0042) */
 PVOID WkApproximateLookup(BOOLEAN optedIn, const char *name);
+PVOID WkVxdXpLockLookup(ULONG vmmVersion, BOOLEAN halModule, const char *name,
+                       int (*same)(const char *, const char *));
 /* vxd_lookup.c: the stage-2 tables, then the approximations with the option. */
 PVOID WkLoaderLookupTables(const WK_EXPORT *const *tables, BOOLEAN optedIn, const char *name);
 extern const WK_EXPORT WkIoExports[];
