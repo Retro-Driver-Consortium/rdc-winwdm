@@ -99,6 +99,11 @@ def extra(folder=HERE):
     return out
 
 
+XP_OPTION = frozenset((
+    "RtlCompareString", "RtlEqualString", "RtlPrefixUnicodeString",
+    "RtlUpcaseUnicodeChar", "RtlUpcaseUnicodeString", "RtlUpperChar", "RtlUpperString",
+))
+
 # Ordered to keep existing detector numbers as XP steps add rows.
 XP_EXTRA = (
     ("hal.dll", "HalSetBusData"),
@@ -111,6 +116,11 @@ XP_EXTRA = (
     ("ntoskrnl.exe", "KeReadStateMutex"),
     ("ntoskrnl.exe", "MmIsThisAnNtAsSystem"),
     ("ntoskrnl.exe", "VerSetConditionMask"),
+    ("ntoskrnl.exe", "RtlCharToInteger"),
+    ("ntoskrnl.exe", "RtlCopyString"),
+    ("ntoskrnl.exe", "RtlFindNextForwardRunClear"),
+    ("ntoskrnl.exe", "RtlLargeIntegerNegate"),
+    *(("ntoskrnl.exe", name) for name in sorted(XP_OPTION)),
 )
 
 
@@ -130,7 +140,11 @@ def names(native=NATIVE, folder=HERE):
                 else:
                     supplied.append(entry)
             elif any(s == "none" for s in states) and r["Approx"] == APPROX_FILE:
-                option.append((module_of(r["Module"]), r["Name"]))
+                entry = module_of(r["Module"]), r["Name"]
+                if entry in XP_EXTRA:
+                    late.append(entry)
+                else:
+                    option.append(entry)
     supplied.sort(key=lambda mn: (MODULES.index(mn[0]), mn[1]))
     option.sort(key=lambda mn: (MODULES.index(mn[0]), mn[1]))
     out = []
@@ -170,7 +184,8 @@ def names(native=NATIVE, folder=HERE):
         seen.add(key)
         out.append({"module": module, "library": "WKW120.SYS", "init": "WkW120Initialize",
                     "name": name, "detect": len(out) + 1, "requires": None,
-                    "flags": W120_XP_EXTRA | (W120_CX8 if name == "ExfInterlockedCompareExchange64" else 0)})
+                    "flags": W120_XP_EXTRA | (W120_CX8 if name == "ExfInterlockedCompareExchange64" else 0)
+            | (W120_OPTION if name in XP_OPTION else 0)})
     # The level name, its own entry at the end of the list (0042, sections
     # 4.2 and 4.6): no detector, registered only with the option and a
     # complete set.
@@ -345,7 +360,7 @@ def selftest():
     split = [g for g in defaults if g["requires"] is not None]
     if [(g["name"], g["requires"]) for g in split] != [("IoReleaseRemoveLockAndWaitEx", "IoAcquireRemoveLockEx")]:
         return "the split names are %r" % [(g["name"], g["requires"]) for g in split]
-    option = [g for g in real if g["flags"] & W120_OPTION]
+    option = [g for g in real if g["flags"] & W120_OPTION and not g["flags"] & W120_XP_EXTRA]
     if [g["detect"] for g in option] != list(range(76, 76 + len(option))):
         return "the option detectors are not numbered on from 76"
     if len(option) != 50:

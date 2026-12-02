@@ -278,6 +278,10 @@ PVOID WkLoaderLookup(const char *module, const char *name)
         if (a) return a;
         a = WkLoaderLookupTables(stage2Exports, optedIn, name);
         if (a) return a;
+        if (vmmVersion == 0x0400 && !halModule) {
+            a = WkRtlXpApproximateLookup(name, optedIn);
+            if (a) return a;
+        }
     }
     for (e = kernelExports; e->Name; ++e) if (same(e->Name, name)) return e->Address;
     return NULL;

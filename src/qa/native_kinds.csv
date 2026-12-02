@@ -135,3 +135,14 @@ NTOSKRNL.EXE,InterlockedExchangeAdd,system-object,-,kernel/wkw120.c,exact,exact,
 NTOSKRNL.EXE,KeReadStateMutex,system-object,-,kernel/wkw120.c,exact,exact,exact,-,native dispatcher signal state at the verified offset,-
 NTOSKRNL.EXE,MmIsThisAnNtAsSystem,portable,-,kernel/wkw120.c,exact,exact,exact,-,FALSE on the 98 family,-
 NTOSKRNL.EXE,VerSetConditionMask,portable,-,kernel/wkw120.c,exact,exact,exact,exact,three-bit conditions for the eight XP fields,-
+NTOSKRNL.EXE,RtlCharToInteger,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,radices and ULONG wrap,-
+NTOSKRNL.EXE,RtlCopyString,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,counted copy and truncation,-
+NTOSKRNL.EXE,RtlFindNextForwardRunClear,portable,-,kernel/bitmap.c,exact,exact,exact,-,bounded clear run search,-
+NTOSKRNL.EXE,RtlLargeIntegerNegate,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,two word negation,-
+NTOSKRNL.EXE,RtlCompareString,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlEqualString,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlPrefixUnicodeString,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlUpcaseUnicodeChar,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlUpcaseUnicodeString,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlUpperChar,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlUpperString,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c

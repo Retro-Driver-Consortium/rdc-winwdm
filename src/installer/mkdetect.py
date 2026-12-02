@@ -206,8 +206,9 @@ def selftest():
                 return "detector %d reads back %r, wanted %r" % (row["detect"], got, (row["module"], row["name"]))
         if [r["detect"] for r in detectors] != list(range(1, len(detectors) + 1)):
             return "the detectors are not numbered 1 to %d" % len(detectors)
-        if len(detectors) != 136:
-            return "the detector count is not 136"
+        expected = 126 + len(wkw120list.XP_EXTRA)
+        if len(detectors) != expected:
+            return "the detector count is not %d" % expected
         data, bus = detectors[125:127]
         if (data["module"], data["name"]) != ("ntoskrnl.exe", "MmHighestUserAddress"):
             return "the data import detector must follow the original 125 detectors"

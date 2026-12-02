@@ -466,8 +466,8 @@ static PVOID approxForm(const char *name)
     for (e = WkW120ApproxForms; e->Name; ++e)
         if (!strcmp(e->Name, name))
             return e->Address;
-    CHECK(!"name in the approximations");
-    return NULL;
+    CHECK(WkRtlXpApproximateLookup(name, FALSE) == NULL);
+    return WkRtlXpApproximateLookup(name, TRUE);
 }
 static PVOID portableForm(const char *name)
 {
@@ -519,7 +519,7 @@ static void everyName(void)
     for (i = 0; i < WkW120Count; ++i)
         CHECK(W120Target[i] != NULL);
     /* The level name is exported, and every approximation the table marks
-     * is one of wkw120opt.c's (record 0042, sections 4.2 and 4.3). */
+     * selects a portable approximation (records 0042 and 0063). */
     CHECK(form("IoIsWdmVersionAvailable") != NULL);
     for (i = 0; i < WkW120Count; ++i)
         if (WkW120Table[i].Approx & 1)

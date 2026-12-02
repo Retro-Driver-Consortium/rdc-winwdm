@@ -1,0 +1,13 @@
+module,name,95 retail,95 OSR2,NT 3.1,NT 3.50,NT 3.51,NT 4.0,98 FE,98 SE,Me,2000 RTM,2000 SP1,2000 SP3,2000 SP4
+ntoskrnl.exe,RtlCharToInteger,exact,exact,system,system,system,system,exact,exact,exact,system,system,system,system
+ntoskrnl.exe,RtlCompareString,opt-in-partial,opt-in-partial,system,system,system,system,opt-in-partial,opt-in-partial,opt-in-partial,system,system,system,system
+ntoskrnl.exe,RtlCopyString,exact,exact,system,system,system,system,exact,exact,exact,system,system,system,system
+ntoskrnl.exe,RtlEqualString,opt-in-partial,opt-in-partial,system,system,system,system,opt-in-partial,opt-in-partial,opt-in-partial,system,system,system,system
+ntoskrnl.exe,RtlFindNextForwardRunClear,exact,exact,exact,exact,exact,exact,exact,exact,exact,system,system,system,system
+ntoskrnl.exe,RtlLargeIntegerDivide,held,held,system,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,RtlLargeIntegerNegate,exact,exact,system,system,system,system,exact,exact,exact,system,system,system,system
+ntoskrnl.exe,RtlPrefixUnicodeString,opt-in-partial,opt-in-partial,system,system,system,system,opt-in-partial,opt-in-partial,opt-in-partial,system,system,system,system
+ntoskrnl.exe,RtlUpcaseUnicodeChar,legacy-partial,legacy-partial,system,system,system,system,opt-in-partial,opt-in-partial,opt-in-partial,system,system,system,system
+ntoskrnl.exe,RtlUpcaseUnicodeString,legacy-partial,legacy-partial,system,system,system,system,opt-in-partial,opt-in-partial,opt-in-partial,system,system,system,system
+ntoskrnl.exe,RtlUpperChar,opt-in-partial,opt-in-partial,system,system,system,system,opt-in-partial,opt-in-partial,opt-in-partial,system,system,system,system
+ntoskrnl.exe,RtlUpperString,opt-in-partial,opt-in-partial,system,system,system,system,opt-in-partial,opt-in-partial,opt-in-partial,system,system,system,system

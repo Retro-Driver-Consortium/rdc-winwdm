@@ -41,6 +41,7 @@ const WK_RTL_EXPORT WkExtExports[] = {
     { "RtlFindClearBits", (void *)WkRtlFindClearBits },
     { "RtlFindSetBitsAndClear", (void *)WkRtlFindSetBitsAndClear },
     { "RtlFindClearBitsAndSet", (void *)WkRtlFindClearBitsAndSet },
+    { "RtlFindNextForwardRunClear", (void *)WkRtlFindNextForwardRunClear },
     { "RtlFindFirstRunClear", (void *)WkRtlFindFirstRunClear },
     { "RtlFindLongestRunClear", (void *)WkRtlFindLongestRunClear },
     { "RtlFindLastBackwardRunClear", (void *)WkRtlFindLastBackwardRunClear },

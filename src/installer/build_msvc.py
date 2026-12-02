@@ -551,6 +551,11 @@ class Build:
         o['WWXPDSP'] = [d('wwxpdsp', 'qa/wwxpdsp.c')]
         o['WWXPID'] = [d('wwxpid', 'qa/wwxpid.c')]
         o['WWXPCOND'] = [d('wwxpcond', 'qa/wwxpcond.c')]
+        o['WWXPRTL'] = [d('wwxprtl', 'qa/wwxprtl.c')]
+        o['WWXPNLS'] = [d('wwxpnls', 'qa/wwxpnls.c')]
+        o['WWXPUP'] = [d('wwxpup', 'qa/wwxpup.c')]
+        o['WWXPDIV'] = [d('wwxpdiv', 'qa/wwxpdiv.c')]
+        o['WWXPDVF'] = [d('wwxpdvf', 'qa/wwxpdvf.c')]
         o['WWXPVER'] = [d('wwxpver', 'qa/wwxpver.c')]
         o['WWXPSKU'] = [d('wwxpsku', 'qa/wwxpsku.c')]
         o['WWXPPID'] = [d('wwxppid', 'qa/wwxppid.c')]
@@ -619,6 +624,14 @@ class Build:
                                   ['PsGetCurrentProcess', 'PsGetCurrentThread',
                                    'IoGetCurrentProcess', 'KeGetCurrentThread'])
         wwxpcond = self.import_lib('wwxpcond-nt', 'ntoskrnl.exe', ['VerSetConditionMask'])
+        wwxprtl = self.import_lib('wwxprtl-nt', 'ntoskrnl.exe',
+                                  ['RtlCharToInteger', 'RtlCopyString',
+                                   'RtlFindNextForwardRunClear', 'RtlLargeIntegerNegate'])
+        wwxpnls = self.import_lib('wwxpnls-nt', 'ntoskrnl.exe',
+                                  ['RtlCompareString', 'RtlEqualString', 'RtlPrefixUnicodeString',
+                                   'RtlUpcaseUnicodeChar', 'RtlUpcaseUnicodeString',
+                                   'RtlUpperChar', 'RtlUpperString'])
+        wwxpdiv = self.import_lib('wwxpdiv-nt', 'ntoskrnl.exe', ['RtlLargeIntegerDivide'])
         wwxpver = self.import_lib('wwxpver-nt', 'ntoskrnl.exe', ['RtlVerifyVersionInfo'])
         wwxpsku = self.import_lib('wwxpsku-nt', 'ntoskrnl.exe', ['MmIsThisAnNtAsSystem'])
         wwxppid = self.import_lib('wwxppid-nt', 'ntoskrnl.exe',
@@ -665,6 +678,11 @@ class Build:
             ('WWXPCX8', [wwxpcx8], lib('ntoskrnl.lib')),
             ('WWXPID', [wwxpid], lib('ntoskrnl.lib')),
             ('WWXPCOND', [wwxpcond], lib('ntoskrnl.lib')),
+            ('WWXPRTL', [wwxprtl], lib('ntoskrnl.lib')),
+            ('WWXPNLS', [wwxpnls], lib('ntoskrnl.lib')),
+            ('WWXPUP', [wwxpnls], lib('ntoskrnl.lib')),
+            ('WWXPDIV', [wwxpdiv], lib('ntoskrnl.lib')),
+            ('WWXPDVF', [wwxpdiv], lib('ntoskrnl.lib')),
             ('WWXPVER', [wwxpver], lib('ntoskrnl.lib')),
             ('WWXPSKU', [wwxpsku], lib('ntoskrnl.lib')),
             ('WWXPPID', [wwxppid], lib('ntoskrnl.lib')),

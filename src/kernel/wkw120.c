@@ -1698,7 +1698,7 @@ static PVOID WkW120LookupApprox(const char *name)
     for (e = WkW120ApproxForms; e->Name; ++e)
         if (WkW120StrEq(e->Name, name))
             return e->Address;
-    return NULL;
+    return WkRtlXpApproximateLookup(name, TRUE);
 }
 
 /* A table entry's default form: a form of this file, a portable table's
