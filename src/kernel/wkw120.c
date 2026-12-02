@@ -1636,8 +1636,16 @@ static NTSTATUS NTAPI W120_ZwOpenFile(PHANDLE handle, ACCESS_MASK access, POBJEC
     return ZwCreateFile(handle, access, attributes, iosb, NULL, 0, share, FILE_OPEN, options, NULL, 0);
 }
 
+/* The native terminal path owns crash dispatch and receives the four
+ * zero parameters implied by the XP DDK's one-argument entry. */
+static VOID NTAPI W120_KeBugCheck(ULONG code)
+{
+    KeBugCheckEx(code, 0, 0, 0, 0);
+}
+
 /* The forms of this file, by name, for the generated table's Form 1. */
 static const WK_RTL_EXPORT WkW120Forms[] = {
+    { "KeBugCheck", (PVOID)W120_KeBugCheck },
     { "ZwOpenFile", (PVOID)W120_ZwOpenFile },
     { "ExInitializeZone", (PVOID)wkExInitializeZone },
     { "ExExtendZone", (PVOID)wkExExtendZone },

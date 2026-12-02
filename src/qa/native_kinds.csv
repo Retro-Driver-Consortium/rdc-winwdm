@@ -151,4 +151,5 @@ NTOSKRNL.EXE,ExInitializeZone,portable,-,kernel/wkw120.c,exact,exact,-,-,XP x86 
 NTOSKRNL.EXE,RtlCheckRegistryKey,system-object,-,-,none,none,none,-,absolute machine keys using NTKERN handles,kernel/wkw120opt.c
 NTOSKRNL.EXE,RtlCreateRegistryKey,system-object,-,-,none,none,none,-,absolute machine keys using NTKERN handles,kernel/wkw120opt.c
 NTOSKRNL.EXE,SeValidSecurityDescriptor,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,bounded self-relative descriptor with a required owner,-
+ntoskrnl.exe,KeBugCheck,portable,-,kernel/wkw120.c,exact,exact,exact,-,native terminal path through KeBugCheckEx,-
 ntoskrnl.exe,ZwOpenFile,portable,-,kernel/wkw120.c,exact,exact,exact,-,native file open via ZwCreateFile with FILE_OPEN,-

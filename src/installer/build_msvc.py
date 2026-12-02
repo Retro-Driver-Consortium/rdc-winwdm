@@ -564,6 +564,9 @@ class Build:
         o['WWXPDSX'] = [d('wwxpdsx', 'qa/wwxpdsk.c', '-DWK_XP_DISK_EXTENDED')]
         o['WWXPDBG'] = [d('wwxpdbg', 'qa/wwxpdbg.c')]
         o['WWXPVOL'] = [d('wwxpvol', 'qa/wwxpvol.c')]
+        o['WWXPBUG'] = [d('wwxpbug', 'qa/wwxpbug.c')]
+        o['WWXPRNG'] = [d('wwxprng', 'qa/wwxprng.c')]
+        o['WWXPRSN'] = [d('wwxprsn', 'qa/wwxprsn.c')]
         o['WWXPSEC'] = [d('wwxpsec', 'qa/wwxpsec.c')]
         o['WWXPREG'] = [d('wwxpreg', 'qa/wwxpreg.c')]
         o['WWXPTMR'] = [d('wwxptmr', 'qa/wwxptmr.c')]
@@ -644,6 +647,8 @@ class Build:
                                   ['PsGetCurrentProcess', 'PsGetCurrentThread',
                                    'IoGetCurrentProcess', 'KeGetCurrentThread'])
         wwxpcond = self.import_lib('wwxpcond-nt', 'ntoskrnl.exe', ['VerSetConditionMask'])
+        wwxprsn = self.import_lib('wwxprsn-nt', 'ntoskrnl.exe',
+                                   ['KeDeregisterBugCheckReasonCallback', 'KeRegisterBugCheckReasonCallback'])
         wwxpfil = self.import_lib('wwxpfil-nt', 'ntoskrnl.exe', ['ZwOpenFile'])
         wwxpseh = self.import_lib('wwxpseh-nt', 'ntoskrnl.exe',
                                   ['ExRaiseAccessViolation', 'ExRaiseDatatypeMisalignment'])
@@ -742,6 +747,9 @@ class Build:
             ('WWXPDSX', [wwxpdsx], lib('ntoskrnl.lib')),
             ('WWXPDBG', [wwxpdbg], lib('ntoskrnl.lib')),
             ('WWXPVOL', [wwxpvol], lib('ntoskrnl.lib')),
+            ('WWXPBUG', [], lib('ntoskrnl.lib')),
+            ('WWXPRNG', [], lib('ntoskrnl.lib')),
+            ('WWXPRSN', [wwxprsn], lib('ntoskrnl.lib')),
             ('WWXPSEC', [wwxpsec], lib('ntoskrnl.lib')),
             ('WWXPREG', [wwxpreg], lib('ntoskrnl.lib')),
             ('WWXPTMR', [wwxptmr], lib('ntoskrnl.lib')),

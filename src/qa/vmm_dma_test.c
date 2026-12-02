@@ -206,26 +206,27 @@ int main(void)
     frames = (PPFN_NUMBER)(mdl + 1);
     for (position = 0x18, total = 0; total < 4 * 4096; ) {
         length = 4 * 4096 - total;
-        address = ops->MapTransfer(wide, mdl, seen.base, va + total, &length, TRUE);
+        address = ops->MapTransfer(wide, mdl, NULL, va + total, &length, TRUE);
         CHECK(length == expectedRun(frames, position, 4 * 4096 - total));
         CHECK(address.HighPart == 0 &&
               address.LowPart == (((ULONG)frames[position >> 12] << 12) | (position & 4095)));
+        if (!length) return 1;
         total += length;
         position += length;
     }
     CHECK(total == 4 * 4096);
     length = 0x10;
-    address = ops->MapTransfer(wide, mdl, seen.base, va + 0x1000, &length, FALSE);
+    address = ops->MapTransfer(wide, mdl, NULL, va + 0x1000, &length, FALSE);
     CHECK(length == 0x10 && address.LowPart == (((ULONG)frames[1] << 12) | 0x18));
     length = 0;
-    CHECK(ops->MapTransfer(wide, mdl, seen.base, va, &length, FALSE).QuadPart == 0 && length == 0);
+    CHECK(ops->MapTransfer(wide, mdl, NULL, va, &length, FALSE).QuadPart == 0 && length == 0);
 
     /* A contiguous buffer is one run. */
     block = WkContiguousAllocate(3 * 4096, 0xffffffffUL, NULL);
     contiguousMdl = WvIoAllocateMdl(block + 0x40, 3 * 4096 - 0x40, FALSE, FALSE, NULL);
     WvMmBuildMdlForNonPagedPool(contiguousMdl);
     length = 3 * 4096 - 0x40;
-    ops->MapTransfer(wide, contiguousMdl, seen.base, block + 0x40, &length, TRUE);
+    ops->MapTransfer(wide, contiguousMdl, NULL, block + 0x40, &length, TRUE);
     CHECK(length == 3 * 4096 - 0x40);
 
     /* A page above a 24-bit adapter's limit is bounced: a page below 16 MB
@@ -513,6 +514,12 @@ int main(void)
         address = map(hal, high, seen.base, va, &length, TRUE);
         CHECK(length == 16 && address.HighPart == 0 && address.LowPart < 0x1000000UL);
         CHECK(pageOfFrame(address.LowPart >> 12) && !memcmp(pageOfFrame(address.LowPart >> 12), "hal bounce write", 16));
+        length = 16;
+        CHECK(map(wide, high, seen.base, va, &length, FALSE).QuadPart == 0 && length == 0);
+        CHECK(!flush(wide, high, seen.base, va, 16, FALSE));
+        freeRegisters(wide, seen.base, 1);
+        CHECK(liveContiguous == contiguousBefore + 1);
+        CHECK(!memcmp(va, "hal bounce write", 16));
         CHECK(flush(hal, high, seen.base, va, 16, TRUE));
         length = 16;
         address = map(hal, high, seen.base, va, &length, FALSE);

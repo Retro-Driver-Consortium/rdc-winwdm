@@ -65,11 +65,14 @@ typedef BOOLEAN (*REGISTER_BUGCHECK)(BUGCHECK_RECORD *, VOID (*)(PVOID, ULONG), 
 typedef BOOLEAN (*DEREGISTER_BUGCHECK)(BUGCHECK_RECORD *);
 static int bugCalls[3];
 static ULONG bugLength[3];
+static int crashOrder[3], crashCount;
 static VOID onBugCheck(PVOID buffer, ULONG length)
 {
     int i = *(int *)buffer;
     ++bugCalls[i];
     bugLength[i] = length;
+    if (crashCount < 3) crashOrder[crashCount++] = i;
+    CHECK(strstr(debugText, "WINWDM: KeBugCheckEx ") != NULL);
 }
 
 static void format(char *out, size_t size, const char *fmt, ...)
@@ -400,9 +403,13 @@ int main(void)
         CHECK(bugCalls[0] == 1 && bugLength[0] == 10 && r[0].State == 3);
         CHECK(!bugCalls[1] && !bugCalls[2] && r[2].State == 1);
         CHECK(!dereg(&r[0]) && dereg(&r[2]));     /* finished is no longer inserted */
+        CHECK(reg(&r[2], onBugCheck, &ids[2], 12, component));
         CHECK(reg(&r[1], onBugCheck, &ids[1], 11, component));
+        debugText[0] = 0;
         ((VOID (*)(ULONG))find("KeBugCheck"))(0x80);
+        CHECK(strstr(debugText, "KeBugCheckEx 00000080 00000000 00000000 00000000 00000000") != NULL);
         CHECK(bugCalls[0] == 1 && bugCalls[1] == 1 && bugLength[1] == 11 && r[1].State == 3);
+        CHECK(crashCount == 3 && crashOrder[0] == 0 && crashOrder[1] == 2 && crashOrder[2] == 1);
     }
 
     CHECK(blocksOut == 8);             /* the two boot callback objects stay: object, name, entry, entry name */

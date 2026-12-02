@@ -16,6 +16,7 @@
  */
 #define _GNU_SOURCE
 #include <pthread.h>
+#include <setjmp.h>
 #include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -286,13 +287,20 @@ VOID ExAcquireFastMutex(PFAST_MUTEX mutex)
 VOID ExReleaseFastMutex(PFAST_MUTEX mutex) { (void)mutex; }
 static int bugChecks;                   /* counted, the call returning, when allowed */
 static int bugCheckAllowed;
+static jmp_buf xpTerminal;
+static int xpTerminalArmed;
+static ULONG xpStopCode;
+static ULONG_PTR xpStopParameters[4];
 VOID KeBugCheckEx(ULONG code, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c, ULONG_PTR d)
 {
-    (void)code;
-    (void)a;
-    (void)b;
-    (void)c;
-    (void)d;
+    if (xpTerminalArmed) {
+        xpStopCode = code;
+        xpStopParameters[0] = a;
+        xpStopParameters[1] = b;
+        xpStopParameters[2] = c;
+        xpStopParameters[3] = d;
+        longjmp(xpTerminal, 1);
+    }
     if (bugCheckAllowed) { ++bugChecks; return; }
     abort();
 }
@@ -555,6 +563,23 @@ static void halSetBusData(void)
     CHECK(halWriteCalls == 2);
 }
 
+static void xpCrash(void)
+{
+    typedef VOID (NTAPI *BUGCHECK)(ULONG);
+    BUGCHECK stop = (BUGCHECK)form("KeBugCheck");
+    CHECK(stop != NULL);
+    if (!stop) return;
+    xpTerminalArmed = 1;
+    if (!setjmp(xpTerminal)) {
+        stop(0xffffffffUL);
+        CHECK(0 && "KeBugCheck must enter the terminal native path");
+    }
+    xpTerminalArmed = 0;
+    CHECK(xpStopCode == 0xffffffffUL);
+    CHECK((xpStopParameters[0] | xpStopParameters[1] |
+           xpStopParameters[2] | xpStopParameters[3]) == 0);
+}
+
 static void everyName(void)
 {
     ULONG i;
@@ -566,6 +591,7 @@ static void everyName(void)
     /* The level name is exported, and every approximation the table marks
      * selects a portable approximation (records 0042 and 0063). */
     CHECK(form("IoIsWdmVersionAvailable") != NULL);
+    xpCrash();
     {
         typedef BOOLEAN (NTAPI *VALIDATE)(ULONG, PVOID);
         VALIDATE validate = (VALIDATE)form("SeValidSecurityDescriptor");
