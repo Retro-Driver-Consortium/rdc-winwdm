@@ -8,6 +8,9 @@ changes. The preflight projects import losses that require exact
 providers or a maintainer decision. The option and WDM level logic
 still run as they did at step 5.
 
+The [gate replay](wdm-120-xp-step3-gate.md) records the profile
+decisions based on the later checkpoints and the same audited imports.
+
 ## Recount and exposure
 
 [The capability matrix](wdm-120-surface/xp-step3-capabilities.csv)

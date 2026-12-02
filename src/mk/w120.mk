@@ -58,6 +58,7 @@ CHECK_TESTS += build/wdxpversion_test build/wdxpqlock_test
 CHECK_SELFTESTS += qa/wdxp_step1_alter.py qa/wdxp_step1_manifest.py
 CHECK_SELFTESTS += qa/wdxp_step2_alter.py qa/wdxp_step2_manifest.py
 CHECK_SELFTESTS += qa/wdxp_step3_manifest.py
+CHECK_SELFTESTS += qa/wdxp_step3_gate_manifest.py qa/wdxp_step3_gate_alter.py
 CHECK_SELFTESTS += qa/wdxp_step4_alter.py qa/wdxp_step4_manifest.py
 CHECK_SELFTESTS += qa/wdxp_step5_alter.py qa/wdxp_step5_manifest.py
 CHECK_SELFTESTS += qa/wdxp_step6_alter.py qa/wdxp_step6_manifest.py

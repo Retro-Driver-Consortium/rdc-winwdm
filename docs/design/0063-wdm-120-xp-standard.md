@@ -755,7 +755,7 @@ The existing option remains required for an approximate 1.20 answer.
 
 3. **Gate the remaining partial bindings** (0 new XP pairs). Calculate
    the move from the manifests as they stand when this step lands.
-   Section 7's 60 baseline partial rows count the two Windows 95
+   In the preflight, section 7's 60 baseline partial rows count the two Windows 95
    editions once. The step 1 checkpoint still classifies all 16 NT
    queued-lock rows as partial. Of the 12 rows targeted by step 2,
    the two protected PCI names keep their default bindings and all ten
@@ -771,9 +771,13 @@ The existing option remains required for an approximate 1.20 answer.
    profile, preserving exact and native providers and existing
    option-only entries. Apply the same rule to a newly supplied partial contract.
    Neither of the two protected PCI imports moves behind the option.
-   Review the baseline-to-step and previous-to-step comparisons.
-   Resolve every remaining default-load regression before landing.
-   Escalate unresolved rows to the maintainers.
+   Decide per profile under questions 590(b) and 593. Compare both
+   surfaces across the full audited inventory against the original
+   baseline and the preceding default set. Apply the gate only when
+   both loss lists are empty and the inventory and provider model
+   account for the protected imports. Keep the preceding bindings
+   on a profile with losses or missing coverage. Report its drivers,
+   rows and required exact forms to the maintainers.
 
    Route safe partial bindings through `WkApproximateExports`
    (`src/kernel/vxd_approx.c`) on 95 and `WhApproximateExports`
@@ -1316,6 +1320,13 @@ previous default sets with a projected gate across the 148 and 466
 surfaces together. Its image comparison lists each unresolved
 regression by profile and module/name. Keep the earlier table as
 the projection under its stated assumptions.
+
+The [step 3 gate replay](../testing/wdm-120-xp-step3-gate.md) applies
+this comparison to the landed checkpoints through step 13. All 13
+profiles still have projected default losses against both sets.
+The replay records the remaining names and affected images by profile.
+The applied result moves zero bindings and has zero modeled default
+losses. Guest readings remain separate.
 
 ### 8.3 XP SP3 images
 
