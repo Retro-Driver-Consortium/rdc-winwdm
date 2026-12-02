@@ -63,4 +63,27 @@ WKN_EXP_STATUS WkNdisReadExports(const WKN_EXP_OBJECT *objects, unsigned objectC
     WKN_EXP_READ read, void *context, WKN_EXP_ENTRY *entries, unsigned capacity,
     WKN_EXP_RESULT *result);
 
+/* Diagnostic readers for a single service invocation. Keep the mapping
+ * stable for the duration of either call. The nine arguments are in
+ * VXDLDR.H order. An undecoded argument list has a null module and zero
+ * arguments. A decoded module is reported even if its table is refused.
+ * The site passed to WkNdisInspectCall is an already matched signature. */
+enum {
+    WKN_EXP_HANDLE, WKN_EXP_MODULE, WKN_EXP_FUNCTIONS, WKN_EXP_NAMES,
+    WKN_EXP_BASE, WKN_EXP_NAME_ARRAY, WKN_EXP_ORDINAL_ARRAY,
+    WKN_EXP_ADDRESS_ARRAY, WKN_EXP_LIST, WKN_EXP_ARGUMENTS
+};
+typedef struct {
+    unsigned Args[WKN_EXP_ARGUMENTS];
+    const char *Module;
+    int Ndis;
+    WKN_EXP_RESULT Table;
+} WKN_EXP_CALL_REPORT;
+
+WKN_EXP_STATUS WkNdisInspectCall(const WKN_EXP_OBJECT *object, unsigned site,
+    WKN_EXP_READ read, void *context, WKN_EXP_ENTRY *entries, unsigned capacity,
+    WKN_EXP_CALL_REPORT *report);
+WKN_EXP_STATUS WkNdisInspectArgs(const unsigned *args, WKN_EXP_READ read,
+    void *context, WKN_EXP_ENTRY *entries, unsigned capacity, WKN_EXP_CALL_REPORT *report);
+
 #endif
