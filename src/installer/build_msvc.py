@@ -15,7 +15,7 @@ GROUP is one of:
               arithmetic from host/hmath.asm and host/hmathc.c, STREAM.SYS's
               locking routine from host/hstrlock.asm and host/hstrlockc.c
     tests     the test drivers of src/mk/nt.mk, ref.mk, w120.mk and v95.mk
-              (WKS064.SYS to WKLIBV.SYS, WKGATE.SYS, WKEDUPNP.SYS and WKQRV.SYS), STREAM.SYS's
+              (WKS064.SYS to WKLIBV.SYS, WKGATE.SYS, WKEDUPNP.SYS, WKQRV.SYS and WKQCP.SYS), STREAM.SYS's
               test minidriver in its two builds (WKSTRM.SYS, WKSTRMU.SYS) and
               its kernel client (WKSTRMC.SYS), and the import
               libraries they link, against the 2000 DDK's libraries,
@@ -534,6 +534,7 @@ class Build:
         o['WKSCSIT'] = [d('wkscsit', 'qa/usb_scsi_drv.c')]
         o['WKBUS'] = [d('wkbus', 'qa/bus_test.c')]
         o['WKQRV'] = [d('wkqrv', 'qa/qrvprobe.c')]
+        o['WKQCP'] = [d('wkqcp', 'qa/qcprobe.c')]
         o['WKLVLIB'] = [d('wklvlib', 'qa/level_drv.c', '-DWK_LEVEL_LIB')]
         for x in ('A', 'B'):
             o['WKLVL' + x] = [d('wklvl' + x.lower(), 'qa/level_drv.c', '-DWK_LEVEL_NAME="%s"' % x)]
@@ -606,6 +607,7 @@ class Build:
             ('WKSCSIT', [], lib('ntoskrnl.lib')),
             ('WKBUS', [], lib('ntoskrnl.lib')),
             ('WKQRV', [wkqrvcm], lib('ntoskrnl.lib', 'hal.lib')),
+            ('WKQCP', [], lib('ntoskrnl.lib')),
             ('WKLVLA', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKLVLB', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKHID', [ks_memory], lib('hidparse.lib', 'ntoskrnl.lib', 'hal.lib')),

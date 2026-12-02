@@ -384,33 +384,296 @@ static VOID NTAPI mmProbeAndLockProcessPages(PMDL mdl, PEPROCESS process, KPROCE
     if (raise) raise(STATUS_NOT_SUPPORTED);
 }
 
-/* MmAllocateContiguousMemorySpecifyCache, which Windows 2000 first exports
- * (and the drivers of the RDC repositories' demand sweep import): the
- * system's MmAllocateContiguousMemory below the highest address, and a block
- * that misses the lowest address or crosses the boundary is given back and
- * refused (NULL), as the VMM backend's version does. That routine maps the
- * block cached, so only MmCached is served; any other type is refused
- * (docs/testing/wdm-120-moderate-names.md, question 369). */
+/* Design record 0063, section 3.4 and question 592. Legacy NT gives us
+ * cached contiguous pages and no native way to change their cache type.
+ * Retag their existing mapping only on a known UP, non-PAE x86 host.
+ * No I/O alias is made. WC/USWC need PAT programming and alias proof. */
 NTKERNELAPI PVOID NTAPI MmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest);
 NTKERNELAPI VOID NTAPI MmFreeContiguousMemory(PVOID base);
+NTKERNELAPI BOOLEAN NTAPI MmIsAddressValid(PVOID address);
+
+WK_STATIC_ASSERT(MmNonCached == WH_NONCACHED && MmCached == WH_CACHED &&
+    MmWriteCombined == WH_WRITE_COMBINED && MmHardwareCoherentCached == WH_HARDWARE_COHERENT &&
+    MmNonCachedUnordered == WH_NONCACHED_UNORDERED && MmUSWCCached == WH_USWC);
+
+static KSPIN_LOCK contiguousLock;     /* zero is free */
+static WH_CONTIGUOUS contiguous[WH_CONTIGUOUS_SLOTS];
+
+static PVOID contiguousAllocate(void *context, unsigned long bytes, WK_U64 highest)
+{
+    PHYSICAL_ADDRESS limit;
+    (void)context;
+    limit.QuadPart = (LONGLONG)highest;
+    return MmAllocateContiguousMemory(bytes, limit);
+}
+
+static WK_U64 contiguousPhysical(void *context, void *base)
+{
+    (void)context;
+    return (WK_U64)MmGetPhysicalAddress(base).QuadPart;
+}
+
+static void contiguousFree(void *context, void *base)
+{
+    (void)context;
+    MmFreeContiguousMemory(base);
+}
+
+/* Intel SDM vol. 2, CPUID, and vol. 3A, 32-bit paging and memory cache
+ * control. Require CPUID and a CR4-capable CPU, which also gives us
+ * INVLPG and WBINVD. If PAT is supported, verify WB at index 0 and UC at
+ * index 3: PCD|PWT alone cannot establish UC with a reprogrammed PAT. */
+static BOOLEAN contiguousCpu(int *pae)
+{
+    ULONG changed, maxLeaf, features, cr4value, cr0value, pat = 6;
+#if defined(_MSC_VER)
+    __asm {
+        pushfd
+        pop eax
+        mov ecx, eax
+        xor eax, 200000h
+        push eax
+        popfd
+        pushfd
+        pop eax
+        push ecx
+        popfd
+        xor eax, ecx
+        mov changed, eax
+    }
+    if (!(changed & 0x200000UL)) return FALSE;
+    __asm {
+        push ebx
+        xor eax, eax
+        _emit 0x0f
+        _emit 0xa2
+        pop ebx
+        mov maxLeaf, eax
+        xor ecx, ecx
+        xor edx, edx
+    }
+    if (!maxLeaf) return FALSE;
+    __asm {
+        push ebx
+        mov eax, 1
+        _emit 0x0f
+        _emit 0xa2
+        pop ebx
+        mov features, edx
+        xor ecx, ecx
+        xor edx, edx
+    }
+    if (!(features & 0x4eUL)) return FALSE; /* VME, DE, PSE or PAE */
+    __asm {
+        _emit 0x0f
+        _emit 0x20
+        _emit 0xe0                       /* mov eax, cr4 */
+        mov cr4value, eax
+        mov eax, cr0
+        mov cr0value, eax
+    }
+    if (features & 0x10000UL) {
+        if (!(features & 0x20UL)) return FALSE;
+        __asm {
+            mov ecx, 277h                /* IA32_PAT */
+            _emit 0x0f
+            _emit 0x32                   /* rdmsr */
+            mov pat, eax
+            xor edx, edx
+        }
+    }
+#else
+    {
+        ULONG before;
+        __asm__ volatile ("pushfl; popl %0; movl %0, %1; xorl $0x200000, %1; pushl %1; popfl; pushfl; popl %1; pushl %0; popfl"
+                          : "=&r"(before), "=&r"(changed) : : "cc", "memory");
+        changed ^= before;
+    }
+    if (!(changed & 0x200000UL)) return FALSE;
+    __asm__ volatile ("cpuid" : "=a"(maxLeaf) : "a"(0) : "ebx", "ecx", "edx");
+    if (!maxLeaf) return FALSE;
+    __asm__ volatile ("cpuid" : "=d"(features), "=a"(maxLeaf) : "a"(1) : "ebx", "ecx");
+    if (!(features & 0x4eUL)) return FALSE;
+    __asm__ volatile ("movl %%cr4, %0" : "=r"(cr4value));
+    __asm__ volatile ("movl %%cr0, %0" : "=r"(cr0value));
+    if (features & 0x10000UL) {
+        if (!(features & 0x20UL)) return FALSE;
+        __asm__ volatile ("rdmsr" : "=a"(pat) : "c"(0x277) : "edx");
+    }
+#endif
+    *pae = (cr4value & 0x20UL) != 0;
+    return !(cr0value & 0x60000000UL) && (pat & 0xff0000ffUL) == 6;
+}
+
+static void contiguousFlush(void)
+{
+#if defined(_MSC_VER)
+    __asm { wbinvd }
+#else
+    __asm__ volatile ("wbinvd" : : : "memory");
+#endif
+}
+
+static void contiguousInvalidate(ULONG address)
+{
+#if defined(_MSC_VER)
+    __asm { mov eax, address }
+    __asm { invlpg [eax] }
+#else
+    __asm__ volatile ("invlpg (%0)" : : "r"(address) : "memory");
+#endif
+}
+
+static volatile ULONG *contiguousDirectory(void)
+{
+    volatile ULONG *directory = (volatile ULONG *)0xc0300000UL;
+    ULONG root;
+    PHYSICAL_ADDRESS physical;
+#if defined(_MSC_VER)
+    __asm { mov eax, cr3 }
+    __asm { mov root, eax }
+#else
+    __asm__ volatile ("movl %%cr3, %0" : "=r"(root));
+#endif
+    /* Verify the recursive slot against CR3 before trusting the layout. */
+    root &= WH_X86_FRAME;
+    if (!MmIsAddressValid((PVOID)directory)) return NULL;
+    physical = MmGetPhysicalAddress((PVOID)directory);
+    if (physical.HighPart || physical.LowPart != root ||
+        (directory[0x300] & (WH_X86_FRAME | WH_X86_PRESENT | WH_X86_WRITE | WH_X86_PS)) !=
+        (root | WH_X86_PRESENT | WH_X86_WRITE)) return NULL;
+    return directory;
+}
+
+static volatile ULONG *contiguousTable(ULONG dir)
+{
+    return (volatile ULONG *)(0xc0000000UL + (dir << 12));
+}
+
+/* The new allocation is still private, so other processes cannot have
+ * legitimate client mappings of it. Check the active directory, including
+ * NT's shared system mappings, for a second mapping of its owned frames
+ * (for example a permanent kernel direct map). Any alias bars retagging. */
+static BOOLEAN contiguousUnaliased(volatile ULONG *directory, ULONG base, ULONG first, ULONG last)
+{
+    ULONG dir, index;
+    for (dir = 0; dir < 1024; ++dir) {
+        ULONG pde = directory[dir];
+        volatile ULONG *table;
+        if (!(pde & WH_X86_PRESENT)) continue;
+        if (pde & WH_X86_PS) {
+            if (WhContiguousLargeAlias(pde, first, last)) return FALSE;
+            continue;
+        }
+        table = contiguousTable(dir);
+        for (index = 0; index < 1024; ++index) {
+            ULONG pte = table[index], frame = pte & WH_X86_FRAME;
+            ULONG address = (dir << 22) | (index << 12);
+            if ((pte & WH_X86_PRESENT) && frame >= first && frame <= last &&
+                (address < base || address - base != frame - first)) return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/* Called under contiguousLock on a UP host. Check every leaf and its PFN
+ * before writing any PTE. We accept only the native WB selector (all three
+ * cache bits clear), so restoring exactly that selector needs no per-page
+ * storage. The short update is interrupt-masked to keep the cache and TLB
+ * transition together. Native allocation and free run outside the lock. */
+static BOOLEAN contiguousRetag(const WH_CONTIGUOUS *block, BOOLEAN uncached)
+{
+    ULONG base = (ULONG)block->Base, first = (ULONG)block->Physical;
+    ULONG offset = 0, last = (block->Bytes - 1) & WH_X86_FRAME;
+    ULONG flags, updated, oldBits, pde, pte, address;
+    ULONG cacheBits = uncached ? WH_X86_CACHE : 0;
+    volatile ULONG *directory = contiguousDirectory();
+    if (!directory || ((base | first) & 0xfffUL) || base < 0x80000000UL ||
+        base + last < base) return FALSE;
+    if (uncached && !contiguousUnaliased(directory, base, first, first + last)) return FALSE;
+
+    for (;;) {
+        address = base + offset;
+        pde = directory[address >> 22];
+        if ((pde & (WH_X86_PRESENT | WH_X86_WRITE | WH_X86_PS)) !=
+            (WH_X86_PRESENT | WH_X86_WRITE)) return FALSE;
+        pte = contiguousTable(address >> 22)[(address >> 12) & 0x3ffUL];
+        if (!WhContiguousPte(pde, pte, cacheBits, &updated, &oldBits) ||
+            (pte & WH_X86_PS) || (pte & WH_X86_FRAME) != first + offset ||
+            oldBits != (uncached ? 0 : WH_X86_CACHE)) return FALSE;
+        if (offset == last) break;
+        offset += PAGE_SIZE;
+    }
+
+    flags = WkCcSaveDisable();
+    if (!uncached) contiguousFlush();
+    for (offset = 0;; offset += PAGE_SIZE) {
+        volatile ULONG *leaf;
+        address = base + offset;
+        leaf = &contiguousTable(address >> 22)[(address >> 12) & 0x3ffUL];
+        *leaf = WhContiguousCacheBits(*leaf, cacheBits);
+        contiguousInvalidate(address);
+        if (offset == last) break;
+    }
+    if (uncached) contiguousFlush();
+    WkCcRestore(flags);
+    return TRUE;
+}
+
 static PVOID NTAPI mmAllocateContiguousMemorySpecifyCache(SIZE_T bytes, PHYSICAL_ADDRESS lowest,
     PHYSICAL_ADDRESS highest, PHYSICAL_ADDRESS boundary, MEMORY_CACHING_TYPE cache)
 {
+    static const WH_CONTIGUOUS_OPS ops = { NULL, contiguousAllocate, contiguousPhysical, contiguousFree };
+    int policy = WhContiguousCache(cache, 1, 0);
+    KIRQL old;
+    WK_U64 physical;
     PVOID base;
-    if (cache != MmCached || !bytes || lowest.QuadPart < 0) return NULL;
-    base = MmAllocateContiguousMemory(bytes, highest);
-    if (base && !WhContiguousFits((WK_U64)MmGetPhysicalAddress(base).QuadPart, (unsigned long)bytes,
-                                  (WK_U64)lowest.QuadPart, (WK_U64)boundary.QuadPart)) {
-        MmFreeContiguousMemory(base);
-        base = NULL;
+    WH_CONTIGUOUS *slot;
+    if (policy == WH_CACHE_REFUSE || !bytes || lowest.QuadPart < 0 ||
+        highest.QuadPart < 0 || boundary.QuadPart < 0) return NULL;
+    if (policy == WH_CACHE_RETAG) {
+        PCCHAR count = WhSystemRoutine("KeNumberProcessors");
+        int pae = 0;
+        /* A missing count cannot establish UP. MP would need a global cache
+         * and TLB shootdown. PAE needs a different walk and PTE update. */
+        if (!count || *count != 1 || !contiguousCpu(&pae) ||
+            WhContiguousCache(cache, 1, pae) != WH_CACHE_RETAG) return NULL;
     }
-    return base;
+
+    base = WhContiguousSearch(&ops, (ULONG)bytes, (WK_U64)lowest.QuadPart,
+        (WK_U64)highest.QuadPart, (WK_U64)boundary.QuadPart, &physical);
+    if (!base) return NULL;
+    KeAcquireSpinLock(&contiguousLock, &old);
+    slot = WhContiguousInsert(contiguous, base, (ULONG)bytes, cache, physical);
+    if (slot && policy == WH_CACHE_RETAG && !contiguousRetag(slot, TRUE)) {
+        WhContiguousRemove(slot);
+        slot = NULL;
+    }
+    KeReleaseSpinLock(&contiguousLock, old);
+    if (slot) return base;
+    MmFreeContiguousMemory(base);
+    return NULL;
 }
 
 static VOID NTAPI mmFreeContiguousMemorySpecifyCache(PVOID base, SIZE_T bytes, MEMORY_CACHING_TYPE cache)
 {
-    (void)bytes; (void)cache;
-    MmFreeContiguousMemory(base);
+    WH_CONTIGUOUS *slot;
+    KIRQL old;
+    BOOLEAN freeBlock = FALSE, restoreFailed = FALSE;
+    KeAcquireSpinLock(&contiguousLock, &old);
+    slot = WhContiguousMatch(contiguous, base, (ULONG)bytes, cache);
+    if (slot) {
+        if (WhContiguousCache(cache, 1, 0) == WH_CACHE_RETAG && !contiguousRetag(slot, FALSE))
+            restoreFailed = TRUE;
+        else {
+            WhContiguousRemove(slot);
+            freeBlock = TRUE;
+        }
+    }
+    KeReleaseSpinLock(&contiguousLock, old);
+    if (freeBlock) MmFreeContiguousMemory(base);
+    else if (restoreFailed) WhLog("host: contiguous free of %p refused: cannot restore cached PTEs\n", base);
+    else WhLog("host: contiguous free of %p refused: unknown base or mismatched size/cache\n", base);
 }
 
 /* ------------------------------------------------------------------ */
