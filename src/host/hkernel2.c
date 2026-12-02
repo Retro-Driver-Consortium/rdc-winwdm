@@ -8,6 +8,7 @@
 #include "../kernel/wdmsvc.h"
 #include "../kernel/wdmnotify.h"
 #include "../kernel/wdmcpu.h"
+#include "../kernel/wdxpntversion.h"
 #include "haffinity.h"
 
 NTKERNELAPI VOID NTAPI KeQuerySystemTime(PLARGE_INTEGER time);
@@ -553,6 +554,18 @@ static BOOLEAN NTAPI psGetVersion(PULONG major, PULONG minor, PULONG build, PUNI
     if (build) *build = number ? *number & 0x3fff : 0;
     if (csd) csd->Length = 0;
     return FALSE;                      /* free build */
+}
+
+static NTSTATUS NTAPI whRtlGetVersion(WK_XP_VERSION *version)
+{
+    return WkXpNtGetVersion((WK_XP_PS_VERSION)WhSystemRoutine("PsGetVersion"), version, 0, 0);
+}
+
+PVOID WhXpVersionFallback(void)
+{
+    WK_XP_GET_VERSION version = whRtlGetVersion;
+    /* The older host's PsGetVersion shim does not report native CSD facts. */
+    return WhSystemRoutine("PsGetVersion") ? (PVOID)version : NULL;
 }
 
 typedef VOID (NTAPI *EXRAISESTATUS)(NTSTATUS);

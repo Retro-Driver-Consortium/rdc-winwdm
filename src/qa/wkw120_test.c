@@ -29,6 +29,7 @@
 #include "wdmsvc.h"
 #include "wdmext.h"
 #include "wdmsd.h"
+#include "wdxpversion.h"
 #include "wkcc.h"
 
 static int failures, checks;
@@ -1248,16 +1249,41 @@ static const WCHAR sBelow[] = { 'C', 'm', 'R', 'e', 'g', 'i', 's', 't', 'e', 'r'
 static const WCHAR sBelowHas[] = { 'D', 'b', 'g', 'P', 'r', 'i', 'n', 't', 0 };
 static const WCHAR sFirst[] = { 'E', 'x', 'A', 'c', 'q', 'u', 'i', 'r', 'e', 'F', 'a', 's', 't',
     'M', 'u', 't', 'e', 'x', 0 };
+WK_TEST_SHARED_DATA WkTestSharedUserData;
+static ULONG versionBuild = 2195;
+static USHORT versionCsdLength;
+static int nativeVersion, noPsVersion;
 static int systemLookups;
 static int systemFaults;                /* 2000's search of a name below hal.dll's first */
+
+static BOOLEAN NTAPI fakePsGetVersion(PULONG major, PULONG minor, PULONG build, PUNICODE_STRING csd)
+{
+    static WCHAR text[] = { 'S','P','4',0 };
+    *major = 5;
+    *minor = 0;
+    *build = versionBuild;
+    csd->Buffer = text;
+    csd->Length = versionCsdLength;
+    csd->MaximumLength = sizeof(text);
+    return FALSE;
+}
+
+static const WCHAR versionName[] = { 'R','t','l','G','e','t','V','e','r','s','i','o','n',0 };
+
 static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
 {
+    static const WCHAR psName[] = { 'P','s','G','e','t','V','e','r','s','i','o','n' };
     static const WCHAR accessName[] = { 'S','e','A','c','c','e','s','s','C','h','e','c','k' };
     static const WCHAR mapName[] = {
         'M','m','M','a','p','L','o','c','k','e','d','P','a','g','e','s','S','p','e','c','i','f','y','C','a','c','h','e'
     };
     ULONG i;
     ++systemLookups;
+    if (name->Length == sizeof(psName) && !memcmp(name->Buffer, psName, sizeof(psName)))
+        return noPsVersion ? NULL : (PVOID)fakePsGetVersion;
+    if (name->Length == sizeof(versionName) - sizeof(WCHAR) &&
+        !memcmp(name->Buffer, versionName, name->Length))
+        return nativeVersion ? (PVOID)0x8C00 : NULL;
     if (name->Length == sizeof(accessName) && !memcmp(name->Buffer, accessName, sizeof(accessName)))
         return (PVOID)0x8A00;
     if (name->Length == sizeof(mapName) && !memcmp(name->Buffer, mapName, sizeof(mapName)))
@@ -1283,6 +1309,63 @@ static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
     if (!sOverride[i] && i == name->Length / sizeof(WCHAR))
         return (PVOID)0x9900;
     return NULL;
+}
+
+static void version2000(void)
+{
+    typedef PVOID (NTAPI *LOOKUP)(PUNICODE_STRING);
+    LOOKUP lookup = (LOOKUP)form("MmGetSystemRoutineAddress");
+    NTSTATUS (NTAPI *version)(WK_XP_VERSION *);
+    WK_XP_VERSION_EX result;
+    UNICODE_STRING name;
+    RtlInitUnicodeString(&name, versionName);
+
+    WkW120State = 0;
+    WkW120SetSystemLookup((PVOID)fakeSystemLookup);
+    WkW120SetOptions(0);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    CHECK(lookup(&name) == NULL);
+    nativeVersion = 1;
+    CHECK(lookup(&name) == (PVOID)0x8C00);
+    nativeVersion = 0;
+
+    WkW120State = 0;
+    WkW120SetOptions(1);
+    noPsVersion = 1;
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    CHECK(lookup(&name) == NULL);
+    noPsVersion = 0;
+    WkW120State = 0;
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    version = (NTSTATUS (NTAPI *)(WK_XP_VERSION *))lookup(&name);
+    CHECK(version != NULL);
+    if (version) {
+        result.Basic.Size = sizeof(result.Basic);
+        versionCsdLength = 6;
+        CHECK(version(&result.Basic) == STATUS_SUCCESS && result.Basic.Build == 2195);
+        CHECK(result.Basic.Csd[2] == '4' && result.Basic.Csd[3] == 0);
+        versionBuild = 2196;
+        CHECK(version(&result.Basic) == STATUS_SUCCESS && result.Basic.Build == 2196);
+        versionBuild = 2195;
+        result.Basic.Size = sizeof(result);
+        WkTestSharedUserData.ProductTypeIsValid = TRUE;
+        WkTestSharedUserData.NtProductType = 3;
+        WkTestSharedUserData.SuiteMask = 0x82;
+        CHECK(version(&result.Basic) == STATUS_NOT_SUPPORTED);
+        versionCsdLength = 0;
+        CHECK(version(&result.Basic) == STATUS_SUCCESS);
+        CHECK(result.ProductType == 3 && result.SuiteMask == 0x82 &&
+              !result.ServicePackMajor && !result.ServicePackMinor);
+        WkTestSharedUserData.NtProductType = 1;
+        CHECK(version(&result.Basic) == STATUS_SUCCESS && result.ProductType == 1);
+        WkTestSharedUserData.ProductTypeIsValid = FALSE;
+        CHECK(version(&result.Basic) == STATUS_NOT_SUPPORTED);
+        result.Basic.Size++;
+        CHECK(version(&result.Basic) == STATUS_INVALID_PARAMETER);
+    }
+    WkW120State = 0;
+    WkW120SetOptions(0);
+    WkW120SetSystemLookup(NULL);
 }
 
 /* The 2000 path: the system's names first, then the supplement's 2000
@@ -1957,6 +2040,7 @@ int main(void)
     targets();
     lookup();
     lookup2000();
+    version2000();
     as2000();
     interruptTable();
     mdlAdvance();

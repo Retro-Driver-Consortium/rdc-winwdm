@@ -424,7 +424,7 @@ class Build:
                     'htree', 'hrundown', 'hpnp', 'hpnp_pdo', 'hdma', 'hwdm', 'hirp', 'hio120', 'hreg', 'hfile', 'husb', 'husb_urb', 'husb_comp', 'hksusb', 'hport',
                     'pcadapter', 'pcmisc', 'pcport', 'pcevent', 'pcmidi', 'pcwavert', 'hstrlockc']
     HOST_REUSED = ['portcls', 'portcls_resources', 'ks_property', 'ks_connect', 'ks_intersection',
-                   'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl', 'wdmsd', 'wdmcpu', 'csq', 'irp']
+                   'usbd_legacy', 'remove_lock', 'wdmsvc', 'wdmnotify', 'wdmrtl', 'wdmsd', 'wdmcpu', 'wdxpversion', 'csq', 'irp']
 
     def group_host(self):
         """WDMHOST.SYS (src/mk/nt.mk)."""
@@ -920,6 +920,7 @@ class Build:
         objs = [self.cc('W120/wkw120', 'kernel/wkw120.c', self.nt(self.avstream_flags)),
                 self.cc('W120/wkw120opt', 'kernel/wkw120opt.c', self.nt()),
                 self.cc('W120/wdmcpu', 'kernel/wdmcpu.c', self.driver()),
+                self.cc('W120/wdxpversion', 'kernel/wdxpversion.c', self.driver()),
                 self.cc('W120/wkw120tab', os.path.join(out, 'wkw120tab.c'), self.nt()),
                 self.cc('W120/wdmrtl', 'kernel/wdmrtl.c', self.driver()),
                 self.cc('W120/wdmsvc', 'kernel/wdmsvc.c', self.nt()),

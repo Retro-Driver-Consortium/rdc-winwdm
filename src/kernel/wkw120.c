@@ -34,6 +34,7 @@
 #include "wdmsd.h"
 #include "wdmpages.h"
 #include "wdmcpu.h"
+#include "wdxpntversion.h"
 #include "wkcc.h"
 #include "wkw120opt.h"
 #include "wkw120ask.h"
@@ -704,6 +705,15 @@ static BOOLEAN WkW120StrEq(const char *a, const char *b)
  * These names sort above the unsafe binary-search range (0039, 3.4). */
 static PVOID WkW120AvsMapAddress;
 static PVOID WkW120AvsAccessCheckAddress;
+static WK_XP_PS_VERSION WkW120PsGetVersion;
+
+static NTSTATUS NTAPI W120_RtlGetVersion(WK_XP_VERSION *version)
+{
+    /* Windows 2000 DDK 5.00.2195, inc/ddk/ntddk.h:7975-7980,8024-8027.
+     * The kernel shared page holds SKU facts regardless of process attach. */
+    ULONG product = SharedUserData->ProductTypeIsValid ? SharedUserData->NtProductType : 0;
+    return WkXpNtGetVersion(WkW120PsGetVersion, version, product, SharedUserData->SuiteMask);
+}
 
 PVOID WkW120AvsSafeMapRoutine(VOID)
 {
@@ -911,6 +921,10 @@ static PVOID WkW120LookupOwn2000(PCUNICODE_STRING name)
 {
     ULONG i;
     BOOLEAN opted = WkW120OptedIn();
+    if (opted && WkW120PsGetVersion && WkW120NameIs(name, "RtlGetVersion")) {
+        WK_XP_GET_VERSION version = W120_RtlGetVersion;
+        return (PVOID)version;
+    }
     for (i = 0; i < WkW120Count; ++i)
         if ((WkW120Table[i].In2000 || (opted && (WkW120Table[i].Approx & WK_W120_APPROX_2000))) &&
             WkW120NameIs(name, WkW120Table[i].Name))
@@ -1807,7 +1821,13 @@ NTSTATUS NTAPI WkW120Initialize(void)
     }
     WkW120AvsMapAddress = NULL;
     WkW120AvsAccessCheckAddress = NULL;
+    WkW120PsGetVersion = NULL;
     if (systemLookup) {
+        static const WCHAR psVersion[] = { 'P','s','G','e','t','V','e','r','s','i','o','n',0 };
+        UNICODE_STRING name;
+        PVOID (NTAPI *system)(PUNICODE_STRING) = (PVOID (NTAPI *)(PUNICODE_STRING))systemLookup;
+        RtlInitUnicodeString(&name, psVersion);
+        WkW120PsGetVersion = (WK_XP_PS_VERSION)system(&name);
         WkW120InitAvsRoutines(systemLookup);
         WkW120ReadProductSuite();
     }

@@ -90,9 +90,12 @@ VOID WkW120SetOptions(ULONG options) { setOptionsArg = options; setOptionsSeq = 
 static PVOID supplementLookup(PUNICODE_STRING u)
 {
     static const WCHAR cm[] = L"CmRegisterCallback";
+    static const WCHAR version[] = L"RtlGetVersion";
     size_t n = u->Length / sizeof(WCHAR);
     if (n == (sizeof(cm) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, cm, n))
         return supplementFrozen == 2 ? (PVOID)0x9101 : NULL;
+    if (n == (sizeof(version) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, version, n))
+        return supplementFrozen == 2 ? (PVOID)0x9102 : NULL;
     return NULL;
 }
 
@@ -496,9 +499,17 @@ static void resolverCases(void)
     n = Wk120Resolvers(r, 1);
     CHECK(n == 4);
     CHECK(r[3].Module && !strcmp(r[3].Module, "ntoskrnl.exe") && r[3].Table == Wk120Option && r[3].Count == Wk120OptionCount);
+    supplementFrozen = 2;
+    CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe", "RtlGetVersion", 0) == (PVOID)0x9102);
+    CHECK(r[1].Callback(r[1].Context, "hal.dll", "RtlGetVersion", 0) == NULL);
+    supplementFrozen = 1;
+    CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe", "RtlGetVersion", 0) == NULL);
     /* Without the option the option names are no resolver's. */
     n = Wk120Resolvers(r, 0);
     CHECK(n == 3);
+    supplementFrozen = 2;
+    CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe", "RtlGetVersion", 0) == NULL);
+    supplementFrozen = 0;
     CHECK(r[0].Module && !strcmp(r[0].Module, "ntoskrnl.exe") && r[0].Table == Wk120Overrides && r[0].Count == Wk120OverrideCount);
     CHECK(r[1].Callback == kernelAddress && !r[1].Table && !r[1].Module);
     CHECK(r[2].Module && !strcmp(r[2].Module, "ntoskrnl.exe") && r[2].Table == Wk120Supplement && r[2].Count == Wk120SupplementCount);
