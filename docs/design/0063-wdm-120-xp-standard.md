@@ -69,7 +69,9 @@ Question 316(b) also applies with the option on. Hold a name whose
 result could be mistaken for a security grant, a usable address, a real
 resource claim or a notification that cannot occur. Failure on invalid
 input can be part of an exact implementation. Failure on a valid input
-that XP handles remains a limitation.
+that XP handles remains a limitation. The Windows 95 resource reports
+satisfy this rule through [record 0064](0064-windows-95-resource-reports.md)
+and bind by default.
 
 WINWDM's `vxd_loader.c:241` and `vxd_lookup.c:22` use common kernel
 and HAL tables. Check the imported module against the XP pair when adding
@@ -122,12 +124,10 @@ cannot substitute for drivers that import them.
   bus. Refuse unknown routes and unrepresentable physical addresses.
   Supply description, configuration and detected-device queries over
   CONFIGMG and the hosted tree. Assignment requires the system's
-  resource arbiter. `IoReportResourceUsage` and
-  `IoReportResourceForDetection` are held in both modes under 316(b)
-  (maintainers, question 594). Both return `STATUS_SUCCESS` with
-  `*conflict = FALSE` when the pointer is supplied, with no arbitration
-  (`src/kernel/vxd_hio.c:1072-1088`). Step 3 removes the existing
-  bindings. A host-local claim cannot account for all legacy owners.
+  resource arbiter. Record 0064 supplies exact `IoReportResourceUsage`
+  and `IoReportResourceForDetection` in both modes on Windows 95. The
+  arbiter checks hosted claims and the allocated CONFIGMG configurations
+  and preserves the previous claim on a failed replacement.
 
 - **NT.** Keep `hexport.c:25-32` forwarding the four bus-data calls to
   native handlers with the hosted PCI route for buses the HAL lacks.
@@ -752,20 +752,25 @@ The existing option remains required for an approximate 1.20 answer.
 
 3. **Gate the remaining partial bindings** (0 new XP pairs). Calculate
    the move from the manifests as they stand when this step lands.
-   From section 7's 60 baseline partial rows, step 1 makes 16 NT rows
-   exact and step 2 targets two Windows 95 PCI bindings and ten
-   SpecifyCache rows. That leaves 32 XP rows across Windows 95 and
-   NT if those exactness targets pass and no further rows are
-   promoted. Two of the 32 are the held Windows 95 resource rows.
-   Recount for any further exact forms or unresolved rows. Also apply
-   the gate to the 466-name surface on each affected profile,
-   preserving exact and native providers and existing option-only
-   entries. Apply the same rule to a newly supplied partial contract.
+   Section 7's 60 baseline partial rows count the two Windows 95
+   editions once. The step 1 checkpoint still classifies all 16 NT
+   queued-lock rows as partial. Of the 12 rows targeted by step 2,
+   the two protected PCI names keep their default bindings and all ten
+   SpecifyCache rows remain partial. Record 0064 moves two Windows 95
+   report rows from partial to exact and supersedes their hold. This
+   leaves 56 baseline partial rows still default-bound, or 67 when
+   counting each Windows 95 edition separately. An additional seven
+   XP rows are already option-only (step 1 adds six and step 5 adds
+   one, counting Windows 95 once). See the step 3 preflight in section
+   8.2 for per-profile counts and projected exposure.
+
+   Also apply the gate to the 466-name surface on each affected
+   profile, preserving exact and native providers and existing
+   option-only entries. Apply the same rule to a newly supplied partial contract.
    Neither of the two protected PCI imports moves behind the option.
    Review the baseline-to-step and previous-to-step comparisons.
-   Resolve every remaining default-load regression before landing,
-   except the explicit Windows 95 holds in question 594. Escalate
-   unresolved rows to the maintainers.
+   Resolve every remaining default-load regression before landing.
+   Escalate unresolved rows to the maintainers.
 
    Route safe partial bindings through `WkApproximateExports`
    (`src/kernel/vxd_approx.c`) on 95 and `WhApproximateExports`
@@ -773,13 +778,10 @@ The existing option remains required for an approximate 1.20 answer.
    On 98/Me and the scoped 2000 stubs, use the independently generated
    default and opted-in sets. Keep a verified native binding where
    present, including NT's `KeSetImportanceDpc` on 3.51 and 4.0 and
-   `DbgBreakPointWithStatus` on 4.0. On 95 hold
-   `IoReportResourceUsage` and `IoReportResourceForDetection` under
-   316(b) in both modes (maintainers, question 594).
-   `src/kernel/vxd_hio.c:1072-1088` returns `STATUS_SUCCESS` and sets
-   `*conflict = FALSE` if supplied, without arbitrating in either case.
-   Review other partial results against 316(b), including hard-error
-   delivery, debugger control and cache policy.
+   `DbgBreakPointWithStatus` on 4.0. Keep record 0064's exact
+   `IoReportResourceUsage` and `IoReportResourceForDetection` in the
+   Windows 95 default binder. Review partial results against 316(b),
+   including hard-error delivery, debugger control and cache policy.
 
    For each changed row, test a single import with the option off
    and on. The default refuses a safe partial row with the name in
@@ -791,9 +793,10 @@ The existing option remains required for an approximate 1.20 answer.
 
 4. **Bus data, address translation and resource ownership** (11 pairs, 130
    image imports). Finish section 3.1, excluding the two names counted in
-   step 2 and keeping the two Windows 95 resource-report names held.
-   Exercise bridge and arbiter tests. Alter a non-PCI request to succeed
-   and remove one HAL-module entry.
+   step 2. Bind both Windows 95 resource reports through record 0064's
+   exact provider in both modes. Exercise bridge and arbiter tests. Alter
+   a non-PCI request to succeed, remove one HAL-module entry and restore
+   the Windows 95 report hold.
 
 5. **Memory and mappings** (17 pairs, 107 image imports). Finish section
    3.4 beyond the two SpecifyCache names counted in step 2. Exercise page
@@ -944,8 +947,9 @@ leg keeps task 1.8-R open.
   stays: never return a false success. A name whose result could be
   mistaken for a security grant, a usable address, a real resource claim
   or a notification that cannot occur stays unsupplied even with the
-  option on. Questions 592-594 settle the scope, ordering and holds.
-  Sections 3-5 apply them and section 8 records the impact.
+  option on. Questions 592 and 593 settle the scope and ordering.
+  The hold in question 594 is superseded by record 0064. Sections 3-5
+  apply these decisions and section 8 records the impact.
 
 - **591: Meaning of the opted-in 1.20 answer.** (a) Keep the 1.5/1.6
   opted-in answer through step 10 of record 0063, with the XP readiness
@@ -986,11 +990,12 @@ leg keeps task 1.8-R open.
   the remaining partial rows. Re-run the impact tables in that order. Report
   any unresolved driver, backend, name and reason to the maintainers.
 
-- **594: Windows 95 resource reports.** **Answered** (maintainers): Hold
-  `IoReportResourceUsage` and `IoReportResourceForDetection` on Windows 95
-  in both modes under 316(b). Both return `STATUS_SUCCESS` and clear the
-  supplied conflict flag without arbitration
-  (`src/kernel/vxd_hio.c:1072-1088`).
+- **594: Windows 95 resource reports.** **Superseded by record 0064.**
+  The maintainers' original hold under 316(b) covered
+  `IoReportResourceUsage` and `IoReportResourceForDetection` in both
+  modes. The old providers reported success and cleared the supplied
+  conflict flag without arbitration. Record 0064 records the maintainers'
+  later decision and supplies exact providers for both reports.
 
 ## 7. Demanded names and baseline bindings
 
@@ -998,8 +1003,10 @@ The order in each status vector is Windows 95 (WINWDM.386),
 NT 3.1 / 3.50 / 3.51 / 4.0, 98 FE / SE / Me, and 2000
 RTM / SP1 / SP3 / SP4. Each letter is the task 1.7 observation:
 S is system, E is exact in the audit, P is partial and M is missing.
-Step 3 acts on rows still partial after steps 1 and 2. A safe partial
-row binds only with the option and a held row binds in neither mode.
+Step 3 acts on rows still partial after the step 1, 2, 4 and 5
+checkpoints, including record 0064.
+A safe partial row binds only with the option and a held row binds
+in neither mode.
 E reflects the audit's source classification. The contract review in
 section 3 can downgrade it. The status vector is evidence for selecting
 each group's proposed path. It is not a new compatibility result.
@@ -1010,6 +1017,9 @@ a lead to the x86 declaration and import library, never an ABI choice
 by itself.
 
 ### 7.1 Bus data, address translation and resource ownership
+
+The Windows 95 baseline marks both resource reports P. Their current
+provider is exact under record 0064.
 
 | Name | Library | Images | Baseline | XP DDK | WDK 7.1 |
 |---|---|---:|---|---|---|
@@ -1244,9 +1254,7 @@ the reported WDM level. `WdmMaxLevel` can cap it at a lower level. On NT
 3.1 to 4.0 run `HOSTCTL wdm120 on`, or set the REG_DWORD
 `WdmApproximate` to 1 under
 `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\WDMHOST`. Restart
-after changing the setting. On Windows 95, `SP3/parport.sys`,
-`SP3/rocket.sys` and `DRIVER/eqn.sys` cannot load even with the option
-because they import the held `IoReportResourceUsage`."
+after changing the setting."
 The release notes carry draft wording. Update
 [maximum-level.md](../using/maximum-level.md) and
 [wdmhost-keys.md](../using/wdmhost-keys.md) with step 3.
@@ -1262,24 +1270,26 @@ each backend separately. The XP baseline P marks in section 7 cover
 24 names and 60 rows. Section 8.3 preserves the audit's baseline
 labels. Its asterisk marks a baseline kernel/HAL bind in the original
 148-pair comparison. It indicates exposure to a baseline partial row.
-A **held** marker means the row prevents binding even with the option
-from step 3. Imports from other modules and successful driver start
-require separate verification.
+A **0064** marker identifies a Windows 95 baseline partial import
+that now binds exactly under record 0064. Imports from other modules
+and successful driver start require separate verification.
 
 The following is a static comparison, conditional on the explicitly
-sized exact work in steps 1 and 2. Step 3's exposure column shows the
-losses that would result if it gated every remaining partial row
-before the additional exact work. Count each image once per profile.
-Keep the non-held losses out of the merged steps. After step 3 the
-only recorded exception to the zero-regression target is the three
-Windows 95 images using the explicitly held resource API. Recompute
-against linked images and default manifests at every implementation
-step, including new images enabled by earlier steps.
+sized exact work in steps 1 and 2 and record 0064. Step 3's exposure
+column shows the losses that would result if it gated every remaining
+partial row before the additional exact work. Count each image once
+per profile. Of the three images that previously lost the report
+binding, only `SP3/parport.sys` has no other remaining partial import
+in the exposure scenario. `DRIVER/eqn.sys` and `SP3/rocket.sys` still
+use the partial `HalTranslateBusAddress` there. Keep all default-load
+losses out of the merged steps. Recompute against linked images and
+default manifests at every implementation step, including new
+images enabled by earlier steps.
 
 | Backend | Steps 1 and 2, projected new losses | Step 3, exposure before further exact work | Steps 3-13, cumulative permitted losses |
 |---|---:|---:|---:|
-| 95 retail | 0 | 32 | 3 |
-| 95 OSR2 | 0 | 32 | 3 |
+| 95 retail | 0 | 31 | 0 |
+| 95 OSR2 | 0 | 31 | 0 |
 | NT 3.1 | 0 | 81 | 0 |
 | NT 3.50 | 0 | 82 | 0 |
 | NT 3.51 | 0 | 83 | 0 |
@@ -1296,6 +1306,13 @@ or adoption stub keep their own bindings. A remaining SpecifyCache limitation ad
 projected loss on each 95 edition, NT 3.1 and NT 3.50, and nine each
 on NT 3.51 and 4.0 in the step 3 exposure scenario.
 
+The [step 3 preflight](../testing/wdm-120-xp-step3.md) uses the landed
+manifests in place of those targets. It compares the original and
+previous default sets with a projected gate across the 148 and 466
+surfaces together. Its image comparison lists each unresolved
+regression by profile and module/name. Keep the earlier table as
+the projection under its stated assumptions.
+
 ### 8.3 XP SP3 images
 
 | XP SP3 image | Windows 95 | NT 3.1 | NT 3.50 | NT 3.51 | NT 4.0 |
@@ -1307,7 +1324,7 @@ on NT 3.51 and 4.0 in the step 3 exposure scenario.
 | `DRIVER/dgapci.sys` | `HalGetBusData`, `HalGetInterruptVector`, `HalSetBusDataByOffset`, `HalTranslateBusAddress` * | - | - | - | - |
 | `DRIVER/dimaint.sys` | `HalTranslateBusAddress` | - | - | - | - |
 | `DRIVER/diwan.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `KeSetTargetProcessorDpc` * | - | - | - | - |
-| `DRIVER/eqn.sys` | `HalTranslateBusAddress`, `IoReportResourceUsage` * **held** | - | - | - | - |
+| `DRIVER/eqn.sys` | `HalTranslateBusAddress`, `IoReportResourceUsage` **0064** * | - | - | - | - |
 | `DRIVER/ftdisk.sys` | `IoRaiseInformationalHardError` | - | - | - | - |
 | `DRIVER/g200m.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset` * | - | - | - | - |
 | `DRIVER/g400m.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset` * | - | - | - | - |
@@ -1320,14 +1337,14 @@ on NT 3.51 and 4.0 in the step 3 exposure scenario.
 | `DRIVER/trid3dm.sys` | `HalGetBusData`, `HalGetBusDataByOffset`, `HalSetBusDataByOffset` * | - | - | - | - |
 | `DRIVER/tridkbm.sys` | `HalGetBusData`, `HalGetBusDataByOffset`, `HalSetBusDataByOffset` * | - | - | - | - |
 | `DRIVER/tridxpm.sys` | `HalGetBusData`, `HalGetBusDataByOffset`, `HalSetBusDataByOffset` * | - | - | - | - |
-| `DRIVER/usr1801.sys` | `HalGetBusData`, `IoReportResourceUsage` **held** | - | - | - | - |
-| `DRIVER/usr1806.sys` | `HalGetBusData`, `IoReportResourceUsage` **held** | - | - | - | - |
-| `DRIVER/usr1806v.sys` | `HalGetBusData`, `IoReportResourceUsage` **held** | - | - | - | - |
-| `DRIVER/usrti.sys` | `HalGetBusData`, `IoReportResourceUsage` **held** | - | - | - | - |
+| `DRIVER/usr1801.sys` | `HalGetBusData`, `IoReportResourceUsage` **0064** | - | - | - | - |
+| `DRIVER/usr1806.sys` | `HalGetBusData`, `IoReportResourceUsage` **0064** | - | - | - | - |
+| `DRIVER/usr1806v.sys` | `HalGetBusData`, `IoReportResourceUsage` **0064** | - | - | - | - |
+| `DRIVER/usrti.sys` | `HalGetBusData`, `IoReportResourceUsage` **0064** | - | - | - | - |
 | `DRIVER/winacisa.sys` | `HalGetBusDataByOffset`, `HalGetInterruptVector`, `HalTranslateBusAddress` | - | - | - | - |
 | `loose/acpi.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset` | `KdDisableDebugger`, `KdEnableDebugger` | `KdDisableDebugger`, `KdEnableDebugger` | `KdDisableDebugger`, `KdEnableDebugger` | `KdDisableDebugger`, `KdEnableDebugger` |
 | `loose/afd.sys` | - | `KeAcquireInStackQueuedSpinLock`, `KeAcquireInStackQueuedSpinLockAtDpcLevel`, `KeReleaseInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLockFromDpcLevel` | `KeAcquireInStackQueuedSpinLock`, `KeAcquireInStackQueuedSpinLockAtDpcLevel`, `KeReleaseInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLockFromDpcLevel` | `KeAcquireInStackQueuedSpinLock`, `KeAcquireInStackQueuedSpinLockAtDpcLevel`, `KeReleaseInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLockFromDpcLevel` | `KeAcquireInStackQueuedSpinLock`, `KeAcquireInStackQueuedSpinLockAtDpcLevel`, `KeReleaseInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLockFromDpcLevel` |
-| `loose/atapi.sys` | `HalGetInterruptVector`, `HalTranslateBusAddress`, `IoReportResourceForDetection` **held** | - | - | - | - |
+| `loose/atapi.sys` | `HalGetInterruptVector`, `HalTranslateBusAddress`, `IoReportResourceForDetection` **0064** | - | - | - | - |
 | `loose/cdfs.sys` | `IoSetHardErrorOrVerifyDevice` | - | - | - | - |
 | `loose/cdrom.sys` | `IoSetHardErrorOrVerifyDevice` | - | - | - | - |
 | `loose/classpnp.sys` | `IoSetHardErrorOrVerifyDevice` | - | - | - | - |
@@ -1343,7 +1360,7 @@ on NT 3.51 and 4.0 in the step 3 exposure scenario.
 | `loose/http.sys` | `PsGetCurrentProcess` | `KeAcquireInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLock` | `KeAcquireInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLock` | `KeAcquireInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLock` | `KeAcquireInStackQueuedSpinLock`, `KeReleaseInStackQueuedSpinLock` |
 | `loose/i8042prt.sys` | - | `DbgBreakPointWithStatus` * | `DbgBreakPointWithStatus` * | `DbgBreakPointWithStatus` * | - |
 | `loose/intelppm.sys` | `HalSetBusDataByOffset` | - | - | - | - |
-| `loose/isapnp.sys` | `HalTranslateBusAddress`, `IoReportResourceForDetection` **held** | - | - | - | - |
+| `loose/isapnp.sys` | `HalTranslateBusAddress`, `IoReportResourceForDetection` **0064** | - | - | - | - |
 | `loose/kbdhid.sys` | - | `DbgBreakPointWithStatus` * | `DbgBreakPointWithStatus` * | `DbgBreakPointWithStatus` * | - |
 | `loose/KSECDD.SYS` | `PsGetCurrentProcess` | - | - | - | - |
 | `loose/lbrtfdc.sys` | `HalGetInterruptVector`, `IoSetHardErrorOrVerifyDevice` | - | - | - | - |
@@ -1357,7 +1374,7 @@ on NT 3.51 and 4.0 in the step 3 exposure scenario.
 | `loose/nwlnknb.sys` | `PsGetCurrentProcess` | - | - | - | - |
 | `loose/nwrdr.sys` | `IoRaiseInformationalHardError` | - | - | - | - |
 | `loose/pci.sys` | `HalGetBusDataByOffset`, `HalTranslateBusAddress` | `KdDisableDebugger`, `KdEnableDebugger` | `KdDisableDebugger`, `KdEnableDebugger` | `KdDisableDebugger`, `KdEnableDebugger` | `KdDisableDebugger`, `KdEnableDebugger` |
-| `loose/pcmcia.sys` | `HalTranslateBusAddress`, `IoRaiseInformationalHardError`, `IoReportResourceForDetection` **held** | - | - | - | - |
+| `loose/pcmcia.sys` | `HalTranslateBusAddress`, `IoRaiseInformationalHardError`, `IoReportResourceForDetection` **0064** | - | - | - | - |
 | `loose/ramdisk.sys` | `PsGetCurrentProcess` | - | - | - | - |
 | `loose/rdbss.sys` | `IoRaiseInformationalHardError` | - | - | - | - |
 | `loose/rmcast.sys` | `PsGetCurrentProcess` | - | - | - | - |
@@ -1370,10 +1387,10 @@ on NT 3.51 and 4.0 in the step 3 exposure scenario.
 | `loose/tape.sys` | `IoSetHardErrorOrVerifyDevice` * | - | - | - | - |
 | `loose/tcpip.sys` | `IoRaiseInformationalHardError`, `KeSetTargetProcessorDpc`, `PsGetCurrentProcess` | - | - | - | - |
 | `loose/tcpip6.sys` | `PsGetCurrentProcess` | - | - | - | - |
-| `loose/tffsport.sys` | `HalTranslateBusAddress`, `IoReportResourceForDetection` **held** | - | - | - | - |
+| `loose/tffsport.sys` | `HalTranslateBusAddress`, `IoReportResourceForDetection` **0064** | - | - | - | - |
 | `loose/udfs.sys` | `IoSetHardErrorOrVerifyDevice` | - | - | - | - |
 | `loose/usbport.sys` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` |
-| `loose/videoprt.sys` | `HalGetBusData`, `HalGetBusDataByOffset`, `HalGetInterruptVector`, `HalSetBusDataByOffset`, `HalTranslateBusAddress`, `IoRaiseInformationalHardError`, `IoReportResourceForDetection`, `IoReportResourceUsage`, `PsGetCurrentProcess` **held** | `vDbgPrintEx` | `vDbgPrintEx` | `vDbgPrintEx` | `vDbgPrintEx` |
+| `loose/videoprt.sys` | `HalGetBusData`, `HalGetBusDataByOffset`, `HalGetInterruptVector`, `HalSetBusDataByOffset`, `HalTranslateBusAddress`, `IoRaiseInformationalHardError`, `IoReportResourceForDetection` **0064**, `IoReportResourceUsage` **0064**, `PsGetCurrentProcess` | `vDbgPrintEx` | `vDbgPrintEx` | `vDbgPrintEx` | `vDbgPrintEx` |
 | `loose/win32k.sys` | `PsGetCurrentProcess` | - | - | - | - |
 | `SP3/agp440.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `KeSetTargetProcessorDpc`, `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` * |
 | `SP3/agpcpq.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `KeSetTargetProcessorDpc`, `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` * |
@@ -1391,10 +1408,10 @@ on NT 3.51 and 4.0 in the step 3 exposure scenario.
 | `SP3/mtxparhm.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `HalTranslateBusAddress` * | - | - | - | - |
 | `SP3/nv4_mini.sys` | `HalGetBusData`, `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `HalTranslateBusAddress`, `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` * |
 | `SP3/p3.sys` | `HalSetBusDataByOffset` | - | - | - | - |
-| `SP3/parport.sys` | `IoReportResourceUsage` * **held** | - | - | - | - |
+| `SP3/parport.sys` | `IoReportResourceUsage` **0064** * | - | - | - | - |
 | `SP3/processr.sys` | `HalSetBusDataByOffset` | - | - | - | - |
 | `SP3/rdpdr.sys` | `IoRaiseInformationalHardError` | - | - | - | - |
-| `SP3/rocket.sys` | `HalGetBusData`, `HalTranslateBusAddress`, `IoReportResourceUsage` * **held** | - | - | - | - |
+| `SP3/rocket.sys` | `HalGetBusData`, `HalTranslateBusAddress`, `IoReportResourceUsage` **0064** * | - | - | - | - |
 | `SP3/s3gnbm.sys` | `HalGetBusData`, `HalGetBusDataByOffset`, `HalSetBusDataByOffset` | - | - | - | - |
 | `SP3/sisagp.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `KeSetTargetProcessorDpc`, `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` * |
 | `SP3/uagp35.sys` | `HalGetBusDataByOffset`, `HalSetBusDataByOffset`, `KeSetTargetProcessorDpc`, `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` | `MmAllocateContiguousMemorySpecifyCache` * | `MmAllocateContiguousMemorySpecifyCache` * |
@@ -1471,7 +1488,7 @@ Both the 148 XP-extra pairs and the partial bindings among the 466
 forms before gating the remaining partial bindings, including the
 defaults identified by records 0040 and 0042. Keep the two Windows 95
 PCI import names available by default. Keep the two Windows 95
-resource-report names held under 316(b) (maintainers, question 594).
+resource-report names available by default through record 0064.
 
 Three partial names are outside both sets. The NT 3.1
 `_abnormal_termination` row is classified as non-WDM and imported by
@@ -1489,7 +1506,6 @@ its scope needs a separate import and debugger-contract check.
 
 | Driver or measured cohort | Backend | Name | Reason the exact form is held or still needs proof |
 |---|---|---|---|
-| `DRIVER/eqn.sys`, `SP3/parport.sys`, `SP3/rocket.sys`; the remaining held importers in section 8.3 already have another unresolved import | 95 retail and OSR2 | `IoReportResourceUsage`, `IoReportResourceForDetection` as marked in section 8.3 | Existing success without arbitration. The maintainers hold both names under 316(b). |
 | XP `ac97intc.sys` and other SpecifyCache importers, including the SP3 AGP miniports and `nv4_mini.sys` | 95, NT 3.1-4.0 and 98/Me | `MmAllocateContiguousMemorySpecifyCache`, `MmFreeContiguousMemorySpecifyCache` as imported | Exact placement, boundary, cache attributes and paired free need proof on 95 and NT. The cached-only forms cannot supply the XP cache contract. On 98/Me the pairs are missing and need verified native page ownership and cache semantics. Verify the native pairs on 2000. |
 | `DRIVER/atimtai.sys`, `DRIVER/dgapci.sys`, `DRIVER/diwan.sys` and other bus or DPC importers listed in section 8.3 | 95 | `HalGetBusDataByOffset`, `HalGetInterruptVector`, `HalTranslateBusAddress`, `KeSetTargetProcessorDpc` as imported | Exact coverage depends on a verified bus owner, translated routes and DPC targeting semantics. |
 | `DRIVER/cdaudio.sys`, `DRIVER/memcard.sys` and the other marked hard-error or verify importers | 95 | `IoSetHardErrorOrVerifyDevice` | The current no-op needs real per-thread verify-device state and lifetime. |
@@ -1500,7 +1516,12 @@ its scope needs a separate import and debugger-contract check.
 | XP `portcls.sys`, `USBSTOR.SYS`, `stream.sys`, `ks.sys` and other supplement importers | 98 FE, SE and Me | `MmMapLockedPagesSpecifyCache`, `KeReadStateEvent`, `MmGetSystemRoutineAddress` as imported | Cache and mapping semantics, non-consuming event-state reads and lookup of native names beyond the supplement's own tables need proof. |
 | Ten XP SP3 compiler-helper importers identified by `xp-surface.csv` | NT 3.1 | `_abnormal_termination` | A standalone default binding cannot assume the matching handler and local unwind registration. Preserve the matched set. No loss is projected under question 593. |
 
-Beyond the resource holds, these are proof dependencies. The
-import data alone cannot establish that a replacement is impossible.
+These rows identify proof dependencies. The import data alone
+cannot establish that a replacement is impossible.
 Record an unresolved case's driver, backend, exact name and reason
 before a gating step removes an existing binding.
+
+The [step 3 preflight](../testing/wdm-120-xp-step3.md) extends this
+list with the importer, profile and name for each projected loss
+among the two audited surfaces. Its contract review identifies
+the remaining exactness and opt-in questions.

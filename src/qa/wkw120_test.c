@@ -483,6 +483,29 @@ static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name);
 PVOID WkW120AvsAccessCheckRoutine(VOID);
 PVOID WkW120AvsSafeMapRoutine(VOID);
 
+typedef ULONG (NTAPI *HAL_SET_BUS_DATA)(BUS_DATA_TYPE, ULONG, ULONG, PVOID, ULONG);
+static ULONG halWriteCalls, halWriteResult;
+static UCHAR halWriteBuffer[8];
+
+ULONG HalSetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG slot,
+    PVOID buffer, ULONG offset, ULONG length)
+{
+    ++halWriteCalls;
+    CHECK((type == PCIConfiguration || type == EisaConfiguration) && bus == 2 && slot == 35);
+    CHECK(buffer == halWriteBuffer && offset == 0 && length == sizeof(halWriteBuffer));
+    return halWriteResult;
+}
+
+static void halSetBusData(void)
+{
+    HAL_SET_BUS_DATA write = (HAL_SET_BUS_DATA)form("HalSetBusData");
+    halWriteResult = 3;
+    CHECK(write(PCIConfiguration, 2, 35, halWriteBuffer, sizeof(halWriteBuffer)) == 3);
+    halWriteResult = 0;
+    CHECK(write(EisaConfiguration, 2, 35, halWriteBuffer, sizeof(halWriteBuffer)) == 0);
+    CHECK(halWriteCalls == 2);
+}
+
 static void everyName(void)
 {
     ULONG i;
@@ -2022,6 +2045,7 @@ int main(void)
 {
     alarm(60);
     everyName();
+    halSetBusData();
     noImplementation();
     slist();
     workItem();

@@ -1,0 +1,1089 @@
+profile,image,baseline default,previous default,projected default,projected option,removed default imports,previous unresolved imports
+95 retail,DRIVER/ac97intc.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,
+95 retail,DRIVER/atimtai.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 retail,DRIVER/cdaudio.sys,1,1,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,
+95 retail,DRIVER/cwcosnt5.sys,1,1,0,pending,ntoskrnl.exe!ZwSetInformationFile,
+95 retail,DRIVER/dgapci.sys,1,1,0,0,hal.dll!HalGetInterruptVector|hal.dll!HalTranslateBusAddress,
+95 retail,DRIVER/dimaint.sys,0,0,0,0,hal.dll!HalTranslateBusAddress,ntoskrnl.exe!ExSystemTimeToLocalTime
+95 retail,DRIVER/diwan.sys,1,1,0,pending,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc,
+95 retail,DRIVER/eqn.sys,1,1,0,0,hal.dll!HalTranslateBusAddress,
+95 retail,DRIVER/ftdisk.sys,0,0,0,0,ntoskrnl.exe!IoRaiseInformationalHardError,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!HalExamineMBR|ntoskrnl.exe!IoGetBootDiskInformation|ntoskrnl.exe!IoReadPartitionTableEx|ntoskrnl.exe!IoRegisterBootDriverReinitialization|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoSetSystemPartition|ntoskrnl.exe!RtlVolumeDeviceToDosName|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!ZwOpenFile
+95 retail,DRIVER/g200m.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 retail,DRIVER/g400m.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 retail,DRIVER/memcard.sys,1,1,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,
+95 retail,DRIVER/mgaum.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 retail,DRIVER/mxcard.sys,1,1,0,0,hal.dll!HalTranslateBusAddress,
+95 retail,DRIVER/mxport.sys,1,1,0,0,hal.dll!HalGetInterruptVector,
+95 retail,DRIVER/ntapm.sys,0,0,0,0,hal.dll!HalTranslateBusAddress,ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!PsGetVersion
+95 retail,DRIVER/stlnata.sys,0,0,0,0,hal.dll!HalGetBusDataByOffset,ntoskrnl.exe!IoAssignResources
+95 retail,DRIVER/trid3dm.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 retail,DRIVER/tridkbm.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 retail,DRIVER/tridxpm.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 retail,DRIVER/winacisa.sys,0,0,0,0,hal.dll!HalGetBusDataByOffset|hal.dll!HalGetInterruptVector|hal.dll!HalTranslateBusAddress,hal.dll!HalAssignSlotResources|ntoskrnl.exe!IoAssignResources
+95 retail,SP3/agp440.sys,1,1,0,pending,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+95 retail,SP3/agpcpq.sys,1,1,0,pending,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+95 retail,SP3/alim1541.sys,1,1,0,pending,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+95 retail,SP3/amdagp.sys,1,1,0,0,hal.dll!HalGetBusDataByOffset|hal.dll!HalTranslateBusAddress|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+95 retail,SP3/ati2mtaa.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 retail,SP3/ati2mtag.sys,0,0,0,0,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc,hal.dll!KeAcquireSpinLock|hal.dll!KeReleaseSpinLock|ntoskrnl.exe!MmMapUserAddressesToPage
+95 retail,SP3/changer.sys,1,1,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,
+95 retail,SP3/gagp30kx.sys,1,1,0,pending,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+95 retail,SP3/i81xnt5.sys,1,1,0,0,hal.dll!HalSetBusData|hal.dll!HalTranslateBusAddress,
+95 retail,SP3/kmixer.sys,1,1,0,pending,ntoskrnl.exe!IoGetStackLimits,
+95 retail,SP3/mtxparhm.sys,1,1,0,0,hal.dll!HalGetBusDataByOffset|hal.dll!HalTranslateBusAddress,
+95 retail,SP3/nv4_mini.sys,0,0,0,0,hal.dll!HalGetBusDataByOffset|hal.dll!HalTranslateBusAddress|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,ntoskrnl.exe!PsGetVersion
+95 retail,SP3/rdpdr.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError,ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeValidSecurityDescriptor
+95 retail,SP3/rocket.sys,1,1,0,0,hal.dll!HalTranslateBusAddress,
+95 retail,SP3/s3gnbm.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 retail,SP3/sisagp.sys,1,1,0,pending,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+95 retail,SP3/uagp35.sys,1,1,0,pending,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+95 retail,SP3/viaagp.sys,1,1,0,pending,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+95 retail,loose/KSECDD.SYS,0,0,0,0,ntoskrnl.exe!PsGetCurrentProcess,ntoskrnl.exe!MmUserProbeAddress
+95 retail,loose/NTFS.SYS,0,0,0,0,ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!KdDebuggerEnabled|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlCompareString|ntoskrnl.exe!RtlFindNextForwardRunClear|ntoskrnl.exe!RtlUpperString|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeAssignSecurity|ntoskrnl.exe!SeDeassignSecurity|ntoskrnl.exe!SeValidSecurityDescriptor|ntoskrnl.exe!VerSetConditionMask
+95 retail,loose/SPCMDCON.SYS,0,0,0,0,ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!ZwOpenFile
+95 retail,loose/acpi.sys,0,0,0,0,hal.dll!HalGetBusDataByOffset,ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!KdDisableDebugger|ntoskrnl.exe!KdEnableDebugger|ntoskrnl.exe!RtlAddRange|ntoskrnl.exe!RtlCopyRangeList|ntoskrnl.exe!RtlDeleteOwnersRanges|ntoskrnl.exe!RtlDeleteRange|ntoskrnl.exe!RtlFindRange|ntoskrnl.exe!RtlFreeRangeList|ntoskrnl.exe!RtlGetFirstRange|ntoskrnl.exe!RtlGetNextRange|ntoskrnl.exe!RtlInitializeRangeList
+95 retail,loose/afd.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!ExRaiseDatatypeMisalignment|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!SeAccessCheck
+95 retail,loose/atapi.sys,0,0,0,0,hal.dll!HalGetInterruptVector|hal.dll!HalTranslateBusAddress,ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!MmHighestUserAddress
+95 retail,loose/cdfs.sys,0,0,0,0,ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,ntoskrnl.exe!IoGetDeviceToVerify|ntoskrnl.exe!IoRaiseHardError|ntoskrnl.exe!NlsMbOemCodePageTag
+95 retail,loose/cdrom.sys,0,0,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,ntoskrnl.exe!RtlGetVersion
+95 retail,loose/classpnp.sys,1,1,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,
+95 retail,loose/disk.sys,0,0,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,ntoskrnl.exe!HalExamineMBR|ntoskrnl.exe!IoCreateDisk|ntoskrnl.exe!IoReadDiskSignature|ntoskrnl.exe!IoReadPartitionTable|ntoskrnl.exe!IoReadPartitionTableEx|ntoskrnl.exe!IoRegisterBootDriverReinitialization|ntoskrnl.exe!IoSetPartitionInformation|ntoskrnl.exe!IoSetPartitionInformationEx|ntoskrnl.exe!IoVerifyPartitionTable|ntoskrnl.exe!IoWritePartitionTableEx
+95 retail,loose/diskdump.sys,0,0,0,0,hal.dll!HalGetBusDataByOffset|hal.dll!HalTranslateBusAddress,hal.dll!HalAllocateCrashDumpRegisters
+95 retail,loose/dmio.sys,0,0,0,0,ntoskrnl.exe!IoRaiseInformationalHardError,ntoskrnl.exe!IoReadPartitionTableEx|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!IoWritePartitionTableEx|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+95 retail,loose/dxg.sys,0,0,0,0,ntoskrnl.exe!PsGetCurrentProcess,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!ExRaiseDatatypeMisalignment|ntoskrnl.exe!MmMapUserAddressesToPage|ntoskrnl.exe!MmSecureVirtualMemory|ntoskrnl.exe!MmUnsecureVirtualMemory|ntoskrnl.exe!MmUserProbeAddress
+95 retail,loose/fastfat.sys,0,0,0,0,ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoGetDeviceToVerify|ntoskrnl.exe!IoRaiseHardError|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlCompareString|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlUpperString|ntoskrnl.exe!SeAccessCheck
+95 retail,loose/fdc.sys,0,0,0,0,hal.dll!HalGetInterruptVector|hal.dll!HalTranslateBusAddress|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,ntoskrnl.exe!IoQueryDeviceDescription
+95 retail,loose/flpydisk.sys,0,0,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,ntoskrnl.exe!IoQueryDeviceDescription
+95 retail,loose/fltmgr.sys,0,0,0,0,ntoskrnl.exe!DbgPrintEx|ntoskrnl.exe!IoGetStackLimits,ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!MmHighestUserAddress|ntoskrnl.exe!MmIsNonPagedSystemAddressValid|ntoskrnl.exe!MmIsThisAnNtAsSystem
+95 retail,loose/hdaudbus.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,ntoskrnl.exe!KdDebuggerEnabled|ntoskrnl.exe!PsGetVersion
+95 retail,loose/http.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor|ntoskrnl.exe!RtlValidSecurityDescriptor,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!ExRaiseDatatypeMisalignment|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!KeSetBasePriorityThread|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeAssignSecurity|ntoskrnl.exe!SeDeassignSecurity
+95 retail,loose/imapi.sys,1,1,0,pending,ntoskrnl.exe!ZwSetInformationFile,
+95 retail,loose/ip6fw.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!MmUserProbeAddress
+95 retail,loose/ipnat.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!MmUserProbeAddress
+95 retail,loose/isapnp.sys,0,0,0,0,hal.dll!HalTranslateBusAddress,ntoskrnl.exe!HalDispatchTable
+95 retail,loose/lbrtfdc.sys,0,0,0,0,hal.dll!HalGetInterruptVector|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,ntoskrnl.exe!IoQueryDeviceDescription
+95 retail,loose/mcd.sys,1,1,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,
+95 retail,loose/mountmgr.sys,0,0,0,0,ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoSetSystemPartition|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!ZwOpenFile
+95 retail,loose/mqac.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!MmMapViewInSystemSpace|ntoskrnl.exe!MmUnmapViewInSystemSpace|ntoskrnl.exe!MmUserProbeAddress
+95 retail,loose/mrxdav.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError,ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!ZwOpenFile
+95 retail,loose/mrxsmb.sys,0,0,0,0,ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!VerSetConditionMask
+95 retail,loose/ndis.sys,0,0,0,0,hal.dll!HalTranslateBusAddress|ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!KeSetTargetProcessorDpc,ntoskrnl.exe!MmAllocateNonCachedMemory|ntoskrnl.exe!MmFreeNonCachedMemory|ntoskrnl.exe!RtlCharToInteger|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!SeAccessCheck
+95 retail,loose/ndiswan.sys,1,1,0,1,ntoskrnl.exe!ExAllocatePoolWithTagPriority,
+95 retail,loose/netbt.sys,0,0,0,0,ntoskrnl.exe!PsGetCurrentProcess,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeAssignSecurity|ntoskrnl.exe!SeDeassignSecurity|ntoskrnl.exe!ZwCancelTimer|ntoskrnl.exe!ZwCreateTimer|ntoskrnl.exe!ZwSetTimer
+95 retail,loose/nwlnknb.sys,0,0,0,0,ntoskrnl.exe!PsGetCurrentProcess,ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeAssignSecurity|ntoskrnl.exe!SeDeassignSecurity
+95 retail,loose/nwrdr.sys,0,0,0,0,ntoskrnl.exe!IoRaiseInformationalHardError,ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!NlsMbOemCodePageTag
+95 retail,loose/pci.sys,0,0,0,0,hal.dll!HalGetBusDataByOffset|hal.dll!HalTranslateBusAddress,ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!KdDisableDebugger|ntoskrnl.exe!KdEnableDebugger|ntoskrnl.exe!RtlAddRange|ntoskrnl.exe!RtlCopyRangeList|ntoskrnl.exe!RtlDeleteOwnersRanges|ntoskrnl.exe!RtlDeleteRange|ntoskrnl.exe!RtlFindRange|ntoskrnl.exe!RtlFreeRangeList|ntoskrnl.exe!RtlGetFirstRange|ntoskrnl.exe!RtlGetNextRange|ntoskrnl.exe!RtlInitializeRangeList|ntoskrnl.exe!RtlIsRangeAvailable
+95 retail,loose/pcmcia.sys,0,0,0,0,hal.dll!HalTranslateBusAddress|ntoskrnl.exe!IoRaiseInformationalHardError,hal.dll!HalMakeBeep|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!RtlLargeIntegerDivide
+95 retail,loose/ramdisk.sys,0,0,0,0,ntoskrnl.exe!PsGetCurrentProcess,ntoskrnl.exe!IoReportDetectedDevice
+95 retail,loose/rdbss.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError,ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlPrefixUnicodeString
+95 retail,loose/rmcast.sys,1,1,0,0,ntoskrnl.exe!PsGetCurrentProcess,
+95 retail,loose/scsiport.sys,0,0,0,0,hal.dll!HalGetInterruptVector|hal.dll!HalTranslateBusAddress|ntoskrnl.exe!DbgPrintEx|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,hal.dll!HalAssignSlotResources|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!MmHighestUserAddress|ntoskrnl.exe!RtlCopyString|ntoskrnl.exe!RtlEqualString
+95 retail,loose/serial.sys,0,0,0,0,hal.dll!HalGetInterruptVector|hal.dll!HalTranslateBusAddress,ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoReportDetectedDevice
+95 retail,loose/setupdd.sys,0,0,0,0,ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!PsGetVersion|ntoskrnl.exe!ZwOpenFile
+95 retail,loose/sffdisk.sys,1,1,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,
+95 retail,loose/sfloppy.sys,1,1,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,
+95 retail,loose/sr.sys,0,0,0,0,ntoskrnl.exe!RtlHashUnicodeString|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!RtlPrefixUnicodeString
+95 retail,loose/srv.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor|ntoskrnl.exe!RtlValidSecurityDescriptor,ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpperChar|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!VerSetConditionMask|ntoskrnl.exe!ZwOpenFile
+95 retail,loose/tape.sys,1,1,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,
+95 retail,loose/tcpip.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!PsGetCurrentProcess,ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeAssignSecurity|ntoskrnl.exe!VerSetConditionMask
+95 retail,loose/tcpip6.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!PsGetCurrentProcess,ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeAssignSecurity|ntoskrnl.exe!VerSetConditionMask
+95 retail,loose/tffsport.sys,0,0,0,0,hal.dll!HalTranslateBusAddress,ntoskrnl.exe!IoReportDetectedDevice
+95 retail,loose/udfs.sys,0,0,0,0,ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,ntoskrnl.exe!IoGetDeviceToVerify|ntoskrnl.exe!IoRaiseHardError
+95 retail,loose/usbport.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeDeregisterBugCheckReasonCallback|ntoskrnl.exe!KeRegisterBugCheckReasonCallback
+95 retail,loose/videoprt.sys,0,0,0,0,hal.dll!HalGetBusDataByOffset|hal.dll!HalGetInterruptVector|hal.dll!HalTranslateBusAddress|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!PsGetCurrentProcess,hal.dll!HalAssignSlotResources|ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!KeDeregisterBugCheckReasonCallback|ntoskrnl.exe!KeRegisterBugCheckReasonCallback|ntoskrnl.exe!MmMapVideoDisplay|ntoskrnl.exe!MmUnmapVideoDisplay|ntoskrnl.exe!RtlGetVersion|ntoskrnl.exe!ZwOpenFile|ntoskrnl.exe!vDbgPrintEx
+95 retail,loose/volsnap.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!RtlFindNextForwardRunClear|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!ZwOpenFile
+95 retail,loose/watchdog.sys,0,0,0,0,ntoskrnl.exe!KeQueryRuntimeThread,ntoskrnl.exe!KdDebuggerEnabled
+95 retail,loose/win32k.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!ExRaiseDatatypeMisalignment|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KdDebuggerEnabled|ntoskrnl.exe!MmHighestUserAddress|ntoskrnl.exe!MmMapViewInSessionSpace|ntoskrnl.exe!MmSecureVirtualMemory|ntoskrnl.exe!MmSystemRangeStart|ntoskrnl.exe!MmUnmapViewInSessionSpace|ntoskrnl.exe!MmUnsecureVirtualMemory|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!SeAssignSecurity|ntoskrnl.exe!SeDeassignSecurity|ntoskrnl.exe!ZwOpenFile
+95 OSR2,DRIVER/ac97intc.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,
+95 OSR2,DRIVER/atimtai.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 OSR2,DRIVER/cdaudio.sys,1,1,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,
+95 OSR2,DRIVER/cwcosnt5.sys,1,1,0,pending,ntoskrnl.exe!ZwSetInformationFile,
+95 OSR2,DRIVER/dgapci.sys,1,1,0,0,hal.dll!HalGetInterruptVector|hal.dll!HalTranslateBusAddress,
+95 OSR2,DRIVER/dimaint.sys,0,0,0,0,hal.dll!HalTranslateBusAddress,ntoskrnl.exe!ExSystemTimeToLocalTime
+95 OSR2,DRIVER/diwan.sys,1,1,0,pending,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc,
+95 OSR2,DRIVER/eqn.sys,1,1,0,0,hal.dll!HalTranslateBusAddress,
+95 OSR2,DRIVER/ftdisk.sys,0,0,0,0,ntoskrnl.exe!IoRaiseInformationalHardError,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!HalExamineMBR|ntoskrnl.exe!IoGetBootDiskInformation|ntoskrnl.exe!IoReadPartitionTableEx|ntoskrnl.exe!IoRegisterBootDriverReinitialization|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoSetSystemPartition|ntoskrnl.exe!RtlVolumeDeviceToDosName|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!ZwOpenFile
+95 OSR2,DRIVER/g200m.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 OSR2,DRIVER/g400m.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 OSR2,DRIVER/memcard.sys,1,1,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,
+95 OSR2,DRIVER/mgaum.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 OSR2,DRIVER/mxcard.sys,1,1,0,0,hal.dll!HalTranslateBusAddress,
+95 OSR2,DRIVER/mxport.sys,1,1,0,0,hal.dll!HalGetInterruptVector,
+95 OSR2,DRIVER/ntapm.sys,0,0,0,0,hal.dll!HalTranslateBusAddress,ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!PsGetVersion
+95 OSR2,DRIVER/stlnata.sys,0,0,0,0,hal.dll!HalGetBusDataByOffset,ntoskrnl.exe!IoAssignResources
+95 OSR2,DRIVER/trid3dm.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 OSR2,DRIVER/tridkbm.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 OSR2,DRIVER/tridxpm.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 OSR2,DRIVER/winacisa.sys,0,0,0,0,hal.dll!HalGetBusDataByOffset|hal.dll!HalGetInterruptVector|hal.dll!HalTranslateBusAddress,hal.dll!HalAssignSlotResources|ntoskrnl.exe!IoAssignResources
+95 OSR2,SP3/agp440.sys,1,1,0,pending,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+95 OSR2,SP3/agpcpq.sys,1,1,0,pending,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+95 OSR2,SP3/alim1541.sys,1,1,0,pending,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+95 OSR2,SP3/amdagp.sys,1,1,0,0,hal.dll!HalGetBusDataByOffset|hal.dll!HalTranslateBusAddress|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+95 OSR2,SP3/ati2mtaa.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 OSR2,SP3/ati2mtag.sys,0,0,0,0,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc,hal.dll!KeAcquireSpinLock|hal.dll!KeReleaseSpinLock|ntoskrnl.exe!MmMapUserAddressesToPage
+95 OSR2,SP3/changer.sys,1,1,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,
+95 OSR2,SP3/gagp30kx.sys,1,1,0,pending,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+95 OSR2,SP3/i81xnt5.sys,1,1,0,0,hal.dll!HalSetBusData|hal.dll!HalTranslateBusAddress,
+95 OSR2,SP3/kmixer.sys,1,1,0,pending,ntoskrnl.exe!IoGetStackLimits,
+95 OSR2,SP3/mtxparhm.sys,1,1,0,0,hal.dll!HalGetBusDataByOffset|hal.dll!HalTranslateBusAddress,
+95 OSR2,SP3/nv4_mini.sys,0,0,0,0,hal.dll!HalGetBusDataByOffset|hal.dll!HalTranslateBusAddress|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,ntoskrnl.exe!PsGetVersion
+95 OSR2,SP3/rdpdr.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError,ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeValidSecurityDescriptor
+95 OSR2,SP3/rocket.sys,1,1,0,0,hal.dll!HalTranslateBusAddress,
+95 OSR2,SP3/s3gnbm.sys,1,1,0,1,hal.dll!HalGetBusDataByOffset,
+95 OSR2,SP3/sisagp.sys,1,1,0,pending,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+95 OSR2,SP3/uagp35.sys,1,1,0,pending,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+95 OSR2,SP3/viaagp.sys,1,1,0,pending,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+95 OSR2,loose/KSECDD.SYS,0,0,0,0,ntoskrnl.exe!PsGetCurrentProcess,ntoskrnl.exe!MmUserProbeAddress
+95 OSR2,loose/NTFS.SYS,0,0,0,0,ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!KdDebuggerEnabled|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlCompareString|ntoskrnl.exe!RtlFindNextForwardRunClear|ntoskrnl.exe!RtlUpperString|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeAssignSecurity|ntoskrnl.exe!SeDeassignSecurity|ntoskrnl.exe!SeValidSecurityDescriptor|ntoskrnl.exe!VerSetConditionMask
+95 OSR2,loose/SPCMDCON.SYS,0,0,0,0,ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!ZwOpenFile
+95 OSR2,loose/acpi.sys,0,0,0,0,hal.dll!HalGetBusDataByOffset,ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!KdDisableDebugger|ntoskrnl.exe!KdEnableDebugger|ntoskrnl.exe!RtlAddRange|ntoskrnl.exe!RtlCopyRangeList|ntoskrnl.exe!RtlDeleteOwnersRanges|ntoskrnl.exe!RtlDeleteRange|ntoskrnl.exe!RtlFindRange|ntoskrnl.exe!RtlFreeRangeList|ntoskrnl.exe!RtlGetFirstRange|ntoskrnl.exe!RtlGetNextRange|ntoskrnl.exe!RtlInitializeRangeList
+95 OSR2,loose/afd.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!ExRaiseDatatypeMisalignment|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!SeAccessCheck
+95 OSR2,loose/atapi.sys,0,0,0,0,hal.dll!HalGetInterruptVector|hal.dll!HalTranslateBusAddress,ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!MmHighestUserAddress
+95 OSR2,loose/cdfs.sys,0,0,0,0,ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,ntoskrnl.exe!IoGetDeviceToVerify|ntoskrnl.exe!IoRaiseHardError|ntoskrnl.exe!NlsMbOemCodePageTag
+95 OSR2,loose/cdrom.sys,0,0,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,ntoskrnl.exe!RtlGetVersion
+95 OSR2,loose/classpnp.sys,1,1,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,
+95 OSR2,loose/disk.sys,0,0,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,ntoskrnl.exe!HalExamineMBR|ntoskrnl.exe!IoCreateDisk|ntoskrnl.exe!IoReadDiskSignature|ntoskrnl.exe!IoReadPartitionTable|ntoskrnl.exe!IoReadPartitionTableEx|ntoskrnl.exe!IoRegisterBootDriverReinitialization|ntoskrnl.exe!IoSetPartitionInformation|ntoskrnl.exe!IoSetPartitionInformationEx|ntoskrnl.exe!IoVerifyPartitionTable|ntoskrnl.exe!IoWritePartitionTableEx
+95 OSR2,loose/diskdump.sys,0,0,0,0,hal.dll!HalGetBusDataByOffset|hal.dll!HalTranslateBusAddress,hal.dll!HalAllocateCrashDumpRegisters
+95 OSR2,loose/dmio.sys,0,0,0,0,ntoskrnl.exe!IoRaiseInformationalHardError,ntoskrnl.exe!IoReadPartitionTableEx|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!IoWritePartitionTableEx|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+95 OSR2,loose/dxg.sys,0,0,0,0,ntoskrnl.exe!PsGetCurrentProcess,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!ExRaiseDatatypeMisalignment|ntoskrnl.exe!MmMapUserAddressesToPage|ntoskrnl.exe!MmSecureVirtualMemory|ntoskrnl.exe!MmUnsecureVirtualMemory|ntoskrnl.exe!MmUserProbeAddress
+95 OSR2,loose/fastfat.sys,0,0,0,0,ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoGetDeviceToVerify|ntoskrnl.exe!IoRaiseHardError|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlCompareString|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlUpperString|ntoskrnl.exe!SeAccessCheck
+95 OSR2,loose/fdc.sys,0,0,0,0,hal.dll!HalGetInterruptVector|hal.dll!HalTranslateBusAddress|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,ntoskrnl.exe!IoQueryDeviceDescription
+95 OSR2,loose/flpydisk.sys,0,0,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,ntoskrnl.exe!IoQueryDeviceDescription
+95 OSR2,loose/fltmgr.sys,0,0,0,0,ntoskrnl.exe!DbgPrintEx|ntoskrnl.exe!IoGetStackLimits,ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!MmHighestUserAddress|ntoskrnl.exe!MmIsNonPagedSystemAddressValid|ntoskrnl.exe!MmIsThisAnNtAsSystem
+95 OSR2,loose/hdaudbus.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,ntoskrnl.exe!KdDebuggerEnabled|ntoskrnl.exe!PsGetVersion
+95 OSR2,loose/http.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor|ntoskrnl.exe!RtlValidSecurityDescriptor,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!ExRaiseDatatypeMisalignment|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!KeSetBasePriorityThread|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeAssignSecurity|ntoskrnl.exe!SeDeassignSecurity
+95 OSR2,loose/imapi.sys,1,1,0,pending,ntoskrnl.exe!ZwSetInformationFile,
+95 OSR2,loose/ip6fw.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!MmUserProbeAddress
+95 OSR2,loose/ipnat.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!MmUserProbeAddress
+95 OSR2,loose/isapnp.sys,0,0,0,0,hal.dll!HalTranslateBusAddress,ntoskrnl.exe!HalDispatchTable
+95 OSR2,loose/lbrtfdc.sys,0,0,0,0,hal.dll!HalGetInterruptVector|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,ntoskrnl.exe!IoQueryDeviceDescription
+95 OSR2,loose/mcd.sys,1,1,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,
+95 OSR2,loose/mountmgr.sys,0,0,0,0,ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoSetSystemPartition|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!ZwOpenFile
+95 OSR2,loose/mqac.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!MmMapViewInSystemSpace|ntoskrnl.exe!MmUnmapViewInSystemSpace|ntoskrnl.exe!MmUserProbeAddress
+95 OSR2,loose/mrxdav.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError,ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!ZwOpenFile
+95 OSR2,loose/mrxsmb.sys,0,0,0,0,ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!VerSetConditionMask
+95 OSR2,loose/ndis.sys,0,0,0,0,hal.dll!HalTranslateBusAddress|ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!KeSetTargetProcessorDpc,ntoskrnl.exe!MmAllocateNonCachedMemory|ntoskrnl.exe!MmFreeNonCachedMemory|ntoskrnl.exe!RtlCharToInteger|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!SeAccessCheck
+95 OSR2,loose/ndiswan.sys,1,1,0,1,ntoskrnl.exe!ExAllocatePoolWithTagPriority,
+95 OSR2,loose/netbt.sys,0,0,0,0,ntoskrnl.exe!PsGetCurrentProcess,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeAssignSecurity|ntoskrnl.exe!SeDeassignSecurity|ntoskrnl.exe!ZwCancelTimer|ntoskrnl.exe!ZwCreateTimer|ntoskrnl.exe!ZwSetTimer
+95 OSR2,loose/nwlnknb.sys,0,0,0,0,ntoskrnl.exe!PsGetCurrentProcess,ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeAssignSecurity|ntoskrnl.exe!SeDeassignSecurity
+95 OSR2,loose/nwrdr.sys,0,0,0,0,ntoskrnl.exe!IoRaiseInformationalHardError,ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!NlsMbOemCodePageTag
+95 OSR2,loose/pci.sys,0,0,0,0,hal.dll!HalGetBusDataByOffset|hal.dll!HalTranslateBusAddress,ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!KdDisableDebugger|ntoskrnl.exe!KdEnableDebugger|ntoskrnl.exe!RtlAddRange|ntoskrnl.exe!RtlCopyRangeList|ntoskrnl.exe!RtlDeleteOwnersRanges|ntoskrnl.exe!RtlDeleteRange|ntoskrnl.exe!RtlFindRange|ntoskrnl.exe!RtlFreeRangeList|ntoskrnl.exe!RtlGetFirstRange|ntoskrnl.exe!RtlGetNextRange|ntoskrnl.exe!RtlInitializeRangeList|ntoskrnl.exe!RtlIsRangeAvailable
+95 OSR2,loose/pcmcia.sys,0,0,0,0,hal.dll!HalTranslateBusAddress|ntoskrnl.exe!IoRaiseInformationalHardError,hal.dll!HalMakeBeep|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!RtlLargeIntegerDivide
+95 OSR2,loose/ramdisk.sys,0,0,0,0,ntoskrnl.exe!PsGetCurrentProcess,ntoskrnl.exe!IoReportDetectedDevice
+95 OSR2,loose/rdbss.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError,ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlPrefixUnicodeString
+95 OSR2,loose/rmcast.sys,1,1,0,0,ntoskrnl.exe!PsGetCurrentProcess,
+95 OSR2,loose/scsiport.sys,0,0,0,0,hal.dll!HalGetInterruptVector|hal.dll!HalTranslateBusAddress|ntoskrnl.exe!DbgPrintEx|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,hal.dll!HalAssignSlotResources|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!MmHighestUserAddress|ntoskrnl.exe!RtlCopyString|ntoskrnl.exe!RtlEqualString
+95 OSR2,loose/serial.sys,0,0,0,0,hal.dll!HalGetInterruptVector|hal.dll!HalTranslateBusAddress,ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoReportDetectedDevice
+95 OSR2,loose/setupdd.sys,0,0,0,0,ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!PsGetVersion|ntoskrnl.exe!ZwOpenFile
+95 OSR2,loose/sffdisk.sys,1,1,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,
+95 OSR2,loose/sfloppy.sys,1,1,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,
+95 OSR2,loose/sr.sys,0,0,0,0,ntoskrnl.exe!RtlHashUnicodeString|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!RtlPrefixUnicodeString
+95 OSR2,loose/srv.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor|ntoskrnl.exe!RtlValidSecurityDescriptor,ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpperChar|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!VerSetConditionMask|ntoskrnl.exe!ZwOpenFile
+95 OSR2,loose/tape.sys,1,1,0,0,ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,
+95 OSR2,loose/tcpip.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!PsGetCurrentProcess,ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeAssignSecurity|ntoskrnl.exe!VerSetConditionMask
+95 OSR2,loose/tcpip6.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!PsGetCurrentProcess,ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeAssignSecurity|ntoskrnl.exe!VerSetConditionMask
+95 OSR2,loose/tffsport.sys,0,0,0,0,hal.dll!HalTranslateBusAddress,ntoskrnl.exe!IoReportDetectedDevice
+95 OSR2,loose/udfs.sys,0,0,0,0,ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice,ntoskrnl.exe!IoGetDeviceToVerify|ntoskrnl.exe!IoRaiseHardError
+95 OSR2,loose/usbport.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeDeregisterBugCheckReasonCallback|ntoskrnl.exe!KeRegisterBugCheckReasonCallback
+95 OSR2,loose/videoprt.sys,0,0,0,0,hal.dll!HalGetBusDataByOffset|hal.dll!HalGetInterruptVector|hal.dll!HalTranslateBusAddress|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!PsGetCurrentProcess,hal.dll!HalAssignSlotResources|ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!KeDeregisterBugCheckReasonCallback|ntoskrnl.exe!KeRegisterBugCheckReasonCallback|ntoskrnl.exe!MmMapVideoDisplay|ntoskrnl.exe!MmUnmapVideoDisplay|ntoskrnl.exe!RtlGetVersion|ntoskrnl.exe!ZwOpenFile|ntoskrnl.exe!vDbgPrintEx
+95 OSR2,loose/volsnap.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!RtlFindNextForwardRunClear|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!ZwOpenFile
+95 OSR2,loose/watchdog.sys,0,0,0,0,ntoskrnl.exe!KeQueryRuntimeThread,ntoskrnl.exe!KdDebuggerEnabled
+95 OSR2,loose/win32k.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!ExRaiseDatatypeMisalignment|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KdDebuggerEnabled|ntoskrnl.exe!MmHighestUserAddress|ntoskrnl.exe!MmMapViewInSessionSpace|ntoskrnl.exe!MmSecureVirtualMemory|ntoskrnl.exe!MmSystemRangeStart|ntoskrnl.exe!MmUnmapViewInSessionSpace|ntoskrnl.exe!MmUnsecureVirtualMemory|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!SeAssignSecurity|ntoskrnl.exe!SeDeassignSecurity|ntoskrnl.exe!ZwOpenFile
+NT 3.1,DRIVER/3cwmcru.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/ac97intc.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,
+NT 3.1,DRIVER/bcmdm.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/brserwdm.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/cbmdmkxx.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/cdaudio.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/cwcosnt5.sys,1,1,0,pending,ntoskrnl.exe!ZwSetInformationFile,
+NT 3.1,DRIVER/cyyport.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/cyzport.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/digiasyn.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/digifep5.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/digirlpt.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/diwan.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.1,DRIVER/emu10k1m.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/epcfw2k.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/epstw2k.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/eqn.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/es56cvmp.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/es56hpi.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/es56tpi.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/fsvga.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/ftdisk.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!HalExamineMBR|ntoskrnl.exe!IoGetBootDiskInformation|ntoskrnl.exe!IoReadPartitionTableEx|ntoskrnl.exe!IoRegisterBootDriverReinitialization|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoSetSystemPartition|ntoskrnl.exe!RtlVolumeDeviceToDosName
+NT 3.1,DRIVER/hcf_msft.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/hsf_amos.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/hsf_msft.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/icam3.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/icam4usb.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/icam5usb.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/io8.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/ltck000c.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/ltmdmntl.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/ltsm.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/ltsmt.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/lwusbhid.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/msgame.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/mxcard.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/mxport.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/otcsercb.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/ovsound2.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/ppa.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/ptserli.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/ptserlp.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/ptserlv.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/r2mdkxga.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/r2mdmkxx.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/serscan.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue,
+NT 3.1,DRIVER/sgsmusb.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/speed.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/stlnata.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoAssignResources
+NT 3.1,DRIVER/sx.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/toside.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/tsbvcap.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/usr1801.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/usr1806.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/usr1806v.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/usroslba.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/usrti.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/usrwdxjs.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/vpctcom.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/wdhaalba.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,DRIVER/winacisa.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,hal.dll!HalAssignSlotResources|ntoskrnl.exe!IoAssignResources
+NT 3.1,SP3/aec.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,SP3/agp440.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.1,SP3/agpcpq.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.1,SP3/alim1541.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.1,SP3/amdagp.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.1,SP3/amdk6.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,SP3/amdk7.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,SP3/ati2mtag.sys,0,0,0,0,ntoskrnl.exe!KeSetImportanceDpc,ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmMapUserAddressesToPage|ntoskrnl.exe!PsGetCurrentProcessId
+NT 3.1,SP3/avc.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,SP3/crusoe.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,SP3/essm2e.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,SP3/gagp30kx.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.1,SP3/ks.sys,1,1,0,0,ntoskrnl.exe!KeSetImportanceDpc,
+NT 3.1,SP3/ltmdmnt.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,SP3/ltmdmntt.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,SP3/lwadihid.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,SP3/mouclass.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 3.1,SP3/msircomm.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,SP3/nv4_mini.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,ntoskrnl.exe!PsGetCurrentProcessId
+NT 3.1,SP3/p3.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,SP3/parport.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,SP3/ppa3.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,SP3/processr.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,SP3/rdpdr.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!SeValidSecurityDescriptor
+NT 3.1,SP3/redbook.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,SP3/rocket.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,SP3/sisagp.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.1,SP3/uagp35.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.1,SP3/usbser.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,SP3/viaagp.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.1,SP3/wceusbsh.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,loose/NTFS.SYS,0,0,0,0,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlFindNextForwardRunClear|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!SeValidSecurityDescriptor|ntoskrnl.exe!VerSetConditionMask
+NT 3.1,loose/SPCMDCON.SYS,0,0,0,0,ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!NlsMbOemCodePageTag
+NT 3.1,loose/acpi.sys,0,0,0,0,ntoskrnl.exe!KdDisableDebugger|ntoskrnl.exe!KdEnableDebugger,ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!RtlAddRange|ntoskrnl.exe!RtlCopyRangeList|ntoskrnl.exe!RtlDeleteOwnersRanges|ntoskrnl.exe!RtlDeleteRange|ntoskrnl.exe!RtlFindRange|ntoskrnl.exe!RtlFreeRangeList|ntoskrnl.exe!RtlGetFirstRange|ntoskrnl.exe!RtlGetNextRange|ntoskrnl.exe!RtlInitializeRangeList
+NT 3.1,loose/afd.sys,0,0,0,0,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!KeAcquireInStackQueuedSpinLockAtDpcLevel|ntoskrnl.exe!KeReleaseInStackQueuedSpinLockFromDpcLevel|ntoskrnl.exe!MmAdvanceMdl|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!ExRaiseDatatypeMisalignment|ntoskrnl.exe!KePulseEvent|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!PsGetCurrentProcessId
+NT 3.1,loose/atapi.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoReportResourceForDetection|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmUnmapReservedMapping
+NT 3.1,loose/bthmodem.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,loose/bthport.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,loose/cdrom.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!RtlGetVersion
+NT 3.1,loose/classpnp.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,loose/dmboot.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoRegisterBootDriverReinitialization
+NT 3.1,loose/dmload.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoGetBootDiskInformation|ntoskrnl.exe!IoRegisterBootDriverReinitialization
+NT 3.1,loose/flpydisk.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue,
+NT 3.1,loose/fltmgr.sys,0,0,0,0,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!DbgPrintEx,ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!MmIsThisAnNtAsSystem
+NT 3.1,loose/hdaudbus.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,
+NT 3.1,loose/hsfcxts2.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,loose/hsfdpsp2.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,loose/http.sys,0,0,0,0,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!ExRaiseDatatypeMisalignment|ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!PsGetCurrentProcess
+NT 3.1,loose/i8042prt.sys,1,1,0,0,ntoskrnl.exe!DbgBreakPointWithStatus,
+NT 3.1,loose/imapi.sys,1,1,0,pending,ntoskrnl.exe!ZwSetInformationFile,
+NT 3.1,loose/intelppm.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,loose/ip6fw.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!PsGetCurrentProcessId
+NT 3.1,loose/ipnat.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!PsGetCurrentProcessId
+NT 3.1,loose/kbdclass.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 3.1,loose/kbdhid.sys,1,1,0,0,ntoskrnl.exe!DbgBreakPointWithStatus,
+NT 3.1,loose/mountmgr.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoSetSystemPartition|ntoskrnl.exe!IoSetThreadHardErrorMode
+NT 3.1,loose/mqac.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!MmMapViewInSystemSpace|ntoskrnl.exe!MmUnmapViewInSystemSpace
+NT 3.1,loose/mrxdav.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!PsGetCurrentThreadId
+NT 3.1,loose/mrxsmb.sys,0,0,0,0,ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 3.1,loose/ndis.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!KeRegisterBugCheckCallback|ntoskrnl.exe!KeSetImportanceDpc|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.1,loose/ndiswan.sys,1,1,0,1,ntoskrnl.exe!ExAllocatePoolWithTagPriority,
+NT 3.1,loose/nwlnkipx.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,loose/partmgr.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoReadPartitionTableEx|ntoskrnl.exe!IoRegisterBootDriverReinitialization
+NT 3.1,loose/pci.sys,0,0,0,0,ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!KdDisableDebugger|ntoskrnl.exe!KdEnableDebugger,ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!RtlAddRange|ntoskrnl.exe!RtlCopyRangeList|ntoskrnl.exe!RtlDeleteOwnersRanges|ntoskrnl.exe!RtlDeleteRange|ntoskrnl.exe!RtlFindRange|ntoskrnl.exe!RtlFreeRangeList|ntoskrnl.exe!RtlGetFirstRange|ntoskrnl.exe!RtlGetNextRange|ntoskrnl.exe!RtlInitializeRangeList|ntoskrnl.exe!RtlIsRangeAvailable
+NT 3.1,loose/rdbss.sys,1,1,0,1,ntoskrnl.exe!ExAllocatePoolWithTagPriority,
+NT 3.1,loose/rdpcdd.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,loose/scsiport.sys,0,0,0,0,ntoskrnl.exe!DbgPrintEx|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,hal.dll!HalAssignSlotResources|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmUnmapReservedMapping
+NT 3.1,loose/serial.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoReportDetectedDevice
+NT 3.1,loose/setupdd.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!PsGetCurrentProcess
+NT 3.1,loose/slntamr.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,loose/sr.sys,0,0,0,0,ntoskrnl.exe!RtlHashUnicodeString|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId
+NT 3.1,loose/srv.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor,ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 3.1,loose/tcpip.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!VerSetConditionMask
+NT 3.1,loose/tcpip6.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!VerSetConditionMask
+NT 3.1,loose/usbhub.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,loose/usbport.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeDeregisterBugCheckReasonCallback|ntoskrnl.exe!KeRegisterBugCheckReasonCallback
+NT 3.1,loose/videoprt.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue|ntoskrnl.exe!vDbgPrintEx,hal.dll!HalAssignSlotResources|ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoReportResourceForDetection|ntoskrnl.exe!KeDeregisterBugCheckReasonCallback|ntoskrnl.exe!KeRegisterBugCheckReasonCallback|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmMapVideoDisplay|ntoskrnl.exe!MmUnmapReservedMapping|ntoskrnl.exe!MmUnmapVideoDisplay|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!RtlGetVersion
+NT 3.1,loose/volsnap.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!RtlFindNextForwardRunClear
+NT 3.1,loose/watchdog.sys,1,1,0,pending,ntoskrnl.exe!KeQueryRuntimeThread|ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.1,loose/win32k.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!RtlWriteRegistryValue|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!ExRaiseDatatypeMisalignment|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KeAreApcsDisabled|ntoskrnl.exe!KePulseEvent|ntoskrnl.exe!MmMapViewInSessionSpace|ntoskrnl.exe!MmSecureVirtualMemory|ntoskrnl.exe!MmSystemRangeStart|ntoskrnl.exe!MmUnmapViewInSessionSpace|ntoskrnl.exe!MmUnsecureVirtualMemory|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId|ntoskrnl.exe!RtlWalkFrameChain
+NT 3.50,DRIVER/3cwmcru.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/ac97intc.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,
+NT 3.50,DRIVER/bcmdm.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/brserwdm.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/cbmdmkxx.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/cdaudio.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/cyyport.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/cyzport.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/digiasyn.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/digifep5.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/digirlpt.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/diwan.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.50,DRIVER/emu10k1m.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/epcfw2k.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/epstw2k.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/eqn.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/es56cvmp.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/es56hpi.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/es56tpi.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/fsvga.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/ftdisk.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!HalExamineMBR|ntoskrnl.exe!IoGetBootDiskInformation|ntoskrnl.exe!IoReadPartitionTableEx|ntoskrnl.exe!IoRegisterBootDriverReinitialization|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoSetSystemPartition|ntoskrnl.exe!RtlVolumeDeviceToDosName
+NT 3.50,DRIVER/hcf_msft.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/hsf_amos.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/hsf_msft.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/icam3.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/icam4usb.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/icam5usb.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/io8.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/ltck000c.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/ltmdmntl.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/ltsm.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/ltsmt.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/lwusbhid.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/msgame.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/mxcard.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/mxport.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/otcsercb.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/ovsound2.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/ppa.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/ptserli.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/ptserlp.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/ptserlv.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/r2mdkxga.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/r2mdmkxx.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/serscan.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue,
+NT 3.50,DRIVER/sgsmusb.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/speed.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/stlnata.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/sx.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/toside.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/tsbvcap.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/usr1801.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/usr1806.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/usr1806v.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/usroslba.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/usrti.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/usrwdxjs.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/vpctcom.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/wdhaalba.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,DRIVER/winacisa.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/aec.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/agp440.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.50,SP3/agpcpq.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.50,SP3/alim1541.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.50,SP3/amdagp.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.50,SP3/amdk6.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/amdk7.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/ati2mtag.sys,0,0,0,0,ntoskrnl.exe!KeSetImportanceDpc,ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmMapUserAddressesToPage|ntoskrnl.exe!PsGetCurrentProcessId
+NT 3.50,SP3/avc.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/crusoe.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/essm2e.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/gagp30kx.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.50,SP3/ks.sys,1,1,0,0,ntoskrnl.exe!KeSetImportanceDpc,
+NT 3.50,SP3/ltmdmnt.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/ltmdmntt.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/lwadihid.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/mouclass.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 3.50,SP3/msircomm.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/nv4_mini.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,ntoskrnl.exe!PsGetCurrentProcessId
+NT 3.50,SP3/p3.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/parport.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/ppa3.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/processr.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/rdpdr.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!PsGetCurrentProcessId
+NT 3.50,SP3/redbook.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/rocket.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/sisagp.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.50,SP3/uagp35.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.50,SP3/usbser.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,SP3/viaagp.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.50,SP3/wceusbsh.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,loose/NTFS.SYS,0,0,0,0,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!RtlFindNextForwardRunClear|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 3.50,loose/acpi.sys,0,0,0,0,ntoskrnl.exe!KdDisableDebugger|ntoskrnl.exe!KdEnableDebugger,ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!RtlAddRange|ntoskrnl.exe!RtlCopyRangeList|ntoskrnl.exe!RtlDeleteOwnersRanges|ntoskrnl.exe!RtlDeleteRange|ntoskrnl.exe!RtlFindRange|ntoskrnl.exe!RtlFreeRangeList|ntoskrnl.exe!RtlGetFirstRange|ntoskrnl.exe!RtlGetNextRange|ntoskrnl.exe!RtlInitializeRangeList
+NT 3.50,loose/afd.sys,0,0,0,0,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!KeAcquireInStackQueuedSpinLockAtDpcLevel|ntoskrnl.exe!KeReleaseInStackQueuedSpinLockFromDpcLevel|ntoskrnl.exe!MmAdvanceMdl|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!ExRaiseDatatypeMisalignment|ntoskrnl.exe!KePulseEvent|ntoskrnl.exe!PsGetCurrentProcessId
+NT 3.50,loose/atapi.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoReportResourceForDetection|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmUnmapReservedMapping
+NT 3.50,loose/bthmodem.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,loose/bthport.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,loose/cdrom.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!RtlGetVersion
+NT 3.50,loose/classpnp.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,loose/dmboot.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoRegisterBootDriverReinitialization
+NT 3.50,loose/dmload.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoGetBootDiskInformation|ntoskrnl.exe!IoRegisterBootDriverReinitialization
+NT 3.50,loose/flpydisk.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue,
+NT 3.50,loose/fltmgr.sys,0,0,0,0,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!DbgPrintEx,ntoskrnl.exe!ExfInterlockedCompareExchange64
+NT 3.50,loose/hdaudbus.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,
+NT 3.50,loose/hsfcxts2.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,loose/hsfdpsp2.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,loose/http.sys,0,0,0,0,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!ExRaiseDatatypeMisalignment|ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!PsGetCurrentProcess
+NT 3.50,loose/i8042prt.sys,1,1,0,0,ntoskrnl.exe!DbgBreakPointWithStatus,
+NT 3.50,loose/intelppm.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,loose/ip6fw.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!PsGetCurrentProcessId
+NT 3.50,loose/ipnat.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!PsGetCurrentProcessId
+NT 3.50,loose/kbdclass.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 3.50,loose/kbdhid.sys,1,1,0,0,ntoskrnl.exe!DbgBreakPointWithStatus,
+NT 3.50,loose/mountmgr.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoSetSystemPartition|ntoskrnl.exe!IoSetThreadHardErrorMode
+NT 3.50,loose/mqac.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!MmMapViewInSystemSpace|ntoskrnl.exe!MmUnmapViewInSystemSpace
+NT 3.50,loose/mrxdav.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!PsGetCurrentThreadId
+NT 3.50,loose/mrxsmb.sys,0,0,0,0,ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 3.50,loose/ndis.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!KeSetImportanceDpc|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!KeSetTargetProcessorDpc
+NT 3.50,loose/ndiswan.sys,1,1,0,1,ntoskrnl.exe!ExAllocatePoolWithTagPriority,
+NT 3.50,loose/nwlnkipx.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,loose/partmgr.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoReadPartitionTableEx|ntoskrnl.exe!IoRegisterBootDriverReinitialization
+NT 3.50,loose/pci.sys,0,0,0,0,ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!KdDisableDebugger|ntoskrnl.exe!KdEnableDebugger,ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!RtlAddRange|ntoskrnl.exe!RtlCopyRangeList|ntoskrnl.exe!RtlDeleteOwnersRanges|ntoskrnl.exe!RtlDeleteRange|ntoskrnl.exe!RtlFindRange|ntoskrnl.exe!RtlFreeRangeList|ntoskrnl.exe!RtlGetFirstRange|ntoskrnl.exe!RtlGetNextRange|ntoskrnl.exe!RtlInitializeRangeList|ntoskrnl.exe!RtlIsRangeAvailable
+NT 3.50,loose/rdbss.sys,1,1,0,1,ntoskrnl.exe!ExAllocatePoolWithTagPriority,
+NT 3.50,loose/rdpcdd.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,loose/scsiport.sys,0,0,0,0,ntoskrnl.exe!DbgPrintEx|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmUnmapReservedMapping
+NT 3.50,loose/serial.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoReportDetectedDevice
+NT 3.50,loose/setupdd.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!PsGetCurrentProcess
+NT 3.50,loose/slntamr.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,loose/sr.sys,0,0,0,0,ntoskrnl.exe!RtlHashUnicodeString,ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId
+NT 3.50,loose/srv.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor,ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 3.50,loose/tcpip.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!VerSetConditionMask
+NT 3.50,loose/tcpip6.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!VerSetConditionMask
+NT 3.50,loose/usbhub.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,loose/usbport.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeDeregisterBugCheckReasonCallback|ntoskrnl.exe!KeRegisterBugCheckReasonCallback
+NT 3.50,loose/videoprt.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue|ntoskrnl.exe!vDbgPrintEx,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoReportResourceForDetection|ntoskrnl.exe!KeDeregisterBugCheckReasonCallback|ntoskrnl.exe!KeRegisterBugCheckReasonCallback|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmMapVideoDisplay|ntoskrnl.exe!MmUnmapReservedMapping|ntoskrnl.exe!MmUnmapVideoDisplay|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!RtlGetVersion
+NT 3.50,loose/volsnap.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!RtlFindNextForwardRunClear
+NT 3.50,loose/watchdog.sys,1,1,0,pending,ntoskrnl.exe!KeQueryRuntimeThread|ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.50,loose/win32k.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!KeAreApcsDisabled|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExRaiseAccessViolation|ntoskrnl.exe!ExRaiseDatatypeMisalignment|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KePulseEvent|ntoskrnl.exe!MmMapViewInSessionSpace|ntoskrnl.exe!MmSecureVirtualMemory|ntoskrnl.exe!MmSystemRangeStart|ntoskrnl.exe!MmUnmapViewInSessionSpace|ntoskrnl.exe!MmUnsecureVirtualMemory|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId|ntoskrnl.exe!RtlWalkFrameChain
+NT 3.51,DRIVER/3cwmcru.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/ac97intc.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,
+NT 3.51,DRIVER/bcmdm.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/brserwdm.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/cbmdmkxx.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/cdaudio.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/cyyport.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/cyzport.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/digiasyn.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/digifep5.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/digirlpt.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/diwan.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/emu10k1m.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/epcfw2k.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/epstw2k.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/eqn.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/es56cvmp.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/es56hpi.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/es56tpi.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/fsvga.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/ftdisk.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!HalExamineMBR|ntoskrnl.exe!IoGetBootDiskInformation|ntoskrnl.exe!IoReadPartitionTableEx|ntoskrnl.exe!IoRegisterBootDriverReinitialization|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoSetSystemPartition|ntoskrnl.exe!RtlVolumeDeviceToDosName
+NT 3.51,DRIVER/hcf_msft.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/hsf_amos.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/hsf_msft.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/icam3.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/icam4usb.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/icam5usb.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/io8.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/ltck000c.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/ltmdmntl.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/ltsm.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/ltsmt.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/lwusbhid.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/msgame.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/mxcard.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/mxport.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/otcsercb.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/ovsound2.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/ppa.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/ptserli.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/ptserlp.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/ptserlv.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/r2mdkxga.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/r2mdmkxx.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/serscan.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue,
+NT 3.51,DRIVER/sgsmusb.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/speed.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/stlnata.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/sx.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/toside.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/tsbvcap.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/usr1801.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/usr1806.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/usr1806v.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/usroslba.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/usrti.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/usrwdxjs.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/vpctcom.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/wdhaalba.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,DRIVER/winacisa.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/aec.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/agp440.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+NT 3.51,SP3/agpcpq.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+NT 3.51,SP3/alim1541.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+NT 3.51,SP3/amdagp.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+NT 3.51,SP3/amdk6.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/amdk7.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/avc.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/crusoe.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/essm2e.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/gagp30kx.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+NT 3.51,SP3/ltmdmnt.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/ltmdmntt.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/lwadihid.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/mouclass.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 3.51,SP3/msircomm.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/nv4_mini.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,ntoskrnl.exe!PsGetCurrentProcessId
+NT 3.51,SP3/p3.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/parport.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/ppa3.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/processr.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/rdpdr.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!PsGetCurrentProcessId
+NT 3.51,SP3/redbook.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/rocket.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/sisagp.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+NT 3.51,SP3/uagp35.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+NT 3.51,SP3/usbser.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,SP3/viaagp.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+NT 3.51,SP3/wceusbsh.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,loose/NTFS.SYS,0,0,0,0,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!RtlFindNextForwardRunClear|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 3.51,loose/acpi.sys,0,0,0,0,ntoskrnl.exe!KdDisableDebugger|ntoskrnl.exe!KdEnableDebugger,ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!RtlAddRange|ntoskrnl.exe!RtlCopyRangeList|ntoskrnl.exe!RtlDeleteOwnersRanges|ntoskrnl.exe!RtlDeleteRange|ntoskrnl.exe!RtlFindRange|ntoskrnl.exe!RtlFreeRangeList|ntoskrnl.exe!RtlGetFirstRange|ntoskrnl.exe!RtlGetNextRange|ntoskrnl.exe!RtlInitializeRangeList
+NT 3.51,loose/afd.sys,0,0,0,0,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!KeAcquireInStackQueuedSpinLockAtDpcLevel|ntoskrnl.exe!KeReleaseInStackQueuedSpinLockFromDpcLevel|ntoskrnl.exe!MmAdvanceMdl|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!PsGetCurrentProcessId
+NT 3.51,loose/atapi.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoReportResourceForDetection|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmUnmapReservedMapping
+NT 3.51,loose/bthmodem.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,loose/bthport.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,loose/cdrom.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!RtlGetVersion
+NT 3.51,loose/classpnp.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,loose/dmboot.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoRegisterBootDriverReinitialization
+NT 3.51,loose/dmload.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoGetBootDiskInformation|ntoskrnl.exe!IoRegisterBootDriverReinitialization
+NT 3.51,loose/flpydisk.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue,
+NT 3.51,loose/fltmgr.sys,0,0,0,0,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!DbgPrintEx,ntoskrnl.exe!ExfInterlockedCompareExchange64
+NT 3.51,loose/hdaudbus.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,
+NT 3.51,loose/hsfcxts2.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,loose/hsfdpsp2.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,loose/http.sys,0,0,0,0,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor,ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!PsGetCurrentProcess
+NT 3.51,loose/i8042prt.sys,1,1,0,0,ntoskrnl.exe!DbgBreakPointWithStatus,
+NT 3.51,loose/intelppm.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,loose/ip6fw.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!PsGetCurrentProcessId
+NT 3.51,loose/ipnat.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!PsGetCurrentProcessId
+NT 3.51,loose/kbdclass.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 3.51,loose/kbdhid.sys,1,1,0,0,ntoskrnl.exe!DbgBreakPointWithStatus,
+NT 3.51,loose/mountmgr.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoSetSystemPartition|ntoskrnl.exe!IoSetThreadHardErrorMode
+NT 3.51,loose/mqac.sys,1,1,0,1,ntoskrnl.exe!ExAllocatePoolWithTagPriority,
+NT 3.51,loose/mrxdav.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!PsGetCurrentThreadId
+NT 3.51,loose/mrxsmb.sys,0,0,0,0,ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 3.51,loose/ndis.sys,1,1,0,pending,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,loose/ndiswan.sys,1,1,0,1,ntoskrnl.exe!ExAllocatePoolWithTagPriority,
+NT 3.51,loose/nwlnkipx.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,loose/partmgr.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoReadPartitionTableEx|ntoskrnl.exe!IoRegisterBootDriverReinitialization
+NT 3.51,loose/pci.sys,0,0,0,0,ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!KdDisableDebugger|ntoskrnl.exe!KdEnableDebugger,ntoskrnl.exe!RtlAddRange|ntoskrnl.exe!RtlCopyRangeList|ntoskrnl.exe!RtlDeleteOwnersRanges|ntoskrnl.exe!RtlDeleteRange|ntoskrnl.exe!RtlFindRange|ntoskrnl.exe!RtlFreeRangeList|ntoskrnl.exe!RtlGetFirstRange|ntoskrnl.exe!RtlGetNextRange|ntoskrnl.exe!RtlInitializeRangeList|ntoskrnl.exe!RtlIsRangeAvailable
+NT 3.51,loose/rdbss.sys,1,1,0,1,ntoskrnl.exe!ExAllocatePoolWithTagPriority,
+NT 3.51,loose/rdpcdd.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,loose/scsiport.sys,0,0,0,0,ntoskrnl.exe!DbgPrintEx|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmUnmapReservedMapping
+NT 3.51,loose/serial.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoReportDetectedDevice
+NT 3.51,loose/setupdd.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!PsGetCurrentProcess
+NT 3.51,loose/slntamr.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,loose/sr.sys,0,0,0,0,ntoskrnl.exe!RtlHashUnicodeString,ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId
+NT 3.51,loose/srv.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor,ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 3.51,loose/tcpip.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!VerSetConditionMask
+NT 3.51,loose/tcpip6.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!VerSetConditionMask
+NT 3.51,loose/usbhub.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,loose/usbport.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeDeregisterBugCheckReasonCallback|ntoskrnl.exe!KeRegisterBugCheckReasonCallback
+NT 3.51,loose/videoprt.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue|ntoskrnl.exe!vDbgPrintEx,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoReportResourceForDetection|ntoskrnl.exe!KeDeregisterBugCheckReasonCallback|ntoskrnl.exe!KeRegisterBugCheckReasonCallback|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmMapVideoDisplay|ntoskrnl.exe!MmUnmapReservedMapping|ntoskrnl.exe!MmUnmapVideoDisplay|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!RtlGetVersion
+NT 3.51,loose/volsnap.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!RtlFindNextForwardRunClear
+NT 3.51,loose/watchdog.sys,1,1,0,pending,ntoskrnl.exe!KeQueryRuntimeThread|ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 3.51,loose/win32k.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!KeAreApcsDisabled|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!MmMapViewInSessionSpace|ntoskrnl.exe!MmSystemRangeStart|ntoskrnl.exe!MmUnmapViewInSessionSpace|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId|ntoskrnl.exe!RtlWalkFrameChain
+NT 4.0,DRIVER/3cwmcru.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/ac97intc.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,
+NT 4.0,DRIVER/bcmdm.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/brserwdm.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/cbmdmkxx.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/cdaudio.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/cyyport.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/cyzport.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/digiasyn.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/digifep5.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/digirlpt.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/diwan.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/emu10k1m.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/epcfw2k.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/epstw2k.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/eqn.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/es56cvmp.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/es56hpi.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/es56tpi.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/fsvga.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/ftdisk.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!HalExamineMBR|ntoskrnl.exe!IoGetBootDiskInformation|ntoskrnl.exe!IoReadPartitionTableEx|ntoskrnl.exe!IoRegisterBootDriverReinitialization|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoSetSystemPartition|ntoskrnl.exe!RtlVolumeDeviceToDosName
+NT 4.0,DRIVER/hcf_msft.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/hsf_amos.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/hsf_msft.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/icam3.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/icam4usb.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/icam5usb.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/io8.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/ltck000c.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/ltmdmntl.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/ltsm.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/ltsmt.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/lwusbhid.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/msgame.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/mxcard.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/mxport.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/otcsercb.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/ovsound2.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/ppa.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/ptserli.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/ptserlp.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/ptserlv.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/r2mdkxga.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/r2mdmkxx.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/serscan.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue,
+NT 4.0,DRIVER/sgsmusb.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/speed.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/stlnata.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/sx.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/toside.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/tsbvcap.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/usr1801.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/usr1806.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/usr1806v.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/usroslba.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/usrti.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/usrwdxjs.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/vpctcom.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/wdhaalba.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,DRIVER/winacisa.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/aec.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/agp440.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+NT 4.0,SP3/agpcpq.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+NT 4.0,SP3/alim1541.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+NT 4.0,SP3/amdagp.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+NT 4.0,SP3/amdk6.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/amdk7.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/avc.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/crusoe.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/essm2e.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/gagp30kx.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+NT 4.0,SP3/ltmdmnt.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/ltmdmntt.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/lwadihid.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/mouclass.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 4.0,SP3/msircomm.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/nv4_mini.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,
+NT 4.0,SP3/p3.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/parport.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/ppa3.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/processr.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/rdpdr.sys,1,1,0,pending,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/redbook.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/rocket.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/sisagp.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+NT 4.0,SP3/uagp35.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+NT 4.0,SP3/usbser.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,SP3/viaagp.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,
+NT 4.0,SP3/wceusbsh.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,loose/NTFS.SYS,0,0,0,0,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!RtlFindNextForwardRunClear|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 4.0,loose/acpi.sys,0,0,0,0,ntoskrnl.exe!KdDisableDebugger|ntoskrnl.exe!KdEnableDebugger,ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!RtlAddRange|ntoskrnl.exe!RtlCopyRangeList|ntoskrnl.exe!RtlDeleteOwnersRanges|ntoskrnl.exe!RtlDeleteRange|ntoskrnl.exe!RtlFindRange|ntoskrnl.exe!RtlFreeRangeList|ntoskrnl.exe!RtlGetFirstRange|ntoskrnl.exe!RtlGetNextRange|ntoskrnl.exe!RtlInitializeRangeList
+NT 4.0,loose/afd.sys,1,1,0,pending,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!KeAcquireInStackQueuedSpinLockAtDpcLevel|ntoskrnl.exe!KeReleaseInStackQueuedSpinLockFromDpcLevel|ntoskrnl.exe!MmAdvanceMdl,
+NT 4.0,loose/atapi.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoReportResourceForDetection|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmUnmapReservedMapping
+NT 4.0,loose/bthmodem.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,loose/bthport.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,loose/cdrom.sys,0,0,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!RtlGetVersion
+NT 4.0,loose/classpnp.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,loose/dmboot.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoRegisterBootDriverReinitialization
+NT 4.0,loose/dmload.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoGetBootDiskInformation|ntoskrnl.exe!IoRegisterBootDriverReinitialization
+NT 4.0,loose/flpydisk.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue,
+NT 4.0,loose/fltmgr.sys,0,0,0,0,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!DbgPrintEx,ntoskrnl.exe!ExfInterlockedCompareExchange64
+NT 4.0,loose/hdaudbus.sys,1,1,0,1,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,
+NT 4.0,loose/hsfcxts2.sys,1,1,0,pending,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,loose/hsfdpsp2.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,loose/http.sys,0,0,0,0,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor,ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!PsGetCurrentProcess
+NT 4.0,loose/intelppm.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,loose/ip6fw.sys,1,1,0,1,ntoskrnl.exe!ExAllocatePoolWithTagPriority,
+NT 4.0,loose/ipnat.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!KeFlushQueuedDpcs
+NT 4.0,loose/kbdclass.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 4.0,loose/mountmgr.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoSetSystemPartition
+NT 4.0,loose/mqac.sys,1,1,0,1,ntoskrnl.exe!ExAllocatePoolWithTagPriority,
+NT 4.0,loose/mrxdav.sys,1,1,0,1,ntoskrnl.exe!ExAllocatePoolWithTagPriority,
+NT 4.0,loose/ndis.sys,1,1,0,pending,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,loose/ndiswan.sys,1,1,0,1,ntoskrnl.exe!ExAllocatePoolWithTagPriority,
+NT 4.0,loose/nwlnkipx.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,loose/partmgr.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoReadPartitionTableEx|ntoskrnl.exe!IoRegisterBootDriverReinitialization
+NT 4.0,loose/pci.sys,0,0,0,0,ntoskrnl.exe!KdDisableDebugger|ntoskrnl.exe!KdEnableDebugger,ntoskrnl.exe!RtlAddRange|ntoskrnl.exe!RtlCopyRangeList|ntoskrnl.exe!RtlDeleteOwnersRanges|ntoskrnl.exe!RtlDeleteRange|ntoskrnl.exe!RtlFindRange|ntoskrnl.exe!RtlFreeRangeList|ntoskrnl.exe!RtlGetFirstRange|ntoskrnl.exe!RtlGetNextRange|ntoskrnl.exe!RtlInitializeRangeList|ntoskrnl.exe!RtlIsRangeAvailable
+NT 4.0,loose/rdbss.sys,1,1,0,1,ntoskrnl.exe!ExAllocatePoolWithTagPriority,
+NT 4.0,loose/rdpcdd.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,loose/scsiport.sys,0,0,0,0,ntoskrnl.exe!DbgPrintEx|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache,ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmUnmapReservedMapping
+NT 4.0,loose/serial.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoReportDetectedDevice
+NT 4.0,loose/setupdd.sys,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!PsGetCurrentProcess
+NT 4.0,loose/slntamr.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,loose/sr.sys,1,1,0,1,ntoskrnl.exe!RtlHashUnicodeString,
+NT 4.0,loose/srv.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor,ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+NT 4.0,loose/tcpip.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!VerSetConditionMask
+NT 4.0,loose/tcpip6.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!VerSetConditionMask
+NT 4.0,loose/usbhub.sys,1,1,0,pending,ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,loose/usbport.sys,0,0,0,0,ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache,ntoskrnl.exe!KeDeregisterBugCheckReasonCallback|ntoskrnl.exe!KeRegisterBugCheckReasonCallback
+NT 4.0,loose/videoprt.sys,0,0,0,0,ntoskrnl.exe!RtlWriteRegistryValue|ntoskrnl.exe!vDbgPrintEx,ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoReportResourceForDetection|ntoskrnl.exe!KeDeregisterBugCheckReasonCallback|ntoskrnl.exe!KeRegisterBugCheckReasonCallback|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmUnmapReservedMapping|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!RtlGetVersion
+NT 4.0,loose/volsnap.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!RtlFindNextForwardRunClear
+NT 4.0,loose/watchdog.sys,1,1,0,pending,ntoskrnl.exe!KeQueryRuntimeThread|ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,
+NT 4.0,loose/win32k.sys,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!KeAreApcsDisabled|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!MmMapViewInSessionSpace|ntoskrnl.exe!MmSystemRangeStart|ntoskrnl.exe!MmUnmapViewInSessionSpace|ntoskrnl.exe!PsGetCurrentProcess|ntoskrnl.exe!RtlWalkFrameChain
+98 FE,DRIVER/adm8810.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,DRIVER/adm8820.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,DRIVER/adm8830.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,DRIVER/atimtai.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!IoCreateNotificationEvent|ntoskrnl.exe!MmIsAddressValid
+98 FE,DRIVER/brfiltlo.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,DRIVER/brparwdm.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent,ntoskrnl.exe!KeSetBasePriorityThread
+98 FE,DRIVER/bulltlp3.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+98 FE,DRIVER/cicap.sys,0,0,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!PoRegisterSystemState|ntoskrnl.exe!PoUnregisterSystemState
+98 FE,DRIVER/diapi2.sys,0,0,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExSystemTimeToLocalTime
+98 FE,DRIVER/digidxb.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,DRIVER/dimaint.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!KeNumberProcessors
+98 FE,DRIVER/epcfw2k.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeNumberProcessors
+98 FE,DRIVER/epstw2k.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeNumberProcessors
+98 FE,DRIVER/g200m.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset
+98 FE,DRIVER/g400m.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset
+98 FE,DRIVER/gpr400.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+98 FE,DRIVER/i740nt5.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!PsGetCurrentProcessId
+98 FE,DRIVER/lit220p.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+98 FE,DRIVER/mgaum.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset
+98 FE,DRIVER/nv3.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,DRIVER/ppa.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel|ntoskrnl.exe!IoReuseIrp
+98 FE,DRIVER/rasirda.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!RtlCharToInteger
+98 FE,DRIVER/sccmn50m.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent,ntoskrnl.exe!KeSetBasePriorityThread
+98 FE,DRIVER/scmstcs.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+98 FE,DRIVER/scr111.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+98 FE,DRIVER/sonypvu1.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,DRIVER/usroslba.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,DRIVER/vvoice.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,SP3/ac97via.sys,1,1,0,1,ntoskrnl.exe!MmGetSystemRoutineAddress,
+98 FE,SP3/agpcpq.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeQueryActiveProcessors|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache
+98 FE,SP3/arp1394.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,SP3/ati2mtaa.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!MmIsAddressValid|ntoskrnl.exe!PsGetCurrentProcessId
+98 FE,SP3/ati2mtag.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|hal.dll!KeAcquireSpinLock|hal.dll!KeReleaseSpinLock|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmIsAddressValid|ntoskrnl.exe!MmMapUserAddressesToPage|ntoskrnl.exe!PsGetCurrentProcessId
+98 FE,SP3/dmusic.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,SP3/dot4.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent,ntoskrnl.exe!RtlCompareString
+98 FE,SP3/grserial.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+98 FE,SP3/irda.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,SP3/kmixer.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent,ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!KeQueryActiveProcessors
+98 FE,SP3/ks.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!KeReadStateMutex|ntoskrnl.exe!PoRegisterSystemState|ntoskrnl.exe!PoUnregisterSystemState|ntoskrnl.exe!SeAccessCheck
+98 FE,SP3/memstpci.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel
+98 FE,SP3/msdv.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,SP3/mstape.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,SP3/mtxparhm.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset
+98 FE,SP3/ndisuio.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,SP3/nic1394.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,SP3/nv4_mini.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!IoCreateSynchronizationEvent|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!KeQueryActiveProcessors|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache|ntoskrnl.exe!MmIsAddressValid|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetVersion
+98 FE,SP3/portcls.sys,0,0,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!PoRegisterSystemState|ntoskrnl.exe!PoUnregisterSystemState
+98 FE,SP3/ppa3.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel|ntoskrnl.exe!IoReuseIrp
+98 FE,SP3/rdpdr.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!ExTryToAcquireFastMutex|ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!ExConvertExclusiveToSharedLite|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!ExSetResourceOwnerPointer|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeValidSecurityDescriptor|ntoskrnl.exe!ZwDeleteValueKey|ntoskrnl.exe!ZwFlushKey|ntoskrnl.exe!ZwOpenSymbolicLinkObject|ntoskrnl.exe!ZwQuerySymbolicLinkObject
+98 FE,SP3/s3gnbm.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset
+98 FE,SP3/stream.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,SP3/tunmp.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!Exfi386InterlockedDecrementLong
+98 FE,loose/1394bus.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,loose/KSECDD.SYS,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId
+98 FE,loose/NTFS.SYS,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!ExTryToAcquireFastMutex|hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoFreeErrorLogEntry|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!IoRegisterDriverReinitialization|ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!KdDebuggerEnabled|ntoskrnl.exe!KeBugCheck|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!RtlCompareString|ntoskrnl.exe!RtlFindNextForwardRunClear|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!RtlUpperString|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeValidSecurityDescriptor|ntoskrnl.exe!VerSetConditionMask
+98 FE,loose/afd.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ExInterlockedFlushSList|ntoskrnl.exe!KeAcquireInStackQueuedSpinLockAtDpcLevel|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!KePulseEvent|ntoskrnl.exe!KeReleaseInStackQueuedSpinLockFromDpcLevel|ntoskrnl.exe!MmAdvanceMdl|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!SeAccessCheck
+98 FE,loose/atapi.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoFreeErrorLogEntry|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoReportResourceForDetection|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmUnmapReservedMapping
+98 FE,loose/atmarpc.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,loose/bridge.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+98 FE,loose/bthpan.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,loose/bthport.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReuseIrp|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!RtlCheckRegistryKey|ntoskrnl.exe!ZwDeleteValueKey
+98 FE,loose/bthprint.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ZwDeleteValueKey
+98 FE,loose/cdfs.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!IoGetDeviceToVerify|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseHardError|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlUpcaseUnicodeString
+98 FE,loose/dmio.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoCreateSynchronizationEvent|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!IoReadPartitionTableEx|ntoskrnl.exe!IoRegisterDriverReinitialization|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!IoWritePartitionTableEx|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask|ntoskrnl.exe!ZwOpenSymbolicLinkObject|ntoskrnl.exe!ZwQuerySymbolicLinkObject
+98 FE,loose/dxg.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!MmMapUserAddressesToPage|ntoskrnl.exe!MmSecureVirtualMemory|ntoskrnl.exe!MmUnsecureVirtualMemory|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!PsGetCurrentProcessId
+98 FE,loose/fastfat.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!ExConvertExclusiveToSharedLite|ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoGetDeviceToVerify|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseHardError|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlCompareString|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!RtlUpperString|ntoskrnl.exe!SeAccessCheck
+98 FE,loose/flpydisk.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice
+98 FE,loose/fltmgr.sys,0,0,0,0,ntoskrnl.exe!MmGetSystemRoutineAddress|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!DbgPrintEx|ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoReuseIrp|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!MmIsNonPagedSystemAddressValid|ntoskrnl.exe!MmIsThisAnNtAsSystem
+98 FE,loose/hdaudbus.sys,0,0,0,0,ntoskrnl.exe!MmGetSystemRoutineAddress|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExInterlockedFlushSList|ntoskrnl.exe!KdDebuggerEnabled|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache|ntoskrnl.exe!PsGetVersion
+98 FE,loose/hidir.sys,0,0,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!PoSetSystemState
+98 FE,loose/http.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor|ntoskrnl.exe!RtlValidSecurityDescriptor,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ExInterlockedFlushSList|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!IoWMIOpenBlock|ntoskrnl.exe!IoWMIQueryAllData|ntoskrnl.exe!IoWMISetNotificationCallback|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!KeSetBasePriorityThread|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!ZwDeleteValueKey
+98 FE,loose/imapi.sys,0,0,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ZwSetInformationFile
+98 FE,loose/ipfltdrv.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!MmUserProbeAddress
+98 FE,loose/ipinip.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,loose/ipnat.sys,0,0,0,0,ntoskrnl.exe!MmGetSystemRoutineAddress,ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!PsGetCurrentProcessId
+98 FE,loose/ipsec.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!MmIsThisAnNtAsSystem
+98 FE,loose/irbus.sys,0,0,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!PoSetSystemState
+98 FE,loose/mnmdd.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,loose/mrxdav.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!ExTryToAcquireFastMutex|ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!ExConvertExclusiveToSharedLite|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!ExSetResourceOwnerPointer|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!PsGetCurrentThreadId|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!ZwDeleteValueKey|ntoskrnl.exe!ZwOpenFile|ntoskrnl.exe!ZwOpenSymbolicLinkObject|ntoskrnl.exe!ZwQuerySymbolicLinkObject
+98 FE,loose/mrxsmb.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExInitializeZone|ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!KeBugCheck|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!PoRegisterSystemState|ntoskrnl.exe!PoUnregisterSystemState|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!VerSetConditionMask|ntoskrnl.exe!ZwSetInformationFile
+98 FE,loose/ndis.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel|ntoskrnl.exe!KeDeregisterBugCheckCallback|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!KeRegisterBugCheckCallback|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateNonCachedMemory|ntoskrnl.exe!MmFreeNonCachedMemory|ntoskrnl.exe!MmLockPagableSectionByHandle|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!RtlCharToInteger|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!SeAccessCheck
+98 FE,loose/netbios.sys,0,0,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion
+98 FE,loose/netbt.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!ZwCancelTimer|ntoskrnl.exe!ZwCreateTimer|ntoskrnl.exe!ZwSetTimer
+98 FE,loose/nmnt.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExInterlockedFlushSList|ntoskrnl.exe!KeNumberProcessors
+98 FE,loose/nwlnkflt.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,loose/nwlnkfwd.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExExtendZone|ntoskrnl.exe!ExInitializeZone
+98 FE,loose/nwlnkipx.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!SeAccessCheck
+98 FE,loose/nwlnknb.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeBugCheck|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!SeAccessCheck
+98 FE,loose/nwlnkspx.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeBugCheck|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!SeAccessCheck
+98 FE,loose/nwrdr.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KeBugCheck|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!PsGetCurrentProcessId
+98 FE,loose/ohci1394.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,loose/pci.sys,0,0,0,0,ntoskrnl.exe!ExIsProcessorFeaturePresent,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!KdDisableDebugger|ntoskrnl.exe!KdEnableDebugger|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!RtlAddRange|ntoskrnl.exe!RtlCopyRangeList|ntoskrnl.exe!RtlDeleteOwnersRanges|ntoskrnl.exe!RtlDeleteRange|ntoskrnl.exe!RtlFindRange|ntoskrnl.exe!RtlFreeRangeList|ntoskrnl.exe!RtlGetFirstRange|ntoskrnl.exe!RtlGetNextRange|ntoskrnl.exe!RtlInitializeRangeList|ntoskrnl.exe!RtlIsRangeAvailable
+98 FE,loose/ptilink.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,loose/ramdisk.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion
+98 FE,loose/raspppoe.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,loose/rawwan.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,loose/rdbss.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!ExTryToAcquireFastMutex|ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!ExConvertExclusiveToSharedLite|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!ExSetResourceOwnerPointer|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!ZwOpenSymbolicLinkObject|ntoskrnl.exe!ZwQuerySymbolicLinkObject
+98 FE,loose/rfcomm.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,loose/rmcast.sys,0,0,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion
+98 FE,loose/rndismp.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,loose/rndismpx.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,loose/scsiport.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel|ntoskrnl.exe!DbgPrintEx|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!IoFreeErrorLogEntry|ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!KeRemoveByKeyDeviceQueueIfBusy|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmLockPagableSectionByHandle|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmProtectMdlSystemAddress|ntoskrnl.exe!MmUnmapReservedMapping|ntoskrnl.exe!RtlCopyString|ntoskrnl.exe!RtlEqualString
+98 FE,loose/sdbus.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 FE,loose/secdrv.sys,0,0,0,0,ntoskrnl.exe!MmGetSystemRoutineAddress,ntoskrnl.exe!PsGetVersion
+98 FE,loose/sr.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache|ntoskrnl.exe!RtlHashUnicodeString,ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!ZwSetInformationFile
+98 FE,loose/srv.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor|ntoskrnl.exe!RtlValidSecurityDescriptor,ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!PoRegisterSystemState|ntoskrnl.exe!PoUnregisterSystemState|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!RtlUpperChar|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!VerSetConditionMask|ntoskrnl.exe!ZwOpenFile
+98 FE,loose/tcpip.sys,0,0,0,0,ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel|ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!MmLockPagableSectionByHandle|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!VerSetConditionMask
+98 FE,loose/tcpip6.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!VerSetConditionMask|ntoskrnl.exe!ZwDeleteValueKey
+98 FE,loose/tdi.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmUnmapReservedMapping|ntoskrnl.exe!RtlGetCallersAddress
+98 FE,loose/tffsport.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoReportResourceForDetection
+98 FE,loose/udfs.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!IoGetDeviceToVerify|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseHardError|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!RtlUpcaseUnicodeString
+98 FE,loose/usbstor.sys,0,0,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoSetStartIoAttributes
+98 FE,loose/videoprt.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!IoCreateNotificationEvent|ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoReportResourceForDetection|ntoskrnl.exe!KeDeregisterBugCheckReasonCallback|ntoskrnl.exe!KeRegisterBugCheckReasonCallback|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmMapVideoDisplay|ntoskrnl.exe!MmUnmapReservedMapping|ntoskrnl.exe!MmUnmapVideoDisplay|ntoskrnl.exe!RtlCheckRegistryKey|ntoskrnl.exe!RtlCreateRegistryKey|ntoskrnl.exe!RtlGetVersion|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!ZwFlushKey|ntoskrnl.exe!ZwOpenFile|ntoskrnl.exe!vDbgPrintEx
+98 FE,loose/win32k.sys,0,0,0,0,ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!KeReadStateEvent,ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!IoWMIHandleToInstanceName|ntoskrnl.exe!IoWMIOpenBlock|ntoskrnl.exe!IoWMIQuerySingleInstance|ntoskrnl.exe!KdDebuggerEnabled|ntoskrnl.exe!KeAreApcsDisabled|ntoskrnl.exe!KeEnterCriticalRegion|ntoskrnl.exe!KeLeaveCriticalRegion|ntoskrnl.exe!KePulseEvent|ntoskrnl.exe!MmMapViewInSessionSpace|ntoskrnl.exe!MmSecureVirtualMemory|ntoskrnl.exe!MmSystemRangeStart|ntoskrnl.exe!MmUnmapViewInSessionSpace|ntoskrnl.exe!MmUnsecureVirtualMemory|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!PoRequestShutdownEvent|ntoskrnl.exe!PoSetSystemState|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId|ntoskrnl.exe!RtlCheckRegistryKey|ntoskrnl.exe!RtlCreateRegistryKey|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!ZwOpenFile|ntoskrnl.exe!ZwSetInformationFile
+98 SE,DRIVER/adm8810.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,DRIVER/adm8820.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,DRIVER/adm8830.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,DRIVER/atimtai.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!IoCreateNotificationEvent|ntoskrnl.exe!MmIsAddressValid
+98 SE,DRIVER/brfiltlo.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,DRIVER/brparwdm.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent,ntoskrnl.exe!KeSetBasePriorityThread
+98 SE,DRIVER/bulltlp3.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+98 SE,DRIVER/cicap.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,DRIVER/diapi2.sys,0,0,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExSystemTimeToLocalTime
+98 SE,DRIVER/digidxb.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,DRIVER/dimaint.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!KeNumberProcessors
+98 SE,DRIVER/epcfw2k.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx|ntoskrnl.exe!KeNumberProcessors
+98 SE,DRIVER/epstw2k.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx|ntoskrnl.exe!KeNumberProcessors
+98 SE,DRIVER/g200m.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset
+98 SE,DRIVER/g400m.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset
+98 SE,DRIVER/gpr400.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+98 SE,DRIVER/i740nt5.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!PsGetCurrentProcessId
+98 SE,DRIVER/lit220p.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+98 SE,DRIVER/mgaum.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset
+98 SE,DRIVER/nv3.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,DRIVER/ppa.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel|ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx|ntoskrnl.exe!IoReuseIrp
+98 SE,DRIVER/rasirda.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!RtlCharToInteger
+98 SE,DRIVER/sccmn50m.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent,ntoskrnl.exe!KeSetBasePriorityThread
+98 SE,DRIVER/scmstcs.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+98 SE,DRIVER/scr111.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+98 SE,DRIVER/sonypvu1.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx
+98 SE,DRIVER/usroslba.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,DRIVER/vvoice.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,SP3/ac97via.sys,1,1,0,1,ntoskrnl.exe!MmGetSystemRoutineAddress,
+98 SE,SP3/agpcpq.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeQueryActiveProcessors|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache
+98 SE,SP3/arp1394.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,SP3/ati2mtaa.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!MmIsAddressValid|ntoskrnl.exe!PsGetCurrentProcessId
+98 SE,SP3/ati2mtag.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|hal.dll!KeAcquireSpinLock|hal.dll!KeReleaseSpinLock|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmIsAddressValid|ntoskrnl.exe!MmMapUserAddressesToPage|ntoskrnl.exe!PsGetCurrentProcessId
+98 SE,SP3/dmusic.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,SP3/dot4.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent,ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx|ntoskrnl.exe!RtlCompareString
+98 SE,SP3/grserial.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+98 SE,SP3/irda.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,SP3/kmixer.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent,ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!KeQueryActiveProcessors
+98 SE,SP3/ks.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeReadStateMutex|ntoskrnl.exe!SeAccessCheck
+98 SE,SP3/memstpci.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel
+98 SE,SP3/msdv.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,SP3/mstape.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,SP3/mtxparhm.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset
+98 SE,SP3/ndisuio.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,SP3/nic1394.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,SP3/nv4_mini.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!IoCreateSynchronizationEvent|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!KeQueryActiveProcessors|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache|ntoskrnl.exe!MmIsAddressValid|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetVersion
+98 SE,SP3/portcls.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,SP3/ppa3.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel|ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx|ntoskrnl.exe!IoReuseIrp
+98 SE,SP3/rdpdr.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!ExTryToAcquireFastMutex|ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!ExConvertExclusiveToSharedLite|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!ExSetResourceOwnerPointer|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeValidSecurityDescriptor|ntoskrnl.exe!ZwDeleteValueKey|ntoskrnl.exe!ZwFlushKey|ntoskrnl.exe!ZwOpenSymbolicLinkObject|ntoskrnl.exe!ZwQuerySymbolicLinkObject
+98 SE,SP3/s3gnbm.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset
+98 SE,SP3/stream.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,SP3/tunmp.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!Exfi386InterlockedDecrementLong
+98 SE,loose/1394bus.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,loose/KSECDD.SYS,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId
+98 SE,loose/NTFS.SYS,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!ExTryToAcquireFastMutex|hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoFreeErrorLogEntry|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!IoRegisterDriverReinitialization|ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!KdDebuggerEnabled|ntoskrnl.exe!KeBugCheck|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!RtlCompareString|ntoskrnl.exe!RtlFindNextForwardRunClear|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!RtlUpperString|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeValidSecurityDescriptor|ntoskrnl.exe!VerSetConditionMask
+98 SE,loose/afd.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!KeAcquireInStackQueuedSpinLockAtDpcLevel|ntoskrnl.exe!KePulseEvent|ntoskrnl.exe!KeReleaseInStackQueuedSpinLockFromDpcLevel|ntoskrnl.exe!MmAdvanceMdl|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!SeAccessCheck
+98 SE,loose/atapi.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoFreeErrorLogEntry|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoReportResourceForDetection|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmUnmapReservedMapping
+98 SE,loose/atmarpc.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,loose/bridge.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+98 SE,loose/bthpan.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,loose/bthport.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx|ntoskrnl.exe!IoReuseIrp|ntoskrnl.exe!RtlCheckRegistryKey|ntoskrnl.exe!ZwDeleteValueKey
+98 SE,loose/bthprint.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ZwDeleteValueKey
+98 SE,loose/cdfs.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!IoGetDeviceToVerify|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseHardError|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlUpcaseUnicodeString
+98 SE,loose/dmio.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoCreateSynchronizationEvent|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!IoReadPartitionTableEx|ntoskrnl.exe!IoRegisterDriverReinitialization|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!IoWritePartitionTableEx|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask|ntoskrnl.exe!ZwOpenSymbolicLinkObject|ntoskrnl.exe!ZwQuerySymbolicLinkObject
+98 SE,loose/dxg.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!MmMapUserAddressesToPage|ntoskrnl.exe!MmSecureVirtualMemory|ntoskrnl.exe!MmUnsecureVirtualMemory|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!PsGetCurrentProcessId
+98 SE,loose/fastfat.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!ExConvertExclusiveToSharedLite|ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoGetDeviceToVerify|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseHardError|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlCompareString|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!RtlUpperString|ntoskrnl.exe!SeAccessCheck
+98 SE,loose/flpydisk.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice
+98 SE,loose/fltmgr.sys,0,0,0,0,ntoskrnl.exe!MmGetSystemRoutineAddress|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!DbgPrintEx|ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoReuseIrp|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!MmIsNonPagedSystemAddressValid|ntoskrnl.exe!MmIsThisAnNtAsSystem
+98 SE,loose/hdaudbus.sys,0,0,0,0,ntoskrnl.exe!MmGetSystemRoutineAddress|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KdDebuggerEnabled|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache|ntoskrnl.exe!PsGetVersion
+98 SE,loose/hidir.sys,0,0,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!PoSetSystemState
+98 SE,loose/http.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor|ntoskrnl.exe!RtlValidSecurityDescriptor,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!IoWMIOpenBlock|ntoskrnl.exe!IoWMIQueryAllData|ntoskrnl.exe!IoWMISetNotificationCallback|ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!KeSetBasePriorityThread|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!ZwDeleteValueKey
+98 SE,loose/imapi.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx|ntoskrnl.exe!ZwSetInformationFile
+98 SE,loose/ipfltdrv.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!MmUserProbeAddress
+98 SE,loose/ipinip.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,loose/ipnat.sys,0,0,0,0,ntoskrnl.exe!MmGetSystemRoutineAddress,ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!PsGetCurrentProcessId
+98 SE,loose/ipsec.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!MmIsThisAnNtAsSystem
+98 SE,loose/irbus.sys,0,0,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!PoSetSystemState
+98 SE,loose/mnmdd.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,loose/mrxdav.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!ExTryToAcquireFastMutex|ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!ExConvertExclusiveToSharedLite|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!ExSetResourceOwnerPointer|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!PsGetCurrentThreadId|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!ZwDeleteValueKey|ntoskrnl.exe!ZwOpenFile|ntoskrnl.exe!ZwOpenSymbolicLinkObject|ntoskrnl.exe!ZwQuerySymbolicLinkObject
+98 SE,loose/mrxsmb.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExInitializeZone|ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!KeBugCheck|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!VerSetConditionMask|ntoskrnl.exe!ZwSetInformationFile
+98 SE,loose/ndis.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel|ntoskrnl.exe!KeDeregisterBugCheckCallback|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!KeRegisterBugCheckCallback|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateNonCachedMemory|ntoskrnl.exe!MmFreeNonCachedMemory|ntoskrnl.exe!MmLockPagableSectionByHandle|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!RtlCharToInteger|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!SeAccessCheck
+98 SE,loose/netbios.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,loose/netbt.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!ZwCancelTimer|ntoskrnl.exe!ZwCreateTimer|ntoskrnl.exe!ZwSetTimer
+98 SE,loose/nmnt.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeNumberProcessors
+98 SE,loose/nwlnkflt.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,loose/nwlnkfwd.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExExtendZone|ntoskrnl.exe!ExInitializeZone
+98 SE,loose/nwlnkipx.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!SeAccessCheck
+98 SE,loose/nwlnknb.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeBugCheck|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!SeAccessCheck
+98 SE,loose/nwlnkspx.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeBugCheck|ntoskrnl.exe!SeAccessCheck
+98 SE,loose/nwrdr.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KeBugCheck|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!PsGetCurrentProcessId
+98 SE,loose/ohci1394.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,loose/pci.sys,0,0,0,0,ntoskrnl.exe!ExIsProcessorFeaturePresent,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!KdDisableDebugger|ntoskrnl.exe!KdEnableDebugger|ntoskrnl.exe!RtlAddRange|ntoskrnl.exe!RtlCopyRangeList|ntoskrnl.exe!RtlDeleteOwnersRanges|ntoskrnl.exe!RtlDeleteRange|ntoskrnl.exe!RtlFindRange|ntoskrnl.exe!RtlFreeRangeList|ntoskrnl.exe!RtlGetFirstRange|ntoskrnl.exe!RtlGetNextRange|ntoskrnl.exe!RtlInitializeRangeList|ntoskrnl.exe!RtlIsRangeAvailable
+98 SE,loose/ptilink.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,loose/ramdisk.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx|ntoskrnl.exe!IoReportDetectedDevice
+98 SE,loose/raspppoe.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,loose/rawwan.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,loose/rdbss.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!ExTryToAcquireFastMutex|ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!ExConvertExclusiveToSharedLite|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!ExSetResourceOwnerPointer|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!ZwOpenSymbolicLinkObject|ntoskrnl.exe!ZwQuerySymbolicLinkObject
+98 SE,loose/rfcomm.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx
+98 SE,loose/rmcast.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,loose/rndismp.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,loose/rndismpx.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,loose/scsiport.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel|ntoskrnl.exe!DbgPrintEx|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!IoFreeErrorLogEntry|ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!KeRemoveByKeyDeviceQueueIfBusy|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmLockPagableSectionByHandle|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmProtectMdlSystemAddress|ntoskrnl.exe!MmUnmapReservedMapping|ntoskrnl.exe!RtlCopyString|ntoskrnl.exe!RtlEqualString
+98 SE,loose/sdbus.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+98 SE,loose/secdrv.sys,0,0,0,0,ntoskrnl.exe!MmGetSystemRoutineAddress,ntoskrnl.exe!PsGetVersion
+98 SE,loose/sr.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache|ntoskrnl.exe!RtlHashUnicodeString,ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!ZwSetInformationFile
+98 SE,loose/srv.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor|ntoskrnl.exe!RtlValidSecurityDescriptor,ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!RtlUpperChar|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!VerSetConditionMask|ntoskrnl.exe!ZwOpenFile
+98 SE,loose/tcpip.sys,0,0,0,0,ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel|ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!MmLockPagableSectionByHandle|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!VerSetConditionMask
+98 SE,loose/tcpip6.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!VerSetConditionMask|ntoskrnl.exe!ZwDeleteValueKey
+98 SE,loose/tdi.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmUnmapReservedMapping|ntoskrnl.exe!RtlGetCallersAddress
+98 SE,loose/tffsport.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoReportResourceForDetection
+98 SE,loose/udfs.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!IoGetDeviceToVerify|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseHardError|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice|ntoskrnl.exe!RtlUpcaseUnicodeString
+98 SE,loose/usbstor.sys,0,0,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoSetStartIoAttributes
+98 SE,loose/videoprt.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!IoCreateNotificationEvent|ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoReportResourceForDetection|ntoskrnl.exe!KeDeregisterBugCheckReasonCallback|ntoskrnl.exe!KeRegisterBugCheckReasonCallback|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmMapVideoDisplay|ntoskrnl.exe!MmUnmapReservedMapping|ntoskrnl.exe!MmUnmapVideoDisplay|ntoskrnl.exe!RtlCheckRegistryKey|ntoskrnl.exe!RtlCreateRegistryKey|ntoskrnl.exe!RtlGetVersion|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!ZwFlushKey|ntoskrnl.exe!ZwOpenFile|ntoskrnl.exe!vDbgPrintEx
+98 SE,loose/win32k.sys,0,0,0,0,ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!KeReadStateEvent,ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!IoWMIHandleToInstanceName|ntoskrnl.exe!IoWMIOpenBlock|ntoskrnl.exe!IoWMIQuerySingleInstance|ntoskrnl.exe!KdDebuggerEnabled|ntoskrnl.exe!KeAreApcsDisabled|ntoskrnl.exe!KePulseEvent|ntoskrnl.exe!MmMapViewInSessionSpace|ntoskrnl.exe!MmSecureVirtualMemory|ntoskrnl.exe!MmSystemRangeStart|ntoskrnl.exe!MmUnmapViewInSessionSpace|ntoskrnl.exe!MmUnsecureVirtualMemory|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!PoRequestShutdownEvent|ntoskrnl.exe!PoSetSystemState|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId|ntoskrnl.exe!RtlCheckRegistryKey|ntoskrnl.exe!RtlCreateRegistryKey|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!ZwOpenFile|ntoskrnl.exe!ZwSetInformationFile
+Me,DRIVER/adm8810.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,DRIVER/adm8820.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,DRIVER/adm8830.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,DRIVER/atimtai.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!IoCreateNotificationEvent|ntoskrnl.exe!MmIsAddressValid
+Me,DRIVER/brfiltlo.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,DRIVER/brparwdm.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent,ntoskrnl.exe!KeSetBasePriorityThread
+Me,DRIVER/bulltlp3.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+Me,DRIVER/cicap.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,DRIVER/diapi2.sys,0,0,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExSystemTimeToLocalTime
+Me,DRIVER/digidxb.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,DRIVER/dimaint.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!KeNumberProcessors
+Me,DRIVER/epcfw2k.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx|ntoskrnl.exe!KeNumberProcessors
+Me,DRIVER/epstw2k.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx|ntoskrnl.exe!KeNumberProcessors
+Me,DRIVER/g200m.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset
+Me,DRIVER/g400m.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset
+Me,DRIVER/gpr400.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+Me,DRIVER/i740nt5.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!PsGetCurrentProcessId
+Me,DRIVER/lit220p.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+Me,DRIVER/mgaum.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset
+Me,DRIVER/nv3.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,DRIVER/ppa.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel|ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx|ntoskrnl.exe!IoReuseIrp
+Me,DRIVER/rasirda.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!RtlCharToInteger
+Me,DRIVER/sccmn50m.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent,ntoskrnl.exe!KeSetBasePriorityThread
+Me,DRIVER/scmstcs.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+Me,DRIVER/scr111.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+Me,DRIVER/sonypvu1.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx
+Me,DRIVER/usroslba.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,DRIVER/vvoice.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,SP3/ac97via.sys,1,1,0,1,ntoskrnl.exe!MmGetSystemRoutineAddress,
+Me,SP3/agpcpq.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!KeQueryActiveProcessors|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache
+Me,SP3/arp1394.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,SP3/ati2mtaa.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!MmIsAddressValid|ntoskrnl.exe!PsGetCurrentProcessId
+Me,SP3/ati2mtag.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|hal.dll!KeAcquireSpinLock|hal.dll!KeReleaseSpinLock|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmIsAddressValid|ntoskrnl.exe!MmMapUserAddressesToPage|ntoskrnl.exe!PsGetCurrentProcessId
+Me,SP3/dmusic.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,SP3/dot4.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent,ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx|ntoskrnl.exe!RtlCompareString
+Me,SP3/grserial.sys,1,1,0,0,ntoskrnl.exe!KeReadStateEvent,
+Me,SP3/irda.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,SP3/kmixer.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent,ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!KeQueryActiveProcessors
+Me,SP3/ks.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeReadStateMutex|ntoskrnl.exe!SeAccessCheck
+Me,SP3/memstpci.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel
+Me,SP3/msdv.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,SP3/mstape.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,SP3/mtxparhm.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset
+Me,SP3/ndisuio.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,SP3/nic1394.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,SP3/nv4_mini.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!IoCreateSynchronizationEvent|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!KeQueryActiveProcessors|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache|ntoskrnl.exe!MmIsAddressValid|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetVersion
+Me,SP3/portcls.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,SP3/ppa3.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel|ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx|ntoskrnl.exe!IoReuseIrp
+Me,SP3/rdpdr.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!ExTryToAcquireFastMutex|ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!ExConvertExclusiveToSharedLite|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!ExSetResourceOwnerPointer|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeValidSecurityDescriptor|ntoskrnl.exe!ZwDeleteValueKey|ntoskrnl.exe!ZwFlushKey|ntoskrnl.exe!ZwOpenSymbolicLinkObject|ntoskrnl.exe!ZwQuerySymbolicLinkObject
+Me,SP3/s3gnbm.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset
+Me,SP3/stream.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,SP3/tunmp.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!Exfi386InterlockedDecrementLong
+Me,loose/1394bus.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,loose/KSECDD.SYS,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId
+Me,loose/NTFS.SYS,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!ExTryToAcquireFastMutex|hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!IoFreeErrorLogEntry|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!IoRegisterDriverReinitialization|ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!KdDebuggerEnabled|ntoskrnl.exe!KeBugCheck|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!RtlCompareString|ntoskrnl.exe!RtlFindNextForwardRunClear|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!RtlUpperString|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!SeValidSecurityDescriptor|ntoskrnl.exe!VerSetConditionMask
+Me,loose/afd.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!KeAcquireInStackQueuedSpinLockAtDpcLevel|ntoskrnl.exe!KePulseEvent|ntoskrnl.exe!KeReleaseInStackQueuedSpinLockFromDpcLevel|ntoskrnl.exe!MmAdvanceMdl|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!SeAccessCheck
+Me,loose/atapi.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoFreeErrorLogEntry|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoReportResourceForDetection|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmUnmapReservedMapping
+Me,loose/atmarpc.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,loose/bridge.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask
+Me,loose/bthpan.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,loose/bthport.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx|ntoskrnl.exe!IoReuseIrp|ntoskrnl.exe!RtlCheckRegistryKey|ntoskrnl.exe!ZwDeleteValueKey
+Me,loose/bthprint.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ZwDeleteValueKey
+Me,loose/cdfs.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!IoGetDeviceToVerify|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseHardError|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlUpcaseUnicodeString
+Me,loose/dmio.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoCreateSynchronizationEvent|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!IoReadPartitionTableEx|ntoskrnl.exe!IoRegisterDriverReinitialization|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoVolumeDeviceToDosName|ntoskrnl.exe!IoWritePartitionTableEx|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!VerSetConditionMask|ntoskrnl.exe!ZwOpenSymbolicLinkObject|ntoskrnl.exe!ZwQuerySymbolicLinkObject
+Me,loose/dxg.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!MmMapUserAddressesToPage|ntoskrnl.exe!MmSecureVirtualMemory|ntoskrnl.exe!MmUnsecureVirtualMemory|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!PsGetCurrentProcessId
+Me,loose/fastfat.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!ExConvertExclusiveToSharedLite|ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoGetDeviceToVerify|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseHardError|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlCompareString|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!RtlUpperString|ntoskrnl.exe!SeAccessCheck
+Me,loose/flpydisk.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice
+Me,loose/fltmgr.sys,0,0,0,0,ntoskrnl.exe!MmGetSystemRoutineAddress|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!DbgPrintEx|ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoReuseIrp|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!MmIsNonPagedSystemAddressValid|ntoskrnl.exe!MmIsThisAnNtAsSystem
+Me,loose/hdaudbus.sys,0,0,0,0,ntoskrnl.exe!MmGetSystemRoutineAddress|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KdDebuggerEnabled|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache|ntoskrnl.exe!PsGetVersion
+Me,loose/hidir.sys,0,0,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!PoSetSystemState
+Me,loose/http.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor|ntoskrnl.exe!RtlValidSecurityDescriptor,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!ExfInterlockedCompareExchange64|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!IoWMIOpenBlock|ntoskrnl.exe!IoWMIQueryAllData|ntoskrnl.exe!IoWMISetNotificationCallback|ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!KeSetBasePriorityThread|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!ZwDeleteValueKey
+Me,loose/imapi.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx|ntoskrnl.exe!ZwSetInformationFile
+Me,loose/ipfltdrv.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!MmUserProbeAddress
+Me,loose/ipinip.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,loose/ipnat.sys,0,0,0,0,ntoskrnl.exe!MmGetSystemRoutineAddress,ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!PsGetCurrentProcessId
+Me,loose/ipsec.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!MmIsThisAnNtAsSystem
+Me,loose/irbus.sys,0,0,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!PoSetSystemState
+Me,loose/mnmdd.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,loose/mrxdav.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!ExTryToAcquireFastMutex|ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!ExConvertExclusiveToSharedLite|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!ExSetResourceOwnerPointer|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!PsGetCurrentThreadId|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!ZwDeleteValueKey|ntoskrnl.exe!ZwOpenFile|ntoskrnl.exe!ZwOpenSymbolicLinkObject|ntoskrnl.exe!ZwQuerySymbolicLinkObject
+Me,loose/mrxsmb.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!KeBugCheck|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!VerSetConditionMask|ntoskrnl.exe!ZwSetInformationFile
+Me,loose/ndis.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel|ntoskrnl.exe!KeDeregisterBugCheckCallback|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!KeRegisterBugCheckCallback|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmAllocateNonCachedMemory|ntoskrnl.exe!MmFreeNonCachedMemory|ntoskrnl.exe!MmLockPagableSectionByHandle|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!RtlCharToInteger|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!SeAccessCheck
+Me,loose/netbios.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,loose/netbt.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!ZwCancelTimer|ntoskrnl.exe!ZwCreateTimer|ntoskrnl.exe!ZwSetTimer
+Me,loose/nmnt.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeNumberProcessors
+Me,loose/nwlnkflt.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,loose/nwlnkfwd.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,loose/nwlnkipx.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!SeAccessCheck
+Me,loose/nwlnknb.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeBugCheck|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!SeAccessCheck
+Me,loose/nwlnkspx.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeBugCheck|ntoskrnl.exe!SeAccessCheck
+Me,loose/nwrdr.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KeBugCheck|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!PsGetCurrentProcessId
+Me,loose/ohci1394.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,loose/pci.sys,0,0,0,0,ntoskrnl.exe!ExIsProcessorFeaturePresent,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!KdDisableDebugger|ntoskrnl.exe!KdEnableDebugger|ntoskrnl.exe!RtlAddRange|ntoskrnl.exe!RtlCopyRangeList|ntoskrnl.exe!RtlDeleteOwnersRanges|ntoskrnl.exe!RtlDeleteRange|ntoskrnl.exe!RtlFindRange|ntoskrnl.exe!RtlFreeRangeList|ntoskrnl.exe!RtlGetFirstRange|ntoskrnl.exe!RtlGetNextRange|ntoskrnl.exe!RtlInitializeRangeList|ntoskrnl.exe!RtlIsRangeAvailable
+Me,loose/ptilink.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,loose/ramdisk.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx|ntoskrnl.exe!IoReportDetectedDevice
+Me,loose/raspppoe.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,loose/rawwan.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,loose/rdbss.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!ExTryToAcquireFastMutex|ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExAcquireSharedWaitForExclusive|ntoskrnl.exe!ExConvertExclusiveToSharedLite|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!ExSetResourceOwnerPointer|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!RtlGetCallersAddress|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!ZwOpenSymbolicLinkObject|ntoskrnl.exe!ZwQuerySymbolicLinkObject
+Me,loose/rfcomm.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReleaseRemoveLockAndWaitEx
+Me,loose/rmcast.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,loose/rndismp.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,loose/rndismpx.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,loose/scsiport.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel|ntoskrnl.exe!DbgPrintEx|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!IoFreeErrorLogEntry|ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!KeRemoveByKeyDeviceQueueIfBusy|ntoskrnl.exe!MmAllocateContiguousMemorySpecifyCache|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeContiguousMemorySpecifyCache|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmLockPagableSectionByHandle|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmProtectMdlSystemAddress|ntoskrnl.exe!MmUnmapReservedMapping|ntoskrnl.exe!RtlCopyString|ntoskrnl.exe!RtlEqualString
+Me,loose/sdbus.sys,1,1,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,
+Me,loose/secdrv.sys,0,0,0,0,ntoskrnl.exe!MmGetSystemRoutineAddress,ntoskrnl.exe!PsGetVersion
+Me,loose/sr.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache|ntoskrnl.exe!RtlHashUnicodeString,ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!ZwSetInformationFile
+Me,loose/srv.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor|ntoskrnl.exe!RtlValidSecurityDescriptor,ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlPrefixUnicodeString|ntoskrnl.exe!RtlUpcaseUnicodeChar|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!RtlUpperChar|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!VerSetConditionMask|ntoskrnl.exe!ZwOpenFile
+Me,loose/tcpip.sys,0,0,0,0,ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!KeRaiseIrqlToDpcLevel|ntoskrnl.exe!ExLocalTimeToSystemTime|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!MmLockPagableSectionByHandle|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!VerSetConditionMask
+Me,loose/tcpip6.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!KeNumberProcessors|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!SeAccessCheck|ntoskrnl.exe!VerSetConditionMask|ntoskrnl.exe!ZwDeleteValueKey
+Me,loose/tdi.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmUnmapReservedMapping|ntoskrnl.exe!RtlGetCallersAddress
+Me,loose/tffsport.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoReportResourceForDetection
+Me,loose/udfs.sys,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!ExAcquireSharedStarveExclusive|ntoskrnl.exe!ExReleaseResourceForThreadLite|ntoskrnl.exe!IoGetDeviceToVerify|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoRaiseHardError|ntoskrnl.exe!IoSetHardErrorOrVerifyDevice|ntoskrnl.exe!RtlUpcaseUnicodeString
+Me,loose/usbstor.sys,0,0,0,pending,ntoskrnl.exe!MmMapLockedPagesSpecifyCache,ntoskrnl.exe!IoSetStartIoAttributes
+Me,loose/videoprt.sys,0,0,0,0,ntoskrnl.exe!KeReadStateEvent|ntoskrnl.exe!MmMapLockedPagesSpecifyCache,hal.dll!HalGetBusDataByOffset|ntoskrnl.exe!ExUuidCreate|ntoskrnl.exe!HalDispatchTable|ntoskrnl.exe!IoAssignResources|ntoskrnl.exe!IoCreateNotificationEvent|ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoRaiseInformationalHardError|ntoskrnl.exe!IoReportDetectedDevice|ntoskrnl.exe!IoReportResourceForDetection|ntoskrnl.exe!KeDeregisterBugCheckReasonCallback|ntoskrnl.exe!KeRegisterBugCheckReasonCallback|ntoskrnl.exe!MmAllocateMappingAddress|ntoskrnl.exe!MmFreeMappingAddress|ntoskrnl.exe!MmMapLockedPagesWithReservedMapping|ntoskrnl.exe!MmMapVideoDisplay|ntoskrnl.exe!MmUnmapReservedMapping|ntoskrnl.exe!MmUnmapVideoDisplay|ntoskrnl.exe!RtlCheckRegistryKey|ntoskrnl.exe!RtlCreateRegistryKey|ntoskrnl.exe!RtlGetVersion|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!ZwFlushKey|ntoskrnl.exe!ZwOpenFile|ntoskrnl.exe!vDbgPrintEx
+Me,loose/win32k.sys,0,0,0,0,ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!KeReadStateEvent,ntoskrnl.exe!ExSystemTimeToLocalTime|ntoskrnl.exe!IoGetStackLimits|ntoskrnl.exe!IoQueryDeviceDescription|ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!IoWMIHandleToInstanceName|ntoskrnl.exe!IoWMIOpenBlock|ntoskrnl.exe!IoWMIQuerySingleInstance|ntoskrnl.exe!KdDebuggerEnabled|ntoskrnl.exe!KeAreApcsDisabled|ntoskrnl.exe!KePulseEvent|ntoskrnl.exe!MmMapViewInSessionSpace|ntoskrnl.exe!MmSecureVirtualMemory|ntoskrnl.exe!MmSystemRangeStart|ntoskrnl.exe!MmUnmapViewInSessionSpace|ntoskrnl.exe!MmUnsecureVirtualMemory|ntoskrnl.exe!MmUserProbeAddress|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity|ntoskrnl.exe!PoRequestShutdownEvent|ntoskrnl.exe!PoSetSystemState|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId|ntoskrnl.exe!RtlCheckRegistryKey|ntoskrnl.exe!RtlCreateRegistryKey|ntoskrnl.exe!RtlEqualString|ntoskrnl.exe!RtlUpcaseUnicodeString|ntoskrnl.exe!RtlWalkFrameChain|ntoskrnl.exe!ZwOpenFile|ntoskrnl.exe!ZwSetInformationFile
+2000 RTM,loose/afd.sys,0,0,0,0,ntoskrnl.exe!MmAdvanceMdl,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!KeAcquireInStackQueuedSpinLockAtDpcLevel|ntoskrnl.exe!KeReleaseInStackQueuedSpinLockFromDpcLevel|ntoskrnl.exe!PsGetCurrentThread
+2000 RTM,loose/sr.sys,1,1,0,1,ntoskrnl.exe!RtlHashUnicodeString,
+2000 SP1,loose/afd.sys,0,0,0,0,ntoskrnl.exe!MmAdvanceMdl,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!KeAcquireInStackQueuedSpinLockAtDpcLevel|ntoskrnl.exe!KeReleaseInStackQueuedSpinLockFromDpcLevel|ntoskrnl.exe!PsGetCurrentThread
+2000 SP1,loose/sr.sys,1,1,0,1,ntoskrnl.exe!RtlHashUnicodeString,
+2000 SP3,loose/afd.sys,0,0,0,0,ntoskrnl.exe!MmAdvanceMdl,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!KeAcquireInStackQueuedSpinLockAtDpcLevel|ntoskrnl.exe!KeReleaseInStackQueuedSpinLockFromDpcLevel|ntoskrnl.exe!PsGetCurrentThread
+2000 SP3,loose/sr.sys,1,1,0,1,ntoskrnl.exe!RtlHashUnicodeString,
+2000 SP4,loose/afd.sys,0,0,0,0,ntoskrnl.exe!MmAdvanceMdl,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!KeAcquireInStackQueuedSpinLockAtDpcLevel|ntoskrnl.exe!KeReleaseInStackQueuedSpinLockFromDpcLevel|ntoskrnl.exe!PsGetCurrentThread
+2000 SP4,loose/sr.sys,1,1,0,1,ntoskrnl.exe!RtlHashUnicodeString,

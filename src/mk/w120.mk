@@ -52,6 +52,10 @@ CHECK_SELFTESTS += installer/wkw120list.py installer/mkdetect.py
 # Version buffer handling and the x86 queued-lock protocol (0063, step 1).
 CHECK_TESTS += build/wdxpversion_test build/wdxpqlock_test
 CHECK_SELFTESTS += qa/wdxp_step1_alter.py qa/wdxp_step1_manifest.py
+CHECK_SELFTESTS += qa/wdxp_step2_alter.py qa/wdxp_step2_manifest.py
+CHECK_SELFTESTS += qa/wdxp_step3_manifest.py
+CHECK_SELFTESTS += qa/wdxp_step4_alter.py qa/wdxp_step4_manifest.py
+CHECK_SELFTESTS += qa/wdxp_step5_alter.py qa/wdxp_step5_manifest.py
 
 build/wdxpversion_test: qa/wdxpversion_test.c kernel/wdxpversion.c kernel/wdxpversion.h kernel/wkcc.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@

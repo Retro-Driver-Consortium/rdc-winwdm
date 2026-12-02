@@ -1,0 +1,10 @@
+module,name,95 retail,95 OSR2,NT 3.1,NT 3.50,NT 3.51,NT 4.0,98 FE,98 SE,Me,2000 RTM,2000 SP1,2000 SP3,2000 SP4
+hal.dll,HalGetBusData,hosted-pending,hosted-pending,exact,exact,exact,exact,system,system,system,system,system,system,system
+hal.dll,HalSetBusDataByOffset,hosted-pending,hosted-pending,exact,exact,exact,exact,system,system,system,system,system,system,system
+ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,legacy-partial,legacy-partial,legacy-partial,held,held,held,system,system,system,system
+ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,legacy-partial,legacy-partial,legacy-partial,held,held,held,system,system,system,system
+ntoskrnl.exe,RtlQueryRegistryValues,exact,exact,exact,exact,exact,exact,system,system,system,system,system,system,system
+ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,exact,exact,exact,system,system,system,system,system,system,system
+ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,exact,exact,exact,held,held,held,system,system,system,system
+ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,exact,exact,exact,system,system,system,system,system,system,system
+ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,exact,exact,exact,legacy-partial,legacy-partial,legacy-partial,system,system,system,system

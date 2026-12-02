@@ -1,0 +1,5 @@
+# WWXPBUS.SYS, the offset-zero bus write guest probe.
+hal.dll!HalGetBusData
+hal.dll!HalSetBusData
+hal.dll!HalSetBusDataByOffset
+ntoskrnl.exe!DbgPrint

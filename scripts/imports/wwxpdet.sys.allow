@@ -1,0 +1,2 @@
+# WWXPDET.SYS, the single-import resource-report hold probe.
+ntoskrnl.exe!IoReportResourceForDetection

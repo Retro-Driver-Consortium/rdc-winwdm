@@ -30,3 +30,14 @@ PVOID WkLoaderLookupTables(const WK_EXPORT *const *tables, BOOLEAN optedIn, cons
      * option alone (record 0042, section 3.4). */
     return WkApproximateLookup(optedIn, name);
 }
+
+PVOID WkVxdXpMemoryLookup(ULONG vmmVersion, BOOLEAN halModule, BOOLEAN optedIn, const char *name)
+{
+    static const WK_EXPORT *const tables[] = { WkMemoryApproximateExports, NULL };
+
+    /* The later VMMs also report WK_PLATFORM_95. Only VMM 4.00 has
+     * the Windows 95 hosted contract for this approximation. */
+    if (vmmVersion != 0x0400 || halModule || !optedIn)
+        return NULL;
+    return WkLoaderLookupTables(tables, FALSE, name);
+}

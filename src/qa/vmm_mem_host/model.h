@@ -32,6 +32,7 @@ static int failPool, failPages;
  * the second of a pair. */
 static int passPool;
 static ULONG contigBase = 0x200, lastHighestPage, lastAlign;
+static int gapInContiguous, missingContiguousPage;
 static int disableDepth;
 static ULONG debugCount;
 static char lastDebug[128];
@@ -86,14 +87,16 @@ VOID WkPlatFree(PVOID address)
 #define MODEL_HANDLES 64
 static struct { void *base; ULONG count; int single; } handles[MODEL_HANDLES];
 
-PVOID WkPlatAllocatePages(ULONG count, ULONG highestPage, ULONG alignPages, PULONG handle)
+PVOID WkPlatAllocatePages(ULONG count, ULONG lowestPage, ULONG highestPage, ULONG alignPages, PULONG handle)
 {
-    ULONG i;
+    ULONG i, first = contigBase;
     char *base;
     lastHighestPage = highestPage;
     lastAlign = alignPages;
     if (failPages) { --failPages; return NULL; }
-    if (contigBase + count - 1 > highestPage)
+    if (first < lowestPage) first = lowestPage;
+    first = (first + alignPages - 1) & ~(alignPages - 1);
+    if (first + count - 1 > highestPage)
         return NULL;
     for (i = 1; i < MODEL_HANDLES && handles[i].base; ++i)
         ;
@@ -104,8 +107,9 @@ PVOID WkPlatAllocatePages(ULONG count, ULONG highestPage, ULONG alignPages, PULO
     handles[i].base = base;
     handles[i].count = count;
     for (ULONG n = 0; n < count; ++n)
-        addPage(base + n * 4096, contigBase + n);
-    contigBase += count;
+        if (!n || !missingContiguousPage)
+            addPage(base + n * 4096, first + n + (n != 0 && gapInContiguous));
+    contigBase = first + count;
     *handle = i;
     ++liveContiguous;
     return base;
@@ -356,6 +360,7 @@ ULONG WkPlatPortRead(USHORT port, ULONG width)
 {
     FUNCTION_MODEL *f = addressed();
     ULONG k = port - 0xcfc, value = 0, i;
+    if (port == 0xcf8 && width == 4 && disableDepth) return configAddress;
     if (port < 0xcfc || port > 0xcff || k + width > 4 || !disableDepth) { ++badPortAccess; return 0; }
     if (!f)
         return width == 4 ? 0xffffffffUL : (1UL << (8 * width)) - 1;
@@ -383,8 +388,10 @@ VOID WkPlatPortWrite(USHORT port, ULONG width, ULONG value)
         writes[writeCount].width = width;
         ++writeCount;
     }
-    for (i = 0; i < width; ++i)
-        f->space[(configAddress & 0xfc) + k + i] = (UCHAR)(value >> (8 * i));
+    for (i = 0; i < width; ++i) {
+        ULONG offset = (configAddress & 0xfc) + k + i;
+        if (offset >= 4) f->space[offset] = (UCHAR)(value >> (8 * i));
+    }
 }
 
 #endif

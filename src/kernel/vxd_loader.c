@@ -210,11 +210,14 @@ static const EXPORT kernelExports[] = {
 /* The second stage's services come first: where both stages give a name,
  * a hosted image takes the second stage's (its IRQL, its I/O manager). */
 static const WK_EXPORT *const stage2Exports[] = {
-    WkSchedExports, WkObjectExports, WkIoExports, WkResExports, WkMemoryExports, WkPciExports,
+    WkSchedExports, WkObjectExports, WkIoExports, WkMemoryExports, WkPciExports,
     WkDmaExports, WkRegistryExports, WkInterruptExports, WkPnpExports, WkWdmExports, WkFileExports, WkSyncExports,
     WkSehExports, (const WK_EXPORT *)WkSvcExports, (const WK_EXPORT *)WkRtlExports, (const WK_EXPORT *)WkSdExports,
     (const WK_EXPORT *)WkExtExports, NULL
 };
+
+/* Record 0064 supplies resource reporting in both binding modes. */
+static const WK_EXPORT *const resourceExports[] = { WkResExports, NULL };
 
 /* ntpnp.sys: the module name under which Windows 95's NTKERN.VXD of the USB
  * supplement registers its Plug and Play calls, imported by that supplement's
@@ -252,6 +255,10 @@ PVOID WkLoaderLookup(const char *module, const char *name)
         PVOID a = WkVxdXpLockLookup(vmmVersion, halModule, name, same);
         if (a) return a;
         a = WkVxdXpDpcLookup(vmmVersion, halModule, optedIn, name, same);
+        if (a) return a;
+        a = WkLoaderLookupTables(resourceExports, FALSE, name);
+        if (a) return a;
+        a = WkVxdXpMemoryLookup(vmmVersion, halModule, optedIn, name);
         if (a) return a;
         a = WkLoaderLookupTables(stage2Exports, optedIn, name);
         if (a) return a;

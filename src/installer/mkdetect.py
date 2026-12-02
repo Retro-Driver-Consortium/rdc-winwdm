@@ -206,10 +206,14 @@ def selftest():
                 return "detector %d reads back %r, wanted %r" % (row["detect"], got, (row["module"], row["name"]))
         if [r["detect"] for r in detectors] != list(range(1, len(detectors) + 1)):
             return "the detectors are not numbered 1 to %d" % len(detectors)
-        compat = detectors[-1]
-        if len(detectors) != 126 or (compat["module"], compat["name"]) != ("ntoskrnl.exe", "MmHighestUserAddress"):
+        if len(detectors) != 127:
+            return "the detector count is not 127"
+        data, bus = detectors[-2:]
+        if (data["module"], data["name"]) != ("ntoskrnl.exe", "MmHighestUserAddress"):
             return "the data import detector must follow the original 125 detectors"
-        if len(rows) != 127 or rows[-1]["detect"] != 0:
+        if (bus["module"], bus["name"]) != ("hal.dll", "HalSetBusData"):
+            return "the offset-zero HAL write detector is missing"
+        if len(rows) != 128 or rows[-1]["detect"] != 0:
             return "the level entry is not last with no detector"
         # An image that is not an x86 PE of one section is refused.
         path = os.path.join(t, name_of(detectors[0]["detect"], detectors[0]["name"]))

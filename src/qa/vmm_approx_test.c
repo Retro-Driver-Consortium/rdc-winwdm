@@ -28,6 +28,29 @@ VOID WK_CDECL WkPlatCpuInfo(WK_CPU_INFO *info)
 static VOID NTAPI stage2Name(VOID) { }
 static const WK_EXPORT stage2[] = { { "KeStageTwo", (PVOID)stage2Name }, { NULL, NULL } };
 static const WK_EXPORT *const tables[] = { stage2, NULL };
+const WK_EXPORT WkMemoryApproximateExports[] = {
+    { "MmIsNonPagedSystemAddressValid", (PVOID)stage2Name },
+    { NULL, NULL }
+};
+
+static void testXpMemoryLookup(void)
+{
+    static const ULONG laterVmm[] = { 0x040a, 0x045a };  /* 98 and Me */
+    const char *owned = WkMemoryApproximateExports[0].Name;
+    const char *valid = "MmIsAddressValid";
+    ULONG i;
+
+    CHECK(WkVxdXpMemoryLookup(0x0400, FALSE, TRUE, owned) == (PVOID)stage2Name);
+    CHECK(WkVxdXpMemoryLookup(0x0400, FALSE, FALSE, owned) == NULL);
+    CHECK(WkVxdXpMemoryLookup(0x0400, TRUE, TRUE, owned) == NULL);
+    CHECK(WkVxdXpMemoryLookup(0x030a, FALSE, TRUE, owned) == NULL);
+    for (i = 0; i < sizeof(laterVmm) / sizeof(laterVmm[0]); ++i) {
+        CHECK(WkVxdXpMemoryLookup(laterVmm[i], FALSE, FALSE, owned) == NULL);
+        CHECK(WkVxdXpMemoryLookup(laterVmm[i], FALSE, TRUE, owned) == NULL);
+        CHECK(WkVxdXpMemoryLookup(laterVmm[i], FALSE, FALSE, valid) == NULL);
+        CHECK(WkVxdXpMemoryLookup(laterVmm[i], FALSE, TRUE, valid) == NULL);
+    }
+}
 
 typedef VOID (NTAPI *CONVERT)(PLARGE_INTEGER, PLARGE_INTEGER);
 typedef BOOLEAN (NTAPI *FEATURE)(ULONG);
@@ -37,6 +60,7 @@ int main(void)
     LARGE_INTEGER a, b;
     CONVERT toLocal, toSystem;
     FEATURE feature;
+    testXpMemoryLookup();
     CHECK(WkApproximateLookup(FALSE, "ExSystemTimeToLocalTime") == NULL);
     CHECK(WkApproximateLookup(FALSE, "ExIsProcessorFeaturePresent") == NULL);
     CHECK(WkApproximateLookup(TRUE, "ExSystemTimeToLocalTimeX") == NULL);

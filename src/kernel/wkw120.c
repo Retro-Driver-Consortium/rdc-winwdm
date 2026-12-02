@@ -1522,11 +1522,20 @@ static NTSTATUS NTAPI W120_MmAdvanceMdl(PMDL mdl, ULONG bytes)
     return STATUS_SUCCESS;
 }
 
+/* XP DDK ntddk.h:19843-19864. The running HAL owns the transaction
+ * and its byte count, including a short or refused write. */
+static ULONG NTAPI W120_HalSetBusData(BUS_DATA_TYPE type, ULONG bus, ULONG slot,
+    PVOID buffer, ULONG length)
+{
+    return HalSetBusDataByOffset(type, bus, slot, buffer, 0, length);
+}
+
 /* The forms of this file, by name, for the generated table's Form 1. */
 static const WK_RTL_EXPORT WkW120Forms[] = {
     { "ExFreePoolWithTag", (PVOID)W120_ExFreePoolWithTag },
     { "ExIsProcessorFeaturePresent", (PVOID)W120_ExIsProcessorFeaturePresent },
     { "ExVerifySuite", (PVOID)W120_ExVerifySuite },
+    { "HalSetBusData", (PVOID)W120_HalSetBusData },
     { "InterlockedPopEntrySList", (PVOID)W120_InterlockedPopEntrySList },
     { "InterlockedPushEntrySList", (PVOID)W120_InterlockedPushEntrySList },
     { "IoAcquireRemoveLockEx", (PVOID)WkIoAcquireRemoveLockEx },

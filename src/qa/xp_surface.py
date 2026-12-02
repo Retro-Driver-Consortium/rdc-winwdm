@@ -61,7 +61,7 @@ EXCLUDED = re.compile(
 PARTIAL_VMM = {
     "DbgPrintEx", "HalGetBusData", "HalGetBusDataByOffset", "HalSetBusData", "HalSetBusDataByOffset",
     "HalGetInterruptVector", "HalTranslateBusAddress", "IoRaiseInformationalHardError",
-    "IoReportResourceForDetection", "IoReportResourceUsage", "IoSetHardErrorOrVerifyDevice",
+    "IoSetHardErrorOrVerifyDevice",
     "KeSetTargetProcessorDpc", "MmAllocateContiguousMemorySpecifyCache", "MmFreeContiguousMemorySpecifyCache",
     "PsGetCurrentProcess",
 }
