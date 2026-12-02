@@ -536,6 +536,7 @@ class Build:
         o['WKQRV'] = [d('wkqrv', 'qa/qrvprobe.c')]
         o['WKQRS'] = [d('wkqrs', 'qa/qrvprobe.c', '-DWK_QRV_SAFE')]
         o['WKQCP'] = [d('wkqcp', 'qa/qcprobe.c')]
+        o['WWXPLOCK'] = [d('wwxplock', 'qa/wwxplock.c')]
         o['WKLVLIB'] = [d('wklvlib', 'qa/level_drv.c', '-DWK_LEVEL_LIB')]
         for x in ('A', 'B'):
             o['WKLVL' + x] = [d('wklvl' + x.lower(), 'qa/level_drv.c', '-DWK_LEVEL_NAME="%s"' % x)]
@@ -587,6 +588,13 @@ class Build:
         wklvlib = self.import_lib('wklvlib', 'WKLVLIB.SYS', ['WkLevelAsk@0'])
         wkqrvcm = self.import_lib('wkqrv-cm', 'ntoskrnl.exe', ['CmRegisterCallback@12', 'CmUnRegisterCallback@8'],
                                   undecorate=True)
+        wwxplock = [
+            self.import_lib('wwxplock-hal', 'hal.dll',
+                            ['KeAcquireInStackQueuedSpinLock', 'KeReleaseInStackQueuedSpinLock']),
+            self.import_lib('wwxplock-nt', 'ntoskrnl.exe',
+                            ['KeAcquireInStackQueuedSpinLockAtDpcLevel',
+                             'KeReleaseInStackQueuedSpinLockFromDpcLevel']),
+        ]
         wklibt = self.import_lib('wklibt', 'WKLIBT.SYS', ['WkltValue', 'WkltPoke'])
         wklibx = self.lib_def('wklibx', os.path.join(self.src, 'qa', 'vmm_lib_absent.def'))
         w110 = [self.lib_def('wdm110-' + m, os.path.join(self.src, 'qa', 'wdm110_%s.def' % m)) for m in ('ntoskrnl', 'hal')]
@@ -613,6 +621,7 @@ class Build:
             ('WKQRV', [wkqrvcm], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKQRS', [wkqrvcm], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKQCP', [], lib('ntoskrnl.lib')),
+            ('WWXPLOCK', wwxplock, lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLVLA', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKLVLB', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKHID', [ks_memory], lib('hidparse.lib', 'ntoskrnl.lib', 'hal.lib')),

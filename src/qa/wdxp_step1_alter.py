@@ -1,4 +1,4 @@
-"""Check that the XP version and queued-lock tests detect changed contracts.
+"""Check that the XP step 1 tests detect changed contracts.
 
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
@@ -15,7 +15,8 @@ CC = shlex.split(os.environ.get("CC", "cc"))
 FLAGS = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O2"]
 
 
-def check(directory, case, source, old, new, test, flags, diagnostic):
+def check(directory, case, source, old, new, test, flags, diagnostic=None,
+          helpers=(), assertion="Assertion"):
     original = (SRC / "kernel" / source).read_text(encoding="ascii")
     if old is not None and original.count(old) != 1:
         raise SystemExit("wdxp_step1_alter: ambiguous alteration for " + case)
@@ -24,7 +25,7 @@ def check(directory, case, source, old, new, test, flags, diagnostic):
     image = directory / "probe"
     build = subprocess.run(
         [*CC, *FLAGS, *flags, "-I" + str(SRC / "kernel"), str(SRC / "qa" / test),
-         str(copy), "-o", str(image)], capture_output=True, text=True, timeout=30,
+         str(copy), *(str(SRC / helper) for helper in helpers), "-o", str(image)], capture_output=True, text=True, timeout=30,
     )
     if diagnostic is not None:
         if not build.returncode or diagnostic not in build.stderr:
@@ -34,7 +35,7 @@ def check(directory, case, source, old, new, test, flags, diagnostic):
     run = subprocess.run([str(image)], cwd=directory, capture_output=True, text=True, timeout=35)
     if old is None:
         run.check_returncode()
-    elif run.returncode != -signal.SIGABRT or "Assertion" not in run.stderr:
+    elif run.returncode != -signal.SIGABRT or assertion not in run.stderr:
         raise SystemExit("wdxp_step1_alter: expected assertion failure for " + case)
 
 
@@ -53,7 +54,16 @@ def selftest():
         check(directory, "version control", version[0], None, None, version[1], [], None)
         check(directory, "reported build", version[0], "version->Build = facts->Build;",
               "version->Build = facts->Build + 1;", version[1], [], None)
-    print("wdxp_step1_alter: calling convention, missing release and reported build rejected")
+        drain = "vxd_sched.c", "vmm_sched_test.c"
+        drain_flags = ["-DWK_HOST_TEST", "-I" + str(SRC / "qa" / "vmm_sched_host"),
+                       "-I" + str(SRC / "include")]
+        helpers = ("host/hmathc.c",)
+        check(directory, "drain control", drain[0], None, None, drain[1], drain_flags,
+              helpers=helpers)
+        check(directory, "drain completion", drain[0], "    runDpcs();",
+              "    /* Artificial early return from the drain. */", drain[1], drain_flags,
+              helpers=helpers, assertion="DRAIN COMPLETION")
+    print("wdxp_step1_alter: calling convention, missing release, drain completion and reported build rejected")
 
 
 if __name__ == "__main__":

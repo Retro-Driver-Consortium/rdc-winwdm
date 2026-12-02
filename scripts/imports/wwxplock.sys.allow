@@ -1,0 +1,7 @@
+# WWXPLOCK.SYS, the Windows 95 queued-lock guest probe.
+hal.dll!KeAcquireInStackQueuedSpinLock
+hal.dll!KeGetCurrentIrql
+hal.dll!KeReleaseInStackQueuedSpinLock
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!KeAcquireInStackQueuedSpinLockAtDpcLevel
+ntoskrnl.exe!KeReleaseInStackQueuedSpinLockFromDpcLevel

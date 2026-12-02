@@ -246,9 +246,14 @@ PVOID WkLoaderLookup(const char *module, const char *name)
         return hook ? hook->Lookup(name) : NULL;
     }
     {
-        PVOID a = WkVxdXpLockLookup(WkPlat31VmmVersion(), (BOOLEAN)same(module, "hal.dll"), name, same);
+        ULONG vmmVersion = WkPlat31VmmVersion();
+        BOOLEAN halModule = (BOOLEAN)same(module, "hal.dll");
+        BOOLEAN optedIn = WkPlat31WdmOptedIn();
+        PVOID a = WkVxdXpLockLookup(vmmVersion, halModule, name, same);
         if (a) return a;
-        a = WkLoaderLookupTables(stage2Exports, WkPlat31WdmOptedIn(), name);
+        a = WkVxdXpDpcLookup(vmmVersion, halModule, optedIn, name, same);
+        if (a) return a;
+        a = WkLoaderLookupTables(stage2Exports, optedIn, name);
         if (a) return a;
     }
     for (e = kernelExports; e->Name; ++e) if (same(e->Name, name)) return e->Address;

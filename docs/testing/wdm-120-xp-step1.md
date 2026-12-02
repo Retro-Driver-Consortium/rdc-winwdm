@@ -7,21 +7,20 @@ section 5 step 1. The queued-lock column covers the two `hal.dll` names and
 the two `ntoskrnl.exe` names as a family. The version and flush names
 are `ntoskrnl.exe` imports.
 
-| Profile | In-stack queued locks | `KeFlushQueuedDpcs` | `RtlGetVersion` |
-|---|---|---|---|
-| 95 retail | XP-shaped hosted UP implementation from the first pass, guest proof pending | Held | Held |
-| 95 OSR2 | XP-shaped hosted UP implementation from the first pass, guest proof pending | Held | Held |
-| NT 3.1 | Existing plain-lock partial | Held | Held |
-| NT 3.50 | Existing plain-lock partial | Held | Held |
-| NT 3.51 | Existing plain-lock partial | Held | Held |
-| NT 4.0 | Existing plain-lock partial | Held | Opt-in partial, basic buffer |
-| 98 FE | Held | Held | Held |
-| 98 SE | Held | Held | Held |
-| Me | Held | Held | Held |
-| 2000 RTM | Held | Held | Opt-in partial, basic and eligible extended buffers |
-| 2000 SP1 | Held | Held | Opt-in partial, basic and eligible extended buffers |
-| 2000 SP3 | Held | Held | Opt-in partial, basic and eligible extended buffers |
-| 2000 SP4 | Held | Held | Opt-in partial, basic and eligible extended buffers |
+| Profile | In-stack queued locks | `KeFlushQueuedDpcs` | `RtlGetVersion` | DPC importance and target |
+|---|---|---|---|---|
+| 95 retail, 95 OSR2 | Hosted UP XP-shaped protocol, default, guest proof pending | Opt-in partial, hosted queue | Held | Hosted importance and UP target are partial |
+| NT 3.1, NT 3.50 | Legacy plain-lock partial, default | Held | Held | Legacy importance no-op, target held |
+| NT 3.51 | Legacy plain-lock partial, default | Held | Held | Native importance and target, XP contract reading pending |
+| NT 4.0 | Legacy plain-lock partial, default | Held | Opt-in partial, basic buffer | Native importance and target, XP contract reading pending |
+| 98 FE, 98 SE, Me | Held | Held | Held | Native importance, target held |
+| 2000 RTM, SP1, SP3, SP4 | Held | Held | Opt-in partial, basic and eligible extended buffers | Native importance and target |
+
+The [capability manifest](wdm-120-surface/xp-step1-capabilities.csv) lists
+the six module/name pairs on every measured profile. No new row is
+qualified as exact. The hosted UP lock family predates this checkpoint.
+The pre-existing NT lock fallbacks stay in the default resolver through
+this step, as covered by the step 3 migration in record 0063.
 
 The four NT baseline images in the [XP audit](xp-surface-audit.md) were
 read with `objdump -p`. Only NT 4.0 exports `PsGetVersion`. Disassembly
@@ -56,33 +55,87 @@ needed. The VMM version already used by the loader cannot distinguish
 the Windows 95 retail and OSR2 build facts.
 
 Hosted NT imports do not establish exclusive ownership of an individual
-spin lock. The NT host can pass locks to native plain-lock users. A
-queued binding requires an ownership boundary covering every user of
-that lock. A DPC flush requires completion of pending and already
-running callbacks. The NT host currently routes DPCs to the native
-scheduler and 95 needs a verified barrier across the hosted dispatch
-and gateway contexts. No new flush binding is published.
+spin lock. Native NT code can still acquire the same lock using its plain
+protocol, so all four fallbacks keep that protocol together. The native
+DPC scheduler owns insertion, timer delivery, cancellation and callback
+execution on NT. The host lacks a verified barrier and does not have
+completion tracking for a separately owned DPC queue. A host-inserted
+sentinel alone cannot establish completion across processors or native
+priorities.
+
+On Windows 95, a PASSIVE_LEVEL opt-in caller drains the hosted DPCs queued
+at entry. The dispatcher marks that boundary with interrupts masked and
+runs callbacks ahead of the marker at DISPATCH_LEVEL with interrupts enabled.
+Cancellation can remove a pending DPC. Later insertions, including
+high-priority ones, stay after the marker. A running DPC already owns
+DISPATCH_LEVEL on this UP scheduler, so a valid PASSIVE_LEVEL call
+cannot start until it returns. The caller's IRQL is restored at the
+boundary. The drain cannot cover VMM deferred callbacks, future timer
+expirations, or other work outside the hosted DPC queue. The same lookup
+gate applies to PE imports and the loader's kernel routine lookup.
 
 ## Checks and outstanding evidence
 
-- The Windows 2000 host models exercise native precedence, missing
-  providers, opt-in and strict lookup, counted CSD, build propagation,
-  workstation and server facts, and extended-buffer refusal. The
-  unchanged 95 host model exercises the four queued entry points and
-  queue handoff.
-- The alteration tests check the x86 calling convention, a missing
-  release lookup, and an altered reported build. The drain completion
-  alteration needs a barrier implementation.
-- No static system import was added in this checkpoint. The before
-  and after cohort comparison in section 8.2, the remaining capability
-  and import gates, and linked-image checks remain open.
-- Build `host` and `w120` for the version providers and their stubs.
-  Build `vmm` for the 95 queued entry points, `wkw120vxd` for the
-  98-family supplement integration, and `tests` for the guest probes
-  once the step 1 probe is available. Read 95 retail and OSR2, NT 3.1,
-  3.50, 3.51 and 4.0, 98 FE and SE, Me, and adopted images on 2000
-  RTM, SP1, SP3 and SP4. Use UP and supported multiprocessor HALs
-  where applicable. Check strict and opted-in binding, both version
-  shapes against native system facts, and the applicable lock and
-  scheduler contracts. No MSVC build or emulator reading was made
-  for this checkpoint.
+- WSL `make check` exited 0. The scheduler reported 243 passing
+  checks. The XP version and queued-lock tests passed, all four
+  changes were rejected by the alteration tests, and the manifest
+  checked six pairs across 13 profiles. The repository text and list
+  checks passed.
+- The host scheduler model exercises dispatch and gateway callers,
+  completion, cancellation, insertion during the drain, an empty
+  queue, invalid IRQL, and restoration to PASSIVE_LEVEL. It checks
+  opt-in refusal and excludes the HAL and Windows 3.x from the binding.
+  The queued-lock model executes the four x86 entry points, IRQL
+  operations and contended handoff. The Windows 2000 host models cover
+  native precedence, missing providers, strict and opt-in lookup,
+  counted CSD, reported build, and extended-buffer refusal.
+- The alteration script requires the calling-convention change to
+  fail compilation. It requires the missing release, premature drain
+  completion and changed build to fail their runtime assertions.
+- No backend static system import was added. The existing `w1*.allow`,
+  `winwdm.386.allow` and `wdmhost.sys.allow` rows still describe system
+  dependencies. The new probe has its own six-entry list. The existing
+  WDMHOST.SYS and six VMM images were checked against their lists.
+  Fresh linked-image checks are owed.
+- The [before](wdm-120-surface/xp-step1-before.csv) and
+  [after](wdm-120-surface/xp-step1-after.csv) import comparisons apply
+  section 8.2 to the 15 XP SP3 image imports of the six step 1 pairs.
+  They use the audited importer identities from `xp-surface.csv` and
+  report both default and option-enabled binding on each profile.
+  There are no lost default bindings in these pairs. Full image
+  loadability depends on its other imports.
+  The full linked-image cohort and the other section 8.2 gates still
+  need their first post-change reading.
+
+## Guest follow-up
+
+Build `vmm` for WINWDM.386 and the `kitload` variant, and `nt class
+tests` for WWXPLOCK.SYS. Build `w32` if the rig needs LOADTEST.EXE.
+Before loading, check the actual probe imports with
+`python scripts/check-imports.py <path-to-WWXPLOCK.SYS>`. The probe
+calls these named PE imports as x86 fastcall routines.
+
+| Import module | Name |
+|---|---|
+| hal.dll | KeAcquireInStackQueuedSpinLock |
+| hal.dll | KeReleaseInStackQueuedSpinLock |
+| ntoskrnl.exe | KeAcquireInStackQueuedSpinLockAtDpcLevel |
+| ntoskrnl.exe | KeReleaseInStackQueuedSpinLockFromDpcLevel |
+
+On 95 retail and OSR2, use the kitload WINWDM.386 and
+`LOADTEST WWXPLOCK.SYS`. Require zero missing imports, a successful
+DriverEntry, and the `WWXPLOCK` PASS line on the debug console.
+The probe checks the XP queue tail and old IRQL, nests an AtDpcLevel
+acquire and release, and checks the return to PASSIVE_LEVEL. Read
+the hosted drain separately with a PASSIVE_LEVEL caller and
+`ntoskrnl.exe!KeFlushQueuedDpcs`, once with the option off to check
+refusal and again with it on to check completion and late insertion.
+
+Build `host` to read NT 3.1, 3.50, 3.51 and 4.0. Use UP and supported
+multiprocessor HALs where applicable. Check the native setters on
+3.51 and 4.0, the older fallback limits, and the NT 4.0 opt-in version
+against native system facts. Build `wkw120vxd` and `w120` for 98 FE,
+98 SE, Me, and adopted images on 2000 RTM, SP1, SP3 and SP4. Check
+held-name refusal, native lookup precedence, and both version shapes
+under strict and opted-in binding where applicable.
+No MSVC build or emulator reading was made for this checkpoint.
