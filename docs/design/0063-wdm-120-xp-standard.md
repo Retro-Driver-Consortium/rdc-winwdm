@@ -779,6 +779,12 @@ The existing option remains required for an approximate 1.20 answer.
    on a profile with losses or missing coverage. Report its drivers,
    rows and required exact forms to the maintainers.
 
+   **Maintainers' choice:** land this gate for each Windows version only
+   once the later steps make the functions it needs exact and no driver
+   stops loading by default on that version, starting with Windows 2000.
+   Leftover losses return to the maintainers as named rows (driver, row
+   and the exact form it needs).
+
    Route safe partial bindings through `WkApproximateExports`
    (`src/kernel/vxd_approx.c`) on 95 and `WhApproximateExports`
    (`src/host/hwdm.c`) on NT, with the relevant module and profile.
