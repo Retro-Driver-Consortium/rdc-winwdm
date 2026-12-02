@@ -19,7 +19,10 @@ WK_STATIC_ASSERT(sizeof(IO_STACK_LOCATION) == 0x24);
 WK_STATIC_ASSERT(FIELD_OFFSET(IRP, Size) == 0x02);
 WK_STATIC_ASSERT(FIELD_OFFSET(IRP, StackCount) == 0x22);
 WK_STATIC_ASSERT(FIELD_OFFSET(IRP, AllocationFlags) == 0x27);
+/* MSVC 6.0 does not take a nested member path as a constant expression. */
+#ifndef _MSC_VER
 WK_STATIC_ASSERT(FIELD_OFFSET(IRP, Tail.Overlay.CurrentStackLocation) == 0x60);
+#endif
 #endif
 
 #define WH_INVOKE_COMPLETION (SL_INVOKE_ON_SUCCESS | SL_INVOKE_ON_ERROR | SL_INVOKE_ON_CANCEL)
