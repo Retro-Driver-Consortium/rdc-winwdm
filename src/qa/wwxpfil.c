@@ -27,17 +27,20 @@ static VOID NTAPI check(PVOID context)
     InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
     status = _imp__ZwOpenFile(&file, GENERIC_READ | SYNCHRONIZE, &attributes, &io,
                               FILE_SHARE_READ, FILE_SYNCHRONOUS_IO_NONALERT);
-    if (!NT_SUCCESS(status)) ++failures;
+    if (!NT_SUCCESS(status)) { ++failures; DbgPrint("WWXPFIL: open %08lx\r\n", status); }
     else {
-        if (io.Status != STATUS_SUCCESS || io.Information != FILE_OPENED) ++failures;
+        if (io.Status != STATUS_SUCCESS || io.Information != FILE_OPENED) { ++failures; DbgPrint("WWXPFIL: open io %08lx info %lu\r\n", io.Status, (ULONG)io.Information); }
         offset.QuadPart = 0;
         status = ZwReadFile(file, NULL, NULL, NULL, &io, bytes, sizeof(bytes), &offset, NULL);
-        if (!NT_SUCCESS(status) || io.Information != 2 || bytes[0] != 'O' || bytes[1] != 'K') ++failures;
+        if (!NT_SUCCESS(status) || io.Information != 2 || bytes[0] != 'O' || bytes[1] != 'K') {
+            ++failures;
+            DbgPrint("WWXPFIL: read %08lx info %lu bytes %02x %02x\r\n", status, (ULONG)io.Information, bytes[0], bytes[1]);
+        }
         if (!NT_SUCCESS(ZwClose(file))) ++failures;
     }
     RtlInitUnicodeString(&name, L"\\DosDevices\\C:\\XP11MISS.TXT");
     status = _imp__ZwOpenFile(&file, GENERIC_READ, &attributes, &io, FILE_SHARE_READ, 0);
-    if (status != STATUS_OBJECT_NAME_NOT_FOUND) ++failures;
+    if (status != STATUS_OBJECT_NAME_NOT_FOUND) { ++failures; DbgPrint("WWXPFIL: missing-file open %08lx\r\n", status); }
     if (NT_SUCCESS(status)) ZwClose(file);
     KeSetEvent(&done, 0, FALSE);
     PsTerminateSystemThread(STATUS_SUCCESS);
