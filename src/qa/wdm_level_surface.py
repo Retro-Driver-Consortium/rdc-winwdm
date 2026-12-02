@@ -205,7 +205,7 @@ def shared_files(backend, src=SRC, shared=None):
 
 # The approximations the VMM opt-in binds (record 0042, section 3.5): read
 # only for the opted-in level, never for the default one, as the host's.
-VMM_APPROXIMATE = ("WkApproximateExports",)
+VMM_APPROXIMATE = ("WkApproximateExports", "WkMemoryApproximateExports")
 
 
 def vmm_names(src=SRC, shared=None, opted=False):

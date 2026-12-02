@@ -221,6 +221,58 @@ static void testContiguous(void)
     CHECK(liveContiguous == 0);
 }
 
+static void testContiguousOwnership(void)
+{
+    CONTIG allocate = (CONTIG)find("MmAllocateContiguousMemory");
+    CONTIG_CACHE allocateCache = (CONTIG_CACHE)find("MmAllocateContiguousMemorySpecifyCache");
+    CONTIG_FREE release = (CONTIG_FREE)find("MmFreeContiguousMemory");
+    CONTIG_FREE_CACHE releaseCache = (CONTIG_FREE_CACHE)find("MmFreeContiguousMemorySpecifyCache");
+    MAP_IO mapIo = (MAP_IO)find("MmMapIoSpace");
+    VALID valid = (VALID)find("MmIsAddressValid");
+    VALID nonPaged = (VALID)WkMemoryApproximateExports[0].Address;
+    PUCHAR owned, pool;
+    PVOID foreign;
+    ULONG savedBase = contigBase;
+
+    CHECK(!strcmp(WkMemoryApproximateExports[0].Name, "MmIsNonPagedSystemAddressValid"));
+    gapInContiguous = 1;
+    CHECK(allocate(8192, pa(0xffffff)) == NULL && liveContiguous == 0);
+    gapInContiguous = 0;
+    missingContiguousPage = 1;
+    CHECK(allocate(8192, pa(0xffffff)) == NULL && liveContiguous == 0);
+    missingContiguousPage = 0;
+    CHECK(allocate((SIZE_T)-1, pa(-1)) == NULL && liveContiguous == 0);
+    contigBase = 0xfffff;
+    CHECK(allocate(8192, pa(0x100000000LL)) == NULL && liveContiguous == 0);
+
+    contigBase = 0;
+    owned = allocate(4097, pa(0x1fff));
+    CHECK(owned && WvMmGetPhysicalAddress(owned).QuadPart == 0 && valid(owned));
+    if (!owned) return;
+    CHECK(WvMmGetPhysicalAddress(owned + 4096).QuadPart == 4096);
+    CHECK(nonPaged(owned) && nonPaged(owned + 4096));
+    CHECK(!nonPaged(owned + 4097) && !nonPaged(NULL));
+    pool = WkPoolAllocate(4096);
+    CHECK(pool && valid(pool) && !nonPaged(pool));
+    foreign = mapIo(pa(0x2000000), 4096, MmCached);
+    CHECK(foreign && !nonPaged(foreign));
+    release(foreign);
+    CHECK(liveContiguous == 1 && valid(owned) && nonPaged(owned));
+    release(owned + 1);
+    CHECK(liveContiguous == 1 && nonPaged(owned));
+    WkPoolFree(pool);
+    release(owned);
+    CHECK(liveContiguous == 0 && !nonPaged(owned));
+
+    owned = allocateCache(4096, pa(0), pa(0xffffff), pa(0), MmCached);
+    CHECK(owned && nonPaged(owned));
+    releaseCache(owned, 4096, MmNonCached);
+    CHECK(liveContiguous == 1 && nonPaged(owned)); /* cache attributes */
+    releaseCache(owned, 4096, MmCached);
+    CHECK(liveContiguous == 0 && !nonPaged(owned));
+    contigBase = savedBase;
+}
+
 static void testAddresses(void)
 {
     MAP_IO mapIo = (MAP_IO)find("MmMapIoSpace");
@@ -726,6 +778,7 @@ static void testRegistersAndRuntime(void)
 int main(void)
 {
     testPool();
+    testContiguousOwnership();
     testContiguous();
     testZones();
     testAddresses();
@@ -743,7 +796,7 @@ int main(void)
     printf("PASS: stage-2 memory: pool, contiguous limits (4 GB, 16 MB, lower and boundary), "
            "physical addresses, MMIO rounding and refusals, full, partial, chained, mapped and "
            "unmapped MDLs, page locks (dirty for device writes, failures marked and refused), registers and run-time routines, "
-           "zones initialized and extended; "
+           "owned contiguous ranges, foreign free and cache checks, zones initialized and extended; "
            "MDLs advanced, reserved mappings, pages for an MDL; nothing leaked.\n");
     return 0;
 }

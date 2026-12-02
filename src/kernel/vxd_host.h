@@ -559,6 +559,7 @@ extern const WK_EXPORT WkIoExports[];
 extern const WK_EXPORT WkResExports[];
 VOID WkResRelease(PDRIVER_OBJECT driver);
 extern const WK_EXPORT WkMemoryExports[];
+extern const WK_EXPORT WkMemoryApproximateExports[];
 extern const WK_EXPORT WkPciExports[];
 extern const WK_EXPORT WkDmaExports[];
 extern const WK_EXPORT WkRegistryExports[];

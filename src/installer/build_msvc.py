@@ -541,6 +541,11 @@ class Build:
         o['WWXPRES'] = [d('wwxpres', 'qa/wwxpres.c')]
         o['WWXPDET'] = [d('wwxpdet', 'qa/wwxpdet.c')]
         o['WWXPCACH'] = [d('wwxpcach', 'qa/wwxpcach.c')]
+        o['WWXPMEM'] = [d('wwxpmem', 'qa/wwxpmem.c')]
+        o['WWXPVAL'] = [d('wwxpval', 'qa/wwxpmem.c', '-DWK_PROBE_VALID')]
+        o['WWXPOWN'] = [d('wwxpown', 'qa/wwxpmem.c', '-DWK_PROBE_OWNED')]
+        o['WWXPNC'] = [d('wwxpnc', 'qa/wwxpnc.c')]
+        o['WWXPSECT'] = [d('wwxpsect', 'qa/wwxpsect.c')]
         o['WWXPLOCK'] = [d('wwxplock', 'qa/wwxplock.c')]
         o['WKLVLIB'] = [d('wklvlib', 'qa/level_drv.c', '-DWK_LEVEL_LIB')]
         for x in ('A', 'B'):
@@ -631,6 +636,11 @@ class Build:
             ('WWXPRES', [], lib('ntoskrnl.lib')),
             ('WWXPDET', [], lib('ntoskrnl.lib')),
             ('WWXPCACH', [], lib('ntoskrnl.lib')),
+            ('WWXPMEM', [], lib('ntoskrnl.lib')),
+            ('WWXPVAL', [], lib('ntoskrnl.lib')),
+            ('WWXPOWN', [], lib('ntoskrnl.lib')),
+            ('WWXPNC', [], lib('ntoskrnl.lib')),
+            ('WWXPSECT', [], lib('ntoskrnl.lib')),
             ('WWXPLOCK', wwxplock, lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLVLA', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
             ('WKLVLB', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),

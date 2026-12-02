@@ -198,6 +198,7 @@ static NTSTATUS NTAPI wkExInterlockedExtendZone(WK_ZONE *zone, PVOID segment, UL
 typedef struct {
     PVOID Address;
     ULONG Handle;
+    SIZE_T Bytes;
     SIZE_T SpecifyBytes;
 } CONTIGUOUS;
 
@@ -214,7 +215,7 @@ static ULONG lastFrame(ULONG highest)
 static PVOID contiguousAllocate(SIZE_T bytes, ULONG lowest, ULONG highest, ULONG boundary,
     BOOLEAN specify, PULONG physical)
 {
-    ULONG pages, handle = 0, frame = 0, slot, token, firstPage, lastPage, align = 1;
+    ULONG pages, handle = 0, frame = 0, slot, token, firstPage, lastPage, align = 1, i, next;
     PVOID address;
     if (!bytes || bytes > WK_MDL_MAX_PAGES * WK_PAGE || highest < WK_PAGE_MASK)
         return NULL;
@@ -239,7 +240,17 @@ static PVOID contiguousAllocate(SIZE_T bytes, ULONG lowest, ULONG highest, ULONG
             break;
         /* Check the VMM's answer before giving it to a DMA client. */
         if (!WkPlatPageFrame(address, &frame) || frame < firstPage ||
-            frame > lastPage || pages - 1 > lastPage - frame) {
+            frame > lastPage || pages - 1 > lastPage - frame ||
+            (ULONG_PTR)address > (ULONG_PTR)-1 - (pages * WK_PAGE - 1) ||
+            ((ULONG_PTR)address & WK_PAGE_MASK) || (frame & (align - 1))) {
+            WkPlatFreePages(handle);
+            address = NULL;
+            break;
+        }
+        for (i = 1; i < pages; ++i)
+            if (!WkPlatPageFrame((PUCHAR)address + i * WK_PAGE, &next) || next != frame + i)
+                break;
+        if (i != pages) {
             WkPlatFreePages(handle);
             address = NULL;
             break;
@@ -257,6 +268,7 @@ static PVOID contiguousAllocate(SIZE_T bytes, ULONG lowest, ULONG highest, ULONG
     }
     token = WkPlatDisable();
     contiguous[slot].Handle = address ? handle : 0;
+    contiguous[slot].Bytes = address ? bytes : 0;
     contiguous[slot].SpecifyBytes = address && specify ? bytes : 0;
     contiguous[slot].Address = address;
     WkPlatRestore(token);
@@ -283,6 +295,7 @@ static VOID contiguousFree(PVOID address, SIZE_T specifyBytes)
         if (contiguous[slot].Address == address &&
             (!specifyBytes || contiguous[slot].SpecifyBytes == specifyBytes)) {
             handle = contiguous[slot].Handle;
+            contiguous[slot].Bytes = 0;
             contiguous[slot].Address = NULL;
             found = TRUE;
             break;
@@ -355,6 +368,24 @@ static BOOLEAN NTAPI wkMmIsAddressValid(PVOID address)
 {
     ULONG frame;
     return WkPlatPageFrame((PVOID)((ULONG_PTR)address & ~(ULONG_PTR)WK_PAGE_MASK), &frame);
+}
+
+/* The present bit alone says nothing about future residency. Only publish
+ * a positive answer for a live PG_SYS/PAGEFIXED allocation in this table. */
+static BOOLEAN NTAPI wkMmIsNonPagedSystemAddressValid(PVOID address)
+{
+    ULONG slot, token = WkPlatDisable();
+    ULONG_PTR query = (ULONG_PTR)address;
+    BOOLEAN valid = FALSE;
+    for (slot = 0; slot < WK_CONTIGUOUS_SLOTS; ++slot) {
+        ULONG_PTR base = (ULONG_PTR)contiguous[slot].Address;
+        if (query >= base && query - base < contiguous[slot].Bytes) {
+            valid = TRUE;
+            break;
+        }
+    }
+    WkPlatRestore(token);
+    return valid;
 }
 
 static PVOID NTAPI wkMmMapIoSpace(PHYSICAL_ADDRESS physical, SIZE_T bytes, MEMORY_CACHING_TYPE cache)
@@ -1074,5 +1105,10 @@ const WK_EXPORT WkMemoryExports[] = {
     { "memmove", (PVOID)memmove },
     { "memcmp", (PVOID)memcmp },
     { "memset", (PVOID)memset },
+    { NULL, NULL }
+};
+
+const WK_EXPORT WkMemoryApproximateExports[] = {
+    { "MmIsNonPagedSystemAddressValid", (PVOID)wkMmIsNonPagedSystemAddressValid },
     { NULL, NULL }
 };

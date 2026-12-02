@@ -32,6 +32,7 @@ static int failPool, failPages;
  * the second of a pair. */
 static int passPool;
 static ULONG contigBase = 0x200, lastHighestPage, lastAlign;
+static int gapInContiguous, missingContiguousPage;
 static int disableDepth;
 static ULONG debugCount;
 static char lastDebug[128];
@@ -106,7 +107,8 @@ PVOID WkPlatAllocatePages(ULONG count, ULONG lowestPage, ULONG highestPage, ULON
     handles[i].base = base;
     handles[i].count = count;
     for (ULONG n = 0; n < count; ++n)
-        addPage(base + n * 4096, first + n);
+        if (!n || !missingContiguousPage)
+            addPage(base + n * 4096, first + n + (n != 0 && gapInContiguous));
     contigBase = first + count;
     *handle = i;
     ++liveContiguous;

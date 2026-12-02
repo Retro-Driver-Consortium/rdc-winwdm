@@ -141,6 +141,21 @@ PVOID WkW120AvsAddress(const char *name)
 /* The system's lookup as 2000 has it: a name it lacks that sorts before
  * hal.dll's first name, ExAcquireFastMutex, faults in its search. */
 static int systemLookups, systemFaults, missingSlotArbiter;
+static const WCHAR *const xpMemoryNames[] = {
+    L"MmAllocateContiguousMemory", L"MmAllocateNonCachedMemory",
+    L"MmFreeContiguousMemory", L"MmFreeNonCachedMemory",
+    L"MmGetPhysicalAddress", L"MmIsAddressValid",
+    L"MmIsNonPagedSystemAddressValid", L"MmLockPagableSectionByHandle",
+    L"MmMapUserAddressesToPage", L"MmMapVideoDisplay",
+    L"MmMapViewInSessionSpace", L"MmMapViewInSystemSpace",
+    L"MmSecureVirtualMemory", L"MmUnmapVideoDisplay",
+    L"MmUnmapViewInSessionSpace", L"MmUnmapViewInSystemSpace",
+    L"MmUnsecureVirtualMemory"
+};
+#define XP_MEMORY_NAMES (sizeof(xpMemoryNames) / sizeof(xpMemoryNames[0]))
+static UCHAR xpMemoryAddresses[XP_MEMORY_NAMES];
+static int missingMemoryMapping;
+
 PVOID MmGetSystemRoutineAddress(PUNICODE_STRING u)
 {
     static const WCHAR ioCreateDevice[] = L"IoCreateDevice";
@@ -164,6 +179,12 @@ PVOID MmGetSystemRoutineAddress(PUNICODE_STRING u)
         return (PVOID)0x1600;
     if (n == sizeof(slotArbiter) / sizeof(WCHAR) - 1 && !wcsncmp(u->Buffer, slotArbiter, n))
         return missingSlotArbiter ? NULL : (PVOID)0x1700;
+    for (i = 0; i < XP_MEMORY_NAMES; ++i) {
+        const WCHAR *name = xpMemoryNames[i];
+        if (n == wcslen(name) && !wcsncmp(u->Buffer, name, n))
+            return missingMemoryMapping && !wcscmp(name, L"MmMapViewInSessionSpace") ?
+                NULL : &xpMemoryAddresses[i];
+    }
 #ifdef WK_AVS_QEMU_WPP
     if (n == 24 && !wcsncmp(u->Buffer, L"IoWMIRegistrationControl", n))
         return (PVOID)fakeWmiRegister;
@@ -508,6 +529,23 @@ static void resolverCases(void)
     WKPB_RESOLVER r[5];
     unsigned n;
     unsigned opted;
+
+    puts("native_xp_memory_addresses_and_held_mapping_in_both_modes");
+    for (opted = 0; opted <= 1; ++opted) {
+        size_t i;
+        Wk120Resolvers(r, opted);
+        for (i = 0; i < XP_MEMORY_NAMES; ++i) {
+            char name[80];
+            size_t length = wcstombs(name, xpMemoryNames[i], sizeof(name));
+            CHECK(length < sizeof(name));
+            if (length >= sizeof(name)) continue;
+            CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe", name, 0) == &xpMemoryAddresses[i]);
+            CHECK(r[1].Callback(r[1].Context, "hal.dll", name, 0) == &xpMemoryAddresses[i]);
+        }
+        missingMemoryMapping = 1;
+        CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe", "MmMapViewInSessionSpace", 0) == NULL);
+        missingMemoryMapping = 0;
+    }
 
     puts("specify_cache_native_pair_with_option_off_and_on");
     for (opted = 0; opted <= 1; ++opted) {

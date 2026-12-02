@@ -1,0 +1,7 @@
+# WWXPOWN.SYS, the contiguous-placement probe with both validity queries.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!MmAllocateContiguousMemory
+ntoskrnl.exe!MmFreeContiguousMemory
+ntoskrnl.exe!MmGetPhysicalAddress
+ntoskrnl.exe!MmIsAddressValid
+ntoskrnl.exe!MmIsNonPagedSystemAddressValid
