@@ -64,7 +64,9 @@ acknowledging it before the worker loads the image. At that depth an enum
 callback can publish existing children without pulling BusRelations.
 This leaves both registrations able to return, then the worker queries
 BusRelations and uses the ordinary appy request when children are owed.
-Queue START during child publication and during Windows 95 child registration when the function driver image still needs loading.
+On Windows 95 RTM through OSR2.x (VMM versions 4.00 through 4.09),
+queue START during child publication or during child registration when
+the function driver image still needs loading.
 The count covers registrations only. Reentry from other CONFIGMG calls
 and other synchronous notifications has no proof from this trace.
 At depth one the root hub completes synchronous START during its own

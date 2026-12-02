@@ -2346,17 +2346,22 @@ static void publicationDirectCallback(void)
     CHECK(childOf(publishingParent) && reenumerations == enums && !appyCount);
 }
 
+static WK_CONFIGRET startWithWaitContext(WK_DEVNODE child)
+{
+    CHECK(!inAppy && WkPnpTestStartWaitContextAvailable());
+    return config_(child, WK_CONFIG_START, 0);
+}
+
 /* Retail can dispatch the child loader and START while CONFIGMG is still
  * publishing the child, or independently in its driver registration. */
 static void startWhilePublishing(WK_DEVNODE child)
 {
-    CHECK(!WkSchedInPass() && !inAppy);
-    registerDriverProbe = startNestedChild;
+    registerDriverProbe = startWithWaitContext;
     CHECK(WkPnpNewDevnode(child, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
     registerDriverProbe = NULL;
 }
 
-static void publicationNestedStart(void)
+static void publicationNestedStart(int startsInline)
 {
     int before;
     queuePublication();
@@ -2365,7 +2370,9 @@ static void publicationNestedStart(void)
     CHECK(dn(publishingParent)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0,
         publishingParent, 0) == WK_CR_SUCCESS);
     publishChildProbe = NULL;
-    CHECK(childOf(publishingParent) && fdoCount == before);
+    CHECK(childOf(publishingParent) && fdoCount == before + startsInline);
+    if (startsInline && fdoCount == before + 1)
+        CHECK(ext(fdos[before])->Counts[IRP_MN_START_DEVICE] == 1);
     drain();
     CHECK(fdoCount == before + 1);
     if (fdoCount == before + 1) {
@@ -2374,9 +2381,21 @@ static void publicationNestedStart(void)
     }
 }
 
+static void publicationNestedStart95(void)
+{
+    publicationNestedStart(0);
+}
+
+static void publicationNestedStart98Me(void)
+{
+    vmmVersion = cmVersion = 0x040A;
+    publicationNestedStart(1);
+}
+
 static void publicationFreshDriverStart(void)
 {
     int before, opens;
+    const char *savedDriverFile = driverFile;
     WK_DEVNODE child;
     queuePublication();
     CHECK(dn(publishingParent)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0,
@@ -2387,9 +2406,10 @@ static void publicationFreshDriverStart(void)
     before = fdoCount;
     opens = filesOpened;
     driverFile = "plain.sys";
-    registerDriverProbe = startNestedChild;
+    registerDriverProbe = startWithWaitContext;
     CHECK(WkPnpNewDevnode(child, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
     registerDriverProbe = NULL;
+    driverFile = savedDriverFile;
     CHECK(fdoCount == before && filesOpened == opens);
     drain();
     CHECK(fdoCount == before + 1 && filesOpened == opens + 1);
@@ -4134,7 +4154,8 @@ int main(void)
     inChild(publicationStartTimeout, "with a start completing after the callback times out");
     inChild(publicationAfterReregistration, "with publication pending across re-registration");
     inChild(publicationDirectCallback, "with direct enumeration before queued publication is submitted");
-    inChild(publicationNestedStart, "with START inside native child publication");
+    inChild(publicationNestedStart95, "with queued START inside native child publication on Windows 95");
+    inChild(publicationNestedStart98Me, "with synchronous START inside native child publication on Windows 98 SE and Me");
     inChild(publicationFreshDriverStart, "with START inside registration of a fresh child driver");
     inChild(publicationLocalTree, "with deferred publication in the local tree");
     inChild(publicationParentStopped, "with a parent stopped while publication is queued");

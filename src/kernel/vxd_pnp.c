@@ -79,7 +79,7 @@ typedef struct _WK_NODE {
     BOOLEAN AudioRemoving;
     volatile BOOLEAN RemoveOwed;       /* its devnode removed, its own removal not yet served */
     BOOLEAN NativeRemoveOwed;          /* WDM stack gone, CONFIGMG still owns the handle */
-    ULONG PublishingChildren;         /* native enumeration still publishing this bus */
+    volatile ULONG PublishingChildren; /* native enumeration still publishing this bus */
     BOOLEAN NativeEnumPublicationOnly; /* no native removal to refresh */
     UCHAR NativeEnumAttempts;
     ULONG NativeRetryAt;
@@ -2723,16 +2723,28 @@ static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
 /* CONFIGMG's side                                                     */
 /* ------------------------------------------------------------------ */
 
+static BOOLEAN startWaitContextAvailable(VOID)
+{
+    return WkTree->CallAtAppyTime && filesReady && !WkSchedInPass() &&
+        nativePnp.State != NATIVE_RUNNING &&
+        driverRegistrationDepth < DEFERRED_START_REGISTRATION_DEPTH;
+}
+
+#ifdef WK_HOST_TEST
+BOOLEAN WkPnpTestStartWaitContextAvailable(VOID)
+{
+    return startWaitContextAvailable();
+}
+#endif
+
 static BOOLEAN canWaitForStart(const WK_NODE *node)
 {
-    if (!WkTree->CallAtAppyTime || !filesReady || WkSchedInPass() ||
-        nativePnp.State == NATIVE_RUNNING ||
-        driverRegistrationDepth >= DEFERRED_START_REGISTRATION_DEPTH) return FALSE;
-    if (!node->Parent) return TRUE;
+    if (!startWaitContextAvailable()) return FALSE;
+    if (!node->Parent || !isWindows95()) return TRUE;
     if (node->Parent->PublishingChildren) return FALSE;
     /* Windows 95 can call START before Register_Device_Driver returns.
      * A fresh child image may need the native file worker in that context. */
-    return !driverRegistrationDepth || node->Added || !isWindows95() || findImage(node->Driver) != NULL;
+    return !driverRegistrationDepth || node->Added || findImage(node->Driver) != NULL;
 }
 
 #ifdef WK_CM_TRACE
