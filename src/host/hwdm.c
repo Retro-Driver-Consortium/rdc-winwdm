@@ -656,6 +656,7 @@ static PVOID NTAPI mmAllocateContiguousMemorySpecifyCache(SIZE_T bytes, PHYSICAL
         highest.QuadPart < 0 || boundary.QuadPart < 0) return NULL;
     /* A retagged block must own whole pages: the system hands a sub-page
      * request a pool block that shares its page with other data. */
+    if (policy == WH_CACHE_RETAG && bytes > 0x7fffffffUL) return NULL;
     if (policy == WH_CACHE_RETAG) bytes = (bytes + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1);
     if (policy == WH_CACHE_RETAG) {
         PCCHAR count = WhSystemRoutine("KeNumberProcessors");
@@ -710,6 +711,8 @@ static VOID NTAPI mmFreeContiguousMemorySpecifyCache(PVOID base, SIZE_T bytes, M
     }
     KeReleaseSpinLock(&contiguousLock, old);
     if (freeBlock) MmFreeContiguousMemory(base);
+    /* A block whose pages could not be put back as cached is kept, not freed: the system would hand
+     * uncached pages to the next cached allocation. */
     else if (restoreFailed) WhLog("host: contiguous free of %p refused: cannot restore cached PTEs\n", base);
     else WhLog("host: contiguous free of %p refused: unknown base or mismatched size/cache\n", base);
 }
