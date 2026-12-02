@@ -79,6 +79,7 @@ typedef struct _WK_NODE {
     BOOLEAN AudioRemoving;
     volatile BOOLEAN RemoveOwed;       /* its devnode removed, its own removal not yet served */
     BOOLEAN NativeRemoveOwed;          /* WDM stack gone, CONFIGMG still owns the handle */
+    ULONG PublishingChildren;         /* native enumeration still publishing this bus */
     BOOLEAN NativeEnumPublicationOnly; /* no native removal to refresh */
     UCHAR NativeEnumAttempts;
     ULONG NativeRetryAt;
@@ -691,6 +692,14 @@ static LONG softwareKey(WK_NODE *node, char *key, ULONG size)
     return WK_ERROR_SUCCESS;
 }
 
+static WK_IMAGE *findImage(const char *fileName)
+{
+    WK_IMAGE *image;
+    for (image = images; image; image = image->Next)
+        if (same(image->File, fileName)) return image;
+    return NULL;
+}
+
 static WK_IMAGE *loadImage(WK_NODE *node, const char *fileName)
 {
     static const char *folders[] = { "SYSTEM32\\DRIVERS\\", "SYSTEM\\" };
@@ -702,8 +711,8 @@ static WK_IMAGE *loadImage(WK_NODE *node, const char *fileName)
     PUCHAR bytes;
     PVOID entry = NULL;
     NTSTATUS status;
-    for (image = images; image; image = image->Next)
-        if (same(image->File, fileName)) return image;
+    image = findImage(fileName);
+    if (image) return image;
     for (f = 0; f < 2 && !file; ++f) {
         path[0] = 0;
         append(path, sizeof(path), WkWindowsDirectory());
@@ -2714,6 +2723,18 @@ static NTSTATUS runSync(UCHAR kind, WK_NODE *node, ULONG argument)
 /* CONFIGMG's side                                                     */
 /* ------------------------------------------------------------------ */
 
+static BOOLEAN canWaitForStart(const WK_NODE *node)
+{
+    if (!WkTree->CallAtAppyTime || !filesReady || WkSchedInPass() ||
+        nativePnp.State == NATIVE_RUNNING ||
+        driverRegistrationDepth >= DEFERRED_START_REGISTRATION_DEPTH) return FALSE;
+    if (!node->Parent) return TRUE;
+    if (node->Parent->PublishingChildren) return FALSE;
+    /* Windows 95 can call START before Register_Device_Driver returns.
+     * A fresh child image may need the native file worker in that context. */
+    return !driverRegistrationDepth || node->Added || !isWindows95() || findImage(node->Driver) != NULL;
+}
+
 #ifdef WK_CM_TRACE
 static WK_CONFIGRET __cdecl traceConfigBody(unsigned long function, unsigned long subFunction,
     WK_DEVNODE devnode, unsigned long refData, unsigned long flags)
@@ -2761,10 +2782,7 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
         node->StartConfigResult = result;
         WkPlatRestore(token);
         if (node->DeferredStart != START_UNDEFERRED) return WK_CR_SUCCESS;
-        /* A nested CONFIGMG registration can hold the file worker's
-         * context until we return (record 0059). */
-        if (WkTree->CallAtAppyTime && filesReady && !WkSchedInPass() &&
-            nativePnp.State != NATIVE_RUNNING && driverRegistrationDepth < DEFERRED_START_REGISTRATION_DEPTH) {
+        if (canWaitForStart(node)) {
             status = runSync((UCHAR)(node->Enumerator ? REQUEST_START_PULL : REQUEST_START),
                 node, node->StartGeneration);
             if (!NT_SUCCESS(status)) return WK_CR_FAILURE;
@@ -2897,6 +2915,7 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
     if (WkTree->CallAtAppyTime && !WkSchedInPass() &&
         nativePnp.State != NATIVE_RUNNING && driverRegistrationDepth < DEFERRED_START_REGISTRATION_DEPTH)
         pulled = NT_SUCCESS(runSync(REQUEST_RELATIONS, owner, TRUE));
+    ++owner->PublishingChildren;
     for (node = nodes; node != owner && !shutdownBegun &&
             owner->Devnode == parent && owner->State == NODE_STARTED; node = node->Next) {
         WK_DEVNODE devnode = 0;
@@ -2953,6 +2972,7 @@ WK_CONFIGRET __cdecl WkPnpEnumHandler(unsigned long function, unsigned long subF
                     WK_REG_SZ, address, length(address) + 1, WK_CM_REGISTRY_SOFTWARE));
         }
     }
+    --owner->PublishingChildren;
     if (pulled && !shutdownBegun && owner->Devnode == parent && owner->State == NODE_STARTED) {
         if (!childPublicationPending(owner))
             owner->NativeDiscoveryAt = 0;

@@ -764,12 +764,14 @@ WK_CONFIGRET WkCmReadRegistryValue(WK_DEVNODE devnode, const char *subkey, const
     }
     return WK_CR_NO_SUCH_VALUE;
 }
+static void (*publishChildProbe)(WK_DEVNODE);
 WK_CONFIGRET WkCmWriteRegistryValue(WK_DEVNODE devnode, const char *subkey, const char *name,
     unsigned long type, const void *buffer, unsigned long length, unsigned long flags)
 {
     (void)subkey; (void)type; (void)flags; (void)length;
     if (!strcmp(name, "HardwareID") && dn(devnode))
         strncpy(dn(devnode)->HardwareId, buffer, sizeof(dn(devnode)->HardwareId) - 1);
+    if (!strcmp(name, "HardwareID") && publishChildProbe) publishChildProbe(devnode);
     if (!strcmp(name, "WkNdisAddress")) {
         DEVNODE_ *d = dn(devnode);
         CHECK(d && type == 1 /* REG_SZ */ && length == strlen(buffer) + 1 && length <= sizeof(d->NdisAddress));
@@ -2342,6 +2344,59 @@ static void publicationDirectCallback(void)
     CHECK(dn(publishingParent)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0, publishingParent, 0) == WK_CR_SUCCESS);
     drain();
     CHECK(childOf(publishingParent) && reenumerations == enums && !appyCount);
+}
+
+/* Retail can dispatch the child loader and START while CONFIGMG is still
+ * publishing the child, or independently in its driver registration. */
+static void startWhilePublishing(WK_DEVNODE child)
+{
+    CHECK(!WkSchedInPass() && !inAppy);
+    registerDriverProbe = startNestedChild;
+    CHECK(WkPnpNewDevnode(child, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    registerDriverProbe = NULL;
+}
+
+static void publicationNestedStart(void)
+{
+    int before;
+    queuePublication();
+    before = fdoCount;
+    publishChildProbe = startWhilePublishing;
+    CHECK(dn(publishingParent)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0,
+        publishingParent, 0) == WK_CR_SUCCESS);
+    publishChildProbe = NULL;
+    CHECK(childOf(publishingParent) && fdoCount == before);
+    drain();
+    CHECK(fdoCount == before + 1);
+    if (fdoCount == before + 1) {
+        CHECK(ext(fdos[before])->Counts[IRP_MN_START_DEVICE] == 1);
+        CHECK(ext(fdos[before])->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == 1);
+    }
+}
+
+static void publicationFreshDriverStart(void)
+{
+    int before, opens;
+    WK_DEVNODE child;
+    queuePublication();
+    CHECK(dn(publishingParent)->Enumerator(WK_CONFIG_ENUMERATE, 0, 0,
+        publishingParent, 0) == WK_CR_SUCCESS);
+    child = childOf(publishingParent);
+    CHECK(child != 0);
+    if (!child) return;
+    before = fdoCount;
+    opens = filesOpened;
+    driverFile = "plain.sys";
+    registerDriverProbe = startNestedChild;
+    CHECK(WkPnpNewDevnode(child, WK_DLVXD_LOAD_DEVLOADER) == WK_CR_SUCCESS);
+    registerDriverProbe = NULL;
+    CHECK(fdoCount == before && filesOpened == opens);
+    drain();
+    CHECK(fdoCount == before + 1 && filesOpened == opens + 1);
+    if (fdoCount == before + 1) {
+        CHECK(ext(fdos[before])->Counts[IRP_MN_START_DEVICE] == 1);
+        CHECK(ext(fdos[before])->Counts[IRP_MN_QUERY_DEVICE_RELATIONS] == 1);
+    }
 }
 
 static WK_CONFIGRET localPublication(WK_DEVNODE parent, unsigned long flags)
@@ -4079,6 +4134,8 @@ int main(void)
     inChild(publicationStartTimeout, "with a start completing after the callback times out");
     inChild(publicationAfterReregistration, "with publication pending across re-registration");
     inChild(publicationDirectCallback, "with direct enumeration before queued publication is submitted");
+    inChild(publicationNestedStart, "with START inside native child publication");
+    inChild(publicationFreshDriverStart, "with START inside registration of a fresh child driver");
     inChild(publicationLocalTree, "with deferred publication in the local tree");
     inChild(publicationParentStopped, "with a parent stopped while publication is queued");
     inChild(publicationParentRemoved, "with a parent removed while publication is queued");
