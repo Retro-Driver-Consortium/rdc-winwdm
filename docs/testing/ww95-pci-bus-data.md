@@ -8,6 +8,7 @@ Readings for design record [0065](../design/0065-windows-95-pci-bus-data.md): th
 
 - `make check` in `src` (host GCC under WSL): exit 0, 45 test programs printing PASS and every script self-test OK; it includes `build/vmm_pci_test`, which checks the record's rules against a modelled bus: a bridge with buses 2 to 3, a multi-function device, a single-function device that also answers function 1, reserved slot bits, empty slots and functions, a bus missing below, inside and beyond the subordinate number, a bus that appears when the subordinate number grows, refused writes, and every case the test held before.
 - The MSVC 6 build of the VMM images (`build_msvc.py vmm`, `-W3 -WX`) finished with no warning. The rebuilt `WINWDM.386` is 251,526 bytes, SHA-256 `712bae60b0b9317fa4316c938a32214cf6333c74f9be85d4d53c24e48487e9f4`.
+- After dev (with the resource reports of record 0064) was merged into the branch, `build_msvc.py vmm` was rerun with no warning and the host suite (`make check`, exit 0) passed again; that `WINWDM.386` is 253,526 bytes, SHA-256 `01ff600163127d5a02da6ffa13ab80d948f0efaa09380e1d4c0045a2380fcee0`. The guest readings in section 2 used the image above, taken before that merge; they were not repeated on the merged image.
 - `scripts/check-lists.py` and `scripts/check-text.py` pass.
 - One independent review of the change by DeepSeek (flash): no finding. It could not judge the 256-byte stack array of the bus walk against the Windows 95 ring-0 stack. The array is one 256-byte local of the bus walk; no reading here measured the stack.
 
