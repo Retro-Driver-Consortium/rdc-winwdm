@@ -105,7 +105,7 @@ q35 with usb4-emu's QEMU:
   default CD-ROM there) and ATDISK goes on to IDENTIFY the primary master (1,605
   commands). On q35 the secondary of a `piix3-ide` has no drive, reads back 0x00, and
   no IDENTIFY follows (632 commands, all the boot loader's). Excerpts:
-  `E:/rdc-usb-scratch/wwusb/evidence/q35-ide-probe-excerpts.txt`.
+  `E:/rdc-usb-scratch/wwusb3/evidence/q35-ide-probe-excerpts.txt`.
 - An empty `ide-cd` on the secondary channel makes the 0x172 probe read 0xAA
   (`-q35piixcd-trace-r5`) but NT 3.50 and 3.51 still stop (`-q35piixcd-r4`): after the secondary
   IDENTIFY (status 0x41) ATDISK sends nothing more. The cause is not in the driver
@@ -138,7 +138,7 @@ So the stop is the q35 machine against NT 3.50's loader and ATDISK, not
   PIC and the I/O APIC, and Status read back as 0x41. On `pc` the next lines are a
   Device/Head write to 0x1F6 and an IDENTIFY to the primary master, 17 trace lines later,
   and then the 1,600 commands that read the system. On q35 the guest never touches the IDE again
-  (the trace goes on with timer ticks to the end). So the device, the IRQ and the probe
+  (the trace goes on with timer ticks to the end). The run-length list of the command writes and the lines around the secondary IDENTIFY of both traces: `E:/rdc-usb-scratch/wwusb3/evidence/q35-trace-r8-secondary-identify.txt`. So the device, the IRQ and the probe
   are not the difference; what ATDISK does after that status is not read (no source;
   no debugger in the rig), and the q35 stop stays open as a machine fact. It does not stop
   the tunnel guests, which do not need q35:
@@ -313,11 +313,11 @@ and the keyboard's instance id with `-1.1`). Then the hub starts (`AddDevice 0`,
 
 | Controller | OSR2 | Retail |
 |---|---|---|
-| UHCI | `wwusb3-osr2-hub95-uhci-r3`: 39 pass, 1 fail | RTMUHCI |
+| UHCI | `wwusb3-osr2-hub95-uhci-r3`: 39 pass, 1 fail | `wwusb3-rtm-hub95-uhci-r4`: 38 pass, 2 fail (`-r3` on the second machine ran before its copy of the rig had the hub's keys: 5 pass, 34 fail) |
 | OHCI | `wwusb3-osr2-hub95-ohci-r1`: 39 pass, 1 fail | `wwusb3-rtm-hub95-ohci-r1`: 39 pass, 1 fail |
 | EHCI (ICH9 set; the hub on a companion UHCI) | `wwusb3-osr2-hub95-ehci-r1`: 44 pass, 2 fail | `wwusb3-rtm-hub95-ehci-r1`: 45 pass, 1 fail |
 
-The failing checks are the two of 3.2-R: Ctrl+Alt+Del through forced keys (every row) and, on OSR2 with EHCI only, the MS-DOS box's Alt+Enter full screen.
+The failing checks are the two of 3.2-R: Ctrl+Alt+Del through forced keys (every row) and, on OSR2 with EHCI and on retail with UHCI, the MS-DOS box's Alt+Enter full screen.
 
 ## NT storage side of `rdcumsc.sys` under the host (tasks 5.2-R and 4.10-R)
 
@@ -334,7 +334,7 @@ with a FAT16 volume) on NT 3.1 to 4.0:
 | NT 3.1 | `wwusb3-nt31-xhci-msc-r1` | the same as NT 3.50 |
 
 This is the answer of record 0029 section 11.3's question (whether `disk.sys` finds a port past the configuration's count): on NT 3.51 and
-4.0 it does, on NT 3.50 and 3.1 it does not,, for a port made after the system started. The boot-start case (`msc-boot`) is the way a port is there at start; it is not read here. Nothing
+4.0 it does, on NT 3.50 and 3.1 it does not,, for a port made after the system started. The pull and plug again (`msc-replug`, `wwusb3-nt40-xhci-msc-replug-r1`, `wwusb3-nt351-xhci-msc-replug-r1`) passes 16 checks on NT 4.0 and on NT 3.51: slot removed, slot used again, `ST DRIVE2 E`, the medium changed with the volume marked for verification, the file read again. The boot-start case (`msc-boot`) is the way a port is there at start; it is not read here. Nothing
 of the storage drivers was changed.
 
 ## 4.10-R: `HOSTCTL controllers` with the SCSI port and the disk
