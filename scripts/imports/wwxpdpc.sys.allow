@@ -2,6 +2,8 @@
 hal.dll!KeRaiseIrqlToDpcLevel
 hal.dll!KfLowerIrql
 ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoDeleteDevice
 ntoskrnl.exe!KeInitializeDpc
 ntoskrnl.exe!KeInsertQueueDpc
 ntoskrnl.exe!KeQueryActiveProcessors

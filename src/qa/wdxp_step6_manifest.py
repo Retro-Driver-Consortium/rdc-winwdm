@@ -138,7 +138,8 @@ def selftest(write=False, imports=None):
     check_allowlist("wwxpcx8", (CPU, (KERNEL, "DbgPrint")))
     check_allowlist("wwxpdpc", (
         (HAL, "KeRaiseIrqlToDpcLevel"), (HAL, "KfLowerIrql"),
-        *((KERNEL, name) for name in ("DbgPrint", "KeInitializeDpc", "KeInsertQueueDpc",
+        *((KERNEL, name) for name in ("DbgPrint", "IoCreateDevice", "IoDeleteDevice",
+                                      "KeInitializeDpc", "KeInsertQueueDpc",
                                       "KeQueryActiveProcessors", "KeRemoveQueueDpc")),
         IMPORTANCE, TARGET,
     ))

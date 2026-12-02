@@ -143,6 +143,84 @@ typedef VOID (*RELEASE)(PKSPIN_LOCK, KIRQL);
 typedef BOOLEAN (*REMOVE_DPC)(PRKDPC);
 typedef NTSTATUS (*ZWAIT)(HANDLE, BOOLEAN, PLARGE_INTEGER);
 
+typedef VOID (NTAPI *SET_DPC_TARGET)(PRKDPC, CCHAR);
+typedef VOID (NTAPI *SET_DPC_IMPORTANCE)(PRKDPC, KDPC_IMPORTANCE);
+
+static unsigned probeRemoveCalls, probeMissedRemove, probeFailures, probeCallbacks;
+static SET_DPC_TARGET probeTarget;
+static PDRIVER_OBJECT probeDriver;
+static DEVICE_OBJECT probeDevice;
+static BOOLEAN probeCreateFails;
+
+static NTSTATUS probeCreate(PDRIVER_OBJECT driver, ULONG bytes, PUNICODE_STRING name,
+    DEVICE_TYPE type, ULONG characteristics, BOOLEAN exclusive, PDEVICE_OBJECT *device)
+{
+    (void)name; (void)type; (void)characteristics; (void)exclusive;
+    CHECK(WkIrql == PASSIVE_LEVEL && !driver->DeviceObject);
+    if (probeCreateFails) return STATUS_INSUFFICIENT_RESOURCES;
+    probeDevice.DeviceExtension = calloc(1, bytes);
+    if (!probeDevice.DeviceExtension) return STATUS_INSUFFICIENT_RESOURCES;
+    probeDriver = driver;
+    *device = driver->DeviceObject = &probeDevice;
+    return STATUS_SUCCESS;
+}
+
+static VOID probeDelete(PDEVICE_OBJECT device)
+{
+    CHECK(WkIrql == PASSIVE_LEVEL && probeDriver->DeviceObject == device);
+    free(device->DeviceExtension);
+    device->DeviceExtension = NULL;
+    probeDriver->DeviceObject = NULL;
+}
+
+static BOOLEAN probeRemove(PRKDPC dpc)
+{
+    CHECK(WkIrql == DISPATCH_LEVEL);
+    if (++probeRemoveCalls == probeMissedRemove) return FALSE;
+    return WvKeRemoveQueueDpc(dpc);
+}
+
+static VOID probePrint(const char *format, ...)
+{
+    char message[128];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(message, sizeof(message), format, args);
+    va_end(args);
+    if (strstr(message, "callback ran")) ++probeCallbacks;
+    else if (strstr(message, "failures=1")) ++probeFailures;
+    else CHECK(strstr(message, "failures=0") != NULL);
+}
+
+typedef ULONG_PTR KAFFINITY;
+#define DriverEntry dpcProbeEntry
+#define FILE_DEVICE_UNKNOWN 0x22
+#define IoCreateDevice probeCreate
+#define IoDeleteDevice probeDelete
+#define KeQueryActiveProcessors() ((KAFFINITY)1)
+#define KeInitializeDpc WvKeInitializeDpc
+#define KeInsertQueueDpc WvKeInsertQueueDpc
+#define KeRemoveQueueDpc probeRemove
+#define KeSetTargetProcessorDpc probeTarget
+#define KeSetImportanceDpc CALL(SET_DPC_IMPORTANCE, "KeSetImportanceDpc")
+#define KeRaiseIrqlToDpcLevel() WvKfRaiseIrql(DISPATCH_LEVEL)
+#define KeLowerIrql WvKfLowerIrql
+#define DbgPrint probePrint
+#include "wwxpdpc.c"
+#undef DriverEntry
+#undef FILE_DEVICE_UNKNOWN
+#undef IoCreateDevice
+#undef IoDeleteDevice
+#undef KeQueryActiveProcessors
+#undef KeInitializeDpc
+#undef KeInsertQueueDpc
+#undef KeRemoveQueueDpc
+#undef KeSetTargetProcessorDpc
+#undef KeSetImportanceDpc
+#undef KeRaiseIrqlToDpcLevel
+#undef KeLowerIrql
+#undef DbgPrint
+
 static void runPasses(int n) { while (n--) WkSchedPass(); }
 static void runFor(ULONG ms)
 {
@@ -318,6 +396,13 @@ static VOID flushCases(VOID)
     CHECK(flushDpcs != NULL);
     if (!flushDpcs) return;
     flushDpcs();                       /* empty queue */
+    WvKeInitializeDpc(&flushLast, flushRoutine, NULL);
+    flushLast.Importance = LowImportance;
+    CHECK(WvKeInsertQueueDpc(&flushLast, NULL, NULL));
+    flushDpcs();                       /* no normal pass or tick requested yet */
+    CHECK(flushDone && WkIrql == PASSIVE_LEVEL);
+    CHECK(!WvKeRemoveQueueDpc(&flushLast));
+    flushDone = 0;
     WvKeInitializeDpc(&flushFirst, flushRoutine, NULL);
     WvKeInitializeDpc(&flushLast, flushRoutine, NULL);
     WvKeInitializeDpc(&flushCancelled, flushRoutine, NULL);
@@ -528,7 +613,7 @@ int main(void)
     /* A low DPC waits for the next scheduler tick unless another source
      * requests a pass first. Unsupported targets preserve the old value. */
     {
-        VOID (*target)(PRKDPC, CCHAR) = (VOID (*)(PRKDPC, CCHAR))
+        SET_DPC_TARGET target = (SET_DPC_TARGET)
             WkVxdXpDpcLookup(0x0400, FALSE, TRUE, "KeSetTargetProcessorDpc", same);
         int before = passRequests;
         WvKeInitializeDpc(&d1, dpcRoutine, (PVOID)9);
@@ -543,14 +628,36 @@ int main(void)
         CHECK(!WkVxdXpDpcLookup(0x0400, FALSE, FALSE, "KeSetTargetProcessorDpc", same));
         CHECK(!WkVxdXpDpcLookup(0x0400, TRUE, TRUE, "KeSetTargetProcessorDpc", same));
         CHECK(!WkVxdXpDpcLookup(0x040a, FALSE, TRUE, "KeSetTargetProcessorDpc", same));
-        ((void (*)(PRKDPC, KDPC_IMPORTANCE))find("KeSetImportanceDpc"))(&d1, LowImportance);
+        CALL(SET_DPC_IMPORTANCE, "KeSetImportanceDpc")(&d1, LowImportance);
         CHECK(WvKeInsertQueueDpc(&d1, NULL, NULL));
         CHECK(passRequests == before);
+        masked = 1;
         WkSchedTick();
+        CHECK(masked == 1);
+        masked = 0;
         CHECK(passRequests == before + 1);
         WkSchedPass();
         CHECK(orderCount == 1 && order[0] == 9);
         orderCount = 0;
+        if (target) {
+            DRIVER_OBJECT driver = { 0 };
+            probeTarget = target;
+            CHECK(dpcProbeEntry(&driver, NULL) == STATUS_SUCCESS);
+            WkSchedPass();
+            CHECK(!driver.DeviceObject && probeRemoveCalls == 3 && probeFailures == 0 && probeCallbacks == 0);
+            probeRemoveCalls = 0;
+            probeCreateFails = TRUE;
+            CHECK(dpcProbeEntry(&driver, NULL) == STATUS_UNSUCCESSFUL);
+            CHECK(!driver.DeviceObject && probeRemoveCalls == 0 && probeFailures == 1);
+            probeCreateFails = FALSE;
+            probeMissedRemove = 1;
+            CHECK(dpcProbeEntry(&driver, NULL) == STATUS_SUCCESS);
+            CHECK(driver.DeviceObject == &probeDevice && probeRemoveCalls == 3 &&
+                  probeFailures == 2 && WkIrql == PASSIVE_LEVEL);
+            WkSchedPass();
+            CHECK(probeCallbacks == 1);
+            if (driver.DeviceObject) probeDelete(driver.DeviceObject);
+        }
     }
 
     {
@@ -581,7 +688,7 @@ int main(void)
     WvKeInitializeDpc(&d1, dpcRoutine, (PVOID)1);
     WvKeInitializeDpc(&d2, dpcRoutine, (PVOID)2);
     WvKeInitializeDpc(&d3, dpcRoutine, (PVOID)3);
-    ((void (*)(PRKDPC, KDPC_IMPORTANCE))find("KeSetImportanceDpc"))(&d3, HighImportance);
+    CALL(SET_DPC_IMPORTANCE, "KeSetImportanceDpc")(&d3, HighImportance);
     CHECK(WvKeInsertQueueDpc(&d1, NULL, NULL));
     CHECK(!WvKeInsertQueueDpc(&d1, NULL, NULL));
     CHECK(WvKeInsertQueueDpc(&d2, NULL, NULL));

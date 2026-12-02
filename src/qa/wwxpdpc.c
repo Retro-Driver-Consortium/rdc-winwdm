@@ -5,8 +5,10 @@
  */
 #include <ntddk.h>
 
-/* The reading uses one active processor. Holding dispatch IRQL keeps the
- * target queue from running until we cancel the two stack-owned DPCs. */
+typedef struct {
+    KDPC Medium, High;
+} PROBE_DPCS;
+
 static VOID NTAPI unexpectedDpc(PKDPC dpc, PVOID context, PVOID arg1, PVOID arg2)
 {
     (void)dpc;
@@ -19,30 +21,44 @@ static VOID NTAPI unexpectedDpc(PKDPC dpc, PVOID context, PVOID arg1, PVOID arg2
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
 {
     KAFFINITY mask = KeQueryActiveProcessors();
-    KDPC medium, high;
+    PDEVICE_OBJECT keeper = NULL;
+    PROBE_DPCS *dpcs;
+    BOOLEAN cancelled;
     KIRQL old;
     ULONG failures = 0;
-    (void)driver;
     (void)registry;
 
-    if (mask == 1) {
-        KeInitializeDpc(&medium, unexpectedDpc, NULL);
-        KeInitializeDpc(&high, unexpectedDpc, NULL);
-        KeSetTargetProcessorDpc(&medium, 0);
-        KeSetTargetProcessorDpc(&high, 0);
-        KeSetImportanceDpc(&medium, MediumImportance);
-        KeSetImportanceDpc(&high, HighImportance);
+    /* A device extension keeps the objects and image resident if a
+     * cancellation fails. The VMM probe loader frees a device-less image. */
+    if (mask == 1 && NT_SUCCESS(IoCreateDevice(driver, sizeof(*dpcs), NULL,
+        FILE_DEVICE_UNKNOWN, 0, FALSE, &keeper))) {
+        dpcs = keeper->DeviceExtension;
+        KeInitializeDpc(&dpcs->Medium, unexpectedDpc, NULL);
+        KeInitializeDpc(&dpcs->High, unexpectedDpc, NULL);
+        KeSetTargetProcessorDpc(&dpcs->Medium, 0);
+        KeSetTargetProcessorDpc(&dpcs->High, 0);
+        KeSetImportanceDpc(&dpcs->Medium, MediumImportance);
+        KeSetImportanceDpc(&dpcs->High, HighImportance);
+        /* On one processor, holding dispatch IRQL prevents execution
+         * until we have checked cancellation. */
         old = KeRaiseIrqlToDpcLevel();
-        if (!KeInsertQueueDpc(&medium, NULL, NULL)) ++failures;
-        if (!KeInsertQueueDpc(&high, NULL, NULL)) ++failures;
-        if (KeInsertQueueDpc(&high, NULL, NULL)) ++failures;
-        if (!KeRemoveQueueDpc(&high)) ++failures;
-        if (!KeRemoveQueueDpc(&medium)) ++failures;
-        if (KeRemoveQueueDpc(&medium)) ++failures;
+        if (!KeInsertQueueDpc(&dpcs->Medium, NULL, NULL)) ++failures;
+        if (!KeInsertQueueDpc(&dpcs->High, NULL, NULL)) ++failures;
+        if (KeInsertQueueDpc(&dpcs->High, NULL, NULL)) ++failures;
+        cancelled = KeRemoveQueueDpc(&dpcs->High);
+        if (!cancelled) ++failures;
+        if (!KeRemoveQueueDpc(&dpcs->Medium)) { ++failures; cancelled = FALSE; }
+        if (KeRemoveQueueDpc(&dpcs->Medium)) ++failures;
         KeLowerIrql(old);
+        if (cancelled) {
+            IoDeleteDevice(keeper);
+            keeper = NULL;
+        }
     } else {
         ++failures;
     }
-    DbgPrint("WWXPDPC: mask=%08lx failures=%lu\r\n", (ULONG)mask, failures);
-    return failures ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
+    DbgPrint("WWXPDPC: mask=%08lx failures=%lu\r\n", (unsigned long)mask, (unsigned long)failures);
+    /* The failure count is the test result. A failed entry would let the
+     * loader free the image while a missed cancellation may still run. */
+    return failures && !keeper ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
 }

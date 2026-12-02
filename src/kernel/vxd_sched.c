@@ -1344,13 +1344,17 @@ static PVOID NTAPI ioGetInitialStack(VOID)
 
 VOID WkSchedTick(VOID)
 {
-    ULONG token = WkPlatDisable();
-    BOOLEAN queued = (BOOLEAN)!listEmpty(&dpcQueue);
-    WkPlatRestore(token);
+    ULONG token;
+    PLIST_ENTRY first;
+    BOOLEAN request;
+
     updateTickCount();
-    if (queued || (!listEmpty(&timerList) &&
-        CONTAINER(timerList.Flink, KTIMER, TimerListEntry)->DueTime.QuadPart <= WkSchedInterruptTime()))
-        WkPlatRequestPass();
+    token = WkPlatDisable();
+    first = timerList.Flink;
+    request = (BOOLEAN)(!listEmpty(&dpcQueue) || (first != &timerList &&
+        CONTAINER(first, KTIMER, TimerListEntry)->DueTime.QuadPart <= WkSchedInterruptTime()));
+    WkPlatRestore(token);
+    if (request) WkPlatRequestPass();
 }
 
 BOOLEAN WkSchedRunUntil(volatile LONG *done, ULONG milliseconds)

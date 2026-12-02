@@ -453,9 +453,13 @@ static ULONG indexOf(const char *name)
         if (!strcmp(WkW120Table[i].Name, name))
             return i;
     CHECK(!"name in the table");
-    return 0;
+    return WkW120Count;
 }
-static PVOID form(const char *name) { return W120Target[indexOf(name)]; }
+static PVOID form(const char *name)
+{
+    ULONG i = indexOf(name);
+    return i < WkW120Count ? W120Target[i] : NULL;
+}
 static PVOID approxForm(const char *name)
 {
     const WK_RTL_EXPORT *e;
@@ -1428,7 +1432,7 @@ static void lookup2000(void)
     CHECK(lookup(&below) == NULL && systemLookups == 2);
     CHECK(systemFaults == 0);
     /* An override name answers the supplement's form before the system's. */
-    CHECK(lookup(&override) == W120Target[indexOf("IoStartPacket")]);
+    CHECK(lookup(&override) == form("IoStartPacket"));
     CHECK(lookup(&override) != (PVOID)0x9900);
     systemLookups = 0;
     CHECK(lookup(&self) == (PVOID)lookup && systemLookups == 0);
@@ -2058,13 +2062,16 @@ static void dispatcherStep6(void)
     KSPIN_LOCK lock = 0;
     KIRQL old;
     LONG value = 2147483647L;
+    READ_MUTEX readMutex = (READ_MUTEX)form("KeReadStateMutex");
     RAISE raise = (RAISE)form("KeRaiseIrqlToDpcLevel");
     ACQUIRE acquire = (ACQUIRE)form("KeAcquireSpinLock");
     RELEASE release = (RELEASE)form("KeReleaseSpinLock");
     ADD add = (ADD)form("InterlockedExchangeAdd");
 
+    CHECK(readMutex && raise && acquire && release && add);
+    if (!readMutex || !raise || !acquire || !release || !add) return;
     mutex.Header.SignalState = -2;
-    CHECK(((READ_MUTEX)form("KeReadStateMutex"))(&mutex) == -2);
+    CHECK(readMutex(&mutex) == -2);
     CHECK(add(&value, 1) == 2147483647L && value == (-2147483647L - 1));
     CHECK(add(&value, -1) == (-2147483647L - 1) && value == 2147483647L);
     irql = PASSIVE_LEVEL;
