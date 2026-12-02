@@ -157,6 +157,7 @@ static NTSTATUS regZwDeleteValueKey(HANDLE h, PUNICODE_STRING name)
     v->live = 0;
     return STATUS_SUCCESS;
 }
+static ULONG WhNtVersion = 0x0400; /* the system the recorded lines came from */
 #include "../host/hregnt.h"
 
 /* ---------------------------------------- the battery's registry ops */
@@ -308,12 +309,12 @@ static void compare(const char *golden)
     printf("%s: %d reference lines compared, %d vectors differ\n", golden, compared, mismatches);
 }
 
-int main(int argc, char **argv)
+static ULONG completedRun;
+static NTSTATUS runBattery(void)
 {
     QRV_OPS ops;
     static QRV_WORK work;
-    ULONG completed = 0, disposition;
-    NTSTATUS status;
+    ULONG disposition;
     HANDLE h;
     int i;
     memset(&ops, 0, sizeof(ops));
@@ -327,23 +328,40 @@ int main(int argc, char **argv)
     ops.Close = opClose;
     ops.Free = opFree;
     ops.Exception = opException;
+    memset(keys, 0, sizeof(keys));
+    gotCount = 0;
     for (i = 0; i < 6; ++i) opCreate(rootNames[i], &h, &disposition);
-    status = qrvRun(&ops, NULL, &work, &completed);
-    CHECK(status == STATUS_SUCCESS);
-    CHECK(completed == QRV_VECTOR_COUNT);
+    return qrvRun(&ops, NULL, &work, &completedRun);
+}
+
+/* One system's recorded lines: the walk's version rules set, the battery run, the lines compared. */
+static void reading(const char *golden, ULONG version)
+{
+    int i;
+    WhNtVersion = version;
+    CHECK(runBattery() == STATUS_SUCCESS);
+    CHECK(completedRun == QRV_VECTOR_COUNT);
     for (i = 6; i < 16; ++i) CHECK(!keys[i].live);
     CHECK(outstanding == 0);
+    compare(golden);
+}
+
+int main(int argc, char **argv)
+{
     if (argc > 1) {
-        for (i = 1; i < argc; ++i) compare(argv[i]);
+        int i;
+        for (i = 1; i < argc; ++i) reading(argv[i], strstr(argv[i], "351") ? 0x0351 : 0x0400);
     } else {
         /* make runs in src: the recorded lines of each system that has them */
         static const char *const defaults[] = { "../docs/testing/evidence/qrv-nt40-native.txt",
             "../docs/testing/evidence/qrv-nt351-native.txt" };
+        static const ULONG versions[] = { 0x0400, 0x0351 };
+        int i;
         for (i = 0; i < 2; ++i) {
             FILE *probe = fopen(defaults[i], "rb");
             if (!probe) continue;
             fclose(probe);
-            compare(defaults[i]);
+            reading(defaults[i], versions[i]);
         }
     }
     printf("%s: %d ntreg checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);

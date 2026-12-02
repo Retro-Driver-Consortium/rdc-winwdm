@@ -21,6 +21,8 @@ Record 0063 step 2 makes NT's `RtlQueryRegistryValues` exact, "including the wat
 
 **Finding.** The VMM's walk differed from the system's on 51 of 129 vectors on NT 4.0. Among them: a table ends at the first entry with no routine and neither `SUBKEY` nor `DIRECT`; a missing subkey ends the call with `STATUS_OBJECT_NAME_NOT_FOUND` whether required or not; a missing value takes its default even when `REQUIRED`; the routine is given the value's name as stored and its data as stored (no terminators added, odd lengths kept); `REG_NONE` values are skipped; `REG_MULTI_SZ` goes to a routine one `REG_SZ` per string (the list's last terminator not a string) and, under `NOEXPAND`, whole with one more terminator; `DIRECT` multi strings fill an array of `UNICODE_STRING`; `DIRECT` with no name or with a routine is `STATUS_INVALID_PARAMETER`; an optional or missing key is `STATUS_OBJECT_NAME_NOT_FOUND`; an absolute path needs its leading backslash.
 
+**Releases differ.** NT 3.51 delivers nothing for a `REG_MULTI_SZ` list that starts with the empty string (no routine call, no `DIRECT` copy); NT 4.0 delivers it as one empty string. The walk asks the host's `WhNtVersion`. NT 3.1 and 3.5 were not read: the walk follows NT 3.51 on them (same code line; an assumption, not a reading).
+
 **Change.** `src/host/hregnt.h` is a walk of its own for the host, used by `hostRtlQueryRegistryValues` while a callback is registered. It follows those readings, still through the notified `Zw` names. The VMM backend keeps `kernel/wdmregrtl.h` (record 0004's rules and `vmm_reg_test` are untouched). `kernel/wdmregrtl.h` still serves the host's four other `Rtl` registry names.
 
 **Not exact, and why.**
@@ -29,6 +31,8 @@ Record 0063 step 2 makes NT's `RtlQueryRegistryValues` exact, "including the wat
 - *A NULL table* faults on NT 4.0; the walk returns `STATUS_INVALID_PARAMETER`.
 - *RTL_REGISTRY_USER* depends on the thread's token; the guest's own hive answered `STATUS_OBJECT_NAME_NOT_FOUND`. The walk keeps the host's `.Default` fallback.
 - The shared header's `RTL_REGISTRY_OPTIONAL` rule (success on a missing key) is not the system's; the host walk drops it.
+
+**Guest readings (emulator, single per release).** On NT 4.0 the walk matched the system's routine on every vector the system answered: 110 of 129 identical, the other 19 being the vectors the system faulted on (listed above; the walk returns the results described there). On NT 3.51 the system's routine stops the machine (STOP 0x50) on the first expandable string, so `WKQRS.SYS` skips the 18 faulting vectors; the 111 remaining match after the release rule above. Job ids and logs: section 6.
 
 **Test.** `src/qa/ntreg_test.c` runs the same battery over an in-memory registry and compares each vector's lines with the evidence files; the faulting and user-hive vectors are skipped by name, each with its reason. It passes under gcc and clang with `-Wall -Wextra -Werror` (`make check` runs it).
 
@@ -40,7 +44,7 @@ Record 0063 step 2 makes NT's `RtlQueryRegistryValues` exact, "including the wat
 - **Cache types.** `MmCached` and `MmHardwareCoherentCached` are the cached block. `MmNonCached` and `MmNonCachedUnordered` retag the page table entries of that block's own mapping to uncached on a verified uniprocessor, non-PAE x86 host, after checking the self-map, every entry and the active directory for a second mapping, with the block rounded up to whole pages; no I/O mapping of cached RAM is made. `MmWriteCombined` and `MmUSWCCached` are refused (NULL): they need the PAT programmed and an alias proof.
 - **Free.** A 64-entry table keyed by base holds size, cache type and physical start; the free needs the same cache type, restores the entries to cached, flushes, then calls the system's free. An unknown or mismatched free is logged and does nothing.
 
-**Readings (emulator, single; `-cpu pentium`, uniprocessor).** NT 3.51: cached blocks pass; page-sized `MmNonCached` and `MmNonCachedUnordered` blocks read back with PCD and PWT set and the same pages read back cached after the free. NT 4.0: every `MmNonCached` block refused, because the system maps low contiguous memory with a 4 MB page (KSEG0, "large page alias" in the host log) and eight tries land in it too. The cached pair stays partial on NT 4.0 for those types until a page-splitting mapping is written. NT 3.1 and 3.5 were not read.
+**Readings (emulator, single; `-cpu pentium`, uniprocessor).** NT 3.51: `WKQCP.SYS` 21 checks, 0 failures: cached blocks pass; `MmNonCached` and `MmNonCachedUnordered` blocks (a sub-page request rounded to a page) read back with PCD and PWT set, the same pages read back cached after the free, and write-combined requests are refused. NT 4.0: every `MmNonCached` block refused, because the system maps low contiguous memory with a 4 MB page (KSEG0, "large page alias" in the host log) and eight tries land in it too. The cached pair stays partial on NT 4.0 for those types until a page-splitting mapping is written. NT 3.1 and 3.5 were not read.
 
 ## 4. What stays partial, for the maintainers
 
@@ -55,3 +59,7 @@ Record 0063 step 2 makes NT's `RtlQueryRegistryValues` exact, "including the wat
 - **620: REG_EXPAND_SZ while a callback is registered.** The system's routine faults here, so there is nothing to match. (a) expand against a given environment and leave the string as stored with none (as written); (b) always leave it as stored, typed `REG_EXPAND_SZ`; (c) never serve the call while a callback is registered, return the system's routine's result without notifications. **Recommended: (a).**
 - **621: NT 4.0 uncached contiguous blocks.** (a) leave `MmNonCached` refused on NT 4.0 (cached subset partial); (b) write a split of the 4 MB page, on its own record. **Recommended: (a).**
 - **622: WC, USWC, MP, PAE.** (a) leave refused and listed; (b) a record for PAT programming and one for multiprocessor shootdown. **Recommended: (a).**
+
+## 6. Readings and checks
+
+Guest jobs (queue ids; Windows NT 4.0 and 3.51 bases, QEMU TCG, `-cpu pentium`, the PCI test device as the hosted drivers' device): `wwntreg-nt40-qrv-r3` and `-r4` (the battery, system against walk, 129 vectors), `wwntreg-nt351-qrs-r1` (the same with the faulting vectors skipped), `wwntreg-nt351-qcp-r2` and `-r3`, `wwntreg-nt40-qcp-r1`, `-r2` and `-r3` (the pair). The final host image was read again after the release rule was added (`wwntreg-nt40-qrv-r5`, `wwntreg-nt351-qrs-r5`). The system's lines are `docs/testing/evidence/qrv-nt40-native.txt` and `qrv-nt351-native.txt`. Host checks: `make check` (including `ntreg_test`), `ntreg_test` also with clang, and `hpure_test` for the pair's pure parts. The rdc-usb-windows drivers were not loaded: they call the system's routine directly and do not pass through the host; the host itself loaded and ran the hosted probes on both releases after the change.

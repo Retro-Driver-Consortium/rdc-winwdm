@@ -40,6 +40,17 @@
 
 #define NTQ_EXTRA (2 * sizeof(WCHAR))
 
+/* NT 4.0 delivers a REG_MULTI_SZ list that starts with the empty string as
+ * one empty string; NT 3.51 delivers nothing (vectors 65, 117 to 119). The
+ * including file says which system this is. */
+#ifndef NTQ_EMPTY_FIRST
+#define NTQ_EMPTY_FIRST (WhNtVersion >= 0x0400)
+#endif
+static BOOLEAN ntqMoreStrings(const WCHAR *item, ULONG at, ULONG bytes)
+{
+    return (at + 1) * sizeof(WCHAR) < bytes && (NTQ_EMPTY_FIRST || item[at]);
+}
+
 typedef struct {
     PWSTR Name;       /* NUL-ended copy of the value's name, or NULL */
     ULONG Type, Bytes;
@@ -125,7 +136,7 @@ static NTSTATUS ntqDeliver(PRTL_QUERY_REGISTRY_TABLE entry, PWSTR name, ULONG ty
             if (multi && !noexpand) {
                 const WCHAR *item = data;
                 ULONG total = bytes / sizeof(WCHAR), at = 0;
-                while ((at + 1) * sizeof(WCHAR) < bytes) {
+                while (ntqMoreStrings(item, at, bytes)) {
                     ULONG chars = 0, size;
                     while (at + chars < total && item[at + chars]) ++chars;
                     size = (chars + 1) * sizeof(WCHAR);
@@ -168,7 +179,7 @@ static NTSTATUS ntqDeliver(PRTL_QUERY_REGISTRY_TABLE entry, PWSTR name, ULONG ty
     } else if (multi && !noexpand) {
         const WCHAR *item = data;
         ULONG total = bytes / sizeof(WCHAR), at = 0;
-        while ((at + 1) * sizeof(WCHAR) < bytes && NT_SUCCESS(status)) {
+        while (ntqMoreStrings(item, at, bytes) && NT_SUCCESS(status)) {
             ULONG chars = 0;
             while (at + chars < total && item[at + chars]) ++chars;
             status = entry->QueryRoutine(name, WK_REG_SZ, (PVOID)(item + at), (chars + 1) * sizeof(WCHAR),

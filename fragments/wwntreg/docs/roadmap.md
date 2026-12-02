@@ -1,0 +1,6 @@
+<!-- question 620 -->
+620. **REG_EXPAND_SZ through the NT host's registry walk while a callback is registered** (task 1.8; design record 0066, section 2). The system's own routine faults on expandable strings on the hosted driver's system thread (NT 4.0) or stops NT 3.51, so there is nothing to match. (a) Expand against an environment the caller passes, leave the string as stored with none; (b) always leave it as stored, typed REG_EXPAND_SZ; (c) while a callback is registered answer with the system's routine and no notifications. **Recommended: (a).**
+<!-- question 621 -->
+621. **MmNonCached contiguous blocks on NT 4.0** (task 1.8; design record 0066, section 3). The system maps low contiguous memory with a 4 MB page, which the page-entry retag cannot change. (a) Leave MmNonCached and MmNonCachedUnordered refused on NT 4.0, the cached subset partial; (b) write a split of the large page on a record of its own. **Recommended: (a).**
+<!-- question 622 -->
+622. **Write-combined and USWC blocks, multiprocessor and PAE hosts for the SpecifyCache pair** (task 1.8; design record 0066, section 3). (a) Leave them refused and listed as the missing capability; (b) records for PAT programming with an alias proof and for a multiprocessor cache and TLB shootdown. **Recommended: (a).**
