@@ -552,6 +552,8 @@ PVOID WkApproximateLookup(BOOLEAN optedIn, const char *name);
 /* vxd_lookup.c: the stage-2 tables, then the approximations with the option. */
 PVOID WkLoaderLookupTables(const WK_EXPORT *const *tables, BOOLEAN optedIn, const char *name);
 extern const WK_EXPORT WkIoExports[];
+extern const WK_EXPORT WkResExports[];
+VOID WkResRelease(PDRIVER_OBJECT driver);
 extern const WK_EXPORT WkMemoryExports[];
 extern const WK_EXPORT WkPciExports[];
 extern const WK_EXPORT WkDmaExports[];

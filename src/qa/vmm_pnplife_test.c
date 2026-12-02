@@ -3513,7 +3513,12 @@ static void deviceFilterCases(void)
     filterType[3] = 3;
     filterStart(node, WK_CR_SUCCESS);
     CHECK(!strcmp(addOrder, "acFde"));
+    CHECK(WkPnpDevnodeHostedBy(node, modelDriver));
+    CHECK(WkPnpDevnodeHostedBy(node, filterPdo->AttachedDevice->DriverObject));
+    CHECK(WkPnpDevnodeHostedBy(node, WvIoGetAttachedDevice(filterPdo)->DriverObject));
+    CHECK(!WkPnpDevnodeHostedBy((WK_DEVNODE)-1, modelDriver));
     filterEnd(node);
+    CHECK(!WkPnpDevnodeHostedBy(node, modelDriver));
     node = filterNode("MODEL\\FILTERS\\4");
     filterValues[0] = one;
     filterBytes[0] = sizeof(one);

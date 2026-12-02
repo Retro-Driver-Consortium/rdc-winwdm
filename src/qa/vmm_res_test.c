@@ -6,7 +6,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "vxd_res.h"
+#include <stddef.h>
+#include "vxd_pnp.h"
+#include "vxd_tree.h"
+
+enum { WK_RES_USAGE, WK_RES_DETECTION };
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 #define EX CmResourceShareDeviceExclusive
@@ -24,12 +28,125 @@ typedef struct {
 
 static DRIVER_OBJECT a, b, c;
 static DEVICE_OBJECT a1, a2;
-static WK_RES_CLAIM *table;
+static const WK_TREE otherTree = { 0 };
+const WK_TREE WkTreeCm95 = { 0 };
+const WK_TREE *WkTree = &otherTree;
+static unsigned masked, locked, noSystemLogs;
+
+ULONG WkPlatDisable(VOID)
+{
+    return masked++;
+}
+
+VOID WkPlatRestore(ULONG token)
+{
+    CHECK(masked == token + 1);
+    masked = token;
+}
+
+VOID WkPlatDebug(PCSTR text)
+{
+    CHECK(locked && !masked);
+    CHECK(strstr(text, "no CONFIGMG"));
+    ++noSystemLogs;
+}
+
+VOID NTAPI WvKeInitializeEvent(PRKEVENT event, EVENT_TYPE type, BOOLEAN state)
+{
+    CHECK(masked && type == SynchronizationEvent && state);
+    event->Header.SignalState = state;
+}
+
+NTSTATUS NTAPI WvKeWaitForSingleObject(PVOID object, KWAIT_REASON reason,
+    KPROCESSOR_MODE mode, BOOLEAN alertable, PLARGE_INTEGER timeout)
+{
+    PRKEVENT event = object;
+    CHECK(!masked && !locked && event->Header.SignalState == 1);
+    CHECK(reason == Executive && mode == KernelMode && !alertable && !timeout);
+    event->Header.SignalState = 0;
+    locked = 1;
+    return STATUS_SUCCESS;
+}
+
+LONG NTAPI WvKeSetEvent(PRKEVENT event, KPRIORITY increment, BOOLEAN wait)
+{
+    CHECK(!masked && locked && !event->Header.SignalState && !increment && !wait);
+    event->Header.SignalState = 1;
+    locked = 0;
+    return 0;
+}
+
+enum { FIXED_TREE, LONG_TREE, CYCLE_TREE, SELF_LOOP, BAD_PARENT };
+static int topology;
+static unsigned configReads, visited;
+static BOOLEAN failLocate;
+static PDRIVER_OBJECT hostedOwner;
+static WK_CMCONFIG configs[6];
+static WK_CONFIGRET configResult[6];
+
+WK_CONFIGRET WK_CDECL WkCmLocateDevNode(WK_DEVNODE *node, const char *id, unsigned long flags)
+{
+    CHECK(locked && !masked && !id && !flags);
+    configReads = visited = 0;
+    if (failLocate) return WK_CR_NO_SUCH_DEVNODE;
+    *node = 1;
+    return WK_CR_SUCCESS;
+}
+
+WK_CONFIGRET WK_CDECL WkCmGetChild(WK_DEVNODE *child, WK_DEVNODE node, unsigned long flags)
+{
+    CHECK(locked && !masked && !flags);
+    if (topology == LONG_TREE) *child = node + 1;
+    else if (topology == SELF_LOOP) *child = node;
+    else if (node == 1) *child = 2;
+    else if (node == 2 && (topology == FIXED_TREE || topology == BAD_PARENT)) *child = 3;
+    else if (node == 4 && topology == FIXED_TREE) *child = 5;
+    else return WK_CR_NO_SUCH_DEVNODE;
+    return WK_CR_SUCCESS;
+}
+
+WK_CONFIGRET WK_CDECL WkCmGetSibling(WK_DEVNODE *sibling, WK_DEVNODE node, unsigned long flags)
+{
+    CHECK(locked && !masked && !flags);
+    if (node == 2) *sibling = 4;
+    else if (node == 4 && topology == CYCLE_TREE) *sibling = 2;
+    else return WK_CR_NO_SUCH_DEVNODE;
+    return WK_CR_SUCCESS;
+}
+
+WK_CONFIGRET WK_CDECL WkCmGetParent(WK_DEVNODE *parent, WK_DEVNODE node, unsigned long flags)
+{
+    CHECK(locked && !masked && !flags && node > 1 && node <= 5);
+    if (topology == BAD_PARENT) *parent = node;
+    else if (node == 3) *parent = 2;
+    else if (node == 5) *parent = 4;
+    else *parent = 1;
+    return WK_CR_SUCCESS;
+}
+
+WK_CONFIGRET WK_CDECL WkCmGetAllocLogConf(WK_CMCONFIG *config, WK_DEVNODE node, unsigned long flags)
+{
+    CHECK(locked && !masked && flags == WK_CM_GET_ALLOC_LOG_CONF_ALLOC);
+    CHECK(++configReads <= 4096);
+    if (topology != FIXED_TREE) return WK_CR_NO_MORE_LOG_CONF;
+    CHECK(node > 0 && node < 6);
+    *config = configs[node];
+    return configResult[node];
+}
+
+BOOLEAN WkPnpDevnodeHostedBy(WK_DEVNODE node, PDRIVER_OBJECT driver)
+{
+    CHECK(locked && !masked);
+    CHECK(++visited <= 4096);
+    return node == 3 && driver == hostedOwner;
+}
+
 static int failAfter = -1, live;
 
 PVOID WkPoolAllocate(SIZE_T bytes)
 {
     PVOID p;
+    CHECK(locked && !masked);
     if (failAfter == 0) return NULL;
     if (failAfter > 0) --failAfter;
     p = calloc(1, bytes);
@@ -40,14 +157,15 @@ PVOID WkPoolAllocate(SIZE_T bytes)
 
 VOID WkPoolFree(PVOID p)
 {
-    CHECK(p && live > 0);
+    CHECK(locked && !masked && p && live > 0);
     --live;
     free(p);
 }
 
 static void release(PDRIVER_OBJECT driver)
 {
-    wkResRemove(&table, driver, NULL, WK_RES_USAGE, WK_RES_REMOVE_ALL);
+    WkResRelease(driver);
+    CHECK(!locked && !masked);
 }
 
 static void reset(void)
@@ -100,10 +218,22 @@ static ULONG listBytes(const LIST *list)
         list->List.List[0].PartialResourceList.Count * sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR));
 }
 
+typedef NTSTATUS (NTAPI *USAGE)(PUNICODE_STRING, PDRIVER_OBJECT, PVOID, ULONG,
+    PDEVICE_OBJECT, PVOID, ULONG, BOOLEAN, PBOOLEAN);
+typedef NTSTATUS (NTAPI *DETECTION)(PDRIVER_OBJECT, PVOID, ULONG, PDEVICE_OBJECT, PVOID, ULONG, PBOOLEAN);
+
+static USAGE usageExport;
+static DETECTION detectionExport;
+
 static NTSTATUS report(PDRIVER_OBJECT driver, PVOID dl, ULONG ds, PDEVICE_OBJECT device,
     PVOID vl, ULONG vs, UCHAR kind, BOOLEAN override, PBOOLEAN conflict)
 {
-    return wkResReport(&table, driver, dl, ds, device, vl, vs, kind, override, conflict, NULL);
+    NTSTATUS status;
+    if (kind == WK_RES_USAGE)
+        status = usageExport(NULL, driver, dl, ds, device, vl, vs, override, conflict);
+    else status = detectionExport(driver, dl, ds, device, vl, vs, conflict);
+    CHECK(!locked && !masked);
+    return status;
 }
 
 static void expectAt(int line, PDRIVER_OBJECT driver, LIST *dl, PDEVICE_OBJECT device, LIST *vl,
@@ -156,11 +286,17 @@ static void testTypesAndSharing(void)
         }
     }
     {
-        WK_RES_RANGE end = { MEM, EX, ~(ULONGLONG)0 - 2, 4 };
-        WK_RES_RANGE inside = { MEM, EX, ~(ULONGLONG)0, 1 };
-        CHECK(wkResConflict(&end, &inside) && wkResConflict(&inside, &end));
-        inside.Length = 0;
-        CHECK(!wkResConflict(&end, &inside));
+        LIST end = single(MEM, 0, 4, EX), inside = single(MEM, 0, 1, EX);
+        end.List.List[0].PartialResourceList.PartialDescriptors[0].u.Memory.Start.QuadPart = -3;
+        inside.List.List[0].PartialResourceList.PartialDescriptors[0].u.Memory.Start.QuadPart = -1;
+        usage(&a, &end, FALSE);
+        usage(&b, &inside, TRUE);
+        release(&a);
+        usage(&a, &inside, FALSE);
+        usage(&b, &end, TRUE);
+        end.List.List[0].PartialResourceList.PartialDescriptors[0].u.Memory.Length = 0;
+        usage(&b, &end, FALSE);
+        reset();
     }
 }
 
@@ -300,13 +436,98 @@ static void testListLayout(void)
     reset();
 }
 
+static void testSystem(void)
+{
+    LIST port = single(PORT, 0x3f7, 1, SH), next = single(PORT, 0x3f8, 1, EX);
+    LIST mem = single(MEM, 0xa0100, 2, EX), shared = single(IRQ, 5, 1, SH);
+    LIST irq = single(IRQ, 9, 1, SH), dma = single(DMA, 2, 1, SH);
+    LIST root = single(PORT, 0x20, 1, EX);
+    unsigned logs = noSystemLogs;
+    WkTree = &WkTreeCm95;
+    configs[1].wNumIOPorts = 1;
+    configs[1].wIOPortBase[0] = 0x20;
+    configs[1].wIOPortLength[0] = 2;
+    configs[2].wNumIRQs = 2;
+    configs[2].bIRQRegisters[0] = 5;
+    configs[2].bIRQAttrib[0] = WK_FIRQD_SHARE;
+    configs[2].bIRQRegisters[1] = 9;
+    configs[3].wNumIOPorts = 1;
+    configs[3].wIOPortBase[0] = 0x3f0;
+    configs[3].wIOPortLength[0] = 8;
+    configs[4].wNumMemWindows = 1;
+    configs[4].dMemBase[0] = 0xa0000;
+    configs[4].dMemLength[0] = 0x1000;
+    configs[5].wNumDMAs = 1;
+    configs[5].bDMALst[0] = 2;
+
+    usage(&a, &root, TRUE);
+    CHECK(visited == 5 && configReads == 5);
+    detect(&a, &port, TRUE);
+    detect(&a, &next, FALSE);
+    usage(&a, &mem, TRUE);
+    usage(&a, &shared, FALSE);
+    shared.List.List[0].PartialResourceList.PartialDescriptors[0].ShareDisposition = EX;
+    usage(&a, &shared, TRUE);
+    usage(&a, &irq, TRUE);
+    usage(&a, &dma, TRUE);
+    expect(&a, &dma, NULL, NULL, WK_RES_USAGE, TRUE, STATUS_SUCCESS, TRUE);
+    release(&a);
+
+    hostedOwner = &a;
+    usage(&a, &port, FALSE);
+    CHECK(visited == 5 && configReads == 4);
+    release(&a);
+    usage(&b, &port, TRUE);
+    CHECK(visited == 5 && configReads == 5);
+
+    configResult[4] = WK_CR_NO_MORE_LOG_CONF;
+    configResult[5] = WK_CR_FAILURE;
+    usage(&a, &mem, FALSE);
+    detect(&a, &dma, FALSE);
+    configResult[4] = configResult[5] = WK_CR_SUCCESS;
+    usage(&a, &mem, TRUE);
+    detect(&a, &dma, TRUE);
+    failLocate = TRUE;
+    usage(&a, &root, FALSE);
+    CHECK(!visited && !configReads);
+    failLocate = FALSE;
+    release(&a);
+
+    topology = LONG_TREE;
+    usage(&b, &root, FALSE);
+    CHECK(visited == 4096 && configReads == 4096);
+    topology = CYCLE_TREE;
+    usage(&b, &root, FALSE);
+    CHECK(visited == 4096 && configReads == 4096);
+    topology = SELF_LOOP;
+    usage(&b, &root, FALSE);
+    CHECK(visited == 1);
+    topology = BAD_PARENT;
+    usage(&b, &root, FALSE);
+    CHECK(visited == 3);
+    CHECK(noSystemLogs == logs);
+    reset();
+
+    WkTree = &otherTree;
+    usage(&b, &dma, FALSE);
+    CHECK(visited == 3 && noSystemLogs == logs + 1);
+    reset();
+}
+
 int main(void)
 {
+    const WK_EXPORT *e;
+    for (e = WkResExports; e->Name; ++e) {
+        if (!strcmp(e->Name, "IoReportResourceUsage")) usageExport = (USAGE)e->Address;
+        else if (!strcmp(e->Name, "IoReportResourceForDetection")) detectionExport = (DETECTION)e->Address;
+    }
+    CHECK(usageExport && detectionExport);
     testTypesAndSharing();
     testOwnersAndRollback();
     testDetection();
     testMalformedAndAllocation();
     testListLayout();
-    puts("vmm_res_test: resource lists, conflicts, replacement and unload passed");
+    testSystem();
+    puts("vmm_res_test: resource reports, unload and CONFIGMG tree passed");
     return 0;
 }

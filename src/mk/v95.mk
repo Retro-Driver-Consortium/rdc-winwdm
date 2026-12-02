@@ -46,7 +46,7 @@ pldrprobe-check: $(VMM_IMAGES) build/pldrprobe/WINWDM.386
 VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_res_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test build/vmm_wdm_test build/wdmrtl_test build/vmm_seh_test build/vmm_file_test build/vmm_modlib_test build/vmm_sync_test build/vmm_gate_test build/vmm_gate_load_test build/edu_pnp_test
 CHECK_TESTS += $(VMM2_TESTS)
 # The script that lays out the resident sections of the MSVC build's VMM objects (design record 0028, section 4.6).
-CHECK_SELFTESTS += installer/coff_res.py qa/pldrprobe_check_test.py
+CHECK_SELFTESTS += installer/coff_res.py qa/pldrprobe_check_test.py qa/vmm_res_alter.py
 
 VMM2_HOST_CC = $(CC) -DWK_HOST_TEST -Ikernel -Iinclude -std=c11 -Wall -Wextra -Werror -O2
 # The worker's event, cancel and lock glue (kernel/vxd_worker.c), over the
@@ -68,7 +68,7 @@ build/vmm_dma_test: qa/vmm_dma_test.c kernel/vxd_dma.c kernel/vxd_mem.c kernel/v
 	$(VMM2_HOST_CC) -Iqa/vmm_mem_host $(filter %.c,$^) -o $@
 build/vmm_hio_test: qa/vmm_hio_test.c kernel/vxd_hio.c kernel/vxd_sched.c kernel/vxd_obj.c host/hmathc.c kernel/vxd_host.h qa/vmm_hio_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_hio_host $(filter %.c,$^) -o $@
-build/vmm_res_test: qa/vmm_res_test.c kernel/vxd_res.h kernel/vxd_host.h qa/vmm_pnp_host/ntddk.h | build
+build/vmm_res_test: qa/vmm_res_test.c kernel/vxd_res.c kernel/vxd_pnpid.c kernel/vxd_res.h kernel/vxd_host.h kernel/vxd_pnp.h kernel/vxd_tree.h kernel/vxd_vmm.h qa/vmm_pnp_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_pnp_host $(filter %.c,$^) -o $@
 build/vmm_irq_test: qa/vmm_irq_test.c kernel/vxd_irq.c kernel/vxd_host.h kernel/vxd_vmm.h qa/vmm_irq_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_irq_host $(filter %.c,$^) -o $@
