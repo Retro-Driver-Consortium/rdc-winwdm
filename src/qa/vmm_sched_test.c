@@ -614,7 +614,7 @@ int main(void)
      * requests a pass first. Unsupported targets preserve the old value. */
     {
         SET_DPC_TARGET target = (SET_DPC_TARGET)
-            WkVxdXpDpcLookup(0x0400, FALSE, TRUE, "KeSetTargetProcessorDpc", same);
+            WkVxdXpDpcLookup(0x0400, FALSE, FALSE, "KeSetTargetProcessorDpc", same);
         int before = passRequests;
         WvKeInitializeDpc(&d1, dpcRoutine, (PVOID)9);
         d1.Number = 7;
@@ -625,9 +625,10 @@ int main(void)
             target(&d1, 0);
             CHECK(d1.Number == 0);
         }
-        CHECK(!WkVxdXpDpcLookup(0x0400, FALSE, FALSE, "KeSetTargetProcessorDpc", same));
-        CHECK(!WkVxdXpDpcLookup(0x0400, TRUE, TRUE, "KeSetTargetProcessorDpc", same));
-        CHECK(!WkVxdXpDpcLookup(0x040a, FALSE, TRUE, "KeSetTargetProcessorDpc", same));
+        CHECK((SET_DPC_TARGET)WkVxdXpDpcLookup(0x0400, FALSE, TRUE,
+            "KeSetTargetProcessorDpc", same) == target);
+        CHECK(!WkVxdXpDpcLookup(0x0400, TRUE, FALSE, "KeSetTargetProcessorDpc", same));
+        CHECK(!WkVxdXpDpcLookup(0x040a, FALSE, FALSE, "KeSetTargetProcessorDpc", same));
         CALL(SET_DPC_IMPORTANCE, "KeSetImportanceDpc")(&d1, LowImportance);
         CHECK(WvKeInsertQueueDpc(&d1, NULL, NULL));
         CHECK(passRequests == before);

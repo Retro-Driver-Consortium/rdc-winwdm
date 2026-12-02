@@ -295,8 +295,10 @@ BOOLEAN NTAPI WvKeRemoveQueueDpc(PRKDPC dpc)
 }
 
 static VOID NTAPI keSetImportanceDpc(PRKDPC dpc, KDPC_IMPORTANCE importance) { dpc->Importance = (UCHAR)importance; }
-/* The scheduler owns processor zero only (XP DDK ntddk.h:10864).
- * An unsupported processor number leaves the existing target intact. */
+/* Baseline-retained partial binding: the scheduler owns only processor
+ * zero and its UP queue ignores the target, as with the original no-op.
+ * XP stores Number + MAXIMUM_PROCESSORS without validation. Here an
+ * unsupported processor number leaves the existing target intact. */
 static VOID NTAPI keSetTargetProcessorDpc(PRKDPC dpc, CCHAR number)
 {
     if (number == 0) dpc->Number = 0;
@@ -368,7 +370,7 @@ PVOID WkVxdXpDpcLookup(ULONG vmmVersion, BOOLEAN halModule, BOOLEAN optedIn,
         if (same(name, "Exfi386InterlockedDecrementLong"))
             return (PVOID)exfi386InterlockedDecrementLong;
         if (optedIn && same(name, "KeFlushQueuedDpcs")) return (PVOID)flush;
-        if (optedIn && same(name, "KeSetTargetProcessorDpc"))
+        if (same(name, "KeSetTargetProcessorDpc"))
             return (PVOID)keSetTargetProcessorDpc;
     }
     return NULL;

@@ -541,6 +541,9 @@ static NTSTATUS NTAPI ioCreateSystemThread(PVOID object, PHANDLE handle, ULONG a
 
 static PVOID NTAPI mmPageEntireDriver(PVOID address) { return address; }    /* host images are non-paged */
 static VOID NTAPI mmResetDriverPaging(PVOID address) { (void)address; }
+/* A DPC's importance only orders its queue; where the system has no such routine (NT 3.1 and 3.5) the DPC keeps the default one, and the layout of its DPC is not written to. */
+static VOID NTAPI keSetImportanceDpc(PVOID dpc, ULONG importance) { (void)dpc; (void)importance; }
+
 static PVOID NTAPI psGetCurrentThread(VOID) { return currentThread(); }
 
 static BOOLEAN NTAPI psGetVersion(PULONG major, PULONG minor, PULONG build, PUNICODE_STRING csd)
@@ -974,6 +977,7 @@ const WH_EXPORT WhKernelFallback3[] = {
     E("IoUnregisterPlugPlayNotification", ioUnregisterPlugPlayNotification),
     E("IoGetDeviceInterfaces", WhIoGetDeviceInterfaces), E("IoGetDeviceInterfaceAlias", WhIoGetDeviceInterfaceAlias),
     E("MmPageEntireDriver", mmPageEntireDriver), E("MmResetDriverPaging", mmResetDriverPaging),
+    E("KeSetImportanceDpc", keSetImportanceDpc),
     E("PsGetCurrentThread", psGetCurrentThread), E("PsGetVersion", psGetVersion), E("ProbeForRead", probeForRead),
     E("DbgBreakPointWithStatus", dbgBreakPointWithStatus), E("KdDisableDebugger", kdDisableDebugger),
     E("KdEnableDebugger", kdEnableDebugger), E("KdChangeOption", kdChangeOption),

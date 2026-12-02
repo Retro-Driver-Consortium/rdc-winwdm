@@ -215,11 +215,12 @@ derive processor facts from the running scheduler.
   pair uses hal.dll and the AtDpcLevel pair uses ntoskrnl.exe, as in the XP
   import audit. The hosted plain spin-lock entries use UP IRQL exclusion
   without putting a plain-lock sentinel in the queued lock word.
-  The partial target setter in `vxd_sched.c:287` can
-  target the sole supported processor and reject invalid indices
-  according to the verified XP contract. Qualify the UP contract
-  independently and report it partial until the setter gives the XP
-  result on every valid input for that backend. Give flush a scheduler barrier for queued
+  The baseline-retained partial target setter in `vxd_sched.c` binds
+  by default. The UP queue owns only processor zero and ignores the
+  target. The setter stores zero for processor zero and preserves the
+  field for other numbers. XP stores Number + MAXIMUM_PROCESSORS
+  without validation. Exactness requires matching XP's field encoding
+  and qualifying dispatch through the UP queue. Give flush a scheduler barrier for queued
   callbacks, including the running callback and correct IRQL. The XP flush
   contract requires PASSIVE_LEVEL at entry. The hosted implementation
   also requires an initialized scheduler and refuses other calls.
@@ -234,9 +235,11 @@ derive processor facts from the running scheduler.
   hold where the same lock can pass to a native user with an
   incompatible protocol. Use the native target setter on 3.51/4.0
   and native importance on 3.51/4.0. On 3.1/3.50 the target setter
-  needs processor-targeted queue primitives and the partial
-  `hkernel2.c:544` importance no-op needs native queue ordering.
-  A host-owned queue can give those semantics for its DPCs alone.
+  needs processor-targeted queue primitives. The baseline-retained
+  partial importance no-op in `hkernel2.c` binds by default and keeps
+  the native queue's default importance. Exactness requires verified
+  native queue ordering. A later host-owned queue can give those
+  semantics for its DPCs alone.
   A flush that drains only hosted work stays partial on every NT
   release without a verified native barrier. Translate dispatcher
   operations through the native ABI wherever available.

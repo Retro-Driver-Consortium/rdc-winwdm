@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 from wdxp_step1_alter import SRC, check
+from wdxp_step6_manifest import check_importance_fallback
 
 
 def selftest():
@@ -25,6 +26,25 @@ def selftest():
         check(directory, "low DPC incorrectly schedules an immediate pass", "vxd_sched.c",
               "request = (BOOLEAN)(dpc->Importance != LowImportance);", "request = TRUE;",
               "vmm_sched_test.c", flags, helpers=("host/hmathc.c",), failure="passRequests == before")
+        check(directory, "DPC target gated by the option", "vxd_sched.c",
+              'if (same(name, "KeSetTargetProcessorDpc"))',
+              'if (optedIn && same(name, "KeSetTargetProcessorDpc"))',
+              "vmm_sched_test.c", flags, helpers=("host/hmathc.c",), failure="target != NULL")
+
+        host = SRC / "host/hkernel2.c"
+        check_importance_fallback(host)
+        original = host.read_text(encoding="ascii")
+        entry = '    E("KeSetImportanceDpc", keSetImportanceDpc),\n'
+        assert original.count(entry) == 1
+        altered = directory / host.name
+        altered.write_text(original.replace(entry, ""), encoding="ascii")
+        try:
+            check_importance_fallback(altered)
+        except AssertionError as error:
+            assert str(error) == "missing default NT DPC importance fallback"
+        else:
+            raise AssertionError("removing the NT DPC importance fallback passed")
+
         cx8_flags = ["-m32", "-march=pentium", "-pthread", "-DWK_XP_CX8_HOST_TEST",
                      "-I" + str(SRC / "qa/vmm_hio_host"), "-I" + str(SRC / "include")]
         helpers = ("kernel/vxd_lookup.c", "kernel/wdmcpu.c")
@@ -55,6 +75,7 @@ def selftest():
               "if (observed == before) return observed;", "if (observed == before) return updated;",
               "wkw120_test.c", supplement_flags, helpers=supplement_helpers,
               failure="add(&value, 1) == 2147483647L")
+    print("wdxp_step6_alter: default DPC target gate and missing NT importance fallback caught")
     print("wdxp_step6_alter: wrong affinity bit, DPC importance, compare-exchange and exchange-add results caught")
 
 
