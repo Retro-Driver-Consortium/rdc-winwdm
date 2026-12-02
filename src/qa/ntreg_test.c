@@ -118,7 +118,7 @@ static VAL *valueByName(KEY *k, const WCHAR *name, ULONG n)
 }
 static NTSTATUS fill(VAL *v, KEY_VALUE_FULL_INFORMATION *info, ULONG length, PULONG result)
 {
-    ULONG nameBytes = regLength(v->name) * 2, offset = (20 + nameBytes + 7) & ~7UL, need = offset + v->bytes;
+    ULONG nameBytes = regLength(v->name) * 2, offset = (20 + nameBytes + 7) & ~7UL, need = v->bytes ? offset + v->bytes : 20 + nameBytes; /* as the system's reply is sized for an empty value */
     *result = need;
     if (length < need) return STATUS_BUFFER_TOO_SMALL;
     info->Type = v->type;
@@ -126,7 +126,7 @@ static NTSTATUS fill(VAL *v, KEY_VALUE_FULL_INFORMATION *info, ULONG length, PUL
     info->DataLength = v->bytes;
     info->NameLength = nameBytes;
     memcpy(info->Name, v->name, nameBytes);
-    memcpy((UCHAR *)info + offset, v->data, v->bytes);
+    if (v->bytes) memcpy((UCHAR *)info + offset, v->data, v->bytes);
     return STATUS_SUCCESS;
 }
 static NTSTATUS regZwQueryValueKey(HANDLE h, PUNICODE_STRING name, KEY_VALUE_INFORMATION_CLASS kind,

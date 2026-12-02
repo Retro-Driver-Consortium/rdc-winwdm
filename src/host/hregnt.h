@@ -227,7 +227,7 @@ static NTSTATUS ntqRead(HANDLE key, PCWSTR name, ULONG index, NTQ_VALUE *value)
     else status = regZwEnumerateValueKey(key, index, KeyValueFullInformation, info, needed, &needed);
     if (status != STATUS_SUCCESS) { regFree(block); return NT_SUCCESS(status) ? STATUS_UNSUCCESSFUL : status; }
     if (info->NameLength > needed || 20 + info->NameLength > needed ||
-        info->DataOffset > needed || info->DataLength > needed - info->DataOffset) {
+        (info->DataLength && (info->DataOffset > needed || info->DataLength > needed - info->DataOffset))) {
         regFree(block);
         return STATUS_UNSUCCESSFUL;
     }
@@ -239,7 +239,7 @@ static NTSTATUS ntqRead(HANDLE key, PCWSTR name, ULONG index, NTQ_VALUE *value)
     value->Name[info->NameLength / sizeof(WCHAR)] = 0;
     value->Type = info->Type;
     value->Bytes = info->DataLength;
-    value->Data = block + info->DataOffset;
+    value->Data = info->DataLength ? block + info->DataOffset : block; /* an empty value's offset may lie past the reply */
     return STATUS_SUCCESS;
 }
 
