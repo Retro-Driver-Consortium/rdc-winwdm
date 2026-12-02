@@ -981,3 +981,48 @@ resolver refuses the name and NDIS ordinal lookup. The Windows 2000
 stub supplies the pool query. The existing tests passed 999 routed
 9x stub checks, 694 Windows 2000 stub checks and 84 and 86 shared
 library checks. See record 0044, sections 3.2 and 3.2.1.
+
+## 24. Loaded NDIS.VXD export decoder
+
+Task 6.12 implements the host-testable decoder of record 0068,
+section 3.2. It reads mapped LE object ranges, scans the code objects
+for the registration service, and decodes the nine immediate pushes
+backwards. Object bounds disambiguate instruction widths where the
+loaded image no longer supplies the offline reader's fixup information.
+Two distinct in-bounds readings refuse the whole scan. The decoder
+checks the pointers for every hit, then reads the arrays for
+`ndis.sys`, matched without case. It returns the names in ascending
+byte order with their public ordinals and addresses, and gives the
+layer the highest named ordinal plus one. Refusal publishes no
+entries or ordinal base.
+
+The host test passed 184 checks, including four generated vectors
+whose code bytes were read by both decoders. It checked multiple
+registrations and code objects, another module, mixed-case module
+names, the last possible call position, both immediate widths, signed
+extension, and a push whose operand resembles another instruction.
+It checked refusal for malformed and ambiguous calls, bad or
+unreadable pointers, duplicate names, truncated arrays, too many
+names, invalid ordinal ranges, and an empty image or a scan with no
+NDIS exports. With the vectors absent, it printed its skip message
+and passed the remaining 149 checks.
+
+All 38 altered copies were caught by assertions. They weakened the
+signature or code scan, accepted incomplete or ambiguous arguments,
+used the wrong immediate width or extension, skipped pointer or
+object validation, relaxed module matching, truncated mappings or
+accepted truncated arrays and unterminated names, skipped address or
+ordinal checks, accepted duplicate names, changed sort order or
+address indexing, chose the wrong highest ordinal or layer base,
+ignored the output capacity, or published an empty or partial result.
+
+The existing NDIS host and translator tests passed 1584 host
+scenarios, 3281 Windows 95 translator checks, 2193 common translator
+checks, 359 NT 3.1 MAC checks and 9 NT miniport translator checks.
+The 5.1 helper, pure NDIS, routed stub and legacy-mapper library
+tests passed 1344, 126, 999 and 84 checks respectively.
+
+The generated vectors are made-up images. Comparisons with real
+Windows 98 First Edition, Second Edition and Me images are still owed.
+The guest probe of record 0068, section 5, is still to be run. The VxD
+side has yet to be written.
