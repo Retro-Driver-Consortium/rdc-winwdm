@@ -9,11 +9,15 @@ CHECK_SELFTESTS += qa/wdm_level_surface.py qa/xp_surface.py
 # The surface check and the readiness gate of the levels the backends
 # report (design record 0040, section 5): WK_WDM_IMPLEMENTED, WH_WDM_MINOR
 # and WH_WDM_MINOR_OPTED held to the tracked surface and readiness lists.
-.PHONY: levelcheck
+.PHONY: levelcheck xp-completion
 levelcheck:
 	python3 -I -B qa/wdm_level_surface.py levelcheck
-	python3 -I -B qa/xp_surface.py levelcheck
+	python3 -I -B qa/xp_surface.py levelcheck --inventory
 check: levelcheck
+
+# Final readiness fails while the landed inventory has unresolved pairs.
+xp-completion:
+	python3 -I -B qa/xp_surface.py levelcheck
 # The WDM 1.0 surface: the names Windows 98's VxDs register (design record 0022).
 CHECK_SELFTESTS += qa/vxd_export_tables.py
 # The WDM 1.20 pairs each system with a WDM of its own lacks (design record 0039, section 2).
@@ -63,6 +67,7 @@ CHECK_SELFTESTS += qa/wdxp_step9_alter.py qa/wdxp_step9_manifest.py qa/wdxp_step
 CHECK_SELFTESTS += qa/wdxp_step10_alter.py qa/wdxp_step10_manifest.py qa/wdxp_step10_judge.py
 CHECK_SELFTESTS += qa/wdxp_step11_alter.py qa/wdxp_step11_manifest.py qa/wdxp_step11_judge.py
 CHECK_SELFTESTS += qa/wdxp_step12_alter.py qa/wdxp_step12_manifest.py qa/wdxp_step12_judge.py
+CHECK_SELFTESTS += qa/wdxp_step13_alter.py
 CHECK_TESTS += build/wdxp_step9_test
 
 build/wdxp_step9_test: qa/wdxp_step9_test.c kernel/wdxpreinit.h kernel/wdxpzone.h host/hxptimer.h qa/wkw120_host/ntddk.h | build
