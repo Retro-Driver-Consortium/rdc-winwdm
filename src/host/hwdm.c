@@ -598,7 +598,7 @@ static BOOLEAN contiguousRetag(const WH_CONTIGUOUS *block, BOOLEAN uncached)
 {
     ULONG base = (ULONG)block->Base, first = (ULONG)block->Physical;
     ULONG offset = 0, last = (block->Bytes - 1) & WH_X86_FRAME;
-    ULONG flags, updated, oldBits, pde, pte, address;
+    ULONG updated, oldBits, pde, pte, address;
     ULONG cacheBits = uncached ? WH_X86_CACHE : 0;
     volatile ULONG *directory = contiguousDirectory();
     if (!directory || ((base | first) & 0xfffUL) || base < 0x80000000UL ||
@@ -627,18 +627,23 @@ static BOOLEAN contiguousRetag(const WH_CONTIGUOUS *block, BOOLEAN uncached)
         offset += PAGE_SIZE;
     }
 
-    flags = WkCcSaveDisable();
-    if (!uncached) contiguousFlush();
-    for (offset = 0;; offset += PAGE_SIZE) {
-        volatile ULONG *leaf;
-        address = base + offset;
-        leaf = &contiguousTable(address >> 22)[(address >> 12) & 0x3ffUL];
-        *leaf = WhContiguousCacheBits(*leaf, cacheBits);
-        contiguousInvalidate(address);
-        if (offset == last) break;
+    /* Callers cannot access the block during allocation or free. Keep
+     * interrupts off only for one batch and its cache/TLB transition. */
+    for (offset = 0; offset <= last;) {
+        unsigned pages = WhContiguousRetagPages((last - offset) / PAGE_SIZE + 1);
+        ULONG flags = WkCcSaveDisable();
+        if (!uncached) contiguousFlush();
+        while (pages--) {
+            volatile ULONG *leaf;
+            address = base + offset;
+            leaf = &contiguousTable(address >> 22)[(address >> 12) & 0x3ffUL];
+            *leaf = WhContiguousCacheBits(*leaf, cacheBits);
+            contiguousInvalidate(address);
+            offset += PAGE_SIZE;
+        }
+        if (uncached) contiguousFlush();
+        WkCcRestore(flags);
     }
-    if (uncached) contiguousFlush();
-    WkCcRestore(flags);
     return TRUE;
 }
 
@@ -651,6 +656,7 @@ static PVOID NTAPI mmAllocateContiguousMemorySpecifyCache(SIZE_T bytes, PHYSICAL
     WK_U64 physical;
     PVOID base, result = NULL, held[WH_RETAG_TRIES];
     ULONG attempt, heldCount = 0;
+    unsigned remaining;
     WH_CONTIGUOUS *slot;
     if (policy == WH_CACHE_REFUSE || !bytes || lowest.QuadPart < 0 ||
         highest.QuadPart < 0 || boundary.QuadPart < 0) return NULL;
@@ -673,9 +679,10 @@ static PVOID NTAPI mmAllocateContiguousMemorySpecifyCache(SIZE_T bytes, PHYSICAL
     /* A block the system maps with a 4 MB page (low memory on NT 4.0) cannot
      * be retagged page by page. Keep such blocks while the next try is made, so
      * that it lands elsewhere, then give them all back. */
-    for (attempt = 0; attempt < WH_RETAG_TRIES; ++attempt) {
+    remaining = WhContiguousTries((ULONG)bytes);
+    for (attempt = 0; attempt < WH_RETAG_TRIES && remaining; ++attempt) {
         base = WhContiguousSearch(&ops, (ULONG)bytes, (WK_U64)lowest.QuadPart,
-            (WK_U64)highest.QuadPart, (WK_U64)boundary.QuadPart, &physical);
+            (WK_U64)highest.QuadPart, (WK_U64)boundary.QuadPart, &physical, &remaining);
         if (!base) { WhLog("host: contiguous search found no block (cache %d)\n", (int)cache); break; }
         KeAcquireSpinLock(&contiguousLock, &old);
         slot = WhContiguousInsert(contiguous, base, (ULONG)bytes, cache, physical);

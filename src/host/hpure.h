@@ -272,6 +272,22 @@ static __inline int WhContiguousFits(WK_U64 physical, unsigned long bytes, WK_U6
 #define WH_CONTIGUOUS_TRIES 16
 #define WH_CONTIGUOUS_BUDGET (16UL * 1024 * 1024)
 #define WH_CONTIGUOUS_SLOTS 64
+#define WH_RETAG_BATCH_PAGES 64
+
+static __inline unsigned WhContiguousRetagPages(unsigned remaining)
+{
+    return remaining < WH_RETAG_BATCH_PAGES ? remaining : WH_RETAG_BATCH_PAGES;
+}
+
+static __inline unsigned WhContiguousTries(unsigned long bytes)
+{
+    unsigned long limit;
+    if (!bytes) return 0;
+    /* Allow one native request at any size; bound the total when retrying. */
+    if (bytes > WH_CONTIGUOUS_BUDGET) return 1;
+    limit = WH_CONTIGUOUS_BUDGET / ((bytes + 4095) & ~4095UL);
+    return limit < WH_CONTIGUOUS_TRIES ? (unsigned)limit : WH_CONTIGUOUS_TRIES;
+}
 
 typedef struct {
     void *Context;
@@ -281,23 +297,19 @@ typedef struct {
 } WH_CONTIGUOUS_OPS;
 
 static __inline void *WhContiguousSearch(const WH_CONTIGUOUS_OPS *ops, unsigned long bytes,
-    WK_U64 lowest, WK_U64 highest, WK_U64 boundary, WK_U64 *physical)
+    WK_U64 lowest, WK_U64 highest, WK_U64 boundary, WK_U64 *physical, unsigned *remaining)
 {
     void *held[WH_CONTIGUOUS_TRIES], *block = 0;
-    unsigned count = 0, tries = 1;
+    unsigned count = 0;
     if (highest > 0xffffffffUL) highest = 0xffffffffUL;
     if (!bytes || lowest > highest || bytes - 1 > highest - lowest ||
         (boundary && ((boundary & (boundary - 1)) || bytes > boundary))) return 0;
 
-    /* Allow one native request at any size. Limit the page-rounded total
-     * across candidates when retrying, since NT uses scarce contiguous RAM. */
-    if (bytes <= WH_CONTIGUOUS_BUDGET) {
-        unsigned long rounded = (bytes + 4095) & ~4095UL;
-        unsigned long limit = WH_CONTIGUOUS_BUDGET / rounded;
-        tries = limit < WH_CONTIGUOUS_TRIES ? (unsigned)limit : WH_CONTIGUOUS_TRIES;
-    }
-    while (count < tries) {
+    /* Charge every native allocation to the caller's budget, including the
+     * candidate it may keep after a failed retag. */
+    while (*remaining) {
         WK_U64 start;
+        --*remaining;
         block = ops->Allocate(ops->Context, bytes, highest);
         if (!block) break;
         start = ops->Physical(ops->Context, block);

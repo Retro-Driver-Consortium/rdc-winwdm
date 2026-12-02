@@ -1127,19 +1127,21 @@ static void contiguousSearch(void)
     CONTIGUOUS_FAKE fake = {0};
     WH_CONTIGUOUS_OPS ops = { &fake, contiguousFakeAllocate, contiguousFakePhysical, contiguousFakeFree };
     WK_U64 phys = 0;
-    unsigned i;
+    unsigned i, remaining;
     fake.Available = 3;
     fake.Candidates[0].Physical = 0x10000;
     fake.Candidates[1].Physical = 0x1f000;
     fake.Candidates[2].Physical = 0x20000;
 
-    CHECK(WhContiguousSearch(&ops, 0x2000, 0, 0x1ffffffffULL, 0, &phys) == &fake.Candidates[0]);
+    remaining = WhContiguousTries(0x2000);
+    CHECK(WhContiguousSearch(&ops, 0x2000, 0, 0x1ffffffffULL, 0, &phys, &remaining) == &fake.Candidates[0]);
     CHECK(fake.Highest == 0xffffffffUL && fake.Bytes == 0x2000 && phys == 0x10000);
     CHECK(fake.Allocations == 1 && fake.Frees == 0 && fake.Candidates[0].Live);
     contiguousFakeFree(&fake, &fake.Candidates[0]);
     fake.Allocations = fake.Frees = 0;
 
-    CHECK(WhContiguousSearch(&ops, 0x2000, 0x11000, 0x2ffff, 0x10000, &phys) == &fake.Candidates[2]);
+    remaining = WhContiguousTries(0x2000);
+    CHECK(WhContiguousSearch(&ops, 0x2000, 0x11000, 0x2ffff, 0x10000, &phys, &remaining) == &fake.Candidates[2]);
     CHECK(phys == 0x20000 && fake.Highest == 0x2ffff);
     CHECK(fake.Allocations == 3 && fake.Frees == 2);
     CHECK(!fake.Candidates[0].Live && !fake.Candidates[1].Live && fake.Candidates[2].Live);
@@ -1148,26 +1150,48 @@ static void contiguousSearch(void)
     fake.Allocations = fake.Frees = 0;
     fake.Available = WH_CONTIGUOUS_TRIES;
     for (i = 0; i < fake.Available; ++i) fake.Candidates[i].Physical = i * 0x2000;
-    CHECK(!WhContiguousSearch(&ops, 0x2000, 0x30000, 0x3ffff, 0, &phys));
+    remaining = WhContiguousTries(0x2000);
+    CHECK(!WhContiguousSearch(&ops, 0x2000, 0x30000, 0x3ffff, 0, &phys, &remaining));
     CHECK(fake.Allocations == WH_CONTIGUOUS_TRIES && fake.Frees == WH_CONTIGUOUS_TRIES);
     for (i = 0; i < fake.Available; ++i) CHECK(!fake.Candidates[i].Live);
 
     fake.Allocations = fake.Frees = 0;
-    CHECK(!WhContiguousSearch(&ops, 0x500001, 0x100000, 0xffffff, 0, &phys));
+    remaining = WhContiguousTries(0x500001);
+    CHECK(!WhContiguousSearch(&ops, 0x500001, 0x100000, 0xffffff, 0, &phys, &remaining));
     CHECK(fake.Allocations == 3 && fake.Frees == 3);
     for (i = 0; i < fake.Available; ++i) CHECK(!fake.Candidates[i].Live);
 
     fake.Allocations = fake.Frees = 0;
     fake.Available = 1;
     fake.Candidates[0].Physical = 0xfffff000UL;
-    CHECK(!WhContiguousSearch(&ops, 0x1001, 0, 0x1ffffffffULL, 0, &phys));
+    remaining = WhContiguousTries(0x1001);
+    CHECK(!WhContiguousSearch(&ops, 0x1001, 0, 0x1ffffffffULL, 0, &phys, &remaining));
     CHECK(fake.Allocations == 2 && fake.Frees == 1 && !fake.Candidates[0].Live);
 
     fake.Allocations = 0;
-    CHECK(!WhContiguousSearch(&ops, 0, 0, 0xffffffffUL, 0, &phys));
-    CHECK(!WhContiguousSearch(&ops, 0x1000, 0x20000, 0x1ffff, 0, &phys));
-    CHECK(!WhContiguousSearch(&ops, 0x1000, 0, 0xffffffffUL, 0x100001000ULL, &phys));
+    CHECK(!WhContiguousSearch(&ops, 0, 0, 0xffffffffUL, 0, &phys, &remaining));
+    CHECK(!WhContiguousSearch(&ops, 0x1000, 0x20000, 0x1ffff, 0, &phys, &remaining));
+    CHECK(!WhContiguousSearch(&ops, 0x1000, 0, 0xffffffffUL, 0x100001000ULL, &phys, &remaining));
     CHECK(!fake.Allocations);
+
+    /* Keep the first two candidates as failed retags, then spend the rest of
+     * the same budget on placement misses. The fitting fifth block is unused. */
+    fake.Frees = 0;
+    fake.Available = 5;
+    fake.Candidates[0].Physical = 0x400000;
+    fake.Candidates[1].Physical = 0x800000;
+    fake.Candidates[2].Physical = 0;
+    fake.Candidates[3].Physical = 0;
+    fake.Candidates[4].Physical = 0xc00000;
+    remaining = WhContiguousTries(0x400000);
+    CHECK(WhContiguousSearch(&ops, 0x400000, 0x400000, 0xffffffffUL, 0, &phys, &remaining) == &fake.Candidates[0]);
+    CHECK(WhContiguousSearch(&ops, 0x400000, 0x400000, 0xffffffffUL, 0, &phys, &remaining) == &fake.Candidates[1]);
+    CHECK(!WhContiguousSearch(&ops, 0x400000, 0x400000, 0xffffffffUL, 0, &phys, &remaining));
+    CHECK(remaining == 0 && fake.Allocations == 4 && fake.Frees == 2);
+    CHECK(fake.Candidates[0].Live && fake.Candidates[1].Live && !fake.Candidates[4].Live);
+    contiguousFakeFree(&fake, &fake.Candidates[0]);
+    contiguousFakeFree(&fake, &fake.Candidates[1]);
+    CHECK(WhContiguousTries(WH_CONTIGUOUS_BUDGET + 1) == 1);
 }
 
 static void contiguousRecords(void)
@@ -1214,6 +1238,11 @@ static void contiguousCachePolicy(void)
         }
     }
     CHECK(WhContiguousCache(6, 1, 0) == WH_CACHE_REFUSE);
+    CHECK(WhContiguousRetagPages(1) == 1);
+    CHECK(WhContiguousRetagPages(63) == 63);
+    CHECK(WhContiguousRetagPages(64) == 64);
+    CHECK(WhContiguousRetagPages(65) == 64);
+    CHECK(WhContiguousRetagPages(0x80000) == 64);
     CHECK(WhContiguousPte(0x77, cached, WH_X86_CACHE, &uncached, &old));
     CHECK(old == 0 && (uncached ^ cached) == WH_X86_CACHE);
     CHECK(WhContiguousPte(0x77, uncached, old, &restored, &old));

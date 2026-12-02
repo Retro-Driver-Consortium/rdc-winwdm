@@ -40,6 +40,7 @@
 
 #define NTQ_EXTRA (2 * sizeof(WCHAR))
 #define NTQ_LIMIT 0x1000000UL /* the largest value or string the walk takes in */
+#define NTQ_READ_RETRIES 3
 
 /* NT 4.0 delivers a REG_MULTI_SZ list that starts with the empty string as
  * one empty string; NT 3.51 delivers nothing (vectors 65, 117 to 119). The
@@ -85,15 +86,24 @@ static PWSTR ntqExpand(const WCHAR *environment, const WCHAR *text, ULONG bytes,
                 for (k = i + 1; k < chars && text[k]; ++k) if (text[k] == '%') { close = k; break; }
                 if (close > i + 1) {
                     const WCHAR *entry;
-                    for (entry = environment; *entry; entry += regLength(entry) + 1) {
+                    for (entry = environment; *entry;) {
                         ULONG j = 0, len = close - i - 1;
-                        while (j < len && entry[j] && ntqUpper(entry[j]) == ntqUpper(text[i + 1 + j])) ++j;
-                        if (j == len && entry[j] == '=') { value = entry + j + 1; valueChars = regLength(value); break; }
+                        ULONG entryChars = regLength(entry);
+                        /* At the cap, regLength has not found the next entry. */
+                        if (entryChars == 0x8000) { regFree(out); return NULL; }
+                        if (len < entryChars && entry[len] == '=') {
+                            while (j < len && ntqUpper(entry[j]) == ntqUpper(text[i + 1 + j])) ++j;
+                            if (j == len) {
+                                value = entry + len + 1;
+                                valueChars = entryChars - len - 1;
+                                break;
+                            }
+                        }
+                        entry += entryChars + 1;
                     }
                 }
             }
             if (value) {
-                if (valueChars > NTQ_LIMIT) { regFree(out); return NULL; }
                 if (n + valueChars + 2 > capacity) { capacity = (n + valueChars + chars + 8) * 2; goto again; }
                 for (k = 0; k < valueChars; ++k) out[n++] = value[k];
                 i = close + 1;
@@ -204,7 +214,7 @@ static NTSTATUS ntqDeliver(PRTL_QUERY_REGISTRY_TABLE entry, PWSTR name, ULONG ty
 static NTSTATUS ntqRead(HANDLE key, PCWSTR name, ULONG index, NTQ_VALUE *value)
 {
     UNICODE_STRING text = { 0, 0, NULL };
-    ULONG needed = 0, i;
+    ULONG needed = 0, i, attempt;
     NTSTATUS status;
     KEY_VALUE_FULL_INFORMATION *info;
     PUCHAR block;
@@ -217,15 +227,22 @@ static NTSTATUS ntqRead(HANDLE key, PCWSTR name, ULONG index, NTQ_VALUE *value)
         status = regZwEnumerateValueKey(key, index, KeyValueFullInformation, NULL, 0, &needed);
     }
     if (status != STATUS_BUFFER_TOO_SMALL && status != STATUS_BUFFER_OVERFLOW) return NT_SUCCESS(status) ? STATUS_UNSUCCESSFUL : status;
-    /* A value is a driver parameter, not a file: refuse a size that could wrap the sums below. */
-    if (needed > NTQ_LIMIT) return STATUS_INSUFFICIENT_RESOURCES;
-    block = regAlloc(needed + NTQ_EXTRA + sizeof(WCHAR));
-    if (!block) return STATUS_INSUFFICIENT_RESOURCES;
-    for (i = 0; i < needed + NTQ_EXTRA + sizeof(WCHAR); ++i) block[i] = 0;
-    info = (KEY_VALUE_FULL_INFORMATION *)block;
-    if (name) status = regZwQueryValueKey(key, &text, KeyValueFullInformation, info, needed, &needed);
-    else status = regZwEnumerateValueKey(key, index, KeyValueFullInformation, info, needed, &needed);
-    if (status != STATUS_SUCCESS) { regFree(block); return NT_SUCCESS(status) ? STATUS_UNSUCCESSFUL : status; }
+    for (attempt = 0;; ++attempt) {
+        ULONG supplied = needed;
+        /* A value is a driver parameter, not a file: bound the allocation. */
+        if (supplied > NTQ_LIMIT) return STATUS_INSUFFICIENT_RESOURCES;
+        block = regAlloc(supplied + NTQ_EXTRA + sizeof(WCHAR));
+        if (!block) return STATUS_INSUFFICIENT_RESOURCES;
+        for (i = 0; i < supplied + NTQ_EXTRA + sizeof(WCHAR); ++i) block[i] = 0;
+        info = (KEY_VALUE_FULL_INFORMATION *)block;
+        if (name) status = regZwQueryValueKey(key, &text, KeyValueFullInformation, info, supplied, &needed);
+        else status = regZwEnumerateValueKey(key, index, KeyValueFullInformation, info, supplied, &needed);
+        if (status == STATUS_SUCCESS && needed >= 20 && needed <= supplied) break;
+        regFree(block);
+        if (status != STATUS_BUFFER_TOO_SMALL && status != STATUS_BUFFER_OVERFLOW)
+            return NT_SUCCESS(status) ? STATUS_UNSUCCESSFUL : status;
+        if (attempt == NTQ_READ_RETRIES || needed <= supplied) return STATUS_UNSUCCESSFUL;
+    }
     if (info->NameLength > needed || 20 + info->NameLength > needed ||
         (info->DataLength && (info->DataOffset > needed || info->DataLength > needed - info->DataOffset))) {
         regFree(block);

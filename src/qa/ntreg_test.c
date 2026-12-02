@@ -22,7 +22,7 @@ static long outstanding;
 static PVOID regAlloc(SIZE_T bytes) { PVOID p = calloc(1, bytes ? bytes : 1); if (p) ++outstanding; return p; }
 static VOID regFree(PVOID p) { if (p) { --outstanding; free(p); } }
 static VOID regCopy(PVOID d, const VOID *s, ULONG n) { memcpy(d, s, n); }
-static ULONG regLength(PCWSTR t) { ULONG n = 0; if (t) while (t[n]) ++n; return n; }
+static ULONG regLength(PCWSTR t) { ULONG n = 0; if (t) while (n < 0x8000 && t[n]) ++n; return n; }
 static NTSTATUS regString(PCWSTR t, PUNICODE_STRING out)
 {
     ULONG n = regLength(t);
@@ -38,6 +38,7 @@ static BOOLEAN regIsString(ULONG t) { return t == 1 || t == 2 || t == 7; }
 typedef struct { WCHAR name[96]; ULONG type, bytes; UCHAR data[128]; int live; } VAL;
 typedef struct { WCHAR path[160]; VAL v[16]; int live; } KEY;
 static KEY keys[16];
+static unsigned growReads;
 
 static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 static int sameText(const WCHAR *a, const WCHAR *b, ULONG n)
@@ -118,9 +119,12 @@ static VAL *valueByName(KEY *k, const WCHAR *name, ULONG n)
 }
 static NTSTATUS fill(VAL *v, KEY_VALUE_FULL_INFORMATION *info, ULONG length, PULONG result)
 {
-    ULONG nameBytes = regLength(v->name) * 2, offset = (20 + nameBytes + 7) & ~7UL, need = v->bytes ? offset + v->bytes : 20 + nameBytes; /* as the system's reply is sized for an empty value */
+    ULONG nameBytes = regLength(v->name) * 2, offset = (20 + nameBytes + 7) & ~7UL, need;
+    BOOLEAN grew = info && growReads;
+    if (grew) { --growReads; v->data[v->bytes++] = 'x'; }
+    need = v->bytes ? offset + v->bytes : 20 + nameBytes; /* as the system's reply is sized for an empty value */
     *result = need;
-    if (length < need) return STATUS_BUFFER_TOO_SMALL;
+    if (length < need) return grew && (growReads & 1) ? STATUS_BUFFER_OVERFLOW : STATUS_BUFFER_TOO_SMALL;
     info->Type = v->type;
     info->DataOffset = offset;
     info->DataLength = v->bytes;
@@ -347,9 +351,64 @@ static void reading(const char *golden, ULONG version)
     compare(golden);
 }
 
+static void growingValue(void)
+{
+    HANDLE key = (HANDLE)(ULONG_PTR)4;
+    VAL *stored = &keys[0].v[0];
+    NTQ_VALUE value;
+    keys[0].live = stored->live = 1;
+    stored->name[0] = 'N';
+    stored->type = 3; /* REG_BINARY */
+    stored->bytes = 1;
+    growReads = 2;
+    CHECK(ntqRead(key, u"N", 0, &value) == STATUS_SUCCESS);
+    CHECK(value.Bytes == 3 && memcmp(value.Data, "\0xx", 3) == 0);
+    ntqFree(&value);
+    growReads = 1;
+    CHECK(ntqRead(key, NULL, 0, &value) == STATUS_SUCCESS);
+    CHECK(value.Bytes == 4 && memcmp(value.Data, "\0xxx", 4) == 0);
+    ntqFree(&value);
+    growReads = NTQ_READ_RETRIES + 2;
+    CHECK(ntqRead(key, u"N", 0, &value) == STATUS_UNSUCCESSFUL);
+    CHECK(growReads == 1 && outstanding == 0);
+    growReads = 0;
+}
+
+static void longEnvironmentEntry(void)
+{
+    static WCHAR environment[0x8010];
+    PWSTR expanded;
+    ULONG i, bytes;
+    environment[0] = 'N';
+    environment[1] = '=';
+    for (i = 2; i < 0x7fff; ++i) environment[i] = 'x';
+    expanded = ntqExpand(environment, u"%n%", 4 * sizeof(WCHAR), &bytes);
+    CHECK(expanded && bytes == 0x7ffe * sizeof(WCHAR) &&
+          expanded[0] == 'x' && expanded[0x7ffc] == 'x' && expanded[0x7ffd] == 0);
+    regFree(expanded);
+
+    environment[0x7fff] = 'x';
+    expanded = ntqExpand(environment, u"%n%", 4 * sizeof(WCHAR), &bytes);
+    CHECK(!expanded);
+    regFree(expanded);
+
+    /* A false match inside a long unrelated entry must never be used. */
+    environment[0] = 'X';
+    environment[0x8000] = 'x';
+    memcpy(environment + 0x8001, u"N=wrong", sizeof(u"N=wrong"));
+    expanded = ntqExpand(environment, u"%n%", 4 * sizeof(WCHAR), &bytes);
+    CHECK(!expanded);
+    regFree(expanded);
+    CHECK(outstanding == 0);
+}
+
 int main(int argc, char **argv)
 {
-    if (argc > 1) {
+    growingValue();
+    longEnvironmentEntry();
+    if (argc == 2 && strcmp(argv[1], "--skip-fixtures") == 0) {
+        puts("SKIP ntreg fixtures (--skip-fixtures)");
+    } else if (argc > 1) {
         int i;
         for (i = 1; i < argc; ++i) reading(argv[i], strstr(argv[i], "351") ? 0x0351 : 0x0400);
     } else {
@@ -358,12 +417,7 @@ int main(int argc, char **argv)
             "../docs/testing/evidence/qrv-nt351-native.txt" };
         static const ULONG versions[] = { 0x0400, 0x0351 };
         int i;
-        for (i = 0; i < 2; ++i) {
-            FILE *probe = fopen(defaults[i], "rb");
-            if (!probe) continue;
-            fclose(probe);
-            reading(defaults[i], versions[i]);
-        }
+        for (i = 0; i < 2; ++i) reading(defaults[i], versions[i]);
     }
     printf("%s: %d ntreg checks, %d failures\n", failures ? "FAIL" : "PASS", checks, failures);
     return failures != 0;

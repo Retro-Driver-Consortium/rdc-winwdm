@@ -36,6 +36,8 @@ Record 0063 step 2 makes NT's `RtlQueryRegistryValues` exact, "including the wat
 
 **Test.** `src/qa/ntreg_test.c` runs the same battery over an in-memory registry and compares each vector's lines with the evidence files; the faulting and user-hive vectors are skipped by name, each with its reason. It passes under gcc and clang with `-Wall -Wextra -Werror` (`make check` runs it).
 
+The walk retries a growing value up to three times after the first data query. It refuses an environment entry that reaches the shared length scan's 32768-WCHAR limit. Host checks inject value growth and exercise both sides of the entry limit. The default fixture run requires both evidence files.
+
 ## 3. The SpecifyCache pair
 
 `host/hwdm.c` and `host/hpure.h`, with the pure parts tested in `src/qa/hpure_test.c`.
@@ -43,6 +45,8 @@ Record 0063 step 2 makes NT's `RtlQueryRegistryValues` exact, "including the wat
 - **Placement.** A search, not one try: candidates from the system's `MmAllocateContiguousMemory(bytes, highest)` are held while a block fitting lowest address and boundary is looked for (at most 16 tries and 16 MiB), then every rejected one is given back. `highest` is clamped to 4 GB less one.
 - **Cache types.** `MmCached` and `MmHardwareCoherentCached` are the cached block. `MmNonCached` and `MmNonCachedUnordered` retag the page table entries of that block's own mapping to uncached on a verified uniprocessor, non-PAE x86 host, after checking the self-map, every entry and the active directory for a second mapping, with the block rounded up to whole pages; no I/O mapping of cached RAM is made. `MmWriteCombined` and `MmUSWCCached` are refused (NULL): they need the PAT programmed and an alias proof.
 - **Free.** A 64-entry table keyed by base holds size, cache type and physical start; the free needs the same cache type, restores the entries to cached, flushes, then calls the system's free. An unknown or mismatched free is logged and does nothing.
+
+The placement budget is shared by all retries, including when earlier candidates are held after a failed retag. A native request larger than 16 MiB still gets one attempt. The active-directory alias scan and leaf validation precede the interrupt-masked updates. Each update masks interrupts for at most 64 pages and one cache flush, with the block private throughout the transition on the supported UP host. Host checks exercise the shared attempt budget and the update batch size. Cache and TLB transitions require guest readings.
 
 **Readings (emulator, single; `-cpu pentium`, uniprocessor).** NT 3.51: `WKQCP.SYS` 21 checks, 0 failures: cached blocks pass; `MmNonCached` and `MmNonCachedUnordered` blocks (a sub-page request rounded to a page) read back with PCD and PWT set, the same pages read back cached after the free, and write-combined requests are refused. NT 4.0: every `MmNonCached` block refused, because the system maps low contiguous memory with a 4 MB page (KSEG0, "large page alias" in the host log) and eight tries land in it too. The cached pair stays partial on NT 4.0 for those types until a page-splitting mapping is written. NT 3.1 and 3.5 were not read.
 
