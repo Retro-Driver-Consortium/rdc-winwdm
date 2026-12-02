@@ -10,8 +10,8 @@ pair by profile. The [import comparison](wdm-120-surface/xp-step5-comparison.csv
 records default and option binding for each occurrence. The
 [image comparison](wdm-120-surface/xp-step5-images.csv) tests each affected
 image's full set of imports from the 148 pairs. The modeled default bindings
-have zero new losses. The three Windows 95 report holds from step 4 still
-account for the cumulative losses. The option now satisfies the
+have zero new or cumulative losses. Both Windows 95 resource reports
+carry forward as exact from step 4. The option now satisfies the
 148-pair comparison for loose/tdpipe.sys on both 95 editions. The
 protected controls carry forward from step 4. The reported WDM levels
 stay at their existing gates.
@@ -107,7 +107,9 @@ Compare linked imports and runtime starts separately.
   successful page remains cached and fixed through the paired free.
   Require WWXPNC to fail binding in both modes. Run WWXPSECT to observe
   permanent residency and replay default binding of SP3/modem.sys.
-  Replay the loose/tdpipe.sys import set in both modes and record any
+  Carry forward the step 4 Windows 95 resource-report and importer
+  replays on the same rebuilt WINWDM.386. Replay the loose/tdpipe.sys
+  import set in both modes and record any
   unresolved imports or additional module dependencies before starting it.
 - On NT 3.1, 3.50, 3.51 and 4.0 use WWXPMEM, WWXPVAL, WWXPOWN and
   WWXPNC with the option off and on. Check the resolved addresses

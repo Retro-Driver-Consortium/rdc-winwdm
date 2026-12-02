@@ -22,7 +22,7 @@ HAL = "hal.dll"
 KERNEL = "ntoskrnl.exe"
 SET_DATA = (HAL, "HalSetBusData")
 CONFIG = (KERNEL, "IoGetConfigurationInformation")
-HELD_REPORTS = {(KERNEL, "IoReportResourceUsage"), (KERNEL, "IoReportResourceForDetection")}
+REPORTS = {(KERNEL, "IoReportResourceUsage"), (KERNEL, "IoReportResourceForDetection")}
 PAIRS = (
     (HAL, "HalAssignSlotResources"),
     (HAL, "HalGetBusDataByOffset"),
@@ -48,6 +48,17 @@ def check_supplement(detectors):
     ), "HalSetBusData must bind through the default HAL group"
 
 
+def check_report_lookup(loader):
+    assert "resourceExports[] = { WkResExports, NULL }" in loader
+    assert '''        a = WkVxdXpDpcLookup(vmmVersion, halModule, optedIn, name, same);
+        if (a) return a;
+        a = WkLoaderLookupTables(resourceExports, FALSE, name);
+        if (a) return a;
+        a = WkVxdXpMemoryLookup(vmmVersion, halModule, optedIn, name);''' in loader, (
+        "resource reports must bind unconditionally in the common VMM lookup"
+    )
+
+
 def capabilities(audit):
     native = native_cover(PAIRS)
     check_supplement(wkw120list.names())
@@ -67,14 +78,11 @@ def capabilities(audit):
     loader = (SRC / "kernel/vxd_loader.c").read_text(encoding="ascii")
     default_tables = loader.split("stage2Exports[] = {", 1)[1].split("};", 1)[0]
     assert "WkResExports" not in default_tables
-    assert "win3ResourceExports[] = { WkResExports, NULL }" in loader
-    assert """if (WkPlatKind() == WK_PLATFORM_3X) {
-            a = WkLoaderLookupTables(win3ResourceExports, FALSE, name);""" in loader
+    check_report_lookup(loader)
     for opted in (False, True):
         offered = wdm.vmm_names(opted=opted)
-        assert all(name not in offered for _, name in HELD_REPORTS)
         for pair in PAIRS:
-            binds = pair not in HELD_REPORTS and audit[pair]["WINWDM.386"] != "missing"
+            binds = pair in REPORTS or audit[pair]["WINWDM.386"] != "missing"
             assert (pair[1] in offered) == binds, pair
     host = source_tables([SRC / "host/hexport.c", SRC / "host/hkernel.c"], wdm.HOST_KINDS)
     assert {"HalGetBusDataByOffset", "HalSetBusData"} <= host["halBusData"]
@@ -83,7 +91,7 @@ def capabilities(audit):
     result = {}
     for pair in PAIRS:
         baseline = tuple(normalize(state) for state in audit_columns(audit, pair))
-        vmm = "held" if pair in HELD_REPORTS else baseline[0]
+        vmm = "exact" if pair in REPORTS else baseline[0]
         if pair == CONFIG:
             vmm = "hosted-pending"
         nt = baseline[2:6]
@@ -126,8 +134,7 @@ def comparison(audit, after, previous):
         before = original(audit, pair)
         for index, profile in enumerate(PROFILES):
             prior, current = previous[pair][index], after[pair][index]
-            if default(prior) and not default(current):
-                assert profile.startswith("95 ") and pair in HELD_REPORTS
+            assert default(current) or not default(prior), (profile, pair)
             for image in images:
                 out.writerow(("XP extra", profile, image, *pair, before[index], prior, current,
                               default(before[index]), default(prior), default(current), option(current)))
@@ -176,8 +183,7 @@ def image_comparison(audit, after, prior_providers):
             changes = "|".join(pair[1] for pair in scope if previous[pair] != current[pair])
             out.writerow((profile, image, int(original_binds), int(old_binds),
                           int(new_binds), int(all(map(option, current.values()))), changes))
-        expected = {"DRIVER/eqn.sys", "SP3/parport.sys", "SP3/rocket.sys"} if profile.startswith("95 ") else set()
-        assert lost == original_lost == expected, (profile, lost, original_lost, expected)
+        assert not lost and not original_lost, (profile, lost, original_lost)
     return stream.getvalue()
 
 
@@ -200,7 +206,7 @@ def selftest(write=False):
     verify(DATA / "xp-step4-capabilities.csv", stream.getvalue(), write)
     verify(DATA / "xp-step4-comparison.csv", comparison(audit, after, previous), write)
     verify(DATA / "xp-step4-images.csv", image_comparison(audit, after, previous), write)
-    print("wdxp_step4_manifest: 11 XP pairs, 130 imports, 13 profiles, three held-report losses per 95 edition")
+    print("wdxp_step4_manifest: 11 XP pairs, 130 imports, 13 profiles, exact 95 resource reports, zero default-binding losses")
 
 
 if __name__ == "__main__":

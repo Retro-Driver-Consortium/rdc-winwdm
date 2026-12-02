@@ -13,7 +13,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from wdxp_step1_manifest import DATA, LIB_MODULE, PROFILES, ROOT
 from wdxp_step2_manifest import CACHE, check_allowlist, rows, verify
-from wdxp_step4_manifest import HELD_REPORTS, default, option, original
+from wdxp_step4_manifest import REPORTS, check_report_lookup, default, option, original
 from xp_surface import USABLE, mkw120stub, native_cover, source_tables, wdm
 
 KERNEL = "ntoskrnl.exe"
@@ -55,7 +55,8 @@ def capabilities(audit):
     lookup = (SRC / "kernel/vxd_lookup.c").read_text(encoding="ascii")
     assert "WkMemoryApproximateExports, NULL" in lookup
     assert "WkMemoryApproximateExports" not in loader.split("stage2Exports[] = {", 1)[1].split("};", 1)[0]
-    assert all(not ({name for _, name in HELD_REPORTS} & wdm.vmm_names(opted=opted))
+    check_report_lookup(loader)
+    assert all({name for _, name in REPORTS} <= wdm.vmm_names(opted=opted)
                for opted in (False, True))
 
     stub = (SRC / "w120/wkw120stubsys.c").read_text(encoding="ascii")
@@ -142,8 +143,7 @@ def image_comparison(audit, after):
                 assert new_option or not old_option, (profile, image)
                 out.writerow((profile, image, int(old_bind), int(prior_bind), int(new_bind),
                               int(old_option), int(new_option), changes))
-        expected = {"DRIVER/eqn.sys", "SP3/parport.sys", "SP3/rocket.sys"} if profile.startswith("95 ") else set()
-        assert cumulative_losses == expected, (profile, cumulative_losses)
+        assert not cumulative_losses, (profile, cumulative_losses)
     return stream.getvalue()
 
 
@@ -181,7 +181,7 @@ def selftest(write=False):
     verify(DATA / "xp-step5-capabilities.csv", stream.getvalue(), write)
     verify(DATA / "xp-step5-comparison.csv", comparison(audit, after), write)
     verify(DATA / "xp-step5-images.csv", image_comparison(audit, after), write)
-    print("wdxp_step5_manifest: 17 XP pairs, 107 imports, 13 profiles, zero new default-binding losses")
+    print("wdxp_step5_manifest: 17 XP pairs, 107 imports, 13 profiles, zero new or cumulative default-binding losses")
 
 
 if __name__ == "__main__":

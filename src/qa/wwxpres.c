@@ -1,4 +1,4 @@
-/* Single-import probe for the Windows 95 resource-report hold.
+/* Single-import probe for the Windows 95 resource usage binding.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later

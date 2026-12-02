@@ -1,4 +1,4 @@
-"""Alter the 95 offset read and the 98-family HAL detector inventory.
+"""Alter the 95 offset read, resource binding and 98-family HAL detector inventory.
 
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from wdxp_step1_alter import SRC, check
 from wdxp_step4_manifest import (
     LIB_MODULE, PROFILES, SET_DATA, capabilities, check_supplement,
-    comparison, original, previous_providers, rows, wkw120list,
+    check_report_lookup, comparison, original, previous_providers, rows, wkw120list,
 )
 
 
@@ -36,8 +36,26 @@ def check_previous_providers():
     assert (entry["original default"], entry["previous default"]) == ("0", "1")
 
 
+def check_report_hold():
+    loader = (SRC / "kernel/vxd_loader.c").read_text(encoding="ascii")
+    lookup = "        a = WkLoaderLookupTables(resourceExports, FALSE, name);\n        if (a) return a;"
+    assert loader.count(lookup) == 1
+    held = loader.replace(lookup, '''        if (WkPlatKind() == WK_PLATFORM_3X) {
+            a = WkLoaderLookupTables(resourceExports, FALSE, name);
+            if (a) return a;
+        }''')
+    try:
+        check_report_lookup(held)
+    except AssertionError as failure:
+        if str(failure) != "resource reports must bind unconditionally in the common VMM lookup":
+            raise
+    else:
+        raise SystemExit("restored Windows 95 resource-report hold was accepted")
+
+
 def selftest():
     check_previous_providers()
+    check_report_hold()
     flags = ["-DWK_HOST_TEST", "-I" + str(SRC / "qa/vmm_mem_host"), "-I" + str(SRC / "include")]
     with tempfile.TemporaryDirectory() as temp:
         directory = Path(temp)
@@ -70,7 +88,7 @@ def selftest():
             raise
     else:
         raise SystemExit("removed HAL-module entry was accepted")
-    print("wdxp_step4_alter: prior-step precedence checked; non-PCI success, partial write and removed HAL detector caught")
+    print("wdxp_step4_alter: prior-step precedence checked; non-PCI success, partial write, removed HAL detector and restored 95 report hold caught")
 
 
 if __name__ == "__main__":

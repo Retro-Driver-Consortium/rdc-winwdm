@@ -10,7 +10,7 @@ profile,image,original default,previous default,current default,current option,s
 95 retail,DRIVER/diwan.sys,1,1,1,1,
 95 retail,DRIVER/epcfw2k.sys,1,1,1,1,IoGetConfigurationInformation
 95 retail,DRIVER/epstw2k.sys,1,1,1,1,IoGetConfigurationInformation
-95 retail,DRIVER/eqn.sys,1,1,0,0,IoGetConfigurationInformation|IoReportResourceUsage
+95 retail,DRIVER/eqn.sys,1,1,1,1,IoGetConfigurationInformation|IoReportResourceUsage
 95 retail,DRIVER/fsvga.sys,0,0,0,0,
 95 retail,DRIVER/ftdisk.sys,0,0,0,0,
 95 retail,DRIVER/g200m.sys,1,1,1,1,
@@ -40,8 +40,8 @@ profile,image,original default,previous default,current default,current option,s
 95 retail,SP3/i81xnt5.sys,1,1,1,1,
 95 retail,SP3/mtxparhm.sys,1,1,1,1,
 95 retail,SP3/nv4_mini.sys,0,0,0,0,
-95 retail,SP3/parport.sys,1,1,0,0,IoGetConfigurationInformation|IoReportResourceUsage
-95 retail,SP3/rocket.sys,1,1,0,0,IoReportResourceUsage
+95 retail,SP3/parport.sys,1,1,1,1,IoGetConfigurationInformation|IoReportResourceUsage
+95 retail,SP3/rocket.sys,1,1,1,1,IoReportResourceUsage
 95 retail,SP3/s3gnbm.sys,1,1,1,1,
 95 retail,SP3/sisagp.sys,1,1,1,1,
 95 retail,SP3/uagp35.sys,1,1,1,1,
@@ -84,7 +84,7 @@ profile,image,original default,previous default,current default,current option,s
 95 OSR2,DRIVER/diwan.sys,1,1,1,1,
 95 OSR2,DRIVER/epcfw2k.sys,1,1,1,1,IoGetConfigurationInformation
 95 OSR2,DRIVER/epstw2k.sys,1,1,1,1,IoGetConfigurationInformation
-95 OSR2,DRIVER/eqn.sys,1,1,0,0,IoGetConfigurationInformation|IoReportResourceUsage
+95 OSR2,DRIVER/eqn.sys,1,1,1,1,IoGetConfigurationInformation|IoReportResourceUsage
 95 OSR2,DRIVER/fsvga.sys,0,0,0,0,
 95 OSR2,DRIVER/ftdisk.sys,0,0,0,0,
 95 OSR2,DRIVER/g200m.sys,1,1,1,1,
@@ -114,8 +114,8 @@ profile,image,original default,previous default,current default,current option,s
 95 OSR2,SP3/i81xnt5.sys,1,1,1,1,
 95 OSR2,SP3/mtxparhm.sys,1,1,1,1,
 95 OSR2,SP3/nv4_mini.sys,0,0,0,0,
-95 OSR2,SP3/parport.sys,1,1,0,0,IoGetConfigurationInformation|IoReportResourceUsage
-95 OSR2,SP3/rocket.sys,1,1,0,0,IoReportResourceUsage
+95 OSR2,SP3/parport.sys,1,1,1,1,IoGetConfigurationInformation|IoReportResourceUsage
+95 OSR2,SP3/rocket.sys,1,1,1,1,IoReportResourceUsage
 95 OSR2,SP3/s3gnbm.sys,1,1,1,1,
 95 OSR2,SP3/sisagp.sys,1,1,1,1,
 95 OSR2,SP3/uagp35.sys,1,1,1,1,

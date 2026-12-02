@@ -8,5 +8,5 @@ ntoskrnl.exe,IoAssignResources,held,held,held,system,system,system,held,held,hel
 ntoskrnl.exe,IoGetConfigurationInformation,hosted-pending,hosted-pending,system,system,system,system,system,system,system,system,system,system,system
 ntoskrnl.exe,IoQueryDeviceDescription,held,held,system,system,system,system,held,held,held,system,system,system,system
 ntoskrnl.exe,IoReportDetectedDevice,held,held,held,held,held,held,held,held,held,system,system,system,system
-ntoskrnl.exe,IoReportResourceForDetection,held,held,held,held,held,held,held,held,held,system,system,system,system
-ntoskrnl.exe,IoReportResourceUsage,held,held,hosted-pending,hosted-pending,hosted-pending,hosted-pending,system,system,system,system,system,system,system
+ntoskrnl.exe,IoReportResourceForDetection,exact,exact,held,held,held,held,held,held,held,system,system,system,system
+ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,hosted-pending,hosted-pending,hosted-pending,system,system,system,system,system,system,system
