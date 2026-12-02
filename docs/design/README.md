@@ -76,3 +76,5 @@ A record carries no date, copies no code of another project, names no review too
 | [0064](0064-windows-95-resource-reports.md) | Windows 95 resource reports, exact | proposed | 1.8 |
 | [0065](0065-windows-95-pci-bus-data.md) | Windows 95 PCI bus data, exact | agreed | 1.8, 1.8-R |
 | [0066](0066-nt-host-registry-query-and-cache-pair.md) | NT host: RtlQueryRegistryValues and the SpecifyCache pair | proposed | 1.8, 1.8-R |
+| [0067](0067-nt40-uncached-contiguous-large-pages.md) | NT 4.0 uncached contiguous blocks under 4 MB pages | proposed | 1.8, 1.8-R |
+| [0068](0068-nt-host-wc-uswc-mp-pae.md) | NT host SpecifyCache on WC, USWC, multiprocessor and PAE profiles | proposed | 1.8, 1.8-R |
