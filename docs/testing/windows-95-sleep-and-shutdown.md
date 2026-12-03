@@ -97,7 +97,7 @@ imports per image and `check-imports: 7 images, 0 failed`.
 | `W130.386` | `45aed6047f5e9fb307974d9d1d1615e7aa89db97dd559df1c1a0adf66681d785` |
 | `cmtrace/WINWDM.386` | `d110d3777079160563d34f38d2175acff2a44fe827504412cfaf58ca25d217cb` |
 
-A guest reading of the physical wake path is owed.
+The next sections record the QEMU readings and subsequent evidence rules.
 
 ## 6. Fresh VMM clock evidence during CONFIG_SHUTDOWN
 
@@ -107,7 +107,8 @@ logged 4,008 passes. Its last sampled idle count was 3,841. The clock
 passed its 55 s bound and the run finished 85 wall seconds after the
 shutdown keys were sent, from the queue log timestamps.
 
-The OSR2 QEMU run of `09b03600` (cmtrace SHA-256
+The OSR2 QEMU job `wwusb5-osr2-cm-noanswer2-h2` of `09b03600`
+(cmtrace SHA-256
 `d110d3777079160563d34f38d2175acff2a44fe827504412cfaf58ca25d217cb`)
 logged exactly 12,445,029 entered and returned passes with IF set and
 zero halts. The clock advanced from 9,711 to 74,711 ms. The run boot
@@ -158,8 +159,7 @@ The separate check of the rebuilt images reported
 | `W130.386` | `1690826ef170c9bd712c632552ecb324792c44953c3b285f9cb8738fc8f7abfc` |
 | `cmtrace/WINWDM.386` | `b23a3e02c488d0b9446a5a2c7f7cfd7bd647a858d106d10c580986f59f07cc8f` |
 
-A new OSR2 QEMU run is owed to measure shutdown wall time and read
-callback counts, the timeout armed flag, halts and fallbacks together.
+The next section records the OSR2 reading of this intermediate build.
 
 ## 7. Clock advance across a halt during CONFIG_SHUTDOWN
 
@@ -180,8 +180,11 @@ the first halt. It requires another 10 ms after a platform refusal
 or a wake with no clock advance. The trace includes chained halts
 and unproven wakes.
 A halt can still block if interrupt delivery stops after a proven
-wake. The rebuilt image's guest wake path, fallback counts, wall
-time, whole bound and containment are owed.
+wake. The final image was read on QEMU, with a simulated platform
+used for the host policy tests below. See the
+[final guest readings](wwusb5-usb-readings.md#final-halting-wait-under-question-670)
+for wake and fallback counts, wall times, the whole bounds and
+containment. The physical wake path on real hardware remains unread.
 
 WSL GCC built the ordinary and `WK_CM_TRACE` lifecycle tests using
 the Makefile's host flags. Both printed

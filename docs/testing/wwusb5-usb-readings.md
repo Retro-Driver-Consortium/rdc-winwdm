@@ -6,8 +6,8 @@ These are QEMU emulator readings for tasks 3.5-R and 4.9-R. Each
 completed job is a single reading. The `cm-noanswer` shutdown used one
 WKCMPOW PCI test stack in Mode 0 and one in Mode 3. The Mode 3 stack held
 both its registered shutdown IRP and its system-power shutdown IRP.
-The earlier two-held-stack `cm-noanswer2` case is outside this pass
-verdict. Hosted suspend used both fixtures in Mode 0.
+The final shutdown readings also include `cm-noanswer2`, with both
+stacks held. Hosted suspend used both fixtures in Mode 0.
 The NT jobs installed one standalone helper at a time.
 
 | Job | Guest base | Image or package (SHA-256 below) | Queue exit | Verdict |
@@ -78,9 +78,11 @@ For CONFIGMG rig jobs, `result.json` identifies the package and
 
 ## 3.5-R - Windows 95 shutdown with a pending IRP
 
-When WKCMPOW holds `IRP_MJ_SHUTDOWN` in Mode 3, `WkSchedRunUntil` calls
-`WkSchedPass` directly without idling. About 210 groups of 65,536 passes
-cover the 55 s guest-clock bound under QEMU `-icount shift=2`.
+In the earlier trace-only runs, when WKCMPOW held `IRP_MJ_SHUTDOWN`
+in Mode 3, the wait ran scheduler passes without idling. About 210
+groups of 65,536 passes covered the 55 s guest-clock bound under QEMU
+`-icount shift=2`. The final wait can halt between empty scheduler
+passes under the rules of [design record 0038, question 670](../design/0038-windows-95-sleep-and-shutdown-pass.md#shutdown-wait-idling-question-670-decided).
 The earlier rig had a 240 s post-trigger budget and a 600 s run
 budget. See [the earlier readings](wwusb4-usb-readings.md#finding-4-the-35-r-rows-rig-rebuilt).
 
@@ -110,20 +112,103 @@ The fixed trace image also completed both Start menu jobs (`-t3`), exit 0
 on OSR2 (692 s) and retail (1,037 s), using `GUESTQ-END` elapsed times. Commit `b2689001` fixed two
 trace-only problems. Caller logging could delay the calculation of a
 relative deadline, and a thread delay could inherit an object's wait
-timer trace flag. The ordinary VMM outputs matched the baseline for
-both trace commits.
+timer trace flag.
 
-| Ordinary image | SHA-256 in baseline and both trace builds |
-|---|---|
-| `WINWDM.386` | `ac79ffa5a3449afd1de385e388a78ef168d34cab64c6f9870ce31caccd26b6b6` |
-| `W100.386` | `e62bdda55ce01edd3ef05c541a4f748c6ac63a11145e634fcc3db9cdaa9779a3` |
-| `W105.386` | `d1a1e092557c04ef1dc29f8ca13d22df9f96e6f3dce8a30471943a007acb440f` |
-| `W110.386` | `1d3a89cbbae3459424baeaa1a43d2697bd21a9b9617efc39ec9ef3ca09fc2c87` |
-| `W120.386` | `45b5b80cb9c5940da79ca566393f7ce2e9468699aa9757d0cf88a2a8150b90e1` |
-| `W130.386` | `0b1a8a6320d0e62808d2bf990a711ecf4fad4c46d4280d4b32b9c34a33843e0e` |
+### VMM release and trace image hashes
 
-The lane asks the maintainers about idling between scheduler passes in
-[design record 0038](../design/0038-windows-95-sleep-and-shutdown-pass.md#shutdown-wait-idling-question-number-owed).
+The lane built both sets with its `build.ps1`. The six release images
+from the earlier trace-only head `b2689001` (`out-trace2`) matched
+`dev` byte for byte by SHA-256. Its instrumented cmtrace image had
+the fixed trace hash listed above. The final release images differ
+from `dev` only through the shutdown-idling changes to the
+`vxd_pnp`, `vxd_sched` and `vxd_plat` objects.
+
+| Image | SHA-256, `dev` `eb7b8f0d` (`out-dev`) | SHA-256, `2b1f9cae` (`out-hlt4`) |
+|---|---|---|
+| `WINWDM.386` | `ac79ffa5a3449afd1de385e388a78ef168d34cab64c6f9870ce31caccd26b6b6` | `a414b02d744b212fd1ef9f81ea837325a0cc63d783c4f4f420d7202865f19030` |
+| `W100.386` | `e62bdda55ce01edd3ef05c541a4f748c6ac63a11145e634fcc3db9cdaa9779a3` | `aa8f88ea87fe98bb49a018e68fbc5f257722cc05a9abdb075dc603abe3bb0788` |
+| `W105.386` | `d1a1e092557c04ef1dc29f8ca13d22df9f96e6f3dce8a30471943a007acb440f` | `ccf468a1f2814e6f800055308c3af508350c5efa111c8d4b942bd87d6121b53b` |
+| `W110.386` | `1d3a89cbbae3459424baeaa1a43d2697bd21a9b9617efc39ec9ef3ca09fc2c87` | `e64fb72c543ca97ce8d8f6b6eb24044d38774b09b5e22a6130debcfeb1145e28` |
+| `W120.386` | `45b5b80cb9c5940da79ca566393f7ce2e9468699aa9757d0cf88a2a8150b90e1` | `ebe4b0f6cb5f285a2d3dfa34ba03b01525ae149bc7ad851e2e465109e2de8215` |
+| `W130.386` | `0b1a8a6320d0e62808d2bf990a711ecf4fad4c46d4280d4b32b9c34a33843e0e` | `96aa6698ed40736556a6feda3ed2e0dab01ed2b864bf42c2a50b334a3a5ff3ea` |
+| `cmtrace/WINWDM.386` | `f33e6acf8e0d1aea1062eb9a0bff443e1a3c50e077e783c2c336ec229bc28fc3` | `ed939b8a3b4a4dc4faf2ce720827fbd76c8e8b3163fd651153ca83f21e5645d0` |
+
+### Development readings for the halting wait
+
+- `666cbad6` (`-h1`) attempted a halt after every eligible empty
+  pass once the platform probes passed. The OSR2 and retail
+  `cm-noanswer` jobs both exited 0 and finished 85 s and 87 s after
+  their shutdown keys, respectively, from the queue timestamps.
+- `09b03600` (`-h2`) required fresh VMM tick callback deliveries.
+  The wait did not observe a callback and spun with zero halts.
+  `wwusb5-osr2-cm-noanswer2-h2` finished with a 629 s run boot and
+  414 s from keys to run end by the queue timestamps.
+- `f49778a4` (`-h3`) required 10 ms of fresh VMM clock progress
+  while spinning before each halt. `wwusb5-osr2-cm-noanswer-h3`
+  recorded 4,004 halts and 7,775,989 spin fallbacks at the whole
+  bound of 64,795 ms. Run end was 305 s after keys by the runner's
+  elapsed counters and 300 s by the queue timestamps.
+
+#### Review of the initial halt implementation
+
+The read-only review of `666cbad6` found that an unmasked IRQ0, a
+loaded periodic PIT and an armed VMM timeout established the wake
+path's configuration. They did not establish IRQ0 delivery during
+the synchronous CONFIGMG wait. An earlier tick could satisfy the
+platform check even if delivery had stopped. The design first
+required fresh callbacks in the current wait. The guest did not
+observe them, so the design switched to fresh VMM clock progress and
+then allowed a clock-advancing wake to qualify the next halt. The PIC
+and PIT probes are still platform checks.
+
+### Final halting wait under question 670
+
+The maintainers decided to "Pause between checks". The `-h4` jobs each
+used the `2b1f9cae` cmtrace image (SHA-256 in the build table above).
+All six single QEMU readings exited 0. The four held-stack shutdowns
+passed 12/12 checks each and both controls passed 10/10 each. Keys and run end are the runner's elapsed counters. Wall time is the
+difference between the two printed timestamps in each job's queue
+log. The last column gives the elapsed-counter difference as well.
+
+| Job | Case | Keys (s) | Run end (s) | Wall time (s) | Counter difference (s) |
+|---|---|---:|---:|---:|---:|
+| `wwusb5-osr2-cm-noanswer-h4` | One held stack | 225 | 314 | 84 | 89 |
+| `wwusb5-rtm-cm-noanswer-h4` | One held stack | 225 | 320 | 90 | 95 |
+| `wwusb5-osr2-cm-noanswer2-h4` | Two held stacks | 228 | 329 | 97 | 101 |
+| `wwusb5-osr2-cm-noanswerx-h4` | One held stack, CMSHUT | 228 | 321 | 78 | 93 |
+| `wwusb5-rtm-cm-shutdown-h4` | Shutdown, nothing held | 219 | 254 | 30 | 35 |
+| `wwusb5-osr2-cm-restart-h4` | Restart, nothing held | 219 | 248 | 21 | 29 |
+
+At the first whole-bound marker, the held-stack traces showed:
+
+| Case | Halts | Chained | Unproven wakes | Spin fallbacks | Guest start (ms) | Guest whole bound (ms) |
+|---|---:|---:|---:|---:|---:|---:|
+| OSR2, one held stack | 4,005 | 4,004 | 0 | 1,610 | 9,725 | 64,727 |
+| Retail, one held stack | 4,005 | 4,003 | 1 | 3,610 | 10,439 | 65,440 |
+| OSR2, two held stacks | 4,734 | 4,732 | 1 | 3,718 | 9,725 | 74,737 |
+| OSR2, CMSHUT | 4,005 | 4,004 | 0 | 1,607 | 9,850 | 64,850 |
+
+For one held stack on OSR2 the bound was reached at 64.727 s of
+guest clock, 55.002 s after shutdown began. Wall time from the keys
+to run end fell from about 450 s (454 s by the spinning `-t3`
+job's queue timestamps) to about 86 s (84 s by the `-h4` timestamps,
+89 s from its elapsed counters). For two held stacks the guest
+reached its 65 s bound, passed over both stacks and contained both.
+The four held-stack cases closed the interrupt gate and finished
+containment with bus mastering read back off on the skipped stacks.
+The 2400 s rig limit remains as a safety margin. The final shutdown
+and restart legs all finished within the 600 s default.
+
+The held-stack traces are in `legs/cm95/results/<job>/run-debugcon.log`
+and the queue logs are in `logs/<job>.log`. Earlier fetched traces
+and the retail shutdown control are under `fetched/<job>/`. The
+restart control verdict and wall time come from its queue log. The
+other five jobs have local package manifests confirming the trace hash.
+The [host tests](windows-95-sleep-and-shutdown.md#7-clock-advance-across-a-halt-during-config_shutdown)
+exercise the policy with a fake platform. The QEMU traces show that the
+guest woke and advanced the clock on these runs. A halt can still block
+if interrupt delivery stops after a proven wake. Real hardware remains
+unread.
 
 ### CMSHUT trigger
 
@@ -131,8 +216,8 @@ The lane asks the maintainers about idling between scheduler passes in
 Run-key batch stayed on the `CHOICE /T` screen for the whole run under
 `-icount` and never reached the executable. The rig now starts
 `CMSHUT.EXE` from Start, Run, using the copy in the Windows COMMAND
-directory. Both editions exited 0 and passed the same 12 checks as
-the Start menu shutdown, including the 10 s pass-over, gate closure
+directory. Both editions exited 0 in the earlier fixed-trace runs and passed
+the same 12 checks as the Start menu shutdown, including the 10 s pass-over, gate closure
 and containment with bus mastering read back off.
 
 ## 3.5-R - Windows 95 normal APM suspend and resume
@@ -241,7 +326,7 @@ arbitration while the host holds its PnP gate, failure unwind,
 withdrawal and restart on the xHCI path. A new detection reporter
 would need to preserve kernel arbitration. Explicit strategy 1
 depends on a verified private line. See the
-[maintainer question, number owed](#forced-mode-4-question-number-owed).
+[open maintainer question 671](#forced-mode-4-question-671).
 
 ## 4.9-R - Standalone helpers as first owner on NT
 
@@ -263,7 +348,7 @@ listed guest jobs were cancelled while queued and are NOT READ. The
 `WKMSICM.SYS` and `WKMSICR.SYS` as first owners on NT 3.50, 3.51 and 4.0.
 The NT 3.1 collision case was not offered by that rig.
 
-## Forced mode 4 question (number owed)
+## Forced mode 4 (question 671)
 
 Should release 2 keep and document the forced mode 4 strategy 0
 refusal on hosted NT 3.x/4.0? The lane recommends keeping it. Revisit

@@ -231,12 +231,13 @@ constant clock. A missing sampled return identifies a call that did not
 report its return. A stall between samples can leave a complete pair as
 the last marker.
 
-The trace points are compiled under `WK_CM_TRACE`. The wait policy,
-deadlines and shutdown ordering are unchanged. Verify the image with the
+The trace points are compiled under `WK_CM_TRACE`. The trace-only
+commits kept the wait policy, deadlines and shutdown ordering. Verify
+the image with the
 existing scheduler, I/O and PnP lifetime host tests and a binary
 comparison of the ordinary VMM images. Build the lifecycle test with
 `WK_CM_TRACE` as well to check the shutdown markers. The ordinary
-`WINWDM.386` and `W1xx.386` outputs match the baseline for both trace
+`WINWDM.386` and `W1xx.386` outputs matched the baseline for both trace
 commits. Windows 95 OSR2 and retail passed the Mode 3 Start menu
 shutdown with the fixed trace image.
 
@@ -262,6 +263,9 @@ checks the caller's saved IF, the completion flag, the deadline, and
 the DPC, ready thread and due timer queues again.
 
 ##### Timer delivery during the current wait
+
+This was the first evidence rule after the initial halt implementation.
+The clock rules below superseded it after the guest reading.
 
 The platform counts deliveries of its scheduler tick, the VMM global
 timeout callback. The scheduler snapshots the counter at entry to each
@@ -289,9 +293,12 @@ two callbacks, the requirement for a fresh callback after a halt, and
 the start of a new wait after past callbacks have stopped. It also
 queues work between passes and checks that the next idle check lets it
 run first. The fake clock advances on reads independently of callback
-delivery. Reading the physical wake path in a guest is owed.
+delivery. The guest readings of this rule and its successors are
+recorded in [the test record](../testing/windows-95-sleep-and-shutdown.md#6-fresh-vmm-clock-evidence-during-config_shutdown).
 
 ##### Fresh clock evidence during CONFIG_SHUTDOWN
+
+This intermediate rule was superseded by the next subsection.
 
 Recommended option, lane decision. The guest reached its 65 s bound
 with Get_System_Time advancing and no halt reported. A synchronous
@@ -345,8 +352,9 @@ Host tests exercise the first 10 ms, a chain starting with a 1 ms
 wake, a no-advance wake followed by renewed spinning, pending work,
 platform refusal and wait boundaries. Altered scheduler copies must
 fail when they chain without a qualifying wake, accept a no-advance
-wake, halt too early the first time, or never chain. A subsequent
-OSR2 guest reading is needed to measure the effect on shutdown.
+wake, halt too early the first time, or never chain. The
+[final QEMU readings](../testing/wwusb5-usb-readings.md#final-halting-wait-under-question-670)
+record the wake counts, bounds and shutdown wall times.
 
 ## 4. What stays
 
@@ -369,8 +377,10 @@ The readings are task 3.5-R. In release 1's final round: on Windows 95 OSR2 on Q
 
 The forced `CMSHUT.EXE` trigger passed the same Mode 3 shutdown checks
 as the Start menu on OSR2 and retail, including the bounded wait, gate
-closure and containment. The longer harness limit let the
-instruction-counted guest clock reach the 55 s whole bound.
+closure and containment. The earlier spinning runs used the longer
+harness limit. With question 670 implemented, the final shutdown and
+restart runs finished within the 600 s default. The rig keeps its
+2400 s limit as a safety margin.
 
 Both editions completed bare and hosted suspend and resume in the
 follow-up rig with a 2400 s budget and ROM scenario 2 (user suspend event
