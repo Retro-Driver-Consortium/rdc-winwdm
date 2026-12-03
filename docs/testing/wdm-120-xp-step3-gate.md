@@ -162,3 +162,45 @@ absent. The linked drivers and guest behavior are owed.
   successful driver entry and START_DEVICE. Replay the applicable
   KS, PortCls and Stream paths through filter creation and start,
   and require success. Read USB8023 with the RNDIS markers above.
+
+## Guest readings taken for the 2000 gate
+
+Windows 2000 RTM (5.00.2195) read in QEMU (Pentium III, 256 MiB, ACPI
+off) on the maintainers' base image, with a rig that places WKW120.SYS
+and the stubs in System32\Drivers, registers the probe by an INF
+(AddService), sets WdmApproximate in the kit's key, adopts it with
+HOSTCTL wdm120 adopt and starts it with net start. A probe starts only
+when its checks have no failure. Kernel DbgPrint is not captured on
+this rig, so a refusal is judged by the failed start of an adopted,
+otherwise unchanged probe; the named load-refused line is not read.
+
+Option off and on, started with failures=0: WWXPGTH (the exact hash,
+Cyrillic and Latin-1 case-insensitive values and the algorithm 2
+refusal) and WWXPUP (native uppercase control). WWXPGTM (MmAdvanceMdl,
+the gated row): started with the option on; adopted but failed to
+start with the option off (system error 2001), the refusal. Runs
+wwnames4-w2k-gth-on-a4, gth-off-b1, gtm-on-b1, gtm-off-b1, up-on-b1
+and up-off-b1; image hashes are in the lane scratch (WKW120.SYS
+8c9a6a04448223ae018de06121ac42b277302b35d7dc83a89719e91f4dea9085,
+WKW120L.SYS
+a178ac2281c91ccc1c6b637e68d56facae02cfebc272faac53d50f507c025dff,
+WWXPGTH.SYS
+8173cadc51d96f9e801bed71886a0ab9699d24d70b68307a185c20c3bfefd532,
+WWXPGTM.SYS
+fbfc9e34b2871dd6c53252810050440a8623940fa239e3a9e9583ae8bc590bfc).
+
+Default load, option off, on the branch build: USBSTOR on NT 4.0 and
+NT 3.51 (wwnames4-nt40-usbstor-h1, wwnames4-nt351-usbstor-h1: `host:
+node <n> usbstor start device -> 0`, with the NT host now importing
+RtlUpcaseUnicodeChar, WDMHOST.SYS
+107881e2fcd8ae337f4cb65b1b9dce476aac49a86dd80b849103c4c9c65fafa6). The
+Windows 95 default-load legs (USBSTOR on RTM and OSR2) passed on the
+WINWDM.386 of the sibling Windows 95 branch, which this branch does
+not change.
+
+Not read, named for the maintainers: the 2000 SP1 and SP4 images (no
+base image exists), the 98 FE, 98 SE and Me profiles (no probe loader
+rig; a probe image has to be bound to a root-enumerated devnode behind
+WKW120.VXD), the XP sr.sys image on adopted 2000 itself (not in the
+lane's media), USBSTOR and USB8023 on adopted 2000, and a debugger
+capture of the load-refused line.
