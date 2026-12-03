@@ -29,6 +29,7 @@ if (-not (Test-Path $Base)) { Say "base missing"; Say "exit 4"; exit 4 }
 $run = "$V\$Id"
 $env:PYTHONPATH = ""
 $ex = @(); if ($Extra) { $ex = $Extra -split " " }
+if ($Extra -eq "real") { $ex = @("--real") }
 if ($Os -eq "sp4") { $ex += @("--cpu", "pentium3") }
 if ($Os -ne "rtm") { $ex += @("--layout", "dvorak") }
 if ($Os -eq "sp3") { $ex += @("--logon-rounds", "3", "--boot-wait", "150") }
