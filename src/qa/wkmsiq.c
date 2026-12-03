@@ -56,7 +56,7 @@ static NTSTATUS query(PDEVICE_OBJECT device, PFILE_OBJECT file, BOOLEAN rdc,
     PIO_STACK_LOCATION stack;
     KEVENT done;
     KIRQL old = PASSIVE_LEVEL;
-    NTSTATUS callStatus, status;
+    NTSTATUS status;
 
     *bytes = 0;
     if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
@@ -69,24 +69,25 @@ static NTSTATUS query(PDEVICE_OBJECT device, PFILE_OBJECT file, BOOLEAN rdc,
         rdc ? WK_RDCHLPR_IOCTL_QUERY : WK_MSIHLPR_IOCTL_QUERY;
     stack->Parameters.DeviceIoControl.InputBufferLength = input;
     stack->Parameters.DeviceIoControl.OutputBufferLength = output;
-    if (rdc) stack->Parameters.DeviceIoControl.Type3InputBuffer = buffer;
-    else {
-        /* A caller-allocated IRP uses a caller-owned buffered-I/O buffer. */
+    if (rdc) {
+        /* The protocol returns the reply in the Type3InputBuffer block. */
+        stack->Parameters.DeviceIoControl.Type3InputBuffer = buffer;
+        irp->UserBuffer = NULL;
+    } else {
+        /* The probe supplies the buffered IOCTL's system buffer directly. */
         irp->AssociatedIrp.SystemBuffer = buffer;
-        irp->Flags = IRP_BUFFERED_IO;
+        irp->Flags |= IRP_BUFFERED_IO;
     }
 
     KeInitializeEvent(&done, NotificationEvent, FALSE);
     IoSetCompletionRoutine(irp, queryDone, &done, TRUE, TRUE, TRUE);
     if (dispatch) KeRaiseIrql(DISPATCH_LEVEL, &old);
-    callStatus = IoCallDriver(device, irp);
+    (void)IoCallDriver(device, irp);
     if (dispatch) KeLowerIrql(old);
     KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, NULL);
     status = irp->IoStatus.Status;
     *bytes = irp->IoStatus.Information;
     IoFreeIrp(irp);
-    if (dispatch && callStatus == STATUS_PENDING && NT_SUCCESS(status))
-        return STATUS_PENDING;
     return status;
 }
 

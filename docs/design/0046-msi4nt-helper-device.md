@@ -172,10 +172,14 @@ Create and close succeed. The query is internal IOCTL `0x0022240B`
 (FILE_DEVICE_UNKNOWN, function 0x902, METHOD_NEITHER, FILE_ANY_ACCESS).
 Other requests get STATUS_INVALID_DEVICE_REQUEST. The query takes the
 caller's writable kernel block from the DDK IO_STACK_LOCATION's
-Type3InputBuffer. The caller must keep that storage resident through
-completion at DISPATCH_LEVEL. The query allocates nothing and never
-waits. User mode, NULL storage, unequal lengths or Size differing from
-the input length get STATUS_INVALID_PARAMETER. Equal lengths below
+Type3InputBuffer and writes the reply in place by design. The V2.0
+and V2.1 callers set equal input and output lengths and pass only that
+pointer. The standalone helper also passes this block to XhciHlprAnswer
+for the reply. Irp->UserBuffer is ignored. The caller must keep that
+storage resident through completion at DISPATCH_LEVEL. The query
+allocates nothing and never waits. User mode, NULL storage, unequal
+lengths or Size differing from the input length get
+STATUS_INVALID_PARAMETER. Equal lengths below
 0x34 get STATUS_BUFFER_TOO_SMALL before reading the block. CallerMajor
 other than 2 gets STATUS_REVISION_MISMATCH after checking Size.
 Refusals return zero bytes and preserve the block.
@@ -228,8 +232,9 @@ by the explicit msiq and host-msiq-fail groups and are QA images.
    lookup.long each expect NULL.
 4. msi.query-dispatch and rdc.query-dispatch issue their IRPs between
    KeRaiseIrql and KeLowerIrql. The 2000 DDK NTDDK.H IRP completion
-   contract lets the probe retain the IRP until it can free it. The
-   caller-owned kernel buffers stay resident through completion. The
+   contract lets the probe retain the IRP until it can read the final
+   status and byte count and free the IRP. The caller-owned kernel buffers
+   stay resident through completion. The
    lookup.dispatch and lookup.passive checks expect NULL and the
    imported IoCreateDevice address, respectively.
 5. The address checks run after both file objects are dereferenced.
@@ -245,5 +250,21 @@ by the explicit msiq and host-msiq-fail groups and are QA images.
 7. WKMSICM.SYS or WKMSICR.SYS owns its corresponding native name
    before the host starts. The host logs the skip for the collision;
    msi.collision-owner or rdc.collision-owner reads the fixture's
-   distinct status. The other endpoint runs its reply and resolver
-   checks under the ordinary host. Use separate boots for both owners.
+   customer status 0xE0004D51 with zero bytes. The other endpoint runs its
+   reply and resolver checks under the ordinary host. Use separate boots
+   for both owners.
+
+## 10. Hosted NT interrupt mode 4 reading
+
+In a single NT 3.1 QEMU reading with both helper devices served,
+rdcuxhci accepted the RDC routine lookup (`msg4.helper=00000001`).
+`MsgIrqIsaClaim` returned `MSGIRQ_STATUS_UNSUPPORTED` (5) at the msi4nt
+claim preflight (`msg4.claim=00000005`). WDMHOST already supplies
+`IoReportResourceUsage`, but rdcuxhci's `hcdMsgNtResolve` hides the name
+as specified in rdc-usb-windows design record 0009 section 13.4. The
+preflight also found no `IoReportResourceForDetection`. The forced mode
+4 start refused with `STATUS_DEVICE_CONFIGURATION_ERROR` (`C0000182`),
+the specified outcome for this failure.
+
+Number owed. Enabling strategy 0 on hosted NT 3.x/4.0 belongs to main
+as an rdc-usb-windows driver policy change.

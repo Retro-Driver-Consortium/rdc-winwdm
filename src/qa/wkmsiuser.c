@@ -1,4 +1,5 @@
 /* Native name-open check for the helper devices, design record 0046.
+ * MSIQ.EXE always exits 0. Read the printed status lines for the results.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later

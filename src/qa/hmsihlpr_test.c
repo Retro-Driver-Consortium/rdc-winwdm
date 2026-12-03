@@ -238,6 +238,8 @@ static void rdcSuccess(unsigned int size, unsigned short minor)
         expected[0x36 - 0x10] = 0x34;
         expected[0x37 - 0x10] = 0x12;
     }
+    /* The adapter passes Type3InputBuffer alone. This is the same block
+     * whose reply bytes are checked below, as in the standalone helper. */
     CHECK(WhRdcRequest(15, 0x0022240BU, b.Raw, size, size, 1, RDC_FIND_WORD, &bytes) == 0);
     CHECK(bytes == end);
     CHECK(memcmp(b.Raw, saved.Raw, 0x10) == 0);

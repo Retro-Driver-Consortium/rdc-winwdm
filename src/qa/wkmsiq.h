@@ -6,6 +6,7 @@
 #ifndef WINWDM_WKMSIQ_H
 #define WINWDM_WKMSIQ_H
 
-#define WK_MSIQ_COLLISION_STATUS STATUS_NOT_IMPLEMENTED
+/* Customer error status reserved for the QA fixtures. */
+#define WK_MSIQ_COLLISION_STATUS ((NTSTATUS)0xE0004D51UL)
 
 #endif
