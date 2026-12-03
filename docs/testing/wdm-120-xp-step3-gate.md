@@ -68,7 +68,7 @@ images. The VMM and the 98/Me supplement keep the partial Latin-1 fold.
 The 466-name readiness check now counts 447 exact and 19 partial NT
 host names, with 19 option rows and none missing.
 
-**Open edge - XP SP3 Unicode table parity (maintainers).** XP SP3's
+**Open edge - XP SP3 Unicode table parity (question for the maintainers).** XP SP3's
 table can differ for characters Unicode added after Windows 2000.
 The adopted provider follows the running Windows 2000 system's table.
 Decide whether XP SP3's mappings for those characters are also
@@ -203,4 +203,7 @@ base image exists), the 98 FE, 98 SE and Me profiles (no probe loader
 rig; a probe image has to be bound to a root-enumerated devnode behind
 WKW120.VXD), the XP sr.sys image on adopted 2000 itself (not in the
 lane's media), USBSTOR and USB8023 on adopted 2000, and a debugger
-capture of the load-refused line.
+capture of the load-refused line. On 2000 SP3 the four probes were
+attempted (`wwnames4-w2ksp3-*-c1`): WWXPGTH with the option off
+started, and the other three ended before the command when the guest
+shut down at logon, a rig failure; SP3 is read for that one probe only.
