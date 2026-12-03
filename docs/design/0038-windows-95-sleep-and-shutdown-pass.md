@@ -189,23 +189,30 @@ Looked at and left as it is for release 1. A stack told while another thread hol
 
 ### 3.9 Shutdown wait trace
 
-The Windows 95 two-stack Mode 3 reading appeared to stop after
-dispatching the second request when the harness cut the run short.
-The short-limit traces show paired scheduler pass entry and return
-markers with an advancing VMM clock. The same trace image completed
-on OSR2 and retail with a longer harness limit. It passed over the
-registered `IRP_MJ_SHUTDOWN` at 10 s, passed over the system power
-shutdown, and reported one stack told and one passed over. The whole
-bound was reached at 64,906 ms on OSR2 and 65,796 ms on retail. The
-interrupt gate closed and containment finished.
+`cm-noanswer` started one WKCMPOW stack in Mode 0 and one in Mode 3.
+The Mode 3 stack held both its registered shutdown IRP and its system
+power shutdown IRP. The earlier `cm-noanswer2` case held both stacks
+and is outside this pass verdict.
 
-`WkSchedRunUntil` calls `WkSchedPass` directly without idling. About
-210 groups of 65,536 passes cover the 55 s whole bound while the IRP
-is held. Under QEMU `-icount shift=2`, the guest clock in this loop
-runs about 8 to 17 times slower than wall time. The earlier harness
-cutoffs therefore looked like a shutdown hang. The same-image
-long-limit control establishes a harness timing limit. See
-[the Mode 3 readings and job evidence](../testing/wwusb5-usb-readings.md#35-r---windows-95-shutdown-with-a-pending-irp).
+The earlier rig had a 240 s post-trigger budget and a 600 s run budget.
+With the 600 s run setting, both `-t1` jobs were cut off after 473 s of
+run boot. Their paired scheduler markers show an advancing VMM clock,
+last sampled at 31,495 ms on OSR2 and 29,405 ms on retail.
+
+With a longer budget the same trace image completed both `-t2` jobs.
+It passed over the registered `IRP_MJ_SHUTDOWN` at 10 s, passed over
+the system power shutdown, and reported one stack told and one passed
+over. `WkSchedRunUntil` calls `WkSchedPass` directly without idling.
+About 210 groups of 65,536 passes cover the 55 s guest-clock bound
+under QEMU `-icount shift=2`. The bound was reached at 64,906 ms on
+OSR2 and 65,796 ms on retail. The gate closed and containment finished.
+The key marker to run end was about 413 s and 777 s respectively,
+including harness overhead. Retail `-t2` elapsed time was 1,037 s in
+the runner footer and 1,038 s in `GUESTQ-END`. Both fixed-image `-t3`
+jobs also completed. These retries establish a harness timing limit
+for the observed `-t1` jobs. The historical regression question and
+real-hardware behaviour remain open. See
+[the shutdown readings](../testing/wwusb5-usb-readings.md#35-r---windows-95-shutdown-with-a-pending-irp).
 
 The `cmtrace/WINWDM.386` image records the CONFIG_SHUTDOWN wait choice,
 the caller's deadline and physical interrupt flag (IF), registered-major
@@ -246,12 +253,10 @@ thread, with an expiry line expected only for the object wait.
 
 #### Shutdown wait idling (question number owed)
 
-Should the shutdown wait idle with `HLT` and interrupts enabled between
-scheduler passes so a held IRP need not spin the CPU for the whole
-bound? This is a possible later improvement. The observed wall-time
-stretch is specific to QEMU instruction counting and does not affect
-real hardware. A change would need to preserve timer and interrupt
-progress and the existing guest-clock bounds.
+The lane asks the maintainers whether the shutdown wait should idle
+with `HLT` and interrupts enabled between scheduler passes to reduce
+CPU use while an IRP is held. A change would need to preserve timer
+and interrupt progress and the existing guest-clock bounds.
 
 ## 4. What stays
 
@@ -277,14 +282,17 @@ as the Start menu on OSR2 and retail, including the bounded wait, gate
 closure and containment. The longer harness limit let the
 instruction-counted guest clock reach the 55 s whole bound.
 
-The bare APM controls reached BIOS state 2 and resume event 3 on both
-editions once the harness allowed 2400 s. With two WKCMPOW stacks and
-ROM scenario 2 (event 0Ah), `CONFIG_APM 1` queried both stacks at S3,
-newer first, and `CONFIG_APM 5` put both into S3 before BIOS state 2.
-After event 3, `CONFIG_APM 7` returned both to S0. The callbacks came at
-pass 0, thread 0 and IRQL 0. Both traces passed all 10 checks offline
-after fixing the harness expressions for state 2 and event 3. This
-resolves [issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md).
+Both editions completed bare and hosted suspend and resume in the
+follow-up rig with a 2400 s budget and ROM scenario 2 (user suspend event
+`0Ah`). On the hosted runs, `CONFIG_APM 1` (`TEST_SUSPEND`) queried
+both stacks at S3, stack 2 at PCI slot 6 first, then stack 1 at slot 5.
+`CONFIG_APM 5` (`TEST_SUSPEND_SUCCEEDED`) put both into S3 before BIOS
+state 2. After event 3, `CONFIG_APM 7` (`RESUME_SUSPEND`) returned both
+to S0. The callbacks came at pass 0, thread 0 and IRQL 0. Both traces
+passed all 10 checks offline after fixing the harness expressions for
+state 2 and event 3. The cause of the earlier system-suspend event
+`02h` result remains open in
+[issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md).
 
 The 3.2-R xHCI jobs read `rdcuxhci.sys` starting under WINWDM on Windows
 95 OSR2 and retail. The 3.5-R class rig read standby and resume with

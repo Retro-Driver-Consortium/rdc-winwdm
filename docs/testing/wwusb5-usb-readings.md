@@ -3,8 +3,11 @@
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 These are QEMU emulator readings for tasks 3.5-R and 4.9-R. Each
-completed job is a single reading. Shutdown used two WKCMPOW PCI test
-stacks in Mode 3. Hosted normal suspend used the same fixtures in Mode 0.
+completed job is a single reading. The `cm-noanswer` shutdown used one
+WKCMPOW PCI test stack in Mode 0 and one in Mode 3. The Mode 3 stack held
+both its registered shutdown IRP and its system-power shutdown IRP.
+The earlier two-held-stack `cm-noanswer2` case is outside this pass
+verdict. Hosted suspend used both fixtures in Mode 0.
 The NT jobs installed one standalone helper at a time.
 
 | Job | Guest base | Image or package (SHA-256 below) | Queue exit | Verdict |
@@ -16,7 +19,7 @@ The NT jobs installed one standalone helper at a time.
 | `wwusb5-osr2-cm-susp-bare-r2` | OSR2 | Scenario 2 ROM | 0 | PASS, BIOS suspend and resume |
 | `wwusb5-osr2-cm-suspend-r1` | OSR2 | Fixed trace, scenario 2 ROM | 1 | PASS, 10/10 offline after correcting harness checks |
 | `wwusb5-osr2-ehci-apm-r2` | OSR2 (base hash not captured) | Class standby package | 0 | PASS, class stack S1 and S0; live USB input NOT READ |
-| `wwusb5-osr2-xhci-apm-r1` | OSR2 | `class-pkg95-apm` | 0 | READ, xHCI stack standby and resume |
+| `wwusb5-osr2-xhci-apm-r1` | OSR2 (base hash not captured) | `class-pkg95-apm` | 0 | READ, xHCI stack standby and resume |
 | `wwusb5-rtm-cm-noanswer-t1` | Retail | Original trace | 2 | Harness timeout before gate closure and containment |
 | `wwusb5-rtm-cm-noanswer-t2` | Retail | Original trace | 0 | PASS, Start menu shutdown |
 | `wwusb5-rtm-cm-noanswer-t3` | Retail | Fixed trace | 0 | PASS, Start menu shutdown |
@@ -24,7 +27,7 @@ The NT jobs installed one standalone helper at a time.
 | `wwusb5-rtm-cm-susp-bare-r1` | Retail | Scenario 2 ROM | 0 | PASS, BIOS suspend and resume |
 | `wwusb5-rtm-cm-suspend-r1` | Retail | Fixed trace, scenario 2 ROM | 1 | PASS, 10/10 offline after correcting harness checks |
 | `wwusb5-rtm-ehci-apm-r1` | Retail (base hash not captured) | Class standby package | 0 | PASS, class stack S1 and S0; live USB input NOT READ |
-| `wwusb5-rtm-xhci-apm-r1` | Retail | `class-pkg95-apm` | 0 | READ, xHCI stack standby and resume |
+| `wwusb5-rtm-xhci-apm-r1` | Retail (base hash not captured) | `class-pkg95-apm` | 0 | READ, xHCI stack standby and resume |
 | `wwusb5-nt40-msiq-coll-msihlpr-r2` | NT 4.0 SP1 | MSI4HLPR | 2 | Boot stopped with c0000263 |
 | `wwusb5-nt40-msiq-coll-rdcuhlpr-r2` | NT 4.0 SP1 | RDC helper | 2 | Boot stopped with c0000263 |
 | `wwusb5-nt351-msiq-coll-msihlpr-r1` | NT 3.51 | MSI4HLPR | - | NOT READ, job never ran |
@@ -57,9 +60,10 @@ Image and package SHA-256 values:
   - The standby command uses scenario 1, `apm1.rom`:
     `5d36a0c6ddf95b8ed7e7de871ece2962ea73d79e6d37d9fb4effc389168ef834`.
 - xHCI standby package, `class-pkg95-apm`, contains the fixed cmtrace
-  `WINWDM.386`, `rdcuxhci.inf`, and the same `rdcuxhci.sys` 0.1.3.0
-  build used by the NT xHCI rows. Both jobs' `guest__result.json` files
-  identify the fixed trace hash above and this driver SHA-256:
+  `WINWDM.386`, `rdcuxhci.inf`, and `rdcuxhci.sys` version 0.1.1.0 as
+  reported by its fixed and string version resources and the staged INF.
+  Both jobs' `guest__result.json` files report `base_sha256: not read`
+  and identify the fixed trace hash above and this driver SHA-256:
   `e3890ef802695d2ad5f919969f482aaf85cad7bc4f0b57dd9982ea5072b9c4ff`.
 - MSI4HLPR, `MSI4HLPR.SYS` built from msi4nt `src/helper` with VC6 and the
   Windows 2000 DDK: `33776bc14a85a891a7faf272d12db25f56b54507ab9ae792a9a34a2a74f4f93e`.
@@ -76,33 +80,34 @@ For CONFIGMG rig jobs, `result.json` identifies the package and
 
 When WKCMPOW holds `IRP_MJ_SHUTDOWN` in Mode 3, `WkSchedRunUntil` calls
 `WkSchedPass` directly without idling. About 210 groups of 65,536 passes
-cover the 55 s whole bound. With QEMU `-icount shift=2`, the guest clock
-during this wait advances about 8 to 17 times slower than wall time.
-The bound can therefore take about 7 to 17 minutes of wall time. The
-earlier 240 s and 600 s harness limits cut off runs around guest clock
-29 to 31 s. The apparent hang was a harness timeout while the guest
-was still making progress. See [the earlier readings](wwusb4-usb-readings.md#finding-4-the-35-r-rows-rig-rebuilt).
+cover the 55 s guest-clock bound under QEMU `-icount shift=2`.
+The earlier rig had a 240 s post-trigger budget and a 600 s run
+budget. See [the earlier readings](wwusb4-usb-readings.md#finding-4-the-35-r-rows-rig-rebuilt).
 
-The `-t1` jobs used the 600 s harness setting and exited 2. Both traces
-end with paired pass entry and return markers and an advancing clock
-(last samples 31,495 ms on OSR2 and 29,405 ms on retail). OSR2 had already
-logged the end of the pass. Both jobs were cut off before the whole
-bound, gate closure and containment. The queue logs report 473 s for
-the run boot on each edition.
+The `-t1` jobs used the 600 s run setting. Both exited 2 at the harness
+limit after 473 s of run boot. Their traces show paired pass entry and
+return markers and an advancing clock. The last sampled guest clocks
+were 31,495 ms on OSR2 and 29,405 ms on retail. OSR2 had already logged
+the end of the pass. Both jobs were cut off before the whole bound,
+gate closure and containment.
 
-With the limit raised, the same image exited 0 on OSR2 (635 s job
-elapsed) and retail (1,037 s). In both `-t2` traces the first
+The same-image `-t2` jobs completed with the longer budget and passed
+12/12 checks each. From the key marker to run end, the host logs give about 413 s on OSR2
+(623 s run boot minus 210 s to the key marker) and 777 s on retail
+(999 s minus 222 s), including harness overhead.
+The full job elapsed time in `GUESTQ-END` was 635 s on OSR2 and 1,038 s
+on retail. The retail runner footer reports 1,037 s. In both traces the first
 `IRP_MJ_SHUTDOWN` was passed over at 10 s, the system power shutdown was
 passed over, and the pass ended with one stack told and one passed
 over. The 55 s whole bound was reached at guest clock 64,906 ms on
 OSR2 and 65,796 ms on retail. The interrupt gate closed and containment
 finished, with bus mastering read back off. The earlier image from the
-old passing reading is unavailable. The longer run of the same trace
-image supplies the control, and the evidence identifies no regression
-commit.
+old passing reading is unavailable. The same-image retries establish a
+harness timing limit for the two observed `-t1` jobs. The historical
+regression question and shutdown behaviour on real hardware remain open.
 
-The fixed trace image also passed both Start menu jobs (`-t3`), exit 0
-on OSR2 (692 s job elapsed) and retail. Commit `b2689001` fixed two
+The fixed trace image also completed both Start menu jobs (`-t3`), exit 0
+on OSR2 (692 s) and retail (1,037 s), using `GUESTQ-END` elapsed times. Commit `b2689001` fixed two
 trace-only problems. Caller logging could delay the calculation of a
 relative deadline, and a thread delay could inherit an object's wait
 timer trace flag. The ordinary VMM outputs matched the baseline for
@@ -117,9 +122,8 @@ both trace commits.
 | `W120.386` | `45b5b80cb9c5940da79ca566393f7ce2e9468699aa9757d0cf88a2a8150b90e1` |
 | `W130.386` | `0b1a8a6320d0e62808d2bf990a711ecf4fad4c46d4280d4b32b9c34a33843e0e` |
 
-The slowdown is specific to the instruction-counted emulator clock.
-[Design record 0038](../design/0038-windows-95-sleep-and-shutdown-pass.md#shutdown-wait-idling-question-number-owed)
-records the maintainers' question about idling between passes.
+The lane asks the maintainers about idling between scheduler passes in
+[design record 0038](../design/0038-windows-95-sleep-and-shutdown-pass.md#shutdown-wait-idling-question-number-owed).
 
 ### CMSHUT trigger
 
@@ -133,18 +137,21 @@ and containment with bus mastering read back off.
 
 ## 3.5-R - Windows 95 normal APM suspend and resume
 
-The earlier 300 s bare controls used QEMU `-icount shift=2`, with slow
-guest clock progress as in the shutdown reading. The retries raised
-the harness limit to 2400 s and used `apm2.rom` (scenario 2). Both bare
-controls logged `APMROM: event A` (user suspend request, 0Ah), state 4,
-state 2, resume event 3 and `APMROM: done`. The OSR2 and retail jobs
-took 406 s and 403 s respectively in the queue. The longer runs resolve
-[issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md) in the harness.
+The earlier bare controls used a 300 s limit under QEMU `-icount shift=2`
+and reached standby but did not reach BIOS state 2 after system-suspend
+event `02h`. The follow-up used a 2400 s harness limit and `apm2.rom`
+(scenario 2). Both bare controls logged `APMROM: event A` (user suspend
+request, `0Ah`), state 4, state 2, resume event 3 and `APMROM: done`.
+The OSR2 and retail jobs took 406 s and 403 s respectively in the queue.
+Suspend and resume completed in the follow-up rig. The cause of the
+original event-`02h` result remains open in
+[issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md).
 
-On each hosted run, `CONFIG_APM 1` (`TEST_SUSPEND`) queried both stacks at
-S3, newer first. `CONFIG_APM 5` (`SUSPEND`) put both stacks into S3.
-After BIOS state 2 and event 3, `CONFIG_APM 7` (normal resume) returned
-both stacks to S0. The callbacks came at pass 0, thread 0 and IRQL 0.
+On each hosted run, `CONFIG_APM 1` (`TEST_SUSPEND`) queried both stacks
+at S3, stack 2 at PCI slot 6 first, then stack 1 at slot 5.
+`CONFIG_APM 5` (`TEST_SUSPEND_SUCCEEDED`) put both stacks into S3.
+After BIOS state 2 and event 3, `CONFIG_APM 7` (`RESUME_SUSPEND`)
+returned both stacks to S0. The callbacks came at pass 0, thread 0 and IRQL 0.
 Both queue jobs exited 1 because a backspace byte in the harness
 expressions for BIOS state 2 and event 3 caused false failures. All
 10 checks passed when the corrected rig rechecked each raw log offline.
@@ -184,10 +191,11 @@ The first attempts, `wwusb5-osr2-cm-xhci-r1` and
 `wwusb5-rtm-cm-xhci-r1`, used the cm95 rig's own xHCI case and
 `rdcuxhci.sys` from version 0.1.1.0 (98/Me release), SHA-256
 `f3c856b676dad5c5157e843b2d894409d72005e17fbb164f17bdcd6f811da785`.
-The borrowed stage 2 registry setup left the QEMU USB Tablet without
-a driver key. Windows opened the Update Device Driver Wizard
-(`run-final.png`), which held the APM event, and the rig ended at the
-BIOS's `no state call`. This rig limit yielded no standby verdict.
+The OSR2 `run-final.png` shows the Update Device Driver Wizard for the
+QEMU USB Tablet. The OSR2 trace shows event 9, state 4 and `no state call`.
+The tablet's missing driver key and the wizard may have interfered with
+standby on OSR2. The retail queue log reports failed standby checks.
+The retail trace and screenshot were not examined for the wizard.
 The class rig's HID keyboard case replaced the tablet case.
 
 ### Additional EHCI readings
@@ -199,8 +207,8 @@ hub stacks and the HID device all started. The APM option ROM ran
 scenario 1 and sent event 9. `CONFIG_APM 0` queried all nine nodes at S1,
 device first, then root hubs and controllers. `CONFIG_APM 4` put all
 nine nodes into S1 in the same order. BIOS state 1 and resume event B
-followed. `CONFIG_APM 6` returned all nodes to S0, PCI functions first,
-then root hubs, then the device, and returned `00`.
+followed. `CONFIG_APM 6` returned `00`. The nine S0 IRPs completed
+with PCI functions first, then root hubs, then the device.
 
 SHA-256 of `guest__run-debugcon.log`:
 
@@ -246,14 +254,14 @@ imports that routine and declares Native subsystem 5.00. The RDC
 helper imports that routine and `ExSetTimerResolution` among others.
 
 Both binaries target NT 5.0 and later, as documented by msi4nt
-`src/helper/README.md` and the rdc-usb-windows INF. Installing either
-as a system-start driver on NT 4.0 causes a boot failure. The NTOSKRNL
-export tables extracted for the earlier lane C readings also lack
-`MmGetSystemRoutineAddress` on NT 3.50 and 3.51. The same load failure is
-therefore expected on those kernels. The listed NT 3.50 and 3.51 jobs
-were never run and are NOT READ. The
-[4.9-R collision row](msi4nt-helper-device.md#owed-readings) uses
-`WKMSICM.SYS` and `WKMSICR.SYS` as first owners in the guest.
+`src/helper/README.md` and the rdc-usb-windows INF. The stops were
+observed on the tested NT 4.0 SP1 base only. On NT 3.50 and 3.51,
+the missing export and the resulting load failure are expected, not read.
+No export table for either kernel was inspected for this routine. The
+listed guest jobs were cancelled while queued and are NOT READ. The
+[4.9-R collision row](msi4nt-helper-device.md#owed-readings) used
+`WKMSICM.SYS` and `WKMSICR.SYS` as first owners on NT 3.50, 3.51 and 4.0.
+The NT 3.1 collision case was not offered by that rig.
 
 ## Forced mode 4 question (number owed)
 
