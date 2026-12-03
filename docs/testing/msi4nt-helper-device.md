@@ -79,7 +79,7 @@ WDMHOST had already created `\Device\Msi4Hlpr` and served the endpoint.
 The unchanged msi4nt 1.0.0 sample passed 1,000 of 1,000 and a soak on
 NT 3.1 and 3.50 as recorded under "4.8-R and 4.9-R" in
 [the USB readings](wwusb-usb-readings.md). The seven separate helper
-rows below are owed on NT 3.1, 3.50, 3.51 and 4.0.
+rows below were read on NT 3.1, 3.50, 3.51 and 4.0 in the third run of lane C (rows 1 to 6 on all four, row 7 on NT 3.50, 3.51 and 4.0; [wwusb4-usb-readings.md](wwusb4-usb-readings.md), "Finding 2"). The standalone `MSI4HLPR.SYS` or `rdcuhlpr.sys` as the first owner is not read (the fixtures stand for them).
 
 All names in rows 1 to 5 are preceded by "WKMSIQ: PASS " in the debug
 capture. Failed checks have "WKMSIQ: FAIL " and a detail. The ordinary
@@ -196,7 +196,7 @@ and returned 0xc0000034 for the three absent devices.
 WSL GCC compiled the unchanged pure helper test with
 -std=c11 -Wall -Wextra -Werror -O2 for the default and -m32 targets.
 Both runs printed "hmsihlpr: 579 checks, 0 failures". These were
-build-host checks. The seven guest rows remain owed.
+build-host checks. The seven guest rows were read afterwards (see "Owed readings" above).
 
 ## RDC helper endpoint
 
@@ -222,7 +222,7 @@ MSVC 6.0 and Windows 2000 DDK headers. For this link check, the Windows
 `--nt4ddk` because the NT 4.0 DDK libraries were unavailable. The
 resulting WDMHOST.SYS matched all 119 entries of the existing
 `wdmhost.sys.allow`. A link using the designated NT 4.0 DDK libraries and
-guest runs with the new endpoint remain owed.
+guest runs with the new endpoint were done in the third run of lane C (the host built with the 2000 DDK libraries).
 
 ### Mode 4 lookup audit
 

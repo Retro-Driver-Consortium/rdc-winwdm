@@ -44,7 +44,7 @@ The WIN3 installer and experimental host return in release 3 (maintainers), with
 
 ### Windows NT 3.1 to 4.0 (later release)
 
-- **4.9-R.** Run WKMSIQ.SYS, MSIQ.EXE and the helper rollback and collision fixtures on each NT guest. The [helper device readings](msi4nt-helper-device.md#owed-readings) give the seven rows and the guest commands.
+- **4.9-R.** Read in the third run of lane C on NT 3.1, 3.50, 3.51 and 4.0 (rows 1 to 6; row 7 on NT 3.50 to 4.0): [wwusb4-usb-readings.md](wwusb4-usb-readings.md). Not read: the standalone `MSI4HLPR.SYS` or `rdcuhlpr.sys` as the first owner of a name, and the collision row on NT 3.1.
 
 - Task 4.10-R still owes the guest readings of the WDMHOST controller inventory, including v2 disk numbers and SCSI addresses, port association, shared ports and removal or restart (design record 0056).
 
