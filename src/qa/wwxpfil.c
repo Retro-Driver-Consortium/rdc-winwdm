@@ -36,7 +36,8 @@ static VOID NTAPI check(PVOID context)
             ++failures;
             DbgPrint("WWXPFIL: read %08lx info %lu bytes %02x %02x\r\n", status, (ULONG)io.Information, bytes[0], bytes[1]);
         }
-        if (!NT_SUCCESS(ZwClose(file))) ++failures;
+        status = ZwClose(file);
+        if (!NT_SUCCESS(status)) { ++failures; DbgPrint("WWXPFIL: close %08lx\r\n", status); }
     }
     RtlInitUnicodeString(&name, L"\\DosDevices\\C:\\XP11MISS.TXT");
     status = _imp__ZwOpenFile(&file, GENERIC_READ, &attributes, &io, FILE_SHARE_READ, 0);
@@ -50,13 +51,16 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
 {
     HANDLE thread;
     LARGE_INTEGER timeout;
+    NTSTATUS status;
     (void)driver;
     (void)registry;
     KeInitializeEvent(&done, NotificationEvent, FALSE);
-    if (!NT_SUCCESS(PsCreateSystemThread(&thread, 0, NULL, NULL, NULL, check, NULL))) ++failures;
+    status = PsCreateSystemThread(&thread, 0, NULL, NULL, NULL, check, NULL);
+    if (!NT_SUCCESS(status)) { ++failures; DbgPrint("WWXPFIL: thread %08lx\r\n", status); }
     else {
         timeout.QuadPart = -300000000;        /* 30 s */
-        if (KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, &timeout) != STATUS_SUCCESS) ++failures;
+        status = KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, &timeout);
+        if (status != STATUS_SUCCESS) { ++failures; DbgPrint("WWXPFIL: wait %08lx\r\n", status); }
         ZwClose(thread);
     }
     DbgPrint("WWXPFIL: failures=%lu\r\n", failures);
