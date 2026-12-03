@@ -680,6 +680,7 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     WhKernelInit();
     status = WhFindSystemModules(driver);
     if (!NT_SUCCESS(status)) { WhLog("host: the kernel and the HAL not found -> %x\n", status); return status; }
+    WhDmaReserveInit(WhNtVersion);
     /* The affinity routines and the host's word, computed once after the
      * kernel's version and the processor count are known and before any
      * hosted image's entry runs (design record 0045, sections 3.1 and 3.3). */
@@ -766,6 +767,7 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     KeInitializeEvent(&hostNewLock, SynchronizationEvent, FALSE);
     hostNewOwner = KeGetCurrentThread();
     status = hostStart(driver, registryPath);
+    if (!NT_SUCCESS(status)) WhDmaReserveExit();
     hostNewOwner = NULL;
     KeSetEvent(&hostNewLock, IO_NO_INCREMENT, FALSE);
     if (NT_SUCCESS(status)) wakeReloads();
