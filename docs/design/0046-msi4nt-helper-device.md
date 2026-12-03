@@ -268,3 +268,28 @@ the specified outcome for this failure.
 
 Number owed. Enabling strategy 0 on hosted NT 3.x/4.0 belongs to main
 as an rdc-usb-windows driver policy change.
+
+## 11. Hosted NT interrupt mode 4, strategy 0 (supported, no host change)
+
+The maintainers chose to make forced interrupt mode 4 with the default
+strategy 0 work on NT 3.1, 3.50, 3.51 and 4.0 under `WDMHOST.SYS`
+(question 671, option A: "make it work"). The change is in rdc-usb-windows,
+design record 0231 (an amendment of its record 0009, section 13.4): its
+resolver passes `IoReportResourceUsage` through on a qualified host (major 3
+or 4, all three standard names resolved) and claims exclusively there.
+`WDMHOST.SYS` needs no change: the helper's routine service already answers
+`IoReportResourceUsage` through `WhResolveImport`, and the shim forwards the
+owner device, resource lists, override flag, conflict flag and status to the
+native routine with the hosted driver object mapped to its real host driver
+(`src/host/hkernel.c`, `src/host/hdriver.c`). The report takes no
+`pnpMutex` and no other host gate, and the withdrawal after the controller is
+silent is the same call with an empty list, so the host's PnP gate and the
+library's worker thread do not wait on each other (read from the sources, and
+in the guest runs listed in `docs/testing/msi4nt-helper-device.md`).
+
+Supported: strategy 0 with an exclusive claim on a one-processor Standard PC
+HAL (NT 3.1, 3.50, 3.51) and on `halapic.dll` (NT 4.0), on a processor with a
+local APIC. Not supported or not read: multiprocessor HALs, a claim shared
+between two controllers, the upper input pool, and recovery from a crash of
+the hosted driver before it withdraws its claim (the line stays held until
+the next boot). A line another driver holds is a refusal, not a hang.
