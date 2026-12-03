@@ -58,6 +58,10 @@ typedef struct _WK_THREAD {
     KTIMER Timeout;
     LONG Priority;
     ULONG RunMilliseconds;             /* its slices so far (KeQueryRuntimeThread) */
+#ifdef WK_CM_TRACE
+    ULONG TraceShortWaits;
+    BOOLEAN TraceWaitTimer;
+#endif
 } WK_THREAD;
 
 volatile KIRQL WkIrql = PASSIVE_LEVEL;
@@ -521,14 +525,40 @@ static NTSTATUS block(WK_THREAD *thread)
 
 static VOID armTimer(PKTIMER timer, ULONGLONG due);
 
+#ifdef WK_CM_TRACE
+typedef struct {
+    ULONG Entered, Returned;
+} WK_CM_WAIT_PASSES;
+
+static VOID traceWaitPass(const char *wait, WK_CM_WAIT_PASSES *passes, ULONGLONG now, ULONGLONG deadline)
+{
+    /* A stopped clock must not suppress the progress samples. */
+    BOOLEAN sample = (++passes->Entered & 0xffffUL) == 1;
+    if (sample)
+        WkCmTraceLog("%s pass enter entered %lu returned %lu clock %I64u deadline %I64u (100 ns) IF %u",
+            wait, passes->Entered, passes->Returned, now, deadline, WkCmTracePhysicalIf());
+    WkSchedPass();
+    ++passes->Returned;
+    if (sample)
+        WkCmTraceLog("%s pass return entered %lu returned %lu pre-pass clock %I64u deadline %I64u (100 ns) IF %u",
+            wait, passes->Entered, passes->Returned, now, deadline, WkCmTracePhysicalIf());
+}
+#endif
+
 /* A wait from outside a WINWDM thread: the caller's own stack keeps the
  * wait while passes run here, which only a context outside the pass can
  * do (System_Exit, a Win32 caller of DeviceIoControl, a host test). */
 static NTSTATUS waitOutsideThread(ULONG count, DISPATCHER_HEADER **objects, BOOLEAN all, PLARGE_INTEGER timeout)
 {
     ULONGLONG deadline = timeout ? dueToInterruptTime(timeout->QuadPart) : 0;
+#ifdef WK_CM_TRACE
+    WK_CM_WAIT_PASSES passes = { 0, 0 };
+#endif
     for (;;) {
         ULONG i, ready = 0;
+#ifdef WK_CM_TRACE
+        ULONGLONG now = 0;
+#endif
         for (i = 0; i < count; ++i)
             if (signalled(objects[i], &systemThread)) {
                 if (!all) {
@@ -541,13 +571,22 @@ static NTSTATUS waitOutsideThread(ULONG count, DISPATCHER_HEADER **objects, BOOL
             for (i = 0; i < count; ++i) consume(objects[i], &systemThread);
             return STATUS_SUCCESS;
         }
+#ifdef WK_CM_TRACE
+        if (timeout && (timeout->QuadPart == 0 || (now = WkSchedInterruptTime()) >= deadline))
+#else
         if (timeout && (timeout->QuadPart == 0 || WkSchedInterruptTime() >= deadline))
+#endif
             return STATUS_TIMEOUT;
         if (inPass) {
             WkPlatDebug("WINWDM: wait refused at DISPATCH_LEVEL\r\n");
             return STATUS_INVALID_PARAMETER;
         }
-        WkSchedPass();
+#ifdef WK_CM_TRACE
+        if (timeout && WkCmTraceShutdownActive())
+            traceWaitPass("waitOutsideThread", &passes, now, deadline);
+        else
+#endif
+            WkSchedPass();
     }
 }
 
@@ -608,8 +647,23 @@ static NTSTATUS waitObjects(ULONG count, DISPATCHER_HEADER **objects, BOOLEAN al
     }
     for (i = 0; i < count; ++i)
         listInsertTail(&objects[i]->WaitListHead, &thread->Blocks[i].Entry);
-    if (timeout)
+    if (timeout) {
+#ifdef WK_CM_TRACE
+        ULONGLONG due = dueToInterruptTime(timeout->QuadPart);
+        thread->TraceWaitTimer = FALSE;
+        if (WkCmTraceShutdownActive()) {
+            /* The shutdown drain can arm hundreds of 20 ms waits. */
+            thread->TraceWaitTimer = timeout->QuadPart < -200000 || timeout->QuadPart >= 0 ||
+                (++thread->TraceShortWaits & 63) == 1;
+        }
+        if (thread->TraceWaitTimer)
+            WkCmTraceLog("waitObjects arm timer %p object %p clock %lu ms due %I64u (100 ns)",
+                (PVOID)&thread->Timeout, (PVOID)objects[0], lastMilliseconds, due);
+        armTimer(&thread->Timeout, due);
+#else
         armTimer(&thread->Timeout, dueToInterruptTime(timeout->QuadPart));
+#endif
+    }
     return block(thread);
 }
 
@@ -845,6 +899,11 @@ static BOOLEAN expireTimers(VOID)
         expired = TRUE;
         if (timer->Header.Type == WK_TYPE_THREAD_TIMEOUT) {
             WK_THREAD *thread = CONTAINER(timer, WK_THREAD, Timeout);
+#ifdef WK_CM_TRACE
+            if (thread->TraceWaitTimer)
+                WkCmTraceLog("expireTimers wait timer %p clock %I64u due %I64u (100 ns)",
+                    (PVOID)timer, now, (ULONGLONG)timer->DueTime.QuadPart);
+#endif
             if (thread->State == THREAD_WAITING) wake(thread, STATUS_TIMEOUT);
             continue;
         }
@@ -1378,10 +1437,35 @@ VOID WkSchedTick(VOID)
 BOOLEAN WkSchedRunUntil(volatile LONG *done, ULONG milliseconds)
 {
     ULONGLONG deadline = WkSchedInterruptTime() + (ULONGLONG)milliseconds * 10000;
+#ifdef WK_CM_TRACE
+    ULONGLONG now = deadline - (ULONGLONG)milliseconds * 10000;
+    BOOLEAN trace = WkCmTraceShutdownActive();
+    WK_CM_WAIT_PASSES passes = { 0, 0 };
+    if (trace)
+        WkCmTraceLog("WkSchedRunUntil enter clock %I64u deadline %I64u (100 ns) IF %u",
+            now, deadline, WkCmTracePhysicalIf());
+    while (!*done) {
+        now = WkSchedInterruptTime();
+        if (now >= deadline) {
+            if (trace)
+                WkCmTraceLog("WkSchedRunUntil timeout entered %lu returned %lu clock %I64u deadline %I64u (100 ns) IF %u",
+                    passes.Entered, passes.Returned, now, deadline, WkCmTracePhysicalIf());
+            return FALSE;
+        }
+        if (trace)
+            traceWaitPass("WkSchedRunUntil", &passes, now, deadline);
+        else
+            WkSchedPass();
+    }
+    if (trace)
+        WkCmTraceLog("WkSchedRunUntil done entered %lu returned %lu clock %lu ms IF %u",
+            passes.Entered, passes.Returned, WkPlatMilliseconds(), WkCmTracePhysicalIf());
+#else
     while (!*done) {
         if (WkSchedInterruptTime() >= deadline) return FALSE;
         WkSchedPass();
     }
+#endif
     return TRUE;
 }
 

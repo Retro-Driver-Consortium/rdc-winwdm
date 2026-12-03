@@ -61,6 +61,11 @@ VOID WkPlatRestore(ULONG token);
 
 /* The debug port (QEMU's isa-debugcon on port E9h on the VMM platform). */
 VOID WkPlatDebug(PCSTR text);
+#ifdef WK_CM_TRACE
+VOID WkCmTraceLog(PCSTR format, ...);
+BOOLEAN WkCmTraceShutdownActive(VOID);
+unsigned int WkCmTracePhysicalIf(VOID);
+#endif
 
 /* Locked memory, zeroed. NULL when none is left. */
 PVOID WkPlatAllocate(ULONG bytes);

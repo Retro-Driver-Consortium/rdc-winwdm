@@ -187,6 +187,35 @@ Looked at and left as it is for release 1. A stack told while another thread hol
 - Each IRP is dispatched from a thread of its own (section 3.6), so a dispatch routine that waits before it returns does not hold the pass.
 - A log line per stack when its S5 ends or is passed over, and one at the pass's end.
 
+### 3.9 Shutdown wait trace
+
+The Windows 95 two-stack Mode 3 reading passed over the first registered
+`IRP_MJ_SHUTDOWN` and stopped after dispatching the second. The two bounds
+share the VMM clock and depend on scheduler passes returning.
+
+The `cmtrace/WINWDM.386` image records the CONFIG_SHUTDOWN wait choice,
+the caller's deadline and physical interrupt flag (IF), registered-major
+send boundaries, bounded-send wakes, and software wait timer arming and
+expiry. Device, event and timer addresses identify related lines. The
+clock and deadlines are labelled in milliseconds or 100 ns units.
+For relative software waits up to 20 ms, each thread traces the first
+timer and every 64th after it so the repeated PnP drain stays readable.
+
+The first synchronous pass and every 65,536th pass after it have paired
+entry and return markers, counted separately for each wait. Both markers
+carry the pre-pass clock sample so the return marker needs no new clock
+read. The sample trigger is a pass count, which still works with a
+constant clock. A missing sampled return identifies a call that did not
+report its return. A stall between samples can leave a complete pair as
+the last marker.
+
+The trace points are compiled under `WK_CM_TRACE`. The wait policy,
+deadlines and shutdown ordering are unchanged. Verify the image with the
+existing scheduler, I/O and PnP lifetime host tests and a binary
+comparison of the ordinary VMM images. Build the lifecycle test with
+`WK_CM_TRACE` as well to check the shutdown markers. A Windows 95 Mode 3
+guest reading with the new trace is owed.
+
 ## 4. What stays
 
 The PnP thread's requests other than these and `runSync`'s 10 s for them, the start's system `PowerSystemWorking`, `CONFIG_REMOVE` at a shutdown or restart answered with nothing (`vxd_pnp.c`), the host PDO's power answers, the order of the pass, and every export. This record kept NT's shutdown walk and the host's 120 s wait in `hmain.c`. Record 0048 supersedes the walk with a targeted pass and keeps the caller's wait. NT 3.1 to 4.0 have no system sleep and gain none (rdc-usb-windows' question 1680). The NDIS host keeps every adapter at D0 and passes power IRPs down (question 209); with this record it is sent the sleep IRPs too and still keeps the adapter at D0, which a sleep that removed its power leaves for a reading.

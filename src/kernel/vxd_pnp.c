@@ -189,7 +189,12 @@ static const GUID busTypePci = { 0xc8ebdfb0, 0xb510, 0x11d0, { 0x80, 0xe5, 0x00,
 /* Small helpers                                                       */
 /* ------------------------------------------------------------------ */
 
+#ifdef WK_CM_TRACE
+#define plog WkCmTraceLog
+VOID WkCmTraceLog(PCSTR format, ...)
+#else
 static VOID plog(PCSTR format, ...)
+#endif
 {
     char line[256];
     va_list arguments;
@@ -200,6 +205,17 @@ static VOID plog(PCSTR format, ...)
     WkPlatDebug(line);
     WkPlatDebug("\r\n");
 }
+
+#ifdef WK_CM_TRACE
+BOOLEAN WkCmTraceShutdownActive(VOID) { return shutdownBegun != 0; }
+
+unsigned int WkCmTracePhysicalIf(VOID)
+{
+    ULONG flags = WkPlatDisable();
+    WkPlatRestore(flags);
+    return (flags & 0x200) != 0; /* EFLAGS.IF in the saved mask token. */
+}
+#endif
 
 #ifdef WK_CM_TRACE
 static WK_CONFIGRET cmStartResult(const char *id, const char *call, WK_CONFIGRET result)
@@ -2439,6 +2455,8 @@ static VOID beginShutdown(VOID)
     for (node = nodes; node; node = node->Next) retireDeferredStart(node);
 #ifdef WK_CM_TRACE
     plog("shutdown clock start %lu deadline %lu", shutdownDeadline - bound, shutdownDeadline);
+    plog("beginShutdown %s, clock %lu", shutdownThreadObject ? "signals worker" : "uses inline worker",
+        WkPlatMilliseconds());
 #endif
     plog("shutdown begun: %lu started stack(s), waited for up to %lu s", started, bound / 1000);
     if (shutdownThreadObject) WvKeSetEvent(&shutdownEvent, 0, FALSE);
@@ -2449,6 +2467,12 @@ static VOID beginShutdown(VOID)
 static VOID waitShutdown(VOID)
 {
     LONG left;
+#ifdef WK_CM_TRACE
+    ULONG now;
+    plog("waitShutdown enter clock %lu ms deadline %lu ms IF %u settled %ld pass %u thread %u",
+        WkPlatMilliseconds(), shutdownDeadline, WkCmTracePhysicalIf(), shutdownSettled,
+        WkSchedInPass(), WkSchedInThread());
+#endif
     if (shutdownSettled || WkSchedInPass() || WkSchedInThread()) return;
     if (!shutdownThreadObject && !shutdownRan) {
         /* No thread of its own: the pass in this caller, every IRP of it
@@ -2458,7 +2482,14 @@ static VOID waitShutdown(VOID)
         shutdownEnded = 1;
         settle();
     }
+#ifdef WK_CM_TRACE
+    now = WkPlatMilliseconds();
+    left = (LONG)(shutdownDeadline - now);
+    plog("waitShutdown sample clock %lu ms deadline %lu ms left %ld ms IF %u",
+        now, shutdownDeadline, left, WkCmTracePhysicalIf());
+#else
     left = (LONG)(shutdownDeadline - WkPlatMilliseconds());
+#endif
     if (left <= 0 || !WkSchedRunUntil(&shutdownSettled, (ULONG)left)) {
         plog("shutdown: %s at the whole bound", shutdownEnded ? "a shutdown IRP still out" : "the pass not ended");
 #ifdef WK_CM_TRACE
@@ -2869,7 +2900,15 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
         return NT_SUCCESS(status) ? WK_CR_SUCCESS : WK_CR_REMOVE_VETOED;
     case WK_CONFIG_SHUTDOWN:
         beginShutdown();
-        if (nativePnp.State != NATIVE_RUNNING) waitShutdown();
+        if (nativePnp.State != NATIVE_RUNNING) {
+#ifdef WK_CM_TRACE
+            plog("CONFIG_SHUTDOWN calls waitShutdown inline, clock %lu ms", WkPlatMilliseconds());
+#endif
+            waitShutdown();
+        }
+#ifdef WK_CM_TRACE
+        else plog("CONFIG_SHUTDOWN defers wait to System_Exit, clock %lu ms", WkPlatMilliseconds());
+#endif
         return WK_CR_SUCCESS;
     case WK_CONFIG_APM: {
         /* Record 0038, section 3.1. */

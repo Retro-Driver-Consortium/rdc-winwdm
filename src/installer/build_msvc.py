@@ -1524,9 +1524,10 @@ class Build:
         res.append(self.cc('vxd_wdxpversion', 'kernel/wdxpversion.c', drv()))
         fs_plat = self.cc(os.path.join('fsdiag', 'vxd2_plat'), 'kernel/vxd_plat.c', vmm('-DWK_FS_COUNT'))
         # CONFIGMG call, context and shutdown timing for record 0038's guest readings.
+        cmtrace_parts = ('pnp', 'plat', 'sched', 'hio')
         cmtrace = [self.cc(os.path.join('cmtrace', 'vxd2_' + part),
                            'kernel/vxd_' + part + '.c', vmm('-DWK_CM_TRACE'))
-                   for part in ('pnp', 'plat')]
+                   for part in cmtrace_parts]
         # WK_IOCTL_LOAD only in the test image kitload/WINWDM.386 (design
         # record 0029, section 8: test builds only; src/mk/v95.mk, kitload).
         kit = [self.cc('kitload/' + obj, 'kernel/' + source + '.c', vmm('-DWK_KIT_LOAD'))
@@ -1581,7 +1582,7 @@ class Build:
         self.kitload_check([image for tid, image in images])
         cm = self.vmm_lnk('vxd-msvc-cmtrace.lnk',
                           [('vxd2_' + part + '.res.obj', 'cmtrace/vxd2_' + part + '.res.obj')
-                           for part in ('pnp', 'plat')])
+                           for part in cmtrace_parts])
         self.jwlink_vxd('cmtrace/WINWDM.386', cm, targets['600'])
         pl = self.vmm_lnk('vxd-msvc-pldrprobe.lnk', [('vxd.obj', 'pldrprobe/vxd.obj')],
                           ['pldrprobe/pldrprobe.res.obj'])

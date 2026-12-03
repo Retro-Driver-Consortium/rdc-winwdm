@@ -2715,6 +2715,14 @@ static void shutdownMajorLateCase(void)
     CHECK(config_(sA, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
     autoTick = 0;
     CHECK(ext(fA[0])->ShutdownMajorDone == 1 && ext(fA[0])->Shutdowns == 1);
+#ifdef WK_CM_TRACE
+    CHECK(strstr(debugText, "CONFIG_SHUTDOWN calls waitShutdown inline") != NULL);
+    CHECK(strstr(debugText, "WkSchedRunUntil pass enter entered 1 returned 0") != NULL);
+    CHECK(strstr(debugText, "WkSchedRunUntil pass return entered 1 returned 1") != NULL);
+    CHECK(strstr(debugText, "WkIoShutdown send start") != NULL && strstr(debugText, "WkIoShutdown send end") != NULL);
+    CHECK(strstr(debugText, "waitObjects arm timer") != NULL && strstr(debugText, "expireTimers wait timer") != NULL);
+    CHECK(strstr(debugText, "timedTo wake") != NULL && strstr(debugText, "timedTo timeout return") != NULL);
+#endif
 }
 
 static WK_DEVNODE unplugRoot, unplugChild;
