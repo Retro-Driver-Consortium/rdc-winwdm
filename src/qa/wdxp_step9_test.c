@@ -110,7 +110,9 @@ static void timers(void)
 
 static unsigned liveCalls, locked, callbacks;
 static int entryReturning, rejectEntry, rejectAllocation;
-static DRIVER_OBJECT owner, other;
+static DRIVER_EXTENSION ownerExtension, otherExtension;
+static DRIVER_OBJECT owner = {.DriverExtension = &ownerExtension};
+static DRIVER_OBJECT other = {.DriverExtension = &otherExtension};
 
 static ULONG xpReinitLock(void)
 {
@@ -170,6 +172,13 @@ static NTSTATUS NTAPI driverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
     return rejectEntry ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
 }
 
+static NTSTATUS NTAPI failedEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    assert(driver == &other && path && !locked);
+    xpQueueReinit(driver, reinitialize, NULL);
+    return STATUS_UNSUCCESSFUL;
+}
+
 static void startup(void)
 {
     UNICODE_STRING path = {0};
@@ -180,7 +189,78 @@ static void startup(void)
     assert(!callbacks && !liveCalls && !xpReinitScopes);
     rejectEntry = entryReturning = 0;
     assert(xpRunEntry(driverEntry, &owner, &path) == STATUS_SUCCESS);
+    assert(callbacks == 2 && liveCalls == 1 && !xpReinitScopes);
+    assert(xpRunEntry(failedEntry, &other, &path) == STATUS_UNSUCCESSFUL);
     assert(callbacks == 3 && !liveCalls && !xpReinitScopes);
+    assert(ownerExtension.Count == 3 && otherExtension.Count == 0);
+}
+
+static unsigned retries;
+static int dependencyReady, dependencySeen;
+
+static VOID NTAPI waitForDependency(PDRIVER_OBJECT driver, PVOID context, ULONG count)
+{
+    assert(!locked && driver == &owner && !context && count == ++retries);
+    if (dependencyReady) dependencySeen = 1;
+    else if (count < 2) xpQueueReinit(driver, waitForDependency, NULL);
+}
+
+static VOID NTAPI publishDependency(PDRIVER_OBJECT driver, PVOID context, ULONG count)
+{
+    assert(!locked && driver == &other && !context && count == 1);
+    assert(retries == 1 && !dependencySeen);
+    dependencyReady = 1;
+}
+
+static NTSTATUS NTAPI waitingEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    assert(!locked && path);
+    xpQueueReinit(driver, waitForDependency, NULL);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI dependencyEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    assert(!locked && path && retries == 1 && !dependencyReady);
+    xpQueueReinit(driver, publishDependency, NULL);
+    return STATUS_SUCCESS;
+}
+
+static void dependency(void)
+{
+    UNICODE_STRING path = {0};
+    ownerExtension.Count = 0;
+    assert(xpRunEntry(waitingEntry, &owner, &path) == STATUS_SUCCESS);
+    assert(retries == 1 && !dependencySeen && liveCalls == 1);
+    assert(xpRunEntry(dependencyEntry, &other, &path) == STATUS_SUCCESS);
+    assert(retries == 2 && dependencySeen && !liveCalls && !xpReinitScopes);
+}
+
+static unsigned repeats;
+
+static VOID NTAPI repeat(PDRIVER_OBJECT driver, PVOID context, ULONG count)
+{
+    assert(!locked && driver == &owner && !context && count == ++repeats);
+    xpQueueReinit(driver, repeat, NULL);
+}
+
+static NTSTATUS NTAPI repeatEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    assert(!locked && path);
+    xpQueueReinit(driver, repeat, NULL);
+    return STATUS_SUCCESS;
+}
+
+static void flushBound(void)
+{
+    UNICODE_STRING path = {0};
+    ownerExtension.Count = 0;
+    assert(xpRunEntry(repeatEntry, &owner, &path) == STATUS_SUCCESS);
+    assert(repeats == 1 && liveCalls == 1);
+    xpFlushReinit();
+    assert(repeats == 17 && !liveCalls && !xpReinitScopes);
+    xpFlushReinit();
+    assert(repeats == 17 && !liveCalls);
 }
 
 int main(void)
@@ -188,6 +268,8 @@ int main(void)
     zones();
     timers();
     startup();
+    dependency();
+    flushBound();
     puts("wdxp_step9_test: startup order, x86 zone bounds and NT 3.51 timer ABI passed");
     return 0;
 }

@@ -1374,6 +1374,7 @@ static VOID startNode(WK_NODE *node, ULONG generation, BOOLEAN replay, BOOLEAN d
     }
     if (!node->Added) {
         char path[260];
+        BOOLEAN assembled;
         LONG keyResult = WK_ERROR_FILE_NOT_FOUND;
         if (!undoAssembly(node)) {
             if (replay) retireDeferredStart(node);
@@ -1415,7 +1416,9 @@ static VOID startNode(WK_NODE *node, ULONG generation, BOOLEAN replay, BOOLEAN d
             }
             plog("%s: resuming deferred start", node->DeviceId);
         }
-        if (!assembleStack(node, keyResult == WK_ERROR_SUCCESS ? path : NULL)) {
+        assembled = assembleStack(node, keyResult == WK_ERROR_SUCCESS ? path : NULL);
+        WkXpFlushReinit();
+        if (!assembled) {
             undoAssembly(node);
             finishStart(node, FALSE, deferred);
             return;

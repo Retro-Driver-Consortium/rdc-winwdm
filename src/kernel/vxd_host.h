@@ -427,6 +427,7 @@ PDEVICE_OBJECT WkIoBottom(PDEVICE_OBJECT device);    /* the bottom of device's s
 /* A driver object for an image or for stage 2's own devices: named
  * name (\Driver\...), with its DRIVER_EXTENSION, referenced. */
 PDRIVER_OBJECT WkIoCreateDriver(PCWSTR name);
+VOID WkXpFlushReinit(VOID);
 NTSTATUS WkXpRunDriverEntry(NTSTATUS (NTAPI *entry)(PDRIVER_OBJECT, PUNICODE_STRING),
     PDRIVER_OBJECT driver, PUNICODE_STRING path);
 /* IRP_MJ_SHUTDOWN to every device registered for it, last registered first,

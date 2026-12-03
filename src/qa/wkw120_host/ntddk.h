@@ -280,6 +280,12 @@ typedef struct _DEVICE_OBJECT {
     PVOID DeviceObjectExtension;
 } DEVICE_OBJECT, *PDEVICE_OBJECT;
 
+typedef struct _DRIVER_EXTENSION {
+    struct _DRIVER_OBJECT *DriverObject;
+    PVOID AddDevice;
+    ULONG Count;
+} DRIVER_EXTENSION, *PDRIVER_EXTENSION;
+
 typedef struct _DRIVER_OBJECT {
     CSHORT Type;
     CSHORT Size;
@@ -287,7 +293,7 @@ typedef struct _DRIVER_OBJECT {
     ULONG Flags;
     PVOID DriverStart;
     ULONG DriverSize;
-    PVOID DriverExtension;
+    PDRIVER_EXTENSION DriverExtension;
     UNICODE_STRING DriverName;
     PDRIVER_STARTIO DriverStartIo;
     PDRIVER_UNLOAD DriverUnload;

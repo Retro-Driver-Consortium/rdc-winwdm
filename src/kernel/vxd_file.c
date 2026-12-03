@@ -613,10 +613,6 @@ static NTSTATUS openSystemFile(PCUNICODE_STRING name, ACCESS_MASK g, ULONG attri
     if (disposition == FILE_SUPERSEDE) return STATUS_NOT_SUPPORTED;
     if (options & (FILE_DIRECTORY_FILE | FILE_DELETE_ON_CLOSE | FILE_OPEN_BY_FILE_ID | FILE_NO_INTERMEDIATE_BUFFERING))
         return STATUS_NOT_SUPPORTED;
-    /* ZwCreateFile's page: SYNCHRONIZE "also must be set" with the
-     * synchronous options; write access for an overwrite. */
-    if ((options & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT)) && !(g & SYNCHRONIZE))
-        return STATUS_INVALID_PARAMETER;
     if ((disposition == FILE_OVERWRITE || disposition == FILE_OVERWRITE_IF) && !(g & FILE_WRITE_DATA))
         return STATUS_ACCESS_DENIED;
     if (allocation && allocation->QuadPart && disposition != FILE_OPEN) return STATUS_NOT_SUPPORTED;
@@ -892,6 +888,12 @@ static NTSTATUS create(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES at
     if (!handle || !attributes || !attributes->ObjectName || !iosb) return STATUS_INVALID_PARAMETER;
     if (ea) return STATUS_EAS_NOT_SUPPORTED;
     if (disposition > FILE_MAXIMUM_DISPOSITION) return STATUS_INVALID_PARAMETER;
+    /* ZwCreateFile requires SYNCHRONIZE for either synchronous option. */
+    if ((options & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT)) && !(g & SYNCHRONIZE)) {
+        iosb->Status = STATUS_INVALID_PARAMETER;
+        iosb->Information = 0;
+        return STATUS_INVALID_PARAMETER;
+    }
     if (WkSchedWaitObject != waitObject) WkSchedWaitObject = waitObject;
     if (attributes->RootDirectory) {
         WK_FILE *related = fileOf(attributes->RootDirectory);
@@ -936,7 +938,8 @@ static NTSTATUS NTAPI zwCreateFile(PHANDLE handle, ACCESS_MASK access, POBJECT_A
 static NTSTATUS NTAPI zwOpenFile(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
     PIO_STATUS_BLOCK iosb, ULONG share, ULONG options)
 {
-    const ULONG supported = FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_WRITE_THROUGH;
+    const ULONG supported = FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_ALERT |
+        FILE_SYNCHRONOUS_IO_NONALERT | FILE_WRITE_THROUGH;
     if (WkIrql != PASSIVE_LEVEL) return STATUS_INVALID_DEVICE_STATE;
     if ((options & ~supported) || (share & ~(FILE_SHARE_READ | FILE_SHARE_WRITE)) ||
         (attributes && (attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||

@@ -363,14 +363,29 @@ static NTSTATUS loadGeneration(WH_DRIVER *driver, HANDLE key, PCWSTR value, BOOL
             }
         }
     }
-    if (entered) driver->CanAdd = driver->Object->DriverExtension->AddDevice != NULL;
-    driver->Ready = entered;
+    driver->PendingReady = entered;
     KeReleaseSpinLock(&WhGlobalLock, old);
     if (retired) {
         WhDestroyDriver(driver);
         WhRetireModule(retired);
     }
     return status;
+}
+
+/* Publish the successful entries together, after the last driver's reinit. */
+static VOID finishDriverLoads(VOID)
+{
+    WH_DRIVER *driver;
+    KIRQL old;
+    WhXpFlushReinit();
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    for (driver = WhDrivers; driver; driver = driver->Next) {
+        if (!driver->PendingReady) continue;
+        driver->CanAdd = driver->Object->DriverExtension->AddDevice != NULL;
+        driver->Ready = TRUE;
+        driver->PendingReady = FALSE;
+    }
+    KeReleaseSpinLock(&WhGlobalLock, old);
 }
 
 static NTSTATUS hostDriver(HANDLE drivers, PCWSTR service)
@@ -495,6 +510,7 @@ void WhReloadDrivers(void)
             KeReleaseSpinLock(&WhGlobalLock, old);
         }
     }
+    finishDriverLoads();
     if (root) {
         WhLevelEnd();
         ZwClose(root);
@@ -585,7 +601,7 @@ static void bootWait(HANDLE root)
 
 /* Every driver under Drivers that is not loaded: loaded, with no lock of
  * the host's held across its entry point (a driver is matched to a device
- * only once that entry has returned success, hostDriver's Ready), then,
+ * only after successful entry and the load round's reinitialization), then,
  * under the PnP lock, the nodes with no driver matched again, the new drivers'
  * PCI functions started, and the wait (design record 0035, section 3). In
  * the requesting driver's own thread, at PASSIVE_LEVEL, never a system
@@ -621,8 +637,9 @@ static NTSTATUS hostNew(ULONG *loaded)
         if (WhDriverByService(service)) continue;
         one = hostDriver(drivers, service);
         if (!NT_SUCCESS(one) && NT_SUCCESS(status)) status = one;
-        if (NT_SUCCESS(one) && WhDriverByService(service) && WhDriverByService(service)->Ready) ++*loaded;
+        if (NT_SUCCESS(one) && WhDriverByService(service) && WhDriverByService(service)->PendingReady) ++*loaded;
     }
+    finishDriverLoads();
     if (*loaded) {
         WhUsbRefreshMatches();
         WhPnpLock();
@@ -725,6 +742,7 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
             service[n] = 0;
             if (!WhDriverByService(service)) hostDriver(drivers, service);
         }
+        finishDriverLoads();
         /* Every driver is loaded before any device is started, so that a
          * child a bus driver reports finds its driver whatever the order the
          * drivers were installed in. */

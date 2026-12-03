@@ -874,6 +874,39 @@ static NTSTATUS NTAPI deviceDispatch(PDEVICE_OBJECT device, PIRP irp)
     }
 }
 
+static void jobHostedSyncOpen(void)
+{
+    typedef NTSTATUS (NTAPI *OPEN)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, ULONG, ULONG);
+    OPEN open = (OPEN)WkVxdXpOpenFile();
+    POBJECT_ATTRIBUTES name = named("\\Device\\WkFileDev", NULL);
+    const ULONG options[] = {FILE_SYNCHRONOUS_IO_ALERT, FILE_SYNCHRONOUS_IO_NONALERT};
+    const ACCESS_MASK syncRead = FILE_READ_DATA | SYNCHRONIZE;
+    HANDLE h;
+    IO_STATUS_BLOCK iosb;
+    ULONG i;
+    int before;
+
+    for (i = 0; i < sizeof(options) / sizeof(options[0]); ++i) {
+        before = creates;
+        h = (HANDLE)1;
+        CHECK(zwCreate(&h, FILE_READ_DATA, name, &iosb, NULL, 0, 0, FILE_OPEN, options[i], NULL, 0) ==
+              STATUS_INVALID_PARAMETER);
+        CHECK(iosb.Status == STATUS_INVALID_PARAMETER && iosb.Information == 0);
+        iosb.Status = STATUS_SUCCESS;
+        CHECK(open(&h, FILE_READ_DATA, name, &iosb, 0, options[i]) == STATUS_INVALID_PARAMETER);
+        CHECK(iosb.Status == STATUS_INVALID_PARAMETER && iosb.Information == 0);
+        CHECK(creates == before && h == (HANDLE)1);
+
+        CHECK(zwCreate(&h, syncRead, name, &iosb, NULL, 0, 0, FILE_OPEN, options[i], NULL, 0) == STATUS_SUCCESS);
+        CHECK(creates == before + 1 && seenAccess == syncRead && iosb.Information == FILE_OPENED);
+        CHECK(zwClose(h) == STATUS_SUCCESS);
+
+        CHECK(open(&h, syncRead, name, &iosb, 0, options[i]) == STATUS_SUCCESS);
+        CHECK(creates == before + 2 && seenAccess == syncRead && iosb.Information == FILE_OPENED);
+        CHECK(zwClose(h) == STATUS_SUCCESS);
+    }
+}
+
 static void jobHosted(void)
 {
     HANDLE h, child, plain;
@@ -1056,6 +1089,7 @@ int main(void)
     inThread(jobImage);
     CHECK(direct == 4 && imageBytes == 7);
     blocksBefore = blocksOut;
+    inThread(jobHostedSyncOpen);
     inThread(jobHosted);
     CHECK(blocksOut == blocksBefore);
 

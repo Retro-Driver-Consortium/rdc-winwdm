@@ -856,6 +856,11 @@ NTSTATUS WkXpRunDriverEntry(WK_XP_DRIVER_ENTRY entry, PDRIVER_OBJECT driver, PUN
     return xpRunEntry(entry, driver, path);
 }
 
+VOID WkXpFlushReinit(VOID)
+{
+    xpFlushReinit();
+}
+
 static VOID NTAPI ioRegisterDriverReinitialization(PDRIVER_OBJECT driver, WK_XP_REINITIALIZE routine, PVOID context)
 {
     xpQueueReinit(driver, routine, context);

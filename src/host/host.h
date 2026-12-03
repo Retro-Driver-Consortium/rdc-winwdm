@@ -73,7 +73,8 @@ typedef struct WH_DRIVER {
     BOOLEAN InboundAttachment;         /* no ownership contract for the consumer */
     BOOLEAN CanAdd;                    /* retained when the mapping is gone */
     BOOLEAN ReloadRequested;          /* under WhGlobalLock */
-    BOOLEAN Ready;                     /* its entry point returned success: it may be matched (record 0035) */
+    BOOLEAN PendingReady;              /* successful entry awaiting the load round's reinitialization */
+    BOOLEAN Ready;                     /* may be matched after reinitialization (record 0035) */
     struct WH_EXTENSION *Extensions;
     volatile long BootScsiPort;        /* created a numbered SCSI port */
     volatile long ShutdownStorageRole; /* this driver made a SCSI port or boot provider */
@@ -242,6 +243,7 @@ VOID NTAPI WhStreamLockFailed(PMDL mdl, NTSTATUS code);
 
 /* hdriver.c */
 NTSTATUS WhCreateDriver(WH_DRIVER *driver);
+VOID WhXpFlushReinit(VOID);
 NTSTATUS WhXpRunDriverEntry(NTSTATUS (NTAPI *entry)(PDRIVER_OBJECT, PUNICODE_STRING),
     PDRIVER_OBJECT driver, PUNICODE_STRING path);
 void WhDestroyDriver(WH_DRIVER *driver);
