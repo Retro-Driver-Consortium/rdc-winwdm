@@ -109,8 +109,8 @@ def check(path, objdump=None):
     if objdump and Path(objdump).parent != Path("."):
         command = [str(Path(command[0]).resolve())]
     if not command:
-        print(f"i386 check skipped: {OBJDUMP} unavailable on PATH or in WSL")
-        return 0
+        print(f"i386 check FAILED: {OBJDUMP} unavailable on PATH or in WSL; the gate cannot run")
+        return 1
     files = list(candidates(path)) if path.is_dir() else [path]
     failed = False
     for artifact in files:

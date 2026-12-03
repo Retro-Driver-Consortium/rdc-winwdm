@@ -73,8 +73,26 @@ def test_objdump():
         assert "cmovne" in result
 
 
+def test_missing_objdump_fails():
+    import check_i386
+    with tempfile.TemporaryDirectory() as folder:
+        sample = Path(folder) / "sample.o"
+        sample.write_bytes(b"x")
+        saved = check_i386.find_objdump
+        check_i386.find_objdump = lambda: None
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                result = check(sample)
+        finally:
+            check_i386.find_objdump = saved
+        assert result == 1, "a missing disassembler must fail the gate"
+        assert "FAILED" in out.getvalue()
+
+
 if __name__ == "__main__":
     test_disassembly()
     test_build_flags()
     test_objdump()
+    test_missing_objdump_fails()
     print("check_i386 test: baseline, unsupported instructions and build flags passed")
