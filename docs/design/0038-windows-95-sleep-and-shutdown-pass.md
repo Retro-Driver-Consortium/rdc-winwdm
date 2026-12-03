@@ -320,6 +320,34 @@ from the next interval, masked interrupts, pending work and a platform
 refusal. A Windows 95 guest reading must confirm physical wake and the
 whole bound.
 
+##### Clock advance across a halt during CONFIG_SHUTDOWN
+
+Recommended option, lane decision under question 670 (maintainers:
+"Pause between checks"). This replaces the preceding rule for evidence
+from a completed halt. The first halt of a wait still requires 10 ms
+of fresh VMM clock progress while spinning. For every eligible halt,
+the platform checks the saved IF, scheduler timeout, PIC and PIT.
+After the platform probes, sample Get_System_Time with interrupts
+masked immediately before the halt primitive, and sample it again
+after the primitive returns with interrupts masked. At least 1 ms
+of progress across the halt is evidence for the next halt after an
+empty pass. A wake with no clock advance clears that evidence and
+starts a new 10 ms interval. A platform refusal also clears the
+evidence and starts a new interval. Each wait starts without evidence
+from a previous halt.
+
+The deadline and work checks still apply on every attempt. Trace
+totals also count halts entered using the previous wake and wakes
+with no clock advance. A halt can still block if interrupt delivery
+stops after a proven wake.
+
+Host tests exercise the first 10 ms, a chain starting with a 1 ms
+wake, a no-advance wake followed by renewed spinning, pending work,
+platform refusal and wait boundaries. Altered scheduler copies must
+fail when they chain without a qualifying wake, accept a no-advance
+wake, halt too early the first time, or never chain. A subsequent
+OSR2 guest reading is needed to measure the effect on shutdown.
+
 ## 4. What stays
 
 The PnP thread's requests other than these and `runSync`'s 10 s for them, the start's system `PowerSystemWorking`, `CONFIG_REMOVE` at a shutdown or restart answered with nothing (`vxd_pnp.c`), the host PDO's power answers, the order of the pass, and every export. This record kept NT's shutdown walk and the host's 120 s wait in `hmain.c`. Record 0048 supersedes the walk with a targeted pass and keeps the caller's wait. NT 3.1 to 4.0 have no system sleep and gain none (rdc-usb-windows' question 1680). The NDIS host keeps every adapter at D0 and passes power IRPs down (question 209); with this record it is sent the sleep IRPs too and still keeps the adapter at D0, which a sleep that removed its power leaves for a reading.

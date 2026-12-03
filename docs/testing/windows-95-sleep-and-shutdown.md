@@ -160,3 +160,56 @@ The separate check of the rebuilt images reported
 
 A new OSR2 QEMU run is owed to measure shutdown wall time and read
 callback counts, the timeout armed flag, halts and fallbacks together.
+
+## 7. Clock advance across a halt during CONFIG_SHUTDOWN
+
+The single OSR2 QEMU job `wwusb5-osr2-cm-noanswer-h3` used
+`f49778a4` and the cmtrace image listed in section 6. The
+`run-debugcon.log` sample with 347 halts and 589,825 fallbacks was
+intermediate. At timeout it logged 4,004 halts, 7,775,989 fallbacks,
+zero platform refusals, zero callbacks and an armed timeout. The
+whole-bound clock was 64,795 ms. The interrupt gate closed and the
+skipped root's PCI command register read back as 0503. The host log
+reported harness exit 0 and 305 wall seconds between the shutdown
+keys and the end of the run.
+
+Under question 670 (maintainers: "Pause between checks"), the new
+wait can chain a halt after a wake that advanced VMM time by at
+least 1 ms. The wait requires 10 ms of fresh clock progress before
+the first halt. It requires another 10 ms after a platform refusal
+or a wake with no clock advance. The trace includes chained halts
+and unproven wakes.
+A halt can still block if interrupt delivery stops after a proven
+wake. The rebuilt image's guest wake path, fallback counts, wall
+time, whole bound and containment are owed.
+
+WSL GCC built the ordinary and `WK_CM_TRACE` lifecycle tests using
+the Makefile's host flags. Both printed
+`PASS: 1629 Plug and Play lifecycle checks` and exited 0. The
+scripted test checked the pass numbers of halt attempts, including
+an advance of exactly 1 ms, a no-advance wake, fresh evidence in a
+new wait, a DPC queued after an empty pass and a platform refusal.
+The trace build also checked the new counters during a held
+shutdown while the fake VMM timeout was armed with zero callbacks.
+
+| Scheduler alteration | Build rc | Run rc | First failing assertion |
+|---|---:|---:|---|
+| Keep wake evidence after a platform refusal | 0 | 1 | `haltAttempts == 3 && halts == 2` |
+| Accept a no-advance wake as evidence | 0 | 1 | `halts == 3 && haltAttempts == 3 && haltPasses[2] == 7` |
+| Permit the first halt after 9 ms | 0 | 1 | `haltAttempts > 0 && haltPasses[0] == 4` |
+| Discard all wake evidence | 0 | 1 | `haltAttempts > 1 && haltPasses[1] == 5` |
+
+WSL `make -j8 check` exited 0. The MSVC 6.0 `build.ps1` rebuild
+into `out-hlt4` printed
+`build_msvc: vmm done` and exited 0. The import check counted 81
+imports on each image and printed `check-imports: 7 images, 0 failed`.
+
+| Image | SHA-256 |
+|---|---|
+| `WINWDM.386` | `a414b02d744b212fd1ef9f81ea837325a0cc63d783c4f4f420d7202865f19030` |
+| `W100.386` | `aa8f88ea87fe98bb49a018e68fbc5f257722cc05a9abdb075dc603abe3bb0788` |
+| `W105.386` | `ccf468a1f2814e6f800055308c3af508350c5efa111c8d4b942bd87d6121b53b` |
+| `W110.386` | `e64fb72c543ca97ce8d8f6b6eb24044d38774b09b5e22a6130debcfeb1145e28` |
+| `W120.386` | `ebe4b0f6cb5f285a2d3dfa34ba03b01525ae149bc7ad851e2e465109e2de8215` |
+| `W130.386` | `96aa6698ed40736556a6feda3ed2e0dab01ed2b864bf42c2a50b334a3a5ff3ea` |
+| `cmtrace/WINWDM.386` | `ed939b8a3b4a4dc4faf2ce720827fbd76c8e8b3163fd651153ca83f21e5645d0` |

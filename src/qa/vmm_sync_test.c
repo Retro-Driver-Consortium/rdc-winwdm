@@ -32,7 +32,12 @@ VOID WkPlatRequestPass(VOID) { }
 VOID WkPlatArmTimer(ULONG ms) { (void)ms; }
 ULONG WkPlatDisable(VOID) { ULONG t = (ULONG)masked; masked = 1; return t; }
 ULONG WkPlatTickCount(BOOLEAN *armed) { *armed = FALSE; return 0; }
-BOOLEAN WkPlatHalt(ULONG token) { (void)token; return FALSE; }
+BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
+{
+    (void)token;
+    (void)clockAdvanced;
+    return FALSE;
+}
 VOID WkPlatRestore(ULONG t) { masked = (int)t; }
 static int debugLines;
 VOID WkPlatDebug(PCSTR text) { (void)text; ++debugLines; }

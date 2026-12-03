@@ -39,8 +39,10 @@ ULONGLONG WkPlatBootSystemTime(VOID) { return 125000000000000000ULL; }
 VOID WkPlatRequestPass(VOID) { }
 VOID WkPlatArmTimer(ULONG ms) { (void)ms; }
 static ULONG physicalIf;
-static ULONG idleBaseline;
-static int haltAttempts, halts, refuseHalt, haltWithWork, haltWithIfClear, haltTooSoon;
+static unsigned haltAttempts, halts, refuseAttempt;
+static int haltWithWork, haltWithIfClear;
+static unsigned haltPasses[16];
+static unsigned noAdvanceAttempt;
 static unsigned passReturns, dpcPass;
 static volatile LONG *idleDone;
 static const unsigned char *idleClockSteps;
@@ -61,18 +63,18 @@ ULONG WkPlatTickCount(BOOLEAN *armed)
     return 0;
 }
 
-BOOLEAN WkPlatHalt(ULONG token)
+BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
 {
+    if (idleDone && haltAttempts < sizeof(haltPasses) / sizeof(haltPasses[0]))
+        haltPasses[haltAttempts] = passReturns;
     ++haltAttempts;
     if (!(token & WK_PLAT_INTERRUPT_FLAG) || physicalIf) ++haltWithIfClear;
     if (idleDpcQueued || (dpcPass && dpcPass == passReturns)) ++haltWithWork;
-    if (idleDone && clockMs - idleBaseline < 10) ++haltTooSoon;
-    if (!refuseHalt) {
-        ++halts;
-        clockMs += 30;                  /* Wake time cannot buy the next halt. */
-    }
-    idleBaseline = clockMs;
-    return (BOOLEAN)!refuseHalt;
+    if (haltAttempts == refuseAttempt) return FALSE;
+    ++halts;
+    *clockAdvanced = (BOOLEAN)(haltAttempts != noAdvanceAttempt);
+    if (*clockAdvanced) clockMs += idleDone ? 1 : 30;
+    return TRUE;
 }
 VOID WkPlatDebug(PCSTR text)
 {
@@ -2837,6 +2839,7 @@ static void shutdownIdleBounds(ULONG callerIf)
     CHECK(((NTSTATUS (NTAPI *)(PDEVICE_OBJECT))WkLoaderLookupTest("IoRegisterShutdownNotification"))(fA[0]) == STATUS_SUCCESS);
     e->ShutdownHold = 1;
     physicalIf = callerIf;
+    noAdvanceAttempt = 1;
     debugText[0] = 0;
     autoTick = 1;
     CHECK(config_(sA, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
@@ -2855,6 +2858,14 @@ static void shutdownIdleBounds(ULONG callerIf)
     CHECK((strstr(debugText, "WkSchedRunUntil idle halt") != NULL) == (callerIf != 0));
     CHECK(strstr(debugText, "WkSchedRunUntil idle fallback") != NULL);
     CHECK(strstr(debugText, "callbacks 0 armed 1") != NULL);
+    CHECK(strstr(debugText, "chained 0 unproven 1") != NULL || !callerIf);
+    if (callerIf) {
+        const char *total = strstr(debugText, "WkSchedRunUntil idle timeout");
+        unsigned chained = 0, unproven = 0;
+        if (total) total = strstr(total, "chained ");
+        CHECK(total && sscanf(total, "chained %u unproven %u", &chained, &unproven) == 2);
+        CHECK(chained == halts - 2 && unproven == 1);
+    }
 #endif
 }
 
@@ -2866,7 +2877,7 @@ static void runIdleScript(const unsigned char *steps, unsigned count)
     volatile LONG done = 0;
     idleClockSteps = steps;
     idleStepCount = count;
-    idleBaseline = clockMs;
+    haltAttempts = halts = 0;
     passReturns = 0;
     idleDone = &done;
     CHECK(WkSchedRunUntilIdle(&done, 1000));
@@ -2878,27 +2889,28 @@ static void runIdleScript(const unsigned char *steps, unsigned count)
 static void shutdownIdleClockCase(void)
 {
     static const unsigned char stalled[] = { 0, 0, 0, 0, 0 };
-    static const unsigned char oneTick[] = { 0, 9, 0, 1, 0, 0, 0, 0, 0 };
-    static const unsigned char twoTicks[] = { 0, 9, 0, 1, 0, 10, 0, 0, 0 };
+    static const unsigned char noAdvance[] = { 0, 9, 0, 1, 0, 9, 1, 0 };
+    static const unsigned char blocked[] = { 0, 9, 0, 1, 0, 0, 0, 9, 1, 0 };
     physicalIf = WK_PLAT_INTERRUPT_FLAG;
     runIdleScript(stalled, sizeof(stalled));
     CHECK(haltAttempts == 0);
-    runIdleScript(oneTick, sizeof(oneTick));
-    CHECK(halts == 1 && haltAttempts == 1);
+
+    noAdvanceAttempt = 2;
+    runIdleScript(noAdvance, sizeof(noAdvance));
+    CHECK(haltAttempts > 0 && haltPasses[0] == 4);
+    CHECK(haltAttempts > 1 && haltPasses[1] == 5);
+    CHECK(halts == 3 && haltAttempts == 3 && haltPasses[2] == 7);
     runIdleScript(stalled, sizeof(stalled));
-    CHECK(haltAttempts == 1);            /* A new wait must earn its own evidence. */
+    CHECK(haltAttempts == 0);            /* A new wait must earn its own evidence. */
 
-    idleDpcPass = 6;
+    noAdvanceAttempt = 0;
+    refuseAttempt = 2;
+    idleDpcPass = 5;
     WvKeInitializeDpc(&idleProbeDpc, idleProbe, NULL);
-    runIdleScript(twoTicks, sizeof(twoTicks));
-    CHECK(halts == 3 && haltAttempts == 3 && idleDpcRan == 1);
-    CHECK(haltWithIfClear == 0 && haltWithWork == 0 && haltTooSoon == 0);
-
-    idleDpcPass = 0;
-    dpcPass = 0;
-    refuseHalt = 1;
-    runIdleScript(twoTicks, sizeof(twoTicks));
-    CHECK(halts == 3 && haltAttempts == 5 && haltTooSoon == 0);
+    runIdleScript(blocked, sizeof(blocked));
+    CHECK(idleDpcRan == 1 && haltWithIfClear == 0 && haltWithWork == 0);
+    CHECK(haltAttempts == 3 && halts == 2);
+    CHECK(haltPasses[0] == 4 && haltPasses[1] == 7 && haltPasses[2] == 9);
 }
 
 static WK_DEVNODE unplugRoot, unplugChild;
@@ -3355,7 +3367,6 @@ static void shutdownCases(void)
     inChild(shutdownMajorLateCase, "with a registered shutdown answered after its bound");
     inChild(shutdownIdleCase, "with a held shutdown and a deferred VMM timeout");
     inChild(shutdownMaskedCase, "with a held shutdown and interrupts masked");
-    inChild(shutdownIdleClockCase, "with scripted clock advances, wake time, and pending work");
 }
 
 static void deviceFilters(void)
@@ -4389,6 +4400,7 @@ int main(void)
     config[0x0b] = 0x0c; config[0x0a] = 0x03; config[0x09] = 0x30;
 
     WkSchedInitialize();
+    inChild(shutdownIdleClockCase, "with scripted clock advances, wake time, and pending work");
     WkPnpInitialize();
     drain();
 

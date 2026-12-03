@@ -201,9 +201,9 @@ ULONG WkPlatTickCount(BOOLEAN *armed)
     return delivered;
 }
 
-BOOLEAN WkPlatHalt(ULONG token)
+BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
 {
-    ULONG status;
+    ULONG status, before;
     if (!(token & WK_PLAT_INTERRUPT_FLAG) || !started || stopping ||
         !tickTimeOut || (WkPlatPortRead(0x21, 1) & 1))
         return FALSE;
@@ -215,7 +215,9 @@ BOOLEAN WkPlatHalt(ULONG token)
     if ((status & 0x40) || !(status & 0x30) ||
         ((status & 0x06) != 0x04 && (status & 0x06) != 0x06))
         return FALSE;
+    before = WkPlatMilliseconds();
     WkPlatHaltMasked();
+    *clockAdvanced = (BOOLEAN)(WkPlatMilliseconds() != before);
     return TRUE;
 }
 

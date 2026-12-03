@@ -61,8 +61,9 @@ VOID WkPlatRestore(ULONG token);
 #define WK_PLAT_INTERRUPT_FLAG 0x200
 /* Trace sample of the VMM scheduler timeout and its delivery count. */
 ULONG WkPlatTickCount(BOOLEAN *armed);
-/* With interrupts still masked by WkPlatDisable. Returns with them masked. */
-BOOLEAN WkPlatHalt(ULONG token);
+/* With interrupts still masked by WkPlatDisable. Returns with them masked.
+ * On success, clockAdvanced reports VMM clock progress across the halt. */
+BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced);
 
 /* The debug port (QEMU's isa-debugcon on port E9h on the VMM platform). */
 VOID WkPlatDebug(PCSTR text);

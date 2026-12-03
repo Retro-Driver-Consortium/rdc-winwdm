@@ -43,7 +43,12 @@ VOID WkPlatRequestPass(VOID) { }
 VOID WkPlatArmTimer(ULONG ms) { (void)ms; }
 ULONG WkPlatDisable(VOID) { return 0; }
 ULONG WkPlatTickCount(BOOLEAN *armed) { *armed = FALSE; return 0; }
-BOOLEAN WkPlatHalt(ULONG token) { (void)token; return FALSE; }
+BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
+{
+    (void)token;
+    (void)clockAdvanced;
+    return FALSE;
+}
 VOID WkPlatRestore(ULONG t) { (void)t; }
 ULONG WkPlatKind(VOID) { return 1; /* WK_PLATFORM_95 */ }
 ULONG WkTree31ImageOpen(PCSTR path) { (void)path; return 0; }
