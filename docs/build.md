@@ -76,6 +76,8 @@ The bitmap library also has C linkage for C++ callers. When including the MinGW-
 
 Write the release entry with `python3 scripts/write-release-entry.py --version 1.1 --archive WINWDM-X86.zip`; add `--manifest src/build/rc/MANIFEST.TXT` to include the collected build files and `--index` to add its link to `releases/README.md`. The entry defaults to `releases/1.1.md` and records the current source commit (override with `--commit`), the archive and its verified `bin/` files; `--out` chooses another entry file and `--force` permits overwriting it. The checksums live in the release's entry in `releases/` and in `SHA256SUMS` inside the archive; `SHA256SUMS` is not tracked (roadmap question 2).
 
+On a Windows build host with WSL, the whole sequence from a clean tree, the extra `make build/wpa/libwkwpa.a` step that `w32` needs for the WPA programs, the staging of the archive and the commands that write the release entry are in [testing/build-reproduction.md](testing/build-reproduction.md), section 13.6; section 13.3 records that two clean builds give the same bytes but for the link time stamp, checksum and resource time stamp of the Open Watcom programs, and `python3 scripts/compare-builds.py FOLDER_A FOLDER_B` makes that comparison.
+
 The i386 NSIS stub and plugins matter on a Pentium. Some packaged x86 ANSI builds emit CMOV instructions. On Linux with the NSIS 3.11 source, a MinGW-w64 cross compiler and SCons, apply `src/installer/nsis-i386.patch` in the NSIS source tree and run the following command.
 
 ```sh

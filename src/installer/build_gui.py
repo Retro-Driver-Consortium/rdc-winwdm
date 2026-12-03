@@ -92,7 +92,7 @@ for platform, target, cc in platforms:
                 "-fo="+str(obj),root/"gui"/(src+".c"),env=env)
         exe=dest/(role+".EXE")
         commands=["system "+("windows" if win16 else "nt_win"),
-                  "option quiet,nodefaultlibs,stack=16000","name "+str(exe),
+                  "option quiet,nodefaultlibs,stack=16000","name "+(exe.name if win16 else str(exe)),
                   "option map="+str(objdir/"link.map")]
         if win16: commands.append("option version=3.0")
         else: commands+=["runtime windows=3.10","option start=_wstart_","option dosseg"]
@@ -101,7 +101,7 @@ for platform, target, cc in platforms:
         commands.extend("file "+str(o) for o in [startup]+objects)
         commands.append("library "+str(rt/("wkrt16.lib" if win16 else "wkrt32.lib")))
         response=objdir/"link.lnk"; response.write_text("\n".join(commands)+"\n")
-        run("wlink","@"+str(response),env=env)
+        run("wlink","@"+str(response),cwd=(dest if win16 else root),env=env)
         if role!="NTSVC":
             res=objdir/"gui.res"
             run("wrc","-q","-r","-bt="+target,"-d"+define,"-fo="+str(res),"resources/gui.rc",env=env)
