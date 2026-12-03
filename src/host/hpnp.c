@@ -820,8 +820,7 @@ static NTSTATUS propertyOf(WH_NODE *n, DEVICE_REGISTRY_PROPERTY property, ULONG 
 
 /* ------------------------------------------------------- registry keys */
 
-/* Devices\<key> under the host's service key: a PCI function's number, or a
- * child's device ID and instance ID (hbus.c). */
+/* Devices\<key> under the host's service key (hpnp_pdo.c and hbus.c). */
 static NTSTATUS deviceKeyOf(WH_NODE *n, BOOLEAN hardware, PHANDLE key);
 
 NTSTATUS WhOpenDeviceKey(PDEVICE_OBJECT device, BOOLEAN hardware, ACCESS_MASK access, PHANDLE key)
@@ -1664,13 +1663,52 @@ NTSTATUS WhOpenAddReg(WH_DRIVER *driver, PCWSTR id, PCWSTR part, PHANDLE key)
     return status;
 }
 
+static ULONGLONG netCfgHash(ULONGLONG hash, PCWSTR text)
+{
+    const ULONGLONG prime = ((ULONGLONG)0x100UL << 32) | 0x1b3UL;
+    for (; *text; ++text) {
+        WCHAR ch = *text;
+        if (ch >= L'a' && ch <= L'z') ch = (WCHAR)(ch - L'a' + L'A');
+        hash = (hash ^ ch) * prime;
+    }
+    return hash;
+}
+
+static void supplyNetCfgInstanceId(WH_NODE *n, HANDLE inf)
+{
+    static const WCHAR value[] = L"NetCfgInstanceId";
+    WCHAR class[WH_CLASS_CHARS], text[39];
+    ULONG bytes = sizeof(WCHAR);
+    HANDLE key;
+    NTSTATUS status;
+    ULONGLONG hash = ((ULONGLONG)0xcbf29ce4UL << 32) | 0x84222325UL;
+    GUID guid = { 0x574b4e44UL, 0x4953, 0x8000, { 0 } };
+    int i;
+
+    if (!(classValue(inf, L"Class", class) &&
+          WhIdEqual((const WH_WCHAR *)class, (const WH_WCHAR *)L"Net")) &&
+        !(classValue(inf, L"ClassGuid", class) &&
+          WhIdEqual((const WH_WCHAR *)class, (const WH_WCHAR *)L"{4D36E972-E325-11CE-BFC1-08002BE10318}"))) return;
+    if (n->AttachmentKey || !n->KeyPath[0] || !NT_SUCCESS(deviceKeyOf(n, FALSE, &key))) return;
+    /* Any existing value, even one too large for the probe, belongs to the installer. */
+    if (WhQueryValue(key, value, NULL, text, &bytes) == STATUS_OBJECT_NAME_NOT_FOUND) {
+        hash = netCfgHash(hash, n->KeyPath);
+        /* Fold the FNV-1a hash into the WKNDIS namespace, with UUID version 8 and variant bits. */
+        for (i = 7; i >= 0; --i, hash >>= 8) guid.Data4[i] = (UCHAR)hash;
+        guid.Data4[0] = (UCHAR)((guid.Data4[0] & 0x3f) | 0x80);
+        guidText(text, &guid, sizeof(text) / sizeof(text[0]));
+        status = WhSetValue(key, value, REG_SZ, text, sizeof(text));
+        if (NT_SUCCESS(status)) WhLog("host: node %u supplied NetCfgInstanceId %S\n", n->Number, text);
+    }
+    ZwClose(key);
+}
+
 /* Copies a driver's INF settings for one of the device's IDs into its
  * driver key (PLUGPLAY_REGKEY_DRIVER) and hardware key. */
 void WhApplyAddReg(WH_DRIVER *driver, WH_NODE *n, PCWSTR id)
 {
-    HANDLE source, target;
-    if (!NT_SUCCESS(WhOpenAddReg(driver, id, NULL, &source))) return;
-    ZwClose(source);
+    HANDLE inf, source, target;
+    if (!NT_SUCCESS(WhOpenAddReg(driver, id, NULL, &inf))) return;
     if (!n->AddRegId[0] || n->AddRegDriver != n->Function) {
         WhWcsCopy(n->AddRegId, id, 96);
         n->AddRegDriver = driver;
@@ -1683,6 +1721,8 @@ void WhApplyAddReg(WH_DRIVER *driver, WH_NODE *n, PCWSTR id)
         if (NT_SUCCESS(WhOpenDeviceKey(n->Pdo, TRUE, KEY_ALL_ACCESS, &target))) { copyTree(source, target, 0); ZwClose(target); }
         ZwClose(source);
     }
+    if (driver == n->Function) supplyNetCfgInstanceId(n, inf);
+    ZwClose(inf);
     WhLog("host: INF settings of %S (%S) applied to node %u\n", id, driver->Service, n->Number);
 }
 
@@ -1872,7 +1912,7 @@ static void takeFunction(WH_SCAN *scan, WH_U32 bus, WH_U32 slot, WH_U32 function
     status = createPdo(driver, bus, slot, function, config, &device);
     if (NT_SUCCESS(status)) {
         WH_PDO *pdo = WhPdoFromDevice(device);
-        WhNodeFromPdo(pdo);
+        WhNodeFromPdo(pdo, NULL);
         /* Its resources now, the HAL's assignment and the sizing among them;
          * its start after the walk, so that no driver starts while the walk
          * still reads below a port (record 0037, section 3.7). */
@@ -2356,7 +2396,7 @@ static void runPublication(WH_PDO *pdo)
     WhPubStep(&pdo->Pub, WH_PUB_INSTALL, &pubQueued);
     start = pdo->Pub.Queue != WH_PUB_QUEUE_WITHDRAW;
     KeReleaseSpinLock(&publicationLock, old);
-    WhNodeFromPdo(pdo);
+    WhNodeFromPdo(pdo, NULL);
     WhLog("host: node %u: PCI %u:%u.%u under node %u%s\n", n->Number, pdo->Bus, pdo->Slot, pdo->Function,
           bridgeNode->Number, start ? "" : ", withdrawn before its start");
     if (!start) return;

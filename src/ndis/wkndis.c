@@ -2111,7 +2111,11 @@ static void giveRequest(WKN_ADAPTER *a, WKN_REQUEST *r)
     r->GivenTick = a->HangTick;
     a->RequestInMiniport = r;
     KeReleaseSpinLock(&a->Lock, old);
+    if (r->Owner.Instance == WKN_OWNER_DOOR && !r->Owner.Generation)
+        DbgPrint("wkndis: probe %08lx dispatch\n", r->Oid);
     st = h(ctxOf(a), r->Oid, r->Data, r->Length, &r->Done, &r->Needed);
+    if (r->Owner.Instance == WKN_OWNER_DOOR && !r->Owner.Generation)
+        DbgPrint("wkndis: probe %08lx miniport returned %08lx\n", r->Oid, st);
     KeAcquireSpinLock(&a->Lock, &old);
     if (st != WKN_PENDING && !r->Completed && a->RequestInMiniport == r) {
         a->RequestInMiniport = NULL;
@@ -3586,6 +3590,7 @@ ULONG WkNdisDoorRequest(struct _WKN_ADAPTER *a, ULONG generation, BOOLEAN set, U
         if (a->RequestTail) a->RequestTail->Next = r; else a->RequestHead = r;
         a->RequestTail = r;
         ++a->OpsOpen;
+        if (!generation) DbgPrint("wkndis: probe %08lx queued\n", oid);
         wakeLocked(a);
         taken = TRUE;
     }

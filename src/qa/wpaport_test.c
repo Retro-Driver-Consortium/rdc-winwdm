@@ -35,6 +35,7 @@ typedef struct {
 typedef struct {
     MH handle[16];
     unsigned handleCount;
+    const char *openKind[16];
 
     int session;
     unsigned long token;
@@ -98,7 +99,7 @@ static void modelReset(MODEL *m)
     memcpy(m->permanent, m->current, 6);
 }
 
-static void *modelOpen(void *ctx)
+static void *modelOpen(void *ctx, const char *kind)
 {
     MODEL *m = ctx;
     unsigned i;
@@ -107,6 +108,7 @@ static void *modelOpen(void *ctx)
     if (m->handleCount >= (unsigned)(sizeof m->handle / sizeof m->handle[0]))
         return 0;
     i = m->handleCount++;
+    m->openKind[i] = kind;
     m->handle[i].kind = MH_FRESH;
     m->handle[i].closed = 0;
     return &m->handle[i];
@@ -383,6 +385,7 @@ static void testList(void)
     CHECK(memcmp(out[0].Permanent, m.permanent, 6) == 0);
     CHECK(strcmp(out[0].Description, "test") == 0);
     CHECK(m.handleCount == 1 && m.closeCount == 1);
+    CHECK(!strcmp(m.openKind[0], "LIST"));
 
     /* A Count above the records returned: only those returned are taken. */
     m.countExtra = 3;
@@ -414,6 +417,7 @@ static void testOpen(void)
     CHECK(memcmp(link.Current, m.current, 6) == 0);
     CHECK(memcmp(link.Permanent, m.permanent, 6) == 0);
     CHECK(m.handleCount == 2);
+    CHECK(!strcmp(m.openKind[0], "OPEN") && !strcmp(m.openKind[1], "ATTACH"));
     openH = 0;
     attachH = 0;
     for (i = 0; i < m.logCount; ++i) {

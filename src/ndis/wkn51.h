@@ -83,7 +83,6 @@ VOID WK51_API NdisAllocatePacketPoolEx(PULONG, PVOID *, unsigned, unsigned, unsi
 VOID WK51_API NdisAllocatePacket(PULONG, WKN_PACKET **, PVOID);
 VOID WK51_API NdisFreePacket(WKN_PACKET *);
 VOID WK51_API NdisFreePacketPool(PVOID);
-LONG WK51_API NdisInterlockedIncrement(PLONG);
 VOID WK51_API NdisQueryBuffer(PMDL, PVOID *, unsigned *);
 VOID WK51_API NdisQueryBufferSafe(PMDL, PVOID *, unsigned *, unsigned);
 #ifdef WK51_ROUTE_9X

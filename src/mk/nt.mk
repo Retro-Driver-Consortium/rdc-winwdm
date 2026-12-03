@@ -6,7 +6,7 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-CHECK_SELFTESTS += qa/hwdm_test.py qa/avstream_camera_read.py
+CHECK_SELFTESTS += qa/hwdm_test.py qa/avstream_camera_read.py qa/hpnp_netcfg_test.py
 CHECK_TESTS += build/hiso_test build/avstream_format_test
 
 build/avstream_format_test: qa/avstream_format_test.c qa/avstream_format.h | build
@@ -108,8 +108,8 @@ build/rel1_share_test: qa/rel1_share_test.c qa/rel1_host_probe.c qa/stream_kern_
 	$(CC) -Iqa/stream_kern_host -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 CHECK_TESTS += build/usb_bridge_test
-build/usb_bridge_test: qa/usb_bridge_test.c host/husb.c host/husb_urb.c host/husb_comp.c host/hpnp_pdo.c \
-    host/husb_bridge.h host/hiso.h kernel/wkcc.h \
+build/usb_bridge_test: qa/usb_bridge_test.c host/husb.c host/husb_urb.c host/husb_comp.c host/hpnp_pdo.c host/htree.c \
+    host/husb_bridge.h host/hiso.h host/htree.h kernel/wkcc.h \
     qa/avstream_kern.c qa/stream_kern.c qa/stream_kern_host/ntddk.h qa/stream_kern_host/kern.h \
     qa/usb_bridge_host/bridge.h qa/usb_bridge_host/usb.h qa/usb_bridge_host/usbioctl.h | build
 	$(CC) -DWK_HUSB_TEST -DWK_AVSTREAM_TRACE -Iqa/usb_bridge_host -Iqa/stream_kern_host -std=c11 -fshort-wchar \

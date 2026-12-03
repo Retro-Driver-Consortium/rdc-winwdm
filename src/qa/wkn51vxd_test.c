@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 #include "wkw120vxd.h"
 #include "wkn51detect.h"
 #include "../ndis/ndisexp.h"
@@ -16,7 +17,8 @@ static unsigned checks, failures;
 static long detectors[WKN51_DETECTOR_COUNT + 1];
 static unsigned loads, libraries, released, initialized, added, published;
 static unsigned publishedCount;
-static unsigned skipIndex;
+static unsigned skipIndex, skipAlso;
+static unsigned long expectedBase;
 static const WKW120_ENTRY *expected;
 static int missingExport, missingPublish, failFree, failLibraryFree, failLoad, failAdd, skipSecond;
 static char library[260], companionPath[300];
@@ -30,6 +32,8 @@ static unsigned char probePresent[PROBE_PAGES], probeChecked[PROBE_PAGES];
 static const unsigned char callSignature[] = { 0xcd, 0x20, 0x0c, 0, 0x27, 0 };
 static unsigned probeArgs[WKN_EXP_ARGUMENTS];
 static unsigned probeValue, probeType, probeSize, probeDdb;
+static unsigned applyValue, applyType, applySize, applyReads;
+static long applyQueryStatus, probeAddStatus;
 static unsigned probeHooks, probeUnhooks, probeReads, probeLookups, probeState;
 static unsigned probeRegOpens, probeRegReads, probeRegCloses, probeCalls, probeAllocations;
 static long probeOpenStatus, probeQueryStatus, probeCloseStatus;
@@ -50,7 +54,15 @@ long WK_CDECL WkW120RegOpenKey(unsigned long key, const char *name, unsigned lon
 long WK_CDECL WkW120RegQueryValueEx(unsigned long key, const char *name, unsigned long *reserved,
     unsigned long *type, void *value, unsigned long *size)
 {
-    CHECK(key == 1 && !strcmp(name, "FullLookupProbe") && !reserved && *size == 4);
+    CHECK(key == 1 && !reserved && *size == 4);
+    if (!strcmp(name, "FullLookupApply")) {
+        ++applyReads;
+        *type = applyType;
+        *size = applySize;
+        *(unsigned *)value = applyValue;
+        return applyQueryStatus;
+    }
+    CHECK(!strcmp(name, "FullLookupProbe"));
     ++probeRegReads;
     if (probeQueryStatus) return probeQueryStatus;
     *type = probeType;
@@ -144,13 +156,15 @@ static void putDword(unsigned offset, unsigned value)
 static unsigned registerNativeTable(unsigned caller, const unsigned *args)
 {
     unsigned i;
+    unsigned frame = PROBE_BASE + probeFrame;
     if (probeInstalled) {
         putDword(probeFrame, caller);
         for (i = 0; i < WKN_EXP_ARGUMENTS; ++i) putDword(probeFrame + 4 + 4 * i, args[i]);
-        WkN51ProbeObserve(PROBE_BASE + probeFrame);
+        WkN51ProbeObserve(frame);
     }
     ++probeCalls;
-    return args[WKN_EXP_BASE];
+    if (probeInstalled) WkN51ProbeComplete(frame, probeAddStatus);
+    return probeAddStatus ? 0 : args[WKN_EXP_BASE];
 }
 
 static void makeProbeImage(void)
@@ -340,14 +354,15 @@ long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module
     unsigned long functions, unsigned long names, unsigned long base,
     const char **nameList, const unsigned short *ordinals, void **addresses, unsigned long list)
 {
-    unsigned i;
+    unsigned i, expect = 0;
     ++added;
     CHECK(!strcmp(module, "ndis.sys"));
-    CHECK(functions == names && names == expected->Count - (unsigned)skipSecond);
-    CHECK(base == (expected == &WkN50Entry ? 0x1000UL : 1UL) && !list);
+    CHECK(functions == names && names == expected->Count - (unsigned)skipSecond - (skipAlso < expected->Count));
+    CHECK(base == (expected == &WkN50Entry ? 0x1000UL : expectedBase) && !list);
     for (i = 0; i < names; ++i) {
-        unsigned expect = i + (skipSecond && i >= skipIndex);
+        while ((skipSecond && expect == skipIndex) || expect == skipAlso) ++expect;
         CHECK(expect < expected->Count && !strcmp(nameList[i], expected->Names[expect].Name));
+        ++expect;
         CHECK(!i || strcmp(nameList[i - 1], nameList[i]) < 0);
         CHECK(ordinals[i] == i && addresses[i] == &address);
     }
@@ -391,6 +406,8 @@ static void reset(void)
     acLine = 1;
     powerHandler = NULL;
     skipIndex = 1;
+    skipAlso = UINT_MAX;
+    expectedBase = 1;
     expected = &WkW120Entries[0];
     library[0] = companionPath[0] = logText[0] = 0;
 }
@@ -401,6 +418,10 @@ static void probeSetup(void)
     makeProbeImage();
     probeValue = 1;
     probeType = probeSize = 4;
+    applyType = applySize = 4;
+    applyValue = applyReads = 0;
+    applyQueryStatus = 2; /* No value unless the scenario supplies one. */
+    probeAddStatus = 0;
     probeFailHook = probeFailUnhook = probeInstalled = probeMasked = 0;
     probeHugeRun = probeFailAllocation = probeDropPage = 0;
     probeHooks = probeUnhooks = probeReads = probeLookups = probeCalls = 0;
@@ -669,9 +690,185 @@ static void probeTest(void)
     CHECK(strstr(logText, "WKN51-PROBE summary scan=no hook=no hashes=unavailable\r\n"));
 }
 
+static void applySetup(void)
+{
+    probeSetup();
+    applyQueryStatus = 0;
+    applyValue = 1;
+}
+
+static void hookName(const char *name, unsigned base, unsigned functions)
+{
+    unsigned i;
+    strcpy((char *)probeImage + 0x2160, name);
+    for (i = 0; i < functions; ++i) putDword(0x2140 + 4 * i, PROBE_BASE + 0x2200);
+    probeArgs[WKN_EXP_BASE] = base;
+    probeArgs[WKN_EXP_FUNCTIONS] = functions;
+    CHECK(registerNativeTable(PROBE_BASE + 0x2004, probeArgs) == (probeAddStatus ? 0 : base));
+}
+
+static void checkDisagreement(const char *name)
+{
+    char line[128];
+    snprintf(line, sizeof(line), "WKN51: full lookup disagrees with detector: %s\r\n", name);
+    CHECK(strstr(logText, line));
+}
+
+static void applyTest(const char *directory)
+{
+    static const char unavailable[] = "full lookup was not available\r\n";
+    const WKW120_NAME *names = WkW120Entries[0].Names;
+    unsigned i;
+
+    for (i = 0; i < 6; ++i) {
+        applySetup();
+        if (i == 0) { applyQueryStatus = 2; applyValue = 0; } /* Missing. */
+        if (i == 1) applyValue = 0;
+        if (i == 2) applyValue = 2;
+        if (i == 3) applyType = 1;
+        if (i == 4) applySize = 2;
+        if (i == 5) probeValue = 0;
+        WkN51ProbeControl(0);
+        hookName(names[0].Name, 17, 2);
+        probeDeviceInit();
+        CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT);
+        CHECK(!strstr(logText, "full lookup"));
+        CHECK(applyReads == (i == 5 ? 0u : 2u));
+    }
+
+    for (i = 0; i < 2; ++i) {
+        applySetup();
+        /* The failed query still writes DWORD 1. Fail one gate at a time. */
+        applyQueryStatus = i == 0 ? 5 : 0;
+        WkN51ProbeControl(0);
+        hookName(names[0].Name, 35, 2);
+        applyQueryStatus = i == 1 ? 5 : 0;
+        probeDeviceInit();
+        CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT && applyReads == 2);
+        CHECK((strstr(logText, unavailable) != NULL) == (i == 0));
+        CHECK(!strstr(logText, "full lookup system="));
+    }
+
+    applySetup();
+    WkN51ProbeControl(0);
+    hookName(names[0].Name, 100, 8);
+    hookName("OtherNativeName", 17, 2); /* Reuse the first table's string. */
+    memcpy(probeImage + 0x2110, "HAL.DLL", 8);
+    hookName(names[2].Name, 200, 2);
+    memcpy(probeImage + 0x2110, "NDIS.SYS", 9);
+    probeAddStatus = 1;
+    hookName(names[2].Name, 300, 2); /* Rejected name and ordinal range. */
+    hookName(names[0].Name, UINT_MAX - 1, 2); /* Rejected invalid reading. */
+    detectors[names[1].Detect] = 0;
+    skipIndex = 0;
+    skipSecond = 1;
+    skipAlso = 1;
+    expectedBase = 108; /* Includes unnamed slots and uses the largest end. */
+    probeDeviceInit();
+    CHECK(loads == WKN51_EXPORT_COUNT + 2);
+    CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT - 2);
+    checkDisagreement(names[0].Name);
+    checkDisagreement(names[1].Name);
+    CHECK(strstr(logText, "full lookup system=00000002 selected=00000012 highest=0000006b"));
+    CHECK(!strstr(logText, unavailable));
+    probeAfterInit(directory);
+    CHECK(powerHandler && powerEvents == 1 && lastAc == 1);
+
+    applySetup();
+    WkN51ProbeControl(0);
+    hookName(names[0].Name, 35, 2);
+    detectors[names[0].Detect] = 0;
+    detectors[WKN51_SAFE_QUERY] = 0;
+    skipIndex = 0;
+    skipSecond = 1;
+    expectedBase = 37;
+    probeDeviceInit();
+    CHECK(strstr(library, "WKN51M.SYS"));
+    CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT - 1);
+    CHECK(!strstr(logText, "full lookup disagrees"));
+    probeAfterInit(directory);
+    CHECK(powerHandler && powerEvents == 1 && lastAc == 1);
+
+    applySetup();
+    WkN51ProbeControl(0);
+    hookName(names[0].Name, 35, 2);
+    probeValue = 0; /* The probe is required at Device_Init too. */
+    probeDeviceInit();
+    CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT);
+    CHECK(!strstr(logText, "full lookup") && applyReads == 1);
+
+    for (i = 0; i < 7; ++i) {
+        applySetup();
+        if (i == 0) applyValue = 0; /* Enable too late to retain names. */
+        if (i == 1) probeFailHook = 1;
+        WkN51ProbeControl(0);
+        applyValue = 1;
+        if (i == 6) probeAddStatus = 1; /* The only registration was rejected. */
+        if (i != 2) hookName(names[0].Name, 30, 2);
+        if (i == 3) {
+            hookName(names[2].Name, UINT_MAX - 1, 2);
+            CHECK(strstr(logText, "status=ordinal module=\"NDIS.SYS\""));
+        }
+        if (i == 4) {
+            probeArgs[WKN_EXP_MODULE] = PROBE_BASE + 0x3000; /* An unreadable module name. */
+            hookName(names[2].Name, 40, 2);
+        }
+        if (i == 5) hookName(names[0].Name, 40, 2); /* Duplicate across registrations. */
+        detectors[names[1].Detect] = 0;
+        skipSecond = 1;
+        probeDeviceInit();
+        CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT - 1);
+        CHECK(strstr(logText, unavailable));
+    }
+
+    applySetup();
+    WkN51ProbeControl(0);
+    hookName(names[0].Name, UINT_MAX - 2, 2);
+    detectors[names[1].Detect] = 0;
+    skipIndex = 0;
+    skipSecond = 1;
+    skipAlso = 1;
+    probeDeviceInit();
+    CHECK(added == 1 && published == 1 && publishedCount == WKN51_EXPORT_COUNT - 2);
+    CHECK(strstr(logText, "supplement exceeds the ordinal range"));
+}
+
+static void applyWithoutDetectors(void)
+{
+    const WKW120_NAME *names = WkW120Entries[0].Names;
+
+    applySetup();
+    CHECK(!names[0].Detect && !names[2].Detect);
+    WkN51ProbeControl(0);
+    hookName("OtherNativeName", 36, 2);
+    hookName(names[0].Name, 40, 2);
+    skipIndex = 0;
+    skipSecond = 1;
+    expectedBase = 42;
+    probeDeviceInit();
+    CHECK(loads == WKN51_EXPORT_COUNT);
+    CHECK(added == 1 && publishedCount == WKN51_EXPORT_COUNT - 1);
+    CHECK(!strstr(logText, "full lookup disagrees"));
+
+    applySetup();
+    WkN51ProbeControl(0);
+    skipIndex = 0;
+    skipSecond = 1;
+    skipAlso = 2;
+    probeDeviceInit();
+    CHECK(loads == WKN51_EXPORT_COUNT);
+    CHECK(libraries == 1 && added == 1 && published == 1 && publishedCount == WKN51_EXPORT_COUNT - 2);
+    CHECK(strstr(logText, "full lookup was not available"));
+}
+
 int main(int argc, char **argv)
 {
     const char *directory = argc == 2 ? argv[1] : "C:\\WINDOWS";
+    if (!strcmp(directory, "--no-detector")) {
+        applyWithoutDetectors();
+        printf("wkn51vxd without detectors: %u checks, %u failures\n", checks, failures);
+        return failures != 0;
+    }
     reset();
     CHECK(strlen(directory) < sizeof(initDirectory));
     if (strlen(directory) >= sizeof(initDirectory)) return 1;
@@ -844,6 +1041,7 @@ int main(int argc, char **argv)
 
     probeTest();
     probeTraceTest();
+    applyTest(directory);
     printf("wkn51vxd: %u checks, %u failures\n", checks, failures);
     return failures != 0;
 }

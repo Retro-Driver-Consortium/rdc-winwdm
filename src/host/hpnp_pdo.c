@@ -9,6 +9,7 @@
 #include "host.h"
 #endif
 #include "husb_bridge.h"
+#include "htree.h"
 
 ULONG multiBytes(PCWSTR multi)
 {
@@ -52,8 +53,8 @@ NTSTATUS WhPnpCreatePdoObject(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG fu
     return STATUS_SUCCESS;
 }
 
-/* The host PDO's node takes the IDs, texts and key the PDO has. */
-void WhNodeFromPdo(WH_PDO *pdo)
+/* The registry uses the PCI location even when the PDO's object number changes. */
+void WhNodeFromPdo(WH_PDO *pdo, PCWSTR usbKey)
 {
     WH_NODE *n = pdo->Node;
     WhWcsCopy(n->DeviceId, pdo->HardwareIds, 128);
@@ -62,7 +63,12 @@ void WhNodeFromPdo(WH_PDO *pdo)
     WhWcsCopy(n->InstanceId, pdo->InstanceId, 64);
     WhWcsCopy(n->Location, pdo->Location, 64);
     WhWcsCopy(n->Description, WhPdoIsUsb(pdo) ? L"USB device" : L"PCI device", 64);
-    WhWcsCopy(n->KeyPath, pdo->InstanceId, 160);
+    n->AttachmentKey = usbKey && !usbKey[0];
+    if (usbKey) {
+        WhWcsCopy(n->KeyPath, n->AttachmentKey ? pdo->InstanceId : usbKey, 160);
+    } else {
+        WhPubKeyName(pdo->Bus, pdo->Slot, pdo->Function, (WH_WCHAR *)n->KeyPath, 160);
+    }
 }
 
 static NTSTATUS startStack(WH_PDO *pdo)
@@ -85,6 +91,62 @@ NTSTATUS WhPnpCreateUsbPdo(WH_DRIVER *driver, ULONG extra, PDEVICE_OBJECT *out)
     return WhPnpCreatePdoObject(driver, 0, 0, 0, NULL, nextUsbPdo++, extra, out);
 }
 
+/* USB 2.0 sections 9.4.3, 9.6.1 and 9.6.7: string zero supplies a
+ * language ID, and iSerialNumber selects the UTF-16LE string. */
+static int usbIdentityDescriptor(const UC_DEVINFO *info, const UC_FUNCTION_INFO *function, UCHAR type,
+                                  UCHAR index, USHORT language, UCHAR *data, USHORT length, ULONG *actual)
+{
+    *actual = 0;
+    if (function)
+        return WhUsbInterface->GetFunctionDescriptor(&function->Token, type, index, language, data, length, actual);
+    return WhUsbInterface->Control(info->Id, 0x80, 6, (USHORT)(type << 8 | index),
+                                   language, data, length, 1000, actual);
+}
+
+/* Scope the exact serial bytes by VID/PID and by the first interface of
+ * a function. Only the digest enters the case-insensitive registry key. */
+static void usbSerialKey(PWCHAR key, const UC_DEVINFO *info, const UC_FUNCTION_INFO *function,
+                         const UCHAR *serial, ULONG bytes)
+{
+    const ULONGLONG prime = ((ULONGLONG)0x100UL << 32) | 0x1b3UL;
+    ULONGLONG hash = ((ULONGLONG)0xcbf29ce4UL << 32) | 0x84222325UL;
+    ULONG i;
+    for (i = 0; i < bytes; ++i) hash = (hash ^ serial[i]) * prime;
+    WhWcsCopy(key, L"Usb.Serial.", 160);
+    WhWcsAppendHex(key, info->Vid, 4, 160);
+    WhWcsAppendHex(key, info->Pid, 4, 160);
+    WhWcsAppend(key, L".", 160);
+    WhWcsAppendHex(key, (ULONG)(hash >> 32), 8, 160);
+    WhWcsAppendHex(key, (ULONG)hash, 8, 160);
+    if (function) {
+        WhWcsAppend(key, L".", 160);
+        WhWcsAppendHex(key, function->Iad.FirstInterface, 2, 160);
+    }
+}
+
+static void winUsbKey(PWCHAR key, const UC_DEVINFO *info, const UC_FUNCTION_INFO *function)
+{
+    UCHAR data[254], serial;
+    ULONG actual;
+    USHORT language;
+    key[0] = 0;
+    if (!WhUsbAcquire(NULL, (BOOLEAN)(function != NULL))) return;
+    if (usbIdentityDescriptor(info, function, 1, 0, 0, data, 18, &actual) || actual != 18 ||
+        data[0] != 18 || data[1] != 1 || !data[16]) goto done;
+    serial = data[16];
+    if (usbIdentityDescriptor(info, function, 3, 0, 0, data, sizeof(data), &actual) ||
+        actual < 4 || actual > sizeof(data) || data[0] < 4 || data[0] > actual || data[1] != 3 || (data[0] & 1)) goto done;
+    language = (USHORT)(data[2] | data[3] << 8);
+    if (usbIdentityDescriptor(info, function, 3, serial, language, data, sizeof(data), &actual) ||
+        actual < 4 || actual > sizeof(data) || data[0] < 4 || data[0] > actual ||
+        data[1] != 3 || (data[0] & 1)) goto done;
+    usbSerialKey(key, info, function, data + 2, data[0] - 2);
+done:
+    /* The client attachment token has no mapping to the topology IOCTL's
+     * device indices. Without a serial there is no safe persistent key. */
+    WhUsbRelease((BOOLEAN)(function != NULL));
+}
+
 /* The WINUSB worker publishes whole-device and function PDOs. Their URBs
  * go to WhUsbInternalControl, and they have no PCI resources. */
 static NTSTATUS startUsbPdo(WH_DRIVER *driver, const UC_DEVINFO *info, ULONG generation,
@@ -94,6 +156,8 @@ static NTSTATUS startUsbPdo(WH_DRIVER *driver, const UC_DEVINFO *info, ULONG gen
     WH_PDO *pdo;
     WH_USBDEV *usb;
     NTSTATUS status;
+    WCHAR key[160];
+    winUsbKey(key, info, function);
     WhPnpLock();
     status = WhPnpCreateUsbPdo(driver, sizeof(*usb), &device);
     if (!NT_SUCCESS(status)) { WhPnpUnlock(); return status; }
@@ -125,7 +189,7 @@ static NTSTATUS startUsbPdo(WH_DRIVER *driver, const UC_DEVINFO *info, ULONG gen
         WhPnpUnlock();
         return STATUS_DEVICE_NOT_CONNECTED;
     }
-    WhNodeFromPdo(pdo);
+    WhNodeFromPdo(pdo, key);
     status = startStack(pdo);
     if (function) WhLog("host: WINUSB function %S on device %u -> %x\n", pdo->HardwareIds, info->Id, status);
     else WhLog("host: %S on USB device %u (%04x:%04x) -> %x\n",

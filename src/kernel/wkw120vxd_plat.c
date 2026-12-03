@@ -360,6 +360,7 @@ static void WK_CDECL wkFree(void *ctx, void *address)
 
 #ifdef WK_N51_VXD
 #include "wkn51detect.h"
+#include <limits.h>
 
 typedef void *(WK_CDECL *WK51_LOOKUP)(unsigned, void *, const char *);
 typedef void (WKW120_STDCALL *WK51_SET_LOOKUP)(WK51_LOOKUP);
@@ -431,6 +432,11 @@ static void *WK_CDECL wkN51Lookup(unsigned operation, void *lease, const char *n
 }
 
 static signed char wkN51Detection[WKN51_DETECTOR_COUNT];
+
+typedef struct {
+    int FirstEdition;
+    unsigned long OrdinalBase;
+} WKN51_LOADER_CONTEXT;
 static long wkReadDetection(unsigned short number);
 
 static void wkN51Log(const char *message, const char *name)
@@ -480,7 +486,13 @@ static int wkN51Prepare(WKW120_ENTRY *entry, int *firstEdition)
     }
     for (i = 0; i < entry->Count; ++i) {
         unsigned short detector = entry->Names[i].Detect;
-        long answer = detector == WKN51_NATIVE_NDIS ? native : wkReadDetection(detector);
+        long answer;
+        if (!detector) {
+            if (!*firstEdition) continue;
+            wkN51Log("detector missing: ", entry->Names[i].Name);
+            return 0;
+        }
+        answer = detector == WKN51_NATIVE_NDIS ? native : wkReadDetection(detector);
         if (answer < 0) {
             wkN51Log("detector failed: ", entry->Names[i].Name);
             return 0;
@@ -493,6 +505,45 @@ static int wkN51Prepare(WKW120_ENTRY *entry, int *firstEdition)
         wkN51Detection[detector - 1] = (signed char)answer;
     }
     return 1;
+}
+
+/* The detector cache still drives the ordinary path if we refuse the full
+ * lookup. Keep the original order of the names that both readings lack. */
+static unsigned long wkN51Apply(WKW120_ENTRY *entry, WKW120_NAME *missing)
+{
+    unsigned base = WkN51FullLookupBase();
+    unsigned short i, kept = 0;
+    if (!base) return 0;
+    for (i = 0; i < entry->Count; ++i) {
+        const WKW120_NAME *name = &entry->Names[i];
+        int hooked = WkN51FullLookupHas(name->Name);
+        int detected = name->Detect && wkN51Detection[name->Detect - 1];
+        if (name->Detect && hooked != detected)
+            wkN51Log("full lookup disagrees with detector: ", name->Name);
+        if (!hooked && !detected) missing[kept++] = *name;
+    }
+    if (kept && (unsigned)(kept - 1) > UINT_MAX - base) {
+        wkN51Log("supplement exceeds the ordinal range", "");
+        return 0;
+    }
+    entry->Names = missing;
+    entry->Count = kept;
+    return base;
+}
+
+static void wkN51Fallback(WKW120_ENTRY *entry, WKW120_NAME *missing)
+{
+    unsigned short i, kept = 0;
+    int haveNames = WkN51FullLookupBase() != 0;
+    for (i = 0; i < entry->Count; ++i) {
+        const WKW120_NAME *name = &entry->Names[i];
+        if (!name->Detect) continue;
+        /* Ordinal overflow does not invalidate known native names. */
+        if (haveNames && WkN51FullLookupHas(name->Name)) continue;
+        missing[kept++] = *name;
+    }
+    entry->Names = missing;
+    entry->Count = kept;
 }
 #endif
 
@@ -512,7 +563,7 @@ static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
 #ifdef WK_N51_VXD
     rc = WkW120PeldrLoadModuleEx(module, path, 0, WKW120_PELDR_KEEP_INIT);
     if (rc || !*module) return rc ? rc : -1;
-    if (*(const int *)ctx) return 0;
+    if (((const WKN51_LOADER_CONTEXT *)ctx)->FirstEdition) return 0;
     setLookup = (WK51_SET_LOOKUP)WkW120PeldrGetProcAddress(*module, "WkN51SetNativeLookup", 0);
     if (!setLookup || !WkW120PeldrGetProcAddress(*module, WKW120_SET_REGISTERED, 0)) {
         if (WkW120PeldrFreeModule(*module, 0) != 0)
@@ -576,8 +627,8 @@ static long WK_CDECL wkAddTable(void *ctx, unsigned long *table, const char *mod
 {
     long rc;
 #ifdef WK_N51_VXD
-    /* The FE native array occupies ordinals 1 through 261. */
-    if (*(const int *)ctx) ordinalBase = 0x1000;
+    unsigned long override = ((const WKN51_LOADER_CONTEXT *)ctx)->OrdinalBase;
+    if (override) ordinalBase = override;
 #else
     (void)ctx;
 #endif
@@ -829,13 +880,14 @@ void WK_CDECL WkW120VxdDeviceInit(void)
 {
 #ifdef WK_N51_VXD
     WKW120_ENTRY entry = WkW120Entries[0];
-    int firstEdition = 0;
+    WKW120_NAME missing[WKN51_EXPORT_COUNT];
+    WKN51_LOADER_CONTEXT context = { 0, 0 };
 #else
     int option = 0;
 #endif
     const WKW120_LOADER loader = {
 #ifdef WK_N51_VXD
-        &firstEdition,
+        &context,
 #else
         &option,
 #endif
@@ -845,7 +897,15 @@ void WK_CDECL WkW120VxdDeviceInit(void)
 #ifdef WK_N51_VXD
     /* Give the core the selected name so its load errors name the file it tried. */
     wkN51Power = 0;
-    if (!wkN51Prepare(&entry, &firstEdition)) return;
+    if (!wkN51Prepare(&entry, &context.FirstEdition)) return;
+    /* The FE native array occupies ordinals 1 through 261. */
+    if (context.FirstEdition) context.OrdinalBase = 0x1000;
+    else {
+        context.OrdinalBase = wkN51Apply(&entry, missing);
+        if (context.OrdinalBase) WkN51FullLookupReport(entry.Count);
+        else wkN51Fallback(&entry, missing);
+    }
+    if (!entry.Count) return;
     wkN51Log("selected library: ", entry.Library);
     WkW120VxdRun(&loader, &entry, 1);
     if (wkN51Power) {

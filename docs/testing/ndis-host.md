@@ -1200,3 +1200,86 @@ Three earlier attempts showed nothing on the debug console and a RAM scan of the
 | Summary line | `scan=no hook=yes hashes=unavailable` | the same |
 
 What it shows. The registration of the `NDIS.SYS` table is made during Device_Init (the loader's hook sees it, with the registering code's address in the system area above the low static VxDs), by code that is not in the pages around NDIS's descriptor block: a scan of the loaded image, record 0070's option (a), cannot find it, and the offline reader finds no named NDIS exports in the standalone `NDIS.VXD` of the 98 SE CD (`ndis-summary`: "no named NDIS exports"; `ntkern.vxd` of that CD carries the tables of `ntoskrnl.exe`, `ntpnp.sys` and `hal.dll`, with the counts the hook saw, 359, 16, 34). The hook finds the whole table, count, highest ordinal and layer base exactly, with no scan and no file, installed at the VxD's Sys_Critical_Init, which every VxD receives before any Device_Init; the names themselves are behind the name array the hook reports. The hook was removed at the layer's own Device_Init with `hook remove=ok`, the layer's table registered (`WKN51: registered ndis.sys`) and the system went on to the desktop. Not read: the hook's `ndis.sys` names compared with a second source (the hash of the names in the guest against an independent list), Windows 98 First Edition, the comparison of the two systems' hashes with the CDs' files (this reading used the guests' own files).
+
+## 26. Applying the hooked NDIS.SYS table
+
+Task 6.12 adds the opt-in apply step of record 0070, section 9. With
+both settings enabled, the hook stages a resident copy of the names and
+keeps it once the chained registration succeeds. The layer keeps only
+names that are absent from the hooked tables and from any corresponding
+detector. Its ordinal base is the
+largest system base plus function count, including unnamed slots. A
+missing or refused hook reading returns to detector-only registration,
+skipping names without detectors.
+If the chosen base fits but the supplement's own ordinal range does
+not, the layer logs the range failure and uses the legacy base for
+detector-backed names, still leaving confirmed native names to the system.
+
+From `src`, `make build/wkn51vxd_test` built the fake VMM and loader
+test. `build/wkn51vxd_test` passed 20957 checks with each form of the
+Windows directory, with and without the trailing backslash. The tests
+covered the registry gates, both directions of detector disagreement,
+multiple tables, reuse of the memory behind a hooked name, rejected
+registrations, native companion and power setup, and fallback after
+missing or refused hook readings or ordinal overflow. The export decoder
+passed 217 checks with four oracle vectors, and the shared WDM VxD core
+passed 134 checks.
+
+From `src`, `python3 -B qa/wkn51vxd_alter.py` caught altered copies for
+the registry query status at both init phases, the hook's argument and
+result handling, and the selection and registration rules. Its additional
+fixture removes two detector IDs from a copy of the generated export
+table. The fixture checks that a hooked name
+is excluded, an absent name is added, and an unavailable full lookup
+registers the remaining detector-backed names.
+
+The NSIS option self-test and the 14 installer checker self-tests passed.
+
+Before these host fixes, the focused `ndis51vxd` build group linked
+`WKN51.VXD` with one resident LE object, and `scripts/check-imports.py`
+accepted its 22 imports. The apply step still needs guest readings on
+Windows 98 Second Edition and Me.
+
+## Interlocked return values on legacy hosts
+
+The source audit used `git grep -in -E 'interlocked(increment|decrement|exchangeadd)' -- src ':!src/wpa/upstream' ':!src/wpa/port/ddk' ':!src/qa/evidence'`. It includes the NDIS names, lower-case implementations, and the separate x86 `Exfi386InterlockedDecrementLong` sign-result API. OK means a discarded result or a zero or sign test. VALUE USE means the caller needs the numeric result. Rows marked No call account for definitions, bindings and other textual matches.
+
+| Source and site | Classification | Result and binding |
+|---|---|---|
+| `kernel/stream.c`, `devRef` and the `IrqWork` updates (three calls) | OK | Discarded. |
+| `kernel/stream.c`, decrements of `d->Refs`, `r->Refs` and `r->IrpRefs` in the last-reference checks | OK | Zero versus nonzero. |
+| `kernel/stream.c`, three `Active` updates and three `PowerActive` updates | OK | Discarded. |
+| `kernel/stream.c`, two `OpenFilters` updates, two `DmaActive` updates and the other two `IrpRefs` decrements | OK | Discarded. |
+| `qa/strlock_w32.c`, `checks`, `failures` and `started` | OK | All three Win32 increments discard the result. |
+| `wpa/prog/wkwpasvc.c`, listener readiness | Former VALUE USE | The earlier fix replaced `readyCount` with per-listener `ready` flags checked under the service's critical section. The name remains in a comment. `qa/wpaprog_alter.py` restores the old use in a temporary copy and `qa/wpaprog_service_test.c` supplies a sign-only fake. |
+| `ndis/wkn51.c`, `routeSendComplete` and `send` | Former VALUE USE (two sites) | `WKN51R.SYS` was linked against the Windows 2000 DDK's `ndis.lib` by `group_ndis51vxd` in `installer/build_msvc.py`. On 9x those imports came from native NDIS. Each trace now reserves one of its own 24 slots under `lock` and emits the message after releasing it. |
+| `ndis/wkn51.c`, `partialId` | Former VALUE USE | The same native import supplied the counter for the 9x library and route, and for the Windows 2000 stub. The initialized image lock now protects the sequence. The old count feeds `Wk51PartialCancelId`, keeping the byte sequence 1 through 255. This replaces the increment mechanism described in design record 0044. The call is permitted through DISPATCH_LEVEL. [Microsoft NdisGeneratePartialCancelId reference](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ndis/nf-ndis-ndisgeneratepartialcancelid). |
+| `qa/wkwltest/wkwlcancel.h`, `probeSendDone` | Former VALUE USE | The native 5.1 fixture includes this callback. `group_wkwltest` disables it in the WKNDIS-hosted build with `WKWLTEST_NOPROBE`. `recordProbeCompletion` in `wkwlprobeio.h` now checks and updates each packet's count under `probe.Lock`. It saves the first status and signals once after releasing the lock. |
+| `qa/stream_mini.c`, `enter` | VALUE USE, exact provider | The synchronized WKSTRM, WKSTRML and WKSTRMD allowlists name `ntoskrnl.exe!InterlockedIncrement`. On NT 3.x, `host/hload.c` treats `ntoskrnl.exe` as virtual when linking these hosted WDM images. `WhResolveImport` in `host/hexport.c` selects `WhExactInterlocked` before looking up the real kernel. `host/hkernel.c` binds it to `WK_ADD_FETCH`, which returns the new count (`kernel/wkcc.h`). On Windows 95, `kernel/vxd_loader.c` treats `ntoskrnl.exe` as supplied. `WkLoaderLookup` returns `kernelExports`' `interlockedIncrement`, which calls `interlockedAdd` with `returnOld` false. The `!= 1` test detects overlapping callbacks on either host. The unsynchronized build bypasses it. |
+| `qa/stream_mini.c`, `leave` | OK | The decrement result is discarded. |
+| `qa/wwxpdsp.c`, `DriverEntry` | OK (two calls), VALUE USE (one call) | The two `Exfi386InterlockedDecrementLong` calls test `ResultZero` and `ResultNegative`. The ExchangeAdd check tests the old value and the updated addend. The NT 3.x host resolves the ExchangeAdd import through `WhKernelFallback` to `WK_FETCH_ADD` (`host/hexport.c`, `host/hkernel.c`). The Windows 95 loader supplies `interlockedExchangeAdd`, which passes `returnOld` true (`kernel/vxd_loader.c`). The WDM 1.20 supplement's `W120_InterlockedExchangeAdd` also returns the old value from its compare-exchange loop (`kernel/wkw120.c`). |
+| `qa/vmm_sched_test.c`, `decrement` | OK | The indirect calls test the separate x86 sign and zero encodings supplied by `WkVxdXpDpcLookup` and `WkCcDecrementResult`. |
+| `qa/wkw120_test.c`, `dispatcherStep6` | VALUE USE, host test | Two calls through `add` test exact old values and wrapping on the local WDM 1.20 implementation. |
+| `qa/wkndis_test.c`, `v` | VALUE USE, host test | One increment and three decrements check exact new values returned by `ndis/wkndis.c`'s own `atomicAdd`. This does not call a native NDIS provider. |
+| `host/hexport.c`, `host/hkernel.c`, `host/hkernel2.c`, `kernel/vxd_loader.c`, `kernel/vxd_sched.c`, `kernel/wkw120.c` | No call | Provider implementations, lookup, export entries and the NT 3.x return-value comment. The `Exfi386` implementations produce the x86 sign-result encoding. |
+| `ndis/wkndis.c`, `ndis/wkndis.def`, `ndis/wkn51sys.c` | No call | Exact WKNDIS implementations and exports, and generated native NDIS import declarations and addresses for the Windows 2000 stub's import forwarding. |
+| `qa/stream_kern.c`, `qa/wkndis_kern.c`, the associated host `ntddk.h` files, `qa/wkn51_test.c`, `qa/wkn51lib_test.c`, `qa/wkwltest/wkwlprobeio_test.c`, `qa/wpaprog_service_test.c` | No call | Host fake definitions and declarations. The last four test sources provide sign-only increments for the altered copies. |
+| `qa/stream_kern_alter.py`, `qa/wkn51vxd_alter.py`, `qa/wpaprog_alter.py` | No call in shipped code | Source strings for temporary altered copies. The WKN51 and WPA strings deliberately reintroduce numeric return-value uses. |
+| `installer/wkw120list.py`, `kernel/wkw120.common`, `qa/native_kinds.csv`, `qa/wdm110*_names.h`, `qa/wdm110*_ntoskrnl.def`, `qa/wdxp_step6_manifest.py` | No call | API inventories, import declarations or manifest checks. |
+
+On a Linux host, `wkn51_test` passed 694 checks and `wkn51route_test`
+passed 1103. The route test exercised each trace independently beyond
+24 calls. `wkn51lib_test` and `wkn51lib_safe_test` passed 342 and 344
+checks, including the partial ID wrap from 255 to 1. `wkwlprobeio_test`
+passed 54 checks, including duplicate completion preserving the first
+status and a single signal. `python3 -B qa/wkn51vxd_alter.py` rejected
+all its altered copies, including the four that restored numeric uses of
+the sign-only result. `python3 -B qa/wpaprog_alter.py` also rejected the
+restored listener count.
+
+Focused MSVC 6.0 builds used the Windows 2000 DDK. `check-imports.py`
+passed for WKN51L, WKN51M, WKN51R, WKN51, WKN51U, WKN51.VXD, WKN50F
+and the native 5.1 WKWLTEST fixture. The three 9x NDIS SYS images and
+the fixture dropped their `NdisInterlockedIncrement` imports. The
+Windows 2000 stubs still take the native addresses for their forwarding
+tables. No guest readings were run for this audit.

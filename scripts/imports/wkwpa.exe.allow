@@ -14,7 +14,6 @@ advapi32.dll!RegOpenKeyExA
 advapi32.dll!RegQueryValueExA
 advapi32.dll!RegSetValueExA
 gdi32.dll!GetStockObject
-kernel32.dll!CallNamedPipeA
 kernel32.dll!CloseHandle
 kernel32.dll!CreateEventA
 kernel32.dll!CreateFileA

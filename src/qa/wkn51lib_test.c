@@ -15,6 +15,7 @@ PVOID WK51_API resolveNative(unsigned, PVOID, const char *);
 VOID WK51_API WkN51PowerSource(unsigned);
 void WK51_API WkW120SetRegistered(const WKW120_REGISTERED *, unsigned long);
 ULONG WK51_API version(VOID);
+UCHAR WK51_API partialId(VOID);
 ULONG WK51_API dmaAlignment(PVOID);
 unsigned WK51_API packetSize(unsigned);
 PVOID WK51_API routineAddress(PUNICODE_STRING);
@@ -34,7 +35,11 @@ VOID NdisAllocateSpinLock(WKN_SPIN_LOCK *value) { (void)value; }
 VOID NdisFreeSpinLock(WKN_SPIN_LOCK *value) { (void)value; }
 VOID NdisAcquireSpinLock(WKN_SPIN_LOCK *value) { (void)value; }
 VOID NdisReleaseSpinLock(WKN_SPIN_LOCK *value) { (void)value; }
-LONG NdisInterlockedIncrement(PLONG value) { return ++*value; }
+LONG NdisInterlockedIncrement(PLONG p)
+{
+    LONG value = ++*p;
+    return (value > 0) - (value < 0);
+}
 ULONG NdisAllocateMemoryWithTag(PVOID *address, unsigned size, ULONG tag)
 { (void)tag; *address = malloc(size); return *address ? WK51_OK : WK51_RESOURCES; }
 VOID NdisFreeMemory(PVOID address, unsigned size, unsigned flags)
@@ -154,8 +159,10 @@ static void checkPower(void)
 }
 int main(void)
 {
+    unsigned i;
     CHECK(version() == 0x00050000);
     checkPublication();
+    for (i = 0; i < 258; ++i) CHECK(partialId() == i % 255 + 1);
     checkPower();
     checkMapping();
     packetSizeCases();

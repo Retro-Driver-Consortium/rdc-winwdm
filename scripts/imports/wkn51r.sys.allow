@@ -12,7 +12,6 @@ ndis.sys!NdisFreeMemory
 ndis.sys!NdisFreePacket
 ndis.sys!NdisFreePacketPool
 ndis.sys!NdisFreeSpinLock
-ndis.sys!NdisInterlockedIncrement
 ndis.sys!NdisMDeregisterAdapterShutdownHandler
 ndis.sys!NdisMGetDeviceProperty
 ndis.sys!NdisMInitializeTimer

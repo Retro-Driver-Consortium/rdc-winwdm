@@ -173,6 +173,7 @@ typedef struct WH_NODE {
     WCHAR Location[64];
     WCHAR Name[48];                    /* the PDO's object name, empty when it has none */
     WCHAR KeyPath[160];                /* its key under the host's Devices key */
+    BOOLEAN AttachmentKey;            /* the USB key lasts for this attachment */
     WCHAR AddRegId[96];                /* the ID whose INF settings were applied */
     ULONG Interfaces;
     BOOLEAN InterfacesReady;           /* started: their arrivals are told at once */
@@ -278,7 +279,7 @@ NTSTATUS WhPnpStartDriver(WH_DRIVER *driver);
 ULONG multiBytes(PCWSTR multi);
 NTSTATUS WhPnpCreatePdoObject(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG function, PUCHAR config,
                               ULONG index, ULONG extra, PDEVICE_OBJECT *out);
-void WhNodeFromPdo(WH_PDO *pdo);
+void WhNodeFromPdo(WH_PDO *pdo, PCWSTR usbKey);
 NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, USHORT rev, UCHAR cls, UCHAR sub,
                        UCHAR proto, UCHAR speed, ULONG generation);
 /* husb.c */

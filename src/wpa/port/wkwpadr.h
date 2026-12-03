@@ -39,7 +39,7 @@
 typedef struct WKWPA_DOOR_OPS {
     /* A fresh handle bound to the door (CreateFileA, and on Windows 95 the
      * gateway's open of "WKNWPA"): NULL when the door does not open. */
-    void *(*Open)(void *ctx);
+    void *(*Open)(void *ctx, const char *kind);
     /* One control on the handle: nonzero when the call itself succeeded
      * (DeviceIoControl returned nonzero); *outLength is then the reply's
      * length, else untouched. */
@@ -63,6 +63,7 @@ typedef struct WKWPA_LINK {
     int Open;
     unsigned char Current[6];
     unsigned char Permanent[6];
+    int SetupOids;
     unsigned char Scratch[sizeof(WKN_WPA_OID_REPLY) + WKN_WPA_MAX_OID_DATA];
 } WKWPA_LINK;
 

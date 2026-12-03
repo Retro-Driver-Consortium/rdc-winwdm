@@ -47,13 +47,19 @@ static int testSending, cancelInSend, returnResources, synchronousSend;
 #include "wkn51packet_host.h"
 static VOID callback(void) { assert(!locked); }
 #ifdef WK51_ROUTE_9X
-static unsigned preparedSendTraces;
+static unsigned preparedSendTraces, sendCompleteTraces, sendReturnTraces;
 static void routeStatus(const char *step, ULONG value)
 {
     callback();
-    CHECK(!strcmp(step, "prepared native send"));
-    CHECK(value == WK51_PENDING);
-    ++preparedSendTraces;
+    if (!strcmp(step, "prepared native send")) {
+        CHECK(value == WK51_PENDING);
+        ++preparedSendTraces;
+    } else if (!strcmp(step, "send complete")) {
+        ++sendCompleteTraces;
+    } else {
+        CHECK(!strcmp(step, "miniport send return"));
+        ++sendReturnTraces;
+    }
 }
 #endif
 VOID KeInitializeSpinLock(KSPIN_LOCK *l) { *l = 0; }
@@ -158,7 +164,11 @@ VOID NdisMSendComplete(PVOID h, WKN_PACKET *p, ULONG s)
 }
 ULONG NdisAllocateMemoryWithTag(PVOID *p, unsigned n, ULONG tag) { *p = ExAllocatePoolWithTag(0, n, tag); return *p ? WK51_OK : WK51_RESOURCES; }
 VOID NdisFreeMemory(PVOID p, unsigned n, unsigned flags) { (void)n; (void)flags; ExFreePool(p); }
-LONG NdisInterlockedIncrement(PLONG p) { return __atomic_add_fetch(p, 1, __ATOMIC_SEQ_CST); }
+LONG NdisInterlockedIncrement(PLONG p)
+{
+    LONG value = __atomic_add_fetch(p, 1, __ATOMIC_SEQ_CST);
+    return (value > 0) - (value < 0);
+}
 VOID NdisQueryBufferSafe(PMDL m, PVOID *p, unsigned *n, unsigned priority) { (void)priority; *p = m->Address; *n = m->ByteCount; }
 #ifdef WK51_ROUTE_9X
 VOID NdisQueryBuffer(PMDL m, PVOID *p, unsigned *n) { *p = m->Address; *n = m->ByteCount; }
@@ -896,6 +906,20 @@ static VOID preparedSendTraceCases(void)
     }
     CHECK(!routedSends && !allocations);
 }
+
+static VOID routedSendTraceCases(void)
+{
+    unsigned i;
+    WKN_PACKET packet;
+    Wk51Start(&object);
+    for (i = 0; i < 26; ++i) {
+        unsigned expected = i < 24 ? i + 1 : 24;
+        CHECK(send(NULL, &packet, 0) == WK51_FAILURE);
+        CHECK(sendReturnTraces == expected);
+        routeSendComplete(NULL, &packet, WK51_FAILURE);
+        CHECK(sendCompleteTraces == expected);
+    }
+}
 #endif
 
 int main(void)
@@ -908,6 +932,7 @@ int main(void)
     /* Run first: the trace counter is function-static, and this case
      * requires each stub send to return PENDING. */
     preparedSendTraceCases();
+    routedSendTraceCases();
 #endif
     registrationCases(); lifecycleCases(); removalCases(); concurrentCases(); forwardingCases(); timerCases(); resolverAndAttributesCases(); supplementCases();
     packetSizeCases(); cancellationCases(); batchAllocationCases(); retirementCases(); powerCases();

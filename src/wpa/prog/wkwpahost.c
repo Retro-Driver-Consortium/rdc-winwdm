@@ -29,20 +29,32 @@ static void WKWPA_CALL monitor(void *context, const char *ifname, int level, con
     (void)level;
     if (!text) return;
     push(text);
-    if (!strncmp(text, "CTRL-EVENT-CONNECTED", 20) && (!text[20] || text[20] == ' '))
-        SetEvent(renewEvent);
+    if (!strncmp(text, "CTRL-EVENT-CONNECTED", 20) && (!text[20] || text[20] == ' ')) {
+        BOOL ok = SetEvent(renewEvent);
+        WkWpaTrace("host SetEvent renew", "ok Win32", ok, ok ? 0 : GetLastError(), 0);
+    }
 }
 
 static DWORD WINAPI renewal(void *context)
 {
     HANDLE events[2];
+    DWORD wait;
     (void)context;
+    WkWpaTrace("renewal thread entry", "", GetCurrentThreadId(), 0, 0);
     events[0] = stopEvent;
     events[1] = renewEvent;
-    while (WaitForMultipleObjects(2, events, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) {
-        WkHostRenew();
+    for (;;) {
+        WkWpaTrace("wait renewal events begin", "", 0, 0, 0);
+        wait = WaitForMultipleObjects(2, events, FALSE, INFINITE);
+        WkWpaTrace("wait renewal events end", "wait", wait, 0, 0);
+        if (wait != WAIT_OBJECT_0 + 1) break;
+        WkWpaTrace("WkHostRenew begin", "", 0, 0, 0);
+        WkWpaTrace("WkHostRenew end", "asked", WkHostRenew(), 0, 0);
         /* Coalesce joins while allowing stop to interrupt the cooldown. */
-        if (WaitForSingleObject(stopEvent, 3000) != WAIT_TIMEOUT) break;
+        WkWpaTrace("wait renewal cooldown begin", "", 0, 0, 0);
+        wait = WaitForSingleObject(stopEvent, 3000);
+        WkWpaTrace("wait renewal cooldown end", "wait", wait, 0, 0);
+        if (wait != WAIT_TIMEOUT) break;
     }
     return 0;
 }
@@ -57,45 +69,65 @@ int WkHostStart(void)
     initialized = 1;
     WkUiRingInit(&ring);
     stopEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    WkWpaTrace("host CreateEventA", "stop Win32", stopEvent ? 0 : GetLastError(), 0, 0);
     renewEvent = CreateEventA(NULL, FALSE, FALSE, NULL);
+    WkWpaTrace("host CreateEventA", "renew Win32", renewEvent ? 0 : GetLastError(), 0, 0);
     if (!stopEvent || !renewEvent) {
         WkHostStop();
         return WKWPA_ERR_RESOURCES;
     }
+    WkWpaTrace("host CreateThread begin", "renew", 0, 0, 0);
     renewThread = CreateThread(NULL, 0, renewal, NULL, 0, &id);
+    WkWpaTrace("host CreateThread", "renew Win32", renewThread ? 0 : GetLastError(), 0, 0);
     if (!renewThread) {
         WkHostStop();
         return WKWPA_ERR_RESOURCES;
     }
+    WkWpaTrace("WkWpaSetMonitor begin", "install", 0, 0, 0);
     WkWpaSetMonitor(monitor, NULL);
+    WkWpaTrace("WkWpaSetMonitor end", "install", 0, 0, 0);
+    WkWpaTrace("WkWpaStart begin", "", 0, 0, 0);
     result = WkWpaStart(WKWPA_CONFIG, NULL);
+    WkWpaTrace("WkWpaStart end", "result", result, 0, 0);
     if (result != WKWPA_OK) WkHostStop();
     return result;
 }
 
-void WkHostStop(void)
+int WkHostStop(void)
 {
+    DWORD wait;
     int abandoned = 0;
-    if (!initialized) return;
+    if (!initialized) return 1;
+    WkWpaTrace("WkWpaSetMonitor begin", "remove", 0, 0, 0);
     WkWpaSetMonitor(NULL, NULL);
-    if (stopEvent) SetEvent(stopEvent);
+    WkWpaTrace("WkWpaSetMonitor end", "remove", 0, 0, 0);
+    if (stopEvent) {
+        BOOL ok = SetEvent(stopEvent);
+        WkWpaTrace("host SetEvent stop", "ok Win32", ok, ok ? 0 : GetLastError(), 0);
+    }
     if (renewThread) {
         /* IpRenewAddress waits for a whole DHCP exchange, longer than a
          * service may take to stop: past the limit the thread is left to end
          * with the process and the objects it still uses are kept. */
-        if (WaitForSingleObject(renewThread, 5000) == WAIT_TIMEOUT) abandoned = 1;
+        WkWpaTrace("wait renewal thread begin", "", 0, 0, 0);
+        wait = WaitForSingleObject(renewThread, 5000);
+        WkWpaTrace("wait renewal thread end", "wait", wait, 0, 0);
+        if (wait != WAIT_OBJECT_0) abandoned = 1;
         else {
             CloseHandle(renewThread);
             renewThread = NULL;
         }
     }
+    WkWpaTrace("WkWpaStop begin", "", 0, 0, 0);
     WkWpaStop();
-    if (abandoned) return;
+    WkWpaTrace("WkWpaStop end", "", 0, 0, 0);
+    if (abandoned) return 0;
     if (renewEvent) CloseHandle(renewEvent);
     if (stopEvent) CloseHandle(stopEvent);
     renewEvent = stopEvent = NULL;
     DeleteCriticalSection(&ringLock);
     initialized = 0;
+    return 1;
 }
 
 static void replyText(const char *text, char *reply, unsigned long capacity,
@@ -167,9 +199,12 @@ int WkHostRenew(void)
     WkIpRenewAddress renew;
     WkIpInterfaceInfo *interfaces;
     ULONG size = 0, allocated;
+    DWORD result;
     LONG i;
     int asked = 0;
+    WkWpaTrace("LoadLibraryA begin", "iphlpapi", 0, 0, 0);
     dll = LoadLibraryA("iphlpapi.dll");
+    WkWpaTrace("LoadLibraryA end", "iphlpapi Win32", dll ? 0 : GetLastError(), 0, 0);
     info = dll ? (WkGetInterfaceInfo)GetProcAddress(dll, "GetInterfaceInfo") : NULL;
     renew = dll ? (WkIpRenewAddress)GetProcAddress(dll, "IpRenewAddress") : NULL;
     if (!info || !renew) {
@@ -178,18 +213,26 @@ int WkHostRenew(void)
         return 0;
     }
     /* Renewal after a join is not yet read on a guest (record 0036, R5). */
-    if (info(NULL, &size) == ERROR_INSUFFICIENT_BUFFER &&
-        size >= sizeof(WkIpInterfaceInfo)) {
+    WkWpaTrace("GetInterfaceInfo begin", "size", 0, 0, 0);
+    result = info(NULL, &size);
+    WkWpaTrace("GetInterfaceInfo end", "size Win32", size, result, 0);
+    if (result == ERROR_INSUFFICIENT_BUFFER && size >= sizeof(WkIpInterfaceInfo)) {
         allocated = size;
         interfaces = HeapAlloc(GetProcessHeap(), 0, size);
         if (interfaces) {
-            if (info(interfaces, &size) == NO_ERROR && size <= allocated &&
+            WkWpaTrace("GetInterfaceInfo begin", "list", 0, 0, 0);
+            result = info(interfaces, &size);
+            WkWpaTrace("GetInterfaceInfo end", "list Win32", result, 0, 0);
+            if (result == NO_ERROR && size <= allocated &&
                 size >= offsetof(WkIpInterfaceInfo, Adapter) &&
                 interfaces->NumAdapters >= 0 &&
                 (ULONG)interfaces->NumAdapters <=
                 (size - offsetof(WkIpInterfaceInfo, Adapter)) / sizeof(WkIpAdapterIndexMap)) {
-                for (i = 0; i < interfaces->NumAdapters; ++i)
-                    renew(&interfaces->Adapter[i]);
+                for (i = 0; i < interfaces->NumAdapters; ++i) {
+                    WkWpaTrace("IpRenewAddress begin", "index", interfaces->Adapter[i].Index, 0, 0);
+                    result = renew(&interfaces->Adapter[i]);
+                    WkWpaTrace("IpRenewAddress end", "index Win32", interfaces->Adapter[i].Index, result, 0);
+                }
                 asked = 1;
             }
             HeapFree(GetProcessHeap(), 0, interfaces);
