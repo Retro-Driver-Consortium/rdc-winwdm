@@ -52,6 +52,29 @@ static __inline int WhInventoryReply(void *buffer, unsigned int capacity,
 #define WH_INV_DISK_MAX 256u
 #define WH_INV_UNIT_MAX 256u
 
+static __inline int WhInventoryDiskClassAlias(const unsigned short *name, unsigned int chars)
+{
+    static const char prefix[] = "\\driver\\rdcusbdiskclassalias";
+    unsigned int i, number = 0, digits;
+    const unsigned int prefixChars = sizeof(prefix) - 1;
+
+    if (!name || chars < prefixChars || chars > prefixChars + 10) return 0;
+    for (i = 0; i < prefixChars; ++i) {
+        unsigned int ch = name[i];
+        if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+        if (ch != (unsigned char)prefix[i]) return 0;
+    }
+    digits = chars - prefixChars;
+    if (!digits) return 1;
+    if (name[i] == '0') return 0;
+    for (; i < chars; ++i) {
+        unsigned int digit = (unsigned int)name[i] - '0';
+        if (digit > 9 || number > (0xffffffffu - digit) / 10) return 0;
+        number = number * 10 + digit;
+    }
+    return 1;
+}
+
 typedef struct WH_INV_REGISTRATION {
     const void *Port;
     unsigned int Node;

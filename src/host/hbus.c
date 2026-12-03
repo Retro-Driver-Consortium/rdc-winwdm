@@ -1834,7 +1834,7 @@ typedef struct WH_DISK_SCAN {
     WORK_QUEUE_ITEM Work;
     KEVENT Done;
     volatile LONG References, Abandoned;
-    unsigned int Count, Flags;
+    unsigned int Count, Flags, LogLeft;
     ULONGLONG StorageChanges;
     WH_INV_STORAGE Before, After;
     WK_HOST_INV_DISK Disks[WH_INV_DISK_MAX];
@@ -1842,6 +1842,16 @@ typedef struct WH_DISK_SCAN {
 
 static volatile LONG diskScanBusy;
 static volatile LONG diskRequestBusy[WH_INV_DISK_MAX];
+
+static void inventoryDiskLog(WH_DISK_SCAN *scan, const char *format, ...)
+{
+    va_list args;
+    if (!scan->LogLeft) return;
+    --scan->LogLeft;
+    va_start(args, format);
+    WhLogV(format, args);
+    va_end(args);
+}
 
 typedef struct WH_DISK_REQUEST {
     PIRP Irp;
@@ -1872,19 +1882,29 @@ static NTSTATUS NTAPI inventoryAddressDone(PDEVICE_OBJECT device, PIRP irp, PVOI
 
 /* Both parties keep the IRP alive: completion can race cancellation,
  * and a class stack may ignore cancellation and complete later. */
-static BOOLEAN inventoryQueryAddress(ULONG disk, PFILE_OBJECT file,
+static BOOLEAN inventoryQueryAddress(WH_DISK_SCAN *scan, ULONG disk, PFILE_OBJECT file,
     PDEVICE_OBJECT device, SCSI_ADDRESS *address)
 {
     WH_DISK_REQUEST *request = WhAlloc(NonPagedPool, sizeof(*request));
     PIO_STACK_LOCATION stack;
     LARGE_INTEGER timeout;
     PIRP irp;
+    NTSTATUS status;
     BOOLEAN valid = FALSE;
 
-    if (!request) return FALSE;
+    if (!request) {
+        inventoryDiskLog(scan, "inv: disk %u: address request allocation failed\n", disk);
+        return FALSE;
+    }
     irp = IoAllocateIrp(device->StackSize, FALSE);
-    if (!irp) { WhFree(request); return FALSE; }
-    if (!NT_SUCCESS(ObReferenceObjectByPointer(file, 0, NULL, KernelMode))) {
+    if (!irp) {
+        inventoryDiskLog(scan, "inv: disk %u: address IRP allocation failed\n", disk);
+        WhFree(request);
+        return FALSE;
+    }
+    status = ObReferenceObjectByPointer(file, 0, NULL, KernelMode);
+    if (!NT_SUCCESS(status)) {
+        inventoryDiskLog(scan, "inv: disk %u: file reference %08x\n", disk, status);
         IoFreeIrp(irp);
         WhFree(request);
         return FALSE;
@@ -1912,8 +1932,12 @@ static BOOLEAN inventoryQueryAddress(ULONG disk, PFILE_OBJECT file,
             request->Address.Length == sizeof(*address)) {
             *address = request->Address;
             valid = TRUE;
-        }
-    } else IoCancelIrp(irp);
+        } else inventoryDiskLog(scan, "inv: disk %u: address ioctl %08x info %u length %u\n",
+            disk, irp->IoStatus.Status, (ULONG)irp->IoStatus.Information, request->Address.Length);
+    } else {
+        inventoryDiskLog(scan, "inv: disk %u: address ioctl timeout\n", disk);
+        IoCancelIrp(irp);
+    }
     inventoryRequestRelease(request);
     return valid;
 }
@@ -1923,10 +1947,10 @@ static void inventoryDiskRelease(WH_DISK_SCAN *scan)
     if (WK_ADD_FETCH(&scan->References, -1) == 0) WhFree(scan);
 }
 
-static BOOLEAN inventoryDiskAddress(ULONG disk, SCSI_ADDRESS *address)
+static BOOLEAN inventoryDiskAddress(WH_DISK_SCAN *scan, ULONG disk, SCSI_ADDRESS *address)
 {
     WCHAR path[40];
-    UNICODE_STRING name, diskDriver, scsiDriver;
+    UNICODE_STRING name, diskDriver, scsiDriver, owner;
     struct {
         OBJECT_NAME_INFORMATION Info;
         WCHAR Buffer[40];
@@ -1941,22 +1965,52 @@ static BOOLEAN inventoryDiskAddress(ULONG disk, SCSI_ADDRESS *address)
     WhWcsAppendDec(path, disk, 40);
     WhWcsAppend(path, L"\\Partition0", 40);
     RtlInitUnicodeString(&name, path);
-    if (WK_LOAD(&diskRequestBusy[disk])) return FALSE;
+    if (WK_LOAD(&diskRequestBusy[disk])) {
+        inventoryDiskLog(scan, "inv: disk %u: address request still pending\n", disk);
+        return FALSE;
+    }
     /* A read-attributes open requests no filesystem data. The guest
      * reading checks for mounts and media reads on the target kernels. */
     status = IoGetDeviceObjectPointer(&name, FILE_READ_ATTRIBUTES, &file, &top);
-    if (!NT_SUCCESS(status)) return FALSE;
+    if (!NT_SUCCESS(status)) {
+        inventoryDiskLog(scan, "inv: disk %u: open %08x\n", disk, status);
+        return FALSE;
+    }
     device = file->DeviceObject;
-    if (device != top || device->DeviceType != FILE_DEVICE_DISK ||
-        (device->Flags & (DO_DEVICE_INITIALIZING | DO_VERIFY_VOLUME))) goto done;
+    if (!device || device != top) {
+        inventoryDiskLog(scan, "inv: disk %u: not base device\n", disk);
+        goto done;
+    }
+    if (device->DeviceType != FILE_DEVICE_DISK) {
+        inventoryDiskLog(scan, "inv: disk %u: device type %u\n", disk, (ULONG)device->DeviceType);
+        goto done;
+    }
+    if (device->Flags & (DO_DEVICE_INITIALIZING | DO_VERIFY_VOLUME)) {
+        inventoryDiskLog(scan, "inv: disk %u: initializing or verify flag %08x\n", disk, device->Flags);
+        goto done;
+    }
     RtlInitUnicodeString(&diskDriver, L"\\Driver\\Disk");
     RtlInitUnicodeString(&scsiDriver, L"\\Driver\\ScsiDisk");
-    if (!RtlEqualUnicodeString(&device->DriverObject->DriverName, &diskDriver, TRUE) &&
-        !RtlEqualUnicodeString(&device->DriverObject->DriverName, &scsiDriver, TRUE)) goto done;
+    owner = device->DriverObject->DriverName;
+    if (!RtlEqualUnicodeString(&owner, &diskDriver, TRUE) &&
+        !RtlEqualUnicodeString(&owner, &scsiDriver, TRUE)) {
+        /* Late ScsiDisk is loaded through the provider's volatile service.
+         * The alias still dispatches to the native class (record 0056). */
+        if (owner.Length % sizeof(WCHAR) ||
+            !WhInventoryDiskClassAlias(owner.Buffer, owner.Length / sizeof(WCHAR))) {
+            if (owner.Length > 80) owner.Length = 80;
+            inventoryDiskLog(scan, "inv: disk %u: driver name mismatch %Z\n", disk, &owner);
+            goto done;
+        }
+        inventoryDiskLog(scan, "inv: disk %u: class alias %Z\n", disk, &owner);
+    }
     status = ObQueryNameString(device, &actual.Info, sizeof(actual), &needed);
-    if (!NT_SUCCESS(status) || !RtlEqualUnicodeString(&name, &actual.Info.Name, TRUE)) goto done;
+    if (!NT_SUCCESS(status) || !RtlEqualUnicodeString(&name, &actual.Info.Name, TRUE)) {
+        inventoryDiskLog(scan, "inv: disk %u: canonical name check %08x\n", disk, status);
+        goto done;
+    }
 
-    valid = inventoryQueryAddress(disk, file, device, address);
+    valid = inventoryQueryAddress(scan, disk, file, device, address);
 
 done:
     ObDereferenceObject(file);
@@ -1967,8 +2021,9 @@ static VOID NTAPI inventoryDiskWorker(PVOID context)
 {
     WH_DISK_SCAN *scan = context;
     PCONFIGURATION_INFORMATION config = IoGetConfigurationInformation();
-    ULONG disk, limit = config->DiskCount;
-    if (config->ScsiPortCount > WH_INV_ADDRESS_PORTS) {
+    ULONG disk, diskCount = config->DiskCount, limit = diskCount;
+    ULONG portCount = config->ScsiPortCount;
+    if (portCount > WH_INV_ADDRESS_PORTS) {
         /* An eight-bit port number cannot disambiguate this namespace. */
         limit = 0;
         scan->Flags |= WK_HOST_INV_DISK_LIMIT;
@@ -1977,10 +2032,17 @@ static VOID NTAPI inventoryDiskWorker(PVOID context)
         limit = WH_INV_DISK_MAX;
         scan->Flags |= WK_HOST_INV_DISK_LIMIT;
     }
+    scan->LogLeft = 16;
+    WhLog("inv: scan disk count %u limit %u SCSI ports %u\n", diskCount, limit, portCount);
     for (disk = 0; disk < limit && !WK_LOAD(&scan->Abandoned); ++disk) {
         SCSI_ADDRESS address;
         WK_HOST_INV_DISK *row;
-        if (!inventoryDiskAddress(disk, &address) || scan->Before.Ports[address.PortNumber].Count != 1) continue;
+        if (!inventoryDiskAddress(scan, disk, &address)) continue;
+        if (scan->Before.Ports[address.PortNumber].Count != 1) {
+            inventoryDiskLog(scan, "inv: disk %u: SCSI port %u is absent or ambiguous\n",
+                disk, (ULONG)address.PortNumber);
+            continue;
+        }
         row = &scan->Disks[scan->Count++];
         row->PortNumber = address.PortNumber;
         row->PathId = address.PathId;
@@ -2131,6 +2193,9 @@ NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written,
 
 unlock:
     WhPnpUnlock();
+    if (scan && ports && NT_SUCCESS(status))
+        WhLog("inv: scan registered units %u candidates %u joined %u\n",
+            scan->Before.Count, scan->Count, count);
 done:
     if (snapshot) WhFree(snapshot);
     if (scan) inventoryDiskRelease(scan);

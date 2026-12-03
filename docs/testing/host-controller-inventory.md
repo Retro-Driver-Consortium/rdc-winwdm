@@ -80,3 +80,29 @@ Check multiple shared targets on two controllers, missing registrations,
 removal and reuse, the Partition0 open, class address handling, and gaps
 in disk ordinals. Read both HOSTCTL/WDMHOST version pairs and both waits.
 No guest was started.
+
+## Late ScsiDisk class alias
+
+The controller inventory host test was compiled with GCC 15.2.0 under
+WSL, using -std=c11 -Wall -Wextra -Werror -O2. It checks the unnumbered
+alias, case-insensitive spelling, the positive decimal suffix range and
+rejection of lookalikes, malformed suffixes and a counted trailing NUL.
+The regular run and the AddressSanitizer/UndefinedBehaviorSanitizer
+run each printed:
+
+```text
+WDMHOST controller inventory checks passed
+```
+
+The host group of build_msvc.py linked WDMHOST.SYS with MSVC 6.0,
+Windows 2000 DDK headers and NT 4.0 DDK import libraries. The import
+check matched all 119 imports against wdmhost.sys.allow.
+
+The earlier task 4.10-R reading found a working NT 3.51 drive with no
+disk row. Static checks of the native class and the storage payload
+identify the late class alias rejected by the old name check. The
+reading did not capture the class object name. The rerun should show
+the inventory's class alias breadcrumb for the stick's HarddiskN,
+a joined disk row on port 1, and the NT 4.0 disk row on port 2. Check
+that the queries alone issue no media commands. No guest rerun has
+been made for this amendment.
