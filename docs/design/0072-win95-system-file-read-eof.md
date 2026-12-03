@@ -35,16 +35,18 @@ query and require the regression check to fail. Check zero-length reads
 at offsets 0 and 5 on the two-byte file and at offset 0 on an empty file.
 Each succeeds with zero bytes moved and sends only the read request.
 
-## Open items
+## Decisions on the open items (delegated)
 
-- The size query and the read are two worker requests. Another handle
-  can truncate or grow the file between them, so the result can over-
-  or under-report the bytes available to read, the same cost as when a
-  caller queries the size before issuing its own read.
-- A failed size query leaves the old ECX behaviour. ECX can report too
-  many bytes on a short read.
-- The position of a synchronous handle after a read with an explicit
-  offset at or past the end of the file, different from its current
-  position, is unverified.
-- Files of 4 GiB or more remain open because the size and the ring-0
-  offset are both 32-bit.
+Delegated (recommended option), for the maintainers to confirm; they come from the lane and main, not from words of the maintainers. In place, with no code change. Each item is a named limit or a
+known issue.
+
+- Concurrent truncation or growth between the size query and the read:
+  named limit. The race is inherent in two worker requests, as it is for
+  a native caller that queries the size before its own read.
+- A failed size query falling back to the read's ECX: known issue. The
+  size call fails only for an invalid handle, so the fallback is reached
+  only when the read itself is about to fail.
+- The handle position after a read with an explicit offset at or past
+  the end of the file: known issue, unverified on a guest.
+- Files of 4 GiB or more: named limit. Windows 95 OSR2 FAT32 files cap at
+  4 GiB less one byte, and the size and the ring-0 offset are both 32-bit.

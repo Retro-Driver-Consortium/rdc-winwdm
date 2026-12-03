@@ -1,4 +1,4 @@
-/* USB 1.x descriptor walking and select-configuration URBs for x86 NT. */
+/* USB 1.x descriptor walking and select-configuration URBs. */
 #include <ntddk.h>
 #include "wkddk.h"
 #ifdef _MSC_VER
@@ -9,6 +9,17 @@
 #endif
 #define _USBD_
 #include <usbdlib.h>
+
+#ifdef WK_VMM
+#include "vxd_host.h"
+#include "vxd_modlib.h"
+/* Hosted ExFreePool releases blocks from the stage-2 pool. */
+#define usbdAllocate(bytes) WkPoolAllocate(bytes)
+#define usbdFree(block) WkPoolFree(block)
+#else
+#define usbdAllocate(bytes) ExAllocatePool(NonPagedPool, bytes)
+#define usbdFree(block) ExFreePool(block)
+#endif
 
 static BOOLEAN validConfig(const USB_CONFIGURATION_DESCRIPTOR *config)
 {
@@ -106,9 +117,12 @@ PURB NTAPI USBD_CreateConfigurationRequestEx(PUSB_CONFIGURATION_DESCRIPTOR confi
         if (size > 0xffff - bytes) return NULL;
         bytes += size;
     }
-    urb = ExAllocatePool(NonPagedPool, bytes);
+    urb = usbdAllocate(bytes);
     if (!urb) return NULL;
+#ifndef WK_VMM
+    /* The VMM pool already gives zeroed blocks. */
     RtlZeroMemory(urb, bytes);
+#endif
     urb->UrbHeader.Function = URB_FUNCTION_SELECT_CONFIGURATION;
     urb->UrbHeader.Length = (USHORT)bytes;
     urb->UrbSelectConfiguration.ConfigurationDescriptor = config;
@@ -137,7 +151,7 @@ PURB NTAPI USBD_CreateConfigurationRequest(PUSB_CONFIGURATION_DESCRIPTOR config,
     if (!size) return NULL;
     *size = 0;
     if (!validConfig(config)) return NULL;
-    list = ExAllocatePool(NonPagedPool, (config->bNumInterfaces + 1) * sizeof(*list));
+    list = usbdAllocate((config->bNumInterfaces + 1) * sizeof(*list));
     if (!list) return NULL;
     next = config;
     for (i = 0; i < config->bNumInterfaces; ++i) {
@@ -150,7 +164,7 @@ PURB NTAPI USBD_CreateConfigurationRequest(PUSB_CONFIGURATION_DESCRIPTOR config,
     urb = USBD_CreateConfigurationRequestEx(config, list);
     if (urb) *size = urb->UrbHeader.Length;
 done:
-    ExFreePool(list);
+    usbdFree(list);
     return urb;
 }
 
@@ -170,15 +184,10 @@ VOID NTAPI USBD_GetUSBDIVersion(PUSBD_VERSION_INFORMATION info)
     }
 }
 
-#ifdef WK_HOST
-/* The two routines of Windows 98 Second Edition's and NT 4.0's USBD.SYS that
- * rdc-usb-windows' rdcuusbd.sys exports and the host's table lacked (design
- * record 0024, section 3.6). Each answers as rdcuusbd.sys does, so that a
- * driver sees one answer whether the host takes usbd.sys from that file or
- * from its table (question 255). Neither is declared by the 2000 DDK under
- * _USBD_; WDK 7.1's usbdlib.h gives USBD_CalculateUsbBandwidth's form. */
+#if defined(WK_HOST) || defined(WK_VMM)
+/* The 2000 DDK does not declare this under _USBD_. WDK 7.1's usbdlib.h
+ * gives the form. The calculation matches rdcuusbd.sys (record 0024). */
 ULONG NTAPI USBD_CalculateUsbBandwidth(ULONG maxPacketSize, UCHAR endpointType, BOOLEAN lowSpeed);
-VOID NTAPI USBD_Debug_LogEntry(CHAR *name, ULONG info1, ULONG info2, ULONG info3);
 
 /* Bits a frame for an endpoint's largest packet with worst-case bit stuffing:
  * the packet and its protocol overhead, 8 bits a byte, 7/6 for the stuffing;
@@ -195,6 +204,10 @@ ULONG NTAPI USBD_CalculateUsbBandwidth(ULONG maxPacketSize, UCHAR endpointType, 
     bits = bits * 8 * 7 / 6;
     return lowSpeed ? bits * 8 : bits;
 }
+#endif
+
+#ifdef WK_HOST
+VOID NTAPI USBD_Debug_LogEntry(CHAR *name, ULONG info1, ULONG info2, ULONG info3);
 
 /* The host keeps no debugging log of USBD's: an entry is accepted and dropped,
  * as rdcuusbd.sys does. */
@@ -204,7 +217,41 @@ VOID NTAPI USBD_Debug_LogEntry(CHAR *name, ULONG info1, ULONG info2, ULONG info3
 }
 #endif
 
-#if !defined(WK_HOST) && !defined(WK_W120)
+#ifdef WK_VMM
+/* Module-specific stage-2 exports, used only after the USBD.SYS file
+ * search on Windows 95 (record 0073). Keep them out of the kernel and HAL. */
+static const WK_EXPORT WkUsbdExports[] = {
+    { "USBD_CreateConfigurationRequestEx", (PVOID)USBD_CreateConfigurationRequestEx },
+    { "_USBD_CreateConfigurationRequestEx@8", (PVOID)USBD_CreateConfigurationRequestEx },
+    { "USBD_CreateConfigurationRequest", (PVOID)USBD_CreateConfigurationRequest },
+    { "_USBD_CreateConfigurationRequest@8", (PVOID)USBD_CreateConfigurationRequest },
+    { "USBD_ParseConfigurationDescriptorEx", (PVOID)USBD_ParseConfigurationDescriptorEx },
+    { "_USBD_ParseConfigurationDescriptorEx@28", (PVOID)USBD_ParseConfigurationDescriptorEx },
+    { "USBD_ParseConfigurationDescriptor", (PVOID)USBD_ParseConfigurationDescriptor },
+    { "_USBD_ParseConfigurationDescriptor@12", (PVOID)USBD_ParseConfigurationDescriptor },
+    { "USBD_ParseDescriptors", (PVOID)USBD_ParseDescriptors },
+    { "_USBD_ParseDescriptors@16", (PVOID)USBD_ParseDescriptors },
+    { "USBD_GetUSBDIVersion", (PVOID)USBD_GetUSBDIVersion },
+    { "_USBD_GetUSBDIVersion@4", (PVOID)USBD_GetUSBDIVersion },
+    { "USBD_GetInterfaceLength", (PVOID)USBD_GetInterfaceLength },
+    { "_USBD_GetInterfaceLength@8", (PVOID)USBD_GetInterfaceLength },
+    { "USBD_CalculateUsbBandwidth", (PVOID)USBD_CalculateUsbBandwidth },
+    { "_USBD_CalculateUsbBandwidth@12", (PVOID)USBD_CalculateUsbBandwidth },
+    { NULL, NULL }
+};
+
+PVOID WkLoaderLookupUsbd(ULONG vmmVersion, const WK_LIBRARY *search, const char *name)
+{
+    static const WK_EXPORT *const stage2UsbdExports[] = { WkUsbdExports, NULL };
+
+    if (vmmVersion != 0x0400 || !search || search->State != WK_LIB_ABSENT ||
+        !WkLibSameName(search->Name, "usbd.sys"))
+        return NULL;
+    return WkLoaderLookupTables(stage2UsbdExports, FALSE, name);
+}
+#endif
+
+#if !defined(WK_HOST) && !defined(WK_W120) && !defined(WK_VMM)
 static VOID NTAPI unload(PDRIVER_OBJECT driver) { (void)driver; }
 
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)

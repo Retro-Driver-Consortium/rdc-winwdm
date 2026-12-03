@@ -42,11 +42,13 @@ extern PVOID WK_CDECL WkGetSystemPages(ULONG pages, PULONG handle);
 extern void WK_CDECL WkReturnSystemPages(ULONG handle);
 extern KIRQL WK_CDECL WkMaskInterrupts(void);
 extern void WK_CDECL WkRestoreInterrupts(KIRQL previous);
+#ifndef WK_LOADER_HOST_TEST
 NTSTATUS NTAPI WkIoInitializeRemoveLockEx(PIO_REMOVE_LOCK, ULONG, ULONG, ULONG, ULONG);
 NTSTATUS NTAPI WkIoAcquireRemoveLockEx(PIO_REMOVE_LOCK, PVOID, PCSTR, ULONG, ULONG);
 VOID NTAPI WkIoReleaseRemoveLockEx(PIO_REMOVE_LOCK, PVOID, ULONG);
 VOID NTAPI WkIoReleaseRemoveLockAndWaitEx(PIO_REMOVE_LOCK, PVOID, ULONG);
 VOID NTAPI WkIoReuseIrp(PIRP, NTSTATUS);
+#endif
 
 /* Request and reply of WK_IOCTL_LOAD (see include/protocol.h). */
 typedef struct {
@@ -80,6 +82,9 @@ static int same(const char *a, const char *b)
     return lower(*a) == lower(*b);
 }
 
+static NTSTATUS NTAPI notImplemented(void) { return STATUS_NOT_IMPLEMENTED; }
+
+#ifndef WK_LOADER_HOST_TEST
 static void debugText(const char *text)
 {
     while (*text) { WkCcOutByte(0xe9, (UCHAR)*text); ++text; }
@@ -93,7 +98,6 @@ static VOID NTAPI exFreePool(PVOID p) { WkResidentFree(p); }
 static VOID NTAPI exFreePoolWithTag(PVOID p, ULONG tag) { (void)tag; WkResidentFree(p); }
 static KIRQL NTAPI keGetCurrentIrql(void) { KIRQL l = WkMaskInterrupts(); WkRestoreInterrupts(l); return l; }
 static ULONG __cdecl dbgPrint(PCSTR format, ...) { debugText(format); return 0; }
-static NTSTATUS NTAPI notImplemented(void) { return STATUS_NOT_IMPLEMENTED; }
 static void *__cdecl crtMemset(void *d, int c, size_t n) { UCHAR *p = d; while (n--) *p++ = (UCHAR)c; return d; }
 static void *__cdecl crtMemcpy(void *d, const void *s, size_t n) { copy(d, s, (ULONG)n); return d; }
 
@@ -298,6 +302,11 @@ PVOID WkLoaderLookup(const char *module, const char *name)
     return NULL;
 }
 
+#else
+/* The import-link test supplies the built-in lookup and models file I/O. */
+static const WK_MODULE_HOOK loaderModules[] = { { NULL, NULL } };
+#endif
+
 /* Whether this backend answers module itself: the kernel, the HAL or a
  * module of loaderModules. */
 static int supplied(const char *module)
@@ -318,6 +327,7 @@ static UNICODE_STRING libraryRegistryPath;
 typedef struct {
     VOID (*Note)(PVOID context, const char *module, const char *name);
     PVOID Context;
+    int CheckOpenError;
 } LIBRARY_CONTEXT;
 
 static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *base, PULONG pageHandle,
@@ -327,13 +337,18 @@ static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *
 static void *libAllocate(void *context, unsigned long bytes) { (void)context; return WkPoolAllocate(bytes); }
 static void libFree(void *context, unsigned char *bytes) { (void)context; WkPoolFree(bytes); }
 
-static unsigned char *libRead(void *context, const char *path, unsigned long limit, unsigned long *size, int *found)
+static unsigned char *libRead(void *context, const char *path, unsigned long limit, unsigned long *size, int *probe)
 {
-    ULONG file = WkImageFileOpen(path), done = 0;
+    LIBRARY_CONTEXT *c = context;
+    ULONG error, done = 0;
+    ULONG file = WkImageFileOpenStatus(path, c->CheckOpenError ? &error : NULL);
     PUCHAR bytes = NULL;
-    (void)context;
-    *found = file != 0;
-    if (!file) return NULL;
+    if (!file) {
+        *probe = c->CheckOpenError && error != WK_ERROR_FILE_NOT_FOUND && error != WK_ERROR_PATH_NOT_FOUND
+            ? WK_LIB_OPEN_FAILED : WK_LIB_NOT_FOUND;
+        return NULL;
+    }
+    *probe = WK_LIB_FOUND;
     *size = WkImageFileSize(file);
     if (*size && *size <= limit) bytes = WkPoolAllocate(*size);
     while (bytes && done < *size) {
@@ -420,6 +435,7 @@ static const WK_LIB_CALLS libraryCalls = {
     libAllocate, libRead, libFree, libExceptions, libMap, libUnmap, libInitialize, libLog
 };
 
+#ifndef WK_LOADER_HOST_TEST
 static void libraryFolders(const char *name, const char *list[WK_LIB_FOLDERS + 1]);
 static void noNote(PVOID context, const char *module, const char *name) { (void)context; (void)module; (void)name; }
 
@@ -439,6 +455,7 @@ static PVOID ndisLookup(const char *name)
     int forwarded;
     c.Note = noNote;
     c.Context = NULL;
+    c.CheckOpenError = 0;
     libraryFolders("wkndis.sys", folders);
     library = WkLibLoadFrom(&libraries, "wkndis.sys", folders, 0, WkSchedInThread(), &libraryCalls, &c);
     if (!library) return NULL;
@@ -454,6 +471,8 @@ static PVOID ndisLookup(const char *name)
     }
     return WkLibExport(library->Base, library->Size, name, 0, 0, &forwarded);
 }
+
+#endif
 
 /* WINWDM's own folder (record 0020, section 3.3): that of the StaticVxD value
  * of its VxD key, which the installer writes, else the Windows folder's
@@ -585,13 +604,17 @@ static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *
                 PULONG names = (PULONG)(image + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
                 PULONG slots = (PULONG)(image + d->FirstThunk);
                 WK_LIBRARY *library = NULL;
+                const WK_LIBRARY *usbdSearch = NULL;
                 if (!supplied(module)) {
                     LIBRARY_CONTEXT c;
                     const char *folders[WK_LIB_FOLDERS + 1];
                     c.Note = note;
                     c.Context = context;
+                    c.CheckOpenError = same(module, "usbd.sys") && WkPlat31VmmVersion() == 0x0400;
                     libraryFolders(module, folders);
                     library = WkLibLoadFrom(&libraries, module, folders, depth, WkSchedInThread(), &libraryCalls, &c);
+                    if (!library && same(module, "usbd.sys") && WkSchedInThread())
+                        usbdSearch = WkLibFind(libraries, module);
                 }
                 for (i = 0; names[i]; ++i) {
                     PVOID address;
@@ -611,8 +634,12 @@ static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *
                     }
                     {
                         const char *name = (const char *)image + names[i] + 2;
-                        address = library ? WkLibExport(library->Base, library->Size, name,
-                            0, 0, &forwarded) : WkLoaderLookup(module, name);
+                        if (library)
+                            address = WkLibExport(library->Base, library->Size, name, 0, 0, &forwarded);
+                        else if (usbdSearch)
+                            address = WkLoaderLookupUsbd(WkPlat31VmmVersion(), usbdSearch, name);
+                        else
+                            address = WkLoaderLookup(module, name);
                         if (!address &&
                             (same(module, "ntoskrnl.exe") || same(module, "hal.dll")) &&
                             WkXpDataSize(name, same)) {
@@ -637,7 +664,7 @@ static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *
     *base = image;
     /* Its faults given to the chain (record 0007, section 4, step 7); a
      * refusal is logged there. */
-    (void)WkSehCover((ULONG)image, imageSize, *pageHandle, "a hosted image");
+    (void)WkSehCover((ULONG)(ULONG_PTR)image, imageSize, *pageHandle, "a hosted image");
     return STATUS_SUCCESS;
 bad:
     WkReturnSystemPages(*pageHandle);

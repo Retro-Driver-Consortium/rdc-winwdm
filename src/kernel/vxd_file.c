@@ -295,18 +295,33 @@ static BOOLEAN imageCall(WK_FILE_CALL *registers, ULONG *carry)
  * section 3.5). */
 static BOOLEAN win3x(VOID) { return WkPlatKind() == WK_PLATFORM_3X; }
 
-ULONG WkImageFileOpen(PCSTR path)
+ULONG WkImageFileOpenStatus(PCSTR path, PULONG error)
 {
     WK_FILE_CALL r;
     ULONG carry;
-    if (win3x()) return WkTree31ImageOpen(path);
+    if (win3x()) {
+        ULONG handle = WkTree31ImageOpen(path);
+        if (error) *error = handle ? WK_ERROR_SUCCESS : WK_ERROR_GEN_FAILURE;
+        return handle;
+    }
     zero(&r, sizeof(r));
     r.Eax = R0_OPENCREATFILE;
     r.Ebx = ACCESS_READONLY | SHARE_DENYWRITE;
     r.Edx = ACTION_OPENEXISTING;
     r.Esi = (ULONG_PTR)path;
-    if (imageCall(&r, &carry)) return carry ? 0 : r.Eax;     /* the handle is the whole of EAX */
-    return WkFileOpen(path);
+    if (!imageCall(&r, &carry)) {
+        if (!error) return WkFileOpen(path);
+        carry = WkPlatFileCall(&r);
+    }
+    /* IFSMgr returns errors in AX and handles in the whole of EAX
+     * (record 0008, section 3.3). */
+    if (error) *error = carry ? r.Eax & 0xFFFF : WK_ERROR_SUCCESS;
+    return carry ? 0 : r.Eax;
+}
+
+ULONG WkImageFileOpen(PCSTR path)
+{
+    return WkImageFileOpenStatus(path, NULL);
 }
 
 ULONG WkImageFileSize(ULONG handle)
