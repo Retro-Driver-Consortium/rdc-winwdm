@@ -216,9 +216,11 @@ import, DriverEntry did not run and the probe printed no marker.
   modes; WWXPRSN and WWXPRNG refused on 95 and on NT 3.1, 3.51 and 4.0.
 
 Open readings. WWXPFIL on 95 with the option on: file calls from
-DriverEntry are refused (a file call outside a WINWDM thread); from a
-system thread the probe prints no result line, so the 95 ZwOpenFile
-path of step 11 is not yet read. The 98, Me and adopted 2000 profiles,
+DriverEntry are refused (a file call outside a WINWDM thread); the
+system thread that DriverEntry creates did not print even its start
+line within 600 seconds on either 95 edition (DriverEntry succeeded),
+so the 95 ZwOpenFile path of step 11 is not yet read and the thread
+start from a LOADTEST-loaded image needs a diagnosis. The 98, Me and adopted 2000 profiles,
 the NT option-on modes, the actual attach and detach readings of step
 7, the debugger-byte-only WWXPSYS variant and the WWXPLVL level reading
 remain owed.
