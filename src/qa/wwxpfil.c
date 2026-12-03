@@ -32,10 +32,11 @@ static VOID NTAPI check(PVOID context)
     else {
         if (io.Status != STATUS_SUCCESS || io.Information != FILE_OPENED) { ++failures; DbgPrint("WWXPFIL: open io %08lx info %lu\r\n", io.Status, (ULONG)io.Information); }
         offset.QuadPart = 0;
+        { ULONG k; for (k = 0; k < sizeof(bytes); ++k) bytes[k] = 0xee; }
         status = ZwReadFile(file, NULL, NULL, NULL, &io, bytes, sizeof(bytes), &offset, NULL);
         if (!NT_SUCCESS(status) || io.Information != 2 || bytes[0] != 'O' || bytes[1] != 'K') {
             ++failures;
-            DbgPrint("WWXPFIL: read %08lx info %lu bytes %02x %02x\r\n", status, (ULONG)io.Information, bytes[0], bytes[1]);
+            DbgPrint("WWXPFIL: read %08lx info %lu bytes %02x %02x %02x %02x %02x %02x %02x %02x\r\n", status, (ULONG)io.Information, bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7]);
         }
         status = ZwClose(file);
         if (!NT_SUCCESS(status)) { ++failures; DbgPrint("WWXPFIL: close %08lx\r\n", status); }
