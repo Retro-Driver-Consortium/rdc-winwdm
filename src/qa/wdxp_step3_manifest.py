@@ -17,6 +17,22 @@ from wdxp_step2_manifest import FLOOR, REGISTRY, normalize, rows, verify
 from wdxp_step4_manifest import default, option, original
 from xp_surface import USABLE, native_cover, wdm
 
+HASH = ("ntoskrnl.exe", "RtlHashUnicodeString")
+ADVANCE = ("ntoskrnl.exe", "MmAdvanceMdl")
+GATE_RECEIPT = "xp-step3-gate-capabilities.csv"
+GATED = frozenset(profile for profile in PROFILES if profile.startswith("2000 "))
+
+
+def gate_capabilities(before):
+    """The qualified native hash and the adopted-only default withdrawal."""
+    return {
+        HASH: tuple("exact" if profile.startswith(("NT ", "2000 ")) else state
+                    for profile, state in zip(PROFILES, before[HASH])),
+        ADVANCE: tuple("opt-in-partial" if profile in GATED else state
+                       for profile, state in zip(PROFILES, before[ADVANCE])),
+    }
+
+
 IMPORTS_SHA256 = "254f392b980a475838364b31587529290a4686f4a2197393aeb760465b9c711c"
 VMM_REPORTS = {"IoReportResourceUsage", "IoReportResourceForDetection"}
 KEEP = {"HalGetBusData", "HalSetBusDataByOffset"}
@@ -59,6 +75,9 @@ def floor_providers():
                 provider = "system"
             elif name == "KeAreApcsDisabled" and i == 0:
                 provider = "held"
+            elif pair == HASH:
+                # The preflight predates the native fold on the NT hosts.
+                provider = "legacy-partial"
             elif name in host:
                 provider = normalize(row["Host"])
             else:
@@ -69,12 +88,12 @@ def floor_providers():
             provider = native[profile][pair]
             family = "2000" if profile.startswith("2000") else "ME" if profile == "Me" else profile
             inventory = native_state.get(pair, {})
-            if provider == "partial":
+            # The preflight predates the 2000 gate and its native hash.
+            if family == "2000" and name in {"MmAdvanceMdl", "RtlHashUnicodeString"}:
+                provider = "legacy-partial"
+            elif provider == "partial":
                 provider = ("legacy-partial" if inventory["State " + family] == "partial"
                             else "opt-in-partial")
-            # The scoped stub override wins over the supplement inventory.
-            elif provider == "exact" and name == "MmAdvanceMdl" and family == "2000":
-                provider = "legacy-partial"
             later.append(normalize(provider))
         result[pair] = (vmm_state,) * 2 + tuple(nt + later)
     return result

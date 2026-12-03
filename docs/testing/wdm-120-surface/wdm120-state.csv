@@ -359,7 +359,7 @@ NTOSKRNL.EXE,RtlFindSetBitsAndClear,exact,wdm-120-trivial-names.md,,exact,wdm-12
 NTOSKRNL.EXE,RtlFreeAnsiString,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,RtlFreeUnicodeString,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,RtlGUIDFromString,exact,0005,,exact,0005,
-NTOSKRNL.EXE,RtlHashUnicodeString,partial,wdm-120-trivial-names.md,option,partial,wdm-120-trivial-names.md,option
+NTOSKRNL.EXE,RtlHashUnicodeString,partial,wdm-120-trivial-names.md,option,exact,wdm-120-xp-step3-gate.md,
 NTOSKRNL.EXE,RtlInitAnsiString,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,RtlInitializeBitMap,exact,wdm-120-trivial-names.md,,exact,wdm-120-trivial-names.md,
 NTOSKRNL.EXE,RtlInitString,exact,0005,,exact,"wdm120-surface.csv, the systems'",

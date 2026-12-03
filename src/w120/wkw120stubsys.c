@@ -32,7 +32,6 @@ __declspec(dllimport) void __cdecl IoDeleteDevice(void);
 __declspec(dllimport) void __cdecl IoAllocateErrorLogEntry(void);
 __declspec(dllimport) void __cdecl IoWriteErrorLogEntry(void);
 __declspec(dllimport) void __cdecl IoFreeErrorLogEntry(void);
-__declspec(dllimport) void __cdecl MmAdvanceMdl(void);
 
 const WKPB_ENTRY Wk120Overrides[] = {
     { "IoIsWdmVersionAvailable", (void *)&IoIsWdmVersionAvailable },
@@ -57,7 +56,6 @@ const WKPB_ENTRY Wk120Overrides[] = {
     { "IoAllocateErrorLogEntry", (void *)&IoAllocateErrorLogEntry },
     { "IoWriteErrorLogEntry", (void *)&IoWriteErrorLogEntry },
     { "IoFreeErrorLogEntry", (void *)&IoFreeErrorLogEntry },
-    { "MmAdvanceMdl", (void *)&MmAdvanceMdl },
 };
 const unsigned long Wk120OverrideCount = sizeof(Wk120Overrides) / sizeof(Wk120Overrides[0]);
 
@@ -122,6 +120,7 @@ __declspec(dllimport) void __cdecl IoWMISetSingleItem(void);
 __declspec(dllimport) void __cdecl KeAreApcsDisabled(void);
 __declspec(dllimport) void __cdecl KeQueryRuntimeThread(void);
 __declspec(dllimport) void __cdecl MmAddVerifierThunks(void);
+__declspec(dllimport) void __cdecl MmAdvanceMdl(void);
 __declspec(dllimport) void __cdecl MmAllocateMappingAddress(void);
 __declspec(dllimport) void __cdecl MmFreeMappingAddress(void);
 __declspec(dllimport) void __cdecl MmIsVerifierEnabled(void);
@@ -150,6 +149,7 @@ const WKPB_ENTRY Wk120Option[] = {
     { "KeAreApcsDisabled", (void *)&KeAreApcsDisabled },
     { "KeQueryRuntimeThread", (void *)&KeQueryRuntimeThread },
     { "MmAddVerifierThunks", (void *)&MmAddVerifierThunks },
+    { "MmAdvanceMdl", (void *)&MmAdvanceMdl },
     { "MmAllocateMappingAddress", (void *)&MmAllocateMappingAddress },
     { "MmFreeMappingAddress", (void *)&MmFreeMappingAddress },
     { "MmIsVerifierEnabled", (void *)&MmIsVerifierEnabled },

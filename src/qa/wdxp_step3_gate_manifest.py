@@ -11,12 +11,16 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from wdxp_step3_manifest import IMPORTS_SHA256, output, providers
+from wdxp_step2_manifest import check_allowlist
+from wdxp_step3_manifest import (
+    ADVANCE, GATED, GATE_RECEIPT, HASH, IMPORTS_SHA256, gate_capabilities, output, providers,
+)
+from xp_surface import mkw120stub, native_cover, nt_cover
 from wdxp_step4_manifest import REPORTS, default, option
 from wdxp_step10_manifest import CELLS, TABLE
 from wdxp_step13_manifest import (
     CONTROLLERS, DATA, PROFILES, blocker, class_imports, controller_imports,
-    matrix, rows, verify,
+    ROOT, matrix, rows, verify,
 )
 
 PCI = {("hal.dll", "HalGetBusData"), ("hal.dll", "HalSetBusDataByOffset")}
@@ -143,6 +147,45 @@ def can_gate(losses, *, coverage_complete):
     return coverage_complete and not any(losses)
 
 
+def binding_receipt(previous, nt_exports=None, stub=None):
+    capabilities = gate_capabilities(previous)
+    for probe, pair in (("wwxpgth", HASH), ("wwxpgtm", ADVANCE)):
+        check_allowlist(probe, [pair, ("ntoskrnl.exe", "DbgPrint")], source="wwxpgt")
+    native = native_cover((HASH, ADVANCE))
+    for profile, coverage in native.items():
+        if profile in GATED:
+            assert coverage == {HASH: "exact", ADVANCE: "partial"}, (profile, coverage)
+    if nt_exports:
+        assert all(row[HASH] == "exact" for row in nt_cover((HASH,), nt_exports).values())
+        import host_resolve
+        for system in host_resolve.SYSTEMS:
+            kernel, = [p for p in (nt_exports / system).iterdir() if p.name.lower() == "ntoskrnl.exe"]
+            assert "RtlUpcaseUnicodeChar" in host_resolve.pe_exports(kernel), system
+    native_name = "RtlUpcaseUnicodeChar"
+    for catalog in mkw120stub.RELEASES_2000:
+        exports = (mkw120stub.CATALOGS / catalog / "ntoskrnl.exp").read_text(encoding="ascii").splitlines()
+        assert native_name in exports and ADVANCE[1] not in exports and HASH[1] not in exports, catalog
+    assert HASH[1] in mkw120stub.supplement_names(mkw120stub.NATIVE)
+    assert ADVANCE[1] in mkw120stub.option_names(mkw120stub.NATIVE)
+    assert ADVANCE[1] not in mkw120stub.OVERRIDE_NAMES
+    if stub is None:
+        stub = ROOT / "src/w120/wkw120stubsys.c"
+    tables = stub.read_text(encoding="ascii")
+    for table, names in (
+        ("Wk120Overrides", mkw120stub.OVERRIDE_NAMES),
+        ("Wk120Supplement", mkw120stub.supplement_names(mkw120stub.NATIVE)),
+        ("Wk120Option", mkw120stub.option_names(mkw120stub.NATIVE)),
+    ):
+        expected = "".join(f'    {{ "{name}", (void *)&{name} }},\n' for name in names)
+        assert tables.split(f"const WKPB_ENTRY {table}[] = {{\n")[1].split("};")[0] == expected, table
+    source = {
+        HASH: "src/kernel/wkw120.c W120_RtlHashUnicodeString; src/host/hkernel2.c rtlHashUnicodeString",
+        ADVANCE: "src/installer/mkw120sys.py; src/w120/wkw120stubsys.c Wk120Option; src/kernel/wkw120.c",
+    }
+    return capabilities, output(("module", "name", *PROFILES, "source"), (
+        (*pair, *states, source[pair]) for pair, states in sorted(capabilities.items())))
+
+
 def compare(imports, audit, baseline, previous):
     effects, candidates, summaries = [], [], []
     for index, profile in enumerate(PROFILES):
@@ -190,18 +233,21 @@ def compare(imports, audit, baseline, previous):
             effects.append((profile, image, int(protected), len(pairs), int(old), int(prev),
                             int(proposed), lost_old, lost_prev, names(removed), names(pairs - prior)))
 
-        # This checkpoint records deferrals. A newly eligible profile
-        # requires an implementation and a linked probe before updating it.
-        assert not can_gate((partial_loses_original, partial_loses_prior), coverage_complete=True), (
-            profile, "reassess the gate")
-        applied = before
+        eligible = can_gate((loses_original, loses_prior), coverage_complete=True)
+        assert eligible == (profile in GATED), (profile, "reassess the gate")
+        if eligible:
+            assert moved == {ADVANCE}, (profile, moved)
+        applied = after if eligible else before
         applied_default = {pair for pair, state in applied.items() if default(state)}
+        if eligible:
+            for image in XP_PROTECTED:
+                assert imports[image] <= applied_default, (profile, image)
         applied_losses = [loss_flags(pairs <= original, pairs <= prior, pairs <= applied_default)
                           for pairs in imports.values()]
         loss_old, loss_prev = map(sum, zip(*applied_losses))
         assert loss_old == loss_prev == 0, (profile, loss_old, loss_prev)
         counts = Counter((pair in audit, before[pair]) for pair in moved)
-        summaries.append((profile, len(imports), counts[True, "legacy-partial"],
+        summaries.append((profile, int(eligible), len(imports), counts[True, "legacy-partial"],
                           counts[False, "legacy-partial"], counts[True, "hosted-pending"],
                           counts[False, "hosted-pending"], partial_loses_original,
                           partial_loses_prior, loses_original, loses_prior,
@@ -238,7 +284,9 @@ def main():
     verify(DATA / IMPORT_RECEIPT, output(
         ("image", "tracked imports"), ((image, names(pairs)) for image, pairs in sorted(imports.items()))),
         args.write)
-    effects, candidates, summaries = compare(imports, audit, baseline, previous)
+    capabilities, receipt = binding_receipt(previous, args.nt_exports)
+    verify(DATA / GATE_RECEIPT, receipt, args.write)
+    effects, candidates, summaries = compare(imports, audit, baseline, previous | {HASH: capabilities[HASH]})
     verify(DATA / "xp-step3-gate-images.csv", output(
         ("profile", "image", "protected", "tracked imports", "original default", "previous default",
          "projected default", "loss vs original", "loss vs previous", "withdrawn imports",
@@ -247,13 +295,14 @@ def main():
         ("profile", "surface", "module", "name", "previous provider", "projection", "applied provider",
          "missing exact capability"), candidates), args.write)
     verify(DATA / "xp-step3-gate-profiles.csv", output(
-        ("profile", "images", "XP partial candidates", "466 partial candidates",
+        ("profile", "gated", "images", "XP partial candidates", "466 partial candidates",
          "XP pending candidates", "466 pending candidates", "partial losses vs original",
          "partial losses vs previous", "projected losses vs original",
          "projected losses vs previous", "rows moved", "applied losses vs original",
          "applied losses vs previous"), summaries), args.write)
-    print(f"wdxp_step3_gate_manifest: {len(imports)} images, {len(PROFILES)} blocked profiles, "
-          "0 moved rows, 0 applied default losses against both sets")
+    print(f"wdxp_step3_gate_manifest: {len(imports)} images, {len(GATED)} gated profiles, "
+          f"{len(PROFILES) - len(GATED)} blocked profiles, {sum(row[-3] for row in summaries)} moved rows, "
+          "0 applied default losses against both sets")
 
 
 if __name__ == "__main__":

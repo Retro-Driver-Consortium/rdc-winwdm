@@ -670,7 +670,7 @@ NT 3.1,loose/sffdisk.sys,1,1,1,1,0,0,
 NT 3.1,loose/sfloppy.sys,1,1,1,1,0,0,
 NT 3.1,loose/slnt7554.sys,1,1,1,1,0,1,
 NT 3.1,loose/slntamr.sys,1,1,1,0,1,0,ntoskrnl.exe!RtlWriteRegistryValue
-NT 3.1,loose/sr.sys,0,0,0,0,0,0,ntoskrnl.exe!RtlHashUnicodeString|ntoskrnl.exe!ZwSetInformationFile
+NT 3.1,loose/sr.sys,0,0,0,0,0,0,ntoskrnl.exe!ZwSetInformationFile
 NT 3.1,loose/srv.sys,0,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor
 NT 3.1,loose/tape.sys,1,1,1,1,0,0,
 NT 3.1,loose/tcpip.sys,0,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity
@@ -900,7 +900,7 @@ NT 3.50,loose/sffdisk.sys,1,1,1,1,0,0,
 NT 3.50,loose/sfloppy.sys,1,1,1,1,0,0,
 NT 3.50,loose/slnt7554.sys,1,1,1,1,0,1,
 NT 3.50,loose/slntamr.sys,1,1,1,0,1,0,ntoskrnl.exe!RtlWriteRegistryValue
-NT 3.50,loose/sr.sys,0,0,0,0,0,0,ntoskrnl.exe!RtlHashUnicodeString
+NT 3.50,loose/sr.sys,0,0,0,0,0,0,
 NT 3.50,loose/srv.sys,0,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor
 NT 3.50,loose/tape.sys,1,1,1,1,0,0,
 NT 3.50,loose/tcpip.sys,0,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity
@@ -1130,7 +1130,7 @@ NT 3.51,loose/sffdisk.sys,1,1,1,1,0,0,
 NT 3.51,loose/sfloppy.sys,1,1,1,1,0,0,
 NT 3.51,loose/slnt7554.sys,1,1,1,1,0,1,
 NT 3.51,loose/slntamr.sys,1,1,1,0,1,0,ntoskrnl.exe!RtlWriteRegistryValue
-NT 3.51,loose/sr.sys,0,0,0,0,0,0,ntoskrnl.exe!RtlHashUnicodeString
+NT 3.51,loose/sr.sys,0,0,0,0,0,0,
 NT 3.51,loose/srv.sys,0,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor
 NT 3.51,loose/tape.sys,1,1,1,1,0,0,
 NT 3.51,loose/tcpip.sys,0,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity
@@ -1360,7 +1360,7 @@ NT 4.0,loose/sffdisk.sys,1,1,1,1,0,0,
 NT 4.0,loose/sfloppy.sys,1,1,1,1,0,0,
 NT 4.0,loose/slnt7554.sys,1,1,1,1,0,1,
 NT 4.0,loose/slntamr.sys,1,1,1,0,1,0,ntoskrnl.exe!RtlWriteRegistryValue
-NT 4.0,loose/sr.sys,1,1,1,0,1,0,ntoskrnl.exe!RtlHashUnicodeString
+NT 4.0,loose/sr.sys,1,1,1,1,0,0,
 NT 4.0,loose/srv.sys,0,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor
 NT 4.0,loose/tape.sys,1,1,1,1,0,0,
 NT 4.0,loose/tcpip.sys,0,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority
@@ -2206,7 +2206,7 @@ Me,loose/ws2ifsl.sys,0,0,0,0,0,0,
 2000 RTM,loose/NTFS.SYS,0,0,0,0,0,0,
 2000 RTM,loose/SPCMDCON.SYS,1,1,1,1,0,0,
 2000 RTM,loose/acpi.sys,0,1,1,0,1,0,ntoskrnl.exe!HalDispatchTable
-2000 RTM,loose/afd.sys,0,0,0,0,0,0,ntoskrnl.exe!MmAdvanceMdl
+2000 RTM,loose/afd.sys,0,0,0,0,0,0,
 2000 RTM,loose/atapi.sys,0,0,0,0,0,0,
 2000 RTM,loose/atmlane.sys,1,1,1,1,0,0,
 2000 RTM,loose/beep.sys,1,1,1,1,0,0,
@@ -2280,7 +2280,7 @@ Me,loose/ws2ifsl.sys,0,0,0,0,0,0,
 2000 RTM,loose/sfloppy.sys,1,1,1,1,0,0,
 2000 RTM,loose/slnt7554.sys,1,1,1,1,0,1,
 2000 RTM,loose/slntamr.sys,1,1,1,1,0,0,
-2000 RTM,loose/sr.sys,1,1,1,0,1,0,ntoskrnl.exe!RtlHashUnicodeString
+2000 RTM,loose/sr.sys,1,1,1,1,0,0,
 2000 RTM,loose/srv.sys,0,0,0,0,0,0,
 2000 RTM,loose/tape.sys,1,1,1,1,0,0,
 2000 RTM,loose/tcpip.sys,0,0,0,0,0,0,
@@ -2436,7 +2436,7 @@ Me,loose/ws2ifsl.sys,0,0,0,0,0,0,
 2000 SP1,loose/NTFS.SYS,0,0,0,0,0,0,
 2000 SP1,loose/SPCMDCON.SYS,1,1,1,1,0,0,
 2000 SP1,loose/acpi.sys,0,1,1,0,1,0,ntoskrnl.exe!HalDispatchTable
-2000 SP1,loose/afd.sys,0,0,0,0,0,0,ntoskrnl.exe!MmAdvanceMdl
+2000 SP1,loose/afd.sys,0,0,0,0,0,0,
 2000 SP1,loose/atapi.sys,0,0,0,0,0,0,
 2000 SP1,loose/atmlane.sys,1,1,1,1,0,0,
 2000 SP1,loose/beep.sys,1,1,1,1,0,0,
@@ -2510,7 +2510,7 @@ Me,loose/ws2ifsl.sys,0,0,0,0,0,0,
 2000 SP1,loose/sfloppy.sys,1,1,1,1,0,0,
 2000 SP1,loose/slnt7554.sys,1,1,1,1,0,1,
 2000 SP1,loose/slntamr.sys,1,1,1,1,0,0,
-2000 SP1,loose/sr.sys,1,1,1,0,1,0,ntoskrnl.exe!RtlHashUnicodeString
+2000 SP1,loose/sr.sys,1,1,1,1,0,0,
 2000 SP1,loose/srv.sys,0,0,0,0,0,0,
 2000 SP1,loose/tape.sys,1,1,1,1,0,0,
 2000 SP1,loose/tcpip.sys,0,0,0,0,0,0,
@@ -2666,7 +2666,7 @@ Me,loose/ws2ifsl.sys,0,0,0,0,0,0,
 2000 SP3,loose/NTFS.SYS,0,0,0,0,0,0,
 2000 SP3,loose/SPCMDCON.SYS,1,1,1,1,0,0,
 2000 SP3,loose/acpi.sys,0,1,1,0,1,0,ntoskrnl.exe!HalDispatchTable
-2000 SP3,loose/afd.sys,0,0,0,0,0,0,ntoskrnl.exe!MmAdvanceMdl
+2000 SP3,loose/afd.sys,0,0,0,0,0,0,
 2000 SP3,loose/atapi.sys,0,0,0,0,0,0,
 2000 SP3,loose/atmlane.sys,1,1,1,1,0,0,
 2000 SP3,loose/beep.sys,1,1,1,1,0,0,
@@ -2740,7 +2740,7 @@ Me,loose/ws2ifsl.sys,0,0,0,0,0,0,
 2000 SP3,loose/sfloppy.sys,1,1,1,1,0,0,
 2000 SP3,loose/slnt7554.sys,1,1,1,1,0,1,
 2000 SP3,loose/slntamr.sys,1,1,1,1,0,0,
-2000 SP3,loose/sr.sys,1,1,1,0,1,0,ntoskrnl.exe!RtlHashUnicodeString
+2000 SP3,loose/sr.sys,1,1,1,1,0,0,
 2000 SP3,loose/srv.sys,0,0,0,0,0,0,
 2000 SP3,loose/tape.sys,1,1,1,1,0,0,
 2000 SP3,loose/tcpip.sys,0,0,0,0,0,0,
@@ -2896,7 +2896,7 @@ Me,loose/ws2ifsl.sys,0,0,0,0,0,0,
 2000 SP4,loose/NTFS.SYS,0,0,0,0,0,0,
 2000 SP4,loose/SPCMDCON.SYS,1,1,1,1,0,0,
 2000 SP4,loose/acpi.sys,0,1,1,0,1,0,ntoskrnl.exe!HalDispatchTable
-2000 SP4,loose/afd.sys,0,0,0,0,0,0,ntoskrnl.exe!MmAdvanceMdl
+2000 SP4,loose/afd.sys,0,0,0,0,0,0,
 2000 SP4,loose/atapi.sys,0,0,0,0,0,0,
 2000 SP4,loose/atmlane.sys,1,1,1,1,0,0,
 2000 SP4,loose/beep.sys,1,1,1,1,0,0,
@@ -2970,7 +2970,7 @@ Me,loose/ws2ifsl.sys,0,0,0,0,0,0,
 2000 SP4,loose/sfloppy.sys,1,1,1,1,0,0,
 2000 SP4,loose/slnt7554.sys,1,1,1,1,0,1,
 2000 SP4,loose/slntamr.sys,1,1,1,1,0,0,
-2000 SP4,loose/sr.sys,1,1,1,0,1,0,ntoskrnl.exe!RtlHashUnicodeString
+2000 SP4,loose/sr.sys,1,1,1,1,0,0,
 2000 SP4,loose/srv.sys,0,0,0,0,0,0,
 2000 SP4,loose/tape.sys,1,1,1,1,0,0,
 2000 SP4,loose/tcpip.sys,0,0,0,0,0,0,

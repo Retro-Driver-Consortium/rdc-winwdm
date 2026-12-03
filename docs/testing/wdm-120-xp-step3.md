@@ -3,10 +3,8 @@
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
 [Design record 0063](../design/0063-wdm-120-xp-standard.md) assigns zero
-new XP pairs to this step. This checkpoint stops before the resolver
-changes. The preflight projects import losses that require exact
-providers or a maintainer decision. The option and WDM level logic
-still run as they did at step 5.
+new XP pairs to this step. This record preserves the preflight
+projection as it stood before the resolver changes.
 
 The [gate replay](wdm-120-xp-step3-gate.md) records the profile
 decisions based on the later checkpoints and the same audited imports.
@@ -69,7 +67,9 @@ version only once the later steps make the functions it needs exact
 and no driver stops loading by default on that version, starting with
 Windows 2000. Leftover losses return to the maintainers as named rows.
 The [gate report](wdm-120-xp-step3-gate.md) lists those rows per
-profile; no profile qualifies at the last checkpoint.
+profile. Windows 2000 RTM, SP1, SP3 and SP4 are gated with 0 / 0
+projected default losses per profile after the native-fold hash.
+The other nine profiles defer the gate.
 
 A projected held row binds in neither mode. A projected review
 row has no default binding in the comparison and needs proof
@@ -107,20 +107,7 @@ Run the manifest without external inputs to verify the capability
 matrix. To verify the image comparison, pass the full named import
 inventory from the XP surface audit as --imports IMPORTS.csv.
 
-The resolver implementation and its single-import and alteration
-tests remain open. Exercise the option off and on for each changed
-module/name/profile. Check named refusal, the retained option-only
-binding, held refusal in both modes and exact or native address parity.
-Alter default and opt-in membership, a held row, a native provider
-and the interim 466-name level gate independently.
-
-Once the resolver and tests are ready, build vmm, host, nt, w120,
-wkw120vxd, w120stub and tests. Use class and w32 for protected class
-and loader replays. Read 95 retail and OSR2 with WdmApproximate off
-for rdcuxhci.sys and rdcuehci.sys, including PCI configuration
-and controller start. Read default USBSTOR.SYS on NT 4.0 and 3.51
-with its dependencies. Read the single-import probes in both modes
-on the affected 95 and NT profiles, on 98 FE, SE and Me through the
-supplement, and on 2000 RTM, SP1, SP3 and SP4 through adoption.
-Check the loaded address for native controls and record the
-unresolved name and whether DriverEntry ran for each refusal.
+The [gate replay](wdm-120-xp-step3-gate.md) gives the Windows 2000
+implementation, single-import controls, alteration tests and guest
+judge markers. Its build and guest checks also cover the protected
+controller, class, storage and network bindings.

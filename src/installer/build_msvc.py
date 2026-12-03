@@ -594,6 +594,8 @@ class Build:
         o['WWXPRTL'] = [d('wwxprtl', 'qa/wwxprtl.c')]
         o['WWXPNLS'] = [d('wwxpnls', 'qa/wwxpnls.c')]
         o['WWXPUP'] = [d('wwxpup', 'qa/wwxpup.c')]
+        o['WWXPGTH'] = [d('wwxpgth', 'qa/wwxpgt.c', '-DWK_XP_GATE_HASH')]
+        o['WWXPGTM'] = [d('wwxpgtm', 'qa/wwxpgt.c')]
         o['WWXPDIV'] = [d('wwxpdiv', 'qa/wwxpdiv.c')]
         o['WWXPDVF'] = [d('wwxpdvf', 'qa/wwxpdvf.c')]
         o['WWXPVER'] = [d('wwxpver', 'qa/wwxpver.c')]
@@ -704,6 +706,8 @@ class Build:
                                   ['RtlCompareString', 'RtlEqualString', 'RtlPrefixUnicodeString',
                                    'RtlUpcaseUnicodeChar', 'RtlUpcaseUnicodeString',
                                    'RtlUpperChar', 'RtlUpperString'])
+        wwxpgth = self.import_lib('wwxpgth-nt', 'ntoskrnl.exe', ['RtlHashUnicodeString'])
+        wwxpgtm = self.import_lib('wwxpgtm-nt', 'ntoskrnl.exe', ['MmAdvanceMdl'])
         wwxpdiv = self.import_lib('wwxpdiv-nt', 'ntoskrnl.exe', ['RtlLargeIntegerDivide'])
         wwxpver = self.import_lib('wwxpver-nt', 'ntoskrnl.exe', ['RtlVerifyVersionInfo'])
         wwxpsku = self.import_lib('wwxpsku-nt', 'ntoskrnl.exe', ['MmIsThisAnNtAsSystem'])
@@ -777,6 +781,8 @@ class Build:
             ('WWXPRTL', [wwxprtl], lib('ntoskrnl.lib')),
             ('WWXPNLS', [wwxpnls], lib('ntoskrnl.lib')),
             ('WWXPUP', [wwxpnls], lib('ntoskrnl.lib')),
+            ('WWXPGTH', [wwxpgth], lib('ntoskrnl.lib')),
+            ('WWXPGTM', [wwxpgtm], lib('ntoskrnl.lib')),
             ('WWXPDIV', [wwxpdiv], lib('ntoskrnl.lib')),
             ('WWXPDVF', [wwxpdiv], lib('ntoskrnl.lib')),
             ('WWXPVER', [wwxpver], lib('ntoskrnl.lib')),

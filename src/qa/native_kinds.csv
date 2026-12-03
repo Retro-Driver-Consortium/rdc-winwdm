@@ -104,7 +104,7 @@ NTOSKRNL.EXE,RtlFindLeastSignificantBit,portable,-,kernel/bitmap.c,exact,exact,e
 NTOSKRNL.EXE,RtlFindLongestRunClear,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
 NTOSKRNL.EXE,RtlFindSetBits,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
 NTOSKRNL.EXE,RtlFindSetBitsAndClear,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-
-NTOSKRNL.EXE,RtlHashUnicodeString,portable,-,kernel/wdmrtl.c,partial,partial,partial,partial,"a case-insensitive hash folds A to Z only, where XP's folds by its table",-
+NTOSKRNL.EXE,RtlHashUnicodeString,portable,-,kernel/wdmrtl.c,partial,partial,partial,exact,"98/Me: Latin-1 fold in kernel/wdmrtl.c; 2000: native RtlUpcaseUnicodeChar in kernel/wkw120.c",-
 NTOSKRNL.EXE,RtlInt64ToUnicodeString,portable,-,kernel/wdmrtl.c,exact,-,-,exact,"the conversion, the supplement's own",-
 NTOSKRNL.EXE,RtlLengthSecurityDescriptor,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,over the kit's SECURITY_DESCRIPTOR,-
 NTOSKRNL.EXE,RtlNumberOfClearBits,portable,-,kernel/bitmap.c,exact,exact,exact,-,the bitmap routines over the caller's RTL_BITMAP,-

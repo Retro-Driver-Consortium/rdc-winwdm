@@ -15,7 +15,9 @@ The [binding report](wdm-120-surface/xp-step13-bindings.csv) has 614
 rows per profile. It carries each module/name pair, the default and
 opted-in binding, the source receipt, and the outstanding qualification.
 It replays the step capability checks against the resolver inventories
-and catalogues. Step 3 is checked as a preflight. A hosted-pending row
+and catalogues. The [step 3 gate](wdm-120-xp-step3-gate.md) supplies
+the native-fold hash and the option-only MmAdvanceMdl binding on
+adopted Windows 2000. A hosted-pending row
 keeps its existing default bind and needs XP contract evidence. The
 native-verified classification records the native binding evidence.
 For typed native data it also records the outstanding runtime address
@@ -62,9 +64,10 @@ bug-check reason callbacks. Their native level remains 1.10.
 The 95 and NT host opted-in publishers currently return 1.20.
 Applying 591(a) while XP pairs are held would lower those answers.
 That conflicts with the instruction to preserve every current answer.
-Retiring the existing default partials under 590(b) and 593 also needs
-exact replacements before changing the resolvers. No backend publisher,
-cap, recovery path, or binding was changed at this checkpoint.
+The adopted Windows 2000 RTM, SP1, SP3 and SP4 profiles pass the
+separate step 3 default-load gate with 0 / 0 losses each. The other
+nine profiles defer that gate. The Windows 2000 level publishers
+still answer native 1.10.
 
 ## Default-load comparison
 
@@ -81,12 +84,14 @@ two PCI imports protected by question 592 still bind by default on 95.
 The XP SP3 portcls.sys and ks.sys in the full inventory also import
 the level query. The WINWDM class allowlists are checked separately.
 
-Every original and step 12 default binding in the model is present in
-the checkpoint. There are zero modeled default losses on all 13
-profiles. The projected withdrawal column separately removes the
+Every image that bound in the original or step 12 model still binds
+within the two surfaces. There are zero modeled default losses on
+all 13 profiles. The projected withdrawal column separately removes the
 documented baseline-retained partial providers. It shows 49 potential
-image losses per 95 edition, 57/59/71/74 on NT 3.1/3.50/3.51/4.0,
-8/11/11 on 98 FE/SE/Me and 7 per adopted 2000 profile. These are
+image losses per 95 edition, 57/59/71/73 on NT 3.1/3.50/3.51/4.0,
+8/11/11 on 98 FE/SE/Me and 6 per adopted 2000 profile. This projection
+also includes the retained live HAL cell, which the step 3 gate
+preserves. These are
 the image counts in the output cohort. Pending qualification by itself
 does not remove a provider in this projection. Driver entry and the
 effects of a different answer to a level query require guest readings.
