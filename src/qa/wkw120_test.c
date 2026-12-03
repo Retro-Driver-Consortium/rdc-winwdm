@@ -1447,8 +1447,20 @@ static int versionNameIs(PUNICODE_STRING name, const WCHAR *expected, size_t byt
     return name->Length == bytes - sizeof(WCHAR) && !memcmp(name->Buffer, expected, name->Length);
 }
 
+static unsigned upcaseCalls;
+static int noUpcase;
+
+static WCHAR NTAPI RtlUpcaseUnicodeChar(WCHAR ch)
+{
+    ++upcaseCalls;
+    if (ch == 0x0430) return 0x0410;
+    if (ch == 0x00e9) return 0x00c9;
+    return ch;
+}
+
 static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
 {
+    static const WCHAR upcase[] = { 'R','t','l','U','p','c','a','s','e','U','n','i','c','o','d','e','C','h','a','r',0 };
     static const WCHAR psName[] = { 'P','s','G','e','t','V','e','r','s','i','o','n' };
     static const WCHAR accessName[] = { 'S','e','A','c','c','e','s','s','C','h','e','c','k' };
     static const WCHAR mapName[] = {
@@ -1456,6 +1468,8 @@ static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
     };
     ULONG i;
     ++systemLookups;
+    if (versionNameIs(name, upcase, sizeof(upcase)))
+        return noUpcase ? NULL : (PVOID)RtlUpcaseUnicodeChar;
     if (versionNameIs(name, sRtlVolume, sizeof(sRtlVolume)))
         return nativeVolume ? (PVOID)volumeFixture : NULL;
     if (versionNameIs(name, sIoGetCurrentProcess, sizeof(sIoGetCurrentProcess)))
@@ -1672,7 +1686,7 @@ static void lookup2000(void)
     RtlInitUnicodeString(&cx8, cx8Wide);
     CHECK(lookup(&cx8) == NULL && systemLookups == 0);  /* host CPU fixture has no CX8 */
     for (i = 0; i < WkW120Count && !seen; ++i)
-        if (WkW120Table[i].In2000) {
+        if (WkW120Table[i].In2000 == 1) {
             WCHAR wide[64];
             UNICODE_STRING own;
             ULONG j;
@@ -1719,7 +1733,7 @@ static void lookup(void)
         ULONG i;
         int seen = 0;
         for (i = 0; i < WkW120Count && !seen; ++i)
-            if (WkW120Table[i].In2000) {
+            if (WkW120Table[i].In2000 == 1) {
                 WCHAR wide[64];
                 UNICODE_STRING own;
                 ULONG j;
@@ -2346,6 +2360,62 @@ static void registryStep9(void)
     watchRegistry = 0;
 }
 
+static void step3Gate(void)
+{
+    typedef NTSTATUS (NTAPI *HASH)(PCUNICODE_STRING, BOOLEAN, ULONG, PULONG);
+    PVOID (NTAPI *lookup)(PUNICODE_STRING);
+    static WCHAR advance[] = { 'M','m','A','d','v','a','n','c','e','M','d','l',0 };
+    static WCHAR hashName[] = { 'R','t','l','H','a','s','h','U','n','i','c','o','d','e','S','t','r','i','n','g',0 };
+    static WCHAR held[] = { 'K','e','R','e','g','i','s','t','e','r','B','u','g','C','h','e','c','k',
+                            'R','e','a','s','o','n','C','a','l','l','b','a','c','k',0 };
+    WCHAR chars[] = { 0x0430, 0x00e9, 0, 0x0430 };
+    UNICODE_STRING name, mdlName, text = { sizeof(chars), sizeof(chars), chars };
+    ULONG hash, algorithm, opted;
+
+    WkW120State = 0;
+    WkW120SetSystemLookup((PVOID)fakeSystemLookup);
+    noUpcase = 1;
+    CHECK(WkW120Initialize() == STATUS_UNSUCCESSFUL);
+    noUpcase = 0;
+    for (opted = 0; opted <= 1; ++opted) {
+        HASH provider;
+        WkW120State = 0;
+        WkW120SetSystemLookup((PVOID)fakeSystemLookup);
+        WkW120SetOptions(opted);
+        {
+            NTSTATUS status = WkW120Initialize();
+            CHECK(status == STATUS_SUCCESS);
+            if (status != STATUS_SUCCESS) continue;
+        }
+        lookup = form("MmGetSystemRoutineAddress");
+        RtlInitUnicodeString(&mdlName, advance);
+        if (opted)
+            CHECK(lookup(&mdlName) == form("MmAdvanceMdl"));
+        else
+            CHECK(lookup(&mdlName) == NULL);
+        RtlInitUnicodeString(&name, held);
+        CHECK(lookup(&name) == NULL);
+        RtlInitUnicodeString(&name, sNative);
+        CHECK(lookup(&name) == (PVOID)0x8800);
+        RtlInitUnicodeString(&name, hashName);
+        provider = (HASH)lookup(&name);
+        CHECK(provider && (PVOID)provider == form("RtlHashUnicodeString"));
+        if (!provider) continue;
+        upcaseCalls = 0;
+        for (algorithm = 0; algorithm <= 1; ++algorithm) {
+            CHECK(provider(&text, FALSE, algorithm, &hash) == STATUS_SUCCESS);
+            CHECK(hash == (((0x0430u * 65599u + 0x00e9u) * 65599u) * 65599u + 0x0430u));
+            CHECK(upcaseCalls == algorithm * 4);
+            CHECK(provider(&text, TRUE, algorithm, &hash) == STATUS_SUCCESS);
+            CHECK(hash == (((0x0410u * 65599u + 0x00c9u) * 65599u) * 65599u + 0x0410u));
+            CHECK(upcaseCalls == (algorithm + 1) * 4);
+        }
+        CHECK(provider(NULL, TRUE, 0, &hash) == STATUS_INVALID_PARAMETER);
+        CHECK(provider(&text, TRUE, 0, NULL) == STATUS_INVALID_PARAMETER);
+        CHECK(provider(&text, TRUE, 2, &hash) == STATUS_INVALID_PARAMETER);
+    }
+}
+
 int main(void)
 {
     alarm(60);
@@ -2381,6 +2451,7 @@ int main(void)
     initStates();
     asDefault();
     portCls();
+    step3Gate();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.SYS checks\n", checks);
     return 0;

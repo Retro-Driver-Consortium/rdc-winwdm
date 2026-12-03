@@ -104,6 +104,7 @@ ntoskrnl.exe!RtlEqualUnicodeString
 ntoskrnl.exe!RtlExtendedIntegerMultiply
 ntoskrnl.exe!RtlFreeUnicodeString
 ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!RtlUpcaseUnicodeChar
 ntoskrnl.exe!RtlQueryRegistryValues
 ntoskrnl.exe!RtlUnwind
 ntoskrnl.exe!SeAccessCheck

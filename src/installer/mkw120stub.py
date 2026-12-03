@@ -12,10 +12,11 @@ The stub binds an adopted driver's imports in the order of design record
 MmGetSystemRoutineAddress and the groups of design record 0041, section 4.4,
 all WKW120.SYS exports), the system's names through
 MmGetSystemRoutineAddress, the supplement's names whose State 2000 in
-docs/testing/wdm-120-surface/native.csv is exact or partial, and, in the
-usbd build, usbd.sys. The override and supplement names are WKW120.SYS
-exports, imported undecorated from its import library; the usbd names are
-imported decorated from the 2000 RTM catalog, as the NDIS 5.1 stub does.
+docs/testing/wdm-120-surface/native.csv is exact, its partial forms and
+approximations when opted in, and, in the usbd build, usbd.sys. The
+override, supplement and option names are WKW120.SYS exports imported
+undecorated from its import library. The usbd names are imported decorated
+from the 2000 RTM catalog, as the NDIS 5.1 stub does.
 
 The second form writes src/kernel/wkw120ask.h, the names the stub and the
 supplement may give the system's MmGetSystemRoutineAddress on 2000, from the
@@ -72,18 +73,17 @@ OVERRIDE_NAMES = (
     "IoAllocateErrorLogEntry",
     "IoWriteErrorLogEntry",
     "IoFreeErrorLogEntry",
-    "MmAdvanceMdl",
 )
 
 
 def supplement_names(path):
-    """The supplement's names whose State 2000 is exact or partial, minus the
+    """The supplement's names whose State 2000 is exact, minus the
     override names, which the override table answers first."""
     import csv
     names = []
     with open(path, newline="", encoding="ascii") as f:
         for row in csv.DictReader(f):
-            if row["State 2000"] in ("exact", "partial"):
+            if row["State 2000"] == "exact":
                 names.append(row["Name"])
     # These use the callback for the same address as runtime lookup.
     overrides = set(OVERRIDE_NAMES) | {"ExfInterlockedCompareExchange64", "VerSetConditionMask"}
@@ -92,15 +92,14 @@ def supplement_names(path):
 
 
 def option_names(path):
-    """The names recorded none on 2000 with an approximation (native.csv's
-    Approx): the option names, which join the stub's binding after the
-    supplement's names only with the option in force for that load (design
-    record 0042, section 4.3)."""
+    """Partial forms on 2000 and names served there by an approximation.
+    The stub uses these names only with WdmApproximate in force."""
     import csv
     names = []
     with open(path, newline="", encoding="ascii") as f:
         for row in csv.DictReader(f):
-            if row["State 2000"] == "none" and row.get("Approx", "-") == "kernel/wkw120opt.c":
+            state = row["State 2000"]
+            if state == "partial" or (state == "none" and row.get("Approx", "-") == "kernel/wkw120opt.c"):
                 names.append(row["Name"])
     overrides = set(OVERRIDE_NAMES)
     return sorted(n for n in names if n not in overrides)
@@ -376,7 +375,7 @@ def selftest():
         ]))
         out = Path(t) / "wkw120stubsys.c"
         got = generate(str(native), str(exp), str(lib), str(out))
-        if got != (23, 1, 1):
+        if got != (22, 1, 1):
             return "counts %r" % (got,)
         text = out.read_text(encoding="ascii")
         # The override table holds every override name, in order, and the

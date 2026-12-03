@@ -441,7 +441,7 @@ NT 3.1,loose/secdrv.sys,0,32,1,1,0,1,1,ntoskrnl.exe!PsGetVersion,
 NT 3.1,loose/serial.sys,0,78,0,0,0,0,0,ntoskrnl.exe!MmLockPagableSectionByHandle|ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoReportDetectedDevice
 NT 3.1,loose/setupdd.sys,0,116,0,0,0,0,0,ntoskrnl.exe!IoRegisterDriverReinitialization|ntoskrnl.exe!PsGetVersion|ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!ExUuidCreate
 NT 3.1,loose/slntamr.sys,0,87,1,1,0,1,1,ntoskrnl.exe!RtlWriteRegistryValue,
-NT 3.1,loose/sr.sys,0,78,0,0,0,0,0,ntoskrnl.exe!RtlHashUnicodeString|ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId
+NT 3.1,loose/sr.sys,0,78,0,0,0,0,0,ntoskrnl.exe!ZwSetInformationFile,ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId
 NT 3.1,loose/srv.sys,0,138,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor,ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!NlsMbOemCodePageTag|ntoskrnl.exe!RtlVerifyVersionInfo
 NT 3.1,loose/tcpip.sys,0,127,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!MmLockPagableSectionByHandle|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain
 NT 3.1,loose/tcpip6.sys,0,108,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!MmIsThisAnNtAsSystem|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain
@@ -610,7 +610,6 @@ NT 3.50,loose/secdrv.sys,0,32,1,1,0,1,1,ntoskrnl.exe!PsGetVersion,
 NT 3.50,loose/serial.sys,0,78,0,0,0,0,0,ntoskrnl.exe!MmLockPagableSectionByHandle|ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoReportDetectedDevice
 NT 3.50,loose/setupdd.sys,0,116,0,0,0,0,0,ntoskrnl.exe!IoRegisterDriverReinitialization|ntoskrnl.exe!PsGetVersion|ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExUuidCreate
 NT 3.50,loose/slntamr.sys,0,87,1,1,0,1,1,ntoskrnl.exe!RtlWriteRegistryValue,
-NT 3.50,loose/sr.sys,0,78,0,0,0,0,0,ntoskrnl.exe!RtlHashUnicodeString,ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId
 NT 3.50,loose/srv.sys,0,138,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor,ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!RtlVerifyVersionInfo
 NT 3.50,loose/tcpip.sys,0,127,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!MmLockPagableSectionByHandle|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!KeSetTargetProcessorDpc|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain
 NT 3.50,loose/tcpip6.sys,0,108,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain
@@ -779,7 +778,6 @@ NT 3.51,loose/secdrv.sys,0,32,1,1,0,1,1,ntoskrnl.exe!PsGetVersion,
 NT 3.51,loose/serial.sys,0,78,0,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoReportDetectedDevice
 NT 3.51,loose/setupdd.sys,0,116,0,0,0,0,0,ntoskrnl.exe!IoRegisterDriverReinitialization|ntoskrnl.exe!PsGetVersion|ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExUuidCreate
 NT 3.51,loose/slntamr.sys,0,87,1,1,0,1,1,ntoskrnl.exe!RtlWriteRegistryValue,
-NT 3.51,loose/sr.sys,0,78,0,0,0,0,0,ntoskrnl.exe!RtlHashUnicodeString,ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!PsGetCurrentThreadId
 NT 3.51,loose/srv.sys,0,138,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor,ntoskrnl.exe!IoSetThreadHardErrorMode|ntoskrnl.exe!RtlVerifyVersionInfo
 NT 3.51,loose/tcpip.sys,0,127,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ExIsProcessorFeaturePresent|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain
 NT 3.51,loose/tcpip6.sys,0,108,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!ObGetObjectSecurity|ntoskrnl.exe!ObReleaseObjectSecurity,ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!PsGetCurrentProcessId|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain
@@ -942,7 +940,6 @@ NT 4.0,loose/scsiport.sys,0,161,0,0,0,0,0,ntoskrnl.exe!DbgPrintEx|ntoskrnl.exe!M
 NT 4.0,loose/serial.sys,0,78,0,0,0,0,0,ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!IoReportDetectedDevice
 NT 4.0,loose/setupdd.sys,0,116,0,0,0,0,0,ntoskrnl.exe!IoRegisterDriverReinitialization|ntoskrnl.exe!RtlDeleteRegistryValue|ntoskrnl.exe!RtlWriteRegistryValue,ntoskrnl.exe!ExUuidCreate
 NT 4.0,loose/slntamr.sys,0,87,1,1,0,1,1,ntoskrnl.exe!RtlWriteRegistryValue,
-NT 4.0,loose/sr.sys,0,78,1,1,0,1,1,ntoskrnl.exe!RtlHashUnicodeString,
 NT 4.0,loose/srv.sys,0,138,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority|ntoskrnl.exe!RtlValidRelativeSecurityDescriptor,ntoskrnl.exe!RtlVerifyVersionInfo
 NT 4.0,loose/tcpip.sys,0,127,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain
 NT 4.0,loose/tcpip6.sys,0,108,0,0,0,0,0,ntoskrnl.exe!ExAllocatePoolWithTagPriority,ntoskrnl.exe!KeFlushQueuedDpcs|ntoskrnl.exe!RtlVerifyVersionInfo|ntoskrnl.exe!RtlWalkFrameChain
@@ -1339,7 +1336,6 @@ Me,loose/win32k.sys,0,178,0,0,0,0,0,ntoskrnl.exe!ExIsProcessorFeaturePresent|nto
 2000 RTM,WINWDM/win95-portcls.sys,1,64,1,1,1,0,0,,
 2000 RTM,WINWDM/wkndis.sys,1,56,1,1,1,0,0,,
 2000 RTM,loose/afd.sys,0,109,0,0,0,0,0,ntoskrnl.exe!MmAdvanceMdl,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!KeAcquireInStackQueuedSpinLockAtDpcLevel|ntoskrnl.exe!KeReleaseInStackQueuedSpinLockFromDpcLevel
-2000 RTM,loose/sr.sys,0,78,1,1,0,1,1,ntoskrnl.exe!RtlHashUnicodeString,
 2000 RTM,loose/usb8023.sys,1,29,1,1,1,0,0,,
 2000 RTM,loose/usbstor.sys,1,58,1,1,1,0,0,,
 2000 SP1,RDC USB/rdcuehci.sys,1,73,1,1,1,0,0,,
@@ -1355,7 +1351,6 @@ Me,loose/win32k.sys,0,178,0,0,0,0,0,ntoskrnl.exe!ExIsProcessorFeaturePresent|nto
 2000 SP1,WINWDM/win95-portcls.sys,1,64,1,1,1,0,0,,
 2000 SP1,WINWDM/wkndis.sys,1,56,1,1,1,0,0,,
 2000 SP1,loose/afd.sys,0,109,0,0,0,0,0,ntoskrnl.exe!MmAdvanceMdl,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!KeAcquireInStackQueuedSpinLockAtDpcLevel|ntoskrnl.exe!KeReleaseInStackQueuedSpinLockFromDpcLevel
-2000 SP1,loose/sr.sys,0,78,1,1,0,1,1,ntoskrnl.exe!RtlHashUnicodeString,
 2000 SP1,loose/usb8023.sys,1,29,1,1,1,0,0,,
 2000 SP1,loose/usbstor.sys,1,58,1,1,1,0,0,,
 2000 SP3,RDC USB/rdcuehci.sys,1,73,1,1,1,0,0,,
@@ -1371,7 +1366,6 @@ Me,loose/win32k.sys,0,178,0,0,0,0,0,ntoskrnl.exe!ExIsProcessorFeaturePresent|nto
 2000 SP3,WINWDM/win95-portcls.sys,1,64,1,1,1,0,0,,
 2000 SP3,WINWDM/wkndis.sys,1,56,1,1,1,0,0,,
 2000 SP3,loose/afd.sys,0,109,0,0,0,0,0,ntoskrnl.exe!MmAdvanceMdl,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!KeAcquireInStackQueuedSpinLockAtDpcLevel|ntoskrnl.exe!KeReleaseInStackQueuedSpinLockFromDpcLevel
-2000 SP3,loose/sr.sys,0,78,1,1,0,1,1,ntoskrnl.exe!RtlHashUnicodeString,
 2000 SP3,loose/usb8023.sys,1,29,1,1,1,0,0,,
 2000 SP3,loose/usbstor.sys,1,58,1,1,1,0,0,,
 2000 SP4,RDC USB/rdcuehci.sys,1,73,1,1,1,0,0,,
@@ -1387,6 +1381,5 @@ Me,loose/win32k.sys,0,178,0,0,0,0,0,ntoskrnl.exe!ExIsProcessorFeaturePresent|nto
 2000 SP4,WINWDM/win95-portcls.sys,1,64,1,1,1,0,0,,
 2000 SP4,WINWDM/wkndis.sys,1,56,1,1,1,0,0,,
 2000 SP4,loose/afd.sys,0,109,0,0,0,0,0,ntoskrnl.exe!MmAdvanceMdl,hal.dll!KeAcquireInStackQueuedSpinLock|hal.dll!KeReleaseInStackQueuedSpinLock|ntoskrnl.exe!KeAcquireInStackQueuedSpinLockAtDpcLevel|ntoskrnl.exe!KeReleaseInStackQueuedSpinLockFromDpcLevel
-2000 SP4,loose/sr.sys,0,78,1,1,0,1,1,ntoskrnl.exe!RtlHashUnicodeString,
 2000 SP4,loose/usb8023.sys,1,29,1,1,1,0,0,,
 2000 SP4,loose/usbstor.sys,1,58,1,1,1,0,0,,

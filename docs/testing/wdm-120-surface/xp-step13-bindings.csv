@@ -319,7 +319,7 @@ profile,surface,module,name,classification,default bound,opted bound,source,rece
 95 retail,466,ntoskrnl.exe,KefReleaseSpinLockFromDpcLevel,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 95 retail,466,ntoskrnl.exe,Mm64BitPhysicalAddress,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 95 retail,466,ntoskrnl.exe,MmAddVerifierThunks,exact,1,1,wdm120-state.csv / resolver inventories,exact,
-95 retail,466,ntoskrnl.exe,MmAdvanceMdl,exact,1,1,wdm120-state.csv / resolver inventories,exact,
+95 retail,466,ntoskrnl.exe,MmAdvanceMdl,exact,1,1,xp-step3-gate-capabilities.csv,exact,
 95 retail,XP,ntoskrnl.exe,MmAllocateContiguousMemory,exact,1,1,xp-step5-capabilities.csv,exact,
 95 retail,XP,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,default-retained,1,1,xp-step2-capabilities.csv,legacy-partial,"Retained default needs an exact implementation for cache policy, placement, coherent aliases and matched free"
 95 retail,466,ntoskrnl.exe,MmAllocateMappingAddress,exact,1,1,wdm120-state.csv / resolver inventories,exact,
@@ -456,7 +456,7 @@ profile,surface,module,name,classification,default bound,opted bound,source,rece
 95 retail,XP,ntoskrnl.exe,RtlGetFirstRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 95 retail,XP,ntoskrnl.exe,RtlGetNextRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 95 retail,XP,ntoskrnl.exe,RtlGetVersion,held,0,0,xp-step1-capabilities.csv,held,"No qualified binding for verified build, service-pack and version structure fields"
-95 retail,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+95 retail,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,xp-step3-gate-capabilities.csv,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 95 retail,466,ntoskrnl.exe,RtlInitAnsiString,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 95 retail,466,ntoskrnl.exe,RtlInitString,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 95 retail,466,ntoskrnl.exe,RtlInitUnicodeString,exact,1,1,wdm120-state.csv / resolver inventories,exact,
@@ -933,7 +933,7 @@ profile,surface,module,name,classification,default bound,opted bound,source,rece
 95 OSR2,466,ntoskrnl.exe,KefReleaseSpinLockFromDpcLevel,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 95 OSR2,466,ntoskrnl.exe,Mm64BitPhysicalAddress,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 95 OSR2,466,ntoskrnl.exe,MmAddVerifierThunks,exact,1,1,wdm120-state.csv / resolver inventories,exact,
-95 OSR2,466,ntoskrnl.exe,MmAdvanceMdl,exact,1,1,wdm120-state.csv / resolver inventories,exact,
+95 OSR2,466,ntoskrnl.exe,MmAdvanceMdl,exact,1,1,xp-step3-gate-capabilities.csv,exact,
 95 OSR2,XP,ntoskrnl.exe,MmAllocateContiguousMemory,exact,1,1,xp-step5-capabilities.csv,exact,
 95 OSR2,XP,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,default-retained,1,1,xp-step2-capabilities.csv,legacy-partial,"Retained default needs an exact implementation for cache policy, placement, coherent aliases and matched free"
 95 OSR2,466,ntoskrnl.exe,MmAllocateMappingAddress,exact,1,1,wdm120-state.csv / resolver inventories,exact,
@@ -1070,7 +1070,7 @@ profile,surface,module,name,classification,default bound,opted bound,source,rece
 95 OSR2,XP,ntoskrnl.exe,RtlGetFirstRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 95 OSR2,XP,ntoskrnl.exe,RtlGetNextRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 95 OSR2,XP,ntoskrnl.exe,RtlGetVersion,held,0,0,xp-step1-capabilities.csv,held,"No qualified binding for verified build, service-pack and version structure fields"
-95 OSR2,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+95 OSR2,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,xp-step3-gate-capabilities.csv,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 95 OSR2,466,ntoskrnl.exe,RtlInitAnsiString,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 95 OSR2,466,ntoskrnl.exe,RtlInitString,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 95 OSR2,466,ntoskrnl.exe,RtlInitUnicodeString,exact,1,1,wdm120-state.csv / resolver inventories,exact,
@@ -1547,7 +1547,7 @@ NT 3.1,466,ntoskrnl.exe,KefAcquireSpinLockAtDpcLevel,exact,1,1,wdm120-state.csv 
 NT 3.1,466,ntoskrnl.exe,KefReleaseSpinLockFromDpcLevel,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 NT 3.1,466,ntoskrnl.exe,Mm64BitPhysicalAddress,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 NT 3.1,466,ntoskrnl.exe,MmAddVerifierThunks,exact,1,1,wdm120-state.csv / resolver inventories,exact,
-NT 3.1,466,ntoskrnl.exe,MmAdvanceMdl,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+NT 3.1,466,ntoskrnl.exe,MmAdvanceMdl,default-retained,1,1,xp-step3-gate-capabilities.csv,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 NT 3.1,XP,ntoskrnl.exe,MmAllocateContiguousMemory,native-verified,1,1,xp-step5-capabilities.csv,system,
 NT 3.1,XP,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,default-retained,1,1,xp-step2-capabilities.csv,legacy-partial,"Retained default needs an exact implementation for cache policy, placement, coherent aliases and matched free"
 NT 3.1,466,ntoskrnl.exe,MmAllocateMappingAddress,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
@@ -1684,7 +1684,7 @@ NT 3.1,XP,ntoskrnl.exe,RtlGetCallersAddress,native-verified,1,1,xp-step11-capabi
 NT 3.1,XP,ntoskrnl.exe,RtlGetFirstRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 NT 3.1,XP,ntoskrnl.exe,RtlGetNextRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 NT 3.1,XP,ntoskrnl.exe,RtlGetVersion,held,0,0,xp-step1-capabilities.csv,held,"No qualified binding for verified build, service-pack and version structure fields"
-NT 3.1,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+NT 3.1,466,ntoskrnl.exe,RtlHashUnicodeString,exact,1,1,xp-step3-gate-capabilities.csv,exact,
 NT 3.1,466,ntoskrnl.exe,RtlInitAnsiString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 NT 3.1,466,ntoskrnl.exe,RtlInitString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 NT 3.1,466,ntoskrnl.exe,RtlInitUnicodeString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
@@ -2161,7 +2161,7 @@ NT 3.50,466,ntoskrnl.exe,KefAcquireSpinLockAtDpcLevel,native-verified,1,1,wdm120
 NT 3.50,466,ntoskrnl.exe,KefReleaseSpinLockFromDpcLevel,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 NT 3.50,466,ntoskrnl.exe,Mm64BitPhysicalAddress,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 NT 3.50,466,ntoskrnl.exe,MmAddVerifierThunks,exact,1,1,wdm120-state.csv / resolver inventories,exact,
-NT 3.50,466,ntoskrnl.exe,MmAdvanceMdl,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+NT 3.50,466,ntoskrnl.exe,MmAdvanceMdl,default-retained,1,1,xp-step3-gate-capabilities.csv,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 NT 3.50,XP,ntoskrnl.exe,MmAllocateContiguousMemory,native-verified,1,1,xp-step5-capabilities.csv,system,
 NT 3.50,XP,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,default-retained,1,1,xp-step2-capabilities.csv,legacy-partial,"Retained default needs an exact implementation for cache policy, placement, coherent aliases and matched free"
 NT 3.50,466,ntoskrnl.exe,MmAllocateMappingAddress,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
@@ -2298,7 +2298,7 @@ NT 3.50,XP,ntoskrnl.exe,RtlGetCallersAddress,native-verified,1,1,xp-step11-capab
 NT 3.50,XP,ntoskrnl.exe,RtlGetFirstRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 NT 3.50,XP,ntoskrnl.exe,RtlGetNextRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 NT 3.50,XP,ntoskrnl.exe,RtlGetVersion,held,0,0,xp-step1-capabilities.csv,held,"No qualified binding for verified build, service-pack and version structure fields"
-NT 3.50,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+NT 3.50,466,ntoskrnl.exe,RtlHashUnicodeString,exact,1,1,xp-step3-gate-capabilities.csv,exact,
 NT 3.50,466,ntoskrnl.exe,RtlInitAnsiString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 NT 3.50,466,ntoskrnl.exe,RtlInitString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 NT 3.50,466,ntoskrnl.exe,RtlInitUnicodeString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
@@ -2775,7 +2775,7 @@ NT 3.51,466,ntoskrnl.exe,KefAcquireSpinLockAtDpcLevel,native-verified,1,1,wdm120
 NT 3.51,466,ntoskrnl.exe,KefReleaseSpinLockFromDpcLevel,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 NT 3.51,466,ntoskrnl.exe,Mm64BitPhysicalAddress,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 NT 3.51,466,ntoskrnl.exe,MmAddVerifierThunks,exact,1,1,wdm120-state.csv / resolver inventories,exact,
-NT 3.51,466,ntoskrnl.exe,MmAdvanceMdl,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+NT 3.51,466,ntoskrnl.exe,MmAdvanceMdl,default-retained,1,1,xp-step3-gate-capabilities.csv,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 NT 3.51,XP,ntoskrnl.exe,MmAllocateContiguousMemory,native-verified,1,1,xp-step5-capabilities.csv,system,
 NT 3.51,XP,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,default-retained,1,1,xp-step2-capabilities.csv,legacy-partial,"Retained default needs an exact implementation for cache policy, placement, coherent aliases and matched free"
 NT 3.51,466,ntoskrnl.exe,MmAllocateMappingAddress,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
@@ -2912,7 +2912,7 @@ NT 3.51,XP,ntoskrnl.exe,RtlGetCallersAddress,native-verified,1,1,xp-step11-capab
 NT 3.51,XP,ntoskrnl.exe,RtlGetFirstRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 NT 3.51,XP,ntoskrnl.exe,RtlGetNextRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 NT 3.51,XP,ntoskrnl.exe,RtlGetVersion,held,0,0,xp-step1-capabilities.csv,held,"No qualified binding for verified build, service-pack and version structure fields"
-NT 3.51,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+NT 3.51,466,ntoskrnl.exe,RtlHashUnicodeString,exact,1,1,xp-step3-gate-capabilities.csv,exact,
 NT 3.51,466,ntoskrnl.exe,RtlInitAnsiString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 NT 3.51,466,ntoskrnl.exe,RtlInitString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 NT 3.51,466,ntoskrnl.exe,RtlInitUnicodeString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
@@ -3389,7 +3389,7 @@ NT 4.0,466,ntoskrnl.exe,KefAcquireSpinLockAtDpcLevel,native-verified,1,1,wdm120-
 NT 4.0,466,ntoskrnl.exe,KefReleaseSpinLockFromDpcLevel,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 NT 4.0,466,ntoskrnl.exe,Mm64BitPhysicalAddress,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 NT 4.0,466,ntoskrnl.exe,MmAddVerifierThunks,exact,1,1,wdm120-state.csv / resolver inventories,exact,
-NT 4.0,466,ntoskrnl.exe,MmAdvanceMdl,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+NT 4.0,466,ntoskrnl.exe,MmAdvanceMdl,default-retained,1,1,xp-step3-gate-capabilities.csv,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 NT 4.0,XP,ntoskrnl.exe,MmAllocateContiguousMemory,native-verified,1,1,xp-step5-capabilities.csv,system,
 NT 4.0,XP,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,default-retained,1,1,xp-step2-capabilities.csv,legacy-partial,"Retained default needs an exact implementation for cache policy, placement, coherent aliases and matched free"
 NT 4.0,466,ntoskrnl.exe,MmAllocateMappingAddress,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
@@ -3526,7 +3526,7 @@ NT 4.0,XP,ntoskrnl.exe,RtlGetCallersAddress,native-verified,1,1,xp-step11-capabi
 NT 4.0,XP,ntoskrnl.exe,RtlGetFirstRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 NT 4.0,XP,ntoskrnl.exe,RtlGetNextRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 NT 4.0,XP,ntoskrnl.exe,RtlGetVersion,option-only,0,1,xp-step1-capabilities.csv,opt-in-partial,"Option-only provider needs exact default semantics for verified build, service-pack and version structure fields"
-NT 4.0,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+NT 4.0,466,ntoskrnl.exe,RtlHashUnicodeString,exact,1,1,xp-step3-gate-capabilities.csv,exact,
 NT 4.0,466,ntoskrnl.exe,RtlInitAnsiString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 NT 4.0,466,ntoskrnl.exe,RtlInitString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 NT 4.0,466,ntoskrnl.exe,RtlInitUnicodeString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
@@ -4003,7 +4003,7 @@ NT 4.0,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver i
 98 FE,466,ntoskrnl.exe,KefReleaseSpinLockFromDpcLevel,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 FE,466,ntoskrnl.exe,Mm64BitPhysicalAddress,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 FE,466,ntoskrnl.exe,MmAddVerifierThunks,exact,1,1,wdm120-state.csv / resolver inventories,exact,
-98 FE,466,ntoskrnl.exe,MmAdvanceMdl,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
+98 FE,466,ntoskrnl.exe,MmAdvanceMdl,option-only,0,1,xp-step3-gate-capabilities.csv,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
 98 FE,XP,ntoskrnl.exe,MmAllocateContiguousMemory,native-verified,1,1,xp-step5-capabilities.csv,system,
 98 FE,XP,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,0,0,xp-step2-capabilities.csv,held,"No qualified binding for cache policy, placement, coherent aliases and matched free"
 98 FE,466,ntoskrnl.exe,MmAllocateMappingAddress,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
@@ -4140,7 +4140,7 @@ NT 4.0,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver i
 98 FE,XP,ntoskrnl.exe,RtlGetFirstRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 98 FE,XP,ntoskrnl.exe,RtlGetNextRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 98 FE,XP,ntoskrnl.exe,RtlGetVersion,held,0,0,xp-step1-capabilities.csv,held,"No qualified binding for verified build, service-pack and version structure fields"
-98 FE,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+98 FE,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,xp-step3-gate-capabilities.csv,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 98 FE,466,ntoskrnl.exe,RtlInitAnsiString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 FE,466,ntoskrnl.exe,RtlInitString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 FE,466,ntoskrnl.exe,RtlInitUnicodeString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
@@ -4617,7 +4617,7 @@ NT 4.0,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver i
 98 SE,466,ntoskrnl.exe,KefReleaseSpinLockFromDpcLevel,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 SE,466,ntoskrnl.exe,Mm64BitPhysicalAddress,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 SE,466,ntoskrnl.exe,MmAddVerifierThunks,exact,1,1,wdm120-state.csv / resolver inventories,exact,
-98 SE,466,ntoskrnl.exe,MmAdvanceMdl,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
+98 SE,466,ntoskrnl.exe,MmAdvanceMdl,option-only,0,1,xp-step3-gate-capabilities.csv,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
 98 SE,XP,ntoskrnl.exe,MmAllocateContiguousMemory,native-verified,1,1,xp-step5-capabilities.csv,system,
 98 SE,XP,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,0,0,xp-step2-capabilities.csv,held,"No qualified binding for cache policy, placement, coherent aliases and matched free"
 98 SE,466,ntoskrnl.exe,MmAllocateMappingAddress,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
@@ -4754,7 +4754,7 @@ NT 4.0,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver i
 98 SE,XP,ntoskrnl.exe,RtlGetFirstRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 98 SE,XP,ntoskrnl.exe,RtlGetNextRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 98 SE,XP,ntoskrnl.exe,RtlGetVersion,held,0,0,xp-step1-capabilities.csv,held,"No qualified binding for verified build, service-pack and version structure fields"
-98 SE,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+98 SE,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,xp-step3-gate-capabilities.csv,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 98 SE,466,ntoskrnl.exe,RtlInitAnsiString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 SE,466,ntoskrnl.exe,RtlInitString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 SE,466,ntoskrnl.exe,RtlInitUnicodeString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
@@ -5231,7 +5231,7 @@ Me,466,ntoskrnl.exe,KefAcquireSpinLockAtDpcLevel,native-verified,1,1,wdm120-stat
 Me,466,ntoskrnl.exe,KefReleaseSpinLockFromDpcLevel,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 Me,466,ntoskrnl.exe,Mm64BitPhysicalAddress,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 Me,466,ntoskrnl.exe,MmAddVerifierThunks,exact,1,1,wdm120-state.csv / resolver inventories,exact,
-Me,466,ntoskrnl.exe,MmAdvanceMdl,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
+Me,466,ntoskrnl.exe,MmAdvanceMdl,option-only,0,1,xp-step3-gate-capabilities.csv,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
 Me,XP,ntoskrnl.exe,MmAllocateContiguousMemory,native-verified,1,1,xp-step5-capabilities.csv,system,
 Me,XP,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,0,0,xp-step2-capabilities.csv,held,"No qualified binding for cache policy, placement, coherent aliases and matched free"
 Me,466,ntoskrnl.exe,MmAllocateMappingAddress,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
@@ -5368,7 +5368,7 @@ Me,XP,ntoskrnl.exe,RtlGetCallersAddress,held,0,0,xp-step11-capabilities.csv,held
 Me,XP,ntoskrnl.exe,RtlGetFirstRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 Me,XP,ntoskrnl.exe,RtlGetNextRange,held,0,0,xp-step12-capabilities.csv,held,"No qualified binding for shared/conflicting ranges, iteration and allocation rollback"
 Me,XP,ntoskrnl.exe,RtlGetVersion,held,0,0,xp-step1-capabilities.csv,held,"No qualified binding for verified build, service-pack and version structure fields"
-Me,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+Me,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,xp-step3-gate-capabilities.csv,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
 Me,466,ntoskrnl.exe,RtlInitAnsiString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 Me,466,ntoskrnl.exe,RtlInitString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 Me,466,ntoskrnl.exe,RtlInitUnicodeString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
@@ -5845,7 +5845,7 @@ Me,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver inven
 2000 RTM,466,ntoskrnl.exe,KefReleaseSpinLockFromDpcLevel,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 2000 RTM,466,ntoskrnl.exe,Mm64BitPhysicalAddress,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 2000 RTM,466,ntoskrnl.exe,MmAddVerifierThunks,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
-2000 RTM,466,ntoskrnl.exe,MmAdvanceMdl,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+2000 RTM,466,ntoskrnl.exe,MmAdvanceMdl,option-only,0,1,xp-step3-gate-capabilities.csv,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
 2000 RTM,XP,ntoskrnl.exe,MmAllocateContiguousMemory,native-verified,1,1,xp-step5-capabilities.csv,system,
 2000 RTM,XP,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,native-verified,1,1,xp-step2-capabilities.csv,system,
 2000 RTM,466,ntoskrnl.exe,MmAllocateMappingAddress,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
@@ -5982,7 +5982,7 @@ Me,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver inven
 2000 RTM,XP,ntoskrnl.exe,RtlGetFirstRange,native-verified,1,1,xp-step12-capabilities.csv,system,
 2000 RTM,XP,ntoskrnl.exe,RtlGetNextRange,native-verified,1,1,xp-step12-capabilities.csv,system,
 2000 RTM,XP,ntoskrnl.exe,RtlGetVersion,option-only,0,1,xp-step1-capabilities.csv,opt-in-partial,"Option-only provider needs exact default semantics for verified build, service-pack and version structure fields"
-2000 RTM,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+2000 RTM,466,ntoskrnl.exe,RtlHashUnicodeString,exact,1,1,xp-step3-gate-capabilities.csv,exact,
 2000 RTM,466,ntoskrnl.exe,RtlInitAnsiString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 2000 RTM,466,ntoskrnl.exe,RtlInitString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 2000 RTM,466,ntoskrnl.exe,RtlInitUnicodeString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
@@ -6459,7 +6459,7 @@ Me,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver inven
 2000 SP1,466,ntoskrnl.exe,KefReleaseSpinLockFromDpcLevel,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 2000 SP1,466,ntoskrnl.exe,Mm64BitPhysicalAddress,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 2000 SP1,466,ntoskrnl.exe,MmAddVerifierThunks,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
-2000 SP1,466,ntoskrnl.exe,MmAdvanceMdl,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+2000 SP1,466,ntoskrnl.exe,MmAdvanceMdl,option-only,0,1,xp-step3-gate-capabilities.csv,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
 2000 SP1,XP,ntoskrnl.exe,MmAllocateContiguousMemory,native-verified,1,1,xp-step5-capabilities.csv,system,
 2000 SP1,XP,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,native-verified,1,1,xp-step2-capabilities.csv,system,
 2000 SP1,466,ntoskrnl.exe,MmAllocateMappingAddress,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
@@ -6596,7 +6596,7 @@ Me,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver inven
 2000 SP1,XP,ntoskrnl.exe,RtlGetFirstRange,native-verified,1,1,xp-step12-capabilities.csv,system,
 2000 SP1,XP,ntoskrnl.exe,RtlGetNextRange,native-verified,1,1,xp-step12-capabilities.csv,system,
 2000 SP1,XP,ntoskrnl.exe,RtlGetVersion,option-only,0,1,xp-step1-capabilities.csv,opt-in-partial,"Option-only provider needs exact default semantics for verified build, service-pack and version structure fields"
-2000 SP1,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+2000 SP1,466,ntoskrnl.exe,RtlHashUnicodeString,exact,1,1,xp-step3-gate-capabilities.csv,exact,
 2000 SP1,466,ntoskrnl.exe,RtlInitAnsiString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 2000 SP1,466,ntoskrnl.exe,RtlInitString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 2000 SP1,466,ntoskrnl.exe,RtlInitUnicodeString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
@@ -7073,7 +7073,7 @@ Me,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver inven
 2000 SP3,466,ntoskrnl.exe,KefReleaseSpinLockFromDpcLevel,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 2000 SP3,466,ntoskrnl.exe,Mm64BitPhysicalAddress,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 2000 SP3,466,ntoskrnl.exe,MmAddVerifierThunks,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
-2000 SP3,466,ntoskrnl.exe,MmAdvanceMdl,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+2000 SP3,466,ntoskrnl.exe,MmAdvanceMdl,option-only,0,1,xp-step3-gate-capabilities.csv,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
 2000 SP3,XP,ntoskrnl.exe,MmAllocateContiguousMemory,native-verified,1,1,xp-step5-capabilities.csv,system,
 2000 SP3,XP,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,native-verified,1,1,xp-step2-capabilities.csv,system,
 2000 SP3,466,ntoskrnl.exe,MmAllocateMappingAddress,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
@@ -7210,7 +7210,7 @@ Me,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver inven
 2000 SP3,XP,ntoskrnl.exe,RtlGetFirstRange,native-verified,1,1,xp-step12-capabilities.csv,system,
 2000 SP3,XP,ntoskrnl.exe,RtlGetNextRange,native-verified,1,1,xp-step12-capabilities.csv,system,
 2000 SP3,XP,ntoskrnl.exe,RtlGetVersion,option-only,0,1,xp-step1-capabilities.csv,opt-in-partial,"Option-only provider needs exact default semantics for verified build, service-pack and version structure fields"
-2000 SP3,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+2000 SP3,466,ntoskrnl.exe,RtlHashUnicodeString,exact,1,1,xp-step3-gate-capabilities.csv,exact,
 2000 SP3,466,ntoskrnl.exe,RtlInitAnsiString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 2000 SP3,466,ntoskrnl.exe,RtlInitString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 2000 SP3,466,ntoskrnl.exe,RtlInitUnicodeString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
@@ -7687,7 +7687,7 @@ Me,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver inven
 2000 SP4,466,ntoskrnl.exe,KefReleaseSpinLockFromDpcLevel,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 2000 SP4,466,ntoskrnl.exe,Mm64BitPhysicalAddress,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 2000 SP4,466,ntoskrnl.exe,MmAddVerifierThunks,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
-2000 SP4,466,ntoskrnl.exe,MmAdvanceMdl,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+2000 SP4,466,ntoskrnl.exe,MmAdvanceMdl,option-only,0,1,xp-step3-gate-capabilities.csv,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
 2000 SP4,XP,ntoskrnl.exe,MmAllocateContiguousMemory,native-verified,1,1,xp-step5-capabilities.csv,system,
 2000 SP4,XP,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,native-verified,1,1,xp-step2-capabilities.csv,system,
 2000 SP4,466,ntoskrnl.exe,MmAllocateMappingAddress,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
@@ -7824,7 +7824,7 @@ Me,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver inven
 2000 SP4,XP,ntoskrnl.exe,RtlGetFirstRange,native-verified,1,1,xp-step12-capabilities.csv,system,
 2000 SP4,XP,ntoskrnl.exe,RtlGetNextRange,native-verified,1,1,xp-step12-capabilities.csv,system,
 2000 SP4,XP,ntoskrnl.exe,RtlGetVersion,option-only,0,1,xp-step1-capabilities.csv,opt-in-partial,"Option-only provider needs exact default semantics for verified build, service-pack and version structure fields"
-2000 SP4,466,ntoskrnl.exe,RtlHashUnicodeString,default-retained,1,1,wdm120-state.csv / resolver inventories,legacy-partial,Retained default needs an exact implementation for the WDM contract in wdm120-state.csv and its cited record
+2000 SP4,466,ntoskrnl.exe,RtlHashUnicodeString,exact,1,1,xp-step3-gate-capabilities.csv,exact,
 2000 SP4,466,ntoskrnl.exe,RtlInitAnsiString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 2000 SP4,466,ntoskrnl.exe,RtlInitString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 2000 SP4,466,ntoskrnl.exe,RtlInitUnicodeString,native-verified,1,1,wdm120-state.csv / resolver inventories,system,

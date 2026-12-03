@@ -58,6 +58,9 @@ PVOID const WkW120HighestUserAddress = (PVOID)0x7fffffffUL;
  * 4.3); Override a name of the 2000 stub's override set (record 0041,
  * section 4.4); and whether the 2000 opted-in set is complete (section 4.6). */
 typedef struct { const char *Name; ULONG Form; ULONG In2000; ULONG Approx; ULONG Override; } WK_W120_TABENT;
+#define WK_W120_2000_DEFAULT_FORM 1
+#define WK_W120_2000_OPTION_FORM 2
+typedef WCHAR (NTAPI *WK_W120_UPCASE)(WCHAR);
 #define WK_W120_FORM_APPROX_ONLY 2
 #define WK_W120_APPROX_98 1
 #define WK_W120_APPROX_2000 2
@@ -945,6 +948,22 @@ static LONGLONG FASTCALL W120_ExfInterlockedCompareExchange64(volatile LONGLONG 
     return WkCcCompareExchange64(destination, *exchange, *comparand);
 }
 
+static WK_W120_UPCASE WkW120UpcaseUnicodeChar;
+
+static NTSTATUS NTAPI W120_RtlHashUnicodeString(PCUNICODE_STRING text, BOOLEAN insensitive,
+                                               ULONG algorithm, PULONG hash)
+{
+    ULONG h = 0, i;
+    if (!text || !hash || algorithm > 1) return STATUS_INVALID_PARAMETER;
+    for (i = 0; i < text->Length / sizeof(WCHAR); ++i) {
+        WCHAR c = text->Buffer[i];
+        if (insensitive) c = WkW120UpcaseUnicodeChar(c);
+        h = h * 65599u + c;
+    }
+    *hash = h;
+    return STATUS_SUCCESS;
+}
+
 /* A name the supplement answers on 2000: by default its In2000 names, and
  * with the option in force for this load its option names (record 0042,
  * section 4.3). */
@@ -959,7 +978,9 @@ static PVOID WkW120LookupOwn2000(PCUNICODE_STRING name)
     if (opted && WkW120PsGetVersion && WkW120NameIs(name, "RtlVerifyVersionInfo"))
         return (PVOID)W120_RtlVerifyVersionInfo;
     for (i = 0; i < WkW120Count; ++i)
-        if ((WkW120Table[i].In2000 || (opted && (WkW120Table[i].Approx & WK_W120_APPROX_2000))) &&
+        if ((WkW120Table[i].In2000 == WK_W120_2000_DEFAULT_FORM ||
+             (opted && (WkW120Table[i].In2000 == WK_W120_2000_OPTION_FORM ||
+                        (WkW120Table[i].Approx & WK_W120_APPROX_2000)))) &&
             WkW120NameIs(name, WkW120Table[i].Name))
             return W120Target[i];
     return NULL;
@@ -1014,7 +1035,7 @@ static PVOID NTAPI W120_MmGetSystemRoutineAddress(PUNICODE_STRING name)
          * supplement's names. */
         for (i = 0; i < WkW120Count; ++i)
             if (WkW120Table[i].Override && WkW120NameIs(name, WkW120Table[i].Name))
-                return W120Target[i];
+                return WkW120Table[i].In2000 == WK_W120_2000_OPTION_FORM && !WkW120OptedIn() ? NULL : W120Target[i];
         if (WkW120NameIs(name, "MmGetSystemRoutineAddress"))
             return (PVOID)W120_MmGetSystemRoutineAddress;
         if (WkW120NameIs(name, "ExfInterlockedCompareExchange64"))
@@ -1801,6 +1822,8 @@ static PVOID WkW120Choose(const WK_W120_TABENT *e, BOOLEAN family98)
         return NULL;
     if (family98)
         return (e->Approx & WK_W120_APPROX_98) ? approx : form;
+    if (WkW120StrEq(e->Name, "RtlHashUnicodeString"))
+        return (PVOID)W120_RtlHashUnicodeString;
     if (e->In2000)
         return form;
     if (e->Approx & WK_W120_APPROX_2000)
@@ -1983,6 +2006,20 @@ NTSTATUS NTAPI WkW120Initialize(void)
         /* RUNNING: wait on one processor by yielding. */
         delay.QuadPart = -10000;                    /* 1 ms */
         KeDelayExecutionThread(KernelMode, FALSE, &delay);
+    }
+
+    WkW120UpcaseUnicodeChar = NULL;
+    if (systemLookup) {
+        static const WCHAR upcase[] = { 'R','t','l','U','p','c','a','s','e','U','n','i','c','o','d','e','C','h','a','r',0 };
+        UNICODE_STRING name;
+        PVOID (NTAPI *system)(PUNICODE_STRING) = (PVOID (NTAPI *)(PUNICODE_STRING))systemLookup;
+        RtlInitUnicodeString(&name, upcase);
+        WkW120UpcaseUnicodeChar = (WK_W120_UPCASE)system(&name);
+        if (!WkW120UpcaseUnicodeChar) {
+            WkW120InitStatus = STATUS_UNSUCCESSFUL;
+            (void)WK_XCHG(&WkW120State, WK_W120_DONE);
+            return WkW120InitStatus;
+        }
     }
 
     status = STATUS_UNSUCCESSFUL;

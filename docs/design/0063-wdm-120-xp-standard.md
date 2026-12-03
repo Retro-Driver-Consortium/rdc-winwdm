@@ -802,7 +802,8 @@ The existing option remains required for an approximate 1.20 answer.
    row. Exact and native forms bind in both modes. Alter a partial
    row into the default set, drop one from the opted-in set, bind a
    held row, replace a native provider with a partial form, and
-   change the 466-name meaning prematurely (591(a)).
+   change the 466-name meaning prematurely (591(a)). The applied
+   Windows 2000 gate and its loss counts are recorded in section 8.2.
 
 4. **Bus data, address translation and resource ownership** (11 pairs, 130
    image imports). Finish section 3.1, excluding the two names counted in
@@ -1328,11 +1329,14 @@ regression by profile and module/name. Keep the earlier table as
 the projection under its stated assumptions.
 
 The [step 3 gate replay](../testing/wdm-120-xp-step3-gate.md) applies
-this comparison to the landed checkpoints through step 13. All 13
-profiles still have projected default losses against both sets.
-The replay records the remaining names and affected images by profile.
-The applied result moves zero bindings and has zero modeled default
-losses. Guest readings remain separate.
+this comparison to 662 images and both default reference sets. The
+adopted Windows 2000 RTM, SP1, SP3 and SP4 profiles each project zero
+losses. Their default RtlHashUnicodeString uses the running system's
+RtlUpcaseUnicodeChar, as the NT host fallback now does. Move the scoped
+MmAdvanceMdl override behind WdmApproximate for both static imports
+and runtime lookup on those four adopted profiles. The other nine
+profiles have projected losses and defer the gate. The replay records
+the affected pairs, protected images and guest readings owed.
 
 ### 8.3 XP SP3 images
 

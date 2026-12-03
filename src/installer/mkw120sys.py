@@ -232,8 +232,10 @@ def approx_bits(r):
 
 
 def in2000(name, r):
-    """Unconditional forms for the 2000 supplement table."""
-    return int(r["State 2000"] in SUPPLIED and name != "ExfInterlockedCompareExchange64")
+    """Forms for the 2000 supplement table: 1 default, 2 opt-in."""
+    if name == "ExfInterlockedCompareExchange64":
+        return 0
+    return {"exact": 1, "partial": 2}.get(r["State 2000"], 0)
 
 
 def binding_sets(rows, names):
@@ -255,8 +257,13 @@ def binding_sets(rows, names):
             if s == "-":
                 continue                    # present on the system: its own
             held = system != "2000" and name in HELD98
-            if s in SUPPLIED and not held and not (system == "2000" and not in2000(name, r)):
-                default[name] = r["Tree"]
+            if s in SUPPLIED and not held and not (system == "2000" and in2000(name, r) != 1):
+                provider = r["Tree"]
+                if system == "2000" and name == "RtlHashUnicodeString":
+                    provider = "kernel/wkw120.c"
+                default[name] = provider
+                opted[name] = provider
+            elif system == "2000" and s == "partial":
                 opted[name] = r["Tree"]
             elif s == "none" and approximated(r) and not held:
                 opted[name] = APPROX_FILE
@@ -354,10 +361,10 @@ def gen(rows, common, out):
              " * src/installer/mkw120sys.py (design record 0041, section 10). Form 1",
              " * is a form of wkw120.c, Form 0 a name looked up in the portable",
              " * export tables by WkW120Initialize, Form 2 a name with no form but",
-             " * its approximation; In2000 marks a name supplied on 2000; Approx bit 1",
-             " * the approximation serving the 98 family, bit 2 an option name on",
-             " * 2000 (design record 0042, section 4.3); Override a name of the 2000",
-             " * stub's override set (design record 0041, section 4.4).", " */",
+             " * its approximation; In2000 is 1 for a default form, 2 for an opt-in",
+             " * form; Approx bit 1 marks an approximation serving the 98 family,",
+             " * bit 2 one serving 2000 (design record 0042, section 4.3); Override",
+             " * marks the scoped 2000 overrides (design record 0041, section 4.4).", " */",
              "#include <ntddk.h>", "",
              "typedef struct { const char *Name; ULONG Form; ULONG In2000; ULONG Approx; ULONG Override; } WK_W120_TABENT;", "",
              "PVOID W120Target[%d];" % len(names), "",
@@ -368,8 +375,8 @@ def gen(rows, common, out):
         elif r is None:
             lines.append("    { \"%s\", %d, 1, 0, 1 }," % (name, kind))
         else:
-            lines.append("    { \"%s\", %d, %d, %d, %d }," % (name, kind, in2000(name, r), approx_bits(r),
-                                                       1 if name in SECTION44 else 0))
+            lines.append('    { "%s", %d, %d, %d, %d },' % (name, kind, in2000(name, r), approx_bits(r),
+                                                           int(name in SECTION44)))
     lines.append("};")
     lines.append("const ULONG WkW120Count = %d;" % len(names))
     lines.append("/* The 2000 opted-in set complete (design record 0042, section 4.6). */")

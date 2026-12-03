@@ -8,7 +8,9 @@ empty projected loss list against the original baseline and the
 preceding default set before its partial bindings can move behind
 `WdmApproximate`. The [preflight](wdm-120-xp-step3.md) was rerun against
 the original SHA-256-matched import inventory. This replay uses the
-landed providers through step 12 as checked by the step 13 inventory.
+landed providers through step 12, as checked by the step 13 inventory,
+plus the native-fold hash recorded in the [gate capabilities
+receipt](wdm-120-surface/xp-step3-gate-capabilities.csv).
 
 ## Profile decisions
 
@@ -18,25 +20,26 @@ projection also withdraws hosted providers with qualification pending,
 excluding the two protected 95 PCI imports. Both preserve the live
 native HalDispatchTable cell on NT 3.51, 4.0 and adopted 2000. Its
 legacy table layout still needs XP qualification. Both projections count
-an image once per profile. All 13 profiles have losses even in the
-partial-only projection. Each retains its preceding bindings. The
-applied change moves zero rows and adds zero XP pairs.
+an image once per profile. All four adopted Windows 2000 profiles
+have empty loss lists for both projections. Each moves MmAdvanceMdl
+behind WdmApproximate. The other nine profiles defer the gate. The
+applied change adds zero XP pairs.
 
 | Profile | Gated | XP / 466 partial rows | Partial-only losses | Including pending losses |
 |---|---|---:|---:|---:|
 | 95 retail | No | 26 / 10 | 49 / 50 | 55 / 56 |
 | 95 OSR2 | No | 26 / 10 | 49 / 50 | 55 / 56 |
-| NT 3.1 | No | 14 / 14 | 95 / 95 | 108 / 108 |
-| NT 3.50 | No | 14 / 13 | 95 / 96 | 109 / 110 |
-| NT 3.51 | No | 15 / 13 | 106 / 107 | 119 / 120 |
-| NT 4.0 | No | 11 / 10 | 108 / 109 | 122 / 123 |
+| NT 3.1 | No | 14 / 13 | 95 / 95 | 108 / 108 |
+| NT 3.50 | No | 14 / 12 | 95 / 96 | 109 / 110 |
+| NT 3.51 | No | 15 / 12 | 106 / 107 | 119 / 120 |
+| NT 4.0 | No | 11 / 9 | 107 / 108 | 121 / 122 |
 | 98 FE | No | 1 / 7 | 38 / 43 | 38 / 43 |
 | 98 SE | No | 1 / 7 | 40 / 45 | 40 / 45 |
 | Me | No | 1 / 7 | 41 / 45 | 41 / 45 |
-| 2000 RTM | No | 0 / 2 | 1 / 1 | 1 / 1 |
-| 2000 SP1 | No | 0 / 2 | 1 / 1 | 1 / 1 |
-| 2000 SP3 | No | 0 / 2 | 1 / 1 | 1 / 1 |
-| 2000 SP4 | No | 0 / 2 | 1 / 1 | 1 / 1 |
+| 2000 RTM | Yes | 0 / 1 | 0 / 0 | 0 / 0 |
+| 2000 SP1 | Yes | 0 / 1 | 0 / 0 | 0 / 0 |
+| 2000 SP3 | Yes | 0 / 1 | 0 / 0 | 0 / 0 |
+| 2000 SP4 | Yes | 0 / 1 | 0 / 0 | 0 / 0 |
 
 The [image comparison](wdm-120-surface/xp-step3-gate-images.csv) gives
 the removed imports, projected losses and pre-existing unresolved
@@ -54,7 +57,20 @@ follow. The CSVs give the full lists.
 | NT 3.1 and 3.50 | DRIVER/3cwmcru.sys and SP3/ks.sys | RtlDeleteRegistryValue and RtlWriteRegistryValue for the former, KeSetImportanceDpc for the latter | Registry root, access and status semantics. DPC priority and queue placement. XP KS also has unresolved imports outside the two surfaces on these systems. |
 | NT 3.51 and 4.0 | DRIVER/3cwmcru.sys and DRIVER/ac97intc.sys | RtlDeleteRegistryValue and RtlWriteRegistryValue for the former, the SpecifyCache pair for the latter | XP registry semantics and exact allocation and paired free. Keep native DPC importance on both and the native breakpoint on 4.0. |
 | 98 FE, 98 SE and Me | SP3/stream.sys on all three and SP3/portcls.sys on SE and Me | MmMapLockedPagesSpecifyCache | Mapping address, cache and failure policy with paired unmap. Existing unresolved names for XP USBSTOR and KS are listed separately. |
-| 2000 RTM, SP1, SP3 and SP4 | loose/sr.sys, if adopted | RtlHashUnicodeString | Full XP Unicode case folding and hash behavior. The scoped MmAdvanceMdl override also needs page ownership and matched release. |
+On adopted 2000, loose/sr.sys keeps its RtlHashUnicodeString binding.
+Both hash algorithms (0 and 1) use X65599 over WCHARs. For the
+case-insensitive form, WKW120.SYS resolves the running kernel's
+RtlUpcaseUnicodeChar during initialization. WDMHOST.SYS imports that
+routine from the native NT kernel. The Windows 2000 DDK ntddk.h
+declares it as WCHAR NTAPI (WCHAR). The gate receipt checks the four
+2000 export catalogues and, during the full replay, the four NT kernel
+images. The VMM and the 98/Me supplement keep the partial Latin-1 fold.
+
+**Open edge - XP SP3 Unicode table parity (maintainers).** XP SP3's
+table can differ for characters Unicode added after Windows 2000.
+The adopted provider follows the running Windows 2000 system's table.
+Decide whether XP SP3's mappings for those characters are also
+required.
 
 ## Applied zero-loss check
 
@@ -72,9 +88,9 @@ the native catalogues, the generated supplement binding sets and the adopted
 2000 overrides. Step 3's earlier projected column is historical.
 
 Every modeled original default pair also binds in the preceding
-set. Every profile kept that set for the applied comparison, so
-every image that bound on either reference set still binds within
-the two surfaces. The two 95 editions retain both PCI imports and
+set. The adopted profiles omit MmAdvanceMdl by default in the
+applied comparison. Every image that bound on either reference set
+still binds within the two surfaces. The two 95 editions retain both PCI imports and
 record 0064's exact report names. The 95 xHCI and EHCI images,
 USBSTOR on NT and adopted 2000, USB8023 on all 13 profiles, and the
 applicable WINWDM class variants on the default replay profiles have no missing
@@ -101,18 +117,18 @@ pairs arranged as in the step 12 test record.
 python3 -I -B src/qa/wdxp_step3_gate_manifest.py --imports IMPORTS.csv --controllers CONTROLLER_DIR --nt-exports NT_EXPORT_DIR
 ```
 
-The projection checks single imports with the option off and on.
-It expects a named refusal off and the partial form on for each
-candidate, and preserves the held, exact, native and existing
-option-only controls in the same model. The alteration tests also
-exercise the current VMM option lookup and the current NT level
-publisher. No changed runtime row needs a single-import guest
-probe for this checkpoint.
+The host tests bind one import at a time through the adopted stub's
+resolver chain and check runtime lookup in both modes. They check
+the named MDL refusal, the opt-in provider, held refusals and default
+exact and native controls. The hash test checks both algorithms,
+invalid arguments, and a native stub that folds Cyrillic and Latin-1
+characters. Altered copies exercise default leakage, lost opt-in,
+a bypassed native fold, held bindings, native replacement and the
+interim VMM option and NT level behavior.
 
-No MSVC build is required for these host-only changes. For fresh
-guest replay binaries use `vmm host nt class tests w32`. When a
-profile qualifies for a runtime gate, also build the applicable
-`w120 wkw120vxd w120stub` groups for supplement and adoption tests.
+The affected MSVC groups are `host nt w120 wkw120vxd w120stub tests`.
+The tests group also needs the class build outputs when those are
+absent. The linked drivers and guest behavior are owed.
 
 - 95 RTM and OSR2, with the option off. Run the section 8.4 xHCI and
   EHCI images on separate controllers or in separate runs. Require
@@ -128,8 +144,17 @@ profile qualifies for a runtime gate, also build the applicable
 - Read USB8023 through the existing native-protocol RNDIS rig on its
   applicable profiles. Require an active miniport and link plus
   100 matching replies to 100 numbered pings.
-- For each future gated profile, run one linked single-import probe
-  in both settings. Off requires the missing module/name and no
-  probe entry. On requires the import to bind and the probe's
-  `failures=0` marker. Read held refusals in both modes and compare
-  the bound addresses for exact and native controls.
+- On Windows 2000 RTM, SP1, SP3 and SP4, adopt WWXPGTM.SYS
+  in fresh boots with the option off and on. Off requires
+  `WKW120: load refused module=ntoskrnl.exe name=MmAdvanceMdl`
+  and no probe entry. On requires `WWXPGTM: failures=0` and success.
+  Check that the supplement's runtime lookup returns NULL off and
+  the scoped provider on. Require `WWXPGTH: failures=0` in both
+  modes for the exact hash and `WWXPUP: failures=0` for native
+  uppercase controls. For the held control, adopt WWXPRSN.SYS in
+  both modes and require a named bug-check reason callback refusal
+  and no probe entry.
+- With the option off, replay USBSTOR on adopted 2000 and require
+  successful driver entry and START_DEVICE. Replay the applicable
+  KS, PortCls and Stream paths through filter creation and start,
+  and require success. Read USB8023 with the RNDIS markers above.

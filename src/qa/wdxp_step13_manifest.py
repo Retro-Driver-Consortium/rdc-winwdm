@@ -24,7 +24,7 @@ import wdxp_step11_manifest as step11
 import wdxp_step12_manifest as step12
 from wdxp_step1_manifest import DATA, LIB_MODULE, PROFILES, ROOT
 from wdxp_step2_manifest import rows, verify
-from wdxp_step3_manifest import floor_providers, output, providers
+from wdxp_step3_manifest import ADVANCE, GATED, GATE_RECEIPT, floor_providers, gate_capabilities, output, providers
 from wdxp_step4_manifest import default, option
 from wdxp_step8_manifest import audited_imports, full_imports
 from wdxp_step10_manifest import CELLS
@@ -184,7 +184,9 @@ def readiness(default_rows, opted_rows, *, detected, published):
 def comparison(imports, demanded, original, landed, resolved):
     for i, profile in enumerate(PROFILES):
         for pair, states in resolved.items():
-            if default(original[pair][i]) or default(landed[pair][i]):
+            if pair == ADVANCE and profile in GATED:
+                assert states[i] == "opt-in-partial"
+            elif default(original[pair][i]) or default(landed[pair][i]):
                 assert default(states[i]), (profile, pair, "lost default binding")
         for image, pairs in sorted(imports.items()):
             old = all(default(original[pair][i]) for pair in pairs)
@@ -229,7 +231,12 @@ def inventory(surface=SURFACE, *, write=False, imports=None, controllers=None, n
     _, _, rows_of_demand = results(surface)
     demanded = {(LIB_MODULE[row["library"]], row["name"]) for row in rows_of_demand}
     landed, resolved, origin = matrix(demanded, nt_exports=nt_exports)
-    bindings = list(binding_report(demanded, landed, origin))
+    gate = gate_capabilities(landed)
+    for row in rows(GATE_RECEIPT):
+        pair = row["module"], row["name"]
+        assert gate[pair] == tuple(row[p] for p in PROFILES), (GATE_RECEIPT, pair)
+    bindings = list(binding_report(demanded, landed | gate, origin | dict.fromkeys(gate, GATE_RECEIPT)))
+    resolved.update(gate)
     verify(DATA / "xp-step13-bindings.csv", output(
         ("profile", "surface", "module", "name", "classification", "default bound", "opted bound",
          "source", "receipt state", "readiness blocker"), bindings), write)

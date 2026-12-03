@@ -824,7 +824,7 @@ static NTSTATUS NTAPI rtlHashUnicodeString(PCUNICODE_STRING s, BOOLEAN insensiti
     if (!s || !hash || algorithm > 1) return STATUS_INVALID_PARAMETER;   /* 0 default, 1 X65599 */
     for (i = 0; i < s->Length / 2u; ++i) {
         WCHAR c = s->Buffer[i];
-        if (insensitive && c >= 'a' && c <= 'z') c -= 32;
+        if (insensitive) c = RtlUpcaseUnicodeChar(c);
         h = h * 65599 + c;
     }
     *hash = h;
@@ -1104,8 +1104,11 @@ ULONG WhKernel2SelfTest(void)
     back.Buffer = digits; back.MaximumLength = sizeof(digits);
     CHECK(NT_SUCCESS(rtlInt64ToUnicodeString(WK_U64C(0x123456789), 16, &back)) && back.Length == 18 && digits[0] == '1' && digits[8] == '9',
           "RtlInt64ToUnicodeString");
-    RtlInitUnicodeString(&text, L"Ab");
-    CHECK(NT_SUCCESS(rtlHashUnicodeString(&text, TRUE, 1, &hash)) && hash == 'A' * 65599u + 'B', "RtlHashUnicodeString");
+    digits[0] = 0x0430; digits[1] = 0x00e9; digits[2] = 0;
+    RtlInitUnicodeString(&text, digits);
+    CHECK(NT_SUCCESS(rtlHashUnicodeString(&text, TRUE, 1, &hash)) &&
+          hash == (ULONG)RtlUpcaseUnicodeChar(digits[0]) * 65599u + RtlUpcaseUnicodeChar(digits[1]),
+          "RtlHashUnicodeString");
     ioGetStackLimits(&low, &high);
     CHECK(low < (ULONG_PTR)&low && (ULONG_PTR)&low < high && ioWithinStackLimits((ULONG_PTR)&hash, 4), "stack limits");
     WhLog("selftest: stack %p - %p\n", (PVOID)low, (PVOID)high);

@@ -66,6 +66,14 @@ static int optPresent = 1;
 static int optKeyPresent = 1;
 
 #ifndef WKW120_9X
+/* Use the real import-directory reader with the real resolver chain. Keep
+ * the public binder names free for the lifecycle tests' fake binder. */
+#define WkPbBind gateBind
+#define WkPbImageSize gateImageSize
+#include "../kernel/pebind.c"
+#undef WkPbImageSize
+#undef WkPbBind
+
 /* Match the data export of the Windows 2000 kernel. */
 ULONG InitSafeBootMode;
 unsigned long HalDispatchTable[] = { 2 };
@@ -130,14 +138,56 @@ const WKPB_ENTRY Wk120Overrides[] = {
 const unsigned long Wk120OverrideCount = 3;
 const WKPB_ENTRY Wk120Supplement[] = {
     { "ExVerifySuite", (PVOID)0x9001 },
+    { "RtlHashUnicodeString", (PVOID)0x9002 },
     { 0, 0 }
 };
-const unsigned long Wk120SupplementCount = 1;
+const unsigned long Wk120SupplementCount = 2;
 const WKPB_ENTRY Wk120Option[] = {
     { "CmRegisterCallback", (PVOID)0x9101 },
+    { "MmAdvanceMdl", (PVOID)0x9110 },
     { 0, 0 }
 };
-const unsigned long Wk120OptionCount = 1;
+const unsigned long Wk120OptionCount = 2;
+
+static void step3SingleImport(const char *name, unsigned opted, unsigned long address)
+{
+    WKPB_RESOLVER r[5];
+    WKPB_RESULT result = {0};
+    unsigned char image[512] = {0};
+    HEADERS headers = {0};
+    unsigned count = Wk120Resolvers(r, opted);
+    headers.ImageSize = sizeof(image);
+    headers.Dirs = 2;
+    wr32(image + 96 + 8, 0x100);
+    wr32(image + 96 + 12, 40);
+    wr32(image + 0x100, 0x140);
+    wr32(image + 0x10c, 0x160);
+    wr32(image + 0x110, 0x150);
+    wr32(image + 0x140, 0x180);
+    strcpy((char *)image + 0x160, "ntoskrnl.exe");
+    strcpy((char *)image + 0x182, name);
+    if (address) {
+        CHECK(bindImports(image, &headers, r, count, &result) == WKPB_OK);
+        CHECK(rd32(image + 0x150) == address);
+    } else {
+        CHECK(bindImports(image, &headers, r, count, &result) == WKPB_UNRESOLVED);
+        CHECK(!strcmp(result.Module, "ntoskrnl.exe") && !strcmp(result.Name, name));
+        CHECK(rd32(image + 0x150) == 0);
+    }
+}
+
+static void step3StaticGate(void)
+{
+    unsigned opted;
+    for (opted = 0; opted <= 1; ++opted) {
+        step3SingleImport("MmAdvanceMdl", opted, opted ? 0x9110 : 0);
+        step3SingleImport("RtlHashUnicodeString", opted, 0x9002);
+        step3SingleImport("DbgPrint", opted, 0x1300);
+        step3SingleImport("KeRegisterBugCheckReasonCallback", opted, 0);
+        step3SingleImport("KeDeregisterBugCheckReasonCallback", opted, 0);
+        step3SingleImport("CmRegisterCallback", opted, opted ? 0x9101 : 0);
+    }
+}
 
 #ifdef WKW120_AVS
 const WKPB_ENTRY Wk120SystemKs[] = {
@@ -419,7 +469,7 @@ static VOID targetUnloadFn(PDRIVER_OBJECT d)
     ++targetUnloadCalls;
 }
 
-static void copyCut(char *to, size_t room, const char *from)
+static void fixtureCopyCut(char *to, size_t room, const char *from)
 {
     size_t i = 0;
     if (from)
@@ -463,8 +513,8 @@ int WkPbBind(const unsigned char *file, unsigned long fileSize, unsigned char *i
     result->Module[0] = result->Name[0] = 0;
     result->Ordinal = 0;
     if (bindResult == WKPB_UNRESOLVED) {
-        copyCut(result->Module, sizeof(result->Module), bindModule);
-        copyCut(result->Name, sizeof(result->Name), bindName);
+        fixtureCopyCut(result->Module, sizeof(result->Module), bindModule);
+        fixtureCopyCut(result->Name, sizeof(result->Name), bindName);
         result->Ordinal = bindOrdinal;
     }
 #ifdef WKW120_AVS
@@ -480,8 +530,8 @@ int WkPbBind(const unsigned char *file, unsigned long fileSize, unsigned char *i
                 if (!strcmp(ks->Table[j].Name, name)) boundKs[i] = ks->Table[j].Address;
         }
         if (!boundKs[i]) {
-            copyCut(result->Module, sizeof(result->Module), "KS.SYS");
-            copyCut(result->Name, sizeof(result->Name), name);
+            fixtureCopyCut(result->Module, sizeof(result->Module), "KS.SYS");
+            fixtureCopyCut(result->Name, sizeof(result->Name), name);
             return result->Status = WKPB_UNRESOLVED;
         }
     }
@@ -1240,6 +1290,7 @@ int main(void)
 
 #ifndef WKW120_9X
     resolverCases();
+    step3StaticGate();
     optionAndSafeModeCases();
     initializeFailureCases();
 #endif
