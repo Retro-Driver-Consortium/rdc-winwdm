@@ -25,7 +25,7 @@ SRC = os.path.dirname(HERE)
 NDIS = os.path.join(SRC, "ndis")
 
 SCENARIOS = ["door-basic", "door-fence", "door-late-set", "door-wait", "door-race", "door-privilege",
-             "door-return", "door-reset", "door-not-wireless"]
+             "door-return", "door-reset", "door-not-wireless", "door-probe-timeout", "door-probe-retry", "door-setup-oid"]
 
 # (name, what it alters, file under ndis/, text, its replacement); each text occurs once.
 COPIES = [
@@ -54,8 +54,22 @@ COPIES = [
      "        push(&finish, op, current ? WKN_WPA_NDIS : WKN_WPA_EPOCH_ENDED);",
      "        push(&finish, op, WKN_WPA_NDIS);"),
     ("no-privilege-check", "the open's privilege check left out", "wkndwpa.c",
-     "    if (irp->RequestorMode == UserMode && !SeSinglePrivilegeCheck(tcb, UserMode))",
-     "    if (0 && !SeSinglePrivilegeCheck(tcb, UserMode))"),
+     "    allowed = irp->RequestorMode != UserMode || SeSinglePrivilegeCheck(tcb, UserMode);",
+     "    allowed = TRUE; (void)tcb;"),
+
+    ("probe-cache-failure", "a vendor timeout is cached as a completed probe", "wkndwpa.c",
+     "(st == WKN_SUCCESS || st == WKN_NOT_SUPPORTED || st == WKN_INVALID_OID)) {", "1) {"),
+    ("setup-oid-immediate-timeout", "a setup OID gets no time to complete", "wkndwpa.c",
+     "timeout.QuadPart = -(LONGLONG)WKN_WPA_SETUP_OID_MS * 10000;", "timeout.QuadPart = 0;"),
+    ("probe-immediate-timeout", "the probe deadline shrunk to zero", "wkndwpa.c",
+     "timeout.QuadPart = -(LONGLONG)WKN_WPA_VXD_TIMEOUT_MS * 10000;", "timeout.QuadPart = 0;"),
+    ("probe-duplicate", "retries queue behind a timed-out probe", "wkndwpa.c",
+     "else if (doors[door].Probe)", "else if (0)"),
+    ("probe-early-free", "the waiter can free the completion's probe storage", "wkndwpa.c",
+     "    op->ProbeOwners = 2;\n    op->ProbeDoor", "    op->ProbeOwners = 1;\n    op->ProbeDoor"),
+    ("probe-no-release", "the completion keeps the timed-out probe reserved", "wkndwpa.c",
+     "if (doors[op->ProbeDoor].Probe == op) doors[op->ProbeDoor].Probe = NULL;",
+     "(void)op->ProbeDoor;"),
     ("no-return", "an adapter of the session's address not given back to it", "wkndwpa.c",
      "        if (s->Used && s->Door < 0 && same6(s->Permanent, permanent)) {",
      "        if (s->Used && s->Door < 0 && 0) {"),
@@ -97,7 +111,7 @@ def build(cc, ndis, work):
           os.path.join(ndis, "wknwpa.c"), "-o", os.path.join(work, "wknwpa_test")]
     t2 = [cc] + FLAGS + ["-I" + os.path.join(HERE, "wkndis_host"), "-I" + ndis, "-I" + HERE,
                          os.path.join(HERE, "wkndis_test.c"), os.path.join(HERE, "wkndis_kern.c")]
-    t2 += [os.path.join(ndis, f) for f in ("wkndis.c", "ndispure.c", "wkndisnode.c", "wkndwpa.c", "wknwpa.c")]
+    t2 += [os.path.join(ndis, f) for f in ("wkndis.c", "ndispure.c", "ndis51.c", "wkndisnode.c", "wkndwpa.c", "wknwpa.c")]
     t2 += ["-o", os.path.join(work, "wkndis_test")]
     t3 = [cc] + FLAGS + ["-DWKN_DOOR_PROTOCOL", "-I" + os.path.join(HERE, "wknwpap_host"),
                          "-I" + os.path.join(HERE, "wkndis_host"), "-I" + ndis, "-I" + HERE,

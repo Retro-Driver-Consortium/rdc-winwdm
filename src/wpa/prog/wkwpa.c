@@ -166,6 +166,11 @@ static int Send(const char *command)
                           &bytes,3000)) {
             if (bytes>WKUI_REPLY_MAX) bytes=WKUI_REPLY_MAX;
             Reply[bytes]=0;
+            if (!strcmp(Reply,WKUI_STARTING_REPLY)) {
+                SetState(Text[T_START]);
+                Reply[0]=0;
+                return 0;
+            }
             return 1;
         }
         error=GetLastError();

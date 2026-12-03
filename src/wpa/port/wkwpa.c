@@ -144,25 +144,31 @@ static int create_configuration(void)
     LONG result;
     result = RegCreateKeyExA(HKEY_LOCAL_MACHINE, WKWPA_KEY_PREFIX, 0, NULL, 0,
                             KEY_READ | KEY_WRITE, NULL, &prefix, &disposition);
+    WkWpaTrace("RegCreateKeyExA", "Supplicant result", result, 0, 0);
     if (result)
         return -1;
     result = RegCreateKeyExA(prefix, "configs", 0, NULL, 0, KEY_READ | KEY_WRITE,
                             NULL, &configs, &disposition);
+    WkWpaTrace("RegCreateKeyExA", "configs result", result, 0, 0);
     RegCloseKey(prefix);
     if (result)
         return -1;
     result = RegCreateKeyExA(configs, configuration, 0, NULL, 0, KEY_READ | KEY_WRITE,
                             NULL, &config, &disposition);
+    WkWpaTrace("RegCreateKeyExA profile", configuration, result, 0, 0);
     RegCloseKey(configs);
     if (result)
         return -1;
     /* Existing profiles keep their own update_config setting. */
-    if (disposition == REG_CREATED_NEW_KEY)
+    if (disposition == REG_CREATED_NEW_KEY) {
         result = RegSetValueExA(config, "update_config", 0, REG_DWORD,
                                 (const BYTE *) &enabled, sizeof(enabled));
+        WkWpaTrace("RegSetValueExA", "update_config result", result, 0, 0);
+    }
     if (!result) {
         result = RegCreateKeyExA(config, "networks", 0, NULL, 0, KEY_READ | KEY_WRITE,
                                 NULL, &networks, &disposition);
+        WkWpaTrace("RegCreateKeyExA", "networks result", result, 0, 0);
         if (!result)
             RegCloseKey(networks);
     }
@@ -176,13 +182,25 @@ static void choose_adapter(void)
     unsigned count, i;
     int choice = -1;
     unsigned char address[6];
+    char mac[13];
+    unsigned long result;
     struct wpa_interface iface;
     if (served)
         return;
     WkWpaPortChosen = 0;
-    if (WkWpaLinkList(&WkWpaWin32Ops, NULL, adapters, WKN_WPA_MAX_ADAPTERS, &count) != WKN_WPA_OK)
-        return;                               /* no door: WKWPA_INFO_NO_DOOR says so */
+    result = WkWpaLinkList(&WkWpaWin32Ops, NULL, adapters, WKN_WPA_MAX_ADAPTERS, &count);
+    if (result != WKN_WPA_OK) {
+        WkWpaTrace("no adapter: LIST failed", "Result", result, 0, 0);
+        return;
+    }
+    for (i = 0; i < count; ++i) {
+        address_text(adapters[i].Permanent, mac);
+        WkWpaTrace("LIST adapter number wireless flags", mac, adapters[i].Number,
+                   adapters[i].Wireless, adapters[i].Flags);
+    }
     if (!saved_address(address)) {
+        address_text(address, mac);
+        WkWpaTrace("saved adapter MAC", mac, 0, 0, 0);
         for (i = 0; i < count; ++i)
             if (!os_memcmp(address, adapters[i].Permanent, 6)) {
                 choice = (int) i;
@@ -195,8 +213,12 @@ static void choose_adapter(void)
                 (choice < 0 || adapters[i].Number < adapters[choice].Number))
                 choice = (int) i;
     }
-    if (choice < 0)
+    if (choice < 0) {
+        WkWpaTrace("no adapter", count ? "no eligible wireless adapter" : "LIST empty", count, 0, 0);
         goto absent;
+    }
+    address_text(adapters[choice].Permanent, mac);
+    WkWpaTrace("adapter chosen MAC", mac, adapters[choice].Number, 0, 0);
     WkWpaPortAdapter = adapters[choice];
     WkWpaPortAdapter.Description[WKN_WPA_DESCRIPTION - 1] = 0;
     WkWpaPortChosen = 1;
@@ -204,8 +226,13 @@ static void choose_adapter(void)
     iface.ifname = WKWPA_IFNAME;
     iface.driver = "ndis";
     iface.confname = configuration;
+    WkWpaTrace("wpa_supplicant_add_iface begin", mac, 0, 0, 0);
+    /* The driver enables bounded OIDs when it opens the session. */
     served = wpa_supplicant_add_iface(global, &iface, NULL);
+    WkWpaPortLink.SetupOids = 0;
+    WkWpaTrace("wpa_supplicant_add_iface end", mac, served != NULL, 0, 0);
     if (!served) {
+        WkWpaTrace("no adapter: add_iface failed", mac, 0, 0, 0);
         WkWpaLinkClose(&WkWpaPortLink);
         WkWpaPortChosen = 0;
         goto absent;
@@ -357,10 +384,14 @@ static DWORD WINAPI supplicant_thread(void *arg)
 {
     struct wpa_params params;
     int program_ready = 0;
+    BOOL signalled;
     (void) arg;
+    WkWpaTrace("supplicant thread entry", "", GetCurrentThreadId(), 0, 0);
     init_result = WKWPA_ERR_INIT;
-    if (os_program_init())
+    if (os_program_init()) {
+        WkWpaTrace("os_program_init failed", "", 0, 0, 0);
         goto failed;
+    }
     program_ready = 1;
     os_memset(&params, 0, sizeof(params));
     params.wpa_debug_level = log_path ? MSG_DEBUG : MSG_ERROR;
@@ -368,6 +399,7 @@ static DWORD WINAPI supplicant_thread(void *arg)
     params.wpa_debug_show_keys = 0;
     wpa_debug_show_keys = 0;
     global = wpa_supplicant_init(&params);
+    WkWpaTrace("wpa_supplicant_init", "ok", global != NULL, 0, 0);
     if (!global)
         goto failed;
     if (eloop_register_event(commands, sizeof(HANDLE), command_ready, NULL, NULL))
@@ -380,7 +412,9 @@ static DWORD WINAPI supplicant_thread(void *arg)
     init_result = WKWPA_OK;
     WkWpaPortInfo(WKWPA_INFO_RUNNING, 0);
     LeaveCriticalSection(&queue_lock);
-    SetEvent(initialized);
+    signalled = SetEvent(initialized);
+    WkWpaTrace("SetEvent initialized", "ok Win32 init_result", signalled,
+               signalled ? 0 : GetLastError(), init_result);
     wpa_supplicant_run(global);
 failed:
     EnterCriticalSection(&queue_lock);
@@ -398,12 +432,15 @@ failed:
     WkWpaPortChosen = 0;
     if (program_ready)
         os_program_deinit();
-    SetEvent(initialized);
+    signalled = SetEvent(initialized);
+    WkWpaTrace("SetEvent initialized", "ok Win32 init_result", signalled,
+               signalled ? 0 : GetLastError(), init_result);
     return 0;
 }
 int WKWPA_CALL WkWpaStart(const char *name, const char *path)
 {
     int result = WKWPA_ERR_INIT;
+    DWORD waited;
     ensure_locks();
     EnterCriticalSection(&lifecycle);
     if (started) {
@@ -422,15 +459,20 @@ int WKWPA_CALL WkWpaStart(const char *name, const char *path)
         goto failed;
     }
     initialized = CreateEventA(NULL, TRUE, FALSE, NULL);
+    WkWpaTrace("port CreateEventA", "initialized Win32", initialized ? 0 : GetLastError(), 0, 0);
     commands = CreateEventA(NULL, FALSE, FALSE, NULL);
+    WkWpaTrace("port CreateEventA", "commands Win32", commands ? 0 : GetLastError(), 0, 0);
     if (!initialized || !commands) {
         result = WKWPA_ERR_RESOURCES;
         goto failed;
     }
     worker = CreateThread(NULL, 0, supplicant_thread, NULL, 0, &worker_id);
+    WkWpaTrace("port CreateThread", "worker Win32", worker ? 0 : GetLastError(), 0, 0);
     if (!worker)
         goto failed;
-    WaitForSingleObject(initialized, INFINITE);
+    waited = WaitForSingleObject(initialized, INFINITE);
+    WkWpaTrace("wait initialized", "wait Win32", waited,
+               waited == WAIT_FAILED ? GetLastError() : 0, 0);
     result = init_result;
     if (result == WKWPA_OK) {
         LeaveCriticalSection(&lifecycle);

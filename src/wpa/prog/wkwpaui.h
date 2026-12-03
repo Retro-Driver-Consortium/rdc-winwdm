@@ -27,6 +27,7 @@
 #define WKUI_SERVICE_DISPLAY  "WINWDM WPA supplicant"
 #define WKUI_COMMAND_MAX      1024UL   /* a request, with its NUL */
 #define WKUI_REPLY_MAX        16384UL  /* a reply, with its NUL */
+#define WKUI_STARTING_REPLY   "STARTING"
 #define WKUI_PIPE_IDLE_MS     5000UL   /* how long the service waits for a request once a client has connected */
 
 /* Sizes the parsers fill. */

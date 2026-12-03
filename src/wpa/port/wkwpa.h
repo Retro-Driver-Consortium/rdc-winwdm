@@ -66,6 +66,13 @@
 #define WKWPA_CALL
 #endif
 
+/* Optional service diagnostics, set before starting any worker. */
+typedef void (WKWPA_CALL *WkWpaTraceSink)(const char *message, const char *detail,
+    unsigned long a, unsigned long b, unsigned long c);
+void WKWPA_CALL WkWpaSetTrace(WkWpaTraceSink sink);
+void WKWPA_CALL WkWpaTrace(const char *message, const char *detail,
+    unsigned long a, unsigned long b, unsigned long c);
+
 /* Results */
 #define WKWPA_OK              0
 #define WKWPA_ERR_STATE       1   /* WkWpaStart a second time; a command before it, or once WkWpaStop has begun */

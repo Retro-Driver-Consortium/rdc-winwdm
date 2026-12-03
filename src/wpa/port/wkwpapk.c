@@ -60,6 +60,7 @@ LPADAPTER PacketOpenAdapter(const char *name)
         return NULL;
     result = WkWpaLinkOpen(&WkWpaPortLink, &WkWpaWin32Ops, NULL,
                            WkWpaPortAdapter.Number);
+    WkWpaPortLink.SetupOids = !(GetVersion() & 0x80000000UL);
     WkWpaPortInfo(result == WKN_WPA_DENIED ? WKWPA_INFO_DENIED : 0,
                   result == WKN_WPA_DENIED ? 0 : WKWPA_INFO_DENIED);
     return result == WKN_WPA_OK ? (LPADAPTER) &WkWpaPortLink : NULL;

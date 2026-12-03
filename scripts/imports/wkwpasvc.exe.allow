@@ -66,6 +66,7 @@ kernel32.dll!LoadLibraryA
 kernel32.dll!LocalAlloc
 kernel32.dll!LocalFree
 kernel32.dll!LocalReAlloc
+kernel32.dll!OutputDebugStringA
 kernel32.dll!PeekNamedPipe
 kernel32.dll!ReadFile
 kernel32.dll!ResetEvent

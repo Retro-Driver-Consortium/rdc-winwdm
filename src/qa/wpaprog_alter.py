@@ -51,6 +51,70 @@ COPIES = [
     ('acl-bound', 'sd', 'a > WKSD_ACL_BYTES-24', 'a > ~0UL'),
 ]
 
+SERVICE_COPIES = [
+    ('pipe-before-host', '    error = makePipe();\n',
+     '    report(SERVICE_RUNNING, NO_ERROR, 0, 0);\n    error = makePipe();\n'),
+    ('commands-before-host', 'if (stopping || !hostReady)', 'if (stopping)'),
+    ('startup-is-fail', 'stopping ? "FAIL" : WKUI_STARTING_REPLY', '"FAIL"'),
+    ('startup-wait-forever', 'FALSE, SERVICE_START_MS)', 'FALSE, INFINITE)'),
+    ('host-join-forever', 'WaitForSingleObject(hostThread, SERVICE_JOIN_MS)',
+     'WaitForSingleObject(hostThread, INFINITE)'),
+    ('pipe-join-forever', 'WaitForSingleObject(pipeThread, SERVICE_JOIN_MS)',
+     'WaitForSingleObject(pipeThread, INFINITE)'),
+    ('ignore-host-error', 'if (wait == WAIT_OBJECT_0 + 1) error = (DWORD)hostResult;',
+     'if (wait == WAIT_OBJECT_0 + 1) error = NO_ERROR;'),
+    ('free-on-abandon', 'if (abandoned) return;', 'if (0) return;'),
+    ('stop-signal-outside-lock', '            SetEvent(stopEvent);\n        }\n        LeaveCriticalSection(&statusLock);',
+     '        }\n        LeaveCriticalSection(&statusLock);\n        SetEvent(stopEvent);'),
+    ('stop-after-pipe-join', 'if (hostStop && !dispatching) SetEvent(hostStop);',
+     'if (hostStop && !dispatching && !pipeThread) SetEvent(hostStop);'),
+    ('stop-during-dispatch', '            SetEvent(stopEvent);',
+     '            SetEvent(stopEvent);\n            SetEvent(hostStop);'),
+    ('drain-ignores-stop', 'WaitForSingleObject(stopEvent, SERVICE_POLL_MS) == WAIT_TIMEOUT)',
+     '(Sleep(SERVICE_POLL_MS), TRUE))'),
+    ('drop-unread-reply', 'while (!stopping && GetTickCount() - start < WKUI_PIPE_IDLE_MS &&',
+     'while (!stopping && GetTickCount() - start < 1 &&'),
+    ('unregister-short-wait', 'now - start >= SERVICE_STOP_MS + 1000UL',
+     'now - start >= 10000UL'),
+    ('unbounded-unregister-stall', 'now - progress >= status->dwWaitHint + 1000UL',
+     'now - progress >= SERVICE_STOP_MS + 1000UL'),
+    ('trace-before-worker', '    if (logThread) WkWpaSetTrace(logLine);',
+     '    if (logThread) { WkWpaSetTrace(logLine); writeTrace(NULL); }'),
+    ('trace-no-capacity-check', '!logStopping && logCount < TRACE_SLOTS', '!logStopping'),
+]
+
+
+def service_source():
+    source = (PROG / 'wkwpasvc.c').read_text(encoding='ascii')
+    return ''.join(source[source.index(start):source.index(end)] for start, end in [
+        ('static CRITICAL_SECTION logLock;', 'static int sdInitialize'),
+        ('#define SERVICE_JOIN_MS', 'static int unregisterService'),
+        ('static SERVICE_STATUS_HANDLE statusHandle;', 'static DWORD makePipe'),
+        ('static void serveCommand(void)', 'int main('),
+    ])
+
+
+def service_check(cc, work, names):
+    source = service_source()
+    test = SRC / 'qa/wpaprog_service_test.c'
+    header = work / 'wpaprog_service_under_test.h'
+    exe = work / ('service.exe' if os.name == 'nt' else 'service')
+    copies = [('unaltered service', None, None)] + [
+        case for case in SERVICE_COPIES if not names or case[0] in names]
+    for name, old, new in copies:
+        if old is not None and old not in source:
+            raise RuntimeError('service text to alter missing: ' + name)
+        header.write_text(source if old is None else source.replace(old, new, 1), encoding='ascii')
+        rc, out = run([cc, '-std=c99', '-Wall', '-Wextra', '-Werror', '-I' + str(work), test, '-o', exe])
+        if rc:
+            raise RuntimeError(out)
+        rc, out = run([exe])
+        if old is None and rc:
+            raise RuntimeError(out)
+        if old is not None and not rc:
+            raise RuntimeError('SURVIVED ' + name)
+        print(out.strip() if old is None else 'caught ' + name)
+
 
 def run(cmd):
     p = subprocess.run([str(a) for a in cmd], capture_output=True, text=True)
@@ -106,9 +170,13 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--cc', default='gcc')
     p.add_argument('--work-dir', help='keep build files in this directory')
+    p.add_argument('--service-header', type=Path, help='write the service test fixture')
     p.add_argument('names', nargs='*')
     args = p.parse_args()
-    unknown = set(args.names) - {c[0] for c in COPIES}
+    if args.service_header:
+        args.service_header.write_text(service_source(), encoding='ascii')
+        return 0
+    unknown = set(args.names) - {c[0] for c in COPIES + SERVICE_COPIES}
     if unknown:
         p.error('unknown copies: ' + ', '.join(sorted(unknown)))
     ui = (PROG / 'wkwpaui.c').read_text(encoding='ascii')
@@ -119,6 +187,8 @@ def main():
     with context as tmp:
         work = Path(tmp)
         try:
+            if not args.names or any(c[0] in args.names for c in SERVICE_COPIES):
+                service_check(args.cc, work, args.names)
             flags, objs = prepare(args.cc, work)
         except RuntimeError as e:
             print(e)

@@ -29,14 +29,17 @@ static void WKWPA_CALL monitor(void *context, const char *ifname, int level, con
     (void)level;
     if (!text) return;
     push(text);
-    if (!strncmp(text, "CTRL-EVENT-CONNECTED", 20) && (!text[20] || text[20] == ' '))
-        SetEvent(renewEvent);
+    if (!strncmp(text, "CTRL-EVENT-CONNECTED", 20) && (!text[20] || text[20] == ' ')) {
+        BOOL ok = SetEvent(renewEvent);
+        WkWpaTrace("host SetEvent renew", "ok Win32", ok, ok ? 0 : GetLastError(), 0);
+    }
 }
 
 static DWORD WINAPI renewal(void *context)
 {
     HANDLE events[2];
     (void)context;
+    WkWpaTrace("renewal thread entry", "", GetCurrentThreadId(), 0, 0);
     events[0] = stopEvent;
     events[1] = renewEvent;
     while (WaitForMultipleObjects(2, events, FALSE, INFINITE) == WAIT_OBJECT_0 + 1) {
@@ -57,12 +60,15 @@ int WkHostStart(void)
     initialized = 1;
     WkUiRingInit(&ring);
     stopEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    WkWpaTrace("host CreateEventA", "stop Win32", stopEvent ? 0 : GetLastError(), 0, 0);
     renewEvent = CreateEventA(NULL, FALSE, FALSE, NULL);
+    WkWpaTrace("host CreateEventA", "renew Win32", renewEvent ? 0 : GetLastError(), 0, 0);
     if (!stopEvent || !renewEvent) {
         WkHostStop();
         return WKWPA_ERR_RESOURCES;
     }
     renewThread = CreateThread(NULL, 0, renewal, NULL, 0, &id);
+    WkWpaTrace("host CreateThread", "renew Win32", renewThread ? 0 : GetLastError(), 0, 0);
     if (!renewThread) {
         WkHostStop();
         return WKWPA_ERR_RESOURCES;
@@ -78,7 +84,10 @@ void WkHostStop(void)
     int abandoned = 0;
     if (!initialized) return;
     WkWpaSetMonitor(NULL, NULL);
-    if (stopEvent) SetEvent(stopEvent);
+    if (stopEvent) {
+        BOOL ok = SetEvent(stopEvent);
+        WkWpaTrace("host SetEvent stop", "ok Win32", ok, ok ? 0 : GetLastError(), 0);
+    }
     if (renewThread) {
         /* IpRenewAddress waits for a whole DHCP exchange, longer than a
          * service may take to stop: past the limit the thread is left to end

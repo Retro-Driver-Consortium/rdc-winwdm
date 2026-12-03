@@ -34,6 +34,7 @@ static DWORD WINAPI read_events(void *arg)
     struct port_event entry;
     unsigned long result;
     int orphaned;
+    WkWpaTrace("door event reader thread entry", "", GetCurrentThreadId(), 0, 0);
     while (!InterlockedExchange(&p->stop, 0)) {
         result = WkWpaLinkWait(&p->link, &entry.event, entry.data, sizeof(entry.data));
         if (result == WKN_WPA_ENDED)
