@@ -29,11 +29,13 @@ import USBD.SYS. The supplied survey counts each spelling separately.
 | USBD_Debug_LogEntry | 0 |
 
 Keep the existing USBD.SYS file search order. When stage 2 on VMM 4.00
-searches those folders and opens no file, it can bind USBD.SYS named
-imports from its own table. A file that loads supplies its own names
-and ordinals. A file found but refused, a cycle or a search rejected
-before probing its folders does not select the table. The lookup stays
-in the USBD.SYS namespace.
+searches those folders, it can bind USBD.SYS named imports from its own
+table only if every probe reports file or path not found. Any other open
+error stops the search and is cached as a refusal. A file that loads
+supplies its own names and ordinals. An import missing from that file
+uses the loader's usual missing-import stub. An unreadable or refused
+image, a cycle or a search rejected before probing its folders does
+not select the table. The lookup stays in the USBD.SYS namespace.
 The native PE loader and other VMM versions keep their existing paths.
 
 Reuse the configuration and descriptor routines in usbd_legacy.c with
@@ -59,6 +61,8 @@ spellings of each entry designate the same routine.
 Host tests exercise both spellings, the descriptor walk, a select-
 configuration URB and its pool ownership, the version and bandwidth
 answers, and the file search states that permit or suppress the table.
+The loader test checks the import address after an absent file, an open
+error, a file exporting the name and a file without that export.
 An emulator reading on Windows 95 should check the AX88172 imports
 without a file and verify priority with a USBD.SYS file present.
 

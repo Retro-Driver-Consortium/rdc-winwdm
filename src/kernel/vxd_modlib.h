@@ -23,6 +23,7 @@
 #define WK_LIB_FILE_LIMIT (8UL * 1024 * 1024)
 
 enum { WK_LIB_LOADING = 1, WK_LIB_READY, WK_LIB_REFUSED, WK_LIB_ABSENT };
+enum { WK_LIB_NOT_FOUND, WK_LIB_FOUND, WK_LIB_OPEN_FAILED };
 
 /* An NTSTATUS failure, read from its top bit as NT_SUCCESS reads a LONG, so
  * that a long of 64 bits on the build host reads it the same. */
@@ -39,15 +40,17 @@ typedef struct _WK_LIBRARY {
 
 /* What the loader gives. Allocate gives a zeroed block that is never freed
  * (a library's record); Read returns the whole file's bytes (freed by Free)
- * or 0, and sets *found nonzero where the file was opened (0 then means it was
- * there and not read whole: empty, over the limit, no pool, a short read); Exceptions is nonzero for an image record 0007's check refuses; Map
- * maps, relocates and links bytes, loading the libraries it imports at depth,
- * and returns 0 with the count of names it could not link, or a failure;
+ * or 0, and sets *probe to the result of opening the file. WK_LIB_FOUND
+ * without bytes means the file was not read whole (empty, over the limit,
+ * no pool or a short read). Exceptions is nonzero for an image record 0007's
+ * check refuses. Map maps, relocates and links bytes, loading the libraries
+ * it imports at depth, and returns 0 with the count of names it could not
+ * link, or a failure.
  * Unmap gives a mapping back; Initialize calls a DllInitialize and returns its
  * status; Log writes one line about a library. */
 typedef struct {
     void *(*Allocate)(void *context, unsigned long bytes);
-    unsigned char *(*Read)(void *context, const char *path, unsigned long limit, unsigned long *size, int *found);
+    unsigned char *(*Read)(void *context, const char *path, unsigned long limit, unsigned long *size, int *probe);
     void (*Free)(void *context, unsigned char *bytes);
     int (*Exceptions)(void *context, const unsigned char *bytes, unsigned long size);
     long (*Map)(void *context, const unsigned char *bytes, unsigned long size, unsigned depth,
@@ -226,7 +229,7 @@ static __inline void WkLibCopy(char *out, unsigned long capacity, unsigned long 
  * first stage) one already loaded is given and none is loaded, and nothing is
  * recorded. A library that is being loaded is an import cycle: it is not
  * given, so the library that imports it is refused. Refusals and searches
- * that open no file are cached for the session and reported once. */
+ * that find no file are cached for the session and reported once. */
 static __inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, const char *const *folders,
     unsigned depth, int mayLoad, const WK_LIB_CALLS *calls, void *context)
 {
@@ -234,7 +237,7 @@ static __inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, c
     char path[WK_LIB_PATH_CHARS];
     unsigned long size = 0, missing = 0, used = 0, length, i, f;
     unsigned char *bytes = 0;
-    int fits = 1, found = 0;
+    int fits = 1, probe = WK_LIB_NOT_FOUND;
     void *routine;
     int forwarded;
     long status;
@@ -267,16 +270,17 @@ static __inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, c
     library->Next = *list;
     *list = library;
     if (library->State == WK_LIB_REFUSED) { calls->Log(context, name, "its path is too long: refused"); return 0; }
-    for (f = 0; !bytes && !found && f < WK_LIB_FOLDERS && folders[f]; ++f) {
+    for (f = 0; !bytes && probe == WK_LIB_NOT_FOUND && f < WK_LIB_FOLDERS && folders[f]; ++f) {
         used = 0;
         WkLibCopy(path, sizeof(path), &used, folders[f]);
         WkLibCopy(path, sizeof(path), &used, name);
-        bytes = calls->Read(context, path, WK_LIB_FILE_LIMIT, &size, &found);
+        bytes = calls->Read(context, path, WK_LIB_FILE_LIMIT, &size, &probe);
     }
     if (!bytes) {
-        library->State = found ? WK_LIB_REFUSED : WK_LIB_ABSENT;
-        if (found && folders[1]) calls->Log(context, name, "found and not read whole (empty, too large or a short read): refused");
-        else if (!found && WkLibSameName(name, "usbd.sys"))
+        library->State = probe == WK_LIB_NOT_FOUND ? WK_LIB_ABSENT : WK_LIB_REFUSED;
+        if (probe == WK_LIB_OPEN_FAILED) calls->Log(context, name, "could not open its file: refused");
+        else if (probe == WK_LIB_FOUND && folders[1]) calls->Log(context, name, "found and not read whole (empty, too large or a short read): refused");
+        else if (probe == WK_LIB_NOT_FOUND && WkLibSameName(name, "usbd.sys"))
             calls->Log(context, name, f > 1 ? "not found in any of its folders" : "not found in WINWDM's folder");
         else calls->Log(context, name, f > 1 ? "not found in any of its folders: refused"
                                              : "not found or not read in WINWDM's folder: refused");
