@@ -38,5 +38,5 @@ Before publication, failure releases the candidate or returns it to the existing
 
 ## 5. Open questions
 
-- **623. Lifetime of an NT 4.0 split.** (a) Merge on the final restore when equivalence is proved and retain a bounded WB split otherwise, with verified lifetime. (b) keep every split until shutdown. **Recommended (a).** It releases tables once the last user leaves and retains them only where reuse would be unsafe.
-- **624. Admission of NT 4.0 profiles.** (a) Enable each verified kernel and HAL profile after proving root propagation, NT bookkeeping and the alias lifetime. (b) stage the split in a diagnostic build only pending a native memory-manager facility. **Recommended (a).** Unknown profiles still refuse the large-page path.
+- **623. Lifetime of an NT 4.0 split.** (a) Merge on the final restore when equivalence is proved and retain a bounded WB split otherwise, with verified lifetime. (b) keep every split until shutdown. **Recommended (a).** It releases tables once the last user leaves and retains them only where reuse would be unsafe. **Decided** by the maintainers: (a) (maintainers: "(a) for both (Recommended)").
+- **624. Admission of NT 4.0 profiles.** (a) Enable each verified kernel and HAL profile after proving root propagation, NT bookkeeping and the alias lifetime. (b) stage the split in a diagnostic build only pending a native memory-manager facility. **Recommended (a).** Unknown profiles still refuse the large-page path. **Decided** by the maintainers: (a) (maintainers: "(a) for both (Recommended)").

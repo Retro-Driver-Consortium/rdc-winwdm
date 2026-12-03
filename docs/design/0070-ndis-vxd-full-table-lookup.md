@@ -61,8 +61,8 @@ Changes: `WKN51.VXD` gains the reading; `src/qa` gains the decoder's host test. 
 
 ## 6. Questions
 
-629. **How the full table is read** (task 6.12; section 3.1). (a) By a scan of the loaded `NDIS.VXD`; (b) by reading its file; (c) by a built-in catalog. **Recommended: (a)**: no file access at the layer's early order, the running image's own bytes (record 0039, section 3.6), and the offline reader already decodes the same calls. **Decided** under the maintainers' standing instruction: (a); delegated.
-630. **When the scan and a detector disagree** (section 3.3). (a) The name is treated as present and logged; (b) the detector wins; (c) the scan wins. **Recommended: (a)**: a disagreement means one of the two readings is wrong, and the only safe error is never to shadow a system name. **Decided** under the maintainers' standing instruction: (a); delegated.
+629. **How the full table is read** (task 6.12; section 3.1). (a) By a scan of the loaded `NDIS.VXD`; (b) by reading its file; (c) by a built-in catalog. **Recommended: (a)**: no file access at the layer's early order, the running image's own bytes (record 0039, section 3.6), and the offline reader already decodes the same calls. **Decided** by the maintainers: (a) (maintainers: "Confirm all (Recommended)"), first taken under their standing instruction.
+630. **When the scan and a detector disagree** (section 3.3). (a) The name is treated as present and logged; (b) the detector wins; (c) the scan wins. **Recommended: (a)**: a disagreement means one of the two readings is wrong, and the only safe error is never to shadow a system name. **Decided** by the maintainers: (a) (maintainers: "Confirm all (Recommended)"), first taken under their standing instruction.
 
 ## 7. Open points
 
