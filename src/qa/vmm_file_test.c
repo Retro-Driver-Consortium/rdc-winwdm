@@ -89,14 +89,16 @@ PVOID WkPoolAllocate(SIZE_T n)
 VOID WkPoolFree(PVOID p) { if (p) { --blocksOut; free(p); } }
 
 static int locked, lockFail;
+static ULONG lockBytes, unlockBytes;
 BOOLEAN WkPlatLockPages(PVOID address, ULONG bytes, BOOLEAN dirty)
 {
-    (void)address; (void)bytes; (void)dirty;
+    (void)address; (void)dirty;
     if (lockFail) return FALSE;
+    lockBytes = bytes;
     ++locked;
     return TRUE;
 }
-VOID WkPlatUnlockPages(PVOID address, ULONG bytes) { (void)address; (void)bytes; --locked; }
+VOID WkPlatUnlockPages(PVOID address, ULONG bytes) { (void)address; unlockBytes = bytes; --locked; }
 
 PMDL NTAPI WvIoAllocateMdl(PVOID address, ULONG length, BOOLEAN secondary, BOOLEAN charge, PIRP irp)
 {
@@ -205,6 +207,8 @@ static int addFile(const char *name, const char *data)
 }
 static WK_FILE_CALL attributeCalls[16];
 static ULONG attributeCount, deletedFiles, attributeError;
+static ULONG sizeError, readLength;
+static BOOLEAN readReturnsCount;
 static ULONG fail(WK_FILE_CALL *c, ULONG error) { c->Eax = error; return 1; }
 
 ULONG WkPlatFileCall(WK_FILE_CALL *c)
@@ -241,17 +245,20 @@ ULONG WkPlatFileCall(WK_FILE_CALL *c)
         f = &files[opens[h].File];
         if ((c->Eax & 0xFFFF) == 0xD600) {
             if ((opens[h].Mode & 3) == 1) return fail(c, 5);
+            readLength = n;
             if (c->Edx >= f->Size) n = 0;
-            else if (c->Edx + n > f->Size) n = f->Size - c->Edx;
-            memcpy((void *)(ULONG_PTR)c->Esi, f->Data + c->Edx, n);
+            else if (n > f->Size - c->Edx) n = f->Size - c->Edx;
+            if (n) memcpy((void *)(ULONG_PTR)c->Esi, f->Data + c->Edx, n);
+            /* Windows 95 leaves the requested count in ECX on a short read. */
+            if (readReturnsCount) c->Ecx = n;
         } else {
             if ((opens[h].Mode & 3) == 0) return fail(c, 5);
             if (c->Edx + n > sizeof(f->Data)) return fail(c, 0x27);
             memcpy(f->Data + c->Edx, (void *)(ULONG_PTR)c->Esi, n);
             if (c->Edx + n > f->Size) f->Size = c->Edx + n;
+            c->Ecx = n;
         }
-        c->Ecx = n;
-        c->Eax = 0x1234;                   /* not the count: the count is ECX */
+        c->Eax = 0x1234;                   /* EAX does not carry a byte count. */
         return 0;
     }
     case 0xD700: {
@@ -264,6 +271,7 @@ ULONG WkPlatFileCall(WK_FILE_CALL *c)
     case 0xD800: {
         int h = openOf(c->Ebx);
         if (h < 0) return fail(c, 6);
+        if (sizeError) return fail(c, sizeError);
         c->Eax = files[opens[h].File].Size;
         return 0;
     }
@@ -539,7 +547,7 @@ static void jobTransfers(void)
     addFile("C:\\DATA.TXT", "0123456789");
     CHECK(open_(&h, "\\??\\C:\\DATA.TXT", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN,
                 FILE_SYNCHRONOUS_IO_NONALERT, &iosb) == STATUS_SUCCESS);
-    /* At the file object's position, which moves; the count from ECX. */
+    /* At the file object's position, which moves by the bytes read. */
     CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer, 4, NULL, NULL) == STATUS_SUCCESS && iosb.Information == 4 &&
           !memcmp(buffer, "0123", 4) && locked == 0);
     at.HighPart = -1; at.LowPart = FILE_USE_FILE_POINTER_POSITION;
@@ -570,8 +578,9 @@ static void jobTransfers(void)
     /* The handle waited on: its event set when a call is done. */
     CHECK(zwWait(h, FALSE, NULL) == STATUS_SUCCESS);
     /* The buffer locked for the call; refused when it cannot be. */
+    at.QuadPart = 0;
     lockFail = 1;
-    CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer, 4, NULL, NULL) == STATUS_INSUFFICIENT_RESOURCES);
+    CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer, 4, &at, NULL) == STATUS_INSUFFICIENT_RESOURCES);
     lockFail = 0;
     /* Without synchronous I/O: no position, NULL refused. */
     CHECK(open_(&plain, "\\??\\C:\\DATA.TXT", FILE_READ_DATA | FILE_WRITE_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
@@ -603,6 +612,58 @@ static void jobTransfers(void)
     /* An APC routine is refused. */
     CHECK(zwRead(ro, NULL, (PIO_APC_ROUTINE)jobTransfers, NULL, &iosb, buffer, 1, &at, NULL) == STATUS_NOT_SUPPORTED);
     zwClose(ro); zwClose(append); zwClose(plain); zwClose(h);
+}
+
+static void jobReadEndOfFile(void)
+{
+    static const struct {
+        ULONG Offset, Length, Moved;
+        NTSTATUS Status;
+        const char *Bytes;
+    } cases[] = {
+        { 0, 8, 2, STATUS_SUCCESS, "OK......" },
+        { 0, 1, 1, STATUS_SUCCESS, "O......." },
+        { 0, 2, 2, STATUS_SUCCESS, "OK......" },
+        { 1, 8, 1, STATUS_SUCCESS, "K......." },
+        { 2, 8, 0, STATUS_END_OF_FILE, "........" },
+        { 5, 8, 0, STATUS_END_OF_FILE, "........" }
+    };
+    HANDLE h;
+    IO_STATUS_BLOCK iosb;
+    LARGE_INTEGER at;
+    char buffer[8];
+    ULONG i, before;
+
+    addFile("C:\\EOF.TXT", "OK");
+    CHECK(open_(&h, "\\??\\C:\\EOF.TXT", GENERIC_READ, FILE_SHARE_READ, FILE_OPEN, 0, &iosb) == STATUS_SUCCESS);
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        at.QuadPart = cases[i].Offset;
+        memset(buffer, '.', sizeof(buffer));
+        readLength = lockBytes = unlockBytes = 0;
+        before = calls;
+        CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer, cases[i].Length, &at, NULL) == cases[i].Status);
+        CHECK(iosb.Status == cases[i].Status && iosb.Information == cases[i].Moved);
+        CHECK(!memcmp(buffer, cases[i].Bytes, sizeof(buffer)));
+        CHECK(calls == before + (cases[i].Moved ? 2 : 1) && readLength == cases[i].Moved);
+        CHECK(locked == 0 && lockBytes == cases[i].Moved && unlockBytes == lockBytes);
+    }
+
+    /* The failed size call leaves the full request and the ECX result. */
+    sizeError = 5;
+    at.QuadPart = 1;
+    memset(buffer, '.', sizeof(buffer));
+    before = calls;
+    CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer, sizeof(buffer), &at, NULL) == STATUS_SUCCESS &&
+          iosb.Information == sizeof(buffer) && !memcmp(buffer, "K.......", sizeof(buffer)));
+    CHECK(calls == before + 2 && readLength == sizeof(buffer) &&
+          locked == 0 && lockBytes == sizeof(buffer) && unlockBytes == lockBytes);
+    /* A file system that returns a shorter count still has it passed back. */
+    readReturnsCount = TRUE;
+    CHECK(zwRead(h, NULL, NULL, NULL, &iosb, buffer, sizeof(buffer), &at, NULL) == STATUS_SUCCESS &&
+          iosb.Information == 1);
+    readReturnsCount = FALSE;
+    sizeError = 0;
+    CHECK(zwClose(h) == STATUS_SUCCESS);
 }
 
 /* Two threads on one synchronous handle, the first held in the worker. */
@@ -1157,6 +1218,7 @@ int main(void)
     inThread(jobXpOpen);
     inThread(jobNames);
     inThread(jobTransfers);
+    inThread(jobReadEndOfFile);
     CHECK(blocksOut == blocksBefore);
 
     /* Two threads on one synchronous handle: the second's position is taken
