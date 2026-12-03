@@ -22,8 +22,10 @@ static VOID NTAPI check(PVOID context)
     UCHAR bytes[8];
     NTSTATUS status;
     (void)context;
+    DbgPrint("WWXPFIL: thread started\r\n");
     RtlInitUnicodeString(&name, L"\\DosDevices\\C:\\XP11FILE.TXT");
     InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    DbgPrint("WWXPFIL: opening\r\n");
     status = _imp__ZwOpenFile(&file, GENERIC_READ | SYNCHRONIZE, &attributes, &io,
                               FILE_SHARE_READ, FILE_SYNCHRONOUS_IO_NONALERT);
     if (!NT_SUCCESS(status)) { ++failures; DbgPrint("WWXPFIL: open %08lx\r\n", status); }
