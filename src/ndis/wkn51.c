@@ -59,6 +59,19 @@ static PVOID powerRegistration;
 #ifdef WK51_ROUTE_9X
 static PVOID nativeLease;
 static void routeStatus(const char *step, ULONG value);
+
+static VOID traceSend(ULONG *traces, const char *step, ULONG status)
+{
+    KIRQL old;
+    BOOLEAN trace = FALSE;
+    KeAcquireSpinLock(&lock, &old);
+    if (*traces < 24) {
+        ++*traces;
+        trace = TRUE;
+    }
+    KeReleaseSpinLock(&lock, old);
+    if (trace) routeStatus(step, status);
+}
 #endif
 
 typedef struct WK51_ADAPTER {
@@ -454,10 +467,10 @@ static VOID WK51_API routeSendComplete(PVOID handle, WKN_PACKET *packet, ULONG s
         packet = s->Native;
     }
     KeReleaseSpinLock(&lock, old);
-#if defined(WK51_ROUTE_9X) && !defined(WK51_TEST)
+#ifdef WK51_ROUTE_9X
     {
-        static LONG traces;
-        if ((ULONG)NdisInterlockedIncrement(&traces) <= 24) routeStatus("send complete", status);
+        static ULONG traces;
+        traceSend(&traces, "send complete", status);
     }
 #endif
     NdisMSendComplete(handle, packet, status);
@@ -678,10 +691,10 @@ static ULONG WK51_API send(PVOID c, WKN_PACKET *packet, unsigned flags)
         else if (a->Attributes & WK51_DESERIALIZE) { NdisMSendComplete(a->Handle, packet, WK51_FAILURE); r = WK51_PENDING; }
         drop(a, ok);
     }
-#if defined(WK51_ROUTE_9X) && !defined(WK51_TEST)
+#ifdef WK51_ROUTE_9X
     {
-        static LONG traces;
-        if ((ULONG)NdisInterlockedIncrement(&traces) <= 24) routeStatus("miniport send return", r);
+        static ULONG traces;
+        traceSend(&traces, "miniport send return", r);
     }
 #endif
     /* Without an adapter entry there is no NDIS handle for a completion. */
@@ -819,7 +832,7 @@ typedef struct WK51_POOL {
 } WK51_POOL;
 static WK51_POOL *pools;
 static ULONG serial;
-static LONG cancelCounter;
+static ULONG cancelCounter;
 VOID WK51_API NdisAllocateSpinLock(WKN_SPIN_LOCK *);
 VOID WK51_API NdisFreeSpinLock(WKN_SPIN_LOCK *);
 VOID WK51_API NdisAcquireSpinLock(WKN_SPIN_LOCK *);
@@ -869,7 +882,14 @@ WK51_LIBRARY VOID WK51_API destroyPool(PVOID handle)
     NdisFreeSpinLock(&p->Lock); NdisFreeMemory(p, sizeof(*p), 0);
 }
 WK51_LIBRARY UCHAR WK51_API partialId(VOID)
-{ return Wk51PartialCancelId((ULONG)NdisInterlockedIncrement(&cancelCounter) - 1); }
+{
+    KIRQL old;
+    ULONG id;
+    KeAcquireSpinLock(&lock, &old);
+    id = cancelCounter++;
+    KeReleaseSpinLock(&lock, old);
+    return Wk51PartialCancelId(id);
+}
 #ifdef WK51_9X
 WK51_LIBRARY VOID WK51_API setCancel(WKN_PACKET *p, PVOID id) { (void)p; (void)id; }
 WK51_LIBRARY PVOID WK51_API getCancel(WKN_PACKET *p) { (void)p; return NULL; }

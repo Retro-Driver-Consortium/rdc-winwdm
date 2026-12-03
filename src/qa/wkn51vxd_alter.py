@@ -101,6 +101,11 @@ FE_ALTERED = (
 
 
 LIBRARY_ALTERED = (
+    ("derive a partial ID from the sign of the new count",
+     "KIRQL old;\n    ULONG id;\n    KeAcquireSpinLock(&lock, &old);\n    id = cancelCounter++;\n"
+     "    KeReleaseSpinLock(&lock, old);\n    return Wk51PartialCancelId(id);",
+     "LONG NdisInterlockedIncrement(PLONG);\n"
+     "    return Wk51PartialCancelId((ULONG)NdisInterlockedIncrement((PLONG)&cancelCounter) - 1);"),
     ("keep notifying a stopped subscriber", "*link = listener->Next;", "(void)link;"),
     ("report 5.1 to an unrouted driver", "return 0x00050000;", "return 0x00050001;"),
     ("use shared-data alignment for DMA", "return HalGetDmaAlignmentRequirement();", "return alignment();"),
@@ -123,6 +128,14 @@ SAFE_ALTERED = (
     ("discard copied bytes on mapping failure", "if (!dv || !sv) break;", "if (!dv || !sv) { *done = 0; break; }"),
 )
 ROUTE_ALTERED = (
+    ("use the sign as the send completion trace count",
+     'traceSend(&traces, "send complete", status);',
+     'LONG NdisInterlockedIncrement(PLONG);\n'
+     '        if ((ULONG)NdisInterlockedIncrement((PLONG)&traces) <= 24) routeStatus("send complete", status);'),
+    ("use the sign as the miniport send trace count",
+     'traceSend(&traces, "miniport send return", r);',
+     'LONG NdisInterlockedIncrement(PLONG);\n'
+     '        if ((ULONG)NdisInterlockedIncrement((PLONG)&traces) <= 24) routeStatus("miniport send return", r);'),
     ("trace a prepared native send past the limit", "if (traces < 24) {", "if (traces <= 24) {"),
     ("drop the last prepared native send trace", "if (traces < 24) {", "if (traces < 23) {"),
     ("trace the wrong native send status",
@@ -436,6 +449,9 @@ STUB_ALTERED = (
 
 
 PROBE_IO_ALTERED = (
+    ("mistake the sign for the first completion",
+     "first = s->Completions == 0;\n    ++s->Completions;",
+     "first = NdisInterlockedIncrement(&s->Completions) == 1;"),
     ("try an ANSI binding on unrelated errors",
      "status != NDIS_STATUS_ADAPTER_NOT_FOUND || version != 5", "(void)status, version != 5"),
     ("omit the ANSI binding terminator",

@@ -28,6 +28,17 @@ typedef struct {
     unsigned Submitted;
 } PROBE_IO;
 
+static VOID recordProbeCompletion(NDIS_SPIN_LOCK *lock, PROBE_SEND *s, NDIS_STATUS status)
+{
+    BOOLEAN first;
+    NdisAcquireSpinLock(lock);
+    first = s->Completions == 0;
+    ++s->Completions;
+    if (first) s->Status = status;
+    NdisReleaseSpinLock(lock);
+    if (first) NdisSetEvent(&s->Done);
+}
+
 static NDIS_STATUS registerProbeProtocol(NDIS_HANDLE *protocol,
                                          NDIS50_PROTOCOL_CHARACTERISTICS *chars)
 {

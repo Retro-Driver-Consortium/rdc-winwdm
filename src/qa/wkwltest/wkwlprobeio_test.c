@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef int BOOLEAN, NDIS_STATUS, NDIS_EVENT, LONG;
+typedef int BOOLEAN, NDIS_STATUS, NDIS_EVENT, NDIS_SPIN_LOCK, LONG;
 typedef unsigned char UCHAR;
 typedef unsigned short USHORT, WCHAR;
 typedef struct { USHORT Length, MaximumLength; WCHAR *Buffer; } NDIS_STRING;
@@ -20,11 +20,20 @@ typedef struct { unsigned MajorNdisVersion; } NDIS30_PROTOCOL_CHARACTERISTICS, *
 typedef struct { unsigned MajorNdisVersion, Extended; } NDIS50_PROTOCOL_CHARACTERISTICS;
 
 static unsigned checks, failures, waited, freed, closed, deregistered;
+static unsigned signaled;
 static int closeResult, registerResults[2];
 static unsigned registerCalls, protocolVersion[2], protocolBytes[2];
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
 static BOOLEAN NdisWaitEvent(NDIS_EVENT *event, unsigned ms) { waited = ms; return *event; }
 static void NdisResetEvent(NDIS_EVENT *event) { *event = FALSE; }
+static void NdisSetEvent(NDIS_EVENT *event) { *event = TRUE; ++signaled; }
+static void NdisAcquireSpinLock(NDIS_SPIN_LOCK *lock) { CHECK(!*lock); *lock = TRUE; }
+static void NdisReleaseSpinLock(NDIS_SPIN_LOCK *lock) { CHECK(*lock); *lock = FALSE; }
+static inline LONG NdisInterlockedIncrement(LONG *p)
+{
+    LONG value = ++*p;
+    return (value > 0) - (value < 0);
+}
 static void releaseShadow(PNDIS_PACKET p) { CHECK(p != NULL); ++freed; }
 #define NdisFreePacket releaseShadow
 #define NdisFreeBuffer releaseShadow
@@ -112,11 +121,17 @@ static void bindingName(void)
 int main(void)
 {
     PROBE_IO io = {0};
+    PROBE_SEND send = {0};
     PROBE_BINDING *b = &io.Bindings[0];
+    NDIS_SPIN_LOCK lock = FALSE;
     NDIS_EVENT ready = TRUE;
 
     registration();
     bindingName();
+    recordProbeCompletion(&lock, &send, NDIS_STATUS_FAILURE);
+    CHECK(send.Completions == 1 && send.Status == NDIS_STATUS_FAILURE && send.Done && signaled == 1);
+    recordProbeCompletion(&lock, &send, NDIS_STATUS_SUCCESS);
+    CHECK(send.Completions == 2 && send.Status == NDIS_STATUS_FAILURE && signaled == 1);
     CHECK(waitProbe(&ready, TRUE, "", 0) && waited == 0);
     io.Sends[0].Native = io.Sends[0].Shadow = io.Sends[0].Buffer = &io;
     io.Packets = io.Buffers = &io;
