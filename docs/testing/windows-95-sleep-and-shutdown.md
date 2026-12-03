@@ -231,6 +231,9 @@ Its first failing assertion was
 The host fake supplies the probe results. Only the guest readings
 exercise the platform probes against the emulated PIC and PIT.
 
+The platform halt test also checks that OCW3 0x0A restores read-IRR
+mode after every ISR read, including when IRQ0 in service prevents a halt.
+
 WSL `make -j8 check` exited 0. The MSVC 6.0 `build.ps1` rebuild into
 `out-hlt5` printed
 `build_msvc: vmm done` and exited 0. The import check counted 81 imports

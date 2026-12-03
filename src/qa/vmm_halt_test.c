@@ -8,7 +8,8 @@
 
 static BOOLEAN started = TRUE, stopping;
 static volatile ULONG tickTimeOut = 1;
-static ULONG picMask, picInService, picReadCommand, pitReadCommand;
+static ULONG picMask, picInService, picReadCommand, picCommandWrites;
+static ULONG pitReadCommand, pitStatus = 0x34; /* Loaded, low/high bytes, mode 2. */
 static ULONG clockMs, haltCalls;
 static unsigned failures, checks;
 
@@ -24,7 +25,7 @@ ULONG WkPlatPortRead(USHORT port, ULONG width)
         return picInService;
     case 0x40:
         CHECK(pitReadCommand == 0xe2);
-        return 0x34;                    /* Loaded, low/high bytes, mode 2. */
+        return pitStatus;
     default:
         CHECK(0);
         return 0;
@@ -36,8 +37,9 @@ VOID WkPlatPortWrite(USHORT port, ULONG width, ULONG value)
     CHECK(width == 1);
     switch (port) {
     case 0x20:
-        CHECK(value == 0x0b);
+        CHECK(value == 0x0b || value == 0x0a);
         picReadCommand = value;
+        ++picCommandWrites;
         break;
     case 0x43:
         CHECK(value == 0xe2);
@@ -52,6 +54,7 @@ ULONG WkPlatMilliseconds(VOID) { return clockMs; }
 
 static VOID WkPlatHaltMasked(VOID)
 {
+    CHECK(picReadCommand == 0x0a);
     ++haltCalls;
     ++clockMs;
 }
@@ -70,22 +73,53 @@ int main(void)
 {
     BOOLEAN advanced = FALSE;
 
-    picInService = 1;
-    CHECK(!WkPlatHalt(WK_PLAT_INTERRUPT_FLAG, &advanced));
-    CHECK(haltCalls == 0 && !advanced);
-    CHECK(picReadCommand == 0x0b);
-
-    picInService = 2;                   /* IRQ0 EOI, another IRQ in service. */
-    CHECK(WkPlatHalt(WK_PLAT_INTERRUPT_FLAG, &advanced));
-    CHECK(haltCalls == 1 && advanced);
-
-    advanced = FALSE;
     CHECK(!WkPlatHaltDisabled(WK_PLAT_INTERRUPT_FLAG, &advanced));
-    CHECK(haltCalls == 1 && !advanced);
+    CHECK(picCommandWrites == 0);
+    CHECK(!WkPlatHalt(0, &advanced));
+    CHECK(picCommandWrites == 0);
+
+    started = FALSE;
+    CHECK(!WkPlatHalt(WK_PLAT_INTERRUPT_FLAG, &advanced));
+    CHECK(picCommandWrites == 0);
+    started = TRUE;
+
+    stopping = TRUE;
+    CHECK(!WkPlatHalt(WK_PLAT_INTERRUPT_FLAG, &advanced));
+    CHECK(picCommandWrites == 0);
+    stopping = FALSE;
+
+    tickTimeOut = 0;
+    CHECK(!WkPlatHalt(WK_PLAT_INTERRUPT_FLAG, &advanced));
+    CHECK(picCommandWrites == 0);
+    tickTimeOut = 1;
 
     picMask = 1;
     CHECK(!WkPlatHalt(WK_PLAT_INTERRUPT_FLAG, &advanced));
-    CHECK(haltCalls == 1);
+    CHECK(picCommandWrites == 0);
+    picMask = 0;
+
+    pitStatus = 0x74;                   /* Channel 0 count not loaded. */
+    CHECK(!WkPlatHalt(WK_PLAT_INTERRUPT_FLAG, &advanced));
+    CHECK(picCommandWrites == 0);
+    pitStatus = 0x34;
+
+    picInService = 1;
+    CHECK(!WkPlatHalt(WK_PLAT_INTERRUPT_FLAG, &advanced));
+    CHECK(haltCalls == 0 && !advanced);
+    CHECK(picCommandWrites == 2 && picReadCommand == 0x0a);
+
+    picInService = 2;                   /* IRQ0 EOI, another IRQ in service. */
+    picCommandWrites = 0;
+    CHECK(WkPlatHalt(WK_PLAT_INTERRUPT_FLAG, &advanced));
+    CHECK(haltCalls == 1 && advanced);
+    CHECK(picCommandWrites == 2 && picReadCommand == 0x0a);
+
+    picInService = 3;                   /* IRQ0 in service again. */
+    picCommandWrites = 0;
+    advanced = FALSE;
+    CHECK(!WkPlatHalt(WK_PLAT_INTERRUPT_FLAG, &advanced));
+    CHECK(haltCalls == 1 && !advanced);
+    CHECK(picCommandWrites == 2 && picReadCommand == 0x0a);
 
     if (failures) return 1;
     printf("PASS: %u platform halt checks\n", checks);

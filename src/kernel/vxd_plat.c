@@ -232,7 +232,10 @@ BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
         return FALSE;
     /* An unmasked IRQ0 can still be waiting for EOI (8259A OCW3). */
     WkPlatPortWrite(0x20, 1, 0x0b);
-    if (WkPlatPortRead(0x20, 1) & 1)
+    status = WkPlatPortRead(0x20, 1);
+    /* Leave subsequent reads of the master PIC directed to the IRR. */
+    WkPlatPortWrite(0x20, 1, 0x0a);
+    if (status & 1)
         return FALSE;
 
     before = WkPlatMilliseconds();

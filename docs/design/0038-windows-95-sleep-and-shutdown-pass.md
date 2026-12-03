@@ -271,10 +271,11 @@ unmasked and out of service, and PIT channel 0 loaded in periodic mode.
 With physical interrupts still masked, it selects the master PIC
 in-service register with OCW3 0x0B at port 0x20 and reads bit 0 from the
 same port. An IRQ0 awaiting EOI blocks another IRQ0 under normal PIC
-priority even with IRQ0 unmasked. The probe leaves the register
-selection in place and changes neither the interrupt mask nor the
-in-service bits. See the Intel 8259A datasheet, order number 231468,
-sections "Fully Nested Mode" and "Reading the 8259A Status".
+priority even with IRQ0 unmasked. The probe preserves the interrupt mask
+and the in-service bits. The platform restores read-IRR mode with OCW3
+0x0A immediately after reading the ISR, with interrupts still masked,
+even when it refuses to halt. See the Intel 8259A datasheet, order number
+231468, sections "Fully Nested Mode" and "Reading the 8259A Status".
 [Intel 8259A datasheet](https://dtsheet.com/doc/215061/intel-8259a)
 
 The platform samples VMM milliseconds with interrupts masked just before
