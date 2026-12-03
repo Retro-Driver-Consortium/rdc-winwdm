@@ -40,7 +40,7 @@ ULONGLONG WkPlatBootSystemTime(VOID) { return 125000000000000000ULL; }
 VOID WkPlatRequestPass(VOID) { }
 VOID WkPlatArmTimer(ULONG ms) { (void)ms; }
 ULONG WkPlatDisable(VOID) { return 0; }
-ULONG WkPlatTickCount(VOID) { return 0; }
+ULONG WkPlatTickCount(BOOLEAN *armed) { *armed = FALSE; return 0; }
 BOOLEAN WkPlatHalt(ULONG token) { (void)token; return FALSE; }
 /* The Windows 95 platform: vxd_file.c's image reads never reach the Windows
  * 3.x tree's (record 0009, section 3.5), whose stand-ins count any call. */

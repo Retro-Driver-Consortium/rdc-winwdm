@@ -291,6 +291,35 @@ queues work between passes and checks that the next idle check lets it
 run first. The fake clock advances on reads independently of callback
 delivery. Reading the physical wake path in a guest is owed.
 
+##### Fresh clock evidence during CONFIG_SHUTDOWN
+
+Recommended option, lane decision. The guest reached its 65 s bound
+with Get_System_Time advancing and no halt reported. A synchronous
+WINWDM pass expires the scheduler's own timers. The platform's
+delivery counter advances only when the VMM dispatcher invokes the
+10 ms Set_Global_Time_Out callback. Chapter 27 of the Microsoft
+Virtual Device Adaptation Guide describes both services.
+[Microsoft VMM timing services](https://www.pcjs.org/documents/books/mspl13/win/w3ddkvxd/)
+
+Use 10 ms of progress on the existing VMM clock as evidence in the
+idle wait. Take the first sample at wait entry, then sample again
+under the interrupt mask before checking the queues and attempting
+a halt. After a halt returns, take a new masked baseline so elapsed
+time during the halt cannot qualify the next one. When the platform
+refuses a halt, wait for another 10 ms before probing it again.
+Restore the IRQ0 mask and periodic channel 0 status checks of the
+earlier halt implementation. The VMM clock is a liveness proxy.
+The PIT and PIC checks establish that the periodic wake path is
+configured. A halt still depends on a later interrupt to resume.
+
+The deadline, work and saved-IF checks gate each halt. Trace builds
+report the first fallback and halt, sample subsequent attempts, and
+report totals with the change in the global timeout count. Test clock
+progress with no global callbacks, a stalled clock, wake time excluded
+from the next interval, masked interrupts, pending work and a platform
+refusal. A Windows 95 guest reading must confirm physical wake and the
+whole bound.
+
 ## 4. What stays
 
 The PnP thread's requests other than these and `runSync`'s 10 s for them, the start's system `PowerSystemWorking`, `CONFIG_REMOVE` at a shutdown or restart answered with nothing (`vxd_pnp.c`), the host PDO's power answers, the order of the pass, and every export. This record kept NT's shutdown walk and the host's 120 s wait in `hmain.c`. Record 0048 supersedes the walk with a targeted pass and keeps the caller's wait. NT 3.1 to 4.0 have no system sleep and gain none (rdc-usb-windows' question 1680). The NDIS host keeps every adapter at D0 and passes power IRPs down (question 209); with this record it is sent the sleep IRPs too and still keeps the adapter at D0, which a sleep that removed its power leaves for a reading.

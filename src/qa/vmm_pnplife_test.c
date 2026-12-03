@@ -39,12 +39,14 @@ ULONGLONG WkPlatBootSystemTime(VOID) { return 125000000000000000ULL; }
 VOID WkPlatRequestPass(VOID) { }
 VOID WkPlatArmTimer(ULONG ms) { (void)ms; }
 static ULONG physicalIf;
-static ULONG deliveredTicks, lastWakeTicks;
-static unsigned ticksLeft;
-static int tickOnHalt, halts, haltWithWork, haltWithIfClear, haltTooSoon, haltWithoutNewTick;
+static ULONG idleBaseline;
+static int haltAttempts, halts, refuseHalt, haltWithWork, haltWithIfClear, haltTooSoon;
 static unsigned passReturns, dpcPass;
+static volatile LONG *idleDone;
+static const unsigned char *idleClockSteps;
+static unsigned idleStepCount, idleDpcPass;
 static KDPC idleProbeDpc;
-static int injectIdleDpc, idleDpcQueued, idleDpcRan;
+static int idleDpcQueued, idleDpcRan;
 
 ULONG WkPlatDisable(VOID)
 {
@@ -53,25 +55,24 @@ ULONG WkPlatDisable(VOID)
     return token;
 }
 VOID WkPlatRestore(ULONG token) { physicalIf = token & WK_PLAT_INTERRUPT_FLAG; }
-ULONG WkPlatTickCount(VOID) { return deliveredTicks; }
-
-static void deliverIdleTick(void)
+ULONG WkPlatTickCount(BOOLEAN *armed)
 {
-    ++deliveredTicks;
-    WkSchedTick();
+    *armed = TRUE;                      /* An armed VMM callback can stay deferred. */
+    return 0;
 }
 
 BOOLEAN WkPlatHalt(ULONG token)
 {
+    ++haltAttempts;
     if (!(token & WK_PLAT_INTERRUPT_FLAG) || physicalIf) ++haltWithIfClear;
     if (idleDpcQueued || (dpcPass && dpcPass == passReturns)) ++haltWithWork;
-    if (!halts && deliveredTicks < 2) ++haltTooSoon;
-    if (halts && deliveredTicks == lastWakeTicks) ++haltWithoutNewTick;
-    ++halts;
-    clockMs += 7;                      /* time advanced by the wake interrupt */
-    if (tickOnHalt) deliverIdleTick();
-    lastWakeTicks = deliveredTicks;
-    return TRUE;
+    if (idleDone && clockMs - idleBaseline < 10) ++haltTooSoon;
+    if (!refuseHalt) {
+        ++halts;
+        clockMs += 30;                  /* Wake time cannot buy the next halt. */
+    }
+    idleBaseline = clockMs;
+    return (BOOLEAN)!refuseHalt;
 }
 VOID WkPlatDebug(PCSTR text)
 {
@@ -308,18 +309,11 @@ VOID WkPlatSwitch(PVOID from, PVOID to)
 {
     CONTEXT_ *caller = from;
     swapcontext(&caller->uc, &((CONTEXT_ *)to)->uc);
-    if (autoTick && !caller->stack) {
-        ++passReturns;
-        /* Supply synthetic evidence in the masked case too, so IF
-         * alone has to prevent the halt. */
-        if (ticksLeft && passReturns % 3 == 0) {
-            --ticksLeft;
-            deliverIdleTick();
-            if (injectIdleDpc && deliveredTicks == 3) {
-                /* Queue work just as a fresh tick makes another halt eligible. */
-                idleDpcQueued = WvKeInsertQueueDpc(&idleProbeDpc, NULL, NULL);
-            }
-        }
+    if (idleDone && !caller->stack) {
+        clockMs += idleClockSteps[passReturns++];
+        if (passReturns == idleDpcPass)
+            idleDpcQueued = WvKeInsertQueueDpc(&idleProbeDpc, NULL, NULL);
+        if (passReturns == idleStepCount) *idleDone = 1;
     }
 }
 
@@ -2833,7 +2827,7 @@ static VOID NTAPI idleProbe(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
     dpcPass = passReturns + 1;
 }
 
-static void shutdownIdleBounds(ULONG callerIf, unsigned ticks, int wakeTick, int expectedHalts)
+static void shutdownIdleBounds(ULONG callerIf)
 {
     EXT *e = ext(fA[0]);
     ULONG start = clockMs;
@@ -2843,21 +2837,13 @@ static void shutdownIdleBounds(ULONG callerIf, unsigned ticks, int wakeTick, int
     CHECK(((NTSTATUS (NTAPI *)(PDEVICE_OBJECT))WkLoaderLookupTest("IoRegisterShutdownNotification"))(fA[0]) == STATUS_SUCCESS);
     e->ShutdownHold = 1;
     physicalIf = callerIf;
-    ticksLeft = ticks;
-    tickOnHalt = wakeTick;
-    injectIdleDpc = ticks == 3;
-    WvKeInitializeDpc(&idleProbeDpc, idleProbe, NULL);
     debugText[0] = 0;
     autoTick = 1;
     CHECK(config_(sA, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
     autoTick = 0;
     CHECK(physicalIf == callerIf);
-    CHECK(ticksLeft == 0);
     CHECK(haltWithIfClear == 0 && haltWithWork == 0);
-    CHECK(haltTooSoon == 0);
-    CHECK(haltWithoutNewTick == 0);
-    CHECK(halts == expectedHalts);
-    CHECK(idleDpcRan == injectIdleDpc);
+    CHECK((halts > 0) == (callerIf != 0));
     CHECK(e->HeldShutdown != NULL && e->ShutdownMajorDone == 0 && e->Shutdowns == 1);
     CHECK(e->ShutdownPowerAt - e->ShutdownMajorAt >= 10000 &&
           e->ShutdownPowerAt - e->ShutdownMajorAt < 10250);
@@ -2866,25 +2852,53 @@ static void shutdownIdleBounds(ULONG callerIf, unsigned ticks, int wakeTick, int
     CHECK(seconds > 0 && clockMs - start >= seconds * 1000 && clockMs - start < seconds * 1000 + 100);
     CHECK(strstr(debugText, "a shutdown IRP still out at the whole bound") != NULL);
 #ifdef WK_CM_TRACE
-    CHECK((strstr(debugText, "WkSchedRunUntil idle count 1") != NULL) == (expectedHalts != 0));
+    CHECK((strstr(debugText, "WkSchedRunUntil idle halt") != NULL) == (callerIf != 0));
+    CHECK(strstr(debugText, "WkSchedRunUntil idle fallback") != NULL);
+    CHECK(strstr(debugText, "callbacks 0 armed 1") != NULL);
 #endif
 }
 
-static void shutdownIdleCase(void) { shutdownIdleBounds(WK_PLAT_INTERRUPT_FLAG, 3, 0, 2); }
-static void shutdownMaskedCase(void) { shutdownIdleBounds(0, 2, 0, 0); }
-static void shutdownNoTickCase(void) { shutdownIdleBounds(WK_PLAT_INTERRUPT_FLAG, 0, 0, 0); }
+static void shutdownIdleCase(void) { shutdownIdleBounds(WK_PLAT_INTERRUPT_FLAG); }
+static void shutdownMaskedCase(void) { shutdownIdleBounds(0); }
 
-static void shutdownStoppedTickCase(void)
+static void runIdleScript(const unsigned char *steps, unsigned count)
 {
     volatile LONG done = 0;
+    idleClockSteps = steps;
+    idleStepCount = count;
+    idleBaseline = clockMs;
+    passReturns = 0;
+    idleDone = &done;
+    CHECK(WkSchedRunUntilIdle(&done, 1000));
+    idleDone = NULL;
+    CHECK(passReturns == count);
+    CHECK(physicalIf == WK_PLAT_INTERRUPT_FLAG);
+}
 
-    shutdownIdleBounds(WK_PLAT_INTERRUPT_FLAG, 2, 1, 1);
-    CHECK(deliveredTicks == 3);
-    tickOnHalt = 0;
-    autoTick = 1;
-    CHECK(!WkSchedRunUntilIdle(&done, 100));
-    autoTick = 0;
-    CHECK(halts == 1);                  /* A new wait must earn its own evidence. */
+static void shutdownIdleClockCase(void)
+{
+    static const unsigned char stalled[] = { 0, 0, 0, 0, 0 };
+    static const unsigned char oneTick[] = { 0, 9, 0, 1, 0, 0, 0, 0, 0 };
+    static const unsigned char twoTicks[] = { 0, 9, 0, 1, 0, 10, 0, 0, 0 };
+    physicalIf = WK_PLAT_INTERRUPT_FLAG;
+    runIdleScript(stalled, sizeof(stalled));
+    CHECK(haltAttempts == 0);
+    runIdleScript(oneTick, sizeof(oneTick));
+    CHECK(halts == 1 && haltAttempts == 1);
+    runIdleScript(stalled, sizeof(stalled));
+    CHECK(haltAttempts == 1);            /* A new wait must earn its own evidence. */
+
+    idleDpcPass = 6;
+    WvKeInitializeDpc(&idleProbeDpc, idleProbe, NULL);
+    runIdleScript(twoTicks, sizeof(twoTicks));
+    CHECK(halts == 3 && haltAttempts == 3 && idleDpcRan == 1);
+    CHECK(haltWithIfClear == 0 && haltWithWork == 0 && haltTooSoon == 0);
+
+    idleDpcPass = 0;
+    dpcPass = 0;
+    refuseHalt = 1;
+    runIdleScript(twoTicks, sizeof(twoTicks));
+    CHECK(halts == 3 && haltAttempts == 5 && haltTooSoon == 0);
 }
 
 static WK_DEVNODE unplugRoot, unplugChild;
@@ -3339,10 +3353,9 @@ static void shutdownCases(void)
     inChild(shutdownAtCheckpoint, "begun while an APM query is answered, at its checkpoint");
     inChild(shutdownStartDuring, "with a start finishing during the drain");
     inChild(shutdownMajorLateCase, "with a registered shutdown answered after its bound");
-    inChild(shutdownIdleCase, "with a held shutdown, idle halts and a DPC queued between passes");
+    inChild(shutdownIdleCase, "with a held shutdown and a deferred VMM timeout");
     inChild(shutdownMaskedCase, "with a held shutdown and interrupts masked");
-    inChild(shutdownStoppedTickCase, "with a stopped tick and a subsequent idle wait");
-    inChild(shutdownNoTickCase, "with a held shutdown and no timer wake");
+    inChild(shutdownIdleClockCase, "with scripted clock advances, wake time, and pending work");
 }
 
 static void deviceFilters(void)

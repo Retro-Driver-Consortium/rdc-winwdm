@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-What was run for design record 0038: `CONFIG_APM` translated into system power IRPs, the shutdown pass in a thread of its own with each IRP dispatched from a thread of its own and bounded, the containment of a controller whose own stack did not complete its shutdown, and the interrupt gate at the exit. Host tests, altered copies and the MSVC 6.0 build of the images. No guest was run; every guest reading is owed (task 3.5-R).
+What was run for design record 0038: `CONFIG_APM` translated into system power IRPs, the shutdown pass in a thread of its own with each IRP dispatched from a thread of its own and bounded, the containment of a controller whose own stack did not complete its shutdown, and the interrupt gate at the exit. The initial work covered host tests, altered copies and the MSVC 6.0 build. Section 6 compares two later Windows 95 OSR2 QEMU readings.
 
 ## 1. Host tests
 
@@ -98,3 +98,65 @@ imports per image and `check-imports: 7 images, 0 failed`.
 | `cmtrace/WINWDM.386` | `d110d3777079160563d34f38d2175acff2a44fe827504412cfaf58ca25d217cb` |
 
 A guest reading of the physical wake path is owed.
+
+## 6. Fresh VMM clock evidence during CONFIG_SHUTDOWN
+
+The fetched OSR2 QEMU run of `666cbad6` (cmtrace SHA-256
+`ba14bba7a8d53f1f6c1c1d96e7dfca81daac66316995cff4dc4c52437d203348`)
+logged 4,008 passes. Its last sampled idle count was 3,841. The clock
+passed its 55 s bound and the run finished 85 wall seconds after the
+shutdown keys were sent, from the queue log timestamps.
+
+The OSR2 QEMU run of `09b03600` (cmtrace SHA-256
+`d110d3777079160563d34f38d2175acff2a44fe827504412cfaf58ca25d217cb`)
+logged exactly 12,445,029 entered and returned passes with IF set and
+zero halts. The clock advanced from 9,711 to 74,711 ms. The run boot
+took 629 wall seconds, with 414 s between the shutdown keys and the
+end in the queue log timestamps.
+Both readings ended at their whole bounds.
+
+The VMM invokes `tick_thunk` for the 10 ms `Set_Global_Time_Out`.
+`WkPlatOnTick` re-arms the timeout and increments `tickDelivered`.
+Stage 2 arms it at initialization and cancels it after the shutdown
+wait. The old trace could not show the handle or the counter during
+the wait. Its clock progress and complete passes are consistent with
+the global timeout callback being deferred while CONFIGMG waits.
+The passes update `KeTickCount` from VMM time and expire WINWDM timers.
+`tickDelivered` changes only in the VMM timeout callback.
+
+The ordinary and `WK_CM_TRACE` lifecycle binaries built using the
+Makefile's WSL GCC flags and each printed
+`PASS: 1629 Plug and Play lifecycle checks`, exit 0. The trace test
+observed both idle fallbacks and halts with the fake timeout armed and
+zero callbacks. The scripted tests advanced clock time by 9 ms then
+1 ms, stopped it across passes and across a new wait, supplied 30 ms
+of wake time, queued a DPC after an empty pass and refused a platform
+halt. The held shutdown still reached the per-send and whole bounds.
+
+| Scheduler alteration | Build rc | Run rc |
+|---|---:|---:|
+| Allow a halt after 1 ms | 0 | 1 |
+| Count clock time before wait entry | 0 | 1 |
+| Reuse the time spent halted | 0 | 1 |
+| Reuse evidence after a platform refusal | 0 | 1 |
+| Disable halting | 0 | 1 |
+| Ignore saved IF | 0 | 1 |
+| Allow idling after a productive pass | 0 | 1 |
+| Omit the DPC queue recheck | 0 | 1 |
+
+WSL `make -j8 check` exited 0. The MSVC 6.0 `vmm` build exited 0.
+The separate check of the rebuilt images reported
+`check-imports: 7 images, 0 failed`.
+
+| Image | SHA-256 |
+|---|---|
+| `WINWDM.386` | `151d07ff01a38f88eee31638f0a3b846596ff289325200ede2f485984c74e690` |
+| `W100.386` | `65d958f77f8a946c3a2ab20a2172192acc43f0e940cb877ddb04790e347105de` |
+| `W105.386` | `3bf4255c3e1e45196e321aa9576b9a5cc5f5f2ad4e42c32ba8c2fbe97b60c9cf` |
+| `W110.386` | `4f06ea6ecd5b2e9a66b31bb758546fd4390d0277651fabca9c370c65e9797c0a` |
+| `W120.386` | `8a94f811b88f1843a1cd4a9d17440c24f0ba5b200d0761267dad30f39f5be717` |
+| `W130.386` | `1690826ef170c9bd712c632552ecb324792c44953c3b285f9cb8738fc8f7abfc` |
+| `cmtrace/WINWDM.386` | `b23a3e02c488d0b9446a5a2c7f7cfd7bd647a858d106d10c580986f59f07cc8f` |
+
+A new OSR2 QEMU run is owed to measure shutdown wall time and read
+callback counts, the timeout armed flag, halts and fallbacks together.

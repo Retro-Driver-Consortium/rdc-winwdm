@@ -192,14 +192,28 @@ VOID WkPlatRestore(ULONG token)
     if (token & WK_PLAT_INTERRUPT_FLAG) WkCcEnable();
 }
 
-ULONG WkPlatTickCount(VOID)
+ULONG WkPlatTickCount(BOOLEAN *armed)
 {
-    return tickDelivered;
+    ULONG token = WkPlatDisable();
+    ULONG delivered = tickDelivered;
+    *armed = (BOOLEAN)(tickTimeOut != 0);
+    WkPlatRestore(token);
+    return delivered;
 }
 
 BOOLEAN WkPlatHalt(ULONG token)
 {
-    if (!(token & WK_PLAT_INTERRUPT_FLAG) || !started || stopping || !tickTimeOut)
+    ULONG status;
+    if (!(token & WK_PLAT_INTERRUPT_FLAG) || !started || stopping ||
+        !tickTimeOut || (WkPlatPortRead(0x21, 1) & 1))
+        return FALSE;
+
+    /* Check for a loaded, periodic channel 0 (8254 status readback).
+     * Advancing VMM time does not by itself establish a wake source. */
+    WkPlatPortWrite(0x43, 1, 0xe2);
+    status = WkPlatPortRead(0x40, 1);
+    if ((status & 0x40) || !(status & 0x30) ||
+        ((status & 0x06) != 0x04 && (status & 0x06) != 0x06))
         return FALSE;
     WkPlatHaltMasked();
     return TRUE;

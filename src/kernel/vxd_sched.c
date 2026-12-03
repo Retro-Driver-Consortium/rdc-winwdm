@@ -1446,41 +1446,66 @@ VOID WkSchedTick(VOID)
     if (request) WkPlatRequestPass();
 }
 
-static BOOLEAN idleAfterPass(volatile LONG *done, ULONGLONG deadline,
-    ULONG waitTicks, PULONG lastHaltTicks)
+typedef enum {
+    WK_IDLE_SPIN, WK_IDLE_REFUSED, WK_IDLE_HALTED
+} WK_IDLE_RESULT;
+
+static WK_IDLE_RESULT idleAfterPass(volatile LONG *done, ULONGLONG deadline,
+    ULONGLONG *spinStart)
 {
     ULONG token = WkPlatDisable();
-    BOOLEAN halted = FALSE;
+    WK_IDLE_RESULT result = WK_IDLE_SPIN;
     if ((token & WK_PLAT_INTERRUPT_FLAG) && WkIrql == PASSIVE_LEVEL && !*done) {
         ULONGLONG now = WkSchedInterruptTime();
         PLIST_ENTRY first = timerList.Flink;
-        ULONG ticks = WkPlatTickCount();
         /* An interrupt could have queued work after the pass ended. */
-        if (now < deadline && listEmpty(&readyQueue) && listEmpty(&dpcQueue) &&
-            (first == &timerList || CONTAINER(first, KTIMER, TimerListEntry)->DueTime.QuadPart > now) &&
-            (ULONG)(ticks - waitTicks) >= 2 && ticks != *lastHaltTicks) {
-            halted = WkPlatHalt(token);
-            /* A callback during the wake is already spent. */
-            if (halted) *lastHaltTicks = WkPlatTickCount();
+        if (now < deadline && now - *spinStart >= 100000 &&
+            listEmpty(&readyQueue) && listEmpty(&dpcQueue) &&
+            (first == &timerList || CONTAINER(first, KTIMER, TimerListEntry)->DueTime.QuadPart > now)) {
+            if (WkPlatHalt(token)) {
+                result = WK_IDLE_HALTED;
+                /* The interval spent halted is already accounted for. */
+                *spinStart = WkSchedInterruptTime();
+            } else {
+                result = WK_IDLE_REFUSED;
+                *spinStart = now;
+            }
         }
     }
     WkPlatRestore(token);
-    return halted;
+    return result;
 }
+
+#ifdef WK_CM_TRACE
+typedef struct {
+    ULONG Halts, Spins, Refusals, StartTicks;
+} WK_IDLE_TRACE;
+
+static VOID traceIdle(const WK_IDLE_TRACE *idle, const char *reason)
+{
+    BOOLEAN armed;
+    ULONG ticks = WkPlatTickCount(&armed);
+    WkCmTraceLog("WkSchedRunUntil idle %s evidence %lu halts %lu fallbacks %lu refusals %lu callbacks %lu armed %u",
+        reason, idle->Halts + idle->Refusals, idle->Halts,
+        idle->Spins, idle->Refusals, ticks - idle->StartTicks, (unsigned)armed);
+}
+#endif
 
 static BOOLEAN runUntil(volatile LONG *done, ULONG milliseconds, BOOLEAN idle)
 {
-    ULONG waitTicks = idle ? WkPlatTickCount() : 0;
-    ULONG lastHaltTicks = waitTicks;
-    ULONGLONG deadline = WkSchedInterruptTime() + (ULONGLONG)milliseconds * 10000;
+    ULONGLONG spinStart = WkSchedInterruptTime();
+    ULONGLONG deadline = spinStart + (ULONGLONG)milliseconds * 10000;
 #ifdef WK_CM_TRACE
-    ULONGLONG now = deadline - (ULONGLONG)milliseconds * 10000;
     BOOLEAN trace = WkCmTraceShutdownActive();
     WK_CM_WAIT_PASSES passes = { 0, 0 };
-    ULONG halted = 0;
+    WK_IDLE_TRACE idleTrace = { 0, 0, 0, 0 };
+    if (trace && idle) {
+        BOOLEAN armed;
+        idleTrace.StartTicks = WkPlatTickCount(&armed);
+    }
     if (trace)
         WkCmTraceLog("WkSchedRunUntil enter clock %I64u deadline %I64u (100 ns) IF %u",
-            now, deadline, WkCmTracePhysicalIf());
+            spinStart, deadline, WkCmTracePhysicalIf());
 #endif
     while (!*done) {
         BOOLEAN empty;
@@ -1490,6 +1515,7 @@ static BOOLEAN runUntil(volatile LONG *done, ULONG milliseconds, BOOLEAN idle)
             if (trace)
                 WkCmTraceLog("WkSchedRunUntil timeout entered %lu returned %lu clock %I64u deadline %I64u (100 ns) IF %u",
                     passes.Entered, passes.Returned, passTime, deadline, WkCmTracePhysicalIf());
+            if (trace && idle) traceIdle(&idleTrace, "timeout");
 #endif
             return FALSE;
         }
@@ -1499,10 +1525,19 @@ static BOOLEAN runUntil(volatile LONG *done, ULONG milliseconds, BOOLEAN idle)
         else
 #endif
             empty = WkSchedPass();
-        if (idle && empty && idleAfterPass(done, deadline, waitTicks, &lastHaltTicks)) {
+        if (idle && empty) {
+            WK_IDLE_RESULT result = idleAfterPass(done, deadline, &spinStart);
 #ifdef WK_CM_TRACE
-            if (trace && (++halted & 255) == 1)
-                WkCmTraceLog("WkSchedRunUntil idle count %lu", halted);
+            if (trace) {
+                if (result == WK_IDLE_HALTED) {
+                    if ((++idleTrace.Halts & 255) == 1) traceIdle(&idleTrace, "halt");
+                } else {
+                    if (result == WK_IDLE_REFUSED) ++idleTrace.Refusals;
+                    if ((++idleTrace.Spins & 65535) == 1) traceIdle(&idleTrace, "fallback");
+                }
+            }
+#else
+            (void)result;
 #endif
         }
     }
@@ -1510,6 +1545,7 @@ static BOOLEAN runUntil(volatile LONG *done, ULONG milliseconds, BOOLEAN idle)
     if (trace)
         WkCmTraceLog("WkSchedRunUntil done entered %lu returned %lu clock %lu ms IF %u",
             passes.Entered, passes.Returned, WkPlatMilliseconds(), WkCmTracePhysicalIf());
+    if (trace && idle) traceIdle(&idleTrace, "done");
 #endif
     return TRUE;
 }
