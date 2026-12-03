@@ -174,7 +174,7 @@ static BOOL pipeRequest(const char *command, char *reply, DWORD capacity, DWORD 
     /* The NT 3.51 and 4.0 ADVAPI32 exports can read the NPFS object's
      * owner from the very handle used for I/O. Resolve the NT pipe calls
      * at run time so this executable also loads on Windows 9x. The local
-     * pipe's ACL reserves instance creation for LocalSystem (record 0071).
+     * pipe's ACL reserves instance creation for LocalSystem (record 0075).
      * Anonymous SQOS prevents a server impersonating us during the check. */
     if (!query || !ownerOf || !equal || !waitPipe || !setMode || !transact) {
         SetLastError(ERROR_ACCESS_DENIED);

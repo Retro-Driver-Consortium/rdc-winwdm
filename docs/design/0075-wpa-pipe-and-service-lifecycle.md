@@ -1,4 +1,4 @@
-# 0071 - WPA pipe authentication and service lifecycle
+# 0075 - WPA pipe authentication and service lifecycle
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
