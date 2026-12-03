@@ -75,6 +75,9 @@ def floor_providers():
                 provider = "system"
             elif name == "KeAreApcsDisabled" and i == 0:
                 provider = "held"
+            elif pair == HASH:
+                # The preflight predates the native fold on the NT hosts.
+                provider = "legacy-partial"
             elif name in host:
                 provider = normalize(row["Host"])
             else:

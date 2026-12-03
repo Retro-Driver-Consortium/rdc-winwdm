@@ -2360,6 +2360,26 @@ static void registryStep9(void)
     watchRegistry = 0;
 }
 
+static void hash98(void)
+{
+    typedef NTSTATUS (NTAPI *HASH)(PCUNICODE_STRING, BOOLEAN, ULONG, PULONG);
+    WCHAR chars[] = { 0x0430, 0x00e9 };
+    UNICODE_STRING text = { sizeof(chars), sizeof(chars), chars };
+    const WK_RTL_EXPORT *entry;
+    HASH provider;
+    ULONG hash;
+
+    asDefault();
+    provider = (HASH)form("RtlHashUnicodeString");
+    for (entry = WkRtlExports; entry->Name; ++entry)
+        if (!strcmp(entry->Name, "RtlHashUnicodeString")) break;
+    /* The 98 family has no native upcase pointer to call. */
+    CHECK(provider && (PVOID)provider == entry->Address);
+    if (!provider || (PVOID)provider != entry->Address) return;
+    CHECK(provider(&text, TRUE, 1, &hash) == STATUS_SUCCESS);
+    CHECK(hash == 0x0430u * 65599u + 0x00c9u);
+}
+
 static void step3Gate(void)
 {
     typedef NTSTATUS (NTAPI *HASH)(PCUNICODE_STRING, BOOLEAN, ULONG, PULONG);
@@ -2451,6 +2471,7 @@ int main(void)
     initStates();
     asDefault();
     portCls();
+    hash98();
     step3Gate();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.SYS checks\n", checks);

@@ -1108,7 +1108,18 @@ ULONG WhKernel2SelfTest(void)
     RtlInitUnicodeString(&text, digits);
     CHECK(NT_SUCCESS(rtlHashUnicodeString(&text, TRUE, 1, &hash)) &&
           hash == (ULONG)RtlUpcaseUnicodeChar(digits[0]) * 65599u + RtlUpcaseUnicodeChar(digits[1]),
-          "RtlHashUnicodeString");
+          "RtlHashUnicodeString algorithm 1");
+    CHECK(NT_SUCCESS(rtlHashUnicodeString(&text, TRUE, 0, &hash)) &&
+          hash == (ULONG)RtlUpcaseUnicodeChar(digits[0]) * 65599u + RtlUpcaseUnicodeChar(digits[1]),
+          "RtlHashUnicodeString algorithm 0");
+    CHECK(NT_SUCCESS(rtlHashUnicodeString(&text, FALSE, 1, &hash)) &&
+          hash == 0x0430u * 65599u + 0x00e9u, "RtlHashUnicodeString case sensitive");
+    CHECK(rtlHashUnicodeString(&text, TRUE, 2, &hash) == STATUS_INVALID_PARAMETER,
+          "RtlHashUnicodeString invalid algorithm");
+    CHECK(rtlHashUnicodeString(NULL, TRUE, 1, &hash) == STATUS_INVALID_PARAMETER,
+          "RtlHashUnicodeString NULL string");
+    CHECK(rtlHashUnicodeString(&text, TRUE, 1, NULL) == STATUS_INVALID_PARAMETER,
+          "RtlHashUnicodeString NULL hash");
     ioGetStackLimits(&low, &high);
     CHECK(low < (ULONG_PTR)&low && (ULONG_PTR)&low < high && ioWithinStackLimits((ULONG_PTR)&hash, 4), "stack limits");
     WhLog("selftest: stack %p - %p\n", (PVOID)low, (PVOID)high);

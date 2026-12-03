@@ -109,6 +109,11 @@ def adopted_runtime_modes(directory):
           failure='lookup(&mdlName) == form("MmAdvanceMdl")')
     check(directory, "adopted hash skips native fold", args[0], "if (insensitive) c = WkW120UpcaseUnicodeChar(c);",
           "(void)insensitive;", args[1], flags, helpers=helpers, failure="upcaseCalls == (algorithm + 1) * 4")
+    check(directory, "98 hash selects native fold", args[0],
+          "    if (family98)\n        return (e->Approx & WK_W120_APPROX_98) ? approx : form;\n",
+          "    if (family98 && !WkW120StrEq(e->Name, \"RtlHashUnicodeString\"))\n"
+          "        return (e->Approx & WK_W120_APPROX_98) ? approx : form;\n",
+          args[1], flags, helpers=helpers, failure="provider && (PVOID)provider == entry->Address")
 
 
 def current_nt_level(directory):
@@ -137,7 +142,7 @@ def selftest():
         adopted_runtime_modes(Path(temp))
         current_vmm_modes(Path(temp))
         current_nt_level(Path(temp))
-    print("wdxp_step3_gate_alter: adopted static/runtime MDL leaks, lost opt-in and missing native hash fold caught")
+    print("wdxp_step3_gate_alter: adopted static/runtime MDL leaks, lost opt-in and both hash provider changes caught")
     print("wdxp_step3_gate_alter: default leak, lost opt-in, held bind, native replacement and early level cut caught")
 
 

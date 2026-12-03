@@ -65,6 +65,8 @@ routine from the native NT kernel. The Windows 2000 DDK ntddk.h
 declares it as WCHAR NTAPI (WCHAR). The gate receipt checks the four
 2000 export catalogues and, during the full replay, the four NT kernel
 images. The VMM and the 98/Me supplement keep the partial Latin-1 fold.
+The 466-name readiness check now counts 447 exact and 19 partial NT
+host names, with 19 option rows and none missing.
 
 **Open edge - XP SP3 Unicode table parity (maintainers).** XP SP3's
 table can differ for characters Unicode added after Windows 2000.
@@ -122,8 +124,10 @@ resolver chain and check runtime lookup in both modes. They check
 the named MDL refusal, the opt-in provider, held refusals and default
 exact and native controls. The hash test checks both algorithms,
 invalid arguments, and a native stub that folds Cyrillic and Latin-1
-characters. Altered copies exercise default leakage, lost opt-in,
-a bypassed native fold, held bindings, native replacement and the
+characters. The 98-family thunk hashes with the portable Latin-1 fold
+when the native upcase pointer is null. Altered copies exercise default
+leakage, lost opt-in, a bypassed native fold, native fold selected on the
+98 family, held bindings, native replacement and the
 interim VMM option and NT level behavior.
 
 The affected MSVC groups are `host nt w120 wkw120vxd w120stub tests`.

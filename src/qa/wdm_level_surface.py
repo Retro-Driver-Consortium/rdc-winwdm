@@ -513,6 +513,21 @@ def levelcheck(src=SRC, surface_csv=SURFACE_CSV, state_csv=STATE_CSV, floor10_cs
                 failures.append("%s: %s: %s %s, but the surface check finds it %s"
                                 % (tl, name, side, state, "there" if present else "missing"))
 
+    hash_key = ("NTOSKRNL.EXE", "RtlHashUnicodeString")
+    if hash_key in state_of:
+        receipt = Path(state_csv).with_name("xp-step3-gate-capabilities.csv")
+        with receipt.open(encoding="ascii", newline="") as stream:
+            hash_rows = [r for r in csv.DictReader(stream)
+                         if (r["module"].upper(), r["name"]) == hash_key]
+        row = state_of[hash_key]
+        if len(hash_rows) != 1 or any(
+                hash_rows[0][profile] != state
+                for profiles, state in (
+                    (("95 retail", "95 OSR2"), "legacy-partial" if row[2] == "partial" else row[2]),
+                    (("NT 3.1", "NT 3.50", "NT 3.51", "NT 4.0"), row[5]),
+                ) for profile in profiles):
+            failures.append("%s: %s: readiness differs from %s" % (tl, hash_key[1], receipt.name))
+
     def held(constant, level, has, ready):
         if level not in level_rows:
             failures.append("%s states %#x, not a level the check knows (1.0, 1.10, 1.20)" % (constant, level))
