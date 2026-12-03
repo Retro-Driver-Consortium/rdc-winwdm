@@ -530,6 +530,8 @@ def compare(imported, allowed):
 def list_names(path, nt3_variant):
     folder = os.path.basename(os.path.dirname(os.path.abspath(path))).lower()
     name = os.path.basename(path).lower()
+    if name == "wdmhostf.sys":
+        return ("wdmhost.sys.allow",)
     if name in NT3_WIZARDS and (folder == "nt3" or (folder == "fail" and nt3_variant == "ndis")):
         prefix = "nt3-wpa-" if nt3_variant == "wpa" and name in NT3_WPA_LISTS else "nt3-"
         return (prefix + name + ".allow",)
@@ -840,6 +842,8 @@ def self_test():
          lambda: list_names("build/FAIL/SETUP.EXE", "plain"), ("fail-setup.exe.allow", "setup.exe.allow")),
         ("non-NT3 folders keep their lookup with a variant",
          lambda: list_names("build/DESKTOP/SETUP.EXE", "wpa"), ("desktop-setup.exe.allow", "setup.exe.allow")),
+        ("helper rollback host uses the ordinary host list",
+         lambda: list_names("build/WDMHOSTF.SYS", "plain"), ("wdmhost.sys.allow",)),
     ]
     rows = {("ndis.sys", "F")}
     both = lambda system, filename: {"F"} if filename == "ndis.exp" else None

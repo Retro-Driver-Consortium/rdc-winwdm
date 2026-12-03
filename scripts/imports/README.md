@@ -14,6 +14,10 @@ The lists cover the x86 PE images of the release (`src/Makefile`; the imported `
 
 `make check-imports` also reads the release 1 QA images when present: `WKCLASS.SYS`, `WKMISS.SYS`, `WKNOTIFY.SYS`, `WKSHARE.SYS`, `WKSTOP.SYS`, `WKUSBD.SYS`, `WKLVREG.EXE`, `QAINFO/INFO.EXE`, `PMCHECK.EXE` and `GATETEST.EXE`. It also reads `WKCMSS.VXD` and `CMSS.EXE`, the CONFIGMG stop/start fixtures outside the release.
 
+For task 4.9-R, it reads `WKMSIQ.SYS`, `MSIQ.EXE`, `WKMSICM.SYS`,
+`WKMSICR.SYS` and `WDMHOSTF.SYS` when built. The last uses the ordinary
+`wdmhost.sys.allow` list. These images are guest QA fixtures.
+
 ## Format
 
 ASCII with CRLF line endings, as every tracked file. One row per line; blank lines and lines starting with `#` are comments.

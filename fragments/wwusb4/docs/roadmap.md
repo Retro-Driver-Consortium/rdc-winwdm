@@ -1,0 +1,2 @@
+<!-- note to task 4.9-R -->
+  Read on NT 3.1, 3.50, 3.51 and 4.0 in the third run of lane C: the reply fields, hosted and system addresses, unknown names, IRQL, residency and startup rollback on all four systems (43 checks each; WDMHOSTF.SYS for the rollback), the collision of both names with a native owner on NT 3.50, 3.51 and 4.0 (WKMSICM.SYS and WKMSICR.SYS). See [the readings](testing/wwusb4-usb-readings.md). Not read: the standalone helper as the first owner of a name, and the collision row on NT 3.1.

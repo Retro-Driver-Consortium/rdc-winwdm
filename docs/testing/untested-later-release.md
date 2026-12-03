@@ -44,6 +44,8 @@ The WIN3 installer and experimental host return in release 3 (maintainers), with
 
 ### Windows NT 3.1 to 4.0 (later release)
 
+- **4.9-R.** Read in the third run of lane C on NT 3.1, 3.50, 3.51 and 4.0 (rows 1 to 6; row 7 on NT 3.50 to 4.0): [wwusb4-usb-readings.md](wwusb4-usb-readings.md). Not read: the standalone `MSI4HLPR.SYS` or `rdcuhlpr.sys` as the first owner of a name, and the collision row on NT 3.1.
+
 - Task 4.10-R still owes the guest readings of the WDMHOST controller inventory, including v2 disk numbers and SCSI addresses, port association, shared ports and removal or restart (design record 0056).
 
 - The class name, class GUID and capability word at the end of each line of the driver host's tree (`HOSTCTL tree`), were not tried on Windows NT 3.1, 3.50, 3.51 or 4.0 (design record 0034; task 4.6; `treeclass-nt40-tree`).

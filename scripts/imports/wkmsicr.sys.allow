@@ -1,0 +1,6 @@
+# wkmsicr.sys.allow: task 4.9-R guest QA only (scripts/check-imports.py).
+
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!IoCompleteRequest
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!RtlInitUnicodeString
