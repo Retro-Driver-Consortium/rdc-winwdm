@@ -299,9 +299,18 @@ a no-advance wake, pending work, platform refusal and wait boundaries.
 The platform fake verifies that an unmasked IRQ0 in service prevents
 the halt and that the halt can proceed when the in-service bit clears.
 An altered platform copy that ignores the in-service register must
-fail that test. The [h4 QEMU readings](../testing/wwusb5-usb-readings.md#final-halting-wait-under-question-670)
-record the wake counts, bounds and shutdown wall times before the
-in-service check was added.
+fail that test. The host fake exercises the decision logic with
+scripted values. The QEMU guests exercise the platform probes
+against the emulated PIC and PIT.
+
+Commit `960d68ab` fixed the in-service defect by refusing a halt
+when IRQ0 is in service, made tick delivery bookkeeping trace-only
+and corrected the test record labels to identify the earlier builds.
+The [final build's QEMU readings](../testing/wwusb5-usb-readings.md#qemu-readings-from-the-final-build-960d68ab)
+record six completed held-stack shutdowns and both controls. One
+OSR2 run with two held stacks stayed on the shutdown screen with
+no shutdown markers in the trace. The cause remains open. Three
+same-case repeats completed.
 
 ## 4. What stays
 

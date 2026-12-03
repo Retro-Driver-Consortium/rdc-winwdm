@@ -120,12 +120,13 @@ The lane built the sets with its `build.ps1`. The six release images
 from the earlier trace-only head `b2689001` (`out-trace2`) matched
 `dev` byte for byte by SHA-256. Its instrumented cmtrace image had
 the fixed trace hash listed above. For the final release images
-(`out-hlt5`), the linked objects that differ from `dev` are the
+(`out-hlt5`, `960d68ab`), the linked objects that differ from `dev` are the
 shutdown-idling changes in `vxd_pnp`, `vxd_sched`, `vxd_plat` and
 the platform halt thunk in `vxd_plat.asm`. Compared with `out-hlt4`,
 only the `vxd_plat` link input changes after normalizing COFF
 timestamps and compiler-generated local labels. This input carries
 the PIC in-service check and the trace-only tick bookkeeping.
+`sha256sum` confirmed every `out-dev` and `out-hlt5` value below.
 
 | Image | SHA-256, `dev` `eb7b8f0d` (`out-dev`) | SHA-256, `2b1f9cae` (`out-hlt4`) | SHA-256, final build (`out-hlt5`) |
 |---|---|---|---|
@@ -170,10 +171,13 @@ and PIT probes are still platform checks.
 
 ### Final halting wait under question 670
 
-The maintainers decided to "Pause between checks". The `-h4` jobs each
-used the `2b1f9cae` cmtrace image (SHA-256 in the build table above)
-and read the clock-advance rules before the master PIC in-service
-check was added.
+The maintainers decided to "Pause between checks".
+
+#### QEMU readings before the PIC in-service check
+
+Each `-h4` job used the `2b1f9cae` cmtrace image and read the
+clock-advance rules before the master PIC in-service check was
+added. See the build table above for the SHA-256.
 All six single QEMU readings exited 0. The four held-stack shutdowns
 passed 12/12 checks each and both controls passed 10/10 each. Keys and run end are the runner's elapsed counters. Wall time is the
 difference between the two printed timestamps in each job's queue
@@ -220,7 +224,51 @@ on these runs. The PIC mask, in-service and PIT probes cannot prove
 delivery. A halt can still block if interrupt delivery stops after a
 proven wake. Real hardware remains unread.
 
-final-head guest rows: see next commit
+#### QEMU readings from the final build (960d68ab)
+
+The eight completed jobs' `result.json` files identify the
+`out-hlt5` cmtrace image listed above. Wall time is the difference
+between the printed key and run-boot end timestamps in each queue
+log. The cancelled job has no run-boot end, so its time is from keys
+to the queue cancellation. The halt counts come from the final
+`WkSchedRunUntil idle timeout` or `idle done` line in each trace.
+
+| Job | Case | Wall time (s) | Queue exit | Checks | Halts | Chained | Unproven wakes | Spin fallbacks | Guest start / first whole bound (ms) |
+|---|---|---:|---:|---|---:|---:|---:|---:|---|
+| `wwusb5-osr2-cm-noanswer-h5` | One held stack | 87 | 0 | 12/12 | 4,005 | 4,004 | 0 | 1,614 | 9,725 / 64,726 |
+| `wwusb5-rtm-cm-noanswer-h5` | One held stack | 84 | 0 | 12/12 | 4,005 | 4,004 | 0 | 1,683 | 10,714 / 65,715 |
+| `wwusb5-osr2-cm-noanswerx-h5` | One held stack, CMSHUT | 78 | 0 | 12/12 | 4,005 | 4,003 | 1 | 3,192 | 9,987 / 64,987 |
+| `wwusb5-osr2-cm-noanswer2-h5` | Two held stacks, stuck | 834 to cancellation | -1 | No result | - | - | - | - | - |
+| `wwusb5-osr2-cm-noanswer2-h5b` | Two held stacks | 97 | 0 | 12/12 | 4,734 | 4,733 | 0 | 1,701 | 9,904 / 74,917 |
+| `wwusb5-osr2-cm-noanswer2-h5c` | Two held stacks | 96 | 0 | 12/12 | 4,734 | 4,733 | 0 | 1,555 | 9,862 / 74,876 |
+| `wwusb5-osr2-cm-noanswer2-h5d` | Two held stacks | 96 | 0 | 12/12 | 4,734 | 4,733 | 0 | 1,714 | 9,958 / 74,972 |
+| `wwusb5-rtm-cm-shutdown-h5` | Shutdown, nothing held | 27 | 0 | 10/10 | 0 | 0 | 0 | 0 | 10,727 / - |
+| `wwusb5-osr2-cm-restart-h5` | Restart, nothing held | 21 | 0 | 10/10 | 0 | 0 | 0 | 0 | 9,625 / - |
+
+The six completed held-stack jobs reached the whole bound (55 s
+with one held stack, 65 s with two). They passed over the held
+stacks, closed the interrupt gate and finished containment, with
+PCI command 0503 read back on the skipped roots. Both control
+traces show two stacks told, zero passed over and no containment
+needed.
+
+**Open point.** `wwusb5-osr2-cm-noanswer2-h5` was the only stuck
+run reported in the ten-run series for this image. The
+available queue logs identify nine jobs, including the cancelled
+run. The run used the same case and staged package as the three
+passing repeats, and cancellation left no per-run `result.json`
+to verify its image hash independently. In
+`fetched/wwusb5-osr2-cm-noanswer2-h5-stuck/`, `run-t330.png`,
+`run-t600.png` and `run-t900.png` show the same "Please wait
+while your computer shuts down." screen. The queue cancelled it
+about 14 minutes after the shutdown keys. The trace stops in
+startup output after both stacks started. It contains no
+`shutdown clock start`, `shutdown begun` or idle line. There
+is no trace evidence that WINWDM entered shutdown or attempted
+a halt. The cause remains unexplained, and the trace cannot rule
+out the halt code. The [earlier lane's stuck runs](wwusb4-usb-readings.md#finding-4-the-35-r-rows-rig-rebuilt)
+showed the same screen with shutdown markers present. All three
+repeats of this case passed.
 
 ### CMSHUT trigger
 

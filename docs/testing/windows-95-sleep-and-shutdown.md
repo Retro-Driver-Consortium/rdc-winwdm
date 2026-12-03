@@ -174,7 +174,7 @@ PIC and that PIT channel 0 is loaded in periodic mode. These checks cannot
 prove interrupt delivery. A halt can still block if delivery stops after
 a proven wake.
 
-The six [h4 QEMU jobs](wwusb5-usb-readings.md#final-halting-wait-under-question-670)
+The six [h4 QEMU jobs](wwusb5-usb-readings.md#qemu-readings-before-the-pic-in-service-check)
 read the clock-advance rules on OSR2 and retail before the PIC in-service
 check was added. All six exited 0. In the single held-stack OSR2 job
 `wwusb5-osr2-cm-noanswer-h4`, the trace counted 4,005 halts, including
@@ -214,7 +214,11 @@ imports on each image and printed `check-imports: 7 images, 0 failed`.
 | `W130.386` | `96aa6698ed40736556a6feda3ed2e0dab01ed2b864bf42c2a50b334a3a5ff3ea` |
 | `cmtrace/WINWDM.386` | `ed939b8a3b4a4dc4faf2ce720827fbd76c8e8b3163fd651153ca83f21e5645d0` |
 
-### PIC in-service guard
+### PIC in-service guard (960d68ab)
+
+Commit `960d68ab` fixed the in-service defect by refusing a halt
+when IRQ0 is in service. It made tick delivery bookkeeping trace-only
+and corrected the labels for the earlier builds and readings.
 
 WSL GCC built the platform halt body over fake master PIC, PIT and halt
 primitives. The ordinary test printed `PASS: 26 platform halt checks`
@@ -224,6 +228,8 @@ With IRQ0 masked, the halt was refused. An altered copy which read the
 ISR but ignored its value compiled with exit 0 and ran with exit 1.
 Its first failing assertion was
 `!WkPlatHalt(WK_PLAT_INTERRUPT_FLAG, &advanced)` in the in-service case.
+The host fake supplies the probe results. Only the guest readings
+exercise the platform probes against the emulated PIC and PIT.
 
 WSL `make -j8 check` exited 0. The MSVC 6.0 `build.ps1` rebuild into
 `out-hlt5` printed
@@ -231,3 +237,10 @@ WSL `make -j8 check` exited 0. The MSVC 6.0 `build.ps1` rebuild into
 on each image and printed `check-imports: 7 images, 0 failed`. The
 [build hashes](wwusb5-usb-readings.md#vmm-release-and-trace-image-hashes)
 identify the six release images and the trace build.
+
+The [final build's QEMU readings](wwusb5-usb-readings.md#qemu-readings-from-the-final-build-960d68ab)
+record the whole bound and containment in six held-stack shutdowns,
+and both controls completed with zero halts. A separate OSR2 run
+with two held stacks stayed on the shutdown screen without logging
+shutdown entry or any idle line. Its cause remains open. All three
+same-case repeats passed.
