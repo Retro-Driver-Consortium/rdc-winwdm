@@ -271,17 +271,21 @@ miniport's halt handler after surprise removal remains unread.
   children-first power delivery on devnodes hosted by WINWDM's CONFIGMG
   backend (record 0038, section 3.3.1).
 - **Windows 98 Second Edition loader gate (record 0044, section 3.1):
-  read.** The gate probes and the production layer's boots are in
-  [NDIS host readings, sections 12, 14 and 25](ndis-host.md). On Second
-  Edition and Me the layer's table is registered and a miniport's
-  `ndis.sys` imports bind through it.
+  read.** The gate probes are in
+  [NDIS host readings, section 12](ndis-host.md) and the production
+  layer's boots in section 14. On Second Edition and Me the layer's
+  table is registered and a miniport's `ndis.sys` imports bind through
+  it.
 - **Windows 98 Second Edition and Me on the native-table path
-  (`WKN51.VXD` with `WKN51L.SYS`), partly read.** The 5.1 fixture read
-  `NdisGetVersion` as 5.0, was refused 5.1 registration with
+  (`WKN51.VXD` with `WKN51L.SYS` on Second Edition, `WKN51M.SYS` on
+  Me), partly read.** The 5.1 fixture's `NdisGetVersion` import bound
+  through the layer's table and read 5.0, was refused 5.1 registration with
   `C0010005h`, registered 5.0 on the fallback and exchanged DHCP in both
   directions (section 14; the harness's gateway echo got no reply and
   exited 3). The routed path (`WKN51R.SYS`) has ping, cancellation and
-  surprise removal readings on both systems (sections 17 to 22). Still
+  surprise removal readings on both systems (section 22), with the DOS
+  fallback for opening the original driver and the Windows 2000
+  shared-filename check (sections 20 and 22) still owed. Still
   owed on the native-table path itself: four ping replies from the
   gateway, and the miniport's shutdown handler called once after an
   orderly shutdown request.
@@ -289,7 +293,9 @@ miniport's halt handler after surprise removal remains unread.
   QEMU reading passed native major-5 registration
   ([NDIS host readings, section 15](ndis-host.md)). The provider
   `WKN50F.SYS` is written and host-tested. The WINWDM supplement
-  still owes the provider, control, traffic and unplug checks in
-  [section 21](ndis-host.md#21-windows-98-first-edition-supplement-reading),
-  which need a guest with a PCI bus (`w98fe-pci.img`; see the w98fe
-  readings record of rdc-usb-windows).
+  still owes the Setup gate, provider, control, traffic, unplug,
+  unload, refused-import and uninstall checks in
+  [section 21](ndis-host.md#21-windows-98-first-edition-supplement-reading).
+  Section 15's PCI binding attempt found no PCI enumeration key on the
+  stock base, so the reading takes a First Edition base on which the
+  PCI bus is installed.
