@@ -252,11 +252,24 @@ def build_links(src=SRC):
     for backend, function in BUILDERS.items():
         if function not in functions:
             raise ValueError("build_msvc.py has no %s" % function)
-        body = functions[function]
-        nodes = [body] + [lists[a.attr] for a in ast.walk(body) if isinstance(a, ast.Attribute) and a.attr in lists]
+        # The function and every method of the class it calls as self.NAME(...), to any depth
+        # (group_host hands its compile list to host(), which a second image shares).
+        bodies, todo = [], [functions[function]]
+        while todo:
+            fn = todo.pop()
+            if fn in bodies:
+                continue
+            bodies.append(fn)
+            for call in (n for n in ast.walk(fn) if isinstance(n, ast.Call)):
+                f = call.func
+                if (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "self"
+                        and f.attr in functions and f.attr not in BUILDERS.values()):
+                    todo.append(functions[f.attr])
+        nodes = list(bodies) + [lists[a.attr] for fn in bodies for a in ast.walk(fn)
+                                if isinstance(a, ast.Attribute) and a.attr in lists]
         files = {s for n in nodes for s in strings(n) if re.fullmatch(r"kernel/\w+\.c", s)}
         # [... 'kernel/%s.c' % n ... for n in NAMES]: each of NAMES, a literal or a class list.
-        for comp in (n for n in ast.walk(body) if isinstance(n, (ast.ListComp, ast.GeneratorExp))):
+        for comp in (n for fn in bodies for n in ast.walk(fn) if isinstance(n, (ast.ListComp, ast.GeneratorExp))):
             if "kernel/%s.c" in strings(comp.elt):
                 for gen in comp.generators:
                     files |= {"kernel/%s.c" % s for s in strings(listed(gen.iter)) if re.fullmatch(r"\w+", s)}
@@ -663,6 +676,8 @@ class _Tree:
             "    def group_vmm(self):\n"
             "        return [self.cc(n, s) for n, s in self.VMM1]\n"
             "    def group_host(self):\n"
+            "        return self.host('WDMHOST.SYS')\n"
+            "    def host(self, image):\n"
             "        return [self.cc('host/k_' + n, 'kernel/%%s.c' %% n) for n in %s]\n" % self.builder_host)
 
     def state_rows(self, **change):
