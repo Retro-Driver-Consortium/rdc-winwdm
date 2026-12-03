@@ -394,10 +394,13 @@ static const struct {
     { 1, 0, 10, 0x400, 2, "Net", NULL },
     { 1, 0, 11, 0x400, 2, "Net", "" },
     { 1, 0, 12, 0x400, 2, "Net", "UNTERMINATED.SYS" },
-    { 1, 0, 0, 0x400, 2, "Net", "NOKEY.SYS" }
+    { 1, 0, 13, 0x400, 2, "Net", "NOKEY.SYS" },
+    { 1, 0, 0, 0x400, 2, "Net", "NET7.SYS" }
 };
 static void (WK_CDECL *retryCallback)(unsigned long);
-static unsigned retrySubmissions, retryWalks, retryRequests;
+static const unsigned long retryNodes[] = { 3, 6, 13 };
+static unsigned retrySubmissions, retryWalks, retryRequests, retryStatusReads;
+static unsigned reenumerateRequests, reenumerateStatusReads;
 static int noFailedNetNodes, cmUnavailable;
 
 unsigned long WK_CDECL WkN51CallAtAppyTime(void (WK_CDECL *handler)(unsigned long),
@@ -445,6 +448,17 @@ unsigned long WK_CDECL WkN51GetDevNodeStatus(unsigned long *status, unsigned lon
     CHECK(node > 1 && node < sizeof(devNodes) / sizeof(devNodes[0]) && !flags);
     *status = devNodes[node].status;
     *problem = noFailedNetNodes ? 10 : devNodes[node].problem;
+    if (node == 3 && reenumerateRequests) {
+        ++reenumerateStatusReads;
+        *status = 0;
+        *problem = 0;
+    }
+    if (retryStatusReads < sizeof(retryNodes) / sizeof(retryNodes[0]) &&
+        retryRequests > retryStatusReads && node == retryNodes[retryStatusReads]) {
+        ++retryStatusReads;
+        if (node == 13) return 0xd;
+        if (node == 6) *status = 0;
+    }
     return 0;
 }
 
@@ -481,11 +495,19 @@ unsigned long WK_CDECL WkN51GetDevNodeKey(unsigned long node, const char *subkey
 
 unsigned long WK_CDECL WkN51SetupDevNode(unsigned long node, unsigned long flags)
 {
-    CHECK(!noFailedNetNodes && flags == 1);
-    CHECK((retryRequests == 0 && node == 3) || (retryRequests == 1 && node == 6));
+    CHECK(!noFailedNetNodes && flags == 0);
+    CHECK(retryRequests < sizeof(retryNodes) / sizeof(retryNodes[0]) &&
+        node == retryNodes[retryRequests] && retryStatusReads == retryRequests);
     ++retryRequests;
-    WkW120Debug("miniport loader output\r\n");
-    return node == 3 ? 0x13 : 0;
+    return node == 13 ? 0x13 : 0;
+}
+
+unsigned long WK_CDECL WkN51ReenumerateDevNode(unsigned long node, unsigned long flags)
+{
+    CHECK(node == devNodes[3].parent && flags == 0);
+    CHECK(retryRequests == 1 && retryStatusReads == 1 && reenumerateRequests == 0);
+    ++reenumerateRequests;
+    return 0;
 }
 
 static void reset(void)
@@ -508,7 +530,8 @@ static void reset(void)
 
 static void retryTest(int empty)
 {
-    const char *begin, *snapshot, *before, *after, *retryReport, *request;
+    const char *begin, *snapshot, *before, *after, *retryReport, *request, *statusReport;
+    const char *parentReport, *reenumerateReport, *finalReport;
 
     reset();
     retryWalks = 0;
@@ -534,7 +557,7 @@ static void retryTest(int empty)
     begin = strstr(logText, "WKN51: Device_Init\r\n");
     snapshot = strstr(logText, empty ?
         "Device_Init before ndis.sys publication: Problem-02 devnodes 0x00000000, Net 0x00000000" :
-        "Device_Init before ndis.sys publication: Problem-02 devnodes 0x00000009, Net 0x00000006");
+        "Device_Init before ndis.sys publication: Problem-02 devnodes 0x0000000A, Net 0x00000007");
     before = strstr(logText, "Device_Init publishing ndis.sys");
     after = strstr(logText, "registered ndis.sys");
     CHECK(begin && snapshot && before && after && begin < snapshot && snapshot < before && before < after);
@@ -543,15 +566,32 @@ static void retryTest(int empty)
     WkN51InitComplete();
     CHECK(retrySubmissions == 1 && retryCallback && retryWalks == 3 && !retryRequests);
     if (retryCallback) retryCallback(0);
-    CHECK(retryWalks == 4 && retryRequests == (empty ? 0 : 2));
+    CHECK(retryWalks == 4 && retryRequests == (empty ? 0 : 3));
+    CHECK(retryStatusReads == retryRequests);
+    CHECK(reenumerateRequests == (empty ? 0 : 1));
+    CHECK(reenumerateStatusReads == reenumerateRequests);
+    CHECK(strstr(logText, "CONFIGMG appy-time queue result 0x00000000"));
     retryReport = strstr(logText, empty ?
         "appy time before retry: Problem-02 devnodes 0x00000000, Net 0x00000000" :
-        "appy time before retry: Problem-02 devnodes 0x00000009, Net 0x00000006");
+        "appy time before retry: Problem-02 devnodes 0x0000000A, Net 0x00000007");
     CHECK(after && retryReport && after < retryReport);
     if (!empty) {
-        request = strstr(logText, "retrying Net devnode Enum\\USB\\TEST\\3, CONFIGMG setup result 0x00000013");
-        CHECK(retryReport && request && retryReport < request);
-        CHECK(strstr(logText, "retrying Net devnode Enum\\USB\\TEST\\6, CONFIGMG setup result 0x00000000"));
+        request = strstr(logText, "stage 1 READY for Enum\\USB\\TEST\\3, CONFIGRET 0x00000000");
+        statusReport = strstr(logText, "stage 1 status for Enum\\USB\\TEST\\3, "
+            "CONFIGRET 0x00000000, Problem 02 still present: yes");
+        parentReport = strstr(logText, "stage 2 Get_Parent for Enum\\USB\\TEST\\3, CONFIGRET 0x00000000");
+        reenumerateReport = strstr(logText, "stage 2 Reenumerate_DevNode for Enum\\USB\\TEST\\3, CONFIGRET 0x00000000");
+        finalReport = strstr(logText, "stage 2 status for Enum\\USB\\TEST\\3, "
+            "CONFIGRET 0x00000000, Problem 02 still present: no");
+        CHECK(retryReport && request && statusReport && retryReport < request && request < statusReport);
+        CHECK(statusReport && parentReport && reenumerateReport && finalReport &&
+            statusReport < parentReport && parentReport < reenumerateReport && reenumerateReport < finalReport);
+        CHECK(strstr(logText, "stage 1 READY for Enum\\USB\\TEST\\6, CONFIGRET 0x00000000"));
+        CHECK(strstr(logText, "stage 1 status for Enum\\USB\\TEST\\6, "
+            "CONFIGRET 0x00000000, Problem 02 still present: no"));
+        CHECK(strstr(logText, "stage 1 READY for Enum\\USB\\TEST\\13, CONFIGRET 0x00000013"));
+        CHECK(strstr(logText, "stage 1 status for Enum\\USB\\TEST\\13, "
+            "CONFIGRET 0x0000000D, Problem 02 still present: unknown"));
         CHECK(strstr(logText, "could not get registry key for Net devnode 0x0000000C, result 0x00000013"));
     }
     WkN51InitComplete();

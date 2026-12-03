@@ -31,7 +31,8 @@ vxd-0033!0002   _CONFIGMG_Locate_DevNode
 vxd-0033!0003   _CONFIGMG_Get_Parent
 vxd-0033!0004   _CONFIGMG_Get_Child
 vxd-0033!0005   _CONFIGMG_Get_Sibling
-vxd-0033!0034   _CONFIGMG_Setup_DevNode
+vxd-0033!0033   _CONFIGMG_Reenumerate_DevNode (CM_REENUMERATE_NORMAL)
+vxd-0033!0034   _CONFIGMG_Setup_DevNode (CM_SETUP_DEVNODE_READY)
 vxd-0033!0036   _CONFIGMG_Get_DevNode_Status
 vxd-0033!003d   _CONFIGMG_Get_DevNode_Key
 vxd-0033!003e   _CONFIGMG_Read_Registry_Value

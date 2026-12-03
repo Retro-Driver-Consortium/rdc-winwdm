@@ -37,7 +37,8 @@ long WK_CDECL WkW120RegFlushKey(unsigned long key);
 /* CONFIGMG.H, CONFIGMG.INC, CFG.H and VMMREG.H (record 0080). */
 #define WKN51_CM_PROB_DEVLOADER_FAILED 2UL
 #define WKN51_DN_HAS_PROBLEM 0x400UL
-#define WKN51_CM_SETUP_DOWNLOAD 1UL
+#define WKN51_CM_SETUP_DEVNODE_READY 0UL
+#define WKN51_CM_REENUMERATE_NORMAL 0UL
 #define WKN51_CM_REGISTRY_HARDWARE 0UL
 #define WKN51_CM_REGISTRY_SOFTWARE 1UL
 #define WKN51_REG_SZ 1UL
@@ -46,6 +47,7 @@ unsigned long WK_CDECL WkN51LocateDevNode(unsigned long *node, const char *id, u
 unsigned long WK_CDECL WkN51GetParent(unsigned long *parent, unsigned long node, unsigned long flags);
 unsigned long WK_CDECL WkN51GetChild(unsigned long *child, unsigned long node, unsigned long flags);
 unsigned long WK_CDECL WkN51GetSibling(unsigned long *sibling, unsigned long node, unsigned long flags);
+unsigned long WK_CDECL WkN51ReenumerateDevNode(unsigned long node, unsigned long flags);
 unsigned long WK_CDECL WkN51SetupDevNode(unsigned long node, unsigned long flags);
 unsigned long WK_CDECL WkN51GetDevNodeStatus(unsigned long *status, unsigned long *problem,
     unsigned long node, unsigned long flags);
@@ -931,9 +933,35 @@ static int wkN51HasNtDriver(unsigned long node)
         driver[0] && !driver[bytes - 1];
 }
 
+static void wkN51LogRetryResult(const char *action, const char *key, unsigned long result)
+{
+    WkW120Debug("WKN51: ");
+    WkW120Debug(action);
+    WkW120Debug(" for ");
+    WkW120Debug(key);
+    WkW120Debug(", CONFIGRET ");
+    wkDebugHex(result);
+}
+
+static int wkN51RetryStatus(const char *action, const char *key, unsigned long node)
+{
+    unsigned long status, problem;
+    unsigned long result = WkN51GetDevNodeStatus(&status, &problem, node, 0);
+    int failed = result == 0 && (status & WKN51_DN_HAS_PROBLEM) &&
+        problem == WKN51_CM_PROB_DEVLOADER_FAILED;
+
+    wkN51LogRetryResult(action, key, result);
+    WkW120Debug(", Problem 02 still present: ");
+    if (result != 0)
+        WkW120Debug("unknown\r\n");
+    else
+        WkW120Debug(failed ? "yes\r\n" : "no\r\n");
+    return failed;
+}
+
 static void WK_CDECL wkN51RetryDevNodes(unsigned long refData)
 {
-    unsigned long root, node, next, result;
+    unsigned long root, node, next, result, parent;
     char key[260];
     (void)refData;
 
@@ -943,6 +971,7 @@ static void WK_CDECL wkN51RetryDevNodes(unsigned long refData)
         next = wkN51NextDevNode(node, root);
         if (!wkN51DevloaderFailed(node) || !wkN51NetDevNode(node) || !wkN51HasNtDriver(node))
             continue;
+        key[0] = 0;
         result = WkN51GetDevNodeKey(node, 0, key, sizeof(key), WKN51_CM_REGISTRY_HARDWARE);
         if (result != 0 || !key[0]) {
             WkW120Debug("WKN51: could not get registry key for Net devnode ");
@@ -953,22 +982,36 @@ static void WK_CDECL wkN51RetryDevNodes(unsigned long refData)
             continue;
         }
         key[sizeof(key) - 1] = 0;
-        result = WkN51SetupDevNode(node, WKN51_CM_SETUP_DOWNLOAD);
-        WkW120Debug("WKN51: retrying Net devnode ");
-        WkW120Debug(key);
-        WkW120Debug(", CONFIGMG setup result ");
-        wkDebugHex(result);
+        /* READY asks CONFIGMG to reenable the installed problem devnode. */
+        result = WkN51SetupDevNode(node, WKN51_CM_SETUP_DEVNODE_READY);
+        wkN51LogRetryResult("stage 1 READY", key, result);
         WkW120Debug("\r\n");
+        if (!wkN51RetryStatus("stage 1 status", key, node)) continue;
+
+        result = WkN51GetParent(&parent, node, 0);
+        wkN51LogRetryResult("stage 2 Get_Parent", key, result);
+        WkW120Debug("\r\n");
+        if (result == 0) {
+            /* NORMAL requests asynchronous enumeration in this DDK. */
+            result = WkN51ReenumerateDevNode(parent, WKN51_CM_REENUMERATE_NORMAL);
+            wkN51LogRetryResult("stage 2 Reenumerate_DevNode", key, result);
+            WkW120Debug("\r\n");
+        }
+        (void)wkN51RetryStatus("stage 2 status", key, node);
     }
 }
 
 void WK_CDECL WkN51InitComplete(void)
 {
+    unsigned long result;
+
     if (!wkN51TablePublished || wkN51RetrySubmitted) return;
     /* CONFIGMG can call back inline. Consume the boot's pass first. */
     wkN51RetrySubmitted = 1;
-    if (WkN51CallAtAppyTime(wkN51RetryDevNodes, 0, 0) != 0)
-        WkW120Debug("WKN51: could not queue Net devnode retry\r\n");
+    result = WkN51CallAtAppyTime(wkN51RetryDevNodes, 0, 0);
+    WkW120Debug("WKN51: CONFIGMG appy-time queue result ");
+    wkDebugHex(result);
+    WkW120Debug("\r\n");
 }
 #endif
 
