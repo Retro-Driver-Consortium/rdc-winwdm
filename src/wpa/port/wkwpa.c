@@ -142,17 +142,20 @@ static int create_configuration(void)
     HKEY prefix, configs, config, networks;
     DWORD disposition, enabled = 1;
     LONG result;
+    WkWpaTrace("RegCreateKeyExA begin", "prefix", 0, 0, 0);
     result = RegCreateKeyExA(HKEY_LOCAL_MACHINE, WKWPA_KEY_PREFIX, 0, NULL, 0,
                             KEY_READ | KEY_WRITE, NULL, &prefix, &disposition);
     WkWpaTrace("RegCreateKeyExA", "Supplicant result", result, 0, 0);
     if (result)
         return -1;
+    WkWpaTrace("RegCreateKeyExA begin", "configs", 0, 0, 0);
     result = RegCreateKeyExA(prefix, "configs", 0, NULL, 0, KEY_READ | KEY_WRITE,
                             NULL, &configs, &disposition);
     WkWpaTrace("RegCreateKeyExA", "configs result", result, 0, 0);
     RegCloseKey(prefix);
     if (result)
         return -1;
+    WkWpaTrace("RegCreateKeyExA begin", "config", 0, 0, 0);
     result = RegCreateKeyExA(configs, configuration, 0, NULL, 0, KEY_READ | KEY_WRITE,
                             NULL, &config, &disposition);
     WkWpaTrace("RegCreateKeyExA profile", configuration, result, 0, 0);
@@ -161,11 +164,13 @@ static int create_configuration(void)
         return -1;
     /* Existing profiles keep their own update_config setting. */
     if (disposition == REG_CREATED_NEW_KEY) {
+        WkWpaTrace("RegSetValueExA begin", "update_config", 0, 0, 0);
         result = RegSetValueExA(config, "update_config", 0, REG_DWORD,
                                 (const BYTE *) &enabled, sizeof(enabled));
         WkWpaTrace("RegSetValueExA", "update_config result", result, 0, 0);
     }
     if (!result) {
+        WkWpaTrace("RegCreateKeyExA begin", "networks", 0, 0, 0);
         result = RegCreateKeyExA(config, "networks", 0, NULL, 0, KEY_READ | KEY_WRITE,
                                 NULL, &networks, &disposition);
         WkWpaTrace("RegCreateKeyExA", "networks result", result, 0, 0);
@@ -388,23 +393,28 @@ static DWORD WINAPI supplicant_thread(void *arg)
     (void) arg;
     WkWpaTrace("supplicant thread entry", "", GetCurrentThreadId(), 0, 0);
     init_result = WKWPA_ERR_INIT;
+    WkWpaTrace("os_program_init begin", "", 0, 0, 0);
     if (os_program_init()) {
         WkWpaTrace("os_program_init failed", "", 0, 0, 0);
         goto failed;
     }
+    WkWpaTrace("os_program_init end", "ok", 1, 0, 0);
     program_ready = 1;
     os_memset(&params, 0, sizeof(params));
     params.wpa_debug_level = log_path ? MSG_DEBUG : MSG_ERROR;
     params.wpa_debug_file_path = log_path;
     params.wpa_debug_show_keys = 0;
     wpa_debug_show_keys = 0;
+    WkWpaTrace("wpa_supplicant_init begin", "", 0, 0, 0);
     global = wpa_supplicant_init(&params);
     WkWpaTrace("wpa_supplicant_init", "ok", global != NULL, 0, 0);
     if (!global)
         goto failed;
     if (eloop_register_event(commands, sizeof(HANDLE), command_ready, NULL, NULL))
         goto failed;
+    WkWpaTrace("initial adapter discovery begin", "", 0, 0, 0);
     choose_adapter();
+    WkWpaTrace("initial adapter discovery end", "", 0, 0, 0);
     if (eloop_register_timeout(WKWPA_RELIST_MS / 1000, 0, relist, NULL, NULL))
         goto failed;
     EnterCriticalSection(&queue_lock);
@@ -415,7 +425,9 @@ static DWORD WINAPI supplicant_thread(void *arg)
     signalled = SetEvent(initialized);
     WkWpaTrace("SetEvent initialized", "ok Win32 init_result", signalled,
                signalled ? 0 : GetLastError(), init_result);
+    WkWpaTrace("supplicant event loop begin", "", 0, 0, 0);
     wpa_supplicant_run(global);
+    WkWpaTrace("supplicant event loop end", "", 0, 0, 0);
 failed:
     EnterCriticalSection(&queue_lock);
     accepting = 0;
@@ -424,7 +436,9 @@ failed:
     LeaveCriticalSection(&queue_lock);
     WkWpaPortInfo(0, WKWPA_INFO_RUNNING);
     if (global) {
+        WkWpaTrace("wpa_supplicant_deinit begin", "", 0, 0, 0);
         wpa_supplicant_deinit(global);
+        WkWpaTrace("wpa_supplicant_deinit end", "", 0, 0, 0);
         global = NULL;
         served = NULL;
     }
@@ -441,15 +455,20 @@ int WKWPA_CALL WkWpaStart(const char *name, const char *path)
 {
     int result = WKWPA_ERR_INIT;
     DWORD waited;
+    WkWpaTrace("start ensure locks begin", "", 0, 0, 0);
     ensure_locks();
+    WkWpaTrace("start lifecycle lock begin", "", 0, 0, 0);
     EnterCriticalSection(&lifecycle);
+    WkWpaTrace("start lifecycle lock acquired", "", 0, 0, 0);
     if (started) {
         LeaveCriticalSection(&lifecycle);
         return WKWPA_ERR_STATE;
     }
     started = 1;
+    WkWpaTrace("start configuration allocation begin", "", 0, 0, 0);
     configuration = os_strdup(name ? name : WKWPA_CONFIG);
     log_path = path ? os_strdup(path) : NULL;
+    WkWpaTrace("start configuration allocation end", "", 0, 0, 0);
     if (!configuration || (path && !log_path)) {
         result = WKWPA_ERR_RESOURCES;
         goto failed;
@@ -458,18 +477,22 @@ int WKWPA_CALL WkWpaStart(const char *name, const char *path)
         result = WKWPA_ERR_RESOURCES;
         goto failed;
     }
+    WkWpaTrace("port CreateEventA begin", "initialized", 0, 0, 0);
     initialized = CreateEventA(NULL, TRUE, FALSE, NULL);
     WkWpaTrace("port CreateEventA", "initialized Win32", initialized ? 0 : GetLastError(), 0, 0);
+    WkWpaTrace("port CreateEventA begin", "commands", 0, 0, 0);
     commands = CreateEventA(NULL, FALSE, FALSE, NULL);
     WkWpaTrace("port CreateEventA", "commands Win32", commands ? 0 : GetLastError(), 0, 0);
     if (!initialized || !commands) {
         result = WKWPA_ERR_RESOURCES;
         goto failed;
     }
+    WkWpaTrace("port CreateThread begin", "worker", 0, 0, 0);
     worker = CreateThread(NULL, 0, supplicant_thread, NULL, 0, &worker_id);
     WkWpaTrace("port CreateThread", "worker Win32", worker ? 0 : GetLastError(), 0, 0);
     if (!worker)
         goto failed;
+    WkWpaTrace("wait initialized begin", "", 0, 0, 0);
     waited = WaitForSingleObject(initialized, INFINITE);
     WkWpaTrace("wait initialized", "wait Win32", waited,
                waited == WAIT_FAILED ? GetLastError() : 0, 0);
@@ -478,7 +501,9 @@ int WKWPA_CALL WkWpaStart(const char *name, const char *path)
         LeaveCriticalSection(&lifecycle);
         return result;
     }
-    WaitForSingleObject(worker, INFINITE);
+    WkWpaTrace("wait failed startup worker begin", "", 0, 0, 0);
+    waited = WaitForSingleObject(worker, INFINITE);
+    WkWpaTrace("wait failed startup worker end", "wait", waited, 0, 0);
 failed:
     if (worker) CloseHandle(worker);
     worker = NULL;
@@ -498,6 +523,7 @@ int WKWPA_CALL WkWpaCommand(const char *text, char *reply, unsigned long capacit
     struct command *p, *prev, *cur;
     int result;
     size_t copied;
+    DWORD waited;
     if (length)
         *length = 0;
     if (!text || !reply || !capacity)
@@ -530,7 +556,9 @@ int WKWPA_CALL WkWpaCommand(const char *text, char *reply, unsigned long capacit
     last = p;
     SetEvent(commands);
     LeaveCriticalSection(&queue_lock);
-    WaitForSingleObject(p->done, WKWPA_COMMAND_MS);
+    WkWpaTrace("wait supplicant command begin", "thread", GetCurrentThreadId(), 0, 0);
+    waited = WaitForSingleObject(p->done, WKWPA_COMMAND_MS);
+    WkWpaTrace("wait supplicant command end", "thread wait", GetCurrentThreadId(), waited, 0);
     EnterCriticalSection(&queue_lock);
     if (!p->finished) {
         if (!p->taken) {
@@ -567,6 +595,7 @@ int WKWPA_CALL WkWpaCommand(const char *text, char *reply, unsigned long capacit
 }
 void WKWPA_CALL WkWpaStop(void)
 {
+    DWORD waited;
     ensure_locks();
     EnterCriticalSection(&lifecycle);
     if (worker && GetCurrentThreadId() != worker_id) {
@@ -576,7 +605,9 @@ void WKWPA_CALL WkWpaStop(void)
         fail_waiters();
         SetEvent(commands);
         LeaveCriticalSection(&queue_lock);
-        WaitForSingleObject(worker, INFINITE);
+        WkWpaTrace("wait supplicant worker stop begin", "", 0, 0, 0);
+        waited = WaitForSingleObject(worker, INFINITE);
+        WkWpaTrace("wait supplicant worker stop end", "wait", waited, 0, 0);
         CloseHandle(worker);
         worker = NULL;
         CloseHandle(commands);

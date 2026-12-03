@@ -25,7 +25,8 @@ SRC = os.path.dirname(HERE)
 NDIS = os.path.join(SRC, "ndis")
 
 SCENARIOS = ["door-basic", "door-fence", "door-late-set", "door-wait", "door-race", "door-privilege",
-             "door-return", "door-reset", "door-not-wireless", "door-probe-timeout", "door-probe-retry", "door-setup-oid"]
+             "door-return", "door-reset", "door-not-wireless", "door-probe-timeout", "door-probe-retry", "door-setup-oid",
+             "door-recover"]
 
 # (name, what it alters, file under ndis/, text, its replacement); each text occurs once.
 COPIES = [
@@ -109,8 +110,10 @@ def build(cc, ndis, work):
     """Builds the tests over the ndis folder given: the error, or None."""
     t1 = [cc, "-std=gnu99", "-O2", "-I" + ndis, os.path.join(HERE, "wknwpa_test.c"),
           os.path.join(ndis, "wknwpa.c"), "-o", os.path.join(work, "wknwpa_test")]
-    t2 = [cc] + FLAGS + ["-I" + os.path.join(HERE, "wkndis_host"), "-I" + ndis, "-I" + HERE,
-                         os.path.join(HERE, "wkndis_test.c"), os.path.join(HERE, "wkndis_kern.c")]
+    t2 = [cc] + FLAGS + ["-DWK_NETCFG_NDIS_TEST", "-I" + work,
+                         "-I" + os.path.join(HERE, "wkndis_host"), "-I" + ndis, "-I" + HERE,
+                         os.path.join(HERE, "wkndis_test.c"), os.path.join(HERE, "wkndis_kern.c"),
+                         os.path.join(HERE, "hpnp_netcfg_test.c"), os.path.join(SRC, "host/htree.c")]
     t2 += [os.path.join(ndis, f) for f in ("wkndis.c", "ndispure.c", "ndis51.c", "wkndisnode.c", "wkndwpa.c", "wknwpa.c")]
     t2 += ["-o", os.path.join(work, "wkndis_test")]
     t3 = [cc] + FLAGS + ["-DWKN_DOOR_PROTOCOL", "-I" + os.path.join(HERE, "wknwpap_host"),
@@ -158,6 +161,8 @@ def main(argv):
     with tempfile.TemporaryDirectory() as work:
         # The test includes ../include/wknwpaif.h from the ndis copy's parent.
         shutil.copytree(os.path.join(SRC, "include"), os.path.join(work, "include"))
+        subprocess.run([sys.executable, os.path.join(HERE, "hpnp_netcfg_test.py"), "--extract",
+                        os.path.join(work, "hpnp_netcfg_under_test.h")], check=True)
         err = build(cc, NDIS, work)
         if err:
             print("the unaltered files do not build:\n" + err)

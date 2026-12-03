@@ -13,7 +13,7 @@
 #include "wkwpasd.h"
 
 static CRITICAL_SECTION logLock;
-#define TRACE_SLOTS 32
+#define TRACE_SLOTS 64
 #define TRACE_LIMIT (256UL * 1024)
 static HANDLE logEvent, logThread;
 static unsigned logHead, logCount;
@@ -276,12 +276,19 @@ done:
 static SERVICE_STATUS_HANDLE statusHandle;
 static SERVICE_STATUS serviceStatus;
 static CRITICAL_SECTION statusLock;
-static HANDLE stopEvent, hostStop, startedEvent, pipeThread, hostThread;
-static HANDLE serverPipe = INVALID_HANDLE_VALUE;
+#define PIPE_INSTANCES 2
+typedef struct {
+    HANDLE pipe;
+    char command[WKUI_COMMAND_MAX], reply[WKUI_REPLY_MAX];
+} PipeInstance;
+
+static HANDLE stopEvent, hostStop, startedEvent, hostThread;
+static HANDLE pipeThreads[PIPE_INSTANCES];
+static PipeInstance pipes[PIPE_INSTANCES];
 static volatile LONG stopping, hostReady;
-static BOOL dispatching, abandoned;
+static unsigned dispatching;
+static BOOL abandoned;
 static int hostResult;
-static char command[WKUI_COMMAND_MAX], reply[WKUI_REPLY_MAX];
 
 /* Called with statusLock held, including on SCM interrogations. */
 static void sendStatus(void)
@@ -324,12 +331,13 @@ static void WINAPI control(DWORD code)
     }
 }
 
-static DWORD makePipe(void)
+static DWORD makePipes(void)
 {
     WkWpaSd sd;
     SECURITY_ATTRIBUTES attributes;
     DWORD error = ERROR_NOT_ENOUGH_MEMORY;
     BOOL built;
+    unsigned i;
 
     memset(&sd, 0, sizeof(sd));
     built = WkWpaBuildSd(&sdOps, &sd, 0x10000000UL, WKSD_INHERIT_NONE);
@@ -338,97 +346,138 @@ static DWORD makePipe(void)
         attributes.nLength = sizeof(attributes);
         attributes.lpSecurityDescriptor = sd.sd;
         attributes.bInheritHandle = FALSE;
-        serverPipe = CreateNamedPipeA(WKUI_PIPE_NAME, PIPE_ACCESS_DUPLEX,
-            PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_NOWAIT, 1,
-            WKUI_REPLY_MAX, WKUI_COMMAND_MAX, 0, &attributes);
-        error = serverPipe == INVALID_HANDLE_VALUE ? GetLastError() : NO_ERROR;
-        logLine("CreateNamedPipeA", "Win32", error, 0, 0);
+        for (i = 0; i < PIPE_INSTANCES; ++i) {
+            logLine("CreateNamedPipeA begin", "instance", i, 0, 0);
+            pipes[i].pipe = CreateNamedPipeA(WKUI_PIPE_NAME, PIPE_ACCESS_DUPLEX,
+                PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_NOWAIT, PIPE_INSTANCES,
+                WKUI_REPLY_MAX, WKUI_COMMAND_MAX, 0, &attributes);
+            error = pipes[i].pipe == INVALID_HANDLE_VALUE ? GetLastError() : NO_ERROR;
+            logLine("CreateNamedPipeA end", "instance Win32", i, error, 0);
+            if (error) break;
+        }
     }
     WkWpaFreeSd(&sdOps, &sd);
     return error;
 }
 
-static void serveCommand(void)
+static void serveCommand(PipeInstance *p)
 {
+    int result;
+
     EnterCriticalSection(&statusLock);
     if (stopping || !hostReady) {
-        strcpy(reply, stopping ? "FAIL" : WKUI_STARTING_REPLY);
+        strcpy(p->reply, stopping ? "FAIL" : WKUI_STARTING_REPLY);
         LeaveCriticalSection(&statusLock);
         return;
     }
-    dispatching = TRUE;
+    ++dispatching;
     LeaveCriticalSection(&statusLock);
 
-    if (WkHostCommand(command, reply, sizeof(reply), NULL) != WKWPA_OK)
-        strcpy(reply, "FAIL");
+    logLine("WkHostCommand begin", "thread", GetCurrentThreadId(), 0, 0);
+    result = WkHostCommand(p->command, p->reply, sizeof(p->reply), NULL);
+    logLine("WkHostCommand end", "thread result", GetCurrentThreadId(), result, 0);
+    if (result != WKWPA_OK) strcpy(p->reply, "FAIL");
 
     EnterCriticalSection(&statusLock);
-    dispatching = FALSE;
-    if (stopping) SetEvent(hostStop);
+    --dispatching;
+    if (stopping && !dispatching) SetEvent(hostStop);
     LeaveCriticalSection(&statusLock);
 }
 
 static DWORD WINAPI serve(void *context)
 {
-    DWORD bytes, start, error, length;
-    BOOL readOk;
-    (void)context;
-    logLine("serve thread entry", "", GetCurrentThreadId(), 0, 0);
+    PipeInstance *p = context;
+    DWORD bytes, start, error, length, previous = NO_ERROR;
+    DWORD id = GetCurrentThreadId();
+    BOOL ok, first;
+
+    logLine("serve thread entry", "thread instance", id, p - pipes, 0);
     while (!stopping) {
-        /* With PIPE_NOWAIT a successful connect call can just advertise
-         * a new listener. ERROR_PIPE_CONNECTED means a client is present. */
-        if (ConnectNamedPipe(serverPipe, NULL)) error = ERROR_PIPE_LISTENING;
-        else error = GetLastError();
+        /* A successful NOWAIT connect advertises a listener. Only
+         * ERROR_PIPE_CONNECTED says that a client has attached. */
+        if (previous != ERROR_PIPE_LISTENING)
+            logLine("ConnectNamedPipe begin", "thread", id, 0, 0);
+        ok = ConnectNamedPipe(p->pipe, NULL);
+        error = ok ? ERROR_PIPE_LISTENING : GetLastError();
+        if (error != previous)
+            logLine("ConnectNamedPipe end", "thread Win32", id, error, 0);
+        previous = error;
         if (error != ERROR_PIPE_CONNECTED) {
-            if (error != ERROR_PIPE_LISTENING) DisconnectNamedPipe(serverPipe);
+            if (error == ERROR_NO_DATA) {
+                logLine("DisconnectNamedPipe begin", "thread", id, 0, 0);
+                ok = DisconnectNamedPipe(p->pipe);
+                logLine("DisconnectNamedPipe end", "thread Win32", id, ok ? 0 : GetLastError(), 0);
+                if (ok) continue;
+            }
             if (WaitForSingleObject(stopEvent, SERVICE_POLL_MS) != WAIT_TIMEOUT) break;
             continue;
         }
+
         start = GetTickCount();
+        first = TRUE;
         while (!stopping && GetTickCount() - start < WKUI_PIPE_IDLE_MS) {
             bytes = 0;
-            readOk = ReadFile(serverPipe, command, WKUI_COMMAND_MAX - 1, &bytes, NULL);
-            error = readOk ? NO_ERROR : GetLastError();
+            if (first) logLine("pipe ReadFile begin", "thread", id, 0, 0);
+            ok = ReadFile(p->pipe, p->command, WKUI_COMMAND_MAX - 1, &bytes, NULL);
+            error = ok ? NO_ERROR : GetLastError();
+            if (first || error != ERROR_NO_DATA)
+                logLine("pipe ReadFile end", "thread Win32 bytes", id, error, bytes);
+            first = FALSE;
             if (error != ERROR_NO_DATA) {
-                command[bytes] = 0;
+                if (ok) p->command[bytes] = 0;
                 if (error == ERROR_MORE_DATA ||
-                    (readOk && memchr(command, 0, bytes) != NULL)) strcpy(reply, "FAIL");
-                else if (readOk) serveCommand();
-                if (readOk || error == ERROR_MORE_DATA) {
-                    length = (DWORD)strlen(reply);
-                    if (!stopping &&
-                        WriteFile(serverPipe, reply, length, &bytes, NULL) && bytes == length) {
-                        /* CallNamedPipe closes its end after reading. Give
-                         * it time to read without flushing to a stalled client. */
+                    (ok && memchr(p->command, 0, bytes) != NULL)) strcpy(p->reply, "FAIL");
+                else if (ok) serveCommand(p);
+                if (!stopping && (ok || error == ERROR_MORE_DATA)) {
+                    length = (DWORD)strlen(p->reply);
+                    logLine("pipe WriteFile begin", "thread bytes", id, length, 0);
+                    ok = WriteFile(p->pipe, p->reply, length, &bytes, NULL);
+                    logLine("pipe WriteFile end", "thread Win32 bytes", id,
+                            ok ? 0 : GetLastError(), bytes);
+                    if (ok && bytes == length) {
+                        /* CallNamedPipe closes its end after reading. Bound
+                         * the wait so a client can only hold this slot briefly. */
                         start = GetTickCount();
+                        logLine("pipe reply drain begin", "thread", id, 0, 0);
                         while (!stopping && GetTickCount() - start < WKUI_PIPE_IDLE_MS &&
-                               PeekNamedPipe(serverPipe, NULL, 0, NULL, NULL, NULL) &&
+                               PeekNamedPipe(p->pipe, NULL, 0, NULL, NULL, NULL) &&
                                WaitForSingleObject(stopEvent, SERVICE_POLL_MS) == WAIT_TIMEOUT)
                             ;
+                        logLine("pipe reply drain end", "thread elapsed ms", id,
+                                GetTickCount() - start, 0);
                     }
                 }
                 break;
             }
             if (WaitForSingleObject(stopEvent, SERVICE_POLL_MS) != WAIT_TIMEOUT) break;
         }
-        DisconnectNamedPipe(serverPipe);
-        WkUiWipe(command, sizeof(command));
-        WkUiWipe(reply, sizeof(reply));
+        logLine("DisconnectNamedPipe begin", "thread", id, 0, 0);
+        ok = DisconnectNamedPipe(p->pipe);
+        logLine("DisconnectNamedPipe end", "thread Win32", id, ok ? 0 : GetLastError(), 0);
+        WkUiWipe(p->command, sizeof(p->command));
+        WkUiWipe(p->reply, sizeof(p->reply));
     }
+    logLine("serve thread exit", "thread", id, 0, 0);
     return 0;
 }
 
 static DWORD WINAPI runHost(void *context)
 {
+    DWORD wait;
     (void)context;
     logLine("host thread entry", "", GetCurrentThreadId(), 0, 0);
+    logLine("WkHostStart begin", "", 0, 0, 0);
     hostResult = WkHostStart();
     logLine("WkHostStart result", "hex", hostResult, 0, 0);
     if (hostResult == WKWPA_OK) {
         InterlockedExchange(&hostReady, 1);
         SetEvent(startedEvent);
-        WaitForSingleObject(hostStop, INFINITE);
+        logLine("wait host stop begin", "", 0, 0, 0);
+        wait = WaitForSingleObject(hostStop, INFINITE);
+        logLine("wait host stop end", "wait", wait, 0, 0);
+        logLine("WkHostStop begin", "", 0, 0, 0);
         WkHostStop();
+        logLine("WkHostStop end", "", 0, 0, 0);
     }
     return 0;
 }
@@ -437,6 +486,7 @@ static void WINAPI serviceMain(DWORD argc, LPSTR *argv)
 {
     HANDLE waits[3];
     DWORD id, wait, error = NO_ERROR;
+    unsigned i, servers = 0;
     (void)argc;
     (void)argv;
     stopEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
@@ -451,26 +501,45 @@ static void WINAPI serviceMain(DWORD argc, LPSTR *argv)
         error = ERROR_NOT_ENOUGH_MEMORY;
         goto stopped;
     }
-    error = makePipe();
+    error = makePipes();
     if (error) goto stopped;
-    pipeThread = CreateThread(NULL, 0, serve, NULL, 0, &id);
-    error = pipeThread ? NO_ERROR : GetLastError();
-    if (error) goto stopped;
+    /* Each instance has its own command and I/O thread so a client on
+     * one instance leaves the other available to accept a connection. */
+    for (i = 0; i < PIPE_INSTANCES; ++i) {
+        logLine("CreateThread serve begin", "instance", i, 0, 0);
+        pipeThreads[i] = CreateThread(NULL, 0, serve, &pipes[i], 0, &id);
+        error = pipeThreads[i] ? NO_ERROR : GetLastError();
+        logLine("CreateThread serve end", "instance Win32", i, error, 0);
+        if (error) goto stopped;
+        ++servers;
+    }
     /* The control endpoint is ready while the radio is still being found. */
     report(SERVICE_RUNNING, NO_ERROR, 0, 0);
     if (!stopping) {
+        logLine("CreateThread host begin", "", 0, 0, 0);
         hostThread = CreateThread(NULL, 0, runHost, NULL, 0, &id);
         error = hostThread ? NO_ERROR : GetLastError();
+        logLine("CreateThread host end", "Win32", error, 0, 0);
         if (hostThread) {
             waits[0] = stopEvent;
             waits[1] = hostThread;
             waits[2] = startedEvent;
-            /* Includes the synchronous OIDs issued by interface setup. */
+            logLine("wait host startup begin", "", 0, 0, 0);
             wait = WaitForMultipleObjects(3, waits, FALSE, SERVICE_START_MS);
-            if (wait == WAIT_OBJECT_0 + 2)
+            logLine("wait host startup end", "wait", wait, 0, 0);
+            /* The startup deadline is diagnostic. Keep answering clients
+             * while discovery is outstanding, even after that deadline. */
+            if (wait == WAIT_TIMEOUT) {
+                logLine("wait delayed host startup begin", "", 0, 0, 0);
+                wait = WaitForMultipleObjects(3, waits, FALSE, INFINITE);
+                logLine("wait delayed host startup end", "wait", wait, 0, 0);
+            }
+            if (wait == WAIT_OBJECT_0 + 2) {
+                logLine("wait running service begin", "", 0, 0, 0);
                 wait = WaitForMultipleObjects(2, waits, FALSE, INFINITE);
+                logLine("wait running service end", "wait", wait, 0, 0);
+            }
             if (wait == WAIT_FAILED) error = GetLastError();
-            if (wait == WAIT_TIMEOUT) error = ERROR_SERVICE_REQUEST_TIMEOUT;
             if (wait == WAIT_OBJECT_0 + 1) error = (DWORD)hostResult;
             logLine("wait service", "wait Win32", wait, error, 0);
         }
@@ -483,14 +552,16 @@ stopped:
     if (hostStop && !dispatching) SetEvent(hostStop);
     LeaveCriticalSection(&statusLock);
 
-    if (pipeThread) {
-        wait = WaitForSingleObject(pipeThread, SERVICE_JOIN_MS);
-        logLine("wait serve thread", "wait", wait, 0, 0);
+    if (servers) {
+        logLine("wait serve threads begin", "count", servers, 0, 0);
+        wait = WaitForMultipleObjects(servers, pipeThreads, TRUE, SERVICE_JOIN_MS);
+        logLine("wait serve threads end", "wait", wait, 0, 0);
         if (wait != WAIT_OBJECT_0) abandoned = TRUE;
-        else CloseHandle(pipeThread);
+        else for (i = 0; i < servers; ++i) CloseHandle(pipeThreads[i]);
     }
     if (hostThread) {
         report(SERVICE_STOP_PENDING, NO_ERROR, 2, SERVICE_JOIN_MS);
+        logLine("wait host thread begin", "", 0, 0, 0);
         wait = WaitForSingleObject(hostThread, SERVICE_JOIN_MS);
         logLine("wait host thread", "wait", wait, 0, 0);
         if (wait != WAIT_OBJECT_0) abandoned = TRUE;
@@ -504,8 +575,11 @@ stopped:
  * timed-out join, workers can also still touch these objects until exit. */
 static void finishService(void)
 {
+    unsigned i;
+
     if (abandoned) return;
-    if (serverPipe != INVALID_HANDLE_VALUE) CloseHandle(serverPipe);
+    for (i = 0; i < PIPE_INSTANCES; ++i)
+        if (pipes[i].pipe && pipes[i].pipe != INVALID_HANDLE_VALUE) CloseHandle(pipes[i].pipe);
     if (startedEvent) CloseHandle(startedEvent);
     if (hostStop) CloseHandle(hostStop);
     if (stopEvent) CloseHandle(stopEvent);

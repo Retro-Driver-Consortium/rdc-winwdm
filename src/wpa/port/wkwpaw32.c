@@ -148,7 +148,11 @@ static void door_close(void *ctx, void *handle)
     (void) ctx;
     if (p->gateway)
         device_control(p->handle, p->kind, WK_GATE_CLOSE, NULL, 0, NULL, 0, &done);
-    CloseHandle(p->handle);
+    WkWpaTrace("door CloseHandle begin", p->kind, 0, 0, 0);
+    if (CloseHandle(p->handle))
+        WkWpaTrace("door CloseHandle end", p->kind, 0, 0, 0);
+    else
+        WkWpaTrace("door CloseHandle end", p->kind, GetLastError(), 0, 0);
     LocalFree(p);
 }
 static void door_sleep(void *ctx, unsigned long ms) { (void) ctx; Sleep(ms); }

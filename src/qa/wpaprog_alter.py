@@ -52,22 +52,29 @@ COPIES = [
 ]
 
 SERVICE_COPIES = [
-    ('pipe-before-host', '    error = makePipe();\n',
-     '    report(SERVICE_RUNNING, NO_ERROR, 0, 0);\n    error = makePipe();\n'),
+    ('pipe-before-host', '    error = makePipes();\n',
+     '    report(SERVICE_RUNNING, NO_ERROR, 0, 0);\n    error = makePipes();\n'),
+    ('one-pipe-instance', '#define PIPE_INSTANCES 2', '#define PIPE_INSTANCES 1'),
+    ('same-pipe-for-both-threads', 'serve, &pipes[i]', 'serve, &pipes[0]'),
+    ('close-after-client', '        WkUiWipe(p->command', '        CloseHandle(p->pipe);\n        WkUiWipe(p->command'),
+    ('startup-timeout-stops-service', 'if (wait == WAIT_TIMEOUT) {\n                logLine("wait delayed',
+     'if (0) {\n                logLine("wait delayed'),
+    ('signal-stop-with-command-active', 'if (stopping && !dispatching) SetEvent(hostStop);',
+     'if (stopping) SetEvent(hostStop);'),
     ('commands-before-host', 'if (stopping || !hostReady)', 'if (stopping)'),
     ('startup-is-fail', 'stopping ? "FAIL" : WKUI_STARTING_REPLY', '"FAIL"'),
     ('startup-wait-forever', 'FALSE, SERVICE_START_MS)', 'FALSE, INFINITE)'),
     ('host-join-forever', 'WaitForSingleObject(hostThread, SERVICE_JOIN_MS)',
      'WaitForSingleObject(hostThread, INFINITE)'),
-    ('pipe-join-forever', 'WaitForSingleObject(pipeThread, SERVICE_JOIN_MS)',
-     'WaitForSingleObject(pipeThread, INFINITE)'),
+    ('pipe-join-forever', 'WaitForMultipleObjects(servers, pipeThreads, TRUE, SERVICE_JOIN_MS)',
+     'WaitForMultipleObjects(servers, pipeThreads, TRUE, INFINITE)'),
     ('ignore-host-error', 'if (wait == WAIT_OBJECT_0 + 1) error = (DWORD)hostResult;',
      'if (wait == WAIT_OBJECT_0 + 1) error = NO_ERROR;'),
     ('free-on-abandon', 'if (abandoned) return;', 'if (0) return;'),
     ('stop-signal-outside-lock', '            SetEvent(stopEvent);\n        }\n        LeaveCriticalSection(&statusLock);',
      '        }\n        LeaveCriticalSection(&statusLock);\n        SetEvent(stopEvent);'),
     ('stop-after-pipe-join', 'if (hostStop && !dispatching) SetEvent(hostStop);',
-     'if (hostStop && !dispatching && !pipeThread) SetEvent(hostStop);'),
+     'if (hostStop && !dispatching && !servers) SetEvent(hostStop);'),
     ('stop-during-dispatch', '            SetEvent(stopEvent);',
      '            SetEvent(stopEvent);\n            SetEvent(hostStop);'),
     ('drain-ignores-stop', 'WaitForSingleObject(stopEvent, SERVICE_POLL_MS) == WAIT_TIMEOUT)',
@@ -89,8 +96,7 @@ def service_source():
     return ''.join(source[source.index(start):source.index(end)] for start, end in [
         ('static CRITICAL_SECTION logLock;', 'static int sdInitialize'),
         ('#define SERVICE_JOIN_MS', 'static int unregisterService'),
-        ('static SERVICE_STATUS_HANDLE statusHandle;', 'static DWORD makePipe'),
-        ('static void serveCommand(void)', 'int main('),
+        ('static SERVICE_STATUS_HANDLE statusHandle;', 'int main('),
     ])
 
 

@@ -88,9 +88,10 @@ WPA_CC = i686-w64-mingw32-gcc
 WPA_AR = i686-w64-mingw32-ar
 WPA_NM = i686-w64-mingw32-nm
 # The Open Watcom programs, Win32's thread start and its callbacks give a
-# 4-byte-aligned stack; GCC then realigns where it needs more.
+# 4-byte-aligned stack; GCC then realigns where it needs more. NT runs on
+# pre-Pentium Pro CPUs, so the cross compiler must not assume i686 instructions.
 WPA_CFLAGS = -std=gnu99 -O2 -ffreestanding -fno-builtin -fno-stack-protector \
-	-mincoming-stack-boundary=2 \
+	-march=i386 -mincoming-stack-boundary=2 \
 	-fno-asynchronous-unwind-tables -fno-ident -include wpa/port/wkwpacfg.h \
 	-Iwpa/port -Iwpa/upstream/src -Iwpa/upstream/src/utils \
 	-Iwpa/upstream/wpa_supplicant -Irt
