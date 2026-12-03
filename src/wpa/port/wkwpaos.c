@@ -4,6 +4,7 @@
 #include "wkwpaint.h"
 #include <wincrypt.h>
 #include <limits.h>
+#include "crypto/sha256.h"
 
 void *os_malloc(size_t n) { return LocalAlloc(LMEM_FIXED, n ? n : 1); }
 void *os_zalloc(size_t n) { return LocalAlloc(LMEM_FIXED | LMEM_ZEROINIT, n ? n : 1); }
@@ -197,60 +198,375 @@ int os_gmtime(os_time_t t, struct os_tm *tm)
     return 0;
 }
 
-/* Runtime binding keeps systems without CryptoAPI loadable. No alternate
- * entropy source is used for keys. The provider lives for this process. */
-int os_get_random(unsigned char *buf, size_t len)
+#define RANDOM_SAMPLES 512
+#define RANDOM_DISTINCT 4
+
+typedef BOOL (WINAPI *counter_fn)(LARGE_INTEGER *);
+typedef BOOL (WINAPI *acquire_fn)(HCRYPTPROV *, LPCSTR, LPCSTR, DWORD, DWORD);
+typedef BOOL (WINAPI *random_fn)(HCRYPTPROV, DWORD, BYTE *);
+typedef BOOL (WINAPI *release_fn)(HCRYPTPROV, DWORD);
+
+static LONG random_lock;
+static HMODULE crypto_module;
+static HCRYPTPROV provider;
+static random_fn generate;
+static release_fn release;
+static int crypto_absent;
+static struct {
+    int seeded;
+    unsigned char key[SHA256_MAC_LEN], value[SHA256_MAC_LEN];
+} drbg;
+
+static void close_provider(void)
 {
-    typedef BOOL (WINAPI *acquire_fn)(HCRYPTPROV *, LPCSTR, LPCSTR, DWORD, DWORD);
-    typedef BOOL (WINAPI *random_fn)(HCRYPTPROV, DWORD, BYTE *);
-    typedef BOOL (WINAPI *release_fn)(HCRYPTPROV, DWORD);
-    static LONG lock;
-    static int tried;
-    static HCRYPTPROV provider;
-    static random_fn generate;
-    static release_fn release;
-    static HMODULE module;
+    if (provider)
+        release(provider, 0);
+    if (crypto_module)
+        FreeLibrary(crypto_module);
+    provider = 0;
+    crypto_module = NULL;
+    generate = NULL;
+    release = NULL;
+}
+
+/* Keep the optional entry points out of the Win32 import tables. FARPROC
+ * and these Win32 function pointers have the same ABI. */
+static int open_provider(void)
+{
     acquire_fn acquire;
+    FARPROC proc;
+
+    crypto_module = LoadLibraryA("ADVAPI32.DLL");
+    if (!crypto_module)
+        return -1;
+    proc = GetProcAddress(crypto_module, "CryptAcquireContextA");
+    memcpy(&acquire, &proc, sizeof(acquire));
+    proc = GetProcAddress(crypto_module, "CryptGenRandom");
+    memcpy(&generate, &proc, sizeof(generate));
+    proc = GetProcAddress(crypto_module, "CryptReleaseContext");
+    memcpy(&release, &proc, sizeof(release));
+    if (!generate && !acquire && !release) {
+        crypto_absent = 1;
+        close_provider();
+        return 0;
+    }
+    if (!generate || !acquire || !release ||
+        !acquire(&provider, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT)) {
+        provider = 0;
+        close_provider();
+        return -1;
+    }
+    return 0;
+}
+
+/* FIPS 180-4 sections 4.1.2, 4.2.2 and 6.2. Keep compression scratch
+ * in one object so it can be erased along with the hash and HMAC state. */
+struct legacy_sha256 {
+    u32 state[8];
+    unsigned char block[64];
+    u64 bytes;
+    unsigned used;
+};
+
+static u32 legacy_ror(u32 word, unsigned shift)
+{
+    return (word >> shift) | (word << (32 - shift));
+}
+
+static void legacy_sha256_block(struct legacy_sha256 *hash)
+{
+    static const u32 constants[64] = {
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5,
+        0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
+        0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc,
+        0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
+        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3,
+        0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5,
+        0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
+        0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    };
+    struct {
+        u32 schedule[64], work[8], x, y, t1, t2;
+    } scratch;
+    u32 *w = scratch.schedule, *v = scratch.work;
+    const unsigned char *p = hash->block;
+    unsigned i;
+
+    for (i = 0; i < 16; ++i, p += 4)
+        w[i] = ((u32) p[0] << 24) | ((u32) p[1] << 16) | ((u32) p[2] << 8) | p[3];
+    for (; i < 64; ++i) {
+        scratch.x = w[i - 15];
+        scratch.y = w[i - 2];
+        w[i] = w[i - 16] + w[i - 7] +
+               (legacy_ror(scratch.x, 7) ^ legacy_ror(scratch.x, 18) ^ (scratch.x >> 3)) +
+               (legacy_ror(scratch.y, 17) ^ legacy_ror(scratch.y, 19) ^ (scratch.y >> 10));
+    }
+    memcpy(v, hash->state, sizeof(scratch.work));
+    for (i = 0; i < 64; ++i) {
+        scratch.x = v[0];
+        scratch.y = v[4];
+        scratch.t1 = v[7] + constants[i] + w[i] +
+                     (legacy_ror(scratch.y, 6) ^ legacy_ror(scratch.y, 11) ^ legacy_ror(scratch.y, 25)) +
+                     ((scratch.y & v[5]) ^ (~scratch.y & v[6]));
+        scratch.t2 = (legacy_ror(scratch.x, 2) ^ legacy_ror(scratch.x, 13) ^ legacy_ror(scratch.x, 22)) +
+                     ((scratch.x & v[1]) ^ (scratch.x & v[2]) ^ (v[1] & v[2]));
+        v[7] = v[6]; v[6] = v[5]; v[5] = v[4];
+        v[4] = v[3] + scratch.t1;
+        v[3] = v[2]; v[2] = v[1]; v[1] = v[0];
+        v[0] = scratch.t1 + scratch.t2;
+    }
+    for (i = 0; i < 8; ++i)
+        hash->state[i] += v[i];
+    forced_memzero(&scratch, sizeof(scratch));
+}
+
+static void legacy_sha256_init(struct legacy_sha256 *hash)
+{
+    static const u32 initial[8] = {
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+    };
+
+    memcpy(hash->state, initial, sizeof(initial));
+    hash->bytes = 0;
+    hash->used = 0;
+}
+
+static int legacy_sha256_add(struct legacy_sha256 *hash, const void *data, size_t size)
+{
+    const unsigned char *bytes = data;
+
+    if (hash->used >= sizeof(hash->block))
+        return -1;
+    hash->bytes += size;
+    while (size) {
+        size_t n = sizeof(hash->block) - hash->used;
+        if (n > size)
+            n = size;
+        memcpy(hash->block + hash->used, bytes, n);
+        hash->used += n;
+        if (hash->used == sizeof(hash->block)) {
+            legacy_sha256_block(hash);
+            hash->used = 0;
+        }
+        bytes += n;
+        size -= n;
+    }
+    return 0;
+}
+
+static void legacy_put_be32(unsigned char *out, u32 word)
+{
+    out[0] = (unsigned char) (word >> 24);
+    out[1] = (unsigned char) (word >> 16);
+    out[2] = (unsigned char) (word >> 8);
+    out[3] = (unsigned char) word;
+}
+
+static int legacy_sha256_finish(struct legacy_sha256 *hash, unsigned char *out)
+{
+    unsigned i;
+
+    if (hash->used >= sizeof(hash->block))
+        return -1;
+    hash->block[hash->used++] = 0x80;
+    if (hash->used > 56) {
+        memset(hash->block + hash->used, 0, sizeof(hash->block) - hash->used);
+        legacy_sha256_block(hash);
+        hash->used = 0;
+    }
+    memset(hash->block + hash->used, 0, 56 - hash->used);
+    legacy_put_be32(hash->block + 56, (u32) (hash->bytes >> 29));
+    legacy_put_be32(hash->block + 60, (u32) (hash->bytes << 3));
+    legacy_sha256_block(hash);
+    for (i = 0; i < 8; ++i)
+        legacy_put_be32(out + i * 4, hash->state[i]);
+    return 0;
+}
+
+static int sample_entropy(counter_fn counter, unsigned char *seed)
+{
+    struct legacy_sha256 hash;
+    struct {
+        LARGE_INTEGER before, after;
+        unsigned long long distinct[RANDOM_DISTINCT], delta;
+        long long previous;
+    } sample;
+    unsigned i, j, count = 0;
     int result = -1;
-    while (InterlockedExchange(&lock, 1))
-        Sleep(0);
-    if (!tried) {
-        tried = 1;
-        module = LoadLibraryA("ADVAPI32.DLL");
-        if (module) {
-            /* FARPROC and these Win32 function pointers have the same ABI. */
-            FARPROC proc = GetProcAddress(module, "CryptAcquireContextA");
-            memcpy(&acquire, &proc, sizeof(acquire));
-            proc = GetProcAddress(module, "CryptGenRandom");
-            memcpy(&generate, &proc, sizeof(generate));
-            proc = GetProcAddress(module, "CryptReleaseContext");
-            memcpy(&release, &proc, sizeof(release));
-            if (!acquire || !generate || !release ||
-                !acquire(&provider, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT)) {
-                provider = 0;
-                FreeLibrary(module);
-                module = NULL;
-            }
+
+    memset(&sample, 0, sizeof(sample));
+    legacy_sha256_init(&hash);
+    for (i = 0; i < RANDOM_SAMPLES; ++i) {
+        DWORD delay = i % 64 == 0;
+        if (!counter(&sample.before) || (i && sample.before.QuadPart < sample.previous))
+            goto done;
+        Sleep(delay);
+        if (!counter(&sample.after) || sample.after.QuadPart < sample.before.QuadPart)
+            goto done;
+        sample.previous = sample.after.QuadPart;
+        if (legacy_sha256_add(&hash, &sample.before.QuadPart, sizeof(sample.before.QuadPart)) ||
+            legacy_sha256_add(&hash, &sample.after.QuadPart, sizeof(sample.after.QuadPart)))
+            goto done;
+        sample.delta = (unsigned long long) sample.after.QuadPart -
+                       (unsigned long long) sample.before.QuadPart;
+        /* Different requested delays do not count as timing variation. */
+        if (!delay && sample.delta && count < RANDOM_DISTINCT) {
+            for (j = 0; j < count && sample.distinct[j] != sample.delta; ++j)
+                ;
+            if (j == count)
+                sample.distinct[count++] = sample.delta;
         }
     }
-    if (provider && generate(provider, (DWORD) len, buf)) {
-        result = 0;
-        WkWpaPortInfo(0, WKWPA_INFO_NO_RANDOM);
-    } else {
-        if (provider) {
-            release(provider, 0);
-            provider = 0;
-        }
-        if (module) {
-            FreeLibrary(module);
-            module = NULL;
-        }
-        tried = 0;                      /* asked afresh at the next call; never another source */
-        WkWpaPortInfo(WKWPA_INFO_NO_RANDOM, 0);
-    }
-    InterlockedExchange(&lock, 0);
+    if (count >= RANDOM_DISTINCT)
+        result = legacy_sha256_finish(&hash, seed);
+done:
+    forced_memzero(&hash, sizeof(hash));
+    forced_memzero(&sample, sizeof(sample));
     return result;
 }
+
+/* RFC 2104 with the DRBG's fixed 32-byte key. Consume the input before
+ * writing the MAC so the caller can use V as both input and output. */
+static int legacy_hmac(const unsigned char *key, const unsigned char *parts[],
+                       const size_t *sizes, unsigned count, unsigned char *out)
+{
+    struct {
+        struct legacy_sha256 hash;
+        unsigned char pad[64], inner[SHA256_MAC_LEN];
+    } scratch;
+    unsigned i;
+    int result = -1;
+
+    for (i = 0; i < sizeof(scratch.pad); ++i)
+        scratch.pad[i] = (i < SHA256_MAC_LEN ? key[i] : 0) ^ 0x36;
+    legacy_sha256_init(&scratch.hash);
+    if (legacy_sha256_add(&scratch.hash, scratch.pad, sizeof(scratch.pad)))
+        goto done;
+    for (i = 0; i < count; ++i)
+        if (legacy_sha256_add(&scratch.hash, parts[i], sizes[i]))
+            goto done;
+    if (legacy_sha256_finish(&scratch.hash, scratch.inner))
+        goto done;
+
+    for (i = 0; i < sizeof(scratch.pad); ++i)
+        scratch.pad[i] ^= 0x36 ^ 0x5c;
+    legacy_sha256_init(&scratch.hash);
+    if (legacy_sha256_add(&scratch.hash, scratch.pad, sizeof(scratch.pad)) ||
+        legacy_sha256_add(&scratch.hash, scratch.inner, sizeof(scratch.inner)))
+        goto done;
+    result = legacy_sha256_finish(&scratch.hash, out);
+done:
+    forced_memzero(&scratch, sizeof(scratch));
+    return result;
+}
+
+static int drbg_advance(void)
+{
+    const unsigned char *value = drbg.value;
+    const size_t size = sizeof(drbg.value);
+
+    return legacy_hmac(drbg.key, &value, &size, 1, drbg.value);
+}
+
+/* One round of SP 800-90A HMAC_DRBG_Update. */
+static int drbg_update(unsigned char separator, const unsigned char *seed)
+{
+    const unsigned char *parts[] = { drbg.value, &separator, seed };
+    const size_t sizes[] = { sizeof(drbg.value), 1, SHA256_MAC_LEN };
+    int result;
+
+    result = legacy_hmac(drbg.key, parts, sizes, seed ? 3 : 2, drbg.key);
+    if (!result)
+        result = drbg_advance();
+    return result;
+}
+
+static int fallback_random(unsigned char *buf, size_t len)
+{
+    HMODULE kernel = LoadLibraryA("KERNEL32.DLL");
+    counter_fn counter;
+    FARPROC proc;
+    unsigned char seed[SHA256_MAC_LEN];
+    int result = -1;
+
+    if (!kernel)
+        goto done;
+    proc = GetProcAddress(kernel, "QueryPerformanceCounter");
+    memcpy(&counter, &proc, sizeof(counter));
+    if (!counter || sample_entropy(counter, seed))
+        goto done;
+    if (!drbg.seeded) {
+        memset(drbg.value, 1, sizeof(drbg.value));
+        drbg.seeded = 1;
+    }
+    if (drbg_update(0, seed) || drbg_update(1, seed))
+        goto done;
+    while (len) {
+        size_t n = len < sizeof(drbg.value) ? len : sizeof(drbg.value);
+        if (drbg_advance())
+            goto done;
+        memcpy(buf, drbg.value, n);
+        buf += n;
+        len -= n;
+    }
+    result = drbg_update(0, NULL);
+done:
+    if (kernel)
+        FreeLibrary(kernel);
+    forced_memzero(seed, sizeof(seed));
+    if (result)
+        forced_memzero(&drbg, sizeof(drbg));
+    return result;
+}
+
+static int random_bytes(unsigned char *buf, size_t len, const char **source)
+{
+    int result = -1;
+
+    if (!len)
+        return 0;
+    if ((size_t) (DWORD) len != len)
+        return -1;
+    while (InterlockedExchange(&random_lock, 1))
+        Sleep(0);
+    if (!provider && !crypto_absent && open_provider())
+        goto done;
+    if (crypto_absent) {
+        result = fallback_random(buf, len);
+        if (!result && source)
+            *source = "legacy timing fallback";
+    } else if (generate(provider, (DWORD) len, buf)) {
+        result = 0;
+        if (source)
+            *source = "CryptoAPI";
+    } else {
+        close_provider();
+    }
+done:
+    if (result) {
+        forced_memzero(buf, len);
+        WkWpaPortInfo(WKWPA_INFO_NO_RANDOM, 0);
+    } else {
+        WkWpaPortInfo(0, WKWPA_INFO_NO_RANDOM);
+    }
+    InterlockedExchange(&random_lock, 0);
+    return result;
+}
+
+int os_get_random(unsigned char *buf, size_t len)
+{
+    return random_bytes(buf, len, NULL);
+}
+
 unsigned long os_random(void)
 {
     unsigned long value;
@@ -259,8 +575,27 @@ unsigned long os_random(void)
         value = GetTickCount();
     return value;
 }
-int os_program_init(void) { return 0; }
-void os_program_deinit(void) { }
+int os_program_init(void)
+{
+    unsigned char probe;
+    const char *source = "unavailable";
+
+    /* Open and WEP networks can still run if the probe fails. */
+    random_bytes(&probe, sizeof(probe), &source);
+    forced_memzero(&probe, sizeof(probe));
+    WkWpaTrace("random source", source, 0, 0, 0);
+    return 0;
+}
+void os_program_deinit(void)
+{
+    while (InterlockedExchange(&random_lock, 1))
+        Sleep(0);
+    close_provider();
+    crypto_absent = 0;
+    forced_memzero(&drbg, sizeof(drbg));
+    InterlockedExchange(&random_lock, 0);
+}
+
 int os_daemonize(const char *file) { (void) file; return -1; }
 void os_daemonize_terminate(const char *file) { (void) file; }
 char *os_rel2abs_path(const char *path) { return os_strdup(path); }

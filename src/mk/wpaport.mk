@@ -23,10 +23,12 @@ wpaport-alter:
 # arrived) and the run time's own C files, which supply the C library names
 # the port and the upstream files call. wkwpacfg.h is force-included in all,
 # wkwpaws.h additionally in upstream src/utils/eloop_win.c alone.
+# wkwpalog.c includes the upstream logger with the binary dump entry points
+# replaced.
 WPA_PORT_SRC = wpa/port/wkwpadr.c wpa/port/wkwpa.c wpa/port/wkwpapk.c \
                wpa/port/wkwpaev.c wpa/port/wkwpaevq.c wpa/port/wkwpal2.c wpa/port/wkwpaos.c \
                wpa/port/wkwpaws.c wpa/port/wkwpactl.c wpa/port/wkwpaw32.c \
-               wpa/port/wkwpahelp.c
+               wpa/port/wkwpahelp.c wpa/port/wkwpalog.c
 WPA_UPSTREAM = \
 	wpa/upstream/wpa_supplicant/bss.c \
 	wpa/upstream/wpa_supplicant/bssid_ignore.c \
@@ -76,7 +78,6 @@ WPA_UPSTREAM = \
 	wpa/upstream/src/utils/crc32.c \
 	wpa/upstream/src/utils/eloop_win.c \
 	wpa/upstream/src/utils/ip_addr.c \
-	wpa/upstream/src/utils/wpa_debug.c \
 	wpa/upstream/src/utils/wpabuf.c
 WPA_RT = rt/rtstr.c rt/rtconv.c rt/rtfmt.c rt/rtfile.c rt/rtw32.c rt/rtwpa.c rt/rtfd32.c
 
@@ -101,7 +102,7 @@ WPA_LIB = build/wpa/libwkwpa.a
 build/wpa:
 	mkdir -p $@
 
-$(WPA_LIB): $(WPA_UPSTREAM) $(WPA_PORT_SRC) $(WPA_RT) rt/wkrt.h rt/rtfmt32.h \
+$(WPA_LIB): $(WPA_UPSTREAM) wpa/upstream/src/utils/wpa_debug.c $(WPA_PORT_SRC) $(WPA_RT) rt/wkrt.h rt/rtfmt32.h \
     wpa/port/wkwpacfg.h wpa/port/wkwpaws.h wpa/port/stdio.h wpa/port/ctype.h mk/wpaport.mk installer/check_i386.py \
     $(wildcard wpa/port/*.h wpa/port/ddk/*.h) include/wknwpaif.h include/wk_gate.h \
     $(shell find wpa/upstream -name '*.h') | build/wpa

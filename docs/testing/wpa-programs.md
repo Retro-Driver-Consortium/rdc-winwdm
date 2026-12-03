@@ -53,10 +53,26 @@ The programs were built with Open Watcom 2 and the run time of `src/rt` (`src/in
 
 ## Pipe authentication, service lifecycle and i386 checks
 
-Design record 0071. On the Ubuntu WSL build host, the WPA program, client and service tests exercised the unaltered code. The client model rejected missing security APIs and non-LocalSystem owners before I/O, and checked that the query and transaction used the same handle. The service model recovered after the diagnostic interval and timed out at the final deadline. It also exercised permanent listener failure, early worker exit, pipe and trace cleanup before the single STOPPED report, and process exit with live handles intact after join timeouts.
+Design record 0075. On the Ubuntu WSL build host, the WPA program, client and service tests exercised the unaltered code. The client model rejected missing security APIs and non-LocalSystem owners before I/O, and checked that the query and transaction used the same handle. The service model recovered after the diagnostic interval and timed out at the final deadline. It also exercised permanent listener failure, early worker exit, pipe and trace cleanup before the single STOPPED report, and process exit with live handles intact after join timeouts.
 
 The program test passed 1457 checks. The altered-copy run caught all 70 changes (36 service, 5 client, and 29 program and descriptor).
 
 The i386 test accepted a baseline COFF object and rejected a CMOV object and an archive containing it. The WPA archive build passed the disassembly guard before publishing the archive. Linking the two WPA programs with Open Watcom ran the folder check over 71 artifacts. Both program import lists matched. To repeat the folder check, run `python src/installer/check_i386.py src/build`.
 
 A single Windows build-host smoke test queried the same pipe owner from both ends and transacted PING on the client handle using the individual client access rights. The target NT 3.51 and 4.0 exports were checked against their export lists. Guest readings are owed for the service owner, first-instance flag behavior and restart.
+
+## Legacy random fallback
+
+In the existing NT 3.51 WPA2 emulator evidence (`wwlan5-nt351-wpa-wpa2-6`, `auth.log` and `floppy/WPA5.TXT`), the authenticator logged association, EAPOL message 1 and a reason 3 disconnect 22 ms after that message. The NT 3.51 export lists contain QueryPerformanceCounter in KERNEL32 and lack the three CryptoAPI entry points in ADVAPI32. The previous port returned an error when those exports were absent, which prevents the supplicant from generating its SNonce.
+
+The initial fallback passed the random-source host test and 14 altered copies under Ubuntu WSL. The program, client, service, port and handshake host tests also passed on that build.
+
+The targeted WPA archive build and the Open Watcom links for WKWPASVC.EXE and WKWPA.EXE passed `src/installer/check_i386.py`. Both programs matched their existing import allow-lists. The NT 3.51 export comparison found all 80 service imports and all 84 GUI imports.
+
+The current host test uses fake Win32 APIs and the port's SHA-256 and HMAC. It checks all incomplete CryptoAPI export sets, retry after DLL and provider failures, gross clock failures, repeated seed input with post-update output checks, an injected error after an output block, state erasure on failure and restart, and the service trace and optional debug log sinks. The debug log retains text diagnostics and drops binary dumps including keys and SNonce bytes.
+
+WSL returned `Wsl/Service/CreateInstance/E_ACCESSDENIED` for the current run. Native MinGW-w64 GCC 16.1.0 ran the same host test sources and altered-copy driver with a native assertion handler and `os_memdup` shim for the harness. The unaltered program test passed 1457 checks. The client, service and random-source tests passed, and the driver caught all 102 altered copies (29 program and descriptor, 5 client, 37 service and 31 random-source).
+
+A separate native `-m32 -march=i386` build passed the instruction and undefined-name checks for the 68-object WPA archive. The native headers imported `InterlockedExchange` in the GUI link. A build-only inline exchange shim reproduced the header behavior of the existing i386 build. With that shim, both Open Watcom links passed the i386 guard and matched their existing import lists (80 service and 84 GUI imports).
+
+NT 3.x and Windows 95 without CryptoAPI use this fallback. Its estimated strength is zero credited bits. Timing jitter has no demonstrated unpredictability and does not qualify as an SP 800-90B entropy source. Backtracking resistance and compromise recovery are separate properties. Recovery after state compromise is not guaranteed. A VM snapshot or clone can replay the generator when timing inputs repeat. This is a real exposure on emulators. Guest trace, WPA2 completion, latency and timing measurements remain owed. See [design record 0076](../design/0076-wpa-legacy-random.md).

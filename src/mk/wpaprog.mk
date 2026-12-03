@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 CHECK_TESTS += build/wpaprog_test build/wpaprog_service_test build/wpaprog_client_test
+CHECK_TESTS += build/wpaprog_random_test
 CHECK_SELFTESTS += qa/check_i386_test.py
 WPAPROG = wpa/prog/wkwpaui.c wpa/prog/wkwpasd.c
 WPAPROG_HEADERS = wpa/prog/wkwpaui.h wpa/prog/wkwpasd.h wpa/port/wkwpa.h
@@ -25,6 +26,18 @@ build/wpaprog_client_under_test.h: wpa/prog/wkwpa.c wpa/prog/wkwpaui.h qa/wpapro
 
 build/wpaprog_client_test: qa/wpaprog_client_test.c build/wpaprog_client_under_test.h
 	$(CC) -std=c99 -O2 -Wall -Wextra -Werror -Ibuild qa/wpaprog_client_test.c -o $@
+
+build/wpaprog_random_under_test.h: wpa/port/wkwpaos.c qa/wpaprog_alter.py | build
+	python3 qa/wpaprog_alter.py --random-header $@
+
+build/wpaprog_random_log.c: wpa/port/wkwpalog.c qa/wpaprog_alter.py | build
+	python3 qa/wpaprog_alter.py --random-log $@
+
+build/wpaprog_random_log.o: build/wpaprog_random_log.c $(WPA_UP)/utils/wpa_debug.c $(WPA_HEADERS) mk/wpaprog.mk
+	$(CC) $(WPA_SYSINC) -std=gnu99 -O2 -DCONFIG_DEBUG_FILE -w -c $< -o $@
+
+build/wpaprog_random_test: qa/wpaprog_random_test.c build/wpaprog_random_under_test.h build/wpaprog_random_log.o $(WPA_HEADERS) wpa/port/wkwpa.h mk/wpaprog.mk
+	$(CC) $(WPA_SYSINC) -iquote wpa/port -std=gnu99 -O2 -Wall -Wextra -Werror -Ibuild $< build/wpaprog_random_log.o -o $@
 
 .PHONY: wpaprog-alter
 wpaprog-alter:
