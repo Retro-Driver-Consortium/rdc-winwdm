@@ -259,8 +259,14 @@ Emulator readings on QEMU's `pc` machine with `qemu-xhci` at 00:05.0 and a
 `WDMHOST.SYS` (dev head, SHA-256
 `107881e2fcd8ae337f4cb65b1b9dce476aac49a86dd80b849103c4c9c65fafa6`), with
 rdc-usb-windows' `rdcuxhci.sys` of the m4nt branch in interrupt mode 4
-(`RdcUsbInterruptMode` 4, strategy 0). Every reading below has a local APIC (CPU model `pentium`) except the one
-named as having none. Each is a single reading.
+(`RdcUsbInterruptMode` 4, strategy 0). Every reading below has a local APIC
+(CPU model `pentium`) except the one named as having none. Each is a single
+reading. The jobs named below are earlier builds of that driver (`-r` jobs);
+the readings with the final x86 release binary (SHA-256
+`01a5369c5fa1fc6030286c668472abab6a6fb7dc300256a472b90a1a07308267`) are the
+`-f1` jobs of the same names (`m4nt-nt31-basic-f1`, `m4nt-nt35-basic-f1`,
+`m4nt-nt351-basic-f1`, `m4nt-nt40-basic-f1`, `-conflict6-f1`, `-mode0-f1`,
+`m4nt-nt351-noapic-f1`) and are the ones rdc-usb-windows record 0231 cites.
 
 - Start: `rdcuxhci start device -> 0`, interrupt delivery 4 (MSI-X), the
   No Op witness seen with a claimed interrupt, the stick listed under the
@@ -276,7 +282,7 @@ named as having none. Each is a single reading.
   0x21, `rdcuxhci start device -> C0000182`, nothing hung, the host answering
   afterwards: `m4nt-nt31-conflict6q-r1`, `m4nt-nt35-conflict6-r1`,
   `m4nt-nt351-conflict6-r1`, `m4nt-nt40-conflict6-r2`.
-- No local APIC (the NT 3.51 rig's default model `pentium,-apic`): the library
+- No local APIC (the one NT 3.51 reading run with CPU model `pentium,-apic`, which is the rig's default; the readings above set `pentium` explicitly): the library
   has no message path, `msg4.claim` 3, the start refused with C0000182:
   `m4nt-nt351-noapic-r1`.
 - Mode 0 control: delivery 1 (the line), start 0, the stick listed, no claim:
