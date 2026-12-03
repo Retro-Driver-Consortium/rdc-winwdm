@@ -256,3 +256,16 @@ per driver (publish Ready for a driver once it has no pending
 reinitialization call and its dependencies have loaded) with the
 post-round rematch covering nodes and USB arrivals that found it not
 ready.
+
+Open item, WINWDM filters enter before AddDevice. Stack assembly loads
+every image of a stack, then flushes reinitialization, and only then
+calls AddDevice, so a filter's DriverEntry now runs before the first
+AddDevice of the stack and its image is kept. Failure scenario: two
+devices share an upper filter U with different software keys; the first
+device's function driver fails AddDevice; U's DriverEntry has already
+run with that device's RegistryPath, so a U that reads and caches its
+settings at entry uses the first device's key for the second. Before
+this branch a failed function driver stopped assembly before U loaded.
+This is inherent in the flush placement (Windows runs reinitialization
+before AddDevice, which needs every image of the stack loaded first). A
+filter that does no per-device work at DriverEntry is unaffected.

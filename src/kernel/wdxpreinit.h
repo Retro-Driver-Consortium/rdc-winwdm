@@ -61,12 +61,32 @@ static VOID xpQueueReinit(PDRIVER_OBJECT driver, WK_XP_REINITIALIZE routine, PVO
     if (!accepted) xpReinitFree(call);
 }
 
-/* The caller holds the lock. New registrations start a separate list. */
-static WK_XP_REINIT_CALL *xpTakeReinit(VOID)
+/* The caller holds the lock. Keep both lists in registration order.
+ * A NULL driver list takes all calls. */
+static WK_XP_REINIT_CALL *xpTakeReinit(PDRIVER_OBJECT const *drivers, unsigned driverCount)
 {
-    WK_XP_REINIT_CALL *calls = xpReinitDeferred;
-    xpReinitDeferred = NULL;
-    xpReinitTail = &xpReinitDeferred;
+    WK_XP_REINIT_CALL *calls = NULL, **tail = &calls;
+    WK_XP_REINIT_CALL **link = &xpReinitDeferred;
+    if (!drivers) {
+        calls = xpReinitDeferred;
+        xpReinitDeferred = NULL;
+        xpReinitTail = &xpReinitDeferred;
+        return calls;
+    }
+    while (*link) {
+        WK_XP_REINIT_CALL *call = *link;
+        unsigned i;
+        for (i = 0; i < driverCount && drivers[i] != call->Driver; ++i) ;
+        if (i == driverCount) {
+            link = &call->Next;
+        } else {
+            *link = call->Next;
+            *tail = call;
+            tail = &call->Next;
+        }
+    }
+    *tail = NULL;
+    xpReinitTail = link;
     return calls;
 }
 
@@ -214,24 +234,30 @@ static NTSTATUS xpRunTestEntry(WK_XP_DRIVER_ENTRY entry, PDRIVER_OBJECT driver, 
 }
 #endif
 
-static VOID xpFlushReinit(VOID)
+static VOID xpFlushReinitFor(PDRIVER_OBJECT const *drivers, unsigned driverCount)
 {
-    WK_XP_REINIT_CALL *excess;
+    WK_XP_REINIT_CALL *excess = NULL;
     ULONG pass, token = xpReinitLock();
     if (xpReinitPassing) {
         xpReinitUnlock(token);
         return;
     }
     xpReinitPassing = TRUE;
-    for (pass = 0; pass < WK_XP_REINIT_MAX_PASSES && xpReinitDeferred; ++pass) {
-        xpReinitActive = xpTakeReinit();
+    for (pass = 0; pass < WK_XP_REINIT_MAX_PASSES; ++pass) {
+        xpReinitActive = xpTakeReinit(drivers, driverCount);
+        if (!xpReinitActive) break;
         xpReinitUnlock(token);
         xpRunReinit(&xpReinitActive, TRUE);
         token = xpReinitLock();
     }
-    excess = xpTakeReinit();
+    if (pass == WK_XP_REINIT_MAX_PASSES) excess = xpTakeReinit(drivers, driverCount);
     xpReinitPassing = FALSE;
     xpReinitUnlock(token);
     xpFreeReinit(excess);
+}
+
+static VOID xpFlushReinit(VOID)
+{
+    xpFlushReinitFor(NULL, 0);
 }
 #endif

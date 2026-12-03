@@ -173,7 +173,7 @@ def check(src=SRC):
     assert "WkXpRunDriverEntry((PDRIVER_INITIALIZE)entry," in body(pnp, "loadImage")
     assert "loadImage(" in body(pnp, "loadStackImage") and "assembleStack(" in body(pnp, "startNode")
     assembly = body(pnp, "assembleStack")
-    assert assembly.rindex("loadFilters(") < assembly.index("WkXpFlushReinit();") < assembly.index("addImage(")
+    assert assembly.rindex("loadFilters(") < assembly.index("WkXpFlushReinitFor(drivers, stack.Count);") < assembly.index("addImage(")
 
 
 if __name__ == "__main__":

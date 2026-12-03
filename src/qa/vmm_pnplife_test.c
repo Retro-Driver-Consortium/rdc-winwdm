@@ -1226,12 +1226,13 @@ static unsigned addCount, filterStarts, filterStops, filterRemoves;
 static int failFilterAdd, failFilterStart, recordAdds;
 static PDEVICE_OBJECT filterPdo;
 static int reinitFixture, reinitFunctionEntered, reinitDependency, reinitReady;
+static unsigned reinitCalls;
 
 typedef VOID (NTAPI *MODEL_REINIT)(PDRIVER_OBJECT, PVOID, ULONG);
 
 static VOID NTAPI fixtureReinit(PDRIVER_OBJECT driver, PVOID context, ULONG count)
 {
-    CHECK(!addCount && !context);
+    CHECK(!addCount && !context && count == ++reinitCalls);
     if (count == 1)
         ((VOID (NTAPI *)(PDRIVER_OBJECT, MODEL_REINIT, PVOID))
             WkLoaderLookupTest("IoRegisterDriverReinitialization"))(driver, fixtureReinit, NULL);
@@ -3294,7 +3295,8 @@ static void abortedStackReinit(void)
 {
     static const char lower[] = "afilter.sys\0";
     static const char upper[] = "dfilter.sys\0";
-    WK_DEVNODE node;
+    static const char unrelatedLower[] = "cfilter.sys\0";
+    WK_DEVNODE node, unrelated;
     int mapsBefore = maps, unmapsBefore = unmaps;
 
     driverFile = "retry.sys";
@@ -3306,13 +3308,33 @@ static void abortedStackReinit(void)
     filterBytes[2] = sizeof(upper);
     filterStart(node, WK_CR_FAILURE);
     CHECK(maps == mapsBefore + 1 && unmaps == unmapsBefore);
-    CHECK(!reinitFunctionEntered && !reinitDependency && !reinitReady && !addCount);
+    CHECK(reinitCalls == 1 && !reinitFunctionEntered && !reinitDependency && !reinitReady && !addCount);
 
+    reinitFixture = 0;
+    driverFile = "nomem-reinit-other.sys";
+    unrelated = filterNode("MODEL\\REINIT\\UNRELATED");
+    filterValues[0] = unrelatedLower;
+    filterBytes[0] = sizeof(unrelatedLower);
+    filterStart(unrelated, WK_CR_SUCCESS);
+    CHECK(maps == mapsBefore + 3 && unmaps == unmapsBefore);
+    CHECK(filterStarts == 1 && !strcmp(addOrder, "cF"));
+    CHECK(reinitCalls == 1 && !reinitFunctionEntered && !reinitDependency && !reinitReady);
+
+    addCount = 0;
+    memset(addOrder, 0, sizeof(addOrder));
+    filterPdo = NULL;
+    reinitFixture = 2;
+    driverFile = "retry.sys";
+    filterValues[0] = lower;
+    filterBytes[0] = sizeof(lower);
+    filterValues[2] = upper;
+    filterBytes[2] = sizeof(upper);
     retryDriverAvailable = 1;
     filterStart(node, WK_CR_SUCCESS);
-    CHECK(maps == mapsBefore + 3 && unmaps == unmapsBefore);
-    CHECK(reinitReady && !strcmp(addOrder, "aFd"));
+    CHECK(maps == mapsBefore + 5 && unmaps == unmapsBefore);
+    CHECK(reinitCalls == 2 && reinitReady && !strcmp(addOrder, "aFd"));
     filterEnd(node);
+    filterEnd(unrelated);
 }
 
 static void deferredStartCases(void)
@@ -4208,7 +4230,7 @@ int main(void)
     inChild(deviceFilters, "with device and class filters");
     inChild(singleImageReinit, "with reinitialization before single-image AddDevice");
     inChild(stackImageReinit, "with reinitialization after the later filter enters");
-    inChild(abortedStackReinit, "with reinitialization deferred across a failed stack load");
+    inChild(abortedStackReinit, "with reinitialization deferred across an unrelated stack start");
     inChild(deferredStartProblems, "with CONFIGMG reporting deferred start problems");
     inChild(replayedStartProblems, "with CONFIGMG reporting and clearing a replay start problem");
     inChild(deferredStartProblemFallback, "with missing or refusing CONFIGMG problem service");

@@ -1260,6 +1260,7 @@ static BOOLEAN assembleStack(WK_NODE *node, char *path)
     WK_HKEY classKey = 0;
     BOOLEAN filters = WkTree->DeviceFilters, opened, ok;
     WK_STACK_IMAGES stack;
+    PDRIVER_OBJECT drivers[WK_STACK_MAX];
     unsigned i;
 
     loadingStack = TRUE;
@@ -1274,9 +1275,12 @@ static BOOLEAN assembleStack(WK_NODE *node, char *path)
         && (!opened || loadFilters(node, "upper filter", "UpperFilters", TRUE, classKey, &stack));
     if (opened) WkPlatRegCloseKey(classKey);
 
-    /* A callback may need a later image before AddDevice. Leave its retry
-     * queued if the stack load stopped early and the image stays resident. */
-    if (ok) WkXpFlushReinit();
+    /* A callback may need a later image before AddDevice. A retry from
+     * an aborted load can wait for a stack that uses its resident image. */
+    if (ok) {
+        for (i = 0; i < stack.Count; ++i) drivers[i] = stack.Images[i]->Driver;
+        WkXpFlushReinitFor(drivers, stack.Count);
+    }
     loadingStack = FALSE;
     if (!ok) return FALSE;
     for (i = 0; i < stack.Count; ++i) {

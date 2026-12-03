@@ -428,6 +428,7 @@ PDEVICE_OBJECT WkIoBottom(PDEVICE_OBJECT device);    /* the bottom of device's s
  * name (\Driver\...), with its DRIVER_EXTENSION, referenced. */
 PDRIVER_OBJECT WkIoCreateDriver(PCWSTR name);
 VOID WkXpFlushReinit(VOID);
+VOID WkXpFlushReinitFor(PDRIVER_OBJECT const *drivers, unsigned driverCount);
 VOID WkXpDropReinit(PDRIVER_OBJECT driver);
 NTSTATUS WkXpRunTestEntry(NTSTATUS (NTAPI *entry)(PDRIVER_OBJECT, PUNICODE_STRING),
     PDRIVER_OBJECT driver, PUNICODE_STRING path);

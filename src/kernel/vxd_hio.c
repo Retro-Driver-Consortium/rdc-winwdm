@@ -873,6 +873,11 @@ VOID WkXpFlushReinit(VOID)
     xpFlushReinit();
 }
 
+VOID WkXpFlushReinitFor(PDRIVER_OBJECT const *drivers, unsigned driverCount)
+{
+    xpFlushReinitFor(drivers, driverCount);
+}
+
 static VOID NTAPI ioRegisterDriverReinitialization(PDRIVER_OBJECT driver, WK_XP_REINITIALIZE routine, PVOID context)
 {
     xpQueueReinit(driver, routine, context);

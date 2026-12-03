@@ -279,6 +279,53 @@ static void flushBound(void)
     assert(repeats == 17 && !liveCalls);
 }
 
+static unsigned scopedRepeats, outsideQueued, outsideCalls;
+
+static VOID NTAPI outsideCallback(PDRIVER_OBJECT driver, PVOID context, ULONG count)
+{
+    assert(!locked && driver == &other && count == ++outsideCalls);
+    assert((ULONG_PTR)context == count);
+}
+
+static NTSTATUS NTAPI outsideEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    assert(!locked && path);
+    xpQueueReinit(driver, outsideCallback, (PVOID)(ULONG_PTR)++outsideQueued);
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI scopedRepeat(PDRIVER_OBJECT driver, PVOID context, ULONG count)
+{
+    UNICODE_STRING path = {0};
+    assert(!locked && driver == &owner && !context && count == ++scopedRepeats);
+    if (count == 1) assert(xpRunEntry(outsideEntry, &other, &path) == STATUS_SUCCESS);
+    xpQueueReinit(driver, scopedRepeat, NULL);
+    if (count <= 2) assert(xpRunEntry(outsideEntry, &other, &path) == STATUS_SUCCESS);
+}
+
+static NTSTATUS NTAPI scopedEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    assert(!locked && path);
+    xpQueueReinit(driver, scopedRepeat, NULL);
+    return STATUS_SUCCESS;
+}
+
+static void scopedFlush(void)
+{
+    UNICODE_STRING path = {0};
+    PDRIVER_OBJECT scope[] = {&owner};
+    ownerExtension.Count = otherExtension.Count = 0;
+    assert(xpRunEntry(scopedEntry, &owner, &path) == STATUS_SUCCESS);
+    assert(scopedRepeats == 1 && outsideQueued == 2 && !outsideCalls && liveCalls == 3);
+    xpFlushReinitFor(scope, 1);
+    assert(scopedRepeats == 17 && outsideQueued == 3 && !outsideCalls && liveCalls == 3);
+    xpFlushReinitFor(scope, 1);
+    assert(scopedRepeats == 17 && !outsideCalls && liveCalls == 3);
+    scope[0] = &other;
+    xpFlushReinitFor(scope, 1);
+    assert(outsideCalls == 3 && !liveCalls && !xpReinitScopes);
+}
+
 static unsigned isolatedCalls;
 
 static VOID NTAPI isolatedCallback(PDRIVER_OBJECT driver, PVOID context, ULONG count)
@@ -348,7 +395,8 @@ int main(void)
     startup();
     dependency();
     flushBound();
+    scopedFlush();
     dropPending();
-    puts("wdxp_step9_test: startup order, x86 zone bounds and NT 3.51 timer ABI passed");
+    puts("wdxp_step9_test: startup order, scoped reinit and pass bounds, x86 zone bounds and NT 3.51 timer ABI passed");
     return 0;
 }
