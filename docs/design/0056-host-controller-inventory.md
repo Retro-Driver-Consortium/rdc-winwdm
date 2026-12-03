@@ -330,9 +330,10 @@ infer a disk address or a controller association.
 
 Log at most 16 per-disk breadcrumbs per scan, including an alias match.
 The per-disk budget bounds work in the host logger even when the
-256-ordinal scan finds many gaps. The guest reading must establish
-whether the earlier NT 3.51 run used the alias and confirm the D row on
-NT 3.51 and NT 4.0. Keep the v1 and v2 formats and output wording.
+256-ordinal scan finds many gaps. The guest reading (third run of lane C,
+`docs/testing/wwusb4-usb-readings.md`) established that the earlier NT 3.51 run
+used the alias (`inv: disk 1: class alias \Driver\RdcUsbDiskClassAlias`) and
+confirmed the disk row on NT 3.51 and NT 4.0. Keep the v1 and v2 formats and output wording.
 
 ### Inventory diagnostics
 

@@ -114,7 +114,10 @@ decimal overflow, the unnumbered full alias and the short name Alias.
 The summary test covers the first tuple, repeated tuples, changes to
 each count and a return to a prior tuple. These host tests exercise
 the pure helpers. The IRP completion, worker wait and class-device
-checks still need the guest reading.
+checks were read in the guest afterwards (NT 3.51 port 1 and NT 4.0 port 2,
+`wwusb4-nt351-xhci-msc-inv-r3` and `wwusb4-nt40-xhci-msc-inv-r3`, in
+`wwusb4-usb-readings.md`): the disk row is listed on both. A mount or media
+read during the query window was not traced.
 
 The MSVC 6.0 host build reported `build_msvc: host done` and
 `build exit 0`. The WDMHOST.SYS SHA-256 was
