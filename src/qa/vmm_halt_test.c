@@ -58,6 +58,14 @@ static VOID WkPlatHaltMasked(VOID)
 
 #include "vmm_halt_test.inc"
 
+#define WK_NO_HALT
+#define WK_CM_TRACE
+#define WkPlatHalt WkPlatHaltDisabled
+#include "vmm_halt_test.inc"
+#undef WkPlatHalt
+#undef WK_CM_TRACE
+#undef WK_NO_HALT
+
 int main(void)
 {
     BOOLEAN advanced = FALSE;
@@ -70,6 +78,10 @@ int main(void)
     picInService = 2;                   /* IRQ0 EOI, another IRQ in service. */
     CHECK(WkPlatHalt(WK_PLAT_INTERRUPT_FLAG, &advanced));
     CHECK(haltCalls == 1 && advanced);
+
+    advanced = FALSE;
+    CHECK(!WkPlatHaltDisabled(WK_PLAT_INTERRUPT_FLAG, &advanced));
+    CHECK(haltCalls == 1 && !advanced);
 
     picMask = 1;
     CHECK(!WkPlatHalt(WK_PLAT_INTERRUPT_FLAG, &advanced));

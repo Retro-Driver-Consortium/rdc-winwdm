@@ -207,8 +207,17 @@ ULONG WkPlatTickCount(BOOLEAN *armed)
 }
 #endif
 
+#if defined(WK_NO_HALT) && !defined(WK_CM_TRACE)
+#error WK_NO_HALT requires WK_CM_TRACE
+#endif
+
 BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
 {
+#ifdef WK_NO_HALT
+    (void)token;
+    (void)clockAdvanced;
+    return FALSE;
+#else
     ULONG status, before;
     if (!(token & WK_PLAT_INTERRUPT_FLAG) || !started || stopping ||
         !tickTimeOut || (WkPlatPortRead(0x21, 1) & 1))
@@ -230,6 +239,7 @@ BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
     WkPlatHaltMasked();
     *clockAdvanced = (BOOLEAN)(WkPlatMilliseconds() != before);
     return TRUE;
+#endif
 }
 
 VOID WkPlatDebug(PCSTR text)

@@ -312,6 +312,17 @@ OSR2 run with two held stacks stayed on the shutdown screen with
 no shutdown markers in the trace. The cause remains open. Three
 same-case repeats completed.
 
+##### Shutdown trace build with halts disabled
+
+The VMM build produces cmtrace-nohalt/WINWDM.386 for comparison with
+cmtrace/WINWDM.386. The two link the same objects except for
+vxd_plat.c, which is built with WK_CM_TRACE and WK_NO_HALT for the
+comparison image. WkPlatHalt always refuses there, so the scheduler
+keeps spinning and its trace counts the refusals. The platform host
+test checks refusal with a PIC and PIT that would otherwise permit a
+halt. Compare all six release VMM images and the ordinary trace image
+against the previous build byte for byte.
+
 ## 4. What stays
 
 The PnP thread's requests other than these and `runSync`'s 10 s for them, the start's system `PowerSystemWorking`, `CONFIG_REMOVE` at a shutdown or restart answered with nothing (`vxd_pnp.c`), the host PDO's power answers, the order of the pass, and every export. This record kept NT's shutdown walk and the host's 120 s wait in `hmain.c`. Record 0048 supersedes the walk with a targeted pass and keeps the caller's wait. NT 3.1 to 4.0 have no system sleep and gain none (rdc-usb-windows' question 1680). The NDIS host keeps every adapter at D0 and passes power IRPs down (question 209); with this record it is sent the sleep IRPs too and still keeps the adapter at D0, which a sleep that removed its power leaves for a reading.
