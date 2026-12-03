@@ -72,18 +72,17 @@ The probe is built into `WKN51.VXD`, and its guest result decides between the lo
 
 ### Boot probe gate diagnostic
 
-The first Second Edition and Me emulator boots produced no probe output,
-so the gate read and control dispatch could not be distinguished. The
-probe reports the registry results at both Sys_Critical_Init and
-Device_Init. A failed early registry call allows the hook to chain while
-keeping the first eight observations in locked storage, including copies
-of the module names and decoded table results. The observer emits no
-output or allocations in this mode. At Device_Init, a DWORD 1 permits
-replay before the scan. Otherwise the observations are discarded.
-A readable early setting still selects the live hook only for DWORD 1.
-The supplement's registration remains independent of the probe.
+The first Second Edition and Me emulator boots produced no probe output.
+A separate non-executable LE object prevented VMM from reaching control
+dispatch. The probe state belongs in the single resident code object,
+whose flags are checked after linking.
 
-The host fake exercises open, query and close failures, retries at
-Device_Init, checks the recording bound, and checks the enabled replay
-and disabled discard paths. The next guest reading checks the two gate
-lines and any recovered hook observations.
+The probe reports the registry results at both Sys_Critical_Init and
+Device_Init. Only a successful DWORD 1 read at Sys_Critical_Init installs
+the live hook. Device_Init stops the hook if installed and runs the scan
+if the read at that phase succeeds with DWORD 1. The supplement's
+registration remains independent of the probe.
+
+The host fake exercises open, query and close failures and a successful
+Device_Init read after each early failure. The next guest reading checks
+control dispatch, the two gate lines and any live hook observations.

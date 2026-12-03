@@ -206,23 +206,14 @@ LOOKUP_PROBE_ALTERED = (
     ("omit the early gate line",
      '    probeLog("gate msg=%s read=%x/%s/%s value=%s",',
      '    if (message) probeLog("gate msg=%s read=%x/%s/%s value=%s",'),
-    ("hook a readable off gate", "if (enabled || recording) observing", "if (gate != GATE_ON || enabled) observing"),
-    ("skip the hook after an early read failure", "if (enabled || recording) observing", "if (enabled) observing"),
-    ("log the recording install early", 'if (enabled) probeLog("hook install=%s"',
-     'if (enabled || recording) probeLog("hook install=%s"'),
-    ("log the recorded call early", "if (!recording) logHook(call);", "logHook(call);"),
-    ("allocate while recording", "        call = &recorded[recordedCount++];",
-     "        WkW120HeapFree(WkW120HeapAllocate(32, 1), 0);\n        call = &recorded[recordedCount++];"),
-    ("allow a ninth recording", "RECORD_LIMIT = 8", "RECORD_LIMIT = 9"),
-    ("keep only seven recordings", "RECORD_LIMIT = 8", "RECORD_LIMIT = 7"),
-    ("lose the module snapshot", "call->Module[i] = module[i];", "call->Module[i] = '?';"),
-    ("replace recorded state with the replay phase", "unsigned state = call->State, caller;",
-     "unsigned state = recording ? WkN51ProbeInitState() : call->State, caller;"),
-    ("skip replay", "i < recordedCount; ++i", "i + 1 < recordedCount; ++i"),
-    ("replay twice", "++i) logHook(&recorded[i]);", "++i) { logHook(&recorded[i]); logHook(&recorded[i]); }"),
-    ("replay an off gate", "if (enabled)\n            for (i", "if (enabled || recording)\n            for (i"),
+    ("hook a readable off gate", "if (enabled) {\n            observing =",
+     "if (!enabled) {\n            observing ="),
+    ("install the hook without opt-in", "if (enabled) {\n            observing =",
+     "if (message == 0) {\n            observing ="),
+    ("install the hook at Device_Init", "        if (enabled) scanNdis();",
+     "        if (enabled && !observing) observing = WkN51ProbeHook();\n        if (enabled) scanNdis();"),
     ("log removal when off", 'if (enabled) probeLog("hook remove=%s"',
-     'if (enabled || recording) probeLog("hook remove=%s"'),
+     'probeLog("hook remove=%s"'),
     ("ignore the probe type", "type == 4 && size == 4 && value == 1", "size == 4 && value == 1"),
     ("ignore the probe size", "type == 4 && size == 4 && value == 1", "type == 4 && value == 1"),
     ("miss critical init", "if (message == 0) {", "if (message == 3) {"),
@@ -255,8 +246,8 @@ LOOKUP_PROBE_ALTERED = (
      '        (void)scanReading;'),
     ("lose the hook's caller", "phase, state, caller, statusName(status)", "phase, state, 0u, statusName(status)"),
     ("validate only the return address", "liveRead(0, frame, 4 + sizeof(args))", "liveRead(0, frame, 4)"),
-    ("lose the hook failure report", 'if (enabled) probeLog("hook install=%s"',
-     'if (enabled) probeLog("hook install status=%s"'),
+    ("lose the hook failure report", 'probeLog("hook install=%s"',
+     'probeLog("hook install status=%s"'),
     ("label all calls Device_Init", 'phase = "Sys_Critical_Init";', 'phase = "Device_Init";'),
     ("lose the phase of an unreadable hook frame",
      'probeLog("hook phase=%s state=%x frame=%x status=unreadable", phase, state, call->Frame);',
@@ -276,6 +267,8 @@ LOOKUP_PROBE_ALTERED = (
 
 HOOK_ALTERED = (
     ("omit the call at control entry", "    call _WkN51ProbeTrace", "    times 5 nop"),
+    ("redirect the control trace", "    call _WkN51ProbeTrace", "    call _WkW120VxdKernel32"),
+    ("redirect the hook observer", "    call _WkN51ProbeObserve", "    call _WkW120VxdKernel32"),
     ("pass the wrong message register", "    push eax\n    call _WkN51ProbeTrace",
      "    push ebx\n    call _WkN51ProbeTrace"),
     ("lose the entry flags", "    popfd\n%endif\n    cld", "    add esp, 4\n%endif\n    cld"),
@@ -294,6 +287,25 @@ HOOK_ALTERED = (
 )
 
 
+def coff_call_targets(data, code):
+    symbols, count = struct.unpack_from("<II", data, 8)
+    strings = symbols + count * 18
+    relocations, = struct.unpack_from("<I", data, 44)
+    reloc_count, = struct.unpack_from("<H", data, 52)
+    targets = {}
+    for i in range(reloc_count):
+        operand, symbol, kind = struct.unpack_from("<IIH", data, relocations + 10 * i)
+        # IMAGE_REL_I386_REL32 with no addend calls the symbol itself.
+        if kind != 0x14 or code[operand:operand + 4] != b"\0" * 4:
+            continue
+        name = data[symbols + symbol * 18:symbols + symbol * 18 + 8]
+        if name[:4] == b"\0" * 4:
+            start = strings + struct.unpack_from("<I", name, 4)[0]
+            name = data[start:data.index(b"\0", start)]
+        targets[operand] = name.rstrip(b"\0")
+    return targets
+
+
 def check_hook_entry(root):
     original = (SRC / "kernel/wkw120vxd.asm").read_text(encoding="ascii")
     source, obj = root / "hook.asm", root / "hook.obj"
@@ -309,16 +321,26 @@ def check_hook_entry(root):
             raise RuntimeError("expected .text as the first COFF section")
         size, offset = struct.unpack_from("<II", data, 36)
         code = data[offset:offset + size]
+        calls = coff_call_targets(data, code)
         entries = re.findall(rb"\xb8\x0c\x00\x27\x00\xbe(.{4})\xcd\x20(?:\x90\x00|\x1c\x01)\x01\x00",
                              code, re.DOTALL)
         # Start at the DDB's control pointer. Trace with the original EAX
         # before any dispatch and restore the stack, flags and registers.
         control, = struct.unpack_from("<I", code, 24)
         dispatch = re.match(
-            rb"\x9c\x60\xfc\x68.{4}\x50\xe8.{4}\x83\xc4\x08\x61\x9d"
-            rb"\xfc\x83\xf8\x00\x74.\x83\xf8\x02\x74.\x83\xf8\x01\x75."
-            rb"\x60\xfc\x50\xe8.{4}\x83\xc4\x04\xe8.{4}\x61",
+            rb"\x9c\x60\xfc\x68.{4}\x50\xe8(?P<trace>.{4})\x83\xc4\x08\x61\x9d"
+            rb"\xfc\x83\xf8\x00\x74(?P<critical>.)\x83\xf8\x02\x74(?P<complete>.)\x83\xf8\x01\x75."
+            rb"\x60\xfc\x50\xe8(?P<gate>.{4})\x83\xc4\x04\xe8(?P<init>.{4})\x61",
             code[control:], re.DOTALL)
+        dispatch_matches = False
+        if dispatch:
+            critical, complete = (control + dispatch.end(branch) + struct.unpack("<b", dispatch[branch])[0]
+                                  for branch in ("critical", "complete"))
+            dispatch_matches = (calls.get(control + dispatch.start("trace")) == b"_WkN51ProbeTrace" and
+                                calls.get(control + dispatch.start("gate")) == b"_WkN51ProbeControl" and
+                                calls.get(control + dispatch.start("init")) == b"_WkW120VxdDeviceInit" and
+                                critical == complete and code[critical:critical + 3] == b"\x60\x50\xe8" and
+                                calls.get(critical + 3) == b"_WkN51ProbeControl")
         matches = False
         if len(entries) == 2 and entries[0] == entries[1]:
             entry, = struct.unpack("<I", entries[0])
@@ -326,9 +348,10 @@ def check_hook_entry(root):
             # same jump with the original frame, registers and flags restored.
             matches = (code[entry - 8:entry - 4] == bytes.fromhex("eb 06 ff 25") and
                        code[entry:entry + 9] == bytes.fromhex("9c 60 fc 8d 4c 24 24 51 e8") and
+                       calls.get(entry + 9) == b"_WkN51ProbeObserve" and
                        code[entry + 13:entry + 20] == bytes.fromhex("83 c4 04 61 9d eb e6"))
-        if (matches and bool(dispatch)) == bool(old):
-            raise RuntimeError(f"{label}: unexpected hook ABI match {matches}")
+        if (matches and dispatch_matches) == bool(old):
+            raise RuntimeError(f"{label}: unexpected control or hook ABI result")
     print(f"WKN51 control trace, gate dispatch and hook chain: {len(HOOK_ALTERED)} altered copies caught")
 
 

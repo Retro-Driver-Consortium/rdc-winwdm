@@ -1047,25 +1047,33 @@ of the counters and hash were caught.
 
 For a guest reading, set the DWORD `FullLookupProbe` in
 `HKLM\System\CurrentControlSet\Services\VxD\WKN51` to 1 and restart.
-Setup writes 0 on a new registration. A missing value or any value
-other than the DWORD 1 leaves the probe off. The supplement's
-registration still uses the same detectors and tables.
+Setup writes 0 on a new registration. The supplement's registration
+still uses the same detectors and tables.
+
+The earlier Windows 98 Second Edition and Me emulator boots failed to
+load WKN51.VXD before control dispatch. The probe's assembly state created
+a second resident LE object with flags `0x2243`, which lacks the executable
+bit. The two state words now share the existing resident code object.
+The focused relink produced one LE object with flags `0x2245`. The build
+requires that exact layout and rejected the earlier two-object image.
+Cold-boot confirmation with the corrected image is still owed on both
+guests.
 
 The probe emits one gate line at each of `Sys_Critical_Init` (0) and
 `Device_Init` (1). The read field lists open, query and close
 statuses in that order. A call skipped after an unsuccessful open
 is shown as `skip`. A successful DWORD query displays its value even
-if close fails. Other queries display `none`. With a zero or absent
-setting throughout boot, these are the only probe lines.
+if close fails. Other queries display `none`. With a zero, absent or
+unreadable setting throughout boot, the gate and control lines are the
+only probe output.
 
-A readable DWORD 1 at `Sys_Critical_Init` installs a live hook
-on `_PELDR_AddExportTable`. A failed registry call at that phase
-instead installs the hook in recording mode. It holds the first eight
-observations in locked static storage without output or allocation.
-The `Device_Init` read enables replay before the scan only for
-DWORD 1. Otherwise it silently discards the records. The hook always
-chains with the original stack, registers and flags. The service
-takes nine stack arguments and the caller cleans them up (`VXDLDR.H`). The hook
+A successful DWORD 1 read at `Sys_Critical_Init` installs a live hook on
+`_PELDR_AddExportTable`. A missing or unreadable value, a failed registry
+call, or a value other than DWORD 1 leaves the hook uninstalled and the
+call frames and tables untouched. A successful DWORD 1 read at
+`Device_Init` enables the scan at that phase. The hook always chains
+with the original stack, registers and flags. The service takes nine
+stack arguments and the caller cleans them up (`VXDLDR.H`). The hook
 passes its entry after the `BeginProc HOOK_PROC` header to VMM.
 VMM fills the previous-handler slot referenced by the header.
 It takes the phase from
@@ -1161,14 +1169,16 @@ names, 4096 function slots, and 128 bytes per string including its
 terminator. The seen markers say whether the probe identified the
 module name.
 
-The fake VMM tests passed 14904 checks with either form of the
-Windows directory. They check the control trace with the probe off,
+The fake VMM tests passed 14252 checks with either form of the Windows
+directory. They check the control trace with the probe off,
 including general message values, all 64 lines, and suppression
-beginning with call 65. They cover early open, query and close failures,
-the Device_Init retry, silent discard, the eight-call cap, and replay
-after the caller's frame and module string have changed. The tests also
-cover the DDB chain and its limits, page runs, unreadable pages and
-frames, a failed hook, pass-through after failed removal, and matching
-and differing hashes. All 59 altered probe copies and nine altered
-control entry, dispatch and hook copies were caught. The guest readings of
-record 0070, section 5, are still owed.
+beginning with call 65. They check for zero hook installs and memory
+inspections with an absent value or other off setting. Early open, query
+and close failures allow a later successful `Device_Init` read to enable
+the scan alone. The tests also cover the DDB chain and its limits, page
+runs, unreadable pages and frames, a failed hook, pass-through after
+failed removal, and matching and differing hashes. The tests caught all
+50 altered probe copies and all 11 altered control entry, dispatch and
+hook copies. The latter checks resolve the call relocations and catch
+redirections of both the control trace and the observer. The guest
+readings of record 0070, section 5, are still owed.
