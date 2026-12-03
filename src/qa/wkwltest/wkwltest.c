@@ -808,6 +808,9 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
         return NDIS_STATUS_FAILURE;
     }
 #endif
+#ifdef WKWLTEST_51
+    registerFallbackShutdown(handle, a, shutdown);
+#endif
     for (i = 0; i < WKWL_RX; ++i) submitRx(a, &a->Rx[i]);
     /* The first run of the timer (the HELLO frame, an AutoJoin's connection)
      * comes after MiniportInitialize has returned, not during it. */
@@ -858,6 +861,7 @@ static VOID halt(NDIS_HANDLE context)
     ULONG i, ms, busy, missed = 0;
 #ifdef WKWLTEST_51
     say("Halt entered", 0);
+    deregisterFallbackShutdown(a->Handle);
 #endif
 
     NdisAcquireSpinLock(&a->Lock);
