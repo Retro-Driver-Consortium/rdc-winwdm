@@ -22,7 +22,7 @@
 #define WK_LIB_DEPTH      4              /* libraries loaded inside a library's own link */
 #define WK_LIB_FILE_LIMIT (8UL * 1024 * 1024)
 
-enum { WK_LIB_LOADING = 1, WK_LIB_READY, WK_LIB_REFUSED };
+enum { WK_LIB_LOADING = 1, WK_LIB_READY, WK_LIB_REFUSED, WK_LIB_ABSENT };
 
 /* An NTSTATUS failure, read from its top bit as NT_SUCCESS reads a LONG, so
  * that a long of 64 bits on the build host reads it the same. */
@@ -225,8 +225,8 @@ static __inline void WkLibCopy(char *out, unsigned long capacity, unsigned long 
  * thread only, stage 2's Plug and Play thread; elsewhere (mayLoad 0, the
  * first stage) one already loaded is given and none is loaded, and nothing is
  * recorded. A library that is being loaded is an import cycle: it is not
- * given, so the library that imports it is refused. One refused stays
- * refused for the session, said once. */
+ * given, so the library that imports it is refused. Refusals and searches
+ * that open no file are cached for the session and reported once. */
 static __inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, const char *const *folders,
     unsigned depth, int mayLoad, const WK_LIB_CALLS *calls, void *context)
 {
@@ -274,8 +274,10 @@ static __inline WK_LIBRARY *WkLibLoadFrom(WK_LIBRARY **list, const char *name, c
         bytes = calls->Read(context, path, WK_LIB_FILE_LIMIT, &size, &found);
     }
     if (!bytes) {
-        library->State = WK_LIB_REFUSED;
+        library->State = found ? WK_LIB_REFUSED : WK_LIB_ABSENT;
         if (found && folders[1]) calls->Log(context, name, "found and not read whole (empty, too large or a short read): refused");
+        else if (!found && WkLibSameName(name, "usbd.sys"))
+            calls->Log(context, name, f > 1 ? "not found in any of its folders" : "not found in WINWDM's folder");
         else calls->Log(context, name, f > 1 ? "not found in any of its folders: refused"
                                              : "not found or not read in WINWDM's folder: refused");
         return 0;

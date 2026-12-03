@@ -585,6 +585,7 @@ static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *
                 PULONG names = (PULONG)(image + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
                 PULONG slots = (PULONG)(image + d->FirstThunk);
                 WK_LIBRARY *library = NULL;
+                const WK_LIBRARY *usbdSearch = NULL;
                 if (!supplied(module)) {
                     LIBRARY_CONTEXT c;
                     const char *folders[WK_LIB_FOLDERS + 1];
@@ -592,6 +593,8 @@ static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *
                     c.Context = context;
                     libraryFolders(module, folders);
                     library = WkLibLoadFrom(&libraries, module, folders, depth, WkSchedInThread(), &libraryCalls, &c);
+                    if (!library && same(module, "usbd.sys") && WkSchedInThread())
+                        usbdSearch = WkLibFind(libraries, module);
                 }
                 for (i = 0; names[i]; ++i) {
                     PVOID address;
@@ -611,8 +614,12 @@ static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *
                     }
                     {
                         const char *name = (const char *)image + names[i] + 2;
-                        address = library ? WkLibExport(library->Base, library->Size, name,
-                            0, 0, &forwarded) : WkLoaderLookup(module, name);
+                        if (library)
+                            address = WkLibExport(library->Base, library->Size, name, 0, 0, &forwarded);
+                        else if (usbdSearch)
+                            address = WkLoaderLookupUsbd(WkPlat31VmmVersion(), usbdSearch, name);
+                        else
+                            address = WkLoaderLookup(module, name);
                         if (!address &&
                             (same(module, "ntoskrnl.exe") || same(module, "hal.dll")) &&
                             WkXpDataSize(name, same)) {

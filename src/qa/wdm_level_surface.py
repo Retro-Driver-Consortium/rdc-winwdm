@@ -188,6 +188,7 @@ def table_names(paths, kinds, skip=()):
 # Design record 0040 adds kernel/wdmcpu.c, wdmsd.c and devqueue.c as each
 # comes in.
 SHARED = {
+    "kernel/usbd_legacy.c": ("vmm",),
     "kernel/wdmrtl.c": ("vmm", "host"),
     "kernel/wdmsd.c": ("vmm", "host"),
     "kernel/wdmsvc.c": ("vmm", "host"),
@@ -206,11 +207,13 @@ def shared_files(backend, src=SRC, shared=None):
 # The approximations the VMM opt-in binds (record 0042, section 3.5): read
 # only for the opted-in level, never for the default one, as the host's.
 VMM_APPROXIMATE = ("WkApproximateExports", "WkMemoryApproximateExports")
+# The stage-2 USBD.SYS fallback exports belong to that module (record 0073).
+VMM_OTHER = ("WkUsbdExports",)
 
 
 def vmm_names(src=SRC, shared=None, opted=False):
     files = sorted((Path(src) / "kernel").glob("vxd_*.c"))
-    skip = () if opted else VMM_APPROXIMATE
+    skip = VMM_OTHER if opted else VMM_OTHER + VMM_APPROXIMATE
     return table_names(files + shared_files("vmm", src, shared), VMM_KINDS, skip)
 
 

@@ -505,12 +505,13 @@ static void testSystemFolders(void)
     a = WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL);
     CHECK(a && a->State == WK_LIB_READY && !strcmp(world.LastPath, "C:\\WINDOWS\\WINWDM\\usbd.sys"));
 
-    /* In none: refused once, all three looked in, and kept refused. */
+    /* In none: all three looked in and the absence cached. */
     list2 = NULL;
     memset(&world, 0, sizeof(world));
     world.List = &list2;
     world.Missing = "usbd.sys";
     CHECK(!WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL));
+    CHECK(list2 && list2->State == WK_LIB_ABSENT);
     CHECK(strstr(world.LastLog, "any of its folders") != NULL && !strcmp(world.LastPath, "C:\\WINDOWS\\WINWDM\\usbd.sys"));
     logs = world.Logs;
     CHECK(!WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL) && world.Logs == logs);
@@ -522,6 +523,7 @@ static void testSystemFolders(void)
     world.List = &list2;
     world.ExceptionsIn = drivers;
     CHECK(!WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL));
+    CHECK(list2 && list2->State == WK_LIB_REFUSED);
     reads = world.Reads;
     CHECK(reads == 1 && world.Maps == 0 && world.Frees == 1 && strstr(world.LastLog, "structured exceptions"));
     CHECK(!WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL) && world.Reads == reads);
@@ -533,6 +535,7 @@ static void testSystemFolders(void)
     world.List = &list2;
     world.ShortIn = drivers;
     CHECK(!WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL));
+    CHECK(list2 && list2->State == WK_LIB_REFUSED);
     CHECK(world.Opened == 1 && world.Reads == 0 && strstr(world.LastLog, "not read whole") != NULL);
     CHECK(!strcmp(world.LastPath, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\usbd.sys"));
     CHECK(!WkLibLoadFrom(&list2, "usbd.sys", list, 0, 1, &calls, NULL) && world.Opened == 1);
