@@ -261,23 +261,35 @@ at PASSIVE_LEVEL can idle. With physical interrupts masked, the scheduler
 checks the caller's saved IF, the completion flag, the deadline, and
 the DPC, ready thread and due timer queues again.
 
-The platform requires a delivered, still re-armed VMM tick before
-stage 2 stops, an unmasked IRQ0, and a loaded 8254 channel 0 in periodic
-mode (Intel 8254 data sheet, Read-Back Command and modes 2 and 3).
-If any of those checks fails, the wait polls. In the 32-bit protected-mode
-platform thunk, the interrupt shadow after `STI` reaches `HLT` (Intel
-80386 Programmer's Reference Manual, STI). The thunk restores its entry
-flags on wake, and the scheduler restores the caller's interrupt state.
-Stage 2 closes the interrupt gate after the wait. Both bounds still use
-the VMM clock. Trace builds report the first halt and every 256th after
-it.
+##### Timer delivery during the current wait
+
+The platform counts deliveries of its scheduler tick, the VMM global
+timeout callback. The scheduler snapshots the counter at entry to each
+idle wait. It spins until at least two callbacks have run in that wait.
+After each halt returns, the scheduler snapshots the counter again with
+interrupts still masked. Another halt requires a callback after that
+snapshot, even if a tick woke the previous halt. The platform also
+requires the tick to be re-armed and stage 2 to be running. The idle path
+keeps spinning whenever the required evidence is absent.
+
+Recent callbacks establish delivery during the wait. If interrupt
+delivery stops after that evidence, one halt can still miss its wake and
+block indefinitely. Neither bound can be checked until execution resumes.
+In the 32-bit protected-mode platform thunk, the interrupt shadow after
+`STI` reaches `HLT` (Intel 80386 Programmer's Reference Manual, STI).
+The thunk restores its entry flags on wake, and the scheduler restores
+the caller's interrupt state. Stage 2 closes the interrupt gate after the
+wait. Both bounds still use the VMM clock. Trace builds report the first
+halt and every 256th after it.
 
 The lifecycle test drives a held registered shutdown through the
-per-send and whole bounds, with enabled and masked interrupts and with
-the tick unavailable. It also queues work between passes and checks
-that the next idle check lets it run first. The halt tests exercise the
-scheduler with a fake platform. Reading the physical wake path in a
-guest is owed.
+per-send and whole bounds, with enabled and masked interrupts, with no
+tick deliveries, and with deliveries that stop. It checks the initial
+two callbacks, the requirement for a fresh callback after a halt, and
+the start of a new wait after past callbacks have stopped. It also
+queues work between passes and checks that the next idle check lets it
+run first. The fake clock advances on reads independently of callback
+delivery. Reading the physical wake path in a guest is owed.
 
 ## 4. What stays
 

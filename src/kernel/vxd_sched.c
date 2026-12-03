@@ -1446,17 +1446,23 @@ VOID WkSchedTick(VOID)
     if (request) WkPlatRequestPass();
 }
 
-static BOOLEAN idleAfterPass(volatile LONG *done, ULONGLONG deadline)
+static BOOLEAN idleAfterPass(volatile LONG *done, ULONGLONG deadline,
+    ULONG waitTicks, PULONG lastHaltTicks)
 {
     ULONG token = WkPlatDisable();
     BOOLEAN halted = FALSE;
     if ((token & WK_PLAT_INTERRUPT_FLAG) && WkIrql == PASSIVE_LEVEL && !*done) {
         ULONGLONG now = WkSchedInterruptTime();
         PLIST_ENTRY first = timerList.Flink;
+        ULONG ticks = WkPlatTickCount();
         /* An interrupt could have queued work after the pass ended. */
         if (now < deadline && listEmpty(&readyQueue) && listEmpty(&dpcQueue) &&
-            (first == &timerList || CONTAINER(first, KTIMER, TimerListEntry)->DueTime.QuadPart > now))
+            (first == &timerList || CONTAINER(first, KTIMER, TimerListEntry)->DueTime.QuadPart > now) &&
+            (ULONG)(ticks - waitTicks) >= 2 && ticks != *lastHaltTicks) {
             halted = WkPlatHalt(token);
+            /* A callback during the wake is already spent. */
+            if (halted) *lastHaltTicks = WkPlatTickCount();
+        }
     }
     WkPlatRestore(token);
     return halted;
@@ -1464,6 +1470,8 @@ static BOOLEAN idleAfterPass(volatile LONG *done, ULONGLONG deadline)
 
 static BOOLEAN runUntil(volatile LONG *done, ULONG milliseconds, BOOLEAN idle)
 {
+    ULONG waitTicks = idle ? WkPlatTickCount() : 0;
+    ULONG lastHaltTicks = waitTicks;
     ULONGLONG deadline = WkSchedInterruptTime() + (ULONGLONG)milliseconds * 10000;
 #ifdef WK_CM_TRACE
     ULONGLONG now = deadline - (ULONGLONG)milliseconds * 10000;
@@ -1491,7 +1499,7 @@ static BOOLEAN runUntil(volatile LONG *done, ULONG milliseconds, BOOLEAN idle)
         else
 #endif
             empty = WkSchedPass();
-        if (idle && empty && idleAfterPass(done, deadline)) {
+        if (idle && empty && idleAfterPass(done, deadline, waitTicks, &lastHaltTicks)) {
 #ifdef WK_CM_TRACE
             if (trace && (++halted & 255) == 1)
                 WkCmTraceLog("WkSchedRunUntil idle count %lu", halted);

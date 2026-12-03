@@ -59,6 +59,8 @@ VOID WkPlatArmTimer(ULONG milliseconds);
 ULONG WkPlatDisable(VOID);
 VOID WkPlatRestore(ULONG token);
 #define WK_PLAT_INTERRUPT_FLAG 0x200
+/* Number of VMM scheduler tick callbacks delivered, modulo 2^32. */
+ULONG WkPlatTickCount(VOID);
 /* With interrupts still masked by WkPlatDisable. Returns with them masked. */
 BOOLEAN WkPlatHalt(ULONG token);
 
