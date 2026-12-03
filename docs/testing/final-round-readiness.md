@@ -60,3 +60,7 @@ No base is missing for any leg listed above. Windows 98 First Edition and Second
 One script restages the package folders by file name from the two builds, writes the package list (every file as taken from the build, added, or kept with its reason), checks the manifest and the bases, copies the stage to the remote guest machine with hash checks, checks the site file there, and queues every job as one round at a low priority, not release-blocking, so that the jobs wait until the round is released. Without its submit option the same script is a dry run that queues nothing. Read the package list before queueing: a kept file is an old binary.
 
 Raw captures behind each verdict (serial output, the debug console, screens) stay on the machine that ran the job until a checker has re-judged them and the result is merged.
+
+## Readings since the preparation
+
+The rigs the "needs rig" rows above lacked now exist for the 0.10-R NT 4.0 tree and wave play, the 1.6-R NT 4.0 `WKWLTEST.SYS` cap legs, the 3.5-R hosted reboot trace, the 4.6-R boot-disk wait and the 7.4-R NT 4.0 desktop installer; their single emulator readings are in [final-round-rig-readings](final-round-rig-readings.md). The restage must keep the `cmtrace` `WINWDM.386` in the `cm95` rigs' package folders: the release image there makes the 3.5-R cases stall at the desktop.
