@@ -226,7 +226,7 @@ proven wake. Real hardware remains unread.
 
 #### QEMU readings from the final build (960d68ab)
 
-The eight completed jobs' `result.json` files identify the
+The 14 completed jobs' `result.json` files identify the
 `out-hlt5` cmtrace image listed above. Wall time is the difference
 between the printed key and run-boot end timestamps in each queue
 log. The cancelled job has no run-boot end, so its time is from keys
@@ -242,33 +242,58 @@ to the queue cancellation. The halt counts come from the final
 | `wwusb5-osr2-cm-noanswer2-h5b` | Two held stacks | 97 | 0 | 12/12 | 4,734 | 4,733 | 0 | 1,701 | 9,904 / 74,917 |
 | `wwusb5-osr2-cm-noanswer2-h5c` | Two held stacks | 96 | 0 | 12/12 | 4,734 | 4,733 | 0 | 1,555 | 9,862 / 74,876 |
 | `wwusb5-osr2-cm-noanswer2-h5d` | Two held stacks | 96 | 0 | 12/12 | 4,734 | 4,733 | 0 | 1,714 | 9,958 / 74,972 |
+| `wwusb5-osr2-cm-noanswer2-f1` | Two held stacks | 99 | 0 | 12/12 | 4,734 | 4,733 | 0 | 1,632 | 9,629 / 74,641 |
+| `wwusb5-osr2-cm-noanswer2-f2` | Two held stacks | 100 | 0 | 12/12 | 4,734 | 4,733 | 0 | 1,621 | 9,780 / 74,793 |
+| `wwusb5-osr2-cm-noanswer2-f3` | Two held stacks | 99 | 0 | 12/12 | 4,733 | 4,732 | 0 | 1,622 | 9,780 / 74,780 |
+| `wwusb5-osr2-cm-noanswer2-f4` | Two held stacks | 93 | 0 | 12/12 | 4,734 | 4,733 | 0 | 1,661 | 10,151 / 75,164 |
+| `wwusb5-osr2-cm-noanswer2-f5` | Two held stacks | 90 | 0 | 12/12 | 4,734 | 4,733 | 0 | 1,650 | 10,302 / 75,315 |
+| `wwusb5-osr2-cm-noanswer2-f6b` | Two held stacks | 102 | 0 | 12/12 | 4,734 | 4,733 | 0 | 1,632 | 9,835 / 74,847 |
 | `wwusb5-rtm-cm-shutdown-h5` | Shutdown, nothing held | 27 | 0 | 10/10 | 0 | 0 | 0 | 0 | 10,727 / - |
 | `wwusb5-osr2-cm-restart-h5` | Restart, nothing held | 21 | 0 | 10/10 | 0 | 0 | 0 | 0 | 9,625 / - |
 
-The six completed held-stack jobs reached the whole bound (55 s
+The 12 completed held-stack jobs reached the whole bound (55 s
 with one held stack, 65 s with two). They passed over the held
 stacks, closed the interrupt gate and finished containment, with
 PCI command 0503 read back on the skipped roots. Both control
 traces show two stacks told, zero passed over and no containment
 needed.
 
-**Open point.** `wwusb5-osr2-cm-noanswer2-h5` was the only stuck
-run reported in the ten-run series for this image. The
-available queue logs identify nine jobs, including the cancelled
-run. The run used the same case and staged package as the three
-passing repeats, and cancellation left no per-run `result.json`
-to verify its image hash independently. In
-`fetched/wwusb5-osr2-cm-noanswer2-h5-stuck/`, `run-t330.png`,
-`run-t600.png` and `run-t900.png` show the same "Please wait
-while your computer shuts down." screen. The queue cancelled it
-about 14 minutes after the shutdown keys. The trace stops in
-startup output after both stacks started. It contains no
-`shutdown clock start`, `shutdown begun` or idle line. There
-is no trace evidence that WINWDM entered shutdown or attempted
-a halt. The cause remains unexplained, and the trace cannot rule
-out the halt code. The [earlier lane's stuck runs](wwusb4-usb-readings.md#finding-4-the-35-r-rows-rig-rebuilt)
-showed the same screen with shutdown markers present. All three
-repeats of this case passed.
+**Open issue.** In the OSR2 two-stack case, the final image stalled
+once in ten runs. The `h5` debug console ends at line 148 after the
+file worker was made. The passing `h5b` trace continues into CONFIG
+functions `12` and `d`, then logs shutdown entry. This places the
+stall before WINWDM's shutdown callback and the shutdown halt code.
+The screenshots show the shutdown screen unchanged. The queue
+cancelled `h5` 834 s after sending the keys. The stall was not
+reproduced in nine same-image repeats or four HLT-off controls.
+The cause remains open in
+[issue 0004](../issues/0004-osr2-shutdown-screen-without-callback.md).
+
+The final-image traces and manifests are under
+`legs/cm95/results/<job>/`, with `f6b` under `fetched/<job>/`.
+Queue logs are in `logs/<job>.log`. The `f6` submission ended
+with queue exit -1 (`nocommand`) because its remote stage had been
+removed. The ten-run series counts only jobs that booted the guest.
+
+#### HLT-off controls
+
+These four OSR2 runs repeated `cm-noanswer2` with
+`cmtrace-nohalt/WINWDM.386` (SHA-256
+`43d503873795b65373282eea73e416ee4c6b498eba552ba71b5b428e503a4c29`).
+`WkPlatHalt` always refuses in this build, so the wait spins.
+The traces report zero halts and 6,499 refusals per run. Each job
+reached the 65 s guest bound and passed all 12 checks. The controls
+were too few to rule out a stall rate of one in ten.
+
+| Job | Wall time (s) | Queue exit | Checks | Halts | Spin fallbacks | Guest start / first whole bound (ms) |
+|---|---:|---:|---|---:|---:|---|
+| `wwusb5-osr2-cm-noanswer2-n1` | 432 | 0 | 12/12 | 0 | 12,543,823 | 10,439 / 75,439 |
+| `wwusb5-osr2-cm-noanswer2-n2` | 480 | 0 | 12/12 | 0 | 12,543,888 | 10,206 / 75,206 |
+| `wwusb5-osr2-cm-noanswer2-n3` | 441 | 0 | 12/12 | 0 | 12,543,735 | 10,164 / 75,164 |
+| `wwusb5-osr2-cm-noanswer2-n4` | 333 | 0 | 12/12 | 0 | 12,543,735 | 10,370 / 75,370 |
+
+The control traces and manifests are under `legs/cm95nh/results/<job>/`,
+with `n2` under `fetched/<job>/`.
 
 ### CMSHUT trigger
 

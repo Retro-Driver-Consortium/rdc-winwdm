@@ -239,8 +239,9 @@ on each image and printed `check-imports: 7 images, 0 failed`. The
 identify the six release images and the trace build.
 
 The [final build's QEMU readings](wwusb5-usb-readings.md#qemu-readings-from-the-final-build-960d68ab)
-record the whole bound and containment in six held-stack shutdowns,
-and both controls completed with zero halts. A separate OSR2 run
-with two held stacks stayed on the shutdown screen without logging
-shutdown entry or any idle line. Its cause remains open. All three
-same-case repeats passed.
+record the whole bound and containment in 12 held-stack shutdowns.
+The two runs with nothing held completed with zero halts. One OSR2
+two-stack run stalled before WINWDM's shutdown callback and never
+reached the halt code. Nine same-image repeats and four HLT-off
+controls completed. The cause remains open in
+[issue 0004](../issues/0004-osr2-shutdown-screen-without-callback.md).

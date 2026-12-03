@@ -307,10 +307,11 @@ Commit `960d68ab` fixed the in-service defect by refusing a halt
 when IRQ0 is in service, made tick delivery bookkeeping trace-only
 and corrected the test record labels to identify the earlier builds.
 The [final build's QEMU readings](../testing/wwusb5-usb-readings.md#qemu-readings-from-the-final-build-960d68ab)
-record six completed held-stack shutdowns and both controls. One
-OSR2 run with two held stacks stayed on the shutdown screen with
-no shutdown markers in the trace. The cause remains open. Three
-same-case repeats completed.
+record 12 completed held-stack shutdowns and two runs with nothing
+held. One OSR2 two-stack run stalled before WINWDM's shutdown
+callback and never reached the halt code. Nine same-image repeats
+and four HLT-off controls completed. The cause remains open in
+[issue 0004](../issues/0004-osr2-shutdown-screen-without-callback.md).
 
 ##### Shutdown trace build with halts disabled
 
