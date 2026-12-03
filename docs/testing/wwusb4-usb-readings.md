@@ -44,8 +44,9 @@ fold, overflow checked, nothing else with the prefix) and keeps every other chec
 | NT 3.51 | `wwusb4-nt351-xhci-msc-inv-r3` | `USB controllers: 1, SCSI ports: 1, disks: 1`; `\Device\Harddisk1: SCSI port 1, path 0, target 0, LUN 0, storage node 2, controller node 0`; the port row `controller association unavailable` as before; the breadcrumbs read `inv: disk 0: driver name mismatch \Driver\Atdisk`, `inv: disk 1: class alias \Driver\RdcUsbDiskClassAlias` (disks 2 to 4 the same), `inv: scan registered units 1 candidates 4 joined 1`; the storage leg's 11 checks pass (`ST DRIVE E`, read, write) |
 | NT 4.0 | `wwusb4-nt40-xhci-msc-inv-r3` | the same table as the second run (port 2, disk 1 joined); `inv: disk 0: SCSI port 0 is absent or ambiguous` (the IDE disk), `inv: scan registered units 1 candidates 4 joined 1`; 11 checks pass |
 
-Both ran with the earlier head of the change (`29cf70ff`, before the review round's breadcrumb changes) as `-r1` and gave the same table
-(`wwusb4-nt351-xhci-msc-inv-r1`, `wwusb4-nt40-xhci-msc-inv-r1`); `-r3` is the final head's. Not read: that the query window causes no mount and no media
+Both also ran with the earlier head of the change (`29cf70ff`, before the review round's breadcrumb changes) as `-r1`: the same disk rows and join
+(`wwusb4-nt351-xhci-msc-inv-r1`, `wwusb4-nt40-xhci-msc-inv-r1`; their logs carry no breadcrumb lines, the filter that prints them was added for `-r2`); the table above is the final head's `-r3`. In `inv: scan registered units 1 candidates 4 joined 1` the
+candidates are the disks that passed the class checks (disks 1 to 4 on NT 3.51), the units the registered storage units, the join the rows kept. Not read: that the query window causes no mount and no media
 I/O (the open asks `FILE_READ_ATTRIBUTES` and the query is the class driver's cached answer; no filesystem trace was taken), two LUNs, shared ports under
 two controllers, port reuse after a removal.
 
@@ -74,7 +75,7 @@ DISPATCH_LEVEL works and `FindRoutine` at DISPATCH_LEVEL returns NULL, at PASSIV
 helpers and the host's control device) still open; (6) startup rollback: `WDMHOSTF.SYS`
 (`d6082615c6a1ee5ba57de11885f8e3b71a206eb410806a78beba9db96bef9ece`, a separate build of the host that fails its start after both helper devices were
 created: `host: test failure after helper creation`; the default `WDMHOST.SYS` has no trace of the flag) registers, its start fails, and afterwards neither
-helper name nor the control device opens (`0xc0000034`), and the normal host started in the same boot passes row 1; (7) collision: a native driver
+helper name nor the control device opens (`0xc0000034`), and the normal host started in the same boot passes the 43 checks of rows 1 to 5; (7) collision: a native driver
 (`WKMSICM.SYS` `f53f523db27adf7d1d9bcb127ada715f70dc7b00e78989fc02cc8e9521880a69` owns `\Device\Msi4Hlpr`; `WKMSICR.SYS`
 `a88a282d2a4daca92c2f2708988f6db79ab4a7141acb804fddccdbfd4b042964` owns `\Device\RdcuHelper`) loaded at system start by a service key the rig writes offline
 into a raw copy of the base (the FAT16 and registry-hive writer of the class rig's boot case), then the host: it logs `host: <name> already exists; skipping helper device`
@@ -87,15 +88,15 @@ and serves the other.
 | 7 collision, MSI name owned (`msiq-coll-msi`) | not offered (the offline writer reads NT 3.50, 3.51 and 4.0) | `wwusb4-nt35-msiq-coll-msi-r2`: the owner opens before the host, the other two names absent; the host logged the skip; 33 of 33 checks; after the host all three open | `wwusb4-nt351-msiq-coll-msi-r2`: the same | `wwusb4-nt40-msiq-coll-msi-r2`: the same |
 | 7 collision, RDC name owned (`msiq-coll-rdc`) | not offered | `wwusb4-nt35-msiq-coll-rdc-r2`: 21 of 21, the skip logged | `wwusb4-nt351-msiq-coll-rdc-r2`: the same | `wwusb4-nt40-msiq-coll-rdc-r2`: the same |
 
-The first run of each row (`-r1`, the same host code and the test drivers before their review fixes: `WKMSIQ.SYS`
-`d937c0cfe75460dd013738fa3c5143ffd564ccf146487154d6ba542ca3f6020f`) gave the same lines on NT 3.1, 3.50, 3.51 and 4.0 (the rollback leg on NT 3.1). Not read: the
+The first runs of rows 1 to 5 (`-r1`, the same host code and the test drivers before their review fixes: `WKMSIQ.SYS`
+`d937c0cfe75460dd013738fa3c5143ffd564ccf146487154d6ba542ca3f6020f`) gave the same lines on NT 3.1, 3.50, 3.51 and 4.0, and the first run of row 6 the same on NT 3.1. Not read: the
 standalone `MSI4HLPR.SYS` or `rdcuhlpr.sys` as the first owner (the fixtures stand for them; the earlier record read `MSI4HLPR.SYS` on NT 4.0), the rollback
 at a real fallible startup step (the test host fails at the same step as the last real one, `WhCreateBusDriver`, so the real cleanup path runs), unload (the
 host has none). Read, though the first run feared it might not work: `MSIQ.EXE`'s `NtOpenFile` on a device with no DOS link, on NT 3.1 as on the others (status 0 in every `-r2`).
 
 ### `rdcuxhci.sys` in mode 4 under the host
 
-The class rig's `xhci-hid-m4n` leg (`rdcuxhci.inf` with every `RdcUsbInterruptMode` 4, no `rdcuhlpr.sys` installed) with the final host:
+The class rig's `xhci-hid-m4n` leg (`rdcuxhci.inf` with every `RdcUsbInterruptMode` 4, no `rdcuhlpr.sys` installed) with the final host on NT 4.0 and NT 3.51 (`-r3`) and with the host before the review round's changes on NT 3.50 and NT 3.1 (`-r2`; the helper code is the same):
 
 | Host | Job | The driver's own lines |
 |---|---|---|
@@ -110,13 +111,13 @@ on NT 3.51's Standard PC HAL). Diagnosis (instruction-level, by reading the libr
 the claim's preflight (`msi4nt.h` `MsgIrqpIsaClaimLocked`) needs `IoReportResourceForDetection` or `IoReportResourceUsage`; the first is absent on all four systems, the second
 the host supplies (`ioReportResourceUsageShim`) but `hcdMsgNtResolve` in `rdcuxhci.sys` hides it by design (rdc-usb-windows design record 0009, section 13.4, strategy 0 refused
 on older NT), so the library finds neither and returns 5 before any candidate is tried (`msg4.claim.irq=0`, no reasons). With the mode forced to 4 the refusal is
-the specified outcome. A hosted `rdcuxhci.sys` can therefore not start in mode 4 on NT 3.1 to 4.0 until rdc-usb-windows changes that policy; the host has nothing more to
+the specified outcome. A hosted `rdcuxhci.sys` did not start in mode 4 on any of the four systems, and by this reading it will not under the driver's current policy; the host has nothing more to
 serve for it. Item for main (rdc-usb-windows): decide whether the strategy 0 filter stays on hosted NT 3.x/4.0 (then mode 4 there is refused by design and the readings
 above are the answer) or opens for the hosted case (then the same four legs are the check; the helper is in place).
 
 ## Finding 3: no drive letter on NT 3.50 and NT 3.1 for a stick that starts after boot
 
-The fix is in rdc-usb-function-drivers, not here. Codex's binary reading (read-only, `pefile` and Capstone over the NT 3.50 and 3.51 `SCSIDISK.SYS`, `SCSIPORT.SYS`
+The fix is in rdc-usb-function-drivers, not here. The binary reading (read-only, `pefile` and Capstone over the NT 3.50 and 3.51 `SCSIDISK.SYS`, `SCSIPORT.SYS`
 and `NTOSKRNL.EXE`; hashes in the diagnosis) found the two class drivers equal where it matters: both probe `\Device\ScsiPort0, 1, ...` only inside `DriverEntry`, neither registers a
 reinitialization routine, both rerun their entry when a class disk receives `IOCTL_DISK_FIND_NEW_DEVICES` (`0x74818`). The difference is in `rdcumsc.sys`'s
 `NtLoadDiskClass`, which chooses the class service from the `CurrentVersion` string: `Disk` for 4.0, `Scsidisk` for 3.51, and for any other version fails before it
@@ -131,7 +132,7 @@ and `ST DRIVE none`, as in the second run. On NT 3.51 the same leg reads `Harddi
 `appeared after disk rescan`. The proposed change (an item for main; nothing of it is in this repository): accept the NT 3.50 and NT 3.1 version strings for the
 `Scsidisk` service, first the IOCTL to an existing class disk, then the native load, then the existing alias path if the image is "already loaded"; NT 3.50 exports the
 four routines the alias path uses, NT 3.1's are to be checked; the guest lines to match after the change are listed in the item written for main. The candidates that do not
-work are recorded with proof: class reinitialization (no registered callback to run), `IoReportDetectedDevice` (not exported by either kernel), the registry
+work are recorded with the reasoning from the binaries: class reinitialization (no registered callback to run), `IoReportDetectedDevice` (not exported by either kernel), the registry
 `DEVICEMAP` keys (the class driver finds ports by object name), calling `DriverInit` directly (no safe route). The boot-start route (a stick present before the class driver's
 scan) is unread on both systems.
 
@@ -147,7 +148,7 @@ deleted with its lane. It is rebuilt (scratch, not tracked, in the lane's rig fo
   event). SeaBIOS's own APM never raises a standby or suspend request, so the ROM scripts them: after 120 s of polling it returns the case's request event (09h user standby, 08h
   critical suspend), logs every state call Windows makes (`APMROM: state 1` standby, `2` suspend, `4` request in process, `5` request rejected) and, once the state call comes (or 40 s pass),
   returns the resume event (0Bh standby resume, 04h critical resume). Its state is kept in the RTC's CMOS bytes 7Ch to 7Fh (the ROM is read-only once the BIOS has run); all its text is
-  written as immediate bytes to port E9h. ROM hashes (`apm0.rom` to `apm3.rom`: no events, standby, user suspend, critical suspend):
+  written as immediate bytes to port E9h. ROM hashes (`apm0.rom` to `apm3.rom`: no events, standby, user suspend (event 0Ah; no case uses it), critical suspend):
   `966c1655dcb5b2ee66530aaf0a235b045c5b55cb9d96dfb276f50a4b96289560`, `5d36a0c6ddf95b8ed7e7de871ece2962ea73d79e6d37d9fb4effc389168ef834`,
   `a8c9fb2b5a69fbadf04a4a19b9e05d8e679a7d896d04c5a652844107f9a744aa`, `8dff2e2f7aa89292f935b0f512bff68810d49da84b4b3632d668d349c9fa5cb3`. The first guest read with it stopped at
   `While initializing device VPOWERD: Windows protection error` (the connect call returned a segment whose low byte the log text had overwritten); fixed. The control without WINWDM
@@ -169,9 +170,9 @@ All with the dev trace build of `WINWDM.386` (rdc-winwdm `c74cae0c`), QEMU `pc,u
 | APM standby and its resume | `osr2-cm-standby-r3`: 13 of 13. `CONFIG_APM 0` at pass 0, thread 0, IRQL 0 after the BIOS event; the test queried the newer stack first, then the older, and returned 0; `CONFIG_APM 4` told the newer stack first at S1; the BIOS saw state 1; after resume event B `CONFIG_APM 6` told the older stack first (S0), then the newer; each stack's driver saw S0 again | `rtm-cm-standby-r3`: 13 of 13, the same lines |
 | vetoed standby (the older stack vetoes) | `osr2-cm-veto-r4`: 11 of 11. `CONFIG_APM 0 returned 18 (status c0000001)`; the newer stack agreed (S1) and was returned to S0; the older stack refused; no sleep told; the BIOS saw state 5, never state 1 (`-r3`, run with both stacks vetoing, failed only the "newer stack agreed" check: a staging error of the rig, fixed) | `rtm-cm-veto-r3`: 11 of 11 |
 | critical suspend and critical resume | `osr2-cm-critical-r3`: 9 of 9. Event 08h; the BIOS saw state 2 with no hosted query or sleep; resume event 04h; `CONFIG_APM 8` answered 0, nothing was asleep, nothing sent | `rtm-cm-critical-r3`: 9 of 9 (`-r1`, before the rig staged retail's registry file through the disk's DOS, read no stack: the host never loaded) |
-| shutdown: every stack told, the pass ended, the clock | `osr2-cm-shutdown-r3`: both stacks told, newer first (`system power shutdown 00000000`), `shutdown pass ended: 2 stack(s) told, 0 passed over`, begin and end clock equal (nothing waited), `interrupt gate closed`, `containment finished`, then "It's now safe to turn off your computer." 10 of 10 by the final evaluator (the job ran with an earlier evaluator that asked for APM state 3, which this base never raises) | `rtm-cm-shutdown-r3`: 10 of 10 |
+| shutdown: every stack told, the pass ended, the clock | `osr2-cm-shutdown-r3`: both stacks told, newer first (`system power shutdown 00000000`), `shutdown pass ended: 2 stack(s) told, 0 passed over`, begin and end clock equal (nothing waited), `interrupt gate closed`, `containment finished`, then "It's now safe to turn off your computer." 10 of 10 when the job's own logs are scored again with the final evaluator (the job ran with an earlier one that asked for APM state 3, which this base never raises) | `rtm-cm-shutdown-r3`: 10 of 10 |
 | "Restart in MS-DOS mode" | `osr2-cm-restart-r3`: the same lines, 10 of 10, and the guest reaches the MS-DOS prompt `C:\WINDOWS>` (its screenshot) | `rtm-cm-restart-r3`: 10 of 10 |
-| a hosted driver that leaves its shutdown request pending (the older stack: `-noanswer`; both: `-noanswer2`) | **not read: the pass does not end.** `osr2-cm-noanswer-r3` (both held), `osr2-cm-noanswer-r4` (the older held), `osr2-cm-noanswer2-r4`: `shutdown begun: 2 started stack(s), waited for up to 55 s` (65 s with both held), `IRP_MJ_SHUTDOWN not answered in 10 s, passed over` for the first request, then the second 10 s bound and the whole-pass bound never fire: no `shutdown pass ended`, no gate, no containment; the guest stays at "Please wait while your computer shuts down." until the rig's limit (4 minutes) | `rtm-cm-noanswer-r3`, `rtm-cm-noanswer2-r3`: the same |
+| a hosted driver that leaves its shutdown request pending (the older stack: `-noanswer`; both: `-noanswer2`) | **read, and it does not pass: the pass does not end.** `osr2-cm-noanswer-r3` (both held), `osr2-cm-noanswer-r4` (the older held), `osr2-cm-noanswer2-r4`: `shutdown begun: 2 started stack(s), waited for up to 55 s` (65 s with both held), `IRP_MJ_SHUTDOWN not answered in 10 s, passed over` for the first request, then the second 10 s bound and the whole-pass bound never fire: no `shutdown pass ended`, no gate, no containment; the guest stays at "Please wait while your computer shuts down." until the rig's limit (4 minutes) | `rtm-cm-noanswer-r3`, `rtm-cm-noanswer2-r3`: the same |
 
 The last row is a finding, not a pass. The earlier lane read this row on OSR2 with an earlier trace image (SHA-256 prefix `b2575f36ac164218`) and it passed; with the current image it does not.
 The debug console's last lines in `osr2-cm-noanswer-r4` are `IRP_MJ_SHUTDOWN not answered in 10 s, passed over`, `system power shutdown 00000000` for the newer stack and
@@ -181,10 +182,10 @@ the pass waits on a clock for a second time. A read-only analysis (`CONFIG_SHUTD
 never returns; it finds no commit that changed those waits since the earlier passing image. Open for the lane that owns record 0038: a trace line in the waits (the clock value and the
 deadline on every pass) and a rerun with the earlier trace image as the control.
 
-Not read: APM suspend (event 0Ah: Windows 95 acknowledges with state 4 and never suspends, in the bare control as well, issue 0003), standby with a real `rdcuxhci.sys` stack and device (the stacks
+Not read here: APM suspend (the earlier lane read that Windows 95 acknowledges event 0Ah with state 4 and never suspends, in the bare control as well, issue 0003), standby with a real `rdcuxhci.sys` stack and device (the stacks
 here are the WKCMPOW test stacks, as the earlier lane's), the hosted reboot trace of record 0038 section 3.3.1.
 
-## Decisions of this run (recommended option taken, none put to the maintainers)
+## Decisions of this run (recommended option taken; no question was put to the maintainers in this run)
 
 - The host serves `\Device\RdcuHelper` itself beside `\Device\Msi4Hlpr` (finding 2), with only the routine service; record 0046, section 9.
 - The test host that fails startup after the helpers (`WDMHOSTF.SYS`) is a separate build by a compile-time flag, never part of the default or the whole build.
