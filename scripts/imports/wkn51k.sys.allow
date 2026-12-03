@@ -1,6 +1,8 @@
 # wkn51k.sys.allow: Windows 2000 NDIS 5.1 loader stub for KMDF miniports.
 # Every row is the image's import as the MSVC 6.0 build makes it (design record 0044, section 3.4), and each is held to the four Windows 2000 lists below.
 # systems: w2k-rtm w2k-sp1 w2k-sp3 w2k-sp4
+# own: wdfldr.sys
+# wdfldr.sys is the user-supplied KMDF loader (design record 0071): no system catalog holds it, so its four rows are held by src/ndis/wkn51wdf.c and build/wkn51_test, not by the catalogs.
 
 hal.dll!KfAcquireSpinLock
 hal.dll!KfReleaseSpinLock

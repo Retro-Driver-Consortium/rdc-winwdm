@@ -10,7 +10,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 Four vendor NDIS LAN drivers of rdc-usb-external-drivers are built on Microsoft's Kernel-Mode Driver Framework: `ax88179_178a.sys` (wxpvis, KMDF 1.9), `ax88772.sys` and `ax88772b.sys` (w2k-xp, KMDF 1.7) and `DM9USB.sys` (wxp-7 Winxp, KMDF 1.9). Each binds the framework through `WdfVersionBind` of `wdfldr.sys`. Until now every WinWDM host refuses them by name (`docs/testing/ndis-lan-readings.md`). This record designs what the first target, Windows 2000, needs: what the system gives, what Windows 2000 before service pack 4 needs laid down, what WinWDM's Windows 2000 stubs must not shadow, and how the XP-only builds, which register NDIS 5.1, reach the system's NDIS 5.0 (records 0043 and 0044). It also gives the effort numbers for the other systems from what the work found.
 
-The KMDF runtime is the user's: the `WdfCoInstaller0100x.dll` each vendor package carries, which Microsoft's redistributable terms cover. RDC ships no Microsoft file and states no legal conclusion; the licence facts the study read are not repeated here as a conclusion.
+The KMDF runtime is the user's: the `WdfCoInstaller0100x.dll` each vendor package carries. RDC ships no Microsoft file and states no legal conclusion; the licence facts the study read are not repeated here as a conclusion.
 
 ## 2. What it rests on
 
@@ -45,8 +45,8 @@ Whether `wdfldr.sys`'s version checks refuse before service pack 4 was read on W
 The stubs are loaded in place of the miniport's service image, so a stub that names `wdfldr.sys` in its own import table makes the system load the framework's loader for it. Three rules:
 
 1. `WKN51.SYS` and `WKN51U.SYS` never import `wdfldr.sys`, so that they load on a system with no framework; an image that imports it is not given them (`HOSTCTL ndis51 adopt` picks by the image's imports).
-2. The framework's three names a client may import (`WdfVersionBind`, `WdfVersionUnbind`, `WdfVersionBindClass`, `WdfVersionUnbindClass`; four, as the study's drivers show) are never supplied by rdc-winwdm: they resolve to the user's `wdfldr.sys` through the new stub's own import table, so the framework that binds is Microsoft's, not a stand-in, and no WinWDM table can hide a newer one.
-3. WinWDM's own `NDIS.SYS` tables (`Wk51Overrides`, the system's `ndis.sys` names) keep their rule of record 0044: a name the system has is the system's. The stub does not name `Wdf` functions of any other module and exports no framework name.
+2. The framework's four names a client may import (`WdfVersionBind`, `WdfVersionUnbind`, `WdfVersionBindClass`, `WdfVersionUnbindClass`, as the study's drivers show) are never supplied by rdc-winwdm: they resolve to the user's `wdfldr.sys` through the new stub's own import table, so the framework that binds is Microsoft's, not a stand-in, and no WinWDM table can hide a newer one.
+3. WinWDM's own `NDIS.SYS` tables (`Wk51Overrides`, the system's `ndis.sys` names) keep the order of record 0044 (`Wk51Overrides` first, an intended list of the names the stub must translate, `NdisMRegisterMiniport` among them, then the system's `ndis.sys` names, then the supplement). The stub does not name `Wdf` functions of any other module and exports no framework name.
 
 ### 3.4 The NDIS 5.1 route for the XP-only builds
 

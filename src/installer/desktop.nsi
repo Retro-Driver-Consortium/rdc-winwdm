@@ -462,6 +462,10 @@ Section /o "NDIS layer (optional)" SecNdis
   ${If} ${IsWin2000}
     WriteRegDWORD HKLM "${ARP}" "Ndis51" 1
     IfErrors ndis_failed
+    ; A kit that placed only WKN51.SYS and WKN51U.SYS sets Ndis51 and no
+    ; Ndis51K, so WKN51K.SYS is deleted only when this kit placed it.
+    WriteRegDWORD HKLM "${ARP}" "Ndis51K" 1
+    IfErrors ndis_failed
     StrCmp $Ndis51Service "" ndis51_noadopt
       ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 adopt "$Ndis51Service"' $0
       IfErrors ndis_failed
@@ -882,6 +886,7 @@ Function NdisCleanup
       IfFileExists "$SYSDIR\drivers\WKN51K.SYS" ndis51_clean_kept
     ${EndIf}
     DeleteRegValue HKLM "${ARP}" "Ndis51"
+    DeleteRegValue HKLM "${ARP}" "Ndis51K"
     Goto ndis51_clean_stubs_done
     ndis51_clean_kept:
     StrCpy $Ndis51Kept "1"
@@ -1444,7 +1449,11 @@ Function RemoveInstalledNdis
   ${ElseIf} ${IsWin2000}
     !insertmacro RemoveOwnedFile "$SYSDIR\drivers\WKN51.SYS"
     !insertmacro RemoveOwnedFile "$SYSDIR\drivers\WKN51U.SYS"
-    !insertmacro RemoveOwnedFile "$SYSDIR\drivers\WKN51K.SYS"
+    ReadRegDWORD $R9 HKLM "${ARP}" "Ndis51K"
+    ${If} $R9 == 1
+      !insertmacro RemoveOwnedFile "$SYSDIR\drivers\WKN51K.SYS"
+    ${EndIf}
+    DeleteRegValue HKLM "${ARP}" "Ndis51K"
     ClearErrors
     DeleteRegValue HKLM "${ARP}" "Ndis51"
     IfErrors 0 +2
@@ -2027,7 +2036,10 @@ Section "Uninstall"
       ; 0044, section 3.4).
       Delete /REBOOTOK "$SYSDIR\drivers\WKN51.SYS"
       Delete /REBOOTOK "$SYSDIR\drivers\WKN51U.SYS"
-      Delete /REBOOTOK "$SYSDIR\drivers\WKN51K.SYS"
+      ReadRegDWORD $R9 HKLM "${ARP}" "Ndis51K"
+      ${If} $R9 == 1
+        Delete /REBOOTOK "$SYSDIR\drivers\WKN51K.SYS"
+      ${EndIf}
     ${EndIf}
   ${EndIf}
   ${If} $Ndis51VxdWritten == "1"
