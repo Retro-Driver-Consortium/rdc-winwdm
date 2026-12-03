@@ -3,6 +3,7 @@
 #include "host.h"
 #include "hfsdpure.h"
 #include "hmsihlpr.h"
+#include "hxpdata.h"
 #include "htree.h"
 
 #undef ExAllocatePoolWithTag
@@ -551,12 +552,37 @@ static NTSTATUS NTAPI ioReportResourceUsageShim(PUNICODE_STRING className, PDRIV
                                  deviceList, deviceSize, override, conflict);
 }
 
-typedef VOID (NTAPI *WH_REINIT)(PDRIVER_OBJECT, PVOID, ULONG);
-static VOID NTAPI ioRegisterDriverReinitialization(PDRIVER_OBJECT driver, WH_REINIT routine, PVOID context)
+static ULONG xpReinitLock(VOID)
 {
-    /* The host calls the routine once after the driver's entry point. */
-    WhLog("host: driver reinitialization requested\n");
-    routine(driver, context, 1);
+    KIRQL old;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    return old;
+}
+
+static VOID xpReinitUnlock(ULONG token) { KeReleaseSpinLock(&WhGlobalLock, (KIRQL)token); }
+#define xpReinitAlloc(bytes) WhAlloc(NonPagedPool, (bytes))
+#define xpReinitFree WhFree
+#define xpReinitIrql KeGetCurrentIrql
+#include "../kernel/wdxpreinit.h"
+
+NTSTATUS WhXpRunDriverEntry(WK_XP_DRIVER_ENTRY entry, PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    return xpRunEntry(entry, driver, path);
+}
+
+VOID WhXpDropReinit(PDRIVER_OBJECT driver)
+{
+    xpDropReinit(driver);
+}
+
+VOID WhXpFlushReinit(VOID)
+{
+    xpFlushReinit();
+}
+
+static VOID NTAPI ioRegisterDriverReinitialization(PDRIVER_OBJECT driver, WK_XP_REINITIALIZE routine, PVOID context)
+{
+    xpQueueReinit(driver, routine, context);
 }
 
 /* --------------------------------------------------------------- Power */
@@ -753,16 +779,21 @@ static ULONG NTAPI halGetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG sl
     return got - offset;
 }
 
-/* Data exports newer kernels have: the host keeps their values. */
-static ULONG hostHighestUser = 0x7ffeffff;
-static PVOID hostHighestUserAddress = (PVOID)0x7ffeffff;
-static BOOLEAN hostDebuggerEnabled = FALSE;
 static ULONG hostBuildNumber = 0xf0000000 | 528;   /* only used by NT 3.1 (build 528) */
 
 extern char whAllmul[], whAlldiv[], whAulldiv[], whAllrem[], whAullrem[], whAllshl[], whAllshr[], whAullshr[],
             whAlldvrm[], whAulldvrm[];
 
 #define E(name, fn) { name, (PVOID)(fn) }
+
+static BOOLEAN hostDebuggerEnabled = FALSE;
+
+const WH_EXPORT WhXpDataFallback[] = {
+    E("KdDebuggerEnabled", &hostDebuggerEnabled),
+    E("MmHighestUserAddress", &hostHighestUserAddress),
+    E("MmUserProbeAddress", &hostUserProbeAddress),
+    { NULL, NULL }
+};
 /* Used when the running kernel does not export the name. */
 const WH_EXPORT WhKernelFallback[] = {
     E("ExAllocatePoolWithTag", exAllocatePoolWithTag),
@@ -821,9 +852,6 @@ const WH_EXPORT WhKernelFallback[] = {
     E("_allmul", whAllmul), E("_alldiv", whAlldiv), E("_aulldiv", whAulldiv), E("_allrem", whAllrem),
     E("_aullrem", whAullrem), E("_allshl", whAllshl), E("_allshr", whAllshr), E("_aullshr", whAullshr),
     E("_alldvrm", whAlldvrm), E("_aulldvrm", whAulldvrm),
-    E("MmHighestUserAddress", &hostHighestUserAddress),
-    E("MmUserProbeAddress", &hostHighestUser),
-    E("KdDebuggerEnabled", &hostDebuggerEnabled),
     E("NtBuildNumber", &hostBuildNumber),
     { NULL, NULL }
 };

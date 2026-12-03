@@ -8,6 +8,9 @@ changes. The preflight projects import losses that require exact
 providers or a maintainer decision. The option and WDM level logic
 still run as they did at step 5.
 
+The [gate replay](wdm-120-xp-step3-gate.md) records the profile
+decisions based on the later checkpoints and the same audited imports.
+
 ## Recount and exposure
 
 [The capability matrix](wdm-120-surface/xp-step3-capabilities.csv)
@@ -60,6 +63,13 @@ on exact queued locks and exact SpecifyCache providers. Sixteen
 plus ten of those rows still need qualification.
 
 ## Contract review and maintainer cases
+
+Maintainers' choice on landing the gate: land it for each Windows
+version only once the later steps make the functions it needs exact
+and no driver stops loading by default on that version, starting with
+Windows 2000. Leftover losses return to the maintainers as named rows.
+The [gate report](wdm-120-xp-step3-gate.md) lists those rows per
+profile; no profile qualifies at the last checkpoint.
 
 A projected held row binds in neither mode. A projected review
 row has no default binding in the comparison and needs proof

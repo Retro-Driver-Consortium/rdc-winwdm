@@ -840,6 +840,44 @@ static void descriptorCache(void)
     CHECK(sdBlocks == 0);
 }
 
+static void seValidator(void)
+{
+    typedef uint8_t (*SE_VALID)(uint32_t, const void *);
+    SE_VALID valid = CALL(SE_VALID, "SeValidSecurityDescriptor");
+    uint32_t words[13] = {0x80040001, 20, 0, 0, 32, 0x00000101, 0x05000000, 18};
+    uint8_t *bytes = (uint8_t *)words;
+
+    CHECK(valid(32, NULL) == 0 && valid(32, bytes + 1) == 0);
+    CHECK(valid(19, bytes) == 0 && valid(31, bytes) == 0);
+    CHECK(valid(32, bytes) == 0);
+    words[4] = 0;
+    CHECK(valid(32, bytes) == 1);  /* null DACL */
+    words[0] = 0x00040001;
+    CHECK(valid(32, bytes) == 0);  /* absolute layout */
+    words[0] = 0x80040001;
+    words[1] = 0;
+    CHECK(valid(32, bytes) == 0);
+    words[1] = 0xfffffffc;
+    CHECK(valid(sizeof(words), bytes) == 0);
+    words[1] = 20;
+    words[2] = 21;
+    CHECK(valid(sizeof(words), bytes) == 0);
+    words[2] = 0;
+    words[4] = 32;
+    words[8] = 0x00080002;
+    CHECK(valid(40, bytes) == 1);  /* empty DACL */
+    words[8] = 0x00140002;
+    words[9] = 1;
+    words[10] = 0x000c0001;     /* denied ACE, SID exceeds ACE size */
+    words[11] = 1;
+    words[12] = 1;
+    CHECK(valid(sizeof(words), bytes) == 0);
+    words[8] = 0x000c0003;
+    words[9] = 1;
+    words[10] = 4;              /* truncated compound ACE, size zero */
+    CHECK(valid(sizeof(words), bytes) == 0);
+}
+
 int main(void)
 {
     const WK_RTL_EXPORT *a, *b;
@@ -854,6 +892,7 @@ int main(void)
     wdm120();
     securityDescriptors();
     validators();
+    seValidator();
     descriptorCache();
     if (failures) { printf("%d of %d checks failed\n", failures, checks); return 1; }
     printf("PASS: %d portable run-time checks: formats, strings of both widths, conversions, sorting, interlocked lists and sums, "

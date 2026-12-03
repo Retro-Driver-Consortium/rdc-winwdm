@@ -68,6 +68,15 @@ static int optKeyPresent = 1;
 #ifndef WKW120_9X
 /* Match the data export of the Windows 2000 kernel. */
 ULONG InitSafeBootMode;
+unsigned long HalDispatchTable[] = { 2 };
+unsigned char KdDebuggerEnabled;
+signed char KeNumberProcessors = 2;
+void *MmHighestUserAddress = (void *)0x7ffeffffUL;
+void *MmSystemRangeStart = (void *)0x80000000UL;
+unsigned long MmUserProbeAddress = 0x7fff0000UL;
+unsigned char NlsMbOemCodePageTag;
+
+#include "../w120/wkw120stubdata.c"
 
 /* The supplement's private exports, recording the order they are called. */
 static PVOID setLookupArg;
@@ -91,11 +100,23 @@ static PVOID supplementLookup(PUNICODE_STRING u)
 {
     static const WCHAR cm[] = L"CmRegisterCallback";
     static const WCHAR version[] = L"RtlGetVersion";
+    static const WCHAR verify[] = L"RtlVerifyVersionInfo";
+    static const WCHAR process[] = L"PsGetCurrentProcess";
+    static const WCHAR thread[] = L"PsGetCurrentThread";
+    static const WCHAR volume[] = L"IoVolumeDeviceToDosName";
     size_t n = u->Length / sizeof(WCHAR);
     if (n == (sizeof(cm) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, cm, n))
         return supplementFrozen == 2 ? (PVOID)0x9101 : NULL;
     if (n == (sizeof(version) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, version, n))
         return supplementFrozen == 2 ? (PVOID)0x9102 : NULL;
+    if (n == (sizeof(verify) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, verify, n))
+        return supplementFrozen == 2 ? (PVOID)0x9103 : NULL;
+    if (n == (sizeof(process) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, process, n))
+        return (PVOID)0x9104;
+    if (n == (sizeof(thread) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, thread, n))
+        return (PVOID)0x9105;
+    if (n == (sizeof(volume) / sizeof(WCHAR) - 1) && !wcsncmp(u->Buffer, volume, n))
+        return (PVOID)0x9106;
     return NULL;
 }
 
@@ -571,6 +592,8 @@ static void resolverCases(void)
     CHECK(n == 4);
     CHECK(r[3].Module && !strcmp(r[3].Module, "ntoskrnl.exe") && r[3].Table == Wk120Option && r[3].Count == Wk120OptionCount);
     supplementFrozen = 2;
+    CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe", "RtlVerifyVersionInfo", 0) == (PVOID)0x9103);
+    CHECK(r[1].Callback(r[1].Context, "hal.dll", "RtlVerifyVersionInfo", 0) == NULL);
     CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe", "RtlGetVersion", 0) == (PVOID)0x9102);
     CHECK(r[1].Callback(r[1].Context, "hal.dll", "RtlGetVersion", 0) == NULL);
     supplementFrozen = 1;
@@ -580,6 +603,10 @@ static void resolverCases(void)
     CHECK(n == 3);
     supplementFrozen = 2;
     CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe", "RtlGetVersion", 0) == NULL);
+    CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe", "RtlVerifyVersionInfo", 0) == NULL);
+    CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe", "PsGetCurrentProcess", 0) == (PVOID)0x9104);
+    CHECK(r[1].Callback(r[1].Context, "ntoskrnl.exe", "PsGetCurrentThread", 0) == (PVOID)0x9105);
+    CHECK(r[1].Callback(r[1].Context, "hal.dll", "PsGetCurrentProcess", 0) == NULL);
     supplementFrozen = 0;
     CHECK(r[0].Module && !strcmp(r[0].Module, "ntoskrnl.exe") && r[0].Table == Wk120Overrides && r[0].Count == Wk120OverrideCount);
     CHECK(r[1].Callback == kernelAddress && !r[1].Table && !r[1].Module);
@@ -592,6 +619,42 @@ static void resolverCases(void)
     CHECK(kernelAddress(NULL, "ntoskrnl.exe", "IoCreateDevice", 0) == (PVOID)0x1234);
     CHECK(kernelAddress(NULL, "ntoskrnl.exe", "NoneName", 0) == NULL);
     CHECK(kernelAddress(NULL, "other.dll", "IoCreateDevice", 0) == NULL);
+    CHECK(kernelAddress(NULL, "ntoskrnl.exe", "IoVolumeDeviceToDosName", 0) == (PVOID)0x9106);
+    CHECK(kernelAddress(r, "ntoskrnl.exe", "IoVolumeDeviceToDosName", 0) == (PVOID)0x9106);
+    CHECK(kernelAddress(r, "hal.dll", "IoVolumeDeviceToDosName", 0) == NULL);
+    {
+        const char *const held[] = {
+            "HalExamineMBR", "IoCreateDisk", "IoReadDiskSignature", "IoReadPartitionTableEx",
+            "IoSetPartitionInformationEx", "IoSetSystemPartition", "IoVerifyPartitionTable",
+            "IoWritePartitionTableEx", "DbgPrintEx", "vDbgPrintEx"
+        };
+        unsigned i;
+        int before = allocations;
+        for (i = 0; i < sizeof(held) / sizeof(held[0]); ++i) {
+            CHECK(kernelAddress(NULL, "ntoskrnl.exe", held[i], 0) == NULL);
+            CHECK(kernelAddress(r, "ntoskrnl.exe", held[i], 0) == NULL);
+        }
+        CHECK(allocations == before);
+    }
+    {
+        int before = systemLookups;
+        PVOID *highest = kernelAddress(NULL, "ntoskrnl.exe", "MmHighestUserAddress", 0);
+        unsigned long *probe = kernelAddress(NULL, "ntoskrnl.exe", "MmUserProbeAddress", 0);
+        signed char *processors = kernelAddress(NULL, "ntoskrnl.exe", "KeNumberProcessors", 0);
+        unsigned char *debugger = kernelAddress(NULL, "ntoskrnl.exe", "KdDebuggerEnabled", 0);
+        unsigned char *oem = kernelAddress(NULL, "ntoskrnl.exe", "NlsMbOemCodePageTag", 0);
+        CHECK(highest == &MmHighestUserAddress && *highest == (PVOID)0x7ffeffffUL);
+        CHECK(probe == &MmUserProbeAddress && *probe == 0x7fff0000UL);
+        CHECK(processors == &KeNumberProcessors && *processors == 2);
+        CHECK(debugger == &KdDebuggerEnabled && oem == &NlsMbOemCodePageTag);
+        KdDebuggerEnabled = NlsMbOemCodePageTag = 1;
+        CHECK(*debugger == 1 && *oem == 1);
+        KdDebuggerEnabled = NlsMbOemCodePageTag = 0;
+        CHECK(kernelAddress(NULL, "ntoskrnl.exe", "MmSystemRangeStart", 0) == &MmSystemRangeStart);
+        CHECK(kernelAddress(NULL, "ntoskrnl.exe", "HalDispatchTable", 0) == HalDispatchTable);
+        CHECK(kernelAddress(NULL, "hal.dll", "MmUserProbeAddress", 0) == NULL);
+        CHECK(kernelAddress(r, "hal.dll", "MmUserProbeAddress", 0) == NULL && systemLookups == before);
+    }
     /* Below hal.dll's first name, only a name every 2000 catalog has is
      * asked: CmRegisterCallback answers NULL without asking the system. */
     systemLookups = systemFaults = 0;

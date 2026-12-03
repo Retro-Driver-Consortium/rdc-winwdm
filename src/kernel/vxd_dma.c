@@ -83,10 +83,12 @@ static WK_MAP *newMap(ADAPTER *adapter, ULONG count)
     return map;
 }
 
-static WK_MAP *mapOf(PVOID base)
+/* A live map from a different adapter has a different address limit and
+ * bounce-buffer lifetime, even when both adapters are WINWDM objects. */
+static WK_MAP *mapOf(PVOID base, PDMA_ADAPTER adapter)
 {
     WK_MAP *map = base;
-    return map && map->Signature == WK_MAP_SIGNATURE ? map : NULL;
+    return map && map->Signature == WK_MAP_SIGNATURE && map->Adapter == (ADAPTER *)adapter ? map : NULL;
 }
 
 static VOID freeMap(WK_MAP *map)
@@ -225,10 +227,10 @@ static NTSTATUS NTAPI allocateAdapterChannel(PDMA_ADAPTER adapter, PDEVICE_OBJEC
 static BOOLEAN NTAPI flushAdapterBuffers(PDMA_ADAPTER adapter, PMDL mdl, PVOID mapRegisterBase,
     PVOID currentVa, ULONG length, BOOLEAN writeToDevice)
 {
-    WK_MAP *map = mapOf(mapRegisterBase);
+    WK_MAP *map = mapOf(mapRegisterBase, adapter);
     ULONG i;
-    (void)adapter; (void)mdl; (void)currentVa; (void)length;
-    if (!map) return TRUE;
+    (void)mdl; (void)currentVa; (void)length;
+    if (!map) return mapRegisterBase == NULL;
     for (i = 0; i < map->Used; ++i)
         if (!writeToDevice) copyBytes(map->Slots[i].Source, map->Slots[i].Page, map->Slots[i].Length);
     map->Used = 0;
@@ -247,7 +249,7 @@ static VOID NTAPI freeAdapterChannel(PDMA_ADAPTER adapter)
 static VOID NTAPI freeMapRegisters(PDMA_ADAPTER adapter, PVOID mapRegisterBase, ULONG count)
 {
     ADAPTER *a = (ADAPTER *)adapter;
-    WK_MAP *map = mapOf(mapRegisterBase);
+    WK_MAP *map = mapOf(mapRegisterBase, adapter);
     (void)count;
     if (!map) return;
     if (a->Kept == map) a->Kept = NULL;     /* the channel itself stays held until FreeAdapterChannel */
@@ -326,8 +328,12 @@ static PHYSICAL_ADDRESS NTAPI mapTransfer(PDMA_ADAPTER adapter, PMDL mdl, PVOID 
     PHYSICAL_ADDRESS result;
     BOOLEAN above;
     ULONG address;
-    WK_MAP *map;
+    WK_MAP *map = mapOf(mapRegisterBase, adapter);
     result.QuadPart = 0;
+    if (mapRegisterBase && !map) {
+        *length = 0;
+        return result;
+    }
     if (!*length)
         return result;
     if (!usableMdl(mdl)) {
@@ -337,7 +343,6 @@ static PHYSICAL_ADDRESS NTAPI mapTransfer(PDMA_ADAPTER adapter, PMDL mdl, PVOID 
     }
     address = runAt(a, mdl, currentVa, length, &above);
     if (above) {
-        map = mapOf(mapRegisterBase);
         address = map ? bounce(a, map->Slots, map->Count, &map->Used, mdl, currentVa, *length, writeToDevice)
                       : 0xffffffffUL;
         if (address == 0xffffffffUL) {

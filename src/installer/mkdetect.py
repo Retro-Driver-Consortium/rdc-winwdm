@@ -206,14 +206,15 @@ def selftest():
                 return "detector %d reads back %r, wanted %r" % (row["detect"], got, (row["module"], row["name"]))
         if [r["detect"] for r in detectors] != list(range(1, len(detectors) + 1)):
             return "the detectors are not numbered 1 to %d" % len(detectors)
-        if len(detectors) != 134:
-            return "the detector count is not 134"
+        expected = 126 + len(wkw120list.XP_EXTRA)
+        if len(detectors) != expected:
+            return "the detector count is not %d" % expected
         data, bus = detectors[125:127]
         if (data["module"], data["name"]) != ("ntoskrnl.exe", "MmHighestUserAddress"):
             return "the data import detector must follow the original 125 detectors"
         if (bus["module"], bus["name"]) != ("hal.dll", "HalSetBusData"):
             return "the offset-zero HAL write detector is missing"
-        if {(row["module"], row["name"]) for row in detectors[126:]} != wkw120list.XP_EXTRA:
+        if tuple((row["module"], row["name"]) for row in detectors[126:]) != wkw120list.XP_EXTRA:
             return "the XP-extra detectors are incomplete"
         if len(rows) != len(detectors) + 1 or rows[-1]["detect"] != 0:
             return "the level entry is not last with no detector"

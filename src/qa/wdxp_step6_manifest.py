@@ -13,7 +13,7 @@ from wdxp_step1_manifest import DATA, LIB_MODULE, PROFILES, ROOT
 from wdxp_step2_manifest import check_allowlist, rows, verify
 from wdxp_step3_manifest import image_comparison, output, providers
 from wdxp_step4_manifest import default, option, original
-from xp_surface import USABLE, mkw120stub, native_cover, wdm
+from xp_surface import USABLE, mkw120stub, native_cover, source_tables, wdm
 import wkw120list
 
 HAL, KERNEL = "hal.dll", "ntoskrnl.exe"
@@ -40,6 +40,11 @@ def read(source):
     return (ROOT / "src" / source).read_text(encoding="ascii")
 
 
+def check_importance_fallback(path):
+    tables = source_tables([path], wdm.HOST_KINDS)
+    assert IMPORTANCE[1] in tables["WhKernelFallback3"], "missing default NT DPC importance fallback"
+
+
 def capabilities(audit):
     native = native_cover(PAIRS)
     detectors = wkw120list.names()
@@ -52,9 +57,9 @@ def capabilities(audit):
     loader = read("kernel/vxd_loader.c")
     host = read("host/hexport.c")
     assert 'return vmmVersion == 0x0400 && !halModule ? WkVxdXpCompareExchange64() : NULL;' in loader
-    assert 'if (optedIn && same(name, "KeSetTargetProcessorDpc"))' in read("kernel/vxd_sched.c")
-    assert TARGET[1] not in wdm.vmm_names()
-    assert IMPORTANCE[1] not in wdm.host_names(opted=True)
+    assert 'if (same(name, "KeSetTargetProcessorDpc"))' in read("kernel/vxd_sched.c")
+    check_importance_fallback(ROOT / "src/host/hkernel2.c")
+    assert host.index('real("ntoskrnl.exe", name)') < host.index('lookup(WhKernelFallback3, name)')
     assert 'return WhXpCompareExchange64();' in host
     assert host.index('real("ntoskrnl.exe", name)') < host.index('WhNtVersion == 0x0310')
     assert 'return WkW120HasCx8() ?' in read("kernel/wkw120.c")
@@ -69,7 +74,7 @@ def capabilities(audit):
         if pair in {CPU, DEC} or pair[1] in VMM_HAL:
             vmm = "exact"
         if pair == TARGET:
-            vmm = "opt-in-partial"
+            vmm = "legacy-partial"
         if pair[1] in {"KePulseEvent", "KeSetImportanceDpc"}:
             vmm = "hosted-pending"
         if pair[1] in {"KeQueryActiveProcessors", "ExInterlockedFlushSList"}:
@@ -79,13 +84,16 @@ def capabilities(audit):
         elif pair == DEC:
             nt[0] = "exact"
         elif pair == IMPORTANCE:
-            nt[:2] = ["held"] * 2
+            nt[:2] = ["legacy-partial"] * 2
         later = [native[p][pair] for p in PROFILES[6:]]
         if pair == CPU:
             later[3:] = ["exact"] * 4     # scoped stub lookup, gated by CX8
-        after[pair] = (vmm,) * 2 + tuple(nt) + tuple(
+        states = (vmm,) * 2 + tuple(nt) + tuple(
             "held" if status == "missing" else status for status in later
         )
+        for profile, baseline, current in zip(PROFILES, old, states):
+            assert not default(baseline) or default(current), (profile, pair)
+        after[pair] = states
     return after
 
 
@@ -117,6 +125,7 @@ def compare(audit, after, write):
             images.append((p, image, *bounds, *options, changed))
     assert len(detail) == 62 * len(PROFILES)
     losses = [(p, image) for p, image, old, prior, now, *_ in images if (old or prior) and not now]
+    assert not losses, losses
     verify(DATA / "xp-step6-comparison.csv", output((
         "profile", "image", "module", "name", "original provider", "previous provider",
         "current provider", "original default", "previous default", "current default",
@@ -126,7 +135,6 @@ def compare(audit, after, write):
         "profile", "image", "original default", "previous default", "current default",
         "previous option", "current option", "step 6 pairs changed",
     ), images), write)
-    return losses
 
 
 def selftest(write=False, imports=None):
@@ -151,8 +159,8 @@ def selftest(write=False, imports=None):
     verify(DATA / "xp-step6-capabilities.csv", output(
         ("module", "name", *PROFILES), ((*pair, *after[pair]) for pair in PAIRS),
     ), write)
-    losses = compare(audit, after, write)
-    print(f"wdxp_step6_manifest: 14 XP pairs, 62 imports, 13 profiles, {len(losses)} XP-extra image losses")
+    compare(audit, after, write)
+    print("wdxp_step6_manifest: 14 XP pairs, 62 imports, 13 profiles, 0 default losses")
     if imports:
         _, baseline, previous = providers()
         current = previous | after

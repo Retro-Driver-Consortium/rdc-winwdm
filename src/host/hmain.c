@@ -342,7 +342,7 @@ static NTSTATUS loadGeneration(WH_DRIVER *driver, HANDLE key, PCWSTR value, BOOL
     nt = (PIMAGE_NT_HEADERS)(driver->Image->Base + ((PIMAGE_DOS_HEADER)driver->Image->Base)->e_lfanew);
     entry = (WH_ENTRY)(driver->Image->Base + nt->OptionalHeader.AddressOfEntryPoint);
     driver->Object->DriverInit = (PDRIVER_INITIALIZE)entry;
-    status = entry(driver->Object, &driver->RegistryPath);
+    status = WhXpRunDriverEntry(entry, driver->Object, &driver->RegistryPath);
     WhLog("host: %S DriverEntry -> %x\n", driver->Service, status);
     entered = (BOOLEAN)NT_SUCCESS(status);
     KeAcquireSpinLock(&WhGlobalLock, &old);
@@ -366,6 +366,7 @@ static NTSTATUS loadGeneration(WH_DRIVER *driver, HANDLE key, PCWSTR value, BOOL
     if (entered) driver->CanAdd = driver->Object->DriverExtension->AddDevice != NULL;
     driver->Ready = entered;
     KeReleaseSpinLock(&WhGlobalLock, old);
+    if (!entered) WhXpDropReinit(driver->Object);
     if (retired) {
         WhDestroyDriver(driver);
         WhRetireModule(retired);
@@ -495,6 +496,7 @@ void WhReloadDrivers(void)
             KeReleaseSpinLock(&WhGlobalLock, old);
         }
     }
+    WhXpFlushReinit();
     if (root) {
         WhLevelEnd();
         ZwClose(root);
@@ -623,6 +625,7 @@ static NTSTATUS hostNew(ULONG *loaded)
         if (!NT_SUCCESS(one) && NT_SUCCESS(status)) status = one;
         if (NT_SUCCESS(one) && WhDriverByService(service) && WhDriverByService(service)->Ready) ++*loaded;
     }
+    WhXpFlushReinit();
     if (*loaded) {
         WhUsbRefreshMatches();
         WhPnpLock();
@@ -725,6 +728,7 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
             service[n] = 0;
             if (!WhDriverByService(service)) hostDriver(drivers, service);
         }
+        WhXpFlushReinit();
         /* Every driver is loaded before any device is started, so that a
          * child a bus driver reports finds its driver whatever the order the
          * drivers were installed in. */

@@ -145,13 +145,13 @@ def comparisons(audit, after):
     return stream.getvalue()
 
 
-def check_allowlist(image, expected):
+def check_allowlist(image, expected, source=None):
     allowlist = ROOT / "scripts/imports" / (image + ".sys.allow")
     entries = [line for line in allowlist.read_text(encoding="ascii").splitlines()
                if line and not line.startswith("#")]
     assert set(entries) == {"!".join(pair) for pair in expected} and len(entries) == len(expected)
     build = (SRC / "installer/build_msvc.py").read_text(encoding="ascii")
-    assert re.search(r"\bo\['" + image.upper() + r"'\].*'qa/" + image + r"\.c'", build)
+    assert re.search(r"\bo\['" + image.upper() + r"'\].*'qa/" + (source or image) + r"\.c'", build)
 
 
 def verify(path, expected, write):

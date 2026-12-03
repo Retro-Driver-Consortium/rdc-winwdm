@@ -1,0 +1,4 @@
+# WWXPDBG.SYS, XP step 11 probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!DbgPrintEx
+ntoskrnl.exe!vDbgPrintEx

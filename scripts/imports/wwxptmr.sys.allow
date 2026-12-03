@@ -1,0 +1,5 @@
+# WWXPTMR.SYS, XP step 9 probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwCreateTimer
+ntoskrnl.exe!ZwSetTimer

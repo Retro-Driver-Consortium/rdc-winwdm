@@ -427,6 +427,13 @@ PDEVICE_OBJECT WkIoBottom(PDEVICE_OBJECT device);    /* the bottom of device's s
 /* A driver object for an image or for stage 2's own devices: named
  * name (\Driver\...), with its DRIVER_EXTENSION, referenced. */
 PDRIVER_OBJECT WkIoCreateDriver(PCWSTR name);
+VOID WkXpFlushReinit(VOID);
+VOID WkXpFlushReinitFor(PDRIVER_OBJECT const *drivers, unsigned driverCount);
+VOID WkXpDropReinit(PDRIVER_OBJECT driver);
+NTSTATUS WkXpRunTestEntry(NTSTATUS (NTAPI *entry)(PDRIVER_OBJECT, PUNICODE_STRING),
+    PDRIVER_OBJECT driver, PUNICODE_STRING path);
+NTSTATUS WkXpRunDriverEntry(NTSTATUS (NTAPI *entry)(PDRIVER_OBJECT, PUNICODE_STRING),
+    PDRIVER_OBJECT driver, PUNICODE_STRING path);
 /* IRP_MJ_SHUTDOWN to every device registered for it, last registered first,
  * each waited for up to WK_SHUTDOWN_WAIT_MS; a device leave (if not NULL)
  * names is taken off and sent nothing. Returns how many were given up on;
@@ -569,10 +576,14 @@ extern const WK_EXPORT WkInterruptExports[];
 extern const WK_EXPORT WkPnpExports[];
 extern const WK_EXPORT WkWdmExports[];
 extern const WK_EXPORT WkFileExports[];
+PVOID WkVxdXpOpenFile(VOID);
+PVOID WkVxdXpDebugLookup(const char *name, int (*same)(const char *, const char *));
+PVOID WkVxdXpRaiseLookup(const char *name, int (*same)(const char *, const char *));
 extern const WK_EXPORT WkSyncExports[];
 
 /* The address a hosted image's import links to (vxd_loader.c): every table
  * above, the portable routines (wdmrtl.h, wdmsvc.h), then stage 1's. */
+extern const CCHAR WkVxdNumberProcessors;
 PVOID WkLoaderLookup(const char *module, const char *name);
 
 #endif

@@ -111,29 +111,30 @@ static void testZones(void)
     CHECK(extendLocked(&z, three, sizeof(three), &lock) == STATUS_SUCCESS && z.TotalSegmentSize == 3 * H + (N1 + N2 + 1) * 24);
     for (n = 0; fromZone(&z); ++n) ;
     CHECK(n == 1);
-    /* Refused: a segment, size or block size not 8-byte aligned, a block
+    /* Refused: a segment or block size not 8-byte aligned, a block
      * larger than the segment, a block size of 0; the zone untouched. */
     CHECK(init(&z, 1, one, sizeof(one)) == STATUS_INVALID_PARAMETER);
     CHECK(init(&z, 12, one, sizeof(one)) == STATUS_INVALID_PARAMETER);
     CHECK(init(&z, 24, (PUCHAR)one + 4, 64) == STATUS_INVALID_PARAMETER);
-    CHECK(init(&z, 24, one, 60) == STATUS_INVALID_PARAMETER);
     CHECK(init(&z, 200, one, sizeof(one)) == STATUS_INVALID_PARAMETER);
     CHECK(init(&z, 0, one, sizeof(one)) == STATUS_INVALID_PARAMETER);
-    CHECK(extend(&z, (PUCHAR)two + 4, 32) == STATUS_INVALID_PARAMETER && z.TotalSegmentSize == 3 * H + (N1 + N2 + 1) * 24);
-    /* A segment with no room for a block after its header, and one smaller
-     * than the header; a total that the segment would carry past 32 bits. */
-    CHECK(init(&z, 64, one, 64) == STATUS_INVALID_PARAMETER);
-    CHECK(init(&z, 8, one, 8) == STATUS_INVALID_PARAMETER);
-    CHECK(init(&z, 8, one, H) == STATUS_INVALID_PARAMETER);
+    CHECK(extend(&z, (PUCHAR)two + 4, 32) == STATUS_UNSUCCESSFUL && z.TotalSegmentSize == 3 * H + (N1 + N2 + 1) * 24);
+    /* Initialization permits a trailing unaligned byte count. A valid
+     * segment that fits its header but has no whole block is empty. */
+    CHECK(init(&z, 24, one, H + 24 + 7) == STATUS_SUCCESS && z.TotalSegmentSize == H + 24);
+    CHECK(init(&z, 64, one, 64) == STATUS_SUCCESS && z.TotalSegmentSize == H && !z.FreeList.Next);
+    CHECK(init(&z, 8, one, H) == STATUS_SUCCESS && z.TotalSegmentSize == H && !z.FreeList.Next);
+    CHECK(init(&z, 8, one, 0) == STATUS_INVALID_PARAMETER);
+    CHECK(extend(&z, two, H - 1) == STATUS_UNSUCCESSFUL && z.TotalSegmentSize == H);
     {
         ULONG total = z.TotalSegmentSize;
         z.BlockSize = 24;
         z.TotalSegmentSize = 0xFFFFFFF8UL;
-        CHECK(extend(&z, three, sizeof(three)) == STATUS_INVALID_PARAMETER && z.TotalSegmentSize == 0xFFFFFFF8UL && z.SegmentList.Next == (SINGLE *)three);
+        CHECK(extend(&z, three, sizeof(three)) == STATUS_UNSUCCESSFUL && z.TotalSegmentSize == 0xFFFFFFF8UL && z.SegmentList.Next == (SINGLE *)one);
         z.TotalSegmentSize = total;
     }
     z.BlockSize = 64;
-    CHECK(extend(&z, three, sizeof(three)) == STATUS_INVALID_PARAMETER && z.SegmentList.Next == (SINGLE *)three);
+    CHECK(extend(&z, three, sizeof(three)) == STATUS_UNSUCCESSFUL && z.SegmentList.Next == (SINGLE *)one);
 }
 
 static void testContiguous(void)

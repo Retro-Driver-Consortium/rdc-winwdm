@@ -541,6 +541,9 @@ static NTSTATUS NTAPI ioCreateSystemThread(PVOID object, PHANDLE handle, ULONG a
 
 static PVOID NTAPI mmPageEntireDriver(PVOID address) { return address; }    /* host images are non-paged */
 static VOID NTAPI mmResetDriverPaging(PVOID address) { (void)address; }
+/* A DPC's importance only orders its queue; where the system has no such routine (NT 3.1 and 3.5) the DPC keeps the default one, and the layout of its DPC is not written to. */
+static VOID NTAPI keSetImportanceDpc(PVOID dpc, ULONG importance) { (void)dpc; (void)importance; }
+
 static PVOID NTAPI psGetCurrentThread(VOID) { return currentThread(); }
 
 static BOOLEAN NTAPI psGetVersion(PULONG major, PULONG minor, PULONG build, PUNICODE_STRING csd)
@@ -558,6 +561,31 @@ static NTSTATUS NTAPI whRtlGetVersion(WK_XP_VERSION *version)
     return WkXpNtGetVersion((WK_XP_PS_VERSION)WhSystemRoutine("PsGetVersion"), version, 0, 0);
 }
 
+static WK_XP_CONDITIONS NTAPI whVerSetConditionMask(WK_XP_CONDITIONS mask, ULONG type, UCHAR condition)
+{
+    return WkXpSetCondition(mask, type, condition);
+}
+
+static NTSTATUS NTAPI whRtlVerifyVersionInfo(const WK_XP_VERSION_EX *wanted, ULONG types,
+                                            WK_XP_CONDITIONS mask)
+{
+    WK_XP_VERSION current;
+    NTSTATUS status;
+    current.Size = sizeof(current);
+    status = whRtlGetVersion(&current);
+    return NT_SUCCESS(status) ? WkXpVerifyBasicVersion(&current, wanted, types, mask) : status;
+}
+
+PVOID WhXpVerifyVersionFallback(void)
+{
+    return WhSystemRoutine("PsGetVersion") ? (PVOID)whRtlVerifyVersionInfo : NULL;
+}
+
+PVOID WhXpConditionMask(void)
+{
+    return (PVOID)whVerSetConditionMask;
+}
+
 PVOID WhXpVersionFallback(void)
 {
     WK_XP_GET_VERSION version = whRtlGetVersion;
@@ -570,7 +598,7 @@ static VOID NTAPI probeForRead(const volatile VOID *address, SIZE_T length, ULON
 {
     EXRAISESTATUS raise = (EXRAISESTATUS)WhSystemRoutine("ExRaiseStatus");
     ULONG_PTR a = (ULONG_PTR)address;
-    PULONG_PTR limit = WhSystemRoutine("MmUserProbeAddress");
+    const ULONG *limit = WhSystemData("MmUserProbeAddress", sizeof(ULONG));
     if (!length) return;
     if (alignment > 1 && (a & (alignment - 1))) { if (raise) raise(STATUS_DATATYPE_MISALIGNMENT); return; }
     if (a + length < a || a + length > (limit ? *limit : 0x7fff0000UL)) { if (raise) raise(STATUS_ACCESS_VIOLATION); }
@@ -710,6 +738,33 @@ static BOOLEAN NTAPI keDeregisterBugCheckCallback(PKBUGCHECK_CALLBACK_RECORD rec
     if (!record || record->State != BufferInserted) return FALSE;
     record->State = BufferEmpty;
     return TRUE;
+}
+
+typedef VOID (NTAPI *WH_RAISE_STATUS)(NTSTATUS);
+
+static VOID xpRaiseStatus(NTSTATUS status)
+{
+    WH_RAISE_STATUS raise = (WH_RAISE_STATUS)WhSystemRoutine("ExRaiseStatus");
+    if (raise) raise(status);
+    KeBugCheckEx(0x1e, (ULONG)status, 0, 0, 0);
+}
+
+static VOID NTAPI xpRaiseAccessViolation(VOID)
+{
+    xpRaiseStatus(STATUS_ACCESS_VIOLATION);
+}
+
+static VOID NTAPI xpRaiseDatatypeMisalignment(VOID)
+{
+    xpRaiseStatus(STATUS_DATATYPE_MISALIGNMENT);
+}
+
+PVOID WhXpRaiseLookup(const char *name)
+{
+    PVOID address = NULL;
+    if (!WhStrICmp(name, "ExRaiseAccessViolation")) address = (PVOID)xpRaiseAccessViolation;
+    if (!WhStrICmp(name, "ExRaiseDatatypeMisalignment")) address = (PVOID)xpRaiseDatatypeMisalignment;
+    return address && WhSystemRoutine("ExRaiseStatus") ? address : NULL;
 }
 
 static VOID NTAPI dbgBreakPointWithStatus(ULONG status) { (void)status; WhLog("host: DbgBreakPointWithStatus(%x) ignored\n", status); }
@@ -974,6 +1029,7 @@ const WH_EXPORT WhKernelFallback3[] = {
     E("IoUnregisterPlugPlayNotification", ioUnregisterPlugPlayNotification),
     E("IoGetDeviceInterfaces", WhIoGetDeviceInterfaces), E("IoGetDeviceInterfaceAlias", WhIoGetDeviceInterfaceAlias),
     E("MmPageEntireDriver", mmPageEntireDriver), E("MmResetDriverPaging", mmResetDriverPaging),
+    E("KeSetImportanceDpc", keSetImportanceDpc),
     E("PsGetCurrentThread", psGetCurrentThread), E("PsGetVersion", psGetVersion), E("ProbeForRead", probeForRead),
     E("DbgBreakPointWithStatus", dbgBreakPointWithStatus), E("KdDisableDebugger", kdDisableDebugger),
     E("KdEnableDebugger", kdEnableDebugger), E("KdChangeOption", kdChangeOption),

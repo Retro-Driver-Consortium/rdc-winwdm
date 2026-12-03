@@ -28,6 +28,8 @@
 #define WK_WAIT_INLINE 4
 #define WK_MAX_WAIT 64
 #define WK_PASS_SLICES 64
+#define WK_SYSTEM_PROCESS_ID ((HANDLE)4)
+#define WK_SYSTEM_THREAD_ID ((HANDLE)1)
 
 enum { THREAD_READY, THREAD_RUNNING, THREAD_WAITING, THREAD_ENDED };
 
@@ -43,6 +45,7 @@ typedef struct {
 typedef struct _WK_THREAD {
     DISPATCHER_HEADER Header;          /* first, as in NT's KTHREAD: waits on the thread see it */
     LIST_ENTRY ReadyEntry;
+    HANDLE Id;
     PVOID Context;
     PKSTART_ROUTINE Routine;
     PVOID StartContext;
@@ -81,6 +84,9 @@ static BOOLEAN inPass;
 static ULONG_PTR passThread;             /* the VMM thread in the pass */
 static BOOLEAN initialized;
 static WK_THREAD systemThread;         /* KeGetCurrentThread outside WINWDM threads */
+/* Odd IDs cannot alias aligned thread objects. Reserve 1 for systemThread
+ * and stop before wrapping so a new thread cannot reuse a live ID. */
+static ULONG_PTR nextThreadId = 3;
 
 static LIST_ENTRY workQueue;
 static KEVENT workEvent;
@@ -295,8 +301,10 @@ BOOLEAN NTAPI WvKeRemoveQueueDpc(PRKDPC dpc)
 }
 
 static VOID NTAPI keSetImportanceDpc(PRKDPC dpc, KDPC_IMPORTANCE importance) { dpc->Importance = (UCHAR)importance; }
-/* The scheduler owns processor zero only (XP DDK ntddk.h:10864).
- * An unsupported processor number leaves the existing target intact. */
+/* Baseline-retained partial binding: the scheduler owns only processor
+ * zero and its UP queue ignores the target, as with the original no-op.
+ * XP stores Number + MAXIMUM_PROCESSORS without validation. Here an
+ * unsupported processor number leaves the existing target intact. */
 static VOID NTAPI keSetTargetProcessorDpc(PRKDPC dpc, CCHAR number)
 {
     if (number == 0) dpc->Number = 0;
@@ -368,7 +376,7 @@ PVOID WkVxdXpDpcLookup(ULONG vmmVersion, BOOLEAN halModule, BOOLEAN optedIn,
         if (same(name, "Exfi386InterlockedDecrementLong"))
             return (PVOID)exfi386InterlockedDecrementLong;
         if (optedIn && same(name, "KeFlushQueuedDpcs")) return (PVOID)flush;
-        if (optedIn && same(name, "KeSetTargetProcessorDpc"))
+        if (same(name, "KeSetTargetProcessorDpc"))
             return (PVOID)keSetTargetProcessorDpc;
     }
     return NULL;
@@ -889,6 +897,7 @@ static VOID removeThread(PVOID body)
 static WK_THREAD *newThread(PKSTART_ROUTINE routine, PVOID context)
 {
     WK_THREAD *thread = WkObjectCreate(sizeof(WK_THREAD), WK_OBJECT_THREAD, removeThread);
+    ULONG token;
     if (!thread) return NULL;
     initHeader(&thread->Header, WK_TYPE_THREAD, sizeof(WK_THREAD) / sizeof(LONG), 0);
     keInitializeTimerEx(&thread->Timeout, NotificationTimer);
@@ -902,6 +911,15 @@ static WK_THREAD *newThread(PKSTART_ROUTINE routine, PVOID context)
         WkObjectDereference(thread);
         return NULL;
     }
+    token = WkPlatDisable();
+    if (nextThreadId == (ULONG_PTR)-1) {
+        WkPlatRestore(token);
+        WkObjectDereference(thread);
+        return NULL;
+    }
+    thread->Id = (HANDLE)nextThreadId;
+    nextThreadId += 2;
+    WkPlatRestore(token);
     return thread;
 }
 
@@ -943,11 +961,11 @@ static NTSTATUS NTAPI psCreateSystemThread(PHANDLE handle, ULONG access, POBJECT
         WkObjectDereference(thread);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
-    startThread(thread);
     if (client) {
-        client->UniqueProcess = NULL;
-        client->UniqueThread = (HANDLE)thread;
+        client->UniqueProcess = WK_SYSTEM_PROCESS_ID;
+        client->UniqueThread = thread->Id;
     }
+    startThread(thread);
     return STATUS_SUCCESS;
 }
 
@@ -960,8 +978,8 @@ static NTSTATUS NTAPI psTerminateSystemThread(NTSTATUS status)
 
 PVOID WkSchedSelf(VOID) { return self(); }
 static PKTHREAD NTAPI keGetCurrentThread(VOID) { return (PKTHREAD)self(); }
-static HANDLE NTAPI psGetCurrentThreadId(VOID) { return (HANDLE)self(); }
-static HANDLE NTAPI psGetCurrentProcessId(VOID) { return (HANDLE)4; }
+static HANDLE NTAPI psGetCurrentThreadId(VOID) { return current ? current->Id : WK_SYSTEM_THREAD_ID; }
+static HANDLE NTAPI psGetCurrentProcessId(VOID) { return WK_SYSTEM_PROCESS_ID; }
 
 static KPRIORITY NTAPI keSetPriorityThread(PKTHREAD thread, KPRIORITY priority)
 {

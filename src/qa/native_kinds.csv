@@ -133,3 +133,23 @@ NTOSKRNL.EXE,ExfInterlockedCompareExchange64,portable,-,kernel/wkw120.c,exact,ex
 NTOSKRNL.EXE,Exfi386InterlockedDecrementLong,system-object,-,kernel/wkw120.c,exact,exact,exact,-,locked decrement with the x86 sign and zero result,-
 NTOSKRNL.EXE,InterlockedExchangeAdd,system-object,-,kernel/wkw120.c,exact,exact,exact,-,32-bit compare-exchange loop with wrapping addition and old value,-
 NTOSKRNL.EXE,KeReadStateMutex,system-object,-,kernel/wkw120.c,exact,exact,exact,-,native dispatcher signal state at the verified offset,-
+NTOSKRNL.EXE,MmIsThisAnNtAsSystem,portable,-,kernel/wkw120.c,exact,exact,exact,-,FALSE on the 98 family,-
+NTOSKRNL.EXE,VerSetConditionMask,portable,-,kernel/wkw120.c,exact,exact,exact,exact,three-bit conditions for the eight XP fields,-
+NTOSKRNL.EXE,RtlCharToInteger,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,radices and ULONG wrap,-
+NTOSKRNL.EXE,RtlCopyString,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,counted copy and truncation,-
+NTOSKRNL.EXE,RtlFindNextForwardRunClear,portable,-,kernel/bitmap.c,exact,exact,exact,-,bounded clear run search,-
+NTOSKRNL.EXE,RtlLargeIntegerNegate,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,two word negation,-
+NTOSKRNL.EXE,RtlCompareString,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlEqualString,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlPrefixUnicodeString,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlUpcaseUnicodeChar,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlUpcaseUnicodeString,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlUpperChar,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlUpperString,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,ExExtendZone,portable,-,kernel/wkw120.c,exact,exact,-,-,XP x86 zone layout and segment checks,-
+NTOSKRNL.EXE,ExInitializeZone,portable,-,kernel/wkw120.c,exact,exact,-,-,XP x86 zone layout and segment checks,-
+NTOSKRNL.EXE,RtlCheckRegistryKey,system-object,-,-,none,none,none,-,absolute machine keys using NTKERN handles,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlCreateRegistryKey,system-object,-,-,none,none,none,-,absolute machine keys using NTKERN handles,kernel/wkw120opt.c
+NTOSKRNL.EXE,SeValidSecurityDescriptor,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,bounded self-relative descriptor with a required owner,-
+ntoskrnl.exe,KeBugCheck,portable,-,kernel/wkw120.c,exact,exact,exact,-,native terminal path through KeBugCheckEx,-
+ntoskrnl.exe,ZwOpenFile,portable,-,kernel/wkw120.c,exact,exact,exact,-,native file open via ZwCreateFile with FILE_OPEN,-

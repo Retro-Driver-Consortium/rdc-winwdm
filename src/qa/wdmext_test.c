@@ -29,7 +29,8 @@ static void *find(const char *name)
 static const char *const wanted[] = {
     "RtlInitializeBitMap", "RtlSetAllBits", "RtlClearAllBits", "RtlSetBit", "RtlClearBit", "RtlTestBit",
     "RtlSetBits", "RtlClearBits", "RtlAreBitsSet", "RtlAreBitsClear", "RtlNumberOfSetBits", "RtlNumberOfClearBits",
-    "RtlFindSetBits", "RtlFindClearBits", "RtlFindSetBitsAndClear", "RtlFindClearBitsAndSet", "RtlFindFirstRunClear",
+    "RtlFindSetBits", "RtlFindClearBits", "RtlFindSetBitsAndClear", "RtlFindClearBitsAndSet",
+    "RtlFindNextForwardRunClear", "RtlFindFirstRunClear",
     "RtlFindLongestRunClear", "RtlFindLastBackwardRunClear", "RtlFindClearRuns", "RtlFindLeastSignificantBit",
     "IoCsqInitialize", "IoCsqInsertIrp", "IoCsqRemoveIrp", "IoCsqRemoveNextIrp", NULL
 };

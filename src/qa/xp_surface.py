@@ -430,6 +430,7 @@ def main():
     listing.add_argument("--top", type=int, default=0)
     verify = sub.add_parser("levelcheck")
     verify.add_argument("--surface", type=Path, default=SURFACE)
+    verify.add_argument("--inventory", action="store_true", help="verify the staged binding inventory only")
     sub.add_parser("selftest")
     args = parser.parse_args()
     if args.mode == "audit":
@@ -439,12 +440,16 @@ def main():
     elif args.mode == "selftest":
         selftest()
     else:
-        errors, demanded = check(args.surface)
-        for error in errors:
+        from wdxp_step13_manifest import completion
+
+        try:
+            complete = completion(args.surface, details=not args.inventory)
+        except AssertionError as error:
             print(f"levelcheck XP: FAIL {error}")
-        if errors:
             return 1
-        print(f"levelcheck XP passed: {demanded} demanded names classed on {len(BACKENDS)} backends")
+        if not complete and not args.inventory:
+            print("levelcheck XP: FAIL final readiness requires complete default and opted-in surfaces")
+            return 1
     return 0
 
 

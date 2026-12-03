@@ -65,11 +65,14 @@ typedef BOOLEAN (*REGISTER_BUGCHECK)(BUGCHECK_RECORD *, VOID (*)(PVOID, ULONG), 
 typedef BOOLEAN (*DEREGISTER_BUGCHECK)(BUGCHECK_RECORD *);
 static int bugCalls[3];
 static ULONG bugLength[3];
+static int crashOrder[3], crashCount;
 static VOID onBugCheck(PVOID buffer, ULONG length)
 {
     int i = *(int *)buffer;
     ++bugCalls[i];
     bugLength[i] = length;
+    if (crashCount < 3) crashOrder[crashCount++] = i;
+    CHECK(strstr(debugText, "WINWDM: KeBugCheckEx ") != NULL);
 }
 
 static void format(char *out, size_t size, const char *fmt, ...)
@@ -78,6 +81,35 @@ static void format(char *out, size_t size, const char *fmt, ...)
     va_start(a, fmt);
     WkFormat(out, (ULONG)size, fmt, a);
     va_end(a);
+}
+
+static int sameName(const char *a, const char *b) { return !strcmp(a, b); }
+
+static ULONG xpDebug(ULONG level, PCSTR format, ...)
+{
+    typedef ULONG (NTAPI *PRINT)(ULONG, ULONG, PCSTR, va_list);
+    PRINT print = (PRINT)WkVxdXpDebugLookup("vDbgPrintEx", sameName);
+    ULONG result;
+    va_list args;
+    va_start(args, format);
+    result = print(77, level, format, args);
+    va_end(args);
+    return result;
+}
+
+static void testXpDebug(void)
+{
+    char longText[300];
+    memset(longText, 'x', sizeof(longText) - 1);
+    longText[sizeof(longText) - 1] = 0;
+    debugText[0] = 0;
+    CHECK(xpDebug(1, "filtered %u", 3U) == 0 && debugText[0] == 0);
+    CHECK(xpDebug(32, "filtered explicit mask") == 0 && debugText[0] == 0);
+    CHECK(xpDebug(0, "%s %lu", "error", 7UL) == 0 && !strcmp(debugText, "error 7"));
+    debugText[0] = 0;
+    CHECK(xpDebug(33, "%s", longText) == 0 && strlen(debugText) == 255);
+    debugText[0] = 0;
+    CHECK(!WkVxdXpDebugLookup("DbgBreakPointWithStatus", sameName) && debugText[0] == 0);
 }
 
 int main(void)
@@ -206,12 +238,23 @@ int main(void)
         format(out, sizeof(out), "%s|%wZ", (char *)NULL, (PUNICODE_STRING)NULL);
         CHECK(!strcmp(out, "(null)|(null)"));
         debugText[0] = 0;
+        testXpDebug();
         ((ULONG (*)(PCSTR, ...))find("DbgPrint"))("rdcu: %s %d\n", "start", 3);
         CHECK(!strcmp(debugText, "rdcu: start 3\n"));
         debugText[0] = 0;
         ((VOID (*)(PVOID, PVOID, ULONG, PCHAR))find("RtlAssert"))("x != 0", "a.c", 42, NULL);
         CHECK(!strcmp(debugText, "WINWDM: assertion failed: x != 0 at a.c:42\r\n"));
-        CHECK(*(CCHAR *)find("KeNumberProcessors") == 1);
+        CHECK(WkVxdNumberProcessors == 1);
+        {
+            typedef BOOLEAN (*RAISE_INFO)(NTSTATUS, PUNICODE_STRING, PVOID);
+            RAISE_INFO raise = (RAISE_INFO)find("IoRaiseInformationalHardError");
+            debugText[0] = 0;
+            CHECK(!raise((NTSTATUS)0xc0000001, &us, NULL));
+            CHECK(!strcmp(debugText, "WINWDM: hard error C0000001 Hub\r\n"));
+            debugText[0] = 0;
+            CHECK(!raise((NTSTATUS)0xc0000001, NULL, NULL));
+            CHECK(!strcmp(debugText, "WINWDM: hard error C0000001\r\n"));
+        }
     }
 
     /* Directories: names of their own, gone with the last handle, or with
@@ -360,9 +403,13 @@ int main(void)
         CHECK(bugCalls[0] == 1 && bugLength[0] == 10 && r[0].State == 3);
         CHECK(!bugCalls[1] && !bugCalls[2] && r[2].State == 1);
         CHECK(!dereg(&r[0]) && dereg(&r[2]));     /* finished is no longer inserted */
+        CHECK(reg(&r[2], onBugCheck, &ids[2], 12, component));
         CHECK(reg(&r[1], onBugCheck, &ids[1], 11, component));
+        debugText[0] = 0;
         ((VOID (*)(ULONG))find("KeBugCheck"))(0x80);
+        CHECK(strstr(debugText, "KeBugCheckEx 00000080 00000000 00000000 00000000 00000000") != NULL);
         CHECK(bugCalls[0] == 1 && bugCalls[1] == 1 && bugLength[1] == 11 && r[1].State == 3);
+        CHECK(crashCount == 3 && crashOrder[0] == 0 && crashOrder[1] == 2 && crashOrder[2] == 1);
     }
 
     CHECK(blocksOut == 8);             /* the two boot callback objects stay: object, name, entry, entry name */

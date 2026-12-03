@@ -16,6 +16,7 @@
  */
 #define _GNU_SOURCE
 #include <pthread.h>
+#include <setjmp.h>
 #include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,6 +29,7 @@
 #include "wdmrtl.h"
 #include "wdmsvc.h"
 #include "wdmext.h"
+#include "wkw120opt.h"
 #include "wdmsd.h"
 #include "wdxpversion.h"
 #include "wkcc.h"
@@ -285,13 +287,20 @@ VOID ExAcquireFastMutex(PFAST_MUTEX mutex)
 VOID ExReleaseFastMutex(PFAST_MUTEX mutex) { (void)mutex; }
 static int bugChecks;                   /* counted, the call returning, when allowed */
 static int bugCheckAllowed;
+static jmp_buf xpTerminal;
+static int xpTerminalArmed;
+static ULONG xpStopCode;
+static ULONG_PTR xpStopParameters[4];
 VOID KeBugCheckEx(ULONG code, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c, ULONG_PTR d)
 {
-    (void)code;
-    (void)a;
-    (void)b;
-    (void)c;
-    (void)d;
+    if (xpTerminalArmed) {
+        xpStopCode = code;
+        xpStopParameters[0] = a;
+        xpStopParameters[1] = b;
+        xpStopParameters[2] = c;
+        xpStopParameters[3] = d;
+        longjmp(xpTerminal, 1);
+    }
     if (bugCheckAllowed) { ++bugChecks; return; }
     abort();
 }
@@ -314,8 +323,50 @@ NTSTATUS IoReportTargetDeviceChange(PDEVICE_OBJECT device, PVOID structure)
     reportSeenVersion = structure ? ((PLUGPLAY_NOTIFICATION_HEADER *)structure)->Version : 0;
     return STATUS_SUCCESS;
 }
+static int watchRegistry, registryExists, registryOpens, registryCreates;
+static const WCHAR registryPath[] = u"\\Registry\\Machine\\Software\\WkXpProbe";
+
+static void checkRegistryAccess(ACCESS_MASK access, POBJECT_ATTRIBUTES attributes, ACCESS_MASK expected)
+{
+    CHECK(access == expected && !attributes->RootDirectory &&
+          attributes->Attributes == OBJ_CASE_INSENSITIVE);
+    CHECK(attributes->ObjectName->Length == sizeof(registryPath) - sizeof(WCHAR));
+    CHECK(!memcmp(attributes->ObjectName->Buffer, registryPath, sizeof(registryPath) - sizeof(WCHAR)));
+}
+
+NTSTATUS ZwCreateKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+    ULONG title, PUNICODE_STRING className, ULONG options, PULONG disposition)
+{
+    CHECK(watchRegistry && !title && !className && !options && !disposition);
+    checkRegistryAccess(access, attributes, KEY_WRITE);
+    ++registryCreates;
+    registryExists = 1;
+    *key = (HANDLE)0x99;
+    return STATUS_SUCCESS;
+}
+
+static int xpFilePresent;
+
+NTSTATUS ZwCreateFile(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+    PIO_STATUS_BLOCK iosb, PLARGE_INTEGER allocation, ULONG fileAttributes, ULONG share, ULONG disposition,
+    ULONG options, PVOID ea, ULONG eaLength)
+{
+    CHECK(disposition == FILE_OPEN && !allocation && !fileAttributes && !ea && !eaLength);
+    CHECK(access == 0x123 && attributes && attributes->RootDirectory == (HANDLE)0x456);
+    CHECK(share == 1 && options == 0x20);
+    iosb->Status = xpFilePresent ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND;
+    iosb->Information = xpFilePresent ? 1 : 0;
+    if (xpFilePresent) *handle = (HANDLE)0x789;
+    return iosb->Status;
+}
+
 NTSTATUS ZwOpenKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
 {
+    if (watchRegistry) {
+        checkRegistryAccess(access, attributes, KEY_READ);
+        ++registryOpens;
+        if (!registryExists) return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
     (void)access;
     (void)attributes;
     *key = (HANDLE)0x88;
@@ -463,11 +514,13 @@ static PVOID form(const char *name)
 static PVOID approxForm(const char *name)
 {
     const WK_RTL_EXPORT *e;
+    if (!strcmp(name, "RtlCheckRegistryKey")) return (PVOID)W120_RtlCheckRegistryKey;
+    if (!strcmp(name, "RtlCreateRegistryKey")) return (PVOID)W120_RtlCreateRegistryKey;
     for (e = WkW120ApproxForms; e->Name; ++e)
         if (!strcmp(e->Name, name))
             return e->Address;
-    CHECK(!"name in the approximations");
-    return NULL;
+    CHECK(WkRtlXpApproximateLookup(name, FALSE) == NULL);
+    return WkRtlXpApproximateLookup(name, TRUE);
 }
 static PVOID portableForm(const char *name)
 {
@@ -510,6 +563,23 @@ static void halSetBusData(void)
     CHECK(halWriteCalls == 2);
 }
 
+static void xpCrash(void)
+{
+    typedef VOID (NTAPI *BUGCHECK)(ULONG);
+    BUGCHECK stop = (BUGCHECK)form("KeBugCheck");
+    CHECK(stop != NULL);
+    if (!stop) return;
+    xpTerminalArmed = 1;
+    if (!setjmp(xpTerminal)) {
+        stop(0xffffffffUL);
+        CHECK(0 && "KeBugCheck must enter the terminal native path");
+    }
+    xpTerminalArmed = 0;
+    CHECK(xpStopCode == 0xffffffffUL);
+    CHECK((xpStopParameters[0] | xpStopParameters[1] |
+           xpStopParameters[2] | xpStopParameters[3]) == 0);
+}
+
 static void everyName(void)
 {
     ULONG i;
@@ -519,11 +589,33 @@ static void everyName(void)
     for (i = 0; i < WkW120Count; ++i)
         CHECK(W120Target[i] != NULL);
     /* The level name is exported, and every approximation the table marks
-     * is one of wkw120opt.c's (record 0042, sections 4.2 and 4.3). */
+     * selects a portable approximation (records 0042 and 0063). */
     CHECK(form("IoIsWdmVersionAvailable") != NULL);
+    xpCrash();
+    {
+        typedef BOOLEAN (NTAPI *VALIDATE)(ULONG, PVOID);
+        VALIDATE validate = (VALIDATE)form("SeValidSecurityDescriptor");
+        ULONG descriptor[8] = {0x80040001, 20, 0, 0, 0, 0x101, 0x05000000, 18};
+        CHECK(validate && validate(sizeof(descriptor), descriptor));
+        CHECK(validate && !validate(sizeof(descriptor) - 1, descriptor));
+    }
     for (i = 0; i < WkW120Count; ++i)
         if (WkW120Table[i].Approx & 1)
             CHECK(W120Target[i] == approxForm(WkW120Table[i].Name));
+    {
+        typedef NTSTATUS (NTAPI *OPEN)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, ULONG, ULONG);
+        OPEN open = (OPEN)form("ZwOpenFile");
+        OBJECT_ATTRIBUTES attributes = {0};
+        HANDLE handle = NULL;
+        IO_STATUS_BLOCK iosb;
+        attributes.RootDirectory = (HANDLE)0x456;
+        CHECK(open && open(&handle, 0x123, &attributes, &iosb, 1, 0x20) == STATUS_OBJECT_NAME_NOT_FOUND);
+        CHECK(!handle && iosb.Status == STATUS_OBJECT_NAME_NOT_FOUND && iosb.Information == 0);
+        xpFilePresent = 1;
+        CHECK(open && open(&handle, 0x123, &attributes, &iosb, 1, 0x20) == STATUS_SUCCESS);
+        CHECK(handle == (HANDLE)0x789 && iosb.Status == STATUS_SUCCESS && iosb.Information == 1);
+        xpFilePresent = 0;
+    }
     /* On 2000 too, the stub's lookup given. */
     WkW120State = 0;
     WkW120SetSystemLookup((PVOID)fakeSystemLookup);
@@ -624,6 +716,26 @@ static void child(int (*run)(ULONG, int, int), ULONG options, int registerLevel,
 
 /* The 2000 path: the stub's lookup given, the option as given, the 2000
  * set complete or not. */
+static const WCHAR sIoVolume[] = {
+    'I','o','V','o','l','u','m','e','D','e','v','i','c','e','T','o','D','o','s','N','a','m','e',0
+};
+static const WCHAR sRtlVolume[] = {
+    'R','t','l','V','o','l','u','m','e','D','e','v','i','c','e','T','o','D','o','s','N','a','m','e',0
+};
+static int nativeVolume;
+static NTSTATUS NTAPI volumeFixture(PVOID device, PUNICODE_STRING name)
+{
+    if (!device) return STATUS_INVALID_PARAMETER;
+    name->Buffer = ExAllocatePoolWithTag(PagedPool, 3 * sizeof(WCHAR), 0);
+    if (!name->Buffer) return STATUS_INSUFFICIENT_RESOURCES;
+    name->Buffer[0] = 'C';
+    name->Buffer[1] = ':';
+    name->Buffer[2] = 0;
+    name->Length = 2 * sizeof(WCHAR);
+    name->MaximumLength = 3 * sizeof(WCHAR);
+    return STATUS_SUCCESS;
+}
+
 static int start2000(ULONG options, int complete, int setAfter)
 {
     UNICODE_STRING level, cm;
@@ -649,6 +761,23 @@ static int start2000(ULONG options, int complete, int setAfter)
         CHECK(lookup(&cm) == form("CmRegisterCallback") && form("CmRegisterCallback") == approxForm("CmRegisterCallback"));
     else
         CHECK(lookup(&cm) == NULL);
+    {
+        typedef NTSTATUS (NTAPI *VOLUME)(PVOID, PUNICODE_STRING);
+        UNICODE_STRING request, output = {0};
+        VOLUME volume;
+        RtlInitUnicodeString(&request, sIoVolume);
+        CHECK(lookup(&request) == NULL);
+        nativeVolume = 1;
+        volume = (VOLUME)lookup(&request);
+        CHECK(volume == volumeFixture);
+        if (volume) {
+            CHECK(volume(NULL, &output) == STATUS_INVALID_PARAMETER && output.Buffer == NULL);
+            CHECK(volume((PVOID)1, &output) == STATUS_SUCCESS);
+            CHECK(output.Length == 2 * sizeof(WCHAR) && output.Buffer && output.Buffer[1] == ':');
+            ExFreePool(output.Buffer);
+        }
+        nativeVolume = 0;
+    }
     return failures;
 }
 
@@ -1297,6 +1426,27 @@ static BOOLEAN NTAPI fakePsGetVersion(PULONG major, PULONG minor, PULONG build, 
 
 static const WCHAR versionName[] = { 'R','t','l','G','e','t','V','e','r','s','i','o','n',0 };
 
+static const WCHAR sPsGetCurrentProcess[] = { 'P','s','G','e','t','C','u','r','r','e','n','t','P','r','o','c','e','s','s',0 };
+static const WCHAR sIoGetCurrentProcess[] = { 'I','o','G','e','t','C','u','r','r','e','n','t','P','r','o','c','e','s','s',0 };
+static const WCHAR sPsGetCurrentThread[] = { 'P','s','G','e','t','C','u','r','r','e','n','t','T','h','r','e','a','d',0 };
+static const WCHAR sKeGetCurrentThread[] = { 'K','e','G','e','t','C','u','r','r','e','n','t','T','h','r','e','a','d',0 };
+static const WCHAR sRtlVerifyVersionInfo[] = { 'R','t','l','V','e','r','i','f','y','V','e','r','s','i','o','n','I','n','f','o',0 };
+static const WCHAR sPsGetCurrentProcessId[] = { 'P','s','G','e','t','C','u','r','r','e','n','t','P','r','o','c','e','s','s','I','d',0 };
+static const WCHAR sPsGetCurrentThreadId[] = { 'P','s','G','e','t','C','u','r','r','e','n','t','T','h','r','e','a','d','I','d',0 };
+static const WCHAR sPsGetVersion[] = { 'P','s','G','e','t','V','e','r','s','i','o','n',0 };
+
+static int aliasAvailable;
+static int processObjects[2], threadObject;
+static void *attachedProcess;
+static PVOID NTAPI currentProcessFixture(VOID) { return attachedProcess; }
+static PVOID NTAPI currentThreadFixture(VOID) { return &threadObject; }
+static PVOID NTAPI creatorIdFixture(VOID) { return (PVOID)81; }
+
+static int versionNameIs(PUNICODE_STRING name, const WCHAR *expected, size_t bytes)
+{
+    return name->Length == bytes - sizeof(WCHAR) && !memcmp(name->Buffer, expected, name->Length);
+}
+
 static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
 {
     static const WCHAR psName[] = { 'P','s','G','e','t','V','e','r','s','i','o','n' };
@@ -1306,6 +1456,14 @@ static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
     };
     ULONG i;
     ++systemLookups;
+    if (versionNameIs(name, sRtlVolume, sizeof(sRtlVolume)))
+        return nativeVolume ? (PVOID)volumeFixture : NULL;
+    if (versionNameIs(name, sIoGetCurrentProcess, sizeof(sIoGetCurrentProcess)))
+        return aliasAvailable ? (PVOID)currentProcessFixture : NULL;
+    if (versionNameIs(name, sKeGetCurrentThread, sizeof(sKeGetCurrentThread)))
+        return aliasAvailable ? (PVOID)currentThreadFixture : NULL;
+    if (versionNameIs(name, sPsGetCurrentProcessId, sizeof(sPsGetCurrentProcessId)))
+        return (PVOID)creatorIdFixture;
     if (name->Length == sizeof(psName) && !memcmp(name->Buffer, psName, sizeof(psName)))
         return noPsVersion ? NULL : (PVOID)fakePsGetVersion;
     if (name->Length == sizeof(versionName) - sizeof(WCHAR) &&
@@ -1338,21 +1496,72 @@ static PVOID NTAPI fakeSystemLookup(PUNICODE_STRING name)
     return NULL;
 }
 
+static void identity2000(PVOID (NTAPI *lookup)(PUNICODE_STRING))
+{
+    typedef PVOID (NTAPI *IDENTITY)(VOID);
+    UNICODE_STRING name;
+    IDENTITY process, thread, creator;
+    RtlInitUnicodeString(&name, sPsGetCurrentProcess);
+    attachedProcess = &processObjects[0];
+    CHECK(lookup(&name) == NULL);
+    CHECK(attachedProcess == &processObjects[0]);
+    aliasAvailable = 1;
+    process = (IDENTITY)lookup(&name);
+    CHECK(process == currentProcessFixture);
+    RtlInitUnicodeString(&name, sPsGetCurrentThread);
+    thread = (IDENTITY)lookup(&name);
+    CHECK(thread == currentThreadFixture);
+    RtlInitUnicodeString(&name, sPsGetCurrentProcessId);
+    creator = (IDENTITY)lookup(&name);
+    CHECK(creator == creatorIdFixture);
+    if (process && thread && creator) {
+        CHECK(process() == &processObjects[0] && thread() == &threadObject && creator() == (PVOID)81);
+        attachedProcess = &processObjects[1];
+        CHECK(process() == &processObjects[1] && thread() == &threadObject && creator() == (PVOID)81);
+        attachedProcess = &processObjects[0];
+        CHECK(process() == &processObjects[0] && creator() == (PVOID)81);
+    }
+    aliasAvailable = 0;
+}
+
+static void heldIdentity98(PVOID (NTAPI *lookup)(PUNICODE_STRING))
+{
+    UNICODE_STRING name;
+    BOOLEAN (NTAPI *advanced)(VOID) = (BOOLEAN (NTAPI *)(VOID))form("MmIsThisAnNtAsSystem");
+    WK_XP_CONDITIONS (NTAPI *mask)(WK_XP_CONDITIONS, ULONG, UCHAR) =
+        (WK_XP_CONDITIONS (NTAPI *)(WK_XP_CONDITIONS, ULONG, UCHAR))form("VerSetConditionMask");
+    int lookups = systemLookups;
+    const WCHAR *held[] = { sPsGetCurrentProcessId, sPsGetCurrentThreadId, sPsGetVersion,
+                           sRtlVerifyVersionInfo };
+    unsigned int i;
+    CHECK(advanced != NULL && !advanced() && !advanced());
+    CHECK(mask != NULL && mask(27, 0x80, 1) == 0x20001b && mask(27, 0, 1) == 27);
+    for (i = 0; i < sizeof(held) / sizeof(held[0]); ++i) {
+        RtlInitUnicodeString(&name, held[i]);
+        CHECK(lookup(&name) == NULL);
+        CHECK(systemLookups == lookups);
+    }
+}
+
 static void version2000(void)
 {
     typedef PVOID (NTAPI *LOOKUP)(PUNICODE_STRING);
     LOOKUP lookup = (LOOKUP)form("MmGetSystemRoutineAddress");
     NTSTATUS (NTAPI *version)(WK_XP_VERSION *);
+    NTSTATUS (NTAPI *verify)(const WK_XP_VERSION_EX *, ULONG, WK_XP_CONDITIONS);
     WK_XP_VERSION_EX result;
-    UNICODE_STRING name;
+    UNICODE_STRING name, verifyName;
     WK_TEST_SHARED_DATA savedSharedData = WkTestSharedUserData;
     RtlInitUnicodeString(&name, versionName);
+    RtlInitUnicodeString(&verifyName, sRtlVerifyVersionInfo);
 
     WkW120State = 0;
     WkW120SetSystemLookup((PVOID)fakeSystemLookup);
     WkW120SetOptions(0);
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(lookup(&name) == NULL);
+    CHECK(lookup(&verifyName) == NULL);
+    identity2000(lookup);
     nativeVersion = 1;
     CHECK(lookup(&name) == (PVOID)0x8C00);
     nativeVersion = 0;
@@ -1362,11 +1571,25 @@ static void version2000(void)
     noPsVersion = 1;
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     CHECK(lookup(&name) == NULL);
+    CHECK(lookup(&verifyName) == NULL);
     noPsVersion = 0;
     WkW120State = 0;
     CHECK(WkW120Initialize() == STATUS_SUCCESS);
     version = (NTSTATUS (NTAPI *)(WK_XP_VERSION *))lookup(&name);
     CHECK(version != NULL);
+    verify = (NTSTATUS (NTAPI *)(const WK_XP_VERSION_EX *, ULONG, WK_XP_CONDITIONS))lookup(&verifyName);
+    CHECK(verify != NULL);
+    if (verify) {
+        memset(&result, 0, sizeof(result));
+        result.Basic.Size = sizeof(result);
+        result.Basic.Build = 2195;
+        CHECK(verify(&result, 4, 1U << 6) == STATUS_SUCCESS);
+        versionBuild = 2196;
+        CHECK(verify(&result, 4, 1U << 6) == (NTSTATUS)0xc0000059U);
+        CHECK(verify(&result, 32, 1U << 15) == STATUS_NOT_SUPPORTED);
+        CHECK(result.Basic.Build == 2195);
+        versionBuild = 2195;
+    }
     if (version) {
         result.Basic.Size = sizeof(result.Basic);
         versionCsdLength = 6;
@@ -1395,6 +1618,14 @@ static void version2000(void)
     WkW120State = 0;
     WkW120SetOptions(0);
     WkW120SetSystemLookup(NULL);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    heldIdentity98(lookup);
+    WkW120State = 0;
+    WkW120SetOptions(1);
+    CHECK(WkW120Initialize() == STATUS_SUCCESS);
+    heldIdentity98(lookup);
+    WkW120State = 0;
+    WkW120SetOptions(0);
 }
 
 /* The 2000 path: the system's names first, then the supplement's 2000
@@ -2086,12 +2317,42 @@ static void dispatcherStep6(void)
     watchSpinLock = 0;
 }
 
+static void registryStep9(void)
+{
+    typedef NTSTATUS (NTAPI *REGISTRY_KEY)(ULONG, PCWSTR);
+    REGISTRY_KEY check = (REGISTRY_KEY)form("RtlCheckRegistryKey");
+    REGISTRY_KEY create = (REGISTRY_KEY)form("RtlCreateRegistryKey");
+    int closes = closedCount;
+
+    CHECK(check && create);
+    if (!check || !create) return;
+    watchRegistry = 1;
+    irql = PASSIVE_LEVEL;
+    CHECK(check(RTL_REGISTRY_ABSOLUTE, registryPath) == STATUS_OBJECT_NAME_NOT_FOUND);
+    CHECK(!registryExists && registryOpens == 1 && closedCount == closes);
+    CHECK(create(RTL_REGISTRY_ABSOLUTE, registryPath) == STATUS_SUCCESS);
+    CHECK(registryExists && registryCreates == 1 && closedCount == closes + 1 &&
+          lastClosedHandle == (HANDLE)0x99);
+    CHECK(check(RTL_REGISTRY_ABSOLUTE, registryPath) == STATUS_SUCCESS);
+    CHECK(registryOpens == 2 && closedCount == closes + 2 && lastClosedHandle == (HANDLE)0x88);
+    CHECK(check(RTL_REGISTRY_HANDLE, (PCWSTR)0x44) == STATUS_NOT_SUPPORTED);
+    CHECK(create(RTL_REGISTRY_CONTROL, registryPath) == STATUS_NOT_SUPPORTED);
+    CHECK(create(RTL_REGISTRY_ABSOLUTE, u"\\Registry\\User\\Default") == STATUS_NOT_SUPPORTED);
+    irql = DISPATCH_LEVEL;
+    CHECK(check(RTL_REGISTRY_ABSOLUTE, registryPath) == STATUS_INVALID_DEVICE_STATE);
+    CHECK(create(RTL_REGISTRY_ABSOLUTE, registryPath) == STATUS_INVALID_DEVICE_STATE);
+    CHECK(registryOpens == 2 && registryCreates == 1 && closedCount == closes + 2);
+    irql = PASSIVE_LEVEL;
+    watchRegistry = 0;
+}
+
 int main(void)
 {
     alarm(60);
     everyName();
     halSetBusData();
     dispatcherStep6();
+    registryStep9();
     noImplementation();
     slist();
     workItem();

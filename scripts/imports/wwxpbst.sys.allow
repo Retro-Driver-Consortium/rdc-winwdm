@@ -1,0 +1,4 @@
+# WWXPBST.SYS, XP step 9 probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!IoRegisterBootDriverReinitialization
+ntoskrnl.exe!IoRegisterDriverReinitialization

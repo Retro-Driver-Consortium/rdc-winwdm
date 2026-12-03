@@ -1,0 +1,4 @@
+# WWXPVFY.SYS, XP step 10 probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!IoRaiseInformationalHardError
+ntoskrnl.exe!IoSetHardErrorOrVerifyDevice

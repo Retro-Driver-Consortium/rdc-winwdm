@@ -17,6 +17,7 @@ typedef struct {
 
 /* Ends with { 0, 0 }. The layout is the one of WK_EXPORT and WH_EXPORT. */
 extern const WK_RTL_EXPORT WkRtlExports[];
+void *WkRtlXpApproximateLookup(const char *name, int optedIn);
 
 /* Supplied by each backend. The block is one the backend's ExFreePool and
  * RtlFreeUnicodeString free; 0 when there is none. */

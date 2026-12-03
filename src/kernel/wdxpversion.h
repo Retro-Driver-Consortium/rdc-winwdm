@@ -42,4 +42,17 @@ typedef struct {
 
 int WkXpGetVersion(const WK_XP_VERSION_FACTS *facts, WK_XP_VERSION *version);
 
+/* XP DDK ntddk.h:4475-4500. Each condition occupies three bits.
+ * Keep the native C ABI in the backend adapters. */
+#if defined(_MSC_VER)
+typedef unsigned __int64 WK_XP_CONDITIONS;
+#else
+typedef unsigned long long WK_XP_CONDITIONS;
+#endif
+
+WK_XP_CONDITIONS WkXpSetCondition(WK_XP_CONDITIONS mask, unsigned int type,
+                                 unsigned char condition);
+int WkXpVerifyBasicVersion(const WK_XP_VERSION *current, const WK_XP_VERSION_EX *wanted,
+                           unsigned int types, WK_XP_CONDITIONS mask);
+
 #endif

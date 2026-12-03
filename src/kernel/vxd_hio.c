@@ -844,9 +844,43 @@ static PVOID NTAPI ioGetDriverObjectExtension(PDRIVER_OBJECT driver, PVOID ident
     return NULL;
 }
 
-static VOID NTAPI ioRegisterDriverReinitialization(PDRIVER_OBJECT driver, PVOID routine, PVOID context)
+#define xpReinitLock WkPlatDisable
+#define xpReinitUnlock WkPlatRestore
+#define xpReinitAlloc WkPoolAllocate
+#define xpReinitFree WkPoolFree
+#define xpReinitIrql() WkIrql
+#include "wdxpreinit.h"
+
+NTSTATUS WkXpRunDriverEntry(WK_XP_DRIVER_ENTRY entry, PDRIVER_OBJECT driver, PUNICODE_STRING path)
 {
-    (void)driver; (void)routine; (void)context;
+    return xpRunEntry(entry, driver, path);
+}
+
+#ifdef WK_KIT_LOAD
+NTSTATUS WkXpRunTestEntry(WK_XP_DRIVER_ENTRY entry, PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    return xpRunTestEntry(entry, driver, path);
+}
+#endif
+
+VOID WkXpDropReinit(PDRIVER_OBJECT driver)
+{
+    xpDropReinit(driver);
+}
+
+VOID WkXpFlushReinit(VOID)
+{
+    xpFlushReinit();
+}
+
+VOID WkXpFlushReinitFor(PDRIVER_OBJECT const *drivers, unsigned driverCount)
+{
+    xpFlushReinitFor(drivers, driverCount);
+}
+
+static VOID NTAPI ioRegisterDriverReinitialization(PDRIVER_OBJECT driver, WK_XP_REINITIALIZE routine, PVOID context)
+{
+    xpQueueReinit(driver, routine, context);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1069,6 +1103,8 @@ static VOID NTAPI ioInvalidateDeviceRelations(PDEVICE_OBJECT pdo, DEVICE_RELATIO
     WkPnpInvalidateRelations(pdo, type);
 }
 
+/* Record 0063 retains this binding for existing callers while no referral
+ * path spans hosted I/O and the native file systems. */
 static VOID NTAPI ioSetHardErrorOrVerifyDevice(PIRP irp, PDEVICE_OBJECT device) { (void)irp; (void)device; }
 static PVOID NTAPI ioGetCurrentProcess(VOID) { return currentProcess; }
 

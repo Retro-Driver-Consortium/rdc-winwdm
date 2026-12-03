@@ -18,6 +18,7 @@
  * still missing. A module an image imports that the backend does not answer
  * itself is a library, loaded from WINWDM's own folder (design record 0020,
  * vxd_modlib.h). */
+#include "wdxpversion.h"
 #include <ntddk.h>
 #include "wkpe.h"
 #include "protocol.h"
@@ -27,6 +28,7 @@
 #include "wdmsvc.h"
 #include "wdmext.h"
 #include "wdmsd.h"
+#include "wdxpdata.h"
 #include "vxd_seh.h"
 #include "wdmmodhook.h"
 #include "vxd_libinit.h"
@@ -242,6 +244,13 @@ static const WK_MODULE_HOOK loaderModules[] = {
     { NULL, NULL }
 };
 
+static BOOLEAN NTAPI vmmIsNtAsSystem(VOID) { return FALSE; }
+
+static WK_XP_CONDITIONS NTAPI vmmSetConditionMask(WK_XP_CONDITIONS mask, ULONG type, UCHAR condition)
+{
+    return WkXpSetCondition(mask, type, condition);
+}
+
 PVOID WkLoaderLookup(const char *module, const char *name)
 {
     const EXPORT *e;
@@ -249,11 +258,18 @@ PVOID WkLoaderLookup(const char *module, const char *name)
         const WK_MODULE_HOOK *hook = WK_MODULE_HOOKS(loaderModules) ? WkModuleHookFind(loaderModules, module, same) : NULL;
         return hook ? hook->Lookup(name) : NULL;
     }
+    if (WkXpDataSize(name, same))
+        return same(name, "KeNumberProcessors") ?
+            (PVOID)&WkVxdNumberProcessors : NULL;
     {
         ULONG vmmVersion = WkPlat31VmmVersion();
         BOOLEAN halModule = (BOOLEAN)same(module, "hal.dll");
         BOOLEAN optedIn = WkPlat31WdmOptedIn();
         PVOID a;
+        if (vmmVersion == 0x0400 && !halModule) {
+            if (same(name, "MmIsThisAnNtAsSystem")) return (PVOID)vmmIsNtAsSystem;
+            if (same(name, "VerSetConditionMask")) return (PVOID)vmmSetConditionMask;
+        }
         if (same(name, "ExfInterlockedCompareExchange64"))
             return vmmVersion == 0x0400 && !halModule ? WkVxdXpCompareExchange64() : NULL;
         a = WkVxdXpLockLookup(vmmVersion, halModule, name, same);
@@ -266,6 +282,17 @@ PVOID WkLoaderLookup(const char *module, const char *name)
         if (a) return a;
         a = WkLoaderLookupTables(stage2Exports, optedIn, name);
         if (a) return a;
+        if (vmmVersion == 0x0400 && !halModule) {
+            a = WkRtlXpApproximateLookup(name, optedIn);
+            if (a) return a;
+            if (optedIn) {
+                if (same(name, "ZwOpenFile")) return WkVxdXpOpenFile();
+                a = WkVxdXpRaiseLookup(name, same);
+                if (a) return a;
+                a = WkVxdXpDebugLookup(name, same);
+                if (a) return a;
+            }
+        }
     }
     for (e = kernelExports; e->Name; ++e) if (same(e->Name, name)) return e->Address;
     return NULL;
@@ -582,8 +609,20 @@ static NTSTATUS mapImage(const UCHAR *file, ULONG size, unsigned depth, PUCHAR *
                         slots[i] = (ULONG)(ULONG_PTR)address;
                         continue;
                     }
-                    address = library ? WkLibExport(library->Base, library->Size, (const char *)image + names[i] + 2,
-                        0, 0, &forwarded) : WkLoaderLookup(module, (const char *)image + names[i] + 2);
+                    {
+                        const char *name = (const char *)image + names[i] + 2;
+                        address = library ? WkLibExport(library->Base, library->Size, name,
+                            0, 0, &forwarded) : WkLoaderLookup(module, name);
+                        if (!address &&
+                            (same(module, "ntoskrnl.exe") || same(module, "hal.dll")) &&
+                            WkXpDataSize(name, same)) {
+                            ++*missing;
+                            note(context, module, name);
+                            WkReturnSystemPages(*pageHandle);
+                            *pageHandle = 0;
+                            return STATUS_PROCEDURE_NOT_FOUND;
+                        }
+                    }
                     if (!address) {
                         ++*missing;
                         note(context, module, (const char *)image + names[i] + 2);
@@ -691,7 +730,8 @@ int WK_CDECL WkVxdLoad(DIOC_PARAMS *p)
             driver->Object.DriverExtension = &driver->Extension;
             driver->Extension.DriverObject = &driver->Object;
             RtlInitUnicodeString(&path, L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\WinWdmLoad");
-            r->EntryStatus = ((ENTRY)(image + nt->OptionalHeader.AddressOfEntryPoint))(&driver->Object, &path);
+            r->EntryStatus = WkXpRunTestEntry((ENTRY)(image + nt->OptionalHeader.AddressOfEntryPoint),
+                &driver->Object, &path);
             debugText(NT_SUCCESS(r->EntryStatus) ? "WINWDM loader: DriverEntry succeeded\r\n" : "WINWDM loader: DriverEntry failed\r\n");
         }
     }
@@ -709,6 +749,7 @@ int WK_CDECL WkVxdLoad(DIOC_PARAMS *p)
             r->CloseStatus = request(d, IRP_MJ_CLOSE, 0, NULL, NULL);
         }
         if (driver->Object.DriverUnload) {
+            WkXpDropReinit(&driver->Object);
             driver->Object.DriverUnload(&driver->Object);
             WkResRelease(&driver->Object);
             r->Unloaded = 1;
@@ -716,6 +757,7 @@ int WK_CDECL WkVxdLoad(DIOC_PARAMS *p)
     }
     /* A driver that kept devices cannot have its image freed. */
     if (image && (!driver || !driver->Object.DeviceObject)) {
+        if (driver) WkXpDropReinit(&driver->Object);
         returnImage(handle);
         if (driver) {
             if (!r->Unloaded) WkResRelease(&driver->Object);

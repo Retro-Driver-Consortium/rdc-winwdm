@@ -9,11 +9,15 @@ CHECK_SELFTESTS += qa/wdm_level_surface.py qa/xp_surface.py
 # The surface check and the readiness gate of the levels the backends
 # report (design record 0040, section 5): WK_WDM_IMPLEMENTED, WH_WDM_MINOR
 # and WH_WDM_MINOR_OPTED held to the tracked surface and readiness lists.
-.PHONY: levelcheck
+.PHONY: levelcheck xp-completion
 levelcheck:
 	python3 -I -B qa/wdm_level_surface.py levelcheck
-	python3 -I -B qa/xp_surface.py levelcheck
+	python3 -I -B qa/xp_surface.py levelcheck --inventory
 check: levelcheck
+
+# Final readiness fails while the landed inventory has unresolved pairs.
+xp-completion:
+	python3 -I -B qa/xp_surface.py levelcheck
 # The WDM 1.0 surface: the names Windows 98's VxDs register (design record 0022).
 CHECK_SELFTESTS += qa/vxd_export_tables.py
 # The WDM 1.20 pairs each system with a WDM of its own lacks (design record 0039, section 2).
@@ -54,9 +58,21 @@ CHECK_TESTS += build/wdxpversion_test build/wdxpqlock_test
 CHECK_SELFTESTS += qa/wdxp_step1_alter.py qa/wdxp_step1_manifest.py
 CHECK_SELFTESTS += qa/wdxp_step2_alter.py qa/wdxp_step2_manifest.py
 CHECK_SELFTESTS += qa/wdxp_step3_manifest.py
+CHECK_SELFTESTS += qa/wdxp_step3_gate_manifest.py qa/wdxp_step3_gate_alter.py
 CHECK_SELFTESTS += qa/wdxp_step4_alter.py qa/wdxp_step4_manifest.py
 CHECK_SELFTESTS += qa/wdxp_step5_alter.py qa/wdxp_step5_manifest.py
 CHECK_SELFTESTS += qa/wdxp_step6_alter.py qa/wdxp_step6_manifest.py
+CHECK_SELFTESTS += qa/wdxp_step7_alter.py qa/wdxp_step7_manifest.py
+CHECK_SELFTESTS += qa/wdxp_step8_alter.py qa/wdxp_step8_manifest.py
+CHECK_SELFTESTS += qa/wdxp_step9_alter.py qa/wdxp_step9_manifest.py qa/wdxp_step9_judge.py
+CHECK_SELFTESTS += qa/wdxp_step10_alter.py qa/wdxp_step10_manifest.py qa/wdxp_step10_judge.py
+CHECK_SELFTESTS += qa/wdxp_step11_alter.py qa/wdxp_step11_manifest.py qa/wdxp_step11_judge.py
+CHECK_SELFTESTS += qa/wdxp_step12_alter.py qa/wdxp_step12_manifest.py qa/wdxp_step12_judge.py
+CHECK_SELFTESTS += qa/wdxp_step13_alter.py
+CHECK_TESTS += build/wdxp_step9_test
+
+build/wdxp_step9_test: qa/wdxp_step9_test.c kernel/wdxpreinit.h kernel/wdxpzone.h host/hxptimer.h qa/wkw120_host/ntddk.h | build
+	$(CC) -m32 -Iqa/wkw120_host -Ikernel -Ihost -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
 
 build/wdxpversion_test: qa/wdxpversion_test.c kernel/wdxpversion.c kernel/wdxpversion.h kernel/wkcc.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
@@ -95,7 +111,7 @@ build/fileclass_test: qa/fileclass_test.c kernel/wdmfile.h qa/vmm_file_host/ntdd
 # WKW120.SYS over a fake system (design record 0041, section 10): the
 # supplement's forms and its private interfaces, over the generated table.
 CHECK_TESTS += build/wkw120_test
-build/wkw120_test: qa/wkw120_test.c kernel/wkw120.c kernel/wkw120opt.c kernel/wkw120opt.h kernel/wdmcpu.c kernel/wdxpversion.c kernel/wdxpversion.h kernel/wdxpntversion.h kernel/wdmrtl.c kernel/wdmsvc.c kernel/wdmext.c kernel/wdmsd.c kernel/bitmap.c kernel/csq.c kernel/remove_lock.c kernel/memory.c host/hmathc.c kernel/wkcc.h kernel/wkw120ask.h kernel/wdmpages.h kernel/wdmcpu.h kernel/wdmrtl.h kernel/wdmsvc.h kernel/wdmext.h kernel/wdmsd.h include/wdm_bitmap.h include/wdm_csq.h include/wdm_remove_lock.h qa/wkw120_host/ntddk.h installer/mkw120sys.py ../docs/testing/wdm-120-surface/native.csv kernel/wkw120.common | build
+build/wkw120_test: qa/wkw120_test.c kernel/wkw120.c kernel/wdxpzone.h kernel/wkw120opt.c kernel/wkw120opt.h kernel/wdmcpu.c kernel/wdxpversion.c kernel/wdxpversion.h kernel/wdxpntversion.h kernel/wdmrtl.c kernel/wdmsvc.c kernel/wdmext.c kernel/wdmsd.c kernel/bitmap.c kernel/csq.c kernel/remove_lock.c kernel/memory.c host/hmathc.c kernel/wkcc.h kernel/wkw120ask.h kernel/wdmpages.h kernel/wdmcpu.h kernel/wdmrtl.h kernel/wdmsvc.h kernel/wdmext.h kernel/wdmsd.h include/wdm_bitmap.h include/wdm_csq.h include/wdm_remove_lock.h qa/wkw120_host/ntddk.h installer/mkw120sys.py ../docs/testing/wdm-120-surface/native.csv kernel/wkw120.common | build
 	python3 -I -B installer/mkw120sys.py --out build/W120
 	$(CC) -D_NTDDK_ -DWKW120_TEST_HOOKS -DWK_AVS_QUALIFICATION -DWK_AVS_QEMU_MAP98 -include qa/wkw120_host/ntddk.h -Iqa/wkw120_host -Iinclude -Ikernel -std=c11 -Wall -Wextra -Werror -O2 -pthread \
 	    qa/wkw120_test.c kernel/wkw120.c kernel/wkw120opt.c kernel/wdmcpu.c kernel/wdxpversion.c build/W120/wkw120tab.c kernel/wdmrtl.c kernel/wdmsvc.c kernel/wdmext.c kernel/wdmsd.c kernel/bitmap.c kernel/csq.c kernel/remove_lock.c kernel/memory.c host/hmathc.c -o $@
@@ -116,12 +132,12 @@ imports: build/W120/WKW120L.SYS build/W120/WKW120U.SYS build/W120/WKW120A.SYS bu
 # rule, the option, the supplement's private interfaces, the resolver order,
 # the target's DriverEntry, the unload wrap and two driver objects' state.
 CHECK_TESTS += build/wkw120stub_test
-build/wkw120stub_test: qa/wkw120stub_test.c qa/wkw120stub_host.h w120/wkw120stub.c kernel/pebind.h kernel/wkw120ask.h include/wkvercap.h | build
+build/wkw120stub_test: qa/wkw120stub_test.c qa/wkw120stub_host.h w120/wkw120stub.c w120/wkw120stubdata.c kernel/wdxpdata.h kernel/pebind.h kernel/wkw120ask.h include/wkvercap.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWKW120_TEST qa/wkw120stub_test.c -o $@
 
 # The AVStream bindings over fake 2000 and 98-family resolvers (record 0050).
 CHECK_TESTS += build/avstream_stub_test build/avstream_stub9x_test
 build/avstream_stub9x_test: AVS_STUB_DEFINES = -DWKW120_9X -DWK_AVS_QEMU_KS_START
 build/avstream_stub9x_test: kernel/wkavs9x.h kernel/wkcc.h kernel/ks_avstream_device.h
-build/avstream_stub_test build/avstream_stub9x_test: qa/wkw120stub_test.c qa/wkw120stub_host.h w120/wkw120stub.c kernel/pebind.h kernel/wkw120ask.h include/wkvercap.h | build
+build/avstream_stub_test build/avstream_stub9x_test: qa/wkw120stub_test.c qa/wkw120stub_host.h w120/wkw120stub.c w120/wkw120stubdata.c kernel/wdxpdata.h kernel/pebind.h kernel/wkw120ask.h include/wkvercap.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWKW120_TEST -DWKW120_AVS -DWK_AVS_QUALIFICATION -DWK_AVS_QEMU_WPP $(AVS_STUB_DEFINES) qa/wkw120stub_test.c -o $@

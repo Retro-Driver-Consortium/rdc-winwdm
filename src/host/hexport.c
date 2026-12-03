@@ -5,6 +5,10 @@
 #include "../kernel/wdmsd.h"
 #include "hmodules.h"
 #include "htree.h"
+#include "hxptimer.h"
+#include "../kernel/wdxpdata.h"
+
+PVOID WhXpRaiseLookup(const char *name);
 
 extern const WH_EXPORT WhKernelFallback[], WhKernelFallback2[], WhKernelFallback3[], WhKernelOverride[], WhHalFallback[];
 extern const WH_EXPORT WhKernelFallback4[], WhKernelFallback5[], WhNt31Override[], WhNt3Formats[];
@@ -14,6 +18,8 @@ extern const WH_EXPORT WhFsdOverride[], WhNt3IrpOverride[];
 PVOID WhApcRoutine(VOID);
 BOOLEAN WhRuntimeAvailable(VOID);
 PVOID WhXpVersionFallback(void);
+PVOID WhXpVerifyVersionFallback(void);
+PVOID WhXpConditionMask(void);
 PVOID WhXpCompareExchange64(VOID);
 PVOID WhXpDecrementLongFallback(VOID);
 
@@ -61,6 +67,11 @@ static PVOID real(const char *module, const char *name)
     return m ? WhModuleExport(m, name, 0, FALSE) : NULL;
 }
 
+static int sameImport(const char *a, const char *b)
+{
+    return !WhStrICmp(a, b);
+}
+
 static PVOID nt3IrpOverride(const char *name)
 {
     return WhNtVersion < 0x0400 ? lookup(WhNt3IrpOverride, name) : NULL;
@@ -70,6 +81,15 @@ PVOID WhResolveImport(const char *module, const char *name)
 {
     PVOID p;
     const WH_EXPORT *approximate = (const WH_EXPORT *)WhLevelApproximateTable(WhApproximate, WhApproximateExports);
+    unsigned bytes;
+    if (sameImport(module, "ntoskrnl.exe") || sameImport(module, "hal.dll")) {
+        bytes = WkXpDataSize(name, sameImport);
+        if (bytes) {
+            if (!sameImport(module, "ntoskrnl.exe")) return NULL;
+            p = WhSystemData(name, bytes);
+            return p ? p : lookup(WhXpDataFallback, name);
+        }
+    }
     if (!WhStrICmp(module, "ntoskrnl.exe")) {
         if (!WhStrICmp(name, "ExfInterlockedCompareExchange64"))
             return WhXpCompareExchange64();
@@ -94,15 +114,28 @@ PVOID WhResolveImport(const char *module, const char *name)
         if (WhNtVersion < 0x0500 && (p = lookup(WhPsCreateOverride, name))) return p;
         if ((p = lookup(halBusData, name))) return p;
         if (WhNtVersion < 0x0500 && (p = lookup(WhFsdOverride, name))) return p;
+        if (WhNtVersion == 0x0351) {
+            if (!WhStrICmp(name, "ZwCreateTimer") && WhSystemRoutine("ZwCreateTimer"))
+                return (PVOID)xpCreateTimer351;
+            if (!WhStrICmp(name, "ZwSetTimer") && WhSystemRoutine("ZwSetTimer"))
+                return (PVOID)xpSetTimer351;
+        }
         if ((p = real("ntoskrnl.exe", name))) return p;
         if ((p = real("hal.dll", name))) return p;      /* moved between modules across releases */
         if (!WhStrICmp(name, "Exfi386InterlockedDecrementLong") && WhNtVersion == 0x0310)
             return WhXpDecrementLongFallback();
+        if (!WhStrICmp(name, "PsGetCurrentProcess"))
+            return real("ntoskrnl.exe", "IoGetCurrentProcess");
+        if (!WhStrICmp(name, "VerSetConditionMask"))
+            return WhXpConditionMask();
+        if (!WhStrICmp(name, "RtlVerifyVersionInfo"))
+            return approximate ? WhXpVerifyVersionFallback() : NULL;
         if (!WhStrICmp(name, "RtlGetVersion"))
             return approximate ? WhXpVersionFallback() : NULL;
         if ((p = lookup(WhSecurityFallback, name)) &&
             WhSystemRoutine("ObOpenObjectByPointer") && WhSystemRoutine("ZwQuerySecurityObject")) return p;
         if ((p = lookup(WhFileFallback, name))) return p;
+        if (approximate && (p = WhXpRaiseLookup(name))) return p;
         if (approximate && (p = lookup(approximate, name))) return p;
         if ((p = lookup(WhKernelFallback, name))) return p;
         if ((p = lookup(WhKernelFallback2, name))) return p;

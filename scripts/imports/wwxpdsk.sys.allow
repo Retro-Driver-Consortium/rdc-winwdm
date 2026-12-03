@@ -1,0 +1,7 @@
+# WWXPDSK.SYS, XP step 11 probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!IoGetDeviceObjectPointer
+ntoskrnl.exe!IoReadPartitionTable
+ntoskrnl.exe!ObfDereferenceObject
+ntoskrnl.exe!RtlInitUnicodeString

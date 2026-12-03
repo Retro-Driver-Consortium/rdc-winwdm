@@ -11,5 +11,5 @@ ntoskrnl.exe,KePulseEvent,hosted-pending,hosted-pending,held,held,system,system,
 ntoskrnl.exe,KeQueryActiveProcessors,exact,exact,hosted-pending,hosted-pending,hosted-pending,hosted-pending,held,held,held,system,system,system,system
 ntoskrnl.exe,KeReadStateMutex,exact,exact,system,system,system,system,exact,exact,exact,system,system,system,system
 ntoskrnl.exe,KeSetBasePriorityThread,held,held,system,system,system,system,held,held,held,system,system,system,system
-ntoskrnl.exe,KeSetImportanceDpc,hosted-pending,hosted-pending,held,held,system,system,system,system,system,system,system,system,system
-ntoskrnl.exe,KeSetTargetProcessorDpc,opt-in-partial,opt-in-partial,held,held,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,KeSetImportanceDpc,hosted-pending,hosted-pending,legacy-partial,legacy-partial,system,system,system,system,system,system,system,system,system
+ntoskrnl.exe,KeSetTargetProcessorDpc,legacy-partial,legacy-partial,held,held,system,system,held,held,held,system,system,system,system

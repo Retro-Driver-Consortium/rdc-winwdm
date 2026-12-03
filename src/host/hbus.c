@@ -199,6 +199,7 @@ static void callUnload(void *context)
 {
     WH_UNLOAD_CONTEXT *c = context;
     WH_DRIVER *d = c->Driver;
+    WhXpDropReinit(d->Object);
     d->Object->DriverUnload(d->Object);
 }
 

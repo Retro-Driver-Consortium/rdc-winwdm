@@ -383,6 +383,14 @@ int main(void)
     WkSchedInitialize();
     WkSchedPass();
     baseline = blocksOut;
+    {
+        typedef PVOID (NTAPI *IDENTITY)(VOID);
+        IDENTITY process = (IDENTITY)find("PsGetCurrentProcess");
+        IDENTITY nativeSpelling = (IDENTITY)find("IoGetCurrentProcess");
+        PVOID borrowed = process();
+        CHECK(borrowed && process() == borrowed && nativeSpelling() == borrowed);
+        CHECK(blocksOut == baseline);
+    }
 
     lowerDriver = WkIoCreateDriver((PCWSTR)u"\\Driver\\Lower");
     filterDriver = WkIoCreateDriver((PCWSTR)u"\\Driver\\Filter");
@@ -841,6 +849,21 @@ int main(void)
     /* Relations go to the Plug and Play manager. */
     ((INVALIDATE)find("IoInvalidateDeviceRelations"))(a, BusRelations);
     CHECK(invalidations == 1 && invalidatedPdo == a);
+
+    /* The retained verify setter neither completes the IRP nor owns a
+     * reference. The final pool balance detects a retained device. */
+    {
+        typedef VOID (*SET_VERIFY)(PIRP, PDEVICE_OBJECT);
+        SET_VERIFY set = (SET_VERIFY)find("IoSetHardErrorOrVerifyDevice");
+        IRP packet = {0};
+        packet.IoStatus.Status = STATUS_UNSUCCESSFUL;
+        packet.IoStatus.Information = 17;
+        CHECK(set != NULL && findIn(WkIoExports, "IoGetDeviceToVerify") == NULL);
+        set(&packet, a);
+        set(&packet, a2);
+        set(&packet, NULL);
+        CHECK(packet.IoStatus.Status == STATUS_UNSUCCESSFUL && packet.IoStatus.Information == 17);
+    }
 
     /* Deletion with a reference outstanding. */
     CHECK(((DELETE_LINK)find("IoDeleteSymbolicLink"))(&linkName) == STATUS_SUCCESS);

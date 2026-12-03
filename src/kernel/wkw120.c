@@ -31,6 +31,7 @@
 #include "wdmrtl.h"
 #include "wdmsvc.h"
 #include "wdmext.h"
+#include "wdxpzone.h"
 #include "wdmsd.h"
 #include "wdmpages.h"
 #include "wdmcpu.h"
@@ -715,6 +716,23 @@ static NTSTATUS NTAPI W120_RtlGetVersion(WK_XP_VERSION *version)
     return WkXpNtGetVersion(WkW120PsGetVersion, version, product, SharedUserData->SuiteMask);
 }
 
+static BOOLEAN NTAPI W120_MmIsThisAnNtAsSystem(VOID) { return FALSE; }
+
+static WK_XP_CONDITIONS NTAPI W120_VerSetConditionMask(WK_XP_CONDITIONS mask, ULONG type, UCHAR condition)
+{
+    return WkXpSetCondition(mask, type, condition);
+}
+
+static NTSTATUS NTAPI W120_RtlVerifyVersionInfo(const WK_XP_VERSION_EX *wanted, ULONG types,
+                                               WK_XP_CONDITIONS mask)
+{
+    WK_XP_VERSION current;
+    NTSTATUS status;
+    current.Size = sizeof(current);
+    status = W120_RtlGetVersion(&current);
+    return NT_SUCCESS(status) ? WkXpVerifyBasicVersion(&current, wanted, types, mask) : status;
+}
+
 PVOID WkW120AvsSafeMapRoutine(VOID)
 {
     return WkW120AvsMapAddress;
@@ -938,6 +956,8 @@ static PVOID WkW120LookupOwn2000(PCUNICODE_STRING name)
         WK_XP_GET_VERSION version = W120_RtlGetVersion;
         return (PVOID)version;
     }
+    if (opted && WkW120PsGetVersion && WkW120NameIs(name, "RtlVerifyVersionInfo"))
+        return (PVOID)W120_RtlVerifyVersionInfo;
     for (i = 0; i < WkW120Count; ++i)
         if ((WkW120Table[i].In2000 || (opted && (WkW120Table[i].Approx & WK_W120_APPROX_2000))) &&
             WkW120NameIs(name, WkW120Table[i].Name))
@@ -1004,8 +1024,30 @@ static PVOID NTAPI W120_MmGetSystemRoutineAddress(PUNICODE_STRING name)
          * (wkw120ask.h). */
         found = WkW120MayAsk(name->Buffer, (name->Length & 1) ? 0 : name->Length / sizeof(WCHAR), 2) ?
             system(name) : NULL;
-        if (!found)
+        if (!found) {
+            static const WCHAR process[] = { 'I','o','G','e','t','C','u','r','r','e','n','t','P','r','o','c','e','s','s',0 };
+            static const WCHAR thread[] = { 'K','e','G','e','t','C','u','r','r','e','n','t','T','h','r','e','a','d',0 };
+            UNICODE_STRING alias;
+            /* The older spellings return the same borrowed native objects. */
+            if (WkW120NameIs(name, "PsGetCurrentProcess")) {
+                RtlInitUnicodeString(&alias, process);
+                return system(&alias);
+            }
+            if (WkW120NameIs(name, "PsGetCurrentThread")) {
+                RtlInitUnicodeString(&alias, thread);
+                return system(&alias);
+            }
+            if (WkW120NameIs(name, "IoVolumeDeviceToDosName")) {
+                static const WCHAR volume[] = {
+                    'R','t','l','V','o','l','u','m','e','D','e','v','i','c','e',
+                    'T','o','D','o','s','N','a','m','e',0
+                };
+                /* The two DDIs have the same status and caller-owned pool buffer. */
+                RtlInitUnicodeString(&alias, volume);
+                return system(&alias);
+            }
             found = WkW120LookupOwn2000(name);
+        }
         return found;
     }
 }
@@ -1586,13 +1628,34 @@ static LONG FASTCALL W120_InterlockedExchangeAdd(volatile LONG *value, LONG incr
     }
 }
 
+/* XP DDK ZwOpenFile is the FILE_OPEN form of ZwCreateFile. NTKERN
+ * owns the handles, object namespace, I/O status and allocation. */
+static NTSTATUS NTAPI W120_ZwOpenFile(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+    PIO_STATUS_BLOCK iosb, ULONG share, ULONG options)
+{
+    return ZwCreateFile(handle, access, attributes, iosb, NULL, 0, share, FILE_OPEN, options, NULL, 0);
+}
+
+/* The native terminal path owns crash dispatch and receives the four
+ * zero parameters implied by the XP DDK's one-argument entry. */
+static VOID NTAPI W120_KeBugCheck(ULONG code)
+{
+    KeBugCheckEx(code, 0, 0, 0, 0);
+}
+
 /* The forms of this file, by name, for the generated table's Form 1. */
 static const WK_RTL_EXPORT WkW120Forms[] = {
+    { "KeBugCheck", (PVOID)W120_KeBugCheck },
+    { "ZwOpenFile", (PVOID)W120_ZwOpenFile },
+    { "ExInitializeZone", (PVOID)wkExInitializeZone },
+    { "ExExtendZone", (PVOID)wkExExtendZone },
     { "ExFreePoolWithTag", (PVOID)W120_ExFreePoolWithTag },
     { "ExIsProcessorFeaturePresent", (PVOID)W120_ExIsProcessorFeaturePresent },
     { "ExVerifySuite", (PVOID)W120_ExVerifySuite },
     { "HalSetBusData", (PVOID)W120_HalSetBusData },
     { "ExfInterlockedCompareExchange64", (PVOID)W120_ExfInterlockedCompareExchange64 },
+    { "MmIsThisAnNtAsSystem", (PVOID)W120_MmIsThisAnNtAsSystem },
+    { "VerSetConditionMask", (PVOID)W120_VerSetConditionMask },
     { "Exfi386InterlockedDecrementLong", (PVOID)W120_Exfi386InterlockedDecrementLong },
     { "InterlockedExchangeAdd", (PVOID)W120_InterlockedExchangeAdd },
     { "KeAcquireSpinLock", (PVOID)W120_KeAcquireSpinLock },
@@ -1658,13 +1721,58 @@ static PVOID WkW120LookupForm(const char *name)
     return NULL;
 }
 
+/* NTKERN owns the key and its handle. This bridge covers absolute machine
+ * paths. A different root or borrowed handle must never reach ZwClose. */
+static NTSTATUS W120RegistryKey(ULONG relative, PCWSTR path, BOOLEAN create)
+{
+    static const char machine[] = "\\registry\\machine\\";
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES attributes;
+    HANDLE key;
+    ULONG chars;
+    NTSTATUS status;
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL) return STATUS_INVALID_DEVICE_STATE;
+    if (relative != RTL_REGISTRY_ABSOLUTE) return STATUS_NOT_SUPPORTED;
+    if (!path) return STATUS_INVALID_PARAMETER;
+    for (chars = 0; machine[chars]; ++chars) {
+        WCHAR c = path[chars];
+        if (c >= 'A' && c <= 'Z') c = (WCHAR)(c + ('a' - 'A'));
+        if (c != (WCHAR)machine[chars]) return STATUS_NOT_SUPPORTED;
+    }
+    if (!path[chars]) return STATUS_INVALID_PARAMETER;
+    while (chars < 0x7fff && path[chars]) ++chars;
+    if (chars == 0x7fff && path[chars]) return STATUS_NAME_TOO_LONG;
+    name.Buffer = (PWSTR)path;
+    name.Length = name.MaximumLength = (USHORT)(chars * sizeof(WCHAR));
+    InitializeObjectAttributes(&attributes, &name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (create)
+        status = ZwCreateKey(&key, KEY_WRITE, &attributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+    else
+        status = ZwOpenKey(&key, KEY_READ, &attributes);
+    if (!NT_SUCCESS(status)) return status;
+    ZwClose(key);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS NTAPI W120_RtlCheckRegistryKey(ULONG relative, PCWSTR path)
+{
+    return W120RegistryKey(relative, path, FALSE);
+}
+
+NTSTATUS NTAPI W120_RtlCreateRegistryKey(ULONG relative, PCWSTR path)
+{
+    return W120RegistryKey(relative, path, TRUE);
+}
+
 static PVOID WkW120LookupApprox(const char *name)
 {
     const WK_RTL_EXPORT *e;
     for (e = WkW120ApproxForms; e->Name; ++e)
         if (WkW120StrEq(e->Name, name))
             return e->Address;
-    return NULL;
+    if (WkW120StrEq(name, "RtlCheckRegistryKey")) return (PVOID)W120_RtlCheckRegistryKey;
+    if (WkW120StrEq(name, "RtlCreateRegistryKey")) return (PVOID)W120_RtlCreateRegistryKey;
+    return WkRtlXpApproximateLookup(name, TRUE);
 }
 
 /* A table entry's default form: a form of this file, a portable table's

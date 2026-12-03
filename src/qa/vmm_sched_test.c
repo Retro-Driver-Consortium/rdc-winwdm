@@ -580,9 +580,18 @@ static VOID zeroedMultiWaiter(PVOID ctx)
 }
 
 static int terminated;
+typedef PVOID (NTAPI *IDENTITY)(VOID);
+typedef HANDLE (NTAPI *IDENTIFIER)(VOID);
+static PVOID endingIdentity;
+
 static VOID ender(PVOID ctx)
 {
-    (void)ctx;
+    PCLIENT_ID client = ctx;
+    HANDLE id = CALL(IDENTIFIER, "PsGetCurrentThreadId")();
+    endingIdentity = CALL(IDENTITY, "PsGetCurrentThread")();
+    CHECK(endingIdentity == WkSchedSelf());
+    CHECK(id && id == client->UniqueThread && id != endingIdentity);
+    CHECK(CALL(IDENTIFIER, "PsGetCurrentProcessId")() == client->UniqueProcess);
     terminated = 1;
     CALL(TERMINATE, "PsTerminateSystemThread")(STATUS_SUCCESS);
     terminated = 2;                    /* never reached */
@@ -597,7 +606,8 @@ int main(void)
     KDPC d1, d2, d3, td;
     LARGE_INTEGER due;
     PVOID thread = NULL;
-    HANDLE h;
+    HANDLE h, outsideId;
+    CLIENT_ID client, nextClient;
     LONG prev;
 
     /* Each dispatch-stack allocation's failure leaves the scheduler down. */
@@ -614,7 +624,7 @@ int main(void)
      * requests a pass first. Unsupported targets preserve the old value. */
     {
         SET_DPC_TARGET target = (SET_DPC_TARGET)
-            WkVxdXpDpcLookup(0x0400, FALSE, TRUE, "KeSetTargetProcessorDpc", same);
+            WkVxdXpDpcLookup(0x0400, FALSE, FALSE, "KeSetTargetProcessorDpc", same);
         int before = passRequests;
         WvKeInitializeDpc(&d1, dpcRoutine, (PVOID)9);
         d1.Number = 7;
@@ -625,9 +635,10 @@ int main(void)
             target(&d1, 0);
             CHECK(d1.Number == 0);
         }
-        CHECK(!WkVxdXpDpcLookup(0x0400, FALSE, FALSE, "KeSetTargetProcessorDpc", same));
-        CHECK(!WkVxdXpDpcLookup(0x0400, TRUE, TRUE, "KeSetTargetProcessorDpc", same));
-        CHECK(!WkVxdXpDpcLookup(0x040a, FALSE, TRUE, "KeSetTargetProcessorDpc", same));
+        CHECK((SET_DPC_TARGET)WkVxdXpDpcLookup(0x0400, FALSE, TRUE,
+            "KeSetTargetProcessorDpc", same) == target);
+        CHECK(!WkVxdXpDpcLookup(0x0400, TRUE, FALSE, "KeSetTargetProcessorDpc", same));
+        CHECK(!WkVxdXpDpcLookup(0x040a, FALSE, FALSE, "KeSetTargetProcessorDpc", same));
         CALL(SET_DPC_IMPORTANCE, "KeSetImportanceDpc")(&d1, LowImportance);
         CHECK(WvKeInsertQueueDpc(&d1, NULL, NULL));
         CHECK(passRequests == before);
@@ -849,13 +860,27 @@ int main(void)
     CHECK(multiAll == STATUS_SUCCESS && b.Header.SignalState == 0 && a.Header.SignalState == 1);
 
     /* System threads: handle, termination, waiting on the thread object. */
-    CHECK(NT_SUCCESS(CALL(CREATE_THREAD, "PsCreateSystemThread")(&h, 0, NULL, NULL, NULL, ender, NULL)));
+    CHECK(CALL(IDENTITY, "PsGetCurrentThread")() == WkSchedSelf());
+    outsideId = CALL(IDENTIFIER, "PsGetCurrentThreadId")();
+    CHECK(outsideId && outsideId != WkSchedSelf());
+    CHECK(CALL(IDENTIFIER, "PsGetCurrentProcessId")() == (HANDLE)(ULONG_PTR)4);
+    CHECK(NT_SUCCESS(CALL(CREATE_THREAD, "PsCreateSystemThread")(&h, 0, NULL, NULL, &client, ender, &client)));
+    CHECK(client.UniqueThread != outsideId && client.UniqueProcess == (HANDLE)(ULONG_PTR)4);
     CHECK(WkHandleLookup(h, WK_HANDLE_OBJECT, (ULONG_PTR *)&thread));
     WkSchedPass();
     CHECK(terminated == 1);
+    CHECK(endingIdentity == thread && endingIdentity != WkSchedSelf());
     CHECK(WvKeWaitForSingleObject(thread, Executive, KernelMode, FALSE, NULL) == STATUS_SUCCESS);
     due.QuadPart = 0;
     CHECK(CALL(ZWAIT, "ZwWaitForSingleObject")(h, FALSE, &due) == STATUS_SUCCESS);
+    closeHandle(h);
+    CHECK(CALL(IDENTIFIER, "PsGetCurrentThreadId")() == outsideId);
+    CHECK(NT_SUCCESS(CALL(CREATE_THREAD, "PsCreateSystemThread")(&h, 0, NULL, NULL,
+                                                               &nextClient, ender, &nextClient)));
+    CHECK(nextClient.UniqueThread != client.UniqueThread && nextClient.UniqueThread != outsideId);
+    terminated = 0;
+    WkSchedPass();
+    CHECK(terminated == 1);
     closeHandle(h);
     CHECK(CALL(TERMINATE, "PsTerminateSystemThread")(0) == STATUS_INVALID_PARAMETER);
 
@@ -875,7 +900,8 @@ int main(void)
         CHECK(terminated == 0);
         CHECK(objectsOut == objects && contextsOut == contexts);
         terminated = 0;
-        CHECK(NT_SUCCESS(CALL(CREATE_THREAD, "PsCreateSystemThread")(&h, 0, NULL, NULL, NULL, ender, NULL)));
+        CHECK(NT_SUCCESS(CALL(CREATE_THREAD, "PsCreateSystemThread")(&h, 0, NULL, NULL,
+                                                                   &nextClient, ender, &nextClient)));
         WkSchedPass();
         CHECK(terminated == 1);
         closeHandle(h);

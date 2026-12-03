@@ -552,6 +552,39 @@ class Build:
         o['WWXPLOCK'] = [d('wwxplock', 'qa/wwxplock.c')]
         o['WWXPCX8'] = [d('wwxpcx8', 'qa/wwxpcx8.c')]
         o['WWXPDSP'] = [d('wwxpdsp', 'qa/wwxpdsp.c')]
+        o['WWXPID'] = [d('wwxpid', 'qa/wwxpid.c')]
+        o['WWXPCOND'] = [d('wwxpcond', 'qa/wwxpcond.c')]
+        o['WWXPZON'] = [d('wwxpzon', 'qa/wwxpzon.c')]
+        o['WWXPSYS'] = [d('wwxpsys', 'qa/wwxpsys.c')]
+        o['WWXPVDV'] = [d('wwxpvdv', 'qa/wwxpvdv.c')]
+        o['WWXPHRD'] = [d('wwxphrd', 'qa/wwxphrd.c')]
+        o['WWXPVFY'] = [d('wwxpvfy', 'qa/wwxpvfy.c')]
+        o['WWXPADR'] = [d('wwxpadr', 'qa/wwxpadr.c')]
+        o['WWXPCPU'] = [d('wwxpcpu', 'qa/wwxpcpu.c')]
+        o['WWXPFIL'] = [d('wwxpfil', 'qa/wwxpfil.c')]
+        o['WWXPSEH'] = [d('wwxpseh', 'qa/wwxpseh.c')]
+        o['WWXPDSK'] = [d('wwxpdsk', 'qa/wwxpdsk.c')]
+        o['WWXPDSX'] = [d('wwxpdsx', 'qa/wwxpdsk.c', '-DWK_XP_DISK_EXTENDED')]
+        o['WWXPDBG'] = [d('wwxpdbg', 'qa/wwxpdbg.c')]
+        o['WWXPVOL'] = [d('wwxpvol', 'qa/wwxpvol.c')]
+        o['WWXPBUG'] = [d('wwxpbug', 'qa/wwxpbug.c')]
+        o['WWXPRNG'] = [d('wwxprng', 'qa/wwxprng.c')]
+        o['WWXPRSN'] = [d('wwxprsn', 'qa/wwxprsn.c')]
+        o['WWXPSEC'] = [d('wwxpsec', 'qa/wwxpsec.c')]
+        o['WWXPREG'] = [d('wwxpreg', 'qa/wwxpreg.c')]
+        o['WWXPTMR'] = [d('wwxptmr', 'qa/wwxptmr.c')]
+        o['WWXPCAN'] = [d('wwxpcan', 'qa/wwxptmr.c', '-DWK_XP_TIMER_CANCEL')]
+        o['WWXPUUI'] = [d('wwxpuui', 'qa/wwxpuui.c')]
+        o['WWXPREN'] = [d('wwxpren', 'qa/wwxpren.c')]
+        o['WWXPBST'] = [d('wwxpbst', 'qa/wwxpbst.c')]
+        o['WWXPRTL'] = [d('wwxprtl', 'qa/wwxprtl.c')]
+        o['WWXPNLS'] = [d('wwxpnls', 'qa/wwxpnls.c')]
+        o['WWXPUP'] = [d('wwxpup', 'qa/wwxpup.c')]
+        o['WWXPDIV'] = [d('wwxpdiv', 'qa/wwxpdiv.c')]
+        o['WWXPDVF'] = [d('wwxpdvf', 'qa/wwxpdvf.c')]
+        o['WWXPVER'] = [d('wwxpver', 'qa/wwxpver.c')]
+        o['WWXPSKU'] = [d('wwxpsku', 'qa/wwxpsku.c')]
+        o['WWXPPID'] = [d('wwxppid', 'qa/wwxppid.c')]
         o['WWXPDPC'] = [d('wwxpdpc', 'qa/wwxpdpc.c')]
         o['WKLVLIB'] = [d('wklvlib', 'qa/level_drv.c', '-DWK_LEVEL_LIB')]
         for x in ('A', 'B'):
@@ -613,6 +646,55 @@ class Build:
         ]
         wwxpcx8 = self.import_lib('wwxpcx8-nt', 'ntoskrnl.exe',
                                    ['ExfInterlockedCompareExchange64'])
+        wwxpid = self.import_lib('wwxpid-nt', 'ntoskrnl.exe',
+                                  ['PsGetCurrentProcess', 'PsGetCurrentThread',
+                                   'IoGetCurrentProcess', 'KeGetCurrentThread'])
+        wwxpcond = self.import_lib('wwxpcond-nt', 'ntoskrnl.exe', ['VerSetConditionMask'])
+        wwxprsn = self.import_lib('wwxprsn-nt', 'ntoskrnl.exe',
+                                   ['KeDeregisterBugCheckReasonCallback', 'KeRegisterBugCheckReasonCallback'])
+        wwxpfil = self.import_lib('wwxpfil-nt', 'ntoskrnl.exe', ['ZwOpenFile'])
+        wwxpseh = self.import_lib('wwxpseh-nt', 'ntoskrnl.exe',
+                                  ['ExRaiseAccessViolation', 'ExRaiseDatatypeMisalignment'])
+        wwxpdsk = self.import_lib('wwxpdsk-nt', 'ntoskrnl.exe', ['IoReadPartitionTable'])
+        wwxpdsx = self.import_lib('wwxpdsx-nt', 'ntoskrnl.exe', ['IoReadPartitionTableEx'])
+        wwxpdbg = self.import_lib('wwxpdbg-nt', 'ntoskrnl.exe', ['DbgPrintEx', 'vDbgPrintEx'])
+        wwxpvol = self.import_lib('wwxpvol-nt', 'ntoskrnl.exe',
+                                  ['IoVolumeDeviceToDosName', 'RtlVolumeDeviceToDosName'])
+        wwxpsec = self.import_lib('wwxpsec-nt', 'ntoskrnl.exe', ['SeValidSecurityDescriptor'])
+        wwxpcpu = self.import_lib('wwxpcpu-nt', 'ntoskrnl.exe', ['KeNumberProcessors DATA'])
+        wwxpadr = self.import_lib('wwxpadr-nt', 'ntoskrnl.exe', ['MmHighestUserAddress DATA', 'MmUserProbeAddress DATA'])
+        wwxpvfy = self.import_lib('wwxpvfy-nt', 'ntoskrnl.exe', ['IoRaiseInformationalHardError', 'IoSetHardErrorOrVerifyDevice'])
+        wwxphrd = self.import_lib('wwxphrd-nt', 'ntoskrnl.exe', ['IoRaiseInformationalHardError', 'IoSetThreadHardErrorMode'])
+        wwxpvdv = self.import_lib('wwxpvdv-nt', 'ntoskrnl.exe',
+                                  ['IoGetDeviceToVerify', 'IoSetDeviceToVerify',
+                                   'IoSetHardErrorOrVerifyDevice', 'KeGetCurrentThread'])
+        wwxpsys = self.import_lib('wwxpsys-nt', 'ntoskrnl.exe',
+                                  ['HalDispatchTable DATA', 'KdDebuggerEnabled DATA', 'MmSystemRangeStart DATA', 'NlsMbOemCodePageTag DATA'])
+        wwxpzon = self.import_lib('wwxpzon-nt', 'ntoskrnl.exe', ['ExInitializeZone',
+                                    'ExExtendZone'])
+        wwxpreg = self.import_lib('wwxpreg-nt', 'ntoskrnl.exe', ['RtlCheckRegistryKey',
+                                    'RtlCreateRegistryKey'])
+        wwxptmr = self.import_lib('wwxptmr-nt', 'ntoskrnl.exe', ['ZwCreateTimer',
+                                    'ZwSetTimer'])
+        wwxpcan = self.import_lib('wwxpcan-nt', 'ntoskrnl.exe', ['ZwCreateTimer',
+                                    'ZwSetTimer',
+                                    'ZwCancelTimer', 'ZwWaitForSingleObject'])
+        wwxpuui = self.import_lib('wwxpuui-nt', 'ntoskrnl.exe', ['ExUuidCreate'])
+        wwxpren = self.import_lib('wwxpren-nt', 'ntoskrnl.exe', ['IoRegisterDriverReinitialization'])
+        wwxpbst = self.import_lib('wwxpbst-nt', 'ntoskrnl.exe', ['IoRegisterBootDriverReinitialization',
+                                    'IoRegisterDriverReinitialization'])
+        wwxprtl = self.import_lib('wwxprtl-nt', 'ntoskrnl.exe',
+                                  ['RtlCharToInteger', 'RtlCopyString',
+                                   'RtlFindNextForwardRunClear', 'RtlLargeIntegerNegate'])
+        wwxpnls = self.import_lib('wwxpnls-nt', 'ntoskrnl.exe',
+                                  ['RtlCompareString', 'RtlEqualString', 'RtlPrefixUnicodeString',
+                                   'RtlUpcaseUnicodeChar', 'RtlUpcaseUnicodeString',
+                                   'RtlUpperChar', 'RtlUpperString'])
+        wwxpdiv = self.import_lib('wwxpdiv-nt', 'ntoskrnl.exe', ['RtlLargeIntegerDivide'])
+        wwxpver = self.import_lib('wwxpver-nt', 'ntoskrnl.exe', ['RtlVerifyVersionInfo'])
+        wwxpsku = self.import_lib('wwxpsku-nt', 'ntoskrnl.exe', ['MmIsThisAnNtAsSystem'])
+        wwxppid = self.import_lib('wwxppid-nt', 'ntoskrnl.exe',
+                                  ['PsGetCurrentProcessId', 'PsGetCurrentThreadId'])
         wwxpdsp = self.import_lib('wwxpdsp-hal', 'hal.dll',
                                   ['KeAcquireSpinLock@8', 'KeReleaseSpinLock@8'], undecorate=True)
         wklibt = self.import_lib('wklibt', 'WKLIBT.SYS', ['WkltValue', 'WkltPoke'])
@@ -653,6 +735,39 @@ class Build:
             ('WWXPSECT', [], lib('ntoskrnl.lib')),
             ('WWXPLOCK', wwxplock, lib('ntoskrnl.lib', 'hal.lib')),
             ('WWXPCX8', [wwxpcx8], lib('ntoskrnl.lib')),
+            ('WWXPID', [wwxpid], lib('ntoskrnl.lib')),
+            ('WWXPCOND', [wwxpcond], lib('ntoskrnl.lib')),
+            ('WWXPZON', [wwxpzon], lib('ntoskrnl.lib')),
+            ('WWXPSYS', [wwxpsys], lib('ntoskrnl.lib')),
+            ('WWXPVDV', [wwxpvdv], lib('ntoskrnl.lib')),
+            ('WWXPHRD', [wwxphrd], lib('ntoskrnl.lib')),
+            ('WWXPVFY', [wwxpvfy], lib('ntoskrnl.lib')),
+            ('WWXPADR', [wwxpadr], lib('ntoskrnl.lib')),
+            ('WWXPCPU', [wwxpcpu], lib('ntoskrnl.lib')),
+            ('WWXPFIL', [wwxpfil], lib('ntoskrnl.lib')),
+            ('WWXPSEH', [wwxpseh], lib('ntoskrnl.lib')),
+            ('WWXPDSK', [wwxpdsk], lib('ntoskrnl.lib')),
+            ('WWXPDSX', [wwxpdsx], lib('ntoskrnl.lib')),
+            ('WWXPDBG', [wwxpdbg], lib('ntoskrnl.lib')),
+            ('WWXPVOL', [wwxpvol], lib('ntoskrnl.lib')),
+            ('WWXPBUG', [], lib('ntoskrnl.lib')),
+            ('WWXPRNG', [], lib('ntoskrnl.lib')),
+            ('WWXPRSN', [wwxprsn], lib('ntoskrnl.lib')),
+            ('WWXPSEC', [wwxpsec], lib('ntoskrnl.lib')),
+            ('WWXPREG', [wwxpreg], lib('ntoskrnl.lib')),
+            ('WWXPTMR', [wwxptmr], lib('ntoskrnl.lib')),
+            ('WWXPCAN', [wwxpcan], lib('ntoskrnl.lib')),
+            ('WWXPUUI', [wwxpuui], lib('ntoskrnl.lib')),
+            ('WWXPREN', [wwxpren], lib('ntoskrnl.lib')),
+            ('WWXPBST', [wwxpbst], lib('ntoskrnl.lib')),
+            ('WWXPRTL', [wwxprtl], lib('ntoskrnl.lib')),
+            ('WWXPNLS', [wwxpnls], lib('ntoskrnl.lib')),
+            ('WWXPUP', [wwxpnls], lib('ntoskrnl.lib')),
+            ('WWXPDIV', [wwxpdiv], lib('ntoskrnl.lib')),
+            ('WWXPDVF', [wwxpdiv], lib('ntoskrnl.lib')),
+            ('WWXPVER', [wwxpver], lib('ntoskrnl.lib')),
+            ('WWXPSKU', [wwxpsku], lib('ntoskrnl.lib')),
+            ('WWXPPID', [wwxppid], lib('ntoskrnl.lib')),
             ('WWXPDSP', [wwxpdsp], lib('ntoskrnl.lib', 'hal.lib')),
             ('WWXPDPC', [], lib('ntoskrnl.lib', 'hal.lib')),
             ('WKLVLA', [wklvlib], lib('ntoskrnl.lib', 'usbd.lib')),
@@ -1124,6 +1239,7 @@ class Build:
             '__imp__RtlQueryRegistryValues@20',
             '__imp__ZwClose@4',
             '__imp__ZwCreateFile@44',
+            '__imp__ZwCreateKey@28',
             '__imp__ZwOpenKey@12',
             '__imp__ZwQueryValueKey@24',
             '__imp__ZwSetValueKey@24',
@@ -1161,6 +1277,12 @@ class Build:
         ks_table = os.path.join(self.obj, 'W120', 'wkw120stubks.c')
         mkavstream.write_table(ks_table, ks_names)
         ks_lib = self.import_lib('W120/wkw120-ks', 'ks.sys', ks_names)
+        native_data = self.import_lib('W120/wkw120-data', 'ntoskrnl.exe', [
+            'HalDispatchTable DATA', 'KdDebuggerEnabled DATA', 'KeNumberProcessors DATA',
+            'MmHighestUserAddress DATA', 'MmSystemRangeStart DATA', 'MmUserProbeAddress DATA',
+            'NlsMbOemCodePageTag DATA',
+        ])
+        data_obj = self.cc('W120/wkw120stubdata', 'w120/wkw120stubdata.c', self.ddk())
         for suffix, flags in (('l', []), ('u', ['-DWKW120_USBD']),
                               ('a', ['-DWKW120_USBD', '-DWKW120_AVS'] + self.avstream_flags)):
             objs = [self.cc('W120/wkw120stub' + suffix, 'w120/wkw120stub.c', self.ddk(flags)),
@@ -1175,7 +1297,7 @@ class Build:
                 objs.append(self.cc('W120/wkw120stubks', ks_table, self.ddk(['-Ikernel'])))
                 libs.append(ks_lib)
             self.check_compiled()
-            self.link(os.path.join('W120', 'WKW120' + suffix.upper() + '.SYS'), objs + shared, libs)
+            self.link(os.path.join('W120', 'WKW120' + suffix.upper() + '.SYS'), objs + shared + [data_obj], [native_data] + libs)
 
         probe = self.cc('W120/wkw120stub9', 'w120/wkw120stub.c',
                         self.ddk(['-DWKW120_AVS', '-DWKW120_9X'] + self.avstream_flags))
@@ -1365,6 +1487,7 @@ class Build:
         res.append(self.cc('vxd_wdmcpu', 'kernel/wdmcpu.c', drv()))
         res.append(self.cc('vxd_xplock', 'kernel/vxd_xplock.c', vmm()))
         res.append(self.cc('vxd_wdxpqlock', 'kernel/wdxpqlock.c', vmm()))
+        res.append(self.cc('vxd_wdxpversion', 'kernel/wdxpversion.c', drv()))
         fs_plat = self.cc(os.path.join('fsdiag', 'vxd2_plat'), 'kernel/vxd_plat.c', vmm('-DWK_FS_COUNT'))
         # CONFIGMG call, context and shutdown timing for record 0038's guest readings.
         cmtrace = [self.cc(os.path.join('cmtrace', 'vxd2_' + part),
@@ -1372,7 +1495,8 @@ class Build:
                    for part in ('pnp', 'plat')]
         # WK_IOCTL_LOAD only in the test image kitload/WINWDM.386 (design
         # record 0029, section 8: test builds only; src/mk/v95.mk, kitload).
-        kit = [self.cc('kitload/vxd_loader', 'kernel/vxd_loader.c', vmm('-DWK_KIT_LOAD'))]
+        kit = [self.cc('kitload/' + obj, 'kernel/' + source + '.c', vmm('-DWK_KIT_LOAD'))
+               for obj, source in (('vxd_loader', 'vxd_loader'), ('vxd2_hio', 'vxd_hio'))]
         # Record 0053's capability is test-only until the guest ownership readings pass.
         kit.append(self.cc(os.path.join('kitload', 'vxd2_gate'), 'kernel/vxd_gate.c',
                            vmm('-DWK_KIT_LOAD', '-DWK_GATE_VIDEO_TEST')))
@@ -1417,6 +1541,7 @@ class Build:
         self.jwlink_vxd('fsdiag/WINWDM.386', fs, targets['600'])
         kl = self.vmm_lnk('vxd-msvc-kitload.lnk', [('vxd.obj', 'kitload/vxd.obj'),
                                                    ('vxd_loader.res.obj', 'kitload/vxd_loader.res.obj'),
+                                                   ('vxd2_hio.res.obj', 'kitload/vxd2_hio.res.obj'),
                                                    ('vxd2_gate.res.obj', 'kitload/vxd2_gate.res.obj')])
         self.jwlink_vxd('kitload/WINWDM.386', kl, targets['600'])
         self.kitload_check([image for tid, image in images])

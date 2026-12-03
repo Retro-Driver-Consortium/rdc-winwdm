@@ -546,6 +546,58 @@ static void testXpHalRegistration(void)
     }
 }
 
+static void testXpRtlRegistration(void)
+{
+    static const WKW120_NAME names[] = {
+        { "RtlCopyString", 1, WKW120_FLAG_XP_EXTRA, -1 },
+        { "RtlUpperString", 2, WKW120_FLAG_XP_EXTRA | WKW120_FLAG_OPTION, -1 },
+    };
+    static const WKW120_ENTRY entries[] = {
+        { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", names, 2 },
+    };
+    static const char *const kept[] = { "RtlCopyString", "RtlUpperString" };
+    int option;
+
+    for (option = 0; option <= 1; ++option) {
+        reset(0, 0);
+        world.Option = option;
+        WkW120VxdRun(&loader, entries, 1);
+        CHECK(world.Detects == 1 + option);
+        CHECK(world.Adds == 1 && addedIs(0, "ntoskrnl.exe", kept, 1 + option));
+        CHECK(world.SetRegistered == 1 && world.RegisteredCount == (unsigned long)(1 + option));
+    }
+}
+
+static void testXpStep9Registration(void)
+{
+    static const WKW120_NAME names[] = {
+        { "ExExtendZone", 1, WKW120_FLAG_XP_EXTRA, -1 },
+        { "ExInitializeZone", 2, WKW120_FLAG_XP_EXTRA, -1 },
+        { "RtlCheckRegistryKey", 3, WKW120_FLAG_XP_EXTRA | WKW120_FLAG_OPTION, -1 },
+        { "RtlCreateRegistryKey", 4, WKW120_FLAG_XP_EXTRA | WKW120_FLAG_OPTION, -1 },
+    };
+    static const WKW120_ENTRY entries[] = {
+        { "ntoskrnl.exe", "WKW120.SYS", "WkW120Initialize", names, 4 },
+    };
+    static const char *const kept[] = {
+        "ExExtendZone", "ExInitializeZone", "RtlCheckRegistryKey", "RtlCreateRegistryKey"
+    };
+    int option, nativeZone;
+    for (option = 0; option <= 1; ++option) {
+        for (nativeZone = 0; nativeZone <= 1; ++nativeZone) {
+            unsigned long count = (nativeZone ? 0 : 2) + (option ? 2 : 0);
+            reset(0, 0);
+            world.Option = option;
+            world.Present[1] = world.Present[2] = nativeZone;
+            WkW120VxdRun(&loader, entries, 1);
+            CHECK(world.Detects == 2 + 2 * option);
+            CHECK(world.Adds == (count != 0));
+            if (count) CHECK(addedIs(0, "ntoskrnl.exe", kept + 2 * nativeZone, count));
+            CHECK(world.RegisteredCount == count);
+        }
+    }
+}
+
 static void testXpCpuRegistration(void)
 {
     static const WKW120_NAME cpuName[] = {
@@ -632,6 +684,8 @@ int main(void)
     testOptionOnComplete();
     testXpHalRegistration();
     testXpCpuRegistration();
+    testXpRtlRegistration();
+    testXpStep9Registration();
     testOptionOnIncomplete();
     if (failures) { printf("FAIL: %d of %d WKW120.VXD checks\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.VXD checks: one name under two modules, only the absent names registered,\n"

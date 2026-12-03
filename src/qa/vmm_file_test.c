@@ -403,6 +403,40 @@ static void jobNoWorker(void)
     CHECK(open_(&h, "\\??\\C:\\A.TXT", GENERIC_READ, FILE_SHARE_READ, FILE_OPEN, 0, &iosb) == STATUS_NOT_SUPPORTED);
 }
 
+static void jobXpOpen(void)
+{
+    typedef NTSTATUS (NTAPI *OPEN)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, ULONG, ULONG);
+    OPEN open = (OPEN)WkVxdXpOpenFile();
+    HANDLE h = (HANDLE)1;
+    IO_STATUS_BLOCK iosb;
+    POBJECT_ATTRIBUTES name = named("\\??\\C:\\XPABSENT.TXT", NULL);
+    ULONG before = calls;
+    CHECK(open(&h, GENERIC_READ, name, &iosb, FILE_SHARE_READ, 0) ==
+          STATUS_OBJECT_NAME_NOT_FOUND);
+    CHECK(calls == before + 1 && lastAction == 1 && findFile("C:\\XPABSENT.TXT") < 0);
+    CHECK(h == (HANDLE)1 && iosb.Status == STATUS_OBJECT_NAME_NOT_FOUND && iosb.Information == 0);
+    name = named("\\??\\C:\\NEW.TXT", NULL);
+    CHECK(open(&h, GENERIC_READ, name, &iosb, FILE_SHARE_READ,
+                         FILE_SYNCHRONOUS_IO_NONALERT) == STATUS_SUCCESS);
+    CHECK(iosb.Status == STATUS_SUCCESS && iosb.Information == FILE_OPENED);
+    CHECK((lastMode & 0x70) == 0x20 && (lastMode & 3) == 0);
+    CHECK(zwClose(h) == STATUS_SUCCESS);
+    before = calls;
+    CHECK(open(&h, GENERIC_READ, name, &iosb, FILE_SHARE_READ, FILE_DIRECTORY_FILE) ==
+          STATUS_NOT_SUPPORTED);
+    name->SecurityDescriptor = &iosb;
+    CHECK(open(&h, GENERIC_READ, name, &iosb, FILE_SHARE_READ, 0) == STATUS_NOT_SUPPORTED);
+    name->SecurityDescriptor = NULL;
+    CHECK(calls == before);
+    {
+        KIRQL old = WvKfRaiseIrql(DISPATCH_LEVEL);
+        CHECK(open(&h, GENERIC_READ, (POBJECT_ATTRIBUTES)1, &iosb, FILE_SHARE_READ, 0) ==
+              STATUS_INVALID_DEVICE_STATE);
+        WvKfLowerIrql(old);
+        CHECK(calls == before);
+    }
+}
+
 static void jobDispositions(void)
 {
     HANDLE h;
@@ -840,6 +874,47 @@ static NTSTATUS NTAPI deviceDispatch(PDEVICE_OBJECT device, PIRP irp)
     }
 }
 
+static void jobHostedSyncOpen(void)
+{
+    typedef NTSTATUS (NTAPI *OPEN)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, ULONG, ULONG);
+    OPEN open = (OPEN)WkVxdXpOpenFile();
+    POBJECT_ATTRIBUTES name = named("\\Device\\WkFileDev", NULL);
+    const ULONG options[] = {FILE_SYNCHRONOUS_IO_ALERT, FILE_SYNCHRONOUS_IO_NONALERT};
+    const ACCESS_MASK syncRead = FILE_READ_DATA | SYNCHRONIZE;
+    HANDLE h;
+    IO_STATUS_BLOCK iosb;
+    ULONG i;
+    int before;
+
+    for (i = 0; i < sizeof(options) / sizeof(options[0]); ++i) {
+        before = creates;
+        h = (HANDLE)1;
+        CHECK(zwCreate(&h, FILE_READ_DATA, name, &iosb, NULL, 0, 0, FILE_OPEN, options[i], NULL, 0) ==
+              STATUS_INVALID_PARAMETER);
+        CHECK(iosb.Status == STATUS_INVALID_PARAMETER && iosb.Information == 0);
+        iosb.Status = STATUS_SUCCESS;
+        CHECK(open(&h, FILE_READ_DATA, name, &iosb, 0, options[i]) ==
+              (options[i] == FILE_SYNCHRONOUS_IO_ALERT ? STATUS_NOT_SUPPORTED : STATUS_INVALID_PARAMETER));
+        if (options[i] == FILE_SYNCHRONOUS_IO_NONALERT)
+            CHECK(iosb.Status == STATUS_INVALID_PARAMETER && iosb.Information == 0);
+        CHECK(creates == before && h == (HANDLE)1);
+
+        CHECK(zwCreate(&h, syncRead, name, &iosb, NULL, 0, 0, FILE_OPEN, options[i], NULL, 0) == STATUS_SUCCESS);
+        CHECK(creates == before + 1 && seenAccess == syncRead && iosb.Information == FILE_OPENED);
+        CHECK(zwClose(h) == STATUS_SUCCESS);
+
+        if (options[i] == FILE_SYNCHRONOUS_IO_ALERT) {
+            h = (HANDLE)1;
+            CHECK(open(&h, syncRead, name, &iosb, 0, options[i]) == STATUS_NOT_SUPPORTED);
+            CHECK(creates == before + 1 && h == (HANDLE)1);
+        } else {
+            CHECK(open(&h, syncRead, name, &iosb, 0, options[i]) == STATUS_SUCCESS);
+            CHECK(creates == before + 2 && seenAccess == syncRead && iosb.Information == FILE_OPENED);
+            CHECK(zwClose(h) == STATUS_SUCCESS);
+        }
+    }
+}
+
 static void jobHosted(void)
 {
     HANDLE h, child, plain;
@@ -1022,6 +1097,7 @@ int main(void)
     inThread(jobImage);
     CHECK(direct == 4 && imageBytes == 7);
     blocksBefore = blocksOut;
+    inThread(jobHostedSyncOpen);
     inThread(jobHosted);
     CHECK(blocksOut == blocksBefore);
 
@@ -1078,6 +1154,7 @@ int main(void)
     /* The worker running. */
     blocksBefore = blocksOut;
     inThread(jobDispositions);
+    inThread(jobXpOpen);
     inThread(jobNames);
     inThread(jobTransfers);
     CHECK(blocksOut == blocksBefore);

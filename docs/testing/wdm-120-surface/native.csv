@@ -133,3 +133,23 @@ NTOSKRNL.EXE,ExfInterlockedCompareExchange64,absent,absent,absent,absent,absent,
 NTOSKRNL.EXE,Exfi386InterlockedDecrementLong,absent,absent,absent,present,present,present,present,system-object,-,kernel/wkw120.c,exact,exact,exact,-,locked decrement with the x86 sign and zero result,-
 NTOSKRNL.EXE,InterlockedExchangeAdd,absent,absent,absent,present,present,present,present,system-object,-,kernel/wkw120.c,exact,exact,exact,-,32-bit compare-exchange loop with wrapping addition and old value,-
 NTOSKRNL.EXE,KeReadStateMutex,absent,absent,absent,present,present,present,present,system-object,-,kernel/wkw120.c,exact,exact,exact,-,native dispatcher signal state at the verified offset,-
+NTOSKRNL.EXE,MmIsThisAnNtAsSystem,absent,absent,absent,present,present,present,present,portable,-,kernel/wkw120.c,exact,exact,exact,-,FALSE on the 98 family,-
+NTOSKRNL.EXE,VerSetConditionMask,absent,absent,absent,absent,absent,absent,absent,portable,-,kernel/wkw120.c,exact,exact,exact,exact,three-bit conditions for the eight XP fields,-
+NTOSKRNL.EXE,RtlCharToInteger,absent,absent,absent,present,present,present,present,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,radices and ULONG wrap,-
+NTOSKRNL.EXE,RtlCopyString,absent,absent,absent,present,present,present,present,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,counted copy and truncation,-
+NTOSKRNL.EXE,RtlFindNextForwardRunClear,absent,absent,absent,present,present,present,present,portable,-,kernel/bitmap.c,exact,exact,exact,-,bounded clear run search,-
+NTOSKRNL.EXE,RtlLargeIntegerNegate,absent,absent,absent,present,present,present,present,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,two word negation,-
+NTOSKRNL.EXE,RtlCompareString,absent,absent,absent,present,present,present,present,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlEqualString,absent,absent,absent,present,present,present,present,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlPrefixUnicodeString,absent,absent,absent,present,present,present,present,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlUpcaseUnicodeChar,absent,absent,absent,present,present,present,present,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlUpcaseUnicodeString,absent,absent,absent,present,present,present,present,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlUpperChar,absent,absent,absent,present,present,present,present,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlUpperString,absent,absent,absent,present,present,present,present,portable,-,-,none,none,none,-,limited case mapping,kernel/wkw120opt.c
+NTOSKRNL.EXE,ExExtendZone,absent,absent,present,present,present,present,present,portable,-,kernel/wkw120.c,exact,exact,-,-,XP x86 zone layout and segment checks,-
+NTOSKRNL.EXE,ExInitializeZone,absent,absent,present,present,present,present,present,portable,-,kernel/wkw120.c,exact,exact,-,-,XP x86 zone layout and segment checks,-
+NTOSKRNL.EXE,RtlCheckRegistryKey,absent,absent,absent,present,present,present,present,system-object,-,-,none,none,none,-,absolute machine keys using NTKERN handles,kernel/wkw120opt.c
+NTOSKRNL.EXE,RtlCreateRegistryKey,absent,absent,absent,present,present,present,present,system-object,-,-,none,none,none,-,absolute machine keys using NTKERN handles,kernel/wkw120opt.c
+NTOSKRNL.EXE,SeValidSecurityDescriptor,absent,absent,absent,present,present,present,present,portable,-,kernel/wdmrtl.c,exact,exact,exact,-,bounded self-relative descriptor with a required owner,-
+NTOSKRNL.EXE,KeBugCheck,absent,absent,absent,present,present,present,present,portable,-,kernel/wkw120.c,exact,exact,exact,-,native terminal path through KeBugCheckEx,-
+NTOSKRNL.EXE,ZwOpenFile,absent,absent,absent,present,present,present,present,portable,-,kernel/wkw120.c,exact,exact,exact,-,native file open via ZwCreateFile with FILE_OPEN,-

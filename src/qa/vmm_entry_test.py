@@ -169,9 +169,11 @@ def check(src=SRC):
             continue
         code = re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(), flags=re.S)
         assert not re.search(r"->\w+\s*\(", code), (path.name, "unlisted callback file")
-    # DriverEntry is a cast invocation rather than a member call.
-    assert "((PDRIVER_INITIALIZE)entry)" in body(pnp, "loadImage")
-    assert "loadImage(" in body(pnp, "addImage") and "assembleStack(" in body(pnp, "startNode")
+    # DriverEntry and its reinitializations share the entry scope.
+    assert "WkXpRunDriverEntry((PDRIVER_INITIALIZE)entry," in body(pnp, "loadImage")
+    assert "loadImage(" in body(pnp, "loadStackImage") and "assembleStack(" in body(pnp, "startNode")
+    assembly = body(pnp, "assembleStack")
+    assert assembly.rindex("loadFilters(") < assembly.index("WkXpFlushReinitFor(drivers, stack.Count);") < assembly.index("addImage(")
 
 
 if __name__ == "__main__":

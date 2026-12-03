@@ -54,6 +54,13 @@ ks.sys!KsUnregisterWorker
 ks.sys!KsWriteFile
 ks.sys!_KsEdit
 ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!HalDispatchTable
+ntoskrnl.exe!KdDebuggerEnabled
+ntoskrnl.exe!KeNumberProcessors
+ntoskrnl.exe!MmHighestUserAddress
+ntoskrnl.exe!MmSystemRangeStart
+ntoskrnl.exe!MmUserProbeAddress
+ntoskrnl.exe!NlsMbOemCodePageTag
 ntoskrnl.exe!ExAllocatePoolWithTag
 ntoskrnl.exe!ExFreePool
 ntoskrnl.exe!InitSafeBootMode

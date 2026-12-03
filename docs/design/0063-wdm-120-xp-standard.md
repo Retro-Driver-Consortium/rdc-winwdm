@@ -215,11 +215,12 @@ derive processor facts from the running scheduler.
   pair uses hal.dll and the AtDpcLevel pair uses ntoskrnl.exe, as in the XP
   import audit. The hosted plain spin-lock entries use UP IRQL exclusion
   without putting a plain-lock sentinel in the queued lock word.
-  The partial target setter in `vxd_sched.c:287` can
-  target the sole supported processor and reject invalid indices
-  according to the verified XP contract. Qualify the UP contract
-  independently and report it partial until the setter gives the XP
-  result on every valid input for that backend. Give flush a scheduler barrier for queued
+  The baseline-retained partial target setter in `vxd_sched.c` binds
+  by default. The UP queue owns only processor zero and ignores the
+  target. The setter stores zero for processor zero and preserves the
+  field for other numbers. XP stores Number + MAXIMUM_PROCESSORS
+  without validation. Exactness requires matching XP's field encoding
+  and qualifying dispatch through the UP queue. Give flush a scheduler barrier for queued
   callbacks, including the running callback and correct IRQL. The XP flush
   contract requires PASSIVE_LEVEL at entry. The hosted implementation
   also requires an initialized scheduler and refuses other calls.
@@ -234,9 +235,11 @@ derive processor facts from the running scheduler.
   hold where the same lock can pass to a native user with an
   incompatible protocol. Use the native target setter on 3.51/4.0
   and native importance on 3.51/4.0. On 3.1/3.50 the target setter
-  needs processor-targeted queue primitives and the partial
-  `hkernel2.c:544` importance no-op needs native queue ordering.
-  A host-owned queue can give those semantics for its DPCs alone.
+  needs processor-targeted queue primitives. The baseline-retained
+  partial importance no-op in `hkernel2.c` binds by default and keeps
+  the native queue's default importance. Exactness requires verified
+  native queue ordering. A later host-owned queue can give those
+  semantics for its DPCs alone.
   A flush that drains only hosted work stays partial on every NT
   release without a verified native barrier. Translate dispatcher
   operations through the native ABI wherever available.
@@ -752,7 +755,7 @@ The existing option remains required for an approximate 1.20 answer.
 
 3. **Gate the remaining partial bindings** (0 new XP pairs). Calculate
    the move from the manifests as they stand when this step lands.
-   Section 7's 60 baseline partial rows count the two Windows 95
+   In the preflight, section 7's 60 baseline partial rows count the two Windows 95
    editions once. The step 1 checkpoint still classifies all 16 NT
    queued-lock rows as partial. Of the 12 rows targeted by step 2,
    the two protected PCI names keep their default bindings and all ten
@@ -768,9 +771,19 @@ The existing option remains required for an approximate 1.20 answer.
    profile, preserving exact and native providers and existing
    option-only entries. Apply the same rule to a newly supplied partial contract.
    Neither of the two protected PCI imports moves behind the option.
-   Review the baseline-to-step and previous-to-step comparisons.
-   Resolve every remaining default-load regression before landing.
-   Escalate unresolved rows to the maintainers.
+   Decide per profile under questions 590(b) and 593. Compare both
+   surfaces across the full audited inventory against the original
+   baseline and the preceding default set. Apply the gate only when
+   both loss lists are empty and the inventory and provider model
+   account for the protected imports. Keep the preceding bindings
+   on a profile with losses or missing coverage. Report its drivers,
+   rows and required exact forms to the maintainers.
+
+   **Maintainers' choice:** land this gate for each Windows version only
+   once the later steps make the functions it needs exact and no driver
+   stops loading by default on that version, starting with Windows 2000.
+   Leftover losses return to the maintainers as named rows (driver, row
+   and the exact form it needs).
 
    Route safe partial bindings through `WkApproximateExports`
    (`src/kernel/vxd_approx.c`) on 95 and `WhApproximateExports`
@@ -820,7 +833,8 @@ The existing option remains required for an approximate 1.20 answer.
 9. **Reinitialization, registry, timers, zones and UUIDs** (10 pairs, 48
    image imports). Add the remaining names in section 3.14. Exercise
    startup, object handle, zone and UUID tests. Alter the boot order, close
-   path and restart sequence.
+   path and restart sequence. See the
+   [step 9 checkpoint](../testing/wdm-120-xp-step9.md).
 
 10. **Security descriptors and access, Hard errors and verification, Data
    exports** (16 pairs, 146 image imports). Add the remaining names in
@@ -1312,6 +1326,13 @@ previous default sets with a projected gate across the 148 and 466
 surfaces together. Its image comparison lists each unresolved
 regression by profile and module/name. Keep the earlier table as
 the projection under its stated assumptions.
+
+The [step 3 gate replay](../testing/wdm-120-xp-step3-gate.md) applies
+this comparison to the landed checkpoints through step 13. All 13
+profiles still have projected default losses against both sets.
+The replay records the remaining names and affected images by profile.
+The applied result moves zero bindings and has zero modeled default
+losses. Guest readings remain separate.
 
 ### 8.3 XP SP3 images
 

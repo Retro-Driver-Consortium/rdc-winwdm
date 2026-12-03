@@ -1,0 +1,5 @@
+# WWXPUP.SYS, XP step 8 baseline default binding probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!RtlFreeUnicodeString
+ntoskrnl.exe!RtlUpcaseUnicodeChar
+ntoskrnl.exe!RtlUpcaseUnicodeString

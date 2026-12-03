@@ -1,0 +1,3 @@
+# WWXPDSX.SYS, XP step 11 probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!IoReadPartitionTableEx

@@ -224,6 +224,18 @@ void __cdecl WkSehUnwindCore(WK_SEH_REG *target, WK_SEH_RECORD *given, void *con
     WkSehRaiseRecord(record);
 }
 
+/* XP DDK ExRaiseAccessViolation and ExRaiseDatatypeMisalignment use
+ * noncontinuable records. The VMM dispatcher requires its own FS chain. */
+void __stdcall WkExRaiseAccessViolation(void)
+{
+    WkExRaiseStatus(WK_STATUS_ACCESS_VIOLATION);
+}
+
+void __stdcall WkExRaiseDatatypeMisalignment(void)
+{
+    WkExRaiseStatus(WK_STATUS_MISALIGNMENT);
+}
+
 /* ExRaiseStatus: a record of that status alone, not continuable. */
 void __stdcall WkExRaiseStatus(unsigned long status)
 {

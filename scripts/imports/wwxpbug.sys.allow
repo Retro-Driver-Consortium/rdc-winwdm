@@ -1,0 +1,3 @@
+# WWXPBUG.SYS, XP step 12 terminal call probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!KeBugCheck

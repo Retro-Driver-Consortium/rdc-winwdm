@@ -917,6 +917,21 @@ static ULONG __cdecl dbgPrintEx(ULONG component, ULONG level, PCSTR format, ...)
     return 0;
 }
 
+/* XP interprets levels below 32 as a bit index and others as a mask.
+ * The opt-in logger fixes every component mask at the error bit. */
+static ULONG NTAPI xpVDbgPrintEx(ULONG component, ULONG level, PCSTR format, va_list arguments)
+{
+    ULONG mask = level < 32 ? 1UL << level : level;
+    (void)component;
+    if (mask & 1) emit(format, arguments);
+    return 0;
+}
+
+PVOID WkVxdXpDebugLookup(const char *name, int (*same)(const char *, const char *))
+{
+    return same(name, "vDbgPrintEx") ? (PVOID)xpVDbgPrintEx : NULL;
+}
+
 static VOID NTAPI dbgBreakPoint(VOID) { WkPlatDebug("WINWDM: DbgBreakPoint\r\n"); }
 
 static VOID NTAPI rtlAssert(PVOID assertion, PVOID file, ULONG line, PCHAR message)
@@ -1051,7 +1066,7 @@ static VOID NTAPI keBugCheckEx(ULONG code, ULONG_PTR p1, ULONG_PTR p2, ULONG_PTR
 
 static VOID NTAPI keBugCheck(ULONG code) { keBugCheckEx(code, 0, 0, 0, 0); }
 
-static const CCHAR numberProcessors = 1;
+const CCHAR WkVxdNumberProcessors = 1;
 /* The one processor's bit. */
 static ULONG_PTR NTAPI keQueryActiveProcessors(VOID) { return 1; }
 
@@ -1103,7 +1118,6 @@ const WK_EXPORT WkObjectExports[] = {
     { "KeBugCheck", (PVOID)keBugCheck },
     { "KeRegisterBugCheckCallback", (PVOID)keRegisterBugCheckCallback },
     { "KeDeregisterBugCheckCallback", (PVOID)keDeregisterBugCheckCallback },
-    { "KeNumberProcessors", (PVOID)&numberProcessors },
     { "KeQueryActiveProcessors", (PVOID)keQueryActiveProcessors },
     { "IoRaiseInformationalHardError", (PVOID)ioRaiseInformationalHardError },
     { NULL, NULL }
