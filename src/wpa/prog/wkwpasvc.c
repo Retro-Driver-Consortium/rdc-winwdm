@@ -61,13 +61,21 @@ static void WKWPA_CALL logLine(const char *message, const char *detail,
  * callers can keep reporting status even if the storage stops responding. */
 static DWORD WINAPI writeTrace(void *context)
 {
+    static const char suffix[] = "\\WPASVC.LOG";
     HANDLE file;
-    char line[256];
+    char line[256], path[MAX_PATH];
+    UINT length;
     DWORD size, written, total = 0;
     BOOL done;
     (void)context;
 
-    file = CreateFileA("C:\\WPASVC.LOG", GENERIC_WRITE, FILE_SHARE_READ,
+    length = GetWindowsDirectoryA(path, sizeof(path));
+    if (!length || length >= sizeof(path)) return 0;
+    /* A drive root already ends in a backslash. */
+    if (path[length - 1] == '\\') --length;
+    if (length > sizeof(path) - sizeof(suffix)) return 0;
+    memcpy(path + length, suffix, sizeof(suffix));
+    file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ,
                        NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE) return 0;
     for (;;) {

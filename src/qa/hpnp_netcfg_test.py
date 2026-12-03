@@ -20,6 +20,9 @@ ALTERATIONS = (
      "WhWcsCopy(n->KeyPath, pdo->InstanceId, 160);"),
     ("USB key uses the attachment token", "WhWcsAppendHex(key, (ULONG)hash, 8, 160);",
      "WhWcsAppendHex(key, info->Id, 8, 160);"),
+    ("USB attachment key lost", "n->AttachmentKey ? pdo->InstanceId : usbKey", "usbKey"),
+    ("USB attachment key supplies a GUID", "if (n->AttachmentKey || !n->KeyPath[0] ||",
+     "if (!n->KeyPath[0] ||"),
     ("INF handle leaked", "    ZwClose(inf);", "    (void)inf;"),
     ("missing value skipped", ABSENT,
      "WhQueryValue(key, value, NULL, text, &bytes) == STATUS_SUCCESS"),
@@ -51,6 +54,10 @@ def extract():
     bodies += [function(hpnp, name) for name in
                ("deviceKeyOf", "classValue", "guidText", "openPath", "WhOpenAddReg",
                 "netCfgHash", "supplyNetCfgInstanceId", "WhApplyAddReg")]
+    ndis = (SRC / "ndis/wkndis.c").read_text(encoding="ascii")
+    config = ndis[ndis.index("typedef struct PARAM {"):ndis.index("} CONFIG;") + len("} CONFIG;")]
+    bodies += ["#ifndef WK_NETCFG_NDIS_TEST", config, function(ndis, "NdisOpenConfiguration"),
+               function(ndis, "NdisCloseConfiguration"), "#endif"]
     return "\n\n".join(bodies)
 
 
@@ -65,7 +72,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=build) as tmp:
         tmp = Path(tmp)
         header = tmp / "hpnp_netcfg_under_test.h"
-        binary = tmp / "hpnp_netcfg_test"
+        binary = tmp / ("hpnp_netcfg_test.exe" if os.name == "nt" else "hpnp_netcfg_test")
 
         def run(code):
             header.write_text(code, encoding="ascii")

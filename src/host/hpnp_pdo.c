@@ -54,7 +54,7 @@ NTSTATUS WhPnpCreatePdoObject(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG fu
 }
 
 /* The registry uses the PCI location even when the PDO's object number changes. */
-void WhNodeFromPdo(WH_PDO *pdo)
+void WhNodeFromPdo(WH_PDO *pdo, PCWSTR usbKey)
 {
     WH_NODE *n = pdo->Node;
     WhWcsCopy(n->DeviceId, pdo->HardwareIds, 128);
@@ -63,8 +63,12 @@ void WhNodeFromPdo(WH_PDO *pdo)
     WhWcsCopy(n->InstanceId, pdo->InstanceId, 64);
     WhWcsCopy(n->Location, pdo->Location, 64);
     WhWcsCopy(n->Description, WhPdoIsUsb(pdo) ? L"USB device" : L"PCI device", 64);
-    if (!WhPdoIsUsb(pdo))
+    n->AttachmentKey = usbKey && !usbKey[0];
+    if (usbKey) {
+        WhWcsCopy(n->KeyPath, n->AttachmentKey ? pdo->InstanceId : usbKey, 160);
+    } else {
         WhPubKeyName(pdo->Bus, pdo->Slot, pdo->Function, (WH_WCHAR *)n->KeyPath, 160);
+    }
 }
 
 static NTSTATUS startStack(WH_PDO *pdo)
@@ -185,8 +189,7 @@ static NTSTATUS startUsbPdo(WH_DRIVER *driver, const UC_DEVINFO *info, ULONG gen
         WhPnpUnlock();
         return STATUS_DEVICE_NOT_CONNECTED;
     }
-    WhNodeFromPdo(pdo);
-    WhWcsCopy(pdo->Node->KeyPath, key, 160);
+    WhNodeFromPdo(pdo, key);
     status = startStack(pdo);
     if (function) WhLog("host: WINUSB function %S on device %u -> %x\n", pdo->HardwareIds, info->Id, status);
     else WhLog("host: %S on USB device %u (%04x:%04x) -> %x\n",

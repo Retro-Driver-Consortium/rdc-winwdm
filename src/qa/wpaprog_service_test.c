@@ -10,6 +10,7 @@
 #include <string.h>
 
 typedef unsigned long DWORD;
+typedef unsigned int UINT;
 typedef long LONG;
 typedef int HANDLE, BOOL, SC_HANDLE, SERVICE_STATUS_HANDLE, CRITICAL_SECTION;
 #undef NULL
@@ -61,6 +62,7 @@ typedef struct {
 #define FILE_CREATE_PIPE_INSTANCE 4
 #define FILE_SHARE_READ 1
 #define CREATE_ALWAYS 2
+#define MAX_PATH 260
 #define FILE_ATTRIBUTE_NORMAL 128
 #define PIPE_ACCESS_DUPLEX 3
 #define PIPE_TYPE_MESSAGE 4
@@ -214,10 +216,23 @@ static HANDLE CreateThread(void *attr, DWORD stack, THREAD entry, void *arg, DWO
     return HOST_THREAD;
 }
 
+static const char *windowsDirectory = "D:\\WINNT";
+static const char *tracePath = "D:\\WINNT\\WPASVC.LOG";
+
+static unsigned GetWindowsDirectoryA(char *path, unsigned capacity)
+{
+    unsigned length;
+    if (!windowsDirectory) return 0;
+    length = (unsigned)strlen(windowsDirectory);
+    if (length >= capacity) return length + 1;
+    memcpy(path, windowsDirectory, length + 1);
+    return length;
+}
+
 static HANDLE CreateFileA(const char *path, DWORD access, DWORD share, void *attrs,
                           DWORD creation, DWORD flags, void *template)
 {
-    assert(inDispatcher && !strcmp(path, "C:\\WPASVC.LOG"));
+    assert(inDispatcher && !strcmp(path, tracePath));
     assert(access == GENERIC_WRITE && share == FILE_SHARE_READ && !attrs);
     assert(creation == CREATE_ALWAYS && flags == FILE_ATTRIBUTE_NORMAL && !template);
     ++fileOpens;
@@ -660,6 +675,35 @@ int main(void)
     logStopping = TRUE;
     writeTrace(NULL);
     assert(fileOpens == 1 && fileWrites == TRACE_SLOTS && !logCount);
+    finishTrace();
+
+    reset();
+    startTrace();
+    logStopping = TRUE;
+    windowsDirectory = NULL;
+    assert(!writeTrace(NULL) && !fileOpens);
+    {
+        char longDirectory[MAX_PATH + 1], fittingPath[MAX_PATH];
+        memset(longDirectory, 'x', sizeof(longDirectory));
+        longDirectory[MAX_PATH] = 0;
+        windowsDirectory = longDirectory;
+        assert(!writeTrace(NULL) && !fileOpens);
+        longDirectory[MAX_PATH - sizeof("\\WPASVC.LOG") + 1] = 0;
+        assert(!writeTrace(NULL) && !fileOpens);
+        longDirectory[MAX_PATH - sizeof("\\WPASVC.LOG")] = 0;
+        strcpy(fittingPath, longDirectory);
+        strcat(fittingPath, "\\WPASVC.LOG");
+        tracePath = fittingPath;
+        assert(!writeTrace(NULL) && fileOpens == 1);
+    }
+    finishTrace();
+
+    reset();
+    startTrace();
+    logStopping = TRUE;
+    windowsDirectory = "D:\\";
+    tracePath = "D:\\WPASVC.LOG";
+    assert(!writeTrace(NULL) && fileOpens == 1);
     finishTrace();
 
     reset();

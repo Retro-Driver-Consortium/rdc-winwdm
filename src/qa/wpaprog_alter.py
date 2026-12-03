@@ -124,6 +124,9 @@ SERVICE_COPIES = [
      'now - progress >= SERVICE_STOP_MS + 1000UL'),
     ('trace-before-worker', '    if (logThread) WkWpaSetTrace(logLine);',
      '    if (logThread) { WkWpaSetTrace(logLine); writeTrace(NULL); }'),
+    ('trace-duplicates-root-separator', "    if (path[length - 1] == '\\\\') --length;\n", ''),
+    ('trace-rejects-fitting-path', 'if (length > sizeof(path) - sizeof(suffix))',
+     'if (length >= sizeof(path) - sizeof(suffix))'),
     ('trace-no-capacity-check', '!logStopping && logCount < TRACE_SLOTS', '!logStopping'),
 ]
 

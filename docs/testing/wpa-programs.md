@@ -61,6 +61,12 @@ The i386 test accepted a baseline COFF object and rejected a CMOV object and an 
 
 A single Windows build-host smoke test queried the same pipe owner from both ends and transacted PING on the client handle using the individual client access rights. The target NT 3.51 and 4.0 exports were checked against their export lists. Guest readings are owed for the service owner, first-instance flag behavior and restart.
 
+## Service trace path
+
+WKWPASVC writes %SystemRoot%\WPASVC.LOG using the directory returned by GetWindowsDirectoryA. The service host test exercised a nondefault Windows directory, a drive root, directory lookup failure, and paths at and beyond the buffer boundary. The service, client, random source and program tests passed under native MinGW. The program test passed 1457 checks, and the altered-copy run caught all 104 changes (39 service, 5 client, 31 random source and 29 program and descriptor).
+
+The Open Watcom service build imported GetWindowsDirectoryA, and both WPA executable import lists matched. The NT 3.1 Workstation KERNEL32.DLL identified in section 4 exports GetWindowsDirectoryA.
+
 ## Legacy random fallback
 
 In the existing NT 3.51 WPA2 emulator evidence (`wwlan5-nt351-wpa-wpa2-6`, `auth.log` and `floppy/WPA5.TXT`), the authenticator logged association, EAPOL message 1 and a reason 3 disconnect 22 ms after that message. The NT 3.51 export lists contain QueryPerformanceCounter in KERNEL32 and lack the three CryptoAPI entry points in ADVAPI32. The previous port returned an error when those exports were absent, which prevents the supplicant from generating its SNonce.

@@ -20,6 +20,7 @@ typedef struct {
     PDEVICE_OBJECT Pdo;
     ULONG Number;
     WCHAR KeyPath[160], DeviceId[128], AddRegId[96];
+    BOOLEAN AttachmentKey;
     WCHAR HardwareIds[128], CompatibleIds[128], InstanceId[64], Location[64], Description[64];
 } WH_NODE;
 typedef struct {
@@ -272,6 +273,43 @@ void WhUsbRelease(BOOLEAN function)
     --usbCalls;
 }
 
+#ifndef WK_NETCFG_NDIS_TEST
+#include "../ndis/ndispure.h"
+typedef ULONG WKN_STATUS;
+typedef struct { PDEVICE_OBJECT Pdo; } WKN_ADAPTER;
+
+#define NDISAPI
+#define TAG 0
+#define ExFreePool free
+
+static void zero(void *p, size_t size)
+{
+    memset(p, 0, size);
+}
+
+PVOID ExAllocatePoolWithTag(POOL_TYPE pool, SIZE_T size, ULONG tag)
+{
+    CHECK(pool == NonPagedPool && tag == TAG);
+    return malloc(size);
+}
+
+static WKN_ADAPTER *enterMiniport(void *context)
+{
+    return context;
+}
+
+static void exitMiniport(WKN_ADAPTER *adapter)
+{
+    CHECK(adapter->Pdo == current->Pdo);
+}
+
+NTSTATUS IoOpenDeviceRegistryKey(PDEVICE_OBJECT pdo, ULONG which, ACCESS_MASK access, PHANDLE key)
+{
+    CHECK(which == PLUGPLAY_REGKEY_DRIVER);
+    return WhOpenDeviceKey(pdo, FALSE, access, key);
+}
+#endif
+
 #include "hpnp_netcfg_under_test.h"
 
 static void prepare(WH_NODE *node, WH_PDO *pdo, PDEVICE_OBJECT device, ULONG index)
@@ -282,7 +320,6 @@ static void prepare(WH_NODE *node, WH_PDO *pdo, PDEVICE_OBJECT device, ULONG ind
     node->Number = index;
     node->Pdo = device;
     node->Function = &driver;
-    WhNodeFromPdo(pdo);
     current = node;
 }
 
@@ -294,6 +331,7 @@ static void pci(WH_NODE *node, PDEVICE_OBJECT device, ULONG slot, ULONG index)
     pdo.Slot = slot;
     WhWcsCopy(pdo.HardwareIds, L"PCI\\VEN_10EC&DEV_8139", 128);
     prepare(node, &pdo, device, index);
+    WhNodeFromPdo(&pdo, NULL);
 }
 
 #endif
@@ -302,6 +340,7 @@ static void usb(WH_NODE *node, PDEVICE_OBJECT device, ULONG attachment, UCHAR se
 {
     WH_PDO pdo = {0};
     UC_FUNCTION_INFO info = {0};
+    WCHAR key[160];
     pdo.UsbId = info.Device.Id = usbAttachment = attachment;
     info.Device.Vid = 0x0bda;
     info.Device.Pid = 0x8157;
@@ -310,7 +349,8 @@ static void usb(WH_NODE *node, PDEVICE_OBJECT device, ULONG attachment, UCHAR se
     usbSerial = serial;
     WhWcsCopy(pdo.HardwareIds, L"USB\\VID_0BDA&PID_8157", 128);
     prepare(node, &pdo, device, index);
-    winUsbKey(node->KeyPath, &info.Device, interface < 0 ? NULL : &info);
+    winUsbKey(key, &info.Device, interface < 0 ? NULL : &info);
+    WhNodeFromPdo(&pdo, key);
 }
 
 static void apply(WH_DRIVER *d, WH_NODE *node)
@@ -400,6 +440,10 @@ static void testUsb(void)
     ENTRY *a, *b;
     WCHAR first[39];
     int before;
+    DEVICE_OBJECT device = {0};
+    WKN_ADAPTER adapter = { &device };
+    WKN_STATUS status;
+    PVOID config;
 
     infClass = L"nEt";
     usb(&node, NULL, 81, 'A', 0, -1);
@@ -431,9 +475,16 @@ static void testUsb(void)
     apply(&driver, &node);
     b = installed(&node);
     CHECK(a != b && !equal(a->value, b->value));
-    usb(&node, NULL, 86, 0, 6, -1);
+    usb(&node, &device, 86, 0, 6, -1);
     apply(&driver, &node);
-    CHECK(!node.KeyPath[0] && writes == before + 2);
+    CHECK(equal(node.KeyPath, L"6") && equal(node.KeyPath, node.InstanceId));
+    CHECK(!findEntry(node.KeyPath, 0) && writes == before + 2);
+    NdisOpenConfiguration(&status, &config, &adapter);
+    CHECK(status == WKN_SUCCESS && config);
+    a = findEntry(node.KeyPath, 0);
+    CHECK(a && !a->bytes && ((KEY *)((CONFIG *)config)->Key)->entry == a);
+    NdisCloseConfiguration(config);
+    balanced();
     infClass = NULL;
 }
 

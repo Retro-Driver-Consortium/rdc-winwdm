@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** Proposed implementation for task 6.9. The maintainers directed that a fallback be used only when CryptoAPI is absent. Independent agreement on this implementation is pending.
+**Status:** Proposed implementation for task 6.9. The maintainers directed that a fallback be used only when CryptoAPI is absent, and accepted the trade-off that it credits no entropy: on NT 3.x and Windows 95 without CryptoAPI the supplicant's nonce and keys come from timing samples that are not shown to be unpredictable, a weaker source than CryptoAPI, kept so that WPA and WPA2 work there at all. Independent agreement on this implementation is pending.
 
 This extends record [0036](0036-wpa-supplicant.md), section 3.10. In the NT 3.51 WPA2 emulator reading, the authenticator reported reason 3 at 641402, 22 ms after sending the first EAPOL message. The port returned an error whenever the CryptoAPI exports were absent. The WPA state machine needs random bytes for the SNonce before it can reply.
 

@@ -1689,7 +1689,7 @@ static void supplyNetCfgInstanceId(WH_NODE *n, HANDLE inf)
           WhIdEqual((const WH_WCHAR *)class, (const WH_WCHAR *)L"Net")) &&
         !(classValue(inf, L"ClassGuid", class) &&
           WhIdEqual((const WH_WCHAR *)class, (const WH_WCHAR *)L"{4D36E972-E325-11CE-BFC1-08002BE10318}"))) return;
-    if (!n->KeyPath[0] || !NT_SUCCESS(deviceKeyOf(n, FALSE, &key))) return;
+    if (n->AttachmentKey || !n->KeyPath[0] || !NT_SUCCESS(deviceKeyOf(n, FALSE, &key))) return;
     /* Any existing value, even one too large for the probe, belongs to the installer. */
     if (WhQueryValue(key, value, NULL, text, &bytes) == STATUS_OBJECT_NAME_NOT_FOUND) {
         hash = netCfgHash(hash, n->KeyPath);
@@ -1912,7 +1912,7 @@ static void takeFunction(WH_SCAN *scan, WH_U32 bus, WH_U32 slot, WH_U32 function
     status = createPdo(driver, bus, slot, function, config, &device);
     if (NT_SUCCESS(status)) {
         WH_PDO *pdo = WhPdoFromDevice(device);
-        WhNodeFromPdo(pdo);
+        WhNodeFromPdo(pdo, NULL);
         /* Its resources now, the HAL's assignment and the sizing among them;
          * its start after the walk, so that no driver starts while the walk
          * still reads below a port (record 0037, section 3.7). */
@@ -2396,7 +2396,7 @@ static void runPublication(WH_PDO *pdo)
     WhPubStep(&pdo->Pub, WH_PUB_INSTALL, &pubQueued);
     start = pdo->Pub.Queue != WH_PUB_QUEUE_WITHDRAW;
     KeReleaseSpinLock(&publicationLock, old);
-    WhNodeFromPdo(pdo);
+    WhNodeFromPdo(pdo, NULL);
     WhLog("host: node %u: PCI %u:%u.%u under node %u%s\n", n->Number, pdo->Bus, pdo->Slot, pdo->Function,
           bridgeNode->Number, start ? "" : ", withdrawn before its start");
     if (!start) return;

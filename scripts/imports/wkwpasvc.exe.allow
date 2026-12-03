@@ -59,6 +59,7 @@ kernel32.dll!GetStdHandle
 kernel32.dll!GetSystemTime
 kernel32.dll!GetTickCount
 kernel32.dll!GetVersion
+kernel32.dll!GetWindowsDirectoryA
 kernel32.dll!HeapAlloc
 kernel32.dll!HeapFree
 kernel32.dll!InitializeCriticalSection

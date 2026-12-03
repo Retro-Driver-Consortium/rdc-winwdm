@@ -34,7 +34,7 @@ build/ndis_pure_test: qa/ndis_pure_test.c ndis/ndispure.c ndis/ndispure.h includ
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 WKNDIS_SEEDS ?= 24
 
-build/hpnp_netcfg_under_test.h: qa/hpnp_netcfg_test.py host/hpnp.c host/hkernel.c host/hpnp_pdo.c | build
+build/hpnp_netcfg_under_test.h: qa/hpnp_netcfg_test.py host/hpnp.c host/hkernel.c host/hpnp_pdo.c ndis/wkndis.c | build
 	python3 -B $< --extract $@.tmp && mv $@.tmp $@
 
 build/wkndis_test: build/hpnp_netcfg_under_test.h qa/hpnp_netcfg_test.c host/htree.c host/htree.h host/husb_bridge.h qa/wkndis_test.c qa/wkndis_kern.c qa/wkndis_kern.h qa/wkndis_host/ntddk.h ndis/wkndis.c ndis/wkndis.h ndis/wkndisif.h ndis/wkndisabi.h ndis/ndispure.c ndis/ndispure.h ndis/ndis51.c ndis/ndis51.h ndis/wkndisnode.c ndis/wkndisnode.h include/wkvercap.h | build
