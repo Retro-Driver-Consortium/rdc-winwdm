@@ -50,7 +50,9 @@ VOID WK_CDECL WkPlatSwitchStacks(PULONG fromEsp, ULONG toEsp);
 
 static volatile ULONG passEvent, passTimeOut, tickTimeOut;
 static BOOLEAN started, stopping;
+#ifdef WK_CM_TRACE
 static volatile ULONG tickDelivered;
+#endif
 static ULONGLONG bootTime;
 static char windowsDirectory[128];
 
@@ -176,7 +178,9 @@ VOID WK_CDECL WkPlatOnTimeOut(VOID)
 VOID WK_CDECL WkPlatOnTick(VOID)
 {
     tickTimeOut = stopping ? 0 : WkVmmSetTimeOut(10, 1);
+#ifdef WK_CM_TRACE
     ++tickDelivered;
+#endif
     WkSchedTick();
 }
 
@@ -192,6 +196,7 @@ VOID WkPlatRestore(ULONG token)
     if (token & WK_PLAT_INTERRUPT_FLAG) WkCcEnable();
 }
 
+#ifdef WK_CM_TRACE
 ULONG WkPlatTickCount(BOOLEAN *armed)
 {
     ULONG token = WkPlatDisable();
@@ -200,6 +205,7 @@ ULONG WkPlatTickCount(BOOLEAN *armed)
     WkPlatRestore(token);
     return delivered;
 }
+#endif
 
 BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
 {
@@ -215,6 +221,11 @@ BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
     if ((status & 0x40) || !(status & 0x30) ||
         ((status & 0x06) != 0x04 && (status & 0x06) != 0x06))
         return FALSE;
+    /* An unmasked IRQ0 can still be waiting for EOI (8259A OCW3). */
+    WkPlatPortWrite(0x20, 1, 0x0b);
+    if (WkPlatPortRead(0x20, 1) & 1)
+        return FALSE;
+
     before = WkPlatMilliseconds();
     WkPlatHaltMasked();
     *clockAdvanced = (BOOLEAN)(WkPlatMilliseconds() != before);

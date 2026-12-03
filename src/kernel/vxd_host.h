@@ -59,8 +59,10 @@ VOID WkPlatArmTimer(ULONG milliseconds);
 ULONG WkPlatDisable(VOID);
 VOID WkPlatRestore(ULONG token);
 #define WK_PLAT_INTERRUPT_FLAG 0x200
+#ifdef WK_CM_TRACE
 /* Trace sample of the VMM scheduler timeout and its delivery count. */
 ULONG WkPlatTickCount(BOOLEAN *armed);
+#endif
 /* With interrupts still masked by WkPlatDisable. Returns with them masked.
  * On success, clockAdvanced reports VMM clock progress across the halt. */
 BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced);

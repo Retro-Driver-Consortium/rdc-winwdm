@@ -262,99 +262,46 @@ at PASSIVE_LEVEL can idle. With physical interrupts masked, the scheduler
 checks the caller's saved IF, the completion flag, the deadline, and
 the DPC, ready thread and due timer queues again.
 
-##### Timer delivery during the current wait
-
-This was the first evidence rule after the initial halt implementation.
-The clock rules below superseded it after the guest reading.
-
-The platform counts deliveries of its scheduler tick, the VMM global
-timeout callback. The scheduler snapshots the counter at entry to each
-idle wait. It spins until at least two callbacks have run in that wait.
-After each halt returns, the scheduler snapshots the counter again with
-interrupts still masked. Another halt requires a callback after that
-snapshot, even if a tick woke the previous halt. The platform also
-requires the tick to be re-armed and stage 2 to be running. The idle path
-keeps spinning whenever the required evidence is absent.
-
-Recent callbacks establish delivery during the wait. If interrupt
-delivery stops after that evidence, one halt can still miss its wake and
-block indefinitely. Neither bound can be checked until execution resumes.
-In the 32-bit protected-mode platform thunk, the interrupt shadow after
-`STI` reaches `HLT` (Intel 80386 Programmer's Reference Manual, STI).
-The thunk restores its entry flags on wake, and the scheduler restores
-the caller's interrupt state. Stage 2 closes the interrupt gate after the
-wait. Both bounds still use the VMM clock. Trace builds report the first
-halt and every 256th after it.
-
-The lifecycle test drives a held registered shutdown through the
-per-send and whole bounds, with enabled and masked interrupts, with no
-tick deliveries, and with deliveries that stop. It checks the initial
-two callbacks, the requirement for a fresh callback after a halt, and
-the start of a new wait after past callbacks have stopped. It also
-queues work between passes and checks that the next idle check lets it
-run first. The fake clock advances on reads independently of callback
-delivery. The guest readings of this rule and its successors are
-recorded in [the test record](../testing/windows-95-sleep-and-shutdown.md#6-fresh-vmm-clock-evidence-during-config_shutdown).
-
-##### Fresh clock evidence during CONFIG_SHUTDOWN
-
-This intermediate rule was superseded by the next subsection.
-
-Recommended option, lane decision. The guest reached its 65 s bound
-with Get_System_Time advancing and no halt reported. A synchronous
-WINWDM pass expires the scheduler's own timers. The platform's
-delivery counter advances only when the VMM dispatcher invokes the
-10 ms Set_Global_Time_Out callback. Chapter 27 of the Microsoft
-Virtual Device Adaptation Guide describes both services.
-[Microsoft VMM timing services](https://www.pcjs.org/documents/books/mspl13/win/w3ddkvxd/)
-
-Use 10 ms of progress on the existing VMM clock as evidence in the
-idle wait. Take the first sample at wait entry, then sample again
-under the interrupt mask before checking the queues and attempting
-a halt. After a halt returns, take a new masked baseline so elapsed
-time during the halt cannot qualify the next one. When the platform
-refuses a halt, wait for another 10 ms before probing it again.
-Restore the IRQ0 mask and periodic channel 0 status checks of the
-earlier halt implementation. The VMM clock is a liveness proxy.
-The PIT and PIC checks establish that the periodic wake path is
-configured. A halt still depends on a later interrupt to resume.
-
-The deadline, work and saved-IF checks gate each halt. Trace builds
-report the first fallback and halt, sample subsequent attempts, and
-report totals with the change in the global timeout count. Test clock
-progress with no global callbacks, a stalled clock, wake time excluded
-from the next interval, masked interrupts, pending work and a platform
-refusal. A Windows 95 guest reading must confirm physical wake and the
-whole bound.
-
 ##### Clock advance across a halt during CONFIG_SHUTDOWN
 
-Recommended option, lane decision under question 670 (maintainers:
-"Pause between checks"). This replaces the preceding rule for evidence
-from a completed halt. The first halt of a wait still requires 10 ms
-of fresh VMM clock progress while spinning. For every eligible halt,
-the platform checks the saved IF, scheduler timeout, PIC and PIT.
-After the platform probes, sample Get_System_Time with interrupts
-masked immediately before the halt primitive, and sample it again
-after the primitive returns with interrupts masked. At least 1 ms
-of progress across the halt is evidence for the next halt after an
-empty pass. A wake with no clock advance clears that evidence and
-starts a new 10 ms interval. A platform refusal also clears the
-evidence and starts a new interval. Each wait starts without evidence
-from a previous halt.
+The first halt of each wait requires 10 ms of fresh VMM clock progress
+while spinning, measured from wait entry. The platform requires stage 2
+to be running with its scheduler tick timeout armed, master PIC IRQ0
+unmasked and out of service, and PIT channel 0 loaded in periodic mode.
+With physical interrupts still masked, it selects the master PIC
+in-service register with OCW3 0x0B at port 0x20 and reads bit 0 from the
+same port. An IRQ0 awaiting EOI blocks another IRQ0 under normal PIC
+priority even with IRQ0 unmasked. The probe leaves the register
+selection in place and changes neither the interrupt mask nor the
+in-service bits. See the Intel 8259A datasheet, order number 231468,
+sections "Fully Nested Mode" and "Reading the 8259A Status".
+[Intel 8259A datasheet](https://dtsheet.com/doc/215061/intel-8259a)
 
-The deadline and work checks still apply on every attempt. Trace
-totals also count halts entered using the previous wake and wakes
-with no clock advance. A halt can still block if interrupt delivery
-stops after a proven wake.
+The platform samples VMM milliseconds with interrupts masked just before
+the halt and again on return. The interrupt shadow after STI reaches HLT
+(Intel 80386 Programmer's Reference Manual, STI). The thunk restores its
+masked entry flags on wake and the scheduler restores the caller's
+interrupt state. A wake that advances the VMM clock by at least 1 ms
+qualifies the next halt after an empty pass, subject to the same scheduler
+and platform checks. A platform refusal or a wake with no clock advance
+returns the wait to spinning for another 10 ms. Stage 2 closes the
+interrupt gate after the wait. Both bounds use the VMM clock.
 
-Host tests exercise the first 10 ms, a chain starting with a 1 ms
-wake, a no-advance wake followed by renewed spinning, pending work,
-platform refusal and wait boundaries. Altered scheduler copies must
-fail when they chain without a qualifying wake, accept a no-advance
-wake, halt too early the first time, or never chain. The
-[final QEMU readings](../testing/wwusb5-usb-readings.md#final-halting-wait-under-question-670)
-record the wake counts, bounds and shutdown wall times.
+The mask, in-service register and PIT checks establish the timer path's
+configuration. They cannot prove delivery, and a halt can still block
+if interrupt delivery stops after a proven wake. Trace builds sample
+halt attempts and report counts for halts, chained halts, fallbacks,
+platform refusals and unproven wakes. The VMM timeout delivery counter
+and its accessor are trace-only.
+
+Host tests cover the first 10 ms, a chain starting with a 1 ms wake,
+a no-advance wake, pending work, platform refusal and wait boundaries.
+The platform fake verifies that an unmasked IRQ0 in service prevents
+the halt and that the halt can proceed when the in-service bit clears.
+An altered platform copy that ignores the in-service register must
+fail that test. The [h4 QEMU readings](../testing/wwusb5-usb-readings.md#final-halting-wait-under-question-670)
+record the wake counts, bounds and shutdown wall times before the
+in-service check was added.
 
 ## 4. What stays
 

@@ -81,7 +81,7 @@ For CONFIGMG rig jobs, `result.json` identifies the package and
 In the earlier trace-only runs, when WKCMPOW held `IRP_MJ_SHUTDOWN`
 in Mode 3, the wait ran scheduler passes without idling. About 210
 groups of 65,536 passes covered the 55 s guest-clock bound under QEMU
-`-icount shift=2`. The final wait can halt between empty scheduler
+`-icount shift=2`. The wait can halt between empty scheduler
 passes under the rules of [design record 0038, question 670](../design/0038-windows-95-sleep-and-shutdown-pass.md#shutdown-wait-idling-question-670-decided).
 The earlier rig had a 240 s post-trigger budget and a 600 s run
 budget. See [the earlier readings](wwusb4-usb-readings.md#finding-4-the-35-r-rows-rig-rebuilt).
@@ -116,22 +116,29 @@ timer trace flag.
 
 ### VMM release and trace image hashes
 
-The lane built both sets with its `build.ps1`. The six release images
+The lane built the sets with its `build.ps1`. The six release images
 from the earlier trace-only head `b2689001` (`out-trace2`) matched
 `dev` byte for byte by SHA-256. Its instrumented cmtrace image had
-the fixed trace hash listed above. The final release images differ
-from `dev` only through the shutdown-idling changes to the
-`vxd_pnp`, `vxd_sched` and `vxd_plat` objects.
+the fixed trace hash listed above. For the final release images
+(`out-hlt5`), the linked objects that differ from `dev` are the
+shutdown-idling changes in `vxd_pnp`, `vxd_sched`, `vxd_plat` and
+the platform halt thunk in `vxd_plat.asm`. Compared with `out-hlt4`,
+only the `vxd_plat` link input changes after normalizing COFF
+timestamps and compiler-generated local labels. This input carries
+the PIC in-service check and the trace-only tick bookkeeping.
 
-| Image | SHA-256, `dev` `eb7b8f0d` (`out-dev`) | SHA-256, `2b1f9cae` (`out-hlt4`) |
-|---|---|---|
-| `WINWDM.386` | `ac79ffa5a3449afd1de385e388a78ef168d34cab64c6f9870ce31caccd26b6b6` | `a414b02d744b212fd1ef9f81ea837325a0cc63d783c4f4f420d7202865f19030` |
-| `W100.386` | `e62bdda55ce01edd3ef05c541a4f748c6ac63a11145e634fcc3db9cdaa9779a3` | `aa8f88ea87fe98bb49a018e68fbc5f257722cc05a9abdb075dc603abe3bb0788` |
-| `W105.386` | `d1a1e092557c04ef1dc29f8ca13d22df9f96e6f3dce8a30471943a007acb440f` | `ccf468a1f2814e6f800055308c3af508350c5efa111c8d4b942bd87d6121b53b` |
-| `W110.386` | `1d3a89cbbae3459424baeaa1a43d2697bd21a9b9617efc39ec9ef3ca09fc2c87` | `e64fb72c543ca97ce8d8f6b6eb24044d38774b09b5e22a6130debcfeb1145e28` |
-| `W120.386` | `45b5b80cb9c5940da79ca566393f7ce2e9468699aa9757d0cf88a2a8150b90e1` | `ebe4b0f6cb5f285a2d3dfa34ba03b01525ae149bc7ad851e2e465109e2de8215` |
-| `W130.386` | `0b1a8a6320d0e62808d2bf990a711ecf4fad4c46d4280d4b32b9c34a33843e0e` | `96aa6698ed40736556a6feda3ed2e0dab01ed2b864bf42c2a50b334a3a5ff3ea` |
-| `cmtrace/WINWDM.386` | `f33e6acf8e0d1aea1062eb9a0bff443e1a3c50e077e783c2c336ec229bc28fc3` | `ed939b8a3b4a4dc4faf2ce720827fbd76c8e8b3163fd651153ca83f21e5645d0` |
+| Image | SHA-256, `dev` `eb7b8f0d` (`out-dev`) | SHA-256, `2b1f9cae` (`out-hlt4`) | SHA-256, final build (`out-hlt5`) |
+|---|---|---|---|
+| `WINWDM.386` | `ac79ffa5a3449afd1de385e388a78ef168d34cab64c6f9870ce31caccd26b6b6` | `a414b02d744b212fd1ef9f81ea837325a0cc63d783c4f4f420d7202865f19030` | `e114a9eab6b463305980a9f4357ef454bc4a6f047a3f9592756083b44b32773e` |
+| `W100.386` | `e62bdda55ce01edd3ef05c541a4f748c6ac63a11145e634fcc3db9cdaa9779a3` | `aa8f88ea87fe98bb49a018e68fbc5f257722cc05a9abdb075dc603abe3bb0788` | `e099f4eac6ae14b3466285fe9d158978bdf3743d09c8d6c04deafaa199ab2815` |
+| `W105.386` | `d1a1e092557c04ef1dc29f8ca13d22df9f96e6f3dce8a30471943a007acb440f` | `ccf468a1f2814e6f800055308c3af508350c5efa111c8d4b942bd87d6121b53b` | `1539b8d62538bd74e3cede67f97505ef1e5301890d1275963d587559bea69090` |
+| `W110.386` | `1d3a89cbbae3459424baeaa1a43d2697bd21a9b9617efc39ec9ef3ca09fc2c87` | `e64fb72c543ca97ce8d8f6b6eb24044d38774b09b5e22a6130debcfeb1145e28` | `2975c0783eef653a23964658dcab7d61d9c737385f207452f1e01ec9c88d19ea` |
+| `W120.386` | `45b5b80cb9c5940da79ca566393f7ce2e9468699aa9757d0cf88a2a8150b90e1` | `ebe4b0f6cb5f285a2d3dfa34ba03b01525ae149bc7ad851e2e465109e2de8215` | `c4fc224d5c281228d3a84f45f32724c89a4819c5fa7495f7c0d2f2276224130b` |
+| `W130.386` | `0b1a8a6320d0e62808d2bf990a711ecf4fad4c46d4280d4b32b9c34a33843e0e` | `96aa6698ed40736556a6feda3ed2e0dab01ed2b864bf42c2a50b334a3a5ff3ea` | `72a6b30d73e2c2f456283d657b4e4f153255a08db25a88d6199b8ec5b7f3db0e` |
+
+| Image | SHA-256, `dev` `eb7b8f0d` (`out-dev`) | SHA-256, `2b1f9cae` (`out-hlt4`) | SHA-256, final build (`out-hlt5`) |
+|---|---|---|---|
+| `cmtrace/WINWDM.386` | `f33e6acf8e0d1aea1062eb9a0bff443e1a3c50e077e783c2c336ec229bc28fc3` | `ed939b8a3b4a4dc4faf2ce720827fbd76c8e8b3163fd651153ca83f21e5645d0` | `454909060ccae4bb9596b61f93c4fad7969ec909dba4c5edc66182a295b44a0e` |
 
 ### Development readings for the halting wait
 
@@ -164,7 +171,9 @@ and PIT probes are still platform checks.
 ### Final halting wait under question 670
 
 The maintainers decided to "Pause between checks". The `-h4` jobs each
-used the `2b1f9cae` cmtrace image (SHA-256 in the build table above).
+used the `2b1f9cae` cmtrace image (SHA-256 in the build table above)
+and read the clock-advance rules before the master PIC in-service
+check was added.
 All six single QEMU readings exited 0. The four held-stack shutdowns
 passed 12/12 checks each and both controls passed 10/10 each. Keys and run end are the runner's elapsed counters. Wall time is the
 difference between the two printed timestamps in each job's queue
@@ -196,7 +205,7 @@ job's queue timestamps) to about 86 s (84 s by the `-h4` timestamps,
 reached its 65 s bound, passed over both stacks and contained both.
 The four held-stack cases closed the interrupt gate and finished
 containment with bus mastering read back off on the skipped stacks.
-The 2400 s rig limit remains as a safety margin. The final shutdown
+The 2400 s rig limit remains as a safety margin. The h4 shutdown
 and restart legs all finished within the 600 s default.
 
 The held-stack traces are in `legs/cm95/results/<job>/run-debugcon.log`
@@ -205,10 +214,13 @@ and the retail shutdown control are under `fetched/<job>/`. The
 restart control verdict and wall time come from its queue log. The
 other five jobs have local package manifests confirming the trace hash.
 The [host tests](windows-95-sleep-and-shutdown.md#7-clock-advance-across-a-halt-during-config_shutdown)
-exercise the policy with a fake platform. The QEMU traces show that the
-guest woke and advanced the clock on these runs. A halt can still block
-if interrupt delivery stops after a proven wake. Real hardware remains
-unread.
+exercise the scheduler policy and the PIC in-service refusal with fake
+hardware. The QEMU traces show that the guest woke and advanced the clock
+on these runs. The PIC mask, in-service and PIT probes cannot prove
+delivery. A halt can still block if interrupt delivery stops after a
+proven wake. Real hardware remains unread.
+
+final-head guest rows: see next commit
 
 ### CMSHUT trigger
 

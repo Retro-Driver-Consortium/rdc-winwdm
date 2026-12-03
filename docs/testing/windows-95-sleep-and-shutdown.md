@@ -159,32 +159,29 @@ The separate check of the rebuilt images reported
 | `W130.386` | `1690826ef170c9bd712c632552ecb324792c44953c3b285f9cb8738fc8f7abfc` |
 | `cmtrace/WINWDM.386` | `b23a3e02c488d0b9446a5a2c7f7cfd7bd647a858d106d10c580986f59f07cc8f` |
 
-The next section records the OSR2 reading of this intermediate build.
+The [development readings](wwusb5-usb-readings.md#development-readings-for-the-halting-wait)
+record the OSR2 QEMU result for this intermediate build.
 
 ## 7. Clock advance across a halt during CONFIG_SHUTDOWN
 
-The single OSR2 QEMU job `wwusb5-osr2-cm-noanswer-h3` used
-`f49778a4` and the cmtrace image listed in section 6. The
-`run-debugcon.log` sample with 347 halts and 589,825 fallbacks was
-intermediate. At timeout it logged 4,004 halts, 7,775,989 fallbacks,
-zero platform refusals, zero callbacks and an armed timeout. The
-whole-bound clock was 64,795 ms. The interrupt gate closed and the
-skipped root's PCI command register read back as 0503. The host log
-reported harness exit 0 and 305 wall seconds between the shutdown
-keys and the end of the run.
+Under question 670 (maintainers: "Pause between checks"), the wait
+requires 10 ms of fresh VMM clock progress before the first halt. A
+wake that advances the clock by at least 1 ms qualifies a chained
+halt after the next empty pass, subject to the same checks. A platform
+refusal or a wake with no clock advance restarts the 10 ms spin period.
+The platform checks that IRQ0 is unmasked and out of service on the master
+PIC and that PIT channel 0 is loaded in periodic mode. These checks cannot
+prove interrupt delivery. A halt can still block if delivery stops after
+a proven wake.
 
-Under question 670 (maintainers: "Pause between checks"), the new
-wait can chain a halt after a wake that advanced VMM time by at
-least 1 ms. The wait requires 10 ms of fresh clock progress before
-the first halt. It requires another 10 ms after a platform refusal
-or a wake with no clock advance. The trace includes chained halts
-and unproven wakes.
-A halt can still block if interrupt delivery stops after a proven
-wake. The final image was read on QEMU, with a simulated platform
-used for the host policy tests below. See the
-[final guest readings](wwusb5-usb-readings.md#final-halting-wait-under-question-670)
-for wake and fallback counts, wall times, the whole bounds and
-containment. The physical wake path on real hardware remains unread.
+The six [h4 QEMU jobs](wwusb5-usb-readings.md#final-halting-wait-under-question-670)
+read the clock-advance rules on OSR2 and retail before the PIC in-service
+check was added. All six exited 0. In the single held-stack OSR2 job
+`wwusb5-osr2-cm-noanswer-h4`, the trace counted 4,005 halts, including
+4,004 chained halts, and 1,610 spin fallbacks at the 64,727 ms whole-bound
+marker. The interrupt gate closed and containment read PCI command 0503
+back from the skipped root. The physical wake path on real hardware
+remains unread.
 
 WSL GCC built the ordinary and `WK_CM_TRACE` lifecycle tests using
 the Makefile's host flags. Both printed
@@ -202,8 +199,8 @@ shutdown while the fake VMM timeout was armed with zero callbacks.
 | Permit the first halt after 9 ms | 0 | 1 | `haltAttempts > 0 && haltPasses[0] == 4` |
 | Discard all wake evidence | 0 | 1 | `haltAttempts > 1 && haltPasses[1] == 5` |
 
-WSL `make -j8 check` exited 0. The MSVC 6.0 `build.ps1` rebuild
-into `out-hlt4` printed
+For `2b1f9cae`, WSL `make -j8 check` exited 0. The MSVC 6.0
+`build.ps1` rebuild into `out-hlt4` printed
 `build_msvc: vmm done` and exited 0. The import check counted 81
 imports on each image and printed `check-imports: 7 images, 0 failed`.
 
@@ -216,3 +213,21 @@ imports on each image and printed `check-imports: 7 images, 0 failed`.
 | `W120.386` | `ebe4b0f6cb5f285a2d3dfa34ba03b01525ae149bc7ad851e2e465109e2de8215` |
 | `W130.386` | `96aa6698ed40736556a6feda3ed2e0dab01ed2b864bf42c2a50b334a3a5ff3ea` |
 | `cmtrace/WINWDM.386` | `ed939b8a3b4a4dc4faf2ce720827fbd76c8e8b3163fd651153ca83f21e5645d0` |
+
+### PIC in-service guard
+
+WSL GCC built the platform halt body over fake master PIC, PIT and halt
+primitives. The ordinary test printed `PASS: 26 platform halt checks`
+and exited 0. With IRQ0 unmasked and in service, the platform refused
+the halt. Clearing that in-service bit allowed the next eligible halt.
+With IRQ0 masked, the halt was refused. An altered copy which read the
+ISR but ignored its value compiled with exit 0 and ran with exit 1.
+Its first failing assertion was
+`!WkPlatHalt(WK_PLAT_INTERRUPT_FLAG, &advanced)` in the in-service case.
+
+WSL `make -j8 check` exited 0. The MSVC 6.0 `build.ps1` rebuild into
+`out-hlt5` printed
+`build_msvc: vmm done` and exited 0. The import check counted 81 imports
+on each image and printed `check-imports: 7 images, 0 failed`. The
+[build hashes](wwusb5-usb-readings.md#vmm-release-and-trace-image-hashes)
+identify the six release images and the trace build.

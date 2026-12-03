@@ -57,11 +57,13 @@ ULONG WkPlatDisable(VOID)
     return token;
 }
 VOID WkPlatRestore(ULONG token) { physicalIf = token & WK_PLAT_INTERRUPT_FLAG; }
+#ifdef WK_CM_TRACE
 ULONG WkPlatTickCount(BOOLEAN *armed)
 {
     *armed = TRUE;                      /* An armed VMM callback can stay deferred. */
     return 0;
 }
+#endif
 
 BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
 {
