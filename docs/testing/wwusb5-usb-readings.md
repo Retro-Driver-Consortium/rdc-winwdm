@@ -371,22 +371,16 @@ SHA-256 of `guest__run-debugcon.log`:
 
 ## Forced interrupt mode 4 under WDMHOST
 
-Forced mode 4 with default strategy 0 refuses to start on hosted NT
-3.x/4.0. The host and old kernels lack
-`IoReportResourceForDetection`, and `hcdMsgNtResolve` hides WDMHOST's
-`IoReportResourceUsage` shim. msi4nt returns `MSGIRQ_STATUS_UNSUPPORTED`
+The tested build of forced mode 4 with default strategy 0 refused to
+start on hosted NT 3.x/4.0. The host and old kernels lacked
+`IoReportResourceForDetection`, and `hcdMsgNtResolve` hid WDMHOST's
+`IoReportResourceUsage` shim. msi4nt returned `MSGIRQ_STATUS_UNSUPPORTED`
 before trying an IRQ. The NT 3.1 xHCI start returned
 `STATUS_DEVICE_CONFIGURATION_ERROR` (`0xC0000182`). See
 [the earlier mode 4 readings](wwusb4-usb-readings.md#rdcuxhcisys-in-mode-4-under-the-host).
 
-Keep the refusal for release 2 and document the limit (recommended
-option, lane decision). Automatic mode 0 is the ordinary setting.
-Exposing the existing legacy reporter would require qualifying
-arbitration while the host holds its PnP gate, failure unwind,
-withdrawal and restart on the xHCI path. A new detection reporter
-would need to preserve kernel arbitration. Explicit strategy 1
-depends on a verified private line. See the
-[open maintainer question 671](#forced-mode-4-question-671).
+The release 2 decision is recorded under
+[question 671](#forced-mode-4-question-671).
 
 ## 4.9-R - Standalone helpers as first owner on NT
 
@@ -410,8 +404,6 @@ The NT 3.1 collision case was not offered by that rig.
 
 ## Forced mode 4 (question 671)
 
-Should release 2 keep and document the forced mode 4 strategy 0
-refusal on hosted NT 3.x/4.0? The lane recommends keeping it. Revisit
-the legacy reporter if the maintainers need strategy 0 and
-rdc-usb-windows can qualify the actual xHCI start and teardown path,
-including contention and actual MSI delivery.
+**Decided** (maintainers). Option A is to make forced mode 4 work on
+hosted NT 3.x/4.0. The work is lane m4nt in rdc-usb-windows record 0231,
+and in WinWDM record 0074 / questions 672-679 if needed.

@@ -111,9 +111,9 @@ on NT 3.51's Standard PC HAL). Diagnosis (instruction-level, by reading the libr
 the claim's preflight (`msi4nt.h` `MsgIrqpIsaClaimLocked`) needs `IoReportResourceForDetection` or `IoReportResourceUsage`; the first is absent on all four systems, the second
 the host supplies (`ioReportResourceUsageShim`) but `hcdMsgNtResolve` in `rdcuxhci.sys` hides it by design (rdc-usb-windows design record 0009, section 13.4, strategy 0 refused
 on older NT), so the library finds neither and returns 5 before any candidate is tried (`msg4.claim.irq=0`, no reasons). With the mode forced to 4 the refusal is
-the specified outcome. A hosted `rdcuxhci.sys` did not start in mode 4 on any of the four systems, and by this reading it will not under the driver's current policy; the host has nothing more to
-serve for it. Item for main (rdc-usb-windows): decide whether the strategy 0 filter stays on hosted NT 3.x/4.0 (then mode 4 there is refused by design and the readings
-above are the answer) or opens for the hosted case (then the same four legs are the check; the helper is in place).
+the specified outcome for the tested build. A hosted `rdcuxhci.sys` did not start in mode 4 on any of the four systems.
+The maintainers chose option A in [question 671](wwusb5-usb-readings.md#forced-mode-4-question-671)
+to make forced mode 4 work on hosted NT 3.x/4.0 in lane m4nt.
 
 ## Finding 3: no drive letter on NT 3.50 and NT 3.1 for a stick that starts after boot
 
