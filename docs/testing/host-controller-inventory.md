@@ -80,3 +80,61 @@ Check multiple shared targets on two controllers, missing registrations,
 removal and reuse, the Partition0 open, class address handling, and gaps
 in disk ordinals. Read both HOSTCTL/WDMHOST version pairs and both waits.
 No guest was started.
+
+## Late ScsiDisk class alias
+
+The controller inventory host test was compiled with GCC 15.2.0 under
+WSL, using -std=c11 -Wall -Wextra -Werror -O2. It checks the unnumbered
+alias, case-insensitive spelling, the positive decimal suffix range and
+rejection of lookalikes, malformed suffixes and a counted trailing NUL.
+The regular run and the AddressSanitizer/UndefinedBehaviorSanitizer
+run each printed:
+
+```text
+WDMHOST controller inventory checks passed
+```
+
+The host group of build_msvc.py linked WDMHOST.SYS with MSVC 6.0,
+Windows 2000 DDK headers and NT 4.0 DDK import libraries. The import
+check matched all 119 imports against wdmhost.sys.allow.
+
+### Inventory diagnostic checks
+
+GCC 15.2.0 under WSL rebuilt hostinv_test with -std=c11 -Wall -Wextra
+-Werror -O2 and again with -fsanitize=address,undefined. Both runs printed:
+
+```text
+WDMHOST controller inventory checks passed
+```
+
+The counted NUL case uses a short, otherwise accepted numbered alias,
+so the extra character reaches the digit loop. Cases also cover a
+non-digit in the final position of a ten-character suffix, a ten-digit
+decimal overflow, the unnumbered full alias and the short name Alias.
+The summary test covers the first tuple, repeated tuples, changes to
+each count and a return to a prior tuple. These host tests exercise
+the pure helpers. The IRP completion, worker wait and class-device
+checks were read in the guest afterwards (NT 3.51 port 1 and NT 4.0 port 2,
+`wwusb4-nt351-xhci-msc-inv-r3` and `wwusb4-nt40-xhci-msc-inv-r3`, in
+`wwusb4-usb-readings.md`): the disk row is listed on both. A mount or media
+read during the query window was not traced.
+
+The MSVC 6.0 host build reported `build_msvc: host done` and
+`build exit 0`. The WDMHOST.SYS SHA-256 was
+`0eaa8c65535953e286b1844ac49292e5ed5d0226071061a9116361a9fd42a1fa`.
+The import check reported 95 self-test cases with zero wrong, and
+119 imports matching wdmhost.sys.allow with zero failed images.
+
+The scan and join summaries now emit on the first tuple and on count
+changes. Their text and the class alias breadcrumb are unchanged.
+Address diagnostics distinguish wait timeouts, other wait statuses,
+unsuccessful completions, and invalid sizes on successful completion.
+
+The earlier task 4.10-R reading found a working NT 3.51 drive with no
+disk row. Static checks of the native class and the storage payload
+identify the late class alias rejected by the old name check. The
+reading did not capture the class object name. The rerun should show
+the inventory's class alias breadcrumb for the stick's HarddiskN,
+a joined disk row on port 1, and the NT 4.0 disk row on port 2. Check
+that the queries alone issue no media commands. No guest rerun has
+been made for this amendment.

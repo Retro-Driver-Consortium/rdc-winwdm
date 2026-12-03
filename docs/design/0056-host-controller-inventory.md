@@ -283,3 +283,73 @@ both removal paths. The table is capped at 256 registrations.
 A registered slot describes the current function under the class ordinal. A subsequent device using that slot can have different
 media. Ineligible and conflicting associations produce no disk row. Shared slot addresses come from the class's cached inquiry address.
 A request forwarded to the shared port has no unit address of its own.
+
+## Late ScsiDisk class alias
+
+Proposed amendment (recommended option, lane decision). The NT 3.51
+storage reading in task 4.10-R found a usable drive with no inventory
+disk row. The storage provider can load the stock ScsiDisk class under
+the volatile service name RdcUsbDiskClassAlias. On a name collision it
+can retry with a positive decimal suffix. The ScsiDisk service omits an
+explicit ObjectName on that load, so the I/O manager names the driver
+object after the alias service. The canonical whole-disk device still
+belongs to ScsiDisk. The inventory's owner check previously accepted
+only \Driver\Disk and \Driver\ScsiDisk.
+
+In rdc-usb-function-drivers at
+`f3bf98089e972df20f3aa3f9f04c97ce8a09de2b`, see
+`src/basic/storage/rdcumsnp.c` (NtScsidiskService, NtLoadClassAlias
+and NtIsClassDisk). NtLoadClassAlias uses the unnumbered name when
+NtAliasNumber is zero and adds the decimal suffix for subsequent
+numbers. The provider checks the native service's image and owner
+defaults and loads the stock image through its alias link to
+the system drivers directory. The class-rig rdcumsc.sys image
+(SHA-256
+`848310c18240de27f0fd9050d270fa3a30cc5a877aeab33ea271b18b701cd5ad`)
+contains the corresponding service, owner and image-link names. In
+that image, VA 0x1fce1 loads the alias service name and VA 0x1ff36
+loads the alias driver object name.
+
+The NT 3.51 SCSIDISK.SYS image (19,952 bytes, SHA-256
+`5d72b37d870d64396fbb057283729c307544c9273b9e8dad15117f8fb8922ae7`)
+uses DiskCount to form the Partition0 name and increments the same
+field at VA 0x1234e after successful creation. DriverEntry installs the
+device-control dispatch at VA 0x12136. That dispatch reaches the
+0x41018 case at VA 0x11bba. The success path at VA 0x11bef copies
+the four cached address bytes and completes with eight bytes. This path
+also covers a removable disk and never forwards GET_ADDRESS to the port.
+
+Accept the case-insensitive, counted \Driver\RdcUsbDiskClassAlias name
+with either no suffix or a canonical positive ULONG suffix. Continue to
+check the canonical Partition0 object name, disk type, initialization
+and verify flags, and the unfiltered base object. Keep the same
+read-attributes open, buffered metadata request, deadlines and
+before/after ownership checks. The driver name uses the existing
+kernel-object trust model. The inventory does not use the alias to
+infer a disk address or a controller association.
+
+Log at most 16 per-disk breadcrumbs per scan, including an alias match.
+The per-disk budget bounds work in the host logger even when the
+256-ordinal scan finds many gaps. The guest reading (third run of lane C,
+`docs/testing/wwusb4-usb-readings.md`) established that the earlier NT 3.51 run
+used the alias (`inv: disk 1: class alias \Driver\RdcUsbDiskClassAlias`) and
+confirmed the disk row on NT 3.51 and NT 4.0. Keep the v1 and v2 formats and output wording.
+
+### Inventory diagnostics
+
+Recommended option, lane decision. Each summary logs its first count
+tuple and later changes to that tuple. A poll of stable counts adds no
+summary lines. The disk worker owns the scan summary state under the
+single-worker gate. The caller compares the join counts under the PnP
+lock and logs after releasing it. Successful v2 replies with no ports
+can report zero counts. The worker publishes its final candidate count
+before signaling completion, and the caller computes the join before
+forming the reply. Ineligible calls queue no worker and use zero disk
+counts. A failed wait or reply adds no join summary.
+
+Report an address wait timeout separately from an unsuccessful wait
+or a failed IOCTL completion. Read the output Length for diagnostics
+only after a successful completion with a full-size reply. Keep the
+disk acceptance checks and both guest matching breadcrumbs. The host
+test checks summary suppression and counted alias rejection. The guest
+reading covers the class IOCTL and ownership join.

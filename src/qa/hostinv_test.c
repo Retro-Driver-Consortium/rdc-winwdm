@@ -42,6 +42,56 @@ static void names(void)
     assert(WhInventoryPortNumber(NULL) == WK_HOST_INV_UNKNOWN);
 }
 
+static void diskClassAliases(void)
+{
+    static const struct {
+        const unsigned short *Name;
+        int Matches;
+    } cases[] = {
+        {u"\\Driver\\RdcUsbDiskClassAlias", 1},
+        {u"\\dRiVeR\\rDcUsbDiskClassAlias1", 1},
+        {u"\\Driver\\RdcUsbDiskClassAlias4294967295", 1},
+        {u"\\Driver\\RdcUsbDiskClassAlias4294967296", 0},
+        {u"\\Driver\\RdcUsbDiskClassAlias11111111111", 0},
+        {u"\\Driver\\RdcUsbDiskClassAlias0", 0},
+        {u"\\Driver\\RdcUsbDiskClassAlias01", 0},
+        {u"\\Driver\\RdcUsbDiskClassAlias-1", 0},
+        {u"\\Driver\\RdcUsbDiskClassAlias\\1", 0},
+        {u"\\Driver\\RdcUsbDiskClassAlias1x", 0},
+        {u"\\Driver\\RdcUsbDiskClassAlias123456789x", 0},
+        {u"\\Driver\\RdcUsbDiskClassAlias9999999999", 0},
+        {u"Alias", 0},
+        {u"\\Driver\\Other", 0},
+        {u"\\Device\\RdcUsbDiskClassAlias", 0},
+        {u"\\Driver\\RdcUsbDiskClassAlia", 0},
+        {u"", 0}
+    };
+    static const unsigned short countedNul[] = u"\\Driver\\RdcUsbDiskClassAlias12";
+    unsigned int i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        const unsigned short *name = cases[i].Name;
+        unsigned int chars = 0;
+        while (name[chars]) ++chars;
+        assert(WhInventoryDiskClassAlias(name, chars) == cases[i].Matches);
+    }
+    assert(WhInventoryDiskClassAlias(countedNul, sizeof(countedNul) / sizeof(countedNul[0]) - 1));
+    assert(!WhInventoryDiskClassAlias(countedNul, sizeof(countedNul) / sizeof(countedNul[0])));
+    assert(!WhInventoryDiskClassAlias(NULL, 28));
+}
+
+static void summaryChanges(void)
+{
+    WH_INV_SUMMARY summary = {0};
+    assert(WhInventorySummaryChanged(&summary, 0, 0, 0));
+    assert(!WhInventorySummaryChanged(&summary, 0, 0, 0));
+    assert(WhInventorySummaryChanged(&summary, 1, 0, 0));
+    assert(WhInventorySummaryChanged(&summary, 1, 1, 0));
+    assert(WhInventorySummaryChanged(&summary, 1, 1, 1));
+    assert(!WhInventorySummaryChanged(&summary, 1, 1, 1));
+    assert(WhInventorySummaryChanged(&summary, 0, 0, 0));
+}
+
 static void negotiation(void)
 {
     union {
@@ -437,6 +487,8 @@ static void disks(void)
 int main(void)
 {
     names();
+    diskClassAliases();
+    summaryChanges();
     negotiation();
     capture();
     format();
