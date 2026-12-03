@@ -69,6 +69,14 @@ SERVICE_COPIES = [
      'else if (wait == WAIT_TIMEOUT) error = NO_ERROR;'),
     ('running-before-listeners-ready', '    waits[PIPE_INSTANCES + 1] = listenersReady;',
      '    report(SERVICE_RUNNING, NO_ERROR, 0, 0);\n    waits[PIPE_INSTANCES + 1] = listenersReady;'),
+    ('listener-count-from-interlocked-return',
+     '            p->ready = TRUE;\n'
+     '            for (i = 0; i < PIPE_INSTANCES && pipes[i].ready; ++i)\n'
+     '                ;',
+     '            {\n'
+     '                static volatile LONG readyCount;\n'
+     '                i = (unsigned)InterlockedIncrement(&readyCount);\n'
+     '            }'),
     ('listener-retries-permanent-error', 'error != ERROR_PIPE_CONNECTED) return error;',
      'error != ERROR_PIPE_CONNECTED) continue;'),
     ('ignore-early-listener-exit', 'return error ? error : ERROR_GEN_FAILURE;', 'return error;'),

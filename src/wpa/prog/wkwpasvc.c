@@ -284,13 +284,14 @@ static CRITICAL_SECTION statusLock;
 #endif
 typedef struct {
     HANDLE pipe;
+    BOOL ready;
     char command[WKUI_COMMAND_MAX], reply[WKUI_REPLY_MAX];
 } PipeInstance;
 
 static HANDLE stopEvent, hostStop, startedEvent, hostThread, listenersReady;
 static HANDLE pipeThreads[PIPE_INSTANCES];
 static PipeInstance pipes[PIPE_INSTANCES];
-static volatile LONG stopping, hostReady, readyCount;
+static volatile LONG stopping, hostReady;
 static unsigned dispatching;
 static BOOL finalizing;
 static int hostResult;
@@ -430,9 +431,16 @@ static DWORD WINAPI serve(void *context)
         }
         if (error != ERROR_PIPE_LISTENING && error != ERROR_PIPE_CONNECTED) return error;
         if (!ready) {
+            unsigned i;
+
             ready = TRUE;
-            if (InterlockedIncrement(&readyCount) == PIPE_INSTANCES &&
-                !SetEvent(listenersReady)) return GetLastError();
+            /* NT 3.x InterlockedIncrement returns only the sign. */
+            EnterCriticalSection(&statusLock);
+            p->ready = TRUE;
+            for (i = 0; i < PIPE_INSTANCES && pipes[i].ready; ++i)
+                ;
+            LeaveCriticalSection(&statusLock);
+            if (i == PIPE_INSTANCES && !SetEvent(listenersReady)) return GetLastError();
         }
         if (error == ERROR_PIPE_LISTENING) {
             error = WaitForSingleObject(stopEvent, SERVICE_POLL_MS);

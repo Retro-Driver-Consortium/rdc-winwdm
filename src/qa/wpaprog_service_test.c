@@ -133,7 +133,12 @@ static void DeleteCriticalSection(CRITICAL_SECTION *p) { assert(*p == 1); *p = 0
 static void EnterCriticalSection(CRITICAL_SECTION *p) { assert(*p == 1); *p = 2; }
 static void LeaveCriticalSection(CRITICAL_SECTION *p) { assert(*p == 2); *p = 1; }
 static LONG InterlockedExchange(volatile LONG *p, LONG v) { LONG old = *p; *p = v; return old; }
-static LONG InterlockedIncrement(volatile LONG *p) { return ++*p; }
+/* NT 3.x reports the sign of the incremented value. */
+static inline LONG InterlockedIncrement(volatile LONG *p)
+{
+    LONG value = ++*p;
+    return (value > 0) - (value < 0);
+}
 static HANDLE GetCurrentProcess(void) { return -2; }
 static BOOL TerminateProcess(HANDLE process, DWORD error)
 {
@@ -349,6 +354,7 @@ static DWORD WaitForMultipleObjects(DWORD count, const HANDLE *handles, int all,
             if (earlyExit == (int)i + 1) return WAIT_OBJECT_0 + 1 + i;
             workerExit[i] = serve(&pipes[i]);
             if (workerExit[i]) return WAIT_OBJECT_0 + 1 + i;
+            if (i == 0) assert(!(signals & (1 << READY)));
         }
         probeListener = 0;
         return signals & (1 << READY) ? WAIT_OBJECT_0 + 3 : WAIT_TIMEOUT;
@@ -446,7 +452,7 @@ static void reset(void)
     pipeCreates = serverStarts = threadError = waitAll = delayedWait = 0;
     busy[0] = busy[1] = clients = overlap = recycle = 0;
     clientPipe = 0;
-    stopping = hostReady = dispatching = finalizing = readyCount = 0;
+    stopping = hostReady = dispatching = finalizing = 0;
     ownerSet = firstFlagError = pipeAttempts = connectFailure = earlyExit = lateFailure = probeListener = 0;
     workerExit[0] = workerExit[1] = processExit = 0;
     traceStuck = connectCalls = recoverLate = renewStuck = 0;
