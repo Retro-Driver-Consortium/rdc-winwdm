@@ -351,7 +351,7 @@ long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module
         CHECK(!i || strcmp(nameList[i - 1], nameList[i]) < 0);
         CHECK(ordinals[i] == i && addresses[i] == &address);
     }
-    if (failAdd) return -1;
+    if (failAdd) return failAdd == 1 ? -1 : 0;
     *table = 30;
     return 0;
 }
@@ -376,6 +376,117 @@ void WK_CDECL WkW120Debug(const char *message)
         snprintf(logText + used, sizeof(logText) - used, "%s", message);
 }
 void WK_CDECL WkW120VxdDeviceInit(void);
+void WK_CDECL WkN51InitComplete(void);
+
+static const struct {
+    unsigned long parent, child, sibling, status, problem;
+    const char *className, *driver;
+} devNodes[] = {
+    { 0, 0, 0, 0, 0, NULL, NULL },
+    { 0, 2, 0, 0, 0, NULL, NULL },
+    { 1, 3, 6, 0x400, 2, "USB", "USB.SYS" },
+    { 2, 0, 4, 0x400, 2, "Net", "NET1.SYS" },
+    { 2, 0, 5, 0, 2, "Net", "NET2.SYS" },
+    { 2, 0, 0, 0x400, 10, "Net", "NET3.SYS" },
+    { 1, 0, 7, 0x400, 2, "nET", "NET4.SYS" },
+    { 1, 0, 8, 0x400, 2, "NetService", "NET5.SYS" },
+    { 1, 0, 9, 0x400, 2, NULL, "NET6.SYS" },
+    { 1, 0, 10, 0x400, 2, "Net", NULL },
+    { 1, 0, 11, 0x400, 2, "Net", "" },
+    { 1, 0, 12, 0x400, 2, "Net", "UNTERMINATED.SYS" },
+    { 1, 0, 0, 0x400, 2, "Net", "NOKEY.SYS" }
+};
+static void (WK_CDECL *retryCallback)(unsigned long);
+static unsigned retrySubmissions, retryWalks, retryRequests;
+static int noFailedNetNodes, cmUnavailable;
+
+unsigned long WK_CDECL WkN51CallAtAppyTime(void (WK_CDECL *handler)(unsigned long),
+    unsigned long refData, unsigned long flags)
+{
+    CHECK(!refData && !flags && handler);
+    ++retrySubmissions;
+    retryCallback = handler;
+    return 0;
+}
+
+unsigned long WK_CDECL WkN51LocateDevNode(unsigned long *node, const char *id, unsigned long flags)
+{
+    CHECK(!id && !flags);
+    ++retryWalks;
+    if (cmUnavailable) return 0xd;
+    *node = 1;
+    return 0;
+}
+
+unsigned long WK_CDECL WkN51GetParent(unsigned long *parent, unsigned long node, unsigned long flags)
+{
+    CHECK(node > 1 && node < sizeof(devNodes) / sizeof(devNodes[0]) && !flags);
+    *parent = devNodes[node].parent;
+    return *parent ? 0 : 0xd;
+}
+
+unsigned long WK_CDECL WkN51GetChild(unsigned long *child, unsigned long node, unsigned long flags)
+{
+    CHECK(node && node < sizeof(devNodes) / sizeof(devNodes[0]) && !flags);
+    *child = devNodes[node].child;
+    return *child ? 0 : 0xd;
+}
+
+unsigned long WK_CDECL WkN51GetSibling(unsigned long *sibling, unsigned long node, unsigned long flags)
+{
+    CHECK(node > 1 && node < sizeof(devNodes) / sizeof(devNodes[0]) && !flags);
+    *sibling = devNodes[node].sibling;
+    return *sibling ? 0 : 0xd;
+}
+
+unsigned long WK_CDECL WkN51GetDevNodeStatus(unsigned long *status, unsigned long *problem,
+    unsigned long node, unsigned long flags)
+{
+    CHECK(node > 1 && node < sizeof(devNodes) / sizeof(devNodes[0]) && !flags);
+    *status = devNodes[node].status;
+    *problem = noFailedNetNodes ? 10 : devNodes[node].problem;
+    return 0;
+}
+
+unsigned long WK_CDECL WkN51ReadRegistryValue(unsigned long node, const char *subkey, const char *name,
+    unsigned long type, void *data, unsigned long *bytes, unsigned long flags)
+{
+    const char *value;
+    size_t length;
+    CHECK(node > 1 && node < sizeof(devNodes) / sizeof(devNodes[0]) && !subkey && type == 1);
+    if (!strcmp(name, "Class")) {
+        CHECK(flags == 0);
+        value = devNodes[node].className;
+    } else {
+        CHECK(!strcmp(name, "NTMPDriver") && flags == 1);
+        value = devNodes[node].driver;
+    }
+    if (!value) return 0x1e;
+    length = strlen(value) + 1;
+    if (node == 11 && flags == 1) --length;
+    if (*bytes < length) return 0x1a;
+    memcpy(data, value, length);
+    *bytes = (unsigned long)length;
+    return 0;
+}
+
+unsigned long WK_CDECL WkN51GetDevNodeKey(unsigned long node, const char *subkey, char *key,
+    unsigned long bytes, unsigned long flags)
+{
+    CHECK(!subkey && !flags && bytes >= 24);
+    if (node == 12) return 0x13;
+    snprintf(key, bytes, "Enum\\USB\\TEST\\%lu", node);
+    return 0;
+}
+
+unsigned long WK_CDECL WkN51SetupDevNode(unsigned long node, unsigned long flags)
+{
+    CHECK(!noFailedNetNodes && flags == 1);
+    CHECK((retryRequests == 0 && node == 3) || (retryRequests == 1 && node == 6));
+    ++retryRequests;
+    WkW120Debug("miniport loader output\r\n");
+    return node == 3 ? 0x13 : 0;
+}
 
 static void reset(void)
 {
@@ -393,6 +504,58 @@ static void reset(void)
     skipIndex = 1;
     expected = &WkW120Entries[0];
     library[0] = companionPath[0] = logText[0] = 0;
+}
+
+static void retryTest(int empty)
+{
+    const char *begin, *snapshot, *before, *after, *retryReport, *request;
+
+    reset();
+    retryWalks = 0;
+    cmUnavailable = 1;
+    failAdd = 1;
+    WkW120VxdDeviceInit();
+    WkN51InitComplete();
+    CHECK(added == 1 && !retrySubmissions && retryWalks == 1);
+    CHECK(strstr(logText, "Device_Init before ndis.sys publication: "
+        "CONFIGMG root unavailable, result 0x0000000D"));
+    CHECK(strstr(logText, "Device_Init did not publish ndis.sys"));
+
+    reset();
+    cmUnavailable = 0;
+    failAdd = 2;
+    WkW120VxdDeviceInit();
+    WkN51InitComplete();
+    CHECK(added == 1 && !retrySubmissions && retryWalks == 2);
+
+    reset();
+    noFailedNetNodes = empty;
+    WkW120VxdDeviceInit();
+    begin = strstr(logText, "WKN51: Device_Init\r\n");
+    snapshot = strstr(logText, empty ?
+        "Device_Init before ndis.sys publication: Problem-02 devnodes 0x00000000, Net 0x00000000" :
+        "Device_Init before ndis.sys publication: Problem-02 devnodes 0x00000009, Net 0x00000006");
+    before = strstr(logText, "Device_Init publishing ndis.sys");
+    after = strstr(logText, "registered ndis.sys");
+    CHECK(begin && snapshot && before && after && begin < snapshot && snapshot < before && before < after);
+    CHECK(!retrySubmissions && retryWalks == 3 && !retryRequests);
+    WkN51InitComplete();
+    WkN51InitComplete();
+    CHECK(retrySubmissions == 1 && retryCallback && retryWalks == 3 && !retryRequests);
+    if (retryCallback) retryCallback(0);
+    CHECK(retryWalks == 4 && retryRequests == (empty ? 0 : 2));
+    retryReport = strstr(logText, empty ?
+        "appy time before retry: Problem-02 devnodes 0x00000000, Net 0x00000000" :
+        "appy time before retry: Problem-02 devnodes 0x00000009, Net 0x00000006");
+    CHECK(after && retryReport && after < retryReport);
+    if (!empty) {
+        request = strstr(logText, "retrying Net devnode Enum\\USB\\TEST\\3, CONFIGMG setup result 0x00000013");
+        CHECK(retryReport && request && retryReport < request);
+        CHECK(strstr(logText, "retrying Net devnode Enum\\USB\\TEST\\6, CONFIGMG setup result 0x00000000"));
+        CHECK(strstr(logText, "could not get registry key for Net devnode 0x0000000C, result 0x00000013"));
+    }
+    WkN51InitComplete();
+    CHECK(retrySubmissions == 1 && retryWalks == 4);
 }
 
 static void probeSetup(void)
@@ -671,7 +834,7 @@ static void probeTest(void)
 
 int main(int argc, char **argv)
 {
-    const char *directory = argc == 2 ? argv[1] : "C:\\WINDOWS";
+    const char *directory = argc >= 2 ? argv[1] : "C:\\WINDOWS";
     reset();
     CHECK(strlen(directory) < sizeof(initDirectory));
     if (strlen(directory) >= sizeof(initDirectory)) return 1;
@@ -844,6 +1007,7 @@ int main(int argc, char **argv)
 
     probeTest();
     probeTraceTest();
+    retryTest(argc == 3);
     printf("wkn51vxd: %u checks, %u failures\n", checks, failures);
     return failures != 0;
 }

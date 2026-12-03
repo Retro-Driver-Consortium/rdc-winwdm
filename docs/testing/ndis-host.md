@@ -1200,3 +1200,29 @@ Three earlier attempts showed nothing on the debug console and a RAM scan of the
 | Summary line | `scan=no hook=yes hashes=unavailable` | the same |
 
 What it shows. The registration of the `NDIS.SYS` table is made during Device_Init (the loader's hook sees it, with the registering code's address in the system area above the low static VxDs), by code that is not in the pages around NDIS's descriptor block: a scan of the loaded image, record 0070's option (a), cannot find it, and the offline reader finds no named NDIS exports in the standalone `NDIS.VXD` of the 98 SE CD (`ndis-summary`: "no named NDIS exports"; `ntkern.vxd` of that CD carries the tables of `ntoskrnl.exe`, `ntpnp.sys` and `hal.dll`, with the counts the hook saw, 359, 16, 34). The hook finds the whole table, count, highest ordinal and layer base exactly, with no scan and no file, installed at the VxD's Sys_Critical_Init, which every VxD receives before any Device_Init; the names themselves are behind the name array the hook reports. The hook was removed at the layer's own Device_Init with `hook remove=ok`, the layer's table registered (`WKN51: registered ndis.sys`) and the system went on to the desktop. Not read: the hook's `ndis.sys` names compared with a second source (the hash of the names in the guest against an independent list), Windows 98 First Edition, the comparison of the two systems' hashes with the CDs' files (this reading used the guests' own files).
+
+## 26. Cold start with an installed USB miniport
+
+The single Windows 98 Second Edition (`res-98se6`) and First Edition
+(`res-fe3`) QEMU cold starts both recorded Problem 02
+(`CM_PROB_DEVLOADER_FAILED`) for `USB\VID_0525&PID_A4A2` in the
+CONFIGMG snapshot. `WKN51` logged its `ndis.sys` registration, but the
+cold-start logs contain no `WKWLTEST` miniport initialization. The
+98 Second Edition hot-plug run reached `NdisGetVersion` and initialized
+USB. The First Edition initial plug also initialized USB. These readings
+leave publication after the first load attempt as a possible cause.
+
+Design record 0080 keeps the existing publication order because the
+earlier table experiment in section 12 could not bind the native NDIS
+detector. WKN51 counts Problem-02 devnodes and their Net-class subset
+immediately before publication in `Device_Init` and again at appy time
+before requesting setup. A successful publication arms one pass at
+`Init_Complete`. Only live Net-class nodes with Problem 02 and a
+nonempty `NTMPDriver` string in their software key are candidates. Each
+setup request logs the devnode's hardware registry key and the CONFIGMG
+result. The populated and empty GCC harness runs passed 16173 and 16097
+checks. The altered-copy suite caught all 37 platform alterations and
+all 13 control entry and hook alterations. The `ndis51vxd` product
+build and cold-start guest readings on both Windows 98 editions and Me
+are owed. The counts can establish when devloader failures were present.
+The original PELDR result would require a loader trace.

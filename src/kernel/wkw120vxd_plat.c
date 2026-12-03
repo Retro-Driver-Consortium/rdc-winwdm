@@ -33,6 +33,34 @@ long WK_CDECL WkW120RegSetValueEx(unsigned long key, const char *name, unsigned 
     unsigned long type, const void *data, unsigned long bytes);
 long WK_CDECL WkW120RegFlushKey(unsigned long key);
 
+#ifdef WK_N51_VXD
+/* CONFIGMG.H, CONFIGMG.INC, CFG.H and VMMREG.H (record 0080). */
+#define WKN51_CM_PROB_DEVLOADER_FAILED 2UL
+#define WKN51_DN_HAS_PROBLEM 0x400UL
+#define WKN51_CM_SETUP_DOWNLOAD 1UL
+#define WKN51_CM_REGISTRY_HARDWARE 0UL
+#define WKN51_CM_REGISTRY_SOFTWARE 1UL
+#define WKN51_REG_SZ 1UL
+
+unsigned long WK_CDECL WkN51LocateDevNode(unsigned long *node, const char *id, unsigned long flags);
+unsigned long WK_CDECL WkN51GetParent(unsigned long *parent, unsigned long node, unsigned long flags);
+unsigned long WK_CDECL WkN51GetChild(unsigned long *child, unsigned long node, unsigned long flags);
+unsigned long WK_CDECL WkN51GetSibling(unsigned long *sibling, unsigned long node, unsigned long flags);
+unsigned long WK_CDECL WkN51SetupDevNode(unsigned long node, unsigned long flags);
+unsigned long WK_CDECL WkN51GetDevNodeStatus(unsigned long *status, unsigned long *problem,
+    unsigned long node, unsigned long flags);
+unsigned long WK_CDECL WkN51GetDevNodeKey(unsigned long node, const char *subkey, char *key,
+    unsigned long bytes, unsigned long flags);
+unsigned long WK_CDECL WkN51ReadRegistryValue(unsigned long node, const char *subkey, const char *name,
+    unsigned long type, void *data, unsigned long *bytes, unsigned long flags);
+unsigned long WK_CDECL WkN51CallAtAppyTime(void (WK_CDECL *handler)(unsigned long),
+    unsigned long refData, unsigned long flags);
+
+static int wkN51TablePublished;
+static int wkN51RetrySubmitted;
+static int wkN51ReportDevNodes(const char *phase, unsigned long *root);
+#endif
+
 /* VMM.H: HEAPZEROINIT; VXDLDR.H: PELDR_LOADFLAG_KEEP_INIT and
  * PELDR_ERR_FILE_UNABLETOOPEN and PELDR_ERR_IMAGE_UNDEFINEDIMPORT
  * (0039, section 2; 0041, section 5). */
@@ -148,7 +176,6 @@ static int wkLibraryPath(char *out, const char *file)
     return 1;
 }
 
-#ifndef WK_N51_VXD
 static void wkDebugHex(unsigned long value)
 {
     static const char digits[] = "0123456789ABCDEF";
@@ -161,6 +188,7 @@ static void wkDebugHex(unsigned long value)
     WkW120Debug(hex);
 }
 
+#ifndef WK_N51_VXD
 static void wkPortClsFailure(const char *operation, const char *target, long rc)
 {
     WkW120Debug("WKW120: ");
@@ -576,15 +604,22 @@ static long WK_CDECL wkAddTable(void *ctx, unsigned long *table, const char *mod
 {
     long rc;
 #ifdef WK_N51_VXD
+    unsigned long root;
+
     /* The FE native array occupies ordinals 1 through 261. */
     if (*(const int *)ctx) ordinalBase = 0x1000;
+    (void)wkN51ReportDevNodes("Device_Init before ndis.sys publication", &root);
+    WkW120Debug("WKN51: Device_Init publishing ndis.sys\r\n");
 #else
     (void)ctx;
 #endif
     rc = WkW120PeldrAddExportTable(table, module, functions, names, ordinalBase,
         nameList, ordinals, addresses, 0);
 #ifdef WK_N51_VXD
-    if (!rc) WkW120Debug("WKN51: registered ndis.sys\r\n");
+    if (!rc && *table) {
+        wkN51TablePublished = 1;
+        WkW120Debug("WKN51: registered ndis.sys\r\n");
+    }
 #endif
     return rc;
 }
@@ -825,6 +860,118 @@ static void wkInstallAvsProbe(void)
 }
 #endif
 
+#ifdef WK_N51_VXD
+static int wkN51DevloaderFailed(unsigned long node)
+{
+    unsigned long status, problem;
+
+    return WkN51GetDevNodeStatus(&status, &problem, node, 0) == 0 &&
+        (status & WKN51_DN_HAS_PROBLEM) && problem == WKN51_CM_PROB_DEVLOADER_FAILED;
+}
+
+static int wkN51NetDevNode(unsigned long node)
+{
+    char className[4];
+    unsigned long bytes = sizeof(className);
+
+    if (WkN51ReadRegistryValue(node, 0, "Class", WKN51_REG_SZ, className, &bytes,
+            WKN51_CM_REGISTRY_HARDWARE) != 0 || bytes != sizeof(className))
+        return 0;
+    return (className[0] == 'N' || className[0] == 'n') &&
+        (className[1] == 'E' || className[1] == 'e') &&
+        (className[2] == 'T' || className[2] == 't') && !className[3];
+}
+
+/* Use the parent links so even a deep device tree needs no extra stack. */
+static unsigned long wkN51NextDevNode(unsigned long node, unsigned long root)
+{
+    unsigned long next;
+    if (WkN51GetChild(&next, node, 0) == 0) return next;
+    while (node != root) {
+        if (WkN51GetSibling(&next, node, 0) == 0) return next;
+        if (WkN51GetParent(&next, node, 0) != 0) break;
+        node = next;
+    }
+    return 0;
+}
+
+static int wkN51ReportDevNodes(const char *phase, unsigned long *root)
+{
+    unsigned long node, failed = 0, net = 0;
+    unsigned long result = WkN51LocateDevNode(root, 0, 0);
+
+    WkW120Debug("WKN51: ");
+    WkW120Debug(phase);
+    if (result != 0) {
+        WkW120Debug(": CONFIGMG root unavailable, result ");
+        wkDebugHex(result);
+        WkW120Debug("\r\n");
+        return 0;
+    }
+    for (node = wkN51NextDevNode(*root, *root); node; node = wkN51NextDevNode(node, *root)) {
+        if (!wkN51DevloaderFailed(node)) continue;
+        ++failed;
+        if (wkN51NetDevNode(node)) ++net;
+    }
+    WkW120Debug(": Problem-02 devnodes ");
+    wkDebugHex(failed);
+    WkW120Debug(", Net ");
+    wkDebugHex(net);
+    WkW120Debug("\r\n");
+    return 1;
+}
+
+static int wkN51HasNtDriver(unsigned long node)
+{
+    char driver[260];
+    unsigned long bytes = sizeof(driver);
+
+    return WkN51ReadRegistryValue(node, 0, "NTMPDriver", WKN51_REG_SZ, driver, &bytes,
+        WKN51_CM_REGISTRY_SOFTWARE) == 0 && bytes > 1 && bytes <= sizeof(driver) &&
+        driver[0] && !driver[bytes - 1];
+}
+
+static void WK_CDECL wkN51RetryDevNodes(unsigned long refData)
+{
+    unsigned long root, node, next, result;
+    char key[260];
+    (void)refData;
+
+    if (!wkN51ReportDevNodes("appy time before retry", &root)) return;
+    for (node = wkN51NextDevNode(root, root); node; node = next) {
+        /* Get the next link before setup can call back into a driver. */
+        next = wkN51NextDevNode(node, root);
+        if (!wkN51DevloaderFailed(node) || !wkN51NetDevNode(node) || !wkN51HasNtDriver(node))
+            continue;
+        result = WkN51GetDevNodeKey(node, 0, key, sizeof(key), WKN51_CM_REGISTRY_HARDWARE);
+        if (result != 0 || !key[0]) {
+            WkW120Debug("WKN51: could not get registry key for Net devnode ");
+            wkDebugHex(node);
+            WkW120Debug(", result ");
+            wkDebugHex(result);
+            WkW120Debug("\r\n");
+            continue;
+        }
+        key[sizeof(key) - 1] = 0;
+        result = WkN51SetupDevNode(node, WKN51_CM_SETUP_DOWNLOAD);
+        WkW120Debug("WKN51: retrying Net devnode ");
+        WkW120Debug(key);
+        WkW120Debug(", CONFIGMG setup result ");
+        wkDebugHex(result);
+        WkW120Debug("\r\n");
+    }
+}
+
+void WK_CDECL WkN51InitComplete(void)
+{
+    if (!wkN51TablePublished || wkN51RetrySubmitted) return;
+    /* CONFIGMG can call back inline. Consume the boot's pass first. */
+    wkN51RetrySubmitted = 1;
+    if (WkN51CallAtAppyTime(wkN51RetryDevNodes, 0, 0) != 0)
+        WkW120Debug("WKN51: could not queue Net devnode retry\r\n");
+}
+#endif
+
 void WK_CDECL WkW120VxdDeviceInit(void)
 {
 #ifdef WK_N51_VXD
@@ -845,9 +992,14 @@ void WK_CDECL WkW120VxdDeviceInit(void)
 #ifdef WK_N51_VXD
     /* Give the core the selected name so its load errors name the file it tried. */
     wkN51Power = 0;
-    if (!wkN51Prepare(&entry, &firstEdition)) return;
-    wkN51Log("selected library: ", entry.Library);
-    WkW120VxdRun(&loader, &entry, 1);
+    wkN51TablePublished = 0;
+    WkW120Debug("WKN51: Device_Init\r\n");
+    if (wkN51Prepare(&entry, &firstEdition)) {
+        wkN51Log("selected library: ", entry.Library);
+        WkW120VxdRun(&loader, &entry, 1);
+    }
+    if (!wkN51TablePublished)
+        WkW120Debug("WKN51: Device_Init did not publish ndis.sys\r\n");
     if (wkN51Power) {
         wkN51PowerEvent(7, 0);
         if (WkN51RegisterPower(wkN51PowerEvent, 0x80000000UL) != 0)

@@ -50,6 +50,30 @@ ALTERED = (
     ("ignore AC notifications", "function == 7 &&", "function == 8 &&"),
     ("accept unknown AC state", "status.AcLine <= 1", "status.AcLine != 0"),
     ("lose native probe on unload", "if (handle) WkW120PeldrFreeModule(handle, 0);", "(void)handle;"),
+    ("ignore failed publication", "if (!wkN51TablePublished || wkN51RetrySubmitted) return;",
+     "if (wkN51RetrySubmitted) return;"),
+    ("accept a missing table handle", "if (!rc && *table) {", "if (!rc) {"),
+    ("allow another retry pass", "if (!wkN51TablePublished || wkN51RetrySubmitted) return;",
+     "if (!wkN51TablePublished) return;"),
+    ("ignore the node's problem status", "(status & WKN51_DN_HAS_PROBLEM) && ", ""),
+    ("retry other problem codes", "problem == WKN51_CM_PROB_DEVLOADER_FAILED", "problem != 0"),
+    ("retry nodes without NTMPDriver", " || !wkN51HasNtDriver(node)", " || (!wkN51HasNtDriver(node) && !node)"),
+    ("read NTMPDriver from the hardware key", "WKN51_CM_REGISTRY_SOFTWARE) == 0",
+     "WKN51_CM_REGISTRY_HARDWARE) == 0"),
+    ("accept empty or unterminated driver names", "bytes > 1 && bytes <= sizeof(driver) &&\n"
+     "        driver[0] && !driver[bytes - 1]", "bytes <= sizeof(driver)"),
+    ("lose the pre-publication count", '(void)wkN51ReportDevNodes("Device_Init before ndis.sys publication", &root);',
+     "(void)root;"),
+    ("lose the retry count", 'wkN51ReportDevNodes("appy time before retry", &root)',
+     "(WkN51LocateDevNode(&root, 0, 0) == 0)"),
+    ("omit the registry key from the log", "WkW120Debug(key);", "wkDebugHex(node);"),
+    ("retry a different class", "    return (className[0] == 'N'",
+     "    if (className[0] == 'U') return 1;\n    return (className[0] == 'N'"),
+    ("reject a differently cased Net class", "className[0] == 'N' || className[0] == 'n'",
+     "className[0] == 'N'"),
+    ("skip nested nodes", "    if (WkN51GetChild(&next, node, 0) == 0) return next;\n", ""),
+    ("use the default setup flags", "WkN51SetupDevNode(node, WKN51_CM_SETUP_DOWNLOAD)",
+     "WkN51SetupDevNode(node, 0)"),
 )
 
 
@@ -277,6 +301,9 @@ HOOK_ALTERED = (
      "    cmp eax, 0\n    je .probe\n    pushfd\n    pushad\n    cld\n    push dword probe_control_count"),
     ("skip the critical gate dispatch", "cmp eax, 0                    ; Sys_Critical_Init",
      "cmp eax, 3                    ; Sys_Critical_Init"),
+    ("skip the boot retry dispatch", "    call _WkN51InitComplete", "    times 5 nop"),
+    ("retry from the critical phase", "cmp eax, 2                    ; Init_Complete\n    jne .done",
+     "cmp eax, 0                    ; Sys_Critical_Init\n    jne .done"),
     ("skip the device gate dispatch", "    push eax\n    call _WkN51ProbeControl\n    add esp, 4",
      "    push eax\n    times 5 nop\n    add esp, 4"),
     ("pass the preamble as the hook entry", "mov esi, probe_hook", "mov esi, probe_hook - 8"),
@@ -336,11 +363,14 @@ def check_hook_entry(root):
         if dispatch:
             critical, complete = (control + dispatch.end(branch) + struct.unpack("<b", dispatch[branch])[0]
                                   for branch in ("critical", "complete"))
+            retry = re.match(rb"\x60\x50\xe8.{4}\x83\xc4\x04\x61\x83\xf8\x02\x75.\x60\xe8(?P<call>.{4})\x61",
+                             code[complete:], re.DOTALL)
             dispatch_matches = (calls.get(control + dispatch.start("trace")) == b"_WkN51ProbeTrace" and
                                 calls.get(control + dispatch.start("gate")) == b"_WkN51ProbeControl" and
                                 calls.get(control + dispatch.start("init")) == b"_WkW120VxdDeviceInit" and
                                 critical == complete and code[critical:critical + 3] == b"\x60\x50\xe8" and
-                                calls.get(critical + 3) == b"_WkN51ProbeControl")
+                                calls.get(critical + 3) == b"_WkN51ProbeControl" and
+                                retry and calls.get(complete + retry.start("call")) == b"_WkN51InitComplete")
         matches = False
         if len(entries) == 2 and entries[0] == entries[1]:
             entry, = struct.unpack("<I", entries[0])
@@ -643,7 +673,7 @@ def main():
         ]
         probe_file = SRC / "kernel/wkw120vxd_probe.c"
         check_altered(platform, source, exe, vxd_command + [str(probe_file)], ALTERED,
-                      runs=((), ("C:\\WINDOWS\\",)))
+                      runs=((), ("C:\\WINDOWS\\", "empty")))
         check_altered(probe_file.read_text(encoding="ascii"), source, exe,
                       vxd_command + [str(SRC / "kernel/wkw120vxd_plat.c")], LOOKUP_PROBE_ALTERED)
         decoder = (SRC / "ndis/ndisexp.c").read_text(encoding="ascii")
@@ -661,17 +691,17 @@ def main():
         check_altered(library, source, exe, command, LIBRARY_ALTERED + MAPPER_ALTERED)
         check_altered(library, source, exe, command + ["-DWK51_QUERY_SAFE"], SAFE_ALTERED)
         command = compiler + [
-            "-pthread", "-DWK51_TEST", f'-DWK51_SOURCE="{source}"',
+            "-pthread", "-DWK51_TEST", f'-DWK51_SOURCE="{source.as_posix()}"',
             "-I" + str(SRC / "ndis"), str(SRC / "qa/wkn51_test.c"),
             str(SRC / "ndis/ndis51.c"), "-o", str(exe),
         ]
         check_altered(library, source, exe, command, STUB_ALTERED)
         check_altered(library, source, exe, command + ["-DWK51_ROUTE_9X"], ROUTE_ALTERED)
-        command = compiler + [f'-DPROBE_IO_SOURCE="{source}"',
+        command = compiler + [f'-DPROBE_IO_SOURCE="{source.as_posix()}"',
                               str(SRC / "qa/wkwltest/wkwlprobeio_test.c"), "-o", str(exe)]
         check_altered((SRC / "qa/wkwltest/wkwlprobeio.h").read_text(encoding="ascii"),
                       source, exe, command, PROBE_IO_ALTERED)
-        command = compiler + [f'-DHOSTCTL_LIB_SOURCE="{source}"', "-I" + str(SRC / "qa"),
+        command = compiler + [f'-DHOSTCTL_LIB_SOURCE="{source.as_posix()}"', "-I" + str(SRC / "qa"),
                               str(SRC / "qa/hostctl_test.c"), "-o", str(exe)]
         check_altered((SRC / "qa/hostctl_lib.h").read_text(encoding="ascii"),
                       source, exe, command, NET_ADOPTION_ALTERED)
