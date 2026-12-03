@@ -188,3 +188,10 @@ built the WPA package with Open Watcom 2 and audited 21 images, with
 zero failures. The documented info-probe build had 83 imports. Its
 separate QAINFO list had stale rows for GetWindowRect, IsWindowVisible
 and SendMessageA, which the build did not import. No guest was run.
+
+## 11. The package's images read again, the comctl32 row and the WPA lists
+
+Roadmap task 0.4, host-only, single readings; the whole build is in [build-reproduction.md](build-reproduction.md), section 13. Section 8's one failing row, the installer built with the stock NSIS stub importing `comctl32.dll!#17`, no longer fails: `check-imports.py` counts ordinal 17 of `comctl32.dll` as `InitCommonControls` (commit `d01a8da3`), and the installer built with the stock NSIS 3.13 stub passes `desktop-setup.exe.allow` ("158 imports"). The export directories of two x86 `comctl32.dll` 6.0.26100.x files read on the build host give `InitCommonControls` as ordinal 17.
+
+`make -o package imports-package` on a build of current sources then failed two other images: `build/NT3/SETUP.EXE` and `build/NT3/UNINST.EXE` import `user32.dll!DdeGetLastError`, which `nt3-wpa-setup.exe.allow` and `nt3-wpa-uninst.exe.allow` did not hold, while the plain lists `nt3-setup.exe.allow` and `nt3-uninst.exe.allow` did. `src/gui/dde.c` calls it. The row was added to both WPA lists; the run after it read "check-imports: 21 images, 0 failed". `make imports` read 58 images and `make check` 89, each "0 failed". No guest was run.
+
