@@ -23,6 +23,8 @@
  * one reply message (its reply, at most WKUI_REPLY_MAX bytes, NUL-ended by
  * the reader), then the service disconnects. */
 #define WKUI_PIPE_NAME        "\\\\.\\pipe\\WKWPA"
+/* FILE_APPEND_DATA also allows creating a server instance. */
+#define WKUI_PIPE_CLIENT_ACCESS (FILE_GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES)
 #define WKUI_SERVICE_NAME     "WKWPASVC"
 #define WKUI_SERVICE_DISPLAY  "WINWDM WPA supplicant"
 #define WKUI_COMMAND_MAX      1024UL   /* a request, with its NUL */

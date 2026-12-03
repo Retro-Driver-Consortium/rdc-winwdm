@@ -30,7 +30,7 @@ COPIES = [
     ('transition', 'ui', 'if (strstr(bracket, "PSK")) return WKUI_SEC_WPA2;', 'if (strstr(bracket, "PSK") && !strstr(bracket, "SAE")) return WKUI_SEC_WPA2;'),
     ('ring-slot', 'ui', 'ring->line[ring->last % WKUI_RING_COUNT]', 'ring->line[(ring->last+1) % WKUI_RING_COUNT]'),
     ('ring-oldest', 'ui', 'ring->last - WKUI_RING_COUNT + 1', 'ring->last - WKUI_RING_COUNT + 2'),
-    ('ace-order', 'sd', 'mask, out->systemSid)', 'mask, out->adminsSid)'),
+    ('ace-order', 'sd', 'systemMask, out->systemSid)', 'systemMask, out->adminsSid)'),
     ('ace-flags', 'sd', '((unsigned char *)ace)[1] = inherit;\n    if (!ops->GetAce', '((unsigned char *)ace)[1] = 0;\n    if (!ops->GetAce'),
     ('dacl-default', 'sd', 'out->sd, 1, out->acl, 0)', 'out->sd, 1, out->acl, 1)'),
     ('sid-leak', 'sd', 'if (sd->systemSid) ops->FreeSid(sd->systemSid);', 'if (sd->systemSid) { }'),
@@ -48,6 +48,7 @@ COPIES = [
     ('sd-revision', 'sd', 'out->sd, WKSD_SD_REVISION)', 'out->sd, WKSD_ACL_REVISION)'),
     ('acl-revision', 'sd', 'InitializeAcl(out->acl, size, WKSD_ACL_REVISION)', 'InitializeAcl(out->acl, size, WKSD_SD_REVISION)'),
     ('acl-size', 'sd', 'size = 8 +', 'size = 12 +'),
+    ('sd-admin-mask', 'sd', 'adminsMask, out->adminsSid', 'systemMask + 0 * adminsMask, out->adminsSid'),
     ('acl-bound', 'sd', 'a > WKSD_ACL_BYTES-24', 'a > ~0UL'),
 ]
 
@@ -57,20 +58,48 @@ SERVICE_COPIES = [
     ('one-pipe-instance', '#define PIPE_INSTANCES 2', '#define PIPE_INSTANCES 1'),
     ('same-pipe-for-both-threads', 'serve, &pipes[i]', 'serve, &pipes[0]'),
     ('close-after-client', '        WkUiWipe(p->command', '        CloseHandle(p->pipe);\n        WkUiWipe(p->command'),
-    ('startup-timeout-stops-service', 'if (wait == WAIT_TIMEOUT) {\n                logLine("wait delayed',
-     'if (0) {\n                logLine("wait delayed'),
+    ('skip-delayed-startup-window', 'if (wait == WAIT_TIMEOUT) {\n        logLine("wait delayed',
+     'if (0) {\n        logLine("wait delayed'),
     ('signal-stop-with-command-active', 'if (stopping && !dispatching) SetEvent(hostStop);',
      'if (stopping) SetEvent(hostStop);'),
     ('commands-before-host', 'if (stopping || !hostReady)', 'if (stopping)'),
     ('startup-is-fail', 'stopping ? "FAIL" : WKUI_STARTING_REPLY', '"FAIL"'),
-    ('startup-wait-forever', 'FALSE, SERVICE_START_MS)', 'FALSE, INFINITE)'),
+    ('startup-wait-forever', 'SERVICE_START_MS - elapsed);', 'INFINITE);'),
+    ('startup-timeout-success', 'else if (wait == WAIT_TIMEOUT) error = ERROR_SERVICE_REQUEST_TIMEOUT;',
+     'else if (wait == WAIT_TIMEOUT) error = NO_ERROR;'),
+    ('running-before-listeners-ready', '    waits[PIPE_INSTANCES + 1] = listenersReady;',
+     '    report(SERVICE_RUNNING, NO_ERROR, 0, 0);\n    waits[PIPE_INSTANCES + 1] = listenersReady;'),
+    ('listener-retries-permanent-error', 'error != ERROR_PIPE_CONNECTED) return error;',
+     'error != ERROR_PIPE_CONNECTED) continue;'),
+    ('ignore-early-listener-exit', 'return error ? error : ERROR_GEN_FAILURE;', 'return error;'),
+    ('omit-first-pipe-flag', 'if (!i) access |= FILE_FLAG_FIRST_PIPE_INSTANCE;',
+     'if (i) access |= FILE_FLAG_FIRST_PIPE_INSTANCE;'),
+    ('no-first-pipe-fallback', '                access = PIPE_ACCESS_DUPLEX;',
+     '                break;'),
+    ('retry-pipe-name-collision', 'error != ERROR_NOT_SUPPORTED)) break;',
+     'error != ERROR_NOT_SUPPORTED && error != ERROR_ACCESS_DENIED)) break;'),
+    ('admins-can-create-pipe', 'GENERIC_ALL, WKUI_PIPE_CLIENT_ACCESS, WKSD_INHERIT_NONE',
+     'GENERIC_ALL, GENERIC_ALL, WKSD_INHERIT_NONE'),
+    ('no-pipe-owner', 'if (built && !SetSecurityDescriptorOwner(sd.sd, sd.systemSid, FALSE))',
+     'if (0 && built && !SetSecurityDescriptorOwner(sd.sd, sd.systemSid, FALSE))'),
+    ('status-after-stopped', 'if (!finalizing && serviceStatus.dwCurrentState) sendStatus();',
+     'if (serviceStatus.dwCurrentState) sendStatus();'),
+    ('stopped-before-pipe-close', '    for (i = 0; i < PIPE_INSTANCES; ++i)\n        if (pipes[i].pipe',
+     '    report(SERVICE_STOPPED, error, 0, 0);\n'
+     '    for (i = 0; i < PIPE_INSTANCES; ++i)\n        if (pipes[i].pipe'),
+    ('stopped-before-trace-join', '    if (!finishTrace()) {',
+     '    report(SERVICE_STOPPED, error, 0, 0);\n    if (!finishTrace()) {'),
     ('host-join-forever', 'WaitForSingleObject(hostThread, SERVICE_JOIN_MS)',
      'WaitForSingleObject(hostThread, INFINITE)'),
     ('pipe-join-forever', 'WaitForMultipleObjects(servers, pipeThreads, TRUE, SERVICE_JOIN_MS)',
      'WaitForMultipleObjects(servers, pipeThreads, TRUE, INFINITE)'),
-    ('ignore-host-error', 'if (wait == WAIT_OBJECT_0 + 1) error = (DWORD)hostResult;',
-     'if (wait == WAIT_OBJECT_0 + 1) error = NO_ERROR;'),
-    ('free-on-abandon', 'if (abandoned) return;', 'if (0) return;'),
+    ('ignore-host-error', 'error = hostResult ? (DWORD)hostResult : ERROR_GEN_FAILURE;',
+     'error = hostResult ? NO_ERROR : ERROR_GEN_FAILURE;'),
+    ('free-on-abandon', 'if (abandoned) {', 'if (0 && abandoned) {'),
+    ('ignore-host-stop-failure', 'if (!WkHostStop()) return ERROR_SERVICE_REQUEST_TIMEOUT;',
+     'if (!WkHostStop()) return NO_ERROR;'),
+    ('ignore-renewal-join-timeout', '!GetExitCodeThread(hostThread, &hostExit) || hostExit',
+     '!GetExitCodeThread(hostThread, &hostExit)'),
     ('stop-signal-outside-lock', '            SetEvent(stopEvent);\n        }\n        LeaveCriticalSection(&statusLock);',
      '        }\n        LeaveCriticalSection(&statusLock);\n        SetEvent(stopEvent);'),
     ('stop-after-pipe-join', 'if (hostStop && !dispatching) SetEvent(hostStop);',
@@ -91,25 +120,46 @@ SERVICE_COPIES = [
 ]
 
 
+def client_access():
+    shared = (PROG / 'wkwpaui.h').read_text(encoding='ascii')
+    return next(line + '\n' for line in shared.splitlines()
+                if line.startswith('#define WKUI_PIPE_CLIENT_ACCESS '))
+
+
 def service_source():
     source = (PROG / 'wkwpasvc.c').read_text(encoding='ascii')
-    return ''.join(source[source.index(start):source.index(end)] for start, end in [
+    return client_access() + ''.join(source[source.index(start):source.index(end)] for start, end in [
         ('static CRITICAL_SECTION logLock;', 'static int sdInitialize'),
         ('#define SERVICE_JOIN_MS', 'static int unregisterService'),
         ('static SERVICE_STATUS_HANDLE statusHandle;', 'int main('),
     ])
 
 
-def service_check(cc, work, names):
-    source = service_source()
-    test = SRC / 'qa/wpaprog_service_test.c'
-    header = work / 'wpaprog_service_under_test.h'
-    exe = work / ('service.exe' if os.name == 'nt' else 'service')
-    copies = [('unaltered service', None, None)] + [
-        case for case in SERVICE_COPIES if not names or case[0] in names]
+CLIENT_COPIES = [
+    ('trust-any-pipe-owner', 'owner && equal(owner, &system)', 'owner && (equal(owner, &system), TRUE)'),
+    ('verify-wrong-pipe-handle', 'query(pipe, OWNER_SECURITY_INFORMATION',
+     'query(pipe + 1, OWNER_SECURITY_INFORMATION'),
+    ('send-on-other-handle', 'transact(pipe, (LPVOID)command', 'transact(pipe + 1, (LPVOID)command'),
+    ('request-create-pipe-access', 'CreateFileA(WKUI_PIPE_NAME, WKUI_PIPE_CLIENT_ACCESS,',
+     'CreateFileA(WKUI_PIPE_NAME, WKUI_PIPE_CLIENT_ACCESS | FILE_APPEND_DATA,'),
+    ('allow-impersonation-before-verification', 'SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS', '0'),
+]
+
+
+def client_source():
+    source = (PROG / 'wkwpa.c').read_text(encoding='ascii')
+    return client_access() + source[source.index('static BOOL pipeRequest'):source.index('/* No caller interprets')]
+
+
+def program_check(cc, work, names, program, source, mutations):
+    test = SRC / ('qa/wpaprog_%s_test.c' % program)
+    header = work / ('wpaprog_%s_under_test.h' % program)
+    exe = work / (program + ('.exe' if os.name == 'nt' else ''))
+    copies = [('unaltered ' + program, None, None)] + [
+        case for case in mutations if not names or case[0] in names]
     for name, old, new in copies:
-        if old is not None and old not in source:
-            raise RuntimeError('service text to alter missing: ' + name)
+        if old is not None and source.count(old) != 1:
+            raise RuntimeError('replacement must match exactly once: ' + name)
         header.write_text(source if old is None else source.replace(old, new, 1), encoding='ascii')
         rc, out = run([cc, '-std=c99', '-Wall', '-Wextra', '-Werror', '-I' + str(work), test, '-o', exe])
         if rc:
@@ -120,6 +170,7 @@ def service_check(cc, work, names):
         if old is not None and not rc:
             raise RuntimeError('SURVIVED ' + name)
         print(out.strip() if old is None else 'caught ' + name)
+    print('%d %s altered copies caught' % (len(copies) - 1, program))
 
 
 def run(cmd):
@@ -177,12 +228,16 @@ def main():
     p.add_argument('--cc', default='gcc')
     p.add_argument('--work-dir', help='keep build files in this directory')
     p.add_argument('--service-header', type=Path, help='write the service test fixture')
+    p.add_argument('--client-header', type=Path, help='write the client test fixture')
     p.add_argument('names', nargs='*')
     args = p.parse_args()
     if args.service_header:
         args.service_header.write_text(service_source(), encoding='ascii')
         return 0
-    unknown = set(args.names) - {c[0] for c in COPIES + SERVICE_COPIES}
+    if args.client_header:
+        args.client_header.write_text(client_source(), encoding='ascii')
+        return 0
+    unknown = set(args.names) - {c[0] for c in COPIES + SERVICE_COPIES + CLIENT_COPIES}
     if unknown:
         p.error('unknown copies: ' + ', '.join(sorted(unknown)))
     ui = (PROG / 'wkwpaui.c').read_text(encoding='ascii')
@@ -194,7 +249,9 @@ def main():
         work = Path(tmp)
         try:
             if not args.names or any(c[0] in args.names for c in SERVICE_COPIES):
-                service_check(args.cc, work, args.names)
+                program_check(args.cc, work, args.names, 'service', service_source(), SERVICE_COPIES)
+            if not args.names or any(c[0] in args.names for c in CLIENT_COPIES):
+                program_check(args.cc, work, args.names, 'client', client_source(), CLIENT_COPIES)
             flags, objs = prepare(args.cc, work)
         except RuntimeError as e:
             print(e)

@@ -87,6 +87,7 @@ WPA_RT = rt/rtstr.c rt/rtconv.c rt/rtfmt.c rt/rtfile.c rt/rtw32.c rt/rtwpa.c rt/
 WPA_CC = i686-w64-mingw32-gcc
 WPA_AR = i686-w64-mingw32-ar
 WPA_NM = i686-w64-mingw32-nm
+WPA_OBJDUMP = i686-w64-mingw32-objdump
 # The Open Watcom programs, Win32's thread start and its callbacks give a
 # 4-byte-aligned stack; GCC then realigns where it needs more. NT runs on
 # pre-Pentium Pro CPUs, so the cross compiler must not assume i686 instructions.
@@ -101,7 +102,7 @@ build/wpa:
 	mkdir -p $@
 
 $(WPA_LIB): $(WPA_UPSTREAM) $(WPA_PORT_SRC) $(WPA_RT) rt/wkrt.h rt/rtfmt32.h \
-    wpa/port/wkwpacfg.h wpa/port/wkwpaws.h wpa/port/stdio.h wpa/port/ctype.h mk/wpaport.mk \
+    wpa/port/wkwpacfg.h wpa/port/wkwpaws.h wpa/port/stdio.h wpa/port/ctype.h mk/wpaport.mk installer/check_i386.py \
     $(wildcard wpa/port/*.h wpa/port/ddk/*.h) include/wknwpaif.h include/wk_gate.h \
     $(shell find wpa/upstream -name '*.h') | build/wpa
 	rm -rf build/wpa/obj && mkdir -p build/wpa/obj
@@ -119,6 +120,7 @@ $(WPA_LIB): $(WPA_UPSTREAM) $(WPA_PORT_SRC) $(WPA_RT) rt/wkrt.h rt/rtfmt32.h \
 	trap 'exit 1' 1 2 3 15; \
 	rm -f $@.tmp; \
 	$(WPA_AR) rcs $@.tmp build/wpa/obj/*.o; \
+	python3 installer/check_i386.py --objdump $(WPA_OBJDUMP) $@.tmp; \
 	$(WPA_NM) -A -u $@.tmp > $@.tmp.undef.raw || exit 1; \
 	$(WPA_NM) -A -g --defined-only $@.tmp > $@.tmp.def.raw || exit 1; \
 	awk '{print $$NF}' $@.tmp.undef.raw > $@.tmp.undef; \

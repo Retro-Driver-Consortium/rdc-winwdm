@@ -93,11 +93,11 @@ int WkHostStart(void)
     return result;
 }
 
-void WkHostStop(void)
+int WkHostStop(void)
 {
     DWORD wait;
     int abandoned = 0;
-    if (!initialized) return;
+    if (!initialized) return 1;
     WkWpaTrace("WkWpaSetMonitor begin", "remove", 0, 0, 0);
     WkWpaSetMonitor(NULL, NULL);
     WkWpaTrace("WkWpaSetMonitor end", "remove", 0, 0, 0);
@@ -121,12 +121,13 @@ void WkHostStop(void)
     WkWpaTrace("WkWpaStop begin", "", 0, 0, 0);
     WkWpaStop();
     WkWpaTrace("WkWpaStop end", "", 0, 0, 0);
-    if (abandoned) return;
+    if (abandoned) return 0;
     if (renewEvent) CloseHandle(renewEvent);
     if (stopEvent) CloseHandle(stopEvent);
     renewEvent = stopEvent = NULL;
     DeleteCriticalSection(&ringLock);
     initialized = 0;
+    return 1;
 }
 
 static void replyText(const char *text, char *reply, unsigned long capacity,

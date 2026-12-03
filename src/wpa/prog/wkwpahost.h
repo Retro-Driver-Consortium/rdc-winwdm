@@ -19,8 +19,8 @@
  * result. Once per process. */
 int WkHostStart(void);
 
-/* Ends it: the monitor removed, the renewal thread ended, WkWpaStop. */
-void WkHostStop(void);
+/* Ends the host. Returns zero if the renewal thread still owns its handles. */
+int WkHostStop(void);
 
 /* One command as the pipe or the 9x window brings it: one WkUiCommandAllowed
  * refuses is answered "FAIL" (result WKWPA_OK); "EVENTS <n>" is answered from

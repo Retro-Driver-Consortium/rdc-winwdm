@@ -279,7 +279,7 @@ static void wording_ring(void)
 }
 /* The model checks arguments and order independently of the descriptor bytes. */
 static int step, failStep, freed, adds, aceGets, liveSys, liveAdm, longSid;
-static unsigned long expectedMask;
+static unsigned long expectedMask[2];
 static unsigned char ace[2][32], sysSid, admSid;
 static char calls[64];
 static int hit(char c) { calls[step++] = c; calls[step] = 0; return step != failStep; }
@@ -295,7 +295,7 @@ static unsigned long sid_len(void *p) {
 }
 static int init_acl(void *p, unsigned long bytes, unsigned long rev) { CHECK(p != NULL && bytes == 52 && rev == 2); return hit('I'); }
 static int add_ace(void *p, unsigned long rev, unsigned long mask, void *sid) {
-    CHECK(p != NULL && rev == 2 && mask == expectedMask);
+    CHECK(p != NULL && rev == 2 && mask == expectedMask[adds < 2 ? adds : 1]);
     CHECK(sid == (adds == 0 ? (void *)&sysSid : (void *)&admSid)); adds++;
     CHECK(adds <= 2); return hit('B');
 }
@@ -313,8 +313,10 @@ static void descriptors(void)
     WkWpaSd sd; WkWpaSdOps ops;
     int i, inherit;
     for (inherit = 0; inherit <= 2; inherit += 2) {
-        reset_model(); failStep = 0; expectedMask = inherit ? 0xf003fUL : 0x10000000UL;
-        CHECK(WkWpaBuildSd(&model, &sd, expectedMask, (unsigned char)inherit));
+        reset_model(); failStep = 0;
+        expectedMask[0] = inherit ? 0xf003fUL : 0x10000000UL;
+        expectedMask[1] = inherit ? 0xf003fUL : 0x12018bUL;
+        CHECK(WkWpaBuildSd(&model, &sd, expectedMask[0], expectedMask[1], (unsigned char)inherit));
         SAME(calls, "DSALLIBBGGT"); CHECK(adds == 2 && aceGets == 2);
         CHECK(ace[0][1] == inherit && ace[1][1] == inherit);
         WkWpaFreeSd(&model, &sd); CHECK(freed == 2 && !liveSys && !liveAdm);
@@ -322,13 +324,13 @@ static void descriptors(void)
     }
     for (i = 1; i <= 11; i++) {
         reset_model(); failStep = i;
-        CHECK(!WkWpaBuildSd(&model, &sd, expectedMask, 2));
+        CHECK(!WkWpaBuildSd(&model, &sd, expectedMask[0], expectedMask[1], 2));
         CHECK(!sd.systemSid && !sd.adminsSid && !liveSys && !liveAdm);
         WkWpaFreeSd(&model, &sd); CHECK(!liveSys && !liveAdm);
     }
     for (i = 1; i <= 3; i++) {
         reset_model(); failStep = 0; longSid = i;
-        CHECK(!WkWpaBuildSd(&model, &sd, expectedMask, 2)); CHECK(freed == 2);
+        CHECK(!WkWpaBuildSd(&model, &sd, expectedMask[0], expectedMask[1], 2)); CHECK(freed == 2);
         CHECK(!sd.systemSid && !sd.adminsSid && !liveSys && !liveAdm);
         CHECK(adds == 0);
     }
@@ -345,10 +347,10 @@ static void descriptors(void)
         case 7: ops.SetSecurityDescriptorDacl = NULL; break;
         case 8: ops.FreeSid = NULL; break;
         }
-        reset_model(); CHECK(!WkWpaBuildSd(&ops, &sd, expectedMask, 2)); CHECK(step == 0);
+        reset_model(); CHECK(!WkWpaBuildSd(&ops, &sd, expectedMask[0], expectedMask[1], 2)); CHECK(step == 0);
         CHECK(!sd.systemSid && !sd.adminsSid);
     }
-    CHECK(!WkWpaBuildSd(NULL, &sd, expectedMask, 0));
+    CHECK(!WkWpaBuildSd(NULL, &sd, expectedMask[0], expectedMask[1], 0));
     memset(&sd, 0, sizeof(sd)); WkWpaFreeSd(&model, &sd);
 }
 int main(void)

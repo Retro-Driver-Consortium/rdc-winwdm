@@ -50,3 +50,13 @@ The programs were built with Open Watcom 2 and the run time of `src/rt` (`src/in
 - The window's handling of a service that stops while it is open, and of a second launch while the first is starting, is written and not exercised.
 - Windows 95 RTM's `GetStockObject(DEFAULT_GUI_FONT)` and NT 3.1's lack of it are handled by a fall back to the system font and are not read.
 - The programs are linked with the port's library, but the supplicant has not been run by them: `wpaprog_test` runs their parts against its own stand-ins, and no guest has run them.
+
+## Pipe authentication, service lifecycle and i386 checks
+
+Design record 0071. On the Ubuntu WSL build host, the WPA program, client and service tests exercised the unaltered code. The client model rejected missing security APIs and non-LocalSystem owners before I/O, and checked that the query and transaction used the same handle. The service model recovered after the diagnostic interval and timed out at the final deadline. It also exercised permanent listener failure, early worker exit, pipe and trace cleanup before the single STOPPED report, and process exit with live handles intact after join timeouts.
+
+The program test passed 1457 checks. The altered-copy run caught all 70 changes (36 service, 5 client, and 29 program and descriptor).
+
+The i386 test accepted a baseline COFF object and rejected a CMOV object and an archive containing it. The WPA archive build passed the disassembly guard before publishing the archive. Linking the two WPA programs with Open Watcom ran the folder check over 71 artifacts. Both program import lists matched. To repeat the folder check, run `python src/installer/check_i386.py src/build`.
+
+A single Windows build-host smoke test queried the same pipe owner from both ends and transacted PING on the client handle using the individual client access rights. The target NT 3.51 and 4.0 exports were checked against their export lists. Guest readings are owed for the service owner, first-instance flag behavior and restart.

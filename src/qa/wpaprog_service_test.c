@@ -6,6 +6,7 @@
  */
 #include <assert.h>
 #include <stdio.h>
+#include <setjmp.h>
 #include <string.h>
 
 typedef unsigned long DWORD;
@@ -23,6 +24,13 @@ typedef struct {
 #define WKWPA_CALL
 #define NO_ERROR 0
 #define ERROR_NOT_ENOUGH_MEMORY 8
+#define ERROR_ACCESS_DENIED 5
+#define ERROR_INVALID_FUNCTION 1
+#define ERROR_GEN_FAILURE 31
+#define ERROR_NOT_SUPPORTED 50
+#define ERROR_INVALID_PARAMETER 87
+#define ERROR_PIPE_NOT_CONNECTED 233
+#define FILE_FLAG_FIRST_PIPE_INSTANCE 0x00080000UL
 #define ERROR_SERVICE_REQUEST_TIMEOUT 1053
 #define ERROR_PIPE_CONNECTED 535
 #define ERROR_PIPE_LISTENING 536
@@ -46,6 +54,11 @@ typedef struct {
 #define SERVICE_ACCEPT_STOP 1
 #define SERVICE_ACCEPT_SHUTDOWN 4
 #define GENERIC_WRITE 2
+#define GENERIC_ALL 0x10000000UL
+#define FILE_GENERIC_READ 0x120089UL
+#define FILE_WRITE_DATA 2
+#define FILE_WRITE_ATTRIBUTES 0x100
+#define FILE_CREATE_PIPE_INSTANCE 4
 #define FILE_SHARE_READ 1
 #define CREATE_ALWAYS 2
 #define FILE_ATTRIBUTE_NORMAL 128
@@ -63,20 +76,37 @@ typedef struct {
 #define WKWPA_OK 0
 
 enum { STOP = 1, HOST_STOP, STARTED, LOG_EVENT, TRACE_THREAD, PIPE_THREAD,
-       PIPE_THREAD2, HOST_THREAD, PIPE, PIPE2, FILE_HANDLE };
-typedef struct { char sd[1]; } WkWpaSd;
+       PIPE_THREAD2, HOST_THREAD, PIPE, PIPE2, FILE_HANDLE, READY };
+typedef struct { char sd[1]; void *systemSid; } WkWpaSd;
 typedef struct {
     DWORD nLength;
     void *lpSecurityDescriptor;
     BOOL bInheritHandle;
 } SECURITY_ATTRIBUTES;
 static const int sdOps;
-static int WkWpaBuildSd(const int *ops, WkWpaSd *sd, DWORD access, int inherit)
-{ assert(ops == &sdOps && sd && access == 0x10000000UL && !inherit); return TRUE; }
+static int WkWpaBuildSd(const int *ops, WkWpaSd *sd, DWORD systemMask, DWORD adminsMask, int inherit)
+{
+    assert(ops == &sdOps && sd && systemMask == GENERIC_ALL && !inherit);
+    assert(adminsMask == (FILE_GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES));
+    assert(!(adminsMask & FILE_CREATE_PIPE_INSTANCE));
+    sd->systemSid = sd;
+    return TRUE;
+}
+static int ownerSet;
+static BOOL SetSecurityDescriptorOwner(void *descriptor, void *sid, BOOL defaulted)
+{
+    assert(descriptor == sid && !defaulted);
+    ownerSet = 1;
+    return TRUE;
+}
 static void WkWpaFreeSd(const int *ops, WkWpaSd *sd) { assert(ops == &sdOps && sd); }
 static DWORD lastError, ticks, stoppedError;
 static int inDispatcher, events, closes, signals, running, stoppedCount;
 static int pipeCreates, serverStarts, threadError, waitAll, delayedWait;
+static int firstFlagError, pipeAttempts, connectFailure, earlyExit, lateFailure, probeListener;
+static int traceStuck, connectCalls, recoverLate, renewStuck;
+static DWORD workerExit[2], processExit;
+static jmp_buf processEnd;
 static int busy[2], clients, overlap, recycle;
 static HANDLE clientPipe;
 static int hostExit, hostStuck, pipeStuck, pipeError, startupWait, runningWait;
@@ -103,6 +133,22 @@ static void DeleteCriticalSection(CRITICAL_SECTION *p) { assert(*p == 1); *p = 0
 static void EnterCriticalSection(CRITICAL_SECTION *p) { assert(*p == 1); *p = 2; }
 static void LeaveCriticalSection(CRITICAL_SECTION *p) { assert(*p == 2); *p = 1; }
 static LONG InterlockedExchange(volatile LONG *p, LONG v) { LONG old = *p; *p = v; return old; }
+static LONG InterlockedIncrement(volatile LONG *p) { return ++*p; }
+static HANDLE GetCurrentProcess(void) { return -2; }
+static BOOL TerminateProcess(HANDLE process, DWORD error)
+{
+    assert(process == -2 && !stoppedCount);
+    processExit = error;
+    longjmp(processEnd, 1);
+}
+static void ExitProcess(DWORD error) { (void)error; assert(0); }
+static BOOL GetExitCodeThread(HANDLE thread, DWORD *error)
+{
+    assert(thread == PIPE_THREAD || thread == PIPE_THREAD2 || thread == HOST_THREAD);
+    *error = thread == HOST_THREAD ? (renewStuck ? ERROR_SERVICE_REQUEST_TIMEOUT : NO_ERROR) :
+                                    workerExit[thread - PIPE_THREAD];
+    return TRUE;
+}
 static void WkWpaSetTrace(void (*sink)(const char *, const char *, DWORD, DWORD, DWORD))
 { assert(sink == logLine); }
 static int RegisterServiceCtrlHandlerA(const char *name, void (*handler)(DWORD))
@@ -113,10 +159,15 @@ static BOOL SetServiceStatus(SERVICE_STATUS_HANDLE h, const SERVICE_STATUS *s)
     assert(h == 1);
     if (s->dwCurrentState == SERVICE_RUNNING) {
         assert(requests == 0 && !pipeError && !running && pipeCreates == 2 && serverStarts == 2);
+        assert((signals & (1 << READY)) && !workerExit[0] && !workerExit[1]);
         ++running;
     }
     if (s->dwCurrentState == SERVICE_STOPPED) {
         assert(++stoppedCount == 1);
+        assert(!(signals & (1 << STOP)) || (closes & (1 << TRACE_THREAD)));
+        if (pipeCreates && pipeError != 1) assert(closes & (1 << PIPE));
+        if (pipeCreates == 2 && !pipeError) assert(closes & (1 << PIPE2));
+        assert(fileWrites);
         stoppedError = s->dwWin32ExitCode;
     }
     return TRUE;
@@ -137,8 +188,8 @@ static HANDLE CreateEventA(void *attrs, int manual, int initial, const char *nam
 {
     assert(!attrs && !initial && !name);
     if (!manual) return LOG_EVENT;
-    assert(events < 3);
-    return STOP + events++;
+    assert(events < 4);
+    return events == 3 ? (++events, READY) : STOP + events++;
 }
 
 static HANDLE CreateThread(void *attr, DWORD stack, THREAD entry, void *arg, DWORD flags, DWORD *id)
@@ -171,7 +222,13 @@ static HANDLE CreateFileA(const char *path, DWORD access, DWORD share, void *att
 static HANDLE CreateNamedPipeA(const char *name, DWORD access, DWORD mode,
     DWORD instances, DWORD output, DWORD input, DWORD timeout, SECURITY_ATTRIBUTES *attrs)
 {
-    assert(!strcmp(name, WKUI_PIPE_NAME) && access == PIPE_ACCESS_DUPLEX);
+    DWORD expected = PIPE_ACCESS_DUPLEX;
+    if (!pipeAttempts++) expected |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+    assert(ownerSet && !strcmp(name, WKUI_PIPE_NAME) && access == expected);
+    if (access & FILE_FLAG_FIRST_PIPE_INSTANCE && firstFlagError) {
+        lastError = firstFlagError;
+        return INVALID_HANDLE_VALUE;
+    }
     assert(mode == (PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_NOWAIT));
     assert(instances == 2 && output == WKUI_REPLY_MAX && input == WKUI_COMMAND_MAX && !timeout);
     assert(attrs && attrs->nLength == sizeof(*attrs) && attrs->lpSecurityDescriptor &&
@@ -202,6 +259,12 @@ static int ConnectNamedPipe(HANDLE h, void *ov)
         busy[0] = 0;
         control(SERVICE_CONTROL_STOP);
         return TRUE;
+    }
+    ++connectCalls;
+    assert(connectCalls < 30);
+    if (connectFailure == h) {
+        lastError = ERROR_INVALID_PARAMETER;
+        return FALSE;
     }
     lastError = h == clientPipe ? ERROR_PIPE_CONNECTED : ERROR_PIPE_LISTENING;
     return FALSE;
@@ -248,7 +311,7 @@ static BOOL WriteFile(HANDLE h, const char *in, DWORD size, DWORD *n, void *ov)
 static void WkUiWipe(void *p, unsigned n) { memset(p, 0, n); }
 
 static int WkHostStart(void) { ++hostStarts; return hostStartResult; }
-static void WkHostStop(void) { ++hostStops; }
+static int WkHostStop(void) { ++hostStops; return !renewStuck; }
 
 #include "wpaprog_service_under_test.h"
 
@@ -276,24 +339,49 @@ static DWORD WaitForMultipleObjects(DWORD count, const HANDLE *handles, int all,
         ++waitAll;
         return pipeStuck ? WAIT_TIMEOUT : WAIT_OBJECT_0;
     }
-    assert(handles[0] == STOP && handles[1] == HOST_THREAD && running);
-    if (count == 3) {
-        assert(handles[2] == STARTED);
-        if (!startupWait++) {
-            assert(timeout == 60000);
-            return hostExit ? WAIT_OBJECT_0 + 1 : hostStuck == 2 ? WAIT_TIMEOUT : WAIT_OBJECT_0 + 2;
+    assert(handles[0] == STOP && handles[1] == PIPE_THREAD && handles[2] == PIPE_THREAD2);
+    if (handles[3] == READY) {
+        assert(count == 4 && timeout == 10000 && !running);
+        /* Run a listener through the first connect. A normal listener is
+         * parked at the poll until the service does the rest of its work. */
+        probeListener = 1;
+        for (unsigned i = 0; i < 2; ++i) {
+            if (earlyExit == (int)i + 1) return WAIT_OBJECT_0 + 1 + i;
+            workerExit[i] = serve(&pipes[i]);
+            if (workerExit[i]) return WAIT_OBJECT_0 + 1 + i;
         }
-        assert(timeout == INFINITE && hostStuck == 2);
-        ++delayedWait;
-        pipeMode = 1;
-        clientPipe = PIPE2;
-        serve(&pipes[1]);
-        assert(pipeWrites == 1 && !strcmp(lastReply, WKUI_STARTING_REPLY));
-        assert(!commandCalls && !(closes & ((1 << PIPE) | (1 << PIPE2))));
-        return WAIT_OBJECT_0;
+        probeListener = 0;
+        return signals & (1 << READY) ? WAIT_OBJECT_0 + 3 : WAIT_TIMEOUT;
     }
-    assert(count == 2 && timeout == INFINITE);
+    assert(handles[3] == HOST_THREAD && running);
+    if (count == 5) {
+        assert(handles[4] == STARTED && timeout == 60000);
+        if (!startupWait++) {
+            if (hostStuck || recoverLate) ticks += timeout;
+            return hostExit ? WAIT_OBJECT_0 + 3 : hostStuck || recoverLate ?
+                WAIT_TIMEOUT : WAIT_OBJECT_0 + 4;
+        }
+        ++delayedWait;
+        PipeInstance *listener = &pipes[handles[2] - PIPE_THREAD];
+        serveCommand(listener);
+        assert(!strcmp(listener->reply, WKUI_STARTING_REPLY));
+        assert(!commandCalls && !(closes & ((1 << PIPE) | (1 << PIPE2))));
+        if (!recoverLate) return WAIT_TIMEOUT;
+        hostReady = 1;
+        return WAIT_OBJECT_0 + 4;
+    }
+    assert(count == 4 && timeout == INFINITE);
     ++runningWait;
+    if (recoverLate) {
+        serveCommand(&pipes[0]);
+        assert(commandCalls == 1 && !strcmp(pipes[0].reply, "OK"));
+    }
+    if (lateFailure) {
+        connectFailure = PIPE2;
+        workerExit[1] = serve(&pipes[1]);
+        assert(workerExit[1]);
+        return WAIT_OBJECT_0 + 2;
+    }
     control(SERVICE_CONTROL_STOP);
     assert(signals & (1 << STOP));
     return WAIT_OBJECT_0;
@@ -307,12 +395,16 @@ static DWORD WaitForSingleObject(HANDLE h, DWORD timeout)
         return WAIT_OBJECT_0;
     case HOST_THREAD:
         assert((signals & (1 << HOST_STOP)) && timeout == 10000);
-        return hostStuck ? WAIT_TIMEOUT : WAIT_OBJECT_0;
+        return hostStuck == 2 ? WAIT_TIMEOUT : WAIT_OBJECT_0;
     case TRACE_THREAD:
-        assert(timeout == 1000);
+        assert(timeout == 1000 && logStopping);
+        if (traceStuck) return WAIT_TIMEOUT;
+        if (logCount) writeTrace(NULL);
+        assert(!logCount);
         return WAIT_OBJECT_0;
     case STOP:
         assert(timeout == 20);
+        if (probeListener) return WAIT_OBJECT_0;
         if (drainPolls && stopInDrain) control(SERVICE_CONTROL_STOP);
         if (stopping) return WAIT_OBJECT_0;
         ticks += timeout;
@@ -347,13 +439,17 @@ static int WkHostCommand(const char *cmd, char *out, DWORD cap, DWORD *len)
 
 static void reset(void)
 {
-    stopEvent = hostStop = startedEvent = hostThread = 0;
+    stopEvent = hostStop = startedEvent = hostThread = listenersReady = 0;
+    memset(&serviceStatus, 0, sizeof(serviceStatus));
     memset(pipes, 0, sizeof(pipes));
     memset(pipeThreads, 0, sizeof(pipeThreads));
     pipeCreates = serverStarts = threadError = waitAll = delayedWait = 0;
     busy[0] = busy[1] = clients = overlap = recycle = 0;
     clientPipe = 0;
-    stopping = hostReady = dispatching = abandoned = 0;
+    stopping = hostReady = dispatching = finalizing = readyCount = 0;
+    ownerSet = firstFlagError = pipeAttempts = connectFailure = earlyExit = lateFailure = probeListener = 0;
+    workerExit[0] = workerExit[1] = processExit = 0;
+    traceStuck = connectCalls = recoverLate = renewStuck = 0;
     statusHandle = 1;
     statusLock = 1;
     logLock = logEvent = logThread = logStopping = logHead = logCount = 0;
@@ -369,11 +465,12 @@ static void reset(void)
 
 static void dispatcher(void)
 {
+    if (setjmp(processEnd)) return;
     serviceMain(0, NULL);
+    control(SERVICE_CONTROL_INTERROGATE);
     if (stopAfterHostExit) control(SERVICE_CONTROL_STOP);
     assert(!(closes & (1 << STOP)));
     finishService();
-    finishTrace();
 }
 
 int main(void)
@@ -396,7 +493,7 @@ int main(void)
     reset();
     hostStartResult = 2;
     runHost(NULL);
-    assert(hostResult == 2 && !hostReady && !hostStops);
+    assert(hostResult == 2 && !hostReady && hostStops == 1);
 
     reset();
     stopDuringSignal = 1;
@@ -431,21 +528,74 @@ int main(void)
     assert(running == 1 && stoppedError == 2 && (closes & (1 << STOP)));
 
     reset();
+    recoverLate = 1;
+    dispatcher();
+    assert(startupWait == 2 && delayedWait == 1 && runningWait == 1 && !stoppedError);
+
+    reset();
+    hostStuck = 1;
+    dispatcher();
+    assert(startupWait == 2 && delayedWait == 1 && !runningWait);
+    assert(stoppedCount == 1 && stoppedError == ERROR_SERVICE_REQUEST_TIMEOUT);
+
+    reset();
     hostStuck = 2;
     dispatcher();
-    assert(startupWait == 2 && delayedWait == 1 && !runningWait && stoppedError == ERROR_SERVICE_REQUEST_TIMEOUT);
-    assert(!(closes & ((1 << HOST_STOP) | (1 << HOST_THREAD) | (1 << STOP))));
+    assert(processExit == ERROR_SERVICE_REQUEST_TIMEOUT && !stoppedCount);
+    assert(!(closes & ((1 << HOST_STOP) | (1 << HOST_THREAD) | (1 << STOP) | (1 << LOG_EVENT))));
 
     reset();
     pipeStuck = 1;
     dispatcher();
-    assert(stoppedError == ERROR_SERVICE_REQUEST_TIMEOUT && !disconnected);
+    assert(processExit == ERROR_SERVICE_REQUEST_TIMEOUT && !stoppedCount && !disconnected);
     assert(!(closes & ((1 << PIPE) | (1 << PIPE2) | (1 << PIPE_THREAD) | (1 << PIPE_THREAD2))));
     assert((signals & (1 << HOST_STOP)) && (closes & (1 << HOST_THREAD)));
 
     reset();
+    renewStuck = 1;
+    hostStop = HOST_STOP;
+    startedEvent = STARTED;
+    assert(runHost(NULL) == ERROR_SERVICE_REQUEST_TIMEOUT);
+    dispatcher();
+    assert(processExit == ERROR_SERVICE_REQUEST_TIMEOUT && !stoppedCount);
+    assert(!(closes & ((1 << PIPE) | (1 << PIPE2) | (1 << LOG_EVENT))));
+
+    reset();
+    traceStuck = 1;
+    dispatcher();
+    assert(processExit == ERROR_SERVICE_REQUEST_TIMEOUT && !stoppedCount);
+    assert(!(closes & ((1 << LOG_EVENT) | (1 << TRACE_THREAD))));
+
+    reset();
+    firstFlagError = ERROR_INVALID_PARAMETER;
+    dispatcher();
+    assert(pipeAttempts == 3 && running == 1 && !stoppedError);
+
+    reset();
+    firstFlagError = ERROR_ACCESS_DENIED;
+    dispatcher();
+    assert(pipeAttempts == 1 && !running && stoppedError == ERROR_ACCESS_DENIED);
+
+    reset();
+    connectFailure = PIPE2;
+    dispatcher();
+    assert(!running && !hostThread && stoppedError == ERROR_INVALID_PARAMETER);
+    assert(connectCalls == 2);
+
+    reset();
+    earlyExit = 2;
+    dispatcher();
+    assert(!running && !hostThread && stoppedError == ERROR_GEN_FAILURE);
+
+    reset();
+    lateFailure = 1;
+    dispatcher();
+    assert(running == 1 && stoppedError == ERROR_INVALID_PARAMETER);
+
+    reset();
     stopEvent = STOP;
     hostStop = HOST_STOP;
+    listenersReady = READY;
     pipes[0].pipe = clientPipe = PIPE;
     pipeMode = stopInDrain = 1;
     serve(&pipes[0]);
@@ -455,6 +605,7 @@ int main(void)
     reset();
     stopEvent = STOP;
     hostStop = HOST_STOP;
+    listenersReady = READY;
     pipes[0].pipe = clientPipe = PIPE;
     pipeMode = 2;
     serve(&pipes[0]);
@@ -463,6 +614,7 @@ int main(void)
     reset();
     stopEvent = STOP;
     hostStop = HOST_STOP;
+    listenersReady = READY;
     pipes[0].pipe = clientPipe = PIPE;
     pipeMode = 3;
     serve(&pipes[0]);
@@ -471,6 +623,7 @@ int main(void)
     reset();
     stopEvent = STOP;
     hostStop = HOST_STOP;
+    listenersReady = READY;
     pipes[0].pipe = clientPipe = PIPE;
     busy[0] = recycle = drained = pipeMode = 1;
     serve(&pipes[0]);
@@ -479,6 +632,7 @@ int main(void)
     reset();
     stopEvent = STOP;
     hostStop = HOST_STOP;
+    listenersReady = READY;
     assert(!makePipes());
     clientPipe = PIPE;
     hostReady = stopInCommand = overlap = 1;
