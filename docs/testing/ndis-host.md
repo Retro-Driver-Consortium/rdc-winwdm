@@ -1030,5 +1030,173 @@ tests passed 1344, 126, 999 and 84 checks respectively.
 
 The generated vectors are made-up images. Comparisons with real
 Windows 98 First Edition, Second Edition and Me images are still owed.
-The guest probe of record 0070, section 5, is still to be run. The VxD
-side has yet to be written.
+
+The decoder reports the number of registration signatures seen before it
+stops and the number of calls it read successfully, including calls for
+other modules. A refusal retains those counters and clears the export
+summary. A successful reading includes a 32-bit FNV-1a hash. In ascending
+byte order by name, the input is each name including its NUL, then its
+public ordinal as four little-endian bytes. The `ndis-summary` command in
+`src/qa/vxd_export_tables.py` prints the file's SHA-256 and the offline
+count, highest named ordinal, layer base and hash for a standalone
+`NDIS.VXD`. The host test passed 215 checks, including hash agreement
+with the offline reader on the generated vectors. Four altered copies
+of the counters and hash were caught.
+
+### WKN51 boot probe
+
+For a guest reading, set the DWORD `FullLookupProbe` in
+`HKLM\System\CurrentControlSet\Services\VxD\WKN51` to 1 and restart.
+Setup writes 0 on a new registration. The supplement's registration
+still uses the same detectors and tables.
+
+The earlier Windows 98 Second Edition and Me emulator boots failed to
+load WKN51.VXD before control dispatch. The probe's assembly state created
+a second resident LE object with flags `0x2243`, which lacks the executable
+bit. The two state words now share the existing resident code object.
+The focused relink produced one LE object with flags `0x2245`. The build
+requires that exact layout and rejected the earlier two-object image.
+Cold-boot confirmation with the corrected image is still owed on both
+guests.
+
+The probe emits one gate line at each of `Sys_Critical_Init` (0) and
+`Device_Init` (1). The read field lists open, query and close
+statuses in that order. A call skipped after an unsuccessful open
+is shown as `skip`. A successful DWORD query displays its value even
+if close fails. Other queries display `none`. With a zero, absent or
+unreadable setting throughout boot, the gate and control lines are the
+only probe output.
+
+A successful DWORD 1 read at `Sys_Critical_Init` installs a live hook on
+`_PELDR_AddExportTable`. A missing or unreadable value, a failed registry
+call, or a value other than DWORD 1 leaves the hook uninstalled and the
+call frames and tables untouched. A successful DWORD 1 read at
+`Device_Init` enables the scan at that phase. The hook always chains
+with the original stack, registers and flags. The service takes nine
+stack arguments and the caller cleans them up (`VXDLDR.H`). The hook
+passes its entry after the `BeginProc HOOK_PROC` header to VMM.
+VMM fills the previous-handler slot referenced by the header.
+It takes the phase from
+`VMM_GetSystemInitState` using the `SYSSTATE_*` ranges. At WKN51's
+`Device_Init` it stops observing and tries to remove the hook. If
+removal fails, the hook continues to chain. NDIS.VXD's order
+`54002000h` precedes WKN51's `54002001h` on the Second Edition and
+Me images read in section 12. A registration in NDIS.VXD's
+`Device_Init` is within the window if the hook installed. One in
+NDIS.VXD's earlier `Sys_Critical_Init` is outside it. The previous
+guest reading found the table already available at WKN51's
+`Device_Init`. The phase of the registration is still owed.
+
+When enabled at `Device_Init` the probe walks up to 256 DDBs, from device
+0028h, and logs a run of present pages around each NDIS anchor (up
+to 8 MiB on either side). It checks the present bit in
+`_CopyPageTable` results, then takes a checked snapshot of each
+distinct run. The DDB reads and page copies mask interrupts between
+checking and reading. The hook checks the caller's frame and the
+pages for its arguments' data while masked. A snapshot that cannot
+be allocated or copied is reported as unavailable. The scan counts
+all literal service signatures in a snapshot and logs the first 64
+per run, decoding each against that run as a single code object.
+A page run can include unrelated devices and data, and serves as a
+guest diagnostic for finding the image bounds.
+
+The Windows 98 Second Edition DDK in
+[the reference inventory](../references/README.md#the-windows-98-second-edition-ddk-for-the-vmm-backends-second-stage)
+supplies the VMM service ordinals, PTE and DDB layout, and
+`BeginProc HOOK_PROC` header in `VMM.INC`, the boot states in
+`VMM.H`, and the registration ABI in `VXDLDR.H`. See the
+`HELP_OTHER.CHM` topics for the individual services. The DDB's
+reserved `Next` field is needed to observe neighboring devices in
+the chain because `Get_DDB` returns one descriptor. The registry
+documentation describes HKLM availability during initialization.
+Registry access at WKN51's critical-init entry and service
+dispatch through the hook on each guest are pending readings.
+
+On each load, the control entry writes its first 64 messages to port
+E9h before testing the message number, reading the registry, or
+installing the hook. This trace is independent of `FullLookupProbe`.
+It prints the original EAX as eight lowercase hex digits followed by
+CRLF. For example, `WKN51-PROBE control msg=00000000` identifies
+`Sys_Critical_Init`. A control line shows that VMM reached the entry.
+A control line for 0 or 1 without its gate line narrows the missing
+output to the path before the gate report.
+
+The debug-console formats follow. Angle brackets indicate fields,
+and numbers are eight lowercase hex digits. Run ends are inclusive.
+The module is printed as `?` if unreadable or undecoded. DDB names
+occupy eight characters. The logger prints dots for nonprintable
+characters and embedded double quotes. Phase values are
+`Sys_Critical_Init`, `Device_Init`, `Init_Complete`, and
+`after-Init_Complete`. A `pushes` status means the nine pushes
+were missing or ambiguous. Other statuses used for refusals
+include `bounds`, `pointer`, `unreadable`, `table`, `ordinal`,
+`duplicate`, and `capacity`.
+
+```text
+WKN51-PROBE control msg=<eax>
+WKN51-PROBE gate msg=<0|1> read=<open>/<query|skip>/<close|skip> value=<dword|none>
+WKN51-PROBE hook install=<ok|failed>
+WKN51-PROBE hook phase=<phase> state=<state> frame=<ptr> status=unreadable
+WKN51-PROBE hook phase=<phase> state=<state> caller=<return> status=<status> module="<name>" handle=<ptr> functions=<n> names=<n> base=<n>
+WKN51-PROBE hook caller=<return> module-address=<ptr> name-array=<ptr> ordinal-array=<ptr> address-array=<ptr> list=<ptr>
+WKN51-PROBE hook remove=<ok|pass-through>
+WKN51-PROBE Get_DDB id=00000028 ddb=<ptr> order=<order> next=<ptr> control=<ptr> services=<ptr>
+WKN51-PROBE Get_DDB id=00000028 ddb=<ptr> unavailable
+WKN51-PROBE chain id=<id> name="<name>" ddb=<ptr> order=<order> control=<ptr>
+WKN51-PROBE chain stopped ddb=<ptr> reason=<unreadable|limit>
+WKN51-PROBE run <ddb|control> start=<address> end=<address>
+WKN51-PROBE run <ddb|control> unavailable anchor=<address>
+WKN51-PROBE scan <ddb|control> hit=<address> status=<status> module="<name>" functions=<n> names=<n> base=<n>
+WKN51-PROBE scan <ddb|control> hits=<n> logged=<n>
+WKN51-PROBE scan <ddb|control> unavailable reason=allocation
+WKN51-PROBE scan <ddb|control> unavailable reason=page address=<address>
+WKN51-PROBE <scan|hook> ndis.sys site=<address> count=<n> highest=<n> base=<n> hash=<fnv>
+WKN51-PROBE hook saw ndis.sys: <yes|no>
+WKN51-PROBE summary scan=<yes|no> hook=<yes|no> hashes=<agree|disagree|unavailable>
+```
+
+The hit and hook lines show the supplied ordinal base. The hash
+line uses the offline report's `count`, `highest`, `base`, and
+`hash` fields for each decoded table, with `base` set to the next
+ordinal after its function slots. At `Init_Complete`, the probe
+compares the per-table counts and hashes without regard to
+registration order. Overlapping scan runs contribute each
+decoded call site once. The comparison is unavailable when either
+side has no hash, an identified NDIS table or hook frame is refused,
+a snapshot fails, or a reporting cap truncates the reading. Each
+source retains up to 64 table hashes. Table decoding allows 512
+names, 4096 function slots, and 128 bytes per string including its
+terminator. The seen markers say whether the probe identified the
+module name.
+
+The fake VMM tests passed 14252 checks with either form of the Windows
+directory. They check the control trace with the probe off,
+including general message values, all 64 lines, and suppression
+beginning with call 65. They check for zero hook installs and memory
+inspections with an absent value or other off setting. Early open, query
+and close failures allow a later successful `Device_Init` read to enable
+the scan alone. The tests also cover the DDB chain and its limits, page
+runs, unreadable pages and frames, a failed hook, pass-through after
+failed removal, and matching and differing hashes. The tests caught all
+50 altered probe copies and all 11 altered control entry, dispatch and
+hook copies. The latter checks resolve the call relocations and catch
+redirections of both the control trace and the observer. The guest
+readings of record 0070, section 5, are still owed.
+
+## 25. The first guest readings of the NDIS.VXD lookup probe (task 6.12-R)
+
+Two single emulator readings in QEMU, on the guest queue's second machine: Windows 98 Second Edition (`w98se-nonusb` base) and Windows Me (`winme-stock-base`), each from a fresh overlay, `WKN51.VXD` (SHA-256 c05a81f4235348252fba36f612a79f853f8053ea84abb72195ec913a25030b01, `wt/wwlan3-vxd` 63b3e5f8, the build's one-object LE image) copied to `C:\WINDOWS\SYSTEM\WKN51` with its libraries and detectors, `HKLM\System\CurrentControlSet\Services\VxD\WKN51` with `StaticVxD` (as `desktop.nsi` writes it) plus `Start` 0 and `FullLookupProbe` 1, one restart, the debug console kept.
+
+Three earlier attempts showed nothing on the debug console and a RAM scan of the guest found no loaded descriptor block: the image was not loaded by VMM at all, with the registry key, with `Start` added and with `device=` in `SYSTEM.INI` (the earlier build's NASM `.data` section had made a second LE object with flags 2243h; an independent read-only review named it, the fix keeps one object with flags 2245h and the build check asserts the layout). With the corrected image both systems loaded it and printed the probe.
+
+| | Windows 98 SE | Windows Me |
+|---|---|---|
+| Gate lines | Sys_Critical_Init and Device_Init: registry reads 0/0/0 (all succeeded), value 1 | the same |
+| Hook | installed at Sys_Critical_Init; saw the registration of `NDIS.SYS` during Device_Init, caller c0375c9b | the same, caller c037814c |
+| The table seen | 277 names (115h functions and names), highest ordinal 115h, layer base 116h, hash 672271e1 | 272 names (110h), highest 110h, base 111h, hash e3e70230 |
+| Other calls seen | the tables of `ntoskrnl.exe`, `hal.dll`, `ntpnp.sys`, `ks.sys`, `PCI.DLL`, `PCIMP.PCI`, `WMIDRV.SYS`, `TCPIP.SYS` | 18 calls in all: those of `ntoskrnl.exe`, `hal.dll`, `ntpnp.sys`, `rt.sys`, `ks.sys`, `PCI.DLL`, `BATTC.SYS`, `PCIMP.PCI`, `WMIDRV.SYS`, `NDIS.SYS`, `tcpip.dll` and `TDI.SYS` |
+| NDIS descriptor block | c0018a14, order 54002000h; the present run of pages around it c0001000 to c007cfff | c0018ea8, order 54002000h; run c0001000 to c0078fff |
+| Scan of that run for the call sequence | 3 hits, all inside `WKN51.VXD` itself (the probe's own constants), none a table of `NDIS.SYS` | the same, 3 hits, none |
+| Summary line | `scan=no hook=yes hashes=unavailable` | the same |
+
+What it shows. The registration of the `NDIS.SYS` table is made during Device_Init (the loader's hook sees it, with the registering code's address in the system area above the low static VxDs), by code that is not in the pages around NDIS's descriptor block: a scan of the loaded image, record 0070's option (a), cannot find it, and the offline reader finds no named NDIS exports in the standalone `NDIS.VXD` of the 98 SE CD (`ndis-summary`: "no named NDIS exports"; `ntkern.vxd` of that CD carries the tables of `ntoskrnl.exe`, `ntpnp.sys` and `hal.dll`, with the counts the hook saw, 359, 16, 34). The hook finds the whole table, count, highest ordinal and layer base exactly, with no scan and no file, installed at the VxD's Sys_Critical_Init, which every VxD receives before any Device_Init; the names themselves are behind the name array the hook reports. The hook was removed at the layer's own Device_Init with `hook remove=ok`, the layer's table registered (`WKN51: registered ndis.sys`) and the system went on to the desktop. Not read: the hook's `ndis.sys` names compared with a second source (the hash of the names in the guest against an independent list), Windows 98 First Edition, the comparison of the two systems' hashes with the CDs' files (this reading used the guests' own files).

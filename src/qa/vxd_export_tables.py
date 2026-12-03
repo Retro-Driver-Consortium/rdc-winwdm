@@ -16,6 +16,7 @@ fixups give the pointers.
 
 Usage, from src/:
   python3 qa/vxd_export_tables.py tables VXD [VXD ...]
+  python3 qa/vxd_export_tables.py ndis-summary VXD [VXD ...]
   python3 qa/vxd_export_tables.py floor WDM.LIB WDM.H OUT.csv VXD [VXD ...]
   python3 qa/vxd_export_tables.py cover SURFACE.csv EXPORTS OUT.csv
   python3 qa/vxd_export_tables.py selftest
@@ -30,8 +31,11 @@ name, whether WINWDM.386's second stage supplies it and where WDMHOST.SYS
 finds it on NT 3.1, 3.5, 3.51 and 4.0 ("system", "host" or nothing), by
 host_resolve.py's order; EXPORTS is the folder host_resolve.py --exports
 takes. A name is measured, not its behaviour (design record 0022, section 4).
+ndis-summary prints the count, highest named ordinal, next layer base and
+FNV-1a hash for each standalone NDIS.VXD.
 """
 import csv
+import hashlib
 import os
 import re
 import struct
@@ -81,15 +85,18 @@ class LE:
             e = data[le + pagetab + 4 * (i - 1):le + pagetab + 4 * i]
             number[i] = (e[0] << 16) | (e[1] << 8) | e[2]
         self.objects = {}
+        self.code_sizes = {}
         self.fixups = set()
         for k in range(1, nobj + 1):
-            vsize, _base, _flags, first, count, _ = struct.unpack_from("<6I", data, le + objtab + 24 * (k - 1))
+            vsize, _base, flags, first, count, _ = struct.unpack_from("<6I", data, le + objtab + 24 * (k - 1))
             buf = bytearray(max(vsize, count * psize))
             for p in range(count):
                 at = datapages + (number[first + p] - 1) * psize
                 chunk = data[at:at + psize]
                 buf[p * psize:p * psize + len(chunk)] = chunk
             self.objects[k] = buf
+            if flags & 4:
+                self.code_sizes[k] = vsize
             for p in range(count):
                 page = number[first + p]
                 start, end = struct.unpack_from("<II", data, le + fpt + 4 * (page - 1))
@@ -210,6 +217,58 @@ def file_tables(path):
     return out
 
 
+def ndis_exports(le, code_sizes):
+    """Sorted (name bytes, public ordinal, address) and base from code calls."""
+    entries = {}
+    layer_base = 0
+    for k, size in sorted(code_sizes.items()):
+        code = le.objects[k]
+        site = code.find(ADD_EXPORT_TABLE, 0, size)
+        while site >= 0:
+            found = pushes(le, k, site)
+            if found is None:
+                raise ValueError("unreadable call in object %d at %#x" % (k, site))
+            _, addresses, ordinals, names, base, named, functions, module, _ = (
+                value for value, _ in found)
+            if le.cstr(module).lower() == b"ndis.sys":
+                if named > functions or base + functions > 0xFFFFFFFF:
+                    raise ValueError("invalid table counts or ordinal base")
+                layer_base = max(layer_base, base + functions)
+                obj, offset = divmod(ordinals, LE.BASE)
+                for i in range(named):
+                    name = le.cstr(le.dword(names + 4 * i))
+                    index, = struct.unpack_from("<H", le.objects[obj], offset + 2 * i)
+                    if index >= functions or name in entries:
+                        raise ValueError("invalid index or duplicate name")
+                    entries[name] = base + index, le.dword(addresses + 4 * index)
+            site = code.find(ADD_EXPORT_TABLE, site + 1, size)
+    return sorted((name, *value) for name, value in entries.items()), layer_base
+
+
+def ndis_hash(entries):
+    """FNV-1a over sorted NUL-terminated names and little-endian DWORD ordinals."""
+    value = 2166136261
+    for name, ordinal, _ in entries:
+        for byte in name + b"\0" + struct.pack("<I", ordinal):
+            value = ((value ^ byte) * 16777619) & 0xFFFFFFFF
+    return value
+
+
+def ndis_summary(path):
+    with open(path, "rb") as source:
+        data = source.read()
+    modules = le_modules(data)
+    if len(modules) != 1 or modules[0][0] is not None:
+        raise ValueError("expected standalone LE image")
+    le = LE(data, modules[0][1])
+    entries, layer_base = ndis_exports(le, le.code_sizes)
+    if not entries:
+        raise ValueError("no named NDIS exports")
+    highest = max(entry[1] for entry in entries)
+    print("%s sha256=%s count=%08x highest=%08x base=%08x hash=%08x" % (
+        path, hashlib.sha256(data).hexdigest(), len(entries), highest, layer_base, ndis_hash(entries)))
+
+
 def registered(paths):
     """{(MODULE, name): [labels]} of the NTOSKRNL.EXE and HAL.DLL names the files register."""
     found = {}
@@ -311,6 +370,14 @@ def selftest():
     image += b"\0" * (datapages - len(image)) + page
     found = tables(LE(bytes(image), 0x80))
     assert found == [("ntoskrnl.exe", ["IoFoo", "KeBar"])], found
+    ndis = bytearray(image)
+    ndis[datapages + 0x200:datapages + 0x20D] = b"NDIS.SYS\0\0\0\0\0"
+    struct.pack_into("<HH", ndis, datapages + 0x250, 1, 0)
+    struct.pack_into("<II", ndis, datapages + 0x260, LE.BASE + 0x30, LE.BASE + 0x40)
+    le_ndis = LE(bytes(ndis), 0x80)
+    entries, base = ndis_exports(le_ndis, le_ndis.code_sizes)
+    assert entries == [(b"IoFoo", 2, LE.BASE + 0x40), (b"KeBar", 1, LE.BASE + 0x30)]
+    assert base == 3 and ndis_hash(entries) == 0x9E71DF61
     # A push imm8 of -1 is sign-extended.
     other = bytearray(image)
     base = datapages + 0x10
@@ -347,6 +414,13 @@ def main(argv):
                     print("%s: a call not read (its arguments are not pushed immediates)" % label)
                 else:
                     print("%s: %s %d: %s" % (label, module, len(names), " ".join(names)))
+    elif argv[:1] == ["ndis-summary"] and len(argv) > 1:
+        for path in argv[1:]:
+            try:
+                ndis_summary(path)
+            except (OSError, ValueError, IndexError, KeyError, struct.error) as error:
+                print("%s: %s" % (path, error), file=sys.stderr)
+                return 1
     elif argv[:1] == ["floor"] and len(argv) > 4:
         floor(argv[1], argv[2], argv[3], argv[4:])
     elif argv[:1] == ["cover"] and len(argv) == 4:

@@ -131,4 +131,10 @@ typedef struct {
  * 3.5, "Rollback"). */
 void WK_CDECL WkW120VxdRun(const WKW120_LOADER *loader, const WKW120_ENTRY *entries, unsigned short count);
 
+#ifdef WK_N51_VXD
+void WK_CDECL WkN51ProbeTrace(unsigned message, unsigned *count);
+void WK_CDECL WkN51ProbeControl(unsigned message);
+void WK_CDECL WkN51ProbeObserve(unsigned frame);
+#endif
+
 #endif

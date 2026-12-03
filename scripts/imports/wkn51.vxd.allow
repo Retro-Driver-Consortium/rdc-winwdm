@@ -2,8 +2,13 @@
 
 vxd-0001!004f   _HeapAllocate(bytes, flags)
 vxd-0001!0051   _HeapFree(address, flags)
+vxd-0001!0061   _CopyPageTable(page, count, buffer, flags)
+vxd-0001!0090   Hook_Device_Service
 vxd-0001!00b7   Get_Config_Directory: the Windows folder
-# The shared assembly links these registry thunks. The N51 build does not call them.
+vxd-0001!0111   VMM_GetSystemInitState
+vxd-0001!011c   Unhook_Device_Service
+vxd-0001!0146   Get_DDB
+# The shared assembly links the registry thunks. The probe opens, queries and closes its key.
 vxd-0001!0148   _RegOpenKey(key, subkey, &result)
 vxd-0001!0149   _RegCloseKey(key)
 vxd-0001!014f   _RegDeleteValue(key, name)

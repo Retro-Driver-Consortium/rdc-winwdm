@@ -173,6 +173,188 @@ ROUTE_ALTERED = (
 )
 
 
+EXPORT_PROBE_ALTERED = (
+    ("accept an absent call object",
+     "    if (!object || !object->Code",
+     "    if (!object) return WKN_EXP_OK;\n    if (!object->Code"),
+    ("omit the signature hit", "++image->Result->ScanHits;", "(void)image->Result->ScanHits;"),
+    ("count an unreadable call as accepted",
+     "if (!call.HasPushes || call.Ambiguous) return WKN_EXP_PUSHES;",
+     "if (!call.HasPushes || call.Ambiguous) { ++image->Result->AcceptedCalls; return WKN_EXP_PUSHES; }"),
+    ("omit the name terminator from the hash",
+     "        do {\n            hash = (hash ^ *name) * 16777619u;\n        } while (*name++);",
+     "        while (*name) hash = (hash ^ *name++) * 16777619u;"),
+    ("hash only the low half of each ordinal", "for (j = 0; j < 4; ++j)", "for (j = 0; j < 2; ++j)"),
+)
+
+LOOKUP_PROBE_ALTERED = (
+    ("gate the entry trace on the registry value", 'probeLog("control msg=%x", message);',
+     'if (enabled) probeLog("control msg=%x", message);'),
+    ("omit the entry trace", 'probeLog("control msg=%x", message);', "(void)message;"),
+    ("trace the count instead of the message", 'probeLog("control msg=%x", message);',
+     '(void)message; probeLog("control msg=%x", *count);'),
+    ("cap the control trace at 63", "if (*count >= 64) return;", "if (*count >= 63) return;"),
+    ("cap the control trace at 65", "if (*count >= 64) return;", "if (*count >= 65) return;"),
+    ("ignore the probe value", "size == 4 && value == 1", "size == 4"),
+    ("ignore a close failure", "queryStatus == 0 && closeStatus == 0", "queryStatus == 0"),
+    ("misreport the failed open status", "(unsigned)openStatus, query, close, data", "0u, query, close, data"),
+    ("swap the query and close statuses", "(unsigned)openStatus, query, close, data",
+     "(unsigned)openStatus, close, query, data"),
+    ("omit the late gate line",
+     '    probeLog("gate msg=%s read=%x/%s/%s value=%s",',
+     '    if (!message) probeLog("gate msg=%s read=%x/%s/%s value=%s",'),
+    ("omit the early gate line",
+     '    probeLog("gate msg=%s read=%x/%s/%s value=%s",',
+     '    if (message) probeLog("gate msg=%s read=%x/%s/%s value=%s",'),
+    ("hook a readable off gate", "if (enabled) {\n            observing =",
+     "if (!enabled) {\n            observing ="),
+    ("install the hook without opt-in", "if (enabled) {\n            observing =",
+     "if (message == 0) {\n            observing ="),
+    ("install the hook at Device_Init", "        if (enabled) scanNdis();",
+     "        if (enabled && !observing) observing = WkN51ProbeHook();\n        if (enabled) scanNdis();"),
+    ("log removal when off", 'if (enabled) probeLog("hook remove=%s"',
+     'probeLog("hook remove=%s"'),
+    ("ignore the probe type", "type == 4 && size == 4 && value == 1", "size == 4 && value == 1"),
+    ("ignore the probe size", "type == 4 && size == 4 && value == 1", "type == 4 && value == 1"),
+    ("miss critical init", "if (message == 0) {", "if (message == 3) {"),
+    ("walk even when the probe is off", "if (enabled) scanNdis();", "scanNdis();"),
+    ("report before Init_Complete", "enabled && message == 2", "enabled && message == 3"),
+    ("query a different DDB", "WkN51ProbeGetDdb(0x28)", "WkN51ProbeGetDdb(0x27)"),
+    ("drop the service table pointer", "control, dword(ddb + DDB_SERVICES)", "control, 0u"),
+    ("shorten the device name", "        name[8] = 0;", "        name[7] = name[8] = 0;"),
+    ("ignore DDB next", "next = dword(ddb + DDB_NEXT);", "next = 0;"),
+    ("walk one extra DDB", "i < DDB_LIMIT; ++i", "i <= DDB_LIMIT; ++i"),
+    ("read only the first PTE of a range", "page <= last; ++page", "page <= last; page += last - page + 1"),
+    ("accept a non-present PTE", "&& (entry & 1);", "&& entry;"),
+    ("read without masking interrupts", "unsigned i, flags = WkN51ProbeMask();", "unsigned i, flags = 0x200;"),
+    ("shorten the page runs", "8 * 1024 * 1024", "4 * 1024 * 1024"),
+    ("drop the upper page", "(last - first + 1) << PAGE_SHIFT", "(last - first) << PAGE_SHIFT"),
+    ("scan the DDB run twice", 'scanRun("control", &controlRun);', 'scanRun("control", &ddbRun);'),
+    ("scan matching runs twice",
+     "if (ddbRun.Object.Start != controlRun.Object.Start || ddbRun.Object.Length != controlRun.Object.Length)",
+     "if (controlRun.Object.Length)"),
+    ("skip the scan after a failed hook", '        if (enabled) scanNdis();', '        if (enabled && hookReading.Seen) scanNdis();'),
+    ("continue when a snapshot page disappears", "            goto release;",
+     "            if (!offset) goto release;\n            break;"),
+    ("scan only within each page", "        for (i = 0; i < sizeof(signature)",
+     "        if ((offset & (PAGE_BYTES - 1)) > PAGE_BYTES - sizeof(signature)) continue;\n"
+     "        for (i = 0; i < sizeof(signature)"),
+    ("scan for a different service", "{ 0xcd, 0x20, 0x0c, 0, 0x27, 0 }", "{ 0xcd, 0x20, 0x0d, 0, 0x27, 0 }"),
+    ("stop counting at the log cap", "if (++hits > HIT_LIMIT) continue;", "if (hits == HIT_LIMIT) break;\n        ++hits;"),
+    ("log more than 64 hits", "if (++hits > HIT_LIMIT) continue;", "if (++hits > HIT_LIMIT + 1) continue;"),
+    ("omit the scan's table hash", '        recordTable("scan", site, status, &report, &scanReading);',
+     '        (void)scanReading;'),
+    ("lose the hook's caller", "phase, state, caller, statusName(status)", "phase, state, 0u, statusName(status)"),
+    ("validate only the return address", "liveRead(0, frame, 4 + sizeof(args))", "liveRead(0, frame, 4)"),
+    ("lose the hook failure report", 'probeLog("hook install=%s"',
+     'probeLog("hook install status=%s"'),
+    ("label all calls Device_Init", 'phase = "Sys_Critical_Init";', 'phase = "Device_Init";'),
+    ("lose the phase of an unreadable hook frame",
+     'probeLog("hook phase=%s state=%x frame=%x status=unreadable", phase, state, call->Frame);',
+     'probeLog("hook frame=%x status=unreadable", call->Frame);'),
+    ("omit the hook's table hash", '    recordTable("hook", caller, status, &call->Report, &hookReading);',
+     '    (void)hookReading;'),
+    ("keep observing after unhook fails", "            observing = 0;", "            observing = 1;"),
+    ("skip the unhook", "removed = WkN51ProbeUnhook();", "removed = 0;"),
+    ("report a refused hook table as unseen",
+     "    reading->Seen = 1;\n    if (status != WKN_EXP_OK)",
+     "    reading->Seen = status == WKN_EXP_OK;\n    if (status != WKN_EXP_OK)"),
+    ("ignore the names and ordinals hash",
+     "scanReading.Tables[i].Hash == hookReading.Tables[j].Hash", "hookReading.Tables[j].Hash"),
+    ("invert hash agreement", 'if (j == hookReading.Count) return "disagree";',
+     'if (j == hookReading.Count) return "agree";'),
+)
+
+HOOK_ALTERED = (
+    ("omit the call at control entry", "    call _WkN51ProbeTrace", "    times 5 nop"),
+    ("redirect the control trace", "    call _WkN51ProbeTrace", "    call _WkW120VxdKernel32"),
+    ("redirect the hook observer", "    call _WkN51ProbeObserve", "    call _WkW120VxdKernel32"),
+    ("pass the wrong message register", "    push eax\n    call _WkN51ProbeTrace",
+     "    push ebx\n    call _WkN51ProbeTrace"),
+    ("lose the entry flags", "    popfd\n%endif\n    cld", "    add esp, 4\n%endif\n    cld"),
+    ("place the trace after the critical message check",
+     "    pushfd\n    pushad\n    cld\n    push dword probe_control_count",
+     "    cmp eax, 0\n    je .probe\n    pushfd\n    pushad\n    cld\n    push dword probe_control_count"),
+    ("skip the critical gate dispatch", "cmp eax, 0                    ; Sys_Critical_Init",
+     "cmp eax, 3                    ; Sys_Critical_Init"),
+    ("skip the device gate dispatch", "    push eax\n    call _WkN51ProbeControl\n    add esp, 4",
+     "    push eax\n    times 5 nop\n    add esp, 4"),
+    ("pass the preamble as the hook entry", "mov esi, probe_hook", "mov esi, probe_hook - 8"),
+    ("pass the preamble to unhook", "mov esi, probe_hook\n    int 20h\n    dd 0001011Ch",
+     "mov esi, probe_hook - 8\n    int 20h\n    dd 0001011Ch"),
+    ("leave the observer flags on the stack", "    popfd\n    jmp probe_chain",
+     "    nop\n    jmp probe_chain"),
+)
+
+
+def coff_call_targets(data, code):
+    symbols, count = struct.unpack_from("<II", data, 8)
+    strings = symbols + count * 18
+    relocations, = struct.unpack_from("<I", data, 44)
+    reloc_count, = struct.unpack_from("<H", data, 52)
+    targets = {}
+    for i in range(reloc_count):
+        operand, symbol, kind = struct.unpack_from("<IIH", data, relocations + 10 * i)
+        # IMAGE_REL_I386_REL32 with no addend calls the symbol itself.
+        if kind != 0x14 or code[operand:operand + 4] != b"\0" * 4:
+            continue
+        name = data[symbols + symbol * 18:symbols + symbol * 18 + 8]
+        if name[:4] == b"\0" * 4:
+            start = strings + struct.unpack_from("<I", name, 4)[0]
+            name = data[start:data.index(b"\0", start)]
+        targets[operand] = name.rstrip(b"\0")
+    return targets
+
+
+def check_hook_entry(root):
+    original = (SRC / "kernel/wkw120vxd.asm").read_text(encoding="ascii")
+    source, obj = root / "hook.asm", root / "hook.obj"
+    assembler = shlex.split(os.environ.get("NASM", "nasm"))
+    # In the COFF image the entry immediates are offsets in .text.
+    for label, old, new in (("unaltered", "", ""),) + HOOK_ALTERED:
+        if old and old not in original:
+            raise RuntimeError(f"{label}: original missing")
+        source.write_text(original.replace(old, new, 1) if old else original, encoding="ascii")
+        subprocess.run(assembler + ["-f", "win32", "-DWK_N51_VXD", "-o", str(obj), str(source)], check=True)
+        data = obj.read_bytes()
+        if data[20:28] != b".text\0\0\0":
+            raise RuntimeError("expected .text as the first COFF section")
+        size, offset = struct.unpack_from("<II", data, 36)
+        code = data[offset:offset + size]
+        calls = coff_call_targets(data, code)
+        entries = re.findall(rb"\xb8\x0c\x00\x27\x00\xbe(.{4})\xcd\x20(?:\x90\x00|\x1c\x01)\x01\x00",
+                             code, re.DOTALL)
+        # Start at the DDB's control pointer. Trace with the original EAX
+        # before any dispatch and restore the stack, flags and registers.
+        control, = struct.unpack_from("<I", code, 24)
+        dispatch = re.match(
+            rb"\x9c\x60\xfc\x68.{4}\x50\xe8(?P<trace>.{4})\x83\xc4\x08\x61\x9d"
+            rb"\xfc\x83\xf8\x00\x74(?P<critical>.)\x83\xf8\x02\x74(?P<complete>.)\x83\xf8\x01\x75."
+            rb"\x60\xfc\x50\xe8(?P<gate>.{4})\x83\xc4\x04\xe8(?P<init>.{4})\x61",
+            code[control:], re.DOTALL)
+        dispatch_matches = False
+        if dispatch:
+            critical, complete = (control + dispatch.end(branch) + struct.unpack("<b", dispatch[branch])[0]
+                                  for branch in ("critical", "complete"))
+            dispatch_matches = (calls.get(control + dispatch.start("trace")) == b"_WkN51ProbeTrace" and
+                                calls.get(control + dispatch.start("gate")) == b"_WkN51ProbeControl" and
+                                calls.get(control + dispatch.start("init")) == b"_WkW120VxdDeviceInit" and
+                                critical == complete and code[critical:critical + 3] == b"\x60\x50\xe8" and
+                                calls.get(critical + 3) == b"_WkN51ProbeControl")
+        matches = False
+        if len(entries) == 2 and entries[0] == entries[1]:
+            entry, = struct.unpack("<I", entries[0])
+            # The preamble skips its indirect jump. The tail returns to that
+            # same jump with the original frame, registers and flags restored.
+            matches = (code[entry - 8:entry - 4] == bytes.fromhex("eb 06 ff 25") and
+                       code[entry:entry + 9] == bytes.fromhex("9c 60 fc 8d 4c 24 24 51 e8") and
+                       calls.get(entry + 9) == b"_WkN51ProbeObserve" and
+                       code[entry + 13:entry + 20] == bytes.fromhex("83 c4 04 61 9d eb e6"))
+        if (matches and dispatch_matches) == bool(old):
+            raise RuntimeError(f"{label}: unexpected control or hook ABI result")
+    print(f"WKN51 control trace, gate dispatch and hook chain: {len(HOOK_ALTERED)} altered copies caught")
+
+
 STUB_ALTERED = (
     ("lose the Windows 2000 pool export", 'E("NdisGetPoolFromPacket", packetPool)',
      'E("NdisGetPoolFromPacket", NULL), E("HiddenPool", packetPool)'),
@@ -447,17 +629,27 @@ def main():
     compiler = shlex.split(os.environ.get("CC", "cc")) + ["-std=c11", "-Wall", "-Wextra", "-Werror"]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
+        check_hook_entry(root)
         subprocess.run([sys.executable, "-B", str(SRC / "installer/wkn51list.py"), str(root)], check=True)
         check_definition(root / "wkn51l.def")
         check_fixture_imports(root, library)
         source = root / "altered.c"
         exe = root / ("test.exe" if os.name == "nt" else "test")
-        command = compiler + [
-            "-DWK_N51_VXD", "-I" + str(root), "-I" + str(SRC / "kernel"), "-I" + str(SRC / "include"),
+        vxd_command = compiler + [
+            "-DWK_N51_VXD", "-DWK_N51_VXD_TEST", "-I" + str(root),
+            "-I" + str(SRC / "kernel"), "-I" + str(SRC / "include"),
             str(SRC / "qa/wkn51vxd_test.c"), str(SRC / "kernel/wkw120vxd.c"),
-            str(root / "wkn51names.c"), str(source), "-o", str(exe),
+            str(root / "wkn51names.c"), str(SRC / "ndis/ndisexp.c"), str(source), "-o", str(exe),
         ]
-        check_altered(platform, source, exe, command, ALTERED, runs=((), ("C:\\WINDOWS\\",)))
+        probe_file = SRC / "kernel/wkw120vxd_probe.c"
+        check_altered(platform, source, exe, vxd_command + [str(probe_file)], ALTERED,
+                      runs=((), ("C:\\WINDOWS\\",)))
+        check_altered(probe_file.read_text(encoding="ascii"), source, exe,
+                      vxd_command + [str(SRC / "kernel/wkw120vxd_plat.c")], LOOKUP_PROBE_ALTERED)
+        decoder = (SRC / "ndis/ndisexp.c").read_text(encoding="ascii")
+        command = compiler + ["-I" + str(SRC / "ndis"), str(SRC / "qa/ndisexp_test.c"),
+                              str(source), "-o", str(exe)]
+        check_altered(decoder, source, exe, command, EXPORT_PROBE_ALTERED)
         command = compiler + ["-DWK50_TEST", "-I" + str(SRC / "qa"),
                               str(SRC / "qa/wkn50fe_test.c"), str(source), "-o", str(exe)]
         fe = (SRC / "ndis/wkn50fe.c").read_text(encoding="ascii")
@@ -486,6 +678,8 @@ def main():
     print(f"WKWLTEST completion waits: {len(PROBE_IO_ALTERED)} altered copies caught")
     print(f"HOSTCTL Net adoption: {len(NET_ADOPTION_ALTERED)} altered copies caught")
     print(f"wkn51vxd altered copies: {len(ALTERED)} caught")
+    print(f"NDIS export probe diagnostics altered copies: {len(EXPORT_PROBE_ALTERED)} caught")
+    print(f"WKN51 full lookup probe altered copies: {len(LOOKUP_PROBE_ALTERED)} caught")
     print(f"wkn50fe control altered copies: {len(FE_ALTERED)} caught")
     print(f"wkn51 library altered copies: {len(LIBRARY_ALTERED + MAPPER_ALTERED + SAFE_ALTERED)} caught")
     print(f"wkn51 Windows 2000 stub altered copies: {len(STUB_ALTERED)} caught")

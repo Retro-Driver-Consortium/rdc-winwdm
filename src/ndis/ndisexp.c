@@ -25,6 +25,9 @@ typedef struct {
     unsigned Count;
     unsigned Highest;
     unsigned LayerBase;
+    unsigned StringLimit;
+    unsigned FunctionLimit;
+    WKN_EXP_RESULT *Result;
 } IMAGE;
 
 static unsigned word(const unsigned char *p)
@@ -56,6 +59,7 @@ static WKN_EXP_STATUS stringAt(const IMAGE *image, unsigned address, const char 
 
     length = available(image, address);
     if (!address || !length) return WKN_EXP_POINTER;
+    if (image->StringLimit && length > image->StringLimit) length = image->StringLimit;
     for (i = 0; i < length; ++i) {
         p = image->Read(image->Context, address + i, 1);
         if (!p) return WKN_EXP_UNREADABLE;
@@ -93,7 +97,9 @@ static int ndisModule(const char *name)
 
 typedef struct {
     unsigned Args[ARGUMENTS];
+    unsigned RawArgs[ARGUMENTS];
     int HasPushes;
+    int RawAmbiguous;
     int HasPointers;
     int Ambiguous;
 } CALL;
@@ -118,7 +124,13 @@ static void readPushes(const IMAGE *image, const unsigned char *code, unsigned a
 
     if (call->Ambiguous) return;
     if (n == ARGUMENTS) {
-        call->HasPushes = 1;
+        if (!call->HasPushes) {
+            for (i = 0; i < ARGUMENTS; ++i) call->RawArgs[i] = args[i];
+            call->HasPushes = 1;
+        } else {
+            for (i = 0; i < ARGUMENTS; ++i)
+                if (call->RawArgs[i] != args[i]) call->RawAmbiguous = 1;
+        }
         if (!pointersInside(image, args)) return;
         if (call->HasPointers) {
             for (i = 0; i < ARGUMENTS; ++i)
@@ -170,16 +182,15 @@ static WKN_EXP_STATUS keepEntry(IMAGE *image, const char *name, unsigned ordinal
     return WKN_EXP_OK;
 }
 
-static WKN_EXP_STATUS readTable(IMAGE *image, const unsigned *args)
+static WKN_EXP_STATUS readNdisTable(IMAGE *image, const unsigned *args)
 {
     const char *name;
     const unsigned char *names, *ordinals, *addresses;
     unsigned i, index, ordinal, address, layerBase;
     WKN_EXP_STATUS status;
 
-    status = stringAt(image, args[MODULE], &name);
-    if (status != WKN_EXP_OK || !ndisModule(name)) return status;
     if (args[NAMES] > args[FUNCTIONS]) return WKN_EXP_TABLE;
+    if (image->FunctionLimit && args[FUNCTIONS] > image->FunctionLimit) return WKN_EXP_CAPACITY;
     if (args[FUNCTIONS] > UINT_MAX - args[BASE]) return WKN_EXP_ORDINAL;
     layerBase = args[BASE] + args[FUNCTIONS];
     status = arrayAt(image, args[NAME_ARRAY], args[NAMES], 4, &names);
@@ -209,11 +220,26 @@ static WKN_EXP_STATUS readTable(IMAGE *image, const unsigned *args)
     return WKN_EXP_OK;
 }
 
+static WKN_EXP_STATUS readTable(IMAGE *image, const unsigned *args)
+{
+    const char *name;
+    WKN_EXP_STATUS status = stringAt(image, args[MODULE], &name);
+    if (status != WKN_EXP_OK || !ndisModule(name)) return status;
+    return readNdisTable(image, args);
+}
+
+static void decodeCall(const IMAGE *image, const unsigned char *code, unsigned site, CALL *call)
+{
+    unsigned args[ARGUMENTS];
+    call->HasPushes = call->RawAmbiguous = call->HasPointers = call->Ambiguous = 0;
+    readPushes(image, code, site, site > 64 ? site - 64 : 0, 0, args, call);
+}
+
 static WKN_EXP_STATUS scanCode(IMAGE *image, const WKN_EXP_OBJECT *object)
 {
     static const unsigned char service[] = { 0xcd, 0x20, 0x0c, 0, 0x27, 0 };
     const unsigned char *code;
-    unsigned site, i, args[ARGUMENTS];
+    unsigned site, i;
     CALL call;
     WKN_EXP_STATUS status;
 
@@ -223,12 +249,13 @@ static WKN_EXP_STATUS scanCode(IMAGE *image, const WKN_EXP_OBJECT *object)
     for (site = 0; site <= object->Length - sizeof(service); ++site) {
         for (i = 0; i < sizeof(service) && code[site + i] == service[i]; ++i) {}
         if (i != sizeof(service)) continue;
-        call.HasPushes = call.HasPointers = call.Ambiguous = 0;
-        readPushes(image, code, site, site > 64 ? site - 64 : 0, 0, args, &call);
+        ++image->Result->ScanHits;
+        decodeCall(image, code, site, &call);
         if (!call.HasPushes || call.Ambiguous) return WKN_EXP_PUSHES;
         if (!call.HasPointers) return WKN_EXP_POINTER;
         status = readTable(image, call.Args);
         if (status != WKN_EXP_OK) return status;
+        ++image->Result->AcceptedCalls;
     }
     return WKN_EXP_OK;
 }
@@ -251,6 +278,25 @@ static int validObjects(const WKN_EXP_OBJECT *objects, unsigned count)
     return 1;
 }
 
+static unsigned hashEntries(const WKN_EXP_ENTRY *entries, unsigned count)
+{
+    unsigned i, j, ordinal, hash = 2166136261u;
+    const unsigned char *name;
+
+    for (i = 0; i < count; ++i) {
+        name = (const unsigned char *)entries[i].Name;
+        do {
+            hash = (hash ^ *name) * 16777619u;
+        } while (*name++);
+        ordinal = entries[i].Ordinal;
+        for (j = 0; j < 4; ++j) {
+            hash = (hash ^ (ordinal & 0xffu)) * 16777619u;
+            ordinal >>= 8;
+        }
+    }
+    return hash;
+}
+
 WKN_EXP_STATUS WkNdisReadExports(const WKN_EXP_OBJECT *objects, unsigned objectCount,
     WKN_EXP_READ read, void *context, WKN_EXP_ENTRY *entries, unsigned capacity,
     WKN_EXP_RESULT *result)
@@ -260,6 +306,7 @@ WKN_EXP_STATUS WkNdisReadExports(const WKN_EXP_OBJECT *objects, unsigned objectC
     WKN_EXP_STATUS status;
 
     result->Count = result->HighestOrdinal = result->LayerBase = 0;
+    result->ScanHits = result->AcceptedCalls = result->Hash = 0;
     if (!validObjects(objects, objectCount)) return WKN_EXP_OBJECTS;
     image.Objects = objects;
     image.ObjectCount = objectCount;
@@ -268,6 +315,8 @@ WKN_EXP_STATUS WkNdisReadExports(const WKN_EXP_OBJECT *objects, unsigned objectC
     image.Entries = entries;
     image.Capacity = capacity;
     image.Count = image.Highest = image.LayerBase = 0;
+    image.StringLimit = image.FunctionLimit = 0;
+    image.Result = result;
 
     for (i = 0; i < objectCount; ++i) {
         if (!objects[i].Code) continue;
@@ -278,5 +327,91 @@ WKN_EXP_STATUS WkNdisReadExports(const WKN_EXP_OBJECT *objects, unsigned objectC
     result->Count = image.Count;
     result->HighestOrdinal = image.Highest;
     result->LayerBase = image.LayerBase;
+    result->Hash = hashEntries(entries, image.Count);
     return WKN_EXP_OK;
+}
+
+static void startInspection(IMAGE *image, const WKN_EXP_OBJECT *object,
+    WKN_EXP_READ read, void *context, WKN_EXP_ENTRY *entries, unsigned capacity,
+    WKN_EXP_CALL_REPORT *report)
+{
+    unsigned i;
+    image->Objects = object;
+    image->ObjectCount = 1;
+    image->Read = read;
+    image->Context = context;
+    image->Entries = entries;
+    image->Capacity = capacity;
+    image->Count = image->Highest = image->LayerBase = 0;
+    /* The hook can receive arbitrary data at critical init. Bound the work
+     * even if all the pages of a malformed string or table are readable. */
+    image->StringLimit = 128;
+    image->FunctionLimit = 4096;
+    for (i = 0; i < ARGUMENTS; ++i) report->Args[i] = 0;
+    report->Module = 0;
+    report->Ndis = 0;
+    report->Table.Count = report->Table.HighestOrdinal = report->Table.LayerBase = 0;
+    report->Table.ScanHits = report->Table.AcceptedCalls = report->Table.Hash = 0;
+}
+
+static WKN_EXP_STATUS inspectTable(IMAGE *image, const unsigned *args,
+    WKN_EXP_CALL_REPORT *report)
+{
+    unsigned i;
+    WKN_EXP_STATUS status;
+
+    for (i = 0; i < ARGUMENTS; ++i) report->Args[i] = args[i];
+    status = stringAt(image, args[MODULE], &report->Module);
+    if (status != WKN_EXP_OK) return status;
+    report->Ndis = ndisModule(report->Module);
+    if (!report->Ndis) return WKN_EXP_OK;
+    status = readNdisTable(image, args);
+    if (status != WKN_EXP_OK) return status;
+    report->Table.Count = image->Count;
+    report->Table.HighestOrdinal = image->Highest;
+    report->Table.LayerBase = image->LayerBase;
+    report->Table.Hash = hashEntries(image->Entries, image->Count);
+    return WKN_EXP_OK;
+}
+
+WKN_EXP_STATUS WkNdisInspectCall(const WKN_EXP_OBJECT *object, unsigned site,
+    WKN_EXP_READ read, void *context, WKN_EXP_ENTRY *entries, unsigned capacity,
+    WKN_EXP_CALL_REPORT *report)
+{
+    IMAGE image;
+    CALL call;
+    const unsigned char *code;
+    unsigned length;
+
+    startInspection(&image, object, read, context, entries, capacity, report);
+    if (!object || !object->Code || !validObjects(object, 1) || site < object->Start ||
+        site - object->Start >= object->Length) return WKN_EXP_OBJECTS;
+    length = site - object->Start;
+    if (!length) return WKN_EXP_PUSHES;
+    if (length > 64) length = 64;
+    code = read(context, site - length, length);
+    if (!code) return WKN_EXP_UNREADABLE;
+    decodeCall(&image, code, length, &call);
+    if (call.Ambiguous || !call.HasPushes) return WKN_EXP_PUSHES;
+    if (!call.HasPointers) {
+        /* Retain a unique reading for diagnostics, even if a pointer lies
+         * outside the synthetic object. No out-of-object pointer is read. */
+        unsigned i;
+        if (!call.RawAmbiguous) {
+            for (i = 0; i < ARGUMENTS; ++i) report->Args[i] = call.RawArgs[i];
+            if (stringAt(&image, call.RawArgs[MODULE], &report->Module) == WKN_EXP_OK)
+                report->Ndis = ndisModule(report->Module);
+        }
+        return WKN_EXP_POINTER;
+    }
+    return inspectTable(&image, call.Args, report);
+}
+
+WKN_EXP_STATUS WkNdisInspectArgs(const unsigned *args, WKN_EXP_READ read,
+    void *context, WKN_EXP_ENTRY *entries, unsigned capacity, WKN_EXP_CALL_REPORT *report)
+{
+    static const WKN_EXP_OBJECT linear = { 1, UINT_MAX, 0 };
+    IMAGE image;
+    startInspection(&image, &linear, read, context, entries, capacity, report);
+    return inspectTable(&image, args, report);
 }
