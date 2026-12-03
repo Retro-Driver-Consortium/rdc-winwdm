@@ -13,11 +13,14 @@ typedef struct {
     DMA_ADAPTER Public;
     PADAPTER_OBJECT Hal;
     ULONG MapRegisters;
-    BOOLEAN Master, ScatterGather, Wide;
+    BOOLEAN Master, ScatterGather, Wide, Narrow;
 } WH_DMA;
 
 static VOID setDmaCapabilities(WH_DMA *dma, PDEVICE_DESCRIPTION description)
 {
+    /* The legacy description expresses a narrow aperture by clearing both
+     * address capability flags. Keep that limit across HAL normalisation. */
+    dma->Narrow = !description->Dma32BitAddresses && !description->Dma64BitAddresses;
     /* The legacy HAL gets a 32-bit description for every bus master. */
     if (description->Master) description->Dma32BitAddresses = TRUE;
     dma->Master = description->Master;
@@ -34,8 +37,8 @@ NTKERNELAPI VOID NTAPI MmFreeContiguousMemory(PVOID base);
 static unsigned char *commonBase;
 static RTL_BITMAP commonMap;
 static ULONG commonBits[(WH_DMA_RESERVE_PAGES + 31) / 32];
-static USHORT commonRuns[WH_DMA_RESERVE_PAGES];
-static KSPIN_LOCK commonLock;          /* zero is free */
+static ULONG commonLengths[WH_DMA_RESERVE_PAGES];
+static KSPIN_LOCK commonLock;
 
 void WhDmaReserveInit(ULONG version)
 {
@@ -44,19 +47,17 @@ void WhDmaReserveInit(ULONG version)
     ULONG i;
 
     if (version != 0x0310 && version != 0x0350) return;
-    if (!WhPciNeedsDmaReserve()) {
-        WhLog("host: common buffer reserve skipped: no PCI USB controller\n");
-        return;
-    }
+    KeInitializeSpinLock(&commonLock);
     highest.HighPart = 0;
     highest.LowPart = 0xFFFFFFFFUL;
     for (i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
-        commonBase = MmAllocateContiguousMemory(sizes[i], highest);
-        if (commonBase) {
-            PHYSICAL_ADDRESS physical = MmGetPhysicalAddress(commonBase);
+        unsigned char *base = MmAllocateContiguousMemory(sizes[i], highest);
+        if (base) {
+            PHYSICAL_ADDRESS physical = MmGetPhysicalAddress(base);
             RtlInitializeBitMap(&commonMap, commonBits, sizes[i] >> PAGE_SHIFT);
             RtlClearAllBits(&commonMap);
-            WhZero(commonRuns, sizeof(commonRuns));
+            WhZero(commonLengths, sizeof(commonLengths));
+            commonBase = base;
             WhLog("host: common buffer reserve %u bytes at %p physical=%08x:%08x\n",
                   sizes[i], commonBase, (ULONG)physical.HighPart, physical.LowPart);
             return;
@@ -121,7 +122,7 @@ static PVOID reserveCommon(ULONG length, ULONG pages, PHYSICAL_ADDRESS *logical)
     }
     KeAcquireSpinLock(&commonLock, &old);
     first = RtlFindClearBitsAndSet(&commonMap, pages, 0);
-    if (first != WH_DMA_NO_RUN) commonRuns[first] = (USHORT)pages;
+    if (first != WH_DMA_NO_RUN) commonLengths[first] = length;
     KeReleaseSpinLock(&commonLock, old);
     if (first == WH_DMA_NO_RUN) {
         WhLog("host: common buffer path failed: reserve has no free run of %u pages\n", pages);
@@ -130,7 +131,7 @@ static PVOID reserveCommon(ULONG length, ULONG pages, PHYSICAL_ADDRESS *logical)
     buffer = commonBase + (first << PAGE_SHIFT);
     if (!commonSpan(buffer, length, &physical)) {
         KeAcquireSpinLock(&commonLock, &old);
-        commonRuns[first] = 0;
+        commonLengths[first] = 0;
         RtlClearBits(&commonMap, first, pages);
         KeReleaseSpinLock(&commonLock, old);
         return NULL;
@@ -158,9 +159,9 @@ static PVOID NTAPI allocateCommon(PDMA_ADAPTER adapter, ULONG length, PPHYSICAL_
         return buffer;
     }
     irql = KeGetCurrentIrql();
-    if (!dma->Master || !dma->Wide || !length || irql != PASSIVE_LEVEL) {
-        WhLog("host: common buffer path skipped: Master=%u Wide=%u length=%u IRQL=%u\n",
-              (ULONG)dma->Master, (ULONG)dma->Wide, length, (ULONG)irql);
+    if (!dma->Master || !dma->Wide || dma->Narrow || !length || irql != PASSIVE_LEVEL) {
+        WhLog("host: common buffer path skipped: Master=%u Wide=%u Narrow=%u length=%u IRQL=%u\n",
+              (ULONG)dma->Master, (ULONG)dma->Wide, (ULONG)dma->Narrow, length, (ULONG)irql);
         return NULL;
     }
     buffer = reserveCommon(length, pages, logical);
@@ -181,9 +182,9 @@ static VOID NTAPI freeCommon(PDMA_ADAPTER adapter, ULONG length, PHYSICAL_ADDRES
     }
     first = (ULONG)(offset >> PAGE_SHIFT);
     KeAcquireSpinLock(&commonLock, &old);
-    pages = commonRuns[first];
-    if (pages && !(offset & (PAGE_SIZE - 1)) && length && ((length - 1) >> PAGE_SHIFT) + 1 == pages) {
-        commonRuns[first] = 0;
+    if (length && commonLengths[first] == length && !(offset & (PAGE_SIZE - 1))) {
+        pages = ((length - 1) >> PAGE_SHIFT) + 1;
+        commonLengths[first] = 0;
         RtlClearBits(&commonMap, first, pages);
         KeReleaseSpinLock(&commonLock, old);
         WhLog("host: common buffer path reserve freed -> %p (%u pages)\n", virt, pages);

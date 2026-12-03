@@ -376,7 +376,6 @@ PDEVICE_OBJECT NTAPI WhAttachFallback(PDEVICE_OBJECT source, PDEVICE_OBJECT targ
 BOOLEAN WhDeviceName(PDEVICE_OBJECT device, PWCHAR out, ULONG capacity);
 
 /* hdma.c */
-BOOLEAN WhPciNeedsDmaReserve(void);
 void WhDmaReserveInit(ULONG version);
 void WhDmaReserveExit(void);
 PVOID NTAPI WhDmaGetLegacyAdapter(PDMA_ADAPTER adapter);

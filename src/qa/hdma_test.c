@@ -13,7 +13,6 @@
 #define PASSIVE_LEVEL 0
 
 typedef size_t SIZE_T;
-typedef uint16_t USHORT;
 typedef uintptr_t ULONG_PTR;
 typedef unsigned char KIRQL;
 typedef unsigned KSPIN_LOCK;
@@ -25,16 +24,16 @@ typedef struct {
 
 static KIRQL currentIrql;
 static unsigned halAllocations, halFrees, mmAllocations, mmFrees;
-static unsigned pciProbes;
+static unsigned lockInitializations;
 static ULONG maxReserve, attempts[3];
-static BOOLEAN halSucceeds, pciUsb, gap;
-static unsigned char halBuffer;
+static BOOLEAN halSucceeds, gap;
+static PVOID halBuffer;
 static uint64_t physicalBase;
 static char halTrace[160], pathTrace[160];
 
 #define WH_DMA_TEST
 static PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID);
-static BOOLEAN WhPciNeedsDmaReserve(void);
+static VOID KeInitializeSpinLock(KSPIN_LOCK *);
 static VOID KeAcquireSpinLock(KSPIN_LOCK *, KIRQL *);
 static VOID KeReleaseSpinLock(KSPIN_LOCK *, KIRQL);
 static KIRQL KeGetCurrentIrql(void);
@@ -42,7 +41,8 @@ static void WhZero(PVOID, SIZE_T);
 static void WhLog(const char *, ...);
 #include "../host/hdma.c"
 
-static _Alignas(PAGE_SIZE) unsigned char pool[WH_DMA_RESERVE_BYTES];
+static _Alignas(PAGE_SIZE) unsigned char storage[WH_DMA_RESERVE_BYTES + 2 * PAGE_SIZE];
+static unsigned char *const pool = storage + PAGE_SIZE;
 
 PVOID HalAllocateCommonBuffer(PADAPTER_OBJECT adapter, ULONG length, PHYSICAL_ADDRESS *logical, BOOLEAN cached)
 {
@@ -54,7 +54,7 @@ PVOID HalAllocateCommonBuffer(PADAPTER_OBJECT adapter, ULONG length, PHYSICAL_AD
     ++halAllocations;
     if (!halSucceeds) return NULL;
     logical->QuadPart = 0x535000;
-    return &halBuffer;
+    return halBuffer;
 }
 
 VOID HalFreeCommonBuffer(PADAPTER_OBJECT adapter, ULONG length, PHYSICAL_ADDRESS logical, PVOID buffer, BOOLEAN cached)
@@ -63,7 +63,7 @@ VOID HalFreeCommonBuffer(PADAPTER_OBJECT adapter, ULONG length, PHYSICAL_ADDRESS
     assert(!commonLock);
     assert(length == PAGE_SIZE + 1);
     assert(logical.QuadPart == 0x535000);
-    assert(buffer == &halBuffer);
+    assert(buffer == halBuffer);
     assert(cached);
     ++halFrees;
 }
@@ -72,7 +72,8 @@ PVOID MmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest)
 {
     assert(!commonLock);
     assert(currentIrql == PASSIVE_LEVEL);
-    assert(bytes <= sizeof(pool));
+    assert(lockInitializations == 1);
+    assert(bytes <= WH_DMA_RESERVE_BYTES);
     assert(highest.QuadPart == 0xFFFFFFFFULL);
     assert(mmAllocations < sizeof(attempts) / sizeof(attempts[0]));
     attempts[mmAllocations++] = (ULONG)bytes;
@@ -94,19 +95,21 @@ static PHYSICAL_ADDRESS MmGetPhysicalAddress(PVOID buffer)
     PHYSICAL_ADDRESS physical;
 
     assert(!commonLock);
-    assert(offset < sizeof(pool));
+    assert(offset < WH_DMA_RESERVE_BYTES);
     physical.QuadPart = physicalBase + offset + (gap && offset == PAGE_SIZE ? PAGE_SIZE : 0);
     return physical;
 }
 
-static BOOLEAN WhPciNeedsDmaReserve(void)
+static VOID KeInitializeSpinLock(KSPIN_LOCK *lock)
 {
-    ++pciProbes;
-    return pciUsb;
+    assert(!commonBase);
+    ++lockInitializations;
+    *lock = 0;
 }
 
 static VOID KeAcquireSpinLock(KSPIN_LOCK *lock, KIRQL *old)
 {
+    assert(lockInitializations == 1);
     assert(!*lock);
     *old = currentIrql;
     *lock = 1;
@@ -145,10 +148,10 @@ static void reset(void)
 {
     assert(!commonBase);
     currentIrql = PASSIVE_LEVEL;
-    halAllocations = halFrees = mmAllocations = mmFrees = pciProbes = 0;
-    maxReserve = sizeof(pool);
+    halAllocations = halFrees = mmAllocations = mmFrees = lockInitializations = 0;
+    maxReserve = WH_DMA_RESERVE_BYTES;
     halSucceeds = gap = FALSE;
-    pciUsb = TRUE;
+    halBuffer = storage;
     physicalBase = 0x02000000;
 }
 
@@ -157,17 +160,12 @@ static void testReserveInit(void)
     reset();
     WhDmaReserveInit(0x0351);
     WhDmaReserveInit(0x0400);
-    assert(!pciProbes && !mmAllocations && !commonBase);
-
-    pciUsb = FALSE;
-    WhDmaReserveInit(0x0350);
-    assert(pciProbes == 1 && !mmAllocations && !commonBase);
-    assert(strstr(pathTrace, "skipped: no PCI USB controller"));
+    assert(!lockInitializations && !mmAllocations && !commonBase);
 
     reset();
     maxReserve = 512 * 1024;
     WhDmaReserveInit(0x0310);
-    assert(pciProbes == 1 && mmAllocations == 3 && commonBase == pool);
+    assert(lockInitializations == 1 && mmAllocations == 3 && commonBase == pool);
     assert(attempts[0] == 1024 * 1024 && attempts[1] == 768 * 1024 && attempts[2] == 512 * 1024);
     assert(strstr(pathTrace, "reserve 524288 bytes"));
     WhDmaReserveExit();
@@ -178,7 +176,7 @@ static void testReserveInit(void)
     reset();
     maxReserve = 0;
     WhDmaReserveInit(0x0350);
-    assert(pciProbes == 1 && mmAllocations == 3 && !commonBase);
+    assert(lockInitializations == 1 && mmAllocations == 3 && !commonBase);
     assert(strstr(pathTrace, "MmAllocateContiguousMemory returned NULL"));
     WhDmaReserveExit();
     assert(!mmFrees);
@@ -204,10 +202,10 @@ static void testCommonBuffers(void)
 
     reset();
     WhDmaReserveInit(0x0350);
-    assert(mmAllocations == 1 && attempts[0] == sizeof(pool) && !halAllocations);
+    assert(mmAllocations == 1 && attempts[0] == WH_DMA_RESERVE_BYTES && !halAllocations);
     halSucceeds = TRUE;
     buffer = allocateCommon(&dma.Public, length, &logical, TRUE);
-    assert(buffer == &halBuffer && logical.QuadPart == 0x535000);
+    assert(buffer == halBuffer && logical.QuadPart == 0x535000);
     assert(strstr(halTrace, "(2 pages)") && strstr(pathTrace, "path HAL"));
     freeCommon(&dma.Public, length, logical, buffer, TRUE);
     assert(halFrees == 1 && !mmFrees);
@@ -224,9 +222,11 @@ static void testCommonBuffers(void)
     assert(!allocateCommon(&dma.Public, 155 * PAGE_SIZE, &logical, TRUE));
     assert(strstr(pathTrace, "reserve has no free run of 155 pages"));
 
-    freeCommon(&dma.Public, PAGE_SIZE, firstLogical, first, TRUE);
+    freeCommon(&dma.Public, length + 1, firstLogical, first, TRUE);
     assert(strstr(pathTrace, "reserve free refused"));
-    assert(!allocateCommon(&dma.Public, 155 * PAGE_SIZE, &logical, TRUE));
+    buffer = allocateCommon(&dma.Public, length, &logical, TRUE);
+    assert(buffer == pool + 102 * PAGE_SIZE);
+    freeCommon(&dma.Public, length, logical, buffer, TRUE);
 
     freeCommon(&dma.Public, length, firstLogical, first, TRUE);
     assert(strstr(pathTrace, "path reserve freed"));
@@ -240,17 +240,65 @@ static void testCommonBuffers(void)
     description.Master = FALSE;
     setDmaCapabilities(&dma, &description);
     assert(!allocateCommon(&dma.Public, length, &logical, TRUE));
-    assert(strstr(pathTrace, "path skipped: Master=0 Wide=1 length=4097 IRQL=0"));
+    assert(strstr(pathTrace, "path skipped: Master=0 Wide=1 Narrow=0 length=4097 IRQL=0"));
     description.Master = TRUE;
     setDmaCapabilities(&dma, &description);
     currentIrql = 2;
     assert(!allocateCommon(&dma.Public, length, &logical, TRUE));
-    assert(strstr(pathTrace, "path skipped: Master=1 Wide=1 length=4097 IRQL=2"));
+    assert(strstr(pathTrace, "path skipped: Master=1 Wide=1 Narrow=0 length=4097 IRQL=2"));
     currentIrql = PASSIVE_LEVEL;
     assert(!allocateCommon(&dma.Public, 0, &logical, TRUE));
-    assert(strstr(pathTrace, "path skipped: Master=1 Wide=1 length=0 IRQL=0"));
+    assert(strstr(pathTrace, "path skipped: Master=1 Wide=1 Narrow=0 length=0 IRQL=0"));
+    dma.Wide = FALSE;
+    assert(!allocateCommon(&dma.Public, length, &logical, TRUE));
+    assert(strstr(pathTrace, "path skipped: Master=1 Wide=0 Narrow=0 length=4097 IRQL=0"));
+
+    description.Dma32BitAddresses = FALSE;
+    description.Dma64BitAddresses = FALSE;
+    setDmaCapabilities(&dma, &description);
+    assert(dma.Wide && dma.Narrow);
+    assert(!allocateCommon(&dma.Public, length, &logical, TRUE));
+    assert(strstr(pathTrace, "path skipped: Master=1 Wide=1 Narrow=1 length=4097 IRQL=0"));
     assert(mmAllocations == 1);
 
+    WhDmaReserveExit();
+    assert(mmFrees == 1);
+}
+
+static void testFreeRouting(void)
+{
+    WH_DMA dma = {0};
+    DEVICE_DESCRIPTION description = {0};
+    PHYSICAL_ADDRESS halLogical, reserveLogical;
+    PVOID hal, reserve;
+    ULONG order, length = PAGE_SIZE + 1;
+
+    description.Master = description.Dma32BitAddresses = TRUE;
+    setDmaCapabilities(&dma, &description);
+    reset();
+    WhDmaReserveInit(0x0350);
+
+    for (order = 0; order < 2; ++order) {
+        halBuffer = order ? pool + WH_DMA_RESERVE_BYTES : pool - 1;
+        halSucceeds = TRUE;
+        hal = allocateCommon(&dma.Public, length, &halLogical, TRUE);
+        assert(hal == halBuffer);
+
+        halSucceeds = FALSE;
+        reserve = allocateCommon(&dma.Public, length, &reserveLogical, TRUE);
+        assert(reserve == pool);
+        if (order) {
+            freeCommon(&dma.Public, length, reserveLogical, reserve, TRUE);
+            assert(halFrees == order);
+            freeCommon(&dma.Public, length, halLogical, hal, TRUE);
+        } else {
+            freeCommon(&dma.Public, length, halLogical, hal, TRUE);
+            assert(halFrees == order + 1);
+            freeCommon(&dma.Public, length, reserveLogical, reserve, TRUE);
+        }
+        assert(halFrees == order + 1 && !mmFrees);
+        assert(RtlAreBitsClear(&commonMap, 0, commonMap.SizeOfBitMap));
+    }
     WhDmaReserveExit();
     assert(mmFrees == 1);
 }
@@ -263,7 +311,7 @@ static void testSpan(void)
     PVOID buffer;
     ULONG length = PAGE_SIZE + 1;
 
-    description.Master = TRUE;
+    description.Master = description.Dma32BitAddresses = TRUE;
     setDmaCapabilities(&dma, &description);
     reset();
     WhDmaReserveInit(0x0350);
@@ -305,6 +353,7 @@ int main(void)
 {
     testReserveInit();
     testCommonBuffers();
+    testFreeRouting();
     testSpan();
     puts("hdma_test: ok");
     return 0;

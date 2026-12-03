@@ -88,15 +88,6 @@ static ULONG slotNumber(ULONG slot, ULONG function)
     return s.u.AsULONG;
 }
 
-static void addHalPciRoots(WH_PCI_WALK *walk)
-{
-    ULONG bus;
-    for (bus = 1; bus < 256 && !legacyConfig; ++bus) {
-        ULONG id = 0;
-        if (HalGetBusData(PCIConfiguration, bus, 0, &id, sizeof(id))) WhPciWalkAddBus(walk, bus);
-    }
-}
-
 static void probeConfig(void)
 {
     ULONG id = 0, raw;
@@ -1818,32 +1809,6 @@ static WH_U32 walkRead(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function, 
     return value;
 }
 
-static void findPciUsb(void *context, WH_U32 bus, WH_U32 slot, WH_U32 function)
-{
-    BOOLEAN *found = context;
-    if (!*found && (walkRead(NULL, bus, slot, function, 8) >> 16) == 0x0c03) *found = TRUE;
-}
-
-/* DriverEntry, before drivers or the normal inventory can use these routes. */
-BOOLEAN WhPciNeedsDmaReserve(void)
-{
-    BOOLEAN found = FALSE;
-
-    probeConfig();
-    if (legacyConfig && !mech1Works) {
-        WhLog("host: PCI visibility unavailable for common buffer reserve\n");
-        return TRUE;
-    }
-    addHalPciRoots(&pciWalk);
-    WhPciWalk(&pciWalk, walkRead, NULL, findPciUsb, &found);
-    /* The normal inventory must still discover the topology at start. */
-    WhPciWalkInit(&pciWalk);
-    WhPciWalkAddBus(&pciWalk, 0);
-    hiddenCount = 0;
-    WhZero(busAccess, sizeof(busAccess));
-    return found;
-}
-
 /* The hosted driver a PCI function's IDs select: as its function driver,
  * or, failing one, a driver installed for it only as a filter (a bridge
  * under rdcucmf.inf, whose function driver on Windows is pci.sys). */
@@ -2017,7 +1982,7 @@ NTSTATUS WhPnpStartAll(void)
     WH_PCI_WALK *walk = &pciWalk;
     WH_SCAN scan;
     WH_DRIVER *d;
-    ULONG functions, i;
+    ULONG bus, functions, i;
     BOOLEAN any = FALSE;
     probeConfig();
     /* A driver whose entry point failed keeps its status (record 0035). */
@@ -2030,7 +1995,11 @@ NTSTATUS WhPnpStartAll(void)
     WhWinUsbRead(&scan.WinUsb);
     walkWinUsb = scan.WinUsb;
     scan.Found = 0;
-    if (!walkDone) addHalPciRoots(walk);
+    if (!walkDone)
+        for (bus = 1; bus < 256 && !legacyConfig; ++bus) {
+            ULONG id = 0;
+            if (HalGetBusData(PCIConfiguration, bus, 0, &id, sizeof(id))) WhPciWalkAddBus(walk, bus);
+        }
     WhPnpLock();
     walkMadeCount = 0;
     if (!walkDone) {
