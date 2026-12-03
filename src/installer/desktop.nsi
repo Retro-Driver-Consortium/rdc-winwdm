@@ -570,6 +570,7 @@ Section /o "NDIS layer (optional)" SecNdis
     WriteRegStr HKLM "${N51VXD}" "StaticVxD" "$SYSDIR\WKN51\WKN51.VXD"
     IfErrors ndis_failed
     WriteRegDWORD HKLM "${N51VXD}" "FullLookupProbe" 0
+    WriteRegDWORD HKLM "${N51VXD}" "FullLookupApply" 0
     ClearErrors
     SetOverwrite lastused
     SetOutPath "$INSTDIR"
@@ -853,6 +854,7 @@ Function NdisCleanup
     DeleteRegValue HKLM "${N51VXD}" "StaticVxD"
     IfErrors ndis51_clean_done
     DeleteRegValue HKLM "${N51VXD}" "FullLookupProbe"
+    DeleteRegValue HKLM "${N51VXD}" "FullLookupApply"
     DeleteRegKey /ifempty HKLM "${N51VXD}"
     ndis51_clean_files:
     Delete "$SYSDIR\WKN51\WKN51.VXD"
@@ -1985,6 +1987,7 @@ Section "Uninstall"
   DeleteRegValue HKLM "${N51VXD}" "StaticVxD"
   IfErrors ndis51_vxd_kept
     DeleteRegValue HKLM "${N51VXD}" "FullLookupProbe"
+    DeleteRegValue HKLM "${N51VXD}" "FullLookupApply"
   DeleteRegKey /ifempty HKLM "${N51VXD}"
   ndis51_vxd_owned:
   StrCpy $Ndis51VxdWritten "1"

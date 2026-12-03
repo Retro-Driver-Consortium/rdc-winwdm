@@ -1200,3 +1200,42 @@ Three earlier attempts showed nothing on the debug console and a RAM scan of the
 | Summary line | `scan=no hook=yes hashes=unavailable` | the same |
 
 What it shows. The registration of the `NDIS.SYS` table is made during Device_Init (the loader's hook sees it, with the registering code's address in the system area above the low static VxDs), by code that is not in the pages around NDIS's descriptor block: a scan of the loaded image, record 0070's option (a), cannot find it, and the offline reader finds no named NDIS exports in the standalone `NDIS.VXD` of the 98 SE CD (`ndis-summary`: "no named NDIS exports"; `ntkern.vxd` of that CD carries the tables of `ntoskrnl.exe`, `ntpnp.sys` and `hal.dll`, with the counts the hook saw, 359, 16, 34). The hook finds the whole table, count, highest ordinal and layer base exactly, with no scan and no file, installed at the VxD's Sys_Critical_Init, which every VxD receives before any Device_Init; the names themselves are behind the name array the hook reports. The hook was removed at the layer's own Device_Init with `hook remove=ok`, the layer's table registered (`WKN51: registered ndis.sys`) and the system went on to the desktop. Not read: the hook's `ndis.sys` names compared with a second source (the hash of the names in the guest against an independent list), Windows 98 First Edition, the comparison of the two systems' hashes with the CDs' files (this reading used the guests' own files).
+
+## 26. Applying the hooked NDIS.SYS table
+
+Task 6.12 adds the opt-in apply step of record 0070, section 9. With
+both settings enabled, the hook stages a resident copy of the names and
+keeps it once the chained registration succeeds. The layer keeps only
+names that are absent from the hooked tables and from any corresponding
+detector. Its ordinal base is the
+largest system base plus function count, including unnamed slots. A
+missing or refused hook reading returns to detector-only registration,
+skipping names without detectors.
+If the chosen base fits but the supplement's own ordinal range does
+not, the layer logs the range failure and uses the legacy base for
+detector-backed names, still leaving confirmed native names to the system.
+
+From `src`, `make build/wkn51vxd_test` built the fake VMM and loader
+test. `build/wkn51vxd_test` passed 20957 checks with each form of the
+Windows directory, with and without the trailing backslash. The tests
+covered the registry gates, both directions of detector disagreement,
+multiple tables, reuse of the memory behind a hooked name, rejected
+registrations, native companion and power setup, and fallback after
+missing or refused hook readings or ordinal overflow. The export decoder
+passed 217 checks with four oracle vectors, and the shared WDM VxD core
+passed 134 checks.
+
+From `src`, `python3 -B qa/wkn51vxd_alter.py` caught altered copies for
+the registry query status at both init phases, the hook's argument and
+result handling, and the selection and registration rules. Its additional
+fixture removes two detector IDs from a copy of the generated export
+table. The fixture checks that a hooked name
+is excluded, an absent name is added, and an unavailable full lookup
+registers the remaining detector-backed names.
+
+The NSIS option self-test and the 14 installer checker self-tests passed.
+
+Before these host fixes, the focused `ndis51vxd` build group linked
+`WKN51.VXD` with one resident LE object, and `scripts/check-imports.py`
+accepted its 22 imports. The apply step still needs guest readings on
+Windows 98 Second Edition and Me.
