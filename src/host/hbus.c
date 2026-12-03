@@ -42,8 +42,7 @@ static volatile long bootStorageArrived;
 static KEVENT pnpMutex;                /* a synchronisation event: signalled while free */
 static WORK_QUEUE_ITEM pnpWork;
 static BOOLEAN workQueued;
-/* Protected by treeLock. Opens under the PnP lock, between stack starts. */
-static BOOLEAN unloadPending, reloadWake, reloadRetry, loadRound, loadRetry;
+static BOOLEAN unloadPending, reloadWake, reloadRetry;  /* protected by treeLock */
 static ULONG pnpRunning;              /* WhPnpRun at work (design record 0035, section 4) */
 /* Surprise-removed subtrees whose REMOVE waits for their open handles to
  * close: looked at again every second (surpriseTimer) until none is left. */
@@ -52,7 +51,7 @@ static BOOLEAN surpriseRetry;
 static KTIMER surpriseTimer;
 static KDPC surpriseDpc;
 static void finishWaits(void);
-static void retryReloadNodes(BOOLEAN retryAdd);
+static void retryReloadNodes(void);
 /* IoReportTargetDeviceChangeAsynchronous's events, told in order by the PnP
  * work, the lock held (design record 0005, section 3.8). */
 typedef struct WH_CUSTOM {
@@ -123,8 +122,7 @@ BOOLEAN WhPnpHeldByMe(void)
 static BOOLEAN anyPending(void)
 {
     WH_NODE *n;
-    if (customFirst || unloadPending || reloadWake || WhPubPending()) return TRUE;
-    if (!loadRound && (reloadRetry || loadRetry)) return TRUE;
+    if (customFirst || unloadPending || reloadWake || reloadRetry || WhPubPending()) return TRUE;
     for (n = allNodes; n; n = n->NextAll) if (n->EnumPending) return TRUE;
     return FALSE;
 }
@@ -146,41 +144,6 @@ void WhQueueReload(void)
     reloadWake = TRUE;
     KeReleaseSpinLock(&treeLock, old);
     queueWorker();
-}
-
-/* DriverEntry and reinitialization can call into PnP. Hold the PnP lock
- * only while closing admission to new stacks, never across driver code. */
-BOOLEAN WhPnpBeginDriverLoads(BOOLEAN wait)
-{
-    LARGE_INTEGER zero;
-    KIRQL old;
-    zero.QuadPart = 0;
-    if (pnpLockWait(wait ? NULL : &zero) != STATUS_SUCCESS) return FALSE;
-    KeAcquireSpinLock(&treeLock, &old);
-    loadRound = TRUE;
-    KeReleaseSpinLock(&treeLock, old);
-    WhPnpUnlock();
-    return TRUE;
-}
-
-void WhPnpEndDriverLoads(void)
-{
-    KIRQL old;
-    KeAcquireSpinLock(&treeLock, &old);
-    loadRound = FALSE;
-    loadRetry = TRUE;
-    KeReleaseSpinLock(&treeLock, old);
-    queueWorker();
-}
-
-static BOOLEAN driverLoadsPending(void)
-{
-    BOOLEAN pending;
-    KIRQL old;
-    KeAcquireSpinLock(&treeLock, &old);
-    pending = loadRound;
-    KeReleaseSpinLock(&treeLock, old);
-    return pending;
 }
 
 void WhQueueReloadRetry(void)
@@ -1104,8 +1067,6 @@ void WhNodeChooseDrivers(WH_NODE *n)
 {
     WCHAR id[96];
     WH_DRIVER *d;
-    n->LoadWait = driverLoadsPending();
-    if (n->LoadWait) return;
     n->Function = functionFor(n, id, 96);
     for (d = WhDrivers; d; d = d->Next) {
         WCHAR filterId[96];
@@ -1118,24 +1079,12 @@ void WhNodeChooseDrivers(WH_NODE *n)
 }
 
 static void removeBelow(WH_NODE *n);
-static BOOLEAN hostedComposite(WH_NODE *n);
-
-static BOOLEAN deferStackStart(WH_NODE *n)
-{
-    if (hasStack(n) || (!n->LoadWait && !driverLoadsPending())) return FALSE;
-    n->LoadWait = TRUE;
-    n->State = WH_NODE_NODRIVER;
-    return TRUE;
-}
 
 NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST translated)
 {
     NTSTATUS status;
     ULONG_PTR state = 0;
     DEVICE_CAPABILITIES caps;
-    if (deferStackStart(n)) return STATUS_DEVICE_NOT_READY;
-    if (!hasStack(n) && !n->Child)
-        n->UsbComposite = hostedComposite(n) && WhUsbCompositeStart(n);
     if (!n->Function && !n->UpperCount && !n->LowerCount && !(n->HaveCaps && n->Caps.RawDeviceOK) && !n->UsbComposite) {
         n->State = WH_NODE_NODRIVER;
         WhLog("host: node %u %S: no hosted driver\n", n->Number, n->DeviceId);
@@ -1219,6 +1168,7 @@ static void setupChild(WH_NODE *n)
     WhNodeChooseDrivers(n);
     WhLog("host: node %u child of %u: %S (%S) instance %S -> %S\n", n->Number, n->Parent ? n->Parent->Number : 0,
           n->DeviceId, n->Description, n->InstanceId, n->Function ? n->Function->Service : L"no function driver");
+    if (hostedComposite(n)) n->UsbComposite = WhUsbCompositeStart(n);
     WhNodeStart(n, NULL, NULL);
 }
 
@@ -1468,19 +1418,16 @@ static void enumerate(WH_NODE *n)
 void WhPnpRun(void)
 {
     KIRQL old;
-    BOOLEAN retry, retryAdd = FALSE, retryLoad = FALSE;
+    BOOLEAN retry, retryAdd;
     KeAcquireSpinLock(&treeLock, &old);
     ++pnpRunning;
     retry = surpriseRetry;
     surpriseRetry = FALSE;
-    if (!loadRound) {
-        retryAdd = reloadRetry;
-        retryLoad = loadRetry;
-        reloadRetry = loadRetry = FALSE;
-    }
+    retryAdd = reloadRetry;
+    reloadRetry = FALSE;
     KeReleaseSpinLock(&treeLock, old);
     if (retry) finishWaits();
-    if (retryAdd || retryLoad) retryReloadNodes(retryAdd);
+    if (retryAdd) retryReloadNodes();
     WhPubRun();
     for (;;) {
         WH_NODE *n;
@@ -1510,16 +1457,6 @@ void WhPnpRun(void)
     KeReleaseSpinLock(&treeLock, old);
 }
 
-static NTSTATUS rematchNode(WH_NODE *n)
-{
-    WH_PDO *pdo = n->HostPdo;
-    NTSTATUS status;
-    WhNodeChooseDrivers(n);
-    status = WhNodeStart(n, pdo ? pdo->Raw : NULL, pdo ? pdo->Translated : NULL);
-    if (pdo && NT_SUCCESS(status)) WhPnpSetStarted(pdo, TRUE);
-    return status;
-}
-
 /* After drivers were added (design record 0035, section 3): every node
  * left with no hosted driver is matched again and, where one now serves
  * it, started. The caller holds the PnP lock, so no node leaves the tree
@@ -1535,26 +1472,29 @@ ULONG WhNodeRetryNoDriver(void)
         KeReleaseSpinLock(&treeLock, old);
         if (!n) break;
         number = n->Number + 1;
-        if (!n->Wait && NT_SUCCESS(rematchNode(n))) ++started;
+        WhNodeChooseDrivers(n);
+        if (hostedComposite(n)) n->UsbComposite = WhUsbCompositeStart(n);
+        if (NT_SUCCESS(WhNodeStart(n, NULL, NULL))) ++started;
     }
     return started;
 }
 
-/* The entries ran without the PnP lock. Match again on the current tree. */
-static void retryReloadNodes(BOOLEAN retryAdd)
+/* Reload ran without the PnP lock. Match again on the current tree. */
+static void retryReloadNodes(void)
 {
     ULONG number = 0;
     for (;;) {
         WH_NODE *n;
         KIRQL old;
         KeAcquireSpinLock(&treeLock, &old);
-        for (n = allNodes; n && !(n->Number >= number &&
-            (n->LoadWait || (retryAdd && n->ReloadWait))); n = n->NextAll) ;
+        for (n = allNodes; n && !(n->Number >= number && n->ReloadWait); n = n->NextAll) ;
         KeReleaseSpinLock(&treeLock, old);
         if (!n) break;
         number = n->Number + 1;
-        n->LoadWait = n->ReloadWait = FALSE;
-        if (n->State == WH_NODE_NODRIVER && !n->Wait) rematchNode(n);
+        n->ReloadWait = FALSE;
+        if (n->State != WH_NODE_NODRIVER || n->Wait) continue;
+        WhNodeChooseDrivers(n);
+        WhNodeStart(n, n->HostPdo ? n->HostPdo->Raw : NULL, n->HostPdo ? n->HostPdo->Translated : NULL);
     }
 }
 
@@ -1711,7 +1651,11 @@ NTSTATUS WhNodeRestart(ULONG number)
         WhPnpUnlock();
         return STATUS_INVALID_DEVICE_STATE;
     }
-    if (n->State != WH_NODE_STOPPED && !hasStack(n)) WhNodeChooseDrivers(n);
+    if (n->State != WH_NODE_STOPPED && !hasStack(n)) {
+        WhNodeChooseDrivers(n);
+        if (n->UsbComposite && !n->Child)
+            n->UsbComposite = hostedComposite(n) && WhUsbCompositeStart(n);
+    }
     status = WhNodeStart(n, raw, translated);
     WhPnpRun();
     WhPnpUnlock();

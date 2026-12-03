@@ -224,3 +224,35 @@ start from a LOADTEST-loaded image needs a diagnosis. The 98, Me and adopted 200
 the NT option-on modes, the actual attach and detach readings of step
 7, the debugger-byte-only WWXPSYS variant and the WWXPLVL level reading
 remain owed.
+
+Reinitialization order. IoRegisterDriverReinitialization calls made
+during DriverEntry run after that DriverEntry returns; a call made from
+a reinitialization routine is held and runs in a later pass, at the end
+of the load round (a bounded flush of at most 16 passes), after the
+other drivers of the round have loaded, with the driver's
+DRIVER_EXTENSION Count continuing across passes. On WINWDM.386 the
+flush runs once a stack's images have all loaded and before the first
+AddDevice; an aborted assembly keeps the pending calls, and a call is
+dropped with its driver. VMM ZwCreateFile and ZwOpenFile refuse
+FILE_SYNCHRONOUS_IO_ALERT and FILE_SYNCHRONOUS_IO_NONALERT without
+SYNCHRONIZE (STATUS_INVALID_PARAMETER); ZwOpenFile still refuses the
+alertable option. Host tests: wdxp_step9_test and vmm_pnplife_test.
+
+Open item, WDMHOST early Ready (present before this branch, not read
+on a guest). hostDriver publishes a driver's Ready and CanAdd as soon
+as its DriverEntry returns success, before the load round's flush runs
+its held reinitialization calls. Failure scenarios: a device start that
+a PnP worker makes in that window can call AddDevice on a driver whose
+deferred setup has not run; a bus child reported mid-round can start
+without a configured filter whose own entry is still to come, or bind a
+lower-ranked function driver; a WINUSB whole-device arrival can find
+CanAdd false and get no PDO, then stay unbound until replug. A fix that
+holds all starts and matches until the round ends (tried and removed)
+creates its own waits: a reinitialization routine that waits for a
+child's interface arrival while the hold stops that child's start, and
+a delayed PnP worker taking over a boot-provider load's deferred start.
+A later lane should design the fix without a global hold, for example
+per driver (publish Ready for a driver once it has no pending
+reinitialization call and its dependencies have loaded) with the
+post-round rematch covering nodes and USB arrivals that found it not
+ready.

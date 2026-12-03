@@ -73,8 +73,7 @@ typedef struct WH_DRIVER {
     BOOLEAN InboundAttachment;         /* no ownership contract for the consumer */
     BOOLEAN CanAdd;                    /* retained when the mapping is gone */
     BOOLEAN ReloadRequested;          /* under WhGlobalLock */
-    BOOLEAN PendingReady;              /* successful entry awaiting the load round's reinitialization */
-    BOOLEAN Ready;                     /* may be matched after reinitialization (record 0035) */
+    BOOLEAN Ready;                     /* its entry point returned success: it may be matched (record 0035) */
     struct WH_EXTENSION *Extensions;
     volatile long BootScsiPort;        /* created a numbered SCSI port */
     volatile long ShutdownStorageRole; /* this driver made a SCSI port or boot provider */
@@ -156,7 +155,6 @@ typedef struct WH_NODE {
     ULONG LowerCount, UpperCount;
     WH_UNLOAD_DEVICE Membership[2 * WH_MAX_FILTERS + 1];
     BOOLEAN ReloadWait;
-    BOOLEAN LoadWait;
     WH_DRIVER *AddRegDriver;           /* whose INF settings the device keys got */
     BOOLEAN Reported;                  /* in the parent's last bus relations */
     BOOLEAN UsbComposite;              /* its unclaimed USB PDO supplies function children */
@@ -350,8 +348,6 @@ void WhNodeChooseDrivers(WH_NODE *node);
 WH_DRIVER *WhDriverByService(PCWSTR service);
 BOOLEAN WhDriverIsFunction(WH_DRIVER *driver, PCWSTR id);
 void WhPnpLock(void);
-BOOLEAN WhPnpBeginDriverLoads(BOOLEAN wait);
-void WhPnpEndDriverLoads(void);
 void WhPnpUnlock(void);
 void WhPnpRun(void);                   /* asks every pending bus relations; caller holds the PnP lock */
 void WhQueueEnumeration(WH_NODE *node);

@@ -361,12 +361,14 @@ BOOLEAN WkUnicodeToAnsi(PCUNICODE_STRING source, PSTR target, ULONG bytes)
 
 static int filesOpened;
 static const char *driverFile = "model.sys", *allowExceptions;
-static int allowReads;
+static int allowReads, retryDriverAvailable;
 unsigned long WkFileOpen(const char *path)
 {
     const char *tail = "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\model.sys";
     ++filesOpened;
     if (!strcmp(path, tail)) return 7;
+    if (retryDriverAvailable && !strcmp(path, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\retry.sys"))
+        return 7;
     if (!strncmp(path, "C:\\WINDOWS\\SYSTEM32\\DRIVERS\\", 28) && strstr(path + 28, "filter.sys"))
         return 10;
     /* One more with no structured exceptions, not loaded before (step 8). */
@@ -1223,7 +1225,7 @@ static char addOrder[40];
 static unsigned addCount, filterStarts, filterStops, filterRemoves;
 static int failFilterAdd, failFilterStart, recordAdds;
 static PDEVICE_OBJECT filterPdo;
-static int reinitFixture, reinitDependency, reinitReady;
+static int reinitFixture, reinitFunctionEntered, reinitDependency, reinitReady;
 
 typedef VOID (NTAPI *MODEL_REINIT)(PDRIVER_OBJECT, PVOID, ULONG);
 
@@ -1234,7 +1236,7 @@ static VOID NTAPI fixtureReinit(PDRIVER_OBJECT driver, PVOID context, ULONG coun
         ((VOID (NTAPI *)(PDRIVER_OBJECT, MODEL_REINIT, PVOID))
             WkLoaderLookupTest("IoRegisterDriverReinitialization"))(driver, fixtureReinit, NULL);
     else {
-        CHECK(count == 2 && reinitDependency && !reinitReady);
+        CHECK(count == 2 && reinitFunctionEntered && reinitDependency && !reinitReady);
         reinitReady = 1;
     }
 }
@@ -1338,6 +1340,7 @@ static NTSTATUS NTAPI modelEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
         CHECK(((REQUEST)WkLoaderLookupTest("PoRequestShutdownEvent"))(NULL) == STATUS_SUCCESS);
     }
 
+    if (reinitFixture) reinitFunctionEntered = 1;
     if (reinitFixture == 1) registerFixtureReinit(driver);
     ++entries;
     modelDriver = driver;
@@ -3272,7 +3275,11 @@ static void stackImageReinit(void)
 {
     static const char lower[] = "afilter.sys\0bfilter.sys\0";
     static const char upper[] = "dfilter.sys\0";
-    WK_DEVNODE node = filterNode("MODEL\\REINIT\\STACK");
+    WK_DEVNODE node;
+
+    /* The parent process has already loaded model.sys. */
+    driverFile = "plain.sys";
+    node = filterNode("MODEL\\REINIT\\STACK");
     reinitFixture = 2;
     filterValues[0] = lower;
     filterBytes[0] = sizeof(lower);
@@ -3280,6 +3287,31 @@ static void stackImageReinit(void)
     filterBytes[2] = sizeof(upper);
     filterStart(node, WK_CR_SUCCESS);
     CHECK(reinitReady && !strcmp(addOrder, "abFd"));
+    filterEnd(node);
+}
+
+static void abortedStackReinit(void)
+{
+    static const char lower[] = "afilter.sys\0";
+    static const char upper[] = "dfilter.sys\0";
+    WK_DEVNODE node;
+    int mapsBefore = maps, unmapsBefore = unmaps;
+
+    driverFile = "retry.sys";
+    node = filterNode("MODEL\\REINIT\\RETRY");
+    reinitFixture = 2;
+    filterValues[0] = lower;
+    filterBytes[0] = sizeof(lower);
+    filterValues[2] = upper;
+    filterBytes[2] = sizeof(upper);
+    filterStart(node, WK_CR_FAILURE);
+    CHECK(maps == mapsBefore + 1 && unmaps == unmapsBefore);
+    CHECK(!reinitFunctionEntered && !reinitDependency && !reinitReady && !addCount);
+
+    retryDriverAvailable = 1;
+    filterStart(node, WK_CR_SUCCESS);
+    CHECK(maps == mapsBefore + 3 && unmaps == unmapsBefore);
+    CHECK(reinitReady && !strcmp(addOrder, "aFd"));
     filterEnd(node);
 }
 
@@ -4176,6 +4208,7 @@ int main(void)
     inChild(deviceFilters, "with device and class filters");
     inChild(singleImageReinit, "with reinitialization before single-image AddDevice");
     inChild(stackImageReinit, "with reinitialization after the later filter enters");
+    inChild(abortedStackReinit, "with reinitialization deferred across a failed stack load");
     inChild(deferredStartProblems, "with CONFIGMG reporting deferred start problems");
     inChild(replayedStartProblems, "with CONFIGMG reporting and clearing a replay start problem");
     inChild(deferredStartProblemFallback, "with missing or refusing CONFIGMG problem service");

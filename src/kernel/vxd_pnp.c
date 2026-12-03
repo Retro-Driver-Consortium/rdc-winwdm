@@ -1274,8 +1274,9 @@ static BOOLEAN assembleStack(WK_NODE *node, char *path)
         && (!opened || loadFilters(node, "upper filter", "UpperFilters", TRUE, classKey, &stack));
     if (opened) WkPlatRegCloseKey(classKey);
 
-    /* A callback may need a later image in this stack before AddDevice. */
-    WkXpFlushReinit();
+    /* A callback may need a later image before AddDevice. Leave its retry
+     * queued if the stack load stopped early and the image stays resident. */
+    if (ok) WkXpFlushReinit();
     loadingStack = FALSE;
     if (!ok) return FALSE;
     for (i = 0; i < stack.Count; ++i) {
