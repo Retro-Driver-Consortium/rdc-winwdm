@@ -51,9 +51,17 @@ static VOID NTAPI check(PVOID context)
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
 {
     HANDLE thread;
+    PDEVICE_OBJECT keeper;
     NTSTATUS status;
-    (void)driver;
     (void)registry;
+    /* The VMM probe loader frees the image of a driver that has no device as soon as DriverEntry
+     * returns, before the thread can run: a device keeps the image resident. */
+    status = IoCreateDevice(driver, 0, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &keeper);
+    if (!NT_SUCCESS(status)) {
+        DbgPrint("WWXPFIL: device %08lx\r\n", status);
+        DbgPrint("WWXPFIL: failures=1\r\n");
+        return status;
+    }
     status = PsCreateSystemThread(&thread, 0, NULL, NULL, NULL, check, NULL);
     if (!NT_SUCCESS(status)) {
         DbgPrint("WWXPFIL: thread %08lx\r\n", status);
