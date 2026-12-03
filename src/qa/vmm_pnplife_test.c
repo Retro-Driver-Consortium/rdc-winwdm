@@ -2705,6 +2705,34 @@ static void shutdownStartDuring(void)
     CHECK(contained[0x1D] && !contained[deviceOf(sA)]);
 }
 
+#ifdef WK_CM_TRACE
+static VOID NTAPI traceWaitThenDelay(PVOID context)
+{
+    KEVENT event;
+    LARGE_INTEGER interval;
+    char timer[32], expiry[80];
+    const char *waitLog = debugText + strlen(debugText);
+    const char *delayLog;
+    int armed;
+
+    interval.QuadPart = -300000;
+    WvKeInitializeEvent(&event, NotificationEvent, FALSE);
+    CHECK(WvKeWaitForSingleObject(&event, Executive, KernelMode, FALSE, &interval) == STATUS_TIMEOUT);
+    waitLog = strstr(waitLog, "waitObjects arm timer ");
+    armed = waitLog && sscanf(waitLog, "waitObjects arm timer %31s", timer) == 1;
+    CHECK(armed);
+    if (armed) {
+        snprintf(expiry, sizeof(expiry), "expireTimers wait timer %s ", timer);
+        CHECK(strstr(waitLog, expiry) != NULL);
+    }
+    delayLog = debugText + strlen(debugText);
+    CHECK(((NTSTATUS (NTAPI *)(KPROCESSOR_MODE, BOOLEAN, PLARGE_INTEGER))
+        WkLoaderLookupTest("KeDelayExecutionThread"))(KernelMode, FALSE, &interval) == STATUS_SUCCESS);
+    if (armed) CHECK(strstr(delayLog, expiry) == NULL);
+    *(volatile LONG *)context = 1;
+}
+#endif
+
 /* A registered IRP_MJ_SHUTDOWN given up on at 10 s and answered at 25 s:
  * the callers wait for it, within the whole bound. */
 static void shutdownMajorLateCase(void)
@@ -2716,6 +2744,17 @@ static void shutdownMajorLateCase(void)
     autoTick = 0;
     CHECK(ext(fA[0])->ShutdownMajorDone == 1 && ext(fA[0])->Shutdowns == 1);
 #ifdef WK_CM_TRACE
+    {
+        volatile LONG done = 0;
+        const char *run = strstr(debugText, "WkSchedRunUntil enter clock");
+        const char *expiry = strstr(debugText, "expireTimers wait timer");
+        CHECK(run && strstr(run, "waitShutdown sample clock") != NULL);
+        CHECK(expiry && strstr(expiry, "timedTo wait target") != NULL);
+        autoTick = 1;
+        CHECK(NT_SUCCESS(WkSchedCreateThread(traceWaitThenDelay, (PVOID)&done, NULL)));
+        CHECK(WkSchedRunUntil(&done, 1000));
+        autoTick = 0;
+    }
     CHECK(strstr(debugText, "CONFIG_SHUTDOWN calls waitShutdown inline") != NULL);
     CHECK(strstr(debugText, "WkSchedRunUntil pass enter entered 1 returned 0") != NULL);
     CHECK(strstr(debugText, "WkSchedRunUntil pass return entered 1 returned 1") != NULL);

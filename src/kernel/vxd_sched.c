@@ -1093,6 +1093,9 @@ static NTSTATUS NTAPI keDelayExecutionThread(KPROCESSOR_MODE mode, BOOLEAN alert
         return STATUS_SUCCESS;
     }
     thread->WaitCount = 0;
+#ifdef WK_CM_TRACE
+    thread->TraceWaitTimer = FALSE;
+#endif
     armTimer(&thread->Timeout, dueToInterruptTime(interval->QuadPart));
     block(thread);
     return STATUS_SUCCESS;

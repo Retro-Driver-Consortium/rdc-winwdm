@@ -216,6 +216,18 @@ comparison of the ordinary VMM images. Build the lifecycle test with
 `WK_CM_TRACE` as well to check the shutdown markers. A Windows 95 Mode 3
 guest reading with the new trace is owed.
 
+#### Shutdown trace timing
+
+The bounded send and shutdown wait report their caller clock samples
+after the scheduler call, so writing those lines cannot extend the
+relative timeouts before the scheduler sets their deadlines. The
+scheduler still reports timer arms and wait passes as they happen.
+A thread delay clears the wait timer trace flag when it reuses the
+thread timeout. Expiry lines then correspond to traced object waits.
+The trace lifecycle test checks the caller samples against the scheduler
+markers and runs a timed object wait followed by a delay on the same
+thread, with an expiry line expected only for the object wait.
+
 ## 4. What stays
 
 The PnP thread's requests other than these and `runSync`'s 10 s for them, the start's system `PowerSystemWorking`, `CONFIG_REMOVE` at a shutdown or restart answered with nothing (`vxd_pnp.c`), the host PDO's power answers, the order of the pass, and every export. This record kept NT's shutdown walk and the host's 120 s wait in `hmain.c`. Record 0048 supersedes the walk with a targeted pass and keeps the caller's wait. NT 3.1 to 4.0 have no system sleep and gain none (rdc-usb-windows' question 1680). The NDIS host keeps every adapter at D0 and passes power IRPs down (question 209); with this record it is sent the sleep IRPs too and still keeps the adapter at D0, which a sleep that removed its power leaves for a reading.

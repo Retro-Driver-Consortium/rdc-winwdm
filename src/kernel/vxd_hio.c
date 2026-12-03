@@ -542,14 +542,13 @@ static NTSTATUS timedTo(PDEVICE_OBJECT target, PIRP irp, ULONG milliseconds,
         wait.QuadPart = -(LONGLONG)(deadline - now);
 #ifdef WK_CM_TRACE
         {
-            NTSTATUS wakeStatus;
-            if (WkCmTraceShutdownActive())
+            NTSTATUS wakeStatus = WvKeWaitForSingleObject(&t->Done, Executive, KernelMode, FALSE, &wait);
+            if (WkCmTraceShutdownActive()) {
                 WkCmTraceLog("timedTo wait target %p event %p clock %I64u deadline %I64u (100 ns)",
                     (PVOID)target, (PVOID)&t->Done, now, deadline);
-            wakeStatus = WvKeWaitForSingleObject(&t->Done, Executive, KernelMode, FALSE, &wait);
-            if (WkCmTraceShutdownActive())
                 WkCmTraceLog("timedTo wake target %p event %p status %08lx clock %lu ms",
                     (PVOID)target, (PVOID)&t->Done, (ULONG)wakeStatus, WkPlatMilliseconds());
+            }
         }
 #else
         WvKeWaitForSingleObject(&t->Done, Executive, KernelMode, FALSE, &wait);
