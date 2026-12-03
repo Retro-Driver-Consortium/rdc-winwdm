@@ -204,10 +204,11 @@ _WkN51ProbeRestore:
     popfd
     ret
 
-section .data align=4
+; Keep these words in the resident code object. VMM can reject a separate
+; non-executable LE object before calling the control entry.
+align 4, db 0
 probe_previous: dd 0
 probe_control_count: dd 0
-section .text
 %endif
 
 ; ------------------------------------------------------------ VMM

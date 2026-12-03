@@ -925,6 +925,9 @@ class Build:
         native = self.import_lib('n51/native', 'ndis.sys', ['WkN51NativeProbe@12'], undecorate=True)
         self.check_compiled()
         self.link(os.path.join('N51', 'WKN51R.SYS'), [route, binder] + common, libs + [native])
+        self.link_ndis51_vxd(out, directory)
+
+    def link_ndis51_vxd(self, out, directory):
         flags = self.driver([NO_COMDAT, '-DWK_N51_VXD', '-I' + out,
                              '-I' + os.path.join(self.src, 'kernel')])
         names = self.cc('n51/names', os.path.join(out, 'wkn51names.c'), flags)
@@ -943,6 +946,7 @@ class Build:
         path = os.path.join(out, 'WKN51.VXD')
         self.run('WKN51.VXD', [self.jwlink, '@' + lnk, 'name', path,
                               'option', 'map=' + os.path.splitext(path)[0] + '.map'])
+        check_ndis51_vxd_objects(path)
 
     def group_w120(self):
         """WKW120.SYS, the WDM 1.20 export library beside the system's own WDM
@@ -1583,6 +1587,21 @@ def finish_image(path):
     struct.pack_into('<I', data, offset, pe_checksum.checksum(bytes(data), offset))
     with open(path, 'wb') as f:
         f.write(data)
+
+
+def check_ndis51_vxd_objects(path):
+    """Require the single resident code object of the bootable WKN51 layout."""
+    with open(path, 'rb') as f:
+        data = f.read()
+    le = struct.unpack_from('<I', data, 0x3c)[0]
+    if data[le:le + 4] != b'LE\0\0':
+        raise SystemExit('build_msvc: %s is not an LE image' % path)
+    table, count = struct.unpack_from('<II', data, le + 0x40)
+    if count != 1:
+        raise SystemExit('build_msvc: %s has %d LE objects, expected one' % (path, count))
+    flags = struct.unpack_from('<I', data, le + table + 8)[0]
+    if flags != 0x2245:
+        raise SystemExit('build_msvc: %s LE object flags 0x%04x, expected 0x2245' % (path, flags))
 
 
 def check_no_discardable(path):
