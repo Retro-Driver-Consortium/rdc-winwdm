@@ -35,9 +35,9 @@ query and require the regression check to fail. Check zero-length reads
 at offsets 0 and 5 on the two-byte file and at offset 0 on an empty file.
 Each succeeds with zero bytes moved and sends only the read request.
 
-## Decisions on the open items (maintainers)
+## Decisions on the open items (delegated)
 
-Decided in place, with no code change. Each item is a named limit or a
+Delegated (recommended option), for the maintainers to confirm; they come from the lane and main, not from words of the maintainers. In place, with no code change. Each item is a named limit or a
 known issue.
 
 - Concurrent truncation or growth between the size query and the read:
@@ -48,5 +48,5 @@ known issue.
   only when the read itself is about to fail.
 - The handle position after a read with an explicit offset at or past
   the end of the file: known issue, unverified on a guest.
-- Files of 4 GiB or more: named limit. Windows 95 FAT32 files cap at
+- Files of 4 GiB or more: named limit. Windows 95 OSR2 FAT32 files cap at
   4 GiB less one byte, and the size and the ring-0 offset are both 32-bit.
