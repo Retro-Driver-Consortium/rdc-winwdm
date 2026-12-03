@@ -7,6 +7,9 @@
  */
 #ifndef WINWDM_WKN51_H
 #define WINWDM_WKN51_H
+#if defined(WK51_WDF) && !defined(WK51_USBD)
+#define WK51_USBD
+#endif
 #ifdef WK51_TEST
 #include "../qa/wkn51_host.h"
 #else
@@ -93,6 +96,11 @@ extern const unsigned long Wk51SystemNdisCount;
 extern const WKPB_ENTRY Wk51SystemUsbd[];
 extern const unsigned long Wk51SystemUsbdCount;
 #endif
+#ifdef WK51_WDF
+extern const WKPB_ENTRY Wk51SystemWdf[];
+extern const unsigned long Wk51SystemWdfCount;
+#endif
+#define WK51_RESOLVER_CAP 6
 extern const WKPB_ENTRY Wk51Overrides[], Wk51Supplement[];
 extern const unsigned long Wk51OverrideCount, Wk51SupplementCount;
 ULONG WK51_API Wk51Register(PVOID, WK51_CHARS *, unsigned);

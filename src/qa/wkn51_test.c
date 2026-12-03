@@ -81,6 +81,51 @@ const unsigned long Wk51SystemNdisCount = 1;
 const WKPB_ENTRY Wk51SystemUsbd[] = { { "UsbOnly", (PVOID)0x2468 } };
 const unsigned long Wk51SystemUsbdCount = 1;
 #endif
+#ifdef WK51_WDF
+NTSTATUS WK51_API WdfVersionBind(PDRIVER_OBJECT driver, PUNICODE_STRING path, PVOID info, PVOID *globals)
+{ (void)driver; (void)path; (void)info; (void)globals; return 0; }
+
+NTSTATUS WK51_API WdfVersionUnbind(PUNICODE_STRING path, PVOID info, PVOID globals)
+{ (void)path; (void)info; (void)globals; return 0; }
+
+NTSTATUS WK51_API WdfVersionBindClass(PVOID bind, PVOID classBind, PVOID globals)
+{ (void)bind; (void)classBind; (void)globals; return 0; }
+
+NTSTATUS WK51_API WdfVersionUnbindClass(PVOID bind, PVOID classBind, PVOID globals)
+{ (void)bind; (void)classBind; (void)globals; return 0; }
+
+static void wdfBindCases(const WKPB_RESOLVER *r, unsigned n)
+{
+    /* PE32 with one .idata section and one name import. Its descriptor
+     * uses the IAT as the lookup table, at RVA 1040h. */
+    unsigned char file[0x400] = {
+        [0] = 'M', [1] = 'Z', [0x3C] = 0x40, [0x40] = 'P', [0x41] = 'E',
+        [0x44] = 0x4C, [0x45] = 1, [0x46] = 1, [0x54] = 0xE0,
+        [0x58] = 0x0B, [0x59] = 1,                   /* PE32 */
+        [0x69] = 0x10, [0x76] = 1,                    /* entry RVA and image base */
+        [0x91] = 0x20, [0x95] = 2,                    /* image and header sizes */
+        [0xB4] = 2, [0xC1] = 0x10, [0xC4] = 40,      /* directory count and imports */
+        [0x138] = '.', [0x139] = 'i', [0x13A] = 'd',
+        [0x13B] = 'a', [0x13C] = 't', [0x13D] = 'a',
+        [0x141] = 2, [0x145] = 0x10, [0x149] = 2, [0x14D] = 2,
+        [0x20C] = 0x50, [0x20D] = 0x10,               /* module name at RVA 1050h */
+        [0x210] = 0x40, [0x211] = 0x10,               /* IAT at RVA 1040h */
+        [0x240] = 0x60, [0x241] = 0x10                /* hint/name at RVA 1060h */
+    };
+    unsigned char mapped[0x2000];
+    uint32_t iat;
+    WKPB_RESULT result;
+
+    strcpy((char *)file + 0x250, "WDFLDR.SYS");
+    strcpy((char *)file + 0x262, "WdfVersionBind");
+    CHECK(WkPbBind(file, sizeof(file), mapped, sizeof(mapped), 0x10000, r, n, &result) == WKPB_OK);
+    memcpy(&iat, mapped + 0x1040, sizeof(iat));
+    CHECK(iat == (uint32_t)(uintptr_t)WdfVersionBind);
+    strcpy((char *)file + 0x262, "WdfVersionUnknown");
+    CHECK(WkPbBind(file, sizeof(file), mapped, sizeof(mapped), 0x10000, r, n, &result) == WKPB_UNRESOLVED);
+    CHECK(!strcmp(result.Module, "WDFLDR.SYS") && !strcmp(result.Name, "WdfVersionUnknown"));
+}
+#endif
 static NTSTATUS systemDispatch(PDEVICE_OBJECT d, PIRP irp)
 {
     callback(); forwardedDevice = d; forwardedIrp = irp; ++forwarded;
@@ -428,9 +473,13 @@ static VOID timerCases(void)
 }
 static VOID resolverAndAttributesCases(void)
 {
-    WKPB_RESOLVER r[5]; unsigned n, kernel; WK51_CHARS c = sample(); int before;
+    struct { WKPB_RESOLVER entries[WK51_RESOLVER_CAP]; unsigned guard; } storage;
+    WKPB_RESOLVER *r = storage.entries;
+    unsigned n, kernel; WK51_CHARS c = sample(); int before;
     puts("resolver_order_entry_bounds_legacy_attributes_and_calls_only_wait"); begin(&c);
+    storage.guard = 0x12345678;
     n = Wk51Resolvers(r);
+    CHECK(n <= WK51_RESOLVER_CAP && storage.guard == 0x12345678);
 #ifdef WK51_ROUTE_9X
     CHECK(n == 3); kernel = 1;
     CHECK(r[kernel].Callback(NULL, "ndis.sys", "SystemOnly", 0) == (PVOID)0x1234);
@@ -442,7 +491,13 @@ static VOID resolverAndAttributesCases(void)
     CHECK(r[kernel].Callback(NULL, "ntoskrnl.exe", "NativeImport", 0) == (PVOID)0x9abc);
     CHECK(!r[kernel].Callback(NULL, "hal.dll", "NativeImport", 0));
 #elif defined(WK51_USBD)
+#ifdef WK51_WDF
+    CHECK(n == 6); kernel = 4;
+    CHECK(r[3].Table == Wk51SystemWdf && r[3].Count == 4 && !strcmp(r[3].Module, "wdfldr.sys"));
+    wdfBindCases(r, n);
+#else
     CHECK(n == 5); kernel = 3;
+#endif
     CHECK(r[2].Table == Wk51SystemUsbd && r[2].Count == Wk51SystemUsbdCount && !strcmp(r[2].Module, "usbd.sys"));
 #else
     CHECK(n == 4); kernel = 2;

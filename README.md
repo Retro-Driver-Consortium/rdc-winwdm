@@ -69,7 +69,7 @@ On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so 
 
 Native versions: Microsoft, NDIS versions overview, https://learn.microsoft.com/en-us/windows-hardware/drivers/network/overview-of-ndis-versions
 
-On Windows 95 and Windows NT 3.1 to 4.0, WKNDIS.SYS hosts NDIS 5 miniports beside the system's own NDIS and reports NDIS 5.1, the target (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"; design record 0043). Windows 98 Second Edition, Me and 2000 carry an NDIS 5.0 of their own; a driver for Windows XP that registers NDIS 5.1 is given the 5.1 functions beside it (design record 0044, roadmap task 6.10): on Windows 2000 through the layer's loader, `WKN51.SYS` or `WKN51U.SYS`, which `HOSTCTL ndis51 adopt` puts under the driver's service ([docs/using/ndis.md](docs/using/ndis.md)); on 98 Second Edition and Me it is planned. Windows 98 First Edition has a separate WINWDM NDIS 5.0 supplement for release 2. WINWDM is optional on these systems.
+On Windows 95 and Windows NT 3.1 to 4.0, WKNDIS.SYS hosts NDIS 5 miniports beside the system's own NDIS and reports NDIS 5.1, the target (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"; design record 0043). Windows 98 Second Edition, Me and 2000 carry an NDIS 5.0 of their own; a driver for Windows XP that registers NDIS 5.1 is given the 5.1 functions beside it (design record 0044, roadmap task 6.10): on Windows 2000 through the layer's loader, `WKN51.SYS`, `WKN51U.SYS` or `WKN51K.SYS`, which `HOSTCTL ndis51 adopt` puts under the driver's service ([docs/using/ndis.md](docs/using/ndis.md)); on 98 Second Edition and Me it is planned. Windows 98 First Edition has a separate WINWDM NDIS 5.0 supplement for release 2. WINWDM is optional on these systems.
 
 ## Installation
 

@@ -25,7 +25,7 @@ Run from src/, as make check runs it. The checks:
    files; desktop.nsi writes the host under a staged name and moves it with
    Rename to the system's DRIVERS folder on NT and beside WINWDM.386 on
    Windows 95, and on Windows 2000 writes the NDIS 5.1 loader stubs
-   WKN51.SYS and WKN51U.SYS under staged names and moves them to the
+   WKN51.SYS, WKN51U.SYS and WKN51K.SYS under staged names and moves them to the
    system's DRIVERS folder (record 0044, question 466);
    its uninstaller and its NdisCleanup delete by name every file its NDIS
    section packs. On Windows 2000 the adoption named by /NDIS51=SERVICE and
@@ -310,16 +310,20 @@ def check_installers(t, fail):
     w2k = nsi_block(section, "File /oname=WKN51.TMP", "${ElseIf}")
     nt = nsi_block(section, "File /oname=OEMSETUP.INF", "${Else}")
     w95 = nsi_block(section, "File /oname=WKNDIS95.INF", "${EndIf}")
-    if packed(w2k) != {"WKN51.TMP", "WKN51U.TMP"}:
+    w2k_stems = ("WKN51", "WKN51U", "WKN51K")
+    if packed(w2k) != {stem + ".TMP" for stem in w2k_stems}:
         fail("desktop.nsi: packs %s on Windows 2000" % sorted(packed(w2k)))
     if packed(nt) != NT_FOLDER | {"WKNDIS.TMP"}:
         fail("desktop.nsi: packs %s on NT" % sorted(packed(nt)))
     if packed(w95) != {"WKNDIS95.INF", "WKNDIS95.SYS", "WKNDIS.TMP"}:
         fail("desktop.nsi: packs %s on Windows 95" % sorted(packed(w95)))
-    if 'Rename "$INSTDIR\\NDIS\\WKN51.TMP" "$SYSDIR\\drivers\\WKN51.SYS"' not in w2k:
-        fail("desktop.nsi: the Windows 2000 stub WKN51.SYS is not moved to System32\\Drivers")
-    if 'Rename "$INSTDIR\\NDIS\\WKN51U.TMP" "$SYSDIR\\drivers\\WKN51U.SYS"' not in w2k:
-        fail("desktop.nsi: the Windows 2000 stub WKN51U.SYS is not moved to System32\\Drivers")
+    w2k_guard = nsi_block(section, '${If} ${IsWin2000}', '${ElseIf}').split("MessageBox", 1)[0]
+    for stem in w2k_stems:
+        dest = r'"$SYSDIR\drivers\%s.SYS"' % stem
+        if 'FileExists} ' + dest not in w2k_guard:
+            fail("desktop.nsi: Setup must refuse a pre-existing %s.SYS" % stem)
+        if (r'Rename "$INSTDIR\NDIS\%s.TMP" ' % stem) + dest not in w2k:
+            fail("desktop.nsi: the Windows 2000 stub %s.SYS is not moved to System32\\Drivers" % stem)
     # The adoption and its record are one transaction (record 0044, question
     # 466): a miniport named by /NDIS51=SERVICE is adopted, its record is
     # written for the uninstaller, and a failed record undoes the adoption.
@@ -377,10 +381,9 @@ def check_installers(t, fail):
     # The stubs are deleted only where the Ndis51 mark says this kit placed
     # them, after the scan above found no adopted service left.
     stubs = nsi_block(uninstall, '${If} $Ndis51Installed == 1', "${EndIf}")
-    if 'Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"' not in stubs:
-        fail("desktop.nsi: WKN51.SYS is not deleted only when the Ndis51 mark is set")
-    if 'Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"' not in stubs:
-        fail("desktop.nsi: WKN51U.SYS is not deleted only when the Ndis51 mark is set")
+    for stem in w2k_stems:
+        if r'Delete /REBOOTOK "$SYSDIR\drivers\%s.SYS"' % stem not in stubs:
+            fail("desktop.nsi: %s.SYS is not deleted only when the Ndis51 mark is set" % stem)
     if 'Rename "$INSTDIR\\NDIS\\WKNDIS.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"' not in nt:
         fail("desktop.nsi: the NT host is not moved to System32\\Drivers")
     if 'Rename "$INSTDIR\\NDIS\\WKNDIS.TMP" "$INSTDIR\\WKNDIS.SYS"' not in w95:
@@ -568,6 +571,8 @@ ALTERED = (
     ("the 2000 door's INF keeps its service", "wknwpap", "DelService = WKNWPAP\r\n", ""),
     ("the desktop onSelChange's 2000 skip dropped", "nsi", '  ${OrIf} ${IsWin2000}\r\n    Goto keep\r\n', "\r\n"),
     ("a 2000 stub dropped", "nsi", '    File /oname=WKN51U.TMP "../build/WKN51U.SYS"\r\n', ""),
+    ("the KMDF stub guard dropped", "nsi", '    ${OrIf} ${FileExists} "$SYSDIR\\drivers\\WKN51K.SYS"\r\n', ""),
+    ("the KMDF stub dropped", "nsi", '    File /oname=WKN51K.TMP "../build/WKN51K.SYS"\r\n', ""),
     ("the 2000 stub renamed to the host's", "nsi", 'Rename "$INSTDIR\\NDIS\\WKN51.TMP" "$SYSDIR\\drivers\\WKN51.SYS"', 'Rename "$INSTDIR\\NDIS\\WKN51.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"'),
     ("the uninstaller keeps WKN51.SYS", "nsi", '      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n', ""),
     ("the cleanup keeps a 2000 staged stub", "nsi", '  Delete "$INSTDIR\\NDIS\\WKN51.TMP"\r\n', ""),
@@ -579,7 +584,7 @@ ALTERED = (
     ("a nonzero exit taken as clear", "nsi", "StrCmp $1 0 ndis51_scan_done", "StrCmp $1 1 ndis51_scan_done"),
     ("a failed start not stopped", "nsi", "IfErrors ndis51_scan_keep\r\n", ""),
     ("an adopted miniport left does not stop the uninstall", "nsi", '          Abort\r\n        ndis51_scan_done:', '        ndis51_scan_done:'),
-    ("the stubs deleted without the Ndis51 mark", "nsi", '    ${If} $Ndis51Installed == 1\r\n      ; The stubs were placed by this kit (the Ndis51 mark), and the scan\r\n      ; above found no adopted miniport left, so they are deleted now (record\r\n      ; 0044, section 3.4).\r\n      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"\r\n    ${EndIf}\r\n', '    Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n    Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"\r\n'),
+    ("the stubs deleted without the Ndis51 mark", "nsi", '    ${If} $Ndis51Installed == 1\r\n      ; The stubs were placed by this kit (the Ndis51 mark), and the scan\r\n      ; above found no adopted miniport left, so they are deleted now (record\r\n      ; 0044, section 3.4).\r\n      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"\r\n      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51K.SYS"\r\n    ${EndIf}\r\n', '    Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n    Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51U.SYS"\r\n    Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51K.SYS"\r\n'),
     ("the host register call dropped", "nsi", '    ExecWait \'"$INSTDIR\\HOST\\HOSTCTL.EXE" host register\' $0\r\n', ""),
     ("the created host service not marked", "nsi", 'WriteRegStr HKLM "${ARP}" "HostService" "1"', 'WriteRegStr HKLM "${ARP}" "HostService" "0"'),
     ("a stale host-service mark not taken back", "nsi", 'DeleteRegValue HKLM "${ARP}" "HostService"', ''),

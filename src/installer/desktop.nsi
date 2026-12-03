@@ -373,8 +373,8 @@ SectionEnd
 ; (question 296). On Windows 95 the host goes beside WINWDM.386, where
 ; WINWDM.386 loads it, and the translator with its INF to the kit's NDIS
 ; folder, for the new hardware wizard. On Windows 2000 the NDIS 5.1 loader
-; stubs WKN51.SYS and WKN51U.SYS go to System32\Drivers, never over a file
-; already there, and a miniport named on the command line is adopted through
+; stubs WKN51.SYS, WKN51U.SYS and WKN51K.SYS go to System32\Drivers without
+; replacing an existing file. A miniport named on the command line is adopted through
 ; HOSTCTL (record 0044, question 466). On 98 Second Edition and Me the
 ; late static VxD adds the missing native NDIS names (record 0044, 3.3.1).
 ; The WPA supplicant component (task 6.9) follows it.
@@ -388,7 +388,9 @@ Section /o "NDIS layer (optional)" SecNdis
   ${If} ${IsWin2000}
     ${If} ${FileExists} "$SYSDIR\drivers\WKN51.SYS"
     ${OrIf} ${FileExists} "$SYSDIR\drivers\WKN51U.SYS"
-      MessageBox MB_OK|MB_ICONSTOP "WKN51.SYS or WKN51U.SYS is already in the system's DRIVERS folder. The NDIS layer was not installed." /SD IDOK
+    ${OrIf} ${FileExists} "$SYSDIR\drivers\WKN51K.SYS"
+      ; Draft wording for the maintainers.
+      MessageBox MB_OK|MB_ICONSTOP "WKN51.SYS, WKN51U.SYS or WKN51K.SYS is already in the system's DRIVERS folder. The NDIS layer was not installed." /SD IDOK
       SetErrorLevel 2
       Goto ndis_done
     ${EndIf}
@@ -429,6 +431,11 @@ Section /o "NDIS layer (optional)" SecNdis
     Rename "$INSTDIR\NDIS\WKN51U.TMP" "$SYSDIR\drivers\WKN51U.SYS"
     IfErrors ndis_failed
     StrCpy $Ndis51Written "2"
+    File /oname=WKN51K.TMP "../build/WKN51K.SYS"
+    IfErrors ndis_failed
+    Rename "$INSTDIR\NDIS\WKN51K.TMP" "$SYSDIR\drivers\WKN51K.SYS"
+    IfErrors ndis_failed
+    StrCpy $Ndis51Written "3"
   ${ElseIf} ${IsNT}
     File /oname=OEMSETUP.INF "../ndis/oemsetup.inf"
     File "../build/WKNDIS3.SYS"
@@ -858,17 +865,22 @@ Function NdisCleanup
     ndis51_clean_done:
   ${EndIf}
   ${If} $Ndis51Kept == ""
-    ${If} $Ndis51Written == "2"
+    ${If} $Ndis51Written >= 3
+      Delete "$SYSDIR\drivers\WKN51K.SYS"
+    ${EndIf}
+    ${If} $Ndis51Written >= 2
       Delete "$SYSDIR\drivers\WKN51U.SYS"
     ${EndIf}
-    ${If} $Ndis51Written == "1"
-    ${OrIf} $Ndis51Written == "2"
+    ${If} $Ndis51Written >= 1
       Delete "$SYSDIR\drivers\WKN51.SYS"
       IfFileExists "$SYSDIR\drivers\WKN51.SYS" ndis51_clean_kept
     ${EndIf}
-    StrCmp $Ndis51Written "2" 0 ndis51_clean_record
-    IfFileExists "$SYSDIR\drivers\WKN51U.SYS" ndis51_clean_kept
-    ndis51_clean_record:
+    ${If} $Ndis51Written >= 2
+      IfFileExists "$SYSDIR\drivers\WKN51U.SYS" ndis51_clean_kept
+    ${EndIf}
+    ${If} $Ndis51Written >= 3
+      IfFileExists "$SYSDIR\drivers\WKN51K.SYS" ndis51_clean_kept
+    ${EndIf}
     DeleteRegValue HKLM "${ARP}" "Ndis51"
     Goto ndis51_clean_stubs_done
     ndis51_clean_kept:
@@ -886,6 +898,7 @@ Function NdisCleanup
   StrCpy $NdisHostWritten ""
   Delete "$INSTDIR\NDIS\WKN51.TMP"
   Delete "$INSTDIR\NDIS\WKN51U.TMP"
+  Delete "$INSTDIR\NDIS\WKN51K.TMP"
   Delete "$INSTDIR\NDIS\WKNDIS.TMP"
   Delete "$INSTDIR\NDIS\OEMSETUP.INF"
   Delete "$INSTDIR\NDIS\WKNDIS3.SYS"
@@ -1431,6 +1444,7 @@ Function RemoveInstalledNdis
   ${ElseIf} ${IsWin2000}
     !insertmacro RemoveOwnedFile "$SYSDIR\drivers\WKN51.SYS"
     !insertmacro RemoveOwnedFile "$SYSDIR\drivers\WKN51U.SYS"
+    !insertmacro RemoveOwnedFile "$SYSDIR\drivers\WKN51K.SYS"
     ClearErrors
     DeleteRegValue HKLM "${ARP}" "Ndis51"
     IfErrors 0 +2
@@ -2013,6 +2027,7 @@ Section "Uninstall"
       ; 0044, section 3.4).
       Delete /REBOOTOK "$SYSDIR\drivers\WKN51.SYS"
       Delete /REBOOTOK "$SYSDIR\drivers\WKN51U.SYS"
+      Delete /REBOOTOK "$SYSDIR\drivers\WKN51K.SYS"
     ${EndIf}
   ${EndIf}
   ${If} $Ndis51VxdWritten == "1"
@@ -2028,6 +2043,7 @@ Section "Uninstall"
   Delete /REBOOTOK "$INSTDIR\WKNDIS.SYS"
   Delete /REBOOTOK "$INSTDIR\NDIS\WKN51.TMP"
   Delete /REBOOTOK "$INSTDIR\NDIS\WKN51U.TMP"
+  Delete /REBOOTOK "$INSTDIR\NDIS\WKN51K.TMP"
   Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS.TMP"
   Delete /REBOOTOK "$INSTDIR\NDIS\OEMSETUP.INF"
   Delete /REBOOTOK "$INSTDIR\NDIS\WKNDIS3.SYS"

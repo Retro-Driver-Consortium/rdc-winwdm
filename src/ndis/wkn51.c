@@ -1196,12 +1196,15 @@ static PVOID nativeAddress(PVOID context, const char *module, const char *name, 
 unsigned Wk51Resolvers(WKPB_RESOLVER *resolvers)
 {
     unsigned count = 0;
-    zero(resolvers, 5 * sizeof(*resolvers));
+    zero(resolvers, WK51_RESOLVER_CAP * sizeof(*resolvers));
     resolvers[count].Module = "ndis.sys"; resolvers[count].Table = Wk51Overrides; resolvers[count++].Count = Wk51OverrideCount;
 #ifndef WK51_ROUTE_9X
     resolvers[count].Module = "ndis.sys"; resolvers[count].Table = Wk51SystemNdis; resolvers[count++].Count = Wk51SystemNdisCount;
 #ifdef WK51_USBD
     resolvers[count].Module = "usbd.sys"; resolvers[count].Table = Wk51SystemUsbd; resolvers[count++].Count = Wk51SystemUsbdCount;
+#endif
+#ifdef WK51_WDF
+    resolvers[count].Module = "wdfldr.sys"; resolvers[count].Table = Wk51SystemWdf; resolvers[count++].Count = Wk51SystemWdfCount;
 #endif
 #endif
     resolvers[count++].Callback = nativeAddress;
@@ -1461,7 +1464,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING path)
 {
     PUCHAR file = NULL; ULONG size = 0, bytes; NTSTATUS status;
     WKPB_RESULT result;
-    WKPB_RESOLVER resolvers[5]; unsigned count = 0;
+    WKPB_RESOLVER resolvers[WK51_RESOLVER_CAP]; unsigned count = 0;
 #ifdef WK51_ROUTE_9X
     routeName("DriverEntry registry path", path);
 #endif
