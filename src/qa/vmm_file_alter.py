@@ -17,7 +17,7 @@ def selftest():
         check(directory, "system file read control", "vxd_file.c", None, None,
               "vmm_file_test.c", flags, helpers=helpers)
         check(directory, "system file read skips size query", "vxd_file.c",
-              "if (!write) {\n        /* Windows 95 leaves ECX",
+              "if (!write && length) {\n        /* Windows 95 leaves ECX",
               "if (FALSE) {\n        /* Windows 95 leaves ECX",
               "vmm_file_test.c", flags, helpers=helpers,
               failure="iosb.Status == cases[i].Status && iosb.Information == cases[i].Moved")

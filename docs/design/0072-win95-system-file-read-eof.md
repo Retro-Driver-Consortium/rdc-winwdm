@@ -2,21 +2,24 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** proposed; the review and the maintainers' agreement are pending.
+**Status:** proposed. Agreement is pending.
+
+The code and this record came together because the guest reading and
+the fix were part of the same diagnosis.
 
 This record amends design record 0008, section 3.4. The WWXPFIL emulator
 probe on Windows 95 RTM and OSR2 read from a two-byte file. IFSMgr's
 R0_READFILE left ECX at the requested count when it copied fewer bytes,
 and returned success at and beyond the end of the file.
 
-Before reading a system file, ask the file worker for its size through
-R0_GETFILESIZE (D800h), with the handle in EBX and the size returned in
-EAX, as documented in record 0008, section 2. If the offset is at or past
-the returned size, report STATUS_END_OF_FILE with zero bytes moved and
-issue no read. Otherwise limit the count to the bytes from the offset to
-the returned end of the file. Lock and unlock only that buffer range and
-report that count on a successful read. The result uses the size sampled
-before the read. The two calls do not exclude changes by another handle.
+Before a nonzero-length read of a system file, ask the file worker for
+its size through R0_GETFILESIZE (D800h), with the handle in EBX and the
+size returned in EAX, as documented in record 0008, section 2. If the
+offset is at or past the returned size, report STATUS_END_OF_FILE with
+zero bytes moved and issue no read. Otherwise limit the count to the bytes
+from the offset to the returned end of the file. Lock and unlock only
+that buffer range and report that count on a successful read. A zero-length
+read keeps the original path and skips the size query.
 
 If the size call returns carry, use the original length and report the
 read's ECX as before. Read errors still take their status from the read
@@ -28,4 +31,20 @@ with lengths 8, 1 and 2 at offset 0, then with length 8 at offsets 1, 2
 and 5. Check the statuses, byte counts, buffer contents, read call lengths
 and buffer lock lengths, as well as the ECX fallback after a refused size
 call. Run the same test against an altered copy that skips the size
-query and require the regression check to fail.
+query and require the regression check to fail. Check zero-length reads
+at offsets 0 and 5 on the two-byte file and at offset 0 on an empty file.
+Each succeeds with zero bytes moved and sends only the read request.
+
+## Open items
+
+- The size query and the read are two worker requests. Another handle
+  can truncate or grow the file between them, so the result can over-
+  or under-report the bytes available to read, the same cost as when a
+  caller queries the size before issuing its own read.
+- A failed size query leaves the old ECX behaviour. ECX can report too
+  many bytes on a short read.
+- The position of a synchronous handle after a read with an explicit
+  offset at or past the end of the file, different from its current
+  position, is unverified.
+- Files of 4 GiB or more remain open because the size and the ring-0
+  offset are both 32-bit.

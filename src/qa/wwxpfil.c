@@ -42,11 +42,14 @@ static VOID NTAPI check(PVOID context)
             static const ULONG at[6] = { 0, 0, 0, 1, 2, 5 }, len[6] = { 8, 1, 2, 8, 8, 8 }, want[6] = { 2, 1, 2, 1, 0, 0 };
             ULONG k;
             for (k = 0; k < 6; ++k) {
+                NTSTATUS expected = want[k] ? STATUS_SUCCESS : STATUS_END_OF_FILE;
                 offset.QuadPart = at[k];
+                bytes[0] = 0;
                 io.Information = 0xdead;
                 status = ZwReadFile(file, NULL, NULL, NULL, &io, bytes, len[k], &offset, NULL);
                 DbgPrint("WWXPFIL: read at %lu len %lu -> %08lx info %lu (want %lu)\r\n", at[k], len[k], status, (ULONG)io.Information, want[k]);
-                if ((ULONG)io.Information != want[k]) ++failures;
+                if (status != expected || (ULONG)io.Information != want[k] ||
+                    (at[k] == 1 && bytes[0] != 'K')) ++failures;
             }
         }
         status = ZwClose(file);

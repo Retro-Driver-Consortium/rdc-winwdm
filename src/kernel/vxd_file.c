@@ -649,7 +649,7 @@ static NTSTATUS transferSystemFile(WK_FILE *file, BOOLEAN write, BOOLEAN atEnd, 
     WK_FILE_CALL registers;
     ULONG carry;
     BOOLEAN locked = FALSE, sizedRead = FALSE;
-    if (!write) {
+    if (!write && length) {
         /* Windows 95 leaves ECX at the requested length on a short read
          * (design record 0072). Bound the request before locking its buffer. */
         zero(&registers, sizeof(registers));

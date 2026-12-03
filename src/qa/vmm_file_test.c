@@ -614,6 +614,22 @@ static void jobTransfers(void)
     zwClose(ro); zwClose(append); zwClose(plain); zwClose(h);
 }
 
+static void checkZeroRead(HANDLE h, ULONG offset)
+{
+    IO_STATUS_BLOCK iosb;
+    LARGE_INTEGER at;
+    char byte = '.';
+    ULONG before = calls;
+
+    at.QuadPart = offset;
+    readLength = 1;
+    lockBytes = unlockBytes = 0;
+    CHECK(zwRead(h, NULL, NULL, NULL, &iosb, &byte, 0, &at, NULL) == STATUS_SUCCESS);
+    CHECK(iosb.Status == STATUS_SUCCESS && iosb.Information == 0);
+    CHECK(calls == before + 1 && readLength == 0);
+    CHECK(locked == 0 && lockBytes == 0 && unlockBytes == 0 && byte == '.');
+}
+
 static void jobReadEndOfFile(void)
 {
     static const struct {
@@ -648,6 +664,9 @@ static void jobReadEndOfFile(void)
         CHECK(locked == 0 && lockBytes == cases[i].Moved && unlockBytes == lockBytes);
     }
 
+    checkZeroRead(h, 0);
+    checkZeroRead(h, 5);
+
     /* The failed size call leaves the full request and the ECX result. */
     sizeError = 5;
     at.QuadPart = 1;
@@ -663,6 +682,11 @@ static void jobReadEndOfFile(void)
           iosb.Information == 1);
     readReturnsCount = FALSE;
     sizeError = 0;
+    CHECK(zwClose(h) == STATUS_SUCCESS);
+
+    addFile("C:\\EMPTY.TXT", "");
+    CHECK(open_(&h, "\\??\\C:\\EMPTY.TXT", GENERIC_READ, FILE_SHARE_READ, FILE_OPEN, 0, &iosb) == STATUS_SUCCESS);
+    checkZeroRead(h, 0);
     CHECK(zwClose(h) == STATUS_SUCCESS);
 }
 
