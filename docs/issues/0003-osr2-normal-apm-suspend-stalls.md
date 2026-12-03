@@ -1,10 +1,10 @@
-# 0003 - Windows 95 retail and OSR2 stall on normal APM suspend
+# 0003 - Harness timeout during Windows 95 normal APM suspend
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Open as Windows 95 behaviour on both editions in the QEMU
-configuration below.
-Task 3.5-R records the OSR2 normal-suspend row as an observed Windows 95 stall.
+**State** - Resolved in the QEMU harness. Normal suspend and resume
+completed on Windows 95 OSR2 and retail in the bare and hosted follow-up
+readings.
 
 ## On what
 
@@ -44,12 +44,24 @@ The hosted comparison's `run-debugcon.log` (lines 68 to 70)
 shows the same event 2 and two state 4 reports. The trace ends
 before CONFIGMG delivers `CONFIG_APM 1` (`TEST_SUSPEND`) to
 WINWDM. Both legs' `run-final.png` show the garbled text-mode
-display with `CON`, `AUX` and `PRN` visible. The bare control
-places the stall in Windows 95's normal suspend path in this
-configuration. The precise point inside Windows is undetermined.
-The retail control's queue log also reports reaching BIOS state 1
-on standby and timing out waiting for BIOS state 2 on normal suspend.
+display with `CON`, `AUX` and `PRN` visible. The retail control's queue
+log also reports reaching BIOS state 1 on standby and timing out waiting
+for BIOS state 2 on normal suspend.
 
-The [3.5-R guest readings](../testing/release-1-guest-readings.md#35-r---windows-95-apm-and-shutdown)
-identify the hosted standby, veto and critical-resume evidence
-and the normal-suspend callbacks that remain unread in a guest.
+## Resolution
+
+The earlier bare controls stopped after 300 s of wall time under QEMU
+`-icount shift=2`. The instruction-counted guest clock advances slowly
+in this configuration. With the harness limit raised to 2400 s and
+scenario 2 selected in `apm2.rom`, the bare OSR2
+`wwusb5-osr2-cm-susp-bare-r2` and retail `wwusb5-rtm-cm-susp-bare-r1`
+controls logged event A, state 4, state 2, resume event 3 and done.
+Both exited 0, after 406 s and 403 s respectively in the queue. The
+original symptom was a harness timeout.
+
+On both editions the hosted traces show `CONFIG_APM 1` querying both
+stacks at S3 and `CONFIG_APM 5` putting them into S3. After BIOS state 2
+and resume event 3, `CONFIG_APM 7` returned both to S0. A backspace byte
+in two harness check expressions caused queue exit 1. The corrected
+expressions passed all 10 checks on each saved log. See the
+[3.5-R follow-up readings](../testing/wwusb5-usb-readings.md#35-r---windows-95-normal-apm-suspend-and-resume).

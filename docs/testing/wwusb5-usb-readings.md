@@ -2,20 +2,68 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-These are QEMU emulator readings for tasks 3.5-R and 4.9-R. Each job is
-a single reading. The Windows 95 jobs used two WKCMPOW PCI test stacks
-in Mode 3. The NT jobs installed one standalone helper at a time.
+These are QEMU emulator readings for tasks 3.5-R and 4.9-R. Each
+completed job is a single reading. Shutdown used two WKCMPOW PCI test
+stacks in Mode 3. Hosted normal suspend used the same fixtures in Mode 0.
+The NT jobs installed one standalone helper at a time.
 
-| Jobs | Image or driver under test | SHA-256 |
-|---|---|---|
-| `wwusb5-osr2-cm-noanswer-t1`, `wwusb5-rtm-cm-noanswer-t1`, `wwusb5-osr2-cm-noanswer-t2`, `wwusb5-rtm-cm-noanswer-t2` | `cmtrace/WINWDM.386` from `05d16520` | `453ff54d148dace1a042a4dcae7ff0631e72b70e877eeb793d99ac038f21a1b4` |
-| `wwusb5-osr2-cm-noanswer-t3`, `wwusb5-rtm-cm-noanswer-t3`, `wwusb5-osr2-cm-noanswerx-t2` | `cmtrace/WINWDM.386` from `b2689001` | `bb11c5c025aea146143e25931b185d3c2060d58ca42d2bea7e7afcf89f12a209` |
-| `wwusb5-nt40-msiq-coll-msihlpr-r2` | `MSI4HLPR.SYS`, built from msi4nt `src/helper` with VC6 and the Windows 2000 DDK | `33776bc14a85a891a7faf272d12db25f56b54507ab9ae792a9a34a2a74f4f93e` |
-| `wwusb5-nt40-msiq-coll-rdcuhlpr-r2` | `rdcuhlpr.sys` | `347d14191eb13f526f9b106cbed942b209a57193a801cde8e31e5b723723a99c` |
+| Job | Guest base | Image or package (SHA-256 below) | Queue exit | Verdict |
+|---|---|---|---|---|
+| `wwusb5-osr2-cm-noanswer-t1` | OSR2 | Original trace | 2 | Harness timeout before gate closure and containment |
+| `wwusb5-osr2-cm-noanswer-t2` | OSR2 | Original trace | 0 | PASS, Start menu shutdown |
+| `wwusb5-osr2-cm-noanswer-t3` | OSR2 | Fixed trace | 0 | PASS, Start menu shutdown |
+| `wwusb5-osr2-cm-noanswerx-t2` | OSR2 | Fixed trace, CMSHUT | 0 | PASS, same 12 checks as the Start menu |
+| `wwusb5-osr2-cm-susp-bare-r2` | OSR2 | Scenario 2 ROM | 0 | PASS, BIOS suspend and resume |
+| `wwusb5-osr2-cm-suspend-r1` | OSR2 | Fixed trace, scenario 2 ROM | 1 | PASS, 10/10 offline after correcting harness checks |
+| `wwusb5-osr2-ehci-apm-r2` | OSR2 (base hash not captured) | Class standby package | 0 | PASS, class stack S1 and S0; live USB input NOT READ |
+| `wwusb5-rtm-cm-noanswer-t1` | Retail | Original trace | 2 | Harness timeout before gate closure and containment |
+| `wwusb5-rtm-cm-noanswer-t2` | Retail | Original trace | 0 | PASS, Start menu shutdown |
+| `wwusb5-rtm-cm-noanswer-t3` | Retail | Fixed trace | 0 | PASS, Start menu shutdown |
+| `wwusb5-rtm-cm-noanswerx-t2` | Retail | Fixed trace, CMSHUT | 0 | PASS, same 12 checks as the Start menu |
+| `wwusb5-rtm-cm-susp-bare-r1` | Retail | Scenario 2 ROM | 0 | PASS, BIOS suspend and resume |
+| `wwusb5-rtm-cm-suspend-r1` | Retail | Fixed trace, scenario 2 ROM | 1 | PASS, 10/10 offline after correcting harness checks |
+| `wwusb5-rtm-ehci-apm-r1` | Retail (base hash not captured) | Class standby package | 0 | PASS, class stack S1 and S0; live USB input NOT READ |
+| `wwusb5-nt40-msiq-coll-msihlpr-r2` | NT 4.0 SP1 | MSI4HLPR | 2 | Boot stopped with c0000263 |
+| `wwusb5-nt40-msiq-coll-rdcuhlpr-r2` | NT 4.0 SP1 | RDC helper | 2 | Boot stopped with c0000263 |
+| `wwusb5-nt351-msiq-coll-msihlpr-r1` | NT 3.51 | MSI4HLPR | - | NOT READ, job never ran |
+| `wwusb5-nt35-msiq-coll-msihlpr-r1` | NT 3.50 | MSI4HLPR | - | NOT READ, job never ran |
+| `wwusb5-nt351-msiq-coll-rdcuhlpr-r1` | NT 3.51 | RDC helper | - | NOT READ, job never ran |
 
-For shutdown jobs, `result.json` identifies the package, `run-debugcon.log`
-has the guest trace and the queue's `<job>.log` has the checks and exit
-status. For the NT jobs, `guest__07-timeout.png` shows the boot stop.
+Guest base SHA-256 values from the CONFIGMG rig:
+
+- OSR2: `61da28e6123dafedb79430a635afa5fd291c366306f51c5e0552beb2aea74d50`.
+- Retail: `bde84ebf320c6aa289fda5997825e0f5d661740f63b20419cdae5f04639f6712`.
+
+Image and package SHA-256 values:
+
+- Original trace, `cmtrace/WINWDM.386` from `05d16520`:
+  `453ff54d148dace1a042a4dcae7ff0631e72b70e877eeb793d99ac038f21a1b4`.
+- Fixed trace, `cmtrace/WINWDM.386` from `b2689001`:
+  `bb11c5c025aea146143e25931b185d3c2060d58ca42d2bea7e7afcf89f12a209`.
+- `WKCMPOW.SYS` in the fixed-trace runs:
+  `c16e6938a733aa526c8e8b4cce3006f043992ae9f8000d247f68b38b2699d37f`.
+- `CMSHUT.EXE`: `6f196931a085f9938b3f4a491c9578db705fb10f9ccf8c395b75d0d454007a3f`.
+- Scenario 2 ROM, `apm2.rom`:
+  `a8c9fb2b5a69fbadf04a4a19b9e05d8e679a7d896d04c5a652844107f9a744aa`.
+- Class standby package: the fixed trace with the `class-pkg95` files.
+  `guest__result.json` identifies the staged trace image and drivers.
+  The queue's `class-pkg95/WINWDM.386` hash describes the source
+  package before staging the trace image. The staged drivers are:
+  - `rdcuehci.sys`: `36ec61f194cd6ca24a2b0ac632893e0306d3580e7bdfe79d57cde6cfccca29d7`.
+  - `rdcuhdu.sys`: `b036fd13c2080333a2896ac07479b485fcf41a97a4cdd4201a53682bcce8ffbc`.
+  - `hidclass.sys`: `0bd7ce75e40cc0db2c7302f6d4c8f152fa433d69ef7b5a9a0898adbe98df6e09`.
+  - The standby command uses scenario 1, `apm1.rom`:
+    `5d36a0c6ddf95b8ed7e7de871ece2962ea73d79e6d37d9fb4effc389168ef834`.
+- MSI4HLPR, `MSI4HLPR.SYS` built from msi4nt `src/helper` with VC6 and the
+  Windows 2000 DDK: `33776bc14a85a891a7faf272d12db25f56b54507ab9ae792a9a34a2a74f4f93e`.
+- RDC helper, `rdcuhlpr.sys`:
+  `347d14191eb13f526f9b106cbed942b209a57193a801cde8e31e5b723723a99c`.
+
+For CONFIGMG rig jobs, `result.json` identifies the package and
+`run-debugcon.log` has the guest trace. The class stack jobs preserve
+`guest__result.json` and `guest__run-debugcon.log`. The queue's
+`<job>.log` records the exit status. For the NT jobs,
+`guest__07-timeout.png` shows the boot stop.
 
 ## 3.5-R - Windows 95 shutdown with a pending IRP
 
@@ -72,10 +120,51 @@ records the maintainers' question about idling between passes.
 Run-key batch stayed on the `CHOICE /T` screen for the whole run under
 `-icount` and never reached the executable. The rig now starts
 `CMSHUT.EXE` from Start, Run, using the copy in the Windows COMMAND
-directory. On OSR2, `wwusb5-osr2-cm-noanswerx-t2` exited 0 and passed
-the same checks as the Start menu shutdown (603 s for the run boot).
-Retail `wwusb5-rtm-cm-noanswerx-t2` is pending. Normal APM suspend is
-covered separately by [issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md).
+directory. Both editions exited 0 and passed the same 12 checks as
+the Start menu shutdown, including the 10 s pass-over, gate closure
+and containment with bus mastering read back off.
+
+## 3.5-R - Windows 95 normal APM suspend and resume
+
+The earlier 300 s bare controls used QEMU `-icount shift=2`, with slow
+guest clock progress as in the shutdown reading. The retries raised
+the harness limit to 2400 s and used `apm2.rom` (scenario 2). Both bare
+controls logged `APMROM: event A` (user suspend request, 0Ah), state 4,
+state 2, resume event 3 and `APMROM: done`. The OSR2 and retail jobs
+took 406 s and 403 s respectively in the queue. The longer runs resolve
+[issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md) in the harness.
+
+On each hosted run, `CONFIG_APM 1` (`TEST_SUSPEND`) queried both stacks at
+S3, newer first. `CONFIG_APM 5` (`SUSPEND`) put both stacks into S3.
+After BIOS state 2 and event 3, `CONFIG_APM 7` (normal resume) returned
+both stacks to S0. The callbacks came at pass 0, thread 0 and IRQL 0.
+Both queue jobs exited 1 because a backspace byte in the harness
+expressions for BIOS state 2 and event 3 caused false failures. All
+10 checks passed when the corrected rig rechecked each raw log offline.
+
+## 3.5-R - Windows 95 class stack APM standby and resume
+
+Both editions ran QEMU's ICH9 EHCI controller and three companion UHCI
+controllers with `rdcuehci.sys`, their root hubs and a `usb-kbd` device
+with `rdcuhdu.sys` and the `hidclass.sys` stand-in. The controller and
+hub stacks and the HID device all started. The APM option ROM ran
+scenario 1 and sent event 9. `CONFIG_APM 0` queried all nine nodes at S1,
+device first, then root hubs and controllers. `CONFIG_APM 4` put all
+nine nodes into S1 in the same order. BIOS state 1 and resume event B
+followed. `CONFIG_APM 6` returned all nodes to S0, PCI functions first,
+then root hubs, then the device, and returned `00`.
+
+SHA-256 of `guest__run-debugcon.log`:
+
+- OSR2: `437f7c42e24e2001728e5ee83b808d9aefd68ef7692c536ee7dd9b57aeea18e9`.
+- Retail: `7a903c9f3b2de15158d00c8c0e384685a36430b7177fec476551a02972362597`.
+
+The xHCI part of task 3.5-R is NOT READ on Windows 95. The
+`rdcuxhci.sys` driver targets Windows 98 SE, Me and NT. The Windows 95
+WINWDM class package uses the UHCI/OHCI/EHCI controller family, RDC HID
+and the stand-ins. A real `rdcuxhci.sys` stack on Windows 98 SE or Me
+belongs to a separate task. No USB input event was sent during standby.
+Resume with live USB input after standby is NOT READ.
 
 ## Forced interrupt mode 4 under WDMHOST
 
@@ -108,18 +197,13 @@ helper imports that routine and `ExSetTimerResolution` among others.
 
 Both binaries target NT 5.0 and later, as documented by msi4nt
 `src/helper/README.md` and the rdc-usb-windows INF. Installing either
-as a system-start driver on NT 4.0 causes a boot failure. The same
-missing import rules out first ownership on NT 3.x and implies a
-boot failure there too. The pending jobs below cover direct NT 3.x
-readings. This is a standalone helper compatibility limit. The
+as a system-start driver on NT 4.0 causes a boot failure. The NTOSKRNL
+export tables extracted for the earlier lane C readings also lack
+`MmGetSystemRoutineAddress` on NT 3.50 and 3.51. The same load failure is
+therefore expected on those kernels. The listed NT 3.50 and 3.51 jobs
+were never run and are NOT READ. The
 [4.9-R collision row](msi4nt-helper-device.md#owed-readings) uses
-`WKMSICM.SYS` and `WKMSICR.SYS` as first owners for the host test.
-
-| Job | Guest and helper | State |
-|---|---|---|
-| `wwusb5-nt351-msiq-coll-msihlpr-r1` | NT 3.51, `MSI4HLPR.SYS` | pending |
-| `wwusb5-nt35-msiq-coll-msihlpr-r1` | NT 3.50, `MSI4HLPR.SYS` | pending |
-| `wwusb5-nt351-msiq-coll-rdcuhlpr-r1` | NT 3.51, `rdcuhlpr.sys` | pending |
+`WKMSICM.SYS` and `WKMSICR.SYS` as first owners in the guest.
 
 ## Forced mode 4 question (number owed)
 

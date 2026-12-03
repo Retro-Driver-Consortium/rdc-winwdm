@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `26b9a36` left it, and, with the code, with its later additions of the interface agreed with rdc-usb-windows' lane `wt/xhcis5` (sections 3.3, 3.4 and 3.8); each of its questions, roadmap questions 410 to 418, decided under the maintainers' standing instruction by its recommended option, not by the maintainers' own choice. Section 3.3.1 is agreed under the same blanket decision, an independent review agreeing with the section as commit `7651c8a` left it. Its orderly shutdown was read once on Windows 95 OSR2 in QEMU (task 6.10-R). The rest of its section 5 readings are owed (task 3.5-R).
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `26b9a36` left it, and, with the code, with its later additions of the interface agreed with rdc-usb-windows' lane `wt/xhcis5` (sections 3.3, 3.4 and 3.8); each of its questions, roadmap questions 410 to 418, decided under the maintainers' standing instruction by its recommended option, not by the maintainers' own choice. Section 3.3.1 is agreed under the same blanket decision, an independent review agreeing with the section as commit `7651c8a` left it. Its orderly shutdown was read once on Windows 95 OSR2 in QEMU (task 6.10-R). Section 5.1 records the QEMU follow-up for task 3.5-R.
 
 **Roadmap:** task 3.5 (new: system power at an APM standby or suspend on Windows 95, and the shutdown pass ended before the scheduler stops), with its reading task 3.5-R; a note to task 4.6 (the driver host's shutdown when its Plug and Play lock is held, looked at and left). Task 6.10-R reads the hosted NDIS 5.1 shutdown handler for section 3.3.1. For rdc-usb-windows: its tasks 19.6 (power) and 18.6 (the xHCI hand-back at the exit of Windows 95), its design record 0067, sections 4.2, 5.1 and 5.2, and its question 1681.
 
@@ -24,7 +24,7 @@ rdc-usb-windows' `rdcuxhci.sys` is to hand an xHCI controller back to the firmwa
 - **The Windows 2000 DDK**, `inc/wdm.h` (SHA-256 `abd023148d741609f266f7f15f8fdb855ac54c9a17b62e9cda8a893d9f739e85`): `SYSTEM_POWER_STATE` and `POWER_ACTION` (lines 3020 to 3040), `PCI_ENABLE_BUS_MASTER` `0x0004` (line 11567).
 - **rdc-usb-windows** at `e891b01e` (`wt/oldsys`), read only: design record 0067, sections 4.2, 5.1, 5.2 and 6.
 
-**Assumptions, not read, on which the guarantees below rest** (the release 1 readings for standby, veto and suspend are owed under task 3.5-R; section 5): that Windows 95's CONFIGMG calls each devnode the host drives with `CONFIG_APM`, a test before a sleep, a `*_FAILED` after a veto, a `*_SUCCEEDED` before the sleep and a `RESUME_*` after it, from a context outside a dispatch pass where a caller may drive passes; and that the VMM's system time, which every bound here reads, advances at `CONFIG_SHUTDOWN`, at `System_Exit` and in the APM calls, as today's 5 s wait already assumes. Not read either: what Windows 98 sends a WDM stack for an APM standby or suspend; whether an APM BIOS keeps a PCI function's configuration over a suspend. Nothing here was run in a guest.
+**Assumptions at design time** (see section 5.1 for later guest readings): that Windows 95's CONFIGMG calls each devnode the host drives with `CONFIG_APM`, a test before a sleep, a `*_FAILED` after a veto, a `*_SUCCEEDED` before the sleep and a `RESUME_*` after it, from a context outside a dispatch pass where a caller may drive passes; and that the VMM's system time, which every bound here reads, advances at `CONFIG_SHUTDOWN`, at `System_Exit` and in the APM calls, as today's 5 s wait already assumes. Not read either: what Windows 98 sends a WDM stack for an APM standby or suspend; whether an APM BIOS keeps a PCI function's configuration over a suspend. These assumptions were untested in a guest when this section was written.
 
 **What no bound here can do.** The scheduler is cooperative: a pass runs a thread until the thread waits, and every bound is read between passes. A dispatch routine, work item or completion routine that runs without waiting holds the processor, and no bound of this record passes over it. The bounds cover stacks that pend their IRPs or wait (a dispatch that waits before it returns included, section 3.6); a stack that spins is outside them, as it is today.
 
@@ -268,7 +268,37 @@ Host tests, run by `make check`:
 
 The MSVC build of the images (`build_msvc.py vmm`, `host` and `w32`), `check-imports` and `make check`.
 
-The readings are task 3.5-R. In release 1's final round: on Windows 95 OSR2 on QEMU with its APM BIOS, an APM standby and its resume with `rdcuxhci.sys` and a device, the host's log showing the calls CONFIGMG makes for them (the test, the success and the resume of section 2's assumptions, and the context, whether a wait is possible), their order and the stacks told; a shutdown and a "Restart in MS-DOS mode" with the log showing every stack told, the pass ended and the clock advancing. The maintainers' release 1 guest readings decision ([roadmap, Decided](../roadmap.md#decided)) also brings into task 3.5-R the readings of CONFIGMG's calls at a refused sleep (the veto and `*_FAILED`), suspend and critical suspend, a stack that does not answer its shutdown, and Windows 95 retail. These readings are owed and listed in [Release 1 readings owed](../testing/release-1-readings.md).
+The readings are task 3.5-R. In release 1's final round: on Windows 95 OSR2 on QEMU with its APM BIOS, an APM standby and its resume with `rdcuxhci.sys` and a device, the host's log showing the calls CONFIGMG makes for them (the test, the success and the resume of section 2's assumptions, and the context, whether a wait is possible), their order and the stacks told; a shutdown and a "Restart in MS-DOS mode" with the log showing every stack told, the pass ended and the clock advancing. The maintainers' release 1 guest readings decision ([roadmap, Decided](../roadmap.md#decided)) also brings into task 3.5-R the readings of CONFIGMG's calls at a refused sleep (the veto and `*_FAILED`), suspend and critical suspend, a stack that does not answer its shutdown, and Windows 95 retail. The original reading list is in [Release 1 readings owed](../testing/release-1-readings.md). See section 5.1 for the follow-up.
+
+### 5.1 QEMU follow-up for task 3.5-R
+
+The forced `CMSHUT.EXE` trigger passed the same Mode 3 shutdown checks
+as the Start menu on OSR2 and retail, including the bounded wait, gate
+closure and containment. The longer harness limit let the
+instruction-counted guest clock reach the 55 s whole bound.
+
+The bare APM controls reached BIOS state 2 and resume event 3 on both
+editions once the harness allowed 2400 s. With two WKCMPOW stacks and
+ROM scenario 2 (event 0Ah), `CONFIG_APM 1` queried both stacks at S3,
+newer first, and `CONFIG_APM 5` put both into S3 before BIOS state 2.
+After event 3, `CONFIG_APM 7` returned both to S0. The callbacks came at
+pass 0, thread 0 and IRQL 0. Both traces passed all 10 checks offline
+after fixing the harness expressions for state 2 and event 3. This
+resolves [issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md).
+
+With ROM scenario 1, the Windows 95 class stack passed standby and
+resume on both editions. The ICH9 EHCI and companion UHCI controllers,
+root hubs and USB HID keyboard all started. After event 9,
+`CONFIG_APM 0` queried all nodes at S1 and `CONFIG_APM 4` put them into
+S1, device first and PCI functions last. After BIOS state 1 and event B,
+`CONFIG_APM 6` returned the nodes to S0 with PCI functions first, then
+root hubs, then the device, and returned `00`.
+
+Windows 95 uses the UHCI/OHCI/EHCI class package here. The
+`rdcuxhci.sys` part remains NOT READ on Windows 95 because that driver
+targets Windows 98 SE, Me and NT. The Windows 98 SE and Me xHCI
+readings belong to a separate task. Resume with live USB input after
+standby remains NOT READ. See the [job records](../testing/wwusb5-usb-readings.md).
 
 ## 6. Questions
 
