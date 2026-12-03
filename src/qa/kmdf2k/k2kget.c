@@ -26,10 +26,49 @@ static int sendall(SOCKET s, const char *p, int n)
     return 0;
 }
 
+/* K2KGET web IP : one HTTP/1.0 GET / from IP:80 (the real-device run's stand-in for a file copy);
+ * prints the status line and the body byte count; reads at most 1 MiB, 10 s receive timeout. */
+static int web(const char *ip)
+{
+    WSADATA w; struct sockaddr_in a; SOCKET s; char buf[2048], status[128]; long total = 0, body = 0;
+    int k, hdr = 1, sl = 0, i, tmo = 10000, eol = 0, nl = 0;
+    if (WSAStartup(0x0101, &w)) return 1;
+    s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s == INVALID_SOCKET) return 2;
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (char *)&tmo, sizeof tmo);
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET; a.sin_port = htons(80); a.sin_addr.s_addr = inet_addr(ip);
+    if (connect(s, (struct sockaddr *)&a, sizeof a)) {
+        printf("K2K web CONNECT-FAIL wsa %d\n", WSAGetLastError());
+        return 3;
+    }
+    strcpy(buf, "GET / HTTP/1.0\r\n\r\n");
+    send(s, buf, (int)strlen(buf), 0);
+    status[0] = 0;
+    while (total < 1048576 && (k = recv(s, buf, sizeof buf, 0)) > 0) {
+        total += k;
+        for (i = 0; i < k; ++i) {
+            if (!hdr) { ++body; continue; }
+            /* the first line is the status; a blank line (two line ends in a row) ends the header */
+            if (buf[i] == '\n') {
+                eol = 1;
+                if (++nl == 2) hdr = 0;
+            } else if (buf[i] != '\r') {
+                nl = 0;
+                if (!eol && sl < (int)sizeof status - 1) { status[sl++] = buf[i]; status[sl] = 0; }
+            }
+        }
+    }
+    printf("K2K web status [%s] total %ld body %ld\n", status, total, body);
+    closesocket(s);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     SOCKET s; long n; int rc; char buf[4096]; DWORD t0 = GetTickCount();
     if (argc < 3) return 9;
+    if (!strcmp(argv[1], "web")) return web(argv[2]);
     n = atol(argv[2]);
     rc = connect_host(&s);
     if (rc) { printf("K2K %s %ld CONNECT-FAIL %d wsa %d\n", argv[1], n, rc, WSAGetLastError()); return 1; }

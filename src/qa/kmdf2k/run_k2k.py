@@ -37,6 +37,7 @@ DRIVERS = {
     "ax772": ("AX772", "Ax88772.inf", "USB\\VID_0B95&PID_7720", "AX88772", "ax88772/ax7emu.py", ["--chip", "772b", "--pid", "7720", "--speed", "full"]),
 }
 PY = sys.executable
+STOPCMD = "restart"   # "off" on the q35 base, whose in-guest restart does not come back: the rig cold-starts QEMU instead
 
 
 def read(p):
@@ -110,8 +111,16 @@ def leg_cmd(driver, stub, extra, second=False):
     log("tree0", "D:\\RDCUDEV.EXE tree")
     log("files0", "dir " + DRV + "wdf*.sys")
     a("echo R LOG-BEGIN install>COM1")
-    a('D:\\RDCUDEV.EXE update "D:\\%s\\%s" "%s">COM1 2>&1' % (pkg, inf, hwid))
+    a("set TRY=0")
+    a(":inst")
+    a('D:\\RDCUDEV.EXE update "D:\\%s\\%s" "%s" >COM1 2>&1' % (pkg, inf, hwid))
     a("echo exit %ERRORLEVEL% >COM1")
+    a("if %ERRORLEVEL% EQU 0 goto instdone")
+    a("set /a TRY=TRY+1")
+    a("if %TRY% GEQ 3 goto instdone")
+    a("ping -n 31 127.0.0.1 >NUL")
+    a("goto inst")
+    a(":instdone")
     a("echo R LOG-END install>COM1")
     a("D:\\RDCUDEV.EXE waitpnp>COM1 2>&1")
     log("show1", 'D:\\RDCUDEV.EXE show "%s"' % dev)
@@ -124,13 +133,92 @@ def leg_cmd(driver, stub, extra, second=False):
             a("copy /Y D:\\%s %s >NUL" % (n, DRV))
         log("adopt", "D:\\HOSTCTL.EXE ndis51 adopt %s" % svc)
         a("echo R REBOOT>COM1")
-        a("D:\\RDCUDEV.EXE restart>COM1 2>&1")
+        a("D:\\RDCUDEV.EXE " + STOPCMD + ">COM1 2>&1")
         return "\r\n".join(L) + "\r\n"
     tail()
     return "\r\n".join(L) + "\r\n"
 
 
 
+
+
+class RealDone(Exception):
+    pass
+
+
+def real_cmd(driver, second):
+    """The real-device run (one run, DHCP LAN): part 1 stops the Server service, installs the vendor INF, adopts the
+    service through the stub and restarts; part 2 reads the link, the DHCP lease, pings the default gateway a few
+    times and does one HTTP GET of the gateway's page. No uninstall, no flap: the host shuts the guest down at once."""
+    pkg, inf, hwid, svc, _, _ = DRIVERS[driver]
+    L = []
+    a = L.append
+    dev = hwid.split("&")[0]
+    DRV = "%SystemRoot%\\system32\\drivers\\"
+
+    def log(name, cmd):
+        a("echo R LOG-BEGIN %s>COM1" % name)
+        a("%s >COM1 2>&1" % cmd)
+        a("echo R LOG-END %s>COM1" % name)
+
+    a("@echo off")
+    if not second:
+        a("echo R BEGIN>COM1")
+        log("version", "ver")
+        # file sharing and the services that listen stay off: the guest is unpatched Windows 2000 on a real LAN
+        log("server-stop", "net stop server /y")
+        log("messenger-stop", "net stop messenger")
+        a("regedit /s D:\\SIGNING.REG")
+        log("tree0", "D:\\RDCUDEV.EXE tree")
+        a("echo R LOG-BEGIN install>COM1")
+        a("set TRY=0")
+        a(":inst")
+        a('D:\\RDCUDEV.EXE update "D:\\%s\\%s" "%s" >COM1 2>&1' % (pkg, inf, hwid))
+        a("echo exit %ERRORLEVEL% >COM1")
+        a("if %ERRORLEVEL% EQU 0 goto instdone")
+        a("set /a TRY=TRY+1")
+        a("if %TRY% GEQ 3 goto instdone")
+        a("ping -n 31 127.0.0.1 >NUL")
+        a("goto inst")
+        a(":instdone")
+        a("echo R LOG-END install>COM1")
+        a("D:\\RDCUDEV.EXE waitpnp>COM1 2>&1")
+        log("show1", 'D:\\RDCUDEV.EXE show "%s"' % dev)
+        log("svc1", "D:\\RDCUDEV.EXE svc %s" % svc)
+        log("files1", "dir " + DRV + "wdf*.sys")
+        for n in ("WKN51.SYS", "WKN51U.SYS", "WKN51K.SYS"):
+            a("copy /Y D:\\%s %s >NUL" % (n, DRV))
+        log("adopt", "D:\\HOSTCTL.EXE ndis51 adopt %s" % svc)
+        a("echo R REBOOT>COM1")
+        a("D:\\RDCUDEV.EXE " + STOPCMD + ">COM1 2>&1")
+        return "\r\n".join(L) + "\r\n"
+    a("echo R BEGIN2>COM1")
+    log("server-stop2", "net stop server /y")
+    log("show2", 'D:\\RDCUDEV.EXE show "%s"' % dev)
+    log("svc2", "D:\\RDCUDEV.EXE svc %s" % svc)
+    a("set N=0")
+    a(":wait")
+    a('ipconfig | find "IP Address" | find /v "169.254" >NUL')
+    a("if not errorlevel 1 goto have")
+    a("set /a N=N+1")
+    a("if %N% GEQ 24 goto nonet")
+    a("ping -n 6 127.0.0.1 >NUL")
+    a("goto wait")
+    a(":nonet")
+    a("echo R NONET >COM1")
+    log("ipconfig-1", "ipconfig /all")
+    a("echo R DONE-READ>COM1")
+    a("goto fin")
+    a(":have")
+    log("ipconfig-1", "ipconfig /all")
+    a('for /f "tokens=2 delims=:" %%g in (\'ipconfig ^| find "Default Gateway"\') do set GW=%%g')
+    a("set GW=%GW: =%")
+    a("echo R GATEWAY-FOUND>COM1")
+    log("ping-gw", "ping -n 4 %GW%")
+    log("web-gw", "D:\\K2KGET.EXE web %GW%")
+    a("echo R DONE-READ>COM1")
+    a(":fin")
+    return "\r\n".join(L) + "\r\n"
 
 
 def launch(port, command, layout="qwerty"):
@@ -164,6 +252,7 @@ def main():
     ap.add_argument("--stub", choices=("none", "adopt"), default="none")
     ap.add_argument("--machine", choices=("pc", "q35"), default="pc")
     ap.add_argument("--label", default="")
+    ap.add_argument("--real", action="store_true", help="the one real-device run: usb-host passthrough of 0b95:1790 on EHCI, DHCP LAN, no emulator")
     ap.add_argument("--acpi", choices=("on", "off"), default="off")
     ap.add_argument("--mem", default="512")
     ap.add_argument("--logon-rounds", type=int, default=1)
@@ -176,6 +265,9 @@ def main():
     ap.add_argument("--wizard-wait", type=int, default=60)
     ap.add_argument("--stub-dir", type=Path, help="folder with a WKN51.SYS / WKN51U.SYS to use instead of pkg/")
     a = ap.parse_args()
+    global STOPCMD
+    if a.machine == "q35":
+        STOPCMD = "off"
     run = a.run
     run.mkdir(parents=True)
     media = run / "media"
@@ -186,8 +278,14 @@ def main():
         shutil.copyfile(PKG / n, media / n)
     for n in ("WKN51.SYS", "WKN51U.SYS", "WKN51K.SYS"):
         shutil.copyfile((a.stub_dir or PKG) / n, media / n)
-    (media / "LEG.CMD").write_bytes(leg_cmd(a.driver, a.stub, {"net_tries": a.net_tries, "flap_sleep": a.flap_sleep}).encode("ascii"))
-    (media / "LEG2.CMD").write_bytes(leg_cmd(a.driver, a.stub, {"net_tries": a.net_tries, "flap_sleep": a.flap_sleep}, True).encode("ascii"))
+    if a.real:
+        a.usb = "ehci"
+        a.stub = "adopt"
+        (media / "LEG.CMD").write_bytes(real_cmd(a.driver, False).encode("ascii"))
+        (media / "LEG2.CMD").write_bytes(real_cmd(a.driver, True).encode("ascii"))
+    else:
+        (media / "LEG.CMD").write_bytes(leg_cmd(a.driver, a.stub, {"net_tries": a.net_tries, "flap_sleep": a.flap_sleep}).encode("ascii"))
+        (media / "LEG2.CMD").write_bytes(leg_cmd(a.driver, a.stub, {"net_tries": a.net_tries, "flap_sleep": a.flap_sleep}, True).encode("ascii"))
     with (run / "hashes.txt").open("w") as f:
         for p in sorted(media.rglob("*")):
             if p.is_file():
@@ -203,8 +301,9 @@ def main():
           "-chardev", "file,id=dbg,path=%s" % trace_path,
           "-device", "isa-debugcon,iobase=0xe9,chardev=dbg",
           "-drive", "if=none,id=hd0,format=qcow2,file=%s" % disk,
-          "-drive", "if=none,id=md0,format=raw,snapshot=on,file=fat:16:%s" % media,
-          "-chardev", "socket,id=ur,host=127.0.0.1,port=%d" % tcp]
+          "-drive", "if=none,id=md0,format=raw,snapshot=on,file=fat:16:%s" % media]
+    if not a.real:
+        vm += ["-chardev", "socket,id=ur,host=127.0.0.1,port=%d" % tcp]
     if a.machine == "pc":
         vm = ["-machine", "pc,acpi=off" if a.acpi == "off" else "pc"] + vm + ["-boot", "order=c",
               "-device", "ide-hd,drive=hd0,bus=ide.0,unit=0", "-device", "ide-hd,drive=md0,bus=ide.0,unit=1",
@@ -222,6 +321,8 @@ def main():
         vm += ["-device", "usb-ehci,id=ehci" + (",bus=pcie.0" if a.machine == "q35" else "")]
         emu_args[:] = [("high" if x == "full" else x) for x in emu_args]
     device = "usb-redir,id=dev1,chardev=ur,bus=%s.0,port=1" % ctl
+    if a.real:
+        device = "usb-host,vendorid=0x0b95,productid=0x1790,id=dev1,bus=%s.0" % ctl
     vm += ["-device", device]
 
     checks = {}
@@ -236,14 +337,27 @@ def main():
     cmd = [PY, "-u", "-B", str(wrapper), str(HERE / "k2kemu.py") if emu_rel.startswith("ax88179") else str(script),
            str(run / "emu"), "--port", str(tcp)] + emu_args
     try:
-        emu = subprocess.Popen(cmd, stdout=emu_out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-        time.sleep(3)
+        if not a.real:
+            emu = subprocess.Popen(cmd, stdout=emu_out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            time.sleep(3)
         proc = q.start_qemu(str(a.qemu), vm, str(run), "k2k", port, guest="2000")
         deadline = t0 + RUN_LIMIT
         timer = threading.Timer(RUN_LIMIT, lambda: proc.kill() if proc.poll() is None else None)
         timer.daemon = True
         timer.start()
         watcher = Watcher(port, "qwerty", "xp", str(run), print)
+
+        class Gentle(object):
+            """Cancels the Found New Hardware wizard and does nothing else (Watcher.look also steps through its pages,
+            which raced the driver install on the SP4 base)."""
+            def look(self):
+                try:
+                    if fnh_navy(q.grab(port, str(run / "g2.ppm"))) >= 20:
+                        print("wizard:", watcher.cancel_fnh(tries=2), flush=True)
+                except Exception:  # noqa: BLE001
+                    pass
+        watcher_full, watcher = watcher, Gentle()
+        watcher.cancel_fnh = watcher_full.cancel_fnh
         # boot, logon, hardware wizard
         time.sleep(a.boot_wait)
         for _ in range(60):
@@ -282,7 +396,23 @@ def main():
         if a.stub == "adopt":
             wait(proc, deadline, lambda: "R REBOOT" in read(serial_path), "adopt and restart request", watcher)
             q.shot(port, str(run / "reboot.png"), str(run / "frame.ppm"))
+            if a.machine == "q35":
+                # shut down, then start QEMU again on the same overlay (the file serial chardev is reopened empty: keep part 1)
+                end = time.monotonic() + 150
+                while proc.poll() is None and time.monotonic() < end:
+                    time.sleep(3)
+                q.shot(port, str(run / "shutdown.png"), str(run / "frame.ppm")) if proc.poll() is None else None
+                q.stop_qemu(proc, port)
+                shutil.copyfile(serial_path, run / "serial-part1.log")
+                shutil.copyfile(trace_path, run / "debugcon-part1.log")
+                print("cold start of the guest for part 2", flush=True)
+                proc = q.start_qemu(str(a.qemu), vm, str(run), "k2k2", port, guest="2000")
+                watcher_full = Watcher(port, "qwerty", "xp", str(run), print)
+                watcher.cancel_fnh = watcher_full.cancel_fnh
             time.sleep(a.boot_wait + 40)
+            for _ in range(60):
+                if q.settled(port, str(run / "g.ppm"), 8):
+                    break
             q.send_chord(port, "ret", layouts[0])
             time.sleep(45)
             tries2 = 0
@@ -296,6 +426,11 @@ def main():
                 while time.monotonic() < end and "R SHELL2" not in read(serial_path):
                     watcher.look()
                     time.sleep(2)
+        if a.real:
+            wait(proc, deadline, lambda: "R DONE-READ" in read(serial_path), "the readings", watcher)
+            q.shot(port, str(run / "read.png"), str(run / "frame.ppm"))
+            print("device_del:", q.qmp(port, "device_del", {"id": "dev1"}, timeout=10, allow_error=True), flush=True)
+            raise RealDone()
         wait(proc, deadline, lambda: re.search(r"R (READY|NONET 1|DONE)", read(serial_path)), "install and traffic", watcher)
         q.shot(port, str(run / "ready.png"), str(run / "frame.ppm"))
         if "R READY" in read(serial_path):
@@ -326,6 +461,8 @@ def main():
                 time.sleep(2)
         wait(proc, deadline, lambda: "R DONE" in read(serial_path), "scenario end", watcher)
         q.shot(port, str(run / "done.png"), str(run / "frame.ppm"))
+        checks["completed"] = True
+    except RealDone:
         checks["completed"] = True
     except (RuntimeError, TimeoutError, OSError, q.QmpError) as exc:
         print("run: %s" % exc, flush=True)
