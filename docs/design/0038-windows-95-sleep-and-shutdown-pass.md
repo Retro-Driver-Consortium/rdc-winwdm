@@ -202,7 +202,8 @@ last sampled at 31,495 ms on OSR2 and 29,405 ms on retail.
 With a longer budget the same trace image completed both `-t2` jobs.
 It passed over the registered `IRP_MJ_SHUTDOWN` at 10 s, passed over
 the system power shutdown, and reported one stack told and one passed
-over. `WkSchedRunUntil` calls `WkSchedPass` directly without idling.
+over. In those images, `WkSchedRunUntil` called `WkSchedPass` directly
+without idling.
 About 210 groups of 65,536 passes cover the 55 s guest-clock bound
 under QEMU `-icount shift=2`. The bound was reached at 64,906 ms on
 OSR2 and 65,796 ms on retail. The gate closed and containment finished.
@@ -251,12 +252,32 @@ The trace lifecycle test checks the caller samples against the scheduler
 markers and runs a timed object wait followed by a delay on the same
 thread, with an expiry line expected only for the object wait.
 
-#### Shutdown wait idling (question number owed)
+#### Shutdown wait idling (question 670, decided)
 
-The lane asks the maintainers whether the shutdown wait should idle
-with `HLT` and interrupts enabled between scheduler passes to reduce
-CPU use while an IRP is held. A change would need to preserve timer
-and interrupt progress and the existing guest-clock bounds.
+Between scheduler passes during the shutdown wait (maintainers:
+"Pause between checks"), `waitShutdown` uses `WkSchedRunUntilIdle`.
+Other synchronous waits keep their existing policy. Only an empty pass
+at PASSIVE_LEVEL can idle. With physical interrupts masked, the scheduler
+checks the caller's saved IF, the completion flag, the deadline, and
+the DPC, ready thread and due timer queues again.
+
+The platform requires a delivered, still re-armed VMM tick before
+stage 2 stops, an unmasked IRQ0, and a loaded 8254 channel 0 in periodic
+mode (Intel 8254 data sheet, Read-Back Command and modes 2 and 3).
+If any of those checks fails, the wait polls. In the 32-bit protected-mode
+platform thunk, the interrupt shadow after `STI` reaches `HLT` (Intel
+80386 Programmer's Reference Manual, STI). The thunk restores its entry
+flags on wake, and the scheduler restores the caller's interrupt state.
+Stage 2 closes the interrupt gate after the wait. Both bounds still use
+the VMM clock. Trace builds report the first halt and every 256th after
+it.
+
+The lifecycle test drives a held registered shutdown through the
+per-send and whole bounds, with enabled and masked interrupts and with
+the tick unavailable. It also queues work between passes and checks
+that the next idle check lets it run first. The halt tests exercise the
+scheduler with a fake platform. Reading the physical wake path in a
+guest is owed.
 
 ## 4. What stays
 

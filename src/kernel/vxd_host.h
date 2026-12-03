@@ -58,6 +58,9 @@ VOID WkPlatArmTimer(ULONG milliseconds);
 /* Mask interrupts on this processor; the token restores the state found. */
 ULONG WkPlatDisable(VOID);
 VOID WkPlatRestore(ULONG token);
+#define WK_PLAT_INTERRUPT_FLAG 0x200
+/* With interrupts still masked by WkPlatDisable. Returns with them masked. */
+BOOLEAN WkPlatHalt(ULONG token);
 
 /* The debug port (QEMU's isa-debugcon on port E9h on the VMM platform). */
 VOID WkPlatDebug(PCSTR text);
@@ -211,7 +214,8 @@ extern volatile KIRQL WkIrql;
 
 BOOLEAN WkSchedInitialize(VOID);
 /* One dispatch pass: timers, DPCs, ready threads. Called by the platform. */
-VOID WkSchedPass(VOID);
+/* TRUE if a pass ran and found no work. */
+BOOLEAN WkSchedPass(VOID);
 /* The 10 ms tick: advances KeTickCount; asks for a pass when a timer is due. */
 VOID WkSchedTick(VOID);
 /* TRUE inside a WINWDM thread. */
@@ -228,6 +232,7 @@ NTSTATUS WkSchedCreateThread(PKSTART_ROUTINE routine, PVOID context, PVOID *thre
 /* Drive passes from a context that may not return to the VMM until *done
  * is nonzero or the milliseconds pass; TRUE if *done was seen. */
 BOOLEAN WkSchedRunUntil(volatile LONG *done, ULONG milliseconds);
+BOOLEAN WkSchedRunUntilIdle(volatile LONG *done, ULONG milliseconds);
 /* What ZwWaitForSingleObject waits on for an object that is no dispatcher
  * object of its own: set by vxd_file.c for a file object (its Event, record
  * 0008, section 3.4). NULL, or a NULL answer, waits on the object itself;

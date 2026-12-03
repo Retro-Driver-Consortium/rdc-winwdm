@@ -38,8 +38,29 @@ ULONG WkPlatMilliseconds(VOID) { if (autoTick) ++clockMs; return clockMs; }
 ULONGLONG WkPlatBootSystemTime(VOID) { return 125000000000000000ULL; }
 VOID WkPlatRequestPass(VOID) { }
 VOID WkPlatArmTimer(ULONG ms) { (void)ms; }
-ULONG WkPlatDisable(VOID) { return 0; }
-VOID WkPlatRestore(ULONG t) { (void)t; }
+static ULONG physicalIf;
+static int tickRunning, haltAttempts, halts, haltWithWork, haltWithIfClear;
+static unsigned passReturns, dpcPass;
+static KDPC idleProbeDpc;
+static int injectIdleDpc, idleDpcQueued, idleDpcRan;
+
+ULONG WkPlatDisable(VOID)
+{
+    ULONG token = physicalIf;
+    physicalIf = 0;
+    return token;
+}
+VOID WkPlatRestore(ULONG token) { physicalIf = token & WK_PLAT_INTERRUPT_FLAG; }
+BOOLEAN WkPlatHalt(ULONG token)
+{
+    ++haltAttempts;
+    if (!(token & WK_PLAT_INTERRUPT_FLAG) || physicalIf) ++haltWithIfClear;
+    if (idleDpcQueued || (dpcPass && dpcPass == passReturns)) ++haltWithWork;
+    if (!tickRunning) return FALSE;
+    ++halts;
+    clockMs += 7;                      /* time advanced by the wake interrupt */
+    return TRUE;
+}
 VOID WkPlatDebug(PCSTR text)
 {
     size_t used = strlen(debugText);
@@ -271,7 +292,18 @@ VOID WkPlatContextLimits(PVOID p, ULONG_PTR *low, ULONG_PTR *high)
     *high = c && c->stack ? *low + c->uc.uc_stack.ss_size : 0;
 }
 VOID WkPlatFreeContext(PVOID p) { CONTEXT_ *c = p; if (!c) return; free(c->stack); free(c); }
-VOID WkPlatSwitch(PVOID from, PVOID to) { swapcontext(&((CONTEXT_ *)from)->uc, &((CONTEXT_ *)to)->uc); }
+VOID WkPlatSwitch(PVOID from, PVOID to)
+{
+    CONTEXT_ *caller = from;
+    swapcontext(&caller->uc, &((CONTEXT_ *)to)->uc);
+    if (injectIdleDpc && !caller->stack) {
+        ++passReturns;
+        if (halts == 1 && !idleDpcQueued && !idleDpcRan) {
+            /* Model an interrupt after an empty pass but before its idle check. */
+            idleDpcQueued = WvKeInsertQueueDpc(&idleProbeDpc, NULL, NULL);
+        }
+    }
+}
 
 /* Allocation number poolFailAt from here fails, or every one with -1;
  * poolFails counts the failures. */
@@ -877,7 +909,8 @@ typedef struct {
     SYSTEM_POWER_STATE QueryState, SleepState;
     ULONG SleepAction;
     int PowerVeto, PowerFail, PowerHold, PowerLaterMs, PowerD3Hold, PowerHoldQuery;
-    int StartLaterMs, ShutdownLaterMs, ShutdownMajorDone;
+    int StartLaterMs, ShutdownLaterMs, ShutdownMajorDone, ShutdownHold;
+    ULONG ShutdownMajorAt, ShutdownPowerAt;
     PIRP HeldStart, HeldShutdown;
     KTIMER StartTimer, ShutdownTimer;
     KDPC StartDpc, ShutdownDpc;
@@ -1110,7 +1143,11 @@ static void notePower(EXT *e, PIO_STACK_LOCATION stack)
         e->QueryState = state;
     } else if (stack->MinorFunction == IRP_MN_SET_POWER) {
         if (state == PowerSystemWorking) { ++e->Workings; e->WorkingSeq = ++powerSeq; }
-        else if (state == PowerSystemShutdown) { ++e->Shutdowns; e->ShutdownSeq = ++powerSeq; }
+        else if (state == PowerSystemShutdown) {
+            ++e->Shutdowns;
+            e->ShutdownSeq = ++powerSeq;
+            e->ShutdownPowerAt = clockMs;
+        }
         else { ++e->Sleeps; e->SleepSeq = ++powerSeq; e->SleepState = state; e->SleepAction = stack->Parameters.Power.ShutdownType; }
     }
 }
@@ -1207,6 +1244,12 @@ static VOID NTAPI shutdownLaterDpc(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
 static NTSTATUS NTAPI modelShutdown(PDEVICE_OBJECT device, PIRP irp)
 {
     EXT *e = ext(device);
+    e->ShutdownMajorAt = clockMs;
+    if (e->ShutdownHold) {
+        IoMarkIrpPending(irp);
+        e->HeldShutdown = irp;
+        return STATUS_PENDING;
+    }
     if (e->ShutdownLaterMs) {
         LARGE_INTEGER due;
         due.QuadPart = -(LONGLONG)e->ShutdownLaterMs * 10000;
@@ -2764,6 +2807,52 @@ static void shutdownMajorLateCase(void)
 #endif
 }
 
+static VOID NTAPI idleProbe(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)context; (void)a1; (void)a2;
+    idleDpcQueued = 0;
+    ++idleDpcRan;
+    dpcPass = passReturns + 1;
+}
+
+static void shutdownIdleBounds(ULONG callerIf, int tick)
+{
+    EXT *e = ext(fA[0]);
+    ULONG start = clockMs;
+    unsigned long seconds = 0;
+    const char *begin;
+
+    CHECK(((NTSTATUS (NTAPI *)(PDEVICE_OBJECT))WkLoaderLookupTest("IoRegisterShutdownNotification"))(fA[0]) == STATUS_SUCCESS);
+    e->ShutdownHold = 1;
+    physicalIf = callerIf;
+    tickRunning = tick;
+    injectIdleDpc = callerIf && tick;
+    WvKeInitializeDpc(&idleProbeDpc, idleProbe, NULL);
+    debugText[0] = 0;
+    autoTick = 1;
+    CHECK(config_(sA, WK_CONFIG_SHUTDOWN, 0) == WK_CR_SUCCESS);
+    autoTick = 0;
+    CHECK(physicalIf == callerIf);
+    CHECK(haltWithIfClear == 0 && haltWithWork == 0);
+    CHECK((haltAttempts != 0) == (callerIf != 0));
+    CHECK((halts != 0) == (injectIdleDpc != 0));
+    CHECK(idleDpcRan == injectIdleDpc);
+    CHECK(e->HeldShutdown != NULL && e->ShutdownMajorDone == 0 && e->Shutdowns == 1);
+    CHECK(e->ShutdownPowerAt - e->ShutdownMajorAt >= 10000 &&
+          e->ShutdownPowerAt - e->ShutdownMajorAt < 10250);
+    begin = strstr(debugText, "shutdown begun: ");
+    CHECK(begin && sscanf(begin, "shutdown begun: %*u started stack(s), waited for up to %lu s", &seconds) == 1);
+    CHECK(seconds > 0 && clockMs - start >= seconds * 1000 && clockMs - start < seconds * 1000 + 100);
+    CHECK(strstr(debugText, "a shutdown IRP still out at the whole bound") != NULL);
+#ifdef WK_CM_TRACE
+    CHECK((strstr(debugText, "WkSchedRunUntil idle count 1") != NULL) == (injectIdleDpc != 0));
+#endif
+}
+
+static void shutdownIdleCase(void) { shutdownIdleBounds(WK_PLAT_INTERRUPT_FLAG, 1); }
+static void shutdownMaskedCase(void) { shutdownIdleBounds(0, 1); }
+static void shutdownNoTickCase(void) { shutdownIdleBounds(WK_PLAT_INTERRUPT_FLAG, 0); }
+
 static WK_DEVNODE unplugRoot, unplugChild;
 static PDEVICE_OBJECT unplugFdo, unplugPdo;
 static int unplugDpcRan;
@@ -3216,6 +3305,9 @@ static void shutdownCases(void)
     inChild(shutdownAtCheckpoint, "begun while an APM query is answered, at its checkpoint");
     inChild(shutdownStartDuring, "with a start finishing during the drain");
     inChild(shutdownMajorLateCase, "with a registered shutdown answered after its bound");
+    inChild(shutdownIdleCase, "with a held shutdown, idle halts and a DPC queued between passes");
+    inChild(shutdownMaskedCase, "with a held shutdown and interrupts masked");
+    inChild(shutdownNoTickCase, "with a held shutdown and no timer wake");
 }
 
 static void deviceFilters(void)

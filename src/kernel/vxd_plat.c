@@ -45,10 +45,12 @@ ULONG WK_CDECL WkVwin32CreateRing0Thread(ULONG stack, VOID (WK_CDECL *start)(VOI
     VOID (WK_CDECL *failed)(VOID));
 VOID WK_CDECL WkPlatFileWorkerThunk(VOID);
 VOID WK_CDECL WkPlatFileWorkerLoop(VOID);
+VOID WK_CDECL WkPlatHaltMasked(VOID);
 VOID WK_CDECL WkPlatSwitchStacks(PULONG fromEsp, ULONG toEsp);
 
 static volatile ULONG passEvent, passTimeOut, tickTimeOut;
 static BOOLEAN started, stopping;
+static volatile BOOLEAN tickDelivered;
 static ULONGLONG bootTime;
 static char windowsDirectory[128];
 
@@ -174,6 +176,7 @@ VOID WK_CDECL WkPlatOnTimeOut(VOID)
 VOID WK_CDECL WkPlatOnTick(VOID)
 {
     tickTimeOut = stopping ? 0 : WkVmmSetTimeOut(10, 1);
+    tickDelivered = TRUE;
     WkSchedTick();
 }
 
@@ -186,7 +189,25 @@ ULONG WkPlatDisable(VOID)
 
 VOID WkPlatRestore(ULONG token)
 {
-    if (token & 0x200) WkCcEnable();
+    if (token & WK_PLAT_INTERRUPT_FLAG) WkCcEnable();
+}
+
+BOOLEAN WkPlatHalt(ULONG token)
+{
+    ULONG status;
+    if (!(token & WK_PLAT_INTERRUPT_FLAG) || !started || stopping ||
+        !tickDelivered || !tickTimeOut || (WkPlatPortRead(0x21, 1) & 1))
+        return FALSE;
+
+    /* An armed VMM timeout alone cannot wake HLT. Read back channel 0
+     * status (8254 data sheet) to check for a loaded, periodic PIT. */
+    WkPlatPortWrite(0x43, 1, 0xe2);
+    status = WkPlatPortRead(0x40, 1);
+    if ((status & 0x40) || !(status & 0x30) ||
+        ((status & 0x06) != 0x04 && (status & 0x06) != 0x06))
+        return FALSE;
+    WkPlatHaltMasked();
+    return TRUE;
 }
 
 VOID WkPlatDebug(PCSTR text)
@@ -648,6 +669,7 @@ int WK_CDECL WkStage2Init(void)
         return 0;
     }
     WkObjectCallbacks();
+    tickDelivered = FALSE;
     tickTimeOut = WkVmmSetTimeOut(10, 1);
     WkPnpInitialize();
     WkPlatDebug("WINWDM: stage 2 started\r\n");

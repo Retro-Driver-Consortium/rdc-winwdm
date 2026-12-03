@@ -213,7 +213,7 @@ unsigned int WkCmTracePhysicalIf(VOID)
 {
     ULONG flags = WkPlatDisable();
     WkPlatRestore(flags);
-    return (flags & 0x200) != 0; /* EFLAGS.IF in the saved mask token. */
+    return (flags & WK_PLAT_INTERRUPT_FLAG) != 0;
 }
 #endif
 
@@ -2467,10 +2467,10 @@ static VOID beginShutdown(VOID)
 static VOID waitShutdown(VOID)
 {
     LONG left;
+    BOOLEAN settled;
 #ifdef WK_CM_TRACE
     ULONG now;
     unsigned int physicalIf;
-    BOOLEAN settled;
     plog("waitShutdown enter clock %lu ms deadline %lu ms IF %u settled %ld pass %u thread %u",
         WkPlatMilliseconds(), shutdownDeadline, WkCmTracePhysicalIf(), shutdownSettled,
         WkSchedInPass(), WkSchedInThread());
@@ -2488,14 +2488,15 @@ static VOID waitShutdown(VOID)
     physicalIf = WkCmTracePhysicalIf();
     now = WkPlatMilliseconds();
     left = (LONG)(shutdownDeadline - now);
-    settled = left > 0 && WkSchedRunUntil(&shutdownSettled, (ULONG)left);
-    plog("waitShutdown sample clock %lu ms deadline %lu ms left %ld ms IF %u",
-        now, shutdownDeadline, left, physicalIf);
-    if (!settled) {
 #else
     left = (LONG)(shutdownDeadline - WkPlatMilliseconds());
-    if (left <= 0 || !WkSchedRunUntil(&shutdownSettled, (ULONG)left)) {
 #endif
+    settled = left > 0 && WkSchedRunUntilIdle(&shutdownSettled, (ULONG)left);
+#ifdef WK_CM_TRACE
+    plog("waitShutdown sample clock %lu ms deadline %lu ms left %ld ms IF %u",
+        now, shutdownDeadline, left, physicalIf);
+#endif
+    if (!settled) {
         plog("shutdown: %s at the whole bound", shutdownEnded ? "a shutdown IRP still out" : "the pass not ended");
 #ifdef WK_CM_TRACE
         plog("shutdown clock at whole bound %lu", WkPlatMilliseconds());

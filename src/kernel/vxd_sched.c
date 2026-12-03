@@ -530,18 +530,20 @@ typedef struct {
     ULONG Entered, Returned;
 } WK_CM_WAIT_PASSES;
 
-static VOID traceWaitPass(const char *wait, WK_CM_WAIT_PASSES *passes, ULONGLONG now, ULONGLONG deadline)
+static BOOLEAN traceWaitPass(const char *wait, WK_CM_WAIT_PASSES *passes, ULONGLONG now, ULONGLONG deadline)
 {
     /* A stopped clock must not suppress the progress samples. */
+    BOOLEAN empty;
     BOOLEAN sample = (++passes->Entered & 0xffffUL) == 1;
     if (sample)
         WkCmTraceLog("%s pass enter entered %lu returned %lu clock %I64u deadline %I64u (100 ns) IF %u",
             wait, passes->Entered, passes->Returned, now, deadline, WkCmTracePhysicalIf());
-    WkSchedPass();
+    empty = WkSchedPass();
     ++passes->Returned;
     if (sample)
         WkCmTraceLog("%s pass return entered %lu returned %lu pre-pass clock %I64u deadline %I64u (100 ns) IF %u",
             wait, passes->Entered, passes->Returned, now, deadline, WkCmTracePhysicalIf());
+    return empty;
 }
 #endif
 
@@ -1255,10 +1257,13 @@ BOOLEAN WkSchedInitialize(VOID)
     return TRUE;
 }
 
+static BOOLEAN passWorked;
+
 static VOID passBody(VOID)
 {
     ULONG slices = 0, passStart, inSlices = 0;
     BOOLEAN work = TRUE;
+    passWorked = FALSE;
     passStart = WkPlatMilliseconds();
     updateTickCount();
     while (work && slices < WK_PASS_SLICES) {
@@ -1286,6 +1291,7 @@ static VOID passBody(VOID)
             if (thread->State == THREAD_ENDED)
                 WkObjectDereference(thread);   /* the running reference */
         }
+        passWorked |= work;
     }
     systemThread.RunMilliseconds += WkPlatMilliseconds() - passStart - inSlices;
     if (!listEmpty(&readyQueue) || !listEmpty(&dpcQueue))
@@ -1300,13 +1306,16 @@ static VOID passEntry(VOID)
     }
 }
 
-VOID WkSchedPass(VOID)
+BOOLEAN WkSchedPass(VOID)
 {
-    if (!initialized || inPass || dpcBarrier) return;
+    BOOLEAN empty;
+    if (!initialized || inPass || dpcBarrier) return FALSE;
     inPass = TRUE;
     passThread = WkPlatCurrentThread();
     WkPlatSwitch(passCaller, passContext);
+    empty = !passWorked;
     inPass = FALSE;
+    return empty;
 }
 
 static WK_ENTRY_STACK *findEntry(ULONG_PTR id)
@@ -1437,39 +1446,74 @@ VOID WkSchedTick(VOID)
     if (request) WkPlatRequestPass();
 }
 
-BOOLEAN WkSchedRunUntil(volatile LONG *done, ULONG milliseconds)
+static BOOLEAN idleAfterPass(volatile LONG *done, ULONGLONG deadline)
+{
+    ULONG token = WkPlatDisable();
+    BOOLEAN halted = FALSE;
+    if ((token & WK_PLAT_INTERRUPT_FLAG) && WkIrql == PASSIVE_LEVEL && !*done) {
+        ULONGLONG now = WkSchedInterruptTime();
+        PLIST_ENTRY first = timerList.Flink;
+        /* An interrupt could have queued work after the pass ended. */
+        if (now < deadline && listEmpty(&readyQueue) && listEmpty(&dpcQueue) &&
+            (first == &timerList || CONTAINER(first, KTIMER, TimerListEntry)->DueTime.QuadPart > now))
+            halted = WkPlatHalt(token);
+    }
+    WkPlatRestore(token);
+    return halted;
+}
+
+static BOOLEAN runUntil(volatile LONG *done, ULONG milliseconds, BOOLEAN idle)
 {
     ULONGLONG deadline = WkSchedInterruptTime() + (ULONGLONG)milliseconds * 10000;
 #ifdef WK_CM_TRACE
     ULONGLONG now = deadline - (ULONGLONG)milliseconds * 10000;
     BOOLEAN trace = WkCmTraceShutdownActive();
     WK_CM_WAIT_PASSES passes = { 0, 0 };
+    ULONG halted = 0;
     if (trace)
         WkCmTraceLog("WkSchedRunUntil enter clock %I64u deadline %I64u (100 ns) IF %u",
             now, deadline, WkCmTracePhysicalIf());
+#endif
     while (!*done) {
-        now = WkSchedInterruptTime();
-        if (now >= deadline) {
+        BOOLEAN empty;
+        ULONGLONG passTime = WkSchedInterruptTime();
+        if (passTime >= deadline) {
+#ifdef WK_CM_TRACE
             if (trace)
                 WkCmTraceLog("WkSchedRunUntil timeout entered %lu returned %lu clock %I64u deadline %I64u (100 ns) IF %u",
-                    passes.Entered, passes.Returned, now, deadline, WkCmTracePhysicalIf());
+                    passes.Entered, passes.Returned, passTime, deadline, WkCmTracePhysicalIf());
+#endif
             return FALSE;
         }
+#ifdef WK_CM_TRACE
         if (trace)
-            traceWaitPass("WkSchedRunUntil", &passes, now, deadline);
+            empty = traceWaitPass("WkSchedRunUntil", &passes, passTime, deadline);
         else
-            WkSchedPass();
+#endif
+            empty = WkSchedPass();
+        if (idle && empty && idleAfterPass(done, deadline)) {
+#ifdef WK_CM_TRACE
+            if (trace && (++halted & 255) == 1)
+                WkCmTraceLog("WkSchedRunUntil idle count %lu", halted);
+#endif
+        }
     }
+#ifdef WK_CM_TRACE
     if (trace)
         WkCmTraceLog("WkSchedRunUntil done entered %lu returned %lu clock %lu ms IF %u",
             passes.Entered, passes.Returned, WkPlatMilliseconds(), WkCmTracePhysicalIf());
-#else
-    while (!*done) {
-        if (WkSchedInterruptTime() >= deadline) return FALSE;
-        WkSchedPass();
-    }
 #endif
     return TRUE;
+}
+
+BOOLEAN WkSchedRunUntil(volatile LONG *done, ULONG milliseconds)
+{
+    return runUntil(done, milliseconds, FALSE);
+}
+
+BOOLEAN WkSchedRunUntilIdle(volatile LONG *done, ULONG milliseconds)
+{
+    return runUntil(done, milliseconds, (BOOLEAN)(WkIrql == PASSIVE_LEVEL));
 }
 
 /* PoRequestShutdownEvent: XP wdm.h, 14404. Only backend threads have
