@@ -648,7 +648,23 @@ static NTSTATUS transferSystemFile(WK_FILE *file, BOOLEAN write, BOOLEAN atEnd, 
 {
     WK_FILE_CALL registers;
     ULONG carry;
-    BOOLEAN locked = FALSE;
+    BOOLEAN locked = FALSE, sizedRead = FALSE;
+    if (!write && length) {
+        /* Windows 95 leaves ECX at the requested length on a short read
+         * (design record 0072). Bound the request before locking its buffer. */
+        zero(&registers, sizeof(registers));
+        registers.Eax = R0_GETFILESIZE;
+        registers.Ebx = file->Handle;
+        if (!callAs(REQUEST_CALL, &registers, &carry)) return STATUS_NOT_SUPPORTED;
+        if (!carry) {
+            if (*at >= registers.Eax) {
+                *moved = 0;
+                return STATUS_END_OF_FILE;
+            }
+            if (length > registers.Eax - *at) length = registers.Eax - *at;
+            sizedRead = TRUE;
+        }
+    }
     if (length) {
         /* Locked for the call, so that the worker never meets a page that
          * is not present (section 3.4); dirty for a read. */
@@ -668,8 +684,8 @@ static NTSTATUS transferSystemFile(WK_FILE *file, BOOLEAN write, BOOLEAN atEnd, 
     if (locked) WkPlatUnlockPages(buffer, length);
     if (carry) return fromError(registers.Eax);
     if (atEnd) *at = registers.Edx;
-    *moved = registers.Ecx;                /* the bytes moved are in ECX */
-    if (!write && length && !registers.Ecx) return STATUS_END_OF_FILE;
+    *moved = sizedRead ? length : registers.Ecx;
+    if (!write && length && !*moved) return STATUS_END_OF_FILE;
     return STATUS_SUCCESS;
 }
 
