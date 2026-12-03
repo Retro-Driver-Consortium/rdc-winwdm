@@ -62,6 +62,71 @@ static __inline unsigned int WhMsiRequest(unsigned int major, unsigned long code
     return WhMsiQuery(buffer, input, output, kernel, find, bytes);
 }
 
+/* RDC's x86 V2 channel, independently laid out from rdc-usb-windows
+ * src/wdm/xhci_hlpr.h (design record 0046, section 9). */
+#define WK_RDCHLPR_DEVICE_NAME L"\\Device\\RdcuHelper"
+#define WK_RDCHLPR_IOCTL_QUERY 0x0022240BU
+#define WK_RDCHLPR_MAGIC 0x504C4858U
+#define WK_RDCHLPR_V20_SIZE 0x34U
+#define WK_RDCHLPR_V21_SIZE 0x38U
+#define WK_RDCHLPR_VERSION 0x02010000U
+#define WK_RDCHLPR_SVC_ROUTINE 4U
+
+typedef struct {
+    unsigned int Size;
+    unsigned short CallerMajor, CallerMinor;
+    unsigned int CallerVersion, CallerWants;
+} WK_RDCHLPR_CALLER;
+typedef struct {
+    unsigned int Magic;
+    unsigned short HelperMajor, HelperMinor;
+    unsigned int HelperVersion, Returned, Services, Flags;
+    /* The addresses on the wire are x86 words, including in native tests. */
+    unsigned int ConnectEx, DisconnectEx, SetTimerResolution, FindRoutine;
+} WK_RDCHLPR_REPLY;
+WK_STATIC_ASSERT(sizeof(WK_RDCHLPR_CALLER) == 0x10);
+WK_STATIC_ASSERT(sizeof(WK_RDCHLPR_CALLER) + sizeof(WK_RDCHLPR_REPLY) == WK_RDCHLPR_V21_SIZE);
+
+static __inline unsigned int WhRdcRequest(unsigned int major, unsigned long code,
+    void *buffer, unsigned long input, unsigned long output, int kernel,
+    unsigned int find, unsigned long *bytes)
+{
+    WK_RDCHLPR_CALLER caller;
+    WK_RDCHLPR_REPLY reply;
+    unsigned char *block = (unsigned char *)buffer;
+    unsigned int end, i;
+
+    *bytes = 0;
+    if (major == 0 || major == 2) return 0;
+    if (major != 15 || code != WK_RDCHLPR_IOCTL_QUERY) return 0xC0000010U;
+    if (!kernel || !block || input != output) return 0xC000000DU; /* STATUS_INVALID_PARAMETER */
+    if (input < WK_RDCHLPR_V20_SIZE) return 0xC0000023U; /* STATUS_BUFFER_TOO_SMALL */
+    for (i = 0; i < sizeof(caller); ++i) ((unsigned char *)&caller)[i] = block[i];
+    if (caller.Size != input) return 0xC000000DU;
+    if (caller.CallerMajor != 2) return 0xC0000059U; /* STATUS_REVISION_MISMATCH */
+
+    end = caller.Size < WK_RDCHLPR_V21_SIZE ? caller.Size : WK_RDCHLPR_V21_SIZE;
+    reply.Magic = WK_RDCHLPR_MAGIC;
+    reply.HelperMajor = 2;
+    reply.HelperMinor = 1;
+    reply.HelperVersion = WK_RDCHLPR_VERSION;
+    reply.Returned = end;
+    reply.Services = 0;
+    reply.Flags = 0;
+    reply.ConnectEx = 0;
+    reply.DisconnectEx = 0;
+    reply.SetTimerResolution = 0;
+    reply.FindRoutine = 0;
+    if (end == WK_RDCHLPR_V21_SIZE && find) {
+        reply.Services = WK_RDCHLPR_SVC_ROUTINE;
+        reply.FindRoutine = find;
+    }
+    for (i = 0; i < end - sizeof(caller); ++i)
+        block[sizeof(caller) + i] = ((const unsigned char *)&reply)[i];
+    *bytes = end;
+    return 0;
+}
+
 /* A name already owned by another provider is not a host load failure. */
 static __inline int WhMsiSkipCreate(unsigned int status)
 {
@@ -104,7 +169,7 @@ NTSTATUS WhMsiCreate(PDRIVER_OBJECT driver);
 VOID WhMsiDelete(VOID);
 VOID WhMsiReady(VOID);
 BOOLEAN WhMsiDevice(PDEVICE_OBJECT device);
-NTSTATUS WhMsiDispatch(PIRP irp);
+NTSTATUS WhMsiDispatch(PDEVICE_OBJECT device, PIRP irp);
 PVOID NTAPI WhMsiFindRoutine(PUNICODE_STRING name);
 PVOID NTAPI WhMsiHostedRoutine(PUNICODE_STRING name);
 #endif

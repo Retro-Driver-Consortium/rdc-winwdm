@@ -230,7 +230,7 @@ static NTSTATUS controlDispatch(PDEVICE_OBJECT device, PIRP irp)
 
 static NTSTATUS NTAPI hostDispatch(PDEVICE_OBJECT device, PIRP irp)
 {
-    if (WhMsiDevice(device)) return WhMsiDispatch(irp);
+    if (WhMsiDevice(device)) return WhMsiDispatch(device, irp);
     if (device == control) return controlDispatch(device, irp);
     if (WhPdoFromDevice(device)) return WhPdoDispatch(device, irp);
     return WhInvalidRequest(device, irp);

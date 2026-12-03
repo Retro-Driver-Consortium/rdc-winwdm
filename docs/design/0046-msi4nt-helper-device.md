@@ -135,3 +135,74 @@ collisions now skip the helper and keep the host loading. Questions
 the helper query is nonpaged and works up to DISPATCH_LEVEL, the returned Unicode lookup works at
 PASSIVE_LEVEL only and returns NULL above it (539); the helper device is kept for the host's lifetime
 with no unload callback and is deleted only on startup rollback (540).
+
+## 9. The RDC helper endpoint
+
+The mode 4 start in rdcuxhci first opens `\Device\RdcuHelper` to obtain
+its routine resolver. The hosted NT start returned `C0000034` in
+`msg4.helper` and then refused start with `msg4.status=5`. The standalone
+rdcuhlpr.sys is outside the Windows 95 and legacy NT install paths.
+
+Recommended option, lane decision. WDMHOST creates a second device,
+`\Device\RdcuHelper`, beside `\Device\Msi4Hlpr`. Each device independently
+skips and logs a name collision, which for the RDC endpoint can occur
+with a manually installed provider. Any other create failure rolls back
+both host-owned helper devices and fails startup. Both share the
+publication and lifetime rules of section 5, including completion
+through DISPATCH_LEVEL and a PASSIVE_LEVEL-only routine callback
+(maintainers, questions 539 and 540). The original MSI4HLPR protocol,
+host resolver policy, installer and VMM backend stay as before.
+
+Interface facts come from rdc-usb-windows version 0.1.3.0, commit
+`d6161b0b5f231901200f3818aa1ced928446bfb8`.
+`src/wdm/xhci_hlpr.h` declares the channel,
+`src/wdm/xhci_hlpr.c` defines the answer and acceptance rules, and
+`src/wdm/hlpr/rdcu_hlpr_entry.c` maps answers to NTSTATUS.
+`src/wdm/rdcu_hcd_msi86.c` sends V2.0 for the service look and V2.1 for
+the routine look. The host declares independent WK_RDCHLPR wire fields.
+
+| Interface reference | SHA-256 of the Git blob contents |
+|---|---|
+| `src/wdm/xhci_hlpr.h` | `3c82ac9474ed3b124386a7198beb19610db699a333bbbe0012beb185d169b009` |
+| `src/wdm/xhci_hlpr.c` | `832b9c47d06b4f4a5d1d38f2a238aeb508d6d5774f373a2a16018b9556220b01` |
+| `src/wdm/hlpr/rdcu_hlpr_entry.c` | `d4cf594d1c1da5c08a77a5ef6c8da4bc80cfdae176e2c3216ab0aad24579d9c1` |
+| `src/wdm/rdcu_hcd_msi86.c` | `87fcb6e1cf455e18febb33e213ec6d2dab92c1f7c5c9e9905faf0204c5cab1b1` |
+
+Create and close succeed. The query is internal IOCTL `0x0022240B`
+(FILE_DEVICE_UNKNOWN, function 0x902, METHOD_NEITHER, FILE_ANY_ACCESS).
+Other requests get STATUS_INVALID_DEVICE_REQUEST. The query takes the
+caller's writable kernel block from the DDK IO_STACK_LOCATION's
+Type3InputBuffer. The caller must keep that storage resident through
+completion at DISPATCH_LEVEL. The query allocates nothing and never
+waits. User mode, NULL storage, unequal lengths or Size differing from
+the input length get STATUS_INVALID_PARAMETER. Equal lengths below
+0x34 get STATUS_BUFFER_TOO_SMALL before reading the block. CallerMajor
+other than 2 gets STATUS_REVISION_MISMATCH after checking Size.
+Refusals return zero bytes and preserve the block.
+
+The first 0x10 bytes belong to the caller. The host writes from 0x10 up
+to min(Size, 0x38) and returns that end offset in Returned and
+IoStatus.Information. The x86 fields are:
+
+| Offset | Field | Reply |
+|---|---|---|
+| 0x10 | Magic | 0x504C4858 (XHLP) |
+| 0x14, 0x16 | HelperMajor, HelperMinor | 2, 1 (16 bits each) |
+| 0x18 | HelperVersion | 0x02010000, host endpoint version 2.1.0.0 packed one byte per part |
+| 0x1C | Returned | min(Size, 0x38) |
+| 0x20 | Services | Bit 2 only, when Size covers the 0x38-byte V2.1 block |
+| 0x24 | Flags | 0 |
+| 0x28, 0x2C, 0x30 | ConnectEx, DisconnectEx, SetTimerResolution | NULL |
+| 0x34 | FindRoutine | WhMsiFindRoutine when covered, sharing the MSI4HLPR callback |
+
+The V2.0 wire reply leaves both MSI and timer services unoffered. The
+RDC driver's acceptance calls this NOT_ASKED for MSI below NT 6 and
+NOT_OFFERED for the timer. V2.1 makes the resolver available for the
+mode 4 start at PASSIVE_LEVEL.
+
+Extend the existing pure test to exercise all refusals and statuses,
+unchanged storage and zero information on failure, exact, intermediate
+and excess lengths, wire offsets, untouched caller fields and tails,
+service masks, fake IRQL cases and the shared collision decision. Build
+the host and check its imports. Guest readings should exercise both
+query versions and repeat the mode 4 start on legacy NT.
