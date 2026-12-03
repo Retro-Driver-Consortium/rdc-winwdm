@@ -79,7 +79,16 @@ WDMHOST had already created `\Device\Msi4Hlpr` and served the endpoint.
 The unchanged msi4nt 1.0.0 sample passed 1,000 of 1,000 and a soak on
 NT 3.1 and 3.50 as recorded under "4.8-R and 4.9-R" in
 [the USB readings](wwusb-usb-readings.md). The seven separate helper
-rows below were read on NT 3.1, 3.50, 3.51 and 4.0 in the third run of lane C (rows 1 to 6 on all four, row 7 on NT 3.50, 3.51 and 4.0; [wwusb4-usb-readings.md](wwusb4-usb-readings.md), "Finding 2"). The standalone `MSI4HLPR.SYS` or `rdcuhlpr.sys` as the first owner is not read (the fixtures stand for them).
+rows below were read on NT 3.1, 3.50, 3.51 and 4.0 in the third run of lane C (rows 1 to 6 on all four, row 7 on NT 3.50, 3.51 and 4.0; [wwusb4-usb-readings.md](wwusb4-usb-readings.md), "Finding 2").
+
+The standalone helpers target NT 5.0 and later. On NT 4.0 SP1, a
+system-start installation of either real driver stopped boot with
+`STOP c0000263 (Driver Entry Point Not Found)` for
+`MmGetSystemRoutineAddress` in `ntoskrnl.exe`. The same missing kernel
+import rules out first ownership on NT 3.x, where system-start
+installation is expected to fail at boot as well. The direct NT 3.50
+and 3.51 jobs are pending. This is a compatibility limit of the
+standalone binaries. See [the standalone helper readings](wwusb5-usb-readings.md#49-r---standalone-helpers-as-first-owner-on-nt).
 
 All names in rows 1 to 5 are preceded by "WKMSIQ: PASS " in the debug
 capture. Failed checks have "WKMSIQ: FAIL " and a detail. The ordinary
@@ -94,7 +103,7 @@ lines, since the collision runs deliberately have different counts.
 | 4. IRQL | "msi.query-dispatch", "rdc.query-dispatch", "lookup.dispatch", "lookup.passive". The elevated queries must complete synchronously with the same callbacks. The lookup gives NULL at DISPATCH_LEVEL and the hosted address at PASSIVE_LEVEL. |
 | 5. Lifetime | The four address checks in row 2 run after both file references have been released. Run MSIQ.EXE after HOSTCTL start and the final probe line. Successful subsequent native opens show both devices are still openable after the probe finishes. The driver only uses DriverEntry and installs no callbacks. WDMHOST has no unload, and this reading does not establish that the probe image was unmapped. |
 | 6. Rollback | The test host prints "host: test failure after helper creation", and its start fails. MSIQ.EXE reports object-name-not-found for both helpers and WdmHost. The ordinary host then starts in the same boot and serves the normal probe. |
-| 7. Name collisions | Boot separately with WKMSICM.SYS or WKMSICR.SYS already owning its name. The host logs "host: Msi4Hlpr already exists; skipping helper device" or "host: RdcuHelper already exists; skipping helper device". The corresponding "msi.collision-owner" or "rdc.collision-owner" line identifies the fixture. All checks applicable to the surviving helper pass, with "WKMSIQ: RESULT checks=33 failures=0" when MSI is owned first and "WKMSIQ: RESULT checks=21 failures=0" when RDC is owned first. |
+| 7. Name collisions | Use the fixtures as first owners on NT 3.x/4.0. Installing either real standalone driver system-start makes NT 4.0 fail to boot and is expected to do the same on NT 3.x. Boot separately with WKMSICM.SYS or WKMSICR.SYS already owning its name. The host logs "host: Msi4Hlpr already exists; skipping helper device" or "host: RdcuHelper already exists; skipping helper device". The corresponding "msi.collision-owner" or "rdc.collision-owner" line identifies the fixture. All checks applicable to the surviving helper pass, with "WKMSIQ: RESULT checks=33 failures=0" when MSI is owned first and "WKMSIQ: RESULT checks=21 failures=0" when RDC is owned first. |
 
 ### Build and run the guest fixtures
 

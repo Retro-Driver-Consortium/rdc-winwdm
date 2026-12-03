@@ -189,9 +189,23 @@ Looked at and left as it is for release 1. A stack told while another thread hol
 
 ### 3.9 Shutdown wait trace
 
-The Windows 95 two-stack Mode 3 reading passed over the first registered
-`IRP_MJ_SHUTDOWN` and stopped after dispatching the second. The two bounds
-share the VMM clock and depend on scheduler passes returning.
+The Windows 95 two-stack Mode 3 reading appeared to stop after
+dispatching the second request when the harness cut the run short.
+The short-limit traces show paired scheduler pass entry and return
+markers with an advancing VMM clock. The same trace image completed
+on OSR2 and retail with a longer harness limit. It passed over the
+registered `IRP_MJ_SHUTDOWN` at 10 s, passed over the system power
+shutdown, and reported one stack told and one passed over. The whole
+bound was reached at 64,906 ms on OSR2 and 65,796 ms on retail. The
+interrupt gate closed and containment finished.
+
+`WkSchedRunUntil` calls `WkSchedPass` directly without idling. About
+210 groups of 65,536 passes cover the 55 s whole bound while the IRP
+is held. Under QEMU `-icount shift=2`, the guest clock in this loop
+runs about 8 to 17 times slower than wall time. The earlier harness
+cutoffs therefore looked like a shutdown hang. The same-image
+long-limit control establishes a harness timing limit. See
+[the Mode 3 readings and job evidence](../testing/wwusb5-usb-readings.md#35-r---windows-95-shutdown-with-a-pending-irp).
 
 The `cmtrace/WINWDM.386` image records the CONFIG_SHUTDOWN wait choice,
 the caller's deadline and physical interrupt flag (IF), registered-major
@@ -213,8 +227,10 @@ The trace points are compiled under `WK_CM_TRACE`. The wait policy,
 deadlines and shutdown ordering are unchanged. Verify the image with the
 existing scheduler, I/O and PnP lifetime host tests and a binary
 comparison of the ordinary VMM images. Build the lifecycle test with
-`WK_CM_TRACE` as well to check the shutdown markers. A Windows 95 Mode 3
-guest reading with the new trace is owed.
+`WK_CM_TRACE` as well to check the shutdown markers. The ordinary
+`WINWDM.386` and `W1xx.386` outputs match the baseline for both trace
+commits. Windows 95 OSR2 and retail passed the Mode 3 Start menu
+shutdown with the fixed trace image.
 
 #### Shutdown trace timing
 
@@ -227,6 +243,15 @@ thread timeout. Expiry lines then correspond to traced object waits.
 The trace lifecycle test checks the caller samples against the scheduler
 markers and runs a timed object wait followed by a delay on the same
 thread, with an expiry line expected only for the object wait.
+
+#### Shutdown wait idling (question number owed)
+
+Should the shutdown wait idle with `HLT` and interrupts enabled between
+scheduler passes so a held IRP need not spin the CPU for the whole
+bound? This is a possible later improvement. The observed wall-time
+stretch is specific to QEMU instruction counting and does not affect
+real hardware. A change would need to preserve timer and interrupt
+progress and the existing guest-clock bounds.
 
 ## 4. What stays
 
