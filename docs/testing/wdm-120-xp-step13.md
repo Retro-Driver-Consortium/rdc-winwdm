@@ -215,14 +215,18 @@ import, DriverEntry did not run and the probe printed no marker.
   E257120C with four zero parameters on both 95 editions in both
   modes; WWXPRSN and WWXPRNG refused on 95 and on NT 3.1, 3.51 and 4.0.
 
-Open readings. WWXPFIL on 95 with the option on: file calls from
-DriverEntry are refused (a file call outside a WINWDM thread); the
-system thread that DriverEntry creates did not print even its start
-line within 600 seconds on either 95 edition (DriverEntry succeeded),
-so the 95 ZwOpenFile path of step 11 is not yet read and the thread
-start from a LOADTEST-loaded image needs a diagnosis. The 98, Me and adopted 2000 profiles,
-the NT option-on modes, the actual attach and detach readings of step
-7, the debugger-byte-only WWXPSYS variant and the WWXPLVL level reading
+WWXPFIL on 95 (diagnosed). The probe never started its thread because
+the VMM probe loader frees the image of a driver with no device as
+soon as DriverEntry returns, before the thread can run; the probe now
+makes a device, which keeps the image resident, and its thread
+started, opened the file and read it. The read then showed a defect of
+WINWDM.386: IFSMgr leaves ECX at the requested count on a short read,
+so ZwReadFile reported the requested length (8 for a two-byte file, at
+offsets 0, 1, 2 and 5) and success at the end of the file. ZwReadFile
+on a system file now takes the count from the file size (design record
+0072). Open readings: the 98, Me and 2000 SP1 and SP4 profiles, the NT
+option-on modes, the actual attach and detach readings of step 7, the
+debugger-byte-only WWXPSYS variant and the WWXPLVL level reading
 remain owed.
 
 Reinitialization order. IoRegisterDriverReinitialization calls made
