@@ -85,4 +85,19 @@ How a shared level-triggered NIC interrupt behaves on the two Windows 95 edition
 
 ## 10. NetCfgInstanceId (task 6.14)
 
-An XP-era NDIS miniport reads the string value `NetCfgInstanceId` from its configuration at `MiniportInitialize` and fails if it is absent: the vendor `rtux86xp.sys` (RTL8157, `docs/testing/ndis-lan-readings.md` section 5) returned c0000001 from `InitializeHandler` until the INF wrote that value, then passed 10 of 10 on NT 4.0 with the real device. The system's network class installer writes it on Windows 2000 and XP; the host's own INF handling does not. The host supplies it: when a Net-class device's key lacks `NetCfgInstanceId` the host writes a GUID of the instance (a name made from the instance, stable across restarts, in the braces form NetCfg uses) into the device's configuration key before the miniport's `AddDevice`, and `NdisReadConfiguration` returns it as `NdisParameterString`. A value the INF already wrote is kept. The same applies to the other values NetCfg writes that XP-era drivers read; `NetCfgInstanceId` is the only one found so far, by reading, not by a list. Not coded here (code waits for the 6.14 lane); the guest proof is the same real-device reading with the INF's added line removed.
+An XP-era NDIS miniport reads the string value `NetCfgInstanceId` from its configuration at `MiniportInitialize` and fails if it is absent: the vendor `rtux86xp.sys` (RTL8157, `docs/testing/ndis-lan-readings.md` section 5) returned c0000001 from `InitializeHandler` until the INF wrote that value, then passed 10 of 10 on NT 4.0 with the real device. The system's network class installer writes it on Windows 2000 and XP; the host's own INF handling does not. The host supplies it: when a Net-class device's key lacks `NetCfgInstanceId` the host writes a GUID of the instance (a name made from the instance, stable across restarts, in the braces form NetCfg uses) into the device's configuration key before the miniport's `AddDevice`, and `NdisReadConfiguration` returns it as `NdisParameterString`. A value the INF already wrote is kept. The same applies to the other values NetCfg writes that XP-era drivers read; `NetCfgInstanceId` is the only one found so far, by reading, not by a list. The guest proof is the same real-device reading with the INF's added line removed.
+
+The PCI configuration key uses the bus, device and function in the published
+PCI key format. Earlier numeric discovery keys cannot be associated with a
+specific function and are not reused. The host and the miniport open the same
+configuration key, and the host derives the GUID from that key.
+
+For WINUSB, the host reads the USB serial string through the attachment's
+client interface and scopes it by vendor and product ID and, for composite
+functions, by first interface number. A device without a readable serial
+needs the controller and physical port path for its attachment. The WINUSB
+client interface supplies an opaque attachment token. The separate topology
+control request in WINUSB's NT source (winusbioc.h and ntinput.c) reports
+device-table indices. The token-to-index mapping stays inside ntcli.c.
+Until the provider exposes topology by attachment, the host leaves the
+configuration key unavailable for these WINUSB devices.

@@ -206,7 +206,7 @@ void WhNodeChooseDrivers(WH_NODE *n)
     assert(pnpLocked && !n->Function && !memcmp(n->DeviceId, p->HardwareIds, (WhWcsLen(p->HardwareIds) + 1) * sizeof(WCHAR)));
     assert(!memcmp(n->Description, L"USB device", sizeof(L"USB device")));
     assert(!memcmp(n->InstanceId, p->InstanceId, sizeof(p->InstanceId)));
-    assert(!memcmp(n->KeyPath, p->InstanceId, sizeof(p->InstanceId)));
+    assert(!memcmp(n->KeyPath, L"Usb.Serial.", 11 * sizeof(WCHAR)));
     assert(!memcmp(n->Location, p->Location, sizeof(p->Location)));
     if (u->Function.Registration) {
         unsigned side = u->Function.FirstInterface != 0;
@@ -326,11 +326,36 @@ static PURB contendingIso;
 static NTSTATUS send(PIRP irp, ULONG code, PVOID argument);
 static VOID expect(PIRP irp, NTSTATUS status);
 
+static int serialDescriptor(UCHAR type, UCHAR index, USHORT language, PVOID data, ULONG length, PULONG actual)
+{
+    if (type == 1) {
+        assert(!index && !language && length == 18);
+        memset(data, 0, length);
+        ((PUCHAR)data)[0] = 18;
+        ((PUCHAR)data)[1] = 1;
+        ((PUCHAR)data)[16] = 2;
+        *actual = 18;
+    } else {
+        assert(type == 3 && length >= 4);
+        if (!index) {
+            assert(!language);
+            memcpy(data, "\x04\x03\x09\x04", 4);
+        } else {
+            assert(index == 2 && language == 0x409);
+            memcpy(data, "\x04\x03X\x00", 4);
+        }
+        *actual = 4;
+    }
+    return 0;
+}
+
 static int control(ULONG id, UCHAR type, UCHAR request, USHORT value, USHORT index, PVOID data,
                    USHORT length, ULONG timeout, PULONG actual)
 {
     assert(timeout && KeGetCurrentIrql() == PASSIVE_LEVEL && !K_SpinLocksHeld());
     if (id == arrivalInfo.Id) {
+        if (type == 0x80 && request == USB_REQUEST_GET_DESCRIPTOR)
+            return serialDescriptor((UCHAR)(value >> 8), (UCHAR)value, index, data, length, actual);
         assert(type == 0x80 && request == USB_REQUEST_GET_STATUS && length == 2);
         *(PUSHORT)data = 0;
         *actual = length;
@@ -883,11 +908,15 @@ static VOID arrivalRundown(void)
 {
     unsigned i, references = AvsReferences;
     PDEVICE_OBJECT retiredDevice;
+    WCHAR key[160];
+    ULONG initialIndex;
     arrivalMode = 1;
     client->Arrival(client->Context, &arrivalInfo);
     K_Settle();
     assert(descriptorReads == 2 && starts == 1 && retired == 1 && linkDeletes == 1);
     assert(arrivingPdo && ((WH_USBDEV *)arrivingPdo->Usb)->Speed == UC_SPEED_HIGH);
+    initialIndex = arrivingPdo->Index;
+    memcpy(key, node.KeyPath, sizeof(key));
     retiredDevice = arrivingPdo->Self;
     client->Removal(client->Context, arrivalInfo.Id);
     K_Settle();
@@ -904,9 +933,11 @@ static VOID arrivalRundown(void)
     assert(!arrivingPdo && starts == 2 && departures == 2 && linkDeletes == 4);
 
     for (i = 0; i < 70; ++i) {
+        ++arrivalInfo.Id;
         client->Arrival(client->Context, &arrivalInfo);
         K_Settle();
-        assert(arrivingPdo && !arrivingPdo->Self->Deleted);
+        assert(arrivingPdo && !arrivingPdo->Self->Deleted && arrivingPdo->Index != initialIndex);
+        assert(!memcmp(node.KeyPath, key, sizeof(key)));
         retiredDevice = arrivingPdo->Self;
         client->Removal(client->Context, arrivalInfo.Id);
         K_Settle();
@@ -1047,6 +1078,8 @@ static int functionDescriptor(const UC_FUNCTION_TOKEN *token, UCHAR type, UCHAR 
     unsigned side = checkFunctionToken(token);
     PUCHAR bytes = data;
     assert(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (type == 1 || (type == 3 && (!index || len > 4)))
+        return serialDescriptor(type, index, language, data, len, actual);
     if (type == 3) {
         assert(index == 2 && language == 0x409 && len == 4);
         memcpy(data, "\x04\x03X\x00", 4);
@@ -1651,6 +1684,7 @@ static void functionPaths(void)
     assert(functionStarts == 3 && pnpRuns == runs + 3 && functionPdos[0] && functionPdos[1]);
     assert(functionNodes[0].State == WH_NODE_FAILED && functionNodes[1].State == WH_NODE_NODRIVER);
     assert(!functionPdos[0]->Started && !functionPdos[1]->Started);
+    assert(memcmp(functionNodes[0].KeyPath, functionNodes[1].KeyPath, sizeof(functionNodes[0].KeyPath)));
     failVideoStart = FALSE;
     functionClient->Removal(NULL, &old);
     K_Settle();

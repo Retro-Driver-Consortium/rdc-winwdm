@@ -1216,6 +1216,8 @@ static void sPacketsMemory(void *x)
 
 /* Configuration types kept,
  * strings of any length read and written whole, nothing cut short. */
+void kern_host_netcfg(PDEVICE_OBJECT device, WCHAR expected[39]);
+static WCHAR configInstanceId[39];
 static PDEVICE_OBJECT configPdo;
 static void configInit(MPA *a, PVOID config)
 {
@@ -1232,6 +1234,11 @@ static void configInit(MPA *a, PVOID config)
     (void)a;
     NdisOpenConfiguration(&s, &h, config);
     KCHECK(s == WKN_SUCCESS);
+    RtlInitUnicodeString(&k, L"NetCfgInstanceId");
+    NdisReadConfiguration(&s, (PVOID *)&p, h, &k, 2);
+    KCHECK(s == WKN_SUCCESS && p && p->Type == 2 &&
+           p->Data.String.Length == sizeof(configInstanceId) - sizeof(WCHAR) &&
+           !memcmp(p->Data.String.Buffer, configInstanceId, sizeof(configInstanceId)));
     RtlInitUnicodeString(&k, L"Long");
     NdisReadConfiguration(&s, (PVOID *)&p, h, &k, 2);
     KCHECK(s == WKN_SUCCESS && p->Type == 2 && p->Data.String.Length == 300 * 2 && p->Data.String.Buffer[299] == 'x');
@@ -1282,6 +1289,7 @@ static void sConfiguration(void *x)
     {
         NTSTATUS st;
         r.Pdo = configPdo = kern_make_pdo();
+        kern_host_netcfg(r.Pdo, configInstanceId);
         kern_reg_set(r.Pdo, "Long", REG_SZ, text, sizeof(text));
         kern_reg_set(r.Pdo, "Multi", REG_MULTI_SZ, multi, sizeof(multi));
         kern_reg_set(r.Pdo, "Number", REG_SZ, num, sizeof(num));
