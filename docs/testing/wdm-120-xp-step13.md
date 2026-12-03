@@ -161,3 +161,64 @@ unchanged XP miniport. The checkpoint introduced no backend MSVC changes.
 The final runtime step will need `vmm`, `host`, `w120`,
 `wkw120vxd`, `w120stub`, and `nt class tests` for probe
 builds. Use `w32` when the guest loader tools need rebuilding.
+
+## Guest readings taken after the checkpoints
+
+Each step checkpoint was built with MSVC 6 (groups vmm, host, nt,
+class, w120, wkw120vxd, tests and w32) and read in QEMU guests: Windows
+95 retail (RTM) and OSR2 by LOADTEST, NT 3.1, 3.50, 3.51 and 4.0
+through the hosted loader. The Windows 98 and Me profiles and the
+adopted 2000 profiles were not read. The WdmApproximate option was set
+on 95 only; the NT readings were taken with the option off. Every
+default-load leg (rdcuehci with USBSTOR on 95 retail and OSR2,
+USBSTOR on NT 4.0 and NT 3.51) passed at each step.
+
+| Step | Commit | WINWDM.386 SHA-256 | kitload WINWDM.386 SHA-256 | WDMHOST.SYS SHA-256 |
+|---|---|---|---|---|
+| 6 | 935e8d4e | a324028fe139899f1d3c9ff3c960c4408ccd009cfc09dc6c8ac1c4e934c88c79 | 14b64cf656e0c81fb56889d03810798b5f2ada399a240adc53354922ee24574c | 2ab3f4ea4ffa9ddc6dd8f690a177a34df47932ca981a6404b9cabb5ddf43b49b |
+| 7 | 440b9261 | c5cc584eb4c2e6bf6cc37215e1073ef7706d1047e7cb0c33ef902b5385cc3a6b | 683eca03ad382d2cc073b5a0ddc3e26a4cad43eb6ffd38e19bca765f65511120 | 6d55a38fc61f75cea2cc4a9a4f53f64733da5fa75aa9dd7424bb4e218a319274 |
+| 8 | 4da6e320 | c20541c2edb06a9723e6bc689d303054152223621c1ed097824c8d2be995e4a6 | 46363d8ed03c750df53e557bc59b7961d8504849ecf9a20bf561d1337e82b711 | 8f06333cf8c63e71f2a444c1119369c5abfd6f665f13659b82e18fce1524d5de |
+| 9 | d1554374 | 6aa8923190b51fa0978e2c347c714b01715a9ea31cde6414031b638c5b7503dd | 81fa6a6bdc8c47d68c4d68bd5737fb261f14cb44f47823c0df68eccdf7bb4414 | 1bd22678edee572011efeafa38074a42ea5e9fca18cc35fa42aec9d50fdf2d85 |
+| 10 | 41ce5bf6 | f0ae63a7d0e0cc3bb8bf89fc10317cdb03ca7f96430b76cf49a60579a40e93d6 | 36818f346dc46e3a4bab4a134279a9eb186a646961930d5f5d17347423fa882f | 6a7b7b0a49d5986bc5a5f535973023e7b04ce09e73742531282c7c67fd8181d0 |
+| 11 | 98ce839c | 2f57c8edbf04971d3c8a56c6e42b5c6fd53861a9a6147242ee68e42f1aa53033 | 4347a50373d68915ee07aa65d757c7c4b759204430fb98d795de0f73e7d80544 | e321a1d408572ec5d2eb27f15bd2990522aaf3ce138b7bc6da5543e308f529a9 |
+| 12 | 68537e09 | 91ce0f26eb483ef38919913e881c1cd819d79995f9b149fa0b64cc066414a033 | 51e663546d5f4f47699144f5225b3483d2f9097c0337c173524e672b45b6addd | e321a1d408572ec5d2eb27f15bd2990522aaf3ce138b7bc6da5543e308f529a9 |
+| review fixes | d5e73caa | b976cfe05a6e27705e6111834ccb0103c941bc51914ea855147968e49a57d699 | e76ab1caad2a555511f8c8dbfe92f8fa1a5b50f1cd7d164e01bc59dfd797e1ad | 5a3e3aff16de2b8bc977568217e11764aa2ab9fbac6d84ec6a988960623c2d06 |
+
+Results by step. A positive probe passed when its terminal line read
+`failures=0`; a refusal passed when the loader named the unresolved
+import, DriverEntry did not run and the probe printed no marker.
+
+- Step 6: WWXPDPC passed in default mode on 95 retail and OSR2 (the
+  setter is bound by default again); WWXPRES and WWXPDET loaded with
+  no missing import and DriverEntry C00000BB on both editions.
+- Step 7: WWXPID, WWXPCOND, WWXPPID and WWXPSKU passed on both 95
+  editions in both modes and on the NT hosts (WWXPPID on NT 4.0 only;
+  NT 3.1, 3.50 and 3.51 refused it; WWXPSKU refused on NT 3.1).
+  WWXPVER refused everywhere with the option off and on 95 with it on.
+- Step 8: WWXPRTL and WWXPUP passed on 95; WWXPNLS refused with the
+  option off and passed with it on; WWXPDIV refused on 95 and passed
+  on the NT hosts; WWXPRTL, WWXPNLS and WWXPDIV passed on NT 3.1, 3.50,
+  3.51 and 4.0.
+- Step 9: WWXPZON, WWXPREG and WWXPREN passed on both 95 editions in
+  both modes and on NT 3.1, 3.50, 4.0 and 3.51; WWXPTMR passed on NT
+  3.51.
+- Step 10: WWXPSEC, WWXPCPU and WWXPVFY passed on 95; WWXPADR, WWXPVDV
+  and WWXPHRD refused there; the NT matrix of the step 10 note passed
+  on NT 3.1, 3.51 and 4.0 (NT 3.50 was not read; WWXPSYS refused).
+- Step 11: WWXPSEH needs `LOADTEST ... run` on 95 (the loader lists an
+  image with structured exceptions as missing fs!structured exceptions
+  otherwise) and passed with the option on; WWXPDBG, WWXPDSX refused or
+  passed as the matrix says; WWXPFIL and WWXPDSK passed on NT 3.1, 3.51
+  and 4.0 (WWXPDSK on a second disk with one MBR partition, WWXPFIL on a
+  two-byte file at C:\XP11FILE.TXT).
+- Step 12: WWXPBUG printed `failures=0` and then the bug check
+  E257120C with four zero parameters on both 95 editions in both
+  modes; WWXPRSN and WWXPRNG refused on 95 and on NT 3.1, 3.51 and 4.0.
+
+Open readings. WWXPFIL on 95 with the option on: file calls from
+DriverEntry are refused (a file call outside a WINWDM thread); from a
+system thread the probe prints no result line, so the 95 ZwOpenFile
+path of step 11 is not yet read. The 98, Me and adopted 2000 profiles,
+the NT option-on modes, the actual attach and detach readings of step
+7, the debugger-byte-only WWXPSYS variant and the WWXPLVL level reading
+remain owed.
