@@ -270,20 +270,26 @@ miniport's halt handler after surprise removal remains unread.
   stop or dynamic removal before shutdown begins, and once-only,
   children-first power delivery on devnodes hosted by WINWDM's CONFIGMG
   backend (record 0038, section 3.3.1).
-- **Windows 98 Second Edition loader gate (record 0044, section 3.1).**
-  The existing loader probe in record 0039 demonstrated extra export
-  table binding. The gate still needs a native NDIS bind/control and
-  evidence of the init window with the native NDIS and NTKERN export
-  tables present before miniport load. The existing probe runs at
-  `UNDEFINED_INIT_ORDER`, where the native `ndis.sys` handle lookup
-  returned zero. Its control image has no native NDIS import.
-- **Windows 98 Second Edition and Me traffic.** The native-load and
-  traffic readings wait for that gate and for a built `WKN51L.SYS`.
-  The static layer is designed in record 0044 and has no implementation
-  in the staged source. The test must exercise the 5.1 registration
-  refusal, 5.0 fallback and traffic.
+- **Windows 98 Second Edition loader gate (record 0044, section 3.1):
+  read.** The gate probes and the production layer's boots are in
+  [NDIS host readings, sections 12, 14 and 25](ndis-host.md). On Second
+  Edition and Me the layer's table is registered and a miniport's
+  `ndis.sys` imports bind through it.
+- **Windows 98 Second Edition and Me on the native-table path
+  (`WKN51.VXD` with `WKN51L.SYS`), partly read.** The 5.1 fixture read
+  `NdisGetVersion` as 5.0, was refused 5.1 registration with
+  `C0010005h`, registered 5.0 on the fallback and exchanged DHCP in both
+  directions (section 14; the harness's gateway echo got no reply and
+  exited 3). The routed path (`WKN51R.SYS`) has ping, cancellation and
+  surprise removal readings on both systems (sections 17 to 22). Still
+  owed on the native-table path itself: four ping replies from the
+  gateway, and the miniport's shutdown handler called once after an
+  orderly shutdown request.
 - **Windows 98 First Edition NDIS 5.0 supplement (release 2).** A single
   QEMU reading passed native major-5 registration
-  ([NDIS host readings, section 15](ndis-host.md)). The WINWDM supplement
+  ([NDIS host readings, section 15](ndis-host.md)). The provider
+  `WKN50F.SYS` is written and host-tested. The WINWDM supplement
   still owes the provider, control, traffic and unplug checks in
-  [section 21](ndis-host.md#21-windows-98-first-edition-supplement-reading).
+  [section 21](ndis-host.md#21-windows-98-first-edition-supplement-reading),
+  which need a guest with a PCI bus (`w98fe-pci.img`; see the w98fe
+  readings record of rdc-usb-windows).
