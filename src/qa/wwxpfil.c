@@ -38,6 +38,17 @@ static VOID NTAPI check(PVOID context)
             ++failures;
             DbgPrint("WWXPFIL: read %08lx info %lu bytes %02x %02x %02x %02x %02x %02x %02x %02x\r\n", status, (ULONG)io.Information, bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7]);
         }
+        {
+            static const ULONG at[6] = { 0, 0, 0, 1, 2, 5 }, len[6] = { 8, 1, 2, 8, 8, 8 }, want[6] = { 2, 1, 2, 1, 0, 0 };
+            ULONG k;
+            for (k = 0; k < 6; ++k) {
+                offset.QuadPart = at[k];
+                io.Information = 0xdead;
+                status = ZwReadFile(file, NULL, NULL, NULL, &io, bytes, len[k], &offset, NULL);
+                DbgPrint("WWXPFIL: read at %lu len %lu -> %08lx info %lu (want %lu)\r\n", at[k], len[k], status, (ULONG)io.Information, want[k]);
+                if ((ULONG)io.Information != want[k]) ++failures;
+            }
+        }
         status = ZwClose(file);
         if (!NT_SUCCESS(status)) { ++failures; DbgPrint("WWXPFIL: close %08lx\r\n", status); }
     }
