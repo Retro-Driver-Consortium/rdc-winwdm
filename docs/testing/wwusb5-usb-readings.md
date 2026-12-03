@@ -16,6 +16,7 @@ The NT jobs installed one standalone helper at a time.
 | `wwusb5-osr2-cm-susp-bare-r2` | OSR2 | Scenario 2 ROM | 0 | PASS, BIOS suspend and resume |
 | `wwusb5-osr2-cm-suspend-r1` | OSR2 | Fixed trace, scenario 2 ROM | 1 | PASS, 10/10 offline after correcting harness checks |
 | `wwusb5-osr2-ehci-apm-r2` | OSR2 (base hash not captured) | Class standby package | 0 | PASS, class stack S1 and S0; live USB input NOT READ |
+| `wwusb5-osr2-xhci-apm-r1` | OSR2 | `class-pkg95-apm` | 0 | READ, xHCI stack standby and resume |
 | `wwusb5-rtm-cm-noanswer-t1` | Retail | Original trace | 2 | Harness timeout before gate closure and containment |
 | `wwusb5-rtm-cm-noanswer-t2` | Retail | Original trace | 0 | PASS, Start menu shutdown |
 | `wwusb5-rtm-cm-noanswer-t3` | Retail | Fixed trace | 0 | PASS, Start menu shutdown |
@@ -23,6 +24,7 @@ The NT jobs installed one standalone helper at a time.
 | `wwusb5-rtm-cm-susp-bare-r1` | Retail | Scenario 2 ROM | 0 | PASS, BIOS suspend and resume |
 | `wwusb5-rtm-cm-suspend-r1` | Retail | Fixed trace, scenario 2 ROM | 1 | PASS, 10/10 offline after correcting harness checks |
 | `wwusb5-rtm-ehci-apm-r1` | Retail (base hash not captured) | Class standby package | 0 | PASS, class stack S1 and S0; live USB input NOT READ |
+| `wwusb5-rtm-xhci-apm-r1` | Retail | `class-pkg95-apm` | 0 | READ, xHCI stack standby and resume |
 | `wwusb5-nt40-msiq-coll-msihlpr-r2` | NT 4.0 SP1 | MSI4HLPR | 2 | Boot stopped with c0000263 |
 | `wwusb5-nt40-msiq-coll-rdcuhlpr-r2` | NT 4.0 SP1 | RDC helper | 2 | Boot stopped with c0000263 |
 | `wwusb5-nt351-msiq-coll-msihlpr-r1` | NT 3.51 | MSI4HLPR | - | NOT READ, job never ran |
@@ -54,6 +56,11 @@ Image and package SHA-256 values:
   - `hidclass.sys`: `0bd7ce75e40cc0db2c7302f6d4c8f152fa433d69ef7b5a9a0898adbe98df6e09`.
   - The standby command uses scenario 1, `apm1.rom`:
     `5d36a0c6ddf95b8ed7e7de871ece2962ea73d79e6d37d9fb4effc389168ef834`.
+- xHCI standby package, `class-pkg95-apm`, contains the fixed cmtrace
+  `WINWDM.386`, `rdcuxhci.inf`, and the same `rdcuxhci.sys` 0.1.3.0
+  build used by the NT xHCI rows. Both jobs' `guest__result.json` files
+  identify the fixed trace hash above and this driver SHA-256:
+  `e3890ef802695d2ad5f919969f482aaf85cad7bc4f0b57dd9982ea5072b9c4ff`.
 - MSI4HLPR, `MSI4HLPR.SYS` built from msi4nt `src/helper` with VC6 and the
   Windows 2000 DDK: `33776bc14a85a891a7faf272d12db25f56b54507ab9ae792a9a34a2a74f4f93e`.
 - RDC helper, `rdcuhlpr.sys`:
@@ -144,6 +151,47 @@ expressions for BIOS state 2 and event 3 caused false failures. All
 
 ## 3.5-R - Windows 95 class stack APM standby and resume
 
+### xHCI
+
+`rdcuxhci.sys` starts under WINWDM on Windows 95. The earlier 3.2-R jobs
+`rel1r-3.2r-osr2-xhci-live` and `rel1r-3.2r-rtm-xhci-live` read xHCI
+keyboard start and input on both editions. See the
+[3.2-R guest readings](release-1-guest-readings.md).
+
+Standby with the real `rdcuxhci.sys` stack is READ in one QEMU run per
+edition, on OSR2 and retail. The `read.py` case `xhci-apm` ran the
+class rig as `run_clswdm.py w95 --controller xhci`, with case `hid-kbd`
+and `WWUSB_APM` selecting the scenario 1 APM option ROM. QEMU presented
+`qemu-xhci` at PCI `00:05.0` with a `usb-kbd` on port 1. The controller,
+root hub and HID device all started. All class rig checks passed in
+both `guest__result.json` files.
+
+After `APMROM: event 9`, `CONFIG_APM 0` arrived at pass 0, thread 0
+and IRQL 0. Each trace reports `APM query S1 00000000` for the device,
+root hub and controller in that order. `CONFIG_APM 4` put the same
+three nodes into S1. After BIOS state 1 and resume event B,
+`CONFIG_APM 6` returned the controller, root hub and device to S0 in
+that order. Each trace has three `system power S0 00000000` lines
+after event B, six across both jobs. Neither trace shows a fatal
+exception.
+
+SHA-256 of `guest__run-debugcon.log`:
+
+- OSR2: `35ebab750a00055066158818cdbbda432385d41ff61d2dad8b2efe372a40a5a6`.
+- Retail: `07888cb140f11e5788d2fb8325ed9b77be9ed93941b9f32f6a08cc01ae6f1f2c`.
+
+The first attempts, `wwusb5-osr2-cm-xhci-r1` and
+`wwusb5-rtm-cm-xhci-r1`, used the cm95 rig's own xHCI case and
+`rdcuxhci.sys` from version 0.1.1.0 (98/Me release), SHA-256
+`f3c856b676dad5c5157e843b2d894409d72005e17fbb164f17bdcd6f811da785`.
+The borrowed stage 2 registry setup left the QEMU USB Tablet without
+a driver key. Windows opened the Update Device Driver Wizard
+(`run-final.png`), which held the APM event, and the rig ended at the
+BIOS's `no state call`. This rig limit yielded no standby verdict.
+The class rig's HID keyboard case replaced the tablet case.
+
+### Additional EHCI readings
+
 Both editions ran QEMU's ICH9 EHCI controller and three companion UHCI
 controllers with `rdcuehci.sys`, their root hubs and a `usb-kbd` device
 with `rdcuhdu.sys` and the `hidclass.sys` stand-in. The controller and
@@ -159,12 +207,14 @@ SHA-256 of `guest__run-debugcon.log`:
 - OSR2: `437f7c42e24e2001728e5ee83b808d9aefd68ef7692c536ee7dd9b57aeea18e9`.
 - Retail: `7a903c9f3b2de15158d00c8c0e384685a36430b7177fec476551a02972362597`.
 
-The xHCI part of task 3.5-R is NOT READ on Windows 95. The
-`rdcuxhci.sys` driver targets Windows 98 SE, Me and NT. The Windows 95
-WINWDM class package uses the UHCI/OHCI/EHCI controller family, RDC HID
-and the stand-ins. A real `rdcuxhci.sys` stack on Windows 98 SE or Me
-belongs to a separate task. No USB input event was sent during standby.
-Resume with live USB input after standby is NOT READ.
+### Remaining NOT READ
+
+- Resume with live USB input after standby (no key sent after resume).
+- A real hardware APM BIOS. QEMU never suspends the machine, and the
+  option ROM stands in for the BIOS.
+- Suspend (state 2) with a real `rdcuxhci.sys` stack. The `xhci-apm`
+  case ran standby only. The hosted normal suspend
+  (`wwusb5-osr2-cm-suspend-r1`) ran with test stacks.
 
 ## Forced interrupt mode 4 under WDMHOST
 

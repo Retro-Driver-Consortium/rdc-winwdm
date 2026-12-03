@@ -286,19 +286,22 @@ pass 0, thread 0 and IRQL 0. Both traces passed all 10 checks offline
 after fixing the harness expressions for state 2 and event 3. This
 resolves [issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md).
 
-With ROM scenario 1, the Windows 95 class stack passed standby and
-resume on both editions. The ICH9 EHCI and companion UHCI controllers,
-root hubs and USB HID keyboard all started. After event 9,
-`CONFIG_APM 0` queried all nodes at S1 and `CONFIG_APM 4` put them into
-S1, device first and PCI functions last. After BIOS state 1 and event B,
-`CONFIG_APM 6` returned the nodes to S0 with PCI functions first, then
-root hubs, then the device, and returned `00`.
+The 3.2-R xHCI jobs read `rdcuxhci.sys` starting under WINWDM on Windows
+95 OSR2 and retail. The 3.5-R class rig read standby and resume with
+that controller driver, its root hub and a USB HID keyboard, once on
+each edition in QEMU. With ROM scenario 1, `CONFIG_APM 0` queried all
+three nodes at S1 and `CONFIG_APM 4` put them into S1, device first and
+controller last. After BIOS state 1 and event B, `CONFIG_APM 6` returned
+the controller, root hub and device to S0 in that order. The earlier
+ICH9 EHCI and companion UHCI runs provide additional standby and resume
+readings on both editions.
 
-Windows 95 uses the UHCI/OHCI/EHCI class package here. The
-`rdcuxhci.sys` part remains NOT READ on Windows 95 because that driver
-targets Windows 98 SE, Me and NT. The Windows 98 SE and Me xHCI
-readings belong to a separate task. Resume with live USB input after
-standby remains NOT READ. See the [job records](../testing/wwusb5-usb-readings.md).
+Resume with live USB input after standby remains NOT READ. No key was
+sent after resume. A real hardware APM BIOS remains NOT READ. QEMU
+kept running while the option ROM stood in for the BIOS. Suspend
+(state 2) with a real `rdcuxhci.sys` stack remains NOT READ. The xHCI
+case ran standby only, and the hosted normal suspend used WKCMPOW
+test stacks. See the [job records](../testing/wwusb5-usb-readings.md#xhci).
 
 ## 6. Questions
 

@@ -65,3 +65,8 @@ and resume event 3, `CONFIG_APM 7` returned both to S0. A backspace byte
 in two harness check expressions caused queue exit 1. The corrected
 expressions passed all 10 checks on each saved log. See the
 [3.5-R follow-up readings](../testing/wwusb5-usb-readings.md#35-r---windows-95-normal-apm-suspend-and-resume).
+
+The hosted resolution used WKCMPOW test stacks. Separate QEMU readings
+with the real `rdcuxhci.sys` stack reached standby (state 1) and resume
+on both editions. Suspend (state 2) with that stack remains NOT READ.
+See the [xHCI standby readings](../testing/wwusb5-usb-readings.md#xhci).
