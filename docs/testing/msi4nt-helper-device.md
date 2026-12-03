@@ -254,13 +254,53 @@ same on all four:
 | Name | Result |
 |---|---|
 | `IoReportResourceForDetection` | Missing in WDMHOST and in the system exports. |
-| `IoReportResourceUsage` | WDMHOST supplies it. `hcdMsgNtResolve` deliberately returns NULL for the legacy ISA-claim fallback. |
+| `IoReportResourceUsage` | WDMHOST supplies it. rdcuxhci's `hcdMsgNtResolve` now passes it through on a qualified hosted host (rdc-usb-windows design record 0231); it hid the name before. |
 | `IoConnectInterruptEx`, `IoDisconnectInterruptEx` | Missing. The embedded build defines MSI4NT_NO_NATIVE, so the native pair is outside its lookup path. |
 | `KeRevertToUserAffinityThread` | Missing. The lookup is guarded by MSI4NT_CALLER_AFFINITY, which the embedded build does not select. |
 
 All other names in the audit resolve on all four systems, including
 `IoInvalidateDeviceState`, `ZwCreateKey` and the affinity, processor,
-thread and registry names used by the hosted library. The resource
-reporting results leave the older-NT strategy 0 claim refusal in place.
-This was a static audit. Mode 4 start, interrupt delivery and the
+thread and registry names used by the hosted library. This was a static audit. Mode 4 start, interrupt delivery and the
 second device's publication, collision and rollback need guest readings.
+
+## Hosted mode 4 strategy 0 readings (rdc-usb-windows record 0231)
+
+Emulator readings on QEMU's `pc` machine with `qemu-xhci` at 00:05.0 and a
+`usb-storage` stick on NT 3.1, 3.50, 3.51 and 4.0 under this repository's
+`WDMHOST.SYS` (dev head, SHA-256
+`107881e2fcd8ae337f4cb65b1b9dce476aac49a86dd80b849103c4c9c65fafa6`), with
+rdc-usb-windows' `rdcuxhci.sys` of the m4nt branch in interrupt mode 4
+(`RdcUsbInterruptMode` 4, strategy 0). Every reading below has a local APIC
+(CPU model `pentium`) except the one named as having none. Each is a single
+reading. The jobs named below are earlier builds of that driver (`-r` jobs);
+the readings with the final x86 release binary (SHA-256
+`01a5369c5fa1fc6030286c668472abab6a6fb7dc300256a472b90a1a07308267`) are the
+`-f1` jobs of the same names (`m4nt-nt31-basic-f1`, `m4nt-nt35-basic-f1`,
+`m4nt-nt351-basic-f1`, `m4nt-nt40-basic-f1`, `-conflict6-f1`, `-mode0-f1`,
+`m4nt-nt351-noapic-f1`) and are the ones rdc-usb-windows record 0231 cites.
+
+- Start: `rdcuxhci start device -> 0`, interrupt delivery 4 (MSI-X), the
+  No Op witness seen with a claimed interrupt, the stick listed under the
+  root hub: `m4nt-nt31-basic-r3`, `m4nt-nt35-basic-r3`, `m4nt-nt351-basic-r3`,
+  `m4nt-nt40-basic-r3`.
+- Stop and start again (`HOSTCTL restart 0`) and removal (`HOSTCTL eject 0`):
+  disconnect 0 and release 0 after each stop, the stick listed again after the
+  restart, the same four jobs. A rescan after the eject returns C000000E
+  because the host does not make the PCI node again; that is not read as a
+  failure of the mode.
+- Competing claim: `RdcUsbMsiIsaIrq` 6 (the floppy controller's line):
+  `msg4.claim` 4 (no vectors), the line's reason a conflict, `intr.reason`
+  0x21, `rdcuxhci start device -> C0000182`, nothing hung, the host answering
+  afterwards: `m4nt-nt31-conflict6q-r1`, `m4nt-nt35-conflict6-r1`,
+  `m4nt-nt351-conflict6-r1`, `m4nt-nt40-conflict6-r2`.
+- No local APIC (the one NT 3.51 reading run with CPU model `pentium,-apic`, which is the rig's default; the readings above set `pentium` explicitly): the library
+  has no message path, `msg4.claim` 3, the start refused with C0000182:
+  `m4nt-nt351-noapic-r1`.
+- Mode 0 control: delivery 1 (the line), start 0, the stick listed, no claim:
+  `m4nt-nt31-mode0-r2`, `m4nt-nt35-mode0-r2`, `m4nt-nt351-mode0-r2`,
+  `m4nt-nt40-mode0-r2`.
+
+Not read: `halmps.dll` with two processors, a Standard PC HAL on NT 4.0, a
+second controller, a conflict from the native arbiter reported as success
+with the conflict flag (the four kernels' returns were not told apart), and a
+failed withdrawal.
