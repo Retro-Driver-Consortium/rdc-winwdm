@@ -568,6 +568,16 @@ _WkSehFlatFs:
     mov fs, ax
     ret
 
+; Entered masked after checking the caller's IF and the PIT. STI's
+; interrupt shadow reaches HLT so an interrupt cannot be lost between.
+global _WkPlatHaltMasked
+_WkPlatHaltMasked:
+    pushfd
+    sti
+    hlt
+    popfd
+    ret
+
 ; ------------------------------------------------------ the stack switch
 global _WkPlatSwitchStacks
 

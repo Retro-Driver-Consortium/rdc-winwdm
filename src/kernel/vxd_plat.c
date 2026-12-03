@@ -45,10 +45,14 @@ ULONG WK_CDECL WkVwin32CreateRing0Thread(ULONG stack, VOID (WK_CDECL *start)(VOI
     VOID (WK_CDECL *failed)(VOID));
 VOID WK_CDECL WkPlatFileWorkerThunk(VOID);
 VOID WK_CDECL WkPlatFileWorkerLoop(VOID);
+VOID WK_CDECL WkPlatHaltMasked(VOID);
 VOID WK_CDECL WkPlatSwitchStacks(PULONG fromEsp, ULONG toEsp);
 
 static volatile ULONG passEvent, passTimeOut, tickTimeOut;
 static BOOLEAN started, stopping;
+#ifdef WK_CM_TRACE
+static volatile ULONG tickDelivered;
+#endif
 static ULONGLONG bootTime;
 static char windowsDirectory[128];
 
@@ -174,6 +178,9 @@ VOID WK_CDECL WkPlatOnTimeOut(VOID)
 VOID WK_CDECL WkPlatOnTick(VOID)
 {
     tickTimeOut = stopping ? 0 : WkVmmSetTimeOut(10, 1);
+#ifdef WK_CM_TRACE
+    ++tickDelivered;
+#endif
     WkSchedTick();
 }
 
@@ -186,7 +193,53 @@ ULONG WkPlatDisable(VOID)
 
 VOID WkPlatRestore(ULONG token)
 {
-    if (token & 0x200) WkCcEnable();
+    if (token & WK_PLAT_INTERRUPT_FLAG) WkCcEnable();
+}
+
+#ifdef WK_CM_TRACE
+ULONG WkPlatTickCount(BOOLEAN *armed)
+{
+    ULONG token = WkPlatDisable();
+    ULONG delivered = tickDelivered;
+    *armed = (BOOLEAN)(tickTimeOut != 0);
+    WkPlatRestore(token);
+    return delivered;
+}
+#endif
+
+#if defined(WK_NO_HALT) && !defined(WK_CM_TRACE)
+#error WK_NO_HALT requires WK_CM_TRACE
+#endif
+
+BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
+{
+#ifdef WK_NO_HALT
+    (void)token;
+    (void)clockAdvanced;
+    return FALSE;
+#else
+    ULONG status, before;
+    if (!(token & WK_PLAT_INTERRUPT_FLAG) || !started || stopping ||
+        !tickTimeOut || (WkPlatPortRead(0x21, 1) & 1))
+        return FALSE;
+
+    /* Check for a loaded, periodic channel 0 (8254 status readback).
+     * Advancing VMM time does not by itself establish a wake source. */
+    WkPlatPortWrite(0x43, 1, 0xe2);
+    status = WkPlatPortRead(0x40, 1);
+    if ((status & 0x40) || !(status & 0x30) ||
+        ((status & 0x06) != 0x04 && (status & 0x06) != 0x06))
+        return FALSE;
+    /* An unmasked IRQ0 can still be waiting for EOI (8259A OCW3). */
+    WkPlatPortWrite(0x20, 1, 0x0b);
+    if (WkPlatPortRead(0x20, 1) & 1)
+        return FALSE;
+
+    before = WkPlatMilliseconds();
+    WkPlatHaltMasked();
+    *clockAdvanced = (BOOLEAN)(WkPlatMilliseconds() != before);
+    return TRUE;
+#endif
 }
 
 VOID WkPlatDebug(PCSTR text)

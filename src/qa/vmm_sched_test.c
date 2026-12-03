@@ -27,6 +27,13 @@ ULONGLONG WkPlatBootSystemTime(VOID) { return 125000000000000000ULL; }
 VOID WkPlatRequestPass(VOID) { ++passRequests; }
 VOID WkPlatArmTimer(ULONG ms) { armedMs = ms; }
 ULONG WkPlatDisable(VOID) { ULONG t = (ULONG)masked; masked = 1; ++maskDepth; return t; }
+ULONG WkPlatTickCount(BOOLEAN *armed) { *armed = FALSE; return 0; }
+BOOLEAN WkPlatHalt(ULONG token, BOOLEAN *clockAdvanced)
+{
+    (void)token;
+    (void)clockAdvanced;
+    return FALSE;
+}
 VOID WkPlatRestore(ULONG t) { masked = (int)t; }
 VOID WkPlatDebug(PCSTR text) { (void)text; }
 

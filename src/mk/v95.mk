@@ -44,7 +44,7 @@ pldrprobe-check: $(VMM_IMAGES) build/pldrprobe/WINWDM.386
 
 # The stage-2 host tests (docs/design/0004-vmm-stage-2.md, section 5).
 VMM2_TESTS = build/vmm_sched_test build/vmm_reg_test build/vmm_mem_test build/vmm_pci_test build/vmm_dma_test build/vmm_obj_test build/vmm_hio_test build/vmm_res_test build/vmm_irq_test build/vmm_pnp_test build/vmm_pnplife_test build/vmm_wdm_test build/wdmrtl_test build/vmm_seh_test build/vmm_file_test build/vmm_modlib_test build/vmm_sync_test build/vmm_gate_test build/vmm_gate_load_test build/edu_pnp_test
-CHECK_TESTS += $(VMM2_TESTS)
+CHECK_TESTS += $(VMM2_TESTS) build/vmm_halt_test
 # The script that lays out the resident sections of the MSVC build's VMM objects (design record 0028, section 4.6).
 CHECK_SELFTESTS += installer/coff_res.py qa/pldrprobe_check_test.py qa/vmm_res_alter.py
 
@@ -54,6 +54,11 @@ VMM2_HOST_CC = $(CC) -DWK_HOST_TEST -Ikernel -Iinclude -std=c11 -Wall -Wextra -W
 CHECK_TESTS += build/vxd_worker_test
 build/vxd_worker_test: qa/vxd_worker_test.c kernel/vxd_worker.c kernel/queue.h kernel/wkcc.h qa/units_host/ntddk.h | build
 	$(VMM2_HOST_CC) -D_NTDDK_ -include qa/units_host/ntddk.h -Iqa/units_host $(filter %.c,$^) -o $@
+# Build the platform halt body over fake port, clock and halt primitives.
+build/vmm_halt_test.inc: kernel/vxd_plat.c | build
+	sed -n '/^BOOLEAN WkPlatHalt(/,/^}/p' $< > $@
+build/vmm_halt_test: qa/vmm_halt_test.c build/vmm_halt_test.inc kernel/vxd_host.h kernel/wkcc.h qa/vmm_sched_host/ntddk.h
+	$(VMM2_HOST_CC) -Iqa/vmm_sched_host -Ibuild $< -o $@
 build/vmm_sched_test: qa/vmm_sched_test.c qa/wwxpdpc.c kernel/vxd_sched.c host/hmathc.c kernel/vxd_host.h kernel/wkcc.h qa/vmm_sched_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_sched_host $(filter-out qa/wwxpdpc.c,$(filter %.c,$^)) -o $@
 build/vmm_obj_test: qa/vmm_obj_test.c kernel/vxd_obj.c kernel/vxd_host.h qa/vmm_sched_host/ntddk.h | build

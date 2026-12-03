@@ -1508,11 +1508,12 @@ class Build:
 
     def group_vmm(self):
         """WINWDM.386, the W1xx.386 targets, build/fsdiag/WINWDM.386, the test
-        images build/kitload/WINWDM.386, build/pldrprobe/WINWDM.386 and WKCMSS.VXD,
-        and the SDK's winwdm-vmm.lib (src/mk/v95.mk, src/mk/w3x.mk)."""
+        images in build/kitload, build/pldrprobe, build/cmtrace and
+        build/cmtrace-nohalt, WKCMSS.VXD, and the SDK's winwdm-vmm.lib
+        (src/mk/v95.mk, src/mk/w3x.mk)."""
         self.vmm_tools()
         for top in (self.obj, self.logs):
-            for sub in ('fsdiag', 'host', 'kitload', 'pldrprobe', 'cmtrace'):
+            for sub in ('fsdiag', 'host', 'kitload', 'pldrprobe', 'cmtrace', 'cmtrace-nohalt'):
                 os.makedirs(os.path.join(top, sub), exist_ok=True)
         # No COMDAT sections for JWlink (design record 0028, section 4.3).
         # _BLDR_: the 2000 DDK's ntddk.h declares every kernel and HAL routine
@@ -1538,9 +1539,12 @@ class Build:
         res.append(self.cc('vxd_wdxpversion', 'kernel/wdxpversion.c', drv()))
         fs_plat = self.cc(os.path.join('fsdiag', 'vxd2_plat'), 'kernel/vxd_plat.c', vmm('-DWK_FS_COUNT'))
         # CONFIGMG call, context and shutdown timing for record 0038's guest readings.
+        cmtrace_parts = ('pnp', 'plat', 'sched', 'hio')
         cmtrace = [self.cc(os.path.join('cmtrace', 'vxd2_' + part),
                            'kernel/vxd_' + part + '.c', vmm('-DWK_CM_TRACE'))
-                   for part in ('pnp', 'plat')]
+                   for part in cmtrace_parts]
+        nohalt_plat = self.cc(os.path.join('cmtrace-nohalt', 'vxd2_plat'),
+                              'kernel/vxd_plat.c', vmm('-DWK_CM_TRACE', '-DWK_NO_HALT'))
         # WK_IOCTL_LOAD only in the test image kitload/WINWDM.386 (design
         # record 0029, section 8: test builds only; src/mk/v95.mk, kitload).
         kit = [self.cc('kitload/' + obj, 'kernel/' + source + '.c', vmm('-DWK_KIT_LOAD'))
@@ -1558,7 +1562,7 @@ class Build:
         targets = dict((tid, self.cc('target' + tid, 'kernel/target.c', drv('-DWK_TARGET_INDEX=WK_INDEX_' + tid)))
                        for tid, image in images)
         self.check_compiled()
-        for o in res + [fs_plat, probe] + kit + cmtrace:
+        for o in res + [fs_plat, probe, nohalt_plat] + kit + cmtrace:
             self.res(o)
         # The target object too, which GCC's rule links as it is: MSVC 6.0 keeps
         # target.c's table of versions in .rdata, which JWlink would make an
@@ -1593,10 +1597,13 @@ class Build:
                                                    ('vxd2_gate.res.obj', 'kitload/vxd2_gate.res.obj')])
         self.jwlink_vxd('kitload/WINWDM.386', kl, targets['600'])
         self.kitload_check([image for tid, image in images])
-        cm = self.vmm_lnk('vxd-msvc-cmtrace.lnk',
-                          [('vxd2_' + part + '.res.obj', 'cmtrace/vxd2_' + part + '.res.obj')
-                           for part in ('pnp', 'plat')])
+        cm_objects = {'vxd2_' + part + '.res.obj': 'cmtrace/vxd2_' + part + '.res.obj'
+                      for part in cmtrace_parts}
+        cm = self.vmm_lnk('vxd-msvc-cmtrace.lnk', cm_objects.items())
         self.jwlink_vxd('cmtrace/WINWDM.386', cm, targets['600'])
+        cm_objects['vxd2_plat.res.obj'] = 'cmtrace-nohalt/vxd2_plat.res.obj'
+        cm_nohalt = self.vmm_lnk('vxd-msvc-cmtrace-nohalt.lnk', cm_objects.items())
+        self.jwlink_vxd('cmtrace-nohalt/WINWDM.386', cm_nohalt, targets['600'])
         pl = self.vmm_lnk('vxd-msvc-pldrprobe.lnk', [('vxd.obj', 'pldrprobe/vxd.obj')],
                           ['pldrprobe/pldrprobe.res.obj'])
         self.jwlink_vxd('pldrprobe/WINWDM.386', pl, targets['600'])

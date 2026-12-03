@@ -514,6 +514,11 @@ static NTSTATUS timedTo(PDEVICE_OBJECT target, PIRP irp, ULONG milliseconds,
     t = WkPoolAllocate(sizeof(*t));
     if (!t) return STATUS_INSUFFICIENT_RESOURCES;
     deadline = WkSchedInterruptTime() + (ULONGLONG)milliseconds * 10000;   /* from before the dispatch */
+#ifdef WK_CM_TRACE
+    if (WkCmTraceShutdownActive())
+        WkCmTraceLog("timedTo target %p IRP %p clock %I64u deadline %I64u (100 ns)",
+            (PVOID)target, (PVOID)irp, deadline - (ULONGLONG)milliseconds * 10000, deadline);
+#endif
     WvKeInitializeEvent(&t->Done, NotificationEvent, FALSE);
     t->Irp = irp;
     t->Target = target;
@@ -535,13 +540,30 @@ static NTSTATUS timedTo(PDEVICE_OBJECT target, PIRP irp, ULONG milliseconds,
         ULONGLONG now = WkSchedInterruptTime();
         if (now >= deadline) break;
         wait.QuadPart = -(LONGLONG)(deadline - now);
+#ifdef WK_CM_TRACE
+        {
+            NTSTATUS wakeStatus = WvKeWaitForSingleObject(&t->Done, Executive, KernelMode, FALSE, &wait);
+            if (WkCmTraceShutdownActive()) {
+                WkCmTraceLog("timedTo wait target %p event %p clock %I64u deadline %I64u (100 ns)",
+                    (PVOID)target, (PVOID)&t->Done, now, deadline);
+                WkCmTraceLog("timedTo wake target %p event %p status %08lx clock %lu ms",
+                    (PVOID)target, (PVOID)&t->Done, (ULONG)wakeStatus, WkPlatMilliseconds());
+            }
+        }
+#else
         WvKeWaitForSingleObject(&t->Done, Executive, KernelMode, FALSE, &wait);
+#endif
     }
     if (!t->Done.Header.SignalState) {
         /* Not answered in time: the IRP is the stack's from here. */
         t->GivenUp = TRUE;
         *givenUp = TRUE;
         timedRelease(t, 1);
+#ifdef WK_CM_TRACE
+        if (WkCmTraceShutdownActive())
+            WkCmTraceLog("timedTo timeout return target %p clock %lu ms deadline %I64u (100 ns)",
+                (PVOID)target, WkPlatMilliseconds(), deadline);
+#endif
         return STATUS_IO_TIMEOUT;
     }
     status = t->Refused ? t->Refusal : irp->IoStatus.Status;
@@ -947,7 +969,18 @@ ULONG WkIoShutdown(BOOLEAN (*leave)(PDEVICE_OBJECT device), WK_LATE_DONE lateDon
         WkPoolFree(entry);
         if (extra) extra->ShutdownNotify = FALSE;
         if (leave && leave(device)) WkPlatDebug("WINWDM: IRP_MJ_SHUTDOWN left out with its stack\r\n");
-        else if (sendMajorTimed(device, IRP_MJ_SHUTDOWN, lateDone, context)) ++givenUp;
+        else {
+#ifdef WK_CM_TRACE
+            ULONG before = givenUp;
+            WkCmTraceLog("WkIoShutdown send start target %p clock %lu ms",
+                (PVOID)device, WkPlatMilliseconds());
+#endif
+            if (sendMajorTimed(device, IRP_MJ_SHUTDOWN, lateDone, context)) ++givenUp;
+#ifdef WK_CM_TRACE
+            WkCmTraceLog("WkIoShutdown send end target %p clock %lu ms given up %u",
+                (PVOID)device, WkPlatMilliseconds(), givenUp != before);
+#endif
+        }
         WkObjectDereference(device);
     }
     return givenUp;

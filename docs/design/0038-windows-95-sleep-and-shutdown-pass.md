@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `26b9a36` left it, and, with the code, with its later additions of the interface agreed with rdc-usb-windows' lane `wt/xhcis5` (sections 3.3, 3.4 and 3.8); each of its questions, roadmap questions 410 to 418, decided under the maintainers' standing instruction by its recommended option, not by the maintainers' own choice. Section 3.3.1 is agreed under the same blanket decision, an independent review agreeing with the section as commit `7651c8a` left it. Its orderly shutdown was read once on Windows 95 OSR2 in QEMU (task 6.10-R). The rest of its section 5 readings are owed (task 3.5-R).
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), an independent review agreeing with the record as its commit `26b9a36` left it, and, with the code, with its later additions of the interface agreed with rdc-usb-windows' lane `wt/xhcis5` (sections 3.3, 3.4 and 3.8); each of its questions, roadmap questions 410 to 418, decided under the maintainers' standing instruction by its recommended option, not by the maintainers' own choice. Section 3.3.1 is agreed under the same blanket decision, an independent review agreeing with the section as commit `7651c8a` left it. Its orderly shutdown was read once on Windows 95 OSR2 in QEMU (task 6.10-R). Section 5.1 records the QEMU follow-up for task 3.5-R.
 
 **Roadmap:** task 3.5 (new: system power at an APM standby or suspend on Windows 95, and the shutdown pass ended before the scheduler stops), with its reading task 3.5-R; a note to task 4.6 (the driver host's shutdown when its Plug and Play lock is held, looked at and left). Task 6.10-R reads the hosted NDIS 5.1 shutdown handler for section 3.3.1. For rdc-usb-windows: its tasks 19.6 (power) and 18.6 (the xHCI hand-back at the exit of Windows 95), its design record 0067, sections 4.2, 5.1 and 5.2, and its question 1681.
 
@@ -24,7 +24,7 @@ rdc-usb-windows' `rdcuxhci.sys` is to hand an xHCI controller back to the firmwa
 - **The Windows 2000 DDK**, `inc/wdm.h` (SHA-256 `abd023148d741609f266f7f15f8fdb855ac54c9a17b62e9cda8a893d9f739e85`): `SYSTEM_POWER_STATE` and `POWER_ACTION` (lines 3020 to 3040), `PCI_ENABLE_BUS_MASTER` `0x0004` (line 11567).
 - **rdc-usb-windows** at `e891b01e` (`wt/oldsys`), read only: design record 0067, sections 4.2, 5.1, 5.2 and 6.
 
-**Assumptions, not read, on which the guarantees below rest** (the release 1 readings for standby, veto and suspend are owed under task 3.5-R; section 5): that Windows 95's CONFIGMG calls each devnode the host drives with `CONFIG_APM`, a test before a sleep, a `*_FAILED` after a veto, a `*_SUCCEEDED` before the sleep and a `RESUME_*` after it, from a context outside a dispatch pass where a caller may drive passes; and that the VMM's system time, which every bound here reads, advances at `CONFIG_SHUTDOWN`, at `System_Exit` and in the APM calls, as today's 5 s wait already assumes. Not read either: what Windows 98 sends a WDM stack for an APM standby or suspend; whether an APM BIOS keeps a PCI function's configuration over a suspend. Nothing here was run in a guest.
+**Assumptions at design time** (see section 5.1 for later guest readings): that Windows 95's CONFIGMG calls each devnode the host drives with `CONFIG_APM`, a test before a sleep, a `*_FAILED` after a veto, a `*_SUCCEEDED` before the sleep and a `RESUME_*` after it, from a context outside a dispatch pass where a caller may drive passes; and that the VMM's system time, which every bound here reads, advances at `CONFIG_SHUTDOWN`, at `System_Exit` and in the APM calls, as today's 5 s wait already assumes. Not read either: what Windows 98 sends a WDM stack for an APM standby or suspend; whether an APM BIOS keeps a PCI function's configuration over a suspend. These assumptions were untested in a guest when this section was written.
 
 **What no bound here can do.** The scheduler is cooperative: a pass runs a thread until the thread waits, and every bound is read between passes. A dispatch routine, work item or completion routine that runs without waiting holds the processor, and no bound of this record passes over it. The bounds cover stacks that pend their IRPs or wait (a dispatch that waits before it returns included, section 3.6); a stack that spins is outside them, as it is today.
 
@@ -187,6 +187,143 @@ Looked at and left as it is for release 1. A stack told while another thread hol
 - Each IRP is dispatched from a thread of its own (section 3.6), so a dispatch routine that waits before it returns does not hold the pass.
 - A log line per stack when its S5 ends or is passed over, and one at the pass's end.
 
+### 3.9 Shutdown wait trace
+
+`cm-noanswer` started one WKCMPOW stack in Mode 0 and one in Mode 3.
+The Mode 3 stack held both its registered shutdown IRP and its system
+power shutdown IRP. The earlier `cm-noanswer2` case held both stacks
+and is outside this pass verdict.
+
+The earlier rig had a 240 s post-trigger budget and a 600 s run budget.
+With the 600 s run setting, both `-t1` jobs were cut off after 473 s of
+run boot. Their paired scheduler markers show an advancing VMM clock,
+last sampled at 31,495 ms on OSR2 and 29,405 ms on retail.
+
+With a longer budget the same trace image completed both `-t2` jobs.
+It passed over the registered `IRP_MJ_SHUTDOWN` at 10 s, passed over
+the system power shutdown, and reported one stack told and one passed
+over. In those images, `WkSchedRunUntil` called `WkSchedPass` directly
+without idling.
+About 210 groups of 65,536 passes cover the 55 s guest-clock bound
+under QEMU `-icount shift=2`. The bound was reached at 64,906 ms on
+OSR2 and 65,796 ms on retail. The gate closed and containment finished.
+The key marker to run end was about 413 s and 777 s respectively,
+including harness overhead. Retail `-t2` elapsed time was 1,037 s in
+the runner footer and 1,038 s in `GUESTQ-END`. Both fixed-image `-t3`
+jobs also completed. These retries establish a harness timing limit
+for the observed `-t1` jobs. The historical regression question and
+real-hardware behaviour remain open. See
+[the shutdown readings](../testing/wwusb5-usb-readings.md#35-r---windows-95-shutdown-with-a-pending-irp).
+
+The `cmtrace/WINWDM.386` image records the CONFIG_SHUTDOWN wait choice,
+the caller's deadline and physical interrupt flag (IF), registered-major
+send boundaries, bounded-send wakes, and software wait timer arming and
+expiry. Device, event and timer addresses identify related lines. The
+clock and deadlines are labelled in milliseconds or 100 ns units.
+For relative software waits up to 20 ms, each thread traces the first
+timer and every 64th after it so the repeated PnP drain stays readable.
+
+The first synchronous pass and every 65,536th pass after it have paired
+entry and return markers, counted separately for each wait. Both markers
+carry the pre-pass clock sample so the return marker needs no new clock
+read. The sample trigger is a pass count, which still works with a
+constant clock. A missing sampled return identifies a call that did not
+report its return. A stall between samples can leave a complete pair as
+the last marker.
+
+The trace points are compiled under `WK_CM_TRACE`. The trace-only
+commits kept the wait policy, deadlines and shutdown ordering. Verify
+the image with the
+existing scheduler, I/O and PnP lifetime host tests and a binary
+comparison of the ordinary VMM images. Build the lifecycle test with
+`WK_CM_TRACE` as well to check the shutdown markers. The ordinary
+`WINWDM.386` and `W1xx.386` outputs matched the baseline for both trace
+commits. Windows 95 OSR2 and retail passed the Mode 3 Start menu
+shutdown with the fixed trace image.
+
+#### Shutdown trace timing
+
+The bounded send and shutdown wait report their caller clock samples
+after the scheduler call, so writing those lines cannot extend the
+relative timeouts before the scheduler sets their deadlines. The
+scheduler still reports timer arms and wait passes as they happen.
+A thread delay clears the wait timer trace flag when it reuses the
+thread timeout. Expiry lines then correspond to traced object waits.
+The trace lifecycle test checks the caller samples against the scheduler
+markers and runs a timed object wait followed by a delay on the same
+thread, with an expiry line expected only for the object wait.
+
+#### Shutdown wait idling (question 670, decided)
+
+Between scheduler passes during the shutdown wait (maintainers:
+"Pause between checks"), `waitShutdown` uses `WkSchedRunUntilIdle`.
+Other synchronous waits keep their existing policy. Only an empty pass
+at PASSIVE_LEVEL can idle. With physical interrupts masked, the scheduler
+checks the caller's saved IF, the completion flag, the deadline, and
+the DPC, ready thread and due timer queues again.
+
+##### Clock advance across a halt during CONFIG_SHUTDOWN
+
+The first halt of each wait requires 10 ms of fresh VMM clock progress
+while spinning, measured from wait entry. The platform requires stage 2
+to be running with its scheduler tick timeout armed, master PIC IRQ0
+unmasked and out of service, and PIT channel 0 loaded in periodic mode.
+With physical interrupts still masked, it selects the master PIC
+in-service register with OCW3 0x0B at port 0x20 and reads bit 0 from the
+same port. An IRQ0 awaiting EOI blocks another IRQ0 under normal PIC
+priority even with IRQ0 unmasked. The probe leaves the register
+selection in place and changes neither the interrupt mask nor the
+in-service bits. See the Intel 8259A datasheet, order number 231468,
+sections "Fully Nested Mode" and "Reading the 8259A Status".
+[Intel 8259A datasheet](https://dtsheet.com/doc/215061/intel-8259a)
+
+The platform samples VMM milliseconds with interrupts masked just before
+the halt and again on return. The interrupt shadow after STI reaches HLT
+(Intel 80386 Programmer's Reference Manual, STI). The thunk restores its
+masked entry flags on wake and the scheduler restores the caller's
+interrupt state. A wake that advances the VMM clock by at least 1 ms
+qualifies the next halt after an empty pass, subject to the same scheduler
+and platform checks. A platform refusal or a wake with no clock advance
+returns the wait to spinning for another 10 ms. Stage 2 closes the
+interrupt gate after the wait. Both bounds use the VMM clock.
+
+The mask, in-service register and PIT checks establish the timer path's
+configuration. They cannot prove delivery, and a halt can still block
+if interrupt delivery stops after a proven wake. Trace builds sample
+halt attempts and report counts for halts, chained halts, fallbacks,
+platform refusals and unproven wakes. The VMM timeout delivery counter
+and its accessor are trace-only.
+
+Host tests cover the first 10 ms, a chain starting with a 1 ms wake,
+a no-advance wake, pending work, platform refusal and wait boundaries.
+The platform fake verifies that an unmasked IRQ0 in service prevents
+the halt and that the halt can proceed when the in-service bit clears.
+An altered platform copy that ignores the in-service register must
+fail that test. The host fake exercises the decision logic with
+scripted values. The QEMU guests exercise the platform probes
+against the emulated PIC and PIT.
+
+Commit `960d68ab` fixed the in-service defect by refusing a halt
+when IRQ0 is in service, made tick delivery bookkeeping trace-only
+and corrected the test record labels to identify the earlier builds.
+The [final build's QEMU readings](../testing/wwusb5-usb-readings.md#qemu-readings-from-the-final-build-960d68ab)
+record 12 completed held-stack shutdowns and two runs with nothing
+held. One OSR2 two-stack run stalled before WINWDM's shutdown
+callback and never reached the halt code. Nine same-image repeats
+and four HLT-off controls completed. The cause remains open in
+[issue 0004](../issues/0004-osr2-shutdown-screen-without-callback.md).
+
+##### Shutdown trace build with halts disabled
+
+The VMM build produces cmtrace-nohalt/WINWDM.386 for comparison with
+cmtrace/WINWDM.386. The two link the same objects except for
+vxd_plat.c, which is built with WK_CM_TRACE and WK_NO_HALT for the
+comparison image. WkPlatHalt always refuses there, so the scheduler
+keeps spinning and its trace counts the refusals. The platform host
+test checks refusal with a PIC and PIT that would otherwise permit a
+halt. Compare all six release VMM images and the ordinary trace image
+against the previous build byte for byte.
+
 ## 4. What stays
 
 The PnP thread's requests other than these and `runSync`'s 10 s for them, the start's system `PowerSystemWorking`, `CONFIG_REMOVE` at a shutdown or restart answered with nothing (`vxd_pnp.c`), the host PDO's power answers, the order of the pass, and every export. This record kept NT's shutdown walk and the host's 120 s wait in `hmain.c`. Record 0048 supersedes the walk with a targeted pass and keeps the caller's wait. NT 3.1 to 4.0 have no system sleep and gain none (rdc-usb-windows' question 1680). The NDIS host keeps every adapter at D0 and passes power IRPs down (question 209); with this record it is sent the sleep IRPs too and still keeps the adapter at D0, which a sleep that removed its power leaves for a reading.
@@ -202,7 +339,45 @@ Host tests, run by `make check`:
 
 The MSVC build of the images (`build_msvc.py vmm`, `host` and `w32`), `check-imports` and `make check`.
 
-The readings are task 3.5-R. In release 1's final round: on Windows 95 OSR2 on QEMU with its APM BIOS, an APM standby and its resume with `rdcuxhci.sys` and a device, the host's log showing the calls CONFIGMG makes for them (the test, the success and the resume of section 2's assumptions, and the context, whether a wait is possible), their order and the stacks told; a shutdown and a "Restart in MS-DOS mode" with the log showing every stack told, the pass ended and the clock advancing. The maintainers' release 1 guest readings decision ([roadmap, Decided](../roadmap.md#decided)) also brings into task 3.5-R the readings of CONFIGMG's calls at a refused sleep (the veto and `*_FAILED`), suspend and critical suspend, a stack that does not answer its shutdown, and Windows 95 retail. These readings are owed and listed in [Release 1 readings owed](../testing/release-1-readings.md).
+The readings are task 3.5-R. In release 1's final round: on Windows 95 OSR2 on QEMU with its APM BIOS, an APM standby and its resume with `rdcuxhci.sys` and a device, the host's log showing the calls CONFIGMG makes for them (the test, the success and the resume of section 2's assumptions, and the context, whether a wait is possible), their order and the stacks told; a shutdown and a "Restart in MS-DOS mode" with the log showing every stack told, the pass ended and the clock advancing. The maintainers' release 1 guest readings decision ([roadmap, Decided](../roadmap.md#decided)) also brings into task 3.5-R the readings of CONFIGMG's calls at a refused sleep (the veto and `*_FAILED`), suspend and critical suspend, a stack that does not answer its shutdown, and Windows 95 retail. The original reading list is in [Release 1 readings owed](../testing/release-1-readings.md). See section 5.1 for the follow-up.
+
+### 5.1 QEMU follow-up for task 3.5-R
+
+The forced `CMSHUT.EXE` trigger passed the same Mode 3 shutdown checks
+as the Start menu on OSR2 and retail, including the bounded wait, gate
+closure and containment. The earlier spinning runs used the longer
+harness limit. With question 670 implemented, the final shutdown and
+restart runs finished within the 600 s default. The rig keeps its
+2400 s limit as a safety margin.
+
+Both editions completed bare and hosted suspend and resume in the
+follow-up rig with a 2400 s budget and ROM scenario 2 (user suspend event
+`0Ah`). On the hosted runs, `CONFIG_APM 1` (`TEST_SUSPEND`) queried
+both stacks at S3, stack 2 at PCI slot 6 first, then stack 1 at slot 5.
+`CONFIG_APM 5` (`TEST_SUSPEND_SUCCEEDED`) put both into S3 before BIOS
+state 2. After event 3, `CONFIG_APM 7` (`RESUME_SUSPEND`) returned both
+to S0. The callbacks came at pass 0, thread 0 and IRQL 0. Both traces
+passed all 10 checks offline after fixing the harness expressions for
+state 2 and event 3. The cause of the earlier system-suspend event
+`02h` result remains open in
+[issue 0003](../issues/0003-osr2-normal-apm-suspend-stalls.md).
+
+The 3.2-R xHCI jobs read `rdcuxhci.sys` starting under WINWDM on Windows
+95 OSR2 and retail. The 3.5-R class rig read standby and resume with
+that controller driver, its root hub and a USB HID keyboard, once on
+each edition in QEMU. With ROM scenario 1, `CONFIG_APM 0` queried all
+three nodes at S1 and `CONFIG_APM 4` put them into S1, device first and
+controller last. After BIOS state 1 and event B, `CONFIG_APM 6` returned
+the controller, root hub and device to S0 in that order. The earlier
+ICH9 EHCI and companion UHCI runs provide additional standby and resume
+readings on both editions.
+
+Resume with live USB input after standby remains NOT READ. No key was
+sent after resume. A real hardware APM BIOS remains NOT READ. QEMU
+kept running while the option ROM stood in for the BIOS. Suspend
+(state 2) with a real `rdcuxhci.sys` stack remains NOT READ. The xHCI
+case ran standby only, and the hosted normal suspend used WKCMPOW
+test stacks. See the [job records](../testing/wwusb5-usb-readings.md#xhci).
 
 ## 6. Questions
 

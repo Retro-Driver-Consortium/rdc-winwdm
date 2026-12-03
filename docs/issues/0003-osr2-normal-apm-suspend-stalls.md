@@ -1,10 +1,10 @@
-# 0003 - Windows 95 retail and OSR2 stall on normal APM suspend
+# 0003 - Windows 95 system-suspend event 02h did not reach BIOS state 2
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Open as Windows 95 behaviour on both editions in the QEMU
-configuration below.
-Task 3.5-R records the OSR2 normal-suspend row as an observed Windows 95 stall.
+**State** - Open for the original system-suspend event `02h` result.
+Bare and hosted suspend and resume completed on Windows 95 OSR2 and
+retail in the follow-up rig with scenario 2 and a longer budget.
 
 ## On what
 
@@ -33,6 +33,8 @@ and booted Windows 95 retail (4.00.950) from an overlay of
 
 ## What was observed
 
+The [earlier guest record](../testing/release-1-guest-readings.md#35-r---windows-95-apm-and-shutdown)
+provides the OSR2 trace lines and screenshot observations below.
 In the OSR2 bare control's `run-debugcon.log` (lines 2 to 8),
 `APMROM: event 9` led to `APMROM: state 1` (standby), followed
 by `APMROM: event B` (resume). After `APMROM: event 2` (normal
@@ -44,12 +46,30 @@ The hosted comparison's `run-debugcon.log` (lines 68 to 70)
 shows the same event 2 and two state 4 reports. The trace ends
 before CONFIGMG delivers `CONFIG_APM 1` (`TEST_SUSPEND`) to
 WINWDM. Both legs' `run-final.png` show the garbled text-mode
-display with `CON`, `AUX` and `PRN` visible. The bare control
-places the stall in Windows 95's normal suspend path in this
-configuration. The precise point inside Windows is undetermined.
-The retail control's queue log also reports reaching BIOS state 1
-on standby and timing out waiting for BIOS state 2 on normal suspend.
+display with `CON`, `AUX` and `PRN` visible. The retail control's queue
+log also reports reaching BIOS state 1 on standby and timing out waiting
+for BIOS state 2 on normal suspend.
 
-The [3.5-R guest readings](../testing/release-1-guest-readings.md#35-r---windows-95-apm-and-shutdown)
-identify the hosted standby, veto and critical-resume evidence
-and the normal-suspend callbacks that remain unread in a guest.
+## Follow-up readings
+
+The earlier bare controls used a 300 s limit under QEMU `-icount shift=2`.
+The follow-up raised the harness limit to 2400 s and changed the ROM
+sequence to scenario 2 in `apm2.rom` (user suspend event `0Ah`). The bare OSR2
+`wwusb5-osr2-cm-susp-bare-r2` and retail `wwusb5-rtm-cm-susp-bare-r1`
+controls logged event A, state 4, state 2, resume event 3 and done.
+Both exited 0, after 406 s and 403 s respectively in the queue.
+Suspend and resume completed in the new rig. Both the budget and event
+sequence changed, so the cause of the old event-`02h` result remains open.
+
+On both editions, `CONFIG_APM 1` (`TEST_SUSPEND`) queried both stacks at
+S3, stack 2 at PCI slot 6 first, then stack 1 at slot 5. `CONFIG_APM 5`
+(`TEST_SUSPEND_SUCCEEDED`) put them into S3. After BIOS state 2 and resume
+event 3, `CONFIG_APM 7` (`RESUME_SUSPEND`) returned both to S0. A backspace byte
+in two harness check expressions caused queue exit 1. The corrected
+expressions passed all 10 checks on each saved log. See the
+[3.5-R follow-up readings](../testing/wwusb5-usb-readings.md#35-r---windows-95-normal-apm-suspend-and-resume).
+
+The hosted follow-up used WKCMPOW test stacks. Separate QEMU readings
+with the real `rdcuxhci.sys` stack reached standby (state 1) and resume
+on both editions. Suspend (state 2) with that stack remains NOT READ.
+See the [xHCI standby readings](../testing/wwusb5-usb-readings.md#xhci).
