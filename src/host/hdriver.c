@@ -157,6 +157,7 @@ void WhDestroyDriver(WH_DRIVER *driver)
 {
     WH_EXTENSION *extension = driver->Extensions;
     PVOID block = driver->ObjectBlock;
+    WhXpDropReinit(driver->Object);
     driver->Object = NULL;
     driver->ObjectBlock = NULL;
     driver->Extensions = NULL;

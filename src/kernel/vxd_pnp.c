@@ -581,6 +581,7 @@ static VOID noteMissing(PVOID context, const char *module, const char *name)
  * that it is not read again, and its range and pages given back. */
 static WK_IMAGE *refuse(WK_IMAGE *image, NTSTATUS status)
 {
+    if (image->Driver) WkXpDropReinit(image->Driver);
     WkLoaderUnmap(image->Pages);
     image->Base = NULL;
     image->Pages = 0;
@@ -826,6 +827,7 @@ static WK_IMAGE *loadImage(WK_NODE *node, const char *fileName)
         plog("%s: DriverEntry with %s", fileName, full);
     }
     image->EntryStatus = WkXpRunDriverEntry((PDRIVER_INITIALIZE)entry, image->Driver, &image->RegistryPath);
+    if (!NT_SUCCESS(image->EntryStatus)) WkXpDropReinit(image->Driver);
     plog("%s: DriverEntry returned %08lx", fileName, image->EntryStatus);
     return image;
 }
@@ -1122,15 +1124,11 @@ static VOID readDescription(WK_NODE *node)
     }
 }
 
-static BOOLEAN addImage(WK_NODE *node, const char *file, const char *kind)
+static BOOLEAN addImage(WK_NODE *node, WK_IMAGE *image, const char *kind)
 {
-    WK_IMAGE *image = loadImage(node, file);
+    const char *file = image->File;
     PDRIVER_ADD_DEVICE addDevice;
     NTSTATUS status;
-    if (!image || !image->Driver || !NT_SUCCESS(image->EntryStatus)) {
-        plog("%s: %s %s could not load", node->DeviceId, kind ? kind : "function driver", file);
-        return FALSE;
-    }
     addDevice = image->Driver->DriverExtension->AddDevice;
     if (!addDevice) {
         plog("%s: %s %s has no AddDevice", node->DeviceId, kind ? kind : "function driver", file);
@@ -1155,22 +1153,30 @@ static BOOLEAN openClassKey(char *path, WK_HKEY *key)
     return WkPlatRegOpenKey(WK_HKEY_LOCAL_MACHINE, path, key) == WK_ERROR_SUCCESS;
 }
 
-/* The names added so far in one assembly, the function driver's first: a
- * name listed twice, or a filter that is the function driver, is attached
- * once (as the NT host does, hbus.c). A list of WK_SEEN_MAX names or more is
- * refused before any AddDevice that list names; more than WK_SEEN_MAX - 1 distinct filters
- * in all, with the function driver counted, fail the assembly and are
- * unwound. */
-#define WK_SEEN_MAX 32
-typedef struct WK_SEEN {
-    unsigned Count;
-    char Name[WK_SEEN_MAX][WK_NAME_CHARS];
-} WK_SEEN;
+#define WK_STACK_MAX 32
+typedef struct WK_STACK_IMAGES {
+    WK_IMAGE *Images[WK_STACK_MAX];
+    unsigned Count, Function;
+} WK_STACK_IMAGES;
 
-static BOOLEAN seenBefore(WK_SEEN *seen, const char *name)
+static BOOLEAN loadStackImage(WK_NODE *node, WK_STACK_IMAGES *stack, const char *file, const char *kind)
+{
+    WK_IMAGE *image;
+    if (stack->Count == WK_STACK_MAX) return FALSE;
+    image = loadImage(node, file);
+    if (!image || !image->Driver || !NT_SUCCESS(image->EntryStatus)) {
+        plog("%s: %s %s could not load", node->DeviceId, kind ? kind : "function driver", file);
+        return FALSE;
+    }
+    stack->Images[stack->Count++] = image;
+    return TRUE;
+}
+
+static BOOLEAN seenBefore(WK_NODE *node, WK_STACK_IMAGES *stack, const char *name)
 {
     unsigned i;
-    for (i = 0; i < seen->Count; ++i) if (same(seen->Name[i], name)) return TRUE;
+    if (same(node->Driver, name)) return TRUE;
+    for (i = 0; i < stack->Count; ++i) if (same(stack->Images[i]->File, name)) return TRUE;
     return FALSE;
 }
 
@@ -1181,8 +1187,8 @@ static BOOLEAN seenBefore(WK_SEEN *seen, const char *name)
  * given. An empty value, or one of NULs only, is an empty list. */
 static const ULONG filterTypes[] = { WK_REG_MULTI_SZ, WK_REG_SZ, WK_REG_BINARY };
 
-static BOOLEAN addFilters(WK_NODE *node, const char *kind, const char *value, BOOLEAN useClass,
-    WK_HKEY classKey, WK_SEEN *seen)
+static BOOLEAN loadFilters(WK_NODE *node, const char *kind, const char *value, BOOLEAN useClass,
+    WK_HKEY classKey, WK_STACK_IMAGES *stack)
 {
     char local[128], *list = local;
     unsigned long capacity = sizeof(local), bytes = 0, i, name, end;
@@ -1224,9 +1230,9 @@ static BOOLEAN addFilters(WK_NODE *node, const char *kind, const char *value, BO
     if (bytes && list[bytes - 1]) goto invalid;
     for (end = bytes; end && !list[end - 1]; --end) ;
     if (!end) { ok = TRUE; goto done; }
-    /* Validate the whole list before calling any driver it names. */
+    /* Validate the whole list before loading any driver it names. */
     for (i = 0; i < end; ++i) {
-        if (++count > WK_SEEN_MAX - 1) goto invalid;
+        if (++count > WK_STACK_MAX - 1) goto invalid;
         name = i;
         for (; list[i]; ++i) {
             unsigned char ch = (unsigned char)list[i];
@@ -1235,11 +1241,8 @@ static BOOLEAN addFilters(WK_NODE *node, const char *kind, const char *value, BO
         if (i == name || i - name >= WK_NAME_CHARS || same(list + name, ".") || same(list + name, "..")) goto invalid;
     }
     for (name = 0; name < end; name += length(list + name) + 1) {
-        if (seenBefore(seen, list + name)) continue;
-        if (seen->Count >= WK_SEEN_MAX) goto invalid;
-        copy(seen->Name[seen->Count++], list + name, length(list + name) + 1);
-        if (!addImage(node, list + name, kind)) goto done;
-        node->Filtered = TRUE;
+        if (seenBefore(node, stack, list + name)) continue;
+        if (!loadStackImage(node, stack, list + name, kind)) goto done;
     }
     ok = TRUE;
     goto done;
@@ -1250,24 +1253,37 @@ done:
     return ok;
 }
 
+static BOOLEAN loadingStack;
+
 static BOOLEAN assembleStack(WK_NODE *node, char *path)
 {
     WK_HKEY classKey = 0;
-    BOOLEAN opened, ok;
-    WK_SEEN seen;
-    if (!WkTree->DeviceFilters) return addImage(node, node->Driver, NULL);
-    opened = path && openClassKey(path, &classKey);
+    BOOLEAN filters = WkTree->DeviceFilters, opened, ok;
+    WK_STACK_IMAGES stack;
+    unsigned i;
+
+    loadingStack = TRUE;
+    stack.Count = 0;
     node->Filtered = FALSE;
-    seen.Count = 0;
-    if (length(node->Driver) < WK_NAME_CHARS)
-        copy(seen.Name[seen.Count++], node->Driver, length(node->Driver) + 1);
-    ok = addFilters(node, "lower filter", "LowerFilters", FALSE, 0, &seen)
-        && (!opened || addFilters(node, "lower filter", "LowerFilters", TRUE, classKey, &seen))
-        && addImage(node, node->Driver, NULL)
-        && addFilters(node, "upper filter", "UpperFilters", FALSE, 0, &seen)
-        && (!opened || addFilters(node, "upper filter", "UpperFilters", TRUE, classKey, &seen));
+    opened = filters && path && openClassKey(path, &classKey);
+    ok = (!filters || loadFilters(node, "lower filter", "LowerFilters", FALSE, 0, &stack))
+        && (!opened || loadFilters(node, "lower filter", "LowerFilters", TRUE, classKey, &stack));
+    stack.Function = stack.Count;
+    ok = ok && loadStackImage(node, &stack, node->Driver, NULL)
+        && (!filters || loadFilters(node, "upper filter", "UpperFilters", FALSE, 0, &stack))
+        && (!opened || loadFilters(node, "upper filter", "UpperFilters", TRUE, classKey, &stack));
     if (opened) WkPlatRegCloseKey(classKey);
-    return ok;
+
+    /* A callback may need a later image in this stack before AddDevice. */
+    WkXpFlushReinit();
+    loadingStack = FALSE;
+    if (!ok) return FALSE;
+    for (i = 0; i < stack.Count; ++i) {
+        const char *kind = i < stack.Function ? "lower filter" : i > stack.Function ? "upper filter" : NULL;
+        if (!addImage(node, stack.Images[i], kind)) return FALSE;
+        if (kind) node->Filtered = TRUE;
+    }
+    return TRUE;
 }
 
 static BOOLEAN pdoDeleted(WK_NODE *node)
@@ -1417,7 +1433,6 @@ static VOID startNode(WK_NODE *node, ULONG generation, BOOLEAN replay, BOOLEAN d
             plog("%s: resuming deferred start", node->DeviceId);
         }
         assembled = assembleStack(node, keyResult == WK_ERROR_SUCCESS ? path : NULL);
-        WkXpFlushReinit();
         if (!assembled) {
             undoAssembly(node);
             finishStart(node, FALSE, deferred);
@@ -2797,7 +2812,9 @@ WK_CONFIGRET __cdecl WkPnpConfigHandler(unsigned long function, unsigned long su
         node->StartConfigResult = result;
         WkPlatRestore(token);
         if (node->DeferredStart != START_UNDEFERRED) return WK_CR_SUCCESS;
-        if (canWaitForStart(node)) {
+        /* A synchronous CONFIGMG callback on the PnP thread can reenter
+         * here while a driver is loading. Start it after this stack's pass. */
+        if (!loadingStack && canWaitForStart(node)) {
             status = runSync((UCHAR)(node->Enumerator ? REQUEST_START_PULL : REQUEST_START),
                 node, node->StartGeneration);
             if (!NT_SUCCESS(status)) return WK_CR_FAILURE;

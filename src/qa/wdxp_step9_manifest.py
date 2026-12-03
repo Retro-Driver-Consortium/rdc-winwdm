@@ -51,8 +51,9 @@ def capability(original, nt_exports):
     assert "approximate" not in adapter
     for backend in ("host/hkernel.c", "kernel/vxd_hio.c"):
         assert "xpQueueReinit(driver, routine, context);" in source(backend)
-    for backend in ("host/hmain.c", "kernel/vxd_pnp.c", "kernel/vxd_loader.c"):
+    for backend in ("host/hmain.c", "kernel/vxd_pnp.c"):
         assert "XpRunDriverEntry(" in source(backend)
+    assert "WkXpRunTestEntry(" in source("kernel/vxd_loader.c")
     for name in ZONES | REGISTRY:
         entry, = [row for row in wkw120list.names() if row["name"] == name]
         assert (entry["module"], entry["library"]) == (KERNEL, "WKW120.SYS")

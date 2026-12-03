@@ -938,7 +938,7 @@ static NTSTATUS NTAPI zwCreateFile(PHANDLE handle, ACCESS_MASK access, POBJECT_A
 static NTSTATUS NTAPI zwOpenFile(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
     PIO_STATUS_BLOCK iosb, ULONG share, ULONG options)
 {
-    const ULONG supported = FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_ALERT |
+    const ULONG supported = FILE_NON_DIRECTORY_FILE |
         FILE_SYNCHRONOUS_IO_NONALERT | FILE_WRITE_THROUGH;
     if (WkIrql != PASSIVE_LEVEL) return STATUS_INVALID_DEVICE_STATE;
     if ((options & ~supported) || (share & ~(FILE_SHARE_READ | FILE_SHARE_WRITE)) ||

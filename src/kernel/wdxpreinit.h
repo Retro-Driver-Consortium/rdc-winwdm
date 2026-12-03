@@ -14,7 +14,6 @@ typedef struct _WK_XP_REINIT_CALL {
     PDRIVER_OBJECT Driver;
     WK_XP_REINITIALIZE Routine;
     PVOID Context;
-    ULONG Count;
 } WK_XP_REINIT_CALL;
 
 typedef struct _WK_XP_REINIT_SCOPE {
@@ -28,6 +27,8 @@ typedef struct _WK_XP_REINIT_SCOPE {
 static WK_XP_REINIT_SCOPE *xpReinitScopes;
 static WK_XP_REINIT_CALL *xpReinitDeferred;
 static WK_XP_REINIT_CALL **xpReinitTail = &xpReinitDeferred;
+static WK_XP_REINIT_CALL *xpReinitActive;
+static PDRIVER_OBJECT xpReinitDriver;
 static BOOLEAN xpReinitPassing;
 
 /* The backend supplies a lock and nonpaged allocation. DriverEntry and
@@ -51,12 +52,11 @@ static VOID xpQueueReinit(PDRIVER_OBJECT driver, WK_XP_REINITIALIZE routine, PVO
         *scope->Tail = call;
         scope->Tail = &call->Next;
         accepted = TRUE;
-    } else if (xpReinitPassing) {
+    } else if (xpReinitDriver == driver) {
         *xpReinitTail = call;
         xpReinitTail = &call->Next;
         accepted = TRUE;
     }
-    if (accepted) call->Count = driver->DriverExtension->Count;
     xpReinitUnlock(token);
     if (!accepted) xpReinitFree(call);
 }
@@ -70,71 +70,153 @@ static WK_XP_REINIT_CALL *xpTakeReinit(VOID)
     return calls;
 }
 
-static VOID xpRunReinit(WK_XP_REINIT_CALL *call, BOOLEAN run)
+static VOID xpFreeReinit(WK_XP_REINIT_CALL *call)
 {
     while (call) {
         WK_XP_REINIT_CALL *next = call->Next;
-        if (run) {
-            ULONG token = xpReinitLock();
-            /* The Windows 2000 DDK DRIVER_EXTENSION Count includes every
-             * invocation. Other calls may have run since registration. */
-            call->Count = ++call->Driver->DriverExtension->Count;
-            xpReinitUnlock(token);
-            call->Routine(call->Driver, call->Context, call->Count);
-        }
         xpReinitFree(call);
         call = next;
     }
 }
 
+/* Keep calls that have yet to run visible to the driver's teardown. */
+static VOID xpRunReinit(WK_XP_REINIT_CALL **head, BOOLEAN shared)
+{
+    ULONG token = xpReinitLock();
+    while (*head) {
+        WK_XP_REINIT_CALL *call = *head;
+        ULONG count = ++call->Driver->DriverExtension->Count;
+        *head = call->Next;
+        if (shared) xpReinitDriver = call->Driver;
+        xpReinitUnlock(token);
+        call->Routine(call->Driver, call->Context, count);
+        xpReinitFree(call);
+        token = xpReinitLock();
+        if (shared) xpReinitDriver = NULL;
+    }
+    xpReinitUnlock(token);
+}
+
+static WK_XP_REINIT_CALL **xpRemoveReinit(WK_XP_REINIT_CALL **link,
+    PDRIVER_OBJECT driver, WK_XP_REINIT_CALL **removed)
+{
+    while (*link) {
+        WK_XP_REINIT_CALL *call = *link;
+        if (call->Driver == driver) {
+            *link = call->Next;
+            call->Next = *removed;
+            *removed = call;
+        } else link = &call->Next;
+    }
+    return link;
+}
+
+/* Backends serialize teardown with invocations of this driver's callbacks. */
+static VOID xpDropReinit(PDRIVER_OBJECT driver)
+{
+    WK_XP_REINIT_SCOPE *scope;
+    WK_XP_REINIT_CALL *removed = NULL;
+    ULONG token = xpReinitLock();
+    for (scope = xpReinitScopes; scope; scope = scope->Next)
+        if (scope->Driver == driver)
+            scope->Tail = xpRemoveReinit(&scope->Head, driver, &removed);
+    xpRemoveReinit(&xpReinitActive, driver, &removed);
+    xpReinitTail = xpRemoveReinit(&xpReinitDeferred, driver, &removed);
+    xpReinitUnlock(token);
+    xpFreeReinit(removed);
+}
+
+static VOID xpPushReinitScope(WK_XP_REINIT_SCOPE *scope, PDRIVER_OBJECT driver)
+{
+    scope->Driver = driver;
+    scope->Head = NULL;
+    scope->Tail = &scope->Head;
+    scope->Next = xpReinitScopes;
+    xpReinitScopes = scope;
+}
+
+static VOID xpPopReinitScope(WK_XP_REINIT_SCOPE *scope)
+{
+    WK_XP_REINIT_SCOPE **link;
+    for (link = &xpReinitScopes; *link != scope; link = &(*link)->Next) ;
+    *link = scope->Next;
+}
+
 static NTSTATUS xpRunEntry(WK_XP_DRIVER_ENTRY entry, PDRIVER_OBJECT driver, PUNICODE_STRING path)
 {
-    WK_XP_REINIT_SCOPE scope, **link;
-    WK_XP_REINIT_CALL *deferred;
+    WK_XP_REINIT_SCOPE scope;
     NTSTATUS status;
-    ULONG token;
-    BOOLEAN entered;
-
-    scope.Driver = driver;
-    scope.Head = NULL;
-    scope.Tail = &scope.Head;
-    token = xpReinitLock();
-    scope.Next = xpReinitScopes;
-    xpReinitScopes = &scope;
+    ULONG token = xpReinitLock();
+    BOOLEAN overlapping = xpReinitPassing;
+    xpPushReinitScope(&scope, driver);
     xpReinitUnlock(token);
 
     status = entry(driver, path);
-    entered = (BOOLEAN)NT_SUCCESS(status);
     token = xpReinitLock();
-    for (link = &xpReinitScopes; *link != &scope; link = &(*link)->Next) ;
-    *link = scope.Next;
-    if (xpReinitPassing) {
-        /* A load during a callback must not start another pass. Keep
-         * DriverEntry registrations provisional until it succeeds. */
-        if (entered && scope.Head) {
+    xpPopReinitScope(&scope);
+    if (!NT_SUCCESS(status)) {
+        xpReinitUnlock(token);
+        xpFreeReinit(scope.Head);
+        return status;
+    }
+    if (overlapping || xpReinitPassing) {
+        if (scope.Head) {
             *xpReinitTail = scope.Head;
             xpReinitTail = scope.Tail;
         }
         xpReinitUnlock(token);
-        if (!entered) xpRunReinit(scope.Head, FALSE);
         return status;
     }
-    deferred = xpTakeReinit();
+    xpReinitActive = scope.Head;
     xpReinitPassing = TRUE;
     xpReinitUnlock(token);
-
-    xpRunReinit(scope.Head, entered);
-    xpRunReinit(deferred, TRUE);
-
+    xpRunReinit(&xpReinitActive, TRUE);
     token = xpReinitLock();
     xpReinitPassing = FALSE;
     xpReinitUnlock(token);
     return status;
 }
 
+#ifdef WK_KIT_LOAD
+static BOOLEAN xpTestReinitPassing;
+
+/* The test IOCTL can enter while PnP is waiting inside a callback. Its
+ * temporary image has a private deferred list which PnP cannot take.
+ * A test load that overlaps a PnP pass leaves its calls for teardown. */
+static NTSTATUS xpRunTestEntry(WK_XP_DRIVER_ENTRY entry, PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    WK_XP_REINIT_SCOPE scope;
+    WK_XP_REINIT_CALL *calls;
+    NTSTATUS status;
+    ULONG pass, token = xpReinitLock();
+    BOOLEAN overlapping = xpReinitPassing || xpTestReinitPassing;
+    xpPushReinitScope(&scope, driver);
+    xpReinitUnlock(token);
+    status = entry(driver, path);
+    token = xpReinitLock();
+    if (NT_SUCCESS(status) && !overlapping && !xpReinitPassing && !xpTestReinitPassing) {
+        xpTestReinitPassing = TRUE;
+        for (pass = 0; pass <= WK_XP_REINIT_MAX_PASSES && scope.Head; ++pass) {
+            calls = scope.Head;
+            scope.Head = NULL;
+            scope.Tail = &scope.Head;
+            xpReinitUnlock(token);
+            xpRunReinit(&calls, FALSE);
+            token = xpReinitLock();
+        }
+        xpTestReinitPassing = FALSE;
+    }
+    /* Any calls still deferred here belong to this temporary driver. */
+    xpPopReinitScope(&scope);
+    xpReinitUnlock(token);
+    xpFreeReinit(scope.Head);
+    return status;
+}
+#endif
+
 static VOID xpFlushReinit(VOID)
 {
-    WK_XP_REINIT_CALL *calls;
+    WK_XP_REINIT_CALL *excess;
     ULONG pass, token = xpReinitLock();
     if (xpReinitPassing) {
         xpReinitUnlock(token);
@@ -142,14 +224,14 @@ static VOID xpFlushReinit(VOID)
     }
     xpReinitPassing = TRUE;
     for (pass = 0; pass < WK_XP_REINIT_MAX_PASSES && xpReinitDeferred; ++pass) {
-        calls = xpTakeReinit();
+        xpReinitActive = xpTakeReinit();
         xpReinitUnlock(token);
-        xpRunReinit(calls, TRUE);
+        xpRunReinit(&xpReinitActive, TRUE);
         token = xpReinitLock();
     }
-    calls = xpTakeReinit();
+    excess = xpTakeReinit();
     xpReinitPassing = FALSE;
     xpReinitUnlock(token);
-    xpRunReinit(calls, FALSE);
+    xpFreeReinit(excess);
 }
 #endif

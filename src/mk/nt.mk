@@ -6,6 +6,7 @@
 # Copyright (c) 2026 Retro Driver Consortium.
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+CHECK_SELFTESTS += qa/host_load_round_test.py
 CHECK_SELFTESTS += qa/hwdm_test.py qa/avstream_camera_read.py
 CHECK_TESTS += build/hiso_test build/avstream_format_test
 

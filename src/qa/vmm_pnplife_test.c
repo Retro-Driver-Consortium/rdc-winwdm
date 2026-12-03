@@ -1223,6 +1223,27 @@ static char addOrder[40];
 static unsigned addCount, filterStarts, filterStops, filterRemoves;
 static int failFilterAdd, failFilterStart, recordAdds;
 static PDEVICE_OBJECT filterPdo;
+static int reinitFixture, reinitDependency, reinitReady;
+
+typedef VOID (NTAPI *MODEL_REINIT)(PDRIVER_OBJECT, PVOID, ULONG);
+
+static VOID NTAPI fixtureReinit(PDRIVER_OBJECT driver, PVOID context, ULONG count)
+{
+    CHECK(!addCount && !context);
+    if (count == 1)
+        ((VOID (NTAPI *)(PDRIVER_OBJECT, MODEL_REINIT, PVOID))
+            WkLoaderLookupTest("IoRegisterDriverReinitialization"))(driver, fixtureReinit, NULL);
+    else {
+        CHECK(count == 2 && reinitDependency && !reinitReady);
+        reinitReady = 1;
+    }
+}
+
+static void registerFixtureReinit(PDRIVER_OBJECT driver)
+{
+    ((VOID (NTAPI *)(PDRIVER_OBJECT, MODEL_REINIT, PVOID))
+        WkLoaderLookupTest("IoRegisterDriverReinitialization"))(driver, fixtureReinit, NULL);
+}
 
 static NTSTATUS NTAPI filterPnp(PDEVICE_OBJECT device, PIRP irp)
 {
@@ -1252,6 +1273,7 @@ static NTSTATUS NTAPI filterAdd(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     char role = (char)driver->DriverName.Buffer[8];   /* after \Driver\ */
     PDEVICE_OBJECT device;
     NTSTATUS status;
+    if (reinitFixture == 2) CHECK(reinitReady);
     addOrder[addCount++] = role;
     if (!filterPdo) filterPdo = pdo;
     CHECK(pdo == filterPdo);
@@ -1273,6 +1295,8 @@ static NTSTATUS NTAPI filterEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
             !strcmp(actual, "System\\CurrentControlSet\\Services\\Class\\MODEL\\9900"));
         ++enumEntryCalls;
     }
+    if (reinitFixture == 2 && role == 'a') registerFixtureReinit(driver);
+    if (reinitFixture == 2 && role == 'd') reinitDependency = 1;
     if (role == 'h') return STATUS_UNSUCCESSFUL;
     if (role != 'g') driver->DriverExtension->AddDevice = filterAdd;
     driver->MajorFunction[IRP_MJ_PNP] = filterPnp;
@@ -1284,6 +1308,7 @@ static NTSTATUS NTAPI modelAddDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo)
     PDEVICE_OBJECT fdo;
     NTSTATUS status = WvIoCreateDevice(driver, sizeof(EXT), NULL, FILE_DEVICE_BUS_EXTENDER, 0, FALSE, &fdo);
     if (recordAdds) {
+        if (reinitFixture) CHECK(reinitReady);
         addOrder[addCount++] = 'F';
         if (filterPdo) CHECK(pdo == filterPdo);
     }
@@ -1313,6 +1338,7 @@ static NTSTATUS NTAPI modelEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
         CHECK(((REQUEST)WkLoaderLookupTest("PoRequestShutdownEvent"))(NULL) == STATUS_SUCCESS);
     }
 
+    if (reinitFixture == 1) registerFixtureReinit(driver);
     ++entries;
     modelDriver = driver;
     for (i = 0; i < path->Length / 2 && i < sizeof(entryPath) - 1; ++i) entryPath[i] = (char)path->Buffer[i];
@@ -3164,40 +3190,39 @@ static void deviceFilters(void)
 
     CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_FAILURE);
     drain();
-    CHECK(!strcmp(addOrder, "abcF") && filterStarts == 0 && filterRemoves == 3);
-    CHECK(WvIoGetAttachedDevice(filterPdo) == filterPdo);
+    CHECK(!addCount && !filterStarts && !filterRemoves);
 
     filterValues[2] = missing;
     filterBytes[2] = sizeof(missing);
     CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_FAILURE);
     drain();
-    CHECK(!strcmp(addOrder, "abcFabcF") && filterStarts == 0 && filterRemoves == 6);
+    CHECK(!addCount && !filterStarts && !filterRemoves);
 
     filterValues[2] = deviceUpper;
     filterBytes[2] = sizeof(deviceUpper);
     failFilterAdd = 'd';
     CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_FAILURE);
     drain();
-    CHECK(!strcmp(addOrder, "abcFabcFabcFd") && filterStarts == 0 && filterRemoves == 9);
+    CHECK(!strcmp(addOrder, "abcFd") && filterStarts == 0 && filterRemoves == 3);
 
     failFilterAdd = 0;
     failFilterStart = 1;
     CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_FAILURE);
     drain();
-    CHECK(!strcmp(addOrder, "abcFabcFabcFdabcFde") && filterStarts == 1 && filterStops == 5);
+    CHECK(!strcmp(addOrder, "abcFdabcFde") && filterStarts == 1 && filterStops == 5);
     CHECK(classOpens == 4 && classCloses == 4);
 
     failFilterStart = 0;
     CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
     drain();
-    CHECK(filterStarts == 6 && addCount == 19);
+    CHECK(filterStarts == 6 && addCount == 11);
     CHECK(config_(node, WK_CONFIG_STOP, 0) == WK_CR_SUCCESS);
     CHECK(filterStops == 10);
     CHECK(config_(node, WK_CONFIG_START, 0) == WK_CR_SUCCESS);
     drain();
-    CHECK(filterStarts == 11 && addCount == 19);
+    CHECK(filterStarts == 11 && addCount == 11);
     CHECK(config_(node, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
-    CHECK(filterRemoves == 14 && classOpens == 4 && classCloses == 4);
+    CHECK(filterRemoves == 8 && classOpens == 4 && classCloses == 4);
 }
 
 /* The filter lists as 9x INFs keep them, and the cases the first test did
@@ -3229,6 +3254,33 @@ static void filterStart(WK_DEVNODE node, WK_CONFIGRET expected)
 static void filterEnd(WK_DEVNODE node)
 {
     CHECK(config_(node, WK_CONFIG_REMOVE, 0) == WK_CR_SUCCESS);
+}
+
+static void singleImageReinit(void)
+{
+    WK_DEVNODE node;
+    driverFile = "nomem-reinit.sys";
+    node = filterNode("MODEL\\REINIT\\SINGLE");
+    reinitFixture = 1;
+    reinitDependency = 1;
+    filterStart(node, WK_CR_SUCCESS);
+    CHECK(reinitReady && !strcmp(addOrder, "F"));
+    filterEnd(node);
+}
+
+static void stackImageReinit(void)
+{
+    static const char lower[] = "afilter.sys\0bfilter.sys\0";
+    static const char upper[] = "dfilter.sys\0";
+    WK_DEVNODE node = filterNode("MODEL\\REINIT\\STACK");
+    reinitFixture = 2;
+    filterValues[0] = lower;
+    filterBytes[0] = sizeof(lower);
+    filterValues[2] = upper;
+    filterBytes[2] = sizeof(upper);
+    filterStart(node, WK_CR_SUCCESS);
+    CHECK(reinitReady && !strcmp(addOrder, "abFd"));
+    filterEnd(node);
 }
 
 static void deferredStartCases(void)
@@ -3641,8 +3693,8 @@ static void deviceFilterCases(void)
     CHECK(!addOrder[0] && filterStarts == starts);
     filterEnd(node);
 
-    /* A filter with no AddDevice and one whose DriverEntry fails: what
-     * attached before it is told to go. */
+    /* A missing AddDevice unwinds what attached before it. A failed
+     * DriverEntry prevents any attachment. */
     node = filterNode("MODEL\\FILTERS\\9");
     filterValues[0] = noAdd;
     filterBytes[0] = sizeof(noAdd);
@@ -3656,8 +3708,7 @@ static void deviceFilterCases(void)
     filterBytes[0] = sizeof(noEntry);
     removes = filterRemoves;
     filterStart(node, WK_CR_FAILURE);
-    CHECK(!strcmp(addOrder, "a") && filterStarts == starts && filterRemoves == removes + 1);
-    CHECK(WvIoGetAttachedDevice(filterPdo) == filterPdo);
+    CHECK(!addCount && filterStarts == starts && filterRemoves == removes);
     filterEnd(node);
 
     /* A name listed twice, in another case, or the function driver itself,
@@ -3737,7 +3788,7 @@ static void deviceFilterCases(void)
     }
 
     /* 31 distinct filters in all succeed; one more, from the class, fails
-     * and is unwound. */
+     * before attaching any of them. */
     {
         static char thirty[31 * 16 + 1];
         unsigned i, at = 0;
@@ -3757,7 +3808,7 @@ static void deviceFilterCases(void)
         removes = filterRemoves;
         starts = filterStarts;
         filterStart(node, WK_CR_FAILURE);
-        CHECK(strlen(addOrder) == 31 && filterStarts == starts && filterRemoves == removes + 31);
+        CHECK(!addCount && filterStarts == starts && filterRemoves == removes);
         filterEnd(node);
     }
 
@@ -4123,6 +4174,8 @@ int main(void)
     CHECK(pdoName("\\Device\\WinWdmPdo001", &resolved) && resolved == ra->Lower);
 
     inChild(deviceFilters, "with device and class filters");
+    inChild(singleImageReinit, "with reinitialization before single-image AddDevice");
+    inChild(stackImageReinit, "with reinitialization after the later filter enters");
     inChild(deferredStartProblems, "with CONFIGMG reporting deferred start problems");
     inChild(replayedStartProblems, "with CONFIGMG reporting and clearing a replay start problem");
     inChild(deferredStartProblemFallback, "with missing or refusing CONFIGMG problem service");

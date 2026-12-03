@@ -110,9 +110,10 @@ static void timers(void)
 
 static unsigned liveCalls, locked, callbacks;
 static int entryReturning, rejectEntry, rejectAllocation;
-static DRIVER_EXTENSION ownerExtension, otherExtension;
+static DRIVER_EXTENSION ownerExtension, otherExtension, middleExtension;
 static DRIVER_OBJECT owner = {.DriverExtension = &ownerExtension};
 static DRIVER_OBJECT other = {.DriverExtension = &otherExtension};
+static DRIVER_OBJECT middle = {.DriverExtension = &middleExtension};
 
 static ULONG xpReinitLock(void)
 {
@@ -145,6 +146,7 @@ static void xpReinitFree(void *block)
 }
 
 #define xpReinitIrql KeGetCurrentIrql
+#define WK_KIT_LOAD
 #include "wdxpreinit.h"
 
 static VOID NTAPI reinitialize(PDRIVER_OBJECT driver, PVOID context, ULONG count)
@@ -191,7 +193,11 @@ static void startup(void)
     assert(xpRunEntry(driverEntry, &owner, &path) == STATUS_SUCCESS);
     assert(callbacks == 2 && liveCalls == 1 && !xpReinitScopes);
     assert(xpRunEntry(failedEntry, &other, &path) == STATUS_UNSUCCESSFUL);
+    assert(callbacks == 2 && liveCalls == 1 && !xpReinitScopes);
+    xpFlushReinit();
     assert(callbacks == 3 && !liveCalls && !xpReinitScopes);
+    xpFlushReinit();
+    assert(callbacks == 3 && !liveCalls);
     assert(ownerExtension.Count == 3 && otherExtension.Count == 0);
 }
 
@@ -226,13 +232,23 @@ static NTSTATUS NTAPI dependencyEntry(PDRIVER_OBJECT driver, PUNICODE_STRING pat
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS NTAPI middleEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    assert(driver == &middle && path && retries == 1 && !dependencyReady);
+    return STATUS_SUCCESS;
+}
+
 static void dependency(void)
 {
     UNICODE_STRING path = {0};
     ownerExtension.Count = 0;
     assert(xpRunEntry(waitingEntry, &owner, &path) == STATUS_SUCCESS);
     assert(retries == 1 && !dependencySeen && liveCalls == 1);
+    assert(xpRunEntry(middleEntry, &middle, &path) == STATUS_SUCCESS);
+    assert(retries == 1 && !dependencySeen && liveCalls == 1);
     assert(xpRunEntry(dependencyEntry, &other, &path) == STATUS_SUCCESS);
+    assert(retries == 1 && dependencyReady && !dependencySeen && liveCalls == 1);
+    xpFlushReinit();
     assert(retries == 2 && dependencySeen && !liveCalls && !xpReinitScopes);
 }
 
@@ -263,6 +279,68 @@ static void flushBound(void)
     assert(repeats == 17 && !liveCalls);
 }
 
+static unsigned isolatedCalls;
+
+static VOID NTAPI isolatedCallback(PDRIVER_OBJECT driver, PVOID context, ULONG count)
+{
+    (void)context;
+    ++isolatedCalls;
+    if (count == 1) xpQueueReinit(driver, isolatedCallback, NULL);
+}
+
+static NTSTATUS NTAPI testEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    assert(!locked && path);
+    xpQueueReinit(driver, isolatedCallback, NULL);
+    xpQueueReinit(driver, isolatedCallback, NULL);
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI overlappingLoad(PDRIVER_OBJECT driver, PVOID context, ULONG count)
+{
+    UNICODE_STRING path = {0};
+    DRIVER_OBJECT *temporary;
+    DRIVER_EXTENSION extension = {0};
+    assert(driver == &owner && !context);
+    if (count == 1) {
+        xpQueueReinit(driver, overlappingLoad, NULL);
+        return;
+    }
+    temporary = calloc(1, sizeof(*temporary));
+    assert(temporary);
+    temporary->DriverExtension = &extension;
+    assert(xpRunTestEntry(testEntry, temporary, &path) == STATUS_SUCCESS);
+    assert(!extension.Count && !isolatedCalls && liveCalls == 1);
+    assert(xpRunEntry(testEntry, temporary, &path) == STATUS_SUCCESS);
+    assert(liveCalls == 3);
+    xpDropReinit(temporary);
+    assert(liveCalls == 1);
+    free(temporary);
+    /* Appending after dropping the tail must preserve this callback. */
+    if (count == 2) xpQueueReinit(driver, overlappingLoad, NULL);
+}
+
+static NTSTATUS NTAPI overlappingEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    assert(!locked && path);
+    xpQueueReinit(driver, overlappingLoad, NULL);
+    return STATUS_SUCCESS;
+}
+
+static void dropPending(void)
+{
+    UNICODE_STRING path = {0};
+    ownerExtension.Count = 0;
+    assert(xpRunEntry(overlappingEntry, &owner, &path) == STATUS_SUCCESS);
+    assert(liveCalls == 1);
+    xpFlushReinit();
+    assert(ownerExtension.Count == 3 && !isolatedCalls && !liveCalls);
+    assert(xpRunTestEntry(testEntry, &middle, &path) == STATUS_SUCCESS);
+    assert(middleExtension.Count == 3 && isolatedCalls == 3 && !liveCalls);
+    xpFlushReinit();
+    assert(isolatedCalls == 3 && !liveCalls);
+}
+
 int main(void)
 {
     zones();
@@ -270,6 +348,7 @@ int main(void)
     startup();
     dependency();
     flushBound();
+    dropPending();
     puts("wdxp_step9_test: startup order, x86 zone bounds and NT 3.51 timer ABI passed");
     return 0;
 }

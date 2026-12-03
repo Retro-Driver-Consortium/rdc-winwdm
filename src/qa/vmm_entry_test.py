@@ -171,7 +171,9 @@ def check(src=SRC):
         assert not re.search(r"->\w+\s*\(", code), (path.name, "unlisted callback file")
     # DriverEntry and its reinitializations share the entry scope.
     assert "WkXpRunDriverEntry((PDRIVER_INITIALIZE)entry," in body(pnp, "loadImage")
-    assert "loadImage(" in body(pnp, "addImage") and "assembleStack(" in body(pnp, "startNode")
+    assert "loadImage(" in body(pnp, "loadStackImage") and "assembleStack(" in body(pnp, "startNode")
+    assembly = body(pnp, "assembleStack")
+    assert assembly.rindex("loadFilters(") < assembly.index("WkXpFlushReinit();") < assembly.index("addImage(")
 
 
 if __name__ == "__main__":

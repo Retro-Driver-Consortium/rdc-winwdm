@@ -1486,7 +1486,8 @@ class Build:
                    for part in ('pnp', 'plat')]
         # WK_IOCTL_LOAD only in the test image kitload/WINWDM.386 (design
         # record 0029, section 8: test builds only; src/mk/v95.mk, kitload).
-        kit = [self.cc('kitload/vxd_loader', 'kernel/vxd_loader.c', vmm('-DWK_KIT_LOAD'))]
+        kit = [self.cc('kitload/' + obj, 'kernel/' + source + '.c', vmm('-DWK_KIT_LOAD'))
+               for obj, source in (('vxd_loader', 'vxd_loader'), ('vxd2_hio', 'vxd_hio'))]
         # Record 0053's capability is test-only until the guest ownership readings pass.
         kit.append(self.cc(os.path.join('kitload', 'vxd2_gate'), 'kernel/vxd_gate.c',
                            vmm('-DWK_KIT_LOAD', '-DWK_GATE_VIDEO_TEST')))
@@ -1531,6 +1532,7 @@ class Build:
         self.jwlink_vxd('fsdiag/WINWDM.386', fs, targets['600'])
         kl = self.vmm_lnk('vxd-msvc-kitload.lnk', [('vxd.obj', 'kitload/vxd.obj'),
                                                    ('vxd_loader.res.obj', 'kitload/vxd_loader.res.obj'),
+                                                   ('vxd2_hio.res.obj', 'kitload/vxd2_hio.res.obj'),
                                                    ('vxd2_gate.res.obj', 'kitload/vxd2_gate.res.obj')])
         self.jwlink_vxd('kitload/WINWDM.386', kl, targets['600'])
         self.kitload_check([image for tid, image in images])

@@ -156,6 +156,7 @@ typedef struct WH_NODE {
     ULONG LowerCount, UpperCount;
     WH_UNLOAD_DEVICE Membership[2 * WH_MAX_FILTERS + 1];
     BOOLEAN ReloadWait;
+    BOOLEAN LoadWait;
     WH_DRIVER *AddRegDriver;           /* whose INF settings the device keys got */
     BOOLEAN Reported;                  /* in the parent's last bus relations */
     BOOLEAN UsbComposite;              /* its unclaimed USB PDO supplies function children */
@@ -244,6 +245,7 @@ VOID NTAPI WhStreamLockFailed(PMDL mdl, NTSTATUS code);
 /* hdriver.c */
 NTSTATUS WhCreateDriver(WH_DRIVER *driver);
 VOID WhXpFlushReinit(VOID);
+VOID WhXpDropReinit(PDRIVER_OBJECT driver);
 NTSTATUS WhXpRunDriverEntry(NTSTATUS (NTAPI *entry)(PDRIVER_OBJECT, PUNICODE_STRING),
     PDRIVER_OBJECT driver, PUNICODE_STRING path);
 void WhDestroyDriver(WH_DRIVER *driver);
@@ -348,6 +350,8 @@ void WhNodeChooseDrivers(WH_NODE *node);
 WH_DRIVER *WhDriverByService(PCWSTR service);
 BOOLEAN WhDriverIsFunction(WH_DRIVER *driver, PCWSTR id);
 void WhPnpLock(void);
+BOOLEAN WhPnpBeginDriverLoads(BOOLEAN wait);
+void WhPnpEndDriverLoads(void);
 void WhPnpUnlock(void);
 void WhPnpRun(void);                   /* asks every pending bus relations; caller holds the PnP lock */
 void WhQueueEnumeration(WH_NODE *node);

@@ -730,9 +730,8 @@ int WK_CDECL WkVxdLoad(DIOC_PARAMS *p)
             driver->Object.DriverExtension = &driver->Extension;
             driver->Extension.DriverObject = &driver->Object;
             RtlInitUnicodeString(&path, L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\WinWdmLoad");
-            r->EntryStatus = WkXpRunDriverEntry((ENTRY)(image + nt->OptionalHeader.AddressOfEntryPoint),
+            r->EntryStatus = WkXpRunTestEntry((ENTRY)(image + nt->OptionalHeader.AddressOfEntryPoint),
                 &driver->Object, &path);
-            WkXpFlushReinit();
             debugText(NT_SUCCESS(r->EntryStatus) ? "WINWDM loader: DriverEntry succeeded\r\n" : "WINWDM loader: DriverEntry failed\r\n");
         }
     }
@@ -750,6 +749,7 @@ int WK_CDECL WkVxdLoad(DIOC_PARAMS *p)
             r->CloseStatus = request(d, IRP_MJ_CLOSE, 0, NULL, NULL);
         }
         if (driver->Object.DriverUnload) {
+            WkXpDropReinit(&driver->Object);
             driver->Object.DriverUnload(&driver->Object);
             WkResRelease(&driver->Object);
             r->Unloaded = 1;
@@ -757,6 +757,7 @@ int WK_CDECL WkVxdLoad(DIOC_PARAMS *p)
     }
     /* A driver that kept devices cannot have its image freed. */
     if (image && (!driver || !driver->Object.DeviceObject)) {
+        if (driver) WkXpDropReinit(&driver->Object);
         returnImage(handle);
         if (driver) {
             if (!r->Unloaded) WkResRelease(&driver->Object);

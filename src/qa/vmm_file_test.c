@@ -893,17 +893,25 @@ static void jobHostedSyncOpen(void)
               STATUS_INVALID_PARAMETER);
         CHECK(iosb.Status == STATUS_INVALID_PARAMETER && iosb.Information == 0);
         iosb.Status = STATUS_SUCCESS;
-        CHECK(open(&h, FILE_READ_DATA, name, &iosb, 0, options[i]) == STATUS_INVALID_PARAMETER);
-        CHECK(iosb.Status == STATUS_INVALID_PARAMETER && iosb.Information == 0);
+        CHECK(open(&h, FILE_READ_DATA, name, &iosb, 0, options[i]) ==
+              (options[i] == FILE_SYNCHRONOUS_IO_ALERT ? STATUS_NOT_SUPPORTED : STATUS_INVALID_PARAMETER));
+        if (options[i] == FILE_SYNCHRONOUS_IO_NONALERT)
+            CHECK(iosb.Status == STATUS_INVALID_PARAMETER && iosb.Information == 0);
         CHECK(creates == before && h == (HANDLE)1);
 
         CHECK(zwCreate(&h, syncRead, name, &iosb, NULL, 0, 0, FILE_OPEN, options[i], NULL, 0) == STATUS_SUCCESS);
         CHECK(creates == before + 1 && seenAccess == syncRead && iosb.Information == FILE_OPENED);
         CHECK(zwClose(h) == STATUS_SUCCESS);
 
-        CHECK(open(&h, syncRead, name, &iosb, 0, options[i]) == STATUS_SUCCESS);
-        CHECK(creates == before + 2 && seenAccess == syncRead && iosb.Information == FILE_OPENED);
-        CHECK(zwClose(h) == STATUS_SUCCESS);
+        if (options[i] == FILE_SYNCHRONOUS_IO_ALERT) {
+            h = (HANDLE)1;
+            CHECK(open(&h, syncRead, name, &iosb, 0, options[i]) == STATUS_NOT_SUPPORTED);
+            CHECK(creates == before + 1 && h == (HANDLE)1);
+        } else {
+            CHECK(open(&h, syncRead, name, &iosb, 0, options[i]) == STATUS_SUCCESS);
+            CHECK(creates == before + 2 && seenAccess == syncRead && iosb.Information == FILE_OPENED);
+            CHECK(zwClose(h) == STATUS_SUCCESS);
+        }
     }
 }
 

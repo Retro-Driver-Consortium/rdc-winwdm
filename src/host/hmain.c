@@ -365,6 +365,7 @@ static NTSTATUS loadGeneration(WH_DRIVER *driver, HANDLE key, PCWSTR value, BOOL
     }
     driver->PendingReady = entered;
     KeReleaseSpinLock(&WhGlobalLock, old);
+    if (!entered) WhXpDropReinit(driver->Object);
     if (retired) {
         WhDestroyDriver(driver);
         WhRetireModule(retired);
@@ -386,6 +387,7 @@ static VOID finishDriverLoads(VOID)
         driver->PendingReady = FALSE;
     }
     KeReleaseSpinLock(&WhGlobalLock, old);
+    WhPnpEndDriverLoads();
 }
 
 static NTSTATUS hostDriver(HANDLE drivers, PCWSTR service)
@@ -476,6 +478,11 @@ void WhReloadDrivers(void)
     BOOLEAN retry = FALSE;
     zero.QuadPart = 0;
     if (KeWaitForSingleObject(&hostNewLock, Executive, KernelMode, FALSE, &zero) != STATUS_SUCCESS) return;
+    if (!WhPnpBeginDriverLoads(FALSE)) {
+        KeSetEvent(&hostNewLock, IO_NO_INCREMENT, FALSE);
+        WhQueueReload();
+        return;
+    }
     hostNewOwner = KeGetCurrentThread();
     for (d = WhDrivers; d; d = d->Next) {
         KIRQL old;
@@ -618,6 +625,7 @@ static NTSTATUS hostNew(ULONG *loaded)
     status = WhOpenKey(&drivers, root, L"Drivers", FALSE);
     if (!NT_SUCCESS(status)) { ZwClose(root); return status == STATUS_OBJECT_NAME_NOT_FOUND ? STATUS_SUCCESS : status; }
     WhLevelBegin(root);
+    WhPnpBeginDriverLoads(TRUE);
     for (index = 0;; ++index) {
         UCHAR buffer[sizeof(KEY_BASIC_INFORMATION) + 2 * WH_MAX_NAME];
         KEY_BASIC_INFORMATION *info = (KEY_BASIC_INFORMATION *)buffer;
@@ -731,6 +739,7 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     WhLevelBegin(root);
     WhMsiReady();
     if (NT_SUCCESS(WhOpenKey(&drivers, root, L"Drivers", FALSE))) {
+        WhPnpBeginDriverLoads(TRUE);
         for (index = 0;; ++index) {
             UCHAR buffer[sizeof(KEY_BASIC_INFORMATION) + 2 * WH_MAX_NAME];
             KEY_BASIC_INFORMATION *info = (KEY_BASIC_INFORMATION *)buffer;

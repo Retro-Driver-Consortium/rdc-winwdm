@@ -570,6 +570,11 @@ NTSTATUS WhXpRunDriverEntry(WK_XP_DRIVER_ENTRY entry, PDRIVER_OBJECT driver, PUN
     return xpRunEntry(entry, driver, path);
 }
 
+VOID WhXpDropReinit(PDRIVER_OBJECT driver)
+{
+    xpDropReinit(driver);
+}
+
 VOID WhXpFlushReinit(VOID)
 {
     xpFlushReinit();

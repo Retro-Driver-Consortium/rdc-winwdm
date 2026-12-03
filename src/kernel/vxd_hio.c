@@ -856,6 +856,18 @@ NTSTATUS WkXpRunDriverEntry(WK_XP_DRIVER_ENTRY entry, PDRIVER_OBJECT driver, PUN
     return xpRunEntry(entry, driver, path);
 }
 
+#ifdef WK_KIT_LOAD
+NTSTATUS WkXpRunTestEntry(WK_XP_DRIVER_ENTRY entry, PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    return xpRunTestEntry(entry, driver, path);
+}
+#endif
+
+VOID WkXpDropReinit(PDRIVER_OBJECT driver)
+{
+    xpDropReinit(driver);
+}
+
 VOID WkXpFlushReinit(VOID)
 {
     xpFlushReinit();
