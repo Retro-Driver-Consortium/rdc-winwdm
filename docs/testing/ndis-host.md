@@ -1194,7 +1194,7 @@ Three earlier attempts showed nothing on the debug console and a RAM scan of the
 | Gate lines | Sys_Critical_Init and Device_Init: registry reads 0/0/0 (all succeeded), value 1 | the same |
 | Hook | installed at Sys_Critical_Init; saw the registration of `NDIS.SYS` during Device_Init, caller c0375c9b | the same, caller c037814c |
 | The table seen | 277 names (115h functions and names), highest ordinal 115h, layer base 116h, hash 672271e1 | 272 names (110h), highest 110h, base 111h, hash e3e70230 |
-| Other calls seen | the tables of `ntoskrnl.exe`, `hal.dll`, `ntpnp.sys`, `ks.sys`, `PCI.DLL`, `PCIMP.PCI`, `WMIDRV.SYS`, `TCPIP.SYS` | one more call only (`NDIS.SYS`) |
+| Other calls seen | the tables of `ntoskrnl.exe`, `hal.dll`, `ntpnp.sys`, `ks.sys`, `PCI.DLL`, `PCIMP.PCI`, `WMIDRV.SYS`, `TCPIP.SYS` | 18 calls in all: those of `ntoskrnl.exe`, `hal.dll`, `ntpnp.sys`, `rt.sys`, `ks.sys`, `PCI.DLL`, `BATTC.SYS`, `PCIMP.PCI`, `WMIDRV.SYS`, `NDIS.SYS`, `tcpip.dll` and `TDI.SYS` |
 | NDIS descriptor block | c0018a14, order 54002000h; the present run of pages around it c0001000 to c007cfff | c0018ea8, order 54002000h; run c0001000 to c0078fff |
 | Scan of that run for the call sequence | 3 hits, all inside `WKN51.VXD` itself (the probe's own constants), none a table of `NDIS.SYS` | the same, 3 hits, none |
 | Summary line | `scan=no hook=yes hashes=unavailable` | the same |
