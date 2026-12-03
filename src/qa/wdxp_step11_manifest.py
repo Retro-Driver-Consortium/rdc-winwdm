@@ -33,7 +33,6 @@ PROBES = {
                 "ObfDereferenceObject", "RtlInitUnicodeString"},
     "wwxpdsx": {"IoReadPartitionTableEx"},
     "wwxpfil": {"ZwOpenFile", "ZwClose", "ZwReadFile", "RtlInitUnicodeString",
-                "KeInitializeEvent", "KeSetEvent", "KeWaitForSingleObject",
                 "PsCreateSystemThread", "PsTerminateSystemThread"},
     "wwxpseh": RAISE | {"_except_handler3"},
     "wwxpvol": {"IoVolumeDeviceToDosName", "RtlVolumeDeviceToDosName",

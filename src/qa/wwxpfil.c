@@ -7,10 +7,9 @@
 extern NTSTATUS (NTAPI *_imp__ZwOpenFile)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES,
     PIO_STATUS_BLOCK, ULONG, ULONG);
 
-/* File calls on Windows 95 are accepted only in a WINWDM thread (not in DriverEntry), as in
- * the file reads of the earlier probes, so the checks run in a system thread and
- * DriverEntry waits for it. */
-static KEVENT done;
+/* File calls on Windows 95 are accepted only in a WINWDM thread (not in DriverEntry), and
+ * DriverEntry cannot wait for that thread there, so the checks run in a system thread that
+ * prints the result line itself. */
 static ULONG failures;
 
 static VOID NTAPI check(PVOID context)
@@ -43,26 +42,22 @@ static VOID NTAPI check(PVOID context)
     status = _imp__ZwOpenFile(&file, GENERIC_READ, &attributes, &io, FILE_SHARE_READ, 0);
     if (status != STATUS_OBJECT_NAME_NOT_FOUND) { ++failures; DbgPrint("WWXPFIL: missing-file open %08lx\r\n", status); }
     if (NT_SUCCESS(status)) ZwClose(file);
-    KeSetEvent(&done, 0, FALSE);
+    DbgPrint("WWXPFIL: failures=%lu\r\n", failures);
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING registry)
 {
     HANDLE thread;
-    LARGE_INTEGER timeout;
     NTSTATUS status;
     (void)driver;
     (void)registry;
-    KeInitializeEvent(&done, NotificationEvent, FALSE);
     status = PsCreateSystemThread(&thread, 0, NULL, NULL, NULL, check, NULL);
-    if (!NT_SUCCESS(status)) { ++failures; DbgPrint("WWXPFIL: thread %08lx\r\n", status); }
-    else {
-        timeout.QuadPart = -300000000;        /* 30 s */
-        status = KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, &timeout);
-        if (status != STATUS_SUCCESS) { ++failures; DbgPrint("WWXPFIL: wait %08lx\r\n", status); }
-        ZwClose(thread);
+    if (!NT_SUCCESS(status)) {
+        DbgPrint("WWXPFIL: thread %08lx\r\n", status);
+        DbgPrint("WWXPFIL: failures=1\r\n");
+        return status;
     }
-    DbgPrint("WWXPFIL: failures=%lu\r\n", failures);
-    return failures ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
+    ZwClose(thread);
+    return STATUS_SUCCESS;       /* the thread prints WWXPFIL: failures=N when its checks end */
 }

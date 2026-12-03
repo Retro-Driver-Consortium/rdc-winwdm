@@ -1,8 +1,5 @@
 # WWXPFIL.SYS, XP step 11 probe.
 ntoskrnl.exe!DbgPrint
-ntoskrnl.exe!KeInitializeEvent
-ntoskrnl.exe!KeSetEvent
-ntoskrnl.exe!KeWaitForSingleObject
 ntoskrnl.exe!PsCreateSystemThread
 ntoskrnl.exe!PsTerminateSystemThread
 ntoskrnl.exe!RtlInitUnicodeString
