@@ -76,13 +76,127 @@ WDMHOST had already created `\Device\Msi4Hlpr` and served the endpoint.
 
 ## Owed readings
 
-NT 3.1 and 3.5 guest runs remain owed. (NT 3.1 and 3.50 are read since: the unchanged msi4nt 1.0.0 sample passes 1,000 of 1,000 and a soak on both, see [wwusb-usb-readings.md](wwusb-usb-readings.md), section "4.8-R and 4.9-R".) The reported runs exercise the
-callable reply through the sample and show interrupt delivery. Separate
-checks remain owed for reply fields, hosted and system addresses,
-unknown-name lookup, dispatch at both IRQLs, MSI teardown, and host
-residency while clients retain pointers. Startup rollback, publication
-after level setup, and the host's skip path when another provider owns
-the device name also remain owed.
+The unchanged msi4nt 1.0.0 sample passed 1,000 of 1,000 and a soak on
+NT 3.1 and 3.50 as recorded under "4.8-R and 4.9-R" in
+[the USB readings](wwusb-usb-readings.md). The seven separate helper
+rows below are owed on NT 3.1, 3.50, 3.51 and 4.0.
+
+All names in rows 1 to 5 are preceded by "WKMSIQ: PASS " in the debug
+capture. Failed checks have "WKMSIQ: FAIL " and a detail. The ordinary
+run ends with "WKMSIQ: RESULT checks=43 failures=0". Capture all the
+lines, since the collision runs deliberately have different counts.
+
+| Row | Checks and required readings |
+|---|---|
+| 1. Replies | "msi.open", "msi.query", "msi.bytes", "msi.size", "msi.magic", "msi.version", "msi.reserved", "msi.find". "rdc.open", "rdc.query", "rdc.bytes", "rdc.size", "rdc.magic", "rdc.major", "rdc.minor", "rdc.version", "rdc.returned", "rdc.services", "rdc.flags", "rdc.connect", "rdc.disconnect", "rdc.timer", "rdc.find". V2.0 also reads "rdc.v20.query", "rdc.v20.bytes", "rdc.v20.returned", "rdc.v20.services", "rdc.v20.tail". The RDC Size is the caller's field. The three unsupported function pointers are NULL. |
+| 2. Addresses | "lookup.same-pointer", "lookup.available", "msi.hosted-after-close", "msi.kernel-after-close", "rdc.hosted-after-close", "rdc.kernel-after-close". Each callback is compared against the probe's own imports. IoCreateDevice resolves to WhIoCreateDevice and RtlInitUnicodeString comes from NTOSKRNL.EXE on NT 3.1, 3.50, 3.51 and 4.0. |
+| 3. Refusals | "lookup.unknown", "lookup.empty", "lookup.odd", "lookup.non-ascii", "lookup.long". Each gives NULL. The last input has 64 characters. |
+| 4. IRQL | "msi.query-dispatch", "rdc.query-dispatch", "lookup.dispatch", "lookup.passive". The elevated queries must complete synchronously with the same callbacks. The lookup gives NULL at DISPATCH_LEVEL and the hosted address at PASSIVE_LEVEL. |
+| 5. Lifetime | The four address checks in row 2 run after both file references have been released. Run MSIQ.EXE after HOSTCTL start and the final probe line. Successful subsequent native opens show both devices are still openable after the probe finishes. The driver only uses DriverEntry and installs no callbacks. WDMHOST has no unload, and this reading does not establish that the probe image was unmapped. |
+| 6. Rollback | The test host prints "host: test failure after helper creation", and its start fails. MSIQ.EXE reports object-name-not-found for both helpers and WdmHost. The ordinary host then starts in the same boot and serves the normal probe. |
+| 7. Name collisions | Boot separately with WKMSICM.SYS or WKMSICR.SYS already owning its name. The host logs "host: Msi4Hlpr already exists; skipping helper device" or "host: RdcuHelper already exists; skipping helper device". The corresponding "msi.collision-owner" or "rdc.collision-owner" line identifies the fixture. All checks applicable to the surviving helper pass, with "WKMSIQ: RESULT checks=33 failures=0" when MSI is owned first and "WKMSIQ: RESULT checks=21 failures=0" when RDC is owned first. |
+
+### Build and run the guest fixtures
+
+Use the x86 MSVC 6.0 build with the 2000 DDK headers, the host's
+configured NT import libraries, and NASM. From the repository root,
+substitute the kit and output directories in these commands.
+
+```text
+python -I -B src/installer/build_msvc.py --msvc <MSVC6> --w2kddk <W2KDDK> --nt4ddk <NT4DDK> --nasm <NASM> --out <QA-OUT> host msiq
+python -I -B src/installer/build_msvc.py --msvc <MSVC6> --w2kddk <W2KDDK> --nt4ddk <NT4DDK> --nasm <NASM> --out <QA-OUT> host-msiq-fail
+```
+
+The second command defines WK_TEST_FAIL_AFTER_HELPER only for hmain.c
+in the WDMHOSTF.SYS build. At the WhCreateBusDriver step the selected
+failure enters the existing cleanup for both helpers, the control
+device and the interface notice thread. The ordinary host build produces
+WDMHOST.SYS. MSIQ.EXE links with the console subsystem and OS version
+3.10, and obtains NtOpenFile by name from the process's NTDLL.DLL.
+
+Use clean guest overlays with administrator access and a WDMHOST
+debug-port capture (QEMU I/O port 0xE9). Stage WKMSIQ.SYS and MSIQ.EXE in C:\MSIQ. For rows 1 to 5,
+put HOSTCTL.EXE and the ordinary WDMHOST.SYS together in C:\MSIQ\NORMAL.
+
+```bat
+C:\MSIQ\NORMAL\HOSTCTL install WKMSIQ C:\MSIQ\WKMSIQ.SYS
+C:\MSIQ\NORMAL\HOSTCTL start
+C:\MSIQ\MSIQ.EXE
+```
+
+Look for "MSIQ: Msi4Hlpr status 0x00000000" and
+"MSIQ: RdcuHelper status 0x00000000". MSIQ.EXE also reads the native
+control object, WdmHost, using the same open. If a guest reports
+0xc000007a, inspect NTDLL's exports and use a kernel debugger to
+read the names under \Device as an independent existence check.
+Keep the successful-open row owed if only the directory was read.
+
+For row 6 use a fresh overlay. Put another copy of HOSTCTL.EXE in
+C:\MSIQ\FAIL with WDMHOSTF.SYS staged there under the filename
+WDMHOST.SYS. HOSTCTL registers the service using this filename.
+
+```bat
+C:\MSIQ\MSIQ.EXE
+C:\MSIQ\FAIL\HOSTCTL host register
+C:\MSIQ\FAIL\HOSTCTL start
+C:\MSIQ\MSIQ.EXE
+```
+
+Before and after the failed start, expect three lines ending in
+"status 0xc0000034", for Msi4Hlpr, RdcuHelper and WdmHost. Require the
+failure marker from the test host and a failing HOSTCTL start. Still
+in the same boot, run HOSTCTL install from the NORMAL folder. It replaces
+the failed host image with the ordinary one beside HOSTCTL.EXE.
+
+```bat
+C:\MSIQ\NORMAL\HOSTCTL install WKMSIQ C:\MSIQ\WKMSIQ.SYS
+C:\MSIQ\NORMAL\HOSTCTL start
+C:\MSIQ\MSIQ.EXE
+```
+
+Expect the ordinary successful start, the 43-check result and successful
+native opens. Verify the rollback marker precedes the successful start
+in the same debug capture.
+
+For row 7, use one fresh overlay per fixture. Copy the chosen SYS to
+%SystemRoot%\System32\drivers and use REGEDT32 (or the rig's offline
+registry editor) to create the matching service under
+HKLM\SYSTEM\CurrentControlSet\Services. Use the basename as the service
+name, REG_DWORD values Type=1, Start=1, ErrorControl=1, and
+REG_EXPAND_SZ ImagePath=\SystemRoot\System32\drivers\<fixture>.SYS.
+Reboot and run MSIQ.EXE before installing WDMHOST. The fixture name
+must open, and the other two names must give 0xc0000034. The native
+kernel debugger also receives "WKMSICOLL: Msi4Hlpr status 0x00000000"
+or "WKMSICOLL: RdcuHelper status 0x00000000". Leave WDMHOST demand-start
+and run the rows 1 to 5 commands after the owner has started. Both names
+should be openable. The debug checks identify which returns the fixture
+marker and which serves the real protocol.
+
+These rows exercise device queries and lifetime. Separate Mode 4 runs
+read actual MSI start, interrupt delivery and teardown.
+
+## QA fixture build checks
+
+The x86 MSVC 6.0 build reported "build_msvc: host, msiq, host-msiq-fail
+done". The default WDMHOST.SYS was byte-identical to a build from
+4f9ed8c9 with the same kits. Its SHA-256 was
+520f7248dadae93640f45505d7a2aa140901ae096c3c349247fd57fc54a1e40a.
+The rollback image differed and matched the same 119-entry import list.
+
+The import check read six images with zero failures. WKMSIQ.SYS
+has 14 imports; each is an ordinary WDMHOST import or a name in its
+resolver fallbacks. The two native collision fixtures each import a
+subset of four names from WDMHOST's own allow list. The local NT 3.50,
+3.51 and 4.0 kernel export tables also contain all four. The NT 3.1
+binding expectation uses the ordinary host's working native imports
+and resolver tables. MSIQ.EXE imports six KERNEL32 names, all present
+in the examined NT 4.0 image. A local Windows smoke run found NtOpenFile
+and returned 0xc0000034 for the three absent devices.
+
+WSL GCC compiled the unchanged pure helper test with
+-std=c11 -Wall -Wextra -Werror -O2 for the default and -m32 targets.
+Both runs printed "hmsihlpr: 579 checks, 0 failures". These were
+build-host checks. The seven guest rows remain owed.
 
 ## RDC helper endpoint
 

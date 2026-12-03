@@ -22,6 +22,10 @@ GROUP is one of:
               host/hmath.asm's helpers in WKW110.SYS, WKW110V.SYS and
               WKGATE.SYS; needs the nt group's winwdm.lib and the class
               group's memory object first
+    msiq      WKMSIQ.SYS, MSIQ.EXE and the native collision-owner fixtures
+              WKMSICM.SYS and WKMSICR.SYS for reading 4.9-R
+    host-msiq-fail  WDMHOSTF.SYS, a host taking the helper rollback path
+                    at the last fallible startup step (explicit group only)
     rel1probes  WKNOTIFY.SYS, WKSTOP.SYS, WKSHARE.SYS, WKCLASS.SYS,
                 WKUSBD.SYS and WKMISS.SYS, the hosted release 1 probes
     selftest  the MSVC forms of kernel/wkcc.h, by qa/wkcc_test.c, and the
@@ -76,7 +80,7 @@ GROUP is one of:
 With no GROUP the whole build runs: nt, class, host, tests, rel1probes,
 selftest, vmm, wkw120vxd, ndis, ndis51vxd, wpavxd, w32 and w120.
 Run wkwltest, wkwltest51, wkwltest51host, wkwltestfe and info-probe explicitly
-for their QA readings.
+for their QA readings. Run msiq and host-msiq-fail explicitly for 4.9-R.
 
 The kits are taken from the options, else from the environment (WK_MSVC6,
 WK_W2KDDK, WK_NT4DDK, and WK_NASM, NASM's executable, for the groups that
@@ -112,7 +116,7 @@ from kits import tools_kit, tools_file  # noqa: E402
 
 TARGET_IDS = ['100', '105', '110', '120', '130']
 # The groups that assemble a NASM source and so need --nasm.
-ASSEMBLING = ['host', 'tests', 'selftest', 'ndis', 'w32', 'w120', 'ndis51vxd']
+ASSEMBLING = ['host', 'host-msiq-fail', 'tests', 'selftest', 'ndis', 'w32', 'w120', 'ndis51vxd']
 WHOLE = ['nt', 'class', 'host', 'tests', 'rel1probes', 'selftest', 'vmm', 'wkw120vxd',
          'ndis', 'ndis51vxd', 'wpavxd', 'w32', 'w120']
 
@@ -431,35 +435,45 @@ class Build:
 
     def group_host(self):
         """WDMHOST.SYS (src/mk/nt.mk)."""
+        self.host('WDMHOST.SYS')
+
+    def group_host_msiq_fail(self):
+        """QA only: fail at the host's last fallible startup step."""
+        self.host('WDMHOSTF.SYS', ['-DWK_TEST_FAIL_AFTER_HELPER'])
+
+    def host(self, image, msiq_flags=()):
+        folder = 'host-msiq-fail' if msiq_flags else 'host'
         for top in (self.obj, self.logs):
-            os.makedirs(os.path.join(top, 'host'), exist_ok=True)
+            os.makedirs(os.path.join(top, folder), exist_ok=True)
         host = self.nt(['-DWK_HOST'])
         usb_traces = (['-DWK_USB_BRIDGE_TRACE'] if self.usb_bridge_trace else [])
         avstream_trace = ['-DWK_AVSTREAM_TRACE'] if self.avstream_trace else []
         traces = {'hstrlockc': ['-DWK_STRLOCK_TRACE'] if self.stream_lock_trace else [],
                   'husb_urb': usb_traces + avstream_trace,
                   'husb_comp': avstream_trace}
-        objs = [self.cc('host/' + n, 'host/%s.c' % n, host + traces.get(n, []))
+        if msiq_flags:
+            traces['hmain'] = list(msiq_flags)
+        objs = [self.cc(folder + '/' + n, 'host/%s.c' % n, host + traces.get(n, []))
                 for n in self.HOST_SOURCES]
-        objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, host) for n in self.HOST_REUSED]
+        objs += [self.cc(folder + '/k_' + n, 'kernel/%s.c' % n, host) for n in self.HOST_REUSED]
         avstream = host + avstream_trace
-        objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, avstream) for n in self.AVSTREAM_SOURCES]
-        objs.append(self.cc('host/hmathc', 'host/hmathc.c', self.driver()))
+        objs += [self.cc(folder + '/k_' + n, 'kernel/%s.c' % n, avstream) for n in self.AVSTREAM_SOURCES]
+        objs.append(self.cc(folder + '/hmathc', 'host/hmathc.c', self.driver()))
         # The bitmap routines and the export table over them, with no DDK header (kernel/wdmext.c).
-        objs += [self.cc('host/k_' + n, 'kernel/%s.c' % n, self.driver()) for n in ('bitmap', 'wdmext')]
-        objs.append(self.asm('host/hmath', 'host/hmath.asm'))
+        objs += [self.cc(folder + '/k_' + n, 'kernel/%s.c' % n, self.driver()) for n in ('bitmap', 'wdmext')]
+        objs.append(self.asm(folder + '/hmath', 'host/hmath.asm'))
         # The compiler's handlers for hosted drivers built with __try, over the
         # kernel's RtlUnwind (design record 0007, section 4a).
-        objs.append(self.cc('host/k_wkseh', 'kernel/wkseh.c', self.driver()))
-        objs.append(self.asm_def('host/wkseh', 'kernel/wkseh.asm', 'WK_SEH_IMPORT'))
+        objs.append(self.cc(folder + '/k_wkseh', 'kernel/wkseh.c', self.driver()))
+        objs.append(self.asm_def(folder + '/wkseh', 'kernel/wkseh.asm', 'WK_SEH_IMPORT'))
         # STREAM.SYS's MmProbeAndLockPages under an exception frame (design
         # record 0033, section 3.10).
-        objs.append(self.asm('host/hstrlock', 'host/hstrlock.asm'))
+        objs.append(self.asm(folder + '/hstrlock', 'host/hstrlock.asm'))
         objs.append(self.cc('ks_memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET'])))
         self.check_compiled()
         # The zero-initialized data in .data, so that no section of the image is
         # marked as uninitialized data for NT 3.1's loader, as the GCC build has it.
-        self.link('WDMHOST.SYS', objs, [os.path.join(self.nt4lib, 'ntoskrnl.lib'),
+        self.link(image, objs, [os.path.join(self.nt4lib, 'ntoskrnl.lib'),
                                         os.path.join(self.nt4lib, 'hal.lib')], ['-merge:.bss=.data'])
 
     def import_lib(self, name, dll, names, undecorate=False):
@@ -813,6 +827,26 @@ class Build:
         self.link_def('WKLVLIB.SYS', o['WKLVLIB'], lib('ntoskrnl.lib'), [('WkLevelAsk@0', '_WkLevelAsk@0')])
         self.link_def('WKLIBT.SYS', o['WKLIBT'], lib('ntoskrnl.lib'),
                       [('DllInitialize', '_DllInitialize@4'), ('WkltValue', 'WkltValue'), ('WkltPoke', 'WkltPoke')])
+
+    def group_msiq(self):
+        """Hosted, native and Win32 QA images for design record 0046."""
+        lib = os.path.join(self.w2k, 'libfre', 'i386')
+        nt = os.path.join(lib, 'ntoskrnl.lib')
+        hal = os.path.join(lib, 'hal.lib')
+        probe = self.cc('wkmsiq', 'qa/wkmsiq.c', self.ddk())
+        msi = self.cc('wkmsicm', 'qa/wkmsicoll.c', self.nt())
+        rdc = self.cc('wkmsicr', 'qa/wkmsicoll.c', self.nt(['-DWK_MSIQ_COLLIDE_RDC']))
+        user = self.cc('wkmsiuser', 'qa/wkmsiuser.c', self.driver())
+        self.check_compiled()
+        self.link('WKMSIQ.SYS', [probe], [nt, hal])
+        self.link('WKMSICM.SYS', [msi], [nt])
+        self.link('WKMSICR.SYS', [rdc], [nt])
+        path = os.path.join(self.out, 'MSIQ.EXE')
+        kernel32 = os.path.join(self.msvc, 'VC98', 'LIB', 'KERNEL32.LIB')
+        self.run('MSIQ.EXE', [self.tool['link'], '-nologo', '-nodefaultlib', '-machine:ix86',
+                             '-subsystem:console,3.10', '-osversion:3.10',
+                             '-entry:msiqEntry', '-out:' + path, user, kernel32])
+        finish_image(path)
 
     def group_rel1probes(self):
         """Hosted test images for release 1 readings 1.4-R, 1.6-R and 4.6-R."""
@@ -1780,7 +1814,7 @@ def main(argv):
     p.add_argument('--watcom', default=os.environ.get('WATCOM') or tools_kit(['watcom'], 'h/stdio.h'))
     p.add_argument('groups', nargs='*', choices=['nt', 'class', 'host', 'tests', 'selftest', 'vmm', 'wkw120vxd', 'ndis', 'wpavxd', 'w32',
                                                  'w120', 'wkwltest', 'wkwltest51', 'wkwltest51host', 'wkwltestfe', 'ndis51vxd',
-                                                 'rel1probes', 'info-probe'])
+                                                 'rel1probes', 'msiq', 'host-msiq-fail', 'info-probe'])
     args = p.parse_args(argv)
     if not args.groups:
         args.groups = list(WHOLE)
@@ -1808,7 +1842,7 @@ def main(argv):
             (args.nt4ddk, 'lib/i386/free/ntoskrnl.lib', '--nt4ddk, WK_NT4DDK or tools/nt4ddk')]
     if args.groups in (['w32'], ['info-probe']):
         need = []
-    elif set(args.groups) <= {'wkwltest', 'wkwltest51', 'wkwltest51host', 'wkwltestfe', 'rel1probes'}:
+    elif set(args.groups) <= {'wkwltest', 'wkwltest51', 'wkwltest51host', 'wkwltestfe', 'rel1probes', 'msiq'}:
         need = need[:2]  # These test images link only 2000 DDK libraries.
     if {'w32', 'info-probe'} & set(args.groups) and not (args.watcom and os.path.isfile(os.path.join(args.watcom, 'h', 'stdio.h'))):
         print('build_msvc: no h/stdio.h under %r (--watcom, WATCOM or tools/watcom)' % args.watcom)
@@ -1831,7 +1865,7 @@ def main(argv):
         return 0
     b = Build(args)
     for g in args.groups:
-        getattr(b, 'group_' + g)()
+        getattr(b, 'group_' + g.replace('-', '_'))()
     print('build_msvc: %s done' % ', '.join(args.groups))
     return 0
 

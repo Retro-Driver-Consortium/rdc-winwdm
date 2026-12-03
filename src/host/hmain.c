@@ -695,7 +695,19 @@ static NTSTATUS hostStart(PDRIVER_OBJECT driver, PUNICODE_STRING registryPath)
     if (!NT_SUCCESS(status)) { WhWdmExit(); return status; }
     status = WhMsiCreate(driver);
     if (!NT_SUCCESS(status)) { IoDeleteDevice(control); control = NULL; WhWdmExit(); return status; }
+#ifdef WK_TEST_FAIL_AFTER_HELPER
+    /* Keep the normal bus initialization path in this image as well. */
+    {
+        static volatile BOOLEAN failAfterHelper = TRUE;
+        if (failAfterHelper) {
+            WhLog("host: test failure after helper creation\n");
+            status = STATUS_UNSUCCESSFUL;
+        } else
+            status = WhCreateBusDriver(hostDispatch);
+    }
+#else
     status = WhCreateBusDriver(hostDispatch);
+#endif
     if (!NT_SUCCESS(status)) { WhMsiDelete(); IoDeleteDevice(control); control = NULL; WhWdmExit(); return status; }
     /* Nothing below fails the host's load. */
     WhTickInit();

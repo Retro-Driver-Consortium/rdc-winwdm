@@ -54,6 +54,7 @@ NE_LE_IMAGES = build/W16CHECK.EXE build/WIN95/WDMWAV16.DRV build/WIN3/SETUP.EXE 
     $(VMM_IMAGES) build/fsdiag/WINWDM.386 build/kitload/WINWDM.386 build/pldrprobe/WINWDM.386 build/cmtrace/WINWDM.386 build/WKW120.VXD $(NDIS51_9X_IMAGES) build/WKN51.SYS build/WKN51U.SYS \
     $(patsubst build/%,build/WIN3/%,$(VMM_IMAGES)) \
     build/WKCLASS.SYS build/WKMISS.SYS build/WKNOTIFY.SYS build/WKSHARE.SYS build/WKSTOP.SYS \
+    build/WKMSIQ.SYS build/MSIQ.EXE build/WKMSICM.SYS build/WKMSICR.SYS build/WDMHOSTF.SYS \
     build/WKUSBD.SYS build/WWXPLOCK.SYS build/WWXPPCI.SYS build/WWXPCACH.SYS build/WKLVREG.EXE build/WKCMSS.VXD build/CMSS.EXE build/QAINFO/INFO.EXE build/PMCHECK.EXE build/GATETEST.EXE \
     build/WWXPMEM.SYS build/WWXPVAL.SYS build/WWXPOWN.SYS build/WWXPNC.SYS build/WWXPSECT.SYS build/WWXPCX8.SYS build/WWXPDSP.SYS build/WWXPDPC.SYS \
     build/WWXPID.SYS build/WWXPCOND.SYS build/WWXPVER.SYS build/WWXPSKU.SYS build/WWXPPID.SYS \

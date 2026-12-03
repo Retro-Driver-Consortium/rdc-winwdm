@@ -206,3 +206,44 @@ and excess lengths, wire offsets, untouched caller fields and tails,
 service masks, fake IRQL cases and the shared collision decision. Build
 the host and check its imports. Guest readings should exercise both
 query versions and repeat the mode 4 start on legacy NT.
+
+### 9.1 Guest probes for 4.9-R
+
+Use the same rows on NT 3.1, 3.50, 3.51 and 4.0. The
+[helper test record](../testing/msi4nt-helper-device.md#owed-readings)
+lists every check name and the guest commands. The fixtures are built
+by the explicit msiq and host-msiq-fail groups and are QA images.
+
+1. WKMSIQ.SYS sends buffered MSI and neither-buffered RDC internal
+   device controls to opened devices. It checks MSI reply Size, Magic,
+   Version, Reserved and FindRoutine and checks the RDC V2.1 prefix Size,
+   returned length, Magic, major/minor, version, Services, Flags,
+   the three NULL service addresses and FindRoutine. The V2.0 length,
+   service mask and untouched V2.1 tail are read separately.
+2. It checks lookup.same-pointer across the two devices. The hosted
+   address checks compare with the IAT-bound IoCreateDevice, and the
+   kernel address checks compare with the IAT-bound RtlInitUnicodeString
+   from the kernel on each system.
+3. lookup.unknown, lookup.empty, lookup.odd, lookup.non-ascii and
+   lookup.long each expect NULL.
+4. msi.query-dispatch and rdc.query-dispatch issue their IRPs between
+   KeRaiseIrql and KeLowerIrql. The 2000 DDK NTDDK.H IRP completion
+   contract lets the probe retain the IRP until it can free it. The
+   caller-owned kernel buffers stay resident through completion. The
+   lookup.dispatch and lookup.passive checks expect NULL and the
+   imported IoCreateDevice address, respectively.
+5. The address checks run after both file objects are dereferenced.
+   MSIQ.EXE reopens the devices after the DriverEntry-only probe has
+   finished. The evidence is the retained callback call and the later
+   native opens. WDMHOST supplies no unload callback.
+6. WDMHOSTF.SYS uses WK_TEST_FAIL_AFTER_HELPER to force the status at
+   the last fallible startup step, WhCreateBusDriver, after helper
+   creation and before publication. It takes the existing WhMsiDelete,
+   control deletion and WhWdmExit cleanup. MSIQ.EXE checks the three
+   native names after the failure. An ordinary host then starts on
+   the same boot.
+7. WKMSICM.SYS or WKMSICR.SYS owns its corresponding native name
+   before the host starts. The host logs the skip for the collision;
+   msi.collision-owner or rdc.collision-owner reads the fixture's
+   distinct status. The other endpoint runs its reply and resolver
+   checks under the ordinary host. Use separate boots for both owners.
