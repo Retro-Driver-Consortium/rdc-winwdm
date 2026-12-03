@@ -1182,3 +1182,21 @@ failed removal, and matching and differing hashes. The tests caught all
 hook copies. The latter checks resolve the call relocations and catch
 redirections of both the control trace and the observer. The guest
 readings of record 0070, section 5, are still owed.
+
+## 25. The first guest readings of the NDIS.VXD lookup probe (task 6.12-R)
+
+Two single emulator readings in QEMU, on the guest queue's second machine: Windows 98 Second Edition (`w98se-nonusb` base) and Windows Me (`winme-stock-base`), each from a fresh overlay, `WKN51.VXD` (SHA-256 c05a81f4235348252fba36f612a79f853f8053ea84abb72195ec913a25030b01, `wt/wwlan3-vxd` 63b3e5f8, the build's one-object LE image) copied to `C:\WINDOWS\SYSTEM\WKN51` with its libraries and detectors, `HKLM\System\CurrentControlSet\Services\VxD\WKN51` with `StaticVxD` (as `desktop.nsi` writes it) plus `Start` 0 and `FullLookupProbe` 1, one restart, the debug console kept.
+
+Three earlier attempts showed nothing on the debug console and a RAM scan of the guest found no loaded descriptor block: the image was not loaded by VMM at all, with the registry key, with `Start` added and with `device=` in `SYSTEM.INI` (the earlier build's NASM `.data` section had made a second LE object with flags 2243h; an independent read-only review named it, the fix keeps one object with flags 2245h and the build check asserts the layout). With the corrected image both systems loaded it and printed the probe.
+
+| | Windows 98 SE | Windows Me |
+|---|---|---|
+| Gate lines | Sys_Critical_Init and Device_Init: registry reads 0/0/0 (all succeeded), value 1 | the same |
+| Hook | installed at Sys_Critical_Init; saw the registration of `NDIS.SYS` during Device_Init, caller c0375c9b | the same, caller c037814c |
+| The table seen | 277 names (115h functions and names), highest ordinal 115h, layer base 116h, hash 672271e1 | 272 names (110h), highest 110h, base 111h, hash e3e70230 |
+| Other calls seen | the tables of `ntoskrnl.exe`, `hal.dll`, `ntpnp.sys`, `ks.sys`, `PCI.DLL`, `PCIMP.PCI`, `WMIDRV.SYS`, `TCPIP.SYS` | one more call only (`NDIS.SYS`) |
+| NDIS descriptor block | c0018a14, order 54002000h; the present run of pages around it c0001000 to c007cfff | c0018ea8, order 54002000h; run c0001000 to c0078fff |
+| Scan of that run for the call sequence | 3 hits, all inside `WKN51.VXD` itself (the probe's own constants), none a table of `NDIS.SYS` | the same, 3 hits, none |
+| Summary line | `scan=no hook=yes hashes=unavailable` | the same |
+
+What it shows. The registration of the `NDIS.SYS` table is made during Device_Init (the loader's hook sees it, with the registering code's address in the system area above the low static VxDs), by code that is not in the pages around NDIS's descriptor block: a scan of the loaded image, record 0070's option (a), cannot find it, and the offline reader finds no named NDIS exports in the standalone `NDIS.VXD` of the 98 SE CD (`ndis-summary`: "no named NDIS exports"; `ntkern.vxd` of that CD carries the tables of `ntoskrnl.exe`, `ntpnp.sys` and `hal.dll`, with the counts the hook saw, 359, 16, 34). The hook finds the whole table, count, highest ordinal and layer base exactly, with no scan and no file, installed at the VxD's Sys_Critical_Init, which every VxD receives before any Device_Init; the names themselves are behind the name array the hook reports. The hook was removed at the layer's own Device_Init with `hook remove=ok`, the layer's table registered (`WKN51: registered ndis.sys`) and the system went on to the desktop. Not read: the hook's `ndis.sys` names compared with a second source (the hash of the names in the guest against an independent list), Windows 98 First Edition, the comparison of the two systems' hashes with the CDs' files (this reading used the guests' own files).
