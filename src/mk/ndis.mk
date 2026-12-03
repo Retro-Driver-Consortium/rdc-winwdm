@@ -81,13 +81,15 @@ build/pebind_test: qa/pebind_test.c kernel/pebind.c kernel/pebind.h | build
 	$(CC) -std=c99 -Wall -Wextra -Werror -O2 $(filter %.c,$^) -o $@
 
 # The Windows 2000 loader stubs and their concurrent fake-system reading.
-MSVC_IMAGES += build/WKN51.SYS build/WKN51U.SYS
-imports: build/WKN51.SYS build/WKN51U.SYS
-CHECK_TESTS += build/wkn51_test build/wkn51route_test
+MSVC_IMAGES += build/WKN51.SYS build/WKN51U.SYS build/WKN51K.SYS
+imports: build/WKN51.SYS build/WKN51U.SYS build/WKN51K.SYS
+CHECK_TESTS += build/wkn51_test build/wkn51route_test build/wkn51wdf_test
 
 build/wkn51route_test: CPPFLAGS += -DWK51_ROUTE_9X
-build/wkn51_test build/wkn51route_test: qa/wkn51_test.c qa/wkn51_host.h qa/wkn51packet_host.h ndis/wkn51.c ndis/wkn51.h ndis/wkndisabi.h ndis/ndis51.c ndis/ndis51.h kernel/pebind.h include/wkn51path.h | build
-	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWK51_TEST qa/wkn51_test.c ndis/ndis51.c -o $@
+build/wkn51wdf_test: CPPFLAGS += -DWK51_WDF
+build/wkn51wdf_test: ndis/wkn51wdf.c kernel/pebind.c
+build/wkn51_test build/wkn51route_test build/wkn51wdf_test: qa/wkn51_test.c qa/wkn51_host.h qa/wkn51packet_host.h ndis/wkn51.c ndis/wkn51.h ndis/wkndisabi.h ndis/ndis51.c ndis/ndis51.h kernel/pebind.h include/wkn51path.h | build
+	$(CC) $(CPPFLAGS) -std=c11 -Wall -Wextra -Werror -O2 -pthread -DWK51_TEST $(filter-out ndis/wkn51.c,$(filter %.c,$^)) -o $@
 
 # The native 98 Second Edition and Me supplement, built by ndis51vxd.
 NDIS51_9X_IMAGES = build/N51/WKN51.VXD build/N51/WKN50F.SYS build/N51/WKN51L.SYS build/N51/WKN51M.SYS build/N51/WKN51R.SYS

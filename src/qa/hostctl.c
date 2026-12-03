@@ -715,10 +715,10 @@ static int adoptionWrite(void *context, int which, const HcValue *v)
     return r == ERROR_SUCCESS || (!v->present && r == ERROR_FILE_NOT_FOUND);
 }
 
-static int adoptionImports(void *context, const char *path)
+static int adoptionImports(void *context, const char *path, const char *module)
 {
     (void)context;
-    return fileImportScan(path, "usbd.sys");
+    return fileImportScan(path, module);
 }
 
 /* The module rule (record 0039, section 3.2): the target may import only

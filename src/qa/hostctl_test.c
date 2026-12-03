@@ -810,11 +810,11 @@ static int adoptWrite(void *context, int which, const HcValue *v)
     return 1;
 }
 
-static int adoptImports(void *context, const char *path)
+static int adoptImports(void *context, const char *path, const char *module)
 {
     Adoption *a = (Adoption *)context;
     CHECK(!strcmp(path, a->expected));
-    return a->hasDriver ? HcImportsModule(a->image.bytes, a->image.size, "usbd.sys") : -1;
+    return a->hasDriver ? HcImportsModule(a->image.bytes, a->image.size, module) : -1;
 }
 
 static int adoptExists(void *context, const char *path)
@@ -832,15 +832,19 @@ static void value(HcValue *v, const char *text, unsigned long type)
 }
 
 static HcAdoption adoptOps = {NULL, adoptRead, adoptWrite, adoptImports, adoptExists, NULL};
-static void adoptionInit(Adoption *a, const char *path, int usb, unsigned long type)
+static void adoptionInit(Adoption *a, const char *path, int imports, unsigned long type)
 {
-    static const char *modules[] = {"ndis.sys", "UsBd.SyS"};
+    const char *modules[3] = {"ndis.sys"};
+    unsigned count = 1;
+    if (imports & 1) modules[count++] = "UsBd.SyS";
+    if (imports & 2) modules[count++] = "WdFlDr.SyS";
     memset(a, 0, sizeof(*a));
     value(&a->values[0], path, type);
-    build(&a->image, modules, usb ? 2 : 1);
+    build(&a->image, modules, count);
     a->hasDriver = a->hasStub = 1;
     strcpy(a->expected, DRIVERS "\\vendor.sys");
-    strcpy(a->stub, usb ? DRIVERS "\\WKN51U.SYS" : DRIVERS "\\WKN51.SYS");
+    strcpy(a->stub, DRIVERS);
+    strcat(a->stub, imports & 2 ? "\\WKN51K.SYS" : imports & 1 ? "\\WKN51U.SYS" : "\\WKN51.SYS");
     adoptOps.context = a;
 }
 
@@ -861,13 +865,14 @@ static void adoption(void)
     Adoption a;
     HcValue original[3], adopted[3];
     const char *why;
-    int usb, form, type, stage;
-    for (usb = 0; usb < 2; ++usb) for (form = 0; form < 3; ++form) for (type = 1; type <= 2; ++type) {
-        adoptionInit(&a, paths[form], usb, (unsigned long)type);
+    int imports, form, type, stage;
+    for (imports = 0; imports < 4; ++imports) for (form = 0; form < 3; ++form) for (type = 1; type <= 2; ++type) {
+        adoptionInit(&a, paths[form], imports, (unsigned long)type);
         memcpy(original, a.values, sizeof(original));
         CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 1);
         CHECK(a.values[0].type == 2 && !strcmp((char *)a.values[0].data,
-              usb ? "System32\\Drivers\\WKN51U.SYS" : "System32\\Drivers\\WKN51.SYS"));
+              imports & 2 ? "System32\\Drivers\\WKN51K.SYS" :
+              imports & 1 ? "System32\\Drivers\\WKN51U.SYS" : "System32\\Drivers\\WKN51.SYS"));
         CHECK(a.values[1].type == (unsigned long)type && a.values[1].size == original[0].size &&
               !memcmp(a.values[1].data, original[0].data, original[0].size));
         CHECK(a.values[2].type == 1 && !strcmp((char *)a.values[2].data, "vendor.sys"));
@@ -894,6 +899,13 @@ static void adoption(void)
         CHECK(sameValues(a.values, adopted));
     }
     /* Refusals preserve every registry value and perform no writes. */
+    for (imports = 2; imports < 4; ++imports) {
+        adoptionInit(&a, paths[0], imports, 1);
+        a.hasStub = 0;
+        memcpy(original, a.values, sizeof(original));
+        CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0);
+        CHECK(a.writes == 0 && sameValues(a.values, original));
+    }
     adoptionInit(&a, "\\SystemRoot\\vendor.sys", 0, 1);
     memcpy(original, a.values, sizeof(original));
     CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0);
@@ -921,6 +933,8 @@ static void adoption(void)
     a.hasDriver = 1; a.image.bytes[0] = 0;
     CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
     a.readFail = 1;
+    CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    adoptionInit(&a, "System32\\Drivers\\wkn51k.sys", 0, 1);
     CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
     adoptionInit(&a, "System32\\Drivers\\wkn51u.sys", 0, 1);
     CHECK(HcNdis51(&adoptOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
@@ -962,11 +976,11 @@ static int wdmAdoptWrite(void *context, int which, const HcValue *v)
     return 1;
 }
 
-static int wdmImports(void *context, const char *path)
+static int wdmImports(void *context, const char *path, const char *module)
 {
     WdmAdopt *a = (WdmAdopt *)context;
     CHECK(!strcmp(path, a->expected));
-    return a->hasDriver ? HcImportsModule(a->image.bytes, a->image.size, "usbd.sys") : -1;
+    return a->hasDriver ? HcImportsModule(a->image.bytes, a->image.size, module) : -1;
 }
 
 static int wdmExists(void *context, const char *path)
@@ -1178,6 +1192,8 @@ static void wdm120Adoption(void)
     /* Already adopted by the NDIS 5.1 stubs, by their ImagePath or their
      * saved or image values. */
     wdmInit(&a, "System32\\Drivers\\wkn51.sys", 0, 1);
+    CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
+    wdmInit(&a, "System32\\Drivers\\WKN51K.SYS", 0, 1);
     CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
     wdmInit(&a, "System32\\Drivers\\WKN51U.SYS", 0, 1);
     CHECK(HcWdm120(&wdmOps, DRIVERS, 0, &why) == 0 && a.writes == 0);
@@ -1441,9 +1457,11 @@ static void inuse(void)
     s.path[0] = s.path[1] = 1;
     s.paths[0] = "\\SystemRoot\\System32\\Drivers\\WKN51.SYS";
     s.paths[1] = "system32\\drivers\\wkn51u.sys";
-    s.params[0] = s.params[1] = 0;
+    s.names[2] = "kmdf"; s.open[2] = s.path[2] = 1;
+    s.paths[2] = "system32\\drivers\\wkn51k.sys";
+    s.params[0] = s.params[1] = s.params[2] = 0;
     r = runInuse(&s, names, sizeof(names), what, sizeof(what));
-    CHECK(r == HC_INUSE_FOUND && !strcmp(names, "half usb"));
+    CHECK(r == HC_INUSE_FOUND && !strcmp(names, "half usb kmdf"));
 
     /* An ImagePath naming another driver, its Parameters empty: free. */
     inuseInit(&s);

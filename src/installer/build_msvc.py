@@ -1035,12 +1035,14 @@ class Build:
         """Windows 2000 loader stubs (design record 0044, section 3.4).
 
         The generated system tables are tracked; the build never regenerates
-        them. Only the USB form acquires a dependency on usbd.sys.
+        them. The USB and KMDF forms depend on usbd.sys. Only the KMDF form
+        depends on wdfldr.sys.
         """
         shared = [self.cc('ndis/pebind51', 'kernel/pebind.c', self.ddk()),
                   self.cc('ndis/pure51', 'ndis/ndis51.c', self.ddk()),
                   os.path.join(self.obj, 'ndis', 'memory.obj')]
-        for suffix, flags in (('', []), ('u', ['-DWK51_USBD'])):
+        usb = ['-DWK51_USBD']
+        for suffix, flags in (('', []), ('u', usb), ('k', usb + ['-DWK51_WDF'])):
             objs = [self.cc('ndis/wkn51' + suffix, 'ndis/wkn51.c', self.ddk(flags)),
                     self.cc('ndis/wkn51sys' + suffix, 'ndis/wkn51sys.c', self.ddk(flags))]
             names = ['ndis.lib', 'ntoskrnl.lib', 'hal.lib']
@@ -1048,6 +1050,12 @@ class Build:
                 names.append('usbd.lib')
             objs.append(self.ndis51_aliases(bool(suffix)))
             libs = [os.path.join(self.w2k, 'libfre', 'i386', n) for n in names]
+            if suffix == 'k':
+                objs.append(self.cc('ndis/wkn51wdf', 'ndis/wkn51wdf.c', self.ddk(flags)))
+                libs.append(self.import_lib('ndis/wdfldr', 'wdfldr.sys',
+                                            ['WdfVersionBind@16', 'WdfVersionUnbind@12',
+                                             'WdfVersionBindClass@12', 'WdfVersionUnbindClass@12'],
+                                            undecorate=True))
             self.check_compiled()
             self.link('WKN51' + suffix.upper() + '.SYS', objs + shared, libs)
 

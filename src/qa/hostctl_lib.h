@@ -361,7 +361,7 @@ typedef struct {
     void *context;
     int (*read)(void *, int, HcValue *);
     int (*write)(void *, int, const HcValue *);
-    int (*imports)(void *, const char *); /* usbd.sys: -1 unreadable, 0 no, 1 yes */
+    int (*imports)(void *, const char *, const char *); /* module: -1 unreadable, 0 no, 1 yes */
     int (*exists)(void *, const char *);
     /* The module rule (record 0039, section 3.2): the first imported module
      * outside the allowed set, into OUT (HC_IMPORT_CAP bytes); 1 found, 0
@@ -411,15 +411,15 @@ static void hcWhy2(const char *a, const char *b)
 
 /* One loader-stub adoption: the value names and stubs a scheme shares and
  * the checks a record adds. The NDIS 5.1 scheme (record 0044, section 3.4)
- * sets only valueName, stubL and stubU; the WDM 1.20 scheme (record 0039,
+ * sets only valueName, stubL, stubU and stubK; the WDM 1.20 scheme (record 0039,
  * section 3.2) adds the other scheme's stubs and values (a service already
  * adopted by either is refused), the supplement WKW120.SYS (which must be
  * present beside the chosen stub), checkStart (a boot-start service is
  * refused) and checkImports (the module rule of ops->foreign). */
 typedef struct {
     const char *valueName[3];        /* ImagePath, saved ImagePath, image name */
-    const char *stubL, *stubU;       /* the two loader stubs */
-    const char *otherStubL, *otherStubU;   /* the other scheme's stubs, or NULL */
+    const char *stubL, *stubU, *stubK;   /* this scheme's stubs */
+    const char *otherStubL, *otherStubU, *otherStubK;   /* the other scheme's stubs, or NULL */
     const char *otherSaved, *otherImage;   /* the other scheme's saved and image values, or NULL */
     const char *supplement;          /* the supplement the stubs import, or NULL */
     int checkStart;                  /* 1: read and check Start (0 boot start refused) */
@@ -432,7 +432,7 @@ static int HcAdoptCore(const HcAdoption *ops, const HcAdopt *d, const char *driv
 {
     HcValue before[3], after[3]; /* ImagePath, saved ImagePath, image name */
     HcValue start, other[2];
-    int order[3], i, n = 0, usb, rollback = 1;
+    int order[3], i, n = 0, usb = 0, wdf = 0, rollback = 1;
     const char *name, *stub = NULL, *avsStub = "WKW120A.SYS";
     char path[HC_PATH_CAP], module[HC_IMPORT_CAP];
     *why = "cannot read service values";
@@ -466,6 +466,8 @@ static int HcAdoptCore(const HcAdoption *ops, const HcAdopt *d, const char *driv
         if (!hcString(&before[0]) || !(name = hcDriverName((const char *)before[0].data))) return 0;
         *why = "service is already adopted";
         if (hcSame(name, avsStub) || hcSame(name, d->stubL) || hcSame(name, d->stubU) ||
+            (d->stubK && hcSame(name, d->stubK)) ||
+            (d->otherStubK && hcSame(name, d->otherStubK)) ||
             (d->otherStubL && hcSame(name, d->otherStubL)) ||
             (d->otherStubU && hcSame(name, d->otherStubU)) ||
             before[1].present || before[2].present ||
@@ -481,8 +483,13 @@ static int HcAdoptCore(const HcAdoption *ops, const HcAdopt *d, const char *driv
             if (hcU32(start.data) != 1 && hcU32(start.data) != 3) return 0;
         }
         *why = "driver image cannot be read as PE32";
-        if (!hcJoin(path, drivers, name) || (usb = ops->imports(ops->context, path)) < 0) return 0;
-        stub = usb ? d->stubU : d->stubL;
+        if (!hcJoin(path, drivers, name)) return 0;
+        if (d->stubK && (wdf = ops->imports(ops->context, path, "wdfldr.sys")) < 0) return 0;
+        if (wdf) stub = d->stubK;
+        else {
+            if ((usb = ops->imports(ops->context, path, "usbd.sys")) < 0) return 0;
+            stub = usb ? d->stubU : d->stubL;
+        }
         if (d->checkImports) {
             int fr = ops->foreign(ops->context, path, module, sizeof(module));
             *why = "driver image cannot be read as PE32";
@@ -549,14 +556,14 @@ static int HcAdoptCore(const HcAdoption *ops, const HcAdopt *d, const char *driv
 
 static const HcAdopt HcNdis51Desc = {
     { "ImagePath", "WkNdis51OriginalImagePath", "WkNdis51Image" },
-    "WKN51.SYS", "WKN51U.SYS",
-    NULL, NULL, NULL, NULL, NULL, 0, 0
+    "WKN51.SYS", "WKN51U.SYS", "WKN51K.SYS",
+    NULL, NULL, NULL, NULL, NULL, NULL, 0, 0
 };
 
 static const HcAdopt HcWdm120Desc = {
     { "ImagePath", "WkW120OriginalImagePath", "WkW120Image" },
-    "WKW120L.SYS", "WKW120U.SYS",
-    "WKN51.SYS", "WKN51U.SYS",
+    "WKW120L.SYS", "WKW120U.SYS", NULL,
+    "WKN51.SYS", "WKN51U.SYS", "WKN51K.SYS",
     "WkNdis51OriginalImagePath", "WkNdis51Image",
     "WKW120.SYS", 1, 1
 };
@@ -827,7 +834,7 @@ static int HcInUseCore(const HcInuse *ops, const char *stubL, const char *stubU,
 static int HcNdis51InUse(const HcInuse *ops, char *names, int namesCapacity,
                          char *what, int whatCapacity)
 {
-    return HcInUseCore(ops, "WKN51.SYS", "WKN51U.SYS", NULL, "WkNdis51Image",
+    return HcInUseCore(ops, "WKN51.SYS", "WKN51U.SYS", "WKN51K.SYS", "WkNdis51Image",
                        names, namesCapacity, what, whatCapacity);
 }
 
