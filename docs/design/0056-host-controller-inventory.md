@@ -299,8 +299,10 @@ only \Driver\Disk and \Driver\ScsiDisk.
 In rdc-usb-function-drivers at
 `f3bf98089e972df20f3aa3f9f04c97ce8a09de2b`, see
 `src/basic/storage/rdcumsnp.c` (NtScsidiskService, NtLoadClassAlias
-and NtIsClassDisk). The provider checks the native service's image and
-owner defaults and loads the stock image through its alias link to
+and NtIsClassDisk). NtLoadClassAlias uses the unnumbered name when
+NtAliasNumber is zero and adds the decimal suffix for subsequent
+numbers. The provider checks the native service's image and owner
+defaults and loads the stock image through its alias link to
 the system drivers directory. The class-rig rdcumsc.sys image
 (SHA-256
 `848310c18240de27f0fd9050d270fa3a30cc5a877aeab33ea271b18b701cd5ad`)
@@ -326,9 +328,27 @@ before/after ownership checks. The driver name uses the existing
 kernel-object trust model. The inventory does not use the alias to
 infer a disk address or a controller association.
 
-Log at most 16 per-disk breadcrumbs per scan, including an alias match,
-and at most two scan summaries. The per-disk budget bounds work in the
-host logger even when the 256-ordinal scan finds many gaps. The guest
-reading must establish whether the earlier NT 3.51 run used the alias
-and confirm the D row on NT 3.51 and NT 4.0. Keep the v1 and v2 formats
-and output wording.
+Log at most 16 per-disk breadcrumbs per scan, including an alias match.
+The per-disk budget bounds work in the host logger even when the
+256-ordinal scan finds many gaps. The guest reading must establish
+whether the earlier NT 3.51 run used the alias and confirm the D row on
+NT 3.51 and NT 4.0. Keep the v1 and v2 formats and output wording.
+
+### Inventory diagnostics
+
+Recommended option, lane decision. Each summary logs its first count
+tuple and later changes to that tuple. A poll of stable counts adds no
+summary lines. The disk worker owns the scan summary state under the
+single-worker gate. The caller compares the join counts under the PnP
+lock and logs after releasing it. Successful v2 replies with no ports
+can report zero counts. The worker publishes its final candidate count
+before signaling completion, and the caller computes the join before
+forming the reply. Ineligible calls queue no worker and use zero disk
+counts. A failed wait or reply adds no join summary.
+
+Report an address wait timeout separately from an unsuccessful wait
+or a failed IOCTL completion. Read the output Length for diagnostics
+only after a successful completion with a full-size reply. Keep the
+disk acceptance checks and both guest matching breadcrumbs. The host
+test checks summary suppression and counted alias rejection. The guest
+reading covers the class IOCTL and ownership join.

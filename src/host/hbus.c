@@ -1927,16 +1927,24 @@ static BOOLEAN inventoryQueryAddress(WH_DISK_SCAN *scan, ULONG disk, PFILE_OBJEC
     WK_XCHG(&diskRequestBusy[disk], 1);
     IoCallDriver(device, irp);
     timeout.QuadPart = -1000000;      /* 100 ms in relative 100 ns units */
-    if (KeWaitForSingleObject(&request->Done, Executive, KernelMode, FALSE, &timeout) == STATUS_SUCCESS) {
-        if (irp->IoStatus.Status == STATUS_SUCCESS && irp->IoStatus.Information == sizeof(*address) &&
-            request->Address.Length == sizeof(*address)) {
-            *address = request->Address;
-            valid = TRUE;
-        } else inventoryDiskLog(scan, "inv: disk %u: address ioctl %08x info %u length %u\n",
-            disk, irp->IoStatus.Status, (ULONG)irp->IoStatus.Information, request->Address.Length);
-    } else {
-        inventoryDiskLog(scan, "inv: disk %u: address ioctl timeout\n", disk);
+    status = KeWaitForSingleObject(&request->Done, Executive, KernelMode, FALSE, &timeout);
+    if (status != STATUS_SUCCESS) {
+        if (status == STATUS_TIMEOUT)
+            inventoryDiskLog(scan, "inv: disk %u: address ioctl timeout\n", disk);
+        else inventoryDiskLog(scan, "inv: disk %u: address ioctl wait %08x\n", disk, status);
         IoCancelIrp(irp);
+    } else if (irp->IoStatus.Status != STATUS_SUCCESS) {
+        inventoryDiskLog(scan, "inv: disk %u: address ioctl completion %08x\n",
+            disk, irp->IoStatus.Status);
+    } else if (irp->IoStatus.Information != sizeof(*address)) {
+        inventoryDiskLog(scan, "inv: disk %u: address ioctl info %u\n",
+            disk, (ULONG)irp->IoStatus.Information);
+    } else if (request->Address.Length != sizeof(*address)) {
+        inventoryDiskLog(scan, "inv: disk %u: address ioctl length %u\n",
+            disk, request->Address.Length);
+    } else {
+        *address = request->Address;
+        valid = TRUE;
     }
     inventoryRequestRelease(request);
     return valid;
@@ -2019,6 +2027,7 @@ done:
 
 static VOID NTAPI inventoryDiskWorker(PVOID context)
 {
+    static WH_INV_SUMMARY summary;       /* serialized by diskScanBusy */
     WH_DISK_SCAN *scan = context;
     PCONFIGURATION_INFORMATION config = IoGetConfigurationInformation();
     ULONG disk, diskCount = config->DiskCount, limit = diskCount;
@@ -2033,7 +2042,8 @@ static VOID NTAPI inventoryDiskWorker(PVOID context)
         scan->Flags |= WK_HOST_INV_DISK_LIMIT;
     }
     scan->LogLeft = 16;
-    WhLog("inv: scan disk count %u limit %u SCSI ports %u\n", diskCount, limit, portCount);
+    if (WhInventorySummaryChanged(&summary, diskCount, limit, portCount))
+        WhLog("inv: scan disk count %u limit %u SCSI ports %u\n", diskCount, limit, portCount);
     for (disk = 0; disk < limit && !WK_LOAD(&scan->Abandoned); ++disk) {
         SCSI_ADDRESS address;
         WK_HOST_INV_DISK *row;
@@ -2106,7 +2116,9 @@ NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written,
 {
     WK_HOST_INV_CONTROLLER *snapshot = NULL;
     WH_DISK_SCAN *scan = NULL;
+    static WH_INV_SUMMARY joinSummary;   /* protected by the PnP lock */
     unsigned int controllers = 0, ports = 0, count = 0, bytes, flags;
+    BOOLEAN logJoin = FALSE;
     unsigned int header = disks ? sizeof(WK_HOST_INV_HEADER_V2) : sizeof(WK_HOST_INV_HEADER);
     NTSTATUS status;
     WH_NAME *name;
@@ -2189,11 +2201,15 @@ NTSTATUS WhControllerInventory(PVOID buffer, ULONG capacity, ULONG_PTR *written,
              !WhInventoryFill((WK_HOST_INV_CONTROLLER *)((PUCHAR)buffer + header),
                               controllers, snapshot, controllers))
         status = STATUS_INVALID_DEVICE_STATE;
-    else *written = bytes;
+    else {
+        *written = bytes;
+        if (scan)
+            logJoin = WhInventorySummaryChanged(&joinSummary, scan->Before.Count, scan->Count, count);
+    }
 
 unlock:
     WhPnpUnlock();
-    if (scan && ports && NT_SUCCESS(status))
+    if (logJoin)
         WhLog("inv: scan registered units %u candidates %u joined %u\n",
             scan->Before.Count, scan->Count, count);
 done:

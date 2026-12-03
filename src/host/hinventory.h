@@ -52,6 +52,23 @@ static __inline int WhInventoryReply(void *buffer, unsigned int capacity,
 #define WH_INV_DISK_MAX 256u
 #define WH_INV_UNIT_MAX 256u
 
+typedef struct WH_INV_SUMMARY {
+    unsigned int Last[3];
+    int Seen;
+} WH_INV_SUMMARY;
+
+static __inline int WhInventorySummaryChanged(WH_INV_SUMMARY *summary,
+    unsigned int first, unsigned int second, unsigned int third)
+{
+    if (summary->Seen && summary->Last[0] == first &&
+        summary->Last[1] == second && summary->Last[2] == third) return 0;
+    summary->Last[0] = first;
+    summary->Last[1] = second;
+    summary->Last[2] = third;
+    summary->Seen = 1;
+    return 1;
+}
+
 static __inline int WhInventoryDiskClassAlias(const unsigned short *name, unsigned int chars)
 {
     static const char prefix[] = "\\driver\\rdcusbdiskclassalias";
