@@ -2,13 +2,13 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Status: pending independent review.
+**Status:** agreed under the maintainers' blanket decision (maintainers: "Existing and future"; (maintainers: "Yes, covers rdc-winwdm (Recommended)"), roadmap question 11), the independent read-only review of the reserve (its findings are applied in sections 2 and 3) and the independent check of the branch agreeing, as it stood on branch `wt/nt35start` when it was submitted for merge into `dev`.
 
 **Roadmap:** tasks 4.6 and 4.6-R. This record extends [0003](0003-wdmhost-bus-drivers.md), section 3.10.
 
 ## 1. Existing path and evidence
 
-Codex disassembly of the local Windows NT 3.5 x86 `HAL.DLL`, RVAs `0x2E0E` through `0x2EC8`, shows `HalAllocateCommonBuffer` calling `MmAllocateContiguousMemory` with highest physical address `0x00FFFFFF`. `Dma32BitAddresses` does not raise the limit. The NT 3.1 HAL has the same ceiling and succeeded in the reading in record 0003. The NT 3.51 HAL honours the 32-bit master flag.
+Disassembly of the local Windows NT 3.5 x86 `HAL.DLL`, RVAs `0x2E0E` through `0x2EC8`, shows `HalAllocateCommonBuffer` calling `MmAllocateContiguousMemory` with highest physical address `0x00FFFFFF`. `Dma32BitAddresses` does not raise the limit. The NT 3.1 HAL has the same ceiling and succeeded in the reading in record 0003. The NT 3.51 HAL honours the 32-bit master flag.
 
 The existing [bus driver readings](../testing/wdmhost-bus-drivers.md) record the second controller failing to allocate its 409600-byte buffer on NT 3.5. The following single QEMU readings of the existing host show the first controller can fail at the same allocation. The identities are the SHA-256 hashes of the supplied `debugcon1.log` captures.
 
@@ -36,4 +36,19 @@ For a pointer inside the reserve, release its run to the bitmap only if the poin
 
 In `make check`, fake reserve creation and its size retries, the kernel gate and lock initialisation, HAL and reserve success, first fit and reuse, zeroing, HAL buffers at both reserve boundaries, mixed HAL and reserve free ordering, mismatched lengths, exhaustion, reserve release on cleanup, slave DMA, narrow masters, and rejection of an unaligned, high or noncontiguous span. Check the import list of the rebuilt host.
 
-Repeat the NT 3.5 QEMU runs at 64 MB and 128 MB. Check the reserve acquisition before hosted image loading, the allocation trace, controller start, USB enumeration, removal and restart. Check the same package on NT 3.1 at 64 MB and confirm the HAL-only path on NT 3.51 and 4.0. The early reserve has no guest reading yet.
+The guest readings are in section 4. Removal and restart are read as the rig reads them (no node on `rdcuxhci` after the restart); a leak check of the reserve is not made.
+
+## 4. Readings with the reserve
+
+Single QEMU readings with `WDMHOST.SYS` built from the reviewed source (SHA-256 `634dc753224942cb99bb99c0f7bc19f3a41357ecda193e2b02e8feb5b634bbf9`), the installer package on the NT 3.1 and NT 3.5 test bases, one xHCI controller with a keyboard. Each identity below is the SHA-256 of the run's `debugcon1.log`. Only the DMA result is claimed.
+
+| QEMU run | Capture SHA-256 | Observation |
+|---|---|---|
+| NT 3.5, 64 MB, console (`c35-fix4`) | `5094a7074fdd88275440e32c5a386f769a914d8194565774c66be4fb305e5c8c` | Reserve of 1048576 bytes taken before the first image loaded. HAL returns NULL for 409600 bytes (100 pages); the reserve serves it (logical `0x4b5000`); the 4608-byte buffer comes from the HAL. Controller, root hub and keyboard started. |
+| NT 3.5, 64 MB, window (`w35-fix4`) | `3ac08d70e92a9482abaf065f83f1b78b75d683d493366cc191d9a46817e06b1d` | The same sequence (logical `0x4b3000`). |
+| NT 3.1, 64 MB, console (`c31-fix4`) | `4d3488266391d6b04c4db23505658485859a7eee03f9dc3015ecc684a4efafe5` | Reserve taken. The 409600-byte buffer is served by the reserve (logical `0x652000`) and the controller, root hub and keyboard start. |
+| NT 3.1, 64 MB, window (`w31-fix4`) | `bc6e46d9b6649ee809742eb2a577f611784f9dea6a5b6cc79e6ba51ad0ca5d4e` | The same (logical `0x68e000`). |
+| NT 3.5, 128 MB, console (`c35-r128`) | `e35c503e68cd723e64b7661b00cb90b2728af2955f3bfbd7831f139022affff3` | Reserve taken, and the HAL then returns both buffers itself (409600 bytes at logical `0x435000`), so reserve and HAL success coexist; the controller, root hub and keyboard started. |
+| NT 3.51, 64 MB, window route with keys (`c351-fix4e`; the fe95nt j2k leg and its older package) | `0d1c8c26f0a400d057ecb14e9172c2e5f5ec0dbd3dc81d7ae49a90b72a63f7c9` | Kernel 3.51: no reserve taken (the gate is NT 3.1 and 3.5 only). The HAL serves both buffers (409600 bytes at logical `0x31c000`, 4608 bytes at `0x469000`). Controller, root hub and keyboard started; no check of this run failed. NT 4.0 is not read. |
+
+In every run above the controller, root hub and keyboard started in the host's tree, and after the restart the host's start and tree answered and no node was on `rdcuxhci`. The runs are not claimed as passes overall: in each NT 3.1 and NT 3.5 run the same 13 or 14 registry and install-record checks of the rig failed (the host's service key and the drivers' keys, the install folder value and the key read after removal). They are unrelated to DMA, fail alike on both systems, and are not investigated here. The reserve is not freed at host unload (the host has no unload callback), so removal and restart read here shows no leak check for it.
