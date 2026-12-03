@@ -126,7 +126,7 @@ static void winUsbKey(PWCHAR key, const UC_DEVINFO *info, const UC_FUNCTION_INFO
     ULONG actual;
     USHORT language;
     key[0] = 0;
-    if (!WhUsbAcquire(NULL, function != NULL)) return;
+    if (!WhUsbAcquire(NULL, (BOOLEAN)(function != NULL))) return;
     if (usbIdentityDescriptor(info, function, 1, 0, 0, data, 18, &actual) || actual != 18 ||
         data[0] != 18 || data[1] != 1 || !data[16]) goto done;
     serial = data[16];
@@ -140,7 +140,7 @@ static void winUsbKey(PWCHAR key, const UC_DEVINFO *info, const UC_FUNCTION_INFO
 done:
     /* The client attachment token has no mapping to the topology IOCTL's
      * device indices. Without a serial there is no safe persistent key. */
-    WhUsbRelease(function != NULL);
+    WhUsbRelease((BOOLEAN)(function != NULL));
 }
 
 /* The WINUSB worker publishes whole-device and function PDOs. Their URBs
