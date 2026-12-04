@@ -1,7 +1,5 @@
 # WINWDM
 
-Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
-
 WINWDM brings a source-compatible subset of the Windows Driver Model (WDM) to legacy x86 Windows. It runs on Windows 95 and Windows NT 3.1 to 4.0, and through optional supplements on Windows 98 First Edition, Second Edition, Me and 2000. The same driver source builds for the Windows Virtual Machine Manager (VMM) and the NT I/O Manager.
 
 On NT 3.1 to 4.0 a driver host loads unchanged WDM driver binaries that the system's own loader rejects. An optional NDIS layer runs NDIS 5 network drivers beside each system's own NDIS. An optional WPA and WPA2 supplicant joins Wi-Fi networks through it.
