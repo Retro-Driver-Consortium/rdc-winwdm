@@ -360,6 +360,9 @@ Function ChooseNdisLevel
   ${If} $0 == $Ndis1
     StrCpy $LevelNdisInput "5.1"
   ${EndIf}
+  ${If} $NdisRouteOffered == 1
+    StrCpy $NdisRequested $LevelNdisInput
+  ${EndIf}
   ${If} $NdisNote != ""
     Call UpdateNdisNote
   ${EndIf}
@@ -509,7 +512,11 @@ Function TargetLeave
   StrCpy $NdisLevel $LevelNdisInput
   Call ResolveLevels
   ${If} $NdisRouteTarget != ""
-    ${NSD_GetText} $NdisRouteTarget $Ndis51Service
+    ${NSD_GetText} $NdisRouteTarget $0
+    ${If} $0 != $Ndis51Service
+      StrCpy $NdisAdoptRequested $0
+      StrCpy $Ndis51Service $0
+    ${EndIf}
     ${If} $NdisValue == "0x501"
     ${AndIf} $Ndis51Service == ""
       MessageBox MB_OK|MB_ICONEXCLAMATION "Enter the target driver for the NDIS 5.1 report."

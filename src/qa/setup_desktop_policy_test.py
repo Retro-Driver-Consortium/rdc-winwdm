@@ -417,6 +417,7 @@ Function ProbePage
     ; Select 5.1 as if the user had used the page, then run the real leave handler.
     ${NSD_Uncheck} $Ndis0
     ${NSD_Check} $Ndis1
+    !insertmacro Click $Ndis1
     ${NSD_SetText} $NdisRouteTarget "ADAPTER"
     StrCpy $TestRoutePage 1
     System::Call 'user32::PostMessageA(p $HWNDPARENT, i 0x408, p 1, p 0)'
@@ -567,12 +568,26 @@ SectionEnd"""
     # Exercise both production SecNdis routes with payload staging stubbed.
     ndis = source.split('Section /o "NDIS layer (optional)" SecNdis\n', 1)[1]
     existing = ndis.split('  StrCpy $NdisStarted "1"', 1)[0]
-    fresh = re.search(r'^    Call ConfigureNdis51Service\n    IfErrors ndis_failed$', ndis, re.M)
-    if not fresh:
-        raise RuntimeError("Missing DESKTOP fresh NDIS 5.1 configuration")
-    ndis_section = existing.replace("${IsWin2000}", '$LevelSystem == "WIN2000"')
-    ndis_section += ('  ${If} $LevelSystem == "WIN2000"\n' + fresh[0] + '\n  ${EndIf}\n'
-                     + nt_cap + '\n  ndis_done:')
+    # Check the production fall-through from payload staging through the
+    # configuration call, then run that block with the two writes stubbed.
+    fresh = ndis.split("  SetOverwrite lastused\n", 1)[1].split("    MessageBox", 1)[0]
+    fresh = "\n".join(line for line in fresh.splitlines() if not line.lstrip().startswith(";"))
+    expected = """  SetOutPath "$INSTDIR"
+  IfErrors ndis_failed
+  ${If} ${IsWin2000}
+    WriteRegDWORD HKLM "${ARP}" "Ndis51" 1
+    IfErrors ndis_failed
+    WriteRegDWORD HKLM "${ARP}" "Ndis51K" 1
+    IfErrors ndis_failed
+    Call ConfigureNdis51Service
+    IfErrors ndis_failed"""
+    if fresh != expected:
+        raise RuntimeError("Missing DESKTOP fresh NDIS 5.1 fall-through to service configuration")
+    fresh = re.sub(r'^    WriteRegDWORD .*$', '    ClearErrors', fresh, flags=re.M)
+    fresh = fresh.replace('  SetOutPath "$INSTDIR"', '  ClearErrors')
+    ndis_section = (existing + fresh + '\n  ${EndIf}\n').replace(
+        "${IsWin2000}", '$LevelSystem == "WIN2000"')
+    ndis_section += nt_cap + '\n  ndis_done:'
     configure = function(source, "ConfigureNdis51Service")
     for command, trace in (
         (r'ReadRegStr $0 HKLM "System\CurrentControlSet\Services\$Ndis51Service\Parameters" "WkNdis51Image"',
@@ -586,6 +601,8 @@ SectionEnd"""
         ("""ExecWait '"$Ndis51Tool" ndis51 release "$Ndis51Service"' $0""",
          r"""DeleteINISec "$EXEDIR\ndis51.ini" "$Ndis51Service"
     StrCpy $0 0"""),
+        ('ReadRegStr $0 HKLM "${ARP}" "Ndis51Service"',
+         r'ReadINIStr $0 "$EXEDIR\ndis51.ini" "kit" "Ndis51Service"'),
         ('WriteRegStr HKLM "${ARP}" "Ndis51Service" "$Ndis51Service"',
          r'WriteINIStr "$EXEDIR\ndis51.ini" "kit" "Ndis51Service" "$Ndis51Service"'),
     ):
@@ -663,6 +680,10 @@ FunctionEnd
     start = source.index("!macro ReadInstalledLevel")
     program += source[start:source.index("!macroend\n", start) + len("!macroend\n")]
     read = function(source, "ReadMaintenance")
+    read = read.replace('ReadRegStr $Ndis51Service HKLM "${ARP}" "Ndis51Service"',
+                        r'ReadINIStr $Ndis51Service "$EXEDIR\ndis51.ini" "kit" "Ndis51Service"')
+    read = re.sub(r'ReadReg(?:Str|DWORD) \$0 HKLM "System\\CurrentControlSet\\Services\\\$Ndis51Service\\Parameters" (".*")',
+                  lambda match: r'ReadINIStr $0 "$EXEDIR\ndis51.ini" "$Ndis51Service" ' + match[1], read)
     read = re.sub(r'ReadReg(?:Str|DWORD) (\$\w+) HKLM (.*)',
                   r'ReadINIStr \1 "$EXEDIR\\record.ini" \2', read)
     read = read.replace(r"$WINDIR\WINWDM", r"$EXEDIR\kit")
@@ -1033,6 +1054,7 @@ def on_windows(makensis):
             ("WIN98SE", "/NDIS /NDISLEVEL=5.0", 0, None),
             ("WIN2000", "/NDIS51=SERVICE /NDISLEVEL=5.1", 0, "SERVICE|1"),
             ("WIN2000", "/NDIS51=SERVICE /NDISLEVEL=5.0", 0, "SERVICE|0"),
+            ("WIN2000", "/NDIS51=SERVICE", 0, None),
             ("WIN2000", "/NDIS /NDISLEVEL=5.1", 2, None),
             ("WIN98", "/NDIS51=0007 /NDISLEVEL=5.0", 2, None),
             ("WIN98", "/NDIS /NDISLEVEL=5.1", 2, None),
@@ -1048,6 +1070,10 @@ def on_windows(makensis):
             result = route.read_text(encoding="ascii") if route.is_file() else None
             if (run.returncode, result) != (status, expected):
                 raise RuntimeError(f"{system} {switches}: wrong routed version result: {result}")
+            if system == "WIN2000" and "/NDIS51=SERVICE" in switches:
+                state = adoption.read_text(encoding="ascii")
+                if "WkNdis51Image=adapter.sys" not in state or "Ndis51Service=SERVICE" not in state:
+                    raise RuntimeError(f"{system} {switches}: fresh adoption was not recorded")
         for adopted in (False, True):
             route.unlink(missing_ok=True)
             adoption.unlink(missing_ok=True)
@@ -1068,6 +1094,34 @@ def on_windows(makensis):
             raise RuntimeError("Selecting NDIS 5.1 on the maintenance page did not set the report")
         print(f"DESKTOP Setup NDIS51 gate: {len(route_cases)} switch cases, two maintenance cases "
               "and one maintenance route page passed")
+
+        record.write_text(f"[status]\nkey=0\nversion=0\n[kit]\n"
+                          f"InstallLocation={kit}\nUninstallString='\"{kit}\\UNINST.EXE\"'\n"
+                          f"DisplayName=WINWDM\nDisplayVersion={KIT_VERSION}\nNdis51=1\n",
+                          encoding="ascii")
+        first = "[kit]\nNdis51Service=A\n[A]\nWkNdis51ReportVersion=1\n"
+        active = first + "WkNdis51Image=adapter.sys\n"
+        manual = active + "[B]\nWkNdis51Image=other.sys\nWkNdis51ReportVersion=0\n"
+        maintenance_cases = (
+            ("", first, 0, None),
+            ("/NDIS51=B", active, 2, None),
+            ("/NDIS51=B", manual, 0, None),
+            ("/NDIS51=B /NDISLEVEL=5.1", manual, 0, "B|1"),
+            ("/NDISLEVEL=5.0", active, 0, "A|0"),
+        )
+        for switches, state, status, report in maintenance_cases:
+            route.unlink(missing_ok=True)
+            adoption.write_text(state, encoding="ascii")
+            args = [str(scratch / "plan.exe"), "/S", "/TESTOS=WIN2000", *switches.split()]
+            run = subprocess.run(args, cwd=scratch, env=environment, timeout=15)
+            result = route.read_text(encoding="ascii") if route.is_file() else None
+            if (run.returncode, result) != (status, report):
+                raise RuntimeError(f"Windows 2000 {switches!r}: exit {run.returncode}, report {result}")
+            if adoption.read_text(encoding="ascii") != state:
+                raise RuntimeError(f"Windows 2000 {switches!r}: changed adoption state")
+        record.unlink()
+        adoption.unlink()
+        print(f"DESKTOP Setup NDIS51: {len(maintenance_cases)} recorded-service cases passed")
 
         backtrack = scratch / "backtrack.txt"
         for system, states in (("WIN98SE", "300230"), ("WINME", "030230"), ("WIN2000", "003230")):

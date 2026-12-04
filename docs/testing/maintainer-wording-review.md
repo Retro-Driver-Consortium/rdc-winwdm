@@ -84,8 +84,9 @@ maintainer approval.
 | `src/installer/desktop.nsi` (NDIS section) | "Kept the NDIS reporting settings of the existing WDMHOST service." |
 | `src/installer/setup_levels.nsh` (First Edition) | "Windows uses its native NDIS 4.1. 5.0: [reason]."; "Setup has selected NDIS 5.0. The supplement adds 5.1 functions. See the NDIS guide for the 13 refused imports."; "Windows uses its native NDIS 4.1 without the optional 5.0 supplement." |
 | `src/installer/levels.json` (`gates`) | "question 502 names read on FE, SE and Me; the 503 remove-lock and system-state names stay split by design"; "excludes drivers using 13 missing imports" |
-| `src/installer/levels.json` (`ndis51_9x_setup_reason`) | Find the Net class instance from the adapter such that HOSTCTL can adopt it and set the selected report (0 for 5.0, 1 for 5.1). |
-| `README.md` (NDIS 5.1 paragraph) | Setup offers NDIS 5.1 with WKN51 on Windows 98 Second Edition, Me and 2000. WKN51 supplies limited additional functions. On Second Edition and Me, use HOSTCTL to set the report after adoption. |
+| `src/installer/levels.json` (`ndis51_9x_setup_reason`) | "Find Net\NNNN from the adapter's Enum Driver value (see the NDIS guide). After Setup, run HOSTCTL ndis51 adopt NNNN, then HOSTCTL ndis51 version NNNN 0." / "Find Net\NNNN from the adapter's Enum Driver value (see the NDIS guide). After Setup, run HOSTCTL ndis51 adopt NNNN, then HOSTCTL ndis51 version NNNN 1." |
+| `src/installer/desktop.nsi` (Windows 2000 second adoption) | "Setup already recorded NDIS 5.1 service $0. To have Setup adopt $Ndis51Service, remove the WINWDM kit first." |
+| `README.md` (NDIS 5.1 paragraph) | On Windows 98 Second Edition, Me and 2000, Setup offers NDIS 5.1 with the optional `WKN51` layer. It gives compatible miniports a limited set of the functions the system's own NDIS 5.0 lacks. On Second Edition and Me, set the reporting level with HOSTCTL after adopting the adapter. |
 | `docs/using/maximum-level.md` (The setting); `docs/using/ndis.md` (Choosing the reported NDIS level) | The updated descriptions of the NT 4.0 kept settings and of selecting 5.1 reporting on Windows 98 SE, Me and 2000. |
 
 ## 4. Setting names and command output

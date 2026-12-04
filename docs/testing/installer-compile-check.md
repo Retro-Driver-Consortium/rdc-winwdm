@@ -186,7 +186,8 @@ pending values, and rollback on a refused write. These tests run from
 The Windows host policy harness ran from `make check` under WSL. It
 covered 44 policy, six add-on rollback and seven page cases, including
 WPA alone on Windows 98 First Edition, Second Edition, Me and 2000.
-First Edition refused the disabled NDIS component and its 5.0 switch.
+In that closed-gate run, First Edition refused the disabled NDIS
+component and its 5.0 switch. The current gate offers the supplement.
 
 With WKN51 selected, Setup offers NDIS 5.1 on Windows 98 SE, Me and 2000.
 Selecting 5.1 ticks the WPA box, which can be cleared. The desktop policy

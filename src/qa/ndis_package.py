@@ -341,8 +341,12 @@ def check_installers(t, fail):
                'Call ConfigureNdis51Service', 'IfErrors 0 +2', 'Call MaintenanceFailed',
                '${EndIf}', 'Goto ndis_done'):
         fail("desktop.nsi: maintenance skips NDIS 5.1 service configuration")
-    if not has(section, 'WriteRegDWORD HKLM "${ARP}" "Ndis51K" 1',
-               'IfErrors ndis_failed', 'Call ConfigureNdis51Service', 'IfErrors ndis_failed'):
+    fresh = re.sub(r"^ *;[^\n]*\n", "", section, flags=re.M)
+    if not has(fresh, 'SetOverwrite lastused', 'SetOutPath "$INSTDIR"',
+               'IfErrors ndis_failed', '${If} ${IsWin2000}',
+               'WriteRegDWORD HKLM "${ARP}" "Ndis51" 1', 'IfErrors ndis_failed',
+               'WriteRegDWORD HKLM "${ARP}" "Ndis51K" 1', 'IfErrors ndis_failed',
+               'Call ConfigureNdis51Service', 'IfErrors ndis_failed'):
         fail("desktop.nsi: fresh install skips NDIS 5.1 service configuration")
     adopt = nsi_block(t["nsi"], "Function ConfigureNdis51Service", "FunctionEnd")
     if not has(adopt, 'ndis51 adopt "$Ndis51Service"\' $0', 'IfErrors failed', 'StrCmp $0 0 0 failed'):
@@ -353,8 +357,8 @@ def check_installers(t, fail):
                'StrCmp $0 0 failed', 'keep:', 'StrCpy $Ndis51Kept "1"'):
         fail("desktop.nsi: a failed record does not undo the adoption")
     if not has(adopt, 'StrCmp $0 0 0 failed', '${If} $NdisRouteOffered == 1',
-               'Call WriteRoutedNdisVersion', 'IfErrors undo'):
-        fail("desktop.nsi: the adopted service must receive its gated report choice")
+               '${AndIf} $NdisRequested != ""', 'Call WriteRoutedNdisVersion', 'IfErrors undo'):
+        fail("desktop.nsi: the adopted service must receive its requested report choice")
     # The uninstaller releases the recorded miniport before anything is
     # deleted, and a release that fails for a miniport still adopted keeps the
     # kit. A miniport already released by hand leaves no WkNdis51Image under
@@ -621,6 +625,8 @@ ALTERED = (
     ("the uninstaller keeps WKN51.SYS", "nsi", '      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n', ""),
     ("the cleanup keeps a 2000 staged stub", "nsi", '  Delete "$INSTDIR\\NDIS\\WKN51.TMP"\r\n', ""),
     ("maintenance skips adoption", "nsi", '      Call ConfigureNdis51Service\r\n', ""),
+    ("fresh install jumps past adoption", "nsi", '    ; A kit that placed only WKN51.SYS',
+     '    Goto ndis_installed\r\n    ; A kit that placed only WKN51.SYS'),
     ("the adoption command dropped", "nsi", 'ndis51 adopt "$Ndis51Service"', ""),
     ("a failed record does not undo", "nsi", 'ndis51 release "$Ndis51Service"', ""),
     ("the release result not checked", "nsi", 'StrCmp $1 0 ndis51_check', ""),

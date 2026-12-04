@@ -112,6 +112,7 @@ Function .onInit
   !insertmacro LockKit
   Call DetectLevelSystem
   Call ReadLevelSwitches
+  StrCpy $Ndis51Service $NdisAdoptRequested
   StrCpy $Target $DefaultWdm
   StrCpy $NdisLevel $DefaultNdis
   Call ReadMaintenance
@@ -603,14 +604,27 @@ Function ConfigureNdis51Service
   ClearErrors
   ${If} $0 != ""
     ${If} $NdisRouteOffered == 1
+    ${AndIf} $NdisRequested != ""
       Call WriteRoutedNdisVersion
     ${EndIf}
     Return
   ${EndIf}
+  StrCmp $NdisAdoptRequested $Ndis51Service 0 done
+  ; The installed uninstaller can release only one recorded service.
+  ReadRegStr $0 HKLM "${ARP}" "Ndis51Service"
+  StrCmp $0 "" adopt
+  StrCmp $0 $Ndis51Service adopt
+  ; Draft wording.
+  MessageBox MB_OK|MB_ICONSTOP "Setup already recorded NDIS 5.1 service $0. To have Setup adopt $Ndis51Service, remove the WINWDM kit first." /SD IDOK
+  Goto failed
+
+  adopt:
+  ClearErrors
   ExecWait '"$Ndis51Tool" ndis51 adopt "$Ndis51Service"' $0
   IfErrors failed
   StrCmp $0 0 0 failed
   ${If} $NdisRouteOffered == 1
+  ${AndIf} $NdisRequested != ""
     Call WriteRoutedNdisVersion
     IfErrors undo
   ${EndIf}
@@ -1326,7 +1340,14 @@ Function ReadMaintenance
 !ifdef WITH_NDIS
   ${If} ${IsWin2000}
     ReadRegDWORD $InstalledNdis HKLM "${ARP}" "Ndis51"
-    ReadRegStr $Ndis51Service HKLM "${ARP}" "Ndis51Service"
+    ${If} $Ndis51Service == ""
+      ReadRegStr $Ndis51Service HKLM "${ARP}" "Ndis51Service"
+      ${If} $Ndis51Service != ""
+        ReadRegStr $0 HKLM "System\CurrentControlSet\Services\$Ndis51Service\Parameters" "WkNdis51Image"
+        StrCmp $0 "" 0 +2
+          StrCpy $Ndis51Service ""
+      ${EndIf}
+    ${EndIf}
     ${If} $Ndis51Service != ""
       ReadRegDWORD $0 HKLM "System\CurrentControlSet\Services\$Ndis51Service\Parameters" "WkNdis51ReportVersion"
       StrCmp $0 1 0 +3
@@ -1663,9 +1684,6 @@ Function ConfigureLevelComponents
   SectionSetText ${SecWdm120} ""
   SectionSetFlags ${SecWdm120} 0
 !ifdef WITH_NDIS
-  ${If} $NdisAdoptRequested != ""
-    StrCpy $Ndis51Service $NdisAdoptRequested
-  ${EndIf}
   ${If} $NdisAdoptRequested != ""
   ${AndIf} $LevelSystem != "WIN2000"
     Call InvalidLevels
