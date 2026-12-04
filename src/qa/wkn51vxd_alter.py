@@ -18,7 +18,7 @@ SRC = Path(__file__).resolve().parents[1]
 ALTERED = (
     ("skip unknown native gate", "if (native < 0)", "if (native < -1)"),
     ("skip FE miniport detector", "long miniport = wkReadDetection(WKN50_MINIPORT);", "long miniport = 1;"),
-    ("overlap the FE native ordinals", "ordinalBase = 0x1000;", "ordinalBase = 1;"),
+    ("overlap the FE native ordinals", "publication.OrdinalBase = 0x1000;", "publication.OrdinalBase = 1;"),
     ("mix the FE register thunk with native deregistration", "detector == WKN50_DEREGISTER && answer",
      "detector == WKN50_DEREGISTER && !answer"),
     ("skip FE intermediate device detector", "long imDevice = wkReadDetection(WKN50_IM_DEVICE);", "long imDevice = 1;"),
@@ -65,6 +65,31 @@ ALTERED = (
     ("reject a differently cased Net class", "className[0] == 'N' || className[0] == 'n'",
      "className[0] == 'N'"),
     ("skip nested nodes", "    if (WkN51GetChild(&next, node, 0) == 0) return next;\n", ""),
+    ("publish a name found by the hook", "if (!hooked && !detected) missing[kept++]", "if (!detected) missing[kept++]"),
+    ("silence detector disagreements", 'wkN51Log("full lookup disagrees with detector: ", name->Name);',
+     "(void)name;"),
+    ("publish above the ordinal range", "kept && (unsigned)(kept - 1) > UINT_MAX - base",
+     "kept && (unsigned)(kept - 1) > UINT_MAX - base / 2"),
+    ("drop the supplement on ordinal overflow", 'wkN51Log("supplement exceeds the ordinal range", "");',
+     'wkN51Log("supplement exceeds the ordinal range", "");\n        entry->Count = 0;'),
+    ("skip native lookup and power at a nonzero base",
+     "if (((const WKN51_PUBLICATION *)ctx)->FirstEdition) return 0;",
+     "if (((const WKN51_PUBLICATION *)ctx)->OrdinalBase) return 0;"),
+    ("shadow a confirmed native name on ordinal overflow",
+     "if (haveNames && WkN51FullLookupHas(name->Name)) continue;", "(void)haveNames;"),
+    ("register at the legacy base during full lookup", "if (override) ordinalBase = override;",
+     "if (override && override == 0x1000) ordinalBase = override;"),
+)
+
+NO_DETECTOR_ALTERED = (
+    ("require a detector for fallback", "if (!*firstEdition) continue;",
+     "if (!*firstEdition && WkN51FullLookupBase()) continue;"),
+    ("publish names without either reading", "if (!name->Detect) continue;",
+     "if (!name->Detect && haveNames) continue;"),
+    ("ignore a hooked name without a detector", "if (!hooked && !detected) missing[kept++]",
+     "if ((!name->Detect || !hooked) && !detected) missing[kept++]"),
+    ("omit an absent name without a detector", "if (!hooked && !detected) missing[kept++]",
+     "if (name->Detect && !hooked && !detected) missing[kept++]"),
 )
 
 
@@ -91,6 +116,11 @@ FE_ALTERED = (
 
 
 LIBRARY_ALTERED = (
+    ("derive a partial ID from the sign of the new count",
+     "KIRQL old;\n    ULONG id;\n    KeAcquireSpinLock(&lock, &old);\n    id = cancelCounter++;\n"
+     "    KeReleaseSpinLock(&lock, old);\n    return Wk51PartialCancelId(id);",
+     "LONG NdisInterlockedIncrement(PLONG);\n"
+     "    return Wk51PartialCancelId((ULONG)NdisInterlockedIncrement((PLONG)&cancelCounter) - 1);"),
     ("keep notifying a stopped subscriber", "*link = listener->Next;", "(void)link;"),
     ("report 5.1 to an unrouted driver", "return 0x00050000;", "return 0x00050001;"),
     ("use shared-data alignment for DMA", "return HalGetDmaAlignmentRequirement();", "return alignment();"),
@@ -113,6 +143,14 @@ SAFE_ALTERED = (
     ("discard copied bytes on mapping failure", "if (!dv || !sv) break;", "if (!dv || !sv) { *done = 0; break; }"),
 )
 ROUTE_ALTERED = (
+    ("use the sign as the send completion trace count",
+     'traceSend(&traces, "send complete", status);',
+     'LONG NdisInterlockedIncrement(PLONG);\n'
+     '        if ((ULONG)NdisInterlockedIncrement((PLONG)&traces) <= 24) routeStatus("send complete", status);'),
+    ("use the sign as the miniport send trace count",
+     'traceSend(&traces, "miniport send return", r);',
+     'LONG NdisInterlockedIncrement(PLONG);\n'
+     '        if ((ULONG)NdisInterlockedIncrement((PLONG)&traces) <= 24) routeStatus("miniport send return", r);'),
     ("trace a prepared native send past the limit", "if (traces < 24) {", "if (traces <= 24) {"),
     ("drop the last prepared native send trace", "if (traces < 24) {", "if (traces < 23) {"),
     ("trace the wrong native send status",
@@ -200,6 +238,9 @@ EXPORT_PROBE_ALTERED = (
      "        do {\n            hash = (hash ^ *name) * 16777619u;\n        } while (*name++);",
      "        while (*name) hash = (hash ^ *name++) * 16777619u;"),
     ("hash only the low half of each ordinal", "for (j = 0; j < 4; ++j)", "for (j = 0; j < 2; ++j)"),
+    ("wrap the system table's next ordinal",
+     "if (args[FUNCTIONS] > UINT_MAX - args[BASE]) return WKN_EXP_ORDINAL;",
+     "(void)args;"),
 )
 
 LOADER_TRACE_ALTERED = (
@@ -227,6 +268,8 @@ DEVLOADER_ALTERED = (
     ("treat a missing value as DWORD zero", "earlyStatus == 0 && ", "(earlyStatus == 0 || earlyStatus == 2) && "),
     ("ignore zero if registry close fails", "        *trace = traceStatus",
      "        if (closeStatus) *early = !message;\n        *trace = traceStatus"),
+    ("publish before full lookup can apply", "earlyEnabled = early && !captureApply;",
+     "earlyEnabled = early;"),
     ("match only by name", "earlyEnabled && id == 0x28 &&", "earlyEnabled && id != 0 &&"),
     ("match only by id", "i == 4 &&", "i >= 4 &&"),
     ("publish with only tracing enabled", "if (earlyEnabled && id", "if ((earlyEnabled || loaderEnabled) && id"),
@@ -312,6 +355,37 @@ LOOKUP_PROBE_ALTERED = (
      "scanReading.Tables[i].Hash == hookReading.Tables[j].Hash", "hookReading.Tables[j].Hash"),
     ("invert hash agreement", 'if (j == hookReading.Count) return "disagree";',
      'if (j == hookReading.Count) return "agree";'),
+    ("apply with any nonzero DWORD", "applyValue == 1", "applyValue != 0"),
+    ("apply with the wrong type", "applyType == 4 && applySize == 4", "applySize == 4"),
+    ("apply with a short DWORD", "applyType == 4 && applySize == 4", "applyType == 4"),
+    ("apply when the late probe gate is off", "applyReady = apply && captureApply &&",
+     "applyReady = captureApply &&"),
+    ("trust the apply value on an early query error",
+     '*apply = WkW120RegQueryValueEx(key, "FullLookupApply", 0, &applyType,\n'
+     "                &applyValue, &applySize) == 0 &&",
+     '*apply = (WkW120RegQueryValueEx(key, "FullLookupApply", 0, &applyType,\n'
+     "                &applyValue, &applySize) == 0 || message == 0) &&"),
+    ("trust the apply value on a late query error",
+     '*apply = WkW120RegQueryValueEx(key, "FullLookupApply", 0, &applyType,\n'
+     "                &applyValue, &applySize) == 0 &&",
+     '*apply = (WkW120RegQueryValueEx(key, "FullLookupApply", 0, &applyType,\n'
+     "                &applyValue, &applySize) == 0 || message == 1) &&"),
+    ("discard the captured name bytes", "nativeNames[pending.Bytes++] = *name;",
+     "nativeNames[pending.Bytes++] = *name ? 'x' : 0;"),
+    ("use the highest named ordinal", "if (table->LayerBase > pending.Base) pending.Base = table->LayerBase;",
+     "if (table->LayerBase > pending.Base) pending.Base = table->HighestOrdinal + 1;"),
+    ("use the last table's end", "if (table->LayerBase > pending.Base) pending.Base = table->LayerBase;",
+     "pending.Base = table->LayerBase;"),
+    ("apply a partial hook reading", "&& !native.Incomplete && !pendingFrame && native.Base;",
+     "&& !pendingFrame && native.Base;"),
+    ("commit rejected registrations", "status == 0 && !native.Incomplete",
+     "(void)status, !native.Incomplete"),
+    ("publish the snapshot before chaining", "pending.Incomplete = !stageTable(&call);",
+     "pending.Incomplete = !stageTable(&call);\n        native = pending;"),
+    ("allow unreadable module names", "!call->Readable || !call->Report.Module", "!call->Readable"),
+    ("allow duplicates across hook calls", "if (hasName(name, pending.Count))", "if (!name)"),
+    ("suppress the fallback diagnostic", 'if (apply && !applyReady) probeLog("full lookup was not available");',
+     "(void)apply;"),
 )
 
 HOOK_ALTERED = (
@@ -337,8 +411,17 @@ HOOK_ALTERED = (
     ("pass the preamble as the hook entry", "mov esi, probe_hook", "mov esi, probe_hook - 8"),
     ("pass the preamble to unhook", "mov esi, probe_hook\n    int 20h\n    dd 0001011Ch",
      "mov esi, probe_hook - 8\n    int 20h\n    dd 0001011Ch"),
-    ("leave the observer flags on the stack", "    popfd\n    jmp probe_chain",
-     "    nop\n    jmp probe_chain"),
+    ("leave the observer flags on the stack", "    popfd\n    ; VXDLDR.H",
+     "    nop\n    ; VXDLDR.H"),
+    ("forward one too few arguments", "%rep 9\n    push dword [esp+36]",
+     "%rep 8\n    push dword [esp+36]"),
+    ("bypass the previous service", "    call probe_chain", "    times 5 nop"),
+    ("pass the wrong service status", "    push eax                     ; previous service's PELDR status",
+     "    push ebx"),
+    ("skip completing the snapshot", "    call _WkN51ProbeComplete", "    times 5 nop"),
+    ("lose the service return registers", "    add esp, 8\n    popad", "    add esp, 8\n    nop"),
+    ("lose the service return flags", "    add esp, 8\n    popad\n    popfd",
+     "    add esp, 8\n    popad\n    nop"),
 )
 
 
@@ -476,13 +559,18 @@ def check_hook_entry(root):
         matches = False
         if len(entries) == 2 and entries[0] == entries[1]:
             entry, = struct.unpack("<I", entries[0])
-            # The preamble skips its indirect jump. The tail returns to that
-            # same jump with the original frame, registers and flags restored.
-            matches = (code[entry - 8:entry - 4] == bytes.fromhex("eb 06 ff 25") and
-                       code[entry:entry + 9] == bytes.fromhex("9c 60 fc 8d 4c 24 24 51 e8") and
-                       calls.get(entry + 9) == b"_WkN51ProbeObserve" and
-                       code[entry + 13:entry + 20] == bytes.fromhex("83 c4 04 61 9d eb e6"))
-        if (matches and dispatch_matches and appy_call not in code and loader_entries_match(code, calls) and
+            # Check the argument copy, the call through the VMM slot, and
+            # completion with the original frame and the chained status.
+            hook = re.match(
+                rb"\x9c\x60\xfc\x8d\x4c\x24\x24\x51\xe8(?P<observe>.{4})"
+                rb"\x83\xc4\x04\x61\x9d(?:\xff\x74\x24\x24){9}\xe8(?P<chain>.{4})"
+                rb"\x8d\x64\x24\x24\x9c\x60\xfc\x8d\x4c\x24\x24\x50\x51\xe8(?P<complete>.{4})"
+                rb"\x83\xc4\x08\x61\x9d\xc3", code[entry:], re.DOTALL)
+            matches = (code[entry - 8:entry - 4] == bytes.fromhex("eb 06 ff 25") and hook and
+                       calls.get(entry + hook.start("observe")) == b"_WkN51ProbeObserve" and
+                       entry + hook.end("chain") + struct.unpack("<i", hook["chain"])[0] == entry - 6 and
+                       calls.get(entry + hook.start("complete")) == b"_WkN51ProbeComplete")
+        if bool(matches and dispatch_matches and appy_call not in code and loader_entries_match(code, calls) and
                 devloader_entry_matches(code, calls)) == bool(old):
             raise RuntimeError(f"{label}: unexpected control or hook ABI result")
     print(f"WKN51 control trace, gate dispatch and hook chain: {len(HOOK_ALTERED + LOADER_HOOK_ALTERED + DEVLOADER_HOOK_ALTERED)} altered copies caught")
@@ -496,6 +584,9 @@ STUB_ALTERED = (
 
 
 PROBE_IO_ALTERED = (
+    ("mistake the sign for the first completion",
+     "first = s->Completions == 0;\n    ++s->Completions;",
+     "first = NdisInterlockedIncrement(&s->Completions) == 1;"),
     ("try an ANSI binding on unrelated errors",
      "status != NDIS_STATUS_ADAPTER_NOT_FOUND || version != 5", "(void)status, version != 5"),
     ("omit the ANSI binding terminator",
@@ -779,6 +870,17 @@ def main():
                       runs=((), ("C:\\WINDOWS\\", "empty")))
         check_altered(probe_file.read_text(encoding="ascii"), source, exe,
                       vxd_command + [str(SRC / "kernel/wkw120vxd_plat.c")], LOOKUP_PROBE_ALTERED + LOADER_TRACE_ALTERED + DEVLOADER_ALTERED)
+        names = root / "wkn51names.c"
+        original_names = names.read_text(encoding="ascii")
+        without_detectors, changed = re.subn(
+            r'("(?:NdisAllocateFromBlockPool|NdisCopyFromPacketToPacketSafe)", )\d+',
+            r'\g<1>0', original_names)
+        if changed != 2:
+            raise RuntimeError("expected two names for the detector-free fixture")
+        names.write_text(without_detectors, encoding="ascii")
+        check_altered(platform, source, exe, vxd_command + [str(probe_file)],
+                      NO_DETECTOR_ALTERED, runs=(("--no-detector",),))
+        names.write_text(original_names, encoding="ascii")
         decoder = (SRC / "ndis/ndisexp.c").read_text(encoding="ascii")
         command = compiler + ["-I" + str(SRC / "ndis"), str(SRC / "qa/ndisexp_test.c"),
                               str(source), "-o", str(exe)]
@@ -815,6 +917,7 @@ def main():
     print(f"WKN51 full lookup probe altered copies: {len(LOOKUP_PROBE_ALTERED)} caught")
     print(f"WKN51 loader trace altered copies: {len(LOADER_TRACE_ALTERED)} caught")
     print(f"WKN51 devloader observer altered copies: {len(DEVLOADER_ALTERED)} caught")
+    print(f"WKN51 full lookup without detectors: {len(NO_DETECTOR_ALTERED)} altered copies caught")
     print(f"wkn50fe control altered copies: {len(FE_ALTERED)} caught")
     print(f"wkn51 library altered copies: {len(LIBRARY_ALTERED + MAPPER_ALTERED + SAFE_ALTERED)} caught")
     print(f"wkn51 Windows 2000 stub altered copies: {len(STUB_ALTERED)} caught")

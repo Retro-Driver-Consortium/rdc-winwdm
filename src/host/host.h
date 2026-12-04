@@ -155,6 +155,7 @@ typedef struct WH_NODE {
     ULONG LowerCount, UpperCount;
     WH_UNLOAD_DEVICE Membership[2 * WH_MAX_FILTERS + 1];
     BOOLEAN ReloadWait;
+    BOOLEAN RemoveComplete;            /* this stack's final REMOVE is done, written under treeLock */
     WH_DRIVER *AddRegDriver;           /* whose INF settings the device keys got */
     BOOLEAN Reported;                  /* in the parent's last bus relations */
     BOOLEAN UsbComposite;              /* its unclaimed USB PDO supplies function children */
@@ -173,6 +174,7 @@ typedef struct WH_NODE {
     WCHAR Location[64];
     WCHAR Name[48];                    /* the PDO's object name, empty when it has none */
     WCHAR KeyPath[160];                /* its key under the host's Devices key */
+    BOOLEAN AttachmentKey;            /* the USB key lasts for this attachment */
     WCHAR AddRegId[96];                /* the ID whose INF settings were applied */
     ULONG Interfaces;
     BOOLEAN InterfacesReady;           /* started: their arrivals are told at once */
@@ -278,7 +280,7 @@ NTSTATUS WhPnpStartDriver(WH_DRIVER *driver);
 ULONG multiBytes(PCWSTR multi);
 NTSTATUS WhPnpCreatePdoObject(WH_DRIVER *driver, ULONG bus, ULONG slot, ULONG function, PUCHAR config,
                               ULONG index, ULONG extra, PDEVICE_OBJECT *out);
-void WhNodeFromPdo(WH_PDO *pdo);
+void WhNodeFromPdo(WH_PDO *pdo, PCWSTR usbKey);
 NTSTATUS WhPnpStartUsb(WH_DRIVER *driver, ULONG usbId, USHORT vid, USHORT pid, USHORT rev, UCHAR cls, UCHAR sub,
                        UCHAR proto, UCHAR speed, ULONG generation);
 /* husb.c */
@@ -375,6 +377,10 @@ PDEVICE_OBJECT NTAPI WhAttachFallback(PDEVICE_OBJECT source, PDEVICE_OBJECT targ
 BOOLEAN WhDeviceName(PDEVICE_OBJECT device, PWCHAR out, ULONG capacity);
 
 /* hdma.c */
+void WhDmaReserveInit(ULONG version);
+void WhDmaReserveExit(void);
+PVOID NTAPI WhMmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest);
+VOID NTAPI WhMmFreeContiguousMemory(PVOID base);
 PVOID NTAPI WhDmaGetLegacyAdapter(PDMA_ADAPTER adapter);
 PDMA_ADAPTER NTAPI WhIoGetDmaAdapter(PDEVICE_OBJECT pdo, PDEVICE_DESCRIPTION description, PULONG mapRegisters);
 PDMA_ADAPTER WhGetDmaAdapter(PDEVICE_OBJECT device, PDEVICE_DESCRIPTION description, PULONG mapRegisters);

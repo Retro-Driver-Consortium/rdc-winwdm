@@ -181,6 +181,8 @@ What PSK needs (question 393): SHA-1 and HMAC-SHA1, PBKDF2-HMAC-SHA1, the SHA-1 
 
 The SNonce and wpa_supplicant's other random values come from `os_get_random`, which calls `CryptGenRandom` (section 2), and wpa_supplicant's own pool is only an addition to it, never a source on its own (`random.c`, section 2). So (question 394) the supplicant takes `CryptAcquireContextA` and `CryptGenRandom` from `ADVAPI32.DLL`, found at run time; a system where either is missing, or where a call fails, joins no WPA or WPA2 network: the supplicant refuses to begin a handshake without a successful random call, and the window says that this Windows lacks the system's random number service and that WPA networks cannot be joined; open and WEP networks still can. Where Windows 95 and NT 3.1 to 3.51 have it is read (R7); a stronger source of the program's own needs a record of its own first.
 
+Record [0076](0076-wpa-legacy-random.md) describes the maintainers' later direction for a fallback when the CryptoAPI entry points are absent.
+
 ### 3.11 Windows XP
 
 Windows XP loads its NDIS 5.1 miniports itself, needs neither `WKNDIS.SYS` nor `WKN51.SYS`, and has Wireless Zero Configuration, its own supplicant, which takes WPA and WPA2 at the levels Microsoft updated (which levels is not read here) and manages every wireless adapter unless turned off for it. The supplicant is not offered there (question 385): beside Wireless Zero Configuration it would be a second supplicant on the same radio, and turning that off needs XP's `NDISUIO` path and the undocumented calls that turn Wireless Zero Configuration off for an interface, which wpa_supplicant's own comment doubts beyond SP2 (section 2). The user document says that Windows XP's own wireless settings are used.

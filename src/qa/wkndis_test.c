@@ -1216,6 +1216,8 @@ static void sPacketsMemory(void *x)
 
 /* Configuration types kept,
  * strings of any length read and written whole, nothing cut short. */
+void kern_host_netcfg(PDEVICE_OBJECT device, WCHAR expected[39]);
+static WCHAR configInstanceId[39];
 static PDEVICE_OBJECT configPdo;
 static void configInit(MPA *a, PVOID config)
 {
@@ -1232,6 +1234,11 @@ static void configInit(MPA *a, PVOID config)
     (void)a;
     NdisOpenConfiguration(&s, &h, config);
     KCHECK(s == WKN_SUCCESS);
+    RtlInitUnicodeString(&k, L"NetCfgInstanceId");
+    NdisReadConfiguration(&s, (PVOID *)&p, h, &k, 2);
+    KCHECK(s == WKN_SUCCESS && p && p->Type == 2 &&
+           p->Data.String.Length == sizeof(configInstanceId) - sizeof(WCHAR) &&
+           !memcmp(p->Data.String.Buffer, configInstanceId, sizeof(configInstanceId)));
     RtlInitUnicodeString(&k, L"Long");
     NdisReadConfiguration(&s, (PVOID *)&p, h, &k, 2);
     KCHECK(s == WKN_SUCCESS && p->Type == 2 && p->Data.String.Length == 300 * 2 && p->Data.String.Buffer[299] == 'x');
@@ -1282,6 +1289,7 @@ static void sConfiguration(void *x)
     {
         NTSTATUS st;
         r.Pdo = configPdo = kern_make_pdo();
+        kern_host_netcfg(r.Pdo, configInstanceId);
         kern_reg_set(r.Pdo, "Long", REG_SZ, text, sizeof(text));
         kern_reg_set(r.Pdo, "Multi", REG_MULTI_SZ, multi, sizeof(multi));
         kern_reg_set(r.Pdo, "Number", REG_SZ, num, sizeof(num));
@@ -4332,6 +4340,7 @@ static char wifiLog[256];                /* 'F' a frame given, 'K' a key set giv
 static unsigned wifiLogged;
 static int wifiPend, wifiPendSets, wifiNotWireless, wifiAddressBusy;
 static ULONG wifiAuth;
+static ULONG wifiPendProbe;
 
 static void wifiNote(char c) { if (wifiLogged < sizeof(wifiLog) - 1) wifiLog[wifiLogged++] = c; }
 
@@ -4370,7 +4379,7 @@ static NST wifiRequest(MPA *a, int set, ULONG oid, PVOID buffer, ULONG length, P
         } else {
             return WKN_NOT_SUPPORTED;
         }
-        return WKN_SUCCESS;
+        return wifiPendProbe == oid ? WKN_PENDING : WKN_SUCCESS;
     }
     if (oid == T_OID_ADD_KEY) wifiNote('K');
     if (oid == T_OID_AUTH && length >= 4) memcpy(&wifiAuth, buffer, 4);
@@ -4387,6 +4396,7 @@ static void wifiDefaults(void)
     memset(wifiLog, 0, sizeof(wifiLog));
     wifiPend = wifiPendSets = wifiNotWireless = wifiAddressBusy = 0;
     wifiAuth = 0;
+    wifiPendProbe = 0;
 }
 
 static PDEVICE_OBJECT doorDevice;
@@ -4529,6 +4539,147 @@ static void wifiCompleteSend(MPA *a, NST status)
     KeRaiseIrql(DISPATCH_LEVEL, &old);
     KCHECK(mpCompleteSend(a, status));
     KeLowerIrql(old);
+}
+
+static void sDoorProbeTimeout(void *arg)
+{
+    RIG r;
+    PFILE_OBJECT f;
+    struct { WKN_WPA_LIST_REPLY H; WKN_WPA_ADAPTER A; } list;
+    ULONGLONG start;
+    unsigned requests;
+    KIRQL old;
+    (void)arg;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    f = dopen();
+    wifiPendProbe = T_OID_BSSID;
+    start = kern_now();
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK);
+    KCHECK(kern_now() - start == 5000ULL * 10000);
+    KCHECK(list.H.Count == 1 && list.A.Wireless == WKN_WPA_UNKNOWN);
+    KCHECK(r.A->RequestPending == 1 && r.A->RequestOid == T_OID_BSSID);
+
+    /* A retry while the old probe is pending must return without queuing
+     * another request or waiting for another deadline. */
+    start = kern_now();
+    requests = r.A->Requests;
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK);
+    KCHECK(kern_now() == start && r.A->Requests == requests);
+
+    wifiPendProbe = 0;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    KCHECK(mpCompleteRequest(r.A, WKN_SUCCESS));
+    KeLowerIrql(old);
+    kern_sleep(1);  /* let the host loop retire the completion */
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK);
+    KCHECK(list.H.Count == 1 && list.A.Wireless == WKN_WPA_YES);
+    KCHECK(r.A->Requests == requests + 1);
+    dclose(f);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+static void completeWifiProbe(MPA *a)
+{
+    KIRQL old;
+    KeRaiseIrql(DISPATCH_LEVEL, &old);
+    KCHECK(mpCompleteRequest(a, WKN_SUCCESS));
+    KeLowerIrql(old);
+}
+
+static void completeAtDeadline(void *arg)
+{
+    MPA *a = arg;
+    kern_sleep(WKN_WPA_VXD_TIMEOUT_MS);
+    KCHECK(a->RequestPending == 1 && a->RequestOid == T_OID_CURRENT);
+    wifiPendProbe = 0;
+    completeWifiProbe(a);
+}
+
+static void sDoorProbeRetry(void *arg)
+{
+    RIG r;
+    PFILE_OBJECT f;
+    struct { WKN_WPA_LIST_REPLY H; WKN_WPA_ADAPTER A; } list;
+    WKN_WPA_OPEN_REQUEST o = {0};
+    WKN_WPA_OPEN_REPLY opened;
+    ULONGLONG start;
+    unsigned requests;
+    ULONG result;
+    int completion;
+    (void)arg;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    f = dopen();
+
+    wifiPendProbe = T_OID_VENDOR;
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK);
+    KCHECK(list.H.Count == 1 && !list.A.Description[0] && r.A->RequestOid == T_OID_VENDOR);
+    requests = r.A->Requests;
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK);
+    KCHECK(r.A->Requests == requests && !list.A.Description[0]);
+    completeWifiProbe(r.A);
+    kern_sleep(1);
+
+    wifiPendProbe = T_OID_CURRENT;
+    start = kern_now();
+    KCHECK(dctl(f, WKN_WPA_OPEN, &o, sizeof(o), &opened, sizeof(opened)) == WKN_WPA_NDIS);
+    KCHECK(kern_now() - start == 10000ULL * WKN_WPA_VXD_TIMEOUT_MS);
+    KCHECK(r.A->RequestPending == 1 && r.A->RequestOid == T_OID_CURRENT);
+    completeWifiProbe(r.A);
+    kern_sleep(1);
+
+    /* Deliver the current-address completion on the waiter's deadline.
+     * Either owner may win that boundary. A fresh OPEN must succeed
+     * after retirement even when the timed waiter won. */
+    completion = kern_spawn(completeAtDeadline, r.A, "current-address deadline");
+    result = dctl(f, WKN_WPA_OPEN, &o, sizeof(o), &opened, sizeof(opened));
+    KCHECK(result == WKN_WPA_OK || result == WKN_WPA_NDIS);
+    while (!kern_done(completion)) kern_sleep(1);
+    if (result != WKN_WPA_OK) {
+        kern_sleep(1);
+        KCHECK(dctl(f, WKN_WPA_OPEN, &o, sizeof(o), &opened, sizeof(opened)) == WKN_WPA_OK);
+    }
+    KCHECK(opened.Token && !memcmp(opened.Current, conf.Mac, 6));
+    KCHECK(dctl(f, WKN_WPA_LIST, NULL, 0, &list, sizeof(list)) == WKN_WPA_OK);
+    KCHECK(list.H.Count == 1 && !strcmp(list.A.Description, "Test 802.11 adapter"));
+    dclose(f);
+    removeAdapter(&r, 0);
+    noLeaks();
+}
+
+static void sDoorSetupOid(void *arg)
+{
+    RIG r;
+    PFILE_OBJECT control, events;
+    WKN_WPA_OID_REQUEST q = {1, T_OID_AUTH, 4, WKN_WPA_OID_SETUP};
+    DOIDR reply;
+    ULONGLONG start;
+    (void)arg;
+    wifiDefaults();
+    loadMiniport();
+    doorDevice = kern_named("\\Device\\WkNdisWpa");
+    startAdapter(&r);
+    dsession(&control, &events);
+    KCHECK(dctl(control, WKN_WPA_QUERY, &q, sizeof(q), &reply, sizeof(reply)) == WKN_WPA_NDIS);
+    KCHECK(reply.H.Reply.NdisStatus == WKN_SUCCESS && reply.H.Done == 4);
+
+    wifiPendProbe = T_OID_AUTH;
+    start = kern_now();
+    KCHECK(dctl(control, WKN_WPA_QUERY, &q, sizeof(q), &reply, sizeof(reply)) == WKN_WPA_TIMED_OUT);
+    KCHECK(kern_now() - start == 10000ULL * WKN_WPA_SETUP_OID_MS);
+    KCHECK(r.A->RequestPending == 1 && r.A->RequestOid == T_OID_AUTH);
+    dclose(events);
+    dclose(control);
+    completeWifiProbe(r.A);
+    kern_sleep(1);
+    removeAdapter(&r, 0);
+    noLeaks();
 }
 
 /* The door's device and link; List; a session; the controls passed and
@@ -5225,6 +5376,9 @@ static const SCENARIO scenarios[] = {
     { "max-level", sMaxLevel, 0, 1 },
     { "boot-levels", sBootLevels, 0, 1 },
     { "door-basic", sDoorBasic, 20, 4 },
+    { "door-probe-timeout", sDoorProbeTimeout, 20, 2 },
+    { "door-probe-retry", sDoorProbeRetry, 20, 2 },
+    { "door-setup-oid", sDoorSetupOid, 20, 2 },
     { "door-fence", sDoorFence, 35, 0 },
     { "door-late-set", sDoorLateSet, 20, 4 },
     { "door-wait", sDoorWait, 20, 4 },

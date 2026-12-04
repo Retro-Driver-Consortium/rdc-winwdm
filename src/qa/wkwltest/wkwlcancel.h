@@ -110,10 +110,7 @@ static VOID probeSendDone(NDIS_HANDLE context, PNDIS_PACKET native, NDIS_STATUS 
     for (i = 0; i < PROBE_COUNT; ++i) {
         PROBE_SEND *s = &probe.Io.Sends[i];
         if (s->Native == native && s->Binding == context) {
-            if (NdisInterlockedIncrement(&s->Completions) == 1) {
-                s->Status = status;
-                NdisSetEvent(&s->Done);
-            }
+            recordProbeCompletion(&probe.Lock, s, status);
             return;
         }
     }
@@ -218,9 +215,15 @@ static NDIS_STATUS runProbe(NDIS_HANDLE adapter)
     finishProbePackets(adapter, NULL, NDIS_STATUS_SUCCESS, TRUE);
     for (i = 0; i < probe.Io.Submitted; ++i) {
         PROBE_SEND *s = &probe.Io.Sends[i];
+        NDIS_STATUS completion;
+        LONG count;
         if (!waitProbe(&s->Done, FALSE, "native send completion timed out", i)) goto failed;
-        say(labels[i], (ULONG)s->Status);
-        if (s->Completions != 1 || s->Status != (i < 2 ? NDIS_STATUS_REQUEST_ABORTED : NDIS_STATUS_SUCCESS))
+        NdisAcquireSpinLock(&probe.Lock);
+        completion = s->Status;
+        count = s->Completions;
+        NdisReleaseSpinLock(&probe.Lock);
+        say(labels[i], (ULONG)completion);
+        if (count != 1 || completion != (i < 2 ? NDIS_STATUS_REQUEST_ABORTED : NDIS_STATUS_SUCCESS))
             result = NDIS_STATUS_FAILURE;
     }
 done:

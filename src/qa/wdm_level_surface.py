@@ -188,6 +188,7 @@ def table_names(paths, kinds, skip=()):
 # Design record 0040 adds kernel/wdmcpu.c, wdmsd.c and devqueue.c as each
 # comes in.
 SHARED = {
+    "kernel/usbd_legacy.c": ("vmm",),
     "kernel/wdmrtl.c": ("vmm", "host"),
     "kernel/wdmsd.c": ("vmm", "host"),
     "kernel/wdmsvc.c": ("vmm", "host"),
@@ -206,11 +207,13 @@ def shared_files(backend, src=SRC, shared=None):
 # The approximations the VMM opt-in binds (record 0042, section 3.5): read
 # only for the opted-in level, never for the default one, as the host's.
 VMM_APPROXIMATE = ("WkApproximateExports", "WkMemoryApproximateExports")
+# The stage-2 USBD.SYS fallback exports belong to that module (record 0073).
+VMM_OTHER = ("WkUsbdExports",)
 
 
 def vmm_names(src=SRC, shared=None, opted=False):
     files = sorted((Path(src) / "kernel").glob("vxd_*.c"))
-    skip = () if opted else VMM_APPROXIMATE
+    skip = VMM_OTHER if opted else VMM_OTHER + VMM_APPROXIMATE
     return table_names(files + shared_files("vmm", src, shared), VMM_KINDS, skip)
 
 
@@ -630,7 +633,8 @@ def _table(kind, name, entries):
 
 HOST_RESOLVE_TABLES = ("WhMdlOverride", "WkSdExports", "WhIo120Override", "WhSecurityFallback", "WhKernelOverride", "halBusData", "WhExactInterlocked", "WhNt3Formats", "WhNt3IrpOverride", "WhNt31Override",
                        "WhSehSet", "WhKernelFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback4",
-                       "WhKernelFallback5", "WhHalFallback", "WhRegistryOverride", "WhFileFallback", "WhPsCreateOverride", "WhFsdOverride")
+                       "WhKernelFallback5", "WhHalFallback", "WhRegistryOverride", "WhFileFallback", "WhPsCreateOverride", "WhFsdOverride",
+                       "WhEarlyContiguousOverride")
 
 
 class _Tree:
@@ -970,6 +974,21 @@ def selftest():
         assert shared_links(t.src, t.SHARED) == []
         assert build_links(t.src) == {"vmm": {"kernel/vxd_syn.c", "kernel/wdmsyn.c"},
                                       "host": {"kernel/wdmsyn.c", "kernel/bitmap.c"}}, build_links(t.src)
+
+        # The early contiguous reserve overrides only named kernel imports
+        # on the two kernels that take the reserve.
+        contiguous = ["MmAllocateContiguousMemory", "MmFreeContiguousMemory"]
+        full_names = [module + "!" + name for module in ("NTOSKRNL.EXE", "hal.dll")
+                      for name in contiguous]
+        for system in host_resolve.SYSTEMS:
+            _pe_exports(t.root / "exports" / system / "NTOSKRNL.EXE", contiguous)
+            _pe_exports(t.root / "exports" / system / "HAL.DLL", [])
+        where = host_resolve.resolve(t.root / "exports", full_names)
+        for system in host_resolve.SYSTEMS:
+            expected = "host" if system in ("nt31", "nt35") else "system"
+            for name in contiguous:
+                assert where[system]["NTOSKRNL.EXE!" + name] == expected, where[system]
+                assert where[system]["hal.dll!" + name] == "system", where[system]
 
         # Resolve native driver loading with the real host tables and synthetic
         # kernel exports, including the failure when the kernel lacks the name.

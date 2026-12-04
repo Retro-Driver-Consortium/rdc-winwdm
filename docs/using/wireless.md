@@ -18,7 +18,7 @@ The supplicant works through the NDIS layer on Windows 95 and Windows NT 3.1 to 
 | Windows 98 and ME | the protocol `WKNWPA.VXD`, added by hand to the system's network settings from the kit's `NDIS` folder |
 | Windows 2000 | the protocol `WKNWPAP.SYS`, added the same way |
 
-The installer that places the protocol for Windows 98, ME and 2000 is a later step. Once it has placed it, the protocol is added on Windows 98 and ME in Control Panel: Network, Add, Protocol, then Have Disk, giving the kit's `NDIS` folder, inside the folder the kit was installed to; on Windows 2000 in the Local Area Connection Properties: Install, Protocol, then Have Disk, giving the same folder.
+Setup's WPA component, or the separate `WPA\SETUP.EXE`, places the protocol for Windows 98, ME and 2000 (see [ndis.md](ndis.md) and design record 0036). Once it has placed it, the protocol is added on Windows 98 and ME in Control Panel: Network, Add, Protocol, then Have Disk, giving the kit's `NDIS` folder, inside the folder the kit was installed to; on Windows 2000 in the Local Area Connection Properties: Install, Protocol, then Have Disk, giving the same folder.
 
 ## Installing it
 
@@ -62,7 +62,7 @@ On the NT family only LocalSystem and the Administrators group can read the keys
 
 ## The random numbers it needs
 
-The supplicant takes the random values its handshakes need from the system's `CryptGenRandom`. Without it no WPA or WPA2 network can be joined; open and WEP networks still can.
+The supplicant takes the random values its handshakes need from the system's CryptoAPI (`CryptGenRandom`). Where CryptoAPI is absent (Windows NT 3.x and Windows 95 without it) it falls back to a generator seeded from timing samples (design record 0076). That source credits no entropy: the timing is not shown to be unpredictable, so it is weaker than CryptoAPI, and the maintainers accepted it so that WPA and WPA2 work on those systems at all. If neither source gives bytes, no WPA or WPA2 network can be joined; open and WEP networks still can.
 
 ## What it does not do
 

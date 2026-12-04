@@ -1,0 +1,2 @@
+<!-- note to task 4.6-R -->
+  Read on QEMU: the early common-buffer reserve on NT 3.5 at 64 MB and 128 MB and NT 3.1 at 64 MB (reserve before the images load, xHCI start, root hub and keyboard, restart), single readings with the registry checks of the rig failing alike and unrelated; the HAL-only path on NT 3.51 is in record 0077, section 4. NT 4.0 is not read. See [design record 0077](design/0077-nt-common-buffer-above-16mb.md).

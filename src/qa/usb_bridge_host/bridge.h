@@ -55,6 +55,7 @@ struct WH_NODE {
     WH_NODE *Parent, *Child, *Sibling;
     WH_DRIVER *Function;
     WCHAR DeviceId[128], HardwareIds[512], CompatibleIds[256], InstanceId[64], Location[64], Description[64], KeyPath[160];
+    BOOLEAN AttachmentKey;
 };
 typedef struct WH_USB_COMPOSITE_FUNCTION WH_USB_COMPOSITE_FUNCTION;
 #define WhPdoIsUsb(pdo) ((pdo)->UsbId || (pdo)->UsbFunction)

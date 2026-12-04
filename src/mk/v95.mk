@@ -121,6 +121,9 @@ build/vmm_seh_test: qa/vmm_seh_test.c kernel/vxd_seh.c kernel/vxd_seh.h | build
 # Libraries for the loader (docs/design/0020-vmm-module-lookup.md, section 5).
 build/vmm_modlib_test: qa/vmm_modlib_test.c kernel/vxd_libinit.h kernel/vxd_modlib.h kernel/vxd_plat31.h kernel/vxd_host.h qa/vmm_reg_host/ntddk.h | build
 	$(VMM2_HOST_CC) -Iqa/vmm_reg_host $< -o $@
+CHECK_TESTS += build/vmm_usbd_test
+build/vmm_usbd_test: qa/vmm_usbd_test.c kernel/usbd_legacy.c kernel/vxd_lookup.c kernel/vxd_loader.c kernel/vxd_libinit.h kernel/vxd_host.h kernel/vxd_modlib.h kernel/wkpe.h kernel/wkddk.h qa/vmm_reg_host/ntddk.h qa/usbd_host/usb.h qa/usbd_host/usbdlib.h | build
+	$(VMM2_HOST_CC) -DWK_VMM -Iqa/vmm_reg_host -Iqa/usbd_host $(filter-out kernel/vxd_loader.c,$(filter %.c,$^)) -o $@
 
 build/vmm_file_test build/vmm_gate_test build/vmm_gate_load_test build/vmm_gate_video_test: kernel/wdmfile.h
 # One shutdown deadline and identified runtime fields (record 0040, steps 8, 10).

@@ -18,6 +18,7 @@ extern _WkW120VxdKernel32
 %ifdef WK_N51_VXD
 extern _WkN51ProbeTrace, _WkN51ProbeControl, _WkN51ProbeObserve
 extern _WkN51LoaderObserve, _WkN51ObserveDevLoader
+extern _WkN51ProbeComplete
 %endif
 
 ; The VxD_Desc_Block (Windows 98 DDK VMM.H) uses the build's name and
@@ -200,7 +201,24 @@ probe_hook:
     add esp, 4
     popad
     popfd
-    jmp probe_chain               ; original stack, flags and registers
+    ; VXDLDR.H declares nine cdecl arguments. Leave the caller's frame
+    ; intact and pass a copy to the previous hook with its entry flags.
+%rep 9
+    push dword [esp+36]
+%endrep
+    call probe_chain
+    lea esp, [esp+36]
+    pushfd
+    pushad
+    cld
+    lea ecx, [esp+36]             ; original frame identifies this snapshot
+    push eax                     ; previous service's PELDR status
+    push ecx
+    call _WkN51ProbeComplete
+    add esp, 8
+    popad
+    popfd
+    ret
 
 ; CONFIGMG.H: _CONFIGMG_Register_DevLoader(PVMMDDB, ULONG).
 %macro WKN51_DEVLOADER_HOOK_CONTROL 2

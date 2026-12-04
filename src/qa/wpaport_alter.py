@@ -26,6 +26,10 @@ PORT = os.path.join(SRC, "wpa", "port")
 
 # (name, what it alters, text, its replacement); each text occurs once.
 COPIES = [
+    ("list-handle-label", "a List handle tagged as a control handle",
+     'ops->Open(ctx, "LIST")', 'ops->Open(ctx, "OPEN")'),
+    ("attach-handle-label", "the event handle tagged as a control handle",
+     'ops->Open(ctx, "ATTACH")', 'ops->Open(ctx, "OPEN")'),
     ("arrival-while-withdrawn", "a return latched before a withdrawal that holds now still asks for the arrival",
      "    if ((event->State & WKN_WPA_STATE_RETURNED) && !(event->State & WKN_WPA_STATE_WITHDRAWN)) {",
      "    if (event->State & WKN_WPA_STATE_RETURNED) {"),

@@ -66,6 +66,13 @@
 #define WKWPA_CALL
 #endif
 
+/* Optional service diagnostics, set before starting any worker. */
+typedef void (WKWPA_CALL *WkWpaTraceSink)(const char *message, const char *detail,
+    unsigned long a, unsigned long b, unsigned long c);
+void WKWPA_CALL WkWpaSetTrace(WkWpaTraceSink sink);
+void WKWPA_CALL WkWpaTrace(const char *message, const char *detail,
+    unsigned long a, unsigned long b, unsigned long c);
+
 /* Results */
 #define WKWPA_OK              0
 #define WKWPA_ERR_STATE       1   /* WkWpaStart a second time; a command before it, or once WkWpaStop has begun */
@@ -86,7 +93,7 @@
 #define WKWPA_INFO_DENIED     0x00000004UL  /* the door refused the caller: it lacks SeTcbPrivilege (NT family) */
 #define WKWPA_INFO_NO_ADAPTER 0x00000008UL  /* no adapter served: the door lists no 802.11 one; looked for again
                                                every WKWPA_RELIST_MS */
-#define WKWPA_INFO_NO_RANDOM  0x00000010UL  /* CryptAcquireContextA or CryptGenRandom missing, or a call failed:
+#define WKWPA_INFO_NO_RANDOM  0x00000010UL  /* the selected random source failed:
                                                no WPA or WPA2 network is joined, open and WEP ones still are */
 
 /* How often the door's list is read again while no adapter is served. */
@@ -98,8 +105,8 @@
  * running. Once per process: a second call, even after WkWpaStop, answers
  * WKWPA_ERR_STATE. configName: the configuration under the prefix's "configs"
  * key, WKWPA_CONFIG when NULL. logPath: a file for wpa_supplicant's debug log
- * at its debug level, NULL for none; keys are never written to it
- * (wpa_debug_show_keys stays 0, section 3.8). Both strings are copied. */
+ * at its debug level, NULL for none. Binary dumps are suppressed and
+ * wpa_debug_show_keys stays 0. Both strings are copied. */
 int WKWPA_CALL WkWpaStart(const char *configName, const char *logPath);
 
 /* Runs one command (above) on the supplicant's thread and copies its reply,

@@ -256,6 +256,32 @@ unavailable for this record.
 Each phase was a single emulator reading. Whether NDIS calls the
 miniport's halt handler after surprise removal remains unread.
 
+### Scope check of 6.10 on Windows 95 and NT 3.1 to 4.0
+
+The roadmap's 6.10-R names Windows 95 OSR2 and NT 4.0 for the host
+side, and both are read above. `WKNDIS.SYS` reports `WKN_NDIS_IMPLEMENTED`
+5.1 (`src/ndis/ndispure.h`, 0x501) and `make -C src check` passes on the
+branch: `ndis_pure_test: 126 checks, 0 failures`,
+`PASS: wkndis_test: 1584 scenario runs, 0 scenarios failing`,
+`wkn95_test: 3281 checks, 0 failures`, `wkntr_test: 2193 checks, 0 failures`.
+No driver code gap was found for these systems.
+
+The other systems of 6.10 have the version and registration read from
+the 1.6-R cap cycle, where `WKNDIS.SYS` and `WKWLTEST.SYS` read
+`NdisGetVersion` and successful 5.1 registration by default and after
+clearing the cap, on NT 3.1, 3.50, 3.51 and Windows 95 retail
+([record](release-1-guest-readings.md#16-r---hostctl-level-caps)). The
+ping through the hosted adapter and the shutdown handler marker are
+not read on NT 3.1, 3.50, 3.51 and Windows 95 retail. The rig that read
+them on OSR2 and NT 4.0 (`wwrel4/readings/wkwl-hosted`) was deleted in
+the release cleanup, so reading them needs a new rig, including the
+NT 3.x network setup procedures; the run folders and logs of the
+existing readings stay as evidence.
+
+What remains open for 6.10 is the Windows 98, Me and 2000 layer of
+design record 0044, 2000 RTM read above; `WKN51L.SYS` for 98 Second
+Edition and Me is not implemented and its loader gate is unread.
+
 ### Readings owed for 6.10-R
 
 - **Windows 95 OSR2 shutdown trace (record 0038, section 3.3.1).**

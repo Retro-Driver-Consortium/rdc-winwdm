@@ -144,6 +144,7 @@ typedef ULONG WK_HKEY;
 #define WK_HKEY_CURRENT_CONFIG 0x80000005UL
 #define WK_ERROR_SUCCESS        0L
 #define WK_ERROR_FILE_NOT_FOUND 2L
+#define WK_ERROR_PATH_NOT_FOUND 3L
 #define WK_ERROR_GEN_FAILURE    31L  /* ERROR_GEN_FAILURE, WinError.h */
 #define WK_ERROR_LOCK_FAILED    167L /* ERROR_LOCK_FAILED, WinError.h */
 #define WK_ERROR_MORE_DATA      234L
@@ -492,6 +493,8 @@ BOOLEAN WkFileCallNative(LONG (*routine)(PVOID), PVOID context, PLONG result);
  * where there is none. Open gives 0 when the file cannot be opened; Read
  * gives the bytes read. Called in a WINWDM thread. */
 ULONG WkImageFileOpen(PCSTR path);
+/* Also gives the IFSMgr open error when error is supplied. */
+ULONG WkImageFileOpenStatus(PCSTR path, PULONG error);
 ULONG WkImageFileSize(ULONG handle);
 ULONG WkImageFileRead(ULONG handle, ULONG position, PVOID buffer, ULONG bytes);
 VOID WkImageFileClose(ULONG handle);
@@ -577,6 +580,8 @@ PVOID WkVxdXpLockLookup(ULONG vmmVersion, BOOLEAN halModule, const char *name,
                        int (*same)(const char *, const char *));
 /* vxd_lookup.c: the stage-2 tables, then the approximations with the option. */
 PVOID WkLoaderLookupTables(const WK_EXPORT *const *tables, BOOLEAN optedIn, const char *name);
+struct _WK_LIBRARY;
+PVOID WkLoaderLookupUsbd(ULONG vmmVersion, const struct _WK_LIBRARY *search, const char *name);
 PVOID WkVxdXpCompareExchange64(VOID);
 PVOID WkVxdXpMemoryLookup(ULONG vmmVersion, BOOLEAN halModule, BOOLEAN optedIn, const char *name);
 extern const WK_EXPORT WkIoExports[];

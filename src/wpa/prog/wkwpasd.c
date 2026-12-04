@@ -16,7 +16,8 @@ void WkWpaFreeSd(const WkWpaSdOps *ops, WkWpaSd *sd)
     }
     sd->systemSid = sd->adminsSid = 0;
 }
-int WkWpaBuildSd(const WkWpaSdOps *ops, WkWpaSd *out, unsigned long mask, unsigned char inherit)
+int WkWpaBuildSd(const WkWpaSdOps *ops, WkWpaSd *out, unsigned long systemMask,
+                 unsigned long adminsMask, unsigned char inherit)
 {
     unsigned long a, b, size;
     void *ace;
@@ -36,8 +37,8 @@ int WkWpaBuildSd(const WkWpaSdOps *ops, WkWpaSd *out, unsigned long mask, unsign
     size = 8 + ((8+a+3) & ~3UL) + ((8+b+3) & ~3UL);
     if (size > WKSD_ACL_BYTES) goto fail;
     if (!ops->InitializeAcl(out->acl, size, WKSD_ACL_REVISION) ||
-        !ops->AddAccessAllowedAce(out->acl, WKSD_ACL_REVISION, mask, out->systemSid) ||
-        !ops->AddAccessAllowedAce(out->acl, WKSD_ACL_REVISION, mask, out->adminsSid)) goto fail;
+        !ops->AddAccessAllowedAce(out->acl, WKSD_ACL_REVISION, systemMask, out->systemSid) ||
+        !ops->AddAccessAllowedAce(out->acl, WKSD_ACL_REVISION, adminsMask, out->adminsSid)) goto fail;
     if (!ops->GetAce(out->acl, 0, &ace) || !ace) goto fail;
     ((unsigned char *)ace)[1] = inherit;
     if (!ops->GetAce(out->acl, 1, &ace) || !ace) goto fail;

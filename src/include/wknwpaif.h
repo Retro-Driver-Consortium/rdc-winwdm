@@ -40,6 +40,7 @@
 #define WKN_WPA_MAX_ADAPTERS  8UL
 #define WKN_WPA_WAIT_MS       1000UL        /* the longest a Wait blocks */
 #define WKN_WPA_VXD_TIMEOUT_MS 5000UL       /* the VxD door's limit on a pending NDIS call */
+#define WKN_WPA_SETUP_OID_MS  5000UL         /* limit on a pending interface setup OID */
 #define WKN_WPA_DESCRIPTION   128UL         /* OID_GEN_VENDOR_DESCRIPTION kept, with its NUL */
 #define WKN_WPA_ETHERTYPE     0x888EUL      /* NDIS_ETH_TYPE_802_1X */
 
@@ -55,7 +56,7 @@
 #define WKN_WPA_RESETTING     8UL           /* retry after the reset's end */
 #define WKN_WPA_EPOCH_ENDED   9UL           /* the control's epoch is not the session's */
 #define WKN_WPA_EARLIER_FAILED 10UL         /* a send of this epoch failed: no set is given in it */
-#define WKN_WPA_TIMED_OUT     11UL          /* the VxD door's limit */
+#define WKN_WPA_TIMED_OUT     11UL          /* the door reached its deadline */
 #define WKN_WPA_ENDED         12UL          /* the session ended */
 #define WKN_WPA_NONE          13UL          /* Wait: nothing within its time */
 #define WKN_WPA_RESOURCES     14UL
@@ -115,8 +116,11 @@ typedef struct {
     unsigned long Token;
 } WKN_WPA_ATTACH_REQUEST;
 
-/* QUERY and SET (the control handle): Length bytes follow the header in a
+/* QUERY and SET (the control handle): Reserved can request a bounded
+ * interface setup OID. Older doors ignore it. Length bytes follow the header in a
  * set's input and a query's output. */
+#define WKN_WPA_OID_SETUP     1UL
+
 typedef struct {
     unsigned long Epoch;
     unsigned long Oid;

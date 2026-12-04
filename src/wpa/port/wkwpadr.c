@@ -21,7 +21,7 @@ unsigned long WkWpaLinkList(const WKWPA_DOOR_OPS *ops, void *ctx,
     unsigned n;
 
     *count = 0;
-    handle = ops->Open(ctx);
+    handle = ops->Open(ctx, "LIST");
     if (!handle)
         return WKN_WPA_RESOURCES;
     if (!ops->Control(ctx, handle, WKN_WPA_LIST, 0, 0, buf, sizeof buf, &outLength)) {
@@ -66,8 +66,9 @@ unsigned long WkWpaLinkOpen(WKWPA_LINK *link, const WKWPA_DOOR_OPS *ops, void *c
     link->Adapter = adapter;
     link->Epoch = 0;
     link->Open = 0;
+    link->SetupOids = 0;
 
-    control = ops->Open(ctx);
+    control = ops->Open(ctx, "OPEN");
     if (!control)
         return WKN_WPA_RESOURCES;
     req.Adapter = adapter;
@@ -91,7 +92,7 @@ unsigned long WkWpaLinkOpen(WKWPA_LINK *link, const WKWPA_DOOR_OPS *ops, void *c
         return WKN_WPA_RESOURCES;
     }
 
-    event = ops->Open(ctx);
+    event = ops->Open(ctx, "ATTACH");
     if (!event) {
         ops->Close(ctx, control);
         return WKN_WPA_RESOURCES;
@@ -159,7 +160,7 @@ static unsigned long oidOnce(WKWPA_LINK *link, unsigned long oid, int set, unsig
     req.Epoch = link->Epoch;
     req.Oid = oid;
     req.Length = length;
-    req.Reserved = 0;
+    req.Reserved = link->SetupOids ? WKN_WPA_OID_SETUP : 0;
     memcpy(link->Scratch, &req, sizeof req);
     if (set && length)
         memcpy(link->Scratch + sizeof req, buffer, length);

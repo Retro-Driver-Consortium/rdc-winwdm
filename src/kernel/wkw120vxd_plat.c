@@ -53,6 +53,7 @@ unsigned long WK_CDECL WkN51ReadRegistryValue(unsigned long node, const char *su
 typedef struct {
     int FirstEdition;
     int Early;
+    unsigned long OrdinalBase;
 } WKN51_PUBLICATION;
 
 static int wkN51TablePublished, wkN51Publishing;
@@ -387,6 +388,7 @@ static void WK_CDECL wkFree(void *ctx, void *address)
 
 #ifdef WK_N51_VXD
 #include "wkn51detect.h"
+#include <limits.h>
 
 typedef void *(WK_CDECL *WK51_LOOKUP)(unsigned, void *, const char *);
 typedef void (WKW120_STDCALL *WK51_SET_LOOKUP)(WK51_LOOKUP);
@@ -458,6 +460,7 @@ static void *WK_CDECL wkN51Lookup(unsigned operation, void *lease, const char *n
 }
 
 static signed char wkN51Detection[WKN51_DETECTOR_COUNT];
+
 static long wkReadDetection(unsigned short number);
 
 static void wkN51Log(const char *message, const char *name)
@@ -507,7 +510,13 @@ static int wkN51Prepare(WKW120_ENTRY *entry, int *firstEdition)
     }
     for (i = 0; i < entry->Count; ++i) {
         unsigned short detector = entry->Names[i].Detect;
-        long answer = detector == WKN51_NATIVE_NDIS ? native : wkReadDetection(detector);
+        long answer;
+        if (!detector) {
+            if (!*firstEdition) continue;
+            wkN51Log("detector missing: ", entry->Names[i].Name);
+            return 0;
+        }
+        answer = detector == WKN51_NATIVE_NDIS ? native : wkReadDetection(detector);
         if (answer < 0) {
             wkN51Log("detector failed: ", entry->Names[i].Name);
             return 0;
@@ -520,6 +529,45 @@ static int wkN51Prepare(WKW120_ENTRY *entry, int *firstEdition)
         wkN51Detection[detector - 1] = (signed char)answer;
     }
     return 1;
+}
+
+/* The detector cache still drives the ordinary path if we refuse the full
+ * lookup. Keep the original order of the names that both readings lack. */
+static unsigned long wkN51Apply(WKW120_ENTRY *entry, WKW120_NAME *missing)
+{
+    unsigned base = WkN51FullLookupBase();
+    unsigned short i, kept = 0;
+    if (!base) return 0;
+    for (i = 0; i < entry->Count; ++i) {
+        const WKW120_NAME *name = &entry->Names[i];
+        int hooked = WkN51FullLookupHas(name->Name);
+        int detected = name->Detect && wkN51Detection[name->Detect - 1];
+        if (name->Detect && hooked != detected)
+            wkN51Log("full lookup disagrees with detector: ", name->Name);
+        if (!hooked && !detected) missing[kept++] = *name;
+    }
+    if (kept && (unsigned)(kept - 1) > UINT_MAX - base) {
+        wkN51Log("supplement exceeds the ordinal range", "");
+        return 0;
+    }
+    entry->Names = missing;
+    entry->Count = kept;
+    return base;
+}
+
+static void wkN51Fallback(WKW120_ENTRY *entry, WKW120_NAME *missing)
+{
+    unsigned short i, kept = 0;
+    int haveNames = WkN51FullLookupBase() != 0;
+    for (i = 0; i < entry->Count; ++i) {
+        const WKW120_NAME *name = &entry->Names[i];
+        if (!name->Detect) continue;
+        /* Ordinal overflow does not invalidate known native names. */
+        if (haveNames && WkN51FullLookupHas(name->Name)) continue;
+        missing[kept++] = *name;
+    }
+    entry->Names = missing;
+    entry->Count = kept;
 }
 #endif
 
@@ -604,9 +652,9 @@ static long WK_CDECL wkAddTable(void *ctx, unsigned long *table, const char *mod
     long rc;
 #ifdef WK_N51_VXD
     const WKN51_PUBLICATION *publication = (const WKN51_PUBLICATION *)ctx;
+    unsigned long override = publication->OrdinalBase;
 
-    /* The FE native array occupies ordinals 1 through 261. */
-    if (publication->FirstEdition) ordinalBase = 0x1000;
+    if (override) ordinalBase = override;
     if (publication->Early) {
         /* CONFIGMG is still setting up devloaders. Walk the tree only
          * when Device_Init handles publication. */
@@ -930,6 +978,7 @@ void WK_CDECL WkN51Publish(int early)
 {
     WKW120_ENTRY entry = WkW120Entries[0];
     WKN51_PUBLICATION publication;
+    WKW120_NAME missing[WKN51_EXPORT_COUNT];
     const WKW120_LOADER loader = {
         &publication, wkAllocate, wkFree, wkLoad, wkResolve, wkDetect,
         wkAddTable, wkRemoveTable, wkFreeLibrary, wkLog, wkReadOption
@@ -940,9 +989,18 @@ void WK_CDECL WkN51Publish(int early)
     publication.FirstEdition = 0;
     publication.Early = early;
     if (wkN51Prepare(&entry, &publication.FirstEdition)) {
-        wkN51Log("selected library: ", entry.Library);
-        WkW120VxdRun(&loader, &entry, 1);
-        if (wkN51TablePublished) wkN51PublishedLibrary = entry.Library;
+        /* The FE native array occupies ordinals 1 through 261. */
+        if (publication.FirstEdition) publication.OrdinalBase = 0x1000;
+        else {
+            publication.OrdinalBase = wkN51Apply(&entry, missing);
+            if (publication.OrdinalBase) WkN51FullLookupReport(entry.Count);
+            else wkN51Fallback(&entry, missing);
+        }
+        if (entry.Count) {
+            wkN51Log("selected library: ", entry.Library);
+            WkW120VxdRun(&loader, &entry, 1);
+            if (wkN51TablePublished) wkN51PublishedLibrary = entry.Library;
+        }
     }
     wkN51Publishing = 0;
 }

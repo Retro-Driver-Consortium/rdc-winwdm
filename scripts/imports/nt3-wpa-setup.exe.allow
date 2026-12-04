@@ -66,6 +66,7 @@ user32.dll!DdeConnect
 user32.dll!DdeCreateStringHandleA
 user32.dll!DdeDisconnect
 user32.dll!DdeFreeStringHandle
+user32.dll!DdeGetLastError
 user32.dll!DdeInitializeA
 user32.dll!DdeUninitialize
 user32.dll!DefWindowProcA

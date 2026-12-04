@@ -41,6 +41,14 @@ static const WH_EXPORT halBusData[] = {
     { NULL, NULL }
 };
 
+/* Design record 0077, section 6: on the two kernels that take the early
+ * reserve, a hosted image's plain contiguous memory can come from it. */
+static const WH_EXPORT WhEarlyContiguousOverride[] = {
+    { "MmAllocateContiguousMemory", (PVOID)WhMmAllocateContiguousMemory },
+    { "MmFreeContiguousMemory", (PVOID)WhMmFreeContiguousMemory },
+    { NULL, NULL }
+};
+
 static PVOID lookup(const WH_EXPORT *table, const char *name)
 {
     for (; table->Name; ++table) {
@@ -120,6 +128,8 @@ PVOID WhResolveImport(const char *module, const char *name)
             if (!WhStrICmp(name, "ZwSetTimer") && WhSystemRoutine("ZwSetTimer"))
                 return (PVOID)xpSetTimer351;
         }
+        if ((WhNtVersion == 0x0310 || WhNtVersion == 0x0350) &&
+            (p = lookup(WhEarlyContiguousOverride, name))) return p;
         if ((p = real("ntoskrnl.exe", name))) return p;
         if ((p = real("hal.dll", name))) return p;      /* moved between modules across releases */
         if (!WhStrICmp(name, "Exfi386InterlockedDecrementLong") && WhNtVersion == 0x0310)

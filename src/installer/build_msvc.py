@@ -1529,6 +1529,7 @@ class Build:
         drv = lambda *e: self.driver([NO_COMDAT] + list(e))
         res = [self.cc(n, s, vmm()) for n, s in self.VMM1]
         res += [self.cc('vxd2_' + m, 'kernel/vxd_%s.c' % m, vmm()) for m in self.VMM2]
+        res.append(self.cc('vxd_usbd_legacy', 'kernel/usbd_legacy.c', vmm()))
         res.append(self.cc('vxd_hmathc', 'host/hmathc.c', drv()))
         res.append(self.cc('vxd_wdmrtl', 'kernel/wdmrtl.c', drv('-DWK_VMM')))
         res.append(self.cc('vxd_wdmsd', 'kernel/wdmsd.c', drv('-DWK_VMM')))

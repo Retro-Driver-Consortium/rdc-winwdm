@@ -27,7 +27,6 @@ ndis.sys!NdisGetVersion
 ndis.sys!NdisInitUnicodeString
 ndis.sys!NdisInitializeEvent
 ndis.sys!NdisInitializeWrapper
-ndis.sys!NdisInterlockedIncrement
 ndis.sys!NdisMCancelTimer
 ndis.sys!NdisMDeregisterAdapterShutdownHandler
 ndis.sys!NdisMDeregisterDevice

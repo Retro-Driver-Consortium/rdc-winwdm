@@ -30,6 +30,7 @@ advapi32.dll!RegQueryValueExA
 advapi32.dll!RegSetKeySecurity
 advapi32.dll!RegSetValueExA
 advapi32.dll!SetSecurityDescriptorDacl
+advapi32.dll!SetSecurityDescriptorOwner
 advapi32.dll!SetServiceStatus
 advapi32.dll!StartServiceCtrlDispatcherA
 kernel32.dll!CloseHandle
@@ -43,10 +44,11 @@ kernel32.dll!DeviceIoControl
 kernel32.dll!DisconnectNamedPipe
 kernel32.dll!EnterCriticalSection
 kernel32.dll!ExitProcess
-kernel32.dll!FlushFileBuffers
 kernel32.dll!FreeLibrary
 kernel32.dll!GetCommandLineA
+kernel32.dll!GetCurrentProcess
 kernel32.dll!GetCurrentThreadId
+kernel32.dll!GetExitCodeThread
 kernel32.dll!GetFileAttributesA
 kernel32.dll!GetFileSize
 kernel32.dll!GetLastError
@@ -57,6 +59,7 @@ kernel32.dll!GetStdHandle
 kernel32.dll!GetSystemTime
 kernel32.dll!GetTickCount
 kernel32.dll!GetVersion
+kernel32.dll!GetWindowsDirectoryA
 kernel32.dll!HeapAlloc
 kernel32.dll!HeapFree
 kernel32.dll!InitializeCriticalSection
@@ -75,6 +78,7 @@ kernel32.dll!SetFilePointer
 kernel32.dll!SetLastError
 kernel32.dll!Sleep
 kernel32.dll!SystemTimeToFileTime
+kernel32.dll!TerminateProcess
 kernel32.dll!VirtualAlloc
 kernel32.dll!VirtualFree
 kernel32.dll!WaitForMultipleObjects

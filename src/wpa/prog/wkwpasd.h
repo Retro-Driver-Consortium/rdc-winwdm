@@ -1,6 +1,6 @@
 /* wkwpasd.h - the security descriptor of the service's registry key and its
  * named pipe (record 0036, sections 3.6 and 3.8; question 387): the account
- * LocalSystem and the Administrators group, full access, no other entry.
+ * LocalSystem and the Administrators group, with each caller's access mask.
  * Built with InitializeSecurityDescriptor, InitializeAcl and
  * AddAccessAllowedAce and not from an SDDL string, which needs Windows 2000,
  * so that one build serves NT 3.1 to 2000.
@@ -53,13 +53,14 @@ typedef struct WkWpaSd {
 
 /* Builds it: WKSD_SD_REVISION and WKSD_ACL_REVISION, two
  * ACCESS_ALLOWED entries in this order, LocalSystem then Administrators,
- * each with access mask `mask` (KEY_ALL_ACCESS 000F003Fh for the registry key,
- * GENERIC_ALL 10000000h for the pipe) and, by patching the ACE's second byte
+ * with access masks `systemMask` and `adminsMask` respectively and, by
+ * patching the ACE's second byte
  * (AceFlags, found with GetAce), `inherit` (WKSD_INHERIT_*); the DACL set
  * present, not defaulted. The SIDs are allocated and kept in *out. Returns 1,
  * or 0 with everything allocated freed and *out holding no SID (a failing
  * call, a SID longer than the ACL buffer allows, or a table member NULL). */
-int WkWpaBuildSd(const WkWpaSdOps *ops, WkWpaSd *out, unsigned long mask, unsigned char inherit);
+int WkWpaBuildSd(const WkWpaSdOps *ops, WkWpaSd *out, unsigned long systemMask,
+                 unsigned long adminsMask, unsigned char inherit);
 
 /* Frees the SIDs; safe to call on a zeroed WkWpaSd and twice. */
 void WkWpaFreeSd(const WkWpaSdOps *ops, WkWpaSd *sd);

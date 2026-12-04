@@ -80,6 +80,18 @@ static int enabled, observing, loaderEnabled, earlyEnabled, devLoaderHooked;
 /* The VxD links its data resident, including uninitialised static storage. */
 static READING scanReading, hookReading;
 static WKN_EXP_ENTRY entries[512];
+/* The hook's pointers can expire before our Device_Init. Pack the copies
+ * into a resident buffer so each name uses only the bytes it needs. */
+static char nativeNames[16 * 1024];
+static unsigned short nativeOffsets[sizeof(entries) / sizeof(entries[0])];
+typedef struct {
+    unsigned Count, Bytes, Base, Tables;
+    int Incomplete;
+} NATIVE_READING;
+
+static NATIVE_READING native, pending;
+static unsigned pendingFrame;
+static int captureApply, applyReady;
 
 static void hexDword(char *out, unsigned value)
 {
@@ -322,8 +334,61 @@ static void logHook(const HOOK_CALL *call)
     recordTable("hook", caller, status, &call->Report, &hookReading);
 }
 
-/* The assembly thunk preserves the caller's original frame and tail-chains
- * even when the observer is off or refuses a table. */
+static int hasName(const char *name, unsigned count)
+{
+    unsigned i;
+    for (i = 0; i < count; ++i) {
+        const char *a = nativeNames + nativeOffsets[i], *b = name;
+        while (*a && *a == *b) { ++a; ++b; }
+        if (*a == *b) return 1;
+    }
+    return 0;
+}
+
+int WK_CDECL WkN51FullLookupHas(const char *name)
+{
+    return hasName(name, native.Count);
+}
+
+/* Append beyond the committed snapshot so failure can discard the new
+ * names and ordinal range without touching an earlier successful table. */
+static int stageTable(const HOOK_CALL *call)
+{
+    const WKN_EXP_RESULT *table = &call->Report.Table;
+    unsigned i;
+
+    /* An unreadable module name could belong to another NDIS table. */
+    if (!call->Readable || !call->Report.Module) return 0;
+    if (!call->Report.Ndis) return 1;
+    if (call->Status != WKN_EXP_OK || pending.Tables == HIT_LIMIT ||
+        table->Count > sizeof(nativeOffsets) / sizeof(nativeOffsets[0]) - pending.Count)
+        return 0;
+    for (i = 0; i < table->Count; ++i) {
+        const char *name = entries[i].Name;
+        if (hasName(name, pending.Count)) return 0;
+        nativeOffsets[pending.Count] = (unsigned short)pending.Bytes;
+        do {
+            if (pending.Bytes == sizeof(nativeNames)) return 0;
+            nativeNames[pending.Bytes++] = *name;
+        } while (*name++);
+        ++pending.Count;
+    }
+    if (table->LayerBase > pending.Base) pending.Base = table->LayerBase;
+    ++pending.Tables;
+    return 1;
+}
+
+unsigned WK_CDECL WkN51FullLookupBase(void)
+{
+    return applyReady ? native.Base : 0;
+}
+
+void WK_CDECL WkN51FullLookupReport(unsigned count)
+{
+    probeLog("full lookup system=%x selected=%x highest=%x", native.Count, count, native.Base - 1);
+}
+
+/* Read the arguments while the registration still owns its input buffers. */
 void WK_CDECL WkN51ProbeObserve(unsigned frame)
 {
     HOOK_CALL call;
@@ -332,6 +397,12 @@ void WK_CDECL WkN51ProbeObserve(unsigned frame)
 
     if (!observing) return;
     flags = WkN51ProbeMask();
+    if (pendingFrame) {
+        /* Nested calls share the capture buffers. Refuse the full lookup. */
+        native.Incomplete = 1;
+        WkN51ProbeRestore(flags);
+        return;
+    }
     call.State = WkN51ProbeInitState();
     call.Frame = frame;
     stack = liveRead(0, frame, 4 + sizeof(args));
@@ -343,6 +414,21 @@ void WK_CDECL WkN51ProbeObserve(unsigned frame)
             sizeof(entries) / sizeof(entries[0]), &call.Report);
     }
     logHook(&call);
+    if (captureApply && !native.Incomplete) {
+        pendingFrame = frame;
+        pending = native;
+        pending.Incomplete = !stageTable(&call);
+    }
+    WkN51ProbeRestore(flags);
+}
+
+void WK_CDECL WkN51ProbeComplete(unsigned frame, long status)
+{
+    unsigned flags = WkN51ProbeMask();
+    if (pendingFrame && pendingFrame == frame) {
+        if (status == 0 && !native.Incomplete) native = pending;
+        pendingFrame = 0;
+    }
     WkN51ProbeRestore(flags);
 }
 
@@ -470,7 +556,7 @@ static void installDevLoaderHook(void)
     }
 }
 
-static int probeGate(unsigned message, int *trace, int *early)
+static int probeGate(unsigned message, int *trace, int *early, int *apply)
 {
     static const char keyName[] = "System\\CurrentControlSet\\Services\\VxD\\WKN51";
     unsigned long key = 0, type = 0, size = 4;
@@ -482,7 +568,7 @@ static int probeGate(unsigned message, int *trace, int *early)
     char query[9] = "skip", close[9] = "skip", data[9] = "none";
     int gate = 0;
 
-    *trace = 0;
+    *trace = *apply = 0;
     *early = !message;
     openStatus = WkW120RegOpenKey(0x80000002UL, keyName, &key);
     if (openStatus == 0 && key) {
@@ -494,14 +580,23 @@ static int probeGate(unsigned message, int *trace, int *early)
                 &earlyType, &earlyValue, &earlySize);
             *early = !(earlyStatus == 0 && earlyType == 4 && earlySize == 4 && earlyValue == 0);
         }
+        if (queryStatus == 0) {
+            if (type == 4 && size == 4) hexDword(data, value);
+            gate = type == 4 && size == 4 && value == 1;
+        }
+        if (gate) {
+            unsigned long applyType = 0, applySize = 4;
+            unsigned applyValue = 0;
+            *apply = WkW120RegQueryValueEx(key, "FullLookupApply", 0, &applyType,
+                &applyValue, &applySize) == 0 &&
+                applyType == 4 && applySize == 4 && applyValue == 1;
+        }
         closeStatus = WkW120RegCloseKey(key);
         *trace = traceStatus == 0 && closeStatus == 0 &&
             traceType == 4 && traceSize == 4 && traceValue == 1;
         hexDword(query, (unsigned)queryStatus);
         hexDword(close, (unsigned)closeStatus);
-        if (queryStatus == 0 && type == 4 && size == 4) hexDword(data, value);
-        if (queryStatus == 0 && closeStatus == 0)
-            gate = type == 4 && size == 4 && value == 1;
+        if (!(queryStatus == 0 && closeStatus == 0)) gate = *apply = 0;
     }
     probeLog("gate msg=%s read=%x/%s/%s value=%s", message ? "1" : "0",
         (unsigned)openStatus, query, close, data);
@@ -517,15 +612,20 @@ void WK_CDECL WkN51ProbeTrace(unsigned message, unsigned *count)
 
 void WK_CDECL WkN51ProbeControl(unsigned message)
 {
-    int removed, trace, early;
+    int removed, trace, early, apply;
 
     if (message == 0) {              /* Sys_Critical_Init */
-        enabled = probeGate(message, &trace, &early);
+        enabled = probeGate(message, &trace, &early, &captureApply);
+        applyReady = 0;
+        native.Count = native.Bytes = native.Base = native.Tables = pendingFrame = 0;
+        native.Incomplete = 0;
+
 #ifdef WK_N51_VXD_TEST
         /* The harness simulates multiple boots in one process. */
         loaderEnabled = devLoaderHooked = 0;
 #endif
-        earlyEnabled = early;
+        /* Applying the captured native table needs the Device_Init reading. */
+        earlyEnabled = early && !captureApply;
         if (trace) installLoaderTrace();
         if (trace || earlyEnabled) installDevLoaderHook();
         scanReading.Seen = scanReading.Count = scanReading.Incomplete = 0;
@@ -536,7 +636,7 @@ void WK_CDECL WkN51ProbeControl(unsigned message)
         }
     } else if (message == 1) {       /* Device_Init */
         earlyEnabled = 0;
-        enabled = probeGate(message, &trace, &early);
+        enabled = probeGate(message, &trace, &early, &apply);
         if (trace && !loaderEnabled) installLoaderTrace();
         if (devLoaderHooked && !loaderEnabled) {
             removed = WkN51UnhookDevLoader();
@@ -549,6 +649,8 @@ void WK_CDECL WkN51ProbeControl(unsigned message)
             if (enabled) probeLog("hook remove=%s", removed ? "ok" : "pass-through");
         }
         if (enabled) scanNdis();
+        applyReady = apply && captureApply && !native.Incomplete && !pendingFrame && native.Base;
+        if (apply && !applyReady) probeLog("full lookup was not available");
     } else if (enabled && message == 2) { /* Init_Complete */
         probeLog("hook saw ndis.sys: %s", hookReading.Seen ? "yes" : "no");
         probeLog("summary scan=%s hook=%s hashes=%s", scanReading.Seen ? "yes" : "no",

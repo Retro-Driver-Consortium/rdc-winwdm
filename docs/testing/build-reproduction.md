@@ -581,3 +581,116 @@ payload changes remain unknown for the six placed VMM images, the placed
 (`HOSTCTL.EXE` and `WDMHOST.SYS`). `WINWDM.IMA` inherits the installer
 payload. A byte-for-byte Win16 rebuild also needs the historical Open
 Watcom library snapshot for Setup and Uninstall.
+
+## 13. The whole build repeated, compared with itself and with `releases/1.1-pre.md` (tasks 0.4, 0.7 and 7.2)
+
+What was run, on what, and what was seen, for the three tasks that wait for the release to be cut. Host-only: no guest was run. Every build below was made from this branch's sources (commit `a6897c9c`, and the commit after it for the last comparison); each reading is a single run.
+
+### 13.1 The build, its tools and its time
+
+The documented sequence, from a clean `src/build`, on the Windows build host with WSL 2 beside it (Ubuntu 26.04.1, GNU Make 4.4.1; Python 3.14.4 on the Windows side):
+
+1. `python src/installer/build_msvc.py --msvc <MSVC 6.0> --w2kddk <Windows 2000 DDK> --nt4ddk <NT 4.0 DDK>/ddk --nasm <nasm.exe> --jwlink <JWlink.exe> --watcom <Open Watcom 2>`, no group: the whole-build sequence (nt, class, host, tests, rel1probes, selftest, vmm, wkw120vxd, ndis, ndis51vxd, wpavxd, w32, w120).
+2. Under WSL, in `src`: `make build/wpa/libwkwpa.a`, the WPA port's library, built by the i686 MinGW-w64 GCC. The `w32` group builds neither `WKWPA.EXE` nor `WKWPASVC.EXE` without it.
+3. The same `build_msvc.py` command with the one group `w32`, which now builds those two programs.
+4. `python src/installer/build_gui.py --nt3-only --ndis --wpa`, with Open Watcom's `binnt64` folder on `PATH` (a set `WATCOM` variable does not put it there; only the `tools/watcom` form does, `build_gui.py` lines 18 to 23).
+5. `python -I -B src/installer/check_nsis.py`: the Explorer installer compiled plain, with the NDIS component and with the WPA setup, every file it packs held to the build's by size and SHA-256 (322 files, 322 matched).
+
+Steps 4 and 5 are the Windows form of the Makefile's `package` recipe (`build_gui.py --nt3-only --ndis --wpa`, then `makensis`), which WSL cannot run: it has neither Open Watcom's Windows compilers on its side nor NSIS. After them, in WSL, `make build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SYS build/FEAUDIO/QEMUAUD.INF` makes the four copies `release.py` stages, and the checks of section 13.2 run.
+
+| Tool | Version | Source and hash |
+|---|---|---|
+| MSVC 6.0 `cl.exe` | 12.00.8804 as section 10 records it (not read again here) | the kit of `docs/references/README.md`; `cl.exe` SHA-256 `1bf99f206271ecdbd13da2829192ea2c02e2a44c740b8d72935d5d9cb753b156` |
+| Windows 2000 DDK | 5.00.2195 | the same |
+| Windows NT 4.0 DDK | 4.00.1381 | the same |
+| NASM | 3.02 (`nasm -v`) | `nasm.exe` SHA-256 `04ec2385879f7e1c45dbe76c4020970555de48eeb97c23f59620ede061328f51` |
+| JWlink | 1.9beta 13 | SHA-256 `0e6fbcb520744ae2c41f5dc1da5bb2b6b7f18c5edfdb687beb1aafa13bde0c0f`, the hash section 11.1 records |
+| Open Watcom 2 | `wcc386`, `wlink` and `wrc` report "Version 2.0 beta" with a build stamp in their banners | `wcc386.exe` `593d8963a93e544fa60b45b4f2138e5cdb17fc0039c2024cfee0fc0f5894c9d9`, `wlink.exe` `6a369145ad66069691dd01a7fae45e44223d030fbf8597cbc7d22dde9f7bf50d`, `wrc.exe` `6a2b02f1ac131323d939b46e08f980dc6f883b3b9222cadb78b5c7a7ae353241`; a snapshot whose commit is not recorded for this tree (section 1 names another) |
+| i686 MinGW-w64 GCC (WSL) | `i686-w64-mingw32-gcc (GCC) 13-win32`; `ld` 2.45.90.20260125 | the distribution's packages (section 5); builds `libwkwpa.a` and the NDIS layout check only |
+| NSIS `makensis` | 3.13, the stock Windows build with its stock stubs and plugins | a package manager's copy, `makensis.exe` SHA-256 `4ec390d0f96f9728507fbc2f4e91311dd90bfc6c8ddfe2159357b3651ae151c0`. It is not the NSIS 3.11 built from source with `nsis-i386.patch` that `docs/build.md` and section 6 name, so the installer built here is not the release's i386-safe one |
+
+Times, four complete builds (single readings; one machine with other work running): the whole `build_msvc.py` build 68 to 104 s; `libwkwpa.a` under WSL on a Windows drive 120 to 136 s; the `w32` pass 12 to 15 s; `build_gui.py` 4 to 5 s; `check_nsis.py` 4 to 5 s; the five steps together 211 to 266 s. Then `make imports` 38 s, and `make -o package imports-package` with `make check` about 9 min together (WSL on a Windows drive; the host tests are most of it).
+
+### 13.2 The checks
+
+- `python -I -B scripts/check-text.py`: "OK: text check: 1889 files ... 226 documents with the notice line". `scripts/check-lists.py`: "OK: lists check: 52 ticked tasks, every summary sentence agrees, the task numbers once each". `scripts/check-kits.py`: OK. These three ran on the Windows host: WSL's git does not follow a worktree's `.git` file, so `make tree-check` itself was not run (a clone inside WSL would run it).
+- `make check` under WSL, exit 0: every host test and self-test passing, "check-imports: 89 images, 0 failed". It names 10 images as not built and not read: those of the groups `msiq`, `host-msiq-fail`, `info-probe` and the `wkwltest` groups, which the whole-build sequence does not run.
+- `make imports`, exit 0: "self-test: 96 cases, 0 wrong", "check-imports: 58 images, 0 failed".
+- `make -o package imports-package` (`-o package` because the package recipe's steps ran on the Windows host): the first run had **2 failures of 21**, `build/NT3/SETUP.EXE` and `build/NT3/UNINST.EXE`, each importing `user32.dll!DdeGetLastError`, which their WPA-variant lists did not hold (section 13.4). With the lists corrected: "check-imports: 21 images, 0 failed", exit 0.
+- `python tests/test-write-release-entry.py`: 29 tests OK. `python tests/test-collect-rc.py`: OK (2 skipped).
+- `python src/qa/check_media.py` on the staged archive: both lines PASS (16 checked files, WIN3 omitted; all fourteen executables and the Windows 95 INF built).
+
+**The comctl32 row of task 0.4 is closed.** Section 8 of `import-lists.md` records `build/DESKTOP/SETUP.EXE` failing because the stock NSIS stub imports `comctl32.dll!#17` where the list holds `InitCommonControls`. Commit `d01a8da3`, made after that section was written, makes `scripts/check-imports.py` count ordinal 17 of `comctl32.dll` as `InitCommonControls` (`KNOWN_ORDINAL_ALIASES`, with self-test cases). Read here: the installer built with the stock 3.13 stub passes its list ("ok build/DESKTOP/SETUP.EXE: 158 imports"), and the export directories of two x86 `comctl32.dll` 6.0.26100.x files read on this host both give `InitCommonControls` as ordinal 17. The list stays by name; no list change was needed. The roadmap's "`imports-package` fails on the stock Windows stub's form of one import" is stale. The failure found now was the two lists above.
+
+### 13.3 Clean rebuilds compared
+
+Build 2 followed build 1 and build 3 followed build 2, `src/build` deleted before each; build 4 was made in a second worktree of the same commit, in a folder of another name. For each pair every file of `src/build` (2394) was compared byte for byte, and a PE image that differs was compared again with four fields zeroed in both copies: the COFF `TimeDateStamp`, the optional header `CheckSum`, the debug directory time stamps and every resource directory's time stamp (`scripts/compare-builds.py`). Nothing else is zeroed, so any other differing byte stays a difference. Nothing is rewritten in the build.
+
+Builds 2 and 3, one folder; each file is in both builds:
+
+| Result | Files |
+|---|---|
+| identical | 1537 |
+| differ, identical once the PE time fields are zeroed | 37: 36 `.EXE` and `WDMWAVE.DLL`, the Open Watcom programs (`KITCHK.EXE`, `HOSTCTL.EXE`, `NT3/INFO.EXE`, `NT3/SETUP.EXE`, `NT3/UNINST.EXE`, `NT3/NTSVC.EXE`, `NT3/WKWPA.EXE`, the test programs and the rest) |
+| differ, not normalised | 820: 491 `.obj` (at most 2 bytes each), 175 `.map` (the "Created on", "Timestamp is" and link time lines), 78 `.lib` and 74 `.exp` (import libraries and export files; at most 4 bytes in an `.exp`, and in a `.lib` one time stamp per member), and 2 installers |
+| the 2 installers | `DESKTOP/SETUP.EXE` and `DESKTOP/WPA/SETUP.EXE`: NSIS packs the programs above, each zlib-compressed, so a time stamp inside a packed program changes the installer's bytes (and by 3 bytes its size in one pair). `check_nsis.py`'s log gives the SHA-256 of every packed file; the files whose hash differs between the two logs are the Open Watcom programs, and every other packed file, the kernel and VMM images among them, has the same hash in both. This accounts for the difference by the packed files; it is not a byte comparison of the installers after normalising NSIS's own blocks |
+
+No `.SYS`, `.386` or `.VXD` image and no `libwkwpa.a` is in a "differ" row: they are byte-identical between builds with no normalisation. The nondeterminism is the link time stamp, checksum and resource time stamp of the Open Watcom programs, the time stamps in the compilers' intermediate files and logs, and what NSIS packs of them.
+
+Build 4 against build 3, a folder of another name: the same result for the images, except that the Win16 programs (`WIN3/INFO.EXE`, `WIN3/SETUP.EXE`, `WIN3/UNINST.EXE` and `W16CHECK.EXE`) differed beyond time stamps. Each stored the absolute output path it was linked to as the first non-resident name (section 12.6 names the field in the placed files), so a build in another folder gave other bytes and other sizes. Section 13.4 removes that. After it, builds in two folders of different names gave the table above: every file but the logs (`msvc-logs`), the link response files (`link.lnk`, which hold absolute paths), the maps, objects and libraries identical or time-stamp-only, the two installers as above.
+
+**The normalisation to cite**: zero those four PE fields in both copies, name every file not normalised.
+
+### 13.4 What the build and the checks needed changed
+
+- `scripts/imports/nt3-wpa-setup.exe.allow` and `nt3-wpa-uninst.exe.allow` gain `user32.dll!DdeGetLastError`. `src/gui/dde.c` calls it in the retry of a rejected group creation (commit `7471316b`); `nt3-setup.exe.allow` and `nt3-uninst.exe.allow` have held it since, and the `wpa` variant lists, made earlier, did not, so `make imports-package` failed on the NT3 programs of a build from current sources. The import is the source's own; this is a list fault, not a driver defect.
+- `src/installer/build_gui.py` links the Win16 programs with a relative `name` and the output folder as the working folder, and `src/installer/build_w32.py` does the same for `W16CHECK.EXE` (its `run` takes a `cwd`). The programs lose the build path's bytes (`WIN3/INFO.EXE` 5482 to 5438 bytes) and no longer depend on the folder. The Win16 import lists still pass ("check-imports: 4 images, 0 failed"). No Win32 program and no driver image changes.
+- `scripts/compare-builds.py [--self-test] FOLDER_A FOLDER_B`: the comparison of this section, with six self-test cases. Exit 0 only when each folder holds the same files and every one is identical or identical after the normalisation; it names every file that stays different.
+
+### 13.5 Compared with `releases/1.1-pre.md`
+
+Current sources were built and compared with the 34 files the entry records (the blobs at `82aa76b` and `1cd3d6e`). One file reproduces. The rest do not, for the causes sections 4, 11 and 12 record, which a rebuild of current sources cannot change.
+
+| Placed | Placed size | Built from current sources | Same? |
+|---|---|---|---|
+| `bin/FEAUDIO/QEMUAUD.INF` | 751 | 751 (`src/installer/QEMUAUD.INF` with CR added) | yes, SHA-256 `4ee8594a39721cf6f9df743a8e3405b918928d82439f126ccb0aef8fa5fd2c2d` |
+| `bin/AUDIO/KS.SYS`, `PORTCLS.SYS` | 58697, 69255 | 53248, 28672 | no: built with MSVC 6.0 and the DDKs since design record 0028; the placed ones were MinGW-w64 |
+| `bin/USB/USBD.SYS` | 23688 | 24576 | no, the same cause |
+| `bin/NT3/WINWDM.SYS`, `W100`, `W105`, `W110`, `W120`, `W130` | 42504 each | 28672 each | no, the same cause |
+| `bin/HOST/WDMHOST.SYS` | 184320 | 348160 | no: the host has grown (249856 at `1cd3d6e`, section 4) and is built with MSVC |
+| `bin/HOST/HOSTCTL.EXE`, `WAVETEST.EXE`, `WDMWAVE.DLL`, `bin/KITCHK.EXE` | 67584, 45056, 35840, 33280 | 68608, 21504, 24576, 9728 | no: Open Watcom with the run time of `src/rt` (task 0.10) in place of MinGW-w64 and Open Watcom's library |
+| `bin/NT3/SETUP.EXE`, `INFO.EXE`, `UNINST.EXE` | 44032, 34304, 43520 | 33280, 16384, 25088 | no, the same cause |
+| `bin/WIN3/SETUP.EXE`, `INFO.EXE`, `UNINST.EXE` | 28878, 7026, 28498 | 15132, 5438, 15126 | no: not in release 1; the run time of `src/rt` (sections 11 and 12.6) |
+| `bin/WIN3/*.386` (six) | 19457 each | 262734 each | no: the placed ones predate the VMM loader (section 11.2) |
+| `bin/DESKTOP/SETUP.EXE` | 442378 | 1840872 | no: the installer packs the whole kit now and here uses the stock NSIS stub |
+| `bin/WINWDM.IMA` | 1474560 | not built | no floppy image is made (question 133) |
+| `bin/libwinwdm.a`, `libwinwdm-vmm.a` | 11300, 9296 | `winwdm.lib`, `winwdm-vmm.lib` | not comparable: another archive format |
+
+So today's build reproduces itself (section 13.3) and the placed files are not reproduced: their sources and one of their toolchains are not recorded (sections 11.2 and 12.6), not because the current build varies. Task 0.7's own wording, "every output compared with `bin/` as placed", is met as a comparison and not as a match. Whether that is enough to tick the task is the maintainers' (question 100).
+
+### 13.6 The release entry, drafted and not committed
+
+`src/installer/release.py` staged the build in the untracked `bin/` and wrote the archive (8.7 MB, WIN3 omitted); `scripts/write-release-entry.py` wrote a draft entry from it to a folder outside the tree, and `src/installer/collect_rc.py` gave the 187-file `MANIFEST.TXT` that the entry's section 2 reads. The entry's structure: the source commit, the archive's name, size and SHA-256, the line "Each file's SHA-256 was recomputed from the archive and matches its `SHA256SUMS` line", section 1 (each file under `bin/` with size and SHA-256) and section 2 (the collected files from the manifest). No entry was added to `releases/`: the entry named for the version belongs to the release's own commit.
+
+The archive's own bytes do not reproduce (its `bin/` holds the Open Watcom programs with their time stamps): archives of two builds had different sizes and SHA-256. A release therefore records the archive it ships, with its hash, and the files' hashes.
+
+**The commands at the cut** (a clean checkout of the release commit; the Windows build host with WSL; kits as section 13.1; `<V>` the release's version):
+
+```
+python src/installer/build_msvc.py <kits as in 13.1>
+(WSL, in src)  make build/wpa/libwkwpa.a
+python src/installer/build_msvc.py <kits as in 13.1> w32
+python src/installer/build_gui.py --nt3-only --ndis --wpa
+python -I -B src/installer/check_nsis.py
+(WSL, in src)  make build/AUDIO/PORTCLS.SYS build/AUDIO/KS.SYS build/USB/USBD.SYS build/FEAUDIO/QEMUAUD.INF
+(WSL, in src)  make -o package imports imports-package check
+python src/qa/check_media.py <archive>
+python src/installer/release.py <archive>
+python src/installer/collect_rc.py
+python scripts/write-release-entry.py --version <V> --archive <archive> --manifest src/build/rc/MANIFEST.TXT --index
+python -I -B scripts/check-text.py
+```
+
+`<archive>` is `WINWDM-X86.zip`, given by the same path to the three commands that name it. `--version 1.1` refuses an archive holding `WIN3` files, as the script's check does; any other version may be given. `SHA256SUMS` lives in two places and is tracked in neither: inside the archive (`WINWDM/SHA256SUMS`, written by `release.py`) and, as each file's hash, in the entry under `releases/` (question 2, decided). `make tree-check` runs in a clone that WSL's git can follow.
+
+What this section does not cover: `src/installer/cloud-build.sh` was not run (it needs a provisioned Linux workspace with Open Watcom for Linux, NSIS and a MinGW root, which neither host has); the installer here uses the stock NSIS stub (3.13) and not the source-built i386 one; Open Watcom 2's commit is not recorded; no guest ran the installer; every build was made from a worktree, none from a clean clone.

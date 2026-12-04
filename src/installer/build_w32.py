@@ -54,6 +54,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from kits import tools_kit, tools_file  # noqa: E402
+from check_i386 import check as check_i386  # noqa: E402
 
 RT16_C = ['rtstr', 'rtfmt', 'rtfile', 'rtw16']
 RT32_C = ['rtstr', 'rtconv', 'rtfmt', 'rtfile', 'rtargs', 'rtw32', 'rtpath32', 'rtren32', 'rtfind32', 'rtmem32', 'rtsha256']
@@ -121,10 +122,10 @@ class W32:
         # the Win16 compiles take the 16-bit Windows headers (W16CC of gui.mk)
         self.env16 = dict(self.env, INCLUDE=os.pathsep.join([os.path.join(w, 'h', 'win'), os.path.join(w, 'h')]))
 
-    def run(self, name, argv, env=None):
+    def run(self, name, argv, env=None, cwd=None):
         log = os.path.join(self.logs, name + '.log')
         with open(log, 'wb') as f:
-            r = subprocess.run(argv, cwd=self.src, env=env or self.env, stdout=f, stderr=subprocess.STDOUT)
+            r = subprocess.run(argv, cwd=cwd or self.src, env=env or self.env, stdout=f, stderr=subprocess.STDOUT)
         if r.returncode != 0:
             with open(log, 'rb') as f:
                 sys.stdout.write(f.read().decode('ascii', 'replace'))
@@ -256,8 +257,8 @@ class W32:
         self.run('W16CHECK-link', [self.tool('wlink'), 'system', 'windows', 'option',
                                    'quiet,nodefaultlibs,stack=16000,version=3.0,map=' +
                                    os.path.join(self.out, 'W16CHECK.map'),
-                                   'name', exe, 'file', ','.join([os.path.join(self.out, 'rt', 'gui16.obj')] + objs),
-                                   'library', lib])
+                                   'name', os.path.basename(exe), 'file', ','.join([os.path.join(self.out, 'rt', 'gui16.obj')] + objs),
+                                   'library', lib], cwd=self.out)
         return [exe, self.win16_audio(lib)]
 
     def win16_audio(self, lib):
@@ -351,6 +352,8 @@ class W32:
             built.append(exe)
         else:
             print('build_w32: WKWPA.EXE not built, wpa/prog/wkwpa.c is not present')
+        if check_i386(self.out):
+            raise SystemExit(1)
         return built
 
 
