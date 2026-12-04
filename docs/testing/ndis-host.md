@@ -1188,7 +1188,7 @@ readings of record 0070, section 5, are still owed.
 The loader trace and early publication are built in the GCC host
 harness and their x86 entry thunks are assembled with NASM. The
 `ndis51vxd` product build links them and the guest readings are in
-section 26. Build
+section 27. Build
 the `ndis51vxd` group for
 `build/N51/WKN51.VXD`. See [record 0080](../design/0080-wkn51-cold-start-load-order.md#optional-pe-loader-trace)
 for the service ABI.
@@ -1249,7 +1249,7 @@ Three earlier attempts showed nothing on the debug console and a RAM scan of the
 
 What it shows. The registration of the `NDIS.SYS` table is made during Device_Init (the loader's hook sees it, with the registering code's address in the system area above the low static VxDs), by code that is not in the pages around NDIS's descriptor block: a scan of the loaded image, record 0070's option (a), cannot find it, and the offline reader finds no named NDIS exports in the standalone `NDIS.VXD` of the 98 SE CD (`ndis-summary`: "no named NDIS exports"; `ntkern.vxd` of that CD carries the tables of `ntoskrnl.exe`, `ntpnp.sys` and `hal.dll`, with the counts the hook saw, 359, 16, 34). The hook finds the whole table, count, highest ordinal and layer base exactly, with no scan and no file, installed at the VxD's Sys_Critical_Init, which every VxD receives before any Device_Init; the names themselves are behind the name array the hook reports. The hook was removed at the layer's own Device_Init with `hook remove=ok`, the layer's table registered (`WKN51: registered ndis.sys`) and the system went on to the desktop. Not read: the hook's `ndis.sys` names compared with a second source (the hash of the names in the guest against an independent list), Windows 98 First Edition, the comparison of the two systems' hashes with the CDs' files (this reading used the guests' own files).
 
-## 26. Cold start with an installed USB miniport
+## 27. Cold start with an installed USB miniport
 
 The single Windows 98 Second Edition (`res-98se6`) and First Edition
 (`res-fe3`) QEMU cold starts both recorded Problem 02
@@ -1278,11 +1278,13 @@ publication on against `EarlyPublish` 0), single QEMU readings:
 | `wkn51l-e2-se-off` | 98 SE | 0 | FAIL `cold_dhcp`, `cold_ping` |
 | `wkn51l-e2-me-on` | Me | on | PASS, cold start passed |
 | `wkn51l-e2-me-off` | Me | 0 | FAIL `cold_usb_started`, `cold_dhcp`, `cold_ping` |
-| `wkn51l-e2-fe-on`, `-fe-off` | 98 FE | on, 0 | running when this was written, not read; First Edition cold starts load the miniport (earlier `wkn51l-ee-fe-on` and `-ee-fe-off` runs), but its traffic gates are limited by a separate rig problem (no DHCP frames, APIPA address) that is not part of this fix |
+| `wkn51l-e2-fe-on`, `-fe-off` | 98 FE | on, 0 | both FAIL, exit 1 after about 5.4 h (19,555 s and 19,670 s), and do not discriminate: in the first start the fixture never started in either leg (`fe_version`, `registered`, `usb_started` fail); the debug console shows `registered ndis.sys via Register_DevLoader` with early publication and `via Device_Init` with `EarlyPublish` 0, and no miniport initialization in either. These two legs differ from the final-build leg below by `--loader-trace` (which also sets `FullLookupProbe`) on First Edition; the cause was not found and the legs are not read further |
 
 The final build (retry removed, `WKN51.VXD` SHA-256
 `0db7aec2814c71eb872bd8714d2a4c4d7ac97f2d8eb0e1ad5f358c738a8da68f`),
-default settings: `wkn51l-fin-se` (98 SE, box 2, 1440 s) and `wkn51l-fin-me-b2` (Me, box 2, 1298 s) both PASS overall: layer_registered, library_selected, version_import, usb_started, dhcp (10.0.2.15), ping (4 replies), shutdown_handler, cold_usb_started, cold_dhcp, cold_ping and clean_power_off pass. The informational check `info_replug` is reported FAIL on both (4 ping replies after the unplug and plug in the cold start, the fixture's USB start counted 2 times in that start) and is not part of the cold-start gate. First Edition final-build leg `wkn51l-fin-fe`: running, not read
+default settings: `wkn51l-fin-se` (98 SE, box 2, 1440 s) and `wkn51l-fin-me-b2` (Me, box 2, 1298 s) both PASS overall: layer_registered, library_selected, version_import, usb_started, dhcp (10.0.2.15), ping (4 replies), shutdown_handler, cold_usb_started, cold_dhcp, cold_ping and clean_power_off pass. The check `info_replug` carries no verdict (the rig, `wkn51n_rig.py`, records None for it and its printer prints None as FAIL, so the log shows FAIL and the run is still PASS overall); its figures show the replug worked on both: 4 ping replies and the fixture's USB start counted 2 times in the cold start, against 0 replies and 0 starts before the fix (`wkn51l-n51nat-98se-r9`, `wkn51l-n51nat-me-r9`, `wkn51l-e2-me-off`). First Edition final-build leg `wkn51l-fin-fe` (box 3, 4001 s): FAIL overall, but the cold start loads the miniport: `provider_selected`, `ndis_published`, `fe_version`, `registered`, `control_registered`, `usb_started`, `cold_usb_started` and `cold_probe` PASS. Every traffic gate fails (`dhcp` 0 frames, `traffic_both_ways`, `cold_traffic` 0 replies) and the guest holds 169.254.18.118; this is the First Edition rig problem below, not the cold-start load. The fixture read `AutoJoin 00000000` in the first start (the rig sets the class-key AutoJoin to 5 after the install) and `AutoJoin 00000005` in the cold start, and the cold start still passed no frames, so AutoJoin is not the whole cause and the First Edition traffic problem stays open as a rig or fixture issue
+
+With `FullLookupProbe` 1 and `FullLookupApply` 1 (a valid opt-in) early publication is off: the apply step needs the Device_Init reading of the captured NDIS.SYS table (`wkw120vxd_probe.c`, `earlyEnabled = early && !captureApply`), so the cold-start fix does not apply in that mode and the cold start there behaves as the `EarlyPublish` 0 legs did.
 
 Host checks of the final tree: `wkn51vxd_test` 26,408 checks, 0 failures,
 and `wkn51vxd_alter.py` caught every altered copy.

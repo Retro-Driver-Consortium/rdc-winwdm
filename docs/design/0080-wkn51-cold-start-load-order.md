@@ -6,7 +6,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 ## The failure
 
-The cold-start readings in [the NDIS host test record](../testing/ndis-host.md#26-cold-start-with-an-installed-usb-miniport)
+The cold-start readings in [the NDIS host test record](../testing/ndis-host.md#27-cold-start-with-an-installed-usb-miniport)
 show the installed USB network adapter with Problem 02
 (`CM_PROB_DEVLOADER_FAILED`) and no miniport initialization on Windows 98
 Second Edition and Me (and, with a different rig problem on top, First
@@ -115,11 +115,14 @@ not load the miniport either; Me (`wkn51l-n51nat-me-r9`) failed the same
 way. The retry therefore never recovered a devnode once the first
 devloader attempt had failed, and it is removed from the product: the
 appy-time pass, the Init_Complete queueing, and the CONFIGMG slots only it
-used (Setup_DevNode, Reenumerate_DevNode, Get_DevNode_Key,
-Read_Registry_Value and Call_At_Appy_Time) are gone, and the import
+used (Setup_DevNode, Reenumerate_DevNode, Get_DevNode_Key and
+Call_At_Appy_Time) are gone, while Read_Registry_Value stays (the Net
+devnode check still reads with it), and the import
 allowlist `scripts/imports/wkn51.vxd.allow` lists only the services still
 called. Init_Complete now only dispatches the probe diagnostics. The
 Device_Init fallback publication stays.
+
+With `FullLookupProbe` 1 and `FullLookupApply` 1 (a valid opt-in) early publication is off: the apply step needs the Device_Init reading of the captured NDIS.SYS table (`wkw120vxd_probe.c`, `earlyEnabled = early && !captureApply`), so the cold-start fix does not apply in that mode and the cold start there behaves as the `EarlyPublish` 0 legs did.
 
 ## Guest readings
 
@@ -136,14 +139,24 @@ The A/B on one build (`ee9b118d`, `WKN51.VXD` SHA-256
 | `wkn51l-e2-se-off` | 98 SE | 0 | FAIL `cold_dhcp`, `cold_ping` |
 | `wkn51l-e2-me-on` | Me | on | PASS, cold start passed |
 | `wkn51l-e2-me-off` | Me | 0 | FAIL `cold_usb_started`, `cold_dhcp`, `cold_ping` |
-| `wkn51l-e2-fe-on`, `-fe-off` | 98 FE | on, 0 | running when this was written, not read; First Edition cold starts load the miniport (earlier `wkn51l-ee-fe-on` and `-ee-fe-off` runs), but its traffic gates are limited by a separate rig problem (no DHCP frames, APIPA address) that is not part of this fix |
+| `wkn51l-e2-fe-on`, `-fe-off` | 98 FE | on, 0 | both FAIL, exit 1 after about 5.4 h (19,555 s and 19,670 s), and do not discriminate: in the first start the fixture never started in either leg (`fe_version`, `registered`, `usb_started` fail); the debug console shows `registered ndis.sys via Register_DevLoader` with early publication and `via Device_Init` with `EarlyPublish` 0, and no miniport initialization in either. These two legs differ from the final-build leg below by `--loader-trace` (which also sets `FullLookupProbe`) on First Edition; the cause was not found and the legs are not read further |
 
 So early publication is the cause and the cure on Second Edition and Me.
 
 The final build (this record's removal of the retry, with the dev merge;
 `WKN51.VXD` SHA-256
 `0db7aec2814c71eb872bd8714d2a4c4d7ac97f2d8eb0e1ad5f358c738a8da68f`, no
-loader trace): `wkn51l-fin-se` (98 SE, box 2, 1440 s) and `wkn51l-fin-me-b2` (Me, box 2, 1298 s) both PASS overall: layer_registered, library_selected, version_import, usb_started, dhcp (10.0.2.15), ping (4 replies), shutdown_handler, cold_usb_started, cold_dhcp, cold_ping and clean_power_off pass. The informational check `info_replug` is reported FAIL on both (4 ping replies after the unplug and plug in the cold start, the fixture's USB start counted 2 times in that start) and is not part of the cold-start gate. First Edition final-build leg `wkn51l-fin-fe`: running, not read
+loader trace): `wkn51l-fin-se` (98 SE, box 2, 1440 s) and `wkn51l-fin-me-b2` (Me, box 2, 1298 s) both PASS overall: layer_registered, library_selected, version_import, usb_started, dhcp (10.0.2.15), ping (4 replies), shutdown_handler, cold_usb_started, cold_dhcp, cold_ping and clean_power_off pass. The check `info_replug` carries no verdict (the rig, `wkn51n_rig.py`, records None for it and its printer prints None as FAIL, so the log shows FAIL and the run is still PASS overall); its figures show the replug worked on both: 4 ping replies and the fixture's USB start counted 2 times in the cold start, against 0 replies and 0 starts before the fix (`wkn51l-n51nat-98se-r9`, `wkn51l-n51nat-me-r9`, `wkn51l-e2-me-off`). First Edition final-build leg `wkn51l-fin-fe` (box 3, 4001 s): FAIL overall, but the cold start loads the miniport: `provider_selected`, `ndis_published`, `fe_version`, `registered`, `control_registered`, `usb_started`, `cold_usb_started` and `cold_probe` PASS. Every traffic gate fails (`dhcp` 0 frames, `traffic_both_ways`, `cold_traffic` 0 replies) and the guest holds 169.254.18.118; this is the First Edition rig problem below, not the cold-start load. The fixture read `AutoJoin 00000000` in the first start (the rig sets the class-key AutoJoin to 5 after the install) and `AutoJoin 00000005` in the cold start, and the cold start still passed no frames, so AutoJoin is not the whole cause and the First Edition traffic problem stays open as a rig or fixture issue
+
+## Known diagnostic limitation
+
+With `FullLookupProbe` 1 and Apply off, early publication runs while the
+AddExportTable probe hook is still live, so the probe records WKN51's own
+`ndis.sys` table among the native ones (`wkw120vxd_probe.c`,
+`WkN51ProbeObserve`; seen in the `wkn51l-e2-se-on` debug console,
+`debugcon-b3.log`). It affects the probe's diagnostic output only, not
+publication. Suggested fix, not made here: skip observation while
+`wkN51Publishing` is set. Open follow-up.
 
 ## Not known
 
