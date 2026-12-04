@@ -118,15 +118,7 @@ static void Copy(char *out, const char *in, unsigned cap)
     out[n]=0;
 }
 
-static void SetState(const char *text)
-{
-    Copy(StateText,text,sizeof(StateText));
-    Put(C_STATE,StateText);
-    if (!Closing && HasTray) {
-        Copy(Tray.szTip,StateText,sizeof(Tray.szTip));
-        NotifyIcon(1,&Tray);
-    }
-}
+static void SetState(const char *text);
 
 static int Decimal(const char *text, unsigned long *value);
 static int Send(const char *command);
@@ -144,6 +136,7 @@ static unsigned long InfoBits(void)
 static void Info(void)
 {
     char text[WKUI_TEXT_MAX];
+    if (Closing) return;
     WkUiInfoText(InfoBits(),Family,text,sizeof(text));
     if (Closing) return;
     if (!*text && Is9x && HostResult!=WKWPA_OK) Copy(text,Text[T_START],sizeof(text));
@@ -219,12 +212,14 @@ static int Send(const char *command)
     if (Is9x) {
         result=WkHostCommand(command,Reply,WKUI_REPLY_MAX,NULL);
         Reply[WKUI_REPLY_MAX]=0;
+        if (Closing) return 0;
         if (result==WKWPA_OK) return 1;
         Info();
         if (!Closing) SetState(Text[T_START]);
     } else {
         bytes=0;
         if (pipeRequest(command,Reply,WKUI_REPLY_MAX,&bytes)) {
+            if (Closing) return 0;
             if (bytes>WKUI_REPLY_MAX) bytes=WKUI_REPLY_MAX;
             Reply[bytes]=0;
             if (!strcmp(Reply,WKUI_STARTING_REPLY)) {
@@ -234,6 +229,7 @@ static int Send(const char *command)
             }
             return 1;
         }
+        if (Closing) return 0;
         error=GetLastError();
         SetState(Text[error==ERROR_ACCESS_DENIED ? T_DENIED :
                       (error==ERROR_FILE_NOT_FOUND || error==ERROR_PIPE_BUSY || error==ERROR_SEM_TIMEOUT ?
@@ -306,6 +302,7 @@ static int Choice(void)
 static void Selection(void)
 {
     int chosen, supported, saved, needsKey;
+    if (Closing) return;
     chosen=Choice();
     supported=chosen && Network.security<=WKUI_SEC_WPA2;
     saved=chosen && SavedMatch(Network.ssid,Network.ssidLength)>=0;
@@ -322,7 +319,7 @@ static void ReadSaved(void)
 {
     int i;
     char name[33], row[80];
-    if (!Send("LIST_NETWORKS")) return;
+    if (!Send("LIST_NETWORKS") || Closing) return;
     SavedCount=WkUiParseSaved(Reply,Saved,WKUI_SAVED_MAX);
     SendMessageA(Control(C_SAVED),LB_RESETCONTENT,0,0);
     for (i=0;i<SavedCount;++i) {
@@ -342,13 +339,14 @@ static void ReadScan(void)
     unsigned char ssid[32];
     unsigned long length;
     int security;
+    if (Closing) return;
     selected=(int)SendMessageA(Control(C_SEEN),LB_GETCURSEL,0,0);
     length=0; security=0;
     if (selected>=0 && selected<ScanCount) {
         length=Scan[selected].ssidLength; security=Scan[selected].security;
         memcpy(ssid,Scan[selected].ssid,length);
     }
-    if (!Send("SCAN_RESULTS")) return;
+    if (!Send("SCAN_RESULTS") || Closing) return;
     ScanCount=WkUiParseScan(Reply,Scan,WKUI_SCAN_MAX);
     SendMessageA(Control(C_SEEN),LB_RESETCONTENT,0,0);
     for (i=0;i<ScanCount;++i) {
@@ -379,7 +377,7 @@ static void ReadAdapters(void)
     char *line, *next, *p, *address, *wireless, *served;
     int i, selected, wirelessCount, valid, position, at;
     unsigned j;
-    if (!Send("WKWPA_ADAPTERS")) return;
+    if (!Send("WKWPA_ADAPTERS") || Closing) return;
     AdapterCount=0; wirelessCount=0; selected=-1;
     line=Reply;
     while (*line && AdapterCount<64) {
@@ -421,6 +419,7 @@ static void ReadAdapters(void)
     AdapterOk=selected>=0 && Adapters[selected].wireless && Adapters[selected].served;
     AdapterUnsupported=selected>=0 && !Adapters[selected].wireless;
     if (Is9x && (WkWpaInfo() & WKWPA_INFO_NO_ADAPTER)) AdapterOk=0;
+    if (Closing) return;
     if (position>=0) SendMessageA(Control(C_ADAPTER),CB_SETCURSEL,position,0);
     ShowWindow(Control(C_ADAPTER),wirelessCount>1 ? SW_SHOW : SW_HIDE);
     ShowWindow(Control(C_ADAPTER_TEXT),wirelessCount>1 ? SW_HIDE : SW_SHOW);
@@ -434,7 +433,7 @@ static void ReadStatus(void)
 {
     WkUiStatus status;
     char text[WKUI_TEXT_MAX];
-    if (Send("STATUS")) {
+    if (Send("STATUS") && !Closing) {
         WkUiParseStatus(Reply,&status);
         if (LastJoinedWep && status.security==WKUI_SEC_OPEN &&
             status.ssidLength==LastSsidLength &&
@@ -450,7 +449,7 @@ static void Events(void)
     char command[48], text[WKUI_TEXT_MAX], *line, *next, *p;
     unsigned long latest;
     sprintf(command,"EVENTS %lu",Sequence);
-    if (!Send(command) || strncmp(Reply,"SEQ ",4)) return;
+    if (!Send(command) || Closing || strncmp(Reply,"SEQ ",4)) return;
     line=strchr(Reply,'\n');
     if (!line) return;
     *line++=0;
@@ -475,7 +474,7 @@ static void WipeJoin(void)
     WkUiWipe(&Network,sizeof(Network));
     WkUiWipe(Commands,sizeof(Commands));
     WkUiWipe(Reply,sizeof(Reply));
-    SetWindowTextA(Control(C_KEY),Text[T_EMPTY]);
+    if (!Closing) SetWindowTextA(Control(C_KEY),Text[T_EMPTY]);
 }
 
 static void Connect(void)
@@ -485,13 +484,16 @@ static void Connect(void)
     unsigned char ssid[32];
     char command[64];
     HCURSOR oldCursor;
+    if (Closing) return;
     if (!Choice()) { Put(C_FAILURE,ByName ? Text[T_NAME_BAD] : Text[T_EMPTY]); WipeJoin(); return; }
     if (!AdapterOk || Network.security>WKUI_SEC_WPA2) { WipeJoin(); return; }
     Put(C_FAILURE,Text[T_EMPTY]);
     saved=SavedMatch(Network.ssid,Network.ssidLength);
     if (saved>=0) {
         sprintf(command,"SELECT_NETWORK %lu",Saved[saved].id);
-        if (!Ok(command)) Put(C_FAILURE,Text[T_SAVE_FAILED]);
+        success=Ok(command);
+        if (Closing) return;
+        if (!success) Put(C_FAILURE,Text[T_SAVE_FAILED]);
         else {
             LastJoinedWep=Network.security==WKUI_SEC_WEP;
             LastSsidLength=Network.ssidLength;
@@ -516,7 +518,9 @@ static void Connect(void)
         if (!success) { Put(C_FAILURE,Text[T_BAD_PSK]); WipeJoin(); return; }
     }
     WkUiWipe(Key,sizeof(Key));
-    if (!Send("ADD_NETWORK") || !Decimal(Reply,&id)) {
+    success=Send("ADD_NETWORK");
+    if (Closing) return;
+    if (!success || !Decimal(Reply,&id)) {
         Put(C_FAILURE,Text[T_SAVE_FAILED]); WipeJoin(); return;
     }
     count=WkUiBuildNetwork(&Network,id,Commands,8);
@@ -527,17 +531,22 @@ static void Connect(void)
     success=count>0;
     for (i=0;i<count;++i) {
         if (success) success=Ok(Commands[i]);
+        if (Closing) return;
         WkUiWipe(Commands[i],sizeof(Commands[i]));
     }
     if (success) success=Ok("SAVE_CONFIG");
+    if (Closing) return;
     if (success) {
         sprintf(command,"SELECT_NETWORK %lu",id);
         success=Ok(command);
+        if (Closing) return;
     }
     if (!success) {
         sprintf(command,"REMOVE_NETWORK %lu",id);
         Ok(command);
+        if (Closing) return;
         Ok("SAVE_CONFIG");
+        if (Closing) return;
         Put(C_FAILURE,Text[T_SAVE_FAILED]);
     } else {
         LastJoinedWep=wep;
@@ -545,23 +554,29 @@ static void Connect(void)
         memcpy(LastSsid,ssid,ssidLength);
     }
     WipeJoin();
-    ReadSaved(); ReadStatus();
+    ReadSaved();
+    if (!Closing) ReadStatus();
 }
 
 static void Forget(void)
 {
-    int index;
+    int index, success;
     char command[64];
+    if (Closing) return;
     index=(int)SendMessageA(Control(C_SAVED),LB_GETCURSEL,0,0);
     if (index<0 || index>=SavedCount) return;
     sprintf(command,"REMOVE_NETWORK %lu",Saved[index].id);
-    if (!Ok(command) || !Ok("SAVE_CONFIG")) Put(C_FAILURE,Text[T_SAVE_FAILED]);
+    success=Ok(command);
+    if (Closing) return;
+    if (success) success=Ok("SAVE_CONFIG");
+    if (Closing) return;
+    if (!success) Put(C_FAILURE,Text[T_SAVE_FAILED]);
     ReadSaved();
 }
 
 static void Refresh(void)
 {
-    if (Ok("SCAN")) SetTimer(Window,ID_SCAN,3000,NULL);
+    if (Ok("SCAN") && !Closing) SetTimer(Window,ID_SCAN,3000,NULL);
 }
 
 static void Open(void)
@@ -575,6 +590,7 @@ static void Open(void)
 static void ToggleName(void)
 {
     int show;
+    if (Closing) return;
     ByName=!ByName;
     show=ByName ? SW_SHOW : SW_HIDE;
     ShowWindow(Control(C_NAME_LABEL),show);
@@ -673,7 +689,7 @@ static void TrayRetry(void)
     AddingTray=0;
     if (Closing) {
         TrayDelete();
-        if (DestroyAfterTrayAdd) {
+        if (Closing && DestroyAfterTrayAdd) {
             DestroyAfterTrayAdd=0;
             DestroyWindow(Window);
         }
@@ -706,6 +722,17 @@ static int TrayMessage(HWND hwnd, UINT message)
     return 1;
 }
 
+static void SetState(const char *text)
+{
+    if (Closing) return;
+    Copy(StateText,text,sizeof(StateText));
+    Put(C_STATE,StateText);
+    if (!Closing && HasTray) {
+        Copy(Tray.szTip,StateText,sizeof(Tray.szTip));
+        NotifyIcon(1,&Tray);
+    }
+}
+
 static void TrayMenu(void)
 {
     HMENU menu;
@@ -726,10 +753,10 @@ static void Shutdown(void)
     if (Closing) return;
     Closing=1;
     KillTimer(Window,ID_TICK); KillTimer(Window,ID_SCAN);
+    WipeJoin();
     /* An in-flight add handles deletion when the shell send returns. */
     if (!AddingTray) TrayDelete();
-    WipeJoin();
-    if (Is9x) WkHostStop();
+    if (Closing && Is9x) WkHostStop();
 }
 
 static void ShutdownWindow(HWND hwnd)
@@ -737,8 +764,10 @@ static void ShutdownWindow(HWND hwnd)
     if (Closing) return;
     Shutdown();
     /* The shell still needs the window until the add and delete unwind. */
-    if (AddingTray) DestroyAfterTrayAdd=1;
-    else DestroyWindow(hwnd);
+    if (Closing) {
+        if (AddingTray) DestroyAfterTrayAdd=1;
+        else DestroyWindow(hwnd);
+    }
 }
 
 static void
@@ -762,7 +791,9 @@ static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp
         if (!Closing) ReadStatus();
         if (!Closing) SetTimer(hwnd,ID_TICK,1000,NULL);
         return 0;
-    case MSG_OPEN: Open(); return 0;
+    case MSG_OPEN:
+        if (!Closing) Open();
+        return 0;
     case WM_COMMAND:
         if (Closing) return 0;
         if (LOWORD(wp)==ID_EXIT) ShutdownWindow(hwnd);
@@ -788,6 +819,7 @@ static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp
         }
         return 0;
     case MSG_TRAY:
+        if (Closing) return 0;
         if (lp==WM_LBUTTONDBLCLK) Open();
         else if (lp==WM_RBUTTONUP) TrayMenu();
         return 0;
@@ -808,7 +840,7 @@ static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp
 
 static void Command(WPARAM wParam)
 {
-    int id, notice, index;
+    int id, notice, index, success;
     char command[48];
     id=LOWORD(wParam); notice=HIWORD(wParam);
     if (id==ID_OPEN) Open();
@@ -827,8 +859,13 @@ static void Command(WPARAM wParam)
         if (index>=0 && index<64) index=ComboMap[index];
         if (index>=0 && index<AdapterCount) {
             sprintf(command,"WKWPA_SELECT %s",Adapters[index].permanent);
-            if (!Ok(command)) Put(C_FAILURE,Text[T_SAVE_FAILED]);
-            ReadAdapters(); ReadSaved(); ReadScan(); ReadStatus();
+            success=Ok(command);
+            if (Closing) return;
+            if (!success) Put(C_FAILURE,Text[T_SAVE_FAILED]);
+            ReadAdapters();
+            if (!Closing) ReadSaved();
+            if (!Closing) ReadScan();
+            if (!Closing) ReadStatus();
         }
     }
 }
@@ -896,6 +933,7 @@ int PASCAL WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR tail, int show)
     }
     if (!Closing) PostMessageA(Window,MSG_INIT,0,0);
     while ((result=GetMessageA(&msg,NULL,0,0))>0) {
+        if (Closing) continue;
         if (!IsDialogMessageA(Window,&msg)) {
             TranslateMessage(&msg); DispatchMessageA(&msg);
         }

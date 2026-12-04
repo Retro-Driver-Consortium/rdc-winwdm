@@ -63,7 +63,7 @@ typedef void (*PROC)(void);
 #define WKUI_PIPE_NAME "pipe"
 
 enum { PIPE = 1, ADVAPI, KERNEL, SHELL, CLIENT_WINDOW, TASKBAR };
-enum { T_TITLE };
+enum { T_TITLE, C_STATE };
 static const char *const Text[] = {"Wireless networks"};
 static HWND Window = CLIENT_WINDOW;
 static char StateText[160];
@@ -75,6 +75,7 @@ static HMODULE Shell;
 static UINT TaskbarMessage;
 static int taskbar, shellLoads, adds, deletes, adding, broadcast, stopDuringAdd, hostStops;
 static int destroyed, quit, polls, wipes, reenterDelete;
+static int modifies, stopDuringModify, opensWindow, menus, stateWrites;
 static UINT posted;
 enum { SYSTEM_OWNER, OTHER_OWNER, NO_OWNER, QUERY_FAIL, OWNER_FAIL, EXPORT_MISSING };
 static SID systemSid = {1, 1, {0, 0, 0, 0, 0, 5}, {18}};
@@ -276,10 +277,19 @@ static void SetTimer(HWND hwnd, unsigned id, UINT interval, void *callback)
 }
 
 static int CreateControls(void) { return TRUE; }
-static void Open(void) { assert(!destroyed); }
+static void Open(void) { assert(!Closing && !destroyed); ++opensWindow; }
 static void Command(WPARAM wp) { (void)wp; assert(!Closing); }
-static void TrayMenu(void) { assert(!destroyed); }
-static void ShowWindow(HWND hwnd, int how) { assert(hwnd == Window && how == SW_HIDE); }
+static void TrayMenu(void) { assert(!Closing && !destroyed); ++menus; }
+static void ShowWindow(HWND hwnd, int how)
+{
+    assert(!Closing && hwnd == Window && how == SW_HIDE);
+}
+
+static void Put(int id, const char *text)
+{
+    assert(!Closing && !destroyed && id == C_STATE && text == StateText);
+    ++stateWrites;
+}
 static LRESULT DefWindowProcA(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 {
     assert(hwnd == Window && message && !wp && !lp);
@@ -287,6 +297,13 @@ static LRESULT DefWindowProcA(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 }
 
 #include "wpaprog_client_under_test.h"
+
+static void trayUiMessages(void)
+{
+    WindowProc(Window, MSG_OPEN, 0, 0);
+    WindowProc(Window, MSG_TRAY, 0, WM_LBUTTONDBLCLK);
+    WindowProc(Window, MSG_TRAY, 0, WM_RBUTTONUP);
+}
 
 static BOOL WINAPI notifyIcon(DWORD op, WkTrayData *data)
 {
@@ -300,10 +317,22 @@ static BOOL WINAPI notifyIcon(DWORD op, WkTrayData *data)
             WindowProc(Window, WM_COMMAND, ID_EXIT, 0);
             assert(!destroyed);
             WindowProc(Window, WM_COMMAND, ID_OPEN, 0);
+            trayUiMessages();
         }
         return TRUE;
     }
-    assert(op == 0 && taskbar && !Closing);
+    assert(taskbar && !Closing);
+    if (op == 1) {
+        assert(HasTray && !strcmp(data->szTip, StateText));
+        ++modifies;
+        if (stopDuringModify) {
+            WindowProc(Window, WM_ENDSESSION, TRUE, 0);
+            assert(Closing && destroyed == 1);
+            trayUiMessages();
+        }
+        return TRUE;
+    }
+    assert(op == 0);
     ++adds;
     adding = 1;
     if (broadcast) {
@@ -341,6 +370,8 @@ static void resetTray(void)
     TaskbarMessage = posted = 0;
     taskbar = shellLoads = adds = deletes = adding = broadcast = stopDuringAdd = hostStops = 0;
     destroyed = quit = polls = wipes = reenterDelete = 0;
+    modifies = stopDuringModify = opensWindow = menus = stateWrites = 0;
+    StateText[0] = 0;
 }
 
 static void testTray(void)
@@ -409,6 +440,22 @@ static void testNtShutdownReentry(void)
     assert(destroyed == 1 && quit == 1);
 }
 
+static void testShutdownDuringModify(void)
+{
+    resetTray();
+    Is9x = taskbar = reenterDelete = stopDuringModify = 1;
+    TrayStart(0x80000a04UL);
+    assert(!Ready && HasTray);
+    trayUiMessages();
+    assert(opensWindow == 2 && menus == 1);
+
+    SetState("Starting");
+
+    assert(Closing && modifies == 1 && deletes == 1 && !HasTray);
+    assert(hostStops == 1 && destroyed == 1 && quit == 1 && stateWrites == 1);
+    assert(opensWindow == 2 && menus == 1);
+}
+
 static void testTimerOnlyTaskbar(void)
 {
     /* Windows 95's first shell sends no TaskbarCreated: the tick alone adds. */
@@ -469,6 +516,7 @@ int main(void)
     testTimerShutdownDuringAdd();
     testShutdownBeforePostedRetry();
     testNtShutdownReentry();
+    testShutdownDuringModify();
     testTimerOnlyTaskbar();
     puts("wpaprog client: pipe and tray lifecycle scenarios passed");
     return 0;
