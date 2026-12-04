@@ -180,7 +180,8 @@ class Approximate(unittest.TestCase):
         text = (Path(cn.HERE) / "desktop.nsi").read_text()
         self.assertEqual(cn.approximate_source(text), [])
         for old, new in (
-            ('${If} ${IsWin95}\n      ReadINIStr', '${If} ${IsWin98}\n      ReadINIStr'),
+            ('${OrIf} $LevelSystem == "WIN95R2"\n      ReadINIStr',
+             '${OrIf} $LevelSystem == "WIN98"\n      ReadINIStr'),
             ('${If} $Approximate == 1\n        ReadINIStr', '${If} $Approximate == 0\n        ReadINIStr'),
             ('WriteINIStr "$WINDIR\\SYSTEM.INI" "WINWDM" "WdmApproximate" "1"', ''),
             ('DeleteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate"', ''),
@@ -195,13 +196,15 @@ class Approximate(unittest.TestCase):
                 self.assertTrue(cn.approximate_source(text.replace(old, new)))
 
     def test_source_fixture(self):
-        supplement = ('  ${If} ${IsWin98}\n  ${OrIf} ${IsWinME}\n'
+        supplement = ('  ${If} $LevelSystem == "WIN98"\n  ${OrIf} $LevelSystem == "WIN98SE"\n'
+                      '  ${OrIf} $LevelSystem == "WINME"\n'
                       '    WriteRegDWORD HKLM "${ARP}" "Wdm120Supplement" 1\n'
                       '    File "../build/WKW120.VXD"\n'
                       '    File "../build/W120/WKW1209.SYS"\n'
                       '    WriteRegStr HKLM "${W120VXD}" "StaticVxD" "$SYSDIR\\WKW120\\WKW120.VXD"\n')
         ini = 'WriteINIStr $WINDIR\\SYSTEM.INI "WINWDM" "WdmApproximate" "1"'
-        guard = '  ${If} ${IsWin95}\n  ${AndIf} $Approximate == 1\n'
+        guard = ('  ${If} $LevelSystem == "WIN95"\n  ${OrIf} $LevelSystem == "WIN95R2"\n'
+                 '  ${AndIf} $Approximate == 1\n')
         base = 'Section "-WINWDM base"\n' + guard + '    ' + ini + '\n  ${EndIf}\nSectionEnd\n'
         section = 'Section /o "Report WDM 1.20 (approximate)" SecWdm120\n'
         section += supplement + '  ${EndIf}\n'

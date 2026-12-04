@@ -10,13 +10,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 # Flip a gate's state in levels.json from greyed to offered after its
-# provider and installer work listed under gate_requirements and its
-# readings/completion. Update the reason, then rerun this script.
+# provider and installer work and any readings required for availability
+# under gate_requirements. Update the reason, then rerun this script.
 # Rows: native WDM/NDIS, WDM/NDIS defaults, WDM/NDIS states in label order.
 # O = offered, A = approximate, G = greyed. W/F/N refer to the three gates.
 # H follows the NDIS51 gate but directs 98 SE/Me users to HOSTCTL.
 GATES = {"W": ("WDM98", "A"), "F": ("NDIS98FE", "O"),
-         "N": ("NDIS51", "O"), "H": ("NDIS51", "G")}
+         "N": ("NDIS51", "O"), "H": ("NDIS51", "O")}
 NOTICE = ("Copyright (c) 2026 Retro Driver Consortium.",
           "SPDX-License-Identifier: GPL-2.0-or-later",
           "Generated from levels.json by gen_levels.py.")

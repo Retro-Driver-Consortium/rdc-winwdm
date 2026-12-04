@@ -59,7 +59,7 @@ The Windows 95 adapter has no values of its own to set. WINWDM writes one value 
 
 On Windows 95 and NT 3.1 to 4.0, the optional WKNDIS host defaults to NDIS 5.1. Select 5.0 on the Reported levels page or pass `/S /NDIS /NDISLEVEL=5.0` to cap what it reports and accepts. Tick the layer only if the newer adapter driver you plan to install needs it. See [Installing WINWDM](install.md) and [manual limits](maximum-level.md).
 
-On Windows 98 SE, Me and 2000, the native default is 5.0. WKN51 is a separate opt-in for drivers that need its extra functions. On Windows 2000, Setup keeps the 5.1 reporting choice disabled pending NDIS 5.1 completion. On Windows 98 SE and Me, the Setup choice stays disabled after completion. Use `HOSTCTL ndis51 version` after adopting the Net instance with the installed kit.
+On Windows 98 SE, Me and 2000, the native default is 5.0. WKN51 is a separate opt-in for drivers that need its extra functions. With WKN51 selected, Setup offers 5.1 and checks the WPA and WPA2 box when you choose it. You can clear the box. On Windows 2000, enter the installed driver's service name so Setup can adopt it and set its reporting level. On Windows 98 SE and Me, follow the per-instance preparation below after Setup, run `HOSTCTL ndis51 adopt NNNN`, then run `HOSTCTL ndis51 version NNNN 1` for a 5.1 report (use `0` for 5.0).
 
 On Windows 98 First Edition, tick the NDIS supplement in Setup or run `SETUP.EXE /S /NDIS`. Adding `/NDISLEVEL=5.0` gives the same result. `WKN50F.SYS` supplies NDIS 5.1 names. Miniports register with the system at 5.0 and `NdisGetVersion` reports 5.0. Setup keeps the 5.1 radio disabled. A miniport that imports any of the [13 refused names](../design/0044-ndis-51-beside-ndis-50.md#332-windows-98-first-edition-supplement) fails to load. A miniport that creates a control device must call `NdisMRegisterDevice` after native `NdisMRegisterMiniport`, for example from `MiniportInitialize`, and drain and close its control requests before deregistration or driver unload.
 
@@ -86,7 +86,7 @@ Restart Windows. To undo adoption and reset the version, run
 `HOSTCTL ndis51 release SERVICE` and restart Windows. The version value
 persists across release and readoption. HOSTCTL restores the saved
 `ImagePath` and deletes `WkNdis51OriginalImagePath` and
-`WkNdis51Image` from `Parameters`; it refuses when no original path is saved. If a registry write fails, HOSTCTL rolls back the earlier writes. As a fallback, set the values above by hand, preserving the original path and its type in `WkNdis51OriginalImagePath` before changing `ImagePath`; to undo by hand, restore that saved path and type and delete the two adoption values. Delete `WkNdis51ReportVersion` as well to return to the default. A driver the loader cannot bind (it calls a function neither Windows 2000 nor the loader has) does not start, as any driver that fails its start; the loader's debug output names the function it could not find. The installer's NDIS component places the stubs and adopts a miniport named on its command line: `SETUP.EXE /S /NDIS /NDIS51=SERVICE` adopts `SERVICE` after placing the stubs. The uninstaller releases that miniport and asks `HOSTCTL ndis51 inuse` whether any adopted miniport is left (exit 0 when none is, 1 when some remain, 2 when the services cannot be read), and removes the stubs only when none is left, keeping the whole kit otherwise; a miniport already released by hand counts as released. Release each adopted miniport with `HOSTCTL ndis51 release SERVICE` and remove the kit again, and do not adopt a miniport while the kit is being removed: a miniport adopted then could lose its stubs.
+`WkNdis51Image` from `Parameters`; it refuses when no original path is saved. If a registry write fails, HOSTCTL rolls back the earlier writes. As a fallback, set the values above by hand, preserving the original path and its type in `WkNdis51OriginalImagePath` before changing `ImagePath`; to undo by hand, restore that saved path and type and delete the two adoption values. Delete `WkNdis51ReportVersion` as well to return to the default. A driver the loader cannot bind (it calls a function neither Windows 2000 nor the loader has) does not start, as any driver that fails its start; the loader's debug output names the function it could not find. The installer's NDIS component places the stubs and adopts a miniport named on its command line: `SETUP.EXE /S /NDIS /NDIS51=SERVICE` adopts `SERVICE` after placing the stubs. Setup records one service per kit installation. To have Setup adopt a different service, remove the kit first. With no `/NDISLEVEL` switch, silent Setup keeps the target service's reporting setting. The uninstaller releases that miniport and asks `HOSTCTL ndis51 inuse` whether any adopted miniport is left (exit 0 when none is, 1 when some remain, 2 when the services cannot be read), and removes the stubs only when none is left, keeping the whole kit otherwise; a miniport already released by hand counts as released. Release each adopted miniport with `HOSTCTL ndis51 release SERVICE` and remove the kit again, and do not adopt a miniport while the kit is being removed: a miniport adopted then could lose its stubs.
 
 ## NDIS 5.1 drivers on Windows 98 Second Edition and Me
 
@@ -121,9 +121,10 @@ routed path, install the optional NDIS layer and restart Windows.
    machine. HOSTCTL checks the companion file's presence.
 3. Copy `SYSTEM\WKN51\WKN51R.SYS` to `SYSTEM\WK51NNNN.SYS`,
    using the actual four-digit instance number and an unused filename.
-   From `SYSTEM\WKN51`, run `HOSTCTL ndis51 adopt NNNN`. HOSTCTL checks
-   the three files and requires a DOS 8.3 name for the companion so
-   the PE loader can open it. HOSTCTL writes `NTMPDriver`, `DeviceVxDs`,
+   From `SYSTEM\WKN51`, run `HOSTCTL ndis51 adopt NNNN` with that
+   four-digit Net class instance. HOSTCTL checks the three files and
+   requires a DOS 8.3 name for the companion so the PE loader can open
+   it. HOSTCTL writes `NTMPDriver`, `DeviceVxDs`,
    `WkNdis51Image` and the companion's short name in
    `WkNdis51Companion` (REG_SZ) in the Net key. The driver must use one
    native SYS file. HOSTCTL saves its original values as

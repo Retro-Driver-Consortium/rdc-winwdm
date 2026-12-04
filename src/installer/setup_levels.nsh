@@ -1,8 +1,8 @@
 ; Copyright (c) 2026 Retro Driver Consortium.
 ; SPDX-License-Identifier: GPL-2.0-or-later
 !include "setup_level_data.nsh"
+!include "setup_system.nsh"
 
-Var LevelSystem
 Var NativeText
 Var NativeWdm
 Var NativeNdis
@@ -32,6 +32,7 @@ Var NdisAdoptRequested
 Var Ndis51Service
 Var NdisRouteOffered
 Var NdisRouteTarget
+Var NdisNote
 Var Ndis51Tool
 Var RemoveNdisRequested
 Var RemoveWpaRequested
@@ -135,33 +136,15 @@ Var LevelNdisInput
 
 !macro LevelFunctions
 Function DetectLevelSystem
-  ; Windows edition determines the choices, and the native WDM load path
-  ; must actually be present before Setup can offer an adjunct to it.
-  ${If} ${IsWin95}
-    StrCpy $LevelSystem "WIN95"
-    ${If} ${AtLeastBuild} 1111
-      StrCpy $LevelSystem "WIN95R2"
-    ${EndIf}
-  ${ElseIf} ${IsWin98}
+  Call ReadLevelSystem
+  StrCmp $LevelSystem "" bad_system
+  ${If} $LevelSystem == "WIN98"
+  ${OrIf} $LevelSystem == "WIN98SE"
+    ; NTKERN can be packed into VMM32.VXD.
     IfFileExists "$SYSDIR\VMM32\NTKERN.VXD" +3
     IfFileExists "$SYSDIR\NTKERN.VXD" +2
-      ; NTKERN can be packed into VMM32.VXD.
       IfFileExists "$SYSDIR\VMM32.VXD" 0 bad_system
-    StrCpy $LevelSystem "WIN98"
-    ${If} ${AtLeastBuild} 2222
-      StrCpy $LevelSystem "WIN98SE"
-    ${EndIf}
-  ${ElseIf} ${IsWinME}
-    StrCpy $LevelSystem "WINME"
-  ${ElseIf} ${IsWinNT4}
-    StrCpy $LevelSystem "NT4"
-    ${If} ${AtLeastServicePack} 3
-      StrCpy $LevelSystem "NT4SP3"
-    ${EndIf}
-  ${ElseIf} ${IsWin2000}
-    StrCpy $LevelSystem "WIN2000"
   ${EndIf}
-  StrCmp $LevelSystem "" bad_system
   !insertmacro LoadLevelPolicy
   Return
   bad_system:
@@ -313,20 +296,6 @@ Function RememberWpaChoice
   ${NSD_GetState} $WpaBox $WpaPageChoice
 FunctionEnd
 
-Function ChooseNdisForWpa
-  Pop $0
-  StrCmp $NdisEnabled 1 0 done
-  StrCmp $WpaEnabled 1 0 done
-  StrCpy $WpaPageChoice ${BST_UNCHECKED}
-  StrCpy $NdisLevel "5.0"
-  ${If} $0 == $Ndis1
-    StrCpy $WpaPageChoice ${BST_CHECKED}
-    StrCpy $NdisLevel "5.1"
-  ${EndIf}
-  ${NSD_SetState} $WpaBox $WpaPageChoice
-  done:
-FunctionEnd
-
 Function RefreshWpaAvailability
   StrCpy $WpaEnabled $NdisEnabled
   ; First Edition needs the supplement offered by the 5.0 policy gate.
@@ -374,10 +343,41 @@ Function CreateWpaChoice
   ${EndIf}
   ${NSD_SetState} $WpaBox $0
   ${NSD_OnClick} $WpaBox RememberWpaChoice
-  ${NSD_OnClick} $Ndis0 ChooseNdisForWpa
-  ${NSD_OnClick} $Ndis1 ChooseNdisForWpa
 FunctionEnd
 !endif
+
+Function UpdateNdisNote
+  StrCpy $1 0
+  StrCmp $LevelNdisInput "5.1" 0 +2
+    StrCpy $1 1
+  ${NSD_SetText} $NdisNote "$NdisReason $1."
+FunctionEnd
+
+Function ChooseNdisLevel
+  Pop $0
+  StrCmp $NdisEnabled 1 0 done
+  StrCpy $LevelNdisInput "5.0"
+  ${If} $0 == $Ndis1
+    StrCpy $LevelNdisInput "5.1"
+  ${EndIf}
+  ${If} $NdisRouteOffered == 1
+    StrCpy $NdisRequested $LevelNdisInput
+  ${EndIf}
+  ${If} $NdisNote != ""
+    Call UpdateNdisNote
+  ${EndIf}
+!ifdef WITH_WPA
+  ${If} $WpaEnabled == 1
+    StrCpy $NdisLevel $LevelNdisInput
+    StrCpy $WpaPageChoice ${BST_UNCHECKED}
+    ${If} $NdisLevel == "5.1"
+      StrCpy $WpaPageChoice ${BST_CHECKED}
+    ${EndIf}
+    ${NSD_SetState} $WpaBox $WpaPageChoice
+  ${EndIf}
+!endif
+  done:
+FunctionEnd
 
 Function TargetPage
   !insertmacro MUI_HEADER_TEXT "Reported levels" "Choose reported levels. Tick the optional NDIS layer only if your newer network adapter driver needs it."
@@ -400,6 +400,14 @@ Function TargetPage
     ${AndIf} $0 == "O"
       StrCpy $LevelNdisInput "5.0"
     ${EndIf}
+  ${ElseIf} $NativeNdis == "5.0"
+  ${AndIf} $NdisEnabled != 1
+  ${AndIf} $NdisLevel == "5.1"
+    StrCpy $NdisLevel $DefaultNdis
+    StrCpy $LevelNdisInput $DefaultNdis
+!ifdef WITH_WPA
+    StrCpy $WpaNdisReset 1
+!endif
   ${EndIf}
   !insertmacro WdmLevels LevelRadio
   ${If} $NativeWdm == ""
@@ -408,7 +416,8 @@ Function TargetPage
     ${NSD_AddStyle} $ApproxBox ${WS_GROUP}
     ${NSD_SetState} $ApproxBox $Approximate
     ${NSD_OnClick} $ApproxBox ToggleApproximate
-    ${If} ${IsWin95}
+    ${If} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
       ${NSD_CreateLabel} 6u 70u 288u 16u "Warning: WDM 1.05 through 1.20 need the opt-in. Time and processor functions are limited."
     ${Else}
       ${NSD_CreateLabel} 6u 70u 288u 16u "Warning: WDM 1.20 needs the opt-in; reserved mappings can fail. WDM 1.00 enables Windows 98 driver paths."
@@ -418,11 +427,11 @@ Function TargetPage
       ${NSD_CreateLabel} 6u 62u 288u 24u "WDM 1.20: $WdmReason. Other greyed WDM levels differ from the native level."
     ${Else}
       ${If} $LevelSystem == "WIN98SE"
-        ${NSD_CreateLabel} 6u 62u 288u 28u "Other greyed WDM levels differ from the native level. Warning: WDM 1.20 supplies limited functions for drivers that use the supplement; the system keeps reporting 1.00."
+        ${NSD_CreateLabel} 6u 62u 288u 24u "Other greyed WDM levels differ from the native level. Warning: WDM 1.20 supplies limited functions for drivers that use the supplement; the system keeps reporting 1.00."
       ${ElseIf} $LevelSystem == "WINME"
-        ${NSD_CreateLabel} 6u 62u 288u 28u "Other greyed WDM levels differ from the native level. Warning: WDM 1.20 supplies limited functions for drivers that use the supplement; the system keeps reporting 1.05."
+        ${NSD_CreateLabel} 6u 62u 288u 24u "Other greyed WDM levels differ from the native level. Warning: WDM 1.20 supplies limited functions for drivers that use the supplement; the system keeps reporting 1.05."
       ${ElseIf} $LevelSystem == "WIN98"
-        ${NSD_CreateLabel} 6u 62u 288u 28u "Other greyed WDM levels differ from the native level. Warning: WDM 1.20 supplies limited functions for drivers that use the supplement; with it the system reports 1.20."
+        ${NSD_CreateLabel} 6u 62u 288u 24u "Other greyed WDM levels differ from the native level. Warning: WDM 1.20 supplies limited functions for drivers that use the supplement; with it the system reports 1.20."
       ${Else}
         ${NSD_CreateLabel} 6u 62u 288u 24u "Other greyed WDM levels differ from the native level. Warning: WDM 1.20 supplies limited functions for drivers that use the supplement."
       ${EndIf}
@@ -436,6 +445,7 @@ Function TargetPage
 !ifdef WITH_WPA
   Call CreateWpaChoice
 !endif
+  StrCpy $NdisNote ""
   ${If} $LevelSystem == "WIN98"
     ; Draft wording for the maintainers.
     ${If} $LevelNdisInput == "5.0"
@@ -445,37 +455,39 @@ Function TargetPage
     ${Else}
       StrCpy $0 "Windows uses its native NDIS 4.1 without the optional 5.0 supplement."
     ${EndIf}
-  ${ElseIf} $NdisReason == "pending NDIS 5.1 completion"
-    ; Draft wording: the native NDIS 5.0 is the default on 98 SE, Me and 2000.
+  ${ElseIf} $NativeNdis == "5.0"
+    ; Draft wording for the maintainers.
     StrCpy $0 "Windows' own NDIS 5.0 is the default and needs no WINWDM components."
-  ${ElseIf} $NdisReason != ""
-    StrCpy $0 "$NdisReason."
+    StrCpy $1 $NdisStates 1 1
+    ${If} $1 == "G"
+      StrCpy $0 "$0 NDIS 5.1: $NdisReason."
+    ${ElseIf} $NdisEnabled != 1
+      StrCpy $0 "$0 Tick the NDIS layer on the previous page to add WKN51's limited NDIS 5.1 driver support."
+    ${ElseIf} $NdisReason != ""
+      StrCpy $0 ""
+    ${EndIf}
   ${ElseIf} $NdisEnabled != 1
     StrCpy $0 "Select the NDIS layer on the previous page to choose an NDIS level."
   ${Else}
     StrCpy $0 ""
   ${EndIf}
-  ${If} $NativeWdm != ""
-  ${AndIf} $LevelSystem != "WIN98"
-    ${If} $NdisReason == "pending NDIS 5.1 completion"
-      ${If} $NdisEnabled == 1
-        StrCpy $0 "$0 WKN51 adds limited NDIS 5.1 driver support."
-      ${Else}
-        StrCpy $0 "$0 Tick the NDIS layer on the previous page to add WKN51's limited NDIS 5.1 driver support."
-      ${EndIf}
-    ${Else}
-      StrCpy $0 "$0 Native defaults need no WINWDM components."
-      ${If} $NdisEnabled == 1
-      ${AndIf} $NdisReason != ""
-        StrCpy $0 "$0 WKN51 adds limited 5.1 driver support."
-      ${EndIf}
-    ${EndIf}
-  ${EndIf}
   ${If} $NdisRouteOffered != 1
   ${OrIf} $NdisEnabled != 1
     ${NSD_CreateLabel} 6u 120u 288u 19u "$0"
     Pop $0
+    ${If} $0 != ""
+    ${AndIf} $NativeNdis == "5.0"
+    ${AndIf} $NdisEnabled == 1
+    ${AndIf} $NdisReason != ""
+      StrCpy $1 $NdisStates 1 1
+      ${If} $1 == "O"
+        StrCpy $NdisNote $0
+        Call UpdateNdisNote
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
+  ${NSD_OnClick} $Ndis0 ChooseNdisLevel
+  ${NSD_OnClick} $Ndis1 ChooseNdisLevel
   StrCpy $NdisRouteTarget ""
   ${If} $NdisRouteOffered == 1
   ${AndIf} $NdisEnabled == 1
@@ -500,7 +512,11 @@ Function TargetLeave
   StrCpy $NdisLevel $LevelNdisInput
   Call ResolveLevels
   ${If} $NdisRouteTarget != ""
-    ${NSD_GetText} $NdisRouteTarget $Ndis51Service
+    ${NSD_GetText} $NdisRouteTarget $0
+    ${If} $0 != $Ndis51Service
+      StrCpy $NdisAdoptRequested $0
+      StrCpy $Ndis51Service $0
+    ${EndIf}
     ${If} $NdisValue == "0x501"
     ${AndIf} $Ndis51Service == ""
       MessageBox MB_OK|MB_ICONEXCLAMATION "Enter the target driver for the NDIS 5.1 report."

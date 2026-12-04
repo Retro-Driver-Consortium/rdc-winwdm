@@ -105,12 +105,14 @@ Page custom TargetPage TargetLeave
 
 Function un.onInit
   !insertmacro LockKit
+  Call un.ReadLevelSystem
 FunctionEnd
 
 Function .onInit
   !insertmacro LockKit
   Call DetectLevelSystem
   Call ReadLevelSwitches
+  StrCpy $Ndis51Service $NdisAdoptRequested
   StrCpy $Target $DefaultWdm
   StrCpy $NdisLevel $DefaultNdis
   Call ReadMaintenance
@@ -246,7 +248,8 @@ Section "-WINWDM base"
     ; The stream class library, found by WINWDM.386 in its own folder.
     File "../build/STREAM.SYS"
     IfErrors failed
-    ${If} ${IsWin95}
+    ${If} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
       File "../build/WIN95/KS.SYS"
       IfErrors failed
       SetOutPath "$INSTDIR\AUDIO"
@@ -261,7 +264,8 @@ Section "-WINWDM base"
     ClearErrors
     WriteRegStr HKLM "${VXD}" "StaticVxD" "$INSTDIR\WINWDM.386"
     IfErrors failed
-    ${If} ${IsWin95}
+    ${If} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
       ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel"
       ${If} $0 == ""
         ClearErrors
@@ -287,7 +291,8 @@ Section "-WINWDM base"
         ${EndIf}
       ${EndIf}
     ${EndIf}
-    ${If} ${IsWin95}
+    ${If} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
       ; The client-exit reading gates legacy registration in ordinary Setup.
       ${GetParameters} $0
       ClearErrors
@@ -329,7 +334,8 @@ Section "-WINWDM base"
         Abort "The host service could not be removed. Driver files were retained."
       rollback_host_kept:
     ${EndIf}
-    ${If} ${IsWin95}
+    ${If} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
     ${AndIf} $Winmm95Made == 1
       Call Winmm95Remove
       IfErrors 0 +2
@@ -343,7 +349,8 @@ Section "-WINWDM base"
       ${OrIf} $0 != 0
         Abort "The service is still registered. Driver files were retained."
       ${EndIf}
-    ${ElseIf} ${IsWin95}
+    ${ElseIf} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
       DeleteRegValue HKLM "${VXD}" "StaticVxD"
       DeleteRegKey /ifempty HKLM "${VXD}"
     ${EndIf}
@@ -381,7 +388,14 @@ SectionEnd
 ; late static VxD adds the missing native NDIS names (record 0044, 3.3.1).
 ; The WPA supplicant component (task 6.9) follows it.
 Section /o "NDIS layer (optional)" SecNdis
-  StrCmp $InstalledNdis 1 ndis_done
+  ${If} $InstalledNdis == 1
+    ${If} ${IsWin2000}
+      Call ConfigureNdis51Service
+      IfErrors 0 +2
+        Call MaintenanceFailed
+    ${EndIf}
+    Goto ndis_done
+  ${EndIf}
   StrCpy $NdisStarted "1"
   StrCpy $NdisHostWritten ""
   StrCpy $Ndis51VxdWritten ""
@@ -402,14 +416,15 @@ Section /o "NDIS layer (optional)" SecNdis
       SetErrorLevel 2
       Goto ndis_done
     ${EndIf}
-  ${ElseIf} ${IsWinME}
+  ${ElseIf} $LevelSystem == "WIN98SE"
+  ${OrIf} $LevelSystem == "WINME"
     Goto ndis51_vxd
-  ${ElseIf} ${IsWin98}
-    StrCmp $LevelSystem "WIN98SE" ndis51_vxd
+  ${ElseIf} $LevelSystem == "WIN98"
     StrCmp $NdisValue "0x500" 0 ndis_unavailable
     StrCpy $0 $NdisStates 1
     StrCmp $0 "O" ndis51_vxd ndis_unavailable
-  ${ElseIfNot} ${IsWin95}
+  ${ElseIf} $LevelSystem != "WIN95"
+  ${AndIf} $LevelSystem != "WIN95R2"
     ; Draft wording for the maintainers.
     MessageBox MB_OK|MB_ICONINFORMATION "The NDIS layer was not installed." /SD IDOK
     Goto ndis_done
@@ -468,35 +483,8 @@ Section /o "NDIS layer (optional)" SecNdis
     ; Ndis51K, so WKN51K.SYS is deleted only when this kit placed it.
     WriteRegDWORD HKLM "${ARP}" "Ndis51K" 1
     IfErrors ndis_failed
-    StrCmp $Ndis51Service "" ndis51_noadopt
-      ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 adopt "$Ndis51Service"' $0
-      IfErrors ndis_failed
-      ${If} $0 == 0
-        ClearErrors
-        WriteRegStr HKLM "${ARP}" "Ndis51Service" "$Ndis51Service"
-        IfErrors ndis51_undo
-        ${If} $NdisRouteOffered == 1
-          StrCpy $Ndis51Tool "$INSTDIR\HOST\HOSTCTL.EXE"
-          Call WriteRoutedNdisVersion
-          IfErrors ndis51_undo
-        ${EndIf}
-        Goto ndis51_noadopt
-        ndis51_undo:
-        ; Keep the stubs if the adoption cannot be undone. The in-use
-        ; scan also finds adopted services whose record could not be saved.
-        ClearErrors
-        ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 release "$Ndis51Service"' $1
-        IfErrors ndis51_stuck
-        StrCmp $1 0 0 ndis51_stuck
-        DeleteRegValue HKLM "${ARP}" "Ndis51Service"
-        Goto ndis_failed
-        ndis51_stuck:
-          StrCpy $Ndis51Kept "1"
-          Goto ndis_failed
-      ${Else}
-        Goto ndis_failed
-      ${EndIf}
-    ndis51_noadopt:
+    Call ConfigureNdis51Service
+    IfErrors ndis_failed
     MessageBox MB_OK|MB_ICONINFORMATION "The NDIS 5.1 loader stubs are installed. For each NDIS 5.1 miniport, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" ndis51 adopt SERVICE, using the miniport's service name. Reporting defaults to 5.0. Run ndis51 version SERVICE 1 with HOSTCTL to enable the 5.1 answer and restart." /SD IDOK
   ${ElseIf} ${IsNT}
     MessageBox MB_OK|MB_ICONINFORMATION "To use a hosted network adapter, add it in Control Panel, Network, Adapters: Add, Have Disk, and give the folder $INSTDIR\NDIS." /SD IDOK
@@ -516,7 +504,8 @@ Section /o "NDIS layer (optional)" SecNdis
       ; An existing service owns its settings independently of this kit.
       DetailPrint "Kept the NDIS reporting settings of the existing WDMHOST service."
     ${EndIf}
-  ${ElseIf} ${IsWin95}
+  ${ElseIf} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "NdisMaxLevel"
     ${If} $0 == ""
       ClearErrors
@@ -604,6 +593,58 @@ Section /o "NDIS layer (optional)" SecNdis
     StrCmp $Maintenance 1 0 +2
       StrCpy $NdisStarted ""
 SectionEnd
+
+Function ConfigureNdis51Service
+  ClearErrors
+  StrCmp $Ndis51Service "" done
+  StrCpy $Ndis51Tool "$INSTDIR\HOST\HOSTCTL.EXE"
+  ; HOSTCTL version requires a routed image. A service already adopted
+  ; through HOSTCTL can be configured without claiming its adoption.
+  ReadRegStr $0 HKLM "System\CurrentControlSet\Services\$Ndis51Service\Parameters" "WkNdis51Image"
+  ClearErrors
+  ${If} $0 != ""
+    ${If} $NdisRouteOffered == 1
+    ${AndIf} $NdisRequested != ""
+      Call WriteRoutedNdisVersion
+    ${EndIf}
+    Return
+  ${EndIf}
+  StrCmp $NdisAdoptRequested $Ndis51Service 0 done
+  ; The installed uninstaller can release only one recorded service.
+  ReadRegStr $0 HKLM "${ARP}" "Ndis51Service"
+  StrCmp $0 "" adopt
+  StrCmp $0 $Ndis51Service adopt
+  ; Draft wording.
+  MessageBox MB_OK|MB_ICONSTOP "Setup already recorded NDIS 5.1 service $0. To have Setup adopt $Ndis51Service, remove the WINWDM kit first." /SD IDOK
+  Goto failed
+
+  adopt:
+  ClearErrors
+  ExecWait '"$Ndis51Tool" ndis51 adopt "$Ndis51Service"' $0
+  IfErrors failed
+  StrCmp $0 0 0 failed
+  ${If} $NdisRouteOffered == 1
+  ${AndIf} $NdisRequested != ""
+    Call WriteRoutedNdisVersion
+    IfErrors undo
+  ${EndIf}
+  WriteRegStr HKLM "${ARP}" "Ndis51Service" "$Ndis51Service"
+  IfErrors undo
+  Return
+
+  undo:
+    ; Keep newly placed stubs if HOSTCTL cannot undo the adoption.
+    ClearErrors
+    ExecWait '"$Ndis51Tool" ndis51 release "$Ndis51Service"' $0
+    IfErrors keep
+    StrCmp $0 0 failed
+  keep:
+    StrCpy $Ndis51Kept "1"
+  failed:
+    SetErrors
+  done:
+FunctionEnd
+
 !ifdef WITH_WPA
 ; Selected by the levels page or by unattended component planning.
 Section /o "-WPA supplicant" SecWpa
@@ -613,13 +654,14 @@ Section /o "-WPA supplicant" SecWpa
   ${If} $LevelSystem == "WIN98"
     StrCmp $InstalledNdis 1 wpa_ready
     StrCmp $NdisSupplementReady 1 wpa_ready
-  ${ElseIf} ${IsWin98}
-  ${OrIf} ${IsWinME}
+  ${ElseIf} $LevelSystem == "WIN98SE"
+  ${OrIf} $LevelSystem == "WINME"
   ${OrIf} ${IsWin2000}
     Goto wpa_ready
   ${ElseIf} ${IsNT}
     IfFileExists "$INSTDIR\NDIS\OEMSETUP.INF" wpa_ready
-  ${ElseIf} ${IsWin95}
+  ${ElseIf} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     IfFileExists "$INSTDIR\NDIS\WKNDIS95.INF" wpa_ready
   ${EndIf}
   DetailPrint "WPA setup skipped because the NDIS layer is not installed."
@@ -649,8 +691,8 @@ SectionEnd
 Function .onSelChange
   StrCmp $Maintenance 1 enforce_dependency
   StrCmp $LevelSystem "WIN98" enforce_dependency
-  ${If} ${IsWin98}
-  ${OrIf} ${IsWinME}
+  ${If} $LevelSystem == "WIN98SE"
+  ${OrIf} $LevelSystem == "WINME"
   ${OrIf} ${IsWin2000}
     Goto keep
   ${EndIf}
@@ -688,7 +730,8 @@ Function WpaOption
       StrCpy $2 "$WINDIR\WINWDM"
     ${If} ${IsNT}
       IfFileExists "$2\NDIS\OEMSETUP.INF" select
-    ${ElseIf} ${IsWin95}
+    ${ElseIf} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
       IfFileExists "$2\NDIS\WKNDIS95.INF" select
     ${EndIf}
   needs_ndis:
@@ -791,7 +834,8 @@ Function WpaDetect
       StrCmp $2 ".sys" 0 registry
       StrCpy $WpaFolder "$SYSDIR\drivers\$1"
       Call WpaProbe
-    ${ElseIf} ${IsWin95}
+    ${ElseIf} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
       EnumRegKey $1 HKLM "System\CurrentControlSet\Services\Class\Net" $0
       StrCmp $1 "" kit
       IntOp $0 $0 + 1
@@ -944,8 +988,9 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     Return
   ${EndIf}
   StrCpy $Wdm120Placed ""
-  ${If} ${IsWin98}
-  ${OrIf} ${IsWinME}
+  ${If} $LevelSystem == "WIN98"
+  ${OrIf} $LevelSystem == "WIN98SE"
+  ${OrIf} $LevelSystem == "WINME"
     ReadRegStr $0 HKLM "${W120VXD}" "StaticVxD"
     StrCmp $0 "" 0 w120_found
     IfFileExists "$SYSDIR\WKW120\*.*" w120_found
@@ -1257,7 +1302,8 @@ Function ReadMaintenance
   StrCpy $Maintenance 1
   StrCpy $CurrentWdm $DefaultWdm
   StrCpy $CurrentNdis $DefaultNdis
-  ${If} ${IsWin95}
+  ${If} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel"
     StrCmp $0 "" +2
       StrCpy $CurrentWdm $0
@@ -1294,7 +1340,14 @@ Function ReadMaintenance
 !ifdef WITH_NDIS
   ${If} ${IsWin2000}
     ReadRegDWORD $InstalledNdis HKLM "${ARP}" "Ndis51"
-    ReadRegStr $Ndis51Service HKLM "${ARP}" "Ndis51Service"
+    ${If} $Ndis51Service == ""
+      ReadRegStr $Ndis51Service HKLM "${ARP}" "Ndis51Service"
+      ${If} $Ndis51Service != ""
+        ReadRegStr $0 HKLM "System\CurrentControlSet\Services\$Ndis51Service\Parameters" "WkNdis51Image"
+        StrCmp $0 "" 0 +2
+          StrCpy $Ndis51Service ""
+      ${EndIf}
+    ${EndIf}
     ${If} $Ndis51Service != ""
       ReadRegDWORD $0 HKLM "System\CurrentControlSet\Services\$Ndis51Service\Parameters" "WkNdis51ReportVersion"
       StrCmp $0 1 0 +3
@@ -1304,7 +1357,8 @@ Function ReadMaintenance
   ${ElseIf} ${IsWinNT4}
     IfFileExists "$INSTDIR\NDIS\OEMSETUP.INF" 0 +2
       StrCpy $InstalledNdis 1
-  ${ElseIf} ${IsWin95}
+  ${ElseIf} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     IfFileExists "$INSTDIR\NDIS\WKNDIS95.INF" 0 +2
       StrCpy $InstalledNdis 1
   ${Else}
@@ -1349,11 +1403,6 @@ Function ConfigureMaintenanceComponents
     !insertmacro UnselectSection ${SecNdis}
   ${ElseIf} $InstalledNdis == 1
     !insertmacro SelectSection ${SecNdis}
-  ${EndIf}
-  ; Adoption is a separate operation once the stubs are present.
-  ${If} $InstalledNdis == 1
-  ${AndIf} $NdisAdoptRequested != ""
-    Call InvalidLevels
   ${EndIf}
 !else
   StrCmp $RemoveNdisRequested 1 0 +2
@@ -1415,7 +1464,8 @@ Function CheckNdisRemoval
       System::Call 'advapi32::RegEnumKeyA(i r1, i r2, t .r3, i ${NSIS_MAX_STRLEN}) i .r0'
       StrCmp $0 259 close_done
       StrCmp $0 0 0 close_blocked
-      ${If} ${IsWin95}
+      ${If} $LevelSystem == "WIN95"
+      ${OrIf} $LevelSystem == "WIN95R2"
         ReadRegStr $4 HKLM "${NETCLASS}\$3\Ndi" "DeviceID"
         StrCmp $4 "WKNDIS\ADAPTER" close_blocked
       ${Else}
@@ -1453,7 +1503,8 @@ Function RemoveInstalledNdis
     !insertmacro RemoveOwnedFile "$INSTDIR\NDIS\WKNDIS3.SYS"
     !insertmacro RemoveOwnedFile "$INSTDIR\NDIS\WKNDIS31.SYS"
     !insertmacro RemoveOwnedFile "$INSTDIR\NDIS\OEMSETUP.INF"
-  ${ElseIf} ${IsWin95}
+  ${ElseIf} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     !insertmacro RemoveOwnedFile "$INSTDIR\WKNDIS.SYS"
     !insertmacro RemoveOwnedFile "$INSTDIR\NDIS\WKNDIS95.SYS"
     !insertmacro RemoveOwnedFile "$INSTDIR\NDIS\WKNDIS95.INF"
@@ -1569,7 +1620,8 @@ Function SaveMaintenanceLevels
     ${EndIf}
   ${EndIf}
   ClearErrors
-  ${If} ${IsWin95}
+  ${If} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     ${If} $Target != $CurrentWdm
       WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel" "$Target"
       IfErrors failed
@@ -1609,17 +1661,13 @@ Function SaveMaintenanceLevels
     ${AndIf} $NativeAddonInstalled != 1
       Goto done
     ${EndIf}
-    ${If} ${IsWin95}
+    ${If} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
       WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "NdisMaxLevel" "$NdisLevel"
       IfErrors failed
       WriteRegDWORD HKLM "${ARP}" "NdisMaxLevelWritten" 1
     ${ElseIf} ${IsWinNT4}
       WriteRegDWORD HKLM "${HOSTKEY}" "NdisMaxLevel" $NdisValue
-    ${ElseIf} ${IsWin2000}
-    ${AndIf} $InstalledNdis == 1
-    ${AndIf} $Ndis51Service != ""
-      StrCpy $Ndis51Tool "$INSTDIR\HOST\HOSTCTL.EXE"
-      Call WriteRoutedNdisVersion
     ${EndIf}
     IfErrors failed
   ${EndIf}
@@ -1636,9 +1684,6 @@ Function ConfigureLevelComponents
   SectionSetText ${SecWdm120} ""
   SectionSetFlags ${SecWdm120} 0
 !ifdef WITH_NDIS
-  ${If} $NdisAdoptRequested != ""
-    StrCpy $Ndis51Service $NdisAdoptRequested
-  ${EndIf}
   ${If} $NdisAdoptRequested != ""
   ${AndIf} $LevelSystem != "WIN2000"
     Call InvalidLevels
@@ -1853,7 +1898,8 @@ Section "Uninstall"
     FindWindow $1 "WINWDM Info" "WINWDM Info"
     StrCmp $1 $0 info_closed close_info
   info_closed:
-  ${If} ${IsWin95}
+  ${If} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     Call un.Winmm95RemoveMedia
     IfErrors keep
     Call un.Winmm95Remove
@@ -1941,13 +1987,15 @@ Section "Uninstall"
     IfErrors keep
     StrCmp $0 0 +2
       Goto keep
-  ${ElseIf} ${IsWin95}
+  ${ElseIf} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     DeleteRegValue HKLM "${VXD}" "StaticVxD"
     DeleteRegKey /ifempty HKLM "${VXD}"
   ${EndIf}
   Delete "$DESKTOP\WINWDM Info.lnk"
-  ${If} ${IsWin98}
-  ${OrIf} ${IsWinME}
+  ${If} $LevelSystem == "WIN98"
+  ${OrIf} $LevelSystem == "WIN98SE"
+  ${OrIf} $LevelSystem == "WINME"
     ; The WDM 1.20 supplement is taken back only when the kit's key records
     ; that this kit placed it, before the key goes; the VxD stays loaded
     ; until the next start, so its files go then.
@@ -1964,7 +2012,8 @@ Section "Uninstall"
     RMDir /REBOOTOK "$SYSDIR\WKW120"
     wdm120_supplement_kept:
   ${EndIf}
-  ${If} ${IsWin95}
+  ${If} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     ReadRegDWORD $0 HKLM "${ARP}" "WdmMaxLevelWritten"
     ${If} $0 == 1
       DeleteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel"
@@ -2090,4 +2139,6 @@ Section "Uninstall"
   done:
 SectionEnd
 
+!insertmacro LevelSystemProbe ""
+!insertmacro LevelSystemProbe "un."
 !insertmacro LevelFunctions

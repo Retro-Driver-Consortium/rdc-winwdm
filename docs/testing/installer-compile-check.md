@@ -186,21 +186,22 @@ pending values, and rollback on a refused write. These tests run from
 The Windows host policy harness ran from `make check` under WSL. It
 covered 44 policy, six add-on rollback and seven page cases, including
 WPA alone on Windows 98 First Edition, Second Edition, Me and 2000.
-First Edition refused the disabled NDIS component and its 5.0 switch.
+In that closed-gate run, First Edition refused the disabled NDIS
+component and its 5.0 switch. The current gate offers the supplement.
 
-The harness also compiled a scratch installer with only the NDIS51 gate
-open. Nine switch cases and three page cases checked the arguments
-passed to HOSTCTL for 5.0 and 5.1 on Windows 2000, the target requirement,
-the absence of writes at the native default and the disabled 5.1 choice
-on Windows 98 SE and Me. The harness recorded the command arguments in a
-scratch file in place of running HOSTCTL. An altered-source check catches
-the Windows 2000 install path dropping the version command.
+With WKN51 selected, Setup offers NDIS 5.1 on Windows 98 SE, Me and 2000.
+Selecting 5.1 ticks the WPA box, which can be cleared. The desktop policy
+harness exercises Windows 2000 adoption on fresh install and maintenance,
+including a service that has already been adopted. It models HOSTCTL's
+requirement for adoption before a version write. The page cases check the
+Net class instance guidance on 98 SE and Me and the return to 5.0 when
+WKN51 is cleared after selecting 5.1.
 
 With the routed WKN51 payload built, Windows makensis compiled all four
 installer variants. `make nsis-check` matched 6, 250, 286 and 288 File
 entries respectively for standalone WPA, plain DESKTOP, DESKTOP with
 NDIS, and DESKTOP with NDIS and WPA. The NDIS builds include the 9x
-per-driver loader and its HOSTCTL. The three release gates remain closed.
+per-driver loader and its HOSTCTL.
 Guest installation and the resulting per-driver settings remain to be read.
 
 ## Same-version component maintenance

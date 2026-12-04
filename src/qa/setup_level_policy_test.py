@@ -60,12 +60,12 @@ class SetupPolicy(TestCase):
             "WIN95":   ("",     "3.1", "1.00", "5.1", "OAAA", "OO"),
             "WIN95R2": ("",     "4.0", "1.00", "5.1", "OAAA", "OO"),
             "WIN98":   ("1.00", "4.1", "1.00", "",    "OGGA", "OG"),
-            "WIN98SE": ("1.00", "5.0", "1.00", "5.0", "OGGA", "OG"),
-            "WINME":   ("1.05", "5.0", "1.05", "5.0", "GOGA", "OG"),
+            "WIN98SE": ("1.00", "5.0", "1.00", "5.0", "OGGA", "OO"),
+            "WINME":   ("1.05", "5.0", "1.05", "5.0", "GOGA", "OO"),
             "NT3":     ("",     "3.0", "1.10", "5.1", "OOOA", "OO"),
             "NT4":     ("",     "4.0", "1.10", "5.1", "OOOA", "OO"),
             "NT4SP3":  ("",     "4.1", "1.10", "5.1", "OOOA", "OO"),
-            "WIN2000": ("1.10", "5.0", "1.10", "5.0", "GGOA", "OG"),
+            "WIN2000": ("1.10", "5.0", "1.10", "5.0", "GGOA", "OO"),
         }
         actual = {name: policy(self.data, row)[1:7]
                   for name, row in self.data["systems"].items()}
@@ -87,9 +87,9 @@ class SetupPolicy(TestCase):
             "Windows 98 SE/Me/2000", "Windows XP"])
         self.assertEqual(label(self.data, "ndis", "5.1"), "NDIS 5.1 (Windows XP)")
         for gate, system, state, changed, before, after in (
-            ("WDM98", "WIN98SE", "offered", "greyed", ("OGGA", "OG"), ("OGGG", "OG")),
+            ("WDM98", "WIN98SE", "offered", "greyed", ("OGGA", "OO"), ("OGGG", "OO")),
             ("NDIS98FE", "WIN98", "offered", "greyed", ("OGGA", "OG"), ("OGGA", "GG")),
-            ("NDIS51", "WIN2000", "greyed", "offered", ("GGOA", "OG"), ("GGOA", "OO")),
+            ("NDIS51", "WIN2000", "offered", "greyed", ("GGOA", "OO"), ("GGOA", "OG")),
         ):
             row = self.data["systems"][system]
             current, reason = self.data["gates"][gate]
@@ -107,9 +107,14 @@ class SetupPolicy(TestCase):
                 self.assertNotEqual("\n".join(lines) + "\n", path.read_text(encoding="ascii"))
             if gate == "NDIS51":
                 for system in ("WIN98SE", "WINME"):
-                    values = policy(self.data, self.data["systems"][system])
-                    self.assertEqual(values[6], "OG")
-                    self.assertEqual(values[8], self.data["ndis51_9x_setup_reason"])
+                    row_9x = self.data["systems"][system]
+                    greyed = policy(self.data, row_9x)
+                    self.assertEqual((greyed[6], greyed[8]), ("OG", reason))
+                    self.data["gates"][gate][0] = state
+                    offered = policy(self.data, row_9x)
+                    self.assertEqual((offered[6], offered[8]),
+                                     ("OO", self.data["ndis51_9x_setup_reason"]))
+                    self.data["gates"][gate][0] = changed
             self.data["gates"][gate][0] = state
 
     def test_settings_and_native_skip(self):

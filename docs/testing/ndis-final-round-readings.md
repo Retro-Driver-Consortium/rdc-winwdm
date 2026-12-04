@@ -325,3 +325,13 @@ Edition and Me is not implemented and its loader gate is unread.
   Section 15's PCI binding attempt found no PCI enumeration key on the
   stock base, so the reading takes a First Edition base on which the
   PCI bus is installed.
+
+## Routed WKN51 Setup readings
+
+Setup offers NDIS 5.1 on Windows 98 Second Edition, Me and 2000
+(maintainers: "enable now, check alongside"). Guest readings are owed
+on each of the three systems. On Second Edition and Me, install the
+supplement and adopt the Net instance with the installed kit. On 2000,
+use Setup to adopt the named service. On each system verify the routed
+miniport's 5.0 and 5.1 reports and verify that a native 5.0 miniport
+continues to load and run through the system's NDIS.

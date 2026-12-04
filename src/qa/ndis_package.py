@@ -238,9 +238,10 @@ def check_supplicant_gates(t, fail):
     wpa = nsi_block(t["wpasetup"], "kit_found:", "ready:")
     nsi = nsi_block(t["nsi"], 'Section /o "-WPA supplicant" SecWpa', "wpa_ready:")
     option = nsi_block(t["nsi"], "Function WpaOption", "FunctionEnd")
-    if not has(wpa, "${If}", "${IsWin98}", "${If}", "${AtLeastBuild}", "2222",
-               "Goto ready", "${EndIf}", 'ReadRegDWORD $0 HKLM "${KIT}" "Ndis51Vxd"',
-               "StrCmp $0 1 ready", "${ElseIf}", "${IsWinME}", "${OrIf}", "${IsWin2000}",
+    if not has(wpa, '${If} $LevelSystem == "WIN98"',
+               'ReadRegDWORD $0 HKLM "${KIT}" "Ndis51Vxd"', "StrCmp $0 1 ready",
+               '${ElseIf} $LevelSystem == "WIN98SE"', '${OrIf} $LevelSystem == "WINME"',
+               "${OrIf}", "${IsWin2000}",
                "Goto ready", "${ElseIf}", "${IsNT}"):
         fail("wpasetup.nsi: require the First Edition supplement and skip on SE, Me and 2000")
     if not has(wpa, 'MessageBox MB_OK|MB_ICONSTOP "Install the kit\'s NDIS layer first." /SD IDOK',
@@ -249,14 +250,14 @@ def check_supplicant_gates(t, fail):
     if not has(nsi, "${If}", '$LevelSystem == "WIN98"', "StrCmp $InstalledNdis 1 wpa_ready",
                "StrCmp $NdisSupplementReady 1 wpa_ready", "${ElseIf}"):
         fail("desktop.nsi: First Edition requires an existing or newly installed NDIS supplement")
-    if not has(nsi, "${ElseIf}", "${IsWin98}", "${OrIf}", "${IsWinME}", "${OrIf}",
+    if not has(nsi, '${ElseIf} $LevelSystem == "WIN98SE"', '${OrIf} $LevelSystem == "WINME"', "${OrIf}",
                "${IsWin2000}", "Goto wpa_ready", "${ElseIf}", "${IsNT}"):
         fail("desktop.nsi: Second Edition, Me and 2000 must skip the NDIS-layer check")
     for name, gate in (("wpasetup.nsi", wpa), ("desktop.nsi", nsi)):
         if not has(gate, "${ElseIf}", "${IsNT}"):
             fail("%s: the NDIS-layer check is not under ElseIf IsNT" % name)
-        if not has(gate, "${ElseIf}", "${IsWin95}"):
-            fail("%s: the NDIS-layer check is not under ElseIf IsWin95" % name)
+        if not has(gate, '${ElseIf} $LevelSystem == "WIN95"', '${OrIf} $LevelSystem == "WIN95R2"'):
+            fail("%s: the NDIS-layer check is not guarded by both Windows 95 editions" % name)
         if has(gate, "${If}", "${IsNT}"):
             fail("%s: the NDIS layer is required on 2000 (bare IsNT)" % name)
         if has(gate, "${Else}", "IfFileExists"):
@@ -266,11 +267,13 @@ def check_supplicant_gates(t, fail):
                "${If}", '$NativeWdm != ""', "Goto select", "${EndIf}"):
         fail("desktop.nsi WpaOption: require NDIS on First Edition and skip on SE, Me and 2000")
     if not has(option, "${If}", "${IsNT}", "IfFileExists", r'"$2\NDIS\OEMSETUP.INF"', "select",
-               "${ElseIf}", "${IsWin95}", "IfFileExists", r'"$2\NDIS\WKNDIS95.INF"', "select", "${EndIf}"):
+               '${ElseIf} $LevelSystem == "WIN95"', '${OrIf} $LevelSystem == "WIN95R2"',
+               "IfFileExists", r'"$2\NDIS\WKNDIS95.INF"', "select", "${EndIf}"):
         fail("desktop.nsi WpaOption: legacy systems must check for their own NDIS layer")
     change = nsi_block(t["nsi"], "Function .onSelChange", "FunctionEnd")
     if not has(change, 'StrCmp $LevelSystem "WIN98" enforce_dependency',
-               "${If}", "${IsWin98}", "${OrIf}", "${IsWinME}", "${OrIf}", "${IsWin2000}",
+               '${If} $LevelSystem == "WIN98SE"', '${OrIf} $LevelSystem == "WINME"',
+               "${OrIf}", "${IsWin2000}",
                "Goto keep", "${EndIf}", "enforce_dependency:"):
         fail("desktop.nsi .onSelChange: enforce the First Edition dependency and skip on SE, Me and 2000")
     if not has(change, "${IfNot}", "${SectionIsSelected}", "${SecNdis}",
@@ -282,7 +285,7 @@ def check_supplicant_gates(t, fail):
     # WKNWPAP, never by its file, which may outlive the protocol until the
     # system restarts; an unreadable class key refuses; the door's INF removes
     # its service and file with the protocol.
-    door = nsi_block(t["wpasetup"], "${If} ${IsWin2000}", "${ElseIf} ${IsWin98}")
+    door = nsi_block(t["wpasetup"], "${If} ${IsWin2000}", '${ElseIf} $LevelSystem == "WIN98"')
     door = door[:door.find("${ElseIf}")] if "${ElseIf}" in door else door
     if "WKNWPAP.SYS" in door:
         fail("wpasetup.nsi: the 2000 door's removal guard reads its file")
@@ -334,17 +337,28 @@ def check_installers(t, fail):
     # The adoption and its record are one transaction (record 0044, question
     # 466): a miniport named by /NDIS51=SERVICE is adopted, its record is
     # written for the uninstaller, and a failed record undoes the adoption.
-    adopt = nsi_block(section, 'ndis51 adopt "$Ndis51Service"', "ndis51_noadopt:")
-    if not adopt:
+    if not has(section, '${If} $InstalledNdis == 1', '${If} ${IsWin2000}',
+               'Call ConfigureNdis51Service', 'IfErrors 0 +2', 'Call MaintenanceFailed',
+               '${EndIf}', 'Goto ndis_done'):
+        fail("desktop.nsi: maintenance skips NDIS 5.1 service configuration")
+    fresh = re.sub(r"^ *;[^\n]*\n", "", section, flags=re.M)
+    if not has(fresh, 'SetOverwrite lastused', 'SetOutPath "$INSTDIR"',
+               'IfErrors ndis_failed', '${If} ${IsWin2000}',
+               'WriteRegDWORD HKLM "${ARP}" "Ndis51" 1', 'IfErrors ndis_failed',
+               'WriteRegDWORD HKLM "${ARP}" "Ndis51K" 1', 'IfErrors ndis_failed',
+               'Call ConfigureNdis51Service', 'IfErrors ndis_failed'):
+        fail("desktop.nsi: fresh install skips NDIS 5.1 service configuration")
+    adopt = nsi_block(t["nsi"], "Function ConfigureNdis51Service", "FunctionEnd")
+    if not has(adopt, 'ndis51 adopt "$Ndis51Service"\' $0', 'IfErrors failed', 'StrCmp $0 0 0 failed'):
         fail("desktop.nsi: the installer does not adopt the miniport named by /NDIS51=SERVICE")
-    if 'WriteRegStr HKLM "${ARP}" "Ndis51Service"' not in adopt:
+    if not has(adopt, 'WriteRegStr HKLM "${ARP}" "Ndis51Service" "$Ndis51Service"', 'IfErrors undo'):
         fail("desktop.nsi: the adopted miniport is not recorded for the uninstaller")
-    if 'ndis51 release "$Ndis51Service"' not in adopt:
+    if not has(adopt, 'ndis51 release "$Ndis51Service"\' $0', 'IfErrors keep',
+               'StrCmp $0 0 failed', 'keep:', 'StrCpy $Ndis51Kept "1"'):
         fail("desktop.nsi: a failed record does not undo the adoption")
-    if not has(adopt, '${If}', '$NdisRouteOffered', '==', '1',
-               'StrCpy', '$Ndis51Tool', r'"$INSTDIR\HOST\HOSTCTL.EXE"',
-               'Call', 'WriteRoutedNdisVersion', 'IfErrors', 'ndis51_undo'):
-        fail("desktop.nsi: the adopted service must receive its gated report choice")
+    if not has(adopt, 'StrCmp $0 0 0 failed', '${If} $NdisRouteOffered == 1',
+               '${AndIf} $NdisRequested != ""', 'Call WriteRoutedNdisVersion', 'IfErrors undo'):
+        fail("desktop.nsi: the adopted service must receive its requested report choice")
     # The uninstaller releases the recorded miniport before anything is
     # deleted, and a release that fails for a miniport still adopted keeps the
     # kit. A miniport already released by hand leaves no WkNdis51Image under
@@ -400,11 +414,11 @@ def check_installers(t, fail):
     native = nsi_block(section, "ndis51_vxd:", "ndis_failed:")
     if packed(native) != {"WKN51.VXD", "WKN50F.SYS", "WKN51L.SYS", "WKN51M.SYS", "WKN51R.SYS", "HOSTCTL.EXE", "WKD*.SYS"}:
         fail("desktop.nsi: the native NDIS layer payload is incomplete")
-    if not has(section, "${ElseIf}", "${IsWinME}", "Goto", "ndis51_vxd"):
-        fail("desktop.nsi: Me does not select the native layer")
-    win98 = nsi_block(section, "${ElseIf} ${IsWin98}", "${ElseIfNot}")
-    if not has(win98, "StrCmp", "$LevelSystem", '"WIN98SE"', "ndis51_vxd",
-               "StrCmp", "$NdisValue", '"0x500"', "0", "ndis_unavailable",
+    if not has(section, '${ElseIf} $LevelSystem == "WIN98SE"', '${OrIf} $LevelSystem == "WINME"',
+               "Goto ndis51_vxd"):
+        fail("desktop.nsi: Second Edition and Me must select the native layer")
+    win98 = nsi_block(section, '${ElseIf} $LevelSystem == "WIN98"', "${ElseIf} $LevelSystem !=")
+    if not has(win98, "StrCmp", "$NdisValue", '"0x500"', "0", "ndis_unavailable",
                "StrCpy", "$0", "$NdisStates", "1",
                "StrCmp", "$0", '"O"', "ndis51_vxd", "ndis_unavailable"):
         fail("desktop.nsi: First Edition must use its reading gate")
@@ -558,23 +572,28 @@ ALTERED = (
     ("the NT host extracted in place", "nsi", 'Rename "$INSTDIR\\NDIS\\WKNDIS.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"', 'Rename /REBOOTOK "$INSTDIR\\NDIS\\WKNDIS.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"'),
     ("the uninstaller keeps WKNDIS95.SYS", "nsi", '  Delete /REBOOTOK "$INSTDIR\\NDIS\\WKNDIS95.SYS"\r\n', ""),
     ("the cleanup keeps the staged host", "nsi", '  Delete "$INSTDIR\\NDIS\\WKNDIS.TMP"\r\n', ""),
-    ("the standalone's First Edition build allowed to skip", "wpasetup",
-     '${AtLeastBuild} 2222', '${AtLeastBuild} 1998'),
+    ("the desktop's Me branch uses WinVer", "nsi",
+     '  ${OrIf} $LevelSystem == "WINME"\r\n    Goto ndis51_vxd',
+     '  ${OrIf} ${IsWinME}\r\n    Goto ndis51_vxd'),
+    ("the standalone's First Edition gate uses WinVer", "wpasetup",
+     '  ${If} $LevelSystem == "WIN98"\r\n', '  ${If} ${IsWin98}\r\n'),
     ("the standalone's Second Edition skip dropped", "wpasetup",
-     '    ${If} ${AtLeastBuild} 2222\r\n      Goto ready\r\n    ${EndIf}\r\n', ""),
+     '  ${ElseIf} $LevelSystem == "WIN98SE"\r\n  ${OrIf} $LevelSystem == "WINME"\r\n  ${OrIf} ${IsWin2000}\r\n    Goto ready',
+     '  ${ElseIf} $LevelSystem == "WINME"\r\n  ${OrIf} ${IsWin2000}\r\n    Goto ready'),
     ("the standalone's missing FE supplement accepted", "wpasetup",
      '    StrCmp $0 1 ready\r\n', '    Goto ready\r\n'),
     ("the standalone's FE supplement read replaced by the WDM marker", "wpasetup",
      'ReadRegDWORD $0 HKLM "${KIT}" "Ndis51Vxd"', 'ReadRegDWORD $0 HKLM "${KIT}" "WdmApproximate"'),
     ("the standalone's Me skip dropped", "wpasetup",
-     '  ${ElseIf} ${IsWinME}\r\n  ${OrIf} ${IsWin2000}\r\n', '  ${ElseIf} ${IsWin2000}\r\n'),
+     '  ${OrIf} $LevelSystem == "WINME"\r\n  ${OrIf} ${IsWin2000}\r\n    Goto ready',
+     '  ${OrIf} ${IsWin2000}\r\n    Goto ready'),
     ("the desktop's First Edition gate accepts the WDM add-on", "nsi",
      '    StrCmp $NdisSupplementReady 1 wpa_ready\r\n', '    StrCmp $NativeAddonInstalled 1 wpa_ready\r\n'),
     ("the desktop's Second Edition skip dropped", "nsi",
-     '  ${ElseIf} ${IsWin98}\r\n  ${OrIf} ${IsWinME}\r\n  ${OrIf} ${IsWin2000}\r\n    Goto wpa_ready\r\n',
-     '  ${ElseIf} ${IsWinME}\r\n  ${OrIf} ${IsWin2000}\r\n    Goto wpa_ready\r\n'),
+     '  ${ElseIf} $LevelSystem == "WIN98SE"\r\n  ${OrIf} $LevelSystem == "WINME"\r\n  ${OrIf} ${IsWin2000}\r\n    Goto wpa_ready\r\n',
+     '  ${ElseIf} $LevelSystem == "WINME"\r\n  ${OrIf} ${IsWin2000}\r\n    Goto wpa_ready\r\n'),
     ("the desktop's Me skip dropped", "nsi",
-     '  ${OrIf} ${IsWinME}\r\n  ${OrIf} ${IsWin2000}\r\n    Goto wpa_ready\r\n',
+     '  ${OrIf} $LevelSystem == "WINME"\r\n  ${OrIf} ${IsWin2000}\r\n    Goto wpa_ready\r\n',
      '  ${OrIf} ${IsWin2000}\r\n    Goto wpa_ready\r\n'),
     ("the desktop WpaOption bypasses the FE supplement", "nsi",
      '    StrCmp $LevelSystem "WIN98" needs_ndis\r\n', ""),
@@ -582,16 +601,16 @@ ALTERED = (
      '  StrCmp $LevelSystem "WIN98" enforce_dependency\r\n', ""),
     ("the standalone's 2000 skip dropped", "wpasetup", '  ${OrIf} ${IsWin2000}\r\n    Goto ready\r\n', "\r\n"),
     ("the standalone's NT check under bare IsNT", "wpasetup", '  ${ElseIf} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" ready\r\n', '  ${If} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" ready\r\n'),
-    ("the standalone's 95 check under bare Else", "wpasetup", '  ${ElseIf} ${IsWin95}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" ready\r\n', '  ${Else}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" ready\r\n'),
+    ("the standalone's 95 check under bare Else", "wpasetup", '  ${ElseIf} $LevelSystem == "WIN95"\r\n  ${OrIf} $LevelSystem == "WIN95R2"\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" ready\r\n', '  ${Else}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" ready\r\n'),
     ("the desktop's 2000 skip dropped", "nsi", '  ${OrIf} ${IsWin2000}\r\n    Goto wpa_ready\r\n', "\r\n"),
     ("the desktop's NT check under bare IsNT", "nsi", '  ${ElseIf} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" wpa_ready\r\n', '  ${If} ${IsNT}\r\n    IfFileExists "$INSTDIR\\NDIS\\OEMSETUP.INF" wpa_ready\r\n'),
-    ("the desktop's 95 check under bare Else", "nsi", '  ${ElseIf} ${IsWin95}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" wpa_ready\r\n', '  ${Else}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" wpa_ready\r\n'),
+    ("the desktop's 95 check under bare Else", "nsi", '  ${ElseIf} $LevelSystem == "WIN95"\r\n  ${OrIf} $LevelSystem == "WIN95R2"\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" wpa_ready\r\n', '  ${Else}\r\n    IfFileExists "$INSTDIR\\NDIS\\WKNDIS95.INF" wpa_ready\r\n'),
     ("the desktop WpaOption's native skip dropped", "nsi", '    ${If} $NativeWdm != ""\r\n      Goto select\r\n    ${EndIf}\r\n', ""),
     ("the desktop WpaOption checks for the NT INF on Windows 95", "nsi",
      '    ${If} ${IsNT}\r\n      IfFileExists "$2\\NDIS\\OEMSETUP.INF" select\r\n',
-     '    ${If} ${IsWin95}\r\n      IfFileExists "$2\\NDIS\\OEMSETUP.INF" select\r\n'),
+     '    ${If} $LevelSystem == "WIN95"\r\n      IfFileExists "$2\\NDIS\\OEMSETUP.INF" select\r\n'),
     ("the desktop WpaOption's 95 check under bare Else", "nsi",
-     '    ${ElseIf} ${IsWin95}\r\n      IfFileExists "$2\\NDIS\\WKNDIS95.INF" select\r\n',
+     '    ${ElseIf} $LevelSystem == "WIN95"\r\n    ${OrIf} $LevelSystem == "WIN95R2"\r\n      IfFileExists "$2\\NDIS\\WKNDIS95.INF" select\r\n',
      '    ${Else}\r\n      IfFileExists "$2\\NDIS\\WKNDIS95.INF" select\r\n'),
     ("the 2000 door's guard by its file", "wpasetup", '    StrCpy $1 0\r\n    door_loop:', '    IfFileExists "$SYSDIR\\drivers\\WKNWPAP.SYS" door_installed\r\n    StrCpy $1 0\r\n    door_loop:'),
     ("the 2000 door's class read error taken as clear", "wpasetup", '      IfErrors door_installed\r\n      StrCmp $2 "" door_clear', '      IfErrors door_clear\r\n      StrCmp $2 "" door_clear'),
@@ -605,6 +624,9 @@ ALTERED = (
     ("the 2000 stub renamed to the host's", "nsi", 'Rename "$INSTDIR\\NDIS\\WKN51.TMP" "$SYSDIR\\drivers\\WKN51.SYS"', 'Rename "$INSTDIR\\NDIS\\WKN51.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"'),
     ("the uninstaller keeps WKN51.SYS", "nsi", '      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n', ""),
     ("the cleanup keeps a 2000 staged stub", "nsi", '  Delete "$INSTDIR\\NDIS\\WKN51.TMP"\r\n', ""),
+    ("maintenance skips adoption", "nsi", '      Call ConfigureNdis51Service\r\n', ""),
+    ("fresh install jumps past adoption", "nsi", '    ; A kit that placed only WKN51.SYS',
+     '    Goto ndis_installed\r\n    ; A kit that placed only WKN51.SYS'),
     ("the adoption command dropped", "nsi", 'ndis51 adopt "$Ndis51Service"', ""),
     ("a failed record does not undo", "nsi", 'ndis51 release "$Ndis51Service"', ""),
     ("the release result not checked", "nsi", 'StrCmp $1 0 ndis51_check', ""),
@@ -633,7 +655,7 @@ ALTERED = (
      '    Delete /REBOOTOK "$SYSDIR\\WKN51\\WKN50F.SYS"\r\n', ""),
     ("the 9x adoption tool omitted", "nsi", '      File "../build/HOSTCTL.EXE"\r\n      IfErrors ndis_failed\r\n', ""),
     ("the adopted service's version is skipped", "nsi",
-     "          Call WriteRoutedNdisVersion\r\n", ""),
+     "    Call WriteRoutedNdisVersion\r\n    IfErrors undo\r\n", ""),
     ("the Net instance's version is set during Setup", "nsi",
      "  ndis51_vxd_ready:\r\n",
      "  ndis51_vxd_ready:\r\n    Call WriteRoutedNdisVersion\r\n"),

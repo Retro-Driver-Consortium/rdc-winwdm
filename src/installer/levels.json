@@ -16,13 +16,13 @@
   "gates": {
     "WDM98": ["offered", "question 502 names read on FE, SE and Me; the 503 remove-lock and system-state names stay split by design"],
     "NDIS98FE": ["offered", "excludes drivers using 13 missing imports"],
-    "NDIS51": ["greyed", "pending NDIS 5.1 completion"]
+    "NDIS51": ["offered", "Offered (maintainers: enable now, check alongside). Routed WKN51 guest readings follow in the testing records for adoption, both report levels and native 5.0 drivers."]
   },
-  "ndis51_9x_setup_reason": "Use HOSTCTL ndis51 version after adopting the adapter",
+  "ndis51_9x_setup_reason": "Find Net\\NNNN from the adapter's Enum Driver value (see the NDIS guide). After Setup, run HOSTCTL ndis51 adopt NNNN, then HOSTCTL ndis51 version NNNN",
   "gate_requirements": {
     "WDM98": "Offered: the question 502 names pass their guest readings on FE, SE and Me. To grey it again, set this gate back to greyed and rerun gen_levels.py.",
     "NDIS98FE": "Offered on Windows 98 First Edition after the guest readings of ndis-host.md section 28 (NDIS 5.1 names and native 5.0 registration through WKN50F.SYS, traffic, replug and the WPA supplicant). Only miniports that import none of the 13 refused names are supported.",
-    "NDIS51": "Record a guest reading of routed WKN51 reporting at both levels on 98 SE/Me and 2000 and verify native drivers are unaffected. On 2000 Setup adopts the named service and uses HOSTCTL ndis51 version to write WkNdis51ReportVersion (1 for 5.1, 0 for 5.0). On 98 SE/Me Setup stages WKN51 and directs users to HOSTCTL ndis51 version after per-instance adoption with the installed kit. The Setup radio stays disabled there."
+    "NDIS51": "Offered (maintainers: \"enable now, check alongside\"). Record guest readings in ndis-final-round-readings.md for adoption and both routed WKN51 reporting levels on 98 SE, Me and 2000, with native 5.0 drivers unaffected. On 2000 Setup adopts the named service and uses HOSTCTL ndis51 version to write WkNdis51ReportVersion (1 for 5.1, 0 for 5.0). On 98 SE and Me, Setup stages WKN51 and directs users to per-instance adoption and version selection with HOSTCTL. To grey the radios again, set this gate to greyed, update its reason and rerun gen_levels.py."
   },
   "systems": {
     "WIN95":   ["",     "3.1",  "1.00", "5.1", "OAAA",  "OO"],

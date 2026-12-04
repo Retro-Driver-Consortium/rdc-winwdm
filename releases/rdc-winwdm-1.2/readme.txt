@@ -14,8 +14,8 @@ It works on these 32-bit systems:
   - Windows NT 3.1, 3.50, 3.51 and 4.0
   - Windows 95, 98 First and Second Edition, Me and 2000
 
-On 98 First Edition, Setup runs but there is nothing to install in 1.2
-yet. The WDM 1.20 option and the NDIS supplement come later.
+On 98 First Edition the system's own WDM is kept. Setup offers the
+NDIS supplement and the approximate WDM 1.20 option.
 
 On NT and 95 it supplies the missing WDM services and hosts the drivers. On
 98, Me and 2000 the system's own WDM is kept, and the optional parts add
@@ -100,23 +100,30 @@ THE COMPONENTS
   - The base kit: on NT and Windows 95, the WDM kernel services and WINWDM
     Info. It is always installed there.
   - NDIS layer (optional, unticked): runs NDIS 5 network adapter drivers.
-    Tick it only if your adapter driver needs it.
-  - WPA supplicant (optional, under the NDIS layer, unticked): WPA and WPA2
-    for the hosted adapters.
+    Tick it only if your adapter driver needs it. On 98 First Edition it is
+    the NDIS supplement.
+  - WPA supplicant (optional, in the NDIS group): WPA and WPA2 for the
+    hosted adapters. Choosing NDIS 5.1 ticks it for you; untick it to leave
+    it out. Otherwise it is unticked.
   - Report WDM 1.20 (approximate, optional, unticked): added services that
     do less than Windows XP does.
+
+Setup's levels page shows the WDM choices and the NDIS choices in two
+separate groups.
 
 WHAT TO TICK
 
   - NT 3.x, NT 4.0, Windows 95: the base kit is enough for WDM drivers.
     Add the NDIS layer for an NDIS 5 adapter.
-  - Windows 98 SE, Me, 2000: THE DEFAULTS INSTALL NOTHING, BY DESIGN. The
-    system's own WDM and NDIS 5.0 are native, so no WINWDM component is
-    needed. Tick one only for what it adds, such as the NDIS 5.1
-    supplement or the supplicant.
-  - Windows 98 First Edition: Setup runs; nothing to install in 1.2 yet
-    (the WDM 1.20 option and the NDIS supplement come later). It keeps
-    native WDM 1.00 and NDIS 4.1.
+  - Windows 98 First Edition, SE, Me, 2000: THE DEFAULTS INSTALL NOTHING,
+    BY DESIGN. The system's own WDM and NDIS are native, so no WINWDM
+    component is needed. Tick one only for what it adds, such as the NDIS
+    5.1 supplement, the supplicant or the approximate WDM
+    1.20 option.
+  - Windows 98 First Edition defaults to WDM 1.00 and NDIS 4.1.
+    The NDIS supplement (WKN50F.SYS) lets NDIS 5.1 adapter drivers load
+    beside the system's NDIS 4.1 and register at 5.0. The supplicant
+    needs the supplement installed first. (Draft wording for the maintainers.)
 
 The installers accept /S, /WDM=version, /NDISLEVEL=version, /NDIS and, on
 NT and 95, /WDM120. docs/using/install.md in the repository lists them.
@@ -170,8 +177,11 @@ By default NT reports WDM 1.10 and Windows 95 reports WDM 1.0. The WDM
 1.20 option adds Windows XP's services that those systems lack. Some are
 approximations. Some drivers need it to load. Choose it in Setup.
 
-Setup greys the option on 98 First Edition, 98 SE and Me, pending
-roadmap questions 502 and 503.
+On Windows 98 First Edition, Second Edition and Me, this option loads
+WKW120.VXD at startup. It registers supplemental WDM services system-wide
+for drivers using their existing loaders. First Edition reports WDM 1.20
+with the option enabled. On Windows 2000, use HOSTCTL to adopt each driver
+that needs the supplement. (Draft wording for the maintainers.)
 
 The NT backend installs WINWDM.SYS. The enhanced-mode backend installs
 WINWDM.386. The implemented APIs and the vendor driver coverage are
@@ -213,9 +223,10 @@ docs/using there).
     stay at D0.
   - The supplicant has no WPA-Enterprise and cannot join WPA3-only
     networks. Without CryptoAPI its random values are weaker.
-  - Windows 98 and Me keep their native WDM levels, 1.00 and 1.05.
+  - Windows 98 Second Edition and Me add services with the approximate
+    WDM 1.20 option and keep reporting 1.00 and 1.05, respectively.
+    (Draft wording for the maintainers.)
   - On NT 3.51, closing a camera capture pin can hang.
-
 
 ==============================================================================
  6. WHAT IS IN THIS DIRECTORY
@@ -284,4 +295,6 @@ wdmhost-keys.md in the repository lists every key.
   - The optional NDIS 5 layer on 95 and NT, and the WKN51 supplement on
     98 SE, Me and 2000.
   - The optional WPA and WPA2 supplicant.
+  - On 98 First Edition, the NDIS supplement and the supplicant.
+  - The approximate WDM 1.20 option on 98 First Edition, SE and Me.
   - PortCls, KS and USB class modules, and the Windows 95 wave driver.

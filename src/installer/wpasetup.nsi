@@ -7,6 +7,7 @@ Unicode false
 !include "LogicLib.nsh"
 !include "WinVer.nsh"
 !include "FileFunc.nsh"
+!include "setup_system.nsh"
 Name "WINWDM WPA supplicant"
 OutFile "../build/DESKTOP/WPA/SETUP.EXE"
 InstallDir "$WINDIR\WINWDM"
@@ -23,7 +24,11 @@ Var Started
 Var Registered
 Var Door
 
+!insertmacro LevelSystemProbe ""
+!insertmacro LevelSystemProbe "un."
+
 Function .onInit
+  Call ReadLevelSystem
   ; Refuse before writing anything, including on an unattended run.
   StrCpy $Door ""
   ${If} ${IsNT}
@@ -45,10 +50,12 @@ Function .onInit
     MessageBox MB_OK|MB_ICONSTOP \
       "On NT 3.1 to 3.51 the NT 3.x wizard's supplicant component installs the supplicant." /SD IDOK
     Goto refuse
-  ${ElseIf} ${IsWin95}
+  ${ElseIf} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     Goto supported
-  ${ElseIf} ${IsWin98}
-  ${OrIf} ${IsWinME}
+  ${ElseIf} $LevelSystem == "WIN98"
+  ${OrIf} $LevelSystem == "WIN98SE"
+  ${OrIf} $LevelSystem == "WINME"
     StrCpy $Door "WKNWPA"
     Goto supported
   ${Else}
@@ -73,18 +80,17 @@ Function .onInit
     StrCpy $INSTDIR $0
   ; First Edition requires its supplement. Second Edition, Me and 2000 can
   ; use their native NDIS 5.0 with the standalone protocol door.
-  ${If} ${IsWin98}
-    ${If} ${AtLeastBuild} 2222
-      Goto ready
-    ${EndIf}
+  ${If} $LevelSystem == "WIN98"
     ReadRegDWORD $0 HKLM "${KIT}" "Ndis51Vxd"
     StrCmp $0 1 ready
-  ${ElseIf} ${IsWinME}
+  ${ElseIf} $LevelSystem == "WIN98SE"
+  ${OrIf} $LevelSystem == "WINME"
   ${OrIf} ${IsWin2000}
     Goto ready
   ${ElseIf} ${IsNT}
     IfFileExists "$INSTDIR\NDIS\OEMSETUP.INF" ready
-  ${ElseIf} ${IsWin95}
+  ${ElseIf} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     IfFileExists "$INSTDIR\NDIS\WKNDIS95.INF" ready
   ${EndIf}
   MessageBox MB_OK|MB_ICONSTOP "Install the kit's NDIS layer first." /SD IDOK
@@ -248,6 +254,7 @@ Function .onInstFailed
     Call Cleanup
 FunctionEnd
 Function un.onInit
+  Call un.ReadLevelSystem
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/KITMAINT" $1
@@ -276,8 +283,9 @@ Function un.onInit
       StrCmp $3 "WKNWPAP" door_installed
       IntOp $1 $1 + 1
       Goto door_loop
-  ${ElseIf} ${IsWin98}
-  ${OrIf} ${IsWinME}
+  ${ElseIf} $LevelSystem == "WIN98"
+  ${OrIf} $LevelSystem == "WIN98SE"
+  ${OrIf} $LevelSystem == "WINME"
     IfFileExists "$SYSDIR\WKNWPA.VXD" door_installed
   ${EndIf}
   Goto door_clear
