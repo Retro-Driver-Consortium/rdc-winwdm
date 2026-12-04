@@ -18,6 +18,9 @@ INSTALLER = SRC / "installer"
 sys.path.insert(0, str(INSTALLER))
 import gen_levels
 
+# The version the installer stamps, read from the one place it is set.
+KIT_VERSION = re.search(r'^!define KIT_VERSION "([0-9.]+)"', (INSTALLER / "kit_version.nsh").read_text(encoding="ascii"), re.M)[1]
+
 # Outcomes are the resolved version strings and packed values, plus the plan
 # and selected component flags. None means .onInit rejected the request.
 CASES = [
@@ -591,14 +594,14 @@ def on_windows(makensis):
         ownership = scratch / "owned.txt"
         records = (
             ("legacy", "", 2, kit, "WINWDM", "0", 0, 1),
-            ("current", "1.1", 0, kit, "WINWDM", "0", 0, 0),
+            ("current", KIT_VERSION, 0, kit, "WINWDM", "0", 0, 0),
             ("newer", "9.0", 0, kit, "WINWDM", "0", 2, 0),
             ("empty version", "", 0, kit, "WINWDM", "0", 2, 0),
             ("version unreadable", "", 5, kit, "WINWDM", "0", 2, 0),
             ("foreign name", "", 2, kit, "Other", "0", 2, 0),
             ("foreign icon", "", 2, kit, "WINWDM", "1", 2, 0),
             ("wrong folder", "", 2, kit / "WPA", "WINWDM", "0", 2, 0),
-            ("missing uninstaller", "1.1", 0, kit / "missing", "WINWDM", "0", 2, 0),
+            ("missing uninstaller", KIT_VERSION, 0, kit / "missing", "WINWDM", "0", 2, 0),
         )
         count = 0
         for system in ("WIN98SE", "WINME", "WIN2000", "WIN98", "NT4"):
@@ -629,7 +632,7 @@ def on_windows(makensis):
                     expected = f"1|{'1' if adopt else ''}|{wdm}|{ndis_level}|{ndis}|1"
                     if ownership.read_text(encoding="ascii") != expected:
                         raise RuntimeError(f"{system} {name}: ownership or levels changed")
-                    if "DisplayVersion=1.1" not in record.read_text(encoding="ascii"):
+                    if f"DisplayVersion={KIT_VERSION}" not in record.read_text(encoding="ascii"):
                         raise RuntimeError(f"{system} {name}: version marker missing")
                 count += 1
         (kit / "NDIS").mkdir(exist_ok=True)
@@ -638,7 +641,7 @@ def on_windows(makensis):
         for mark, approximate in ownership_cases:
             contents = (f"[status]\nkey=0\nversion=0\n[kit]\n"
                         f"InstallLocation={kit}\nUninstallString='\"{kit}\\UNINST.EXE\"'\n"
-                        "DisplayName=WINWDM\nDisplayVersion=1.1\n"
+                        f"DisplayName=WINWDM\nDisplayVersion={KIT_VERSION}\n"
                         + (f"HostService={mark}\n" if mark else "")
                         + f"[host]\nWdmMaxLevel=0x100\nNdisMaxLevel=0x500\nWdmApproximate={approximate}\n")
             record.write_text(contents, encoding="ascii")
@@ -665,7 +668,7 @@ def on_windows(makensis):
                                           (True, "/REMOVE-NDIS", "0|0|0")):
                 contents = (f"[status]\nkey=0\nversion=0\n[kit]\n"
                             f"InstallLocation={kit}\nUninstallString='\"{kit}\\UNINST.EXE\"'\n"
-                            f"DisplayName=WINWDM\nDisplayVersion=1.1\nNdis51=1\nNdis51Vxd=1\n")
+                            f"DisplayName=WINWDM\nDisplayVersion={KIT_VERSION}\nNdis51=1\nNdis51Vxd=1\n")
                 if wpa:
                     contents += f"[wpa]\nUninstallString='\"{kit}\\WPA\\UNINST.EXE\"'\n"
                 record.write_text(contents, encoding="ascii")
