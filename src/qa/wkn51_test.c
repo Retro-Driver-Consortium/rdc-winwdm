@@ -169,8 +169,13 @@ LONG NdisInterlockedIncrement(PLONG p)
     LONG value = __atomic_add_fetch(p, 1, __ATOMIC_SEQ_CST);
     return (value > 0) - (value < 0);
 }
-VOID NdisQueryBufferSafe(PMDL m, PVOID *p, unsigned *n, unsigned priority) { (void)priority; *p = m->Address; *n = m->ByteCount; }
-VOID NdisQueryBuffer(PMDL m, PVOID *p, unsigned *n) { if (p) *p = m->Address; *n = m->ByteCount; }
+VOID NdisQueryBufferSafe(PMDL m, PVOID *p, unsigned *n, unsigned priority)
+{
+    (void)priority;
+    *p = m->Address;
+    *n = *p ? m->ByteCount : 0;
+}
+VOID NdisQueryBuffer(PMDL m, PVOID *p, unsigned *n) { *p = m->Address; *n = m->ByteCount; }
 void *Wk51NextBuffer(void *buffer) { return ((PMDL)buffer)->Next; }
 #ifdef WK51_ROUTE_9X
 PVOID WkN51NativeProbe(unsigned operation, PVOID lease, const char *symbol)
@@ -646,6 +651,8 @@ static VOID supplementCases(void)
     memset(bytes, 0x55, sizeof(bytes)); memset(target, 0, sizeof(target)); copyPackets(&dp, 2, 10, &sp, 3, &done, 0); CHECK(done == 10 && target[2] == 0x55 && !target[12]);
     firstBuffer(&sp, &first, &va, &length, &total, 0); CHECK(first == &source && va == bytes && length == 16 && total == 16);
     dest.Address = NULL; copyPackets(&dp, 0, 5, &sp, 0, &done, 0); CHECK(!done);
+    firstBuffer(&dp, &first, &va, &length, &total, 0);
+    CHECK(first == &dest && !va && length == 16 && total == 16);
     setCancel(&sp, (PVOID)1); CHECK(!getCancel(&sp)); CHECK(routineAddress(&u) == (PVOID)0x1234);
     object.DriverUnload = fakeUnload; image = ExAllocatePoolWithTag(0, 16, 0); Wk51WrapDriver(&object); object.DriverUnload(&object); CHECK(unloadCalled && !image);
     Wk51Start(&object);

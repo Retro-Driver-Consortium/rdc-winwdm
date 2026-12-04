@@ -147,10 +147,16 @@ LIBRARY_ALTERED = (
     ("accept inconsistent OOB offsets", "oob != packets[1]->Private.NdisPacketOobOffset ||\n        oob != packets[2]->Private.NdisPacketOobOffset", "0"),
 )
 MAPPER_ALTERED = (
+    ("omit the native address output on a later buffer",
+     "NdisQueryBuffer(buffer, &unused, &length);",
+     "(void)unused; NdisQueryBuffer(buffer, NULL, &length);"),
     ("use the safe mapper on Second Edition", "(void)priority;\n    NdisQueryBuffer(buffer, address, length);",
      "NdisQueryBufferSafe(buffer, address, length, priority);"),
 )
 SAFE_ALTERED = (
+    ("omit the native address output after a failed safe mapping",
+     "if (!*address) *length = bufferLength(buffer);",
+     "if (!*address) NdisQueryBuffer(buffer, NULL, length);"),
     ("use the legacy mapper on Me", "NdisQueryBufferSafe(buffer, address, length, priority);",
      "(void)priority; NdisQueryBuffer(buffer, address, length);"),
     ("lose the mapping priority", "NdisQueryBufferSafe(buffer, address, length, priority);",

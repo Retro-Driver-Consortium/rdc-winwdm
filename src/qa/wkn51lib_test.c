@@ -56,21 +56,31 @@ ULONG NdisAllocateMemoryWithTag(PVOID *address, unsigned size, ULONG tag)
 VOID NdisFreeMemory(PVOID address, unsigned size, unsigned flags)
 { (void)size; (void)flags; free(address); }
 
+static void checkQueryOutputs(PVOID *address, unsigned *length)
+{
+    if (!address || !length) {
+        fputs("FAIL: NDIS buffer query requires both outputs\n", stderr);
+        exit(EXIT_FAILURE);
+    }
+}
+
 VOID NdisQueryBuffer(PMDL mdl, PVOID *address, unsigned *length)
 {
     NATIVE_BUFFER *buffer = (NATIVE_BUFFER *)mdl;
+    checkQueryOutputs(address, length);
     ++legacyMaps;
-    if (address) *address = buffer->Address;
+    *address = buffer->Address;
     *length = buffer->Length;
 }
 
 VOID NdisQueryBufferSafe(PMDL mdl, PVOID *address, unsigned *length, unsigned priority)
 {
     NATIVE_BUFFER *buffer = (NATIVE_BUFFER *)mdl;
+    checkQueryOutputs(address, length);
     ++safeMaps;
     lastPriority = priority;
-    if (address) *address = mdl == unmappable ? NULL : buffer->Address;
-    *length = address && !*address ? 0 : buffer->Length;
+    *address = mdl == unmappable ? NULL : buffer->Address;
+    *length = *address ? buffer->Length : 0;
 }
 
 static PVOID lookup(const char *name)

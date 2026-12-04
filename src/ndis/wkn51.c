@@ -1014,18 +1014,29 @@ WK51_LIBRARY ULONG WK51_API version(VOID)
 #endif
     return 0x00050000;
 }
+static unsigned bufferLength(PMDL buffer)
+{
+#if defined(WK51_9X) || defined(WK51_ROUTE_9X)
+    PVOID unused;
+    unsigned length;
+
+    /* NdisQueryBuffer writes both outputs on 9x (98 DDK NDIS.H). */
+    NdisQueryBuffer(buffer, &unused, &length);
+    return length;
+#else
+    /* The 2000 DDK NDIS.H size-only query reads the MDL without mapping. */
+    return MmGetMdlByteCount(buffer);
+#endif
+}
+
 static VOID queryBuffer(PMDL buffer, PVOID *address, unsigned *length, unsigned priority)
 {
 #if (defined(WK51_9X) || defined(WK51_ROUTE_9X)) && !defined(WK51_QUERY_SAFE)
     (void)priority;
     NdisQueryBuffer(buffer, address, length);
 #else
-    if (address) {
-        NdisQueryBufferSafe(buffer, address, length, priority);
-        if (*address) return;
-    }
-    /* A size-only query preserves the span even when mapping fails. */
-    NdisQueryBuffer(buffer, NULL, length);
+    NdisQueryBufferSafe(buffer, address, length, priority);
+    if (!*address) *length = bufferLength(buffer);
 #endif
 }
 
@@ -1037,8 +1048,7 @@ WK51_LIBRARY VOID WK51_API firstBuffer(WKN_PACKET *p, PMDL *first, PVOID *va, un
     queryBuffer(*first, va, length, priority);
     *total = *length;
     for (b = Wk51NextBuffer(*first); b; b = Wk51NextBuffer(b)) {
-        unsigned span;
-        queryBuffer(b, NULL, &span, priority);
+        unsigned span = bufferLength(b);
         if (span > UINT_MAX - *total) {
             *total = UINT_MAX;
             break;
