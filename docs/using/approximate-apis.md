@@ -2,11 +2,11 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-This page lists, for each Windows release rdc-winwdm runs on or beside, which WDM names and NDIS 5.1 names WINWDM provides only in part, only under the approximate option, or not at all. [README.md](../../README.md) carries the table by area; this page carries every name and the records each row rests on.
+This page lists, for each Windows release rdc-winwdm runs on or beside, which WDM names and NDIS 5.1 names WINWDM provides only in part, only under the approximate option, or not at all. [README.md](../../README.md) carries the table by area; this page carries every name of the WDM table and the records each row rests on, and tabulates the NDIS and AVStream cases the records state.
 
 ## How to read it
 
-The WDM part is the binding inventory of [WDM 1.20 XP step 13](../testing/wdm-120-xp-step13.md) (`docs/testing/wdm-120-surface/xp-step13-bindings.csv`): 614 kernel and HAL names, the 466 of `wdm.lib` and the 148 XP-extra pairs of [design record 0063](../design/0063-wdm-120-xp-standard.md). A name WINWDM provides exactly, or that the system already exports, has no row here. A binding is one of these, and a cell holds one of them:
+The WDM part is the binding inventory of [WDM 1.20 XP step 13](../testing/wdm-120-xp-step13.md) (`docs/testing/wdm-120-surface/xp-step13-bindings.csv`): 614 kernel and HAL names, the 466 of `wdm.lib` and the 148 XP-extra pairs of [design record 0063](../design/0063-wdm-120-xp-standard.md). A name WINWDM provides exactly, or whose binding the records class as the system's own, has no row here. A binding is one of these, and a cell holds one of them:
 
 | Cell | Meaning | Inventory classification |
 | --- | --- | --- |
@@ -16,11 +16,11 @@ The WDM part is the binding inventory of [WDM 1.20 XP step 13](../testing/wdm-12
 | `O` | approximate and bound only when the approximate WDM 1.20 option is on; without it an import is refused | option-only |
 | `N` | not provided in either mode: a driver that imports the name is not loaded | held |
 
-The columns are the systems of the inventory. `95` is Windows 95 RTM and OSR2: the two profiles carry the same entry for every name. `98 SE, Me` is Windows 98 Second Edition and Me, whose entries agree for every approximate or held name (they differ only in names that are native on one and exact on the other). `2000` is Windows 2000 RTM, SP1, SP3 and SP4, whose entries agree for every name here, and describes only a driver adopted through a loader stub (`HOSTCTL wdm120 adopt`); every other driver on Windows 2000 sees the system's own WDM. Windows 98 First Edition and Windows XP are not columns: First Edition does not need WINWDM and XP is the reference.
+The columns are the systems of the inventory. `95` is Windows 95 RTM and OSR2: the two profiles carry the same entry for every name. `98 SE, Me` is Windows 98 Second Edition and Me, whose entries agree for every approximate or held name (they differ only in names that are native on one and exact on the other). `2000` is Windows 2000 RTM, SP1, SP3 and SP4, whose entries agree for every name here, and describes only a driver adopted through a loader stub (`HOSTCTL wdm120 adopt` for WDM, `HOSTCTL ndis51 adopt` for NDIS); every other driver on Windows 2000 sees the system's own WDM. Windows 98 First Edition and Windows XP are not columns: First Edition does not need WINWDM and XP is the reference.
 
 The option is the approximate WDM 1.20 option of [Installing WINWDM](install.md) and [The maximum reported level](maximum-level.md). Setup keeps it unavailable on Windows 98 SE and Me, so on those two systems the `O` and `N` cells describe the WDM 1.20 supplement as built, which Setup does not install.
 
-Two cells are corrected against the code where the inventory's one NT column cannot say it: `KeQueryRuntimeThread` is not provided on NT 3.1, 3.50 and 3.51 (`src/host/hruntime.h` answers only for three identified kernel images, all NT 4.0), and `ObGetObjectSecurity` and `ObReleaseObjectSecurity` are not provided on NT 3.1 and 3.50 (`src/host/hexport.c` binds the fallback only where `ZwQuerySecurityObject` is exported).
+Eight cells are corrected against the code where the inventory's one host entry per NT release cannot say it: `KeDeregisterBugCheckCallback` is a partial host form on NT 3.1 (`src/host/hexport.c`, `src/host/hkernel2.c`), `KeQueryRuntimeThread` is not provided on NT 3.1, 3.50 and 3.51 (`src/host/hruntime.h` answers only for three identified kernel images, all NT 4.0), and `ObGetObjectSecurity` and `ObReleaseObjectSecurity` are not provided on NT 3.1 and 3.50 (`src/host/hexport.c` binds the fallback only where `ZwQuerySecurityObject` is exported).
 
 ## Time-zone conversion
 
@@ -89,14 +89,14 @@ Records: 0040 sections 3.3 and 3.7; 0042 section 4.4; wdm-120-s4 and s6; step 6.
 
 ## Bug check callbacks
 
-Where the system has no callback list (NT 3.1's host, 98 SE and Me) the routine is accepted and never called. The reason-callback pair is held on every host: the VMM has no dump producer to deliver the reason payload and a private list elsewhere would miss native stops.
+On NT 3.1 the host's registration only records the routine and its deregistration only clears that record, with no call into a native callback list (`src/host/hkernel2.c`); NT 3.5 to 4.0 use the system's own names. On 98 SE and Me the routine is accepted and never called, and the deregistration returns TRUE (`src/kernel/wkw120opt.c`). The reason-callback pair is held on every host: the VMM has no dump producer to deliver the reason payload and a private list elsewhere would miss native stops.
 
 Records: 0040 section 5; 0042 section 4.4; step 12.
 
 | Name | 95 | NT 3.1 | NT 3.5 | NT 3.51 | NT 4.0 | 98 SE, Me | 2000 | Records |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `KeRegisterBugCheckCallback` | ok | A | ok | ok | ok | O | ok | [wdm-120-moderate-names](../testing/wdm-120-moderate-names.md), [0040](../design/0040-wdm-120-remaining-names.md), [0042](../design/0042-wdm-120-opt-in.md) |
-| `KeDeregisterBugCheckCallback` | ok | ok | ok | ok | ok | O | ok | [wdm-120-moderate-names](../testing/wdm-120-moderate-names.md), [0042](../design/0042-wdm-120-opt-in.md) |
+| `KeDeregisterBugCheckCallback` | ok | A | ok | ok | ok | O | ok | [wdm-120-moderate-names](../testing/wdm-120-moderate-names.md), [0042](../design/0042-wdm-120-opt-in.md) |
 | `KeRegisterBugCheckReasonCallback` | N | N | N | N | N | N | N | [wdm-120-xp-step12](../testing/wdm-120-xp-step12.md) |
 | `KeDeregisterBugCheckReasonCallback` | N | N | N | N | N | N | N | [wdm-120-xp-step12](../testing/wdm-120-xp-step12.md) |
 
@@ -270,7 +270,7 @@ Records: step 12.
 
 ## Memory: allocation, MDLs, mappings, sections
 
-Reserved mappings (`MmAllocateMappingAddress`, `MmFreeMappingAddress`, `MmMapLockedPagesWithReservedMapping`, `MmUnmapReservedMapping`) are option-only on NT, 98 SE, Me and 2000: no address range is reserved, the map is made when the driver maps, at another address, can fail for want of address space, and only cached mappings are made. `MmAdvanceMdl` keeps the pages passed locked until the final unlock on NT; on 98 SE, Me and 2000 a mapped MDL is refused with `STATUS_NOT_SUPPORTED`. `MmProtectMdlSystemAddress` protects nothing (98 SE, Me, 2000). `MmMapLockedPagesSpecifyCache` is `MmMapLockedPages` with `MDL_MAPPING_CAN_FAIL` on 98 SE and Me. `ExAllocatePoolWithTagPriority` keeps neither tag nor priority and returns NULL on failure even with `POOL_RAISE_IF_ALLOCATION_FAILURE`. The SpecifyCache pair returns cached pages only (95) and, on NT, goes through the record 0066 host provider, which lacks WC/USWC, multiprocessor shootdown and a PAE page-table walk; neither is provided on 98 SE and Me. `MmIsNonPagedSystemAddressValid` on 95 (option-only) is true only inside a live allocation recorded by WINWDM's contiguous allocator. Sections, views, secure-memory and video-mapping names are not provided where marked N (step 5).
+Reserved mappings (`MmAllocateMappingAddress`, `MmFreeMappingAddress`, `MmMapLockedPagesWithReservedMapping`, `MmUnmapReservedMapping`) are option-only on NT, 98 SE, Me and 2000: no address range is reserved, the map is made when the driver maps, at another address, can fail for want of address space, and only cached mappings are made. `MmAdvanceMdl` keeps the pages passed locked until the final unlock on NT (95 unlocks the whole pages passed at once); on 98 SE, Me and 2000 an MDL with its own system mapping is refused with `STATUS_NOT_SUPPORTED`, and the pages passed stay locked. `MmProtectMdlSystemAddress` protects nothing (98 SE, Me, 2000). `MmMapLockedPagesSpecifyCache` is `MmMapLockedPages` with `MDL_MAPPING_CAN_FAIL` on 98 SE and Me. `ExAllocatePoolWithTagPriority` keeps neither tag nor priority and returns NULL on failure even with `POOL_RAISE_IF_ALLOCATION_FAILURE`. The SpecifyCache pair returns cached pages only on 95; on NT it goes through the record 0066 host provider, which can return uncached pages only where its checks pass (uniprocessor, non-PAE) and lacks WC/USWC, multiprocessor shootdown and a PAE page-table walk; neither is provided on 98 SE and Me. `MmIsNonPagedSystemAddressValid` on 95 (option-only) is true only inside a live allocation recorded by WINWDM's contiguous allocator. Sections, views, secure-memory and video-mapping names are not provided where marked N (step 5).
 
 Records: 0040 section 3.6; wdm-120-s3 and s7; step 2; step 5; wdm-120-trivial-names; 0042 section 4.4.
 
@@ -319,7 +319,7 @@ Records: wdm-120-s3; wdm-120-s4; step 10; 0042 section 4.4.
 
 ## Version, identity, kernel data, name lookup
 
-95 returns FALSE for `MmIsThisAnNtAsSystem`, a shared process object with the process ID fixed at 4, a stable ID for each scheduler thread, and no `PsGetVersion`. NT 3.1 to 3.51 keep a numeric `PsGetVersion` fallback with no CSD or checked-build fact and hold the two ID names. `RtlGetVersion` and `RtlVerifyVersionInfo` are option-only: a basic buffer on NT 4.0, basic and eligible extended buffers on 2000. `MmHighestUserAddress` is the supplement's data export on 98 SE and Me. `MmGetSystemRoutineAddress` on 98 SE and Me answers from the supplement's two tables only and NULL for a system name outside its import set.
+95 returns FALSE for `MmIsThisAnNtAsSystem`, a shared process object with the process ID fixed at 4, a stable ID for each scheduler thread, and no `PsGetVersion`. NT 3.1 to 3.51 keep a numeric `PsGetVersion` fallback with no CSD or checked-build fact and hold the two ID names. `RtlGetVersion` is option-only: a basic buffer on NT 4.0, basic and eligible extended buffers on 2000. `RtlVerifyVersionInfo` is option-only on the same two: it takes an extended input and compares the basic facts only. `MmHighestUserAddress` is the supplement's data export on 98 SE and Me. `MmGetSystemRoutineAddress` on 98 SE and Me answers from the supplement's two tables only and NULL for a system name outside its import set.
 
 Records: step 1; step 7; step 10; 0039 section 3.4.
 
@@ -424,8 +424,8 @@ WINWDM hosts NDIS 5 miniports beside the system's own NDIS on Windows 95 and NT 
 | `NdisIMGetCurrentPacketStack` | A: answers NULL with `StacksRemaining` FALSE | A: as the host | A: as the host | [0043](../design/0043-ndis-51-level.md) section 3.1; [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.2 |
 | `NdisIMNotifyPnPEvent` | A: answers success, nothing forwarded | A: as the host | A: as the host | the same |
 | `NdisQueryPendingIOCount` | A: answers failure with a count of 0 | A: as the host | A: as the host | the same |
-| `NdisSetPacketCancelId`, `NdisGetPacketCancelId`, `NdisCancelSendPackets` | provided (a field of the packet's reserved area; cancel by binding and id) | A on the shared path: set does nothing, get answers NULL, cancel binds nothing; routed adapters get working forms | routed adapters get working forms | [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.2 table and 3.2.1 |
-| `NdisSetTimerEx` | provided | N: a timer of the system's `NdisMInitializeTimer` cannot be told from an ordinary one | provided (the stub's own `NdisMInitializeTimer`) | [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.2 table (question 461) |
+| `NdisSetPacketCancelId`, `NdisGetPacketCancelId`, `NdisCancelSendPackets` | provided (a field of the packet's reserved area; cancel acts on a live translator claim's binding and id) | A on the shared path: set does nothing, get answers NULL, cancel is a no-op; routed adapters get working forms | routed adapters get working forms | [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.2 table and 3.2.1 |
+| `NdisSetTimerEx` | provided | N on the shared path: a timer of the system's `NdisMInitializeTimer` cannot be told from an ordinary one; provided on the routed path (its stub wraps `NdisMInitializeTimer`) | provided (the stub's own `NdisMInitializeTimer`) | [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.2 table (question 461) |
 | `NdisGetPoolFromPacket` | provided | N: not read to hold the pool handle on 98 and Me | provided | [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.2 table (question 463); `src/ndis/wkn51.c` |
 | `NdisDeregisterTdiCallBack` | provided: clears the callbacks `NdisRegisterTdiCallBack` keeps and never calls | N: the transport callback is outside the miniport interface | N: native NDIS owns the registration | [0043](../design/0043-ndis-51-level.md) section 3.1; [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.2 table |
 | `NdisGetVersion` | 5.1, or 5.0 when capped by `NdisMaxLevel` | 5.0 on the shared path; a per-image opt-in on the routed path | a per-image opt-in | [0043](../design/0043-ndis-51-level.md) section 3.4; [0044](../design/0044-ndis-51-beside-ndis-50.md) section 3.2.1 |
