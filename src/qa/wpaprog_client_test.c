@@ -34,6 +34,8 @@ typedef void (*PROC)(void);
 #define WM_APP 0x8000
 #define MSG_OPEN (WM_APP+2)
 #define MSG_INIT (WM_APP+3)
+#define ID_OPEN 100
+#define ID_EXIT 101
 #define SW_HIDE 0
 #define IDI_APPLICATION 32512
 #define LOBYTE(w) ((unsigned char)(w))
@@ -66,12 +68,13 @@ static const char *const Text[] = {"Wireless networks"};
 static HWND Window = CLIENT_WINDOW;
 static char StateText[160];
 static int Is9x, WantTray, HasTray, Closing, AddingTray, TrayRestarted, TrayMayExist;
+static int DestroyAfterTrayAdd;
 static int Ready;
 static unsigned Tick;
 static HMODULE Shell;
 static UINT TaskbarMessage;
 static int taskbar, shellLoads, adds, deletes, adding, broadcast, stopDuringAdd, hostStops;
-static int destroyed, quit, polls;
+static int destroyed, quit, polls, wipes, reenterDelete;
 static UINT posted;
 enum { SYSTEM_OWNER, OTHER_OWNER, NO_OWNER, QUERY_FAIL, OWNER_FAIL, EXPORT_MISSING };
 static SID systemSid = {1, 1, {0, 0, 0, 0, 0, 5}, {18}};
@@ -227,14 +230,14 @@ static BOOL PostMessageA(HWND hwnd, UINT message, unsigned wp, long lp)
 }
 
 static void KillTimer(HWND hwnd, unsigned id) { assert(hwnd == Window && id); }
-static void WipeJoin(void) {}
+static void WipeJoin(void) { ++wipes; }
 static void WkHostStop(void) { ++hostStops; }
 
 static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp);
 
 static void DestroyWindow(HWND hwnd)
 {
-    assert(hwnd == Window && !destroyed);
+    assert(hwnd == Window && !destroyed && !adding && !TrayMayExist);
     ++destroyed;
     WindowProc(hwnd, WM_DESTROY, 0, 0);
 }
@@ -274,7 +277,7 @@ static void SetTimer(HWND hwnd, unsigned id, UINT interval, void *callback)
 
 static int CreateControls(void) { return TRUE; }
 static void Open(void) { assert(!destroyed); }
-static void Command(WPARAM wp) { (void)wp; }
+static void Command(WPARAM wp) { (void)wp; assert(!Closing); }
 static void TrayMenu(void) { assert(!destroyed); }
 static void ShowWindow(HWND hwnd, int how) { assert(hwnd == Window && how == SW_HIDE); }
 static LRESULT DefWindowProcA(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
@@ -287,9 +290,17 @@ static LRESULT DefWindowProcA(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 
 static BOOL WINAPI notifyIcon(DWORD op, WkTrayData *data)
 {
-    assert(data == &Tray && data->hWnd == Window && !adding);
+    int addCount;
+    assert(data == &Tray && data->hWnd == Window && !adding && !destroyed);
     if (op == 2) {
         ++deletes;
+        if (reenterDelete) {
+            WindowProc(Window, WM_CLOSE, 0, 0);
+            assert(!destroyed);
+            WindowProc(Window, WM_COMMAND, ID_EXIT, 0);
+            assert(!destroyed);
+            WindowProc(Window, WM_COMMAND, ID_OPEN, 0);
+        }
         return TRUE;
     }
     assert(op == 0 && taskbar && !Closing);
@@ -298,9 +309,14 @@ static BOOL WINAPI notifyIcon(DWORD op, WkTrayData *data)
     if (broadcast) {
         broadcast = 0;
         WindowProc(Window, TaskbarMessage, 0, 0);
+        addCount = adds;
         WindowProc(Window, WM_TIMER, ID_TICK, 0);
+        assert(adds == addCount);
     }
-    if (stopDuringAdd) WindowProc(Window, WM_ENDSESSION, TRUE, 0);
+    if (stopDuringAdd) {
+        WindowProc(Window, WM_ENDSESSION, TRUE, 0);
+        assert(Closing && !deletes && !destroyed);
+    }
     adding = 0;
     return TRUE;
 }
@@ -318,12 +334,13 @@ static void runPosted(void)
 static void resetTray(void)
 {
     Is9x = WantTray = HasTray = Closing = AddingTray = TrayRestarted = TrayMayExist = 0;
+    DestroyAfterTrayAdd = 0;
     Ready = Tick = 0;
     Shell = 0;
     NotifyIcon = NULL;
     TaskbarMessage = posted = 0;
     taskbar = shellLoads = adds = deletes = adding = broadcast = stopDuringAdd = hostStops = 0;
-    destroyed = quit = polls = 0;
+    destroyed = quit = polls = wipes = reenterDelete = 0;
 }
 
 static void testTray(void)
@@ -331,7 +348,7 @@ static void testTray(void)
     TrayStart(0x3303);
     assert(!WantTray && !shellLoads && !adds);
 
-    Is9x = 1;
+    Is9x = Ready = 1;
     TrayStart(0x80000a04UL);
     TrayRetry();
     assert(WantTray && !shellLoads && !adds);
@@ -339,7 +356,7 @@ static void testTray(void)
     WindowProc(Window, TaskbarMessage, 0, 0);
     assert(!shellLoads && !adds);
     runPosted();
-    assert(shellLoads == 1 && adds == 1 && !HasTray);
+    assert(shellLoads == 1 && adds == 1 && !HasTray && Tick == 1 && polls == 1);
     runPosted();
     assert(shellLoads == 1 && adds == 2 && HasTray);
 
@@ -377,6 +394,19 @@ static void testShutdownBeforePostedRetry(void)
     assert(Closing && deletes == 1 && hostStops == 1 && destroyed == 1);
     runPosted();
     assert(adds == 1 && deletes == 1 && !posted);
+}
+
+static void testNtShutdownReentry(void)
+{
+    resetTray();
+    taskbar = reenterDelete = 1;
+    TrayStart(4);
+    assert(!Is9x && HasTray && adds == 1);
+
+    WindowProc(Window, WM_ENDSESSION, TRUE, 0);
+
+    assert(Closing && deletes == 1 && !HasTray && wipes == 1 && !hostStops);
+    assert(destroyed == 1 && quit == 1);
 }
 
 static void testTimerOnlyTaskbar(void)
@@ -438,6 +468,7 @@ int main(void)
     testTray();
     testTimerShutdownDuringAdd();
     testShutdownBeforePostedRetry();
+    testNtShutdownReentry();
     testTimerOnlyTaskbar();
     puts("wpaprog client: pipe and tray lifecycle scenarios passed");
     return 0;

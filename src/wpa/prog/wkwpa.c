@@ -89,7 +89,7 @@ static HMODULE Shell;
 static WkNotifyIcon NotifyIcon;
 static WkTrayData Tray;
 static int Is9x, Family, HostResult, HasTray, WantTray, ByName, Ready, Closing;
-static int AddingTray, TrayRestarted, TrayMayExist;
+static int AddingTray, TrayRestarted, TrayMayExist, DestroyAfterTrayAdd;
 static UINT TaskbarMessage;
 static int ScanCount, SavedCount, AdapterCount, AdapterOk, AdapterUnsupported;
 static int EventsReady, LastJoinedWep;
@@ -671,8 +671,13 @@ static void TrayRetry(void)
      * the icon. Keep the add result for shutdown even in that case. */
     if (added) TrayMayExist=1;
     AddingTray=0;
-    if (Closing) TrayDelete();
-    else if (TrayRestarted) PostMessageA(Window,MSG_TRY_TRAY,0,0);
+    if (Closing) {
+        TrayDelete();
+        if (DestroyAfterTrayAdd) {
+            DestroyAfterTrayAdd=0;
+            DestroyWindow(Window);
+        }
+    } else if (TrayRestarted) PostMessageA(Window,MSG_TRY_TRAY,0,0);
     else HasTray=added;
 }
 
@@ -727,6 +732,15 @@ static void Shutdown(void)
     if (Is9x) WkHostStop();
 }
 
+static void ShutdownWindow(HWND hwnd)
+{
+    if (Closing) return;
+    Shutdown();
+    /* The shell still needs the window until the add and delete unwind. */
+    if (AddingTray) DestroyAfterTrayAdd=1;
+    else DestroyWindow(hwnd);
+}
+
 static void
 Command(WPARAM wParam);
 
@@ -749,7 +763,11 @@ static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp
         if (!Closing) SetTimer(hwnd,ID_TICK,1000,NULL);
         return 0;
     case MSG_OPEN: Open(); return 0;
-    case WM_COMMAND: Command(wp); return 0;
+    case WM_COMMAND:
+        if (Closing) return 0;
+        if (LOWORD(wp)==ID_EXIT) ShutdownWindow(hwnd);
+        else Command(wp);
+        return 0;
     case WM_TIMER:
         if (Closing || !Ready) return 0;
         if (wp==ID_SCAN) {
@@ -774,12 +792,13 @@ static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp
         else if (lp==WM_RBUTTONUP) TrayMenu();
         return 0;
     case WM_CLOSE:
+        if (Closing) return 0;
         if (Is9x || HasTray) ShowWindow(hwnd,SW_HIDE);
-        else DestroyWindow(hwnd);
+        else ShutdownWindow(hwnd);
         return 0;
     case WM_QUERYENDSESSION: return TRUE;
     case WM_ENDSESSION:
-        if (wp && !Closing) { Shutdown(); DestroyWindow(hwnd); }
+        if (wp) ShutdownWindow(hwnd);
         return 0;
     case WM_DESTROY:
         Shutdown(); PostQuitMessage(0); return 0;
@@ -793,7 +812,6 @@ static void Command(WPARAM wParam)
     char command[48];
     id=LOWORD(wParam); notice=HIWORD(wParam);
     if (id==ID_OPEN) Open();
-    else if (id==ID_EXIT) DestroyWindow(Window);
     else if (!Ready) return;
     else if (id==C_CONNECT && notice==BN_CLICKED) Connect();
     else if (id==C_REFRESH && notice==BN_CLICKED) Refresh();
