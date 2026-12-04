@@ -138,6 +138,8 @@ scan) is unread on both systems.
 
 NT 3.1: the same leg on NT 3.1 (`wwusb4-nt31-xhci-msc-r3`) says `rdcumsnp: unsupported NT version for disk class load: 3.1` (the version string the change must accept is `3.1`, not `3.10`), and `ST DRIVE none`. The rest of the leg is as on NT 3.50 (port 0 made, the stick started).
 
+Since this run: rdc-usb-function-drivers' change took the `Scsidisk` service for NT 3.50 and NT 3.1 (its record 0091), and the letter is read on both with the current host, with an NT 3.1 replug defect found and fixed there ([NT USB gap readings](nt-usb-gap-readings.md#item-1-the-drive-letter-of-a-stick-that-starts-after-boot)).
+
 ## Finding 4: the 3.5-R rows, rig rebuilt
 
 The retail rows of 3.5-R needed the predecessor lane's rig (`swk95`: the APM option ROM, the WKCMPOW probe's registry staging, the shutdown triggers), which was
