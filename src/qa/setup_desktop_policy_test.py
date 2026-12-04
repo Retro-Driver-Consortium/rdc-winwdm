@@ -641,14 +641,17 @@ def on_windows(makensis):
             if system in NATIVE_SYSTEMS:
                 wdm_reason = ("WDM 1.20: pending WDM 1.20 fixes and readings (502/503). "
                               "Other greyed WDM levels differ from the native level.")
-                ndis_note = "pending NDIS 5.1 completion. Native defaults need no WINWDM components."
+                ndis_note = "Windows' own NDIS 5.0 is the default and needs no WINWDM components."
                 if system == "WIN98":
                     ndis_note = ("NDIS 4.1 is the default. The 5.0 supplement adds 5.1 functions. "
                                  "See the NDIS guide for the 13 refused imports.")
                 if system == "WIN2000":
                     wdm_reason = ("Other greyed WDM levels differ from the native level. Warning: "
                                   "WDM 1.20 supplies limited functions for drivers that use the supplement.")
-                if "/NDIS" in switches:
+                if system != "WIN98":
+                    ndis_note += (" WKN51 adds limited NDIS 5.1 driver support." if "/NDIS" in switches else
+                                  " Tick the NDIS layer on the previous page to add WKN51's limited NDIS 5.1 driver support.")
+                elif "/NDIS" in switches:
                     ndis_note += " WKN51 adds limited 5.1 driver support."
                 want.extend((NATIVE_CAPTIONS[system], wdm_reason, ndis_note))
             if system == "WIN98" and fe_gate == "greyed":
