@@ -55,8 +55,22 @@ Each file's SHA-256 was recomputed from the archive and matches its `SHA256SUMS`
 | `winwdm-vmm.lib` | 9722 | `43588dff36c9ae4c1d4e0142b33a52c3a335c42a987cc56ccdbed0d80fccc276` |
 | `winwdm.lib` | 17540 | `7a81db02e15f3dc60d6ede1c91f505e8093f603b5982dffd42f1ac918ed8cb77` |
 
-## Guest readings (to be filled)
+## Guest readings
 
-PLACEHOLDER: the guest readings of the zip, filled by the maintainers' orchestrator from the rig lane's table: for each system (Windows 95 OSR2, NT 3.1, NT 4.0, 98 SE, Me, 2000) the first page the parent SETUP.EXE leads to and the result of a full install through it.
+Each system was installed from the zip through the root `SETUP.EXE` on a QEMU guest: the first page it leads to, the wizard run to its end with every component it offers ticked, then a cold restart on the same disk. The files and registry entries were listed after install and after the restart, and read on the host.
 
-The readings were made on the zip `4cb21f50af5031054fd538820c13eb687c247aac0b49d86906915001289b7363`. The zip of this entry differs from it only by `licenses/wpa_supplicant.txt` and the text files (`readme.txt`, `SHA256SUMS`); every program and installer is the same bytes, so the readings hold for this zip.
+| System | Zip | First page | Full install | Result file SHA-256 |
+| --- | --- | --- | --- | --- |
+| Windows 95 OSR2 | `4a184184` | `DESKTOP` Setup | pass | `5f7875fb03d4ad0f4f8806a7a3a66eb6fc228abe942ed90364074488008ff981` |
+| Windows 98 Second Edition | `4a184184` | `DESKTOP` Setup | pass | `1bf3d297495cb13bad21fa4a687842b50909659a28c4b49856d37bc00876f1b6` |
+| Windows Me | `4a184184` | `DESKTOP` Setup | pass | `abb2f44a2abb6480bd86926458536f1dd76282c86db4dfddc4bcb9a0e90f503c` |
+| Windows NT 3.1 | `421d25f8` | `NT3` Setup | pass | `a69e2047a7abda4dfd182bf84da75fa72fd55b92f8aa087e6411260ab3811100` |
+| Windows NT 4.0 | `4a184184` | `DESKTOP` Setup | pass | `de24b06ef3f79c020ef3c998ac5213694571130c77634c7be0b512e2c7dc9dae` |
+| Windows 2000 | `4a184184` | `DESKTOP` Setup | pass | `bfbbecd816ccd57588d99573bf63934386aadaed66d376a36619e64affc23719` |
+
+- On Windows 95 OSR2, 98 Second Edition, Me, NT 4.0 and 2000, the listing showed `UNINST.EXE` and the `WPA` and `NDIS` folders under `WINWDM`, and the uninstall entry with version 1.2 and publisher Retro Driver Consortium, after install and after the restart.
+- Windows 95 OSR2 also showed `WINWDM.386` loaded as a static VxD after the restart. NT 4.0 showed the `WDMHOST` service.
+- Windows NT 3.1 has no uninstall entry and no registry export, so only its files were listed, after the restart: `INFO.EXE`, `KIT.ID`, `KIT.VER`, `UNINST.EXE` and `WINWDM.SYS`.
+- Not read: the `HOSTCTL` and `WINWDM INFO` output, and the NT 3.1 registry and services.
+
+The zips are `4a1841845a3ded49749ddf60ad89c940acbfeb8bf44eb29829f8170b6c6b55cc` and `421d25f88bfe2799c3789b22286992a75463025ea053a0bb5065594f588229ab`, the zip of this entry. They differ only by `readme.txt` and `SHA256SUMS`; every program, installer and licence file is the same bytes, so the readings hold for this zip.
