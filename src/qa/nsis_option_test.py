@@ -60,7 +60,7 @@ def selftest():
     ini = 'WriteINIStr "$WINDIR\\SYSTEM.INI" "WINWDM" "WdmApproximate" "1"'
     section = re.search(r'^Section /o "Report WDM 1.20 \(approximate\)" SecWdm120$(.*?)^SectionEnd$', text, re.M | re.S)
     assert section and write in section.group(1) and ini not in section.group(1)
-    assert '${If} ${IsWin98}' in section.group(1) and 'File "../build/W120/WKW120.SYS"' in section.group(1)
+    assert '${If} $LevelSystem == "WIN98"' in section.group(1) and 'File "../build/W120/WKW120.SYS"' in section.group(1)
     assert 'Call ApplyLevelComponents' in text and '${ElseIf} ${IsWin2000}' in section.group(1)
     assert 'File /oname=WKW120L.TMP "../build/W120/WKW120L.SYS"' in section.group(1)
     # The failed install's cleanup on 2000 deletes only the files the run

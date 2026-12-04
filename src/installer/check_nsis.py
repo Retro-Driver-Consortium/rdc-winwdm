@@ -107,7 +107,8 @@ def prepare(scratch, build):
             text = PATH.sub(lambda m: '"' + m.group(1).replace("/", "\\") + '"', text)
         with open(os.path.join(installer, script), "wb") as f:
             f.write(text.encode("latin-1"))
-    for header in ("winmm95.nsh", "setup_levels.nsh", "setup_level_data.nsh", "kit_version.nsh"):
+    for header in ("winmm95.nsh", "setup_levels.nsh", "setup_system.nsh",
+                   "setup_level_data.nsh", "kit_version.nsh"):
         shutil.copyfile(os.path.join(HERE, header), os.path.join(installer, header))
     link(build, os.path.join(scratch, "build"))
     link(os.path.join(SRC, "resources"), os.path.join(scratch, "resources"))
@@ -368,6 +369,10 @@ def approximate_source(text):
     else:
         body = base.group(1)
         before = body[:re.search(ini, body).start()]
+        win95 = "Windows 95 editions"
+        before = re.sub(r'(\$\{(?:If|ElseIf)\}) \$LevelSystem == "WIN95"\n'
+                        r'[ \t]*\$\{OrIf\} \$LevelSystem == "WIN95R2"$',
+                        r"\1 " + win95, before, flags=re.M)
         guards = []
         for line in before.splitlines():
             match = re.match(r"\s*\$\{(If|IfNot|EndIf|Else|ElseIf|ElseIfNot|AndIf|AndIfNot|OrIf|OrIfNot)\}\s*(.*)", line)
@@ -387,8 +392,8 @@ def approximate_source(text):
         active = set().union(*guards)
         if "$Approximate == 1" not in active:
             faults.append("the Windows 95 INI write is not guarded by the opt-in")
-        if "${IsWin95}" not in active:
-            faults.append("the approximate WDM INI write is not guarded by IsWin95")
+        if win95 not in active:
+            faults.append("the approximate WDM INI write is not guarded by both Windows 95 editions")
     uninstaller = re.search(r'^Section "Uninstall"$(.*?)^SectionEnd$', text, re.M | re.S)
     if not uninstaller:
         faults.append("no Uninstall section in the source")
@@ -433,10 +438,12 @@ def supplement_source(text, section, uninstaller):
         faults.append("the supplement's VxD key is not written in the option section, once")
         return faults
     at = section.find(write)
-    guard = section.rfind('${If} ${IsWin98}', 0, at)
-    between = section[guard:at] if guard >= 0 else ''
-    if guard < 0 or '${OrIf} ${IsWinME}' not in between or '${EndIf}' in between or \
-            '${Else}' in between.replace('${If} ${IsWin98}', '') or '${EndIf}' not in section[at:]:
+    editions = ('${If} $LevelSystem == "WIN98"\n'
+                '  ${OrIf} $LevelSystem == "WIN98SE"\n'
+                '  ${OrIf} $LevelSystem == "WINME"\n')
+    guard = section.rfind(editions, 0, at)
+    between = section[guard + len(editions):at] if guard >= 0 else ''
+    if guard < 0 or re.search(r"\$\{(?:Else\w*|EndIf|OrIf\w*)\}", between) or '${EndIf}' not in section[at:]:
         faults.append("the supplement is not placed in the Windows 98 and Me block")
     first_file = section.find('File "../build/WKW120.VXD"')
     if section.count(mark) != 1 or first_file < 0 or not (guard < section.find(mark) < first_file):

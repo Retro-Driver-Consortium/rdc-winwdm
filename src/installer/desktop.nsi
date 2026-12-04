@@ -105,6 +105,7 @@ Page custom TargetPage TargetLeave
 
 Function un.onInit
   !insertmacro LockKit
+  Call un.ReadLevelSystem
 FunctionEnd
 
 Function .onInit
@@ -246,7 +247,8 @@ Section "-WINWDM base"
     ; The stream class library, found by WINWDM.386 in its own folder.
     File "../build/STREAM.SYS"
     IfErrors failed
-    ${If} ${IsWin95}
+    ${If} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
       File "../build/WIN95/KS.SYS"
       IfErrors failed
       SetOutPath "$INSTDIR\AUDIO"
@@ -261,7 +263,8 @@ Section "-WINWDM base"
     ClearErrors
     WriteRegStr HKLM "${VXD}" "StaticVxD" "$INSTDIR\WINWDM.386"
     IfErrors failed
-    ${If} ${IsWin95}
+    ${If} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
       ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel"
       ${If} $0 == ""
         ClearErrors
@@ -287,7 +290,8 @@ Section "-WINWDM base"
         ${EndIf}
       ${EndIf}
     ${EndIf}
-    ${If} ${IsWin95}
+    ${If} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
       ; The client-exit reading gates legacy registration in ordinary Setup.
       ${GetParameters} $0
       ClearErrors
@@ -329,7 +333,8 @@ Section "-WINWDM base"
         Abort "The host service could not be removed. Driver files were retained."
       rollback_host_kept:
     ${EndIf}
-    ${If} ${IsWin95}
+    ${If} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
     ${AndIf} $Winmm95Made == 1
       Call Winmm95Remove
       IfErrors 0 +2
@@ -343,7 +348,8 @@ Section "-WINWDM base"
       ${OrIf} $0 != 0
         Abort "The service is still registered. Driver files were retained."
       ${EndIf}
-    ${ElseIf} ${IsWin95}
+    ${ElseIf} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
       DeleteRegValue HKLM "${VXD}" "StaticVxD"
       DeleteRegKey /ifempty HKLM "${VXD}"
     ${EndIf}
@@ -402,14 +408,15 @@ Section /o "NDIS layer (optional)" SecNdis
       SetErrorLevel 2
       Goto ndis_done
     ${EndIf}
-  ${ElseIf} ${IsWinME}
+  ${ElseIf} $LevelSystem == "WIN98SE"
+  ${OrIf} $LevelSystem == "WINME"
     Goto ndis51_vxd
-  ${ElseIf} ${IsWin98}
-    StrCmp $LevelSystem "WIN98SE" ndis51_vxd
+  ${ElseIf} $LevelSystem == "WIN98"
     StrCmp $NdisValue "0x500" 0 ndis_unavailable
     StrCpy $0 $NdisStates 1
     StrCmp $0 "O" ndis51_vxd ndis_unavailable
-  ${ElseIfNot} ${IsWin95}
+  ${ElseIf} $LevelSystem != "WIN95"
+  ${AndIf} $LevelSystem != "WIN95R2"
     ; Draft wording for the maintainers.
     MessageBox MB_OK|MB_ICONINFORMATION "The NDIS layer was not installed." /SD IDOK
     Goto ndis_done
@@ -516,7 +523,8 @@ Section /o "NDIS layer (optional)" SecNdis
       ; An existing service owns its settings independently of this kit.
       DetailPrint "Kept the NDIS reporting settings of the existing WDMHOST service."
     ${EndIf}
-  ${ElseIf} ${IsWin95}
+  ${ElseIf} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "NdisMaxLevel"
     ${If} $0 == ""
       ClearErrors
@@ -613,13 +621,14 @@ Section /o "-WPA supplicant" SecWpa
   ${If} $LevelSystem == "WIN98"
     StrCmp $InstalledNdis 1 wpa_ready
     StrCmp $NdisSupplementReady 1 wpa_ready
-  ${ElseIf} ${IsWin98}
-  ${OrIf} ${IsWinME}
+  ${ElseIf} $LevelSystem == "WIN98SE"
+  ${OrIf} $LevelSystem == "WINME"
   ${OrIf} ${IsWin2000}
     Goto wpa_ready
   ${ElseIf} ${IsNT}
     IfFileExists "$INSTDIR\NDIS\OEMSETUP.INF" wpa_ready
-  ${ElseIf} ${IsWin95}
+  ${ElseIf} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     IfFileExists "$INSTDIR\NDIS\WKNDIS95.INF" wpa_ready
   ${EndIf}
   DetailPrint "WPA setup skipped because the NDIS layer is not installed."
@@ -649,8 +658,8 @@ SectionEnd
 Function .onSelChange
   StrCmp $Maintenance 1 enforce_dependency
   StrCmp $LevelSystem "WIN98" enforce_dependency
-  ${If} ${IsWin98}
-  ${OrIf} ${IsWinME}
+  ${If} $LevelSystem == "WIN98SE"
+  ${OrIf} $LevelSystem == "WINME"
   ${OrIf} ${IsWin2000}
     Goto keep
   ${EndIf}
@@ -688,7 +697,8 @@ Function WpaOption
       StrCpy $2 "$WINDIR\WINWDM"
     ${If} ${IsNT}
       IfFileExists "$2\NDIS\OEMSETUP.INF" select
-    ${ElseIf} ${IsWin95}
+    ${ElseIf} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
       IfFileExists "$2\NDIS\WKNDIS95.INF" select
     ${EndIf}
   needs_ndis:
@@ -791,7 +801,8 @@ Function WpaDetect
       StrCmp $2 ".sys" 0 registry
       StrCpy $WpaFolder "$SYSDIR\drivers\$1"
       Call WpaProbe
-    ${ElseIf} ${IsWin95}
+    ${ElseIf} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
       EnumRegKey $1 HKLM "System\CurrentControlSet\Services\Class\Net" $0
       StrCmp $1 "" kit
       IntOp $0 $0 + 1
@@ -944,8 +955,9 @@ Section /o "Report WDM 1.20 (approximate)" SecWdm120
     Return
   ${EndIf}
   StrCpy $Wdm120Placed ""
-  ${If} ${IsWin98}
-  ${OrIf} ${IsWinME}
+  ${If} $LevelSystem == "WIN98"
+  ${OrIf} $LevelSystem == "WIN98SE"
+  ${OrIf} $LevelSystem == "WINME"
     ReadRegStr $0 HKLM "${W120VXD}" "StaticVxD"
     StrCmp $0 "" 0 w120_found
     IfFileExists "$SYSDIR\WKW120\*.*" w120_found
@@ -1257,7 +1269,8 @@ Function ReadMaintenance
   StrCpy $Maintenance 1
   StrCpy $CurrentWdm $DefaultWdm
   StrCpy $CurrentNdis $DefaultNdis
-  ${If} ${IsWin95}
+  ${If} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     ReadINIStr $0 "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel"
     StrCmp $0 "" +2
       StrCpy $CurrentWdm $0
@@ -1304,7 +1317,8 @@ Function ReadMaintenance
   ${ElseIf} ${IsWinNT4}
     IfFileExists "$INSTDIR\NDIS\OEMSETUP.INF" 0 +2
       StrCpy $InstalledNdis 1
-  ${ElseIf} ${IsWin95}
+  ${ElseIf} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     IfFileExists "$INSTDIR\NDIS\WKNDIS95.INF" 0 +2
       StrCpy $InstalledNdis 1
   ${Else}
@@ -1415,7 +1429,8 @@ Function CheckNdisRemoval
       System::Call 'advapi32::RegEnumKeyA(i r1, i r2, t .r3, i ${NSIS_MAX_STRLEN}) i .r0'
       StrCmp $0 259 close_done
       StrCmp $0 0 0 close_blocked
-      ${If} ${IsWin95}
+      ${If} $LevelSystem == "WIN95"
+      ${OrIf} $LevelSystem == "WIN95R2"
         ReadRegStr $4 HKLM "${NETCLASS}\$3\Ndi" "DeviceID"
         StrCmp $4 "WKNDIS\ADAPTER" close_blocked
       ${Else}
@@ -1453,7 +1468,8 @@ Function RemoveInstalledNdis
     !insertmacro RemoveOwnedFile "$INSTDIR\NDIS\WKNDIS3.SYS"
     !insertmacro RemoveOwnedFile "$INSTDIR\NDIS\WKNDIS31.SYS"
     !insertmacro RemoveOwnedFile "$INSTDIR\NDIS\OEMSETUP.INF"
-  ${ElseIf} ${IsWin95}
+  ${ElseIf} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     !insertmacro RemoveOwnedFile "$INSTDIR\WKNDIS.SYS"
     !insertmacro RemoveOwnedFile "$INSTDIR\NDIS\WKNDIS95.SYS"
     !insertmacro RemoveOwnedFile "$INSTDIR\NDIS\WKNDIS95.INF"
@@ -1569,7 +1585,8 @@ Function SaveMaintenanceLevels
     ${EndIf}
   ${EndIf}
   ClearErrors
-  ${If} ${IsWin95}
+  ${If} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     ${If} $Target != $CurrentWdm
       WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel" "$Target"
       IfErrors failed
@@ -1609,7 +1626,8 @@ Function SaveMaintenanceLevels
     ${AndIf} $NativeAddonInstalled != 1
       Goto done
     ${EndIf}
-    ${If} ${IsWin95}
+    ${If} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
       WriteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "NdisMaxLevel" "$NdisLevel"
       IfErrors failed
       WriteRegDWORD HKLM "${ARP}" "NdisMaxLevelWritten" 1
@@ -1853,7 +1871,8 @@ Section "Uninstall"
     FindWindow $1 "WINWDM Info" "WINWDM Info"
     StrCmp $1 $0 info_closed close_info
   info_closed:
-  ${If} ${IsWin95}
+  ${If} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     Call un.Winmm95RemoveMedia
     IfErrors keep
     Call un.Winmm95Remove
@@ -1941,13 +1960,15 @@ Section "Uninstall"
     IfErrors keep
     StrCmp $0 0 +2
       Goto keep
-  ${ElseIf} ${IsWin95}
+  ${ElseIf} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     DeleteRegValue HKLM "${VXD}" "StaticVxD"
     DeleteRegKey /ifempty HKLM "${VXD}"
   ${EndIf}
   Delete "$DESKTOP\WINWDM Info.lnk"
-  ${If} ${IsWin98}
-  ${OrIf} ${IsWinME}
+  ${If} $LevelSystem == "WIN98"
+  ${OrIf} $LevelSystem == "WIN98SE"
+  ${OrIf} $LevelSystem == "WINME"
     ; The WDM 1.20 supplement is taken back only when the kit's key records
     ; that this kit placed it, before the key goes; the VxD stays loaded
     ; until the next start, so its files go then.
@@ -1964,7 +1985,8 @@ Section "Uninstall"
     RMDir /REBOOTOK "$SYSDIR\WKW120"
     wdm120_supplement_kept:
   ${EndIf}
-  ${If} ${IsWin95}
+  ${If} $LevelSystem == "WIN95"
+  ${OrIf} $LevelSystem == "WIN95R2"
     ReadRegDWORD $0 HKLM "${ARP}" "WdmMaxLevelWritten"
     ${If} $0 == 1
       DeleteINIStr "$WINDIR\SYSTEM.INI" "WINWDM" "WdmMaxLevel"
@@ -2090,4 +2112,6 @@ Section "Uninstall"
   done:
 SectionEnd
 
+!insertmacro LevelSystemProbe ""
+!insertmacro LevelSystemProbe "un."
 !insertmacro LevelFunctions

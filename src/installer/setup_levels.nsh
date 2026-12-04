@@ -1,8 +1,8 @@
 ; Copyright (c) 2026 Retro Driver Consortium.
 ; SPDX-License-Identifier: GPL-2.0-or-later
 !include "setup_level_data.nsh"
+!include "setup_system.nsh"
 
-Var LevelSystem
 Var NativeText
 Var NativeWdm
 Var NativeNdis
@@ -135,59 +135,15 @@ Var LevelNdisInput
 
 !macro LevelFunctions
 Function DetectLevelSystem
-  ; Windows edition determines the choices, and the native WDM load path
-  ; must actually be present before Setup can offer an adjunct to it.
-  ; Me can be reported as Windows 98 by WinVer.
-  ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion" "VersionNumber"
-  ClearErrors
-  StrCpy $1 $0 4
-  ${If} $1 == "4.90"
-    StrCpy $LevelSystem "WINME"
-    Goto level_detected
-  ${ElseIf} $1 == "4.10"
-    IfFileExists "$SYSDIR\VMM32\NTKERN.VXD" +3
-    IfFileExists "$SYSDIR\NTKERN.VXD" +2
-      ; NTKERN can be packed into VMM32.VXD.
-      IfFileExists "$SYSDIR\VMM32.VXD" 0 bad_system
-    StrCpy $LevelSystem "WIN98"
-    StrCpy $0 $0 "" 5
-    ${If} $0 >= 2222
-      StrCpy $LevelSystem "WIN98SE"
-    ${EndIf}
-    Goto level_detected
-  ${ElseIf} $1 == "4.00"
-    StrCpy $LevelSystem "WIN95"
-    ${If} ${AtLeastBuild} 1111
-      StrCpy $LevelSystem "WIN95R2"
-    ${EndIf}
-    Goto level_detected
-  ${EndIf}
-  ${If} ${IsWinME}
-    StrCpy $LevelSystem "WINME"
-  ${ElseIf} ${IsWin95}
-    StrCpy $LevelSystem "WIN95"
-    ${If} ${AtLeastBuild} 1111
-      StrCpy $LevelSystem "WIN95R2"
-    ${EndIf}
-  ${ElseIf} ${IsWin98}
-    IfFileExists "$SYSDIR\VMM32\NTKERN.VXD" +3
-    IfFileExists "$SYSDIR\NTKERN.VXD" +2
-      ; NTKERN can be packed into VMM32.VXD.
-      IfFileExists "$SYSDIR\VMM32.VXD" 0 bad_system
-    StrCpy $LevelSystem "WIN98"
-    ${If} ${AtLeastBuild} 2222
-      StrCpy $LevelSystem "WIN98SE"
-    ${EndIf}
-  ${ElseIf} ${IsWinNT4}
-    StrCpy $LevelSystem "NT4"
-    ${If} ${AtLeastServicePack} 3
-      StrCpy $LevelSystem "NT4SP3"
-    ${EndIf}
-  ${ElseIf} ${IsWin2000}
-    StrCpy $LevelSystem "WIN2000"
-  ${EndIf}
-  level_detected:
+  Call ReadLevelSystem
   StrCmp $LevelSystem "" bad_system
+  ${If} $LevelSystem == "WIN98"
+  ${OrIf} $LevelSystem == "WIN98SE"
+    ; NTKERN can be packed into VMM32.VXD.
+    IfFileExists "$SYSDIR\VMM32\NTKERN.VXD" +3
+    IfFileExists "$SYSDIR\NTKERN.VXD" +2
+      IfFileExists "$SYSDIR\VMM32.VXD" 0 bad_system
+  ${EndIf}
   !insertmacro LoadLevelPolicy
   Return
   bad_system:
@@ -434,7 +390,8 @@ Function TargetPage
     ${NSD_AddStyle} $ApproxBox ${WS_GROUP}
     ${NSD_SetState} $ApproxBox $Approximate
     ${NSD_OnClick} $ApproxBox ToggleApproximate
-    ${If} ${IsWin95}
+    ${If} $LevelSystem == "WIN95"
+    ${OrIf} $LevelSystem == "WIN95R2"
       ${NSD_CreateLabel} 6u 70u 288u 16u "Warning: WDM 1.05 through 1.20 need the opt-in. Time and processor functions are limited."
     ${Else}
       ${NSD_CreateLabel} 6u 70u 288u 16u "Warning: WDM 1.20 needs the opt-in; reserved mappings can fail. WDM 1.00 enables Windows 98 driver paths."

@@ -120,7 +120,7 @@ rt-check: build/WPADET.EXE
 
 .PHONY: wpa-setup
 wpa-setup: build/DESKTOP/WPA/SETUP.EXE
-build/DESKTOP/WPA/SETUP.EXE: installer/wpasetup.nsi build/WKWPA.EXE build/WKWPASVC.EXE \
+build/DESKTOP/WPA/SETUP.EXE: installer/wpasetup.nsi installer/setup_system.nsh build/WKWPA.EXE build/WKWPASVC.EXE \
     build/WKNWPAP.SYS build/WKNWPA.VXD ndis/wknwpap.inf ndis/wknwpa.inf
 	mkdir -p build/DESKTOP/WPA
 	makensis installer/wpasetup.nsi

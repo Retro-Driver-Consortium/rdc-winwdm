@@ -450,7 +450,7 @@ def policy_program():
 SectionEnd"""
     # Run the NT 4.0 cap branch from SecNdis with the service ownership
     # supplied by the test and the registry write redirected to a file.
-    cap = re.search(r'(?m)^  \$\{If\} \$\{IsWinNT4\}\n(.*?)^  \$\{ElseIf\} \$\{IsWin95\}',
+    cap = re.search(r'(?m)^  \$\{If\} \$\{IsWinNT4\}\n(.*?)^  \$\{ElseIf\} \$LevelSystem == "WIN95"',
                     source.split('Section /o "NDIS layer (optional)"', 1)[1].split("\nSectionEnd", 1)[0],
                     re.S)
     if not cap:
@@ -474,11 +474,8 @@ SectionEnd"""
     wpa = source.split('Section /o "-WPA supplicant" SecWpa\n', 1)[1]
     wpa_gate = wpa.split("  wpa_ready:\n", 1)[0]
     for probe_name, condition in (
-        ("IsWin98", '$LevelSystem == "WIN98SE"'),
-        ("IsWinME", '$LevelSystem == "WINME"'),
         ("IsWin2000", '$LevelSystem == "WIN2000"'),
         ("IsNT", '$LevelSystem == "NT4"'),
-        ("IsWin95", '$LevelSystem == "WIN95"'),
     ):
         wpa_gate = wpa_gate.replace("${" + probe_name + "}", condition)
     wpa_gate += r"""  wpa_ready:
@@ -564,7 +561,7 @@ FunctionEnd
                   r'\1FileWrite $R2 "|kept-\2"', save, flags=re.M)
     save = re.sub(r'^(\s*)(?:WriteINIStr|WriteRegDWORD|DeleteINIStr|DeleteRegValue) .*$',
                   r'\1FileWrite $R2 "|wrote-level"', save, flags=re.M)
-    for is_win, system in (("IsWin95", "WIN95"), ("IsWinNT4", "NT4"), ("IsWin2000", "WIN2000")):
+    for is_win, system in (("IsWinNT4", "NT4"), ("IsWin2000", "WIN2000")):
         probe = "${"+is_win+"}"
         condition = f'$LevelSystem == "{system}"'
         read = read.replace(probe, condition)
@@ -586,7 +583,7 @@ def on_windows(makensis):
     with tempfile.TemporaryDirectory(prefix="desktop-policy-", dir=SRC / "build") as scratch:
         scratch = Path(scratch)
         environment = dict(os.environ, TEMP=str(scratch), TMP=str(scratch))
-        for name in ("kit_version.nsh", "setup_level_data.nsh"):
+        for name in ("kit_version.nsh", "setup_level_data.nsh", "setup_system.nsh"):
             shutil.copyfile(INSTALLER / name, scratch / name)
         levels = (INSTALLER / "setup_levels.nsh").read_text(encoding="ascii")
         # TestSystem replaces this function in the generated harness.
