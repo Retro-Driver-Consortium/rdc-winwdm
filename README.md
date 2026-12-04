@@ -282,6 +282,8 @@ The [release notes](docs/using/release-notes.md#known-limitations-of-the-later-r
   - Where CryptoAPI is absent (NT 3.x and Windows 95 without it), its random values come from a fallback that credits no entropy.
   - The maintainers accepted that weaker source so that WPA and WPA2 work there at all (design record 0076).
   - [docs/using/wireless.md](docs/using/wireless.md) has the rest.
+- On Windows 98 First Edition, installing the WPA supplicant stopped the boot at the Windows 98 splash screen in our emulator tests; the cause is not found. Setup still offers it and installing it is your choice; to recover, start in Safe Mode and remove "WINWDM WPA supplicant" in Add/Remove Programs ([docs/issues/0008-win98fe-wpa-install-stops-boot-at-splash.md](docs/issues/0008-win98fe-wpa-install-stops-boot-at-splash.md)).
+
 - **Camera and capture:**
   - Pin close can hang on NT 3.51.
   - Hosted KS provides AVStream capture services only for selected x86 Windows XP minidrivers on NT.
@@ -291,7 +293,7 @@ The [release notes](docs/using/release-notes.md#known-limitations-of-the-later-r
 - **Windows 98 and Me:** Setup leaves the WDM 1.20 option unavailable.
 - **Windows 95 and 98:** the stage-1 driver image loader control is available in the test build of `WINWDM.386`.
 - **WINUSB bridge:** controller selective suspend remains outside its scope.
-- **Issues and field reports:** [docs/issues/](docs/issues/README.md) lists seven so far.
+- **Issues and field reports:** [docs/issues/](docs/issues/README.md) lists eight so far.
   - 0005 (a second REMOVE of a failed hosted child on NT) is fixed. The failed-start path is proven by the host test only.
   - 0006 is fixed on 98 Second Edition and Me. First Edition is open.
   - 0001 (Windows 95, stop before `Init_Complete`) is answered on OSR2 by one emulator reading and is open on retail.
