@@ -1079,11 +1079,10 @@ static NTSTATUS NTAPI W120_ZwDeleteValueKey(HANDLE key, PUNICODE_STRING name)
 {
     PWSTR buffer;
     HANDLE privateKey = NULL;
-    KEY_VALUE_PARTIAL_INFORMATION value;
     OBJECT_ATTRIBUTES attributes;
     UNICODE_STRING path;
     WCHAR empty = 0;
-    ULONG bytes, i, used;
+    ULONG bytes, i;
     NTSTATUS status;
     if (!key || !name || !name->Buffer)
         return STATUS_INVALID_PARAMETER;
@@ -1101,8 +1100,8 @@ static NTSTATUS NTAPI W120_ZwDeleteValueKey(HANDLE key, PUNICODE_STRING name)
         status = STATUS_INVALID_HANDLE;
     if (NT_SUCCESS(status)) {
         status = RtlDeleteRegistryValue(RTL_REGISTRY_HANDLE, (PCWSTR)privateKey, buffer);
-        if (ZwQueryValueKey(privateKey, name, KeyValuePartialInformation,
-                &value, sizeof(value), &used) != STATUS_INVALID_HANDLE)
+        /* Success consumes this handle, whose value can be reused at once. */
+        if (status != STATUS_SUCCESS)
             ZwClose(privateKey);
     }
     ExFreePool(buffer);

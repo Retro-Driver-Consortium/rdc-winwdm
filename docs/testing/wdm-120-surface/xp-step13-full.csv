@@ -1431,7 +1431,7 @@ NT 4.0,loose/ws2ifsl.sys,1,1,1,1,0,0,
 98 FE,DRIVER/ntapm.sys,0,0,0,0,0,0,
 98 FE,DRIVER/nv3.sys,1,1,1,0,1,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
 98 FE,DRIVER/otcsercb.sys,0,0,0,0,0,0,
-98 FE,DRIVER/ppa.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
+98 FE,DRIVER/ppa.sys,0,1,1,0,1,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
 98 FE,DRIVER/ptserli.sys,1,1,1,1,0,1,
 98 FE,DRIVER/ptserlp.sys,1,1,1,1,0,1,
 98 FE,DRIVER/ptserlv.sys,1,1,1,1,0,1,
@@ -1478,7 +1478,7 @@ NT 4.0,loose/ws2ifsl.sys,1,1,1,1,0,0,
 98 FE,SP3/dot4.sys,0,0,0,0,0,0,ntoskrnl.exe!KeReadStateEvent
 98 FE,SP3/essm2e.sys,1,1,1,1,0,1,
 98 FE,SP3/gagp30kx.sys,0,0,0,0,0,0,
-98 FE,SP3/hidbatt.sys,0,0,0,0,0,0,
+98 FE,SP3/hidbatt.sys,0,1,1,1,0,0,
 98 FE,SP3/i81xnt5.sys,0,0,0,0,0,0,
 98 FE,SP3/kmixer.sys,0,0,0,0,0,0,ntoskrnl.exe!KeReadStateEvent
 98 FE,SP3/ks.sys,0,0,0,0,0,1,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
@@ -1486,14 +1486,14 @@ NT 4.0,loose/ws2ifsl.sys,1,1,1,1,0,0,
 98 FE,SP3/mf.sys,0,0,0,0,0,0,
 98 FE,SP3/modem.sys,0,0,0,0,0,0,
 98 FE,SP3/mouclass.sys,0,0,0,0,0,0,
-98 FE,SP3/msircomm.sys,0,0,0,0,0,0,
+98 FE,SP3/msircomm.sys,0,1,1,1,0,0,
 98 FE,SP3/mssmbios.sys,0,0,0,0,0,0,
 98 FE,SP3/mtxparhm.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
 98 FE,SP3/nv4_mini.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
 98 FE,SP3/p3.sys,0,0,0,0,0,0,
 98 FE,SP3/parport.sys,1,1,1,1,0,0,
 98 FE,SP3/portcls.sys,0,0,0,0,0,1,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
-98 FE,SP3/ppa3.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
+98 FE,SP3/ppa3.sys,0,1,1,0,1,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
 98 FE,SP3/processr.sys,0,0,0,0,0,0,
 98 FE,SP3/rdpdr.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
 98 FE,SP3/rocket.sys,0,0,0,0,0,0,
@@ -1716,7 +1716,7 @@ NT 4.0,loose/ws2ifsl.sys,1,1,1,1,0,0,
 98 SE,SP3/mf.sys,0,0,0,0,0,0,
 98 SE,SP3/modem.sys,0,0,0,0,0,0,
 98 SE,SP3/mouclass.sys,0,0,0,0,0,0,
-98 SE,SP3/msircomm.sys,0,0,0,0,0,0,
+98 SE,SP3/msircomm.sys,0,1,1,1,0,0,
 98 SE,SP3/mssmbios.sys,0,0,0,0,0,0,
 98 SE,SP3/mtxparhm.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
 98 SE,SP3/nv4_mini.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
@@ -1946,7 +1946,7 @@ Me,SP3/memstpci.sys,0,1,1,0,1,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
 Me,SP3/mf.sys,0,0,0,0,0,0,
 Me,SP3/modem.sys,0,0,0,0,0,0,
 Me,SP3/mouclass.sys,0,0,0,0,0,0,
-Me,SP3/msircomm.sys,0,0,0,0,0,0,
+Me,SP3/msircomm.sys,0,1,1,1,0,0,
 Me,SP3/mssmbios.sys,0,0,0,0,0,0,
 Me,SP3/mtxparhm.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
 Me,SP3/nv4_mini.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache

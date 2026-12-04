@@ -253,7 +253,7 @@ NT 4.0,loose/win32k.sys,0,0,0,0,0,
 NT 4.0,loose/ws2ifsl.sys,1,1,1,1,1,
 98 FE,DRIVER/ftdisk.sys,0,0,0,0,0,ZwOpenFile
 98 FE,DRIVER/irsir.sys,0,0,1,0,1,ZwOpenFile
-98 FE,SP3/hidbatt.sys,0,0,0,0,0,ZwOpenFile
+98 FE,SP3/hidbatt.sys,0,0,1,0,1,ZwOpenFile
 98 FE,SP3/rdpdr.sys,0,0,0,0,0,
 98 FE,SP3/termdd.sys,0,0,0,0,0,
 98 FE,loose/NTFS.SYS,0,0,0,0,0,

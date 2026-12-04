@@ -129,8 +129,8 @@ These names operate on native objects through the system's exported routines and
   can report a clear prior state. The table records this form as
   `partial`. The name is registered on the three systems. Guest readings
   of this form are pending at PASSIVE_LEVEL and DISPATCH_LEVEL.
-- `KeRemoveByKeyDeviceQueueIfBusy` on the 98 family (read: passed on First Edition, Second Edition and Me, queue jobs rel1r-q502-98fe-device-queue, rel1r-q502-98se-device-queue and rel1r-q502-me-device-queue; the name is registered): the queue's `Busy` (98 `WDM.H`, 5184) read at DISPATCH_LEVEL, then the system's `KeRemoveByKeyDeviceQueue` (5306), which on one processor nothing can come between; on 2000 the packet start group (section 4.4).
-- `IoReuseIrp` (read: passed on First Edition, Second Edition and Me, queue jobs rel1r-q502-98fe-irp-reuse, rel1r-q502-98se-irp-reuse and rel1r-q502-me-irp-reuse; the name is registered): `kernel/irp.c`'s form, `IoInitializeIrp` (98 `WDM.H`, 9240) with the packet's `AllocationFlags` (8159) kept. That `NTKERN.VXD` keeps a packet's origin there and nowhere `IoInitializeIrp` clears is not read.
+- `KeRemoveByKeyDeviceQueueIfBusy` on the 98 family (read: passed on First Edition, Second Edition and Me, queue jobs rel1r-q502-98fe-device-queue, rel1r-q502-98se-device-queue and rel1r-q502-me-device-queue; the name is registered): `devqueue.c` supplies Form=1, with `keRemoveByKeyDeviceQueueIfBusy` checking `Busy` and walking the native queue (98 `WDM.H`, 5184) under `queue->Lock` at DISPATCH_LEVEL; on 2000 the packet start group (section 4.4).
+- `IoReuseIrp` (read: passed on First Edition, Second Edition and Me, queue jobs rel1r-q502-98fe-irp-reuse, rel1r-q502-98se-irp-reuse and rel1r-q502-me-irp-reuse; the name is registered): `kernel/irp.c`'s form, `IoInitializeIrp` (98 `WDM.H`, 9240) with the packet's `AllocationFlags` (8159) kept. The readings logged `AllocationFlags` as `0x00000000` before and after reuse for both plain and quota-charged `IoAllocateIrp` packets. Successful native `IoFreeIrp` after reuse provides only indirect evidence that `IoInitializeIrp` clears no other origin information.
 - `IoCreateNotificationEvent` and `IoCreateSynchronizationEvent`: `ZwCreateEvent` with `OBJ_OPENIF` and `ObReferenceObjectByHandle` for `ExEventObjectType`, all common; that `NTKERN.VXD` opens an existing name so is not read. Its namespace has no view from Win32 programs on the 98 family (inference), so the name is shared between drivers, as the system's own named objects are.
 - `ZwDeleteValueKey` (section 4.1): the native handle form returned success
   on the 98 family and subsequent queries on that handle returned
@@ -143,15 +143,19 @@ These names operate on native objects through the system's exported routines and
   `ZwQueryKey(KeyNameInformation)` returned `STATUS_INVALID_PARAMETER`
   (0xC000000D), and `ObReferenceObjectByHandle` on the key handle returned
   `STATUS_INVALID_HANDLE` (0xC0000008). The RTL delete with
-  `RTL_REGISTRY_HANDLE` consumed the supplied handle and left the other
-  handle valid.
+  `RTL_REGISTRY_HANDLE` consumed the supplied handle on success and left
+  the other handle valid. Ownership after a failed handle-mode delete
+  remains unread.
   The wrapper uses the relative open to obtain its private handle and
   returns the open status on failure before calling the delete routine.
-  It passes the private handle to `RtlDeleteRegistryValue` and uses
-  `ZwQueryValueKey` to check whether the handle still needs to be closed.
+  It closes the private handle only when the delete returns a status
+  other than `STATUS_SUCCESS`. The diagnostic reopened its fixture at
+  a previously consumed handle value, so querying that value to decide
+  ownership can lead to closing another thread's handle.
   The probe requires the caller's handle to survive and accepts a consumed
   fixture handle after `ZwDeleteKey`. Host tests exercise private open
-  failure and deletion with and without handle consumption.
+  failure, successful deletion with immediate handle reuse, and delete
+  failure with the private handle still open.
 
 [wait-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kewaitforsingleobject
 [set-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kesetevent
@@ -344,7 +348,7 @@ By `table`, the states of the pairs each system lacks, by kind:
 | Millennium Edition | 109 | 44 / 5 / 1 | 10 / 2 / 38 | 2 / 7 | 56 / 7 / 46 |
 | 2000 (52 on RTM, SP1) | 52 | 18 / 1 / 0 | 6 / 1 / 19 | 0 / 7 | 24 / 2 / 26 |
 
-Five names remain held for question 502: four system-object names and `ZwDeleteValueKey`. `KeReadStateEvent` is registered with the limit in section 4.2 and awaits its own guest reading.
+Three names remain held for question 502: `IoCreateNotificationEvent`, `IoCreateSynchronizationEvent` and `ZwDeleteValueKey`. `KeReadStateEvent` is registered with the limit in section 4.2 and awaits its own guest reading.
 
 What a driver gets, by the states of the names it imports from those the system lacks: a name recorded `none` is not registered or bound, so a driver importing one does not load (section 5). A name recorded `partial` binds, and the driver runs with that name's stated limit; that is binding, not exact execution. Exact execution, record 0039, section 6's rule, needs every name the driver imports present natively or supplied exactly. That partial names bind by default, each limit stated in the user documents, is this record's proposal (question 499 keeps `none` for the names whose partial form would answer something false); how the opt-in of question 508 widens it is designed apart.
 
@@ -352,7 +356,7 @@ The checks `table` makes, each failing the operation: a kinds row for every pair
 
 ## 10. How it is tested
 
-- **Host tests:** `native_surface.py`'s self-test (in `make check`): the table over a synthetic surface, catalogs and kinds, its counts, its CRLF output and a row's columns, and each check refusing an altered kinds table (a row missing, one too many, `-` where absent, a state where present, an `Over` name some system lacks or none has, a `Tree` with nothing supplied and none with a name supplied, a bad kind, a bad state, a row with a field too many from an unquoted comma), and `verify` refusing a state that differs and a row missing; `nativecheck`, `verify` over the tracked files. For the code: each routine of `WKW120.SYS` not already in the backends' suites, built for the host over a fake system giving the `Over` names: the S-list forms as calls of the system's `ExInterlocked` forms on one header; the work items with the device object's reference count; the completion context; the asynchronous report; `KeRemoveByKeyDeviceQueueIfBusy` busy and idle; `ZwDeleteValueKey`'s copy of an unterminated name; `ExVerifySuite`'s strings; `MmMapLockedPagesSpecifyCache`'s cache types, its `MDL_MAPPING_CAN_FAIL` set for the call only where the caller lacks it and cleared after it only then, a successful map's `MDL_MAPPED_TO_SYSTEM_VA` kept, the bit kept where the caller had it, and a failed map answered NULL; the stub's groups over a fake 2000 (record 0040's host tests run on the supplement's forms, and an adopted driver's binding taking the group while another driver's does not); `WkW120SetSystemLookup` before and without the initializer.
+- **Host tests:** `native_surface.py`'s self-test (in `make check`): the table over a synthetic surface, catalogs and kinds, its counts, its CRLF output and a row's columns, and each check refusing an altered kinds table (a row missing, one too many, `-` where absent, a state where present, an `Over` name some system lacks or none has, a `Tree` with nothing supplied and none with a name supplied, a bad kind, a bad state, a row with a field too many from an unquoted comma), and `verify` refusing a state that differs and a row missing; `nativecheck`, `verify` over the tracked files. For the code: each routine of `WKW120.SYS` not already in the backends' suites, built for the host over a fake system giving the `Over` names: the S-list forms as calls of the system's `ExInterlocked` forms on one header; the work items with the device object's reference count; the completion context; the asynchronous report; `KeRemoveByKeyDeviceQueueIfBusy` busy and idle; `IoReuseIrp`'s initializer arguments, preserved allocation flags and requested status; `ZwDeleteValueKey`'s private handle and copy of an unterminated name; `ExVerifySuite`'s strings; `MmMapLockedPagesSpecifyCache`'s cache types, its `MDL_MAPPING_CAN_FAIL` set for the call only where the caller lacks it and cleared after it only then, a successful map's `MDL_MAPPED_TO_SYSTEM_VA` kept, the bit kept where the caller had it, and a failed map answered NULL; the stub's groups over a fake 2000 (record 0040's host tests run on the supplement's forms, and an adopted driver's binding taking the group while another driver's does not); `WkW120SetSystemLookup` before and without the initializer.
 - **Image checks:** `mkdetect.py`'s self-test; the VxD's lists against `native.csv` and the library's exports; `WKW120.SYS`'s imports against the generated allow list, and the generator's boot subset against the common catalog (sections 3 and 3.1). The allow-list check compares names in the linked image.
 - **The VxD over a fake loader** (0039, section 8): the detections choosing the names registered, a flagged name of question 502 detected and not registered, `IoReleaseRemoveLockAndWaitEx` registered on a fake 98 first edition and not on a fake Second Edition.
 - **Event state over a fake system**: both kinds with the observed Type value of 2, the zero-timeout wait arguments, one immediate set after success, and no set after timeout.

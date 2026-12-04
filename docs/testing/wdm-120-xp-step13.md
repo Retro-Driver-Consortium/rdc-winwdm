@@ -89,7 +89,7 @@ within the two surfaces. There are zero modeled default losses on
 all 13 profiles. The projected withdrawal column separately removes the
 documented baseline-retained partial providers. It shows 49 potential
 image losses per 95 edition, 57/59/71/73 on NT 3.1/3.50/3.51/4.0,
-8/11/11 on 98 FE/SE/Me and 6 per adopted 2000 profile. This projection
+10/11/11 on 98 FE/SE/Me and 6 per adopted 2000 profile. This projection
 also includes the retained live HAL cell, which the step 3 gate
 preserves. These are
 the image counts in the output cohort. Pending qualification by itself

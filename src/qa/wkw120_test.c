@@ -7,6 +7,7 @@
  * delegating to the system's Ex* forms on one header, the work item and
  * completion context holding the device object referenced, the asynchronous
  * report's copy and callback, KeRemoveByKeyDeviceQueueIfBusy busy and idle,
+ * IoReuseIrp's initializer arguments, status and allocation flags,
  * ZwDeleteValueKey's private handle and copy of an unterminated name,
  * ExVerifySuite's strings, MmMapLockedPagesSpecifyCache's flags, the event
  * forms and state, lookup on both paths, and WkW120Initialize's states.
@@ -244,7 +245,7 @@ NTSTATUS ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TY
 #define DELETE_CALLER ((HANDLE)0x99)
 #define DELETE_PRIVATE ((HANDLE)0x98)
 static int watchDelete, callerOpen, privateOpen, valuePresent, consumeHandle;
-static int privateOpens, deleteCalls;
+static int privateOpens, deleteCalls, deleteQueries, reusedHandleOpen;
 static NTSTATUS privateOpenStatus, deleteStatus;
 
 NTSTATUS ZwClose(HANDLE handle)
@@ -253,17 +254,27 @@ NTSTATUS ZwClose(HANDLE handle)
     ++closedCount;
     if (watchDelete) {
         CHECK(handle == DELETE_PRIVATE);
-        if (handle != DELETE_PRIVATE || !privateOpen)
+        if (handle != DELETE_PRIVATE)
+            return STATUS_INVALID_HANDLE;
+        if (reusedHandleOpen) {
+            reusedHandleOpen = 0;
+            return STATUS_SUCCESS;
+        }
+        if (!privateOpen)
             return STATUS_INVALID_HANDLE;
         privateOpen = 0;
     }
     return STATUS_SUCCESS;
 }
 
+static int irpInitializations;
 VOID IoInitializeIrp(PIRP irp, USHORT size, CCHAR stack)
 {
-    (void)size;
-    (void)stack;
+    ++irpInitializations;
+    irp->Size = size;
+    irp->StackCount = stack;
+    irp->AllocationFlags = 0;
+    irp->IoStatus.Status = STATUS_SUCCESS;
     irp->MdlAddress = NULL;
     irp->Flags = 0;
     irp->Cancel = FALSE;
@@ -283,8 +294,11 @@ NTSTATUS RtlDeleteRegistryValue(ULONG relative, PCWSTR path, PCWSTR value)
         return STATUS_INVALID_HANDLE;
     for (i = 0; i < 15 && value[i]; ++i) deletedCopy[i] = value[i];
     deletedCopy[i] = 0;
-    if (consumeHandle)
+    if (consumeHandle) {
         *open = 0;
+        /* Another open can get the consumed handle value immediately. */
+        reusedHandleOpen = 1;
+    }
     if (NT_SUCCESS(deleteStatus))
         valuePresent = 0;
     return deleteStatus;
@@ -412,11 +426,12 @@ NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING value, KEY_VALUE_INFORMATIO
     KEY_VALUE_PARTIAL_INFORMATION *k = info;
     if (watchDelete) {
         CHECK(key == DELETE_PRIVATE);
-        CHECK(value->Length == 4 && value->Buffer[0] == 'A' && value->Buffer[1] == 'B');
-        if (key != DELETE_PRIVATE || !privateOpen)
+        ++deleteQueries;
+        if (key != DELETE_PRIVATE || (!privateOpen && !reusedHandleOpen))
             return STATUS_INVALID_HANDLE;
-        return valuePresent ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND;
+        return valuePresent || reusedHandleOpen ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND;
     }
+    (void)value;
     (void)class;
     (void)bytes;
     memcpy(k->Data, suiteStrings, suiteBytes);
@@ -1243,6 +1258,31 @@ static void startRecord(void)
     }
 }
 
+static void reuseIrp(void)
+{
+    typedef VOID (NTAPI *REUSE)(PIRP, NTSTATUS);
+    REUSE reuse = (REUSE)form("IoReuseIrp");
+    IRP irp;
+    const CCHAR stackCount = 4;
+    const USHORT size = sizeof(irp) + stackCount * sizeof(IO_STACK_LOCATION);
+    const UCHAR allocationFlags = 0x05;
+    int initializationsBefore = irpInitializations;
+
+    CHECK(reuse != NULL);
+    if (!reuse)
+        return;
+    memset(&irp, 0, sizeof(irp));
+    irp.Size = size;
+    irp.StackCount = stackCount;
+    irp.AllocationFlags = allocationFlags;
+    reuse(&irp, STATUS_UNSUCCESSFUL);
+    CHECK(irpInitializations == initializationsBefore + 1);
+    CHECK(irp.Size == size);
+    CHECK(irp.StackCount == stackCount);
+    CHECK(irp.AllocationFlags == allocationFlags);
+    CHECK(irp.IoStatus.Status == STATUS_UNSUCCESSFUL);
+}
+
 static void deleteValue(void)
 {
     typedef NTSTATUS (NTAPI *DEL)(HANDLE, PUNICODE_STRING);
@@ -1251,7 +1291,6 @@ static void deleteValue(void)
         int consumes, deletes, closes;
     } cases[] = {
         { STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS, 1, 1, 0 },
-        { STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS, 0, 1, 1 },
         { STATUS_SUCCESS, STATUS_UNSUCCESSFUL, STATUS_UNSUCCESSFUL, 0, 1, 1 },
         { STATUS_INVALID_PARAMETER, STATUS_SUCCESS, STATUS_INVALID_PARAMETER, 1, 0, 0 }
     };
@@ -1267,13 +1306,15 @@ static void deleteValue(void)
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         int closesBefore = closedCount;
         callerOpen = valuePresent = 1;
-        privateOpen = privateOpens = deleteCalls = 0;
+        privateOpen = privateOpens = deleteCalls = deleteQueries = reusedHandleOpen = 0;
         memset(deletedCopy, 0, sizeof(deletedCopy));
         privateOpenStatus = cases[i].open;
         deleteStatus = cases[i].deletion;
         consumeHandle = cases[i].consumes;
         CHECK(del(DELETE_CALLER, &name) == cases[i].expected);
         CHECK(callerOpen && !privateOpen);
+        CHECK(reusedHandleOpen == (cases[i].deletes && cases[i].consumes));
+        CHECK(deleteQueries == 0);
         CHECK(valuePresent == !NT_SUCCESS(cases[i].expected));
         CHECK(privateOpens == 1 && deleteCalls == cases[i].deletes);
         CHECK(closedCount - closesBefore == cases[i].closes);
@@ -2511,6 +2552,7 @@ int main(void)
     as2000();
     startRecord();
     asDefault();
+    reuseIrp();
     deleteValue();
     nativeEventState();
     verifySuite();
