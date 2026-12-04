@@ -68,20 +68,26 @@ Var CurrentApproximate
     StrCpy $0 "$0 - approximate"
   ${EndIf}
   ; Two columns leave room for the notes and route edit in the MUI page.
+  ; The longest captions need a wider left column in each group.
   IntOp $2 ${index} / 2
   IntOp $2 $2 * 16
   ${If} "${kind}" == "Wdm"
     IntOp $2 $2 + 29
+    StrCpy $4 151
   ${Else}
     IntOp $2 $2 + 99
+    StrCpy $4 166
   ${EndIf}
   IntOp $3 ${index} % 2
-  IntOp $3 $3 * 147
+  IntOp $3 $3 * $4
   IntOp $3 $3 + 6
+  ${If} $3 != 6
+    IntOp $4 298 - $3
+  ${EndIf}
   ${If} "${index}" == "0"
-    ${NSD_CreateFirstRadioButton} $3u $2u 141u 16u "$0"
+    ${NSD_CreateFirstRadioButton} $3u $2u $4u 16u "$0"
   ${Else}
-    ${NSD_CreateRadioButton} $3u $2u 141u 16u "$0"
+    ${NSD_CreateRadioButton} $3u $2u $4u 16u "$0"
   ${EndIf}
   Pop $${kind}${index}
   ${If} $Level${kind}Input == "${version}"
