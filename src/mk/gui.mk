@@ -43,7 +43,7 @@ CHECK_SELFTESTS += installer/check_release.py
 CHECK_TESTS += build/rt_test
 
 # Every program of the package and of this fragment read by check_rt.py.
-RT_PROGRAMS = build/KITCHK.EXE build/UNTEST.EXE build/PMCHECK.EXE build/HDALOAD.EXE build/W9DEVS.EXE \
+RT_PROGRAMS = build/KITCHK.EXE build/SETUP.EXE build/UNTEST.EXE build/PMCHECK.EXE build/HDALOAD.EXE build/W9DEVS.EXE \
     build/ICHWAVE.EXE build/PCTEST.EXE build/VENDTEST.EXE build/NTCHECK.EXE build/W16CHECK.EXE build/HOSTCTL.EXE \
     build/WDMWAVE.DLL build/WIN95/WDMWAV16.DRV build/LOADTEST.EXE build/WAVETEST.EXE build/QAAGENT.EXE build/RTTEST.EXE build/GATETEST.EXE \
     build/STRMTEST.EXE build/AVSTEST.EXE build/CMSHUT.EXE build/CMSS.EXE build/REBOOT95.EXE build/WKLVREG.EXE
@@ -96,12 +96,16 @@ build/RTTEST.EXE: qa/rt_test.c rt/wkrt.h $(RT32) $(RT_CON32) | build
 	$(W32_CON) name $@ option map=build/RTTEST.map file build/rt_test.obj library $(RT32)
 
 W32_PROGRAMS = KITCHK UNTEST PMCHECK HDALOAD W9DEVS ICHWAVE PCTEST VENDTEST NTCHECK HOSTCTL LOADTEST WAVETEST QAAGENT GATETEST \
-    STRMTEST AVSTEST WKLVREG
+    STRMTEST AVSTEST WKLVREG SETUP
 $(addprefix build/,$(addsuffix .EXE,$(W32_PROGRAMS))): rt/wkrt.h $(RT32) $(RT_GUI32) $(RT_CON32)
 
 build/KITCHK.EXE: qa/guest_check.c include/protocol.h include/wdm_target.h | build
 	$(W32CC) -i=include -fo=build/guest_check.obj $<
 	$(W32_WIN) name $@ option map=build/KITCHK.map file build/guest_check.obj library $(RT32)
+
+build/SETUP.EXE: gui/setup_launcher.c gui/setup_launcher.h | build
+	$(W32CC) $(RT_WARN) -fo=build/setup_launcher.obj $<
+	$(W32_WIN) name $@ option map=build/SETUP.map file build/setup_launcher.obj library $(RT32)
 
 build/UNTEST.EXE: qa/desktop_remove.c | build
 	$(W32CC) -fo=build/desktop_remove.obj $<
@@ -301,7 +305,10 @@ build/winmm95_ks_test: qa/winmm95_ks_test.c qa/winmm95_ks.h qa/vmm_pnplife_host/
     kernel/vxd_audio.c kernel/vxd_host.h kernel/vxd_audio_pm.h include/wk_audio.h include/protocol.h | build
 	$(CC) -Iinclude -Iqa/vmm_pnplife_host -fshort-wchar -std=c99 -Wall -Wextra -Werror -O2 $< -o $@
 
-CHECK_TESTS += build/setup_levels_test build/setup_desktop_policy_test build/setup_storage_test
+CHECK_TESTS += build/setup_launcher_test build/setup_levels_test build/setup_desktop_policy_test build/setup_storage_test
+build/setup_launcher_test: qa/setup_launcher_test.c gui/setup_launcher.h | build
+	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@
+
 build/setup_desktop_policy_test: qa/setup_desktop_policy_test.py | build
 	tr -d '\r' < $< > $@
 	chmod +x $@
