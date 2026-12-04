@@ -6,7 +6,7 @@ everything in it, to the machine (from any medium, network share or archive),
 then run its SETUP.EXE there:
 
   NT3\SETUP.EXE       Windows NT 3.1 to 4.0, Program Manager
-  DESKTOP\SETUP.EXE   Windows 95 (BETA) / 98 / Me / NT 4.0 / 2000, Explorer shell
+  DESKTOP\SETUP.EXE   Windows 95 / 98 / Me / NT 4.0 / 2000, Explorer shell
 
 The Windows 3.1 and Windows for Workgroups 3.11 host and WIN3 installer
 return in release 2.

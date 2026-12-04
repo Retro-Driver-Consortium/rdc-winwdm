@@ -61,11 +61,12 @@ RequestExecutionLevel admin
 !define MUI_WELCOMEFINISHPAGE_BITMAP "../resources/wizard.bmp"
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "../resources/wizard.bmp"
 !define MUI_WELCOMEPAGE_TITLE "WINWDM"
-!define MUI_WELCOMEPAGE_TEXT "Choose support for WDM drivers and network adapters on this computer.$\r$\n$\r$\nWindows 95 (BETA)."
+!define MUI_WELCOMEPAGE_TEXT "Choose support for WDM drivers and network adapters on this computer.$\r$\n$\r$\nWindows 95."
 !insertmacro MUI_PAGE_WELCOME
 !ifdef WITH_NDIS
 !define MUI_COMPONENTSPAGE_TEXT_TOP "The NDIS layer runs newer NDIS 5 network adapter drivers on older Windows. Tick it only if your adapter driver needs it."
 !endif
+!define MUI_COMPONENTSPAGE_SMALLDESC
 !insertmacro MUI_PAGE_COMPONENTS
 Page custom TargetPage TargetLeave
 !insertmacro MUI_PAGE_INSTFILES
