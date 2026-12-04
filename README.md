@@ -127,9 +127,8 @@ Native versions: Microsoft, IoIsWdmVersionAvailable (wdm.h), https://learn.micro
   - On Windows 98 First Edition, Second Edition, Me and 2000, Setup can still add the optional NDIS layer and WPA, keeping the native WDM level.
 - WDM 1.20 is reported by the user's choice, with approximations where a service is not exact:
   - on Windows 95 and NT 3.1 to 4.0;
-  - on Windows 2000, to the drivers adopted through its loader stubs;
-  - on Windows 98 First Edition, Second Edition and Millennium Edition, to the drivers adopted through the same loader stubs.
-- On Windows 98, 98 Second Edition and Millennium Edition, WDM 1.20 is an opt-in beside the native level, which stays 1.0, 1.0 and 1.05 for everything not adopted. The approximate level has the same limits as on Windows 2000.
+  - on Windows 2000, to the drivers adopted through its loader stubs.
+- On Windows 98 First Edition, Second Edition and Millennium Edition, Setup's approximate WDM 1.20 option loads `WKW120.VXD`, which registers supplemental services system-wide for drivers using their existing loaders. First Edition reports WDM 1.20 with the option enabled. Second Edition and Me add services and keep reporting WDM 1.00 and 1.05, respectively. <!-- Draft wording for the maintainers. -->
 - On Windows 3.x, WDM 1.20 is release 3 (roadmap task 1.5 and the release 3 decision in `docs/roadmap-release-2.md`).
 
 ### NDIS levels
