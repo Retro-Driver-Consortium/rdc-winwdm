@@ -5,6 +5,6 @@ ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partia
 ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,legacy-partial,legacy-partial,legacy-partial,held,held,held,system,system,system,system
 ntoskrnl.exe,RtlQueryRegistryValues,exact,exact,exact,exact,exact,exact,system,system,system,system,system,system,system
 ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,exact,exact,exact,system,system,system,system,system,system,system
-ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,exact,exact,exact,held,held,held,system,system,system,system
+ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,exact,exact,exact,exact,exact,exact,system,system,system,system
 ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,exact,exact,exact,system,system,system,system,system,system,system
 ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,exact,exact,exact,legacy-partial,legacy-partial,legacy-partial,system,system,system,system

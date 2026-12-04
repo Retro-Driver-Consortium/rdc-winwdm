@@ -1813,10 +1813,14 @@ static void lookup(void)
 {
     typedef PVOID (NTAPI *LOOKUP)(PUNICODE_STRING);
     LOOKUP lookup = (LOOKUP)form("MmGetSystemRoutineAddress");
-    static WK_W120_REGISTERED regs[2] = {
+    static WK_W120_REGISTERED regs[] = {
         { "ntoskrnl.exe", "RegName", (PVOID)0x7000 },
         { "hal.dll", "AnotherReg", (PVOID)0x7100 },
+        { "ntoskrnl.exe", "IoCreateNotificationEvent", NULL },
+        { "ntoskrnl.exe", "IoCreateSynchronizationEvent", NULL },
+        { "ntoskrnl.exe", "ZwDeleteValueKey", NULL },
     };
+    ULONG i;
     UNICODE_STRING common;
     UNICODE_STRING reg;
     UNICODE_STRING reg2;
@@ -1855,8 +1859,22 @@ static void lookup(void)
     }
     /* Published after the initialization, as the VxD does; a second call
      * changes nothing. */
-    WkW120SetRegistered(regs, 2);
+    for (i = 2; i < sizeof(regs) / sizeof(regs[0]); ++i) {
+        regs[i].Address = form(regs[i].Name);
+        CHECK(regs[i].Address != NULL);
+    }
+    WkW120SetRegistered(regs, sizeof(regs) / sizeof(regs[0]));
     WkW120SetRegistered(regs, 1);
+    for (i = 2; i < sizeof(regs) / sizeof(regs[0]); ++i) {
+        WCHAR wide[32];
+        UNICODE_STRING name;
+        ULONG j;
+        for (j = 0; regs[i].Name[j]; ++j)
+            wide[j] = (WCHAR)regs[i].Name[j];
+        wide[j] = 0;
+        RtlInitUnicodeString(&name, wide);
+        CHECK(lookup(&name) == regs[i].Address);
+    }
     CHECK(lookup(&common) == slotExFreePool);
     CHECK(lookup(&reg) == (PVOID)0x7000);
     CHECK(lookup(&reg2) == (PVOID)0x7100);

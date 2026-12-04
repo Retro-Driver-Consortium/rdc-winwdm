@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * One question 502 case per image. The event-state image binds the public
- * WKW120 export. The held cases use private exports.
+ * WKW120 export. Every case checks its public lookup.
  */
 #include <ntddk.h>
 
@@ -198,13 +198,13 @@ static BOOLEAN probe(PVOID target)
 /* NTKERN on the 98 family has no BaseNamedObjects directory. */
 #if Q502_CASE == 4
 #define TARGET "IoCreateNotificationEvent"
-#define HELD L"IoCreateNotificationEvent"
+#define PUBLIC L"IoCreateNotificationEvent"
 #define EVENT_NAME L"\\WkQ502Notification"
 #define EVENT_TYPE_NATIVE NotificationEvent
 #define SECOND_WAIT STATUS_SUCCESS
 #else
 #define TARGET "IoCreateSynchronizationEvent"
-#define HELD L"IoCreateSynchronizationEvent"
+#define PUBLIC L"IoCreateSynchronizationEvent"
 #define EVENT_NAME L"\\WkQ502Synchronization"
 #define EVENT_TYPE_NATIVE SynchronizationEvent
 #define SECOND_WAIT STATUS_TIMEOUT
@@ -311,7 +311,7 @@ static BOOLEAN probe(PVOID target, LOOKUP lookup)
 }
 #elif Q502_CASE == 6
 #define TARGET "ZwDeleteValueKey"
-#define HELD L"ZwDeleteValueKey"
+#define PUBLIC L"ZwDeleteValueKey"
 typedef NTSTATUS (NTAPI *DELETE_VALUE)(HANDLE, PUNICODE_STRING);
 
 static BOOLEAN checkValue(const char *label, HANDLE key, PUNICODE_STRING name,
@@ -454,19 +454,14 @@ int __cdecl WkQ502Run(PVOID target, LOOKUP lookup, REPORT emit)
     address = (PULONG)lookup(&name);
     value("published-data", address ? *address : 0);
     ok = target && address && *address == 0x7FFFFFFFUL;
-#if Q502_CASE == 1 || Q502_CASE == 2 || Q502_CASE == 3
     RtlInitUnicodeString(&name, PUBLIC);
 #if Q502_CASE == 1
     ok = ok && lookup(&name) == target && (PVOID)KeReadStateEvent == target;
 #else
-    /* Released names: the public lookup now answers the export. */
+    /* Every question 502 name is released: the public lookup answers the export. */
     ok = ok && lookup(&name) == target;
 #endif
     value("public-binding", ok);
-#else
-    RtlInitUnicodeString(&name, HELD);
-    ok = ok && !lookup(&name);
-#endif
     if (!ok)
         return 0;
     report("Q502 BEGIN " TARGET "\r\n");

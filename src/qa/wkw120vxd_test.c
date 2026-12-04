@@ -24,12 +24,12 @@ static int failures, checks;
 #define CHECK(c) do { ++checks; if (!(c)) { ++failures; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
 /* One name under two modules: ntoskrnl.exe with a present name (a
- * supplement registered before ours), two absent names, one held by
- * question 502, and the split pair; hal.dll with one absent name. */
+ * supplement registered before ours), two absent names, one synthetic
+ * held name, and the split pair; hal.dll with one absent name. */
 static const WKW120_NAME ntNames[] = {
     { "NameA", 1, 0, -1 },   /* present: left to the system */
     { "NameB", 2, 0, -1 },   /* absent: registered */
-    { "NameC", 3, WKW120_FLAG_HELD, -1 },   /* question 502: detected, never registered */
+    { "NameC", 3, WKW120_FLAG_HELD, -1 },   /* synthetic hold: detected, never registered */
     { "NameD", 4, 0, -1 },   /* absent: registered */
     { "NameE", 5, 0, 5 },    /* the split name: needs NameF absent */
     { "NameF", 6, 0, -1 },   /* its partner: present on SE, absent on FE */
@@ -689,7 +689,7 @@ int main(void)
     testOptionOnIncomplete();
     if (failures) { printf("FAIL: %d of %d WKW120.VXD checks\n", failures, checks); return 1; }
     printf("PASS: %d WKW120.VXD checks: one name under two modules, only the absent names registered,\n"
-        "a question-502 name detected and not registered, the split name on a fake 98 first edition and not on\n"
+        "a synthetic held name detected and skipped during registration, the split name on a fake 98 first edition and not on\n"
         "a fake Second Edition, an initializer's failure freeing the library, a second registration's failure\n"
         "removing the first and freeing the library, a removal's failure keeping it and publishing the table left,\n"
         "a missing export stopping the library, no table tried after a failure, detection before any table, two libraries independent,\n"

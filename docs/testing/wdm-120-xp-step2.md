@@ -67,8 +67,8 @@ linked-image import comparisons are still owed. The host's merged
 `RtlQueryRegistryValues` path is included as a comparison row.
 
 On 98/Me, `ZwSetValueKey` and `ZwDeleteKey` bind natively.
-`ZwDeleteValueKey` is held by question 502 pending its native handle
-reading. The partial default `MmMapLockedPagesSpecifyCache` remains
+The supplement registers `ZwDeleteValueKey` after the question 502
+handle readings on all three systems. The partial default `MmMapLockedPagesSpecifyCache` remains
 available to `portcls.sys`, `ks.sys`, `stream.sys` and `USBSTOR.SYS`
 per section 8.4. There is no new gate or reported-level promotion.
 

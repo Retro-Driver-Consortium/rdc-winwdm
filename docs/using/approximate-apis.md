@@ -402,15 +402,12 @@ Records: step 9; src/host/hexport.c.
 
 ## Names the 98 supplement withholds until a guest reading
 
-The supplement detects these names and does not register them, so a driver that imports one is refused, until the guest reading of question 502 (and, for `IoReleaseRemoveLockAndWaitEx` on Second Edition and Me, question 503) is recorded. `IoReuseIrp` and `KeRemoveByKeyDeviceQueueIfBusy` passed their question 502 readings on First Edition, Second Edition and Me and are registered.
+The supplement registers the question 502 names on First Edition, Second Edition and Me. Question 503 splits the remove-lock group by design. The supplement supplies `IoReleaseRemoveLockAndWaitEx` exactly on First Edition, where it supplies the complete group. Second Edition and Me use the native partners and the supplement does not supply the missing wait routine. No guest reading of that routine is owed on those two systems.
 
 Records: 0042 section 4.3; 0041 section 9.
 
 | Name | 95 | NT 3.1 | NT 3.5 | NT 3.51 | NT 4.0 | 98 SE, Me | 2000 | Records |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `IoCreateNotificationEvent` | ok | ok | ok | ok | ok | N | ok | [0005](../design/0005-wdm-110-surface.md) |
-| `IoCreateSynchronizationEvent` | ok | ok | ok | ok | ok | N | ok | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md) |
-| `ZwDeleteValueKey` | ok | ok | ok | ok | ok | N | ok | [wdm-120-xp-step2](../testing/wdm-120-xp-step2.md) |
 | `IoReleaseRemoveLockAndWaitEx` | ok | ok | ok | ok | ok | N | ok | [0005](../design/0005-wdm-110-surface.md) |
 
 ## NDIS 5.1

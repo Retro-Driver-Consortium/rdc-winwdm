@@ -158,7 +158,7 @@ NT 4.0,loose/win32k.sys,0,0,0,0,0,RtlCheckRegistryKey|RtlCreateRegistryKey
 98 FE,SP3/mouclass.sys,0,0,0,0,0,
 98 FE,SP3/sysaudio.sys,0,0,1,0,1,ExExtendZone|ExInitializeZone
 98 FE,loose/NTFS.SYS,0,0,0,0,0,
-98 FE,loose/bthport.sys,0,0,0,0,0,RtlCheckRegistryKey
+98 FE,loose/bthport.sys,0,0,0,0,1,RtlCheckRegistryKey
 98 FE,loose/disk.sys,0,0,0,0,0,
 98 FE,loose/dmboot.sys,0,0,0,0,0,RtlCheckRegistryKey
 98 FE,loose/dmio.sys,0,0,0,0,0,

@@ -1557,7 +1557,7 @@ NT 4.0,loose/ws2ifsl.sys,1,1,1,1,0,0,
 98 FE,loose/mrxdav.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
 98 FE,loose/mrxsmb.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
 98 FE,loose/msfs.sys,0,0,0,0,0,0,
-98 FE,loose/mtlmnt5.sys,0,0,0,0,0,1,
+98 FE,loose/mtlmnt5.sys,1,1,1,1,0,1,
 98 FE,loose/mup.sys,0,0,0,0,0,0,
 98 FE,loose/mwsetupk.sys,1,1,1,1,0,0,
 98 FE,loose/ndis.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
@@ -1787,7 +1787,7 @@ NT 4.0,loose/ws2ifsl.sys,1,1,1,1,0,0,
 98 SE,loose/mrxdav.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
 98 SE,loose/mrxsmb.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
 98 SE,loose/msfs.sys,0,0,0,0,0,0,
-98 SE,loose/mtlmnt5.sys,0,0,0,0,0,1,
+98 SE,loose/mtlmnt5.sys,1,1,1,1,0,1,
 98 SE,loose/mup.sys,0,0,0,0,0,0,
 98 SE,loose/mwsetupk.sys,1,1,1,1,0,0,
 98 SE,loose/ndis.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
@@ -2017,7 +2017,7 @@ Me,loose/mqac.sys,0,0,0,0,0,0,
 Me,loose/mrxdav.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
 Me,loose/mrxsmb.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache
 Me,loose/msfs.sys,0,0,0,0,0,0,
-Me,loose/mtlmnt5.sys,0,0,0,0,0,1,
+Me,loose/mtlmnt5.sys,1,1,1,1,0,1,
 Me,loose/mup.sys,0,0,0,0,0,0,
 Me,loose/mwsetupk.sys,1,1,1,1,0,0,
 Me,loose/ndis.sys,0,0,0,0,0,0,ntoskrnl.exe!MmMapLockedPagesSpecifyCache

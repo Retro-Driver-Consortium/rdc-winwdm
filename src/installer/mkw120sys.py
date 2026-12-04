@@ -110,8 +110,7 @@ LEVEL = "IoIsWdmVersionAvailable"
 # The names of question 502, held on the 98 family until their readings
 # (design record 0042, section 4.3); kept beside installer/wkw120list.py's
 # WAIT_READING, which the self-test holds this to.
-HELD98 = frozenset(("IoCreateNotificationEvent", "IoCreateSynchronizationEvent",
-                    "ZwDeleteValueKey"))
+HELD98 = frozenset()
 
 # The names of the 2000 override groups (design record 0041, section 4.4)
 # whose native.csv rows are supplied on 2000 alone (State 2000 exact or
@@ -665,6 +664,7 @@ def override_out_of_98(rows):
 
 
 def selftest():
+    from unittest.mock import patch
     import tempfile
     head = ("Module,Name,98 FE,98 SE,ME,2000 RTM,2000 SP1,2000 SP3,2000 SP4,Kind,Over,Tree,"
             "State 98 FE,State 98 SE,State ME,State 2000,Why,Approx\r\n")
@@ -763,11 +763,11 @@ def selftest():
                 return "the approved event-state form is missing on " + system
         # A held name is bound on no 98-family system and leaves its set
         # incomplete.
-        rows = native_of(t, "NTOSKRNL.EXE,ZwDeleteValueKey,absent,absent,absent,present,present,present,present,"
-                            "system-object,-,kernel/irp.c,exact,exact,exact,-,r,-\r\n")
-        gen(rows, common_rows, out)
-        if "[98 FE] complete=0\r\n" not in text("wkw120-sets.txt") or \
-           "ZwDeleteValueKey" in text("wkw120-sets.txt"):
+        rows = native_of(t, "NTOSKRNL.EXE,IoTestHeld,absent,absent,absent,present,present,present,present,"
+                            "system-object,-,kernel/wkw120.c,exact,exact,exact,-,r,-\r\n")
+        with patch.dict(globals(), HELD98=frozenset({"IoTestHeld"})):
+            sets = binding_sets(rows, ["IoTestHeld"])
+        if any(sets[system] != ({}, {}, False) for system in SYSTEMS[:3]):
             return "a held name bound or its set complete"
         # The wdmcpu.c name is a form of wkw120.c and is exported.
         rows = native_of(t, "NTOSKRNL.EXE,ExIsProcessorFeaturePresent,absent,absent,absent,present,present,present,present,"
@@ -800,8 +800,8 @@ def selftest():
         sys.path.pop(0)
     if not override_out_of_98(tracked):
         return "an override name is in the 98-family list"
-    if set(wkw120list.WAIT_READING) != HELD98:
-        return "the held names differ from installer/wkw120list.py's"
+    if HELD98 or wkw120list.WAIT_READING:
+        return "a question 502 reading gate remains"
     entries98 = [e for e in wkw120list.names() if e["library"].upper() == "WKW120.SYS"]
     data_entries = [e for e in entries98 if e["name"] == DATA_EXPORT]
     if len(data_entries) != 1 or data_entries[0]["module"] != "ntoskrnl.exe":
@@ -812,8 +812,8 @@ def selftest():
     if len(exported) != 155:
         return "the routine set is %d names, not 155" % len(exported)
     sets = binding_sets(tracked, exported)
-    if any(sets[s][2] for s in SYSTEMS[:3]):
-        return "a 98-family system marked complete while a held name is absent there"
+    if tuple(sets[s][2] for s in SYSTEMS[:3]) != (True, False, False):
+        return "the 98-family opted-in sets must be complete on FE only"
     if not sets["2000"][2]:
         return "the 2000 set not complete with the section 4.4 forms"
     if len([n for n in sets["2000"][1] if sets["2000"][1][n] == APPROX_FILE]) != 26:

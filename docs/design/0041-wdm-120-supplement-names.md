@@ -108,7 +108,7 @@ Partial among them, each supplied with its limit stated in the user documents: `
 
 ### 4.2 Event state and guest reading gates (question 502)
 
-These names operate on native objects through the system's exported routines and fields declared by the kit.
+These names operate on native objects through the system's exported routines and fields declared by the kit. All six cases passed their QEMU behavior probes on 98 FE, 98 SE and Me. The supplement registers all six names. The [probe record](../testing/wdm-120-q502-probe-plan.md) lists the jobs and the public lookup checks.
 
 - `KeReadStateEvent` on 98 FE, 98 SE and ME: poll the native event with
   `KeWaitForSingleObject(event, Executive, KernelMode, FALSE, &zero)`,
@@ -127,8 +127,8 @@ These names operate on native objects through the system's exported routines and
   an auto-reset signal or be released by the set. A concurrent clear or
   reset of either kind can be undone, and a reset of the auto-reset event
   can report a clear prior state. The table records this form as
-  `partial`. The name is registered on the three systems. Guest readings
-  of this form are pending at PASSIVE_LEVEL and DISPATCH_LEVEL.
+  `partial`. The event-state-t4 jobs passed on all three systems at
+  PASSIVE_LEVEL and DISPATCH_LEVEL.
 - `KeRemoveByKeyDeviceQueueIfBusy` on the 98 family (read: passed on First Edition, Second Edition and Me, queue jobs rel1r-q502-98fe-device-queue, rel1r-q502-98se-device-queue and rel1r-q502-me-device-queue; the name is registered): `devqueue.c` supplies Form=1, with `keRemoveByKeyDeviceQueueIfBusy` checking `Busy` and walking the native queue (98 `WDM.H`, 5184) under `queue->Lock` at DISPATCH_LEVEL; on 2000 the packet start group (section 4.4).
 - `IoReuseIrp` (read: passed on First Edition, Second Edition and Me, queue jobs rel1r-q502-98fe-irp-reuse, rel1r-q502-98se-irp-reuse and rel1r-q502-me-irp-reuse; the name is registered): `kernel/irp.c`'s form, `IoInitializeIrp` (98 `WDM.H`, 9240) with the packet's `AllocationFlags` (8159) kept. The readings logged `AllocationFlags` as `0x00000000` before and after reuse for both plain and quota-charged `IoAllocateIrp` packets. Successful native `IoFreeIrp` after reuse provides only indirect evidence that `IoInitializeIrp` clears no other origin information.
 - `IoCreateNotificationEvent` and `IoCreateSynchronizationEvent` use
@@ -168,8 +168,10 @@ These names operate on native objects through the system's exported routines and
   other than `STATUS_SUCCESS`. The diagnostic reopened its fixture at
   a previously consumed handle value, so querying that value to decide
   ownership can lead to closing another thread's handle.
-  The probe requires the caller's handle to survive and accepts a consumed
-  fixture handle after `ZwDeleteKey`. Host tests exercise private open
+  The registry-handle-t4 jobs verified on all three systems that the
+  wrapper removed the value, preserved the control value and left the
+  caller's handle valid. The probe accepts a consumed fixture handle after
+  `ZwDeleteKey`. Host tests exercise private open
   failure, successful deletion with immediate handle reuse, and delete
   failure with the private handle still open.
 
@@ -205,8 +207,8 @@ On the 98 family the override list stays empty, so none of these groups exists t
 
 Where a system has some names of a group and lacks another, the absent one must work on the system's objects:
 
-- `IoReleaseRemoveLockAndWaitEx` on Second Edition and Millennium Edition, which have the other three remove-lock names: the lock is made by the system's `IoInitializeRemoveLockEx`. The Millennium Edition's header declares the lock's fields (`Removed`, `IoCount`, `RemoveEvent`; 10199) but not the rule of its count, so a wait written over them rests on an inferred bias. Not supplied there; exact on 98 first edition, where the four are the supplement's.
-- `PoSetSystemState` on Second Edition and Millennium Edition, which have `PoRegisterSystemState`: a momentary registration by the system's pair would serve, but the pair is outside the common set (98 first edition lacks it) and, supplied on no 98-family system, has no detector. Not supplied, unless question 498's (b), with its two lookup-only detectors of the pair, gives the supplement the system's addresses.
+- `IoReleaseRemoveLockAndWaitEx` on Second Edition and Millennium Edition, which have the other three remove-lock names: the lock is made by the system's `IoInitializeRemoveLockEx`. The Millennium Edition's header declares the lock's fields (`Removed`, `IoCount`, `RemoveEvent`; 10199) but not the rule of its count, so a wait written over them rests on an inferred bias. Not supplied there by design, so guest readings of the supplemental remove-lock group are not owed on those two systems. Exact on 98 first edition, where the four are the supplement's.
+- `PoSetSystemState` on Second Edition and Millennium Edition, which have `PoRegisterSystemState`: a momentary registration by the system's pair would serve, but the pair is outside the common import set because First Edition lacks it. Question 503 supplies no form of PoSetSystemState. Record 0042 describes the separate opt-in no-op.
 
 ### 4.6 Hard names (question 500)
 
@@ -344,7 +346,7 @@ Record 0039, section 3.6, finds a name absent by loading a small image that impo
 
 Record 0039, section 3.5, with the entries this record fills:
 
-- (`ntoskrnl.exe`, `WKW120.SYS`, `WkW120Initialize`, 74 names) and (`hal.dll`, `WKW120.SYS`, `WkW120Initialize`, 1 name, `KeFlushWriteBuffer`): the names supplied (`exact` or `partial`) on at least one of 98 FE, 98 SE and ME by `native.csv`, generated by the build from that file and the library's export list, which must hold each of them (a check of the build). Each entry carries, per name, its detector's number and a flag for the names question 502 holds until read: such a name is detected but not registered while its flag is set, and the step that records its reading clears it.
+- (`ntoskrnl.exe`, `WKW120.SYS`, `WkW120Initialize`, 74 names) and (`hal.dll`, `WKW120.SYS`, `WkW120Initialize`, 1 name, `KeFlushWriteBuffer`): the names supplied (`exact` or `partial`) on at least one of 98 FE, 98 SE and ME by `native.csv`, generated by the build from that file and the library's export list, which must hold each of them (a check of the build). Each entry carries its detector number and can carry a held flag. With the flag set, the VxD detects the name and skips registration. No name carries the flag after the question 502 readings.
 - **Per system:** a name registered only where detected absent (0039, section 3.6); a name supplied on one 98-family system and recorded `none` on another (`IoReleaseRemoveLockAndWaitEx`, exact on 98 first edition only) carries, in the list, the systems it may be registered on, told apart by the detections of the names that distinguish them (on 98 first edition `IoAcquireRemoveLockEx` detected absent, on the others present), never by a version number.
 - `WkW120SetSystemLookup` (section 3) and the initializer are in no list.
 - Record 0044's entry (`ndis.sys`, `WKN51L.SYS`) is as that record has it.
@@ -364,7 +366,7 @@ By `table`, the states of the pairs each system lacks, by kind:
 | Millennium Edition | 109 | 44 / 5 / 1 | 10 / 2 / 38 | 2 / 7 | 56 / 7 / 46 |
 | 2000 (52 on RTM, SP1) | 52 | 18 / 1 / 0 | 6 / 1 / 19 | 0 / 7 | 24 / 2 / 26 |
 
-Three names remain held for question 502: `IoCreateNotificationEvent`, `IoCreateSynchronizationEvent` and `ZwDeleteValueKey`. `KeReadStateEvent` is registered with the limit in section 4.2 and awaits its own guest reading.
+No question 502 name remains held. The six names register on each 98-family system, including the partial `KeReadStateEvent` form in section 4.2. The question 503 split still applies.
 
 What a driver gets, by the states of the names it imports from those the system lacks: a name recorded `none` is not registered or bound, so a driver importing one does not load (section 5). A name recorded `partial` binds, and the driver runs with that name's stated limit; that is binding, not exact execution. Exact execution, record 0039, section 6's rule, needs every name the driver imports present natively or supplied exactly. That partial names bind by default, each limit stated in the user documents, is this record's proposal (question 499 keeps `none` for the names whose partial form would answer something false); how the opt-in of question 508 widens it is designed apart.
 
@@ -374,9 +376,9 @@ The checks `table` makes, each failing the operation: a kinds row for every pair
 
 - **Host tests:** `native_surface.py`'s self-test (in `make check`): the table over a synthetic surface, catalogs and kinds, its counts, its CRLF output and a row's columns, and each check refusing an altered kinds table (a row missing, one too many, `-` where absent, a state where present, an `Over` name some system lacks or none has, a `Tree` with nothing supplied and none with a name supplied, a bad kind, a bad state, a row with a field too many from an unquoted comma), and `verify` refusing a state that differs and a row missing; `nativecheck`, `verify` over the tracked files. For the code: each routine of `WKW120.SYS` not already in the backends' suites, built for the host over a fake system giving the `Over` names: the S-list forms as calls of the system's `ExInterlocked` forms on one header; the work items with the device object's reference count; the completion context; the asynchronous report; `KeRemoveByKeyDeviceQueueIfBusy` busy and idle; `IoReuseIrp`'s initializer arguments, preserved allocation flags and requested status; `ZwDeleteValueKey`'s private handle and copy of an unterminated name; `ExVerifySuite`'s strings; `MmMapLockedPagesSpecifyCache`'s cache types, its `MDL_MAPPING_CAN_FAIL` set for the call only where the caller lacks it and cleared after it only then, a successful map's `MDL_MAPPED_TO_SYSTEM_VA` kept, the bit kept where the caller had it, and a failed map answered NULL; the stub's groups over a fake 2000 (record 0040's host tests run on the supplement's forms, and an adopted driver's binding taking the group while another driver's does not); `WkW120SetSystemLookup` before and without the initializer.
 - **Image checks:** `mkdetect.py`'s self-test; the VxD's lists against `native.csv` and the library's exports; `WKW120.SYS`'s imports against the generated allow list, and the generator's boot subset against the common catalog (sections 3 and 3.1). The allow-list check compares names in the linked image.
-- **The VxD over a fake loader** (0039, section 8): the detections choosing the names registered, a flagged name of question 502 detected and not registered, `IoReleaseRemoveLockAndWaitEx` registered on a fake 98 first edition and not on a fake Second Edition.
+- **The VxD over a fake loader** (0039, section 8): the detections choosing the names registered, a synthetic flagged name detected and skipped during registration, `IoReleaseRemoveLockAndWaitEx` registered on a fake 98 first edition and not on a fake Second Edition.
 - **Event state over a fake system**: both kinds with the observed Type value of 2, the zero-timeout wait arguments, one immediate set after success, and no set after timeout.
-- **Guest readings**, not taken in this lane: on each 98-family system, a failed map by `MmMapLockedPagesSpecifyCache` answered NULL (question 507), the facts of question 502 (public `KeReadStateEvent` binding, a notification event left unchanged and a synchronization event restored, `AllocationFlags` kept by a reuse, a named event opened twice, `RtlDeleteRegistryValue` by handle), the facts of question 505, the detectors' time at a start, a driver importing a name recorded `none` refused by `VXDLDR`; on 2000, the `ProductSuite` strings, an adopted driver's interrupt, packet start, error log and MDL groups, and an install refused for a name recorded `none`.
+- **Guest readings still owed:** on each 98-family system, a failed map by `MmMapLockedPagesSpecifyCache` answered NULL (question 507), the facts of question 505, the detectors' time at a start, a driver importing a name recorded `none` refused by `VXDLDR`; on 2000, the `ProductSuite` strings, an adopted driver's interrupt, packet start, error log and MDL groups, and an install refused for a name recorded `none`.
 
 ## 11. Questions
 

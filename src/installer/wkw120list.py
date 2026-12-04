@@ -18,8 +18,8 @@ IoIsWdmVersionAvailable, its own entry with no detector (0042, sections 4.2
 and 4.6).
 
 Each name carries beside it the facts of records 0041, section 7, and 0042,
-section 4.3: the held flag of question 502 (detected, but not registered
-while the reading is not recorded), the option flag, and, for the one split
+section 4.3: a held flag that permits detection and suppresses registration,
+the option flag, and, for the one split
 name IoReleaseRemoveLockAndWaitEx, the name whose detection distinguishes
 the systems (IoAcquireRemoveLockEx must be detected absent, which is true
 of 98 first edition alone).
@@ -60,13 +60,10 @@ W120_CX8 = 16
 # 98-family system with it joins the list as an option name.
 APPROX_FILE = "kernel/wkw120opt.c"
 
-# The remaining guest reading gates of question 502 (0041, section 4.2).
+# The guest reading gates of question 502 (0041, section 4.2).
 # A name is detected while its flag is set and registered once it clears.
-WAIT_READING = {
-    "IoCreateNotificationEvent",
-    "IoCreateSynchronizationEvent",
-    "ZwDeleteValueKey",
-}
+# No name is held now.
+WAIT_READING = set()
 # The one split name (0041, section 7): supplied on 98 first edition alone,
 # told apart by the absence of its partner, never by a version number.
 REQUIRES_ABSENT = {
@@ -280,12 +277,13 @@ def main(argv):
 
 def selftest():
     import tempfile
+    from unittest.mock import patch
     with tempfile.TemporaryDirectory() as t:
         n = os.path.join(t, "native.csv")
         with open(n, "w", newline="") as f:
             f.write("Module,Name,98 FE,98 SE,ME,2000 RTM,2000 SP1,2000 SP3,2000 SP4,"
                     "Kind,Over,Tree,State 98 FE,State 98 SE,State ME,State 2000,Why,Approx\r\n"
-                    "NTOSKRNL.EXE,KeReadStateEvent,absent,absent,absent,present,present,present,present,"
+                    "NTOSKRNL.EXE,KeTestHeld,absent,absent,absent,present,present,present,present,"
                     "system-object,-,kernel/c.c,exact,exact,exact,-,why,-\r\n"
                     "NTOSKRNL.EXE,IoReleaseRemoveLockAndWaitEx,absent,absent,absent,present,present,present,present,"
                     "portable,-,kernel/d.c,exact,none,none,-,why,-\r\n"
@@ -295,11 +293,12 @@ def selftest():
                     "portable,-,kernel/b.c,exact,exact,exact,-,why,-\r\n"
                     "NTOSKRNL.EXE,KeNone,absent,absent,absent,absent,absent,absent,absent,"
                     "system-object,-,-,none,none,none,none,why,kernel/wkw120opt.c\r\n")
-        got = names(n, None)
+        with patch.dict(globals(), WAIT_READING={"KeTestHeld"}):
+            got = names(n, None)
         want = [
             ("ntoskrnl.exe", "IoAcquireRemoveLockEx", 1, 0, None),
             ("ntoskrnl.exe", "IoReleaseRemoveLockAndWaitEx", 2, 0, "IoAcquireRemoveLockEx"),
-            ("ntoskrnl.exe", "KeReadStateEvent", 3, 0, None),
+            ("ntoskrnl.exe", "KeTestHeld", 3, W120_HELD, None),
             ("hal.dll", "KeFlushWriteBuffer", 4, 0, None),
             ("ntoskrnl.exe", "KeNone", 5, W120_OPTION, None),
             ("ntoskrnl.exe", "IoIsWdmVersionAvailable", 0, W120_LEVEL, None),
@@ -315,8 +314,10 @@ def selftest():
             return "the emitted C is not CRLF"
         if '    { "IoReleaseRemoveLockAndWaitEx", 2, 0, 0 },' not in text:
             return "the split name's Requires index is missing"
-        if text.index('{ "KeNone", 5') > text.index('{ "KeReadStateEvent", 3'):
+        if text.index('{ "KeNone", 5') > text.index('{ "KeTestHeld", 3'):
             return "the option name is not in ascending order among the default names"
+        if '    { "KeTestHeld", 3, 1, -1 },' not in text:
+            return "the synthetic held name's flag is missing"
         if '    { "KeNone", 5, 2, -1 },' not in text:
             return "the option name's flag is missing"
         if '    { "IoIsWdmVersionAvailable", 0, 4, -1 },' not in text:
@@ -347,8 +348,8 @@ def selftest():
         else:
             return "a short line taken"
     # The tracked native.csv: the default 75 unchanged (74 under ntoskrnl.exe
-    # and KeFlushWriteBuffer under hal.dll, the five remaining question-502 names held
-    # and the one split name requiring its partner), then the option names,
+    # and KeFlushWriteBuffer under hal.dll, with one split name requiring
+    # its partner), then the option names,
     # then the level entry (0041, section 7; 0042, sections 4.2 and 4.3).
     real = names(NATIVE, None)
     xp = [g for g in names() if g["name"] == "HalSetBusData"]
@@ -361,9 +362,9 @@ def selftest():
         return "the default list is %d ntoskrnl and %d hal, not 74 and 1" % (len(nt), len(hal))
     if [g["detect"] for g in defaults] != list(range(1, 76)):
         return "the default detectors are not numbered 1 to 75"
-    held = sorted(g["name"] for g in defaults if g["flags"] & W120_HELD)
-    if held != sorted(WAIT_READING):
-        return "the held flags are %r" % held
+    held = sorted(g["name"] for g in names() if g["flags"] & W120_HELD)
+    if held or WAIT_READING:
+        return "no name should be held: list flags %r, reading gates %r" % (held, sorted(WAIT_READING))
     split = [g for g in defaults if g["requires"] is not None]
     if [(g["name"], g["requires"]) for g in split] != [("IoReleaseRemoveLockAndWaitEx", "IoAcquireRemoveLockEx")]:
         return "the split names are %r" % [(g["name"], g["requires"]) for g in split]

@@ -4,7 +4,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 Task 1.5-R, design record 0041, section 4.2. The preceding
 [XP driver readings](wdm-120-xp-drivers.md) established that the six
-imports remained held with WKW120 active. These probes cover Windows 98
+cases needed separate behavior probes with WKW120 active. These probes cover Windows 98
 First Edition, Second Edition and Millennium Edition.
 
 The scratch rig reuses the xp98 base images, XPDATA.SYS and the
@@ -15,9 +15,9 @@ XPDATA.SYS and calls it to confirm that the registered
 MmHighestUserAddress import reads 0x7FFFFFFF. It looks up the selected
 routine directly in the active WKW120.SYS PE export table. The probe
 checks that this instance of the library published the same data cell.
-For event state, both the static import and public routine lookup must
-resolve to that export. For the other cases, public lookup must still
-withhold the name and the probe calls the private export.
+For every case the current probe checks that public routine lookup
+returns the same address as the WKW120 export. The event-state case
+also checks the static import against that address.
 The tests run at PASSIVE_LEVEL except the device queue calls and the
 second pass of the event-state case, which run at DISPATCH_LEVEL.
 The named-event probes use two absolute names at the NTKERN object root,
@@ -69,8 +69,7 @@ IRQL for that pass. Each logged Type 0x00000002 for both event kinds after
 initialization. On each system the synchronization reads returned one
 then zero, and the following native wait timed out with 0x00000102.
 The Type-gated set was skipped and the first poll consumed the signal.
-These runs preceded the DISPATCH_LEVEL pass. Both IRQL passes are owed
-for the corrected implementation.
+These runs preceded the corrected readings at both IRQLs below.
 
 The r3 notification-event and synchronization-event probes on all
 three systems failed on the first open under `\BaseNamedObjects`.
@@ -105,6 +104,27 @@ the marker after `ObReferenceObjectByHandle` (for example,
 | 98 FE | `wdm98-98fe-notification-event-t3` | `wdm98-98fe-synchronization-event-t3` |
 | 98 SE | `wdm98-98se-notification-event-t3` | `wdm98-98se-synchronization-event-t3` |
 | Me | `wdm98-me-notification-event-t3` | `wdm98-me-synchronization-event-t3` |
+
+### Registry, event state, device queue and IRP reuse
+
+One QEMU run per case and system passed in the jobs below. The registry
+wrapper deleted the intended value, preserved the control value and kept
+the caller's key handle valid. The event-state case passed at PASSIVE_LEVEL
+and DISPATCH_LEVEL. It also matched the static import and public lookup to
+the WKW120 export. The queue and IRP probes passed their behavior checks
+and matched the public lookup to the export.
+
+| Guest | Registry handle | Event state | Device queue | IRP reuse |
+|---|---|---|---|---|
+| 98 FE | `wdm98-98fe-registry-handle-t4` | `wdm98-98fe-event-state-t4` | `wdm98-98fe-device-queue-t4` | `wdm98-98fe-irp-reuse-t4` |
+| 98 SE | `wdm98-98se-registry-handle-t4` | `wdm98-98se-event-state-t4` | `wdm98-98se-device-queue-t4` | `wdm98-98se-irp-reuse-t4` |
+| Me | `wdm98-me-registry-handle-t4` | `wdm98-me-event-state-t4` | `wdm98-me-device-queue-t4` | `wdm98-me-irp-reuse-t4` |
+
+Together with the named-event jobs above, these readings cover all six
+question 502 cases on all three systems. The named-event and registry
+jobs used the private exports while their public holds were still in
+force. The final guest readings with the public lookup check on the
+exact committed tip are pending.
 
 ## Data imports of the 98-family images
 
@@ -183,12 +203,14 @@ The loader uses the same VXDLDR service ABI as
 the production WKW120 VxD, as documented in the
 [supplement VxD record](wdm-120-supplement-vxd.md).
 
-A reading requires an ordered debug transcript with successful public
-and private registration controls, the routine's behavior result and
-the loader's completion line. The queue legs retain the debug, serial
+A reading with the current probe requires an ordered debug transcript
+showing public lookup agreement with the WKW120 export, the routine's
+behavior result and the loader's completion line. The queue legs retain the debug, serial
 and emulator logs in each run folder. Separate jobs preserve the
 other cases when a guest stalls or a probe fails. RERUN46 supplied the
 first readings. RERUN-q502fix5 lists the follow-up runs for the corrected
 public event-state implementation. RERUN-q502fix6 lists the root-level
 named-event and isolated registry-handle reruns for question 502 in
-record 0041. The separate remove-lock checks are still owed.
+record 0041. Question 503 leaves the supplemental wait routine unavailable
+on Second Edition and Me by design, so no readings of the supplemental
+remove-lock group are owed on those two systems.

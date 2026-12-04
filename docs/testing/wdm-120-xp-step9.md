@@ -113,7 +113,8 @@ full default coverage within the modeled names for
 | 95 retail and OSR2 | 8 / 8 / 8 | 8 |
 | NT 3.1, 3.50 and 3.51 | 9 / 9 / 9 | 9 |
 | NT 4.0 | 9 / 9 / 9 | 12 |
-| 98 FE and 98 SE | 0 / 0 / 2 | 6 |
+| 98 FE | 0 / 0 / 2 | 7 |
+| 98 SE | 0 / 0 / 2 | 6 |
 | Me | 2 / 2 / 2 | 6 |
 | 2000 RTM, SP1, SP3 and SP4, adopted | 10 / 12 / 12 | 17 |
 

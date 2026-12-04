@@ -79,7 +79,7 @@ def capabilities(audit):
         else:
             hosted = ("exact",) * 6
             expected = {
-                REGISTRY: "system", REG_DELETE_KEY: "system", REG_DELETE_VALUE: "missing",
+                REGISTRY: "system", REG_DELETE_KEY: "system", REG_DELETE_VALUE: "exact",
                 REG_WRITE: "system", MDL_CACHE: "partial",
             }
             assert native_states == (expected[pair],) * 3 + ("system",) * 4

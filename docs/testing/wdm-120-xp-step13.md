@@ -26,7 +26,9 @@ and width check.
 The exact-default gate and the opted-in 591(a) gate are false on all
 13 profiles. A held pair also blocks XP-standard readiness independently.
 The counts below are for the XP surface. The 466-name rows are in
-the same report and are checked independently.
+the same report and are checked independently. The three remaining
+question 502 names moved to exact default and opt-in bindings on 98 FE,
+98 SE and Me, for nine changed 466-name rows.
 
 | Profile | Held | Default-retained or option-only | Lower default answer |
 |---|---:|---:|---|
