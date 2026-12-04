@@ -25,3 +25,16 @@ vxd-0027!000c   _PELDR_AddExportTable
 vxd-0027!000d   _PELDR_RemoveExportTable(table, list)
 vxd-0027!000e   _PELDR_FreeModule(module, list)
 vxd-0027!0011   _PELDR_LoadModuleEx(module, name, list, flags): the library, PELDR_LOADFLAG_KEEP_INIT
+# LoaderTrace also hooks _PELDR_LoadModule, _PELDR_GetProcAddress,
+# _PELDR_LoadModuleEx and slot 0012 (_PELDR_LoadModule2) via the VMM.
+# Slot 0012 is an immediate to Hook_Device_Service, not a VXDLDR import.
+
+# CONFIGMG slot 0032 (_CONFIGMG_Register_DevLoader) is hooked via
+# Hook_Device_Service and Unhook_Device_Service, with no CONFIGMG import.
+# DevNode reporting before Device_Init publishes ndis.sys.
+vxd-0033!0002   _CONFIGMG_Locate_DevNode
+vxd-0033!0003   _CONFIGMG_Get_Parent
+vxd-0033!0004   _CONFIGMG_Get_Child
+vxd-0033!0005   _CONFIGMG_Get_Sibling
+vxd-0033!0036   _CONFIGMG_Get_DevNode_Status
+vxd-0033!003e   _CONFIGMG_Read_Registry_Value

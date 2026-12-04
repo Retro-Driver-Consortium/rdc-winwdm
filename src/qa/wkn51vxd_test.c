@@ -12,7 +12,15 @@
 #include "../ndis/ndisexp.h"
 
 static unsigned checks, failures;
-#define CHECK(x) do { ++checks; if (!(x)) { ++failures; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
+static int failFast;
+#define CHECK(x) do { \
+    ++checks; \
+    if (!(x)) { \
+        ++failures; \
+        printf("FAIL %d: %s\n", __LINE__, #x); \
+        if (failFast) exit(1); \
+    } \
+} while (0)
 
 static long detectors[WKN51_DETECTOR_COUNT + 1];
 static unsigned loads, libraries, released, initialized, added, published;
@@ -40,6 +48,32 @@ static long probeOpenStatus, probeQueryStatus, probeCloseStatus;
 static unsigned probeFrame;
 static int probeMasked, probeInstalled, probeFailHook, probeFailUnhook;
 static int probeHugeRun, probeFailAllocation, probeDropPage;
+static unsigned loaderValue, loaderType, loaderSize, loaderHooks, loaderCalls, loaderReject;
+static long loaderQueryStatus;
+static unsigned earlyValue, earlyType, earlySize, devLoaderCalls, devLoaderUnhooks;
+static long earlyQueryStatus;
+static int devLoaderInstalled, devLoaderReject, devLoaderRejectUnhook;
+
+void WK_CDECL WkN51TestResetPublication(void);
+void WK_CDECL WkN51ObserveDevLoader(unsigned frame);
+
+int WK_CDECL WkN51HookDevLoader(void)
+{
+    CHECK(!devLoaderInstalled);
+    if (devLoaderReject) return 0;
+    return devLoaderInstalled = 1;
+}
+
+int WK_CDECL WkN51UnhookDevLoader(void)
+{
+    CHECK(devLoaderInstalled);
+    ++devLoaderUnhooks;
+    if (devLoaderRejectUnhook) return 0;
+    devLoaderInstalled = 0;
+    return 1;
+}
+
+void WK_CDECL WkN51LoaderObserve(unsigned service, unsigned result, unsigned frame);
 
 long WK_CDECL WkW120RegOpenKey(unsigned long key, const char *name, unsigned long *result)
 {
@@ -55,6 +89,18 @@ long WK_CDECL WkW120RegQueryValueEx(unsigned long key, const char *name, unsigne
     unsigned long *type, void *value, unsigned long *size)
 {
     CHECK(key == 1 && !reserved && *size == 4);
+    if (!strcmp(name, "LoaderTrace")) {
+        *type = loaderType;
+        *size = loaderSize;
+        *(unsigned *)value = loaderValue;
+        return loaderQueryStatus;
+    }
+    if (!strcmp(name, "EarlyPublish")) {
+        *type = earlyType;
+        *size = earlySize;
+        *(unsigned *)value = earlyValue;
+        return earlyQueryStatus;
+    }
     if (!strcmp(name, "FullLookupApply")) {
         ++applyReads;
         *type = applyType;
@@ -141,6 +187,19 @@ int WK_CDECL WkN51ProbeUnhook(void)
     probeInstalled = 0;
     return 1;
 }
+
+static int hookLoader(unsigned slot)
+{
+    CHECK(!(loaderHooks & (1u << slot)));
+    if (slot == loaderReject) return 0;
+    loaderHooks |= 1u << slot;
+    return 1;
+}
+
+int WK_CDECL WkN51HookLoadModule(void) { return hookLoader(7); }
+int WK_CDECL WkN51HookGetProc(void) { return hookLoader(11); }
+int WK_CDECL WkN51HookLoadModuleEx(void) { return hookLoader(17); }
+int WK_CDECL WkN51HookLoadModule2(void) { return hookLoader(18); }
 
 unsigned WK_CDECL WkN51ProbeInitState(void)
 {
@@ -366,7 +425,7 @@ long WK_CDECL WkW120PeldrAddExportTable(unsigned long *table, const char *module
         CHECK(!i || strcmp(nameList[i - 1], nameList[i]) < 0);
         CHECK(ordinals[i] == i && addresses[i] == &address);
     }
-    if (failAdd) return -1;
+    if (failAdd) return failAdd == 1 ? -1 : 0;
     *table = 30;
     return 0;
 }
@@ -392,14 +451,89 @@ void WK_CDECL WkW120Debug(const char *message)
 }
 void WK_CDECL WkW120VxdDeviceInit(void);
 
+static const struct {
+    unsigned long parent, child, sibling, status, problem;
+    const char *className;
+} devNodes[] = {
+    { 0, 0, 0, 0, 0, NULL },
+    { 0, 2, 0, 0, 0, NULL },
+    { 1, 3, 6, 0x400, 2, "USB" },
+    { 2, 0, 4, 0x088006a4, 2, "Net" },
+    { 2, 0, 5, 0, 2, "Net" },
+    { 2, 0, 0, 0x400, 10, "Net" },
+    { 1, 0, 7, 0x400, 2, "nET" },
+    { 1, 0, 8, 0x400, 2, "NetService" },
+    { 1, 0, 0, 0x400, 2, NULL }
+};
+static unsigned devNodeWalks;
+static int noFailedNetNodes, cmUnavailable;
+
+unsigned long WK_CDECL WkN51LocateDevNode(unsigned long *node, const char *id, unsigned long flags)
+{
+    CHECK(!id && !flags);
+    ++devNodeWalks;
+    if (cmUnavailable) return 0xd;
+    *node = 1;
+    return 0;
+}
+
+unsigned long WK_CDECL WkN51GetParent(unsigned long *parent, unsigned long node, unsigned long flags)
+{
+    CHECK(node > 1 && node < sizeof(devNodes) / sizeof(devNodes[0]) && !flags);
+    *parent = devNodes[node].parent;
+    return *parent ? 0 : 0xd;
+}
+
+unsigned long WK_CDECL WkN51GetChild(unsigned long *child, unsigned long node, unsigned long flags)
+{
+    CHECK(node && node < sizeof(devNodes) / sizeof(devNodes[0]) && !flags);
+    *child = devNodes[node].child;
+    return *child ? 0 : 0xd;
+}
+
+unsigned long WK_CDECL WkN51GetSibling(unsigned long *sibling, unsigned long node, unsigned long flags)
+{
+    CHECK(node > 1 && node < sizeof(devNodes) / sizeof(devNodes[0]) && !flags);
+    *sibling = devNodes[node].sibling;
+    return *sibling ? 0 : 0xd;
+}
+
+unsigned long WK_CDECL WkN51GetDevNodeStatus(unsigned long *status, unsigned long *problem,
+    unsigned long node, unsigned long flags)
+{
+    CHECK(node > 1 && node < sizeof(devNodes) / sizeof(devNodes[0]) && !flags);
+    *status = devNodes[node].status;
+    *problem = noFailedNetNodes ? 10 : devNodes[node].problem;
+    return 0;
+}
+
+unsigned long WK_CDECL WkN51ReadRegistryValue(unsigned long node, const char *subkey, const char *name,
+    unsigned long type, void *data, unsigned long *bytes, unsigned long flags)
+{
+    const char *value;
+    size_t length;
+    CHECK(node > 1 && node < sizeof(devNodes) / sizeof(devNodes[0]) && !subkey && type == 1);
+    CHECK(!strcmp(name, "Class") && flags == 0);
+    value = devNodes[node].className;
+    if (!value) return 0x1e;
+    length = strlen(value) + 1;
+    if (*bytes < length) return 0x1a;
+    memcpy(data, value, length);
+    *bytes = (unsigned long)length;
+    return 0;
+}
+
 static void reset(void)
 {
     unsigned i;
+    WkN51TestResetPublication();
     for (i = 1; i <= WKN51_DETECTOR_COUNT; ++i) detectors[i] = -9;
     detectors[WKN51_NATIVE_NDIS] = 0;
     loads = libraries = released = initialized = added = published = publishedCount = 0;
     skipSecond = missingExport = missingPublish = failFree = failLibraryFree = failLoad = failAdd = 0;
     probeClosed = powerEvents = 0;
+    devNodeWalks = 0;
+    noFailedNetNodes = cmUnavailable = 0;
     initDirectoryAvailable = 1;
     strcpy(initDirectory, "C:\\WINDOWS");
     nativeLookup = NULL;
@@ -410,6 +544,38 @@ static void reset(void)
     expectedBase = 1;
     expected = &WkW120Entries[0];
     library[0] = companionPath[0] = logText[0] = 0;
+}
+
+static void fallbackPublicationTest(int empty)
+{
+    const char *begin, *snapshot, *before, *after;
+
+    reset();
+    cmUnavailable = 1;
+    failAdd = 1;
+    WkW120VxdDeviceInit();
+    CHECK(added == 1 && !published && devNodeWalks == 1);
+    CHECK(strstr(logText, "Device_Init before ndis.sys publication: "
+        "CONFIGMG root unavailable, result 0x0000000D"));
+    CHECK(strstr(logText, "Device_Init did not publish ndis.sys"));
+
+    reset();
+    failAdd = 2;
+    WkW120VxdDeviceInit();
+    CHECK(added == 1 && !published && devNodeWalks == 1);
+    CHECK(strstr(logText, "Device_Init did not publish ndis.sys"));
+
+    reset();
+    noFailedNetNodes = empty;
+    WkW120VxdDeviceInit();
+    begin = strstr(logText, "WKN51: Device_Init\r\n");
+    snapshot = strstr(logText, empty ?
+        "Device_Init before ndis.sys publication: Problem-02 devnodes 0x00000000, Net 0x00000000" :
+        "Device_Init before ndis.sys publication: Problem-02 devnodes 0x00000005, Net 0x00000002");
+    before = strstr(logText, "Device_Init publishing ndis.sys");
+    after = strstr(logText, "registered ndis.sys via Device_Init");
+    CHECK(begin && snapshot && before && after && begin < snapshot && snapshot < before && before < after);
+    CHECK(added == 1 && published == 1 && devNodeWalks == 1);
 }
 
 static void probeSetup(void)
@@ -429,6 +595,214 @@ static void probeSetup(void)
     probeOpenStatus = probeQueryStatus = probeCloseStatus = 0;
     probeState = 0x10000000;
     probeFrame = 0x7100;
+    loaderValue = loaderHooks = loaderCalls = loaderReject = 0;
+    loaderType = loaderSize = 4;
+    loaderQueryStatus = 0;
+    earlyValue = devLoaderCalls = devLoaderUnhooks = 0;
+    earlyType = earlySize = 4;
+    earlyQueryStatus = 0;
+    devLoaderInstalled = devLoaderReject = devLoaderRejectUnhook = 0;
+}
+
+/* Model the original handler filling only the error buffer it reports. */
+static unsigned callLoader(unsigned slot, unsigned result)
+{
+    CHECK(!probeMasked);
+    ++loaderCalls;
+    if (slot == 18 && result == (unsigned)-9)
+        memcpy(probeImage + 0x2fe0, "NdisMissing", sizeof("NdisMissing"));
+    if (slot == 18 && result == (unsigned)-12)
+        memcpy(probeImage + 0x2400, "ndis.sys", sizeof("ndis.sys"));
+    if (loaderHooks & (1u << slot)) WkN51LoaderObserve(slot, result, PROBE_BASE + probeFrame);
+    CHECK(!probeMasked);
+    return result;
+}
+
+static void loaderTraceTest(void)
+{
+    const unsigned allHooks = (1u << 7) | (1u << 11) | (1u << 17) | (1u << 18);
+    unsigned bad;
+
+    for (bad = 0; bad < 6; ++bad) {
+        probeSetup();
+        probeValue = 0;
+        loaderValue = bad ? 1 : 0;
+        if (bad == 1) loaderType = 1;
+        if (bad == 2) loaderSize = 3;
+        if (bad == 3) loaderQueryStatus = 2;
+        if (bad == 4) probeCloseStatus = 6;
+        if (bad == 5) loaderValue = 2;
+        WkN51ProbeControl(0);
+        WkN51ProbeControl(1);
+        CHECK(!loaderHooks && !strstr(logText, "loader "));
+        CHECK(callLoader(18, (unsigned)-9) == (unsigned)-9 && loaderCalls == 1);
+        WkN51LoaderObserve(18, (unsigned)-9, PROBE_BASE + probeFrame);
+        CHECK(!probeReads && !strstr(logText, "loader "));
+    }
+
+    probeSetup();
+    probeValue = 0;
+    loaderValue = 1;
+    WkN51ProbeControl(0);
+    CHECK(loaderHooks == allHooks && !probeHooks);
+    CHECK(strstr(logText, "loader LoadModule2 hook install=ok"));
+    logText[0] = 0;
+    memcpy(probeImage + 0x1ff8, "C:\\WINDOWS\\MINIPORT.SYS", sizeof("C:\\WINDOWS\\MINIPORT.SYS"));
+    putDword(probeFrame + 8, PROBE_BASE + 0x1ff8);
+    putDword(probeFrame + 16, 8);
+    putDword(probeFrame + 20, PROBE_BASE + 0x2400);
+    putDword(probeFrame + 24, 11);
+    putDword(probeFrame + 28, PROBE_BASE + 0x2fe0);
+    CHECK(callLoader(7, 0) == 0);
+    CHECK(!strcmp(logText, "WKN51-PROBE loader LoadModule status=00000000 image=\"C:\\WINDOWS\\MINIPORT.SYS\"\r\n"));
+    logText[0] = 0;
+    CHECK(callLoader(17, (unsigned)-9) == (unsigned)-9);
+    CHECK(!strcmp(logText, "WKN51-PROBE loader LoadModuleEx status=fffffff7 image=\"C:\\WINDOWS\\MINIPORT.SYS\"\r\n"));
+    logText[0] = 0;
+    CHECK(callLoader(18, (unsigned)-9) == (unsigned)-9);
+    CHECK(!strcmp(logText, "WKN51-PROBE loader LoadModule2 status=fffffff7 image=\"C:\\WINDOWS\\MINIPORT.SYS\"\r\n"
+        "WKN51-PROBE loader LoadModule2 missing-import=\"NdisMissing\"\r\n"));
+    logText[0] = 0;
+    CHECK(callLoader(18, 0) == 0 && !strstr(logText, "missing-"));
+    logText[0] = 0;
+    putDword(probeFrame + 24, 4);
+    CHECK(callLoader(18, (unsigned)-9) == (unsigned)-9);
+    CHECK(strstr(logText, "missing-import=\"Ndis\""));
+    logText[0] = 0;
+    WkN51ProbeControl(1);
+    WkN51ProbeControl(2);
+    CHECK(callLoader(18, (unsigned)-12) == (unsigned)-12);
+    CHECK(strstr(logText, "loader LoadModule2 status=fffffff4 image=\"C:\\WINDOWS\\MINIPORT.SYS\""));
+    CHECK(strstr(logText, "loader LoadModule2 missing-dll=\"ndis.sys\""));
+    logText[0] = 0;
+    putDword(probeFrame + 4, 0x12345678);
+    putDword(probeFrame + 8, PROBE_BASE + 0x2fe0);
+    CHECK(callLoader(11, 1) == 1 && !logText[0]);
+    CHECK(callLoader(11, 0) == 0);
+    CHECK(!strcmp(logText, "WKN51-PROBE loader GetProcAddress status=00000000 handle=12345678 "
+        "lookup=c1002fe0 name=\"NdisMissing\"\r\n"));
+    logText[0] = 0;
+    putDword(probeFrame + 8, 19);
+    CHECK(callLoader(11, 0) == 0);
+    CHECK(strstr(logText, "lookup=00000013 name=\"?\""));
+    CHECK(loaderCalls == 9 && loaderHooks == allHooks && !probeUnhooks);
+
+    probeSetup();
+    probeValue = 0;
+    loaderValue = 1;
+    loaderReject = 18;
+    probeOpenStatus = 5;
+    WkN51ProbeControl(0);
+    CHECK(!loaderHooks && devLoaderInstalled);
+    probeOpenStatus = 0;
+    WkN51ProbeControl(1);
+    CHECK(loaderHooks == (allHooks & ~(1u << 18)) && devLoaderInstalled);
+    CHECK(strstr(logText, "loader LoadModule2 hook install=failed"));
+    CHECK(callLoader(18, (unsigned)-9) == (unsigned)-9 && loaderCalls == 1);
+    CHECK(!strstr(logText, "missing-import"));
+}
+
+/* The original service can load a miniport as soon as it runs. Sample
+ * publication there and return its status to the simulated caller. */
+static unsigned callDevLoader(unsigned id, const char name[8], unsigned tables)
+{
+    const unsigned offset = 0x1000;
+    putDword(probeFrame + 4, PROBE_BASE + offset);
+    putDword(offset + 4, id << 16);
+    memcpy(probeImage + offset + 12, name, 8);
+    if (devLoaderInstalled) WkN51ObserveDevLoader(PROBE_BASE + probeFrame);
+    CHECK(!probeMasked && published == tables);
+    ++devLoaderCalls;
+    return 0x13;
+}
+
+static void earlyPublishTest(void)
+{
+    unsigned bad;
+
+    for (bad = 0; bad < 3; ++bad) {
+        probeSetup();
+        probeValue = 0;
+        if (bad == 1) probeCloseStatus = 5;
+        if (bad == 2) {
+            earlyQueryStatus = 2;
+            devLoaderReject = 1;
+        }
+        WkN51ProbeControl(0);
+        CHECK(!devLoaderInstalled && !loaderHooks);
+        CHECK(callDevLoader(0x28, "NDIS    ", 0) == 0x13 && devLoaderCalls == 1);
+        if (!devLoaderReject) WkN51ObserveDevLoader(PROBE_BASE + probeFrame);
+        CHECK(!probeReads && !loads);
+        WkN51ProbeControl(1);
+        WkW120VxdDeviceInit();
+        WkN51ProbeControl(2);
+        CHECK(added == 1 && published == 1 && strstr(logText, "registered ndis.sys via Device_Init"));
+        CHECK(devNodeWalks == 1);
+    }
+
+    probeSetup();
+    probeValue = 0;
+    loaderValue = 1;
+    WkN51ProbeControl(0);
+    CHECK(devLoaderInstalled);
+    CHECK(callDevLoader(0x28, "NDIS    ", 0) == 0x13);
+    CHECK(strstr(logText, "Register_DevLoader ddb=NDIS\r\n") && !loads);
+    WkN51ProbeControl(1);
+    CHECK(devLoaderInstalled && !devLoaderUnhooks);
+    CHECK(callDevLoader(0x33, "CONFIGMG", 0) == 0x13 && devLoaderCalls == 2);
+    CHECK(strstr(logText, "Register_DevLoader ddb=CONFIGMG\r\n"));
+
+    for (bad = 0; bad < 7; ++bad) {
+        probeSetup();
+        probeValue = 0;
+        if (bad == 0) earlyQueryStatus = 2;  /* Value absent. */
+        if (bad == 1) earlyValue = 1;
+        if (bad == 2) earlyValue = 2;
+        if (bad == 3) earlyType = 1;
+        if (bad == 4) earlySize = 2;
+        if (bad == 5) earlyQueryStatus = 5;
+        if (bad == 6) probeOpenStatus = 2;   /* Service key absent. */
+        devLoaderRejectUnhook = (bad == 1);
+        WkN51ProbeControl(0);
+        CHECK(devLoaderInstalled && !loaderHooks);
+        CHECK(callDevLoader(0x33, "NDIS    ", 0) == 0x13);
+        CHECK(callDevLoader(0x28, "NDIS2   ", 0) == 0x13);
+        CHECK(!loads && !strstr(logText, "Register_DevLoader ddb="));
+        CHECK(callDevLoader(0x28, "NDIS    ", 1) == 0x13);
+        CHECK(callDevLoader(0x28, "NDIS    ", 1) == 0x13 && devLoaderCalls == 4);
+        CHECK(added == 1 && initialized == 1 && !powerHandler);
+        CHECK(strstr(logText, "registered ndis.sys via Register_DevLoader"));
+        WkN51ProbeControl(1);
+        WkW120VxdDeviceInit();
+        WkN51ProbeControl(2);
+        CHECK(added == 1 && published == 1 && powerHandler && powerEvents == 1);
+        CHECK(devLoaderUnhooks == 1 && devLoaderInstalled == devLoaderRejectUnhook);
+        CHECK(!devNodeWalks);
+    }
+
+    for (bad = 0; bad < 3; ++bad) {
+        probeSetup();
+        probeValue = 0;
+        earlyQueryStatus = 2;
+        loaderValue = (bad == 2);
+        WkN51ProbeControl(0);
+        CHECK(devLoaderInstalled);
+        if (bad == 1) {
+            failAdd = 1;
+            CHECK(callDevLoader(0x28, "NDIS    ", 0) == 0x13);
+            failAdd = 0;
+        }
+        WkN51ProbeControl(1);
+        if (bad == 2) {
+            CHECK(devLoaderInstalled);
+            CHECK(callDevLoader(0x28, "NDIS    ", 0) == 0x13 && !loads);
+        }
+        WkW120VxdDeviceInit();
+        WkN51ProbeControl(2);
+        CHECK(published == 1 && added == 1 + (bad == 1));
+        CHECK(strstr(logText, "registered ndis.sys via Device_Init"));
+        CHECK(devNodeWalks == 1);
+    }
 }
 
 static void probeTraceTest(void)
@@ -491,7 +865,8 @@ static void probeOff(const char *early, const char *late)
 static void probeLateReadTest(void)
 {
     static const char *const earlyLines[] = {
-        GATE0 "00000005/skip/skip value=none\r\n",
+        GATE0 "00000005/skip/skip value=none\r\n"
+        "WKN51-PROBE Register_DevLoader hook install=ok\r\n",
         GATE0 "00000000/00000002/00000000 value=none\r\n",
         GATE0 "00000000/00000000/00000006 value=00000001\r\n"
     };
@@ -503,7 +878,8 @@ static void probeLateReadTest(void)
         if (i == 1) probeQueryStatus = 2;
         if (i == 2) probeCloseStatus = 6;
         WkN51ProbeControl(0);
-        CHECK(!strcmp(logText, earlyLines[i]) && !probeHooks && !probeInstalled);
+        CHECK(!strcmp(logText, earlyLines[i]));
+        CHECK(!probeHooks && !probeInstalled && devLoaderInstalled == (i == 0));
         CHECK(probeRegOpens == 1 && probeRegReads == (i != 0) && probeRegCloses == (i != 0));
         CHECK(registerNativeTable(PROBE_BASE + 0x2004, probeArgs) == 4);
         CHECK(!strcmp(logText, earlyLines[i]));
@@ -750,7 +1126,11 @@ static void applyTest(const char *directory)
     }
 
     applySetup();
+    earlyQueryStatus = 2; /* Early publication defaults on. */
+    loaderValue = 1;      /* Exercise the devloader hook while apply is active. */
     WkN51ProbeControl(0);
+    CHECK(devLoaderInstalled);
+    CHECK(callDevLoader(0x28, "NDIS    ", 0) == 0x13 && !loads);
     hookName(names[0].Name, 100, 8);
     hookName("OtherNativeName", 17, 2); /* Reuse the first table's string. */
     memcpy(probeImage + 0x2110, "HAL.DLL", 8);
@@ -863,7 +1243,8 @@ static void applyWithoutDetectors(void)
 
 int main(int argc, char **argv)
 {
-    const char *directory = argc == 2 ? argv[1] : "C:\\WINDOWS";
+    const char *directory = argc >= 2 ? argv[1] : "C:\\WINDOWS";
+    failFast = getenv("WK51_TEST_FAIL_FAST") != NULL;
     if (!strcmp(directory, "--no-detector")) {
         applyWithoutDetectors();
         printf("wkn51vxd without detectors: %u checks, %u failures\n", checks, failures);
@@ -1041,6 +1422,9 @@ int main(int argc, char **argv)
 
     probeTest();
     probeTraceTest();
+    loaderTraceTest();
+    fallbackPublicationTest(argc == 3);
+    earlyPublishTest();
     applyTest(directory);
     printf("wkn51vxd: %u checks, %u failures\n", checks, failures);
     return failures != 0;

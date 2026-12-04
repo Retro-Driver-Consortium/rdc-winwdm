@@ -6,6 +6,7 @@
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#include <stddef.h>
 #include "wkw120vxd.h"
 #include "wkvercap.h"
 
@@ -32,6 +33,33 @@ long WK_CDECL WkW120RegQueryValueEx(unsigned long key, const char *name, unsigne
 long WK_CDECL WkW120RegSetValueEx(unsigned long key, const char *name, unsigned long reserved,
     unsigned long type, const void *data, unsigned long bytes);
 long WK_CDECL WkW120RegFlushKey(unsigned long key);
+
+#ifdef WK_N51_VXD
+/* CONFIGMG.H, CONFIGMG.INC, CFG.H and VMMREG.H (record 0080). */
+#define WKN51_CM_PROB_DEVLOADER_FAILED 2UL
+#define WKN51_DN_HAS_PROBLEM 0x400UL
+#define WKN51_CM_REGISTRY_HARDWARE 0UL
+#define WKN51_REG_SZ 1UL
+
+unsigned long WK_CDECL WkN51LocateDevNode(unsigned long *node, const char *id, unsigned long flags);
+unsigned long WK_CDECL WkN51GetParent(unsigned long *parent, unsigned long node, unsigned long flags);
+unsigned long WK_CDECL WkN51GetChild(unsigned long *child, unsigned long node, unsigned long flags);
+unsigned long WK_CDECL WkN51GetSibling(unsigned long *sibling, unsigned long node, unsigned long flags);
+unsigned long WK_CDECL WkN51GetDevNodeStatus(unsigned long *status, unsigned long *problem,
+    unsigned long node, unsigned long flags);
+unsigned long WK_CDECL WkN51ReadRegistryValue(unsigned long node, const char *subkey, const char *name,
+    unsigned long type, void *data, unsigned long *bytes, unsigned long flags);
+
+typedef struct {
+    int FirstEdition;
+    int Early;
+    unsigned long OrdinalBase;
+} WKN51_PUBLICATION;
+
+static int wkN51TablePublished, wkN51Publishing;
+static const char *wkN51PublishedLibrary;
+static void wkN51ReportDevNodes(const char *phase);
+#endif
 
 /* VMM.H: HEAPZEROINIT; VXDLDR.H: PELDR_LOADFLAG_KEEP_INIT and
  * PELDR_ERR_FILE_UNABLETOOPEN and PELDR_ERR_IMAGE_UNDEFINEDIMPORT
@@ -148,7 +176,6 @@ static int wkLibraryPath(char *out, const char *file)
     return 1;
 }
 
-#ifndef WK_N51_VXD
 static void wkDebugHex(unsigned long value)
 {
     static const char digits[] = "0123456789ABCDEF";
@@ -161,6 +188,7 @@ static void wkDebugHex(unsigned long value)
     WkW120Debug(hex);
 }
 
+#ifndef WK_N51_VXD
 static void wkPortClsFailure(const char *operation, const char *target, long rc)
 {
     WkW120Debug("WKW120: ");
@@ -391,7 +419,7 @@ static void *WK_CDECL wkN51Lookup(unsigned operation, void *lease, const char *n
 {
     const char *dir;
     char path[300], *end = path;
-    unsigned long handle = (unsigned long)lease;
+    unsigned long handle = (unsigned long)(size_t)lease;
     void **iat;
     long rc;
     switch (operation) {
@@ -419,7 +447,7 @@ static void *WK_CDECL wkN51Lookup(unsigned operation, void *lease, const char *n
             wkN51Log("companion loader status: ", status);
             return 0;
         }
-        return (void *)handle;
+        return (void *)(size_t)handle;
     case WK51_NATIVE_FIND:
         if (!handle || !name) return 0;
         iat = WkW120PeldrGetProcAddress(handle, name, 0);
@@ -433,10 +461,6 @@ static void *WK_CDECL wkN51Lookup(unsigned operation, void *lease, const char *n
 
 static signed char wkN51Detection[WKN51_DETECTOR_COUNT];
 
-typedef struct {
-    int FirstEdition;
-    unsigned long OrdinalBase;
-} WKN51_LOADER_CONTEXT;
 static long wkReadDetection(unsigned short number);
 
 static void wkN51Log(const char *message, const char *name)
@@ -563,7 +587,7 @@ static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
 #ifdef WK_N51_VXD
     rc = WkW120PeldrLoadModuleEx(module, path, 0, WKW120_PELDR_KEEP_INIT);
     if (rc || !*module) return rc ? rc : -1;
-    if (((const WKN51_LOADER_CONTEXT *)ctx)->FirstEdition) return 0;
+    if (((const WKN51_PUBLICATION *)ctx)->FirstEdition) return 0;
     setLookup = (WK51_SET_LOOKUP)WkW120PeldrGetProcAddress(*module, "WkN51SetNativeLookup", 0);
     if (!setLookup || !WkW120PeldrGetProcAddress(*module, WKW120_SET_REGISTERED, 0)) {
         if (WkW120PeldrFreeModule(*module, 0) != 0)
@@ -627,15 +651,29 @@ static long WK_CDECL wkAddTable(void *ctx, unsigned long *table, const char *mod
 {
     long rc;
 #ifdef WK_N51_VXD
-    unsigned long override = ((const WKN51_LOADER_CONTEXT *)ctx)->OrdinalBase;
+    const WKN51_PUBLICATION *publication = (const WKN51_PUBLICATION *)ctx;
+    unsigned long override = publication->OrdinalBase;
+
     if (override) ordinalBase = override;
+    if (publication->Early) {
+        /* CONFIGMG is still setting up devloaders. Walk the tree only
+         * when Device_Init handles publication. */
+        WkW120Debug("WKN51: Register_DevLoader publishing ndis.sys\r\n");
+    } else {
+        wkN51ReportDevNodes("Device_Init before ndis.sys publication");
+        WkW120Debug("WKN51: Device_Init publishing ndis.sys\r\n");
+    }
 #else
     (void)ctx;
 #endif
     rc = WkW120PeldrAddExportTable(table, module, functions, names, ordinalBase,
         nameList, ordinals, addresses, 0);
 #ifdef WK_N51_VXD
-    if (!rc) WkW120Debug("WKN51: registered ndis.sys\r\n");
+    if (!rc && *table) {
+        wkN51TablePublished = 1;
+        WkW120Debug(publication->Early ? "WKN51: registered ndis.sys via Register_DevLoader\r\n" :
+            "WKN51: registered ndis.sys via Device_Init\r\n");
+    }
 #endif
     return rc;
 }
@@ -876,44 +914,125 @@ static void wkInstallAvsProbe(void)
 }
 #endif
 
+#ifdef WK_N51_VXD
+static int wkN51DevloaderFailed(unsigned long node)
+{
+    unsigned long status, problem;
+
+    return WkN51GetDevNodeStatus(&status, &problem, node, 0) == 0 &&
+        (status & WKN51_DN_HAS_PROBLEM) && problem == WKN51_CM_PROB_DEVLOADER_FAILED;
+}
+
+static int wkN51NetDevNode(unsigned long node)
+{
+    char className[4];
+    unsigned long bytes = sizeof(className);
+
+    if (WkN51ReadRegistryValue(node, 0, "Class", WKN51_REG_SZ, className, &bytes,
+            WKN51_CM_REGISTRY_HARDWARE) != 0 || bytes != sizeof(className))
+        return 0;
+    return (className[0] == 'N' || className[0] == 'n') &&
+        (className[1] == 'E' || className[1] == 'e') &&
+        (className[2] == 'T' || className[2] == 't') && !className[3];
+}
+
+/* Use the parent links so even a deep device tree needs no extra stack. */
+static unsigned long wkN51NextDevNode(unsigned long node, unsigned long root)
+{
+    unsigned long next;
+    if (WkN51GetChild(&next, node, 0) == 0) return next;
+    while (node != root) {
+        if (WkN51GetSibling(&next, node, 0) == 0) return next;
+        if (WkN51GetParent(&next, node, 0) != 0) break;
+        node = next;
+    }
+    return 0;
+}
+
+static void wkN51ReportDevNodes(const char *phase)
+{
+    unsigned long root, node, failed = 0, net = 0;
+    unsigned long result = WkN51LocateDevNode(&root, 0, 0);
+
+    WkW120Debug("WKN51: ");
+    WkW120Debug(phase);
+    if (result != 0) {
+        WkW120Debug(": CONFIGMG root unavailable, result ");
+        wkDebugHex(result);
+        WkW120Debug("\r\n");
+        return;
+    }
+    for (node = wkN51NextDevNode(root, root); node; node = wkN51NextDevNode(node, root)) {
+        if (!wkN51DevloaderFailed(node)) continue;
+        ++failed;
+        if (wkN51NetDevNode(node)) ++net;
+    }
+    WkW120Debug(": Problem-02 devnodes ");
+    wkDebugHex(failed);
+    WkW120Debug(", Net ");
+    wkDebugHex(net);
+    WkW120Debug("\r\n");
+}
+
+void WK_CDECL WkN51Publish(int early)
+{
+    WKW120_ENTRY entry = WkW120Entries[0];
+    WKN51_PUBLICATION publication;
+    WKW120_NAME missing[WKN51_EXPORT_COUNT];
+    const WKW120_LOADER loader = {
+        &publication, wkAllocate, wkFree, wkLoad, wkResolve, wkDetect,
+        wkAddTable, wkRemoveTable, wkFreeLibrary, wkLog, wkReadOption
+    };
+
+    if (wkN51TablePublished || wkN51Publishing) return;
+    wkN51Publishing = 1;
+    publication.FirstEdition = 0;
+    publication.Early = early;
+    if (wkN51Prepare(&entry, &publication.FirstEdition)) {
+        /* The FE native array occupies ordinals 1 through 261. */
+        if (publication.FirstEdition) publication.OrdinalBase = 0x1000;
+        else {
+            publication.OrdinalBase = wkN51Apply(&entry, missing);
+            if (publication.OrdinalBase) WkN51FullLookupReport(entry.Count);
+            else wkN51Fallback(&entry, missing);
+        }
+        if (entry.Count) {
+            wkN51Log("selected library: ", entry.Library);
+            WkW120VxdRun(&loader, &entry, 1);
+            if (wkN51TablePublished) wkN51PublishedLibrary = entry.Library;
+        }
+    }
+    wkN51Publishing = 0;
+}
+
+#ifdef WK_N51_VXD_TEST
+void WK_CDECL WkN51TestResetPublication(void)
+{
+    wkN51Power = 0;
+    wkN51TablePublished = 0;
+    wkN51PublishedLibrary = 0;
+}
+#endif
+#endif
+
 void WK_CDECL WkW120VxdDeviceInit(void)
 {
 #ifdef WK_N51_VXD
-    WKW120_ENTRY entry = WkW120Entries[0];
-    WKW120_NAME missing[WKN51_EXPORT_COUNT];
-    WKN51_LOADER_CONTEXT context = { 0, 0 };
-#else
-    int option = 0;
-#endif
-    const WKW120_LOADER loader = {
-#ifdef WK_N51_VXD
-        &context,
-#else
-        &option,
-#endif
-        wkAllocate, wkFree, wkLoad, wkResolve, wkDetect,
-        wkAddTable, wkRemoveTable, wkFreeLibrary, wkLog, wkReadOption
-    };
-#ifdef WK_N51_VXD
-    /* Give the core the selected name so its load errors name the file it tried. */
-    wkN51Power = 0;
-    if (!wkN51Prepare(&entry, &context.FirstEdition)) return;
-    /* The FE native array occupies ordinals 1 through 261. */
-    if (context.FirstEdition) context.OrdinalBase = 0x1000;
-    else {
-        context.OrdinalBase = wkN51Apply(&entry, missing);
-        if (context.OrdinalBase) WkN51FullLookupReport(entry.Count);
-        else wkN51Fallback(&entry, missing);
-    }
-    if (!entry.Count) return;
-    wkN51Log("selected library: ", entry.Library);
-    WkW120VxdRun(&loader, &entry, 1);
+    WkW120Debug("WKN51: Device_Init\r\n");
+    WkN51Publish(0);
+    if (!wkN51TablePublished)
+        WkW120Debug("WKN51: Device_Init did not publish ndis.sys\r\n");
     if (wkN51Power) {
         wkN51PowerEvent(7, 0);
         if (WkN51RegisterPower(wkN51PowerEvent, 0x80000000UL) != 0)
-            wkN51Log("could not register power callback: ", entry.Library);
+            wkN51Log("could not register power callback: ", wkN51PublishedLibrary);
     }
 #else
+    int option = 0;
+    const WKW120_LOADER loader = {
+        &option, wkAllocate, wkFree, wkLoad, wkResolve, wkDetect,
+        wkAddTable, wkRemoveTable, wkFreeLibrary, wkLog, wkReadOption
+    };
     WkW120Debug("WKW120: Device_Init\r\n");
     WkW120VxdRun(&loader, WkW120Entries, WkW120EntryCount);
     wkAddUsbdAlias(option);

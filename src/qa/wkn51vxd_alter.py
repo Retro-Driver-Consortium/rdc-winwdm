@@ -18,7 +18,7 @@ SRC = Path(__file__).resolve().parents[1]
 ALTERED = (
     ("skip unknown native gate", "if (native < 0)", "if (native < -1)"),
     ("skip FE miniport detector", "long miniport = wkReadDetection(WKN50_MINIPORT);", "long miniport = 1;"),
-    ("overlap the FE native ordinals", "context.OrdinalBase = 0x1000;", "context.OrdinalBase = 1;"),
+    ("overlap the FE native ordinals", "publication.OrdinalBase = 0x1000;", "publication.OrdinalBase = 1;"),
     ("mix the FE register thunk with native deregistration", "detector == WKN50_DEREGISTER && answer",
      "detector == WKN50_DEREGISTER && !answer"),
     ("skip FE intermediate device detector", "long imDevice = wkReadDetection(WKN50_IM_DEVICE);", "long imDevice = 1;"),
@@ -50,6 +50,21 @@ ALTERED = (
     ("ignore AC notifications", "function == 7 &&", "function == 8 &&"),
     ("accept unknown AC state", "status.AcLine <= 1", "status.AcLine != 0"),
     ("lose native probe on unload", "if (handle) WkW120PeldrFreeModule(handle, 0);", "(void)handle;"),
+    ("publish twice", "if (wkN51TablePublished || wkN51Publishing) return;",
+     "if (wkN51Publishing) return;"),
+    ("skip the Device_Init fallback", "    WkN51Publish(0);", "    (void)0;"),
+    ("accept a missing table handle", "if (!rc && *table) {", "if (!rc) {"),
+    ("ignore the node's problem status", "        (status & WKN51_DN_HAS_PROBLEM) && problem ==", "        problem =="),
+    ("count other problem codes",
+     "(status & WKN51_DN_HAS_PROBLEM) && problem == WKN51_CM_PROB_DEVLOADER_FAILED;",
+     "(status & WKN51_DN_HAS_PROBLEM) && problem != 0;"),
+    ("lose the pre-publication count", 'wkN51ReportDevNodes("Device_Init before ndis.sys publication");',
+     'if (publication->Early) wkN51ReportDevNodes("Device_Init before ndis.sys publication");'),
+    ("count a different class as Net", "    return (className[0] == 'N'",
+     "    if (className[0] == 'U') return 1;\n    return (className[0] == 'N'"),
+    ("reject a differently cased Net class", "className[0] == 'N' || className[0] == 'n'",
+     "className[0] == 'N'"),
+    ("skip nested nodes", "    if (WkN51GetChild(&next, node, 0) == 0) return next;\n", ""),
     ("publish a name found by the hook", "if (!hooked && !detected) missing[kept++]", "if (!detected) missing[kept++]"),
     ("silence detector disagreements", 'wkN51Log("full lookup disagrees with detector: ", name->Name);',
      "(void)name;"),
@@ -58,8 +73,8 @@ ALTERED = (
     ("drop the supplement on ordinal overflow", 'wkN51Log("supplement exceeds the ordinal range", "");',
      'wkN51Log("supplement exceeds the ordinal range", "");\n        entry->Count = 0;'),
     ("skip native lookup and power at a nonzero base",
-     "if (((const WKN51_LOADER_CONTEXT *)ctx)->FirstEdition) return 0;",
-     "if (((const WKN51_LOADER_CONTEXT *)ctx)->OrdinalBase) return 0;"),
+     "if (((const WKN51_PUBLICATION *)ctx)->FirstEdition) return 0;",
+     "if (((const WKN51_PUBLICATION *)ctx)->OrdinalBase) return 0;"),
     ("shadow a confirmed native name on ordinal overflow",
      "if (haveNames && WkN51FullLookupHas(name->Name)) continue;", "(void)haveNames;"),
     ("register at the legacy base during full lookup", "if (override) ordinalBase = override;",
@@ -228,6 +243,42 @@ EXPORT_PROBE_ALTERED = (
      "(void)args;"),
 )
 
+LOADER_TRACE_ALTERED = (
+    ("trace with a zero DWORD", "traceValue == 1", "traceValue <= 1"),
+    ("accept the wrong registry type", "traceType == 4 && ", ""),
+    ("accept a short registry value", "traceSize == 4 && ", ""),
+    ("ignore a registry query failure", "traceStatus == 0 && ", "(traceStatus == 0 || traceStatus == 2) && "),
+    ("drop the loader status", 'kind, result, name[0] ? name : "?"', 'kind, 0u, name[0] ? name : "?"'),
+    ("read the output module handle as the file name", "stack ? dword(stack + 8) : 0",
+     "stack ? dword(stack + 4) : 0"),
+    ("read the DLL buffer for an undefined import", "sizeOffset = 24;", "sizeOffset = 16;"),
+    ("ignore the error buffer size", "dword(stack + sizeOffset));", "sizeof(name));"),
+    ("report missing names on success", "result == (unsigned)UNDEFINED_IMPORT",
+     "(result == 0 || result == (unsigned)UNDEFINED_IMPORT)"),
+    ("trace successful procedure lookups", " || (service == GET_PROC_ADDRESS && result)", ""),
+    ("skip the late gate", "if (trace && !loaderEnabled) installLoaderTrace();", "(void)trace;"),
+)
+
+DEVLOADER_ALTERED = (
+    ("disable early publication without a service key", "*early = !message;", "*early = 0;"),
+    ("enable early publication on zero", "earlyValue == 0", "earlyValue == 1"),
+    ("require DWORD 1 for early publication", "earlyValue == 0", "earlyValue != 1"),
+    ("accept a wrong early registry type", "earlyType == 4 && ", ""),
+    ("accept a short early registry value", "earlySize == 4 && ", ""),
+    ("treat a missing value as DWORD zero", "earlyStatus == 0 && ", "(earlyStatus == 0 || earlyStatus == 2) && "),
+    ("ignore zero if registry close fails", "        *trace = traceStatus",
+     "        if (closeStatus) *early = !message;\n        *trace = traceStatus"),
+    ("publish before full lookup can apply", "earlyEnabled = early && !captureApply;",
+     "earlyEnabled = early;"),
+    ("match only by name", "earlyEnabled && id == 0x28 &&", "earlyEnabled && id != 0 &&"),
+    ("match only by id", "i == 4 &&", "i >= 4 &&"),
+    ("publish with only tracing enabled", "if (earlyEnabled && id", "if ((earlyEnabled || loaderEnabled) && id"),
+    ("skip installing for early publication alone", "if (trace || earlyEnabled) installDevLoaderHook();",
+     "if (trace) installDevLoaderHook();"),
+    ("leave early publication active at Device_Init", "        earlyEnabled = 0;", "        (void)earlyEnabled;"),
+    ("omit the DDB name", 'probeLog("Register_DevLoader ddb=%s", name)', 'probeLog("Register_DevLoader ddb=?")'),
+)
+
 LOOKUP_PROBE_ALTERED = (
     ("gate the entry trace on the registry value", 'probeLog("control msg=%x", message);',
      'if (enabled) probeLog("control msg=%x", message);'),
@@ -349,6 +400,12 @@ HOOK_ALTERED = (
      "    cmp eax, 0\n    je .probe\n    pushfd\n    pushad\n    cld\n    push dword probe_control_count"),
     ("skip the critical gate dispatch", "cmp eax, 0                    ; Sys_Critical_Init",
      "cmp eax, 3                    ; Sys_Critical_Init"),
+    ("skip the Init_Complete diagnostic dispatch", "cmp eax, 2                    ; Init_Complete",
+     "cmp eax, 3                    ; Init_Complete"),
+    ("restore the appy-time service thunk",
+     "WKW120_VXDCALL _WkN51ReadRegistryValue, 0033003Eh, 7\n",
+     "WKW120_VXDCALL _WkN51ReadRegistryValue, 0033003Eh, 7\n"
+     "WKW120_VXDCALL _WkN51CallAtAppyTime, 0033004Eh, 3\n"),
     ("skip the device gate dispatch", "    push eax\n    call _WkN51ProbeControl\n    add esp, 4",
      "    push eax\n    times 5 nop\n    add esp, 4"),
     ("pass the preamble as the hook entry", "mov esi, probe_hook", "mov esi, probe_hook - 8"),
@@ -365,6 +422,31 @@ HOOK_ALTERED = (
     ("lose the service return registers", "    add esp, 8\n    popad", "    add esp, 8\n    nop"),
     ("lose the service return flags", "    add esp, 8\n    popad\n    popfd",
      "    add esp, 8\n    popad\n    nop"),
+)
+
+
+LOADER_HOOK_ALTERED = (
+    ("call the wrong load service", "12h, 8", "13h, 8"),
+    ("copy too few arguments", "12h, 8", "12h, 7"),
+    ("skip the chain", "    call %%chain", "    nop"),
+    ("chain without restoring entry flags", "    popfd\n    call %%chain", "    nop\n    call %%chain"),
+    ("lose the loader result", "push eax                      ; loader result", "push edx"),
+    ("report the copied frame", "36 + 4 * (%3 + 1)", "36"),
+    ("skip restoring returned flags", "    popfd\n    lea esp", "    nop\n    lea esp"),
+    ("leave the saved flags on the stack", "lea esp, [esp + 4 * (%3 + 1)]", "lea esp, [esp + 4 * %3]"),
+)
+
+
+DEVLOADER_HOOK_ALTERED = (
+    ("hook a different CONFIGMG service", "mov eax, 00330032h", "mov eax, 00330033h"),
+    ("observe after the original service", "    call _WkN51ObserveDevLoader", "    jmp devloader_chain"),
+    ("leave registers altered on chaining", "    popad\n    popfd\n    jmp devloader_chain",
+     "    add esp, 32\n    popfd\n    jmp devloader_chain"),
+    ("leave flags altered on chaining", "    popfd\n    jmp devloader_chain",
+     "    add esp, 4\n    jmp devloader_chain"),
+    ("leave the observer argument on the stack", "    call _WkN51ObserveDevLoader\n    add esp, 4",
+     "    call _WkN51ObserveDevLoader\n    nop"),
+    ("skip the original service", "    jmp devloader_chain\n\nalign", "    ret\n\nalign"),
 )
 
 
@@ -387,12 +469,57 @@ def coff_call_targets(data, code):
     return targets
 
 
+def loader_entries_match(code, calls):
+    slots = set()
+    for service, argc in ((7, 3), (11, 3), (17, 4), (18, 8)):
+        register = re.findall(rb"\x56\xb8" + bytes((service, 0, 0x27, 0)) +
+                              rb"\xbe(.{4})\xcd\x20\x90\x00\x01\x00\x0f\x93\xc0\x0f\xb6\xc0\x5e\xc3",
+                              code, re.DOTALL)
+        if len(register) != 1:
+            return False
+        entry, = struct.unpack("<I", register[0])
+        if code[entry - 8:entry - 4] != bytes.fromhex("eb 06 ff 25"):
+            return False
+        slot, = struct.unpack_from("<I", code, entry - 4)
+        if slot in slots or slot % 4 or code[slot:slot + 4] != b"\0" * 4:
+            return False
+        slots.add(slot)
+
+        # PUSH [ESP+constant] gets args from last to first as ESP moves.
+        frame = 4 * (argc + 1)
+        before = b"\x9c" + bytes((0xff, 0x74, 0x24, frame)) * argc
+        before += bytes((0xff, 0x74, 0x24, argc * 4, 0x9d, 0xe8))
+        chain = entry + len(before)
+        if code[entry:chain] != before or chain + 4 + struct.unpack_from("<i", code, chain)[0] != entry - 6:
+            return False
+        after = bytes((0x9c, 0x60, 0xfc, 0x8d, 0x4c, 0x24, 36 + frame, 0x51, 0x50, 0x6a, service, 0xe8))
+        observer = chain + 4 + len(after)
+        if code[chain + 4:observer] != after or calls.get(observer) != b"_WkN51LoaderObserve":
+            return False
+        if code[observer + 4:observer + 14] != bytes((0x83, 0xc4, 12, 0x61, 0x9d, 0x8d, 0x64, 0x24, frame, 0xc3)):
+            return False
+    return True
+
+
+def devloader_entry_matches(code, calls):
+    entries = re.findall(rb"\x56\xb8\x32\x00\x33\x00\xbe(.{4})\xcd\x20"
+                         rb"(?:\x90\x00|\x1c\x01)\x01\x00\x0f\x93\xc0\x0f\xb6\xc0\x5e\xc3",
+                         code, re.DOTALL)
+    if len(entries) != 2 or entries[0] != entries[1]:
+        return False
+    entry, = struct.unpack("<I", entries[0])
+    return (code[entry - 8:entry - 4] == bytes.fromhex("eb 06 ff 25") and
+            code[entry:entry + 9] == bytes.fromhex("9c 60 fc 8d 4c 24 24 51 e8") and
+            calls.get(entry + 9) == b"_WkN51ObserveDevLoader" and
+            code[entry + 13:entry + 20] == bytes.fromhex("83 c4 04 61 9d eb e6"))
+
+
 def check_hook_entry(root):
     original = (SRC / "kernel/wkw120vxd.asm").read_text(encoding="ascii")
     source, obj = root / "hook.asm", root / "hook.obj"
     assembler = shlex.split(os.environ.get("NASM", "nasm"))
     # In the COFF image the entry immediates are offsets in .text.
-    for label, old, new in (("unaltered", "", ""),) + HOOK_ALTERED:
+    for label, old, new in (("unaltered", "", ""),) + HOOK_ALTERED + LOADER_HOOK_ALTERED + DEVLOADER_HOOK_ALTERED:
         if old and old not in original:
             raise RuntimeError(f"{label}: original missing")
         source.write_text(original.replace(old, new, 1) if old else original, encoding="ascii")
@@ -417,11 +544,18 @@ def check_hook_entry(root):
         if dispatch:
             critical, complete = (control + dispatch.end(branch) + struct.unpack("<b", dispatch[branch])[0]
                                   for branch in ("critical", "complete"))
+            probe = re.match(rb"\x60\x50\xe8(?P<call>.{4})\x83\xc4\x04\x61\xeb(?P<done>.)",
+                             code[complete:], re.DOTALL)
             dispatch_matches = (calls.get(control + dispatch.start("trace")) == b"_WkN51ProbeTrace" and
                                 calls.get(control + dispatch.start("gate")) == b"_WkN51ProbeControl" and
                                 calls.get(control + dispatch.start("init")) == b"_WkW120VxdDeviceInit" and
-                                critical == complete and code[critical:critical + 3] == b"\x60\x50\xe8" and
-                                calls.get(critical + 3) == b"_WkN51ProbeControl")
+                                critical == complete and probe and
+                                calls.get(complete + probe.start("call")) == b"_WkN51ProbeControl")
+            if dispatch_matches:
+                done = complete + probe.end() + struct.unpack("<b", probe["done"])[0]
+                dispatch_matches = code[done:done + 2] == b"\xf8\xc3"
+        # CONFIGMG Call_At_Appy_Time must never be invoked by the VxD.
+        appy_call = bytes.fromhex("cd 20 4e 00 33 00")
         matches = False
         if len(entries) == 2 and entries[0] == entries[1]:
             entry, = struct.unpack("<I", entries[0])
@@ -436,9 +570,10 @@ def check_hook_entry(root):
                        calls.get(entry + hook.start("observe")) == b"_WkN51ProbeObserve" and
                        entry + hook.end("chain") + struct.unpack("<i", hook["chain"])[0] == entry - 6 and
                        calls.get(entry + hook.start("complete")) == b"_WkN51ProbeComplete")
-        if bool(matches and dispatch_matches) == bool(old):
+        if bool(matches and dispatch_matches and appy_call not in code and loader_entries_match(code, calls) and
+                devloader_entry_matches(code, calls)) == bool(old):
             raise RuntimeError(f"{label}: unexpected control or hook ABI result")
-    print(f"WKN51 control trace, gate dispatch and hook chain: {len(HOOK_ALTERED)} altered copies caught")
+    print(f"WKN51 control trace, gate dispatch and hook chain: {len(HOOK_ALTERED + LOADER_HOOK_ALTERED + DEVLOADER_HOOK_ALTERED)} altered copies caught")
 
 
 STUB_ALTERED = (
@@ -703,7 +838,7 @@ def check_altered(original, source, exe, command, altered, runs=((),)):
             raise RuntimeError(f"{label}: expected one original")
         source.write_text(original.replace(old, new, 1) if old else original, encoding="ascii")
         subprocess.run(command, check=True)
-        trials = [subprocess.run([str(exe), *args], capture_output=True, timeout=60,
+        trials = [subprocess.run([str(exe), *args], cwd=SRC, capture_output=True, timeout=60,
                                  env=dict(os.environ, WK51_TEST_FAIL_FAST="1")) for args in runs]
         exits = {trial.returncode for trial in trials}
         if not exits <= {0, 1} or (1 in exits) != bool(old):
@@ -732,9 +867,9 @@ def main():
         ]
         probe_file = SRC / "kernel/wkw120vxd_probe.c"
         check_altered(platform, source, exe, vxd_command + [str(probe_file)], ALTERED,
-                      runs=((), ("C:\\WINDOWS\\",)))
+                      runs=((), ("C:\\WINDOWS\\", "empty")))
         check_altered(probe_file.read_text(encoding="ascii"), source, exe,
-                      vxd_command + [str(SRC / "kernel/wkw120vxd_plat.c")], LOOKUP_PROBE_ALTERED)
+                      vxd_command + [str(SRC / "kernel/wkw120vxd_plat.c")], LOOKUP_PROBE_ALTERED + LOADER_TRACE_ALTERED + DEVLOADER_ALTERED)
         names = root / "wkn51names.c"
         original_names = names.read_text(encoding="ascii")
         without_detectors, changed = re.subn(
@@ -761,17 +896,17 @@ def main():
         check_altered(library, source, exe, command, LIBRARY_ALTERED + MAPPER_ALTERED)
         check_altered(library, source, exe, command + ["-DWK51_QUERY_SAFE"], SAFE_ALTERED)
         command = compiler + [
-            "-pthread", "-DWK51_TEST", f'-DWK51_SOURCE="{source}"',
+            "-pthread", "-DWK51_TEST", f'-DWK51_SOURCE="{source.as_posix()}"',
             "-I" + str(SRC / "ndis"), str(SRC / "qa/wkn51_test.c"),
             str(SRC / "ndis/ndis51.c"), "-o", str(exe),
         ]
         check_altered(library, source, exe, command, STUB_ALTERED)
         check_altered(library, source, exe, command + ["-DWK51_ROUTE_9X"], ROUTE_ALTERED)
-        command = compiler + [f'-DPROBE_IO_SOURCE="{source}"',
+        command = compiler + [f'-DPROBE_IO_SOURCE="{source.as_posix()}"',
                               str(SRC / "qa/wkwltest/wkwlprobeio_test.c"), "-o", str(exe)]
         check_altered((SRC / "qa/wkwltest/wkwlprobeio.h").read_text(encoding="ascii"),
                       source, exe, command, PROBE_IO_ALTERED)
-        command = compiler + [f'-DHOSTCTL_LIB_SOURCE="{source}"', "-I" + str(SRC / "qa"),
+        command = compiler + [f'-DHOSTCTL_LIB_SOURCE="{source.as_posix()}"', "-I" + str(SRC / "qa"),
                               str(SRC / "qa/hostctl_test.c"), "-o", str(exe)]
         check_altered((SRC / "qa/hostctl_lib.h").read_text(encoding="ascii"),
                       source, exe, command, NET_ADOPTION_ALTERED)
@@ -780,6 +915,8 @@ def main():
     print(f"wkn51vxd altered copies: {len(ALTERED)} caught")
     print(f"NDIS export probe diagnostics altered copies: {len(EXPORT_PROBE_ALTERED)} caught")
     print(f"WKN51 full lookup probe altered copies: {len(LOOKUP_PROBE_ALTERED)} caught")
+    print(f"WKN51 loader trace altered copies: {len(LOADER_TRACE_ALTERED)} caught")
+    print(f"WKN51 devloader observer altered copies: {len(DEVLOADER_ALTERED)} caught")
     print(f"WKN51 full lookup without detectors: {len(NO_DETECTOR_ALTERED)} altered copies caught")
     print(f"wkn50fe control altered copies: {len(FE_ALTERED)} caught")
     print(f"wkn51 library altered copies: {len(LIBRARY_ALTERED + MAPPER_ALTERED + SAFE_ALTERED)} caught")

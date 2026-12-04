@@ -12,6 +12,13 @@ unsigned WK_CDECL WkN51ProbeCopyPageTable(unsigned, unsigned, unsigned *, unsign
 unsigned WK_CDECL WkN51ProbeGetDdb(unsigned);
 int WK_CDECL WkN51ProbeHook(void);
 int WK_CDECL WkN51ProbeUnhook(void);
+int WK_CDECL WkN51HookDevLoader(void);
+int WK_CDECL WkN51UnhookDevLoader(void);
+void WK_CDECL WkN51Publish(int early);
+int WK_CDECL WkN51HookLoadModule(void);
+int WK_CDECL WkN51HookLoadModuleEx(void);
+int WK_CDECL WkN51HookLoadModule2(void);
+int WK_CDECL WkN51HookGetProc(void);
 unsigned WK_CDECL WkN51ProbeInitState(void);
 unsigned WK_CDECL WkN51ProbeMask(void);
 void WK_CDECL WkN51ProbeRestore(unsigned);
@@ -69,7 +76,7 @@ typedef struct {
     WKN_EXP_CALL_REPORT Report;
 } HOOK_CALL;
 
-static int enabled, observing;
+static int enabled, observing, loaderEnabled, earlyEnabled, devLoaderHooked;
 /* The VxD links its data resident, including uninitialised static storage. */
 static READING scanReading, hookReading;
 static WKN_EXP_ENTRY entries[512];
@@ -443,19 +450,136 @@ static const char *hashAgreement(void)
     return "agree";
 }
 
-static int probeGate(unsigned message, int *apply)
+/* Windows 98 SE DDK VXDLDR.H: PE service ordinals and image errors. */
+enum {
+    LOAD_MODULE = 0x07, GET_PROC_ADDRESS = 0x0b,
+    LOAD_MODULE_EX = 0x11, LOAD_MODULE_2 = 0x12,
+    UNDEFINED_IMPORT = -9, UNDEFINED_DLL = -12,
+    LOADER_NAME_BYTES = 260
+};
+
+static void loaderString(char *out, unsigned address, unsigned bytes)
+{
+    unsigned copied = 0, i, chunk;
+    const unsigned char *p;
+
+    if (bytes >= LOADER_NAME_BYTES) bytes = LOADER_NAME_BYTES - 1;
+    while (copied < bytes) {
+        chunk = PAGE_BYTES - (address & (PAGE_BYTES - 1));
+        if (chunk > bytes - copied) chunk = bytes - copied;
+        p = liveRead(0, address, chunk);
+        if (!p) break;
+        for (i = 0; i < chunk; ++i) {
+            out[copied++] = (char)p[i];
+            if (!p[i]) return;
+        }
+        if (chunk > UINT_MAX - address) break;
+        address += chunk;
+    }
+    out[copied] = 0;
+}
+
+void WK_CDECL WkN51LoaderObserve(unsigned service, unsigned result, unsigned frame)
+{
+    const unsigned char *stack;
+    const char *kind, *missing = 0;
+    unsigned flags, nameAddress, sizeOffset = 0;
+    char name[LOADER_NAME_BYTES];
+
+    if (!loaderEnabled || (service == GET_PROC_ADDRESS && result)) return;
+    flags = WkN51ProbeMask();
+    stack = liveRead(0, frame, service == LOAD_MODULE_2 ? 36 : 12);
+    nameAddress = stack ? dword(stack + 8) : 0;
+    name[0] = 0;
+    if (service != GET_PROC_ADDRESS || nameAddress > 0xffff)
+        loaderString(name, nameAddress, sizeof(name));
+    if (service == GET_PROC_ADDRESS) {
+        probeLog("loader GetProcAddress status=%x handle=%x lookup=%x name=\"%s\"",
+            result, stack ? dword(stack + 4) : 0, nameAddress, name[0] ? name : "?");
+    } else {
+        if (service == LOAD_MODULE) kind = "LoadModule";
+        else if (service == LOAD_MODULE_EX) kind = "LoadModuleEx";
+        else kind = "LoadModule2";
+        if (result == (unsigned)UNDEFINED_IMPORT) {
+            missing = "import";
+            sizeOffset = 24;
+        } else if (result == (unsigned)UNDEFINED_DLL) {
+            missing = "dll";
+            sizeOffset = 16;
+        }
+        probeLog("loader %s status=%x image=\"%s\"", kind, result, name[0] ? name : "?");
+        if (stack && service == LOAD_MODULE_2 && sizeOffset) {
+            loaderString(name, dword(stack + sizeOffset + 4), dword(stack + sizeOffset));
+            if (name[0]) probeLog("loader %s missing-%s=\"%s\"", kind, missing, name);
+        }
+    }
+    WkN51ProbeRestore(flags);
+}
+
+static void installLoaderTrace(void)
+{
+    loaderEnabled = 1;
+    probeLog("loader LoadModule hook install=%s", WkN51HookLoadModule() ? "ok" : "failed");
+    probeLog("loader LoadModuleEx hook install=%s", WkN51HookLoadModuleEx() ? "ok" : "failed");
+    probeLog("loader LoadModule2 hook install=%s", WkN51HookLoadModule2() ? "ok" : "failed");
+    probeLog("loader GetProcAddress hook install=%s", WkN51HookGetProc() ? "ok" : "failed");
+}
+
+/* CONFIGMG.H _CONFIGMG_Register_DevLoader(PVMMDDB, ULONG). */
+void WK_CDECL WkN51ObserveDevLoader(unsigned frame)
+{
+    unsigned char stack[8], ddb[DDB_NAME + 8];
+    char name[9];
+    unsigned i, id;
+
+    if (!loaderEnabled && !earlyEnabled) return;
+    if (!copyChecked(stack, frame, sizeof(stack)) ||
+        !copyChecked(ddb, dword(stack + 4), sizeof(ddb))) {
+        if (loaderEnabled) probeLog("Register_DevLoader ddb=?");
+        return;
+    }
+    id = ddb[DDB_ID] | ((unsigned)ddb[DDB_ID + 1] << 8);
+    for (i = 0; i < 8; ++i) name[i] = (char)ddb[DDB_NAME + i];
+    while (i && (name[i - 1] == ' ' || !name[i - 1])) --i;
+    name[i] = 0;
+    if (loaderEnabled) probeLog("Register_DevLoader ddb=%s", name);
+    if (earlyEnabled && id == 0x28 && i == 4 &&
+        name[0] == 'N' && name[1] == 'D' && name[2] == 'I' && name[3] == 'S')
+        WkN51Publish(1);
+}
+
+static void installDevLoaderHook(void)
+{
+    if (!devLoaderHooked) {
+        devLoaderHooked = WkN51HookDevLoader();
+        probeLog("Register_DevLoader hook install=%s", devLoaderHooked ? "ok" : "failed");
+    }
+}
+
+static int probeGate(unsigned message, int *trace, int *early, int *apply)
 {
     static const char keyName[] = "System\\CurrentControlSet\\Services\\VxD\\WKN51";
     unsigned long key = 0, type = 0, size = 4;
-    unsigned value = 0;
-    long openStatus, queryStatus, closeStatus;
+    unsigned long traceType = 0, traceSize = 4;
+    unsigned long earlyType = 0, earlySize = 4;
+    unsigned value = 0, traceValue = 0, earlyValue = 0;
+    long earlyStatus;
+    long openStatus, queryStatus, closeStatus, traceStatus;
     char query[9] = "skip", close[9] = "skip", data[9] = "none";
     int gate = 0;
 
-    *apply = 0;
+    *trace = *apply = 0;
+    *early = !message;
     openStatus = WkW120RegOpenKey(0x80000002UL, keyName, &key);
     if (openStatus == 0 && key) {
         queryStatus = WkW120RegQueryValueEx(key, "FullLookupProbe", 0, &type, &value, &size);
+        traceStatus = WkW120RegQueryValueEx(key, "LoaderTrace", 0,
+            &traceType, &traceValue, &traceSize);
+        if (!message) {
+            earlyStatus = WkW120RegQueryValueEx(key, "EarlyPublish", 0,
+                &earlyType, &earlyValue, &earlySize);
+            *early = !(earlyStatus == 0 && earlyType == 4 && earlySize == 4 && earlyValue == 0);
+        }
         if (queryStatus == 0) {
             if (type == 4 && size == 4) hexDword(data, value);
             gate = type == 4 && size == 4 && value == 1;
@@ -468,6 +592,8 @@ static int probeGate(unsigned message, int *apply)
                 applyType == 4 && applySize == 4 && applyValue == 1;
         }
         closeStatus = WkW120RegCloseKey(key);
+        *trace = traceStatus == 0 && closeStatus == 0 &&
+            traceType == 4 && traceSize == 4 && traceValue == 1;
         hexDword(query, (unsigned)queryStatus);
         hexDword(close, (unsigned)closeStatus);
         if (!(queryStatus == 0 && closeStatus == 0)) gate = *apply = 0;
@@ -486,13 +612,22 @@ void WK_CDECL WkN51ProbeTrace(unsigned message, unsigned *count)
 
 void WK_CDECL WkN51ProbeControl(unsigned message)
 {
-    int removed, apply;
+    int removed, trace, early, apply;
 
     if (message == 0) {              /* Sys_Critical_Init */
-        enabled = probeGate(message, &captureApply);
+        enabled = probeGate(message, &trace, &early, &captureApply);
         applyReady = 0;
         native.Count = native.Bytes = native.Base = native.Tables = pendingFrame = 0;
         native.Incomplete = 0;
+
+#ifdef WK_N51_VXD_TEST
+        /* The harness simulates multiple boots in one process. */
+        loaderEnabled = devLoaderHooked = 0;
+#endif
+        /* Applying the captured native table needs the Device_Init reading. */
+        earlyEnabled = early && !captureApply;
+        if (trace) installLoaderTrace();
+        if (trace || earlyEnabled) installDevLoaderHook();
         scanReading.Seen = scanReading.Count = scanReading.Incomplete = 0;
         hookReading.Seen = hookReading.Count = hookReading.Incomplete = 0;
         if (enabled) {
@@ -500,7 +635,14 @@ void WK_CDECL WkN51ProbeControl(unsigned message)
             probeLog("hook install=%s", observing ? "ok" : "failed");
         }
     } else if (message == 1) {       /* Device_Init */
-        enabled = probeGate(message, &apply);
+        earlyEnabled = 0;
+        enabled = probeGate(message, &trace, &early, &apply);
+        if (trace && !loaderEnabled) installLoaderTrace();
+        if (devLoaderHooked && !loaderEnabled) {
+            removed = WkN51UnhookDevLoader();
+            if (removed) devLoaderHooked = 0;
+            probeLog("Register_DevLoader hook remove=%s", removed ? "ok" : "pass-through");
+        }
         if (observing) {
             observing = 0;
             removed = WkN51ProbeUnhook();

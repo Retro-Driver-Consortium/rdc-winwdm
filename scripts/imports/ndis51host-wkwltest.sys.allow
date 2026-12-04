@@ -14,8 +14,10 @@ ndis.sys!NdisGetVersion
 ndis.sys!NdisInitializeEvent
 ndis.sys!NdisInitializeWrapper
 ndis.sys!NdisMCancelTimer
+ndis.sys!NdisMDeregisterAdapterShutdownHandler
 ndis.sys!NdisMGetDeviceProperty
 ndis.sys!NdisMInitializeTimer
+ndis.sys!NdisMRegisterAdapterShutdownHandler
 ndis.sys!NdisMRegisterMiniport
 ndis.sys!NdisMSetAttributesEx
 ndis.sys!NdisMSleep

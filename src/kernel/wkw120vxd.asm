@@ -17,6 +17,7 @@ extern _WkW120VxdDeviceInit
 extern _WkW120VxdKernel32
 %ifdef WK_N51_VXD
 extern _WkN51ProbeTrace, _WkN51ProbeControl, _WkN51ProbeObserve
+extern _WkN51LoaderObserve, _WkN51ObserveDevLoader
 extern _WkN51ProbeComplete
 %endif
 
@@ -36,10 +37,10 @@ _WkW120Descriptor:
 %endif
     dd 0, 0, 0, 0, 0              ; the reference data and service tables
 
-; The control procedure: Device_Init runs the table list, Kernel32_Initialized
-; deletes the WDM build's mark (0042, section 4.5). Other messages do nothing,
-; and the VxD stays loaded whatever the list's answer is (0039, section 3.5,
-; "Rollback").
+; Device_Init runs the table list. Init_Complete reports WKN51's probe
+; results. Kernel32_Initialized deletes the WDM build's mark
+; (0042, section 4.5). The VxD stays loaded whatever the list's answer is
+; (0039, section 3.5, "Rollback").
 control:
 %ifdef WK_N51_VXD
     ; Report the incoming message before dispatch or any VMM service call.
@@ -65,7 +66,7 @@ control:
     pushad
     cld
 %ifdef WK_N51_VXD
-    ; Read the gate and stop the observer before registering our own table.
+    ; Read the gates and finish the early publication window.
     push eax
     call _WkN51ProbeControl
     add esp, 4
@@ -128,6 +129,14 @@ WKW120_VXDCALL _WkW120PeldrAddExportTable, 0027000Ch, 9  ; _PELDR_AddExportTable
 WKW120_VXDCALL _WkW120PeldrRemoveExportTable, 0027000Dh, 2 ; _PELDR_RemoveExportTable(table, list)
 
 %ifdef WK_N51_VXD
+; Windows 98 SE DDK CONFIGMG.INC and CONFIGMG.H (record 0080).
+WKW120_VXDCALL _WkN51LocateDevNode, 00330002h, 3
+WKW120_VXDCALL _WkN51GetParent, 00330003h, 3
+WKW120_VXDCALL _WkN51GetChild, 00330004h, 3
+WKW120_VXDCALL _WkN51GetSibling, 00330005h, 3
+WKW120_VXDCALL _WkN51GetDevNodeStatus, 00330036h, 4
+WKW120_VXDCALL _WkN51ReadRegistryValue, 0033003Eh, 7
+
 ; Windows 98 DDK VPOWERD.INC and Me DDK vpowerd.h.
 WKW120_VXDCALL _WkN51RegisterPower, 0026000Ah, 2 ; _VPOWERD_Register_Power_Handler
 WKW120_VXDCALL _WkN51GetPowerStatus, 0026000Ch, 1 ; _VPOWERD_W32_Get_System_Power_Status
@@ -210,6 +219,94 @@ probe_hook:
     popad
     popfd
     ret
+
+; CONFIGMG.H: _CONFIGMG_Register_DevLoader(PVMMDDB, ULONG).
+%macro WKN51_DEVLOADER_HOOK_CONTROL 2
+global %1
+%1:
+    push esi
+    mov eax, 00330032h
+    mov esi, devloader_hook
+    int 20h
+    dd %2
+    setnc al
+    movzx eax, al
+    pop esi
+    ret
+%endmacro
+
+WKN51_DEVLOADER_HOOK_CONTROL _WkN51HookDevLoader, 00010090h
+WKN51_DEVLOADER_HOOK_CONTROL _WkN51UnhookDevLoader, 0001011Ch
+
+align 4
+    jmp short devloader_hook
+devloader_chain:
+    jmp dword [devloader_previous]
+devloader_hook:
+    pushfd
+    pushad
+    cld
+    lea ecx, [esp+36]
+    push ecx
+    call _WkN51ObserveDevLoader
+    add esp, 4
+    popad
+    popfd
+    jmp devloader_chain
+
+align 4, db 0
+devloader_previous: dd 0
+
+; VXDLDR.H: these C services leave their arguments on the stack. Copy
+; the arguments for the call through the chain so the original return
+; address stays in place, including during nested calls to these hooks.
+%macro WKN51_LOADER_HOOK 3
+global %1
+%1:
+    push esi
+    mov eax, 00270000h | %2
+    mov esi, %%hook
+    int 20h
+    dd 00010090h                  ; Hook_Device_Service
+    setnc al
+    movzx eax, al
+    pop esi
+    ret
+
+align 4
+    jmp short %%hook
+%%chain:
+    jmp dword [%%previous]
+%%hook:
+    pushfd
+%rep %3
+    push dword [esp + 4 * (%3 + 1)]
+%endrep
+    push dword [esp + 4 * %3]
+    popfd
+    call %%chain
+    pushfd
+    pushad
+    cld
+    lea ecx, [esp + 36 + 4 * (%3 + 1)]
+    push ecx                      ; original return address and arguments
+    push eax                      ; loader result
+    push dword %2
+    call _WkN51LoaderObserve
+    add esp, 12
+    popad
+    popfd
+    lea esp, [esp + 4 * (%3 + 1)] ; discard copy without changing flags
+    ret
+
+align 4, db 0
+%%previous: dd 0
+%endmacro
+
+WKN51_LOADER_HOOK _WkN51HookLoadModule,   07h, 3
+WKN51_LOADER_HOOK _WkN51HookLoadModuleEx, 11h, 4
+WKN51_LOADER_HOOK _WkN51HookLoadModule2,  12h, 8
+WKN51_LOADER_HOOK _WkN51HookGetProc,      0Bh, 3
 
 _WkN51ProbeMask:
     pushfd

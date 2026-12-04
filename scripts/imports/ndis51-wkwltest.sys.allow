@@ -28,9 +28,11 @@ ndis.sys!NdisInitUnicodeString
 ndis.sys!NdisInitializeEvent
 ndis.sys!NdisInitializeWrapper
 ndis.sys!NdisMCancelTimer
+ndis.sys!NdisMDeregisterAdapterShutdownHandler
 ndis.sys!NdisMDeregisterDevice
 ndis.sys!NdisMGetDeviceProperty
 ndis.sys!NdisMInitializeTimer
+ndis.sys!NdisMRegisterAdapterShutdownHandler
 ndis.sys!NdisMRegisterDevice
 ndis.sys!NdisMRegisterMiniport
 ndis.sys!NdisMSetAttributesEx

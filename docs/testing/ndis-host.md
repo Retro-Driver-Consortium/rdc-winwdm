@@ -1065,7 +1065,7 @@ statuses in that order. A call skipped after an unsuccessful open
 is shown as `skip`. A successful DWORD query displays its value even
 if close fails. Other queries display `none`. With a zero, absent or
 unreadable setting throughout boot, the gate and control lines are the
-only probe output.
+only full lookup probe output.
 
 A successful DWORD 1 read at `Sys_Critical_Init` installs a live hook on
 `_PELDR_AddExportTable`. A missing or unreadable value, a failed registry
@@ -1183,6 +1183,54 @@ hook copies. The latter checks resolve the call relocations and catch
 redirections of both the control trace and the observer. The guest
 readings of record 0070, section 5, are still owed.
 
+### WKN51 loader trace and early publication
+
+The loader trace and early publication are built in the GCC host
+harness and their x86 entry thunks are assembled with NASM. The
+`ndis51vxd` product build links them and the guest readings are in
+section 26. Build
+the `ndis51vxd` group for
+`build/N51/WKN51.VXD`. See [record 0080](../design/0080-wkn51-cold-start-load-order.md#optional-pe-loader-trace)
+for the service ABI.
+
+Set the `LoaderTrace` DWORD to 1 in the same WKN51 service key before
+boot. The installer-less rig uses `--loader-trace` to request this
+setting. This gate is independent of `FullLookupProbe`. The trace
+reports which hooks installed and keeps them active across publication
+and later insertion. If the first successful gate
+read is at Device_Init, earlier loads are outside the trace window.
+
+```text
+WKN51-PROBE loader <service> hook install=<ok|failed>
+WKN51-PROBE loader <LoadModule|LoadModuleEx|LoadModule2> status=<hex> image="<path>"
+WKN51-PROBE loader LoadModule2 missing-import="<name>"
+WKN51-PROBE loader LoadModule2 missing-dll="<name>"
+WKN51-PROBE loader GetProcAddress status=00000000 handle=<hex> lookup=<hex> name="<name>"
+WKN51-PROBE Register_DevLoader ddb=<name>
+WKN51: registered ndis.sys via <Register_DevLoader|Device_Init>
+```
+
+Statuses `fffffff7` and `fffffff4` mean undefined import and undefined
+DLL, respectively. A missing-name line follows the load line when
+the corresponding LoadModule2 output buffer supplies a readable
+name. The older load services report the status alone for unresolved
+names. The public GetProcAddress hook observes failed service calls;
+internal import lookups have no documented hook. The CONFIGMG observer
+installs at Sys_Critical_Init and logs the name from the DDB in each
+registration while tracing is active.
+
+Publication before chaining NDIS's devloader registration is enabled by
+default. An `EarlyPublish` DWORD of 0 disables it for guest comparisons.
+A missing value or any nonzero DWORD leaves it enabled. The rig flag
+`--loader-trace` sets both `LoaderTrace` and `FullLookupProbe`.
+If no early table is available, `Device_Init` still attempts
+publication. There is no retry after a late publication (record 0080,
+"The retry that was removed").
+
+For the guest reading, compare the first fixture load on cold boots
+with `EarlyPublish` set to 0 and absent. In the run with DWORD 0 compare
+loader output after insertion as well.
+
 ## 25. The first guest readings of the NDIS.VXD lookup probe (task 6.12-R)
 
 Two single emulator readings in QEMU, on the guest queue's second machine: Windows 98 Second Edition (`w98se-nonusb` base) and Windows Me (`winme-stock-base`), each from a fresh overlay, `WKN51.VXD` (SHA-256 c05a81f4235348252fba36f612a79f853f8053ea84abb72195ec913a25030b01, `wt/wwlan3-vxd` 63b3e5f8, the build's one-object LE image) copied to `C:\WINDOWS\SYSTEM\WKN51` with its libraries and detectors, `HKLM\System\CurrentControlSet\Services\VxD\WKN51` with `StaticVxD` (as `desktop.nsi` writes it) plus `Start` 0 and `FullLookupProbe` 1, one restart, the debug console kept.
@@ -1200,6 +1248,44 @@ Three earlier attempts showed nothing on the debug console and a RAM scan of the
 | Summary line | `scan=no hook=yes hashes=unavailable` | the same |
 
 What it shows. The registration of the `NDIS.SYS` table is made during Device_Init (the loader's hook sees it, with the registering code's address in the system area above the low static VxDs), by code that is not in the pages around NDIS's descriptor block: a scan of the loaded image, record 0070's option (a), cannot find it, and the offline reader finds no named NDIS exports in the standalone `NDIS.VXD` of the 98 SE CD (`ndis-summary`: "no named NDIS exports"; `ntkern.vxd` of that CD carries the tables of `ntoskrnl.exe`, `ntpnp.sys` and `hal.dll`, with the counts the hook saw, 359, 16, 34). The hook finds the whole table, count, highest ordinal and layer base exactly, with no scan and no file, installed at the VxD's Sys_Critical_Init, which every VxD receives before any Device_Init; the names themselves are behind the name array the hook reports. The hook was removed at the layer's own Device_Init with `hook remove=ok`, the layer's table registered (`WKN51: registered ndis.sys`) and the system went on to the desktop. Not read: the hook's `ndis.sys` names compared with a second source (the hash of the names in the guest against an independent list), Windows 98 First Edition, the comparison of the two systems' hashes with the CDs' files (this reading used the guests' own files).
+
+## 26. Cold start with an installed USB miniport
+
+The single Windows 98 Second Edition (`res-98se6`) and First Edition
+(`res-fe3`) QEMU cold starts both recorded Problem 02
+(`CM_PROB_DEVLOADER_FAILED`) for `USB\VID_0525&PID_A4A2` in the
+CONFIGMG snapshot. `WKN51` logged its `ndis.sys` registration, but the
+cold-start logs contain no `WKWLTEST` miniport initialization. The
+98 Second Edition hot-plug run reached `NdisGetVersion` and initialized
+USB. The First Edition initial plug also initialized USB. These readings
+leave publication after the first load attempt as a possible cause.
+
+Design record 0080 first kept the publication order and added one
+appy-time retry. The retry did not recover the devnode: both stages of
+it logged "Problem 02 still present: yes" on 98 SE (`wkn51l-n51nat-98se-r8`
+and `-r9`) and Me failed the same way (`wkn51l-n51nat-me-r9`), so it was
+removed. The WKN51 layer now publishes its table early, from a hook on
+_CONFIGMG_Register_DevLoader at Sys_Critical_Init that runs before NDIS
+registers its devloader, with the `Device_Init` publication as the
+fallback.
+
+The A/B reading on one build (`ee9b118d`, `--loader-trace`; early
+publication on against `EarlyPublish` 0), single QEMU readings:
+
+| Job | System | Early publish | Result |
+|---|---|---|---|
+| `wkn51l-e2-se-on` | 98 SE | on | PASS, cold start: USB started, DHCP 10.0.2.15, 4 pings |
+| `wkn51l-e2-se-off` | 98 SE | 0 | FAIL `cold_dhcp`, `cold_ping` |
+| `wkn51l-e2-me-on` | Me | on | PASS, cold start passed |
+| `wkn51l-e2-me-off` | Me | 0 | FAIL `cold_usb_started`, `cold_dhcp`, `cold_ping` |
+| `wkn51l-e2-fe-on`, `-fe-off` | 98 FE | on, 0 | running when this was written, not read; First Edition cold starts load the miniport (earlier `wkn51l-ee-fe-on` and `-ee-fe-off` runs), but its traffic gates are limited by a separate rig problem (no DHCP frames, APIPA address) that is not part of this fix |
+
+The final build (retry removed, `WKN51.VXD` SHA-256
+`0db7aec2814c71eb872bd8714d2a4c4d7ac97f2d8eb0e1ad5f358c738a8da68f`),
+default settings: `wkn51l-fin-se` (98 SE, box 2, 1440 s) and `wkn51l-fin-me-b2` (Me, box 2, 1298 s) both PASS overall: layer_registered, library_selected, version_import, usb_started, dhcp (10.0.2.15), ping (4 replies), shutdown_handler, cold_usb_started, cold_dhcp, cold_ping and clean_power_off pass. The informational check `info_replug` is reported FAIL on both (4 ping replies after the unplug and plug in the cold start, the fixture's USB start counted 2 times in that start) and is not part of the cold-start gate. First Edition final-build leg `wkn51l-fin-fe`: running, not read
+
+Host checks of the final tree: `wkn51vxd_test` 26,408 checks, 0 failures,
+and `wkn51vxd_alter.py` caught every altered copy.
 
 ## 26. Applying the hooked NDIS.SYS table
 
