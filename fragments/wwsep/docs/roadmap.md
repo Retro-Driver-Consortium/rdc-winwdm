@@ -1,0 +1,5 @@
+<!-- note to task 7.4 -->
+  - Changed maintainers' decision (maintainers: "WPA supplicant should be a separate option that is automatically checked when NDIS 5.1 is selected but user can uncheck") (maintainers: "When NDIS 5.1 is chosen"). Both wizards put the WPA checkbox below NDIS 5.1 in the NDIS level group on Reported levels. With the NDIS layer selected, 5.1 checks the box and 5.0 clears it. The user can change the box whenever it is enabled. On Windows 98 SE, Me and 2000 WPA can use the system's NDIS with the layer off. Windows 95 and NT 3.x/4.0 require the NDIS layer. Windows 98 First Edition requires its NDIS supplement when offered. Setup displays no adapter-detection note. Unattended installation still uses /WPA (design record 0036, section 3.13).
+
+<!-- note to question 482 -->
+    **Changed maintainers' decision** (maintainers: "WPA supplicant should be a separate option that is automatically checked when NDIS 5.1 is selected but user can uncheck") (maintainers: "When NDIS 5.1 is chosen"). See task 7.4 and design record 0036, section 3.13.

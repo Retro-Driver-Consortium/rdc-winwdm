@@ -29,10 +29,22 @@ int main(void)
         "/S /NDIS /NDISLEVEL=4.1", "/S /NDIS /NDISLEVEL=",
         "/S /NDISLEVEL=5.0 /NDIS /NDISLEVEL=5.1", "/S /NDIS51=SERVICE"
     };
+    WK_SETUP_POLICY unavailable = *policy;
     unsigned i;
+
     const char *nt3 = "This system: WDM none, NDIS 3.0 (Windows NT 3.1)";
     const char *nt4 = "This system: WDM none, NDIS 4.0 (Windows NT 4.0/95 OSR2)";
     const char *nt4sp3 = "This system: WDM none, NDIS 4.1 (Windows NT 4.0 SP3/98)";
+    unavailable.ndisStates = "GG";
+    assert(!WkSetupWpaOffered(&unavailable));
+    assert(WkSetupWpaOffered(policy));
+    assert(WkSetupWpaDefault(policy->ndisDefault));
+    assert(WkSetupWpaDefault(setupNdis[1].value));
+    assert(!WkSetupWpaDefault(setupNdis[0].value));
+    assert(!WkSetupWpaDefault(0));
+    assert(WkSetupParse("/S /NDIS", &choice, 1, policy));
+    assert(WkSetupComponents(&choice, 0, 0, 0, 1));
+    assert(choice.network && !choice.wireless);
     check_system(0x02100103UL, "", nt3);
     check_system(0x04213303UL, "Service Pack 5", nt3);
     check_system(0x05650004UL, "", nt4);

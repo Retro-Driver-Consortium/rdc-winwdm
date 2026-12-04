@@ -43,7 +43,6 @@ Var NdisStarted
 Var NdisHostWritten
 Var NdisCapWritten
 !ifdef WITH_WPA
-Var WpaDescription
 Var WpaFound
 Var WpaFolder
 !endif
@@ -66,7 +65,7 @@ RequestExecutionLevel admin
 !ifdef WITH_NDIS
 !define MUI_COMPONENTSPAGE_TEXT_TOP "The NDIS layer runs newer NDIS 5 network adapter drivers on older Windows. Tick it only if your adapter driver needs it."
 !endif
-!define MUI_COMPONENTSPAGE_SMALLDESC
+!define MUI_COMPONENTSPAGE_NODESC
 !insertmacro MUI_PAGE_COMPONENTS
 Page custom TargetPage TargetLeave
 !insertmacro MUI_PAGE_INSTFILES
@@ -599,16 +598,9 @@ Section /o "NDIS layer (optional)" SecNdis
       StrCpy $NdisStarted ""
 SectionEnd
 !ifdef WITH_WPA
-; Always off by default. The 98, ME and 2000 protocol doors belong to a
-; later installer, not this desktop installer's NDIS component.
-Section /o "WPA and WPA2 for Wi-Fi (optional)" SecWpa
+; Selected by the levels page or by unattended component planning.
+Section /o "-WPA supplicant" SecWpa
   StrCmp $InstalledWpa 1 wpa_done
-  ${If} $Maintenance == 1
-  ${AndIf} $NativeWdm != ""
-  ${AndIf} $InstalledNdis != 1
-  ${AndIf} $NativeAddonInstalled != 1
-    Goto wpa_done
-  ${EndIf}
   ; NDIS failure already reports its cause; do not report a WPA failure too.
   ; The NDIS layer carries the door only on Windows 95 and NT 4.0; on 98, ME
   ; and 2000 the door is its own file, so the supplicant is offered there
@@ -654,6 +646,10 @@ Function .onSelChange
     Goto keep
   ${EndIf}
   enforce_dependency:
+  ${If} $NativeWdm != ""
+  ${AndIf} $LevelSystem != "WIN98"
+    Return
+  ${EndIf}
   ${If} $InstalledWpa == 1
   ${AndIf} $InstalledNdis != 1
   ${AndIf} $NativeWdm != ""
@@ -661,6 +657,8 @@ Function .onSelChange
   ${EndIf}
   ${IfNot} ${SectionIsSelected} ${SecNdis}
     !insertmacro UnselectSection ${SecWpa}
+    StrCpy $WpaPageChoice ""
+    StrCpy $WpaNdisReset 1
   ${EndIf}
   keep:
 FunctionEnd
@@ -694,7 +692,6 @@ Function WpaOption
 FunctionEnd
 
 ; Each probe is a separate file: OIDs in different images cannot combine.
-; Missing or unreadable drivers merely leave the advisory description alone.
 Function WpaProbe
   Push $0
   Push $1
@@ -760,7 +757,6 @@ FunctionEnd
 
 Function WpaDetect
   StrCpy $WpaFound 0
-  StrCpy $WpaDescription "No wireless adapter that can use WPA was found. Tick this to install it for an adapter added later."
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
   File "../build/WPADET.EXE"
@@ -812,9 +808,6 @@ Function WpaDetect
     Goto files
   finished:
     FindClose $0
-    ${If} $WpaFound == 1
-      StrCpy $WpaDescription "A wireless adapter driver that may use WPA was found."
-    ${EndIf}
 FunctionEnd
 !endif
 
@@ -1715,11 +1708,6 @@ Function PlanNativeAddon
 !endif
 FunctionEnd
 
-!ifdef WITH_WPA
-!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecWpa} $WpaDescription
-!insertmacro MUI_FUNCTION_DESCRIPTION_END
-!endif
 Section "Uninstall"
   ${If} ${IsWin2000}
     ; The WDM 1.20 stubs this kit placed are shared by every driver adopted

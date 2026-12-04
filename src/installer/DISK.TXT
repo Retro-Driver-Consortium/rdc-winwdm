@@ -101,8 +101,13 @@ THE COMPONENTS
     Info. It is always installed there.
   - NDIS layer (optional, unticked): runs NDIS 5 network adapter drivers.
     Tick it only if your adapter driver needs it.
-  - WPA supplicant (optional, under the NDIS layer, unticked): WPA and WPA2
-    for the hosted adapters.
+  - WPA and WPA2 for Wi-Fi is optional. Its checkbox is below NDIS 5.1
+    in the NDIS level group on Reported levels. With the NDIS layer
+    selected, choosing 5.1 checks the box and choosing 5.0 clears it.
+    You can change the box whenever it is enabled. Windows 98 SE, Me
+    and 2000 can use WPA with the system's NDIS and the optional layer
+    off. Windows 95 and NT 3.x/4.0 require the NDIS layer. Windows 98
+    First Edition requires its NDIS supplement when offered.
   - Report WDM 1.20 (approximate, optional, unticked): added services that
     do less than Windows XP does.
 
