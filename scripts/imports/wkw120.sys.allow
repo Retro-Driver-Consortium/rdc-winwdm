@@ -53,7 +53,7 @@ ntoskrnl.exe!ExCreateCallback
 ntoskrnl.exe!ExDeleteNPagedLookasideList
 ntoskrnl.exe!ExDeletePagedLookasideList
 ntoskrnl.exe!ExDeleteResourceLite
-ntoskrnl.exe!ExEventObjectType  DATA AVStream validates caller-owned event handles.
+ntoskrnl.exe!ExEventObjectType  DATA Named-event creators and AVStream validate event handles.
 ntoskrnl.exe!ExFreePool
 ntoskrnl.exe!ExFreeToPagedLookasideList
 ntoskrnl.exe!ExGetExclusiveWaiterCount

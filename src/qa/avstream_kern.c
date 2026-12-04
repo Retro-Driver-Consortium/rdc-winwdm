@@ -7,9 +7,11 @@
 #include "kern.h"
 #include <assert.h>
 
-static POBJECT_TYPE fileType = (PVOID)(ULONG_PTR)1;
-static POBJECT_TYPE eventType = (PVOID)(ULONG_PTR)2;
-static POBJECT_TYPE semaphoreType = (PVOID)(ULONG_PTR)3;
+/* The slots hold type pointers. Each mock type's first word is a decoy. */
+static POBJECT_TYPE decoyType;
+static POBJECT_TYPE fileType = (POBJECT_TYPE)&decoyType;
+static POBJECT_TYPE eventType = (POBJECT_TYPE)&decoyType;
+static POBJECT_TYPE semaphoreType = (POBJECT_TYPE)&decoyType;
 POBJECT_TYPE *IoFileObjectType = &fileType;
 POBJECT_TYPE *ExEventObjectType = &eventType;
 POBJECT_TYPE *ExSemaphoreObjectType = &semaphoreType;
@@ -19,6 +21,11 @@ unsigned AvsReferences;
 unsigned AvsCacheWrites;
 unsigned AvsMapFaultAt;
 BOOLEAN AvsSemaphoreLimit;
+HANDLE AvsSemaphoreHandle;
+
+#ifdef WK_AVS_NATIVE_TEST
+BOOLEAN WkW120UsesNtTypeImports(void) { return FALSE; }
+#endif
 
 NTSTATUS WkAvsTestNativeMap(PMDL mdl, KPROCESSOR_MODE mode, LOCK_OPERATION op, PVOID *mapped)
 {
@@ -128,9 +135,12 @@ VOID ExQueueWorkItem(PWORK_QUEUE_ITEM item, WORK_QUEUE_TYPE queue)
 NTSTATUS ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK mask, POBJECT_TYPE type,
                                   KPROCESSOR_MODE mode, PVOID *object, PVOID info)
 {
-    (void)mask;
+    POBJECT_TYPE expected = (POBJECT_TYPE)&fileType;
     (void)info;
     if (!handle) return STATUS_INVALID_PARAMETER;
+    if (mask == EVENT_MODIFY_STATE)
+        expected = (POBJECT_TYPE)(handle == AvsSemaphoreHandle ? &semaphoreType : &eventType);
+    if (type != expected) return STATUS_OBJECT_TYPE_MISMATCH;
     *object = handle;
     return ObReferenceObjectByPointer(handle, 0, type, mode);
 }

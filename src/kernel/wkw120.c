@@ -24,7 +24,11 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #ifndef WKW120_TEST_HOOKS
+/* Hide the DDK declaration so MSVC 6 uses the DATA IAT slot directly. */
+#define ExEventObjectType WkDdkExEventObjectType
 #include "nt_legacy.h"
+#undef ExEventObjectType
+extern __declspec(dllimport) POBJECT_TYPE *ExEventObjectType;
 #define PC_NO_IMPORTS
 #include <portcls.h>
 #else
@@ -41,6 +45,7 @@
 #include "wkcc.h"
 #include "wkw120opt.h"
 #include "wkw120ask.h"
+#include "wkw120_private.h"
 #ifdef WK_AVS_QEMU_MAP98
 #include "ks_avstream_trace.h"
 #endif
@@ -521,7 +526,12 @@ static VOID NTAPI W120_IoReuseIrp(PIRP irp, NTSTATUS status)
     irp->IoStatus.Status = status;
 }
 
-/* Reference the handle from our own ZwCreateEvent call with no type filter.
+BOOLEAN WkW120UsesNtTypeImports(void)
+{
+    return WkW120SystemLookup != NULL;
+}
+
+/* OBJ_OPENIF can return a handle that still needs its type checked.
  * The open handle keeps the event alive after we give back the reference. */
 static PKEVENT NTAPI WkW120CreateEvent(PUNICODE_STRING name, PHANDLE handle, BOOLEAN notification)
 {
@@ -533,7 +543,7 @@ static PKEVENT NTAPI WkW120CreateEvent(PUNICODE_STRING name, PHANDLE handle, BOO
         notification ? NotificationEvent : SynchronizationEvent, TRUE);
     if (!NT_SUCCESS(status))
         return NULL;
-    status = ObReferenceObjectByHandle(*handle, EVENT_ALL_ACCESS, NULL,
+    status = ObReferenceObjectByHandle(*handle, EVENT_ALL_ACCESS, W120_TYPE_IMPORT(ExEventObjectType),
         KernelMode, (PVOID *)&event, NULL);
     if (!NT_SUCCESS(status)) {
         ZwClose(*handle);

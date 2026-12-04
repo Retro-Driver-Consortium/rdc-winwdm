@@ -82,7 +82,7 @@ build/avstream_objects_x86_test: AVS_TEST_ARCH = -m32 -maccumulate-outgoing-args
 build/avstream_objects_test build/avstream_objects_x86_test: qa/avstream_objects_test.c qa/avstream_mini.c qa/avstream_video.c qa/avstream_video.h qa/avstream_pattern.h \
     qa/avstream_kern.c qa/stream_kern.c host/husb_urb.c host/husb_bridge.h host/hiso.h $(AVS_TEST_SOURCES) \
     qa/usb_bridge_host/bridge.h qa/usb_bridge_host/usb.h qa/usb_bridge_host/usbioctl.h \
-    kernel/ks_connect.c kernel/ks_property.c kernel/ks_avstream_private.h kernel/ks_avstream.h kernel/ks_avstream_device.h \
+    kernel/ks_connect.c kernel/ks_property.c kernel/ks_avstream_private.h kernel/ks_avstream.h kernel/ks_avstream_device.h kernel/wkw120_private.h \
     kernel/ks_avstream_exports.inc kernel/ks_avstream_trace.h kernel/nt_legacy.h \
     qa/stream_kern_host/ntddk.h qa/stream_kern_host/ks.h qa/stream_kern_host/kern.h | build
 	$(CC) $(AVS_TEST_ARCH) -DWK_AVS_TEST -DWK_AVS_NATIVE_TEST -DWK_AVS_QUALIFICATION -DWK_AVS_QEMU_MAP98 -DWK_PCLIB -DWK_HUSB_TEST -Iqa/usb_bridge_host -Iqa/stream_kern_host -Ikernel -std=c11 -fshort-wchar \

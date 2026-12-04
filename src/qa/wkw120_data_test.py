@@ -1,5 +1,7 @@
 """Check the WKW120 boot DATA definitions without requiring MSVC.
 
+The host handle tests cover the values VXDLDR puts in the DATA slots.
+
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
 """

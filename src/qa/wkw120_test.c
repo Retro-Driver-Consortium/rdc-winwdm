@@ -222,7 +222,11 @@ NTSTATUS ZwCreateEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES at
     *handle = (HANDLE)0x77;
     return createStatus;
 }
-static POBJECT_TYPE referencedType;
+/* VXDLDR puts the object pointer in the import slot. Its first word is a decoy. */
+static POBJECT_TYPE decoyTypeObject, otherTypeObject;
+static POBJECT_TYPE eventTypeObject = (POBJECT_TYPE)&decoyTypeObject;
+POBJECT_TYPE *ExEventObjectType = &eventTypeObject;
+static POBJECT_TYPE referencedType, openedType;
 static NTSTATUS refStatus = STATUS_SUCCESS;
 static long eventObject[8];             /* [0] the count bump() keeps */
 static HANDLE lastClosedHandle;
@@ -237,6 +241,8 @@ NTSTATUS ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TY
     (void)info;
     if (!NT_SUCCESS(refStatus))
         return refStatus;
+    if (type != openedType)
+        return STATUS_OBJECT_TYPE_MISMATCH;
     *object = (PVOID)&eventObject[1];
     ++eventObject[0];
     return STATUS_SUCCESS;
@@ -1456,15 +1462,16 @@ static void events(void)
     createdType = 0;
     createdState = FALSE;
     eventObject[0] = 0;
+    openedType = (POBJECT_TYPE)&eventTypeObject;
     referencedType = (POBJECT_TYPE)eventObject;
     event = ((CREATE)form("IoCreateNotificationEvent"))(NULL, &handle);
-    CHECK(referencedType == NULL);
+    CHECK(referencedType == openedType);
     CHECK(event == (PKEVENT)&eventObject[1] && handle == (HANDLE)0x77);
     CHECK(eventObject[0] == 0);         /* the reference given back; the handle keeps it */
     CHECK(createdType == NotificationEvent && createdState == TRUE && closedCount == 0);
     referencedType = (POBJECT_TYPE)eventObject;
     event = ((CREATE)form("IoCreateSynchronizationEvent"))(NULL, &handle);
-    CHECK(referencedType == NULL);
+    CHECK(referencedType == openedType);
     CHECK(event == (PKEVENT)&eventObject[1] && handle == (HANDLE)0x77 && eventObject[0] == 0);
     CHECK(createdType == SynchronizationEvent && createdState == TRUE && closedCount == 0);
     /* A failed create answers NULL. */
@@ -1478,6 +1485,12 @@ static void events(void)
     CHECK(closedCount == 1 && lastClosedHandle == (HANDLE)0x77);
     CHECK(eventObject[0] == 0);
     refStatus = STATUS_SUCCESS;
+    /* A handle to another type must also be closed. */
+    openedType = (POBJECT_TYPE)&otherTypeObject;
+    closedCount = 0;
+    CHECK(((CREATE)form("IoCreateSynchronizationEvent"))(NULL, &handle) == NULL);
+    CHECK(referencedType == (POBJECT_TYPE)&eventTypeObject);
+    CHECK(closedCount == 1 && lastClosedHandle == (HANDLE)0x77 && eventObject[0] == 0);
 }
 
 static void forwardSync(void)
@@ -2583,6 +2596,7 @@ static void step3Gate(void)
 
 int main(void)
 {
+    POBJECT_TYPE ntEventCell = (POBJECT_TYPE)&eventTypeObject;
     alarm(60);
     everyName();
     halSetBusData();
@@ -2602,7 +2616,13 @@ int main(void)
     nativeEventState();
     verifySuite();
     mapSpecifyCache();
+    asDefault();
     events();
+    as2000();
+    ExEventObjectType = &ntEventCell;
+    events();
+    ExEventObjectType = &eventTypeObject;
+    asDefault();
     forwardSync();
     sdLock();
     option();

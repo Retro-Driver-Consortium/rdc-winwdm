@@ -499,7 +499,7 @@ def object_type_import(key):
 
 
 def check_data_imports(data, found, declared, systems, list_name):
-    """Require reasons for object imports and disallow code branches to data."""
+    """Check DATA slots and reject branches to them, independent of loader values."""
     if new_header(data)[1] != b"PE":
         if declared:
             raise Fault("DATA rows require a PE image")

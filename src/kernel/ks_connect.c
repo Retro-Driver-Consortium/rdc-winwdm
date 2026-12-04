@@ -6,6 +6,7 @@
 #define _KSDDK_
 #include "nt_legacy.h"
 #include <ks.h>
+#include "wkw120_private.h"
 #endif
 #ifdef WK_AVS_NATIVE
 /* The supplement already imports the kernel's byte comparison. */
@@ -186,8 +187,8 @@ NTSTATUS NTAPI KsValidateConnectRequest(PIRP irp, ULONG count, const KSPIN_DESCR
     status = supportsFormat(pin, format);
     if (!NT_SUCCESS(status)) goto fail;
     if (captured->PinToHandle) {
-        status = ObReferenceObjectByHandle(captured->PinToHandle, 0, *IoFileObjectType, irp->RequestorMode,
-                                           (PVOID *)&peer, NULL);
+        status = ObReferenceObjectByHandle(captured->PinToHandle, 0, AVS_TYPE_IMPORT(IoFileObjectType),
+                                           irp->RequestorMode, (PVOID *)&peer, NULL);
         if (!NT_SUCCESS(status)) goto fail;
         ObDereferenceObject(peer);
     }

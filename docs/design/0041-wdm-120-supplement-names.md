@@ -33,7 +33,7 @@ The catalogs of section 2 list 401 pairs all seven systems have, under `ntoskrnl
 
 - **The pointer 0039 left open.** On 2000 the supplement's `MmGetSystemRoutineAddress` calls the system's through a private pointer (0039, section 3.4), a name the 98 family lacks, so it cannot be a static import of one image. The stub, which imports `MmGetSystemRoutineAddress` itself (its own list is 2000's), gives it to the supplement by a second private export, `VOID __stdcall WkW120SetSystemLookup(PVOID)`, called before `WkW120Initialize`; it is in no table list (section 7) and never registered. On the 98 family no one calls it, and the supplement answers from its own tables.
 - **The import set includes names used only for lookup:** 0039, section 3.4, answers `MmGetSystemRoutineAddress` on the 98 family first from the system's names the supplement imports, so each common pair imported is a pair the lookup can answer. The allow list `scripts/imports/wkw120.sys.allow` holds the linked image to the boot import names. Its `# systems:` line checks every pair against all seven module-qualified catalogs, as decided in question 426. The 98-family catalogs are projections of the same `wdm9x.csv` used in the common catalog calculation, and the Windows 2000 catalogs are read from the corresponding exports (see `scripts/imports/systems/README.md`). Question 509 narrows question 497's original import set to the boot subset.
-- **Boot data bindings.** The generated boot import libraries mark kernel and HAL data exports as `DATA`. WKW120's AVStream sources declare the three caller-handle object type imports with `dllimport`, so the code reads each type from the loaded data cell through the IAT. The common lookup continues to return the address from that same slot. The host checks hold the generated definitions to the data list and reject linked x86 jump thunks to data slots. The probe record gives the linked-image and guest coverage separately.
+- **Boot data bindings.** The generated boot import libraries mark kernel and HAL data exports as `DATA`. WKW120 declares the three object-type imports with `dllimport` so the code loads their IAT slots directly. The common lookup returns the value in the slot. Section 4.2 gives the object-type interpretation on each loader. The host checks hold the generated definitions to the data list and reject linked x86 jump thunks to data slots.
 - **Names some systems have.** A name the running system has but outside the boot import set (on Millennium Edition `IoAllocateWorkItem`, for one) answers NULL at run time though a static import of it binds: 0039's stated limit, which is why the table has `MmGetSystemRoutineAddress` partial. The detector images (section 6) bind each listed name the system has; the VxD could read each bound address from the detector's own import table before freeing it and give the supplement a third table, of the listed names present (question 498, (b)). That would make the lookup answer every listed name the system has: the listed names are the supplied ones (section 7), so a 1.20 name supplied on no 98-family system, `PoRegisterSystemState` and `PoUnregisterSystemState` among them, has no detector and would still answer NULL. Writing `PoSetSystemState` over the system's pair on Second Edition and Millennium Edition (section 4.5) would further need two lookup-only entries, detectors of the pair that are never registered, and their tests; (b) as question 498 words it includes them.
 
 ### 3.1 Common imports available at Device_Init
@@ -138,16 +138,26 @@ These names operate on native objects through the system's exported routines and
   NTKERN object root returned `STATUS_OBJECT_NAME_EXISTS` (0x40000000)
   for an existing name. Both supplement creators reopened the same
   event object with a distinct handle and passed their respective wait
-  checks. Both creators retain `ObjectType = NULL` because they reference
-  the handle returned by their own successful `ZwCreateEvent` call.
-  The `t3` and `f1` QEMU jobs with this form passed on all three guests.
-  The `f2` jobs with `*ExEventObjectType` from the supplement's data IAT
-  slot failed on 98 FE, 98 SE and Me. The cause of the failed reference
-  is unread. Whether `OBJ_OPENIF` can return a handle to an
-  object of another type under the same name is also unread. The NULL
-  type leaves that case unchecked. On reference failure the creator
-  closes the handle and returns NULL. Host tests cover the NULL type and
-  this cleanup. See the
+  checks. Both creators type-check the handle with the event type object.
+  On 98 FE, 98 SE and Me, VXDLDR binds `ExEventObjectType` by value in
+  WKW120's DATA IAT slot. In the three `x2` QEMU jobs, dereferencing that
+  pointer read the first word of the type object and the reference failed
+  with `STATUS_OBJECT_TYPE_MISMATCH` (0xC0000024). In the six `x3` QEMU
+  jobs, passing the slot value gave reference status zero and both
+  named-event probes passed on each system. On reference failure the
+  creator closes the handle and returns NULL. Whether `OBJ_OPENIF` can
+  return a handle to another object type in NTKERN is unread. Host tests
+  cover rejection and cleanup.
+
+  The private KS event, semaphore, peer-pin and master-clock paths use
+  the same convention. The binding for `ExSemaphoreObjectType` and
+  `IoFileObjectType` is inferred from their shared VXDLDR DATA import
+  path. The Windows 2000 stub supplies the existing system lookup
+  callback, which selects NT's cell-address convention in the shared
+  image. The separate WDMHOST build uses `WhResolveImport`, which
+  returns the NT export's cell address or the address of the host's
+  fallback cell. That path still reads the pointer from the cell.
+  See the
   [question 502 probe record](../testing/wdm-120-q502-probe-plan.md).
   The NTKERN namespace has no view from Win32 programs on the 98 family
   (inference), so drivers share the name as they do other native named

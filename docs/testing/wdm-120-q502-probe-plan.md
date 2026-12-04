@@ -118,19 +118,36 @@ The `f2` QEMU jobs used the type-checked form from `ad0e9f41`, passing
 | 98 SE | `wdm98-98se-notification-event-f2` | `wdm98-98se-synchronization-event-f2` | FAIL |
 | Me | `wdm98-me-notification-event-f2` | `wdm98-me-synchronization-event-f2` | FAIL |
 
-On all three guests, each creator returned NULL with a handle set on the
-first call, consistent with failure at the supplement's
-`ObReferenceObjectByHandle` call. The logs give no status for that
-reference. The probe image's native `ZwCreateEvent` and
-`ObReferenceObjectByHandle` using its own `*ExEventObjectType` both
-succeeded. The cause of the failed supplement reference is unread,
-including which type object its IAT slot reached and when NTKERN
-populated the cell.
+The `x2` QEMU jobs traced the failing reference inside the supplement.
+The trace label `slot-addr` shows the content of WKW120's DATA IAT slot
+and `slot-value` shows the result of dereferencing that content.
+The slot content matched the event type object pointer obtained by a
+separate probe image through `*ExEventObjectType` from the NTKERN cell.
+VXDLDR bound WKW120's import by value. The extra dereference read the
+type object's first word and `ObReferenceObjectByHandle` returned
+`STATUS_OBJECT_TYPE_MISMATCH` (0xC0000024).
 
-The creators retain `ObjectType = NULL` because they reference the handle
-from their own successful `ZwCreateEvent` call. Whether `OBJ_OPENIF`
-can return a handle to another object type under the same name is unread.
-The NULL type leaves that case unchecked.
+| Guest | Failing notification job | Slot content | First word |
+|---|---|---|---|
+| 98 FE | `wdm98-98fe-notification-event-x2` | `C1456378` | `C1456448` |
+| 98 SE | `wdm98-98se-notification-event-x2` | `C1456228` | `C14562F8` |
+| Me | `wdm98-me-notification-event-x2` | `C1456498` | `C1456568` |
+
+Each of the six `x3` QEMU jobs passed the full named-event probe with
+the type check enabled. The creator passed the IAT slot value, and the
+trace gave reference status zero on both create and reopen.
+
+| Guest | Notification job | Synchronization job |
+|---|---|---|
+| 98 FE | `wdm98-98fe-notification-event-x3` | `wdm98-98fe-synchronization-event-x3` |
+| 98 SE | `wdm98-98se-notification-event-x3` | `wdm98-98se-synchronization-event-x3` |
+| Me | `wdm98-me-notification-event-x3` | `wdm98-me-synchronization-event-x3` |
+
+Each job is a single emulator reading. The creators close the handle
+and return NULL on reference failure. Whether NTKERN can return a
+handle to another object type under the same name with `OBJ_OPENIF`
+is unread. The slot convention for `ExSemaphoreObjectType` and
+`IoFileObjectType` is inferred from the same VXDLDR DATA import path.
 
 ### Registry, event state, device queue and IRP reuse
 
@@ -189,8 +206,8 @@ and no external import modules.
 VXDLDR fills the WKW120.SYS bootstrap import address table (IAT) from
 the native tables registered under `ntoskrnl.exe` and `hal.dll`.
 `WkW120Imports` holds a pointer to each IAT slot. On the 98 family
-`MmGetSystemRoutineAddress` reads that slot to return the native
-address. `WkW120Initialize` selects the supplement's exported routine
+`MmGetSystemRoutineAddress` reads that slot to return its bound
+value. `WkW120Initialize` selects the supplement's exported routine
 targets and leaves the boot IAT alone. In both builds, each slot below
 has one data-section relocation from `WkW120Imports`. The linked code
 references in the table are x86 HIGHLOW relocation operand RVAs.
@@ -212,13 +229,14 @@ references in the table are x86 HIGHLOW relocation operand RVAs.
 relocations to the object-type symbols in the baseline and relocations
 to `__imp__` symbols in the corrected build. The baseline map and
 `objdump -d -M intel` show that the direct symbols name `jmp [IAT]`
-thunks. The corrected disassembly shows loads from the IAT followed
-by loads through the native data cell, with no jump or call through
-these slots. The generated kernel and HAL archives contain zero DATA
-records for the baseline and exactly these nine for the corrected build.
-The named-event creators pass NULL for their type, as in the data-import
-audit build above. The guest readings for the intervening type-checked
-build are recorded under [Named events](#named-events).
+thunks. The DATA-import audit build shows loads from the IAT with no
+jump or call through these slots. That build still dereferenced the
+slot value in the private KS paths. The current code uses the slot
+value as the type pointer on the 98 family and reads the type from
+the cell on Windows 2000. The generated kernel and HAL archives
+contain zero DATA records for the baseline and exactly these nine for
+the audit build. The named-event readings that established the slot
+convention are under [Named events](#named-events).
 
 `group_w120` in `src/installer/build_msvc.py` links all four
 affected objects with `WK_AVS_NATIVE` into the same `WKW120.SYS`
@@ -234,7 +252,7 @@ requests. Setup leaves devnode loader selection alone. Its ordinary
 WDM registration does not publish these AVStream paths as system KS
 exports. See the [AVStream qualification record](avstream-step-6.md#qualification-and-limits)
 for the tester's devnode and the release build's buffer restrictions.
-The corrected handle paths and lookup-only imports in the table have
+The private KS handle paths and lookup-only imports in the table have
 no new guest reading.
 
 The import checker accepted all the corrected images in the table.
@@ -247,6 +265,15 @@ the checker to reject the unchanged corrected image.
 `src/qa/wkw120_data_test.py` checks the generated import definitions
 during `make check`, including the six lookup-only data names. The
 same test rejected the baseline generator's definitions.
+
+The named-event host fixture supplies the type pointer in the simulated
+98-family slot, with a decoy as the type's first word. It also checks
+the Windows 2000 cell-address path and the creator's failure cleanup.
+The AVStream fixture rejects a reference given the decoy with
+`STATUS_OBJECT_TYPE_MISMATCH`. Seven independently altered source
+copies restored the extra dereference at one use each. The host suites
+caught both named-event kinds, AVStream event and semaphore registration,
+peer-pin validation and attachment, and master-clock assignment.
 
 The 98-family `ntkern.exp` and `ntoskrnl.exp` catalogs list
 `ExEventObjectType` by name. The LE fixup reader in
@@ -267,6 +294,10 @@ the library's export cell.
 ## Final readings on the released build
 
 One QEMU reading per case and system on the build of commit 6ab70432 (all six names registered, the probe checking the public lookup for every case): event state, device queue, IRP reuse, notification event, synchronization event and registry handle each passed on Windows 98 First Edition, Second Edition and Me. The 18 queue jobs are wdm98-98fe-, wdm98-98se- and wdm98-me- with the case name and the suffix f1. These are emulator readings, single.
+
+## Object-type slot readings
+
+A tracing build of WKW120.SYS (not committed) printed the IAT slot content of the three object-type data imports at the named-event call, and the probe image printed the value it reads from the same NTKERN cells (jobs wdm98-98fe-, wdm98-98se- and wdm98-me- with diag-named-event-y2 and notification-event-y2). The slot content equals the probe's own value for ExEventObjectType and ExSemaphoreObjectType on First Edition, Second Edition and Me, and for IoFileObjectType on First Edition and Second Edition. On Me the two IoFileObjectType values differ by 0x20 (C1457BE8 in the library run, C1457BC8 in the probe run); the two were read in separate boots, so a same-boot comparison on Me is not made. These readings show the slot holds the type object pointer, the by-value binding recorded above, for all three types, with the Me file type not confirmed to the byte.
 
 ## How xHCI98 handled the same gaps
 

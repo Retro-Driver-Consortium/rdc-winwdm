@@ -86,6 +86,7 @@ typedef struct { ULONG Length; HANDLE RootDirectory; PUNICODE_STRING ObjectName;
 #define STATUS_MORE_PROCESSING_REQUIRED ((NTSTATUS)0xc0000016L)
 #define STATUS_NOT_SUPPORTED ((NTSTATUS)0xc00000bbL)
 #define STATUS_BUFFER_OVERFLOW ((NTSTATUS)0x80000005L)
+#define STATUS_OBJECT_TYPE_MISMATCH ((NTSTATUS)0xc0000024L)
 #define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xc0000023L)
 #define STATUS_DELETE_PENDING ((NTSTATUS)0xc0000056L)
 #define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
@@ -441,6 +442,8 @@ extern VOID IoFreeMdl(PMDL mdl);
 
 #define KeAcquireSpinLock(a, b) *(b) = KfAcquireSpinLock(a)
 #define KeReleaseSpinLock(a, b) KfReleaseSpinLock(a, b)
+
+extern POBJECT_TYPE *ExEventObjectType;
 
 /* What kernel/wkw120opt.c's approximations take of the kit (design record
  * 0042, section 4.4), the 2000 DDK's names and values. */

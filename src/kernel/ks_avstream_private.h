@@ -25,6 +25,7 @@ extern __declspec(dllimport) POBJECT_TYPE *IoFileObjectType;
 #endif
 #include <ks.h>
 #include "ks_avstream.h"
+#include "wkw120_private.h"
 
 #ifdef WK_AVSTREAM_TRACE
 void WhLog(const char *format, ...);
