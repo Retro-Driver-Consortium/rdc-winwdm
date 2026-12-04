@@ -1,6 +1,6 @@
 # WINWDM
 
-WINWDM brings a source-compatible subset of the Windows Driver Model (WDM) to legacy x86 Windows. It runs on Windows 95 and Windows NT 3.1 to 4.0, and through optional supplements on Windows 98 Second Edition, Me and 2000. The same driver source builds for the Windows Virtual Machine Manager (VMM) and the NT I/O Manager. It is released as rdc-winwdm 1.2.
+WINWDM brings a source-compatible subset of the Windows Driver Model (WDM) to legacy x86 Windows. It runs on Windows 95 and Windows NT 3.1 to 4.0, and through optional supplements on Windows 98 Second Edition, Me and 2000. The same driver source builds for the Windows Virtual Machine Manager (VMM) and the NT I/O Manager.
 
 On NT 3.1 to 4.0 a driver host loads unchanged WDM driver binaries that the system's own loader rejects. An optional NDIS layer runs NDIS 5 network drivers beside each system's own NDIS. An optional WPA and WPA2 supplicant joins Wi-Fi networks through it.
 
