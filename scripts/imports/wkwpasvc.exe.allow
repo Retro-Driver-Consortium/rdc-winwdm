@@ -72,7 +72,6 @@ kernel32.dll!LocalReAlloc
 kernel32.dll!PeekNamedPipe
 kernel32.dll!ReadFile
 kernel32.dll!ResetEvent
-kernel32.dll!SetConsoleCtrlHandler
 kernel32.dll!SetEvent
 kernel32.dll!SetFilePointer
 kernel32.dll!SetLastError

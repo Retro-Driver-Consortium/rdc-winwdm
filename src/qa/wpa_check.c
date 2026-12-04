@@ -11,7 +11,9 @@
 int main(void)
 {
     static const char *commands[] = { "WKWPA_ADAPTERS", "STATUS" };
-    char reply[4096];
+    /* Static, not a stack local: Watcom builds this without stack probes and
+     * the i386 gate (installer/check_i386.py) rejects a page-sized frame. */
+    static char reply[4096];
     unsigned long length;
     unsigned i;
     int result = WkWpaStart(NULL, NULL);

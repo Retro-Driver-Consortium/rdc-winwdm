@@ -53,6 +53,7 @@ static const char *const Text[] = {
 #define MSG_TRAY (WM_APP+1)
 #define MSG_OPEN (WM_APP+2)
 #define MSG_INIT (WM_APP+3)
+#define MSG_TRY_TRAY (WM_APP+4)
 #define ID_TICK 1
 #define ID_SCAN 2
 #define ID_OPEN 100
@@ -88,6 +89,7 @@ static HMODULE Shell;
 static WkNotifyIcon NotifyIcon;
 static WkTrayData Tray;
 static int Is9x, Family, HostResult, HasTray, WantTray, ByName, Ready, Closing;
+static int AddingTray, TrayRestarted, TrayMayExist, DestroyAfterTrayAdd;
 static UINT TaskbarMessage;
 static int ScanCount, SavedCount, AdapterCount, AdapterOk, AdapterUnsupported;
 static int EventsReady, LastJoinedWep;
@@ -116,15 +118,7 @@ static void Copy(char *out, const char *in, unsigned cap)
     out[n]=0;
 }
 
-static void SetState(const char *text)
-{
-    Copy(StateText,text,sizeof(StateText));
-    Put(C_STATE,StateText);
-    if (HasTray) {
-        Copy(Tray.szTip,StateText,sizeof(Tray.szTip));
-        NotifyIcon(1,&Tray);
-    }
-}
+static void SetState(const char *text);
 
 static int Decimal(const char *text, unsigned long *value);
 static int Send(const char *command);
@@ -142,7 +136,9 @@ static unsigned long InfoBits(void)
 static void Info(void)
 {
     char text[WKUI_TEXT_MAX];
+    if (Closing) return;
     WkUiInfoText(InfoBits(),Family,text,sizeof(text));
+    if (Closing) return;
     if (!*text && Is9x && HostResult!=WKWPA_OK) Copy(text,Text[T_START],sizeof(text));
     Put(C_INFO,text);
 }
@@ -211,16 +207,19 @@ static int Send(const char *command)
 {
     DWORD bytes, error;
     int result;
+    if (Closing) return 0;
     Reply[0]=0;
     if (Is9x) {
         result=WkHostCommand(command,Reply,WKUI_REPLY_MAX,NULL);
         Reply[WKUI_REPLY_MAX]=0;
+        if (Closing) return 0;
         if (result==WKWPA_OK) return 1;
         Info();
-        SetState(Text[T_START]);
+        if (!Closing) SetState(Text[T_START]);
     } else {
         bytes=0;
         if (pipeRequest(command,Reply,WKUI_REPLY_MAX,&bytes)) {
+            if (Closing) return 0;
             if (bytes>WKUI_REPLY_MAX) bytes=WKUI_REPLY_MAX;
             Reply[bytes]=0;
             if (!strcmp(Reply,WKUI_STARTING_REPLY)) {
@@ -230,6 +229,7 @@ static int Send(const char *command)
             }
             return 1;
         }
+        if (Closing) return 0;
         error=GetLastError();
         SetState(Text[error==ERROR_ACCESS_DENIED ? T_DENIED :
                       (error==ERROR_FILE_NOT_FOUND || error==ERROR_PIPE_BUSY || error==ERROR_SEM_TIMEOUT ?
@@ -302,6 +302,7 @@ static int Choice(void)
 static void Selection(void)
 {
     int chosen, supported, saved, needsKey;
+    if (Closing) return;
     chosen=Choice();
     supported=chosen && Network.security<=WKUI_SEC_WPA2;
     saved=chosen && SavedMatch(Network.ssid,Network.ssidLength)>=0;
@@ -318,7 +319,7 @@ static void ReadSaved(void)
 {
     int i;
     char name[33], row[80];
-    if (!Send("LIST_NETWORKS")) return;
+    if (!Send("LIST_NETWORKS") || Closing) return;
     SavedCount=WkUiParseSaved(Reply,Saved,WKUI_SAVED_MAX);
     SendMessageA(Control(C_SAVED),LB_RESETCONTENT,0,0);
     for (i=0;i<SavedCount;++i) {
@@ -338,13 +339,14 @@ static void ReadScan(void)
     unsigned char ssid[32];
     unsigned long length;
     int security;
+    if (Closing) return;
     selected=(int)SendMessageA(Control(C_SEEN),LB_GETCURSEL,0,0);
     length=0; security=0;
     if (selected>=0 && selected<ScanCount) {
         length=Scan[selected].ssidLength; security=Scan[selected].security;
         memcpy(ssid,Scan[selected].ssid,length);
     }
-    if (!Send("SCAN_RESULTS")) return;
+    if (!Send("SCAN_RESULTS") || Closing) return;
     ScanCount=WkUiParseScan(Reply,Scan,WKUI_SCAN_MAX);
     SendMessageA(Control(C_SEEN),LB_RESETCONTENT,0,0);
     for (i=0;i<ScanCount;++i) {
@@ -375,7 +377,7 @@ static void ReadAdapters(void)
     char *line, *next, *p, *address, *wireless, *served;
     int i, selected, wirelessCount, valid, position, at;
     unsigned j;
-    if (!Send("WKWPA_ADAPTERS")) return;
+    if (!Send("WKWPA_ADAPTERS") || Closing) return;
     AdapterCount=0; wirelessCount=0; selected=-1;
     line=Reply;
     while (*line && AdapterCount<64) {
@@ -417,6 +419,7 @@ static void ReadAdapters(void)
     AdapterOk=selected>=0 && Adapters[selected].wireless && Adapters[selected].served;
     AdapterUnsupported=selected>=0 && !Adapters[selected].wireless;
     if (Is9x && (WkWpaInfo() & WKWPA_INFO_NO_ADAPTER)) AdapterOk=0;
+    if (Closing) return;
     if (position>=0) SendMessageA(Control(C_ADAPTER),CB_SETCURSEL,position,0);
     ShowWindow(Control(C_ADAPTER),wirelessCount>1 ? SW_SHOW : SW_HIDE);
     ShowWindow(Control(C_ADAPTER_TEXT),wirelessCount>1 ? SW_HIDE : SW_SHOW);
@@ -430,7 +433,7 @@ static void ReadStatus(void)
 {
     WkUiStatus status;
     char text[WKUI_TEXT_MAX];
-    if (Send("STATUS")) {
+    if (Send("STATUS") && !Closing) {
         WkUiParseStatus(Reply,&status);
         if (LastJoinedWep && status.security==WKUI_SEC_OPEN &&
             status.ssidLength==LastSsidLength &&
@@ -438,7 +441,7 @@ static void ReadStatus(void)
         WkUiStateText(&status,text,sizeof(text));
         SetState(text);
     }
-    Info();
+    if (!Closing) Info();
 }
 
 static void Events(void)
@@ -446,7 +449,7 @@ static void Events(void)
     char command[48], text[WKUI_TEXT_MAX], *line, *next, *p;
     unsigned long latest;
     sprintf(command,"EVENTS %lu",Sequence);
-    if (!Send(command) || strncmp(Reply,"SEQ ",4)) return;
+    if (!Send(command) || Closing || strncmp(Reply,"SEQ ",4)) return;
     line=strchr(Reply,'\n');
     if (!line) return;
     *line++=0;
@@ -471,7 +474,7 @@ static void WipeJoin(void)
     WkUiWipe(&Network,sizeof(Network));
     WkUiWipe(Commands,sizeof(Commands));
     WkUiWipe(Reply,sizeof(Reply));
-    SetWindowTextA(Control(C_KEY),Text[T_EMPTY]);
+    if (!Closing) SetWindowTextA(Control(C_KEY),Text[T_EMPTY]);
 }
 
 static void Connect(void)
@@ -481,13 +484,16 @@ static void Connect(void)
     unsigned char ssid[32];
     char command[64];
     HCURSOR oldCursor;
+    if (Closing) return;
     if (!Choice()) { Put(C_FAILURE,ByName ? Text[T_NAME_BAD] : Text[T_EMPTY]); WipeJoin(); return; }
     if (!AdapterOk || Network.security>WKUI_SEC_WPA2) { WipeJoin(); return; }
     Put(C_FAILURE,Text[T_EMPTY]);
     saved=SavedMatch(Network.ssid,Network.ssidLength);
     if (saved>=0) {
         sprintf(command,"SELECT_NETWORK %lu",Saved[saved].id);
-        if (!Ok(command)) Put(C_FAILURE,Text[T_SAVE_FAILED]);
+        success=Ok(command);
+        if (Closing) return;
+        if (!success) Put(C_FAILURE,Text[T_SAVE_FAILED]);
         else {
             LastJoinedWep=Network.security==WKUI_SEC_WEP;
             LastSsidLength=Network.ssidLength;
@@ -512,7 +518,9 @@ static void Connect(void)
         if (!success) { Put(C_FAILURE,Text[T_BAD_PSK]); WipeJoin(); return; }
     }
     WkUiWipe(Key,sizeof(Key));
-    if (!Send("ADD_NETWORK") || !Decimal(Reply,&id)) {
+    success=Send("ADD_NETWORK");
+    if (Closing) return;
+    if (!success || !Decimal(Reply,&id)) {
         Put(C_FAILURE,Text[T_SAVE_FAILED]); WipeJoin(); return;
     }
     count=WkUiBuildNetwork(&Network,id,Commands,8);
@@ -523,17 +531,22 @@ static void Connect(void)
     success=count>0;
     for (i=0;i<count;++i) {
         if (success) success=Ok(Commands[i]);
+        if (Closing) return;
         WkUiWipe(Commands[i],sizeof(Commands[i]));
     }
     if (success) success=Ok("SAVE_CONFIG");
+    if (Closing) return;
     if (success) {
         sprintf(command,"SELECT_NETWORK %lu",id);
         success=Ok(command);
+        if (Closing) return;
     }
     if (!success) {
         sprintf(command,"REMOVE_NETWORK %lu",id);
         Ok(command);
+        if (Closing) return;
         Ok("SAVE_CONFIG");
+        if (Closing) return;
         Put(C_FAILURE,Text[T_SAVE_FAILED]);
     } else {
         LastJoinedWep=wep;
@@ -541,28 +554,35 @@ static void Connect(void)
         memcpy(LastSsid,ssid,ssidLength);
     }
     WipeJoin();
-    ReadSaved(); ReadStatus();
+    ReadSaved();
+    if (!Closing) ReadStatus();
 }
 
 static void Forget(void)
 {
-    int index;
+    int index, success;
     char command[64];
+    if (Closing) return;
     index=(int)SendMessageA(Control(C_SAVED),LB_GETCURSEL,0,0);
     if (index<0 || index>=SavedCount) return;
     sprintf(command,"REMOVE_NETWORK %lu",Saved[index].id);
-    if (!Ok(command) || !Ok("SAVE_CONFIG")) Put(C_FAILURE,Text[T_SAVE_FAILED]);
+    success=Ok(command);
+    if (Closing) return;
+    if (success) success=Ok("SAVE_CONFIG");
+    if (Closing) return;
+    if (!success) Put(C_FAILURE,Text[T_SAVE_FAILED]);
     ReadSaved();
 }
 
 static void Refresh(void)
 {
-    if (Ok("SCAN")) SetTimer(Window,ID_SCAN,3000,NULL);
+    if (Ok("SCAN") && !Closing) SetTimer(Window,ID_SCAN,3000,NULL);
 }
 
 static void Open(void)
 {
     ShowWindow(Window,IsIconic(Window) ? SW_RESTORE : SW_SHOW);
+    if (Closing) return;
     SetForegroundWindow(Window);
     Tick=0;
 }
@@ -570,6 +590,7 @@ static void Open(void)
 static void ToggleName(void)
 {
     int show;
+    if (Closing) return;
     ByName=!ByName;
     show=ByName ? SW_SHOW : SW_HIDE;
     ShowWindow(Control(C_NAME_LABEL),show);
@@ -632,30 +653,84 @@ static int CreateControls(void)
     return 1;
 }
 
-static void TrayStart(void)
+/* RunServices can start before Explorer, and the first Windows 95 shell
+ * does not broadcast TaskbarCreated. Keep the timer retry, and post retries
+ * on broadcasts so Shell_NotifyIconA can finish its synchronous send. */
+static void TrayDelete(void)
 {
-    Shell=LoadLibraryA("shell32.dll");
-    if (!Shell) return;
-    NotifyIcon=(WkNotifyIcon)GetProcAddress(Shell,"Shell_NotifyIconA");
-    if (!NotifyIcon) return;
-    WantTray=1;
+    HasTray=0;
+    if (!TrayMayExist) return;
+    TrayMayExist=0;
+    NotifyIcon(2,&Tray);
+}
+
+static void TrayRetry(void)
+{
+    int added = 0;
+    if (!WantTray || HasTray || Closing || AddingTray) return;
+    AddingTray=1;
+    TrayRestarted=0;
+    if (FindWindowA("Shell_TrayWnd",NULL) && !Closing) {
+        if (!Shell) {
+            Shell=LoadLibraryA("shell32.dll");
+            if (Shell) {
+                NotifyIcon=(WkNotifyIcon)GetProcAddress(Shell,"Shell_NotifyIconA");
+                if (!NotifyIcon) WantTray=0;
+            }
+        }
+        if (NotifyIcon && !Closing) {
+            Copy(Tray.szTip,StateText[0] ? StateText : Text[T_TITLE],sizeof(Tray.szTip));
+            added=NotifyIcon(0,&Tray)!=0;
+        }
+    }
+    /* A broadcast can invalidate the retry state after the shell accepted
+     * the icon. Keep the add result for shutdown even in that case. */
+    if (added) TrayMayExist=1;
+    AddingTray=0;
+    if (Closing) {
+        TrayDelete();
+        if (Closing && DestroyAfterTrayAdd) {
+            DestroyAfterTrayAdd=0;
+            DestroyWindow(Window);
+        }
+    } else if (TrayRestarted) PostMessageA(Window,MSG_TRY_TRAY,0,0);
+    else HasTray=added;
+}
+
+static void TrayStart(DWORD version)
+{
+    WantTray=Is9x || LOBYTE(LOWORD(version))>=4;
+    if (!WantTray || Closing) return;
     memset(&Tray,0,sizeof(Tray));
     Tray.cbSize=sizeof(Tray); Tray.hWnd=Window; Tray.uID=1;
     Tray.uFlags=1|2|4; Tray.uCallbackMessage=MSG_TRAY;
     Tray.hIcon=LoadIconA(NULL,IDI_APPLICATION);
-    Copy(Tray.szTip,Text[T_TITLE],sizeof(Tray.szTip));
     TaskbarMessage=RegisterWindowMessageA("TaskbarCreated");
-    HasTray=NotifyIcon(0,&Tray)!=0;
+    TrayRetry();
 }
 
-/* A program started before the logon (RunServices) finds no taskbar yet, and
- * Windows 95's first shell never says when it comes: the icon is tried again
- * with every tick, and when the shell says it has restarted. */
-static void TrayRetry(void)
+static int TrayMessage(HWND hwnd, UINT message)
 {
-    if (!WantTray || HasTray || Closing) return;
-    Copy(Tray.szTip,StateText[0] ? StateText : Text[T_TITLE],sizeof(Tray.szTip));
-    HasTray=NotifyIcon(0,&Tray)!=0;
+    if (TaskbarMessage && message==TaskbarMessage) {
+        HasTray=0;
+        if (AddingTray) TrayRestarted=1;
+        else if (!Closing) PostMessageA(hwnd,MSG_TRY_TRAY,0,0);
+        return 1;
+    }
+    if (message!=MSG_TRY_TRAY) return 0;
+    TrayRetry();
+    return 1;
+}
+
+static void SetState(const char *text)
+{
+    if (Closing) return;
+    Copy(StateText,text,sizeof(StateText));
+    Put(C_STATE,StateText);
+    if (!Closing && HasTray) {
+        Copy(Tray.szTip,StateText,sizeof(Tray.szTip));
+        NotifyIcon(1,&Tray);
+    }
 }
 
 static void TrayMenu(void)
@@ -668,8 +743,8 @@ static void TrayMenu(void)
     AppendMenuA(menu,MF_STRING,ID_EXIT,Text[Is9x ? T_EXIT_9X : T_EXIT]);
     GetCursorPos(&point);
     SetForegroundWindow(Window);
-    TrackPopupMenu(menu,TPM_RIGHTBUTTON,point.x,point.y,0,Window,NULL);
-    PostMessageA(Window,WM_NULL,0,0);
+    if (!Closing) TrackPopupMenu(menu,TPM_RIGHTBUTTON,point.x,point.y,0,Window,NULL);
+    if (!Closing) PostMessageA(Window,WM_NULL,0,0);
     DestroyMenu(menu);
 }
 
@@ -678,18 +753,97 @@ static void Shutdown(void)
     if (Closing) return;
     Closing=1;
     KillTimer(Window,ID_TICK); KillTimer(Window,ID_SCAN);
-    if (HasTray) { NotifyIcon(2,&Tray); HasTray=0; }
     WipeJoin();
-    if (Is9x) WkHostStop();
+    /* An in-flight add handles deletion when the shell send returns. */
+    if (!AddingTray) TrayDelete();
+    if (Closing && Is9x) WkHostStop();
+}
+
+static void ShutdownWindow(HWND hwnd)
+{
+    if (Closing) return;
+    Shutdown();
+    /* The shell still needs the window until the add and delete unwind. */
+    if (Closing) {
+        if (AddingTray) DestroyAfterTrayAdd=1;
+        else DestroyWindow(hwnd);
+    }
+}
+
+static void
+Command(WPARAM wParam);
+
+static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
+{
+    int visible;
+    if (TrayMessage(hwnd,message)) return 0;
+    switch (message) {
+    case WM_CREATE:
+        Window=hwnd;
+        return CreateControls() ? 0 : -1;
+    case MSG_INIT:
+        if (Closing) return 0;
+        Ready=1;
+        Events();
+        if (!Closing) ReadAdapters();
+        if (!Closing) ReadSaved();
+        if (!Closing) ReadScan();
+        if (!Closing) ReadStatus();
+        if (!Closing) SetTimer(hwnd,ID_TICK,1000,NULL);
+        return 0;
+    case MSG_OPEN:
+        if (!Closing) Open();
+        return 0;
+    case WM_COMMAND:
+        if (Closing) return 0;
+        if (LOWORD(wp)==ID_EXIT) ShutdownWindow(hwnd);
+        else Command(wp);
+        return 0;
+    case WM_TIMER:
+        if (Closing || !Ready) return 0;
+        if (wp==ID_SCAN) {
+            KillTimer(hwnd,ID_SCAN);
+            if (!Closing) ReadScan();
+            return 0;
+        }
+        TrayRetry();
+        if (Closing) return 0;
+        visible=IsWindowVisible(hwnd) && !IsIconic(hwnd);
+        if (Closing || (!visible && !HasTray)) return 0;
+        ++Tick; Events();
+        if (!Closing && Tick%(visible ? 2 : 5)==0) ReadStatus();
+        if (!Closing && visible && Tick%10==0) {
+            ReadAdapters();
+            if (!Closing) ReadSaved();
+            if (!Closing) ReadScan();
+        }
+        return 0;
+    case MSG_TRAY:
+        if (Closing) return 0;
+        if (lp==WM_LBUTTONDBLCLK) Open();
+        else if (lp==WM_RBUTTONUP) TrayMenu();
+        return 0;
+    case WM_CLOSE:
+        if (Closing) return 0;
+        if (Is9x || HasTray) ShowWindow(hwnd,SW_HIDE);
+        else ShutdownWindow(hwnd);
+        return 0;
+    case WM_QUERYENDSESSION: return TRUE;
+    case WM_ENDSESSION:
+        if (wp) ShutdownWindow(hwnd);
+        return 0;
+    case WM_DESTROY:
+        Shutdown(); PostQuitMessage(0); return 0;
+    }
+    return DefWindowProcA(hwnd,message,wp,lp);
 }
 
 static void Command(WPARAM wParam)
 {
-    int id, notice, index;
+    int id, notice, index, success;
     char command[48];
     id=LOWORD(wParam); notice=HIWORD(wParam);
     if (id==ID_OPEN) Open();
-    else if (id==ID_EXIT) DestroyWindow(Window);
     else if (!Ready) return;
     else if (id==C_CONNECT && notice==BN_CLICKED) Connect();
     else if (id==C_REFRESH && notice==BN_CLICKED) Refresh();
@@ -705,59 +859,15 @@ static void Command(WPARAM wParam)
         if (index>=0 && index<64) index=ComboMap[index];
         if (index>=0 && index<AdapterCount) {
             sprintf(command,"WKWPA_SELECT %s",Adapters[index].permanent);
-            if (!Ok(command)) Put(C_FAILURE,Text[T_SAVE_FAILED]);
-            ReadAdapters(); ReadSaved(); ReadScan(); ReadStatus();
+            success=Ok(command);
+            if (Closing) return;
+            if (!success) Put(C_FAILURE,Text[T_SAVE_FAILED]);
+            ReadAdapters();
+            if (!Closing) ReadSaved();
+            if (!Closing) ReadScan();
+            if (!Closing) ReadStatus();
         }
     }
-}
-
-static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
-{
-    int visible;
-    if (TaskbarMessage && message==TaskbarMessage) {
-        HasTray=0;
-        TrayRetry();
-        return 0;
-    }
-    switch (message) {
-    case WM_CREATE:
-        Window=hwnd;
-        return CreateControls() ? 0 : -1;
-    case MSG_INIT:
-        Ready=1;
-        Events(); ReadAdapters(); ReadSaved(); ReadScan(); ReadStatus();
-        SetTimer(hwnd,ID_TICK,1000,NULL);
-        return 0;
-    case MSG_OPEN: Open(); return 0;
-    case WM_COMMAND: Command(wp); return 0;
-    case WM_TIMER:
-        if (Closing || !Ready) return 0;
-        if (wp==ID_SCAN) { KillTimer(hwnd,ID_SCAN); ReadScan(); return 0; }
-        visible=IsWindowVisible(hwnd) && !IsIconic(hwnd);
-        TrayRetry();
-        if (!visible && !HasTray) return 0;
-        ++Tick; Events();
-        if (Tick%(visible ? 2 : 5)==0) ReadStatus();
-        if (visible && Tick%10==0) {
-            ReadAdapters(); ReadSaved(); ReadScan();
-        }
-        return 0;
-    case MSG_TRAY:
-        if (lp==WM_LBUTTONDBLCLK) Open();
-        else if (lp==WM_RBUTTONUP) TrayMenu();
-        return 0;
-    case WM_CLOSE:
-        if (Is9x || HasTray) ShowWindow(hwnd,SW_HIDE);
-        else DestroyWindow(hwnd);
-        return 0;
-    case WM_QUERYENDSESSION: return TRUE;
-    case WM_ENDSESSION:
-        if (wp) { Shutdown(); DestroyWindow(hwnd); }
-        return 0;
-    case WM_DESTROY:
-        Shutdown(); PostQuitMessage(0); return 0;
-    }
-    return DefWindowProcA(hwnd,message,wp,lp);
 }
 
 int PASCAL WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR tail, int show)
@@ -811,15 +921,19 @@ int PASCAL WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR tail, int show)
     /* Publish the window before starting the host, so another launch can
      * queue its open request even while the host is still starting. */
     HostResult=Is9x ? WkHostStart() : WKWPA_OK;
-    TrayStart();
+    TrayStart(version);
     background=0;
     if (tail) {
         while (*tail==' ') ++tail;
         background=!strnicmp(tail,"/background",11) && (!tail[11] || tail[11]==' ');
     }
-    if (!background || !WantTray) { ShowWindow(Window,show); UpdateWindow(Window); }
-    PostMessageA(Window,MSG_INIT,0,0);
+    if (!Closing && (!background || !WantTray)) {
+        ShowWindow(Window,show);
+        if (!Closing) UpdateWindow(Window);
+    }
+    if (!Closing) PostMessageA(Window,MSG_INIT,0,0);
     while ((result=GetMessageA(&msg,NULL,0,0))>0) {
+        if (Closing) continue;
         if (!IsDialogMessageA(Window,&msg)) {
             TranslateMessage(&msg); DispatchMessageA(&msg);
         }

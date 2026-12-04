@@ -9,9 +9,12 @@ WPAPROG_HEADERS = wpa/prog/wkwpaui.h wpa/prog/wkwpasd.h wpa/port/wkwpa.h
 # wpa/port by quoted includes only: its stdio.h and ctype.h are the library's,
 # not the host's.
 WPAPROG_FLAGS = $(WPA_DEFS) $(WPA_SYSINC) -iquote wpa/port -Iwpa/prog -std=gnu99 -O2 -Wall -Wextra -Werror
-build/wpaprog_test: qa/wpaprog_test.c $(WPAPROG) $(WPAPROG_HEADERS) $(WPA_CRYPTO) $(WPA_UTILS_HOST) $(WPA_HEADERS) mk/wpaprog.mk | build
-	$(CC) $(WPAPROG_FLAGS) -c qa/wpaprog_test.c -o build/wpaprog_test.o
-	$(CC) $(WPAPROG_FLAGS) -c wpa/prog/wkwpaui.c -o build/wkwpaui.o
+build/wpaprog_host_under_test.h: wpa/prog/wkwpahost.c qa/wpaprog_alter.py | build
+	python3 qa/wpaprog_alter.py --host-header $@
+
+build/wpaprog_test: qa/wpaprog_test.c build/wpaprog_host_under_test.h $(WPAPROG) $(WPAPROG_HEADERS) $(WPA_CRYPTO) $(WPA_UTILS_HOST) $(WPA_HEADERS) mk/wpaprog.mk | build
+	$(CC) $(WPAPROG_FLAGS) -Ibuild -c qa/wpaprog_test.c -o build/wpaprog_test.o
+	$(CC) $(WPAPROG_FLAGS) -Dmalloc=wpaprog_malloc -c wpa/prog/wkwpaui.c -o build/wkwpaui.o
 	$(CC) $(WPAPROG_FLAGS) -c wpa/prog/wkwpasd.c -o build/wkwpasd.o
 	$(CC) $(WPA_DEFS) $(WPA_INC) -std=gnu99 -O2 -w $(WPA_CRYPTO) $(WPA_UTILS_HOST) build/wpaprog_test.o build/wkwpaui.o build/wkwpasd.o -o $@
 

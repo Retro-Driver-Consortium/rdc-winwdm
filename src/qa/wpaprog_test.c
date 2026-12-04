@@ -14,7 +14,7 @@ int os_get_time(struct os_time *t) { (void)t; return -1; }
 int os_get_random(unsigned char *out, size_t len) { (void)out; (void)len; return -1; }
 #endif
 
-static int checks, failures, pmkCalls, pmkFail;
+static int checks, failures, pmkCalls, pmkFail, allocFail;
 #define CHECK(x) do { checks++; if (!(x)) { failures++; printf("FAIL line %d: %s\n", __LINE__, #x); } } while (0)
 #define SAME(a,b) CHECK(strcmp((a),(b)) == 0)
 int WkWpaPmk(const char *p, const unsigned char *s, unsigned long n, unsigned char out[32])
@@ -27,6 +27,11 @@ int WkWpaPmk(const char *p, const unsigned char *s, unsigned long n, unsigned ch
     for (i = 0; i < len; i++) if ((unsigned char)p[i] < 32 || (unsigned char)p[i] > 126) return WKWPA_ERR_BAD_KEY;
     return pbkdf2_sha1(p, s, n, 4096, out, 32) ? WKWPA_ERR_BAD_KEY : WKWPA_OK;
 }
+void *wpaprog_malloc(size_t size)
+{
+    return allocFail ? NULL : malloc(size);
+}
+
 static void keys(void)
 {
     char key[70], out[65];
@@ -215,6 +220,123 @@ static void parsing(void)
     WkUiParseStatus("ssid=123456789012345678901234567890123\npairwise_cipher=12345678901234567890", &status);
     CHECK(status.ssidLength == 0); SAME(status.cipher, "123456789012345");
 }
+static void fillReply(char *reply, const char *start, const char *end)
+{
+    size_t prefix = strlen(start), suffix = strlen(end);
+    memcpy(reply, start, prefix);
+    memset(reply + prefix, 'x', WKUI_REPLY_MAX - prefix - suffix);
+    memcpy(reply + WKUI_REPLY_MAX - suffix, end, suffix + 1);
+}
+
+static void parserBuffers(void)
+{
+    static char reply[WKUI_REPLY_MAX+1];
+    WkUiScanItem scan;
+    WkUiSaved saved;
+    WkUiStatus status, empty;
+
+    fillReply(reply, "", "\t1\t-42\t[WEP]\tScan");
+    CHECK(WkUiParseScan(reply, &scan, 1) == 1);
+    CHECK(scan.signal == -42 && scan.security == WKUI_SEC_WEP &&
+          scan.ssidLength == 4 && !memcmp(scan.ssid, "Scan", 4));
+    allocFail = 1;
+    CHECK(WkUiParseScan(reply, &scan, 1) == 0);
+    allocFail = 0;
+
+    fillReply(reply, "123\tSaved\t", "\t[CURRENT]");
+    CHECK(WkUiParseSaved(reply, &saved, 1) == 1);
+    CHECK(saved.id == 123 && saved.current &&
+          saved.ssidLength == 5 && !memcmp(saved.ssid, "Saved", 5));
+    allocFail = 1;
+    CHECK(WkUiParseSaved(reply, &saved, 1) == 0);
+    allocFail = 0;
+
+    fillReply(reply, "", "\nwpa_state=COMPLETED");
+    WkUiParseStatus(reply, &status);
+    CHECK(status.state == WKUI_STATE_CONNECTED);
+    allocFail = 1;
+    WkUiParseStatus(reply, &status);
+    memset(&empty, 0, sizeof(empty));
+    CHECK(!memcmp(&status, &empty, sizeof(status)));
+    allocFail = 0;
+}
+
+static int initialized, ringLock, hostBuffers;
+static WkUiRing ring;
+
+static void *hostAlloc(int heap, int flags, size_t size)
+{
+    CHECK(heap == 1 && !flags && !ringLock && !hostBuffers);
+    if (allocFail) return NULL;
+    ++hostBuffers;
+    return malloc(size);
+}
+
+static void hostFree(int heap, int flags, void *buffer)
+{
+    CHECK(heap == 1 && !flags && !ringLock && hostBuffers == 1);
+    --hostBuffers;
+    free(buffer);
+}
+
+static void enterRing(int *lock) { CHECK(!*lock && hostBuffers == 1); ++*lock; }
+static void leaveRing(int *lock) { CHECK(*lock == 1); --*lock; }
+
+unsigned long WKWPA_CALL WkWpaInfo(void) { return 0; }
+
+int WKWPA_CALL WkWpaCommand(const char *cmd, char *reply, unsigned long cap,
+                            unsigned long *length)
+{
+    (void)cmd;
+    (void)reply;
+    (void)cap;
+    (void)length;
+    CHECK(0);
+    return WKWPA_ERR_FAILED;
+}
+
+#define GetProcessHeap() 1
+#define HeapAlloc hostAlloc
+#define HeapFree hostFree
+#define EnterCriticalSection enterRing
+#define LeaveCriticalSection leaveRing
+#include "wpaprog_host_under_test.h"
+#undef GetProcessHeap
+#undef HeapAlloc
+#undef HeapFree
+#undef EnterCriticalSection
+#undef LeaveCriticalSection
+
+static void hostEvents(void)
+{
+    char reply[32];
+    unsigned long length;
+
+    CHECK(WkHostCommand("EVENTS", reply, sizeof(reply), &length) == WKWPA_OK);
+    CHECK(length == 6);
+    SAME(reply, "SEQ 0\n");
+    initialized = 1;
+    WkUiRingInit(&ring);
+    WkUiRingPush(&ring, "first");
+    WkUiRingPush(&ring, "second");
+    CHECK(WkHostCommand("EVENTS 1", reply, sizeof(reply), &length) == WKWPA_OK);
+    SAME(reply, "SEQ 2\n2 second\n");
+    CHECK(length == strlen(reply));
+    CHECK(WkHostCommand("EVENTS", NULL, 0, &length) == WKWPA_OK);
+    CHECK(length == strlen("SEQ 2\n1 first\n2 second\n"));
+    CHECK(WkHostCommand("EVENTS", reply, 14, &length) == WKWPA_OK);
+    SAME(reply, "SEQ 2\n");
+    CHECK(length == 6);
+    CHECK(WkHostCommand("EVENTS", reply, 1, &length) == WKWPA_OK);
+    CHECK(!reply[0] && !length);
+    allocFail = 1;
+    strcpy(reply, "stale");
+    length = 5;
+    CHECK(WkHostCommand("EVENTS", reply, sizeof(reply), &length) == WKWPA_ERR_RESOURCES);
+    CHECK(!reply[0] && !length && !ringLock && !hostBuffers);
+    allocFail = 0;
+}
+
 static void wording_ring(void)
 {
     static const char * const names[] = { "Open", "WEP", "WPA-Personal", "WPA2-Personal", "WPA3 (cannot be joined with this adapter)", "Not supported" };
@@ -356,6 +478,7 @@ static void descriptors(void)
 int main(void)
 {
     keys(); commands(); parsing(); wording_ring(); descriptors();
+    parserBuffers(); hostEvents();
     printf("wpaprog_test: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

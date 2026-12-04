@@ -8,8 +8,9 @@
  * Plain C, no windows.h, so that the programs and the build host's test
  * (qa/wpaprog_test.c) take the same source. It calls only functions of
  * src/rt (strlen, strcpy, strcat, strchr, strrchr, strstr, strcmp, stricmp,
- * strncmp, strnicmp, atoi, memcpy, memmove, memset, memcmp, strtoul, sprintf)
- * and WkWpaPmk of wkwpa.h; every buffer is the caller's, sized as stated.
+ * strncmp, strnicmp, atoi, memcpy, memmove, memset, memcmp, strtoul, sprintf,
+ * malloc, free) and WkWpaPmk of wkwpa.h. The parsers allocate line scratch
+ * and return empty results if it is unavailable.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
