@@ -282,7 +282,7 @@ The [release notes](docs/using/release-notes.md#known-limitations-of-the-later-r
   - Where CryptoAPI is absent (NT 3.x and Windows 95 without it), its random values come from a fallback that credits no entropy.
   - The maintainers accepted that weaker source so that WPA and WPA2 work there at all (design record 0076).
   - [docs/using/wireless.md](docs/using/wireless.md) has the rest.
-- On Windows 98 First Edition, installing the WPA supplicant stopped the boot at the Windows 98 splash screen in our emulator tests; the cause is not found. Setup still offers it and installing it is your choice; to recover, start in Safe Mode and remove "WINWDM WPA supplicant" in Add/Remove Programs ([docs/issues/0008-win98fe-wpa-install-stops-boot-at-splash.md](docs/issues/0008-win98fe-wpa-install-stops-boot-at-splash.md)).
+- On Windows 98 First Edition, installing the WPA supplicant stopped the boot at the Windows 98 splash screen in our emulator tests; the cause is not found. Setup still offers it and installing it is your choice; to recover, start in Safe Mode and remove "WINWDM WPA supplicant" in Add/Remove Programs (this path has not been tried yet on a guest that is stopped at the splash screen) ([docs/issues/0008-win98fe-wpa-install-stops-boot-at-splash.md](docs/issues/0008-win98fe-wpa-install-stops-boot-at-splash.md)).
 
 - **Camera and capture:**
   - Pin close can hang on NT 3.51.
