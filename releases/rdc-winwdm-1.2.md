@@ -61,15 +61,15 @@ Each system was installed from the zip named in the Zip column through the root 
 
 | System | Zip | First page | Full install | Result file SHA-256 | Install listing (`CHKB.TXT`) SHA-256 |
 | --- | --- | --- | --- | --- | --- |
-| Windows 95 OSR2 | `cc862eb9` | DESKTOP Setup | pass | `5f7875fb03d4ad0f4f8806a7a3a66eb6fc228abe942ed90364074488008ff981` | `f92bc41175d77728adea9b4d86f6532ab3f7d83d3184d6d4cd843c33d63a2073` |
-| Windows 98 First Edition | `cc862eb9` | DESKTOP Setup | pass after the restart (listing after the install not read) | `79a53a397515e50e46b7ad2275046551eb9ccbd2ae40ad92d2cb50ded5323d69` | `c6e539de4f9e6450024914d20534cc4ca4d8eeb403834fa825f0a7d3f970744d` |
+| Windows 95 OSR2 | `a6c3a763` | DESKTOP Setup | pass | `7d5ed57fb41b9af6830891043031651c297f998011b44781541117fd318083b6` | `37edbb9c06486b174084be3441b4af92187d4a42b199289402cf245ba5c9ec9b` |
+| Windows 98 First Edition | `a6c3a763` | DESKTOP Setup | pass after the restart (listing after the install not read) | `79a53a397515e50e46b7ad2275046551eb9ccbd2ae40ad92d2cb50ded5323d69` | `c6e539de4f9e6450024914d20534cc4ca4d8eeb403834fa825f0a7d3f970744d` |
 | Windows 98 Second Edition | `a6c3a763` | DESKTOP Setup | pass | `4eb32ddf549c6d70a862839139f8c7a04231e36b88fa63cce92515373260e126` | `0a855706136cb6d778f039dbe17e2ff5d860c4bafcd99a9344b54d73214de243` |
 | Windows Me | `a6c3a763` | DESKTOP Setup | pass | `96782c1d50b8c267042dbba902c2b198842ccde94cb28f2906eec20dabb58bfd` | `945cb01b463929da97fb38a5f157eaabe28373139322628d2ba464d05a0ca5ff` |
 | Windows NT 3.1 | `cc862eb9` | NT3 Setup | pass | `7e56b980753bd4c268965edc51ff2814212526d3e0e7b1c516fc12648b69e0a5` | `009d7389d6ee51bbc33f3e71f0802afcdf5e133d2406631a9ae45e3a89b7cafd` |
 | Windows NT 4.0 | `a6c3a763` | DESKTOP Setup | pass | `de24b06ef3f79c020ef3c998ac5213694571130c77634c7be0b512e2c7dc9dae` | `1ae3736cddf9e4fe5313982b09f3593b7a745f31e6bbfe7bbbff4c2debcaca8d` |
 | Windows 2000 | `a6c3a763` | DESKTOP Setup | pass | `29007380a05fbec13058ae4e02785e6079e8bf128482add0b11fe0d3312d478c` | `76fdcf7c0b9df134696efd5282383abf71e5fabca24e2cd95734367db9da4a08` |
 
-Two zips are named. `cc862eb9` was read on Windows 95 OSR2, Windows 98 First Edition and Windows NT 3.1; the zip of this entry, `a6c3a763`, was read on 98 Second Edition, Me, NT 4.0 and 2000. The sources of the two zips differ only by the documentation and wording changes and by the guard that makes Setup read the 9x registry version only off NT; Setup's 95, First Edition and NT 3.1 paths are the same code in both.
+Two zips are named. `cc862eb9` was read on Windows NT 3.1 only; the zip of this entry, `a6c3a763`, was read on every other system. NT 3.1 carries over because Setup does not read the 9x registry version on NT, and the sources of the two zips differ there only by documentation and wording.
 
 The result file is the rig's list of checks and whether each passed; it carries no listing, so two runs that pass the same checks have the same result file. The listing is what tells runs apart, so its hash is given too.
 
