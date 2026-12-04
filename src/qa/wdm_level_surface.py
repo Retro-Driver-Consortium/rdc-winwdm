@@ -223,11 +223,15 @@ HOST_OTHER = ("WhPortClsExports", "WhKsExports", "WhUsbdExports")
 # The approximations the opt-in binds (design record 0040, section 5.2):
 # read only for the opted-in level, never for the host's default one.
 HOST_APPROXIMATE = ("WhApproximateExports",)
+# Wrappers resolved ahead of the kernel's own export on NT 3.1 and 3.50 only
+# (record 0077, section 6): they add no name to the host's level surface,
+# the kernel supplies them everywhere; host_resolve.py models the precedence.
+HOST_WRAP = ("WhEarlyContiguousOverride",)
 
 
 def host_names(src=SRC, shared=None, opted=False):
     files = sorted((Path(src) / "host").glob("*.c"))
-    skip = HOST_OTHER if opted else HOST_OTHER + HOST_APPROXIMATE
+    skip = HOST_OTHER + HOST_WRAP if opted else HOST_OTHER + HOST_WRAP + HOST_APPROXIMATE
     return table_names(files + shared_files("host", src, shared), HOST_KINDS, skip)
 
 
