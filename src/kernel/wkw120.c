@@ -519,11 +519,8 @@ static VOID NTAPI W120_IoReuseIrp(PIRP irp, NTSTATUS status)
     irp->IoStatus.Status = status;
 }
 
-/* 4.2: ZwCreateEvent with OBJ_OPENIF and ObReferenceObjectByHandle for
- * ExEventObjectType, the event created signaled; the reference is given back
- * at once, the open handle keeping the event, which the caller ends by
- * closing the handle; the handle closed here only when the reference
- * fails. */
+/* The handle just returned by ZwCreateEvent already identifies an event.
+ * The open handle keeps it alive after we give back the object reference. */
 static PKEVENT NTAPI WkW120CreateEvent(PUNICODE_STRING name, PHANDLE handle, BOOLEAN notification)
 {
     OBJECT_ATTRIBUTES attributes;
@@ -534,7 +531,7 @@ static PKEVENT NTAPI WkW120CreateEvent(PUNICODE_STRING name, PHANDLE handle, BOO
         notification ? NotificationEvent : SynchronizationEvent, TRUE);
     if (!NT_SUCCESS(status))
         return NULL;
-    status = ObReferenceObjectByHandle(*handle, EVENT_ALL_ACCESS, *ExEventObjectType,
+    status = ObReferenceObjectByHandle(*handle, EVENT_ALL_ACCESS, NULL,
         KernelMode, (PVOID *)&event, NULL);
     if (!NT_SUCCESS(status)) {
         ZwClose(*handle);

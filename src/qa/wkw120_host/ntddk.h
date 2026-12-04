@@ -441,8 +441,7 @@ extern VOID IoFreeMdl(PMDL mdl);
 #define KeAcquireSpinLock(a, b) *(b) = KfAcquireSpinLock(a)
 #define KeReleaseSpinLock(a, b) KfReleaseSpinLock(a, b)
 
-/* The object type WKW120.SYS dereferences for ObReferenceObjectByHandle
- * (design record 0041, section 4.2); the test defines the variable. */
+/* Lets the event regression test build with the old type argument. */
 extern POBJECT_TYPE *ExEventObjectType;
 
 /* What kernel/wkw120opt.c's approximations take of the kit (design record

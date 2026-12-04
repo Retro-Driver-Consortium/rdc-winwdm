@@ -222,8 +222,11 @@ NTSTATUS ZwCreateEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES at
     *handle = (HANDLE)0x77;
     return createStatus;
 }
-static POBJECT_TYPE anyObjectType;    /* the object type ExEventObjectType names */
-POBJECT_TYPE *ExEventObjectType = &anyObjectType;
+/* A non-NULL type makes a reintroduced ExEventObjectType check observable. */
+static long eventTypeObject;
+static POBJECT_TYPE eventType = (POBJECT_TYPE)&eventTypeObject;
+POBJECT_TYPE *ExEventObjectType = &eventType;
+static POBJECT_TYPE referencedType;
 static NTSTATUS refStatus = STATUS_SUCCESS;
 static long eventObject[8];             /* [0] the count bump() keeps */
 static HANDLE lastClosedHandle;
@@ -233,7 +236,7 @@ NTSTATUS ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TY
 {
     (void)handle;
     (void)access;
-    (void)type;
+    referencedType = type;
     (void)mode;
     (void)info;
     if (!NT_SUCCESS(refStatus))
@@ -1434,11 +1437,15 @@ static void events(void)
     createdType = 0;
     createdState = FALSE;
     eventObject[0] = 0;
+    referencedType = eventType;
     event = ((CREATE)form("IoCreateNotificationEvent"))(NULL, &handle);
+    CHECK(referencedType == NULL);
     CHECK(event == (PKEVENT)&eventObject[1] && handle == (HANDLE)0x77);
     CHECK(eventObject[0] == 0);         /* the reference given back; the handle keeps it */
     CHECK(createdType == NotificationEvent && createdState == TRUE && closedCount == 0);
+    referencedType = eventType;
     event = ((CREATE)form("IoCreateSynchronizationEvent"))(NULL, &handle);
+    CHECK(referencedType == NULL);
     CHECK(event == (PKEVENT)&eventObject[1] && handle == (HANDLE)0x77 && eventObject[0] == 0);
     CHECK(createdType == SynchronizationEvent && createdState == TRUE && closedCount == 0);
     /* A failed create answers NULL. */

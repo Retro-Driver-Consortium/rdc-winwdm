@@ -131,7 +131,23 @@ These names operate on native objects through the system's exported routines and
   of this form are pending at PASSIVE_LEVEL and DISPATCH_LEVEL.
 - `KeRemoveByKeyDeviceQueueIfBusy` on the 98 family (read: passed on First Edition, Second Edition and Me, queue jobs rel1r-q502-98fe-device-queue, rel1r-q502-98se-device-queue and rel1r-q502-me-device-queue; the name is registered): `devqueue.c` supplies Form=1, with `keRemoveByKeyDeviceQueueIfBusy` checking `Busy` and walking the native queue (98 `WDM.H`, 5184) under `queue->Lock` at DISPATCH_LEVEL; on 2000 the packet start group (section 4.4).
 - `IoReuseIrp` (read: passed on First Edition, Second Edition and Me, queue jobs rel1r-q502-98fe-irp-reuse, rel1r-q502-98se-irp-reuse and rel1r-q502-me-irp-reuse; the name is registered): `kernel/irp.c`'s form, `IoInitializeIrp` (98 `WDM.H`, 9240) with the packet's `AllocationFlags` (8159) kept. The readings logged `AllocationFlags` as `0x00000000` before and after reuse for both plain and quota-charged `IoAllocateIrp` packets. Successful native `IoFreeIrp` after reuse provides only indirect evidence that `IoInitializeIrp` clears no other origin information.
-- `IoCreateNotificationEvent` and `IoCreateSynchronizationEvent`: `ZwCreateEvent` with `OBJ_OPENIF` and `ObReferenceObjectByHandle` for `ExEventObjectType`, all common; that `NTKERN.VXD` opens an existing name so is not read. Its namespace has no view from Win32 programs on the 98 family (inference), so the name is shared between drivers, as the system's own named objects are.
+- `IoCreateNotificationEvent` and `IoCreateSynchronizationEvent` use
+  `ZwCreateEvent` with `OBJ_OPENIF` and an initially signaled event. In the
+  QEMU readings on 98 FE, 98 SE and Me, native `ZwCreateEvent` at the
+  NTKERN object root returned `STATUS_OBJECT_NAME_EXISTS` (0x40000000)
+  for an existing name. Both supplement creators reopened the same
+  event object with a distinct handle and passed their respective wait
+  checks. The earlier supplement stalled after `ZwCreateEvent` because
+  its `ExEventObjectType` reference read a linker-generated function
+  thunk as data. Passing `ObjectType = NULL` makes
+  `ObReferenceObjectByHandle` skip the type check. This is acceptable
+  only because the handle comes from this call's own `ZwCreateEvent`.
+  The code audit found no caller-supplied handle passed with a NULL
+  type by the 98-family images. See the
+  [question 502 probe record](../testing/wdm-120-q502-probe-plan.md).
+  The NTKERN namespace has no view from Win32 programs on the 98 family
+  (inference), so drivers share the name as they do other native named
+  objects.
 - `ZwDeleteValueKey` (section 4.1): the native handle form returned success
   on the 98 family and subsequent queries on that handle returned
   STATUS_INVALID_HANDLE (question 502). Microsoft documents that
