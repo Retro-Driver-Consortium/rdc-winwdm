@@ -118,7 +118,7 @@ The option supplies three names that Windows 95 does not have as approximations:
 
 Wording approval for this section and option is recorded in roadmap question 566 (design record 0042, section 4.7).
 
-DESKTOP greys out WDM 1.20 on Windows 98 First Edition, Second Edition and Me pending questions 502 and 503. The supplement details below describe the opt-in when offered.
+DESKTOP offers WDM 1.20 on Windows 98 First Edition, Second Edition and Me as an approximate level, with the same warning as on Windows 2000. Choosing it adds the WDM 1.20 functions on all three; Windows 98 First Edition then reports WDM 1.20, while Second Edition and Me keep reporting 1.00 and 1.05 (the Setup page says so). The supplement details below describe the opt-in.
 
 Ticked, setup installs the WDM 1.20 supplement beside the system's own WDM (design records 0039, 0041 and 0042): `WKW120.VXD`, `WKW120.SYS`, the numbered detector images starting at `WKD00001.SYS`, the `WKDUSBD.SYS` class-library detector, and the staged `WKW1209.SYS` devnode probe, all in `SYSTEM\WKW120` under the Windows folder, the VxD loaded at every start from a key of its own, `StaticVxD` of `HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\VxD\WKW120`. It records that it placed them, the REG_DWORD `Wdm120Supplement` = 1, and the choice, `WdmApproximate` = 1, in the kit's own settings, `HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\WdmKit`. A supplement already there (the folder or the VxD's key) is left as found, and the option is not set. Removing the kit takes back the supplement it placed: the VxD's key at once, the files at the next start, since the VxD is loaded until then. Setup leaves each devnode on its current loader.
 
