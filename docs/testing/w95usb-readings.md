@@ -185,8 +185,24 @@ return), so no port came up. That leg changed the vendor's own binding
 and is not counted as a reading of the stack.
 
 A run with the vendor port left as COM1 and the rig logging on COM2
-(`w95usb-servendor-95osr2-b4`, `w95usb-servendor-95rtm-b4`) was not
-finished; the vendor stack's COM-port session stays unread.
+(`w95usb-servendor-95osr2-b4`, OSR2, box 2, 899 s, exit 1) read the
+COM session and it did not pass. Everything up to the child port
+devnode passed (`Create_DevNode 0`); `SR WAITANY COM1,COM3-COM9` then
+returned `ok=0 error=2` (file not found), so the port was never
+opened, no byte was echoed (`echo.bin` 0 bytes of the 8,192 expected)
+and the session ran to `SR RUN-END` with nothing after the wait. The
+registry dumps at the end show the Device Installer's work was
+complete: `Enum\FTDIBUS\...\0000` with `PortName` `COM1`, driver
+`Ports\0001` (`ftsenum.vxd`, `ftcomms.vxd`, `*vcomm`), and
+`HARDWARE\DEVICEMAP\SERIALCOMM` `COM1`; yet `COM1` could not be opened,
+and the debug console has no line from `ftcomms.vxd` or the VCOMM
+loader. The port driver that the vendor's INF names is not reached.
+Evidence kept in `E:/rdc-usb-scratch/w95usb/ev/servendor-95osr2-b4`
+(`run-serial.log` SHA-256
+`beeebcf5812f637a19ad819e4702b4b509dac486460ec753cda3d618850713b5`).
+The retail leg (`-95rtm-b4`) was lost in a host restart and is not
+rerun: the OSR2 result is a stack-level finding, and the vendor stack's
+COM-port session stays a failed reading, not a pass.
 
 ## USB storage, record 0059 (tasks 3.2 / 3.3-R)
 
