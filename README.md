@@ -69,38 +69,18 @@ This project is developed with AI assistance, so bugs are not unexpected. Please
 
 **Contents:** [What works on which Windows](#what-works-on-which-windows) - [Installation Steps](#installation-steps) ([Downloads](#downloads), [Requirements](#requirements), [SETUP.EXE](#install-with-setupexe), [by hand](docs/using/install.md)) - [Using it](#using-it) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitationsissues) - [Approximate APIs](#approximate-apis) - [The WDM driver host](#the-wdm-driver-host-on-native-nt) - [The source interface](#the-source-interface) - [Building](#toolchain-and-building) - [Repository Layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licensing](#licensing-and-provenance)
 
-Pages of the installers in guests, each image 640 by 480. Click an image for the full size. The wording differs by system and installer. The install steps are in [docs/using/install.md](docs/using/install.md) and the adapter steps in [docs/using/ndis.md](docs/using/ndis.md).
+Setup in guests: the DESKTOP Setup on Windows 95 (also used on 98, Me, NT 4.0 and 2000) and the NT3 Setup on NT 3.1 (also used on 3.5 and 3.51). Click an image for the full size. Every page of both installers, NT 4.0 included, is in [docs/images/install](docs/images/install). The install steps are in [docs/using/install.md](docs/using/install.md) and the adapter steps in [docs/using/ndis.md](docs/using/ndis.md).
 
 <table>
 <tr>
-<td align="center"><a href="docs/images/install/nt31-1-welcome.png"><img src="docs/images/install/nt31-1-welcome.png" width="300" alt="NT 3.1 welcome page"></a><br>NT 3.1 (NT3 Setup): Welcome</td>
-<td align="center"><a href="docs/images/install/nt31-2-components.png"><img src="docs/images/install/nt31-2-components.png" width="300" alt="NT 3.1 components page"></a><br>NT 3.1 (NT3 Setup): Choose components, all three optional boxes ticked</td>
-<td align="center"><a href="docs/images/install/nt31-3-levels.png"><img src="docs/images/install/nt31-3-levels.png" width="300" alt="NT 3.1 reported levels page"></a><br>NT 3.1 (NT3 Setup): Reported levels</td>
-</tr>
-<tr>
-<td align="center"><a href="docs/images/install/nt31-4-adapter-message.png"><img src="docs/images/install/nt31-4-adapter-message.png" width="300" alt="NT 3.1 hosted adapter message"></a><br>NT 3.1 (NT3 Setup): Message shown after the NDIS layer is installed</td>
-<td align="center"><a href="docs/images/install/nt31-5-complete.png"><img src="docs/images/install/nt31-5-complete.png" width="300" alt="NT 3.1 setup complete page"></a><br>NT 3.1 (NT3 Setup): Setup complete</td>
-<td></td>
-</tr>
-<tr>
-<td align="center"><a href="docs/images/install/nt40-1-welcome.png"><img src="docs/images/install/nt40-1-welcome.png" width="300" alt="NT 4.0 welcome page"></a><br>NT 4.0 (DESKTOP Setup, Explorer): Welcome</td>
-<td align="center"><a href="docs/images/install/nt40-2-components.png"><img src="docs/images/install/nt40-2-components.png" width="300" alt="NT 4.0 components page"></a><br>NT 4.0 (DESKTOP Setup, Explorer): Choose components</td>
-<td align="center"><a href="docs/images/install/nt40-3-levels.png"><img src="docs/images/install/nt40-3-levels.png" width="300" alt="NT 4.0 reported levels page"></a><br>NT 4.0 (DESKTOP Setup, Explorer): Reported levels</td>
-</tr>
-<tr>
-<td align="center"><a href="docs/images/install/nt40-4-installing.png"><img src="docs/images/install/nt40-4-installing.png" width="300" alt="NT 4.0 installing page"></a><br>NT 4.0 (DESKTOP Setup, Explorer): Installing</td>
-<td align="center"><a href="docs/images/install/nt40-5-adapter-message.png"><img src="docs/images/install/nt40-5-adapter-message.png" width="300" alt="NT 4.0 hosted adapter message"></a><br>NT 4.0 (DESKTOP Setup, Explorer): Hosted adapter message box</td>
-<td align="center"><a href="docs/images/install/nt40-6-info.png"><img src="docs/images/install/nt40-6-info.png" width="300" alt="NT 4.0 WINWDM Info"></a><br>NT 4.0 (DESKTOP Setup, Explorer): WINWDM Info</td>
-</tr>
-<tr>
-<td align="center"><a href="docs/images/install/win95-1-welcome.png"><img src="docs/images/install/win95-1-welcome.png" width="300" alt="Windows 95 welcome page"></a><br>Windows 95 (DESKTOP Setup): Welcome</td>
 <td align="center"><a href="docs/images/install/win95-2-components.png"><img src="docs/images/install/win95-2-components.png" width="300" alt="Windows 95 components page"></a><br>Windows 95 (DESKTOP Setup): Choose components</td>
 <td align="center"><a href="docs/images/install/win95-3-levels.png"><img src="docs/images/install/win95-3-levels.png" width="300" alt="Windows 95 reported levels page"></a><br>Windows 95 (DESKTOP Setup): Reported levels</td>
+<td align="center"><a href="docs/images/install/win95-6-info.png"><img src="docs/images/install/win95-6-info.png" width="300" alt="Windows 95 WINWDM Info"></a><br>Windows 95: WINWDM Info after install</td>
 </tr>
 <tr>
-<td align="center"><a href="docs/images/install/win95-4-adapter-message.png"><img src="docs/images/install/win95-4-adapter-message.png" width="300" alt="Windows 95 hosted adapter message"></a><br>Windows 95 (DESKTOP Setup): Hosted adapter message box</td>
-<td align="center"><a href="docs/images/install/win95-5-finish.png"><img src="docs/images/install/win95-5-finish.png" width="300" alt="Windows 95 finish page"></a><br>Windows 95 (DESKTOP Setup): Finish</td>
-<td align="center"><a href="docs/images/install/win95-6-info.png"><img src="docs/images/install/win95-6-info.png" width="300" alt="Windows 95 WINWDM Info"></a><br>Windows 95 (DESKTOP Setup): WINWDM Info</td>
+<td align="center"><a href="docs/images/install/nt31-1-welcome.png"><img src="docs/images/install/nt31-1-welcome.png" width="300" alt="NT 3.1 welcome page"></a><br>NT 3.1 (NT3 Setup): Welcome</td>
+<td align="center"><a href="docs/images/install/nt31-2-components.png"><img src="docs/images/install/nt31-2-components.png" width="300" alt="NT 3.1 components page"></a><br>NT 3.1 (NT3 Setup): Choose components</td>
+<td align="center"><a href="docs/images/install/nt31-3-levels.png"><img src="docs/images/install/nt31-3-levels.png" width="300" alt="NT 3.1 reported levels page"></a><br>NT 3.1 (NT3 Setup): Reported levels</td>
 </tr>
 </table>
 
