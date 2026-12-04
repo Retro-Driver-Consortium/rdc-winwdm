@@ -7,9 +7,9 @@
  * delegating to the system's Ex* forms on one header, the work item and
  * completion context holding the device object referenced, the asynchronous
  * report's copy and callback, KeRemoveByKeyDeviceQueueIfBusy busy and idle,
- * ZwDeleteValueKey's copy of an unterminated name, ExVerifySuite's strings,
- * MmMapLockedPagesSpecifyCache's flags, the event forms and state, the lookup on both
- * paths, and WkW120Initialize's states.
+ * ZwDeleteValueKey's private handle and copy of an unterminated name,
+ * ExVerifySuite's strings, MmMapLockedPagesSpecifyCache's flags, the event
+ * forms and state, lookup on both paths, and WkW120Initialize's states.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -241,10 +241,22 @@ NTSTATUS ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TY
     ++eventObject[0];
     return STATUS_SUCCESS;
 }
+#define DELETE_CALLER ((HANDLE)0x99)
+#define DELETE_PRIVATE ((HANDLE)0x98)
+static int watchDelete, callerOpen, privateOpen, valuePresent, consumeHandle;
+static int privateOpens, deleteCalls;
+static NTSTATUS privateOpenStatus, deleteStatus;
+
 NTSTATUS ZwClose(HANDLE handle)
 {
     lastClosedHandle = handle;
     ++closedCount;
+    if (watchDelete) {
+        CHECK(handle == DELETE_PRIVATE);
+        if (handle != DELETE_PRIVATE || !privateOpen)
+            return STATUS_INVALID_HANDLE;
+        privateOpen = 0;
+    }
     return STATUS_SUCCESS;
 }
 
@@ -260,18 +272,22 @@ VOID IoInitializeIrp(PIRP irp, USHORT size, CCHAR stack)
 
 /* The name is copied: the form frees its terminated copy after the call. */
 static WCHAR deletedCopy[16];
-static PWSTR deletedName;
-static ULONG deletedRelative;
 NTSTATUS RtlDeleteRegistryValue(ULONG relative, PCWSTR path, PCWSTR value)
 {
+    HANDLE key = (HANDLE)path;
+    int *open = key == DELETE_CALLER ? &callerOpen : &privateOpen;
     int i;
-    (void)path;
-    deletedRelative = relative;
+    ++deleteCalls;
+    CHECK(watchDelete && relative == RTL_REGISTRY_HANDLE && key == DELETE_PRIVATE);
+    if ((key != DELETE_CALLER && key != DELETE_PRIVATE) || !*open)
+        return STATUS_INVALID_HANDLE;
     for (i = 0; i < 15 && value[i]; ++i) deletedCopy[i] = value[i];
     deletedCopy[i] = 0;
-    deletedCopy[15] = 0;
-    deletedName = deletedCopy;
-    return STATUS_SUCCESS;
+    if (consumeHandle)
+        *open = 0;
+    if (NT_SUCCESS(deleteStatus))
+        valuePresent = 0;
+    return deleteStatus;
 }
 
 ULONG KeQueryTimeIncrement(void) { return 100000; }
@@ -362,6 +378,19 @@ NTSTATUS ZwCreateFile(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES att
 
 NTSTATUS ZwOpenKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
 {
+    if (watchDelete) {
+        PUNICODE_STRING name = attributes->ObjectName;
+        ++privateOpens;
+        CHECK(access == (KEY_SET_VALUE | KEY_QUERY_VALUE));
+        CHECK(attributes->RootDirectory == DELETE_CALLER && callerOpen);
+        CHECK(name && name->Length == 0);
+        if (NT_SUCCESS(privateOpenStatus)) {
+            CHECK(!privateOpen);
+            *key = DELETE_PRIVATE;
+            privateOpen = 1;
+        }
+        return privateOpenStatus;
+    }
     if (watchRegistry) {
         checkRegistryAccess(access, attributes, KEY_READ);
         ++registryOpens;
@@ -372,6 +401,7 @@ NTSTATUS ZwOpenKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attribute
     *key = (HANDLE)0x88;
     return STATUS_SUCCESS;
 }
+
 static WCHAR suiteStrings[256];
 static ULONG suiteBytes;
 static ULONG suiteClaimed;               /* a DataLength beyond what was read */
@@ -380,8 +410,13 @@ NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING value, KEY_VALUE_INFORMATIO
     PVOID info, ULONG bytes, PULONG result)
 {
     KEY_VALUE_PARTIAL_INFORMATION *k = info;
-    (void)key;
-    (void)value;
+    if (watchDelete) {
+        CHECK(key == DELETE_PRIVATE);
+        CHECK(value->Length == 4 && value->Buffer[0] == 'A' && value->Buffer[1] == 'B');
+        if (key != DELETE_PRIVATE || !privateOpen)
+            return STATUS_INVALID_HANDLE;
+        return valuePresent ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND;
+    }
     (void)class;
     (void)bytes;
     memcpy(k->Data, suiteStrings, suiteBytes);
@@ -1211,18 +1246,42 @@ static void startRecord(void)
 static void deleteValue(void)
 {
     typedef NTSTATUS (NTAPI *DEL)(HANDLE, PUNICODE_STRING);
-    WCHAR raw[8];
+    static const struct {
+        NTSTATUS open, deletion, expected;
+        int consumes, deletes, closes;
+    } cases[] = {
+        { STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS, 1, 1, 0 },
+        { STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS, 0, 1, 1 },
+        { STATUS_SUCCESS, STATUS_UNSUCCESSFUL, STATUS_UNSUCCESSFUL, 0, 1, 1 },
+        { STATUS_INVALID_PARAMETER, STATUS_SUCCESS, STATUS_INVALID_PARAMETER, 1, 0, 0 }
+    };
+    WCHAR raw[] = { 'A', 'B', 'C', 0 };   /* C is past Length. */
     UNICODE_STRING name;
+    DEL del = (DEL)form("ZwDeleteValueKey");
+    size_t i;
+
     name.Buffer = raw;
-    raw[0] = 'A';
-    raw[1] = 'B';
-    raw[2] = 'C';    /* past Length: the copy must stop before it */
     name.Length = 4;
-    name.MaximumLength = 8;
-    deletedName = NULL;
-    CHECK(((DEL)form("ZwDeleteValueKey"))((HANDLE)0x99, &name) == STATUS_SUCCESS);
-    CHECK(deletedRelative == RTL_REGISTRY_HANDLE && deletedName && deletedName[0] == 'A' && deletedName[1] == 'B' && deletedName[2] == 0);
-    CHECK(((DEL)form("ZwDeleteValueKey"))((HANDLE)0x99, NULL) == STATUS_INVALID_PARAMETER);
+    name.MaximumLength = sizeof(raw);
+    watchDelete = 1;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        int closesBefore = closedCount;
+        callerOpen = valuePresent = 1;
+        privateOpen = privateOpens = deleteCalls = 0;
+        memset(deletedCopy, 0, sizeof(deletedCopy));
+        privateOpenStatus = cases[i].open;
+        deleteStatus = cases[i].deletion;
+        consumeHandle = cases[i].consumes;
+        CHECK(del(DELETE_CALLER, &name) == cases[i].expected);
+        CHECK(callerOpen && !privateOpen);
+        CHECK(valuePresent == !NT_SUCCESS(cases[i].expected));
+        CHECK(privateOpens == 1 && deleteCalls == cases[i].deletes);
+        CHECK(closedCount - closesBefore == cases[i].closes);
+        if (cases[i].deletes)
+            CHECK(deletedCopy[0] == 'A' && deletedCopy[1] == 'B' && deletedCopy[2] == 0);
+    }
+    CHECK(del(DELETE_CALLER, NULL) == STATUS_INVALID_PARAMETER);
+    watchDelete = 0;
 }
 
 static const WCHAR suiteEnterprise[] = { 'E', 'n', 't', 'e', 'r', 'p', 'r', 'i', 's', 'e', 0 };

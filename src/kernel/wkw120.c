@@ -1073,12 +1073,17 @@ static PVOID NTAPI W120_MmGetSystemRoutineAddress(PUNICODE_STRING name)
     }
 }
 
-/* 4.2: RtlDeleteRegistryValue with RTL_REGISTRY_HANDLE, the name copied to a
- * terminated buffer. */
+/* NTKERN can consume the handle supplied to RtlDeleteRegistryValue (0041,
+ * section 4.2). Only pass it a handle this call opened. */
 static NTSTATUS NTAPI W120_ZwDeleteValueKey(HANDLE key, PUNICODE_STRING name)
 {
     PWSTR buffer;
-    ULONG bytes, i;
+    HANDLE privateKey = NULL;
+    KEY_VALUE_PARTIAL_INFORMATION value;
+    OBJECT_ATTRIBUTES attributes;
+    UNICODE_STRING path;
+    WCHAR empty = 0;
+    ULONG bytes, i, used;
     NTSTATUS status;
     if (!key || !name || !name->Buffer)
         return STATUS_INVALID_PARAMETER;
@@ -1089,7 +1094,17 @@ static NTSTATUS NTAPI W120_ZwDeleteValueKey(HANDLE key, PUNICODE_STRING name)
     for (i = 0; i < name->Length / sizeof(WCHAR); ++i)
         buffer[i] = name->Buffer[i];
     buffer[name->Length / sizeof(WCHAR)] = 0;
-    status = RtlDeleteRegistryValue(RTL_REGISTRY_HANDLE, (PCWSTR)key, buffer);
+    RtlInitUnicodeString(&path, &empty);
+    InitializeObjectAttributes(&attributes, &path, OBJ_CASE_INSENSITIVE, key, NULL);
+    status = ZwOpenKey(&privateKey, KEY_SET_VALUE | KEY_QUERY_VALUE, &attributes);
+    if (NT_SUCCESS(status) && (!privateKey || privateKey == key))
+        status = STATUS_INVALID_HANDLE;
+    if (NT_SUCCESS(status)) {
+        status = RtlDeleteRegistryValue(RTL_REGISTRY_HANDLE, (PCWSTR)privateKey, buffer);
+        if (ZwQueryValueKey(privateKey, name, KeyValuePartialInformation,
+                &value, sizeof(value), &used) != STATUS_INVALID_HANDLE)
+            ZwClose(privateKey);
+    }
     ExFreePool(buffer);
     return status;
 }

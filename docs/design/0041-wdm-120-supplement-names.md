@@ -136,14 +136,27 @@ These names operate on native objects through the system's exported routines and
   on the 98 family and subsequent queries on that handle returned
   STATUS_INVALID_HANDLE (question 502). Microsoft documents that
   [RtlDeleteRegistryValue closes the supplied handle on Windows 98 and Me][rtl-delete-ddi].
-  The wrapper passes the caller's handle directly to it. The probe checks
-  that the value was removed and that the caller's handle survives,
-  as required for [operations on an open registry key][registry-handle-ddi].
+  The question 502 `diag-registry` emulator readings on Windows 98 First
+  Edition, Windows 98 Second Edition and Windows Me each opened a distinct
+  handle to the same key with [ZwOpenKey][reopen-ddi], using the original
+  handle as `RootDirectory` and an empty relative name. On all three,
+  `ZwQueryKey(KeyNameInformation)` returned `STATUS_INVALID_PARAMETER`
+  (0xC000000D), and `ObReferenceObjectByHandle` on the key handle returned
+  `STATUS_INVALID_HANDLE` (0xC0000008). The RTL delete with
+  `RTL_REGISTRY_HANDLE` consumed the supplied handle and left the other
+  handle valid.
+  The wrapper uses the relative open to obtain its private handle and
+  returns the open status on failure before calling the delete routine.
+  It passes the private handle to `RtlDeleteRegistryValue` and uses
+  `ZwQueryValueKey` to check whether the handle still needs to be closed.
+  The probe requires the caller's handle to survive and accepts a consumed
+  fixture handle after `ZwDeleteKey`. Host tests exercise private open
+  failure and deletion with and without handle consumption.
 
 [wait-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kewaitforsingleobject
 [set-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kesetevent
 [rtl-delete-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-rtldeleteregistryvalue
-[registry-handle-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/using-a-handle-to-a-registry-key-object
+[reopen-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-zwopenkey
 
 ### 4.3 Over the system's objects: not supplied (question 499)
 

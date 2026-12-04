@@ -427,9 +427,9 @@ static BOOLEAN probe(PVOID target)
     }
     removed = ZwDeleteKey(key);
     value("delete-fixture-key", removed);
-    closed = ZwClose(key);
-    value("close-fixture-key", closed);
-    return NT_SUCCESS(removed) && NT_SUCCESS(closed) && nativeOk && wrapperOk;
+    closed = closeDeleteHandle(key, &control, "close-fixture-key");
+    return NT_SUCCESS(removed) && (NT_SUCCESS(closed) || closed == STATUS_INVALID_HANDLE) &&
+        nativeOk && wrapperOk;
 }
 #else
 #error Select exactly one question 502 case.
