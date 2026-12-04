@@ -412,9 +412,11 @@ Unload always removes the device and the hooks, even if a link deletion
 fails. The drain requirement applies to all control dispatch callbacks.
 
 Setup uses the existing owned static-loader registration and rollback
-with an edition-specific payload. Keep the 5.0 choice greyed until
-task 6.10-R records startup, control open and close, 5.0 registration,
-traffic, unplug and cleanup using the First Edition fixture.
+with an edition-specific payload. Setup offers the First Edition 5.0
+choice following the readings in section 28 of the NDIS host record.
+The NDIS51 gate for routed WKN51 applies to Second Edition, Me and 2000.
+Its availability and follow-up guest readings are described in record
+0006.
 
 ### 3.4 Windows 2000: the loader stub
 

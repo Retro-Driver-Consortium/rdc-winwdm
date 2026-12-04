@@ -428,31 +428,21 @@ Function TargetPage
     ${Else}
       StrCpy $0 "Windows uses its native NDIS 4.1 without the optional 5.0 supplement."
     ${EndIf}
-  ${ElseIf} $NdisReason == "pending NDIS 5.1 completion"
-    ; Draft wording: the native NDIS 5.0 is the default on 98 SE, Me and 2000.
+  ${ElseIf} $NativeNdis == "5.0"
+    ; Draft wording for the maintainers.
     StrCpy $0 "Windows' own NDIS 5.0 is the default and needs no WINWDM components."
-  ${ElseIf} $NdisReason != ""
-    StrCpy $0 "$NdisReason."
+    StrCpy $1 $NdisStates 1 1
+    ${If} $1 == "G"
+      StrCpy $0 "$0 NDIS 5.1: $NdisReason."
+    ${ElseIf} $NdisEnabled != 1
+      StrCpy $0 "$0 Tick the NDIS layer on the previous page to add WKN51's limited NDIS 5.1 driver support."
+    ${ElseIf} $NdisReason != ""
+      StrCpy $0 "$NdisReason."
+    ${EndIf}
   ${ElseIf} $NdisEnabled != 1
     StrCpy $0 "Select the NDIS layer on the previous page to choose an NDIS level."
   ${Else}
     StrCpy $0 ""
-  ${EndIf}
-  ${If} $NativeWdm != ""
-  ${AndIf} $LevelSystem != "WIN98"
-    ${If} $NdisReason == "pending NDIS 5.1 completion"
-      ${If} $NdisEnabled == 1
-        StrCpy $0 "$0 WKN51 adds limited NDIS 5.1 driver support."
-      ${Else}
-        StrCpy $0 "$0 Tick the NDIS layer on the previous page to add WKN51's limited NDIS 5.1 driver support."
-      ${EndIf}
-    ${Else}
-      StrCpy $0 "$0 Native defaults need no WINWDM components."
-      ${If} $NdisEnabled == 1
-      ${AndIf} $NdisReason != ""
-        StrCpy $0 "$0 WKN51 adds limited 5.1 driver support."
-      ${EndIf}
-    ${EndIf}
   ${EndIf}
   ${If} $NdisRouteOffered != 1
   ${OrIf} $NdisEnabled != 1

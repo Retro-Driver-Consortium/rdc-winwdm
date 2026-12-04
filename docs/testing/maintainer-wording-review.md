@@ -84,7 +84,8 @@ maintainer approval.
 | `src/installer/desktop.nsi` (NDIS section) | "Kept the NDIS reporting settings of the existing WDMHOST service." |
 | `src/installer/levels.json` (`ndis51_9x_setup_reason`) | "Use HOSTCTL ndis51 version after adopting the adapter" |
 | `src/installer/setup_levels.nsh` (First Edition) | "Windows uses its native NDIS 4.1. 5.0: [reason]."; "Setup has selected NDIS 5.0. The supplement adds 5.1 functions. See the NDIS guide for the 13 refused imports."; "Windows uses its native NDIS 4.1 without the optional 5.0 supplement." |
-| `src/installer/levels.json` (`gates`) | "question 502 names read on FE, SE and Me; the 503 remove-lock and system-state names stay split by design"; "excludes drivers using 13 missing imports"; "pending NDIS 5.1 completion" |
+| `src/installer/levels.json` (`gates`) | "question 502 names read on FE, SE and Me; the 503 remove-lock and system-state names stay split by design"; "excludes drivers using 13 missing imports" |
+| `src/installer/levels.json` (`ndis51_9x_setup_reason`) | Draft: "Run HOSTCTL ndis51 adopt SERVICE, then HOSTCTL ndis51 version SERVICE 1 after Setup" |
 | `docs/using/maximum-level.md` (The setting); `docs/using/ndis.md` (Choosing the reported NDIS level) | The updated descriptions of the NT 4.0 kept settings and of selecting 5.1 reporting on Windows 98 SE, Me and 2000. |
 
 ## 4. Setting names and command output

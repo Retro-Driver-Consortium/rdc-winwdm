@@ -63,7 +63,8 @@ CASES = [
     ("WIN2000", "/NDIS /WPA", ("1.10", "5.0", "0x110", "0x500", "1|1|1|0")),
     ("WIN98SE", "/WPA", ("1.00", "5.0", "0x100", "0x500", "1|0|1|0")),
     ("WIN98SE", "/NDISLEVEL=5.0", None),
-    ("WIN98SE", "/NDIS /NDISLEVEL=5.1", None),
+    ("WIN98SE", "/NDIS /NDISLEVEL=5.1", ("1.00", "5.1", "0x100", "0x501", "1|1|0|0")),
+    ("WINME", "/NDIS /NDISLEVEL=5.1", ("1.05", "5.1", "0x105", "0x501", "1|1|0|0")),
     ("WIN98SE", "/NDIS51=0007", None),
     ("WINME", "/NDIS51=0042", None),
     ("WINME", "", ("1.05", "5.0", "0x105", "0x500", "0|0|0|0")),
@@ -97,8 +98,9 @@ PAGE_CASES = [
     ("NT4", "", "223001", ["", "", " (default)", " - approximate", "", " (default)"], ""),
     ("WIN98", "", "300200", [" (default)", "", "", " - approximate", "", ""], ""),
     ("WIN98", "/TESTNDIS", "300230", [" (default)", "", "", " - approximate", "", ""], "5.0|0x500"),
-    ("WIN98SE", "/NDIS", "300230", [" (default)", "", "", " - approximate", " (default)", ""], ""),
+    ("WIN98SE", "/NDIS", "300232", [" (default)", "", "", " - approximate", " (default)", ""], ""),
     ("WINME", "", "030230", ["", " (default)", "", " - approximate", " (default)", ""], ""),
+    ("WINME", "/NDIS", "030232", ["", " (default)", "", " - approximate", " (default)", ""], ""),
     ("WIN2000", "", "003230", ["", "", " (default)", " - approximate", " (default)", ""], ""),
 ]
 
@@ -283,6 +285,32 @@ Function ProbeWpa
     Call TargetLeave
     ${If} ${SectionIsSelected} ${SecWpa}
       FileWrite $R0 " on"
+    ${EndIf}
+  ${ElseIf} $NativeNdis == "5.0"
+  ${AndIf} $NdisEnabled == 1
+  ${AndIf} $Maintenance != 1
+    StrCpy $3 ""
+    !insertmacro ReadRadio $Ndis1
+    FileWrite $R0 "$3"
+    ${NSD_Uncheck} $Ndis0
+    ${NSD_Check} $Ndis1
+    !insertmacro Click $Ndis1
+    !insertmacro WriteWpa
+    ${If} $NdisRouteTarget != ""
+      ${NSD_SetText} $NdisRouteTarget "ADAPTER"
+    ${EndIf}
+    Call TargetLeave
+    ${If} ${SectionIsSelected} ${SecWpa}
+    ${AndIf} $NdisValue == 0x501
+      FileWrite $R0 " on"
+    ${EndIf}
+    ${NSD_Uncheck} $WpaBox
+    !insertmacro Click $WpaBox
+    !insertmacro WriteWpa
+    Call TargetLeave
+    ${IfNot} ${SectionIsSelected} ${SecWpa}
+    ${AndIf} $NdisValue == 0x501
+      FileWrite $R0 " off"
     ${EndIf}
   ${ElseIf} $LevelSystem == "WIN98"
   ${AndIf} $WpaEnabled == 1
@@ -730,9 +758,11 @@ def on_windows(makensis):
                 if system == "WIN2000":
                     wdm_reason = ("Other greyed WDM levels differ from the native level. Warning: "
                                   "WDM 1.20 supplies limited functions for drivers that use the supplement.")
-                if system != "WIN98":
-                    ndis_note += (" WKN51 adds limited NDIS 5.1 driver support." if "/NDIS" in switches else
-                                  " Tick the NDIS layer on the previous page to add WKN51's limited NDIS 5.1 driver support.")
+                if system in ("WIN98SE", "WINME") and "/NDIS" in switches:
+                    ndis_note = ("Run HOSTCTL ndis51 adopt SERVICE, then "
+                                 "HOSTCTL ndis51 version SERVICE 1 after Setup.")
+                elif system != "WIN98":
+                    ndis_note += " Tick the NDIS layer on the previous page to add WKN51's limited NDIS 5.1 driver support."
                 want.extend((NATIVE_CAPTIONS[system], wdm_reason, ndis_note))
             if system == "WIN98" and fe_gate == "greyed":
                 want[-1] = "Windows uses its native NDIS 4.1. 5.0: excludes drivers using 13 missing imports."
@@ -756,9 +786,9 @@ def on_windows(makensis):
             ("NT4", "/TESTMAINT=10 /NDISLEVEL=5.1", "2", "03"),
             ("WIN98", "", "0", ""),
             ("WIN98", "/TESTNDIS", "2", "with supplement"),
-            ("WIN98SE", "/NDIS", "2", ""),
-            ("WINME", "/NDIS", "2", ""),
-            ("WIN2000", "/NDIS", "2", ""),
+            ("WIN98SE", "/NDIS", "2", "23 on2 off"),
+            ("WINME", "/NDIS", "2", "23 on2 off"),
+            ("WIN2000", "/NDIS", "2", "23 on2 off"),
         ) + tuple(
             (system, switches, initial, outcome)
             for system in ("WIN98SE", "WINME", "WIN2000")
@@ -904,16 +934,11 @@ def on_windows(makensis):
         record.unlink()
         print(f"DESKTOP Setup adoption and native maintenance: {count} runtime cases passed")
 
-        # Recompile with only the NDIS51 table gate opened.
-        policy = json.loads((INSTALLER / "levels.json").read_text(encoding="ascii"))
-        policy["gates"]["NDIS51"][0] = "offered"
-        generated = gen_levels.render(policy)[INSTALLER / "setup_level_data.nsh"]
-        (scratch / "setup_level_data.nsh").write_text("\n".join(generated) + "\n", encoding="ascii")
-        subprocess.run([makensis, "/V2", "plan.nsi"], cwd=scratch, env=environment, check=True)
-        flip_cases = (
+        # Exercise the production gate, including the Windows 2000 route.
+        route_cases = (
             ("WIN98SE", "/NDIS51=0007 /NDISLEVEL=5.1", 2, None),
             ("WINME", "/NDIS51=0042 /NDISLEVEL=5.0", 2, None),
-            ("WINME", "/NDIS /NDISLEVEL=5.1", 2, None),
+            ("WINME", "/NDIS /NDISLEVEL=5.1", 0, None),
             ("WIN98SE", "/NDIS /NDISLEVEL=5.0", 0, None),
             ("WIN2000", "/NDIS51=SERVICE /NDISLEVEL=5.1", 0, "SERVICE|1"),
             ("WIN2000", "/NDIS51=SERVICE /NDISLEVEL=5.0", 0, "SERVICE|0"),
@@ -923,7 +948,7 @@ def on_windows(makensis):
             ("WIN98SE", "", 0, None),
         )
         route = scratch / "routed.txt"
-        for system, switches, status, expected in flip_cases:
+        for system, switches, status, expected in route_cases:
             route.unlink(missing_ok=True)
             args = [str(scratch / "plan.exe"), "/S", "/TESTOS=" + system, *switches.split()]
             run = subprocess.run(args, cwd=scratch, env=environment, timeout=15)
@@ -935,19 +960,31 @@ def on_windows(makensis):
         subprocess.run(args, cwd=scratch, env=environment, timeout=15, check=True)
         if route.read_text(encoding="ascii") != "ADAPTER|1":
             raise RuntimeError("Selecting NDIS 5.1 on the page did not set the report")
-        for system, states in (("WIN98SE", "300230"), ("WINME", "030230")):
-            output.unlink(missing_ok=True)
+        print(f"DESKTOP Setup NDIS51 gate: {len(route_cases)} switch cases and one route page passed")
+
+        # Grey NDIS51 by itself to check each routed platform can be gated.
+        policy = json.loads((INSTALLER / "levels.json").read_text(encoding="ascii"))
+        policy["gates"]["NDIS51"] = ["greyed", "unavailable"]
+        generated = gen_levels.render(policy)[INSTALLER / "setup_level_data.nsh"]
+        (scratch / "setup_level_data.nsh").write_text("\n".join(generated) + "\n", encoding="ascii")
+        subprocess.run([makensis, "/V2", "plan.nsi"], cwd=scratch, env=environment, check=True)
+        for system, states, service in (("WIN98SE", "300230", ""), ("WINME", "030230", ""),
+                                        ("WIN2000", "003230", "/NDIS51=SERVICE")):
             route.unlink(missing_ok=True)
+            output.unlink(missing_ok=True)
             args = [str(scratch / "plan.exe"), "/TESTOS=" + system, "/NDIS"]
             subprocess.run(args, cwd=scratch, env=environment, timeout=15, check=True)
             page = output.read_text(encoding="ascii").splitlines()
-            if route.exists() or page[0] != states or "Use HOSTCTL ndis51 version" not in page[-1]:
-                raise RuntimeError(f"{system}: wrong post-install NDIS 5.1 instructions")
-        print(f"DESKTOP Setup NDIS51 gate: {len(flip_cases)} switch cases and three page cases passed")
+            if route.exists() or page[0] != states or not page[-1].endswith("NDIS 5.1: unavailable."):
+                raise RuntimeError(f"{system}: wrong greyed NDIS 5.1 page")
+            run = subprocess.run([*args, "/S", "/NDISLEVEL=5.1", *service.split()],
+                                 cwd=scratch, env=environment, timeout=15)
+            if run.returncode != 2 or route.exists():
+                raise RuntimeError(f"{system}: greyed NDIS 5.1 switch accepted")
+        print("DESKTOP Setup NDIS51 greyed gate: three page and three switch cases passed")
 
         # Grey the FE gate again. Both ways of selecting the supplement must
         # now fail, while the untouched default still uses native NDIS.
-        policy["gates"]["NDIS51"][0] = "greyed"
         policy["gates"]["NDIS98FE"][0] = "greyed"
         generated = gen_levels.render(policy)[INSTALLER / "setup_level_data.nsh"]
         (scratch / "setup_level_data.nsh").write_text("\n".join(generated) + "\n", encoding="ascii")

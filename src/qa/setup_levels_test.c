@@ -35,6 +35,11 @@ int main(void)
     const char *nt3 = "This system: WDM none, NDIS 3.0 (Windows NT 3.1)";
     const char *nt4 = "This system: WDM none, NDIS 4.0 (Windows NT 4.0/95 OSR2)";
     const char *nt4sp3 = "This system: WDM none, NDIS 4.1 (Windows NT 4.0 SP3/98)";
+    assert(!strcmp(WK_NDIS_STATES_WIN98SE, "OO"));
+    assert(!strcmp(WK_NDIS_STATES_WINME, "OO"));
+    assert(!strcmp(WK_NDIS_STATES_WIN2000, "OO"));
+    assert(WK_DEFAULT_NDIS_WIN98SE == 0x500 && WK_DEFAULT_NDIS_WINME == 0x500 &&
+           WK_DEFAULT_NDIS_WIN2000 == 0x500);
     unavailable.ndisStates = "GG";
     assert(!WkSetupWpaOffered(&unavailable));
     assert(WkSetupWpaOffered(policy));
