@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-WINWDM brings a source-compatible subset of the Windows Driver Model (WDM) to legacy x86 Windows. The same software and PCI function-driver sources compile for the Windows Virtual Machine Manager (VMM) and the NT I/O Manager, and on NT 3.1 to 4.0 a driver host loads unchanged WDM driver binaries that the system's own loader rejects. An optional NDIS layer runs NDIS 5 network drivers beside each system's own NDIS.
+WINWDM brings a source-compatible subset of the Windows Driver Model (WDM) to legacy x86 Windows. The same software and PCI function-driver sources compile for the Windows Virtual Machine Manager (VMM) and the NT I/O Manager, and on NT 3.1 to 4.0 a driver host loads unchanged WDM driver binaries that the system's own loader rejects. An optional NDIS layer runs NDIS 5 network drivers beside each system's own NDIS, and an optional WPA and WPA2 supplicant joins Wi-Fi networks through it.
 
 RDC USB release 1 ships rdc-usb-core, rdc-usb-windows and rdc-usb-function-drivers for Windows 98 Second Edition and later supported systems, including Windows Me, Windows 2000, Windows XP, 32-bit Windows Server 2003, the 32-bit editions of Windows Vista, 7, 8, 8.1 and 10, and every x64 target the kit supports, including Windows XP x64 and Windows Server 2003 x64. Windows 98 First Edition, Windows 95 retail and OSR2, Windows NT 3.1, 3.50, 3.51 and 4.0, and all of WINWDM belong to release 2. Windows 98 First Edition USB support uses native WDM. USB disk boot for First Edition and its WINWDM NDIS 5 support also belong to release 2.
 
@@ -14,42 +14,43 @@ Supported:
 - **Source library:** 26 RTL bitmap routines, six cancel-safe queue routines, four remove-lock operations and IRP reuse; a software driver with a buffered control device, an attached filter and a PCI function-driver example with local PnP and power dispatch
 - **NT backend:** a native x86 PE driver (`WINWDM.SYS`). **Enhanced-mode backend:** the same function-driver source linked into a Windows VxD (`WINWDM.386`); the current Win9x installer uses the VxD backend
 - **WDM driver host on NT 3.1 to 4.0:** `WDMHOST.SYS` with its own PortCls and Kernel Streaming, `HOSTCTL.EXE` and the WinMM wave driver `WDMWAVE.DLL`; and hosted USB drivers through WINUSB's NT driver
-- **NDIS:** an NDIS 5 miniport host (`WKNDIS.SYS`) beside the system's own NDIS 3.0 to 4.0, installed only when ticked. The target is NDIS 5.1 with 5.0 first (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"), and a WPA and WPA2 supplicant is planned with it (maintainers: "Plan it now")
+- **NDIS:** an NDIS 5 miniport host (`WKNDIS.SYS`) beside the system's own NDIS on Windows 95 and NT 3.1 to 4.0, with a translator for each system's NDIS (`WKNDIS95.SYS`, `WKNDIS3.SYS`, `WKNDIS31.SYS`), installed only when ticked. It reports NDIS 5.1, the target (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"), or 5.0 when capped. On Windows 98 Second Edition, Me and 2000 an optional `WKN51` layer gives compatible NDIS 5.1 miniports a limited set of the functions the system's own NDIS 5.0 lacks, the system and the routed miniport reporting 5.0 unless a driver is set to report 5.1
+- **WPA and WPA2:** an optional supplicant for the Wi-Fi adapters the NDIS layer hosts (maintainers: "Plan it now"), offered only with NDIS and never ticked for you. It joins WPA-PSK and WPA2-PSK networks, and open and WEP ones; a WPA3 transition-mode network is joined over WPA2 and a WPA3-only network cannot be joined. It works through the NDIS layer on Windows 95 and NT 3.1 to 4.0 and through a protocol of its own (`WKNWPA.VXD`, `WKNWPAP.SYS`) on Windows 98, Me and 2000, and runs as a service on the NT family and as one program before logon on Windows 9x ([docs/using/wireless.md](docs/using/wireless.md))
 - **Installers:** a wizard for each of `NT3` (NT 3.1 to 4.0 with Program Manager) and `DESKTOP` (Windows 95, 98, Me, NT 4.0 and 2000 with Explorer)
 
 The experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and their WIN3 installer return in release 3.
 
 Independent hardware drivers may require interrupts, DMA, memory management, bus and class drivers, system-wide Plug and Play and power coordination, or additional kernel APIs. Full WDM 6.0 compatibility remains open, and loading independent, unmodified manufacturer WDM binaries on the requested legacy systems remains a release requirement. [Microsoft WDM version table](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable)
 
-This repository is at the imported WINWDM 1.1-pre tree plus the work its roadmap records (`releases/` says what each release held). WINWDM is the base the older systems of rdc-usb-windows run its WDM drivers on: on Windows 95 and Windows NT 3.1 to 4.0 the user installs WINWDM, then rdc-usb-windows (Windows 3.x in 386 enhanced mode is carried by rdc-usb-dos's own driver). This project depends on none of the RDC USB repositories, and nothing of theirs is copied in.
+This repository is at the imported WINWDM 1.1-pre tree plus the work its roadmap records (`releases/` says what each release held). WINWDM is the base the older systems of rdc-usb-windows run its WDM drivers on: on Windows 95 and Windows NT 3.1 to 4.0 the user installs rdc-winwdm first, then rdc-usb-windows (Windows 3.x in 386 enhanced mode is carried by rdc-usb-dos's own driver). This project depends on none of the RDC USB repositories, and nothing of theirs is copied in.
 
 **Contents:** [What works on which Windows](#what-works-on-which-windows) - [Installation](#installation) - [Using it](#using-it) - [The source interface](#the-source-interface) - [The WDM driver host](#the-wdm-driver-host-on-native-nt) - [Known limitations](#known-limitations) - [Building](#building) - [Repository layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [License](#license)
 
 ## What works on which Windows
 
-For each Windows release, the table lists the level the system shipped with, the level rdc-winwdm makes available there, and the level recommended. A level marked (planned) is a roadmap target not yet provided.
+For each Windows release, the table lists the level the system shipped with, the level rdc-winwdm makes available there, and the level recommended. A level marked (supplement) is given to drivers beside the system's own NDIS, which goes on reporting its own level.
 
-The target is WDM 1.20 and NDIS 5.1, the level of Windows XP. The later-release WINWDM kit provides WDM 1.10 on Windows NT 3.1 to 4.0 and 1.0 on Windows 95, and NDIS 5.1 on Windows 95 and NT 3.1 to 4.0, with NDIS 5.1 drivers loaded beside Windows 2000's own NDIS; WDM 1.20 is planned for a later release.
+The target is WDM 1.20 and NDIS 5.1, the level of Windows XP. By default the later-release WINWDM kit reports WDM 1.10 on Windows NT 3.1 to 4.0 and 1.0 on Windows 95, and approximate WDM 1.20 on both when the user chooses it in Setup. It reports NDIS 5.1 on Windows 95 and NT 3.1 to 4.0, and loads NDIS 5.1 drivers beside the own NDIS of Windows 98 Second Edition, Me and 2000.
 
 ### WDM levels
 
 | Windows | Native | Makes available | Recommended | Note |
 | --- | --- | --- | --- | --- |
-| Windows 95 RTM (later release) | none | 1.0 | 1.0 | reports 1.0; WDM 1.20 planned |
-| Windows 95 OSR2 (later release) | none | 1.0 | 1.0 | reports 1.0; WDM 1.20 planned |
-| Windows NT 3.1 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
-| Windows NT 3.5 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
-| Windows NT 3.51 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
-| Windows NT 4.0 | none | 1.10 | 1.10 | reports 1.10; WDM 1.20 planned |
+| Windows 95 RTM (later release) | none | 1.0 (1.20 by option) | 1.0 | reports 1.0; approximate 1.20 by the user's choice |
+| Windows 95 OSR2 (later release) | none | 1.0 (1.20 by option) | 1.0 | reports 1.0; approximate 1.20 by the user's choice |
+| Windows NT 3.1 | none | 1.10 (1.20 by option) | 1.10 | reports 1.10; approximate 1.20 by the user's choice |
+| Windows NT 3.5 | none | 1.10 (1.20 by option) | 1.10 | reports 1.10; approximate 1.20 by the user's choice |
+| Windows NT 3.51 | none | 1.10 (1.20 by option) | 1.10 | reports 1.10; approximate 1.20 by the user's choice |
+| Windows NT 4.0 | none | 1.10 (1.20 by option) | 1.10 | reports 1.10; approximate 1.20 by the user's choice |
 | Windows 98 first edition | 1.00 | none | 1.00 | WINWDM not required |
 | Windows 98 Second Edition | 1.00 | none | 1.00 | WINWDM not required |
 | Windows Millennium Edition | 1.05 | none | 1.05 | WINWDM not required |
-| Windows 2000 | 1.10 | none | 1.10 | WINWDM not required |
+| Windows 2000 | 1.10 | 1.20 for adopted drivers, by option | 1.10 | WINWDM not required; other drivers see native 1.10 |
 | Windows XP | 1.20 | none | 1.20 | reference only; not in scope |
 
 Native versions: Microsoft, IoIsWdmVersionAvailable (wdm.h), https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable
 
-On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so rdc-winwdm is the provider and a host reports a level only once it is implemented: 1.0 through WINWDM.386 on Windows 95, 1.10 through WDMHOST.SYS on NT (design record 0006). Windows 98 first edition and later carry WDM of their own and are not in scope, and WINWDM is not required there (maintainers: "Don't require it (Recommended)"). WDM 1.20 is reported by the user's choice, with approximations where a service is not exact, on Windows 95 and NT 3.1 to 4.0, and on Windows 2000 to the drivers adopted through its loader stubs. On Windows 98, 98 Second Edition and Millennium Edition the same choice installs a supplement beside the system's own WDM that adds the WDM 1.20 services the system lacks; those systems report their own level, 1.0, 1.0 and 1.05. On Windows 3.x WDM 1.20 is release 3 (roadmap task 1.5 and the release 3 decision in `docs/roadmap-release-2.md`).
+On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so rdc-winwdm is the provider and a host reports a level only once it is implemented: 1.0 through WINWDM.386 on Windows 95, 1.10 through WDMHOST.SYS on NT (design record 0006). Windows 98 first edition and later carry WDM of their own and are not in scope, and WINWDM is not required there (maintainers: "Don't require it (Recommended)"). WDM 1.20 is reported by the user's choice, with approximations where a service is not exact, on Windows 95 and NT 3.1 to 4.0, and on Windows 2000 to the drivers adopted through its loader stubs. On Windows 98, 98 Second Edition and Millennium Edition Setup shows WDM 1.20 as unavailable; those systems report their own level, 1.0, 1.0 and 1.05. On Windows 3.x WDM 1.20 is release 3 (roadmap task 1.5 and the release 3 decision in `docs/roadmap-release-2.md`).
 
 ### NDIS levels
 
@@ -62,14 +63,14 @@ On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so 
 | Windows NT 3.51 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
 | Windows NT 4.0 | 4.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS; 4.1 from Service Pack 3 |
 | Windows 98 first edition | 4.1 | none | native | WINWDM not required |
-| Windows 98 Second Edition | 5.0 | 5.1 (planned) | 5.0 | NDIS 5.1 beside the system's NDIS planned |
-| Windows Millennium Edition | 5.0 | 5.1 (planned) | 5.0 | NDIS 5.1 beside the system's NDIS planned |
+| Windows 98 Second Edition | 5.0 | 5.1 (supplement) | 5.0 | optional WKN51 supplement beside the system's NDIS; see [issue 0006](docs/issues/0006-win98-ndis51-cold-boot-problem-02.md) |
+| Windows Millennium Edition | 5.0 | 5.1 (supplement) | 5.0 | optional WKN51 supplement beside the system's NDIS; see [issue 0006](docs/issues/0006-win98-ndis51-cold-boot-problem-02.md) |
 | Windows 2000 | 5.0 | 5.1 | 5.0 | an NDIS 5.1 driver loaded through the layer's loader |
 | Windows XP | 5.1 | none | 5.1 | reference only; not in scope |
 
 Native versions: Microsoft, NDIS versions overview, https://learn.microsoft.com/en-us/windows-hardware/drivers/network/overview-of-ndis-versions
 
-On Windows 95 and Windows NT 3.1 to 4.0, WKNDIS.SYS hosts NDIS 5 miniports beside the system's own NDIS and reports NDIS 5.1, the target (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"; design record 0043). Windows 98 Second Edition, Me and 2000 carry an NDIS 5.0 of their own; a driver for Windows XP that registers NDIS 5.1 is given the 5.1 functions beside it (design record 0044, roadmap task 6.10): on Windows 2000 through the layer's loader, `WKN51.SYS`, `WKN51U.SYS` or `WKN51K.SYS`, which `HOSTCTL ndis51 adopt` puts under the driver's service ([docs/using/ndis.md](docs/using/ndis.md)); on 98 Second Edition and Me it is planned. Windows 98 First Edition has a separate WINWDM NDIS 5.0 supplement for release 2. WINWDM is optional on these systems.
+On Windows 95 and Windows NT 3.1 to 4.0, WKNDIS.SYS hosts NDIS 5 miniports beside the system's own NDIS and reports NDIS 5.1, the target (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"; design record 0043). Windows 98 Second Edition, Me and 2000 carry an NDIS 5.0 of their own; a driver for Windows XP that registers NDIS 5.1 is given the 5.1 functions beside it (design record 0044, roadmap task 6.10): on Windows 2000 through the layer's loader, `WKN51.SYS`, `WKN51U.SYS` or `WKN51K.SYS`, which `HOSTCTL ndis51 adopt` puts under the driver's service ([docs/using/ndis.md](docs/using/ndis.md)); on 98 Second Edition and Me through the `WKN51` supplement's `WKN51.VXD` and its routed stubs, which Setup places with the NDIS layer and `HOSTCTL ndis51 adopt` binds to the adapter, while the system keeps reporting its own NDIS 5.0. A USB NDIS 5.1 adapter behind it can still get Problem 02 at a cold boot, as read on an emulator ([issue 0006](docs/issues/0006-win98-ndis51-cold-boot-problem-02.md), open). Windows 98 First Edition has a separate WINWDM NDIS 5.0 supplement for release 2. WINWDM is optional on these systems.
 
 ## Installation
 
@@ -85,7 +86,7 @@ There is no installation disk. The kit comes from a release archive or from a bu
 
 Choose the reported WDM and NDIS levels in DESKTOP or NT3 Setup. On Windows 98, Me and 2000, the native defaults need no WINWDM components. See [Installing WINWDM](docs/using/install.md) for platform limits and unattended switches. Use an administrator account on NT. On Windows 9x, restart Windows before opening Info.
 
-On Windows 95 and Windows NT 3.1 to 4.0, `NT3\SETUP.EXE` and `DESKTOP\SETUP.EXE` also offer the NDIS layer, which is not selected by default; `SETUP.EXE /S /NDIS` selects it on Explorer guests. After installing it, add each network adapter from the kit's `NDIS` folder, as [docs/using/ndis.md](docs/using/ndis.md) describes. The wizard's pages and the rest of the install text, including the memory each target reserves: [docs/using/install.md](docs/using/install.md).
+On Windows 95 and Windows NT 3.1 to 4.0, `NT3\SETUP.EXE` and `DESKTOP\SETUP.EXE` also offer the NDIS layer, which is not selected by default; `SETUP.EXE /S /NDIS` selects it on Explorer guests. The WPA and WPA2 supplicant is a further box under the NDIS layer, also unticked (`/S /NDIS /WPA`); on Windows 98, Me and 2000 its protocol is added through the network settings. After installing the layer, add each network adapter from the kit's `NDIS` folder, as [docs/using/ndis.md](docs/using/ndis.md) describes. The wizard's pages and the rest of the install text, including the memory each target reserves: [docs/using/install.md](docs/using/install.md).
 
 To uninstall, remove each WINWDM network adapter from the network settings first if the NDIS layer was installed ([docs/using/ndis.md](docs/using/ndis.md)), then follow the removal steps for your installer in the table above.
 
@@ -93,7 +94,7 @@ To uninstall, remove each WINWDM network adapter from the network settings first
 
 WINWDM Info shows the active kernel's selection, with a **Refresh** button for another live request, and lists the drivers and the driver host's devices and log. To load an original x86 `.SYS` on native NT, open **WINWDM Info -> Drivers -> Load SYS**, or run `INFO.EXE /load "C:\DRIVERS\EXAMPLE.SYS"` (and `/unload`) with driver-management privileges. The registration is demand-start, and the image must be acceptable to that NT loader with its dependencies present. [docs/using/install.md](docs/using/install.md) has the details.
 
-The NT host reads the [driver host registry keys](docs/using/wdmhost-keys.md). A Win32 program on Windows 95 reaches a hosted driver through [the VMM gateway](docs/using/vmm-gateway.md).
+To join a Wi-Fi network through a hosted adapter, use the supplicant's Wireless networks window ([docs/using/wireless.md](docs/using/wireless.md)). To lower the WDM or NDIS level a part reports, see [docs/using/maximum-level.md](docs/using/maximum-level.md). The NT host reads the [driver host registry keys](docs/using/wdmhost-keys.md). A Win32 program on Windows 95 reaches a hosted driver through [the VMM gateway](docs/using/vmm-gateway.md).
 
 ## The source interface
 
@@ -117,15 +118,16 @@ HOSTCTL wave install
 HOSTCTL boot
 ```
 
-`HOSTCTL wave install` registers `WDMWAVE.DLL` as a WinMM wave driver, so each render and capture pin of a hosted `Wave` filter becomes a waveOut or waveIn device. With WINUSB's NT driver (`winusbnt.sys`, a separate package), the host can give a matching USB device a physical device object, translate its URBs and send surprise removal on disconnect. Controller selective suspend remains outside the bridge's scope. Hosted KS provides AVStream capture services for selected x86 Windows XP minidrivers on NT. Hosted UVC camera capture uses the RDC USB Windows controller driver under WDMHOST, with WINUSB and USBNT absent. Pin close can hang on NT 3.51. `AVSTEST.EXE` uses raw KS on NT. Windows 95 release images refuse WDMKIT video operations. The optional WDM supplement lets an adopted camera driver use the native USB stack on Windows 2000. Setup leaves the WDM 1.20 option unavailable on Windows 98 and Me. Camera detach can fault on Windows 98 Second Edition and Me, and cancellation from the issuing thread can fail on Me. On Windows 95 and 98, the stage-1 driver image loader control is available in the test build of WINWDM.386. See [the driver host guide](docs/using/wdm-driver-host.md) and [AVStream capture drivers](docs/using/avstream.md).
+`HOSTCTL wave install` registers `WDMWAVE.DLL` as a WinMM wave driver, so each render and capture pin of a hosted `Wave` filter becomes a waveOut or waveIn device, and `HOSTCTL midi install` does the same for a hosted streaming MIDI pin ([docs/using/hosted-winmm.md](docs/using/hosted-winmm.md)). On NT 3.1 and 3.5, whose HAL gives common buffers only below 16 MB, the host tries to take a contiguous reserve of up to 1 MB when it starts (and goes on with the HAL alone if it cannot), so that a 32-bit bus master's common buffer, such as an xHCI controller's, can be allocated after the hosted images have loaded (design record 0077); NT 3.51 and 4.0 use the HAL alone. With WINUSB's NT driver (`winusbnt.sys`, a separate package), the host can give a matching USB device a physical device object, translate its URBs and send surprise removal on disconnect. Controller selective suspend remains outside the bridge's scope. Hosted KS provides AVStream capture services for selected x86 Windows XP minidrivers on NT. Hosted UVC camera capture uses the RDC USB Windows controller driver under WDMHOST, with WINUSB and USBNT absent. Pin close can hang on NT 3.51. `AVSTEST.EXE` uses raw KS on NT. Windows 95 release images refuse WDMKIT video operations. The optional WDM supplement lets an adopted camera driver use the native USB stack on Windows 2000. Setup leaves the WDM 1.20 option unavailable on Windows 98 and Me. Camera detach can fault on Windows 98 Second Edition and Me, and cancellation from the issuing thread can fail on Me. On Windows 95 and 98, the stage-1 driver image loader control is available in the test build of WINWDM.386. See [the driver host guide](docs/using/wdm-driver-host.md) and [AVStream capture drivers](docs/using/avstream.md).
 
 ## Known limitations
 
 - Full WDM 6.0 compatibility remains open; availability of individual DDIs and external driver support depend on the implemented services.
 - The optional class modules `bin/AUDIO/PORTCLS.SYS` and `KS.SYS` on native NT: general packet capture and queuing, the PortCls Wave and Topology ports, adapter registration, hardware playback on pre-WDM NT and a Win3.x/Win95 PE loader equivalent to NTKERN remain open; use them on a native NT test disk without an existing provider of the same name ([docs/using/source-interface.md](docs/using/source-interface.md)).
 - Hosted PortCls drivers on Windows 95/98: the host's PortCls and KS helpers are built as the library `WIN95/PORTCLS.SYS` for the VMM backend; the loader's second stage that they need is listed in `docs/roadmap.md`, task 3.2.
-- NDIS 5.1 drivers beside the system's NDIS on Windows 98 Second Edition and Me, and the protected-mode NDIS layer for Windows 3.0 and plain Windows 3.1, are planned; the WPA and WPA2 supplicant is not complete (roadmap task 6.9).
-- Known issues and field reports are in [docs/issues/](docs/issues/README.md). See [Later-release reading matrix](docs/testing/release-1-readings.md) and [Later-release coverage gaps](docs/testing/untested-later-release.md). The release notes are [docs/using/release-notes.md](docs/using/release-notes.md).
+- A USB NDIS 5.1 adapter beside the system's NDIS on Windows 98 Second Edition and Me can fail to start at a cold boot, as read on an emulator ([issue 0006](docs/issues/0006-win98-ndis51-cold-boot-problem-02.md), open); the protected-mode NDIS layer for Windows 3.0 and plain Windows 3.1 is planned.
+- The WPA and WPA2 supplicant does WPA-PSK and WPA2-PSK, besides open and WEP networks: no WPA-Enterprise and no WPA3-only networks. Where CryptoAPI is absent (NT 3.x and Windows 95 without it) its random values come from a fallback that credits no entropy, a weaker source the maintainers accepted so that WPA and WPA2 work there at all (design record 0076). [docs/using/wireless.md](docs/using/wireless.md) has the rest.
+- Known issues and field reports are in [docs/issues/](docs/issues/README.md): six so far, of which 0005 (a second REMOVE of a failed hosted child on NT) is fixed and 0006 is open. See [Later-release reading matrix](docs/testing/release-1-readings.md) and [Later-release coverage gaps](docs/testing/untested-later-release.md). The release notes are [docs/using/release-notes.md](docs/using/release-notes.md).
 
 ## Building
 
@@ -135,7 +137,7 @@ The kernel images (including the NDIS host `WKNDIS.SYS` with its translators, an
 sh src/installer/cloud-build.sh
 ```
 
-rebuilds the kit, verifies the installer folders and stages the deliverables in `bin/`; by hand, from `src`, `make check`, `make package build/KITCHK.EXE`, `python3 qa/check_media.py` and `python3 installer/release.py`. Kits and tools: MSVC 6.0, the Windows 2000 and NT 4.0 DDKs, NASM, JWlink, Open Watcom 2, GNU Make, a host C compiler, Python 3, the i686 MinGW-w64 GCC, ANSI NSIS 3.11 and mtools. [docs/build.md](docs/build.md) has the full procedure, the i386 NSIS build, the PCI test device and the QEMU launcher (`src/qa/qemu_guest.py`); [docs/references/README.md](docs/references/README.md) gives the kits' hashes. The guest and host test results are in [docs/testing/readme-results.md](docs/testing/readme-results.md) and [src/qa/RESULTS.md](src/qa/RESULTS.md); operating system images and vendor driver packages are supplied separately by the tester.
+rebuilds the kit, verifies the installer folders and stages the deliverables in `bin/`; by hand, from `src`, `make package build/KITCHK.EXE imports imports-package`, `make check tree-check`, `python3 qa/check_media.py` and `python3 installer/release.py`. Kits and tools: MSVC 6.0, the Windows 2000 and NT 4.0 DDKs, NASM, JWlink, Open Watcom 2, GNU Make, a host C compiler, Python 3, the i686 MinGW-w64 GCC, ANSI NSIS 3.11 and mtools. [docs/build.md](docs/build.md) has the full procedure, the i386 NSIS build, the PCI test device and the QEMU launcher (`src/qa/qemu_guest.py`); [docs/references/README.md](docs/references/README.md) gives the kits' hashes. The guest and host test results are in [docs/testing/readme-results.md](docs/testing/readme-results.md) and [src/qa/RESULTS.md](src/qa/RESULTS.md); operating system images and vendor driver packages are supplied separately by the tester.
 
 ## Repository layout
 
@@ -144,7 +146,8 @@ src/kernel      The kernel library and its backends (NT and VMM images, PORTCLS,
 src/include     The headers of the SDK and the private protocol with the programs
 src/host        WDMHOST.SYS, the WDM driver host for NT 3.1 to 4.0
 src/mmdrv       WDMWAVE.DLL, the WinMM wave driver
-src/ndis        The NDIS host and the translators
+src/ndis        The NDIS host, the translators and the NDIS 5.1 layers
+src/wpa         The WPA and WPA2 supplicant
 src/gui         Setup, Info and Uninstall (Win16 and Win32)
 src/rt          The run time the programs link in place of Open Watcom's
 src/installer   The build's scripts, the NSIS installer and the release archive
@@ -154,6 +157,8 @@ src/Makefile, src/mk   The build, one fragment per part
 releases/       What each release held
 licenses/       The third-party notices of what the built files carry
 scripts/        The checks of this repository
+tests/          The host tests of the scripts
+fragments/      Each lane's additions to the shared lists
 docs/           Roadmap, design records, test records, issues, provenance, references
 external/ tools/   Local reference mirrors and toolchains, made locally and git-ignored
 AGENTS.md       Maintainer and AI agent guide
@@ -161,7 +166,7 @@ AGENTS.md       Maintainer and AI agent guide
 
 ## Documentation
 
-Everything is under [docs/](docs/README.md). Using WINWDM: [Installing](docs/using/install.md), [The NDIS layer](docs/using/ndis.md), [The source interface](docs/using/source-interface.md), [The WDM driver host](docs/using/wdm-driver-host.md), [Driver host registry keys](docs/using/wdmhost-keys.md), [The Windows 3.x driver host (release 3)](docs/using/win3x-driver-host.md), [The VMM gateway](docs/using/vmm-gateway.md), [VMM libraries](docs/using/vmm-libraries.md), [AVStream capture drivers](docs/using/avstream.md), [Release notes](docs/using/release-notes.md). Contributors: [AGENTS.md](AGENTS.md) (the rules for working here), [Building](docs/build.md), [Roadmap](docs/roadmap.md), [Design records](docs/design/README.md), [Test records](docs/testing/README.md), [Issues](docs/issues/README.md), [Legal and provenance](docs/legal-provenance.md).
+Everything is under [docs/](docs/README.md). Using WINWDM: [Installing](docs/using/install.md), [The NDIS layer](docs/using/ndis.md), [Wireless networks with WPA and WPA2](docs/using/wireless.md), [The maximum reported level](docs/using/maximum-level.md), [The source interface](docs/using/source-interface.md), [The WDM driver host](docs/using/wdm-driver-host.md), [Driver host registry keys](docs/using/wdmhost-keys.md), [The Windows 3.x driver host (release 3)](docs/using/win3x-driver-host.md), [The VMM gateway](docs/using/vmm-gateway.md), [VMM libraries](docs/using/vmm-libraries.md), [AVStream capture drivers](docs/using/avstream.md), [Hosted WinMM wave and MIDI](docs/using/hosted-winmm.md), [Release notes](docs/using/release-notes.md). Contributors: [AGENTS.md](AGENTS.md) (the rules for working here), [Building](docs/build.md), [Roadmap](docs/roadmap.md), [Design records](docs/design/README.md), [Test records](docs/testing/README.md), [Issues](docs/issues/README.md), [Legal and provenance](docs/legal-provenance.md).
 
 ## AI usage
 
