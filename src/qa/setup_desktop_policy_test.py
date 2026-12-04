@@ -148,11 +148,17 @@ Var NdisCapWritten
 Var TestNativeLabel
 Var TestWdmReason
 Var TestNdisReason
+Var TestBacktrack
+Var TestRevisited
+Var TestRoutePage
+!define MUI_PAGE_CUSTOMFUNCTION_PRE BacktrackPre
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW BacktrackComponents
+!insertmacro MUI_PAGE_COMPONENTS
 Page custom TargetPage TargetLeave
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 Section /o "NDIS" SecNdis
-@NT_CAP@
+@NDIS_SECTION@
 SectionEnd
 Section /o "WPA" SecWpa
 @WPA_GATE@
@@ -161,10 +167,9 @@ Section /o "WDM 1.20" SecWdm120
 SectionEnd
 @BASE_SECTION@
 Section
-  ${If} $NdisRouteOffered == 1
-  ${AndIf} $Ndis51Service != ""
-    Call WriteRoutedNdisVersion
-  ${EndIf}
+  StrCmp $TestRoutePage 1 0 +3
+    SetErrorLevel 0
+    Quit
   Call PlanNativeAddon
   IfFileExists "$EXEDIR\record.ini" 0 no_record
     FileOpen $R2 "$EXEDIR\owned.txt" w
@@ -358,7 +363,50 @@ Function ProbeWpa
   FileClose $R0
 FunctionEnd
 
+Function BacktrackPre
+  StrCmp $TestBacktrack 1 +2
+    Abort
+FunctionEnd
+
+Function BacktrackComponents
+  ${If} $TestRevisited == 1
+    !insertmacro UnselectSection ${SecNdis}
+    Call .onSelChange
+  ${EndIf}
+  System::Call 'user32::PostMessageA(p $HWNDPARENT, i 0x408, p 1, p 0)'
+FunctionEnd
+
 Function ProbePage
+  ${If} $TestBacktrack == 1
+    ; WM_NOTIFY_OUTER_NEXT moves between the real wizard pages.
+    FileOpen $R0 "$EXEDIR\backtrack.txt" a
+    FileSeek $R0 0 END
+    ${If} $TestRevisited != 1
+      ${NSD_Uncheck} $Ndis0
+      ${NSD_Check} $Ndis1
+      !insertmacro Click $Ndis1
+      ${If} $NdisRouteTarget != ""
+        ${NSD_SetText} $NdisRouteTarget "ADAPTER"
+      ${EndIf}
+      Call TargetLeave
+      FileWrite $R0 "$NdisLevel|$NdisValue|"
+      !insertmacro WriteWpa
+      FileClose $R0
+      StrCpy $TestRevisited 1
+      System::Call 'user32::PostMessageA(p $HWNDPARENT, i 0x408, p -1, p 0)'
+      Return
+    ${EndIf}
+    !insertmacro ReadRadios
+    FileWrite $R0 "|$3|"
+    Call TargetLeave
+    FileWrite $R0 "$NdisLevel|$NdisValue|"
+    !insertmacro WriteWpa
+    ${If} ${SectionIsSelected} ${SecWpa}
+      FileWrite $R0 "|WPA"
+    ${EndIf}
+    FileClose $R0
+    Quit
+  ${EndIf}
   ${GetParameters} $0
   ${GetOptions} $0 "/TESTWPA=" $1
   ${If} $1 == "1"
@@ -370,9 +418,9 @@ Function ProbePage
     ${NSD_Uncheck} $Ndis0
     ${NSD_Check} $Ndis1
     ${NSD_SetText} $NdisRouteTarget "ADAPTER"
-    Call TargetLeave
-    Call WriteRoutedNdisVersion
-    Quit
+    StrCpy $TestRoutePage 1
+    System::Call 'user32::PostMessageA(p $HWNDPARENT, i 0x408, p 1, p 0)'
+    Return
   ${EndIf}
   FileOpen $R0 "$EXEDIR\page.txt" w
   !insertmacro ReadRadios
@@ -387,6 +435,12 @@ Function ProbePage
     !insertmacro WriteCaption $TestNativeLabel
     !insertmacro WriteCaption $TestWdmReason
     !insertmacro WriteCaption $TestNdisReason
+    ${If} $NdisNote != ""
+      ${NSD_Uncheck} $Ndis0
+      ${NSD_Check} $Ndis1
+      !insertmacro Click $Ndis1
+      !insertmacro WriteCaption $TestNdisReason
+    ${EndIf}
   ${EndIf}
   ${If} $LevelSystem == "WIN95R2"
     ${NSD_Uncheck} $ApproxBox
@@ -510,12 +564,42 @@ SectionEnd"""
     FileOpen $0 "$EXEDIR\wpa-ready.txt" w
     FileClose $0
   wpa_done:"""
-    program = (PROGRAM.replace("@BASE_SECTION@", base_section).replace("@NT_CAP@", nt_cap)
-               .replace("@WPA_GATE@", wpa_gate))
+    # Exercise both production SecNdis routes with payload staging stubbed.
+    ndis = source.split('Section /o "NDIS layer (optional)" SecNdis\n', 1)[1]
+    existing = ndis.split('  StrCpy $NdisStarted "1"', 1)[0]
+    fresh = re.search(r'^    Call ConfigureNdis51Service\n    IfErrors ndis_failed$', ndis, re.M)
+    if not fresh:
+        raise RuntimeError("Missing DESKTOP fresh NDIS 5.1 configuration")
+    ndis_section = existing.replace("${IsWin2000}", '$LevelSystem == "WIN2000"')
+    ndis_section += ('  ${If} $LevelSystem == "WIN2000"\n' + fresh[0] + '\n  ${EndIf}\n'
+                     + nt_cap + '\n  ndis_done:')
+    configure = function(source, "ConfigureNdis51Service")
+    for command, trace in (
+        (r'ReadRegStr $0 HKLM "System\CurrentControlSet\Services\$Ndis51Service\Parameters" "WkNdis51Image"',
+         r'ReadINIStr $0 "$EXEDIR\ndis51.ini" "$Ndis51Service" "WkNdis51Image"'),
+        ("""ExecWait '"$Ndis51Tool" ndis51 adopt "$Ndis51Service"' $0""",
+         r"""ReadINIStr $0 "$EXEDIR\ndis51.ini" "$Ndis51Service" "WkNdis51Image"
+  StrCmp $0 "" 0 failed
+  ClearErrors
+  WriteINIStr "$EXEDIR\ndis51.ini" "$Ndis51Service" "WkNdis51Image" "adapter.sys"
+  StrCpy $0 0"""),
+        ("""ExecWait '"$Ndis51Tool" ndis51 release "$Ndis51Service"' $0""",
+         r"""DeleteINISec "$EXEDIR\ndis51.ini" "$Ndis51Service"
+    StrCpy $0 0"""),
+        ('WriteRegStr HKLM "${ARP}" "Ndis51Service" "$Ndis51Service"',
+         r'WriteINIStr "$EXEDIR\ndis51.ini" "kit" "Ndis51Service" "$Ndis51Service"'),
+    ):
+        if configure.count(command) != 1:
+            raise RuntimeError(f"Missing or ambiguous DESKTOP adoption command: {command}")
+        configure = configure.replace(command, trace)
+    program = (PROGRAM.replace("@BASE_SECTION@", base_section)
+               .replace("@NDIS_SECTION@", ndis_section).replace("@WPA_GATE@", wpa_gate))
+    program += configure
     program += init.replace(probe, "Call TestSystem").replace(
         "Call ReadMaintenance", "Call ReadTestMaintenance").replace("FunctionEnd\n", r'''
   ; Simulate ticking the component on the page after .onInit.
   ${GetParameters} $0
+  ${GetOptions} $0 "/TESTBACKTRACK=" $TestBacktrack
   ClearErrors
   ${GetOptions} $0 "/TESTNDIS" $1
   ${IfNot} ${Errors}
@@ -623,7 +707,6 @@ def on_windows(makensis):
         for anchor, handle in (
             (r'"\$NativeText"\n  Pop \$0', "$TestNativeLabel"),
             (r'  Pop \$0\n  \$\{NSD_CreateGroupBox\} [^\n]*"NDIS level"', "$TestWdmReason"),
-            (r'    Pop \$0\n  \$\{EndIf\}\n  StrCpy \$NdisRouteTarget', "$TestNdisReason"),
         ):
             matches = list(re.finditer(anchor, levels))
             if len(matches) != 1:
@@ -631,11 +714,17 @@ def on_windows(makensis):
             matched = matches[0].group()
             levels = levels.replace(matched, matched.replace("Pop $0", "Pop " + handle))
         # Inspect all controls before nsDialogs enters its message loop.
-        # Observe the real command arguments without opening any registry keys.
+        label = '    Pop $0\n    ${If} $0 != ""'
+        if levels.count(label) != 1:
+            raise RuntimeError("Missing or ambiguous DESKTOP NDIS note")
+        levels = levels.replace(label, label.replace("Pop $0", "Pop $0\n    StrCpy $TestNdisReason $0"))
+        # HOSTCTL rejects version writes until the service has been adopted.
         command = """  ExecWait '"$Ndis51Tool" ndis51 version "$Ndis51Service" $1' $0"""
         if levels.count(command) != 1:
             raise RuntimeError("Missing or ambiguous routed version command")
-        trace = r'''  FileOpen $0 "$EXEDIR\routed.txt" w
+        trace = r'''  ReadINIStr $0 "$EXEDIR\ndis51.ini" "$Ndis51Service" "WkNdis51Image"
+  StrCmp $0 "" failed
+  FileOpen $0 "$EXEDIR\routed.txt" w
   FileWrite $0 "$Ndis51Service|$1"
   FileClose $0
   StrCpy $0 0'''
@@ -759,11 +848,13 @@ def on_windows(makensis):
                     wdm_reason = ("Other greyed WDM levels differ from the native level. Warning: "
                                   "WDM 1.20 supplies limited functions for drivers that use the supplement.")
                 if system in ("WIN98SE", "WINME") and "/NDIS" in switches:
-                    ndis_note = ("Run HOSTCTL ndis51 adopt SERVICE, then "
-                                 "HOSTCTL ndis51 version SERVICE 1 after Setup.")
+                    ndis_note = (r"Find Net\NNNN from the adapter's Enum Driver value (see the NDIS guide). "
+                                 "After Setup, run HOSTCTL ndis51 adopt NNNN, then HOSTCTL ndis51 version NNNN 0.")
                 elif system != "WIN98":
                     ndis_note += " Tick the NDIS layer on the previous page to add WKN51's limited NDIS 5.1 driver support."
                 want.extend((NATIVE_CAPTIONS[system], wdm_reason, ndis_note))
+                if system in ("WIN98SE", "WINME") and "/NDIS" in switches:
+                    want.append(ndis_note[:-2] + "1.")
             if system == "WIN98" and fe_gate == "greyed":
                 want[-1] = "Windows uses its native NDIS 4.1. 5.0: excludes drivers using 13 missing imports."
             if after_toggle:
@@ -948,19 +1039,45 @@ def on_windows(makensis):
             ("WIN98SE", "", 0, None),
         )
         route = scratch / "routed.txt"
+        adoption = scratch / "ndis51.ini"
         for system, switches, status, expected in route_cases:
             route.unlink(missing_ok=True)
+            adoption.unlink(missing_ok=True)
             args = [str(scratch / "plan.exe"), "/S", "/TESTOS=" + system, *switches.split()]
             run = subprocess.run(args, cwd=scratch, env=environment, timeout=15)
             result = route.read_text(encoding="ascii") if route.is_file() else None
             if (run.returncode, result) != (status, expected):
                 raise RuntimeError(f"{system} {switches}: wrong routed version result: {result}")
+        for adopted in (False, True):
+            route.unlink(missing_ok=True)
+            adoption.unlink(missing_ok=True)
+            if adopted:
+                adoption.write_text("[SERVICE]\nWkNdis51Image=adapter.sys\n", encoding="ascii")
+            args = [str(scratch / "plan.exe"), "/S", "/TESTOS=WIN2000", "/TESTMAINT=10",
+                    "/NDIS51=SERVICE", "/NDISLEVEL=5.1"]
+            subprocess.run(args, cwd=scratch, env=environment, timeout=15, check=True)
+            if route.read_text(encoding="ascii") != "SERVICE|1":
+                raise RuntimeError(f"Windows 2000 maintenance: no report with adopted={adopted}")
+            if ("Ndis51Service=SERVICE" in adoption.read_text(encoding="ascii")) == adopted:
+                raise RuntimeError(f"Windows 2000 maintenance: wrong ownership with adopted={adopted}")
         route.unlink(missing_ok=True)
-        args = [str(scratch / "plan.exe"), "/TESTOS=WIN2000", "/NDIS"]
+        adoption.unlink(missing_ok=True)
+        args = [str(scratch / "plan.exe"), "/TESTOS=WIN2000", "/NDIS", "/TESTMAINT=10"]
         subprocess.run(args, cwd=scratch, env=environment, timeout=15, check=True)
         if route.read_text(encoding="ascii") != "ADAPTER|1":
-            raise RuntimeError("Selecting NDIS 5.1 on the page did not set the report")
-        print(f"DESKTOP Setup NDIS51 gate: {len(route_cases)} switch cases and one route page passed")
+            raise RuntimeError("Selecting NDIS 5.1 on the maintenance page did not set the report")
+        print(f"DESKTOP Setup NDIS51 gate: {len(route_cases)} switch cases, two maintenance cases "
+              "and one maintenance route page passed")
+
+        backtrack = scratch / "backtrack.txt"
+        for system, states in (("WIN98SE", "300230"), ("WINME", "030230"), ("WIN2000", "003230")):
+            backtrack.unlink(missing_ok=True)
+            args = [str(scratch / "plan.exe"), "/TESTOS=" + system, "/NDIS", "/TESTBACKTRACK=1"]
+            subprocess.run(args, cwd=scratch, env=environment, timeout=15, check=True)
+            result = backtrack.read_text(encoding="ascii")
+            if result != f"5.1|0x501|3|{states}|5.0|0x500|2":
+                raise RuntimeError(f"{system}: wrong NDIS and WPA choices after backtracking: {result}")
+        print("DESKTOP Setup NDIS51 backtracking: three component page cases passed")
 
         # Grey NDIS51 by itself to check each routed platform can be gated.
         policy = json.loads((INSTALLER / "levels.json").read_text(encoding="ascii"))

@@ -387,7 +387,14 @@ SectionEnd
 ; late static VxD adds the missing native NDIS names (record 0044, 3.3.1).
 ; The WPA supplicant component (task 6.9) follows it.
 Section /o "NDIS layer (optional)" SecNdis
-  StrCmp $InstalledNdis 1 ndis_done
+  ${If} $InstalledNdis == 1
+    ${If} ${IsWin2000}
+      Call ConfigureNdis51Service
+      IfErrors 0 +2
+        Call MaintenanceFailed
+    ${EndIf}
+    Goto ndis_done
+  ${EndIf}
   StrCpy $NdisStarted "1"
   StrCpy $NdisHostWritten ""
   StrCpy $Ndis51VxdWritten ""
@@ -475,35 +482,8 @@ Section /o "NDIS layer (optional)" SecNdis
     ; Ndis51K, so WKN51K.SYS is deleted only when this kit placed it.
     WriteRegDWORD HKLM "${ARP}" "Ndis51K" 1
     IfErrors ndis_failed
-    StrCmp $Ndis51Service "" ndis51_noadopt
-      ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 adopt "$Ndis51Service"' $0
-      IfErrors ndis_failed
-      ${If} $0 == 0
-        ClearErrors
-        WriteRegStr HKLM "${ARP}" "Ndis51Service" "$Ndis51Service"
-        IfErrors ndis51_undo
-        ${If} $NdisRouteOffered == 1
-          StrCpy $Ndis51Tool "$INSTDIR\HOST\HOSTCTL.EXE"
-          Call WriteRoutedNdisVersion
-          IfErrors ndis51_undo
-        ${EndIf}
-        Goto ndis51_noadopt
-        ndis51_undo:
-        ; Keep the stubs if the adoption cannot be undone. The in-use
-        ; scan also finds adopted services whose record could not be saved.
-        ClearErrors
-        ExecWait '"$INSTDIR\HOST\HOSTCTL.EXE" ndis51 release "$Ndis51Service"' $1
-        IfErrors ndis51_stuck
-        StrCmp $1 0 0 ndis51_stuck
-        DeleteRegValue HKLM "${ARP}" "Ndis51Service"
-        Goto ndis_failed
-        ndis51_stuck:
-          StrCpy $Ndis51Kept "1"
-          Goto ndis_failed
-      ${Else}
-        Goto ndis_failed
-      ${EndIf}
-    ndis51_noadopt:
+    Call ConfigureNdis51Service
+    IfErrors ndis_failed
     MessageBox MB_OK|MB_ICONINFORMATION "The NDIS 5.1 loader stubs are installed. For each NDIS 5.1 miniport, after installing it, run $\"$INSTDIR\HOST\HOSTCTL.EXE$\" ndis51 adopt SERVICE, using the miniport's service name. Reporting defaults to 5.0. Run ndis51 version SERVICE 1 with HOSTCTL to enable the 5.1 answer and restart." /SD IDOK
   ${ElseIf} ${IsNT}
     MessageBox MB_OK|MB_ICONINFORMATION "To use a hosted network adapter, add it in Control Panel, Network, Adapters: Add, Have Disk, and give the folder $INSTDIR\NDIS." /SD IDOK
@@ -612,6 +592,45 @@ Section /o "NDIS layer (optional)" SecNdis
     StrCmp $Maintenance 1 0 +2
       StrCpy $NdisStarted ""
 SectionEnd
+
+Function ConfigureNdis51Service
+  ClearErrors
+  StrCmp $Ndis51Service "" done
+  StrCpy $Ndis51Tool "$INSTDIR\HOST\HOSTCTL.EXE"
+  ; HOSTCTL version requires a routed image. A service already adopted
+  ; through HOSTCTL can be configured without claiming its adoption.
+  ReadRegStr $0 HKLM "System\CurrentControlSet\Services\$Ndis51Service\Parameters" "WkNdis51Image"
+  ClearErrors
+  ${If} $0 != ""
+    ${If} $NdisRouteOffered == 1
+      Call WriteRoutedNdisVersion
+    ${EndIf}
+    Return
+  ${EndIf}
+  ExecWait '"$Ndis51Tool" ndis51 adopt "$Ndis51Service"' $0
+  IfErrors failed
+  StrCmp $0 0 0 failed
+  ${If} $NdisRouteOffered == 1
+    Call WriteRoutedNdisVersion
+    IfErrors undo
+  ${EndIf}
+  WriteRegStr HKLM "${ARP}" "Ndis51Service" "$Ndis51Service"
+  IfErrors undo
+  Return
+
+  undo:
+    ; Keep newly placed stubs if HOSTCTL cannot undo the adoption.
+    ClearErrors
+    ExecWait '"$Ndis51Tool" ndis51 release "$Ndis51Service"' $0
+    IfErrors keep
+    StrCmp $0 0 failed
+  keep:
+    StrCpy $Ndis51Kept "1"
+  failed:
+    SetErrors
+  done:
+FunctionEnd
+
 !ifdef WITH_WPA
 ; Selected by the levels page or by unattended component planning.
 Section /o "-WPA supplicant" SecWpa
@@ -1364,11 +1383,6 @@ Function ConfigureMaintenanceComponents
   ${ElseIf} $InstalledNdis == 1
     !insertmacro SelectSection ${SecNdis}
   ${EndIf}
-  ; Adoption is a separate operation once the stubs are present.
-  ${If} $InstalledNdis == 1
-  ${AndIf} $NdisAdoptRequested != ""
-    Call InvalidLevels
-  ${EndIf}
 !else
   StrCmp $RemoveNdisRequested 1 0 +2
     Call InvalidLevels
@@ -1633,11 +1647,6 @@ Function SaveMaintenanceLevels
       WriteRegDWORD HKLM "${ARP}" "NdisMaxLevelWritten" 1
     ${ElseIf} ${IsWinNT4}
       WriteRegDWORD HKLM "${HOSTKEY}" "NdisMaxLevel" $NdisValue
-    ${ElseIf} ${IsWin2000}
-    ${AndIf} $InstalledNdis == 1
-    ${AndIf} $Ndis51Service != ""
-      StrCpy $Ndis51Tool "$INSTDIR\HOST\HOSTCTL.EXE"
-      Call WriteRoutedNdisVersion
     ${EndIf}
     IfErrors failed
   ${EndIf}

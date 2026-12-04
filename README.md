@@ -27,7 +27,7 @@ Supported:
   - An NDIS 5 miniport host (`WKNDIS.SYS`) beside the system's own NDIS on Windows 95 and NT 3.1 to 4.0, installed only when ticked.
   - A translator for each system's NDIS: `WKNDIS95.SYS`, `WKNDIS3.SYS` and `WKNDIS31.SYS`.
   - It reports NDIS 5.1, the target (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"), or 5.0 when capped.
-  - On Windows 98 Second Edition, Me and 2000, Setup offers NDIS 5.1 with the optional `WKN51` layer. It gives compatible miniports a limited set of the functions the system's own NDIS 5.0 lacks. On Second Edition and Me, set the reporting level with HOSTCTL after adopting the adapter.
+  - On Windows 98 Second Edition, Me and 2000, Setup offers NDIS 5.1 with the optional `WKN51` layer. It gives compatible miniports a limited set of the functions the system's own NDIS 5.0 lacks. On Second Edition and Me, set the reporting level with HOSTCTL after adopting the adapter. <!-- Draft wording for the maintainers. -->
   - There the system and the routed miniport report 5.0, unless a driver is set to report 5.1.
   - On Windows 98 First Edition an optional supplement, `WKN50F.SYS`, gives NDIS 5.1 miniports the same kind of support beside the system's own NDIS 4.1. Miniports register with the system at 5.0, and Setup keeps the 5.1 radio disabled.
 - **WPA and WPA2:**

@@ -18,7 +18,7 @@
     "NDIS98FE": ["offered", "excludes drivers using 13 missing imports"],
     "NDIS51": ["offered", "Offered (maintainers: enable now, check alongside). Routed WKN51 guest readings follow in the testing records for adoption, both report levels and native 5.0 drivers."]
   },
-  "ndis51_9x_setup_reason": "Run HOSTCTL ndis51 adopt SERVICE, then HOSTCTL ndis51 version SERVICE 1 after Setup",
+  "ndis51_9x_setup_reason": "Find Net\\NNNN from the adapter's Enum Driver value (see the NDIS guide). After Setup, run HOSTCTL ndis51 adopt NNNN, then HOSTCTL ndis51 version NNNN",
   "gate_requirements": {
     "WDM98": "Offered: the question 502 names pass their guest readings on FE, SE and Me. To grey it again, set this gate back to greyed and rerun gen_levels.py.",
     "NDIS98FE": "Offered on Windows 98 First Edition after the guest readings of ndis-host.md section 28 (NDIS 5.1 names and native 5.0 registration through WKN50F.SYS, traffic, replug and the WPA supplicant). Only miniports that import none of the 13 refused names are supported.",

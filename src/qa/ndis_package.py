@@ -337,16 +337,23 @@ def check_installers(t, fail):
     # The adoption and its record are one transaction (record 0044, question
     # 466): a miniport named by /NDIS51=SERVICE is adopted, its record is
     # written for the uninstaller, and a failed record undoes the adoption.
-    adopt = nsi_block(section, 'ndis51 adopt "$Ndis51Service"', "ndis51_noadopt:")
-    if not adopt:
+    if not has(section, '${If} $InstalledNdis == 1', '${If} ${IsWin2000}',
+               'Call ConfigureNdis51Service', 'IfErrors 0 +2', 'Call MaintenanceFailed',
+               '${EndIf}', 'Goto ndis_done'):
+        fail("desktop.nsi: maintenance skips NDIS 5.1 service configuration")
+    if not has(section, 'WriteRegDWORD HKLM "${ARP}" "Ndis51K" 1',
+               'IfErrors ndis_failed', 'Call ConfigureNdis51Service', 'IfErrors ndis_failed'):
+        fail("desktop.nsi: fresh install skips NDIS 5.1 service configuration")
+    adopt = nsi_block(t["nsi"], "Function ConfigureNdis51Service", "FunctionEnd")
+    if not has(adopt, 'ndis51 adopt "$Ndis51Service"\' $0', 'IfErrors failed', 'StrCmp $0 0 0 failed'):
         fail("desktop.nsi: the installer does not adopt the miniport named by /NDIS51=SERVICE")
-    if 'WriteRegStr HKLM "${ARP}" "Ndis51Service"' not in adopt:
+    if not has(adopt, 'WriteRegStr HKLM "${ARP}" "Ndis51Service" "$Ndis51Service"', 'IfErrors undo'):
         fail("desktop.nsi: the adopted miniport is not recorded for the uninstaller")
-    if 'ndis51 release "$Ndis51Service"' not in adopt:
+    if not has(adopt, 'ndis51 release "$Ndis51Service"\' $0', 'IfErrors keep',
+               'StrCmp $0 0 failed', 'keep:', 'StrCpy $Ndis51Kept "1"'):
         fail("desktop.nsi: a failed record does not undo the adoption")
-    if not has(adopt, '${If}', '$NdisRouteOffered', '==', '1',
-               'StrCpy', '$Ndis51Tool', r'"$INSTDIR\HOST\HOSTCTL.EXE"',
-               'Call', 'WriteRoutedNdisVersion', 'IfErrors', 'ndis51_undo'):
+    if not has(adopt, 'StrCmp $0 0 0 failed', '${If} $NdisRouteOffered == 1',
+               'Call WriteRoutedNdisVersion', 'IfErrors undo'):
         fail("desktop.nsi: the adopted service must receive its gated report choice")
     # The uninstaller releases the recorded miniport before anything is
     # deleted, and a release that fails for a miniport still adopted keeps the
@@ -613,6 +620,7 @@ ALTERED = (
     ("the 2000 stub renamed to the host's", "nsi", 'Rename "$INSTDIR\\NDIS\\WKN51.TMP" "$SYSDIR\\drivers\\WKN51.SYS"', 'Rename "$INSTDIR\\NDIS\\WKN51.TMP" "$SYSDIR\\drivers\\WKNDIS.SYS"'),
     ("the uninstaller keeps WKN51.SYS", "nsi", '      Delete /REBOOTOK "$SYSDIR\\drivers\\WKN51.SYS"\r\n', ""),
     ("the cleanup keeps a 2000 staged stub", "nsi", '  Delete "$INSTDIR\\NDIS\\WKN51.TMP"\r\n', ""),
+    ("maintenance skips adoption", "nsi", '      Call ConfigureNdis51Service\r\n', ""),
     ("the adoption command dropped", "nsi", 'ndis51 adopt "$Ndis51Service"', ""),
     ("a failed record does not undo", "nsi", 'ndis51 release "$Ndis51Service"', ""),
     ("the release result not checked", "nsi", 'StrCmp $1 0 ndis51_check', ""),
@@ -641,7 +649,7 @@ ALTERED = (
      '    Delete /REBOOTOK "$SYSDIR\\WKN51\\WKN50F.SYS"\r\n', ""),
     ("the 9x adoption tool omitted", "nsi", '      File "../build/HOSTCTL.EXE"\r\n      IfErrors ndis_failed\r\n', ""),
     ("the adopted service's version is skipped", "nsi",
-     "          Call WriteRoutedNdisVersion\r\n", ""),
+     "    Call WriteRoutedNdisVersion\r\n    IfErrors undo\r\n", ""),
     ("the Net instance's version is set during Setup", "nsi",
      "  ndis51_vxd_ready:\r\n",
      "  ndis51_vxd_ready:\r\n    Call WriteRoutedNdisVersion\r\n"),
