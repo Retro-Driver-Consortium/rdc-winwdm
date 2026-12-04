@@ -28,9 +28,9 @@ Windows 3.x cannot run a Win32 program at all, so its refusal is only the case o
 ## 3. Which folder, which command line
 
 - The child's path is built from the folder of the launcher's own file (`GetModuleFileNameA`), never from the current folder, and the child runs with its own folder as its working directory.
-- The launcher's command line is passed on after the program name, with the whitespace after the name kept, so `SETUP.EXE /S /NDIS` reaches the folder's Setup unchanged. The child's path is quoted, so a folder with spaces works.
+- The Windows NT 3.1 guest failed to start the existing NT3 installer through the parent. Pass the full, unquoted child path as `lpApplicationName` so process creation can find the image without parsing the first token of `lpCommandLine`. That token supplies the child's `argv[0]` and quotes the path only when it contains a space or tab. The original tail follows byte for byte, including the whitespace after the parent's program name.
 - The launcher waits for the child and returns its exit code. Neither installer needs the launcher to have gone first: the NSIS installer reads its own folder, and the NT 3.x wizard copies from its own folder (records 0031 and 0036).
-- A missing child gives a message naming its path; a failed start gives one naming the path and the system's error.
+- Every `CreateProcessA` failure reports the decimal Win32 error code and the child path. The launcher formats the code directly with its existing imports.
 
 ## 4. Imports
 
@@ -38,7 +38,7 @@ Eleven names, listed in `scripts/imports/setup.exe.allow`: ten of `kernel32.dll`
 
 ## 5. Tests and what is not read
 
-The host test covers the version table, the path and the command-line forwarding, including a folder with spaces and an empty tail. No legacy guest has run the launcher through this record; the guest readings of the zip (the first page of the right edition on Windows 95 OSR2, NT 3.1, 98 SE and 2000, and one full install through the parent) are recorded with the release.
+The host test covers the version table, path construction, command-line quoting with and without whitespace in the child path, and forwarding an empty tail or a tail containing quotes. The guest readings of the zip (the first page of the right edition on Windows 95 OSR2, NT 3.1, 98 SE and 2000, and one full install through the parent) are recorded with the release.
 
 ## Open items
 

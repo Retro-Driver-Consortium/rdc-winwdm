@@ -45,16 +45,25 @@ static void CheckVersions(void)
 
 static void CheckLaunch(void)
 {
+    static const char plain[] = "C:\\NT3\\SETUP.EXE";
     static const char expected[] = "\"C:\\My Kit\\DESKTOP\\SETUP.EXE\"";
     static const char odd[] = " \t /S \"\" \"a\\\"b\"  \"unclosed\t ";
     char folder[260], child[260], command[260], line[260];
 
     assert(WkSetupPaths("C:\\SETUP.EXE", "NT3", folder, child, sizeof(child)));
     assert(!strcmp(folder, "C:\\NT3"));
-    assert(!strcmp(child, "C:\\NT3\\SETUP.EXE"));
+    assert(!strcmp(child, plain));
+    assert(WkSetupCommand("SETUP.EXE", child, command, sizeof(plain)));
+    assert(!strcmp(command, plain));
+    assert(!WkSetupCommand("SETUP.EXE", child, command, sizeof(plain) - 1));
+    strcpy(line, "C:\\SETUP.EXE");
+    strcat(line, odd);
+    assert(WkSetupCommand(line, child, command, sizeof(command)));
+    assert(!strncmp(command, plain, sizeof(plain) - 1));
+    assert(!strcmp(command + sizeof(plain) - 1, odd));
     assert(!WkSetupPaths("SETUP.EXE", "NT3", folder, child, sizeof(child)));
     assert(!WkSetupPaths("C:\\SETUP.EXE", "NT3", folder, child,
-                         sizeof("C:\\NT3\\SETUP.EXE") - 1));
+                         sizeof(plain) - 1));
 
     assert(WkSetupPaths("C:\\My Kit\\SETUP.EXE", "DESKTOP", folder, child,
                         sizeof("C:\\My Kit\\DESKTOP\\SETUP.EXE")));
@@ -71,6 +80,10 @@ static void CheckLaunch(void)
     assert(WkSetupCommand(line, child, command, sizeof(command)));
     assert(!strncmp(command, expected, sizeof(expected) - 1));
     assert(!strcmp(command + sizeof(expected) - 1, odd));
+
+    assert(WkSetupCommand("SETUP.EXE", "C:\\My\tKit\\NT3\\SETUP.EXE",
+                          command, sizeof(command)));
+    assert(!strcmp(command, "\"C:\\My\tKit\\NT3\\SETUP.EXE\""));
 }
 
 int main(void)

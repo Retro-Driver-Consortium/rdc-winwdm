@@ -52,6 +52,7 @@ static int WkSetupCommand(const char *line, const char *child, char *command,
     size_t pathLength = strlen(child);
     size_t tailLength;
     int quoted = 0;
+    int quoteChild = strchr(child, ' ') != NULL || strchr(child, '\t') != NULL;
 
     /* Use the runtime's argv[0] quoting rule, keeping even the
      * whitespace after the executable name in the forwarded tail. */
@@ -63,12 +64,15 @@ static int WkSetupCommand(const char *line, const char *child, char *command,
         ++line;
     }
     tailLength = strlen(line);
-    if (pathLength + tailLength + 3 > cap)
+    if (pathLength + tailLength + (quoteChild ? 3 : 1) > cap)
         return 0;
-    command[0] = '"';
-    memcpy(command + 1, child, pathLength);
-    command[pathLength + 1] = '"';
-    memcpy(command + pathLength + 2, line, tailLength + 1);
+    if (quoteChild)
+        *command++ = '"';
+    memcpy(command, child, pathLength);
+    command += pathLength;
+    if (quoteChild)
+        *command++ = '"';
+    memcpy(command, line, tailLength + 1);
     return 1;
 }
 

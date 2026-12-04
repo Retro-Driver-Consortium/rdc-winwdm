@@ -39,15 +39,23 @@ int PASCAL WinMain(HINSTANCE app, HINSTANCE previous, LPSTR tail, int show)
 
     memset(&startup, 0, sizeof(startup));
     startup.cb = sizeof(startup);
-    /* The quoted absolute path in command also works with the Win9x
-     * CreateProcess convention of passing a NULL application name. */
-    if (!CreateProcessA(NULL, command, NULL, NULL, FALSE, 0, NULL, folder,
+    /* NT 3.1 can find the image without parsing argv[0] from command. */
+    if (!CreateProcessA(child, command, NULL, NULL, FALSE, 0, NULL, folder,
                         &startup, &process)) {
-        char message[MAX_PATH + sizeof("Setup file is missing:\n")];
         DWORD error = GetLastError();
-        strcpy(message, (error == ERROR_FILE_NOT_FOUND ||
-                         error == ERROR_PATH_NOT_FOUND || error == ERROR_DIRECTORY)
-                        ? "Setup file is missing:\n" : "Cannot start Setup:\n");
+        char digits[11]; /* A DWORD has at most ten decimal digits. */
+        char message[MAX_PATH + sizeof("Cannot start Setup (error ):\n") +
+                     sizeof(digits) - 1];
+        char *digit = digits + sizeof(digits);
+
+        *--digit = '\0';
+        do {
+            *--digit = '0' + (char)(error % 10);
+            error /= 10;
+        } while (error);
+        strcpy(message, "Cannot start Setup (error ");
+        strcat(message, digit);
+        strcat(message, "):\n");
         strcat(message, child);
         return SetupError(message);
     }
