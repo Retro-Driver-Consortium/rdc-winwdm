@@ -90,6 +90,43 @@ On Windows 95 and Windows NT 3.1 to 4.0, `NT3\SETUP.EXE` and `DESKTOP\SETUP.EXE`
 
 To uninstall, remove each WINWDM network adapter from the network settings first if the NDIS layer was installed ([docs/using/ndis.md](docs/using/ndis.md)), then follow the removal steps for your installer in the table above.
 
+### Installation screenshots
+
+Pages of the installers in guests. Each image is 640 by 480.
+
+Windows NT 3.1, `NT3\SETUP.EXE`:
+
+| Page | Image |
+| --- | --- |
+| Welcome | ![NT 3.1 welcome page](docs/images/install/nt31-1-welcome.png) |
+| Choose components, all three optional boxes ticked | ![NT 3.1 components page](docs/images/install/nt31-2-components.png) |
+| Reported levels | ![NT 3.1 reported levels page](docs/images/install/nt31-3-levels.png) |
+| Message shown after the NDIS layer is installed | ![NT 3.1 hosted adapter message](docs/images/install/nt31-4-adapter-message.png) |
+| Setup complete | ![NT 3.1 setup complete page](docs/images/install/nt31-5-complete.png) |
+
+Windows NT 4.0 with Explorer, `DESKTOP\SETUP.EXE`:
+
+| Page | Image |
+| --- | --- |
+| Choose components | ![NT 4.0 components page](docs/images/install/nt40-2-components.png) |
+| Reported levels | ![NT 4.0 reported levels page](docs/images/install/nt40-3-levels.png) |
+| Installing | ![NT 4.0 installing page](docs/images/install/nt40-4-installing.png) |
+| Hosted adapter message box | ![NT 4.0 hosted adapter message](docs/images/install/nt40-5-adapter-message.png) |
+| WINWDM Info | ![NT 4.0 WINWDM Info](docs/images/install/nt40-6-info.png) |
+
+Windows 95, `DESKTOP\SETUP.EXE`:
+
+| Page | Image |
+| --- | --- |
+| Welcome | ![Windows 95 welcome page](docs/images/install/win95-1-welcome.png) |
+| Choose components | ![Windows 95 components page](docs/images/install/win95-2-components.png) |
+| Reported levels | ![Windows 95 reported levels page](docs/images/install/win95-3-levels.png) |
+| Hosted adapter message box | ![Windows 95 hosted adapter message](docs/images/install/win95-4-adapter-message.png) |
+| Finish | ![Windows 95 finish page](docs/images/install/win95-5-finish.png) |
+| WINWDM Info | ![Windows 95 WINWDM Info](docs/images/install/win95-6-info.png) |
+
+When the NDIS layer is installed on Windows NT 3.1 to 4.0 and Windows 95, Setup shows a message box that tells you which folder to give the system when you add the hosted network adapter. The wording differs by system and installer; the steps for each system are in [docs/using/ndis.md](docs/using/ndis.md).
+
 ## Using it
 
 WINWDM Info shows the active kernel's selection, with a **Refresh** button for another live request, and lists the drivers and the driver host's devices and log. To load an original x86 `.SYS` on native NT, open **WINWDM Info -> Drivers -> Load SYS**, or run `INFO.EXE /load "C:\DRIVERS\EXAMPLE.SYS"` (and `/unload`) with driver-management privileges. The registration is demand-start, and the image must be acceptable to that NT loader with its dependencies present. [docs/using/install.md](docs/using/install.md) has the details.
