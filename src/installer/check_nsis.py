@@ -697,6 +697,14 @@ def supplement2000_source(text):
     return faults
 
 
+def wpa_section(log, with_wpa):
+    sections = re.findall(r'^Section: [^\r\n]* ->\(SecWpa\)(?=\r?$)', log, re.M)
+    expected = ['Section: "-WPA supplicant" ->(SecWpa)'] if with_wpa else []
+    if sections != expected:
+        return ["the combined installer must have one hidden WPA section; other variants must omit it"]
+    return []
+
+
 def check(makensis, build, scratch):
     prepare(scratch, build)
     roots = [build, os.path.join(SRC, "resources"), os.path.join(SRC, "ndis")]
@@ -759,6 +767,7 @@ def check(makensis, build, scratch):
         if script == "desktop.nsi":
             options = approximate_option(log, data[0] if data else b"")
             options += maximum_level_options(log, "-DWITH_NDIS" in defines)
+            options += wpa_section(log, "-DWITH_WPA" in defines)
             for fault in options:
                 print("  FAIL " + fault)
                 faults += 1

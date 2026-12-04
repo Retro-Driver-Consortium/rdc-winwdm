@@ -54,6 +54,16 @@ static __inline int WkSetupAllowed(char state, int optIn)
     return state == 'O' || (state == 'A' && optIn);
 }
 
+static __inline int WkSetupWpaDefault(unsigned ndis)
+{
+    return ndis == 0x501;
+}
+
+static __inline int WkSetupWpaOffered(const WK_SETUP_POLICY *policy)
+{
+    return WkSetupAllowed(policy->ndisStates[0], 0) || WkSetupAllowed(policy->ndisStates[1], 0);
+}
+
 static __inline int WkSetupToken(const char *arg, const char *text)
 {
     while (*text) {

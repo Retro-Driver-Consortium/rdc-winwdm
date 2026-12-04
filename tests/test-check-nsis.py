@@ -84,7 +84,21 @@ FunctionEnd
 
 
 def stub_log(data, defines):
-    return LOG % (len(deflate(data)), len(data)) + level_log("-DWITH_NDIS" in defines)
+    log = LOG % (len(deflate(data)), len(data)) + level_log("-DWITH_NDIS" in defines)
+    if "-DWITH_WPA" in defines:
+        log += 'Section: "-WPA supplicant" ->(SecWpa)\nSectionEnd\n'
+    return log
+
+
+class WpaSection(unittest.TestCase):
+    def test_compiled_wpa_section(self):
+        hidden = 'Section: "-WPA supplicant" ->(SecWpa)\n'
+        self.assertEqual(cn.wpa_section(hidden, True), [])
+        self.assertEqual(cn.wpa_section("", False), [])
+        self.assertTrue(cn.wpa_section(hidden.replace("-WPA", "WPA"), True))
+        self.assertTrue(cn.wpa_section(hidden * 2, True))
+        self.assertTrue(cn.wpa_section("", True))
+        self.assertTrue(cn.wpa_section(hidden, False))
 
 
 class MaximumLevels(unittest.TestCase):

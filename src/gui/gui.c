@@ -229,9 +229,6 @@ static void layout(HWND window,HDC dc,BOOL draw)
             "Enable approximate WDM only if a driver needs it."
 #ifdef WK_NDIS
             " The optional NDIS layer runs newer NDIS 5 network adapter drivers on older Windows. Tick it only if your adapter driver needs it."
-#ifdef WK_WPA
-            " The Wi-Fi box adds the WPA supplicant only with NDIS."
-#endif
 #endif
             ;
     } else if (page==PAGE_TARGET) {
@@ -289,6 +286,9 @@ static void layout(HWND window,HDC dc,BOOL draw)
         int wdmHeight=bodyHeight+WK_WDM_CHOICES*rowHeight+gap;
         int ndisHeight=bodyHeight+WK_NDIS_CHOICES*rowHeight+gap;
         int ndisTop=wdmTop+wdmHeight+gap;
+#ifdef WK_WPA
+        if (wpaBox) ndisHeight+=rowHeight;
+#endif
         if (!draw) {
             placeLevelFrame(wdmGroup,left,wdmTop,right-left,wdmHeight,choose);
             placeLevels(wdmRadio,setupWdm,WK_WDM_CHOICES,&levels.wdm,
@@ -298,9 +298,21 @@ static void layout(HWND window,HDC dc,BOOL draw)
             placeLevels(ndisRadio,setupNdis,WK_NDIS_CHOICES,&levels.ndis,
                         levelPolicy->ndisDefault,levelPolicy->ndisStates,FALSE,
                         left+gap,ndisTop+bodyHeight,right-left-2*gap,choose);
+#ifdef WK_WPA
+            if (wpaBox) {
+                EnableWindow(wpaBox,ndisChoice());
+                placeLevelFrame(wpaBox,left+gap,ndisTop+bodyHeight+WK_NDIS_CHOICES*rowHeight,
+                                right-left-2*gap,rowHeight,choose);
+            }
+#endif
         }
         if (choose) {
             top=ndisTop+ndisHeight;
+#ifdef WK_WPA
+            if (wpaBox && ndisChoice())
+                top=paragraph(dc,left,top+gap,right,"Choosing NDIS 5.1 checks the WPA box.",
+                              RGB(0,0,0),draw);
+#endif
             if (!ndisChoice())
                 top=paragraph(dc,left,top+gap,right,
 #ifdef WK_NDIS
@@ -332,16 +344,6 @@ static void layout(HWND window,HDC dc,BOOL draw)
         }
         top+=bodyHeight+8;
     } else if (!draw && ndisBox) ShowWindow(ndisBox,SW_HIDE);
-#endif
-#ifdef WK_WPA
-    if (wpaBox && page==PAGE_NDIS && !completed) {
-        if (!draw) {
-            EnableWindow(wpaBox,ndisChoice());
-            MoveWindow(wpaBox,left,top,right-left,bodyHeight+8,TRUE);
-            ShowWindow(wpaBox,SW_SHOW);
-        }
-        top+=bodyHeight+8;
-    } else if (!draw && wpaBox) ShowWindow(wpaBox,SW_HIDE);
 #endif
     paragraph(dc,left,top+pad,right,detail,RGB(0,0,0),draw);
     SelectObject(dc,old);
@@ -431,6 +433,17 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
                                           0,0,0,0,w,(HMENU)(BOX_NDIS_LEVEL+i),app,NULL);
                 if (!ndisRadio[i]) return -1;
             }
+#ifdef WK_WPA
+            if (WkSetupWpaOffered(levelPolicy)) {
+                unsigned level=levels.ndis ? levels.ndis : levelPolicy->ndisDefault;
+                wpaBox=CreateWindow("BUTTON","WPA and WPA2 for Wi-Fi",
+                                    WS_CHILD|WS_TABSTOP|WS_GROUP|BS_AUTOCHECKBOX,
+                                    0,0,0,0,w,(HMENU)BOX_WPA,app,NULL);
+                if (!wpaBox) return -1;
+                SendMessage(wpaBox,BM_SETCHECK,levels.wireless ||
+                            (!levels.silent && !maintenance && WkSetupWpaDefault(level)),0);
+            }
+#endif
             approximateBox=CreateWindow("BUTTON","Report WDM 1.20 (approximate)",
                 WS_CHILD|WS_TABSTOP|WS_GROUP|BS_AUTOCHECKBOX,
                 98,89,210,17,w,(HMENU)BOX_APPROXIMATE,app,NULL);
@@ -442,13 +455,6 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
                                  98,89,210,17,w,(HMENU)BOX_NDIS,app,NULL);
             if (!ndisBox) return -1;
             SendMessage(ndisBox,BM_SETCHECK,levels.network,0);
-#endif
-#ifdef WK_WPA
-            wpaBox=CreateWindow("BUTTON","WPA and WPA2 for Wi-Fi (optional)",
-                                WS_CHILD|WS_TABSTOP|BS_AUTOCHECKBOX,
-                                98,89,210,17,w,(HMENU)BOX_WPA,app,NULL);
-            if (!wpaBox) return -1;
-            SendMessage(wpaBox,BM_SETCHECK,levels.wireless,0);
 #endif
 #endif
         }
@@ -490,6 +496,9 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
             return 0;
         case BOX_NDIS_LEVEL: case BOX_NDIS_LEVEL+1:
             levels.ndis=setupNdis[LOWORD(wp)-BOX_NDIS_LEVEL].value;
+#ifdef WK_WPA
+            if (wpaBox) SendMessage(wpaBox,BM_SETCHECK,WkSetupWpaDefault(levels.ndis),0);
+#endif
             refresh(w);
             return 0;
 #ifdef _WIN32
@@ -497,15 +506,6 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
             if (!approximateChoice() && levels.wdm==0x120) levels.wdm=0;
             return 0;
 #endif
-#endif
-#ifdef WK_WPA
-        case BOX_NDIS:
-            /* The supplicant is offered only with NDIS: an unticked NDIS
-             * unticked the WPA box too. */
-            if (!ndisChoice())
-                SendMessage(wpaBox,BM_SETCHECK,BST_UNCHECKED,0);
-            EnableWindow(wpaBox,ndisChoice());
-            return 0;
 #endif
 #ifdef WK_INFO
 #ifdef _WIN32
@@ -605,6 +605,9 @@ static int run(HINSTANCE instance, HINSTANCE previous, int show)
     /* The group boxes paint their frames over the wizard's background. */
     style&=~WS_CLIPCHILDREN;
     height=bodyHeight*24+20;
+#ifdef WK_WPA
+    height+=2*bodyHeight+3;
+#endif
 #endif
     if (height>screenY-GetSystemMetrics(SM_CYCAPTION)-24)
         height=screenY-GetSystemMetrics(SM_CYCAPTION)-24;

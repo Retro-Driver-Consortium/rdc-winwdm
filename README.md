@@ -27,7 +27,7 @@ Supported:
   - On Windows 98 Second Edition, Me and 2000 an optional `WKN51` layer gives compatible NDIS 5.1 miniports a limited set of the functions the system's own NDIS 5.0 lacks.
   - There the system and the routed miniport report 5.0, unless a driver is set to report 5.1.
 - **WPA and WPA2:**
-  - An optional supplicant for the Wi-Fi adapters the NDIS layer hosts (maintainers: "Plan it now"). It is offered only with NDIS and never ticked for you.
+  - An optional supplicant for the Wi-Fi adapters the NDIS layer hosts (maintainers: "Plan it now"). Both Setup wizards offer it as a separate checkbox under **NDIS level**. Selecting NDIS 5.1 ticks it, and selecting 5.0 clears it. You can change the checkbox before installing. (maintainers: "WPA supplicant should be a separate option that is automatically checked when NDIS 5.1 is selected but user can uncheck") (maintainers: "When NDIS 5.1 is chosen").
   - It joins WPA-PSK, WPA2-PSK, open and WEP networks. A WPA3 transition-mode network is joined over WPA2. A WPA3-only network cannot be joined.
   - On Windows 95 and NT 3.1 to 4.0 it works through the NDIS layer. On Windows 98, Me and 2000 it uses a protocol of its own (`WKNWPA.VXD`, `WKNWPAP.SYS`).
   - It runs as a service on the NT family and as one program before logon on Windows 9x ([docs/using/wireless.md](docs/using/wireless.md)).
@@ -203,7 +203,7 @@ You can also install by hand. [Installing WINWDM](docs/using/install.md) has the
 The NDIS layer and the supplicant:
 
 - On Windows 95 and Windows NT 3.1 to 4.0, `NT3\SETUP.EXE` and `DESKTOP\SETUP.EXE` also offer the NDIS layer. It is not selected by default. `SETUP.EXE /S /NDIS` selects it on Explorer guests.
-- The WPA and WPA2 supplicant is a further box under the NDIS layer, also unticked (`/S /NDIS /WPA`). On Windows 98, Me and 2000 its protocol is added through the network settings.
+- The WPA and WPA2 supplicant is an optional checkbox under **NDIS level** on **Reported levels**. Choosing 5.1 checks it and choosing 5.0 clears it. Use `/S /NDIS /WPA` to add both components without the wizard. On Windows 98, Me and 2000 its protocol is added through the network settings.
 - When the NDIS layer is installed on Windows NT 3.1 to 4.0 and Windows 95, Setup shows a message box. It tells you which folder to give the system when you add the hosted network adapter (see the screenshots above).
 - After installing the layer, add each network adapter from the `NDIS` folder inside the folder the kit was installed to, as [docs/using/ndis.md](docs/using/ndis.md) describes.
 - The wizard's pages and the rest of the install text, including the memory each target reserves, are in [docs/using/install.md](docs/using/install.md).

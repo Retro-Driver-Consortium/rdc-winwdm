@@ -24,9 +24,11 @@ Setup's WPA component, or the separate `WPA\SETUP.EXE`, places the protocol for 
 
 Draft maintenance wording for the maintainers.
 
-On the first run, Setup leaves "WPA and WPA2 for Wi-Fi (optional)" unticked.
-On an installed kit, use the components page in maintenance to add or
-remove the supplicant. DESKTOP Setup on Windows 98, Me and 2000 can also
+On **Reported levels**, choose "WPA and WPA2 for Wi-Fi" in the **NDIS level** group.
+Choosing NDIS 5.1 checks the box and choosing 5.0 clears it. You can change
+the box while the optional NDIS layer is selected and WPA is available.
+On an installed kit, the box starts checked if WPA is installed. Clear it
+and continue through Setup to remove the supplicant. DESKTOP Setup on Windows 98, Me and 2000 can also
 adopt the pre-maintenance kit. To add the supplicant unattended,
 use `/S /WPA` when NDIS is installed, or add both with `/S /NDIS /WPA`.
 To remove only the supplicant, use `/S /REMOVE-WPA`. See

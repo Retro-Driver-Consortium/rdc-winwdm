@@ -74,7 +74,6 @@ user32.dll!PostMessageA
 user32.dll!PostQuitMessage
 user32.dll!RegisterClassA
 user32.dll!ReleaseDC
-user32.dll!SendMessageA
 user32.dll!SetFocus
 user32.dll!SetMenu
 user32.dll!SetRect
