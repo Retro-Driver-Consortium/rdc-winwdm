@@ -177,6 +177,15 @@ static void traceFrame(const char *step, ULONG length, unsigned *remaining)
 }
 #else
 #define registrationAttributes 0
+#ifdef WKWLTEST_FE
+static void traceFrame(const char *step, ULONG length, unsigned *remaining)
+{
+    if (*remaining) {
+        --*remaining;
+        say(step, length);
+    }
+}
+#endif
 #endif
 
 /* ----- USB ----- */
@@ -940,6 +949,9 @@ static NDIS_STATUS query(NDIS_HANDLE context, NDIS_OID oid, PVOID buf, ULONG len
     WKWL_ADAPTER *a = (WKWL_ADAPTER *)context;
     WKWL_U32 done, need;
     NDIS_STATUS st = (NDIS_STATUS)WkwlQuery(&a->Radio, oid, (WKWL_U8 *)buf, length, &done, &need);
+#ifdef WKWLTEST_FE
+    { static unsigned queryTraces = 40; if (queryTraces) { --queryTraces; say("query oid", (ULONG)oid); say("  status", (ULONG)st); } }
+#endif
 #ifdef WKWLTEST_51
     if (oid == OID_GEN_DRIVER_VERSION && st == NDIS_STATUS_SUCCESS)
         ((PUCHAR)buf)[0] = 1;   /* The low byte of the major/minor USHORT. */
@@ -954,6 +966,9 @@ static NDIS_STATUS set(NDIS_HANDLE context, NDIS_OID oid, PVOID buf, ULONG lengt
     WKWL_ADAPTER *a = (WKWL_ADAPTER *)context;
     WKWL_U32 done, need;
     NDIS_STATUS st = (NDIS_STATUS)WkwlSet(&a->Radio, oid, (const WKWL_U8 *)buf, length, &done, &need);
+#ifdef WKWLTEST_FE
+    { static unsigned setTraces = 40; if (setTraces) { --setTraces; say("set oid", (ULONG)oid); say("  status", (ULONG)st); } }
+#endif
     *read = done;
     *needed = need;
     if (WkwlHasWork(&a->Radio)) kick(a);
@@ -977,7 +992,7 @@ static NDIS_STATUS send(NDIS_HANDLE context, PNDIS_PACKET packet, UINT flags)
     PVOID va;
     ULONG n = 0;
     WKWL_IO *io;
-#ifdef WKWLTEST_51
+#if defined(WKWLTEST_51) || defined(WKWLTEST_FE)
     static unsigned sendTraces = 24;
 #endif
 #ifdef WKWLTEST_CANCEL_PROBE
@@ -987,7 +1002,7 @@ static NDIS_STATUS send(NDIS_HANDLE context, PNDIS_PACKET packet, UINT flags)
 #endif
     (void)flags;
     NdisQueryPacket(packet, NULL, &count, &b, &total);
-#ifdef WKWLTEST_51
+#if defined(WKWLTEST_51) || defined(WKWLTEST_FE)
     traceFrame("miniport send", total, &sendTraces);
 #endif
     if (total < 14 || total > 1514) {
