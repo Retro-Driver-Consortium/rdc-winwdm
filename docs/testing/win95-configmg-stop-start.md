@@ -39,13 +39,16 @@ enable 41h). `INC_WIN98_CONFIGMG.H` gives the cdecl signatures,
 3. Invoke `C:\WINDOWS\WINWDM\CMSS.EXE start` the same way. Wait up to
    180 seconds for both `CMSS: start PASS` and a new
    `WINWDM PnP: <instance>: START_DEVICE 00000000` after
-   `CMSS: enable begin`. The enable verdict checks CONFIGMG's
-   `DN_STARTED` flag. WINWDM queues the WDM start, so use its
-   `START_DEVICE` result to verify that the stack restarted.
-4. Use a fresh USB keystroke to confirm input returned. The full device ID
-   must agree across the boot, stop and start. The rig uses
-   `python src/qa/cmss_log.py <debug-log>`'s checks for the CONFIGMG
-   verdicts and WINWDM events and checks USB input separately.
+   `CMSS: enable begin`. The enable verdict checks that CONFIGMG
+   accepted the request, that the immediate status reports problem zero,
+   and that the device ID stayed the same. CONFIGMG reports `DN_STARTED`
+   only after it starts the devnode, which can happen after the callback returns.
+4. After both markers, invoke `C:\WINDOWS\WINWDM\CMSS.EXE status`.
+   Wait up to 180 seconds for `CMSS: status PASS`, which requires
+   `DN_STARTED` and problem zero. Use a fresh USB keystroke to confirm input
+   returned. The full device ID must agree across boot, stop, start and status.
+   Run `python src/qa/cmss_log.py <debug-log>` to check the CONFIGMG
+   verdicts and WINWDM events. The rig checks USB input separately.
 
 CMSS.EXE is a windowed client with no output. Exit 0 means CONFIGMG
 accepted the callback. Exit 2 is an invalid argument, 3 is an open
@@ -58,6 +61,7 @@ never comes, the request stays pending. Keep the log and final screen,
 record the timeout as a failure and reboot the disposable overlay before
 trying again.
 
-A `CMSS: stop FAIL` or `CMSS: start FAIL` line, veto, reboot request,
-removal, guest fault or missing required marker fails the reading.
+A `CMSS: stop FAIL`, `CMSS: start FAIL` or `CMSS: status FAIL` line,
+veto, reboot request, removal, guest fault or missing required marker
+fails the reading.
 The guest result is pending.

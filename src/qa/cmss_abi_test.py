@@ -1,11 +1,22 @@
-"""Check the assembled WKCMSS descriptor, dispatch and CONFIGMG thunks.
+"""Check CMSS request codes and the assembled WKCMSS ABI when available.
 
 Copyright (c) 2026 Retro Driver Consortium.
 SPDX-License-Identifier: GPL-2.0-or-later
 """
 from pathlib import Path
+import re
 import struct
 import sys
+
+
+def check_requests(qa):
+    header = (qa / 'cmss.h').read_text(encoding='ascii')
+    client = (qa / 'cmss_client.c').read_text(encoding='ascii')
+    codes = dict(re.findall(r'^#define (CMSS_\w+)\s+(0x[0-9a-fA-F]+)UL$', header, re.M))
+    bindings = dict(re.findall(r'lstrcmpiA\(args, "(\w+)"\) == 0\) code = (CMSS_\w+);', client))
+    assert codes == {'CMSS_STOP': '0x83372800', 'CMSS_START': '0x83372804',
+                     'CMSS_STATUS': '0x83372808'}
+    assert bindings == {'stop': 'CMSS_STOP', 'start': 'CMSS_START', 'status': 'CMSS_STATUS'}
 
 
 def check(data):
@@ -41,9 +52,12 @@ def check(data):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] != ['selftest']:
-        raise SystemExit('usage: cmss_abi_test.py selftest')
-    image = Path(__file__).resolve().parents[1] / 'build/WKCMSS.VXD'
+    if sys.argv[1:] not in ([], ['selftest']):
+        raise SystemExit('usage: cmss_abi_test.py [selftest]')
+    qa = Path(__file__).resolve().parent
+    check_requests(qa)
+    print('cmss_abi_test: stop, start and status request codes and client bindings passed')
+    image = qa.parent / 'build/WKCMSS.VXD'
     if image.is_file():
         check(image.read_bytes())
         print('cmss_abi_test: descriptor, control and eight CONFIGMG thunks passed')
