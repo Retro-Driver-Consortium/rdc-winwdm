@@ -46,7 +46,7 @@ CASES = [
     ("NT4", r"/D=C:\path", ("1.10", "5.1", "0x110", "0x501", "0|0|0|0")),
     ("NT4", "/WDM=1.00 /WDM=1.30", None),
     ("WIN98", "", ("1.00", "", "0x100", "", "0|0|0|0")),
-    ("WIN98", "/WDM=1.20", None),
+    ("WIN98", "/WDM=1.20", ("1.20", "", "0x120", "", "1|0|0|1")),
     ("WIN98", "/WDM120", None),
     ("WIN98", "/NDISLEVEL=5.0", None),
     ("WIN98", "/NDIS /NDISLEVEL=5.0", ("1.00", "5.0", "0x100", "0x500", "1|1|0|0")),
@@ -68,7 +68,7 @@ CASES = [
     ("WINME", "/NDIS51=0042", None),
     ("WINME", "", ("1.05", "5.0", "0x105", "0x500", "0|0|0|0")),
     ("WINME", "/WPA /WDM=1.05", ("1.05", "5.0", "0x105", "0x500", "1|0|1|0")),
-    ("WINME", "/WDM=1.20", None),
+    ("WINME", "/WDM=1.20", ("1.20", "5.0", "0x120", "0x500", "1|0|0|1")),
     ("WINME", "/NDISLEVEL=5.0", None),
     ("WIN2000", "", ("1.10", "5.0", "0x110", "0x500", "0|0|0|0")),
     ("WIN2000", "/WDM120 /WDM=1.20", None),
@@ -95,10 +95,10 @@ PAGE_CASES = [
      [" (default)", " - approximate", " - approximate", " - approximate", "", " (default)"],
      "300023|1.00|0x100|0x501"),
     ("NT4", "", "223001", ["", "", " (default)", " - approximate", "", " (default)"], ""),
-    ("WIN98", "", "300000", [" (default)", "", "", "", "", ""], ""),
-    ("WIN98", "/TESTNDIS", "300030", [" (default)", "", "", "", "", ""], "5.0|0x500"),
-    ("WIN98SE", "/NDIS", "300030", [" (default)", "", "", "", " (default)", ""], ""),
-    ("WINME", "", "030030", ["", " (default)", "", "", " (default)", ""], ""),
+    ("WIN98", "", "300200", [" (default)", "", "", " - approximate", "", ""], ""),
+    ("WIN98", "/TESTNDIS", "300230", [" (default)", "", "", " - approximate", "", ""], "5.0|0x500"),
+    ("WIN98SE", "/NDIS", "300230", [" (default)", "", "", " - approximate", " (default)", ""], ""),
+    ("WINME", "", "030230", ["", " (default)", "", " - approximate", " (default)", ""], ""),
     ("WIN2000", "", "003230", ["", "", " (default)", " - approximate", " (default)", ""], ""),
 ]
 
@@ -718,8 +718,11 @@ def on_windows(makensis):
             subprocess.run(args, cwd=scratch, env=environment, timeout=15, check=True)
             want = [states, *(label + suffix for label, suffix in zip(PAGE_LABELS, suffixes))]
             if system in NATIVE_SYSTEMS:
-                wdm_reason = ("WDM 1.20: pending WDM 1.20 fixes and readings (502/503). "
-                              "Other greyed WDM levels differ from the native level.")
+                wdm_reason = ("Other greyed WDM levels differ from the native level. Warning: "
+                              "WDM 1.20 supplies limited functions for drivers that use the supplement" +
+                              {"WIN98": "; with it the system reports 1.20.",
+                               "WIN98SE": "; the system keeps reporting 1.00.",
+                               "WINME": "; the system keeps reporting 1.05."}.get(system, "."))
                 ndis_note = "Windows' own NDIS 5.0 is the default and needs no WINWDM components."
                 if system == "WIN98":
                     if switches == "/TESTNDIS":
@@ -935,7 +938,7 @@ def on_windows(makensis):
         subprocess.run(args, cwd=scratch, env=environment, timeout=15, check=True)
         if route.read_text(encoding="ascii") != "ADAPTER|1":
             raise RuntimeError("Selecting NDIS 5.1 on the page did not set the report")
-        for system, states in (("WIN98SE", "300030"), ("WINME", "030030")):
+        for system, states in (("WIN98SE", "300230"), ("WINME", "030230")):
             output.unlink(missing_ok=True)
             route.unlink(missing_ok=True)
             args = [str(scratch / "plan.exe"), "/TESTOS=" + system, "/NDIS"]
