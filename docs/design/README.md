@@ -83,3 +83,4 @@ A record carries no date, copies no code of another project, names no review too
 | [0075](0075-wpa-pipe-and-service-lifecycle.md) | WPA pipe authentication and service lifecycle | agreed | 6.9 |
 | [0076](0076-wpa-legacy-random.md) | WPA random fallback on legacy Win32 | agreed | 6.9 |
 | [0077](0077-nt-common-buffer-above-16mb.md) | Early NT host common-buffer reserve | agreed | 4.6, 4.6-R |
+| [0078](0078-wpa-startup-and-shutdown.md) | WPA start-up and shutdown hazards on Windows 95, 98 and Me | proposed | 6.9 |
