@@ -601,12 +601,6 @@ SectionEnd
 ; Selected by the levels page or by unattended component planning.
 Section /o "-WPA supplicant" SecWpa
   StrCmp $InstalledWpa 1 wpa_done
-  ${If} $Maintenance == 1
-  ${AndIf} $NativeWdm != ""
-  ${AndIf} $InstalledNdis != 1
-  ${AndIf} $NativeAddonInstalled != 1
-    Goto wpa_done
-  ${EndIf}
   ; NDIS failure already reports its cause; do not report a WPA failure too.
   ; The NDIS layer carries the door only on Windows 95 and NT 4.0; on 98, ME
   ; and 2000 the door is its own file, so the supplicant is offered there
@@ -652,6 +646,10 @@ Function .onSelChange
     Goto keep
   ${EndIf}
   enforce_dependency:
+  ${If} $NativeWdm != ""
+  ${AndIf} $LevelSystem != "WIN98"
+    Return
+  ${EndIf}
   ${If} $InstalledWpa == 1
   ${AndIf} $InstalledNdis != 1
   ${AndIf} $NativeWdm != ""
@@ -659,6 +657,8 @@ Function .onSelChange
   ${EndIf}
   ${IfNot} ${SectionIsSelected} ${SecNdis}
     !insertmacro UnselectSection ${SecWpa}
+    StrCpy $WpaPageChoice ""
+    StrCpy $WpaNdisReset 1
   ${EndIf}
   keep:
 FunctionEnd
@@ -692,7 +692,6 @@ Function WpaOption
 FunctionEnd
 
 ; Each probe is a separate file: OIDs in different images cannot combine.
-; Missing or unreadable drivers merely leave the advisory description alone.
 Function WpaProbe
   Push $0
   Push $1
@@ -758,7 +757,6 @@ FunctionEnd
 
 Function WpaDetect
   StrCpy $WpaFound 0
-  StrCpy $WpaDescription "No WPA adapter detected."
   InitPluginsDir
   SetOutPath "$PLUGINSDIR"
   File "../build/WPADET.EXE"
@@ -810,9 +808,6 @@ Function WpaDetect
     Goto files
   finished:
     FindClose $0
-    ${If} $WpaFound == 1
-      StrCpy $WpaDescription "Possible WPA adapter found."
-    ${EndIf}
 FunctionEnd
 !endif
 

@@ -301,8 +301,9 @@ static void layout(HWND window,HDC dc,BOOL draw)
 #ifdef WK_WPA
             if (wpaBox) {
                 EnableWindow(wpaBox,ndisChoice());
-                placeLevelFrame(wpaBox,left+gap,ndisTop+bodyHeight+WK_NDIS_CHOICES*rowHeight,
-                                right-left-2*gap,rowHeight,choose);
+                placeLevelFrame(wpaBox,left+gap+2*characterWidth,
+                                ndisTop+bodyHeight+WK_NDIS_CHOICES*rowHeight,
+                                right-left-2*gap-2*characterWidth,rowHeight,choose);
             }
 #endif
         }
@@ -440,8 +441,8 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
                                     WS_CHILD|WS_TABSTOP|WS_GROUP|BS_AUTOCHECKBOX,
                                     0,0,0,0,w,(HMENU)BOX_WPA,app,NULL);
                 if (!wpaBox) return -1;
-                SendMessage(wpaBox,BM_SETCHECK,levels.wireless ||
-                            (!levels.silent && !maintenance && WkSetupWpaDefault(level)),0);
+                SendMessage(wpaBox,BM_SETCHECK,levels.network && (levels.wireless ||
+                            (!levels.silent && !maintenance && WkSetupWpaDefault(level))),0);
             }
 #endif
             approximateBox=CreateWindow("BUTTON","Report WDM 1.20 (approximate)",
@@ -494,6 +495,13 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
             levels.wdm=setupWdm[LOWORD(wp)-BOX_WDM].value;
             refresh(w);
             return 0;
+#if defined(WK_NDIS) && defined(WK_WPA)
+        case BOX_NDIS:
+            if (wpaBox)
+                SendMessage(wpaBox,BM_SETCHECK,ndisChoice() && WkSetupWpaDefault(
+                            levels.ndis ? levels.ndis : levelPolicy->ndisDefault),0);
+            return 0;
+#endif
         case BOX_NDIS_LEVEL: case BOX_NDIS_LEVEL+1:
             levels.ndis=setupNdis[LOWORD(wp)-BOX_NDIS_LEVEL].value;
 #ifdef WK_WPA

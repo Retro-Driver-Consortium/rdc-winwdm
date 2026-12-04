@@ -31,7 +31,7 @@ Native defaults need no WINWDM components. The optional NDIS layer runs newer ND
 
 The **Reported levels** page of both installers shows two separate groups: **WDM level**, with the WDM choices (DESKTOP Setup on a system with no native WDM also shows the **Enable approximate WDM** box and its warning here), and **NDIS level**, with the NDIS choices, which stay greyed until the NDIS layer is selected. On NT3's **Choose components** page, **Report WDM 1.20 (approximate)** comes before **NDIS layer (optional)**.
 
-Both installers show **WPA and WPA2 for Wi-Fi** below the NDIS radios in a kit with WPA. Choosing NDIS 5.1 checks the box. Choosing 5.0 clears it. You can change the checkbox while the NDIS layer is selected and WPA is available on the system. In maintenance, the box starts checked if WPA is installed. Clearing it removes WPA when you proceed.
+Both installers put **WPA and WPA2 for Wi-Fi** below **NDIS 5.1** in the **NDIS level** group on **Reported levels**. When the optional NDIS layer is selected, choosing 5.1 checks the box and choosing 5.0 clears it. You can change the box whenever it is enabled. On Windows 98 SE, Me and 2000, WPA can use the system's NDIS with the optional layer off. Windows 95 and NT 3.x/4.0 require the NDIS layer. Windows 98 First Edition requires its NDIS supplement when offered. In maintenance, the box starts checked if WPA is installed and available. Clearing it removes WPA when you proceed.
 
 Both installers accept `/S`, `/WDM=version`, `/NDISLEVEL=version`, `/NDIS` and, on legacy hosts, `/WDM120`. Use `1.00` (or `1.0`), `1.05`, `1.10` or `1.20` for WDM and `5.0` or `5.1` for NDIS where offered. `/WDM120` enables the approximate choices on 95 and NT 3.x/4.0. Pair it with the desired `/WDM=version`; omitting that switch keeps the fully supported default. A level switch for NDIS requires the optional component. On a first installation, select it with `/NDIS` or, on Windows 2000, `/NDIS51=SERVICE`. Invalid, repeated or unavailable level switches exit with code 2 before installing files, including requests for WDM 1.30 or 6.0.
 
@@ -70,6 +70,8 @@ On NT 3.x, use HOSTCTL to change the levels of an existing WDMHOST service.
 Remove hosted adapters through the system's network settings before removing
 NDIS in Setup. If the supplicant uses a protocol installed through those
 settings, remove the protocol there before removing the supplicant.
+On Windows 98 SE, Me and 2000 you can keep WPA selected when removing the optional NDIS layer.
+On Windows 95 and NT 3.x/4.0 the supplicant depends on the optional layer.
 Removing NDIS also removes its supplicant and saved wireless networks.
 On Windows 98 Second Edition, Me and 2000, Setup can add NDIS and WPA
 while keeping the native WDM level. In this configuration it leaves the
@@ -87,6 +89,7 @@ SETUP.EXE /S /REMOVE-WPA
 SETUP.EXE /S /REMOVE-NDIS
 ```
 
+On Windows 95 and NT 3.x/4.0, the same dependency applies to unattended Setup.
 Use `/WPA` with `/NDIS` or when the NDIS component is already installed.
 Omitted component switches and level switches keep the installed choices.
 To change an NDIS level, keep the NDIS component selected and pass

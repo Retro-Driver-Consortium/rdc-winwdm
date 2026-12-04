@@ -42,9 +42,9 @@ Var CurrentNdis
 Var CurrentApproximate
 !ifdef WITH_WPA
 Var WpaBox
-Var WpaDescription
 Var WpaEnabled
 Var WpaPageChoice
+Var WpaNdisReset
 !endif
 
 !macro CheckLevel kind index version number label
@@ -315,6 +315,7 @@ FunctionEnd
 
 Function ChooseNdisForWpa
   Pop $0
+  StrCmp $NdisEnabled 1 0 done
   StrCmp $WpaEnabled 1 0 done
   StrCpy $WpaPageChoice ${BST_UNCHECKED}
   StrCpy $NdisLevel "5.0"
@@ -326,7 +327,7 @@ Function ChooseNdisForWpa
   done:
 FunctionEnd
 
-Function CreateWpaChoice
+Function RefreshWpaAvailability
   StrCpy $WpaEnabled $NdisEnabled
   ; First Edition needs the supplement offered by the 5.0 policy gate.
   ${If} $LevelSystem == "WIN98"
@@ -334,33 +335,47 @@ Function CreateWpaChoice
     ${If} $0 != "O"
       StrCpy $WpaEnabled 0
     ${EndIf}
+  ${ElseIf} $NativeWdm != ""
+    StrCpy $WpaEnabled 1
   ${EndIf}
-  ${NSD_CreateCheckbox} 6u 110u 166u 10u "WPA and WPA2 for Wi-Fi"
+FunctionEnd
+
+Function CreateWpaChoice
+  Call RefreshWpaAvailability
+  ${NSD_CreateCheckbox} 184u 110u 114u 10u "WPA and WPA2 for Wi-Fi"
   Pop $WpaBox
   ${NSD_AddStyle} $WpaBox ${WS_GROUP}
   EnableWindow $WpaBox $WpaEnabled
   StrCpy $0 $WpaPageChoice
-  ${If} $0 == ""
+  ${If} $WpaEnabled != 1
+    StrCpy $0 ${BST_UNCHECKED}
+    StrCpy $WpaPageChoice ""
+  ${ElseIf} $0 == ""
     StrCpy $0 ${BST_UNCHECKED}
     ${If} ${SectionIsSelected} ${SecWpa}
       StrCpy $0 ${BST_CHECKED}
     ${ElseIf} $InstalledWpa == 1
-    ${AndIf} $WpaEnabled == 1
     ${AndIf} $RemoveWpaRequested != 1
       StrCpy $0 ${BST_CHECKED}
     ${ElseIf} $Maintenance != 1
+    ${AndIf} $NdisEnabled == 1
     ${AndIf} $LevelNdisInput == "5.1"
       StrCpy $0 ${BST_CHECKED}
     ${EndIf}
+  ${EndIf}
+  ${If} $WpaEnabled == 1
+  ${AndIf} $WpaNdisReset == 1
+    StrCpy $0 ${BST_UNCHECKED}
+    ${If} $LevelNdisInput == "5.1"
+      StrCpy $0 ${BST_CHECKED}
+    ${EndIf}
+    StrCpy $WpaPageChoice $0
+    StrCpy $WpaNdisReset ""
   ${EndIf}
   ${NSD_SetState} $WpaBox $0
   ${NSD_OnClick} $WpaBox RememberWpaChoice
   ${NSD_OnClick} $Ndis0 ChooseNdisForWpa
   ${NSD_OnClick} $Ndis1 ChooseNdisForWpa
-  ${If} $WpaEnabled == 1
-    ${NSD_CreateLabel} 172u 111u 122u 9u "$WpaDescription"
-    Pop $0
-  ${EndIf}
 FunctionEnd
 !endif
 
@@ -408,9 +423,9 @@ Function TargetPage
   ${If} $LevelSystem == "WIN98"
     ; Draft wording for the maintainers.
     ${If} $NdisReason != ""
-      StrCpy $0 "NDIS 4.1 is the default. 5.0: $NdisReason."
+      StrCpy $0 "NDIS 4.1 is the default. See the NDIS guide for the 13 imports the 5.0 supplement excludes."
     ${Else}
-      StrCpy $0 "NDIS 5.0 supports only miniports that avoid the missing imports listed in the NDIS guide."
+      StrCpy $0 "NDIS 4.1 is the default. The 5.0 supplement adds 5.1 functions. See the NDIS guide for the 13 refused imports."
     ${EndIf}
   ${ElseIf} $NdisReason != ""
     StrCpy $0 "$NdisReason."
@@ -420,6 +435,7 @@ Function TargetPage
     StrCpy $0 ""
   ${EndIf}
   ${If} $NativeWdm != ""
+  ${AndIf} $LevelSystem != "WIN98"
     StrCpy $0 "$0 Native defaults need no WINWDM components."
     ${If} $NdisEnabled == 1
     ${AndIf} $NdisReason != ""
@@ -468,13 +484,16 @@ Function TargetLeave
 !ifdef WITH_WPA
   ${If} $WpaEnabled == 1
     Call RefreshNdisAvailability
+    Call RefreshWpaAvailability
     ${NSD_GetState} $WpaBox $WpaPageChoice
-    ${If} $NdisEnabled == 1
+    ${If} $WpaEnabled == 1
     ${AndIf} $WpaPageChoice == ${BST_CHECKED}
       !insertmacro SelectSection ${SecWpa}
     ${Else}
       !insertmacro UnselectSection ${SecWpa}
     ${EndIf}
+  ${ElseIf} $NativeWdm == ""
+    !insertmacro UnselectSection ${SecWpa}
   ${EndIf}
 !endif
 FunctionEnd

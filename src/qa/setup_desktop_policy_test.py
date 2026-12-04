@@ -278,6 +278,18 @@ Function ProbeWpa
     ${If} ${SectionIsSelected} ${SecWpa}
       FileWrite $R0 " on"
     ${EndIf}
+  ${ElseIf} $LevelSystem == "NT4"
+  ${AndIf} $Maintenance == 1
+  ${AndIf} $NdisRequested == "5.1"
+    !insertmacro UnselectSection ${SecNdis}
+    Call .onSelChange
+    Call RefreshNdisAvailability
+    Call CreateWpaChoice
+    !insertmacro WriteWpa
+    !insertmacro SelectSection ${SecNdis}
+    Call RefreshNdisAvailability
+    Call CreateWpaChoice
+    !insertmacro WriteWpa
   ${ElseIf} $Maintenance == 1
   ${AndIf} $WpaEnabled == 1
   ${AndIf} $InstalledWpa == 1
@@ -287,6 +299,17 @@ Function ProbeWpa
     Call TargetLeave
     ${IfNot} ${SectionIsSelected} ${SecWpa}
       FileWrite $R0 "removed"
+    ${EndIf}
+  ${ElseIf} $NativeWdm != ""
+  ${AndIf} $WpaEnabled == 1
+  ${AndIf} $NdisEnabled != 1
+    ${NSD_Check} $WpaBox
+    !insertmacro Click $WpaBox
+    !insertmacro Click $Ndis0
+    Call TargetLeave
+    ${If} ${SectionIsSelected} ${SecWpa}
+    ${AndIfNot} ${SectionIsSelected} ${SecNdis}
+      FileWrite $R0 "standalone"
     ${EndIf}
   ${EndIf}
   FileClose $R0
@@ -454,6 +477,9 @@ Function ReadTestMaintenance
     StrCpy $InstalledNdis $1 1
     StrCpy $InstalledWpa $1 1 1
     StrCpy $CurrentWdm 1.05
+    ${If} $NativeWdm != ""
+      StrCpy $CurrentWdm $NativeWdm
+    ${EndIf}
     StrCpy $CurrentNdis 5.0
     StrCpy $Target $CurrentWdm
     StrCpy $NdisLevel $CurrentNdis
@@ -464,12 +490,11 @@ Function RemoveDeselectedComponents
 FunctionEnd
 
 Function WpaDetect
-  StrCpy $WpaDescription "Possible WPA adapter found."
 FunctionEnd
 '''
     for name in ("ConfigureLevelComponents", "ApplyLevelComponents",
                  "RefreshNdisAvailability", "PlanNativeAddon", "WpaOption",
-                 "ConfigureMaintenanceComponents"):
+                 "ConfigureMaintenanceComponents", ".onSelChange"):
         program += function(source, name)
     start = source.index("!macro ReadInstalledLevel")
     program += source[start:source.index("!macroend\n", start) + len("!macroend\n")]
@@ -607,6 +632,7 @@ def on_windows(makensis):
         print(f"DESKTOP Setup NT 4.0 WDM settings: {2 * len(wdm_cases)} runtime cases passed")
 
         output = scratch / "page.txt"
+        fe_gate = json.loads((INSTALLER / "levels.json").read_text(encoding="ascii"))["gates"]["NDIS98FE"][0]
         for system, switches, states, suffixes, after_toggle in PAGE_CASES:
             output.unlink(missing_ok=True)
             args = [str(scratch / "plan.exe"), "/TESTOS=" + system, *switches.split()]
@@ -615,17 +641,19 @@ def on_windows(makensis):
             if system in NATIVE_SYSTEMS:
                 wdm_reason = ("WDM 1.20: pending WDM 1.20 fixes and readings (502/503). "
                               "Other greyed WDM levels differ from the native level.")
-                ndis_note = "pending NDIS 5.1 completion."
+                ndis_note = "pending NDIS 5.1 completion. Native defaults need no WINWDM components."
                 if system == "WIN98":
-                    ndis_note = ("NDIS 4.1 is the default. 5.0: excludes drivers using 13 missing imports, "
-                                 "pending guest readings.")
+                    ndis_note = ("NDIS 4.1 is the default. The 5.0 supplement adds 5.1 functions. "
+                                 "See the NDIS guide for the 13 refused imports.")
                 if system == "WIN2000":
                     wdm_reason = ("Other greyed WDM levels differ from the native level. Warning: "
                                   "WDM 1.20 supplies limited functions for drivers that use the supplement.")
-                ndis_note += " Native defaults need no WINWDM components."
                 if "/NDIS" in switches:
                     ndis_note += " WKN51 adds limited 5.1 driver support."
                 want.extend((NATIVE_CAPTIONS[system], wdm_reason, ndis_note))
+            if system == "WIN98" and fe_gate == "greyed":
+                want[-1] = ("NDIS 4.1 is the default. See the NDIS guide for the 13 imports "
+                            "the 5.0 supplement excludes.")
             if after_toggle:
                 want.append(after_toggle)
             result = output.read_text(encoding="ascii").splitlines()
@@ -638,14 +666,24 @@ def on_windows(makensis):
             ("NT4", "/NDIS", "3", "2 off3 on2 off3 on"),
             ("NT4", "/NDIS /NDISLEVEL=5.0", "2", "2 off3 on2 off3 on"),
             ("NT4", "/NDIS /NDISLEVEL=5.0 /WPA", "3", "2 off3 on2 off3 on"),
-            ("NT4", "", "1", ""),
+            ("NT4", "", "0", ""),
+            ("NT4", "/TESTMAINT=11 /REMOVE-NDIS", "0", ""),
+            ("WIN95", "", "0", ""),
             ("NT4", "/TESTMAINT=11", "3", "removed"),
             ("NT4", "/TESTMAINT=11 /REMOVE-WPA", "2", ""),
-            ("NT4", "/TESTMAINT=10 /NDISLEVEL=5.1", "2", ""),
+            ("NT4", "/TESTMAINT=10 /NDISLEVEL=5.1", "2", "03"),
             ("WIN98", "", "0", ""),
             ("WIN98SE", "/NDIS", "2", ""),
             ("WINME", "/NDIS", "2", ""),
             ("WIN2000", "/NDIS", "2", ""),
+        ) + tuple(
+            (system, switches, initial, outcome)
+            for system in ("WIN98SE", "WINME", "WIN2000")
+            for switches, initial, outcome in (
+                ("", "2", "standalone"),
+                ("/TESTMAINT=00", "2", "standalone"),
+                ("/TESTMAINT=01", "3", "removed"),
+            )
         )
         for system, switches, initial, toggles in wpa_cases:
             wpa_page.unlink(missing_ok=True)
