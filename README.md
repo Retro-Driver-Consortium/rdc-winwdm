@@ -11,6 +11,7 @@ Supported:
 - **WDM levels:**
   - DESKTOP and NT3 Setup default to the fully supported level.
   - Setup offers a separate opt-in for approximate WDM **1.20 (Windows XP)**.
+  - On Windows 98 First Edition, Second Edition and Me, which carry a WDM of their own, Setup offers the same opt-in as an approximate level beside the native one.
   - The floor a release must complete is WDM 1.0. The target is WDM 1.20, with 1.10 first (maintainers: "1.20 (XP) target, 1.10 first (Recommended)").
   - A host reports a level only once that level is implemented on it.
 - **Source library:**
@@ -28,12 +29,16 @@ Supported:
   - It reports NDIS 5.1, the target (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"), or 5.0 when capped.
   - On Windows 98 Second Edition, Me and 2000 an optional `WKN51` layer gives compatible NDIS 5.1 miniports a limited set of the functions the system's own NDIS 5.0 lacks.
   - There the system and the routed miniport report 5.0, unless a driver is set to report 5.1.
+  - On Windows 98 First Edition an optional supplement, `WKN50F.SYS`, gives NDIS 5.1 miniports the same kind of support beside the system's own NDIS 4.1. Miniports register with the system at 5.0, and Setup keeps the 5.1 radio disabled.
 - **WPA and WPA2:**
-  - An optional supplicant for the Wi-Fi adapters the NDIS layer hosts (maintainers: "Plan it now"). Both Setup wizards offer it as a separate checkbox under **NDIS level**. Selecting NDIS 5.1 ticks it, and selecting 5.0 clears it. You can change the checkbox before installing. (maintainers: "WPA supplicant should be a separate option that is automatically checked when NDIS 5.1 is selected but user can uncheck") (maintainers: "When NDIS 5.1 is chosen").
+  - An optional supplicant for the Wi-Fi adapters the NDIS layer hosts (maintainers: "Plan it now"). It is offered only with NDIS.
+  - Setup ticks it for you when NDIS 5.1 is chosen, and you can untick it. Otherwise it stays unticked.
   - It joins WPA-PSK, WPA2-PSK, open and WEP networks. A WPA3 transition-mode network is joined over WPA2. A WPA3-only network cannot be joined.
   - On Windows 95 and NT 3.1 to 4.0 it works through the NDIS layer. On Windows 98, Me and 2000 it uses a protocol of its own (`WKNWPA.VXD`, `WKNWPAP.SYS`).
+  - On Windows 98 First Edition it works with the NDIS supplement and needs it installed first.
   - It runs as a service on the NT family and as one program before logon on Windows 9x ([docs/using/wireless.md](docs/using/wireless.md)).
 - **Installers:** a wizard for each of `NT3` (NT 3.1 to 4.0 with Program Manager) and `DESKTOP` (Windows 95, 98, Me, NT 4.0 and 2000 with Explorer).
+  - Both keep the WDM choices and the NDIS choices apart, each in its own group.
 
 The experimental Windows 3.1 and Windows for Workgroups 3.11 hosts and their WIN3 installer return in release 3.
 
@@ -51,14 +56,16 @@ Which release holds what:
   - Windows 98 Second Edition and later supported systems, including Windows Me, Windows 2000 and Windows XP.
   - 32-bit Windows Server 2003, and the 32-bit editions of Windows Vista, 7, 8, 8.1 and 10.
   - Every x64 target the kit supports, including Windows XP x64 and Windows Server 2003 x64.
-- The optional WINWDM NDIS supplement and WPA supplicant for Windows 98 First Edition are in scope for release 1 (maintainers, note to roadmap question 580).
-- The rest of WINWDM, native WDM USB support and USB disk boot for Windows 98 First Edition, and support for Windows 95 retail and OSR2 and Windows NT 3.1, 3.50, 3.51 and 4.0 belong to release 2.
+- Release 2 holds Windows 98 First Edition, Windows 95 retail and OSR2, Windows NT 3.1, 3.50, 3.51 and 4.0, and all of WINWDM, except the First Edition parts named next.
+- Windows 98 First Edition USB support uses native WDM.
+- The WINWDM NDIS supplement and the WPA supplicant for Windows 98 First Edition are in release 1 (maintainers, note to roadmap question 580).
+- USB disk boot for First Edition also belongs to release 2.
 
 The WDM reference and its limits:
 
 - The reference is `wdm.h` from Microsoft.Windows.WDK.x64 **10.0.28000.2526**, which declares WDM major **6**, minor **0** ([Microsoft WDK package](https://www.nuget.org/packages/Microsoft.Windows.WDK.x64/10.0.28000.2526)).
 - Windows 98 First Edition and Second Edition already provide native WDM 1.00.
-- Windows 98 First Edition loads WDM drivers through `NTKERN.VXD` without requiring WINWDM (maintainers: "Don't require it (Recommended)").
+- Windows 98 First Edition loads WDM drivers through `NTKERN.VXD` without requiring WINWDM (maintainers: "Don't require it (Recommended)"). Its optional WINWDM NDIS 5 supplement is in release 1.
 - Independent hardware drivers may need interrupts, DMA, memory management, bus and class drivers, system-wide Plug and Play and power coordination, or more kernel APIs.
 - Full WDM 6.0 compatibility remains open.
 - Loading independent, unmodified manufacturer WDM binaries on the requested legacy systems remains a release requirement.
@@ -105,9 +112,9 @@ Each table lists, for each Windows release in its rows, the level the system shi
 | Windows NT 3.5 | none | 1.10 (1.20 by option) | 1.10 | reports 1.10; approximate 1.20 by the user's choice |
 | Windows NT 3.51 | none | 1.10 (1.20 by option) | 1.10 | reports 1.10; approximate 1.20 by the user's choice |
 | Windows NT 4.0 | none | 1.10 (1.20 by option) | 1.10 | reports 1.10; approximate 1.20 by the user's choice |
-| Windows 98 first edition | 1.00 | none | 1.00 | WDM not needed; NDIS 5.0 supplement in release 2 |
-| Windows 98 Second Edition | 1.00 | none | 1.00 | WDM not needed; optional NDIS 5.1 supplement (WKN51) and WPA |
-| Windows Millennium Edition | 1.05 | none | 1.05 | WDM not needed; optional NDIS 5.1 supplement (WKN51) and WPA |
+| Windows 98 first edition | 1.00 | 1.20 by option (approximate) | 1.00 | WDM not needed; approximate 1.20 by the user's choice; optional NDIS supplement (`WKN50F.SYS`) and WPA |
+| Windows 98 Second Edition | 1.00 | 1.20 by option (approximate) | 1.00 | WDM not needed; approximate 1.20 by the user's choice; optional NDIS 5.1 supplement (WKN51) and WPA |
+| Windows Millennium Edition | 1.05 | 1.20 by option (approximate) | 1.05 | WDM not needed; approximate 1.20 by the user's choice; optional NDIS 5.1 supplement (WKN51) and WPA |
 | Windows 2000 | 1.10 | 1.20 for adopted drivers, by option | 1.10 | WINWDM not required; other drivers see native 1.10 |
 | Windows XP | 1.20 | none | 1.20 | reference only; not in scope |
 
@@ -117,11 +124,12 @@ Native versions: Microsoft, IoIsWdmVersionAvailable (wdm.h), https://learn.micro
   - A host reports a level only once it is implemented.
   - Windows 95 gets 1.0 through `WINWDM.386`. NT gets 1.10 through `WDMHOST.SYS` (design record 0006).
 - Windows 98 first edition and later carry WDM of their own and are not in scope. WINWDM's WDM layer is not needed there (maintainers: "Don't require it (Recommended)").
-  - On Windows 98 Second Edition, Me and 2000, Setup can still add the optional NDIS layer and WPA, keeping the native WDM level.
+  - On Windows 98 First Edition, Second Edition, Me and 2000, Setup can still add the optional NDIS layer and WPA, keeping the native WDM level.
 - WDM 1.20 is reported by the user's choice, with approximations where a service is not exact:
   - on Windows 95 and NT 3.1 to 4.0;
-  - on Windows 2000, to the drivers adopted through its loader stubs.
-- On Windows 98, 98 Second Edition and Millennium Edition, Setup shows WDM 1.20 as unavailable. Those systems report their own level: 1.0, 1.0 and 1.05. The option stays greyed there pending roadmap questions 502 and 503.
+  - on Windows 2000, to the drivers adopted through its loader stubs;
+  - on Windows 98 First Edition, Second Edition and Millennium Edition, to the drivers adopted through the same loader stubs.
+- On Windows 98, 98 Second Edition and Millennium Edition, WDM 1.20 is an opt-in beside the native level, which stays 1.0, 1.0 and 1.05 for everything not adopted. The approximate level has the same limits as on Windows 2000.
 - On Windows 3.x, WDM 1.20 is release 3 (roadmap task 1.5 and the release 3 decision in `docs/roadmap-release-2.md`).
 
 ### NDIS levels
@@ -134,7 +142,7 @@ Native versions: Microsoft, IoIsWdmVersionAvailable (wdm.h), https://learn.micro
 | Windows NT 3.5 | 3.0 | 5.1 | 5.1 | NDIS 5.1 host beside the system's NDIS |
 | Windows NT 3.51 | 3.0 | 5.1 | 5.1 | NDIS 5.1 host beside the system's NDIS |
 | Windows NT 4.0 | 4.0 | 5.1 | 5.1 | NDIS 5.1 host beside the system's NDIS; 4.1 from Service Pack 3 |
-| Windows 98 First Edition | 4.1 | 5.0 (supplement) | native | optional `WKN50F.SYS` supplies NDIS 5.1 names. Miniports register at 5.0. |
+| Windows 98 first edition | 4.1 | 5.1 (supplement) | 4.1 | optional `WKN50F.SYS` supplement beside the system's NDIS; it registers miniports at 5.0 |
 | Windows 98 Second Edition | 5.0 | 5.1 (supplement) | 5.0 | optional WKN51 supplement beside the system's NDIS; see [issue 0006](docs/issues/0006-win98-ndis51-cold-boot-problem-02.md) |
 | Windows Millennium Edition | 5.0 | 5.1 (supplement) | 5.0 | optional WKN51 supplement beside the system's NDIS; see [issue 0006](docs/issues/0006-win98-ndis51-cold-boot-problem-02.md) |
 | Windows 2000 | 5.0 | 5.1 | 5.0 | an NDIS 5.1 driver loaded through the layer's loader |
@@ -150,7 +158,7 @@ How NDIS 5 is given beside the system's own NDIS (WINWDM is optional on 98 and l
 | 98 SE, Me, 2000 | These carry NDIS 5.0 of their own. A Windows XP driver that registers NDIS 5.1 is given the 5.1 functions beside it (design record 0044, roadmap task 6.10). |
 | 2000 | Through the layer's loader: `WKN51.SYS`, `WKN51U.SYS` or `WKN51K.SYS`. `HOSTCTL ndis51 adopt` puts it under the driver's service ([docs/using/ndis.md](docs/using/ndis.md)). |
 | 98 SE, Me | Through the `WKN51` supplement's `WKN51.VXD` and its routed stubs. Setup places them with the NDIS layer, and `HOSTCTL ndis51 adopt` binds them to the adapter. The system keeps reporting its own NDIS 5.0. |
-| 98 First Edition | Setup offers 5.0 through `WKN50F.SYS`. It supplies NDIS 5.1 names and keeps native registration at 5.0. WPA requires the supplement. |
+| 98 First Edition | Through `WKN50F.SYS`, a separate supplement that also supplies the NDIS 5.1 names. Miniports register with the system at 5.0, and a miniport that imports one of the names it refuses fails to load ([docs/using/ndis.md](docs/using/ndis.md)). |
 
 - The cold-start Problem 02 of a USB NDIS 5.1 adapter behind the supplement is fixed on 98 Second Edition and Me. That is confirmed on an emulator only.
 - 98 First Edition is not closed by that fix ([issue 0006](docs/issues/0006-win98-ndis51-cold-boot-problem-02.md)).
@@ -180,8 +188,8 @@ There is no installation disk. The kit is one download:
 | NT 3.1, 3.50, 3.51 with Program Manager (`NT3`) | An administrator account. |
 | NT 4.0 (`NT3` with Program Manager, or `DESKTOP` with Explorer) | An administrator account. The starter `SETUP.EXE` always runs `DESKTOP\SETUP.EXE` here; with Program Manager, run `NT3\SETUP.EXE` yourself. |
 | 95 (later release), 98, Me, 2000 with Explorer (`DESKTOP`) | On 2000, an administrator account. On Windows 9x, restart Windows after Setup and before opening Info. |
-| 98 SE, Me, 2000 | Nothing more: the native WDM defaults need no WINWDM components. The NDIS layer and the `WKN51` supplement are optional. On 2000 only, the WDM 1.20 supplement is optional too. Setup shows WDM 1.20 as unavailable on 98 and Me. |
-| 98 First Edition | Setup offers the optional NDIS supplement and WPA supplicant. The WDM 1.20 option is unavailable. Windows runs WDM drivers natively through `NTKERN.VXD`. |
+| 98 SE, Me, 2000 | Nothing more: the native WDM defaults need no WINWDM components. The NDIS layer and the `WKN51` supplement are optional. The approximate WDM 1.20 option is optional too. |
+| 98 First Edition | Nothing more: it runs WDM drivers natively through `NTKERN.VXD`. Setup offers the approximate WDM 1.20 option and the NDIS supplement with WPA, all unticked. |
 | Windows 3.x and the systems after Windows 2000 | Windows 3.x cannot run Setup. The systems after Windows 2000 are not installed by it: the starter says so and does nothing. |
 
 On Windows 95 and Windows NT 3.1 to 4.0 the WDM drivers of rdc-usb-windows need WINWDM. Install rdc-winwdm first, then rdc-usb-windows.
@@ -193,7 +201,7 @@ You can also install by hand. [Installing WINWDM](docs/using/install.md) has the
 1. Unzip the whole package, keeping its folders together. You may unzip it elsewhere and copy it, folders together, by any medium or network share.
 2. Run `SETUP.EXE` at the top of the package. It starts the installer for your system from the folder it sits in, `DESKTOP\SETUP.EXE` or `NT3\SETUP.EXE`. On NT 3.1, 3.50 and 3.51 it starts `NT3`. On NT 4.0 it starts `DESKTOP`, so with Program Manager run `NT3\SETUP.EXE` yourself (see the table below).
 3. The starter passes its command line through, so `SETUP.EXE /S /NDIS` works from the top. It tells you plainly when the system is one the kit does not install on. You may run the folder's own installer directly instead.
-4. Choose the reported WDM and NDIS levels in DESKTOP or NT3 Setup. On Windows 98, Me and 2000 the native defaults need no WINWDM components.
+4. Choose the reported WDM and NDIS levels in DESKTOP or NT3 Setup. Each installer shows WDM and NDIS in separate groups. On Windows 98, Me and 2000 the native defaults need no WINWDM components.
 
 | Windows guest | Installer to run | Access after installation |
 | --- | --- | --- |
@@ -204,7 +212,8 @@ You can also install by hand. [Installing WINWDM](docs/using/install.md) has the
 The NDIS layer and the supplicant:
 
 - On Windows 95 and Windows NT 3.1 to 4.0, `NT3\SETUP.EXE` and `DESKTOP\SETUP.EXE` also offer the NDIS layer. It is not selected by default. `SETUP.EXE /S /NDIS` selects it on Explorer guests.
-- The optional WPA and WPA2 checkbox is below **NDIS 5.1** in the **NDIS level** group on **Reported levels**. With the NDIS layer selected, choosing 5.1 checks it and choosing 5.0 clears it. You can change the box whenever it is enabled. WPA can use the system's NDIS on Windows 98 SE, Me and 2000. It requires the NDIS layer on Windows 95 and NT 3.x/4.0, and the NDIS supplement on Windows 98 First Edition. With that supplement selected, Setup defaults to NDIS 5.0 and leaves WPA unticked. Use `/S /NDIS /WPA` to add both components without the wizard. On Windows 98, Me and 2000 its protocol is added through the network settings.
+- The WPA and WPA2 supplicant is a further box in the NDIS group (`/S /NDIS /WPA`). It is unticked, except that choosing NDIS 5.1 ticks it for you; untick it to leave it out. On Windows 98, Me and 2000 its protocol is added through the network settings.
+- On Windows 98 First Edition the NDIS layer is the `WKN50F.SYS` supplement: tick it, or run `SETUP.EXE /S /NDIS`. The WPA box needs it.
 - When the NDIS layer is installed on Windows NT 3.1 to 4.0 and Windows 95, Setup shows a message box. It tells you which folder to give the system when you add the hosted network adapter (see the screenshots above).
 - After installing the layer, add each network adapter from the `NDIS` folder inside the folder the kit was installed to, as [docs/using/ndis.md](docs/using/ndis.md) describes.
 - The wizard's pages and the rest of the install text, including the memory each target reserves, are in [docs/using/install.md](docs/using/install.md).
@@ -289,7 +298,7 @@ The [release notes](docs/using/release-notes.md#known-limitations-of-the-later-r
   - Windows 95 release images refuse WDMKIT video operations.
   - Camera detach can fault on Windows 98 Second Edition and Me. Cancellation from the issuing thread can fail on Me.
   - See [AVStream capture drivers](docs/using/avstream.md).
-- **Windows 98 and Me:** Setup leaves the WDM 1.20 option unavailable.
+- **Windows 98 and Me:** the approximate WDM 1.20 option is offered; the native level stays the default.
 - **Windows 95 and 98:** the stage-1 driver image loader control is available in the test build of `WINWDM.386`.
 - **WINUSB bridge:** controller selective suspend remains outside its scope.
 - **Issues and field reports:** [docs/issues/](docs/issues/README.md) lists seven so far.
@@ -318,7 +327,7 @@ Legend:
 - `95` is Windows 95 RTM and OSR2. `98 SE, Me` is Windows 98 Second Edition and Me.
 - `2000` is Windows 2000 RTM, SP1, SP3 and SP4. WDM rows: a driver adopted with `HOSTCTL wdm120 adopt`. NDIS rows: a driver adopted with `HOSTCTL ndis51 adopt`.
 - The records give each pair or group the same entry.
-- Setup does not offer the approximate option on 98 SE and Me, so their `O` cells describe the supplement as built.
+- Setup offers the approximate option on 98 SE and Me, so their `O` cells describe what the option binds.
 
 | API area | 95 | NT 3.1 | NT 3.5 | NT 3.51 | NT 4.0 | 98 SE, Me | 2000 | What the approximation does |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -343,7 +352,7 @@ Legend:
 | Strings, arithmetic, range lists (20) | A3 O5 N12 | N11 | N11 | N11 | N11 | A1 O7 N12 | - | case mapping covers ASCII and Latin-1 only on 95 and 98 SE, Me; the range-list names are not provided except on 2000 |
 | Debug output and raised exceptions (9) | A1 O3 N5 | A5 O2 N1 | A5 O2 N1 | A5 N1 | A4 N1 | N7 | N2 | `DbgPrintEx` and `vDbgPrintEx` are fixed-mask or unfiltered forms; the raise and debugger names are option-only or partial on 95 and NT 3.1 to 3.51; not provided on 98 SE, Me |
 | Timers and UUIDs (4) | N4 | N4 | N4 | A2 N2 | N4 | N4 | - | `ZwCreateTimer`, `ZwSetTimer`, `ZwCancelTimer`, `ExUuidCreate` not provided on 95, NT and 98 SE, Me except `ZwCreateTimer` and `ZwSetTimer` on NT 3.51; Windows 2000 has all four |
-| Names the 98 supplement withholds until a guest reading (6) | - | - | - | - | - | N6 | - | five names held until a guest reading (question 502) and `IoReleaseRemoveLockAndWaitEx` (question 503) |
+| Names the 98 supplement withholds until a guest reading (0) | - | - | - | - | - | - | - | none: the names once held for questions 502 and 503 are provided on the 98 family |
 | NDIS 5.1: intermediate-driver names (`NdisIMGetCurrentPacketStack`, `NdisIMNotifyPnPEvent`, `NdisQueryPendingIOCount`) | A3 | A3 | A3 | A3 | A3 | A3 | A3 | a null packet stack, success without forwarding the event, failure with a count of 0 |
 | NDIS 5.1: packet cancel ids (`NdisSetPacketCancelId`, `NdisGetPacketCancelId`, `NdisCancelSendPackets`) | - | - | - | - | - | A3 | - | on the shared supplement path set does nothing, get answers NULL and cancel is a no-op; an adopted (routed) adapter gets working forms |
 | NDIS 5.1: names refused (`NdisSetTimerEx`, `NdisGetPoolFromPacket`, `NdisDeregisterTdiCallBack`) | - | - | - | - | - | N3 | N1 | a miniport importing one fails to load by that name; on a routed 98 SE, Me adapter `NdisSetTimerEx` is provided (N2); 2000 refuses only `NdisDeregisterTdiCallBack` |
