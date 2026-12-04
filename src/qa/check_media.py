@@ -1,7 +1,7 @@
 """Check what the release ships as plain files to copy: every edition folder
 (NT3, DESKTOP) and the driver host's files against the build, their loader
 headers and the 16-color icons. With the name of a release archive, check that
-the archive holds the same bytes under bin/ and the text beside the folders."""
+the archive holds the same bytes at its root and the text beside the folders."""
 from pathlib import Path
 import struct
 import sys
@@ -31,7 +31,7 @@ def check_header(data, path, edition):
 
 
 count = 0
-shipped = {}  # path under bin/ -> the bytes built
+shipped = {}  # path in the kit -> the bytes built
 for edition, edition_files in files.items():
     folder = build / edition
     require(folder.is_dir(), str(folder) + " is missing; run make package")
@@ -52,6 +52,16 @@ for name, subsystem in host.items():
     require(struct.unpack_from("<H", data, opt + 68)[0] == subsystem, name + " subsystem")
     shipped["HOST/" + name] = data
     count += 1
+# The parent SETUP.EXE at the top of the kit runs on every system the kit does,
+# so it carries the lowest subsystem version (design record 0081).
+data = (build / "SETUP.EXE").read_bytes()
+header, = struct.unpack_from("<I", data, 0x3c)
+require(data[header:header + 2] == b"PE" and data[header + 4:header + 6] == b"\x4c\x01", "SETUP.EXE x86 PE")
+opt = header + 24
+require(struct.unpack_from("<HH", data, opt + 48) == (3, 10), "SETUP.EXE subsystem version")
+require(struct.unpack_from("<H", data, opt + 68)[0] == 2, "SETUP.EXE subsystem")
+shipped["SETUP.EXE"] = data
+count += 1
 for name in ("WDMWAV16.DRV", "WDMWAV16.INF"):
     path = "WIN95/" + name
     require((build / path).is_file(), path + " is missing")
@@ -64,7 +74,7 @@ for name in ("WDMWAV16.DRV", "WDMWAV16.INF"):
         require(data[ne + 62:ne + 64] == bytes((0, 4)), path + " Windows version")
         count += 1
     shipped[path] = data
-require(count == 14, "expected 14 executable files, found %d" % count)
+require(count == 15, "expected 15 executable files, found %d" % count)
 
 for name in ("kit.ico", "remove.ico"):
     data = (root / "resources" / name).read_bytes()
@@ -74,17 +84,17 @@ for name in ("kit.ico", "remove.ico"):
                 (size, size, 16, 0, 1, 4), name + " palette or dimensions")
 
 if len(sys.argv) > 1:
-    shipped["README.TXT"] = (root / "installer/DISK.TXT").read_bytes()
+    shipped["readme.txt"] = (root / "installer/DISK.TXT").read_bytes()
     with zipfile.ZipFile(sys.argv[1]) as archive:
         names = set(archive.namelist())
         for name in sorted(names):
-            require(not name.lower().startswith("winwdm/bin/win3/"),
+            require(not name.lower().startswith("win3/"),
                     name + " is a WIN3 file; release 1 omits WIN3")
         for path, data in sorted(shipped.items()):
-            entry = "WINWDM/bin/" + path
+            entry = path
             require(entry in names, entry + " is not in the archive")
             require(archive.read(entry) == data, entry + " differs from the build")
         for stray in sorted(n for n in names if n.lower().endswith((".ima", ".img"))):
             require(False, stray + " is a floppy image; none is shipped")
-    print("PASS: the archive holds %d checked files for NT3, DESKTOP, the host, Windows 95 audio and the kit text. It omits WIN3." % len(shipped))
-print("PASS: all fourteen executable files and the Windows 95 multimedia INF are built; loader headers and 16-color icons match.")
+    print("PASS: the archive holds %d checked files for the parent SETUP.EXE, NT3, DESKTOP, the host, Windows 95 audio and the kit text. It omits WIN3." % len(shipped))
+print("PASS: all fifteen executable files and the Windows 95 multimedia INF are built; loader headers and 16-color icons match.")

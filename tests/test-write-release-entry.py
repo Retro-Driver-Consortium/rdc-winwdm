@@ -120,6 +120,32 @@ class WriteReleaseEntry(unittest.TestCase):
         self.assertEqual(self.archive.read_bytes(), before)
         self.assertEqual(self.index.read_bytes(), self.original_index)
 
+    def test_kit_layout(self):
+        # The kit zip: files at the root, SHA256SUMS beside them, no source.
+        kit = {"SETUP.EXE": b"parent", "DESKTOP/SETUP.EXE": b"explorer", "readme.txt": b"text"}
+        with zipfile.ZipFile(self.archive, "w", zipfile.ZIP_DEFLATED) as archive:
+            lines = []
+            for name, data in sorted(kit.items()):
+                archive.writestr(name, data)
+                lines.append(hashlib.sha256(data).hexdigest() + "  " + name)
+            archive.writestr("SHA256SUMS", "\n".join(lines) + "\n")
+        code, err = self.run_main("--title", "rdc-winwdm 1.2", "--date", "2026-12-04",
+                                  "--tree", "releases/rdc-winwdm-1.2")
+        self.assertEqual(code, 0, err)
+        text = self.out.read_bytes().decode("ascii")
+        self.assertTrue(text.startswith("# rdc-winwdm 1.2\r\n\r\n" + wr.NOTICE))
+        self.assertIn("Release date: 2026-12-04.", text)
+        self.assertIn("tracked in `releases/rdc-winwdm-1.2/`", text)
+        rows = [line for line in text.splitlines() if line.startswith("| `")]
+        expected = ["| `%s` | %d | `%s` |" % (name, len(data), hashlib.sha256(data).hexdigest())
+                    for name, data in sorted(kit.items())]
+        self.assertEqual(rows, expected)
+        self.assertIn("## 1. Files in the archive", text)
+        # A member the sums do not cover is refused.
+        with zipfile.ZipFile(self.archive, "a") as archive:
+            archive.writestr("EXTRA.TXT", b"x")
+        self.assertEqual(self.run_main("--force")[0], 1)
+
     def test_deterministic_force(self):
         self.assertEqual(self.run_main()[0], 0)
         before = self.out.read_bytes()

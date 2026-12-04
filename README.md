@@ -115,7 +115,7 @@ Where WINWDM provides a WDM or NDIS name only in part, the table counts the name
 
 Approval of the inventoried installer summary and NT 4.0 Program Manager installation and removal wording is recorded in roadmap question 566.
 
-There is no installation disk. The kit comes from a release archive or from a build, never from the source tree: installers and SDK archives are in a release archive's `bin/`, or in the `bin/` a build stages, and the source tree holds none. Copy the folder for the Windows guest, with everything in it, to the guest by any means, and run its installer there. What each release held is recorded in [releases](releases/).
+There is no installation disk. The kit is the release zip, `rdc-winwdm-1.2.zip`, which holds the programs only; the source is this repository at the release's tag. The same files are tracked in [releases/rdc-winwdm-1.2/](releases/rdc-winwdm-1.2/), and [releases](releases/) records what each release held. Unzip the whole package, keeping its folders together, then run `SETUP.EXE` at the top of it. It starts the installer for your system from the folder it sits in, `DESKTOP\SETUP.EXE` or `NT3\SETUP.EXE` in the table below, and passes its command line through, so `SETUP.EXE /S /NDIS` works from the top. It tells you plainly when the system is one the kit does not install on. You may run the folder's own installer directly instead.
 
 | Windows guest | Installer to run | Access after installation |
 | --- | --- | --- |
@@ -178,11 +178,11 @@ To join a Wi-Fi network through a hosted adapter, use the supplicant's Wireless 
 The same PCI function-driver source builds for NT and VMM (`src/kernel/pci_device.c`, compiled into the NT and VMM images by `src/installer/build_msvc.py` with the rules of `src/mk`). The headers of the SDK, in `src/include`:
 
 - `wdm_bitmap.h`: the 26 RTL bitmap routines; link the x86 COFF archive for your backend or compile `src/kernel/bitmap.c` into the driver
-- `wdm_csq.h`: the six cancel-safe queue routines (`IoCsqInitialize`, `IoCsqInitializeEx`, `IoCsqInsertIrp`, `IoCsqInsertIrpEx`, `IoCsqRemoveIrp`, `IoCsqRemoveNextIrp`); link `bin/winwdm.lib` for a native NT driver or `bin/winwdm-vmm.lib` for the VMM backend
+- `wdm_csq.h`: the six cancel-safe queue routines (`IoCsqInitialize`, `IoCsqInitializeEx`, `IoCsqInsertIrp`, `IoCsqInsertIrpEx`, `IoCsqRemoveIrp`, `IoCsqRemoveNextIrp`); link `winwdm.lib` from the kit for a native NT driver or `winwdm-vmm.lib` for the VMM backend
 - `wdm_remove_lock.h` and `wdm_irp.h`: the four remove-lock operations and `IoReuseIrp`
 - `wdm_scsi.h`, `wdm_dma.h` and `wdm_interrupt.h`: native NT SCSI miniports (`WkScsiPortInitialize`), common-buffer DMA (`WkDmaAllocateCommonBuffer`) and line interrupts (`IoConnectInterruptEx`); scatter/gather DMA and the general `IoGetDmaAdapter` interface remain open
 
-Optional x86 modules for native NT, for a system with no provider of the same name: `bin/AUDIO/PORTCLS.SYS`, `bin/AUDIO/KS.SYS` and `bin/USB/USBD.SYS` (experimental). The full interface, each routine's contract and what remains unsupported: [docs/using/source-interface.md](docs/using/source-interface.md).
+Optional x86 modules for native NT, for a system with no provider of the same name: `AUDIO\PORTCLS.SYS`, `AUDIO\KS.SYS` and `USB\USBD.SYS` of the kit (experimental). The full interface, each routine's contract and what remains unsupported: [docs/using/source-interface.md](docs/using/source-interface.md).
 
 ## The WDM driver host on native NT
 
@@ -214,7 +214,7 @@ The kernel images (including the NDIS host `WKNDIS.SYS` with its translators, an
 sh src/installer/cloud-build.sh
 ```
 
-rebuilds the kit, verifies the installer folders and stages the deliverables in `bin/`; by hand, from `src`, `make package build/KITCHK.EXE imports imports-package`, `make check tree-check`, `python3 qa/check_media.py` and `python3 installer/release.py`. Kits and tools: MSVC 6.0, the Windows 2000 and NT 4.0 DDKs, NASM, JWlink, Open Watcom 2, GNU Make, a host C compiler, Python 3, the i686 MinGW-w64 GCC, ANSI NSIS 3.11 and mtools. [docs/build.md](docs/build.md) has the full procedure, the i386 NSIS build, the PCI test device and the QEMU launcher (`src/qa/qemu_guest.py`); [docs/references/README.md](docs/references/README.md) gives the kits' hashes. The guest and host test results are in [docs/testing/readme-results.md](docs/testing/readme-results.md) and [src/qa/RESULTS.md](src/qa/RESULTS.md); operating system images and vendor driver packages are supplied separately by the tester.
+rebuilds the kit, verifies the installer folders and stages the kit in `releases/rdc-winwdm-<version>/`; by hand, from `src`, `make package build/KITCHK.EXE imports imports-package`, `make check tree-check`, `python3 qa/check_media.py` and `python3 installer/release.py rdc-winwdm-<version>.zip`. Kits and tools: MSVC 6.0, the Windows 2000 and NT 4.0 DDKs, NASM, JWlink, Open Watcom 2, GNU Make, a host C compiler, Python 3, the i686 MinGW-w64 GCC, ANSI NSIS 3.11 and mtools. [docs/build.md](docs/build.md) has the full procedure, the i386 NSIS build, the PCI test device and the QEMU launcher (`src/qa/qemu_guest.py`); [docs/references/README.md](docs/references/README.md) gives the kits' hashes. The guest and host test results are in [docs/testing/readme-results.md](docs/testing/readme-results.md) and [src/qa/RESULTS.md](src/qa/RESULTS.md); operating system images and vendor driver packages are supplied separately by the tester.
 
 ## Repository layout
 

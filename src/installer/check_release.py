@@ -4,7 +4,7 @@ as a stub with the loader header check_media.py reads, in a copy of the
 tree's script folders, so that no real build is needed.
 
 What it checks for STREAM.SYS (design record 0033, section 3.9): release.py
-stages it as bin/HOST/STREAM.SYS from build/STREAM.SYS and refuses to stage
+stages it as HOST/STREAM.SYS from build/STREAM.SYS and refuses to stage
 anything when it is not built; check_media.py counts it among the host's files,
 refuses a build without it, and finds it in the release archive; the Explorer
 installer's script names it for the NT host folder, for Windows 95's kit
@@ -66,6 +66,7 @@ def build_tree(root, leave_out=None, with_win3=False):
     os.makedirs(os.path.join(src, "resources"))
     shutil.copy(os.path.join(SRC, "installer", "release.py"), os.path.join(src, "installer"))
     shutil.copy(os.path.join(SRC, "installer", "DISK.TXT"), os.path.join(src, "installer"))
+    shutil.copy(os.path.join(SRC, "installer", "kit_version.nsh"), os.path.join(src, "installer"))
     shutil.copy(os.path.join(SRC, "qa", "check_media.py"), os.path.join(src, "qa"))
     for icon in ("kit.ico", "remove.ico"):
         shutil.copy(os.path.join(SRC, "resources", icon), os.path.join(src, "resources"))
@@ -99,6 +100,7 @@ def build_tree(root, leave_out=None, with_win3=False):
     for name in ("WKWPA.EXE", "WKWPASVC.EXE"):
         put("NT3/" + name, stub("NT3", name))
     put("DESKTOP/SETUP.EXE", stub("DESKTOP", "SETUP.EXE"))
+    put("SETUP.EXE", stub("NT3", "SETUP.EXE"))
     for relative in ("AUDIO/PORTCLS.SYS", "AUDIO/KS.SYS", "USB/USBD.SYS"):
         put(relative, b"fake")
     for name, subsystem in (("WDMHOST.SYS", 1), ("HOSTCTL.EXE", 3), ("WDMWAVE.DLL", 2), ("WAVETEST.EXE", 3), ("STREAM.SYS", 1)):
@@ -114,34 +116,36 @@ def run(script, *args):
 
 
 def selftest():
+    version = open(os.path.join(SRC, "installer", "kit_version.nsh")).read().split('KIT_VERSION "')[1].split('"')[0]
+    kit = "rdc-winwdm-" + version
     with tempfile.TemporaryDirectory() as root:
         src = build_tree(root)
         project = root
         archive = os.path.join(root, "out", "release.zip")
         code, out = run(os.path.join(src, "installer", "release.py"), archive)
         check(code == 0, "release.py stages a complete build: " + out.strip())
-        staged = os.path.join(project, "bin", "HOST", "STREAM.SYS")
-        check(os.path.isfile(staged), "bin/HOST/STREAM.SYS is staged")
+        staged = os.path.join(project, "releases", kit, "HOST", "STREAM.SYS")
+        check(os.path.isfile(staged), "releases/%s/HOST/STREAM.SYS is staged" % kit)
         if os.path.isfile(staged):
             built = open(os.path.join(src, "build", "STREAM.SYS"), "rb").read()
             check(open(staged, "rb").read() == built, "the staged STREAM.SYS is the built file")
         with zipfile.ZipFile(archive) as z:
-            check("WINWDM/bin/HOST/STREAM.SYS" in z.namelist(), "the archive holds bin/HOST/STREAM.SYS")
+            check("HOST/STREAM.SYS" in z.namelist(), "the archive holds HOST/STREAM.SYS")
             for diagnostic in ("WIN3/WINWDM.386", "NT3/WINWDM.SYS", "NT3/W130.SYS"):
-                check("WINWDM/bin/" + diagnostic not in z.namelist(), "the archive excludes " + diagnostic)
+                check(diagnostic not in z.namelist(), "the archive excludes " + diagnostic)
         code, out = run(os.path.join(src, "qa", "check_media.py"), archive)
         check(code == 0, "check_media.py passes over the archive: " + out.strip())
-        check("fourteen" in out, "check_media.py counts 14 executable files: " + out.strip())
+        check("fifteen" in out, "check_media.py counts 15 executable files: " + out.strip())
 
         with zipfile.ZipFile(archive) as z:
             for name in ("WDMWAV16.DRV", "WDMWAV16.INF"):
-                check("WINWDM/bin/WIN95/" + name in z.namelist(), "the archive holds " + name)
+                check("WIN95/" + name in z.namelist(), "the archive holds " + name)
 
         # An older archive may still contain a WIN3 payload.
         legacy = os.path.join(root, "out", "legacy.zip")
         shutil.copyfile(archive, legacy)
         with zipfile.ZipFile(legacy, "a") as z:
-            z.writestr("WINWDM/bin/WIN3/SETUP.EXE", b"old")
+            z.writestr("WIN3/SETUP.EXE", b"old")
         code, out = run(os.path.join(src, "qa", "check_media.py"), legacy)
         check(code != 0 and "omits WIN3" in out, "check_media.py refuses a WIN3 archive: " + out.strip())
 
@@ -149,7 +153,7 @@ def selftest():
         broken = os.path.join(root, "out", "broken.zip")
         with zipfile.ZipFile(archive) as z, zipfile.ZipFile(broken, "w") as w:
             for item in z.infolist():
-                if item.filename != "WINWDM/bin/HOST/STREAM.SYS":
+                if item.filename != "HOST/STREAM.SYS":
                     w.writestr(item, z.read(item.filename))
         code, out = run(os.path.join(src, "qa", "check_media.py"), broken)
         check(code != 0 and "HOST/STREAM.SYS" in out, "check_media.py refuses an archive without STREAM.SYS: " + out.strip())
@@ -159,7 +163,7 @@ def selftest():
         with zipfile.ZipFile(archive) as z, zipfile.ZipFile(other, "w") as w:
             for item in z.infolist():
                 data = z.read(item.filename)
-                if item.filename == "WINWDM/bin/HOST/STREAM.SYS":
+                if item.filename == "HOST/STREAM.SYS":
                     data = data + b"x"
                 w.writestr(item, data)
         code, out = run(os.path.join(src, "qa", "check_media.py"), other)
@@ -168,7 +172,7 @@ def selftest():
     # A full development build and stale staging must yield the same release.
     with tempfile.TemporaryDirectory() as root:
         src = build_tree(root, with_win3=True)
-        old = os.path.join(root, "bin", "WIN3")
+        old = os.path.join(root, "releases", kit, "WIN3")
         os.makedirs(old)
         for name in ("SETUP.EXE", "WINWDM.386", "W130.386"):
             with open(os.path.join(old, name), "wb") as f:
@@ -176,10 +180,10 @@ def selftest():
         archive = os.path.join(root, "out", "release.zip")
         code, out = run(os.path.join(src, "installer", "release.py"), archive)
         check(code == 0, "release.py stages with WIN3 development outputs: " + out.strip())
-        check(not os.path.exists(old), "bin/WIN3 is removed from old staging")
+        check(not os.path.exists(old), "a stale WIN3 folder is removed from the stage")
         check(os.path.isfile(os.path.join(src, "build", "WIN3", "SETUP.EXE")), "WIN3 development output survives")
         with zipfile.ZipFile(archive) as z:
-            check(not any(name.startswith("WINWDM/bin/WIN3/") for name in z.namelist()),
+            check(not any(name.startswith("WIN3/") for name in z.namelist()),
                   "the release archive excludes WIN3 development outputs")
 
     # Not built: nothing is staged, and the check names the file.
@@ -187,7 +191,7 @@ def selftest():
         src = build_tree(root, leave_out="STREAM.SYS")
         code, out = run(os.path.join(src, "installer", "release.py"))
         check(code != 0 and "STREAM.SYS" in out, "release.py refuses a build without STREAM.SYS: " + out.strip())
-        check(not os.path.exists(os.path.join(root, "bin")), "a refused staging leaves bin/ as it was")
+        check(not os.path.exists(os.path.join(root, "releases")), "a refused staging leaves releases/ as it was")
         code, out = run(os.path.join(src, "qa", "check_media.py"))
         check(code != 0, "check_media.py refuses a build without STREAM.SYS")
 
