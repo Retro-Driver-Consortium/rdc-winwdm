@@ -103,7 +103,7 @@ static BOOLEAN probe(PVOID target)
 
 #elif Q502_CASE == 2
 #define TARGET "KeRemoveByKeyDeviceQueueIfBusy"
-#define HELD L"KeRemoveByKeyDeviceQueueIfBusy"
+#define PUBLIC L"KeRemoveByKeyDeviceQueueIfBusy"
 typedef PKDEVICE_QUEUE_ENTRY (NTAPI *REMOVE_BUSY)(PKDEVICE_QUEUE, ULONG);
 
 static BOOLEAN removeIs(REMOVE_BUSY removeBusy, PKDEVICE_QUEUE queue, ULONG key,
@@ -143,7 +143,7 @@ static BOOLEAN probe(PVOID target)
 }
 #elif Q502_CASE == 3
 #define TARGET "IoReuseIrp"
-#define HELD L"IoReuseIrp"
+#define PUBLIC L"IoReuseIrp"
 typedef VOID (NTAPI *REUSE)(PIRP, NTSTATUS);
 
 static BOOLEAN reuseChecks(REUSE reuse, CCHAR count, BOOLEAN chargeQuota)
@@ -454,9 +454,14 @@ int __cdecl WkQ502Run(PVOID target, LOOKUP lookup, REPORT emit)
     address = (PULONG)lookup(&name);
     value("published-data", address ? *address : 0);
     ok = target && address && *address == 0x7FFFFFFFUL;
-#if Q502_CASE == 1
+#if Q502_CASE == 1 || Q502_CASE == 2 || Q502_CASE == 3
     RtlInitUnicodeString(&name, PUBLIC);
+#if Q502_CASE == 1
     ok = ok && lookup(&name) == target && (PVOID)KeReadStateEvent == target;
+#else
+    /* Released names: the public lookup now answers the export. */
+    ok = ok && lookup(&name) == target;
+#endif
     value("public-binding", ok);
 #else
     RtlInitUnicodeString(&name, HELD);
