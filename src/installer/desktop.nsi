@@ -47,6 +47,7 @@ Var WpaFound
 Var WpaFolder
 !endif
 Var Ndis51VxdWritten
+Var NdisSupplementReady
 Var Ndis51Written
 Var Ndis51Installed
 Var Ndis51Kept
@@ -581,7 +582,13 @@ Section /o "NDIS layer (optional)" SecNdis
   ndis51_registered:
     StrCmp $1 1 ndis51_vxd_ready ndis_unavailable
   ndis51_vxd_ready:
-    MessageBox MB_OK|MB_ICONINFORMATION "The shared NDIS supplement and the per-driver loader stub are installed in $SYSDIR\WKN51. For per-driver adoption and version reporting, follow the Windows 98 Second Edition and Me instructions in the NDIS guide." /SD IDOK
+    ${If} $LevelSystem == "WIN98"
+      StrCpy $NdisSupplementReady 1
+      ; Draft wording for the maintainers.
+      MessageBox MB_OK|MB_ICONINFORMATION "The Windows 98 First Edition NDIS supplement is installed in $SYSDIR\WKN51. See the NDIS guide for supported miniport imports." /SD IDOK
+    ${Else}
+      MessageBox MB_OK|MB_ICONINFORMATION "The shared NDIS supplement and the per-driver loader stub are installed in $SYSDIR\WKN51. For per-driver adoption and version reporting, follow the Windows 98 Second Edition and Me instructions in the NDIS guide." /SD IDOK
+    ${EndIf}
     Goto ndis_installed
   ndis_failed:
     SetOverwrite lastused
@@ -602,10 +609,11 @@ SectionEnd
 Section /o "-WPA supplicant" SecWpa
   StrCmp $InstalledWpa 1 wpa_done
   ; NDIS failure already reports its cause; do not report a WPA failure too.
-  ; The NDIS layer carries the door only on Windows 95 and NT 4.0; on 98, ME
-  ; and 2000 the door is its own file, so the supplicant is offered there
-  ; over a kit with no NDIS layer installed.
-  ${If} ${IsWin98}
+  ; First Edition requires an existing supplement or a successful SecNdis run.
+  ${If} $LevelSystem == "WIN98"
+    StrCmp $InstalledNdis 1 wpa_ready
+    StrCmp $NdisSupplementReady 1 wpa_ready
+  ${ElseIf} ${IsWin98}
   ${OrIf} ${IsWinME}
   ${OrIf} ${IsWin2000}
     Goto wpa_ready
@@ -640,6 +648,7 @@ SectionEnd
 
 Function .onSelChange
   StrCmp $Maintenance 1 enforce_dependency
+  StrCmp $LevelSystem "WIN98" enforce_dependency
   ${If} ${IsWin98}
   ${OrIf} ${IsWinME}
   ${OrIf} ${IsWin2000}
@@ -670,6 +679,7 @@ Function WpaOption
   ${GetOptions} $0 "/WPA" $1
   IfErrors done
   ${IfNot} ${SectionIsSelected} ${SecNdis}
+    StrCmp $LevelSystem "WIN98" needs_ndis
     ${If} $NativeWdm != ""
       Goto select
     ${EndIf}
@@ -681,6 +691,7 @@ Function WpaOption
     ${ElseIf} ${IsWin95}
       IfFileExists "$2\NDIS\WKNDIS95.INF" select
     ${EndIf}
+  needs_ndis:
     MessageBox MB_OK|MB_ICONSTOP \
       "/WPA needs /NDIS or an installed NDIS layer. Nothing was installed." /SD IDOK
     SetErrorLevel 2
@@ -1650,6 +1661,14 @@ Function ConfigureLevelComponents
       SectionSetFlags ${SecNdis} 0
       StrCmp $NdisOptionRequested "" +2
         Call InvalidLevels
+    ${Else}
+      ; Draft wording for the maintainers.
+      SectionSetText ${SecNdis} "NDIS 5.0 supplement for Windows 98 First Edition (optional)"
+      ${If} $NdisOptionRequested == 1
+      ${AndIf} $NdisRequested == ""
+        StrCpy $NdisLevel "5.0"
+        Call ResolveLevels
+      ${EndIf}
     ${EndIf}
   ${EndIf}
   ${If} $NdisOptionRequested == "1"

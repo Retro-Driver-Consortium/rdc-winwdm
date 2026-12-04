@@ -18,11 +18,26 @@ long WkN50Initialize(void);
 static unsigned checks, failures;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
 
+static unsigned sharedInitialized;
+static MDL mdl;
 static unsigned allocated, created, linked, completed, unloaded;
 static PVOID unloadDeregister;
 static NTSTATUS createError, linkError, unlinkError;
 static int failPool;
 static WCHAR oldAlias;
+
+long WkN51Initialize(void)
+{
+    ++sharedInitialized;
+    return 0;
+}
+
+VOID NdisQueryBuffer(PMDL buffer, PVOID *address, unsigned *length)
+{
+    CHECK(buffer == &mdl);
+    *address = &mdl;
+    *length = 53;
+}
 
 void KeInitializeMutex(KMUTEX *mutex, ULONG level) { CHECK(!level); mutex->Held = 0; }
 NTSTATUS KeWaitForSingleObject(PVOID mutex, KWAIT_REASON reason, KPROCESSOR_MODE mode,
@@ -127,12 +142,12 @@ int main(void)
     UNICODE_STRING alias = {sizeof(ln), sizeof(ln), ln};
     IO_STACK_LOCATION stack = {0};
     IRP irp = {0};
-    MDL mdl = {0};
 
     CHECK(!WkN50Initialize());
+    CHECK(sharedInitialized == 1);
     CHECK(WkN50GetVersion() == 0x00050000UL);
-    mdl.ByteCount = 53;
-    mdl.ByteOffset = 7;
+    /* The native query and the NT MDL field deliberately disagree. */
+    mdl.ByteCount = 7;
     CHECK(WkN50BufferLength(&mdl) == 53);
     CHECK(WkN50RegisterDevice(&wrapper, &name, NULL, table, &first, &firstHandle) ==
           STATUS_INVALID_DEVICE_STATE);

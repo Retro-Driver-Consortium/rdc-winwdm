@@ -6,7 +6,7 @@ Wording approval is recorded in roadmap question 566. What the optional NDIS lay
 
 The NDIS layer lets an NDIS 5 network driver run beside the system's own NDIS: `WKNDIS.SYS` hosts the NDIS 5 driver, and a translator presents each adapter it drives to the system as an ordinary network adapter, which the system's protocols, TCP/IP among them, bind to as to any other. The NDIS 5 driver itself, for example a USB network adapter's, is not part of WINWDM: it is installed with the USB stack that drives the adapter (on NT, through the driver host `WDMHOST.SYS`; see `HOSTCTL.EXE` in `README.md`).
 
-The WINWDM NDIS layer, including NDIS 5 support for Windows 98 First Edition, belongs to release 2. See the [RDC USB release scope](release-notes.md#release-scope).
+The Windows 98 First Edition NDIS supplement and WPA supplicant are in scope for release 1 under the maintainers' decision in the note to roadmap question 580. The rest of the WINWDM NDIS layer belongs to release 2. See the [RDC USB release scope](release-notes.md#release-scope).
 
 ## Which NDIS 5 drivers it takes
 
@@ -20,7 +20,7 @@ The NDIS layer starts unticked on the components page where it is offered. On Wi
 |---|---|
 | Windows NT 3.1 to 4.0 with Program Manager (`NT3\SETUP.EXE`) or NT 4.0 with Explorer (`DESKTOP\SETUP.EXE`) | `WKNDIS.SYS` in `System32\Drivers`; `OEMSETUP.INF`, `WKNDIS3.SYS` and `WKNDIS31.SYS` in the `NDIS` folder of the kit folder (`WINWDM` in the Windows folder) |
 | Windows 95 (later release, `DESKTOP\SETUP.EXE`) | `WKNDIS.SYS` beside `WINWDM.386` in the kit folder; `WKNDIS95.INF` and `WKNDIS95.SYS` in its `NDIS` folder |
-| Windows 98 First Edition (DESKTOP) | The system supplies NDIS 4.1. Setup disables the NDIS 5.0 supplement pending its First Edition guest readings. |
+| Windows 98 First Edition (DESKTOP) | The system supplies NDIS 4.1. Setup offers the optional NDIS 5.0 supplement, `WKN50F.SYS`, which also supplies NDIS 5.1 names. |
 | Windows 98 Second Edition and Me (`DESKTOP\SETUP.EXE`) | The shared 5.1 supplement and the routed stub in the Windows `SYSTEM\WKN51` folder: `WKN51.VXD`, `WKN51L.SYS`, `WKN51M.SYS`, `WKN51R.SYS` and the detectors |
 | Windows 2000 (`DESKTOP\SETUP.EXE`) | `WKN51.SYS`, `WKN51U.SYS` and `WKN51K.SYS` in `System32\Drivers` for per-service adoption |
 | Windows XP or later | No NDIS supplement |
@@ -59,7 +59,9 @@ The Windows 95 adapter has no values of its own to set. WINWDM writes one value 
 
 On Windows 95 and NT 3.1 to 4.0, the optional WKNDIS host defaults to NDIS 5.1. Select 5.0 on the Reported levels page or pass `/S /NDIS /NDISLEVEL=5.0` to cap what it reports and accepts. Tick the layer only if the newer adapter driver you plan to install needs it. See [Installing WINWDM](install.md) and [manual limits](maximum-level.md).
 
-On Windows 98 SE, Me and 2000, the native default is 5.0. WKN51 is a separate opt-in for drivers that need its extra functions. On Windows 2000, Setup keeps the 5.1 reporting choice disabled pending NDIS 5.1 completion. On Windows 98 SE and Me, the Setup choice stays disabled after completion. Use `HOSTCTL ndis51 version` after adopting the Net instance with the installed kit. On Windows 98 First Edition, NDIS 5.0 is disabled pending guest readings and NDIS 5.1 is unavailable. The 5.0 supplement supports only miniports that import none of the [13 names left unresolved](../design/0044-ndis-51-beside-ndis-50.md#332-windows-98-first-edition-supplement). A miniport that imports one of those names fails to load. With the supplement offered, silent installation requires both `/NDIS` and `/NDISLEVEL=5.0`. A miniport that creates a control device must call `NdisMRegisterDevice` after native `NdisMRegisterMiniport`, for example from `MiniportInitialize`, and drain and close its control requests before deregistration or driver unload.
+On Windows 98 SE, Me and 2000, the native default is 5.0. WKN51 is a separate opt-in for drivers that need its extra functions. On Windows 2000, Setup keeps the 5.1 reporting choice disabled pending NDIS 5.1 completion. On Windows 98 SE and Me, the Setup choice stays disabled after completion. Use `HOSTCTL ndis51 version` after adopting the Net instance with the installed kit.
+
+On Windows 98 First Edition, tick the NDIS supplement in Setup or run `SETUP.EXE /S /NDIS`. Adding `/NDISLEVEL=5.0` gives the same result. `WKN50F.SYS` supplies NDIS 5.1 names. Miniports register with the system at 5.0 and `NdisGetVersion` reports 5.0. Setup keeps the 5.1 radio disabled. A miniport that imports any of the [13 refused names](../design/0044-ndis-51-beside-ndis-50.md#332-windows-98-first-edition-supplement) fails to load. A miniport that creates a control device must call `NdisMRegisterDevice` after native `NdisMRegisterMiniport`, for example from `MiniportInitialize`, and drain and close its control requests before deregistration or driver unload.
 
 ## Limiting the NDIS version reported
 

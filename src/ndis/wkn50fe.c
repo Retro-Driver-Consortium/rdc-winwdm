@@ -6,8 +6,10 @@
 #ifdef WK50_TEST
 #include "wkn50fe_host.h"
 #else
-#include <ntddk.h>
+#include "wkn51.h"
 #endif
+
+long __stdcall WkN51Initialize(void);
 
 #define WK50_TAG 0x30356b57UL
 
@@ -258,9 +260,14 @@ NTSTATUS __stdcall WkN50DeregisterDevice(PVOID handle)
     return status;
 }
 
+/* Let First Edition's NDIS interpret its own buffer descriptor. */
 ULONG __stdcall WkN50BufferLength(PMDL buffer)
 {
-    return MmGetMdlByteCount(buffer);
+    PVOID va;
+    unsigned len;
+
+    NdisQueryBuffer(buffer, &va, &len);
+    return len;
 }
 
 ULONG __stdcall WkN50GetVersion(void)
@@ -274,12 +281,5 @@ long __stdcall WkN50Initialize(void)
     KeInitializeSpinLock(&dispatchLock);
     InitializeListHead(&drivers);
     InitializeListHead(&devices);
-    return 0;
-}
-
-NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
-{
-    (void)driver;
-    (void)path;
-    return STATUS_SUCCESS;
+    return WkN51Initialize();
 }

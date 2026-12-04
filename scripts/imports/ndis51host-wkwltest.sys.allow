@@ -5,9 +5,17 @@
 # WKNDIS supplies the NDIS names and the host kernel supplies the IRP services.
 ndis.sys!NDIS_BUFFER_TO_SPAN_PAGES
 ndis.sys!NdisAcquireSpinLock
+ndis.sys!NdisAllocateBuffer
+ndis.sys!NdisAllocateBufferPool
 ndis.sys!NdisAllocateMemoryWithTag
+ndis.sys!NdisAllocatePacket
+ndis.sys!NdisAllocatePacketPoolEx
 ndis.sys!NdisAllocateSpinLock
+ndis.sys!NdisFreeBuffer
+ndis.sys!NdisFreeBufferPool
 ndis.sys!NdisFreeMemory
+ndis.sys!NdisFreePacket
+ndis.sys!NdisFreePacketPool
 ndis.sys!NdisFreeSpinLock
 ndis.sys!NdisGetRoutineAddress
 ndis.sys!NdisGetVersion

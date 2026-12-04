@@ -10,6 +10,7 @@
 typedef struct { int Held; } KMUTEX;
 void KeInitializeMutex(KMUTEX *mutex, ULONG level);
 LONG KeReleaseMutex(KMUTEX *mutex, BOOLEAN wait);
+VOID NdisQueryBuffer(PMDL buffer, PVOID *address, unsigned *length);
 
 static inline void InitializeListHead(PLIST_ENTRY list)
 {

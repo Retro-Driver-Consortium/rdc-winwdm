@@ -38,6 +38,8 @@ FE_EXPORTS = (
     ("NdisMDeregisterDevice", "WkN50DeregisterDevice", 4),
     ("NdisMRegisterDevice", "WkN50RegisterDevice", 24),
 )
+FE_SHARED_EXPORTS = tuple(row for row in EXPORTS
+                          if row[0] not in ("NdisGetVersion", "WkN51NativeProbe"))
 FE_GATES = ("NdisMRegisterMiniport", "NdisIMRegisterDevice")
 # Retain the original detector file names when Setup refreshes the kit.
 DETECTORS = (tuple(row[0] for row in ORIGINAL_EXPORTS) + GATES +
@@ -63,13 +65,14 @@ def generate(directory):
                  "};", "const unsigned short WkW120EntryCount = 1;"))
     rows.extend(("", "static const WKW120_NAME feNames[] = {"))
     fe_exports = ["EXPORTS"]
-    for name, symbol, width in FE_EXPORTS:
+    for name, symbol, width in sorted(FE_EXPORTS + FE_SHARED_EXPORTS):
         rows.append(f'    {{ "{name}", {numbers[name]}, 0, -1 }},')
         fe_exports.append(f"    {name}=_{symbol}@{width}")
     rows.extend(("};", "const WKW120_ENTRY WkN50Entry =",
                  '    { "ndis.sys", "WKN50F.SYS", "WkN50Initialize", feNames,',
                  "      sizeof(feNames) / sizeof(feNames[0]) };"))
-    fe_exports.append("    WkN50Initialize=_WkN50Initialize@0")
+    fe_exports.extend(("    WkN50Initialize=_WkN50Initialize@0",
+                       "    WkW120SetRegistered=_WkW120SetRegistered@8"))
     header = ("extern const WKW120_ENTRY WkN50Entry;",
               f"#define WKN50_MINIPORT {numbers[FE_GATES[0]]}",
               f"#define WKN50_IM_DEVICE {numbers[FE_GATES[1]]}",

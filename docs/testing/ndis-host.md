@@ -1328,6 +1328,12 @@ Before these host fixes, the focused `ndis51vxd` build group linked
 accepted its 22 imports. The apply step still needs guest readings on
 Windows 98 Second Edition and Me.
 
+## 28. NDIS 5.1 names on Windows 98 First Edition (WKN50F.SYS)
+
+`WKN50F.SYS` carries the 18 5.1 names of the common `WKN51L.SYS` build beside the control pair, `NdisBufferLength` and `NdisGetVersion` (5.0), linked from the same `wkn51.c` with `-DWK51_9X` and the legacy mapper; the VxD's First Edition table keeps ordinal base 1000h and its gates (design record 0044, section 3.3.2). Host checks of the commit `4fe1acff`: `wkn50fe_test` 214 checks, 0 failures; `wkn51vxd_test` 26,804 checks, 0 failures; `wkn51vxd_alter.py` 39 altered copies caught, the First Edition control altered copies 14 and the library altered copies 14 caught, the `wkn50f` export definition 4 caught; `check-imports` on `WKN50F.SYS` against the `w98fe` catalogs passes; `build_msvc.py ndis51vxd` builds. Single host runs.
+
+The Windows 98 First Edition readings, single QEMU runs (`-machine pc,acpi=off -cpu pentium3 -icount shift=1`, PIIX3 UHCI, QEMU's usb-net 0525:A4A2, host capture of the netdev). Base `w98fe-pci.img` (SHA-256 `8d4bef774220c5789c28903bd84758995ac13652283e6a8fe589c152c851f9e5`), `WKN51.VXD` `b395b9fd6a4a96dce6ad61c37aa7248b213d11c4ac49e4ab86e25ff05c8094e7`, `WKN50F.SYS` `cbe508d5a9a9286b5eab8fb028e579a1d45448681e94f0fbfa9941296d5371d5` (commit `4fe1acff`), the NDIS 5.1 fixture `WKWLTEST.SYS` (`build/ndis51`) `38f4fe3dacc5e7fda3cee8690947892d32f9e215086fecb3a2e652cde8dfe174`. Job `ndis98fe-fe51-b3-2` (box 3, 3,796 s) passed overall: the layer chose `WKN50F.SYS` and published `ndis.sys`; the fixture bound `NdisGetVersion` (00050000) and the `NdisGetRoutineAddress` lookups (`NdisPacketSize` ran, sizes 68h and 78h); its 5.1 registration was refused (`C0010005`) and its native 5.0 registration returned 0; USB started; DHCP 6 frames out and 6 in; ping 4 replies with 24 echo requests and 24 replies in the capture; the halt on unplug, a new initialization after the replug and 4 replies after it; a cold restart with the adapter present from power-on gave 10.0.2.15 and 4 replies. The same flow on box 2 (`ndis98fe-fe51-b2-3`, read live) gave DHCP 6 and 6 and 25 echoes each way. The earlier First Edition failures were the test setup: the First Edition fixture's `NdisBufferLength` check failed every send and the rig applied AutoJoin only after the install and relied on a replug; the rig now restarts after the join and starts with the adapter present. Second Edition and Me with the same `WKN51.VXD` (jobs `ndis98fe-se-1`, `ndis98fe-me-1`, box 2): every check passed (layer registered, 5.1 refused, 5.0 fallback, DHCP 10.0.2.15, 4 pings, shutdown handler, cold start DHCP and ping).
+
 ## Interlocked return values on legacy hosts
 
 The source audit used `git grep -in -E 'interlocked(increment|decrement|exchangeadd)' -- src ':!src/wpa/upstream' ':!src/wpa/port/ddk' ':!src/qa/evidence'`. It includes the NDIS names, lower-case implementations, and the separate x86 `Exfi386InterlockedDecrementLong` sign-result API. OK means a discarded result or a zero or sign test. VALUE USE means the caller needs the numeric result. Rows marked No call account for definitions, bindings and other textual matches.
@@ -1371,3 +1377,34 @@ and the native 5.1 WKWLTEST fixture. The three 9x NDIS SYS images and
 the fixture dropped their `NdisInterlockedIncrement` imports. The
 Windows 2000 stubs still take the native addresses for their forwarding
 tables. No guest readings were run for this audit.
+
+## First Edition packet-buffer access
+
+The legacy and Me library host tests use native query and chain answers
+that differ from the fake MDL fields. They check first-buffer and packet
+lengths, offsets at and beyond the source and destination lengths, a
+maximum unsigned count, zero-length buffers, and destination canaries.
+The safe-mapper test also checks partial completion on mapping failure.
+The legacy build passed 351 checks and the safe build passed 353, each
+with zero failures. The First Edition control and 9x loader suites
+passed 215 and 26,804 checks. The Windows 2000 stub, 9x route, WDF stub,
+NDIS 5.1 pure helper and WKWLTEST host suites also passed.
+`wkn51vxd_alter.py` rejected all 19 library altered copies, including
+restored MDL length and link reads, MDL-based offset checks and total
+length wraparound. Its other altered copies and catalog checks passed.
+
+MSVC 6.0 built `ndis51vxd`, `wkwltest51`, `wkwltestfe`,
+`wkwltest51host` and `ndis`. Import checks passed for the 9x NDIS
+layer, the three Windows 2000 stubs and the three fixture images.
+Both native fixture images passed against First Edition's combined
+native NDIS and WKN50F export catalogs. The Windows 2000 DDK's
+`ndis.h` supplies `NdisGetNextBuffer` as a macro. Chain traversal
+therefore adds no import, and First Edition already supplies
+`NdisQueryBuffer`.
+
+With WKN50F loaded, the 5.1 fixture looks up both safe packet routines
+on each of the first four sends per adapter. It logs the packet total
+from `NdisQueryPacket` and the first-buffer length and total from the
+supplement. It checks the copied count and bytes against the source
+chain and logs `copy ok` or `copy BAD`. The destination uses a native
+one-packet pool and a 2048-byte buffer. The guest reading is pending.

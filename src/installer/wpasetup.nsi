@@ -71,11 +71,15 @@ Function .onInit
   ReadRegStr $0 HKLM "${KIT}" "InstallLocation"
   StrCmp $0 "" +2
     StrCpy $INSTDIR $0
-  ; The kit's NDIS layer carries the door only on Windows 95 and NT 4.0; on
-  ; 98, ME and 2000 the door is its own file in the kit's NDIS folder, so a
-  ; kit with no NDIS layer installed still holds what this setup needs.
+  ; First Edition requires its supplement. Second Edition, Me and 2000 can
+  ; use their native NDIS 5.0 with the standalone protocol door.
   ${If} ${IsWin98}
-  ${OrIf} ${IsWinME}
+    ${If} ${AtLeastBuild} 2222
+      Goto ready
+    ${EndIf}
+    ReadRegDWORD $0 HKLM "${KIT}" "Ndis51Vxd"
+    StrCmp $0 1 ready
+  ${ElseIf} ${IsWinME}
   ${OrIf} ${IsWin2000}
     Goto ready
   ${ElseIf} ${IsNT}

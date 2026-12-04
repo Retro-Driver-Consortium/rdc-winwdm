@@ -15,7 +15,7 @@
 #define WK_DEFAULT_NDIS_WIN95R2 0x501
 #define WK_NATIVE_WIN98 "This system: WDM 1.00 (Windows 98), NDIS 4.1 (Windows NT 4.0 SP3/98)"
 #define WK_WDM_STATES_WIN98 "OGGG"
-#define WK_NDIS_STATES_WIN98 "GG"
+#define WK_NDIS_STATES_WIN98 "OG"
 #define WK_DEFAULT_WDM_WIN98 0x100
 #define WK_DEFAULT_NDIS_WIN98 0
 #define WK_NATIVE_WIN98SE "This system: WDM 1.00 (Windows 98), NDIS 5.0 (Windows 98 SE/Me/2000)"

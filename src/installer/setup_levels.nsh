@@ -393,6 +393,14 @@ Function TargetPage
   StrCpy $LevelWdmInput $Target
   StrCpy $LevelNdisInput $NdisLevel
   Call RefreshNdisAvailability
+  ${If} $LevelSystem == "WIN98"
+    StrCpy $LevelNdisInput ""
+    StrCpy $0 $NdisStates 1
+    ${If} $NdisEnabled == 1
+    ${AndIf} $0 == "O"
+      StrCpy $LevelNdisInput "5.0"
+    ${EndIf}
+  ${EndIf}
   !insertmacro WdmLevels LevelRadio
   ${If} $NativeWdm == ""
     ${NSD_CreateCheckbox} 6u 61u 288u 9u "Enable approximate WDM"
@@ -422,10 +430,12 @@ Function TargetPage
 !endif
   ${If} $LevelSystem == "WIN98"
     ; Draft wording for the maintainers.
-    ${If} $NdisReason != ""
-      StrCpy $0 "NDIS 4.1 is the default. See the NDIS guide for the 13 imports the 5.0 supplement excludes."
+    ${If} $LevelNdisInput == "5.0"
+      StrCpy $0 "Setup has selected NDIS 5.0. The supplement adds 5.1 functions. See the NDIS guide for the 13 refused imports."
+    ${ElseIf} $NdisReason != ""
+      StrCpy $0 "Windows uses its native NDIS 4.1. 5.0: $NdisReason."
     ${Else}
-      StrCpy $0 "NDIS 4.1 is the default. The 5.0 supplement adds 5.1 functions. See the NDIS guide for the 13 refused imports."
+      StrCpy $0 "Windows uses its native NDIS 4.1 without the optional 5.0 supplement."
     ${EndIf}
   ${ElseIf} $NdisReason == "pending NDIS 5.1 completion"
     ; Draft wording: the native NDIS 5.0 is the default on 98 SE, Me and 2000.
@@ -474,6 +484,8 @@ FunctionEnd
 Function TargetLeave
   StrCpy $LevelWdmInput $Target
   StrCpy $LevelNdisInput $NdisLevel
+  StrCmp $LevelSystem "WIN98" 0 +2
+    StrCpy $LevelNdisInput ""
   !insertmacro WdmLevels ReadLevel
   !insertmacro NdisLevels ReadLevel
   StrCpy $Target $LevelWdmInput

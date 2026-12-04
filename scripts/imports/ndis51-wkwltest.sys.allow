@@ -4,7 +4,8 @@
 # The w98se and me catalogs describe the system alone, where NdisGetVersion
 # is absent. The whole-list catalog check applies to the Windows 2000 systems
 # below. The fixture's binding through the layer on w98se and me is read in
-# docs/testing/ndis-host.md, section 14.
+# docs/testing/ndis-host.md, section 14. The host test checks First Edition
+# against its native and supplement catalogs together.
 # systems: w2k-sp3 w2k-sp4
 ndis.sys!NDIS_BUFFER_TO_SPAN_PAGES
 ndis.sys!NdisAcquireSpinLock

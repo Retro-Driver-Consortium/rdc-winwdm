@@ -6,6 +6,19 @@
  */
 #include "ndis51.h"
 
+#ifdef _MSC_VER
+#include <ndis.h>
+
+/* The Windows 2000 DDK provides this accessor as a macro. The 9x
+ * NDIS_BUFFER has the same leading link, even when it is not an MDL. */
+void *Wk51NextBuffer(void *buffer)
+{
+    PNDIS_BUFFER next;
+    NdisGetNextBuffer((PNDIS_BUFFER)buffer, &next);
+    return next;
+}
+#endif
+
 int Wk51PoolValid(unsigned blockSize, unsigned linkOffset)
 {
     if (blockSize < sizeof(void *)) return 0;

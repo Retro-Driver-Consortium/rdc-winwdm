@@ -12,6 +12,7 @@ ndis.sys!NdisFreeMemory
 ndis.sys!NdisFreePacket
 ndis.sys!NdisFreePacketPool
 ndis.sys!NdisFreeSpinLock
+ndis.sys!NdisQueryBuffer
 ndis.sys!NdisQueryBufferSafe
 ndis.sys!NdisReleaseSpinLock
 ntoskrnl.exe!KeInitializeSpinLock
