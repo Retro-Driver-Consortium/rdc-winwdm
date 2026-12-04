@@ -488,7 +488,7 @@ other load errors.
   complete loader path with either form of the Windows directory.
   Altered copies cover these decisions.
 - **Builds:** each image built with MSVC 6.0 (the VxD's assembly and link with the Windows 98 DDK's tools, recorded in `docs/build.md`), held to its list and its systems.
-- **First Edition host tests**: `src/qa/wkn50fe_test.c` exercises registration ordering, rollback, native dispatch forwarding, explicit deregistration and unload cleanup. `src/qa/wkn51vxd_test.c` exercises the First Edition detectors and the separate ordinal base. `src/qa/wkn51vxd_alter.py` verifies that altered copies fail.
+- **First Edition host tests**: `src/qa/wkn50fe_test.c` exercises registration ordering, rollback, native dispatch forwarding, explicit deregistration and unload cleanup. `src/qa/wkn51vxd_test.c` exercises the First Edition detectors, the 5.1 names the First Edition table now carries beside the control pair, and the separate ordinal base. `src/qa/wkn51vxd_alter.py` verifies that altered copies fail. Results are in `docs/testing/ndis-host.md`, section 28.
 - **Guest readings** (task 6.10-R): QEMU on 98 Second Edition met the export-table gate of section 3.1. On Second Edition and Me the production table registered and a 5.1 fixture bound and called `NdisGetVersion`, registered through its 5.0 fallback and exchanged DHCP traffic (`docs/testing/ndis-host.md`, sections 12 and 14). A single QEMU reading on First Edition passed native major-5 registration (section 15 of that record). The gated provider still needs the fixture procedure in section 21 of that record (question 475). On 2000 RTM, single QEMU readings passed miniport adoption and restart, traffic, AC power profile, orderly shutdown, surprise removal, and a common nonzero DPC routine for two miniport timers. The control passed with `WKN51U.SYS` supplying the fixture's import from Windows `USBD.SYS`. See [the Windows 2000 RTM guest reading](../testing/ndis-final-round-readings.md#windows-2000-rtm-loader-stub).
 
 - **Routed guest readings owed:** see the 98 SE and Me readings and
@@ -522,6 +522,7 @@ routing and the remaining guest readings.
   operations. Limiting the private dependency to the wrapper's first
   word avoids using native adapter or intermediate-driver handle layouts.
   The installer availability gate still requires the guest reading.
+  The maintainers then asked for NDIS 5.1 on First Edition (roadmap, note under question 580). Under (a), `WKN50F.SYS` also exports the 18 5.1 names of the common library `WKN51L.SYS` (every import of that library is in the First Edition catalogs), the legacy buffer mapper, with `NdisGetVersion` still 5.0 and the registration still native 5.0: the same split as Second Edition and Me. That the shared routines read the packet, out-of-band and MDL layouts correctly on First Edition's `NDIS.VXD` is shown only by the First Edition traffic reading. Delegated, not the maintainers' pick.
 
 ## 7. Open points
 

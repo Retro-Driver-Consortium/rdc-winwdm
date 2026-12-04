@@ -1328,6 +1328,10 @@ Before these host fixes, the focused `ndis51vxd` build group linked
 accepted its 22 imports. The apply step still needs guest readings on
 Windows 98 Second Edition and Me.
 
+## 28. NDIS 5.1 names on Windows 98 First Edition (WKN50F.SYS)
+
+`WKN50F.SYS` carries the 18 5.1 names of the common `WKN51L.SYS` build beside the control pair, `NdisBufferLength` and `NdisGetVersion` (5.0), linked from the same `wkn51.c` with `-DWK51_9X` and the legacy mapper; the VxD's First Edition table keeps ordinal base 1000h and its gates (design record 0044, section 3.3.2). Host checks of the commit `4fe1acff`: `wkn50fe_test` 214 checks, 0 failures; `wkn51vxd_test` 26,804 checks, 0 failures; `wkn51vxd_alter.py` 39 altered copies caught, the First Edition control altered copies 14 and the library altered copies 14 caught, the `wkn50f` export definition 4 caught; `check-imports` on `WKN50F.SYS` against the `w98fe` catalogs passes; `build_msvc.py ndis51vxd` builds. Single host runs.
+
 ## Interlocked return values on legacy hosts
 
 The source audit used `git grep -in -E 'interlocked(increment|decrement|exchangeadd)' -- src ':!src/wpa/upstream' ':!src/wpa/port/ddk' ':!src/qa/evidence'`. It includes the NDIS names, lower-case implementations, and the separate x86 `Exfi386InterlockedDecrementLong` sign-result API. OK means a discarded result or a zero or sign test. VALUE USE means the caller needs the numeric result. Rows marked No call account for definitions, bindings and other textual matches.
