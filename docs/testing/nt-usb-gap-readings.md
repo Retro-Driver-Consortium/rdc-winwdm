@@ -1,4 +1,4 @@
-# Windows NT 3.1 to 4.0 USB readings: late drive letters, the controller inventory, the tree's fields and the NT 3.1 collision
+# Windows NT 3.1 to 4.0 USB readings: late drive letters, the controller inventory, the tree's fields, the NT 3.1 collision and USB serial
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
@@ -106,6 +106,26 @@ The NT 3.1 base's system disk is NTFS, which the offline FAT16 hive writer of th
 | `\Device\RdcuHelper` owned by `WKMSICR.SYS` | `ntusbgap-nt31-coll-rdc-r1` | the same with `RdcuHelper`; 21 of 21 |
 
 The difference from the other three systems is that the owner starts at demand from the Service Control Manager rather than at system start; the host meets an existing name in both.
+
+## USB serial on NT 3.1 to 4.0
+
+The release 1 readings already passed rdc-usb-function-drivers' `rdcuser.sys` on all four systems under the host behind UHCI ([wwusb-usb-readings.md](wwusb-usb-readings.md), "EHCI, hubs, serial, controller inventory": 4,096 bytes echoed at 9600 and 115200, the line requests, a pull while open and a replug; 23 checks each). These readings add what those did not: bytes compared byte for byte in both directions on the host side, bytes the device sent before a removal, a read pending at the removal, a write while removed, and a shutdown with the port held open. `rdcuser.sys` is built from that repository's `0.1.3.0` branch at `da5e4cdf` (`scripts/build-srfe.ps1`, x86 `94b604ea02779ddf140d0c9b267f3d02730ed302c36f487536d946ff45c4e75d`), behind `rdcuxhci.sys` on `qemu-xhci`, with QEMU's `usb-serial` (FTDI 0403:6001), whose character device is a socket to the rig's own peer.
+
+A rig helper (`SERX.EXE`, not tracked; Win32, kernel32 only) opens COM3 at 115200 8N1 and writes 4,096 bytes of a fixed pattern, which the peer compares byte for byte; the peer then sends a second 4,096-byte pattern, which `SERX.EXE` compares. On a one-byte request the peer sends 256 bytes of a third pattern; `SERX.EXE` reads them 1.5 s later with a 3 s timeout, then begins a read with no timeout; the rig takes the adapter away (`device_del`) once that read has begun, puts it back when `SERX.EXE` asks, and the peer echoes from then on. A second `SERX.EXE` started from another console holds the port open with a pending read while the rig shuts the guest down.
+
+| Check | NT 3.1 (`ntusbgap-nt31-serx-r2`), NT 3.50 (`ntusbgap-nt35-serx-r2`), NT 3.51 (`ntusbgap-nt351-serx-r2`), NT 4.0 (`ntusbgap-nt40-serx-r2`) |
+|---|---|
+| guest to host, 4,096 bytes | `peer: pattern A match (4096 bytes)` on each |
+| host to guest, 4,096 bytes | `SR X-RX 4096 match` on each |
+| bytes the device sent before the removal | `SR X-QUEUED bytes=256 match` on each |
+| a read pending when the adapter was taken away | ended with error 2 (`ERROR_FILE_NOT_FOUND`), no bytes, on each |
+| a write while removed | refused with error 2 on each |
+| close, replug and reopen | the handle closed; the port opened again 8 or 9 s after the replug; 1,024 bytes echoed byte for byte on each |
+| shutdown with the port held open by a pending read | the guest reached the end of its shutdown on each; no stop |
+
+Every check of the four runs passed. A first run (`-r1`) read the queued bytes and the pending read in one read and could not tell them apart (`bytes=0 error=2`); the rig was split into the two steps above, not the driver changed.
+
+FTDI's own pair (`ftdibus.sys` with `ftserial.sys`) is not read on NT: `ftserial.sys` calls the Windows 95 VMM directly and stopped NT 3.50 and 4.0 with trap 0xD ([release-1-ftdi-faults.md](release-1-ftdi-faults.md), "Windows NT 3.1 to 4.0"); the hosted path cannot take it.
 
 ## Not read
 
