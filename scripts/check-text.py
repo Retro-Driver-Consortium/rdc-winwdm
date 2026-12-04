@@ -113,6 +113,9 @@ NOTICE = ("Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 an
 # name and by place.
 NOTICE_LICENSES = {"LICENSE", "LICENSE-docs.md"}
 NOTICE_EXEMPT = {
+    "README.md": "the front page carries no copyright line; its Credits section "
+                 "names the developers (maintainers: \"Don't need copyright. Just "
+                 "have a credit section similar to usb-windows\")",
     "src/qa/RESULTS.md": "an imported record, kept as it arrived (AGENTS.md, "
                          "\"What not to do\")",
 }

@@ -1,7 +1,5 @@
 # WINWDM
 
-Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
-
 WINWDM brings a source-compatible subset of the Windows Driver Model (WDM) to legacy x86 Windows. It runs on Windows 95 and Windows NT 3.1 to 4.0, and through optional supplements on Windows 98 Second Edition, Me and 2000. The same driver source builds for the Windows Virtual Machine Manager (VMM) and the NT I/O Manager. It is released as rdc-winwdm 1.2.
 
 On NT 3.1 to 4.0 a driver host loads unchanged WDM driver binaries that the system's own loader rejects. An optional NDIS layer runs NDIS 5 network drivers beside each system's own NDIS. An optional WPA and WPA2 supplicant joins Wi-Fi networks through it.
@@ -456,12 +454,10 @@ This project is developed with substantial help from AI coding agents, under the
 
 ## Credits
 
-- **Yeo Kheng Meng** ([@yeokm1](https://github.com/yeokm1)): co-developer and initial concept
-- **Atakan Gesmeli** ([@ages2001](https://github.com/ages2001)): co-developer
+- **Yeo Kheng Meng**, co-developer and initial concept. [@yeokm1](https://github.com/yeokm1)
+- **Atakan Gesmeli**, co-developer. [@ages2001](https://github.com/ages2001)
 
 ## Licensing and provenance
-
-Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1.
 
 - Original WINWDM source and artwork are under the GNU General Public License version 2 or (at your option) any later version, SPDX `GPL-2.0-or-later`. The licence's text is in [LICENSE](LICENSE).
 - The documentation is under the Creative Commons Attribution 4.0 International License, SPDX `CC-BY-4.0`, as [LICENSE-docs.md](LICENSE-docs.md) says.
