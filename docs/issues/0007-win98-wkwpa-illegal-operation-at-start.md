@@ -35,3 +35,7 @@ xHCI98's tray program (`XHCITR.EXE`, its design record 25) starts at logon from 
 ## Next step if it recurs
 
 Press Details before closing the dialog and keep its text (module, address, registers, stack), or run the traced build described above, so the fault can be placed.
+
+## Follow-up, not fixed
+
+If `TaskbarCreated` arrives after an add the shell already accepted, the retry's `NIM_ADD` is a duplicate and likely fails, so `HasTray` stays 0 while the icon is visible: the tooltip stops updating, a hidden window on 95, 98 and Me stops polling, and the add is retried every tick (`src/wpa/prog/wkwpa.c`, `TrayRetry`, around lines 683 and 712). Low, and it was there before this record. Suggested fix: try `NIM_MODIFY` when `NIM_ADD` fails while `TrayMayExist` is set. Not fixed in this release.
