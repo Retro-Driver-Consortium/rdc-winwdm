@@ -379,6 +379,8 @@ BOOLEAN WhDeviceName(PDEVICE_OBJECT device, PWCHAR out, ULONG capacity);
 /* hdma.c */
 void WhDmaReserveInit(ULONG version);
 void WhDmaReserveExit(void);
+PVOID NTAPI WhMmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest);
+VOID NTAPI WhMmFreeContiguousMemory(PVOID base);
 PVOID NTAPI WhDmaGetLegacyAdapter(PDMA_ADAPTER adapter);
 PDMA_ADAPTER NTAPI WhIoGetDmaAdapter(PDEVICE_OBJECT pdo, PDEVICE_DESCRIPTION description, PULONG mapRegisters);
 PDMA_ADAPTER WhGetDmaAdapter(PDEVICE_OBJECT device, PDEVICE_DESCRIPTION description, PULONG mapRegisters);

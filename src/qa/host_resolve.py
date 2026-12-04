@@ -3,7 +3,8 @@
 For each import list and each system, every name is resolved in the order of
 src/host/hexport.c: the host's override table and its HAL configuration
 calls first, on NT 3.1 to 3.51 its exact interlocked routines, its formatters and its IoInitializeIrp too and on
-NT 3.1 its critical region routines, then the
+NT 3.1 its critical region routines. On NT 3.1 and 3.50 the early contiguous
+reserve wrappers precede the kernel's own routines for ntoskrnl.exe imports. Then the
 running kernel's and HAL's own exports, then the host's fallback tables; a name none of them has would make the host refuse the
 image. The host's tables are read from src/host/*.c; the systems' exports
 from each system's own NTOSKRNL.EXE and HAL.DLL, which are not in this
@@ -97,6 +98,7 @@ def resolve(exports, names):
              host_table("WhRegistryOverride") | host_table("WhMdlOverride") | host_table("WkSdExports") |
              host_table("WhPsCreateOverride"))  # before the kernel's below NT 5, so on all four
     fsd = host_table("WhFsdOverride")
+    contiguous = host_table("WhEarlyContiguousOverride")
     exact = host_table("WhExactInterlocked")     # before the kernel's on NT 3.1 to 3.51
     exact |= host_table("WhNt3Formats")          # the same
     exact |= host_table("WhNt3IrpOverride")      # the same
@@ -132,6 +134,8 @@ def resolve(exports, names):
             elif name in fsd and full.lower().startswith("ntoskrnl.exe!"):
                 where[full] = "host"
             elif name in first or (system != "nt40" and name in exact) or (system == "nt31" and name in nt31):
+                where[full] = "host"
+            elif system in ("nt31", "nt35") and name in contiguous and full.lower().startswith("ntoskrnl.exe!"):
                 where[full] = "host"
             elif name in own:
                 where[full] = "system"

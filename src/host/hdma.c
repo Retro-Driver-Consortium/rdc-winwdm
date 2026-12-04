@@ -109,7 +109,8 @@ static BOOLEAN commonSpan(PVOID buffer, ULONG length, PHYSICAL_ADDRESS *address)
     return TRUE;
 }
 
-static PVOID reserveCommon(ULONG length, ULONG pages, PHYSICAL_ADDRESS *logical)
+static PVOID reserveCommon(ULONG length, ULONG pages, PHYSICAL_ADDRESS highest,
+                           PHYSICAL_ADDRESS *logical)
 {
     PHYSICAL_ADDRESS physical;
     PVOID buffer;
@@ -129,7 +130,11 @@ static PVOID reserveCommon(ULONG length, ULONG pages, PHYSICAL_ADDRESS *logical)
         return NULL;
     }
     buffer = commonBase + (first << PAGE_SHIFT);
-    if (!commonSpan(buffer, length, &physical)) {
+    /* The first free run is the lowest. A later run cannot fit a ceiling
+     * this run exceeds. commonSpan separately enforces the 4 GiB limit. */
+    if (!commonSpan(buffer, length, &physical) || highest.HighPart < 0 ||
+        (!highest.HighPart && (physical.LowPart > highest.LowPart ||
+         ((pages << PAGE_SHIFT) - 1) > highest.LowPart - physical.LowPart))) {
         KeAcquireSpinLock(&commonLock, &old);
         commonLengths[first] = 0;
         RtlClearBits(&commonMap, first, pages);
@@ -145,7 +150,7 @@ static PVOID NTAPI allocateCommon(PDMA_ADAPTER adapter, ULONG length, PPHYSICAL_
 {
     WH_DMA *dma = (WH_DMA *)adapter;
     ULONG pages = length ? ((length - 1) >> PAGE_SHIFT) + 1 : 0;
-    PHYSICAL_ADDRESS halLogical;
+    PHYSICAL_ADDRESS halLogical, highest;
     KIRQL irql;
     PVOID buffer;
 
@@ -164,34 +169,69 @@ static PVOID NTAPI allocateCommon(PDMA_ADAPTER adapter, ULONG length, PPHYSICAL_
               (ULONG)dma->Master, (ULONG)dma->Wide, (ULONG)dma->Narrow, length, (ULONG)irql);
         return NULL;
     }
-    buffer = reserveCommon(length, pages, logical);
+    highest.QuadPart = 0xFFFFFFFFUL;
+    buffer = reserveCommon(length, pages, highest, logical);
     if (buffer)
         WhLog("host: common buffer path reserve -> %p logical=%08x\n", buffer, logical->LowPart);
     return buffer;
 }
 
-static VOID NTAPI freeCommon(PDMA_ADAPTER adapter, ULONG length, PHYSICAL_ADDRESS logical, PVOID virt, BOOLEAN cached)
+/* Even a mismatched free inside the reserve belongs to the host: a pointer
+ * into the reserve is never passed to a system free. */
+static BOOLEAN freeReserve(PVOID virt, ULONG length, BOOLEAN checkLength)
 {
     ULONG_PTR offset = (ULONG_PTR)virt - (ULONG_PTR)commonBase;
-    ULONG first, pages;
+    ULONG first, recorded, pages;
     KIRQL old;
 
-    if (!commonBase || offset >= ((ULONG_PTR)commonMap.SizeOfBitMap << PAGE_SHIFT)) {
-        HalFreeCommonBuffer(((WH_DMA *)adapter)->Hal, length, logical, virt, cached);
-        return;
-    }
+    if (!commonBase || offset >= ((ULONG_PTR)commonMap.SizeOfBitMap << PAGE_SHIFT))
+        return FALSE;
     first = (ULONG)(offset >> PAGE_SHIFT);
     KeAcquireSpinLock(&commonLock, &old);
-    if (length && commonLengths[first] == length && !(offset & (PAGE_SIZE - 1))) {
-        pages = ((length - 1) >> PAGE_SHIFT) + 1;
+    recorded = commonLengths[first];
+    if (recorded && (!checkLength || recorded == length) && !(offset & (PAGE_SIZE - 1))) {
+        pages = ((recorded - 1) >> PAGE_SHIFT) + 1;
         commonLengths[first] = 0;
         RtlClearBits(&commonMap, first, pages);
         KeReleaseSpinLock(&commonLock, old);
         WhLog("host: common buffer path reserve freed -> %p (%u pages)\n", virt, pages);
-        return;
+        return TRUE;
     }
     KeReleaseSpinLock(&commonLock, old);
     WhLog("host: common buffer reserve free refused: %p length=%u\n", virt, length);
+    return TRUE;
+}
+
+static VOID NTAPI freeCommon(PDMA_ADAPTER adapter, ULONG length, PHYSICAL_ADDRESS logical, PVOID virt, BOOLEAN cached)
+{
+    if (!freeReserve(virt, length, TRUE))
+        HalFreeCommonBuffer(((WH_DMA *)adapter)->Hal, length, logical, virt, cached);
+}
+
+/* A hosted image's own MmAllocateContiguousMemory on NT 3.1 and 3.5
+ * (design record 0077, section 6), as the 2000 DDK's inc/ddk/ntddk.h
+ * declares it: the kernel first, then the reserve at PASSIVE_LEVEL below
+ * the caller's ceiling. */
+PVOID NTAPI WhMmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest)
+{
+    PHYSICAL_ADDRESS physical;
+    PVOID buffer = MmAllocateContiguousMemory(bytes, highest);
+
+    if (buffer || KeGetCurrentIrql() != PASSIVE_LEVEL || !bytes ||
+        bytes > ((SIZE_T)commonMap.SizeOfBitMap << PAGE_SHIFT))
+        return buffer;
+    buffer = reserveCommon((ULONG)bytes, (((ULONG)bytes - 1) >> PAGE_SHIFT) + 1,
+                           highest, &physical);
+    if (buffer)
+        WhLog("host: MmAllocateContiguousMemory path reserve -> %p physical=%08x\n",
+              buffer, physical.LowPart);
+    return buffer;
+}
+
+VOID NTAPI WhMmFreeContiguousMemory(PVOID base)
+{
+    if (!freeReserve(base, 0, FALSE))
+        MmFreeContiguousMemory(base);
 }
 
 #ifndef WH_DMA_TEST

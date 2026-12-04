@@ -633,7 +633,8 @@ def _table(kind, name, entries):
 
 HOST_RESOLVE_TABLES = ("WhMdlOverride", "WkSdExports", "WhIo120Override", "WhSecurityFallback", "WhKernelOverride", "halBusData", "WhExactInterlocked", "WhNt3Formats", "WhNt3IrpOverride", "WhNt31Override",
                        "WhSehSet", "WhKernelFallback", "WhKernelFallback2", "WhKernelFallback3", "WhKernelFallback4",
-                       "WhKernelFallback5", "WhHalFallback", "WhRegistryOverride", "WhFileFallback", "WhPsCreateOverride", "WhFsdOverride")
+                       "WhKernelFallback5", "WhHalFallback", "WhRegistryOverride", "WhFileFallback", "WhPsCreateOverride", "WhFsdOverride",
+                       "WhEarlyContiguousOverride")
 
 
 class _Tree:
@@ -973,6 +974,21 @@ def selftest():
         assert shared_links(t.src, t.SHARED) == []
         assert build_links(t.src) == {"vmm": {"kernel/vxd_syn.c", "kernel/wdmsyn.c"},
                                       "host": {"kernel/wdmsyn.c", "kernel/bitmap.c"}}, build_links(t.src)
+
+        # The early contiguous reserve overrides only named kernel imports
+        # on the two kernels that take the reserve.
+        contiguous = ["MmAllocateContiguousMemory", "MmFreeContiguousMemory"]
+        full_names = [module + "!" + name for module in ("NTOSKRNL.EXE", "hal.dll")
+                      for name in contiguous]
+        for system in host_resolve.SYSTEMS:
+            _pe_exports(t.root / "exports" / system / "NTOSKRNL.EXE", contiguous)
+            _pe_exports(t.root / "exports" / system / "HAL.DLL", [])
+        where = host_resolve.resolve(t.root / "exports", full_names)
+        for system in host_resolve.SYSTEMS:
+            expected = "host" if system in ("nt31", "nt35") else "system"
+            for name in contiguous:
+                assert where[system]["NTOSKRNL.EXE!" + name] == expected, where[system]
+                assert where[system]["hal.dll!" + name] == "system", where[system]
 
         # Resolve native driver loading with the real host tables and synthetic
         # kernel exports, including the failure when the kernel lacks the name.
