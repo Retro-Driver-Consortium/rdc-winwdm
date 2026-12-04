@@ -24,7 +24,7 @@ The kit of the run that saw it (job `wwshots-w98-f3`) was built from the working
 
 None is confirmed as the cause. Each could fault in a `RunServices` start or its shutdown, and each is removed by record 0078:
 
-- The supplicant's event loop (`eloop_win.c`, wpa_supplicant 2.11) registers a console control handler declared without `WINAPI`, so a call to it unbalances the caller's stack, and it stays registered after the loop's event is closed.
+- The supplicant's event loop (`eloop_win.c`, wpa_supplicant 2.12, whose `eloop_win.c` is the same as 2.11's) registers a console control handler declared without `WINAPI`, so a call to it unbalances the caller's stack, and it stays registered after the loop's event is closed. Both are hazards, not shown causes: a fault needs a console control event to be delivered, and the traces show the early tray add simply failing until the taskbar exists.
 - `Shell_NotifyIconA` and `shell32.dll` were used before the taskbar existed, and a `TaskbarCreated` broadcast that arrived while an add was in progress started a second, nested add.
 - Four functions compiled by Open Watcom without stack probes took 5.7 KB to 16.6 KB of stack in one step (`WkUiParseScan`, `WkUiParseSaved`, `WkUiParseStatus`, `WkHostCommand`).
 

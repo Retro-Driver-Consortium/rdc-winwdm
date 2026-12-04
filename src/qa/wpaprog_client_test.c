@@ -8,7 +8,8 @@
 #include <string.h>
 
 typedef unsigned long DWORD, SECURITY_INFORMATION, *LPDWORD;
-typedef unsigned UINT;
+typedef unsigned UINT, WPARAM;
+typedef long LPARAM, LRESULT;
 typedef int HWND, HICON;
 typedef int BOOL, *LPBOOL, HANDLE, HMODULE;
 typedef const char *LPCSTR;
@@ -20,7 +21,20 @@ typedef struct {
 typedef void (*PROC)(void);
 
 #define WINAPI
+#define CALLBACK
+#define WM_CREATE 0x0001
+#define WM_DESTROY 0x0002
+#define WM_CLOSE 0x0010
+#define WM_QUERYENDSESSION 0x0011
+#define WM_ENDSESSION 0x0016
+#define WM_COMMAND 0x0111
+#define WM_TIMER 0x0113
+#define WM_LBUTTONDBLCLK 0x0203
+#define WM_RBUTTONUP 0x0205
 #define WM_APP 0x8000
+#define MSG_OPEN (WM_APP+2)
+#define MSG_INIT (WM_APP+3)
+#define SW_HIDE 0
 #define IDI_APPLICATION 32512
 #define LOBYTE(w) ((unsigned char)(w))
 #define LOWORD(w) ((unsigned short)(w))
@@ -51,10 +65,13 @@ enum { T_TITLE };
 static const char *const Text[] = {"Wireless networks"};
 static HWND Window = CLIENT_WINDOW;
 static char StateText[160];
-static int Is9x, WantTray, HasTray, Closing, AddingTray, TrayRestarted;
+static int Is9x, WantTray, HasTray, Closing, AddingTray, TrayRestarted, TrayMayExist;
+static int Ready;
+static unsigned Tick;
 static HMODULE Shell;
 static UINT TaskbarMessage;
 static int taskbar, shellLoads, adds, deletes, adding, broadcast, stopDuringAdd, hostStops;
+static int destroyed, quit, polls;
 static UINT posted;
 enum { SYSTEM_OWNER, OTHER_OWNER, NO_OWNER, QUERY_FAIL, OWNER_FAIL, EXPORT_MISSING };
 static SID systemSid = {1, 1, {0, 0, 0, 0, 0, 5}, {18}};
@@ -213,6 +230,59 @@ static void KillTimer(HWND hwnd, unsigned id) { assert(hwnd == Window && id); }
 static void WipeJoin(void) {}
 static void WkHostStop(void) { ++hostStops; }
 
+static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp);
+
+static void DestroyWindow(HWND hwnd)
+{
+    assert(hwnd == Window && !destroyed);
+    ++destroyed;
+    WindowProc(hwnd, WM_DESTROY, 0, 0);
+}
+
+static void PostQuitMessage(int code)
+{
+    assert(destroyed && !code);
+    ++quit;
+}
+
+static BOOL IsWindowVisible(HWND hwnd)
+{
+    assert(hwnd == Window && !destroyed);
+    return TRUE;
+}
+
+static BOOL IsIconic(HWND hwnd)
+{
+    assert(hwnd == Window && !destroyed);
+    return FALSE;
+}
+
+static void Events(void)
+{
+    assert(!destroyed && !hostStops);
+    ++polls;
+}
+
+static void ReadAdapters(void) { Events(); }
+static void ReadSaved(void) { Events(); }
+static void ReadScan(void) { Events(); }
+static void ReadStatus(void) { Events(); }
+static void SetTimer(HWND hwnd, unsigned id, UINT interval, void *callback)
+{
+    assert(hwnd == Window && id && interval && !callback && !destroyed);
+}
+
+static int CreateControls(void) { return TRUE; }
+static void Open(void) { assert(!destroyed); }
+static void Command(WPARAM wp) { (void)wp; }
+static void TrayMenu(void) { assert(!destroyed); }
+static void ShowWindow(HWND hwnd, int how) { assert(hwnd == Window && how == SW_HIDE); }
+static LRESULT DefWindowProcA(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
+{
+    assert(hwnd == Window && message && !wp && !lp);
+    return 0;
+}
+
 #include "wpaprog_client_under_test.h"
 
 static BOOL WINAPI notifyIcon(DWORD op, WkTrayData *data)
@@ -227,10 +297,10 @@ static BOOL WINAPI notifyIcon(DWORD op, WkTrayData *data)
     adding = 1;
     if (broadcast) {
         broadcast = 0;
-        assert(TrayMessage(Window, TaskbarMessage));
-        TrayRetry();  /* A timer dispatched inside the synchronous shell call. */
+        WindowProc(Window, TaskbarMessage, 0, 0);
+        WindowProc(Window, WM_TIMER, ID_TICK, 0);
     }
-    if (stopDuringAdd) Shutdown();
+    if (stopDuringAdd) WindowProc(Window, WM_ENDSESSION, TRUE, 0);
     adding = 0;
     return TRUE;
 }
@@ -242,7 +312,18 @@ static void runPosted(void)
     UINT message = posted;
     assert(message == MSG_TRY_TRAY);
     posted = 0;
-    assert(TrayMessage(Window, message));
+    WindowProc(Window, message, 0, 0);
+}
+
+static void resetTray(void)
+{
+    Is9x = WantTray = HasTray = Closing = AddingTray = TrayRestarted = TrayMayExist = 0;
+    Ready = Tick = 0;
+    Shell = 0;
+    NotifyIcon = NULL;
+    TaskbarMessage = posted = 0;
+    taskbar = shellLoads = adds = deletes = adding = broadcast = stopDuringAdd = hostStops = 0;
+    destroyed = quit = polls = 0;
 }
 
 static void testTray(void)
@@ -255,21 +336,64 @@ static void testTray(void)
     TrayRetry();
     assert(WantTray && !shellLoads && !adds);
     taskbar = broadcast = 1;
-    assert(TrayMessage(Window, TaskbarMessage));
+    WindowProc(Window, TaskbarMessage, 0, 0);
     assert(!shellLoads && !adds);
     runPosted();
     assert(shellLoads == 1 && adds == 1 && !HasTray);
     runPosted();
     assert(shellLoads == 1 && adds == 2 && HasTray);
 
-    assert(TrayMessage(Window, TaskbarMessage));
+    WindowProc(Window, TaskbarMessage, 0, 0);
     stopDuringAdd = 1;
     runPosted();
     assert(Closing && adds == 3 && deletes == 1 && !HasTray && hostStops == 1);
-    assert(TrayMessage(Window, TaskbarMessage));
-    assert(TrayMessage(Window, MSG_TRY_TRAY));
-    TrayRetry();
+    WindowProc(Window, TaskbarMessage, 0, 0);
+    WindowProc(Window, MSG_TRY_TRAY, 0, 0);
     assert(adds == 3 && shellLoads == 1 && !posted);
+}
+
+static void testTimerShutdownDuringAdd(void)
+{
+    resetTray();
+    Is9x = Ready = 1;
+    TrayStart(0x80000a04UL);
+    taskbar = stopDuringAdd = 1;
+
+    WindowProc(Window, WM_TIMER, ID_TICK, 0);
+
+    assert(Closing && adds == 1 && deletes == 1 && !HasTray && hostStops == 1);
+    assert(destroyed == 1 && quit == 1 && !Tick && !polls && !posted);
+}
+
+static void testShutdownBeforePostedRetry(void)
+{
+    resetTray();
+    Is9x = taskbar = broadcast = 1;
+    TrayStart(0x80000a04UL);
+    assert(adds == 1 && !HasTray && !deletes && posted == MSG_TRY_TRAY);
+
+    WindowProc(Window, WM_ENDSESSION, TRUE, 0);
+
+    assert(Closing && deletes == 1 && hostStops == 1 && destroyed == 1);
+    runPosted();
+    assert(adds == 1 && deletes == 1 && !posted);
+}
+
+static void testTimerOnlyTaskbar(void)
+{
+    /* Windows 95's first shell sends no TaskbarCreated: the tick alone adds. */
+    resetTray();
+    Is9x = Ready = 1;
+    TrayStart(0x80000a04UL);
+    WindowProc(Window, WM_TIMER, ID_TICK, 0);
+    assert(!shellLoads && !adds && !HasTray && !posted);
+    taskbar = 1;
+    WindowProc(Window, WM_TIMER, ID_TICK, 0);
+    assert(shellLoads == 1 && adds == 1 && HasTray && !posted && !Closing);
+    WindowProc(Window, WM_TIMER, ID_TICK, 0);
+    assert(shellLoads == 1 && adds == 1 && HasTray);
+    WindowProc(Window, WM_ENDSESSION, TRUE, 0);
+    assert(Closing && deletes == 1 && !HasTray);
 }
 
 static void reset(int test)
@@ -312,6 +436,9 @@ int main(void)
     assert(writes == 1 && closes == 1 && lastError == ERROR_BROKEN_PIPE);
 
     testTray();
+    testTimerShutdownDuringAdd();
+    testShutdownBeforePostedRetry();
+    testTimerOnlyTaskbar();
     puts("wpaprog client: pipe and tray lifecycle scenarios passed");
     return 0;
 }

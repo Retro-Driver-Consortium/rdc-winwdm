@@ -89,7 +89,7 @@ static HMODULE Shell;
 static WkNotifyIcon NotifyIcon;
 static WkTrayData Tray;
 static int Is9x, Family, HostResult, HasTray, WantTray, ByName, Ready, Closing;
-static int AddingTray, TrayRestarted;
+static int AddingTray, TrayRestarted, TrayMayExist;
 static UINT TaskbarMessage;
 static int ScanCount, SavedCount, AdapterCount, AdapterOk, AdapterUnsupported;
 static int EventsReady, LastJoinedWep;
@@ -122,7 +122,7 @@ static void SetState(const char *text)
 {
     Copy(StateText,text,sizeof(StateText));
     Put(C_STATE,StateText);
-    if (HasTray) {
+    if (!Closing && HasTray) {
         Copy(Tray.szTip,StateText,sizeof(Tray.szTip));
         NotifyIcon(1,&Tray);
     }
@@ -145,6 +145,7 @@ static void Info(void)
 {
     char text[WKUI_TEXT_MAX];
     WkUiInfoText(InfoBits(),Family,text,sizeof(text));
+    if (Closing) return;
     if (!*text && Is9x && HostResult!=WKWPA_OK) Copy(text,Text[T_START],sizeof(text));
     Put(C_INFO,text);
 }
@@ -213,13 +214,14 @@ static int Send(const char *command)
 {
     DWORD bytes, error;
     int result;
+    if (Closing) return 0;
     Reply[0]=0;
     if (Is9x) {
         result=WkHostCommand(command,Reply,WKUI_REPLY_MAX,NULL);
         Reply[WKUI_REPLY_MAX]=0;
         if (result==WKWPA_OK) return 1;
         Info();
-        SetState(Text[T_START]);
+        if (!Closing) SetState(Text[T_START]);
     } else {
         bytes=0;
         if (pipeRequest(command,Reply,WKUI_REPLY_MAX,&bytes)) {
@@ -440,7 +442,7 @@ static void ReadStatus(void)
         WkUiStateText(&status,text,sizeof(text));
         SetState(text);
     }
-    Info();
+    if (!Closing) Info();
 }
 
 static void Events(void)
@@ -565,6 +567,7 @@ static void Refresh(void)
 static void Open(void)
 {
     ShowWindow(Window,IsIconic(Window) ? SW_RESTORE : SW_SHOW);
+    if (Closing) return;
     SetForegroundWindow(Window);
     Tick=0;
 }
@@ -637,6 +640,14 @@ static int CreateControls(void)
 /* RunServices can start before Explorer, and the first Windows 95 shell
  * does not broadcast TaskbarCreated. Keep the timer retry, and post retries
  * on broadcasts so Shell_NotifyIconA can finish its synchronous send. */
+static void TrayDelete(void)
+{
+    HasTray=0;
+    if (!TrayMayExist) return;
+    TrayMayExist=0;
+    NotifyIcon(2,&Tray);
+}
+
 static void TrayRetry(void)
 {
     int added = 0;
@@ -656,13 +667,13 @@ static void TrayRetry(void)
             added=NotifyIcon(0,&Tray)!=0;
         }
     }
-    if (Closing) {
-        /* Shutdown may have run inside the shell's synchronous send. */
-        if (added) NotifyIcon(2,&Tray);
-    } else if (TrayRestarted) {
-        PostMessageA(Window,MSG_TRY_TRAY,0,0);
-    } else HasTray=added;
+    /* A broadcast can invalidate the retry state after the shell accepted
+     * the icon. Keep the add result for shutdown even in that case. */
+    if (added) TrayMayExist=1;
     AddingTray=0;
+    if (Closing) TrayDelete();
+    else if (TrayRestarted) PostMessageA(Window,MSG_TRY_TRAY,0,0);
+    else HasTray=added;
 }
 
 static void TrayStart(DWORD version)
@@ -700,8 +711,8 @@ static void TrayMenu(void)
     AppendMenuA(menu,MF_STRING,ID_EXIT,Text[Is9x ? T_EXIT_9X : T_EXIT]);
     GetCursorPos(&point);
     SetForegroundWindow(Window);
-    TrackPopupMenu(menu,TPM_RIGHTBUTTON,point.x,point.y,0,Window,NULL);
-    PostMessageA(Window,WM_NULL,0,0);
+    if (!Closing) TrackPopupMenu(menu,TPM_RIGHTBUTTON,point.x,point.y,0,Window,NULL);
+    if (!Closing) PostMessageA(Window,WM_NULL,0,0);
     DestroyMenu(menu);
 }
 
@@ -710,9 +721,70 @@ static void Shutdown(void)
     if (Closing) return;
     Closing=1;
     KillTimer(Window,ID_TICK); KillTimer(Window,ID_SCAN);
-    if (HasTray) { NotifyIcon(2,&Tray); HasTray=0; }
+    /* An in-flight add handles deletion when the shell send returns. */
+    if (!AddingTray) TrayDelete();
     WipeJoin();
     if (Is9x) WkHostStop();
+}
+
+static void
+Command(WPARAM wParam);
+
+static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
+{
+    int visible;
+    if (TrayMessage(hwnd,message)) return 0;
+    switch (message) {
+    case WM_CREATE:
+        Window=hwnd;
+        return CreateControls() ? 0 : -1;
+    case MSG_INIT:
+        if (Closing) return 0;
+        Ready=1;
+        Events();
+        if (!Closing) ReadAdapters();
+        if (!Closing) ReadSaved();
+        if (!Closing) ReadScan();
+        if (!Closing) ReadStatus();
+        if (!Closing) SetTimer(hwnd,ID_TICK,1000,NULL);
+        return 0;
+    case MSG_OPEN: Open(); return 0;
+    case WM_COMMAND: Command(wp); return 0;
+    case WM_TIMER:
+        if (Closing || !Ready) return 0;
+        if (wp==ID_SCAN) {
+            KillTimer(hwnd,ID_SCAN);
+            if (!Closing) ReadScan();
+            return 0;
+        }
+        TrayRetry();
+        if (Closing) return 0;
+        visible=IsWindowVisible(hwnd) && !IsIconic(hwnd);
+        if (Closing || (!visible && !HasTray)) return 0;
+        ++Tick; Events();
+        if (!Closing && Tick%(visible ? 2 : 5)==0) ReadStatus();
+        if (!Closing && visible && Tick%10==0) {
+            ReadAdapters();
+            if (!Closing) ReadSaved();
+            if (!Closing) ReadScan();
+        }
+        return 0;
+    case MSG_TRAY:
+        if (lp==WM_LBUTTONDBLCLK) Open();
+        else if (lp==WM_RBUTTONUP) TrayMenu();
+        return 0;
+    case WM_CLOSE:
+        if (Is9x || HasTray) ShowWindow(hwnd,SW_HIDE);
+        else DestroyWindow(hwnd);
+        return 0;
+    case WM_QUERYENDSESSION: return TRUE;
+    case WM_ENDSESSION:
+        if (wp && !Closing) { Shutdown(); DestroyWindow(hwnd); }
+        return 0;
+    case WM_DESTROY:
+        Shutdown(); PostQuitMessage(0); return 0;
+    }
+    return DefWindowProcA(hwnd,message,wp,lp);
 }
 
 static void Command(WPARAM wParam)
@@ -741,51 +813,6 @@ static void Command(WPARAM wParam)
             ReadAdapters(); ReadSaved(); ReadScan(); ReadStatus();
         }
     }
-}
-
-static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
-{
-    int visible;
-    if (TrayMessage(hwnd,message)) return 0;
-    switch (message) {
-    case WM_CREATE:
-        Window=hwnd;
-        return CreateControls() ? 0 : -1;
-    case MSG_INIT:
-        Ready=1;
-        Events(); ReadAdapters(); ReadSaved(); ReadScan(); ReadStatus();
-        SetTimer(hwnd,ID_TICK,1000,NULL);
-        return 0;
-    case MSG_OPEN: Open(); return 0;
-    case WM_COMMAND: Command(wp); return 0;
-    case WM_TIMER:
-        if (Closing || !Ready) return 0;
-        if (wp==ID_SCAN) { KillTimer(hwnd,ID_SCAN); ReadScan(); return 0; }
-        visible=IsWindowVisible(hwnd) && !IsIconic(hwnd);
-        TrayRetry();
-        if (!visible && !HasTray) return 0;
-        ++Tick; Events();
-        if (Tick%(visible ? 2 : 5)==0) ReadStatus();
-        if (visible && Tick%10==0) {
-            ReadAdapters(); ReadSaved(); ReadScan();
-        }
-        return 0;
-    case MSG_TRAY:
-        if (lp==WM_LBUTTONDBLCLK) Open();
-        else if (lp==WM_RBUTTONUP) TrayMenu();
-        return 0;
-    case WM_CLOSE:
-        if (Is9x || HasTray) ShowWindow(hwnd,SW_HIDE);
-        else DestroyWindow(hwnd);
-        return 0;
-    case WM_QUERYENDSESSION: return TRUE;
-    case WM_ENDSESSION:
-        if (wp) { Shutdown(); DestroyWindow(hwnd); }
-        return 0;
-    case WM_DESTROY:
-        Shutdown(); PostQuitMessage(0); return 0;
-    }
-    return DefWindowProcA(hwnd,message,wp,lp);
 }
 
 int PASCAL WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR tail, int show)
@@ -845,8 +872,11 @@ int PASCAL WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR tail, int show)
         while (*tail==' ') ++tail;
         background=!strnicmp(tail,"/background",11) && (!tail[11] || tail[11]==' ');
     }
-    if (!background || !WantTray) { ShowWindow(Window,show); UpdateWindow(Window); }
-    PostMessageA(Window,MSG_INIT,0,0);
+    if (!Closing && (!background || !WantTray)) {
+        ShowWindow(Window,show);
+        if (!Closing) UpdateWindow(Window);
+    }
+    if (!Closing) PostMessageA(Window,MSG_INIT,0,0);
     while ((result=GetMessageA(&msg,NULL,0,0))>0) {
         if (!IsDialogMessageA(Window,&msg)) {
             TranslateMessage(&msg); DispatchMessageA(&msg);

@@ -25,6 +25,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_w32 import W32  # noqa: E402
 from kits import tools_kit, tools_file  # noqa: E402
+from check_i386 import check as check_i386  # noqa: E402
 
 ALLOW_HEADER = (
     "# wpacheck.exe.allow: the imports of src/build/WPACHECK.EXE, the supplicant library's console probe\n"
@@ -95,7 +96,9 @@ def main(argv):
     draft_allow(root, exe)
     b.run("wpa-check-imports", [sys.executable, "-B", os.path.join(root, "scripts", "check-imports.py"),
                                 exe])
-    print("build_wpalib: WPACHECK.EXE linked; check_rt and check-imports passed")
+    if check_i386(exe):
+        return 1
+    print("build_wpalib: WPACHECK.EXE linked; check_rt, check-imports and check_i386 passed")
     return 0
 
 
