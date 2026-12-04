@@ -61,7 +61,8 @@ def capabilities(audit):
     check_importance_fallback(ROOT / "src/host/hkernel2.c")
     assert host.index('real("ntoskrnl.exe", name)') < host.index('lookup(WhKernelFallback3, name)')
     assert 'return WhXpCompareExchange64();' in host
-    assert host.index('real("ntoskrnl.exe", name)') < host.index('WhNtVersion == 0x0310')
+    assert host.index('real("ntoskrnl.exe", name)') < host.index('"Exfi386InterlockedDecrementLong") && WhNtVersion == 0x0310')
+    assert host.index('lookup(WhEarlyContiguousOverride, name)') < host.index('real("ntoskrnl.exe", name)')
     assert 'return WkW120HasCx8() ?' in read("kernel/wkw120.c")
     assert 'if (!hasCx8 || !hasCx8()) states[e].Present[k] = WK_UNKNOWN;' in read("kernel/wkw120vxd.c")
     assert 'return equal(module, "ntoskrnl.exe", 1) ? Wk120SupplementRoutine(&u) : NULL;' in read("w120/wkw120stub.c")
