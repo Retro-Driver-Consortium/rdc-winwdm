@@ -1,0 +1,24 @@
+# WDMWAV16.DRV: measured Win16 ordinals (Open Watcom import libraries).
+kernel!#4
+kernel!#15
+kernel!#17
+kernel!#18
+kernel!#36
+kernel!#50
+kernel!#95
+kernel!#96
+mmsystem!#31
+mmsystem!#900
+mmsystem!#905
+user!#6
+user!#10
+user!#12
+user!#41
+user!#53
+user!#57
+user!#107
+user!#108
+user!#110
+user!#114
+user!#403
+user!#471

@@ -1,7 +1,6 @@
 #include "kit.h"
-#include <stdio.h>
+#include "wkrt.h"
 #include <string.h>
-#include <io.h>
 
 /* SYSTEM.INI allows repeated device keys. Preserve every other entry and
  * comment byte-for-byte. Fixed transaction names also detect interrupted edits. */

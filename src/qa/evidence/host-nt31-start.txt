@@ -1,5 +1,5 @@
 WINWDM driver host on NT 3.1: the start-up stops (STOP 0x0A / 0x1E) and the boot-start stop,
-QEMU only (worker WD3, 23 November 2026)
+QEMU only
 
 Symptom (host-kernel-services.txt, host-winmm-nt.txt): NT 3.1 stopped in about half of the runs
 right after "HOSTCTL start" (STOP 0x0A in PsReturnPoolQuota, STOP 0x1E in
@@ -51,7 +51,7 @@ Runs with the fixed build (WDMHOST.SYS SHA-256
   HOSTCTL selftest, HOSTCTL wave install, WAVETEST play, HOSTCTL kstest:
     every run: selftest 0 failure(s), WAVETEST play 0 failure(s), kstest 0 failure(s), no STOP
     (gdb breakpoint on KeBugCheckEx not hit). Before the fix 2 of 4 runs of the same script
-    stopped (s1-s4 above; WD2's runs 2 and 4).
+    stopped (s1-s4 above; runs 2 and 4 of the earlier reading).
 
   System start ("HOSTCTL boot"), two boots on one disk copy:
     boot 1: install, HOSTCTL boot ("WDMHOST starts with the kernel (system start)"), wave install

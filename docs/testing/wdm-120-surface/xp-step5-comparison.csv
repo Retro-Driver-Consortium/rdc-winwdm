@@ -1,0 +1,1491 @@
+surface,profile,image,module,name,original provider,previous provider,current provider,original default,previous default,current default,current option
+XP extra,95 retail,DRIVER/atimpab.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/trid3dm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/tridkbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/tridxpm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,loose/flpydisk.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,loose/ndis.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,loose/slnt7554.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,loose/slntamr.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,loose/videoprt.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/i81xnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/mtxparhm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/s3gnbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/atimpab.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/trid3dm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/tridkbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/tridxpm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,loose/flpydisk.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,loose/ndis.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,loose/slnt7554.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,loose/slntamr.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,loose/videoprt.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/i81xnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/mtxparhm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/s3gnbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,NT 3.1,DRIVER/atimpab.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/trid3dm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/tridkbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/tridxpm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/flpydisk.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/ndis.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/slnt7554.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/slntamr.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/videoprt.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/i81xnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/mtxparhm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/s3gnbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/atimpab.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/trid3dm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/tridkbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/tridxpm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/flpydisk.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/ndis.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/slnt7554.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/slntamr.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/videoprt.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/i81xnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/mtxparhm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/s3gnbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/atimpab.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/trid3dm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/tridkbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/tridxpm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/flpydisk.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/ndis.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/slnt7554.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/slntamr.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/videoprt.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/i81xnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/mtxparhm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/s3gnbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/atimpab.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/trid3dm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/tridkbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/tridxpm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/flpydisk.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/ndis.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/slnt7554.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/slntamr.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/videoprt.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/i81xnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/mtxparhm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/s3gnbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/atimpab.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/trid3dm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/tridkbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/tridxpm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,loose/flpydisk.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,loose/ndis.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,loose/slnt7554.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,loose/slntamr.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,loose/videoprt.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/i81xnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/mtxparhm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/s3gnbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/atimpab.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/trid3dm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/tridkbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/tridxpm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,loose/flpydisk.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,loose/ndis.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,loose/slnt7554.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,loose/slntamr.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,loose/videoprt.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/i81xnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/mtxparhm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/s3gnbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/atimpab.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/trid3dm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/tridkbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/tridxpm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,loose/flpydisk.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,loose/ndis.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,loose/slnt7554.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,loose/slntamr.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,loose/videoprt.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,SP3/i81xnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,SP3/mtxparhm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,SP3/s3gnbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/atimpab.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/trid3dm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/tridkbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/tridxpm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/flpydisk.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/ndis.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/slnt7554.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/slntamr.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/videoprt.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/i81xnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/mtxparhm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/s3gnbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/atimpab.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/trid3dm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/tridkbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/tridxpm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/flpydisk.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/ndis.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/slnt7554.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/slntamr.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/videoprt.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/i81xnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/mtxparhm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/s3gnbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/atimpab.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/trid3dm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/tridkbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/tridxpm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/flpydisk.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/ndis.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/slnt7554.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/slntamr.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/videoprt.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/i81xnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/mtxparhm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/s3gnbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/atimpab.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/trid3dm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/tridkbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/tridxpm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/flpydisk.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/ndis.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/slnt7554.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/slntamr.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/videoprt.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/i81xnt5.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/mtxparhm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/s3gnbm.sys,ntoskrnl.exe,MmAllocateContiguousMemory,system,system,system,1,1,1,1
+XP extra,95 retail,loose/ndis.sys,ntoskrnl.exe,MmAllocateNonCachedMemory,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/ndis.sys,ntoskrnl.exe,MmAllocateNonCachedMemory,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/ndis.sys,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/ndis.sys,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/ndis.sys,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/ndis.sys,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
+XP extra,98 FE,loose/ndis.sys,ntoskrnl.exe,MmAllocateNonCachedMemory,held,held,held,0,0,0,0
+XP extra,98 SE,loose/ndis.sys,ntoskrnl.exe,MmAllocateNonCachedMemory,held,held,held,0,0,0,0
+XP extra,Me,loose/ndis.sys,ntoskrnl.exe,MmAllocateNonCachedMemory,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/ndis.sys,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/ndis.sys,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/ndis.sys,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/ndis.sys,ntoskrnl.exe,MmAllocateNonCachedMemory,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/atimpab.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/trid3dm.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/tridkbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/tridxpm.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,loose/flpydisk.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,loose/ndis.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,loose/slnt7554.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,loose/slntamr.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,loose/usbport.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/agp440.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/agpcpq.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/alim1541.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/amdagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/gagp30kx.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/i81xnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/mtxparhm.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/s3gnbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/sisagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/uagp35.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/viaagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/atimpab.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/trid3dm.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/tridkbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/tridxpm.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,loose/flpydisk.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,loose/ndis.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,loose/slnt7554.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,loose/slntamr.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,loose/usbport.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/agp440.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/agpcpq.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/alim1541.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/amdagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/gagp30kx.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/i81xnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/mtxparhm.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/s3gnbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/sisagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/uagp35.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/viaagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,exact,exact,exact,1,1,1,1
+XP extra,NT 3.1,DRIVER/atimpab.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/trid3dm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/tridkbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/tridxpm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/flpydisk.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/ndis.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/slnt7554.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/slntamr.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/usbport.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/agp440.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/agpcpq.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/alim1541.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/amdagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/gagp30kx.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/i81xnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/mtxparhm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/s3gnbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/sisagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/uagp35.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/viaagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/atimpab.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/trid3dm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/tridkbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/tridxpm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/flpydisk.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/ndis.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/slnt7554.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/slntamr.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/usbport.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/agp440.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/agpcpq.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/alim1541.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/amdagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/gagp30kx.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/i81xnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/mtxparhm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/s3gnbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/sisagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/uagp35.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/viaagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/atimpab.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/trid3dm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/tridkbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/tridxpm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/flpydisk.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/ndis.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/slnt7554.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/slntamr.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/usbport.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/agp440.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/agpcpq.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/alim1541.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/amdagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/gagp30kx.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/i81xnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/mtxparhm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/s3gnbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/sisagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/uagp35.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/viaagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/atimpab.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/trid3dm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/tridkbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/tridxpm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/flpydisk.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/ndis.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/slnt7554.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/slntamr.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/usbport.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/agp440.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/agpcpq.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/alim1541.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/amdagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/gagp30kx.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/i81xnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/mtxparhm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/s3gnbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/sisagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/uagp35.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/viaagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/atimpab.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/trid3dm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/tridkbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/tridxpm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,loose/flpydisk.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,loose/ndis.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,loose/slnt7554.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,loose/slntamr.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,loose/usbport.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/agp440.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/agpcpq.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/alim1541.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/amdagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/gagp30kx.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/i81xnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/mtxparhm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/s3gnbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/sisagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/uagp35.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/viaagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/atimpab.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/trid3dm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/tridkbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/tridxpm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,loose/flpydisk.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,loose/ndis.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,loose/slnt7554.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,loose/slntamr.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,loose/usbport.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/agp440.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/agpcpq.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/alim1541.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/amdagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/gagp30kx.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/i81xnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/mtxparhm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/s3gnbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/sisagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/uagp35.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/viaagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/atimpab.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/trid3dm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/tridkbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/tridxpm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,loose/flpydisk.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,loose/ndis.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,loose/slnt7554.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,loose/slntamr.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,loose/usbport.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,SP3/agp440.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,SP3/agpcpq.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,SP3/alim1541.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,SP3/amdagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,SP3/gagp30kx.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,SP3/i81xnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,SP3/mtxparhm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,SP3/s3gnbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,SP3/sisagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,SP3/uagp35.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,Me,SP3/viaagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/atimpab.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/trid3dm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/tridkbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/tridxpm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/flpydisk.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/ndis.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/slnt7554.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/slntamr.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/usbport.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/agp440.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/agpcpq.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/alim1541.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/amdagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/gagp30kx.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/i81xnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/mtxparhm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/s3gnbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/sisagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/uagp35.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/viaagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/atimpab.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/trid3dm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/tridkbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/tridxpm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/flpydisk.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/ndis.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/slnt7554.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/slntamr.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/usbport.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/agp440.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/agpcpq.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/alim1541.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/amdagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/gagp30kx.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/i81xnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/mtxparhm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/s3gnbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/sisagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/uagp35.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/viaagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/atimpab.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/trid3dm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/tridkbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/tridxpm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/flpydisk.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/ndis.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/slnt7554.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/slntamr.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/usbport.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/agp440.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/agpcpq.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/alim1541.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/amdagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/gagp30kx.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/i81xnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/mtxparhm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/s3gnbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/sisagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/uagp35.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/viaagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/atimpab.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/trid3dm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/tridkbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/tridxpm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/flpydisk.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/ndis.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/slnt7554.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/slntamr.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/usbport.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/agp440.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/agpcpq.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/alim1541.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/amdagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/gagp30kx.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/i81xnt5.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/mtxparhm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/s3gnbm.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/sisagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/uagp35.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/viaagp.sys,ntoskrnl.exe,MmFreeContiguousMemory,system,system,system,1,1,1,1
+XP extra,95 retail,loose/ndis.sys,ntoskrnl.exe,MmFreeNonCachedMemory,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/ndis.sys,ntoskrnl.exe,MmFreeNonCachedMemory,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/ndis.sys,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/ndis.sys,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/ndis.sys,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/ndis.sys,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
+XP extra,98 FE,loose/ndis.sys,ntoskrnl.exe,MmFreeNonCachedMemory,held,held,held,0,0,0,0
+XP extra,98 SE,loose/ndis.sys,ntoskrnl.exe,MmFreeNonCachedMemory,held,held,held,0,0,0,0
+XP extra,Me,loose/ndis.sys,ntoskrnl.exe,MmFreeNonCachedMemory,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/ndis.sys,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/ndis.sys,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/ndis.sys,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/ndis.sys,ntoskrnl.exe,MmFreeNonCachedMemory,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/3dfxvsm.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/ac97intc.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/atimpab.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/atimtai.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/cyzport.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/g200m.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/g400m.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/i740nt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/mgaum.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/nv3.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/otcsercb.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/trid3dm.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/tridkbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/tridxpm.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,loose/diskdump.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,loose/dmio.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,loose/hdaudbus.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,loose/pciidex.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,loose/scsiport.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,loose/slntamr.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,loose/usbport.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/agp440.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/agpcpq.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/alim1541.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/amdagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/ati2mtaa.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/ati2mtag.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/gagp30kx.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/i81xnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/mtxparhm.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/nv4_mini.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/p3.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/s3gnbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/sisagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/uagp35.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/viaagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/3dfxvsm.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/ac97intc.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/atimpab.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/atimtai.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/cyzport.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/g200m.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/g400m.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/i740nt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/mgaum.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/nv3.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/otcsercb.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/trid3dm.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/tridkbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/tridxpm.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,loose/diskdump.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,loose/dmio.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,loose/hdaudbus.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,loose/pciidex.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,loose/scsiport.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,loose/slntamr.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,loose/usbport.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/agp440.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/agpcpq.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/alim1541.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/amdagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/ati2mtaa.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/ati2mtag.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/gagp30kx.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/i81xnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/mtxparhm.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/nv4_mini.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/p3.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/s3gnbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/sisagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/uagp35.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/viaagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,exact,exact,exact,1,1,1,1
+XP extra,NT 3.1,DRIVER/3dfxvsm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/ac97intc.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/atimpab.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/atimtai.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/cyzport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/g200m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/g400m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/i740nt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/mgaum.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/nv3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/otcsercb.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/trid3dm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/tridkbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/tridxpm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/diskdump.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/dmio.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/hdaudbus.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/pciidex.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/scsiport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/slntamr.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/usbport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/agp440.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/agpcpq.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/alim1541.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/amdagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/ati2mtaa.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/ati2mtag.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/gagp30kx.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/i81xnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/mtxparhm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/nv4_mini.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/p3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/s3gnbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/sisagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/uagp35.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/viaagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/3dfxvsm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/ac97intc.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/atimpab.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/atimtai.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/cyzport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/g200m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/g400m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/i740nt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/mgaum.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/nv3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/otcsercb.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/trid3dm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/tridkbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/tridxpm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/diskdump.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/dmio.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/hdaudbus.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/pciidex.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/scsiport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/slntamr.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/usbport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/agp440.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/agpcpq.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/alim1541.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/amdagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/ati2mtaa.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/ati2mtag.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/gagp30kx.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/i81xnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/mtxparhm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/nv4_mini.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/p3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/s3gnbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/sisagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/uagp35.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/viaagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/3dfxvsm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/ac97intc.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/atimpab.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/atimtai.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/cyzport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/g200m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/g400m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/i740nt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/mgaum.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/nv3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/otcsercb.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/trid3dm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/tridkbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/tridxpm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/diskdump.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/dmio.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/hdaudbus.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/pciidex.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/scsiport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/slntamr.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/usbport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/agp440.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/agpcpq.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/alim1541.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/amdagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/ati2mtaa.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/ati2mtag.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/gagp30kx.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/i81xnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/mtxparhm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/nv4_mini.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/p3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/s3gnbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/sisagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/uagp35.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/viaagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/3dfxvsm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/ac97intc.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/atimpab.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/atimtai.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/cyzport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/g200m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/g400m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/i740nt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/mgaum.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/nv3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/otcsercb.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/trid3dm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/tridkbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/tridxpm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/diskdump.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/dmio.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/hdaudbus.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/pciidex.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/scsiport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/slntamr.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/usbport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/agp440.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/agpcpq.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/alim1541.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/amdagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/ati2mtaa.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/ati2mtag.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/gagp30kx.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/i81xnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/mtxparhm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/nv4_mini.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/p3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/s3gnbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/sisagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/uagp35.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/viaagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/3dfxvsm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/ac97intc.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/atimpab.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/atimtai.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/cyzport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/g200m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/g400m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/i740nt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/mgaum.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/nv3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/otcsercb.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/trid3dm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/tridkbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/tridxpm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/diskdump.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/dmio.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/hdaudbus.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/pciidex.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/scsiport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/slntamr.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/usbport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/agp440.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/agpcpq.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/alim1541.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/amdagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/ati2mtaa.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/ati2mtag.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/gagp30kx.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/i81xnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/mtxparhm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/nv4_mini.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/p3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/s3gnbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/sisagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/uagp35.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/viaagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/3dfxvsm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/ac97intc.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/atimpab.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/atimtai.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/cyzport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/g200m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/g400m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/i740nt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/mgaum.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/nv3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/otcsercb.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/trid3dm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/tridkbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/tridxpm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/diskdump.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/dmio.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/hdaudbus.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/pciidex.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/scsiport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/slntamr.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/usbport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/agp440.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/agpcpq.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/alim1541.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/amdagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/ati2mtaa.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/ati2mtag.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/gagp30kx.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/i81xnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/mtxparhm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/nv4_mini.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/p3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/s3gnbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/sisagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/uagp35.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/viaagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/3dfxvsm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/ac97intc.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/atimpab.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/atimtai.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/cyzport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/g200m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/g400m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/i740nt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/mgaum.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/nv3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/otcsercb.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/trid3dm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/tridkbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/tridxpm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/diskdump.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/dmio.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/hdaudbus.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/pciidex.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/scsiport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/slntamr.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/usbport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/agp440.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/agpcpq.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/alim1541.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/amdagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/ati2mtaa.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/ati2mtag.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/gagp30kx.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/i81xnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/mtxparhm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/nv4_mini.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/p3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/s3gnbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/sisagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/uagp35.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/viaagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/3dfxvsm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/ac97intc.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/atimpab.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/atimtai.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/cyzport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/g200m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/g400m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/i740nt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/mgaum.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/nv3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/otcsercb.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/trid3dm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/tridkbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/tridxpm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/diskdump.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/dmio.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/hdaudbus.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/pciidex.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/scsiport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/slntamr.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/usbport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/agp440.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/agpcpq.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/alim1541.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/amdagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/ati2mtaa.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/ati2mtag.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/gagp30kx.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/i81xnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/mtxparhm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/nv4_mini.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/p3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/s3gnbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/sisagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/uagp35.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/viaagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/3dfxvsm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/ac97intc.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/atimpab.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/atimtai.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/cyzport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/g200m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/g400m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/i740nt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/mgaum.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/nv3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/otcsercb.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/trid3dm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/tridkbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/tridxpm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/diskdump.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/dmio.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/hdaudbus.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/pciidex.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/scsiport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/slntamr.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/usbport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/agp440.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/agpcpq.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/alim1541.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/amdagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/ati2mtaa.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/ati2mtag.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/gagp30kx.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/i81xnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/mtxparhm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/nv4_mini.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/p3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/s3gnbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/sisagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/uagp35.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/viaagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/3dfxvsm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/ac97intc.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/atimpab.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/atimtai.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/cyzport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/g200m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/g400m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/i740nt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/mgaum.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/nv3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/otcsercb.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/trid3dm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/tridkbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/tridxpm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/diskdump.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/dmio.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/hdaudbus.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/pciidex.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/scsiport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/slntamr.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/usbport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/agp440.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/agpcpq.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/alim1541.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/amdagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/ati2mtaa.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/ati2mtag.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/gagp30kx.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/i81xnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/mtxparhm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/nv4_mini.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/p3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/s3gnbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/sisagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/uagp35.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/viaagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/3dfxvsm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/ac97intc.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/atimpab.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/atimtai.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/cyzport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/g200m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/g400m.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/i740nt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/mgaum.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/nv3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/otcsercb.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/sgiulnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/trid3dm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/tridkbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/tridxpm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/tsbvcap.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/diskdump.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/dmio.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/hdaudbus.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/pciidex.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/scsiport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/slntamr.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/usbport.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/agp440.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/agpcpq.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/alim1541.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/amdagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/ati2mtaa.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/ati2mtag.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/gagp30kx.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/i81xnt5.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/mtxparhm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/nv4_mini.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/p3.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/s3gnbm.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/sisagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/uagp35.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/viaagp.sys,ntoskrnl.exe,MmGetPhysicalAddress,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/atimpab.sys,ntoskrnl.exe,MmIsAddressValid,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/atimtai.sys,ntoskrnl.exe,MmIsAddressValid,exact,exact,exact,1,1,1,1
+XP extra,95 retail,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmIsAddressValid,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/ati2mtaa.sys,ntoskrnl.exe,MmIsAddressValid,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/ati2mtag.sys,ntoskrnl.exe,MmIsAddressValid,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/nv4_mini.sys,ntoskrnl.exe,MmIsAddressValid,exact,exact,exact,1,1,1,1
+XP extra,95 retail,SP3/rocket.sys,ntoskrnl.exe,MmIsAddressValid,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/atimpab.sys,ntoskrnl.exe,MmIsAddressValid,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/atimtai.sys,ntoskrnl.exe,MmIsAddressValid,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmIsAddressValid,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/ati2mtaa.sys,ntoskrnl.exe,MmIsAddressValid,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/ati2mtag.sys,ntoskrnl.exe,MmIsAddressValid,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/nv4_mini.sys,ntoskrnl.exe,MmIsAddressValid,exact,exact,exact,1,1,1,1
+XP extra,95 OSR2,SP3/rocket.sys,ntoskrnl.exe,MmIsAddressValid,exact,exact,exact,1,1,1,1
+XP extra,NT 3.1,DRIVER/atimpab.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/atimtai.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/ati2mtaa.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/ati2mtag.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/nv4_mini.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/rocket.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/atimpab.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/atimtai.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/ati2mtaa.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/ati2mtag.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/nv4_mini.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/rocket.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/atimpab.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/atimtai.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/ati2mtaa.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/ati2mtag.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/nv4_mini.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/rocket.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/atimpab.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/atimtai.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/ati2mtaa.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/ati2mtag.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/nv4_mini.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/rocket.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/atimpab.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/atimtai.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/ati2mtaa.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/ati2mtag.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/nv4_mini.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/rocket.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/atimpab.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/atimtai.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/ati2mtaa.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/ati2mtag.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/nv4_mini.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/rocket.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/atimpab.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/atimtai.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,Me,SP3/ati2mtaa.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,Me,SP3/ati2mtag.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,Me,SP3/nv4_mini.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,Me,SP3/rocket.sys,ntoskrnl.exe,MmIsAddressValid,held,held,held,0,0,0,0
+XP extra,2000 RTM,DRIVER/atimpab.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/atimtai.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/ati2mtaa.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/ati2mtag.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/nv4_mini.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/rocket.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/atimpab.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/atimtai.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/ati2mtaa.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/ati2mtag.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/nv4_mini.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/rocket.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/atimpab.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/atimtai.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/ati2mtaa.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/ati2mtag.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/nv4_mini.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/rocket.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/atimpab.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/atimtai.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/cwcosnt5.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/ati2mtaa.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/ati2mtag.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/nv4_mini.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/rocket.sys,ntoskrnl.exe,MmIsAddressValid,system,system,system,1,1,1,1
+XP extra,95 retail,loose/fltmgr.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,held,opt-in-partial,0,0,0,1
+XP extra,95 retail,loose/tdpipe.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,held,opt-in-partial,0,0,0,1
+XP extra,95 OSR2,loose/fltmgr.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,held,opt-in-partial,0,0,0,1
+XP extra,95 OSR2,loose/tdpipe.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,held,opt-in-partial,0,0,0,1
+XP extra,NT 3.1,loose/fltmgr.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/tdpipe.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/fltmgr.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/tdpipe.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/fltmgr.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/tdpipe.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/fltmgr.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/tdpipe.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,98 FE,loose/fltmgr.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,held,held,0,0,0,0
+XP extra,98 FE,loose/tdpipe.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,held,held,0,0,0,0
+XP extra,98 SE,loose/fltmgr.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,held,held,0,0,0,0
+XP extra,98 SE,loose/tdpipe.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,held,held,0,0,0,0
+XP extra,Me,loose/fltmgr.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,held,held,0,0,0,0
+XP extra,Me,loose/tdpipe.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/fltmgr.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/tdpipe.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/fltmgr.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/tdpipe.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/fltmgr.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/tdpipe.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/fltmgr.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/tdpipe.sys,ntoskrnl.exe,MmIsNonPagedSystemAddressValid,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/cyyport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,DRIVER/cyzport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,DRIVER/otcsercb.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/ndis.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/scsiport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/serial.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/tcpip.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,SP3/modem.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/cyyport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/cyzport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/otcsercb.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/ndis.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/scsiport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/serial.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/tcpip.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/modem.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/cyyport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/cyzport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/otcsercb.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,loose/ndis.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,loose/scsiport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,loose/serial.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,loose/tcpip.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/modem.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/cyyport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/cyzport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/otcsercb.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,loose/ndis.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,loose/scsiport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,loose/serial.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,loose/tcpip.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,SP3/modem.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,DRIVER/cyyport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/cyzport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/otcsercb.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/ndis.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/scsiport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/serial.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/tcpip.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/modem.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/cyyport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/cyzport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/otcsercb.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/ndis.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/scsiport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/serial.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/tcpip.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/modem.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/cyyport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/cyzport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/otcsercb.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,98 FE,loose/ndis.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,98 FE,loose/scsiport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,98 FE,loose/serial.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,98 FE,loose/tcpip.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/modem.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/cyyport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/cyzport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/otcsercb.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,98 SE,loose/ndis.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,98 SE,loose/scsiport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,98 SE,loose/serial.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,98 SE,loose/tcpip.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/modem.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/cyyport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/cyzport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/otcsercb.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,Me,loose/ndis.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,Me,loose/scsiport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,Me,loose/serial.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,Me,loose/tcpip.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,Me,SP3/modem.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,held,held,held,0,0,0,0
+XP extra,2000 RTM,DRIVER/cyyport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/cyzport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/otcsercb.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/ndis.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/scsiport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/serial.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/tcpip.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/modem.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/cyyport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/cyzport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/otcsercb.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/ndis.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/scsiport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/serial.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/tcpip.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/modem.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/cyyport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/cyzport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/otcsercb.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/ndis.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/scsiport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/serial.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/tcpip.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/modem.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/cyyport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/cyzport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/otcsercb.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/ndis.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/scsiport.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/serial.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/tcpip.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/modem.sys,ntoskrnl.exe,MmLockPagableSectionByHandle,system,system,system,1,1,1,1
+XP extra,95 retail,loose/dxg.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,95 retail,SP3/ati2mtag.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/dxg.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,95 OSR2,SP3/ati2mtag.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/dxg.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,NT 3.1,SP3/ati2mtag.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/dxg.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,NT 3.50,SP3/ati2mtag.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/dxg.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,NT 3.51,SP3/ati2mtag.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/dxg.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,NT 4.0,SP3/ati2mtag.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,98 FE,loose/dxg.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/ati2mtag.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,98 SE,loose/dxg.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/ati2mtag.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,Me,loose/dxg.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,Me,SP3/ati2mtag.sys,ntoskrnl.exe,MmMapUserAddressesToPage,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/dxg.sys,ntoskrnl.exe,MmMapUserAddressesToPage,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/ati2mtag.sys,ntoskrnl.exe,MmMapUserAddressesToPage,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/dxg.sys,ntoskrnl.exe,MmMapUserAddressesToPage,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/ati2mtag.sys,ntoskrnl.exe,MmMapUserAddressesToPage,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/dxg.sys,ntoskrnl.exe,MmMapUserAddressesToPage,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/ati2mtag.sys,ntoskrnl.exe,MmMapUserAddressesToPage,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/dxg.sys,ntoskrnl.exe,MmMapUserAddressesToPage,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/ati2mtag.sys,ntoskrnl.exe,MmMapUserAddressesToPage,system,system,system,1,1,1,1
+XP extra,95 retail,loose/videoprt.sys,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/videoprt.sys,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/videoprt.sys,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/videoprt.sys,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/videoprt.sys,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/videoprt.sys,ntoskrnl.exe,MmMapVideoDisplay,system,system,system,1,1,1,1
+XP extra,98 FE,loose/videoprt.sys,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
+XP extra,98 SE,loose/videoprt.sys,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
+XP extra,Me,loose/videoprt.sys,ntoskrnl.exe,MmMapVideoDisplay,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/videoprt.sys,ntoskrnl.exe,MmMapVideoDisplay,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/videoprt.sys,ntoskrnl.exe,MmMapVideoDisplay,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/videoprt.sys,ntoskrnl.exe,MmMapVideoDisplay,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/videoprt.sys,ntoskrnl.exe,MmMapVideoDisplay,system,system,system,1,1,1,1
+XP extra,95 retail,loose/win32k.sys,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/win32k.sys,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/win32k.sys,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/win32k.sys,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/win32k.sys,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/win32k.sys,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,98 FE,loose/win32k.sys,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,98 SE,loose/win32k.sys,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,Me,loose/win32k.sys,ntoskrnl.exe,MmMapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/win32k.sys,ntoskrnl.exe,MmMapViewInSessionSpace,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/win32k.sys,ntoskrnl.exe,MmMapViewInSessionSpace,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/win32k.sys,ntoskrnl.exe,MmMapViewInSessionSpace,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/win32k.sys,ntoskrnl.exe,MmMapViewInSessionSpace,system,system,system,1,1,1,1
+XP extra,95 retail,loose/mqac.sys,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/mqac.sys,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/mqac.sys,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/mqac.sys,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/mqac.sys,ntoskrnl.exe,MmMapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/mqac.sys,ntoskrnl.exe,MmMapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,98 FE,loose/mqac.sys,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,98 SE,loose/mqac.sys,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,Me,loose/mqac.sys,ntoskrnl.exe,MmMapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/mqac.sys,ntoskrnl.exe,MmMapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/mqac.sys,ntoskrnl.exe,MmMapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/mqac.sys,ntoskrnl.exe,MmMapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/mqac.sys,ntoskrnl.exe,MmMapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,95 retail,loose/dxg.sys,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,95 retail,loose/win32k.sys,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/dxg.sys,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/win32k.sys,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/dxg.sys,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/win32k.sys,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/dxg.sys,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/win32k.sys,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/dxg.sys,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/win32k.sys,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/dxg.sys,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/win32k.sys,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,98 FE,loose/dxg.sys,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,98 FE,loose/win32k.sys,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,98 SE,loose/dxg.sys,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,98 SE,loose/win32k.sys,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,Me,loose/dxg.sys,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,Me,loose/win32k.sys,ntoskrnl.exe,MmSecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/dxg.sys,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/win32k.sys,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/dxg.sys,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/win32k.sys,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/dxg.sys,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/win32k.sys,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/dxg.sys,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/win32k.sys,ntoskrnl.exe,MmSecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,95 retail,loose/videoprt.sys,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/videoprt.sys,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/videoprt.sys,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/videoprt.sys,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/videoprt.sys,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/videoprt.sys,ntoskrnl.exe,MmUnmapVideoDisplay,system,system,system,1,1,1,1
+XP extra,98 FE,loose/videoprt.sys,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
+XP extra,98 SE,loose/videoprt.sys,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
+XP extra,Me,loose/videoprt.sys,ntoskrnl.exe,MmUnmapVideoDisplay,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/videoprt.sys,ntoskrnl.exe,MmUnmapVideoDisplay,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/videoprt.sys,ntoskrnl.exe,MmUnmapVideoDisplay,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/videoprt.sys,ntoskrnl.exe,MmUnmapVideoDisplay,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/videoprt.sys,ntoskrnl.exe,MmUnmapVideoDisplay,system,system,system,1,1,1,1
+XP extra,95 retail,loose/win32k.sys,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/win32k.sys,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/win32k.sys,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/win32k.sys,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/win32k.sys,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/win32k.sys,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,98 FE,loose/win32k.sys,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,98 SE,loose/win32k.sys,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,Me,loose/win32k.sys,ntoskrnl.exe,MmUnmapViewInSessionSpace,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/win32k.sys,ntoskrnl.exe,MmUnmapViewInSessionSpace,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/win32k.sys,ntoskrnl.exe,MmUnmapViewInSessionSpace,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/win32k.sys,ntoskrnl.exe,MmUnmapViewInSessionSpace,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/win32k.sys,ntoskrnl.exe,MmUnmapViewInSessionSpace,system,system,system,1,1,1,1
+XP extra,95 retail,loose/mqac.sys,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/mqac.sys,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/mqac.sys,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/mqac.sys,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/mqac.sys,ntoskrnl.exe,MmUnmapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/mqac.sys,ntoskrnl.exe,MmUnmapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,98 FE,loose/mqac.sys,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,98 SE,loose/mqac.sys,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,Me,loose/mqac.sys,ntoskrnl.exe,MmUnmapViewInSystemSpace,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/mqac.sys,ntoskrnl.exe,MmUnmapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/mqac.sys,ntoskrnl.exe,MmUnmapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/mqac.sys,ntoskrnl.exe,MmUnmapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/mqac.sys,ntoskrnl.exe,MmUnmapViewInSystemSpace,system,system,system,1,1,1,1
+XP extra,95 retail,loose/dxg.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,95 retail,loose/win32k.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/dxg.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/win32k.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/dxg.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/win32k.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/dxg.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/win32k.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/dxg.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/win32k.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/dxg.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/win32k.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,98 FE,loose/dxg.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,98 FE,loose/win32k.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,98 SE,loose/dxg.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,98 SE,loose/win32k.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,Me,loose/dxg.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,Me,loose/win32k.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/dxg.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/win32k.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/dxg.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/win32k.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/dxg.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/win32k.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/dxg.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/win32k.sys,ntoskrnl.exe,MmUnsecureVirtualMemory,system,system,system,1,1,1,1
+466,98 FE,XP/USBSTOR.SYS,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,XP/USBSTOR.SYS,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,XP/USBSTOR.SYS,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,NT 3.1,XP/USBSTOR.SYS,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.50,XP/USBSTOR.SYS,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.51,XP/USBSTOR.SYS,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 4.0,XP/USBSTOR.SYS,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,98 FE,XP/ks.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,XP/ks.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,XP/ks.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 FE,XP/portcls.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,XP/portcls.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,XP/portcls.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,NT 3.1,XP/portcls.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.50,XP/portcls.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.51,XP/portcls.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 4.0,XP/portcls.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,98 FE,XP/stream.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,XP/stream.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,XP/stream.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,rdcuehci.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,rdcuehci.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 retail,rdcuehci.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,rdcuehci.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+466,NT 3.1,rdcuehci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.50,rdcuehci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.51,rdcuehci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 4.0,rdcuehci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+XP extra,95 retail,rdcuxhci.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,rdcuxhci.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+466,NT 3.1,rdcuxhci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.50,rdcuxhci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.51,rdcuxhci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 4.0,rdcuxhci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,95 retail,(capability),ntoskrnl.exe,RtlQueryRegistryValues,exact,exact,exact,1,1,1,1
+466,95 OSR2,(capability),ntoskrnl.exe,RtlQueryRegistryValues,exact,exact,exact,1,1,1,1
+466,NT 3.1,(capability),ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.50,(capability),ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.51,(capability),ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 4.0,(capability),ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,98 FE,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,98 SE,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,Me,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,2000 RTM,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,2000 SP1,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,2000 SP3,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,2000 SP4,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,95 retail,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,95 OSR2,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,NT 3.1,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,NT 3.50,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,NT 3.51,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,NT 4.0,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,98 FE,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,98 SE,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,Me,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,2000 RTM,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,2000 SP1,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,2000 SP3,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,2000 SP4,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,95 retail,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,95 OSR2,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.1,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.50,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.51,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,NT 4.0,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,98 FE,(capability),ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,(capability),ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,(capability),ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,2000 RTM,(capability),ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
+466,2000 SP1,(capability),ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
+466,2000 SP3,(capability),ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
+466,2000 SP4,(capability),ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
+466,95 retail,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,95 OSR2,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.1,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.50,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.51,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,NT 4.0,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,98 FE,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,98 SE,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,Me,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,2000 RTM,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,2000 SP1,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,2000 SP3,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,2000 SP4,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,95 retail,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,95 OSR2,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,NT 3.1,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,NT 3.50,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,NT 3.51,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,NT 4.0,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,98 FE,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,2000 RTM,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,system,system,system,1,1,1,1
+466,2000 SP1,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,system,system,system,1,1,1,1
+466,2000 SP3,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,system,system,system,1,1,1,1
+466,2000 SP4,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,system,system,system,1,1,1,1

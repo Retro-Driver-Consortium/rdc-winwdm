@@ -1,6 +1,10 @@
 /* NT kernel and HAL services that WDM drivers import but NT 3.1 - 4.0 lack,
  * plus small runtime helpers shared by the host. */
 #include "host.h"
+#include "hfsdpure.h"
+#include "hmsihlpr.h"
+#include "hxpdata.h"
+#include "htree.h"
 
 #undef ExAllocatePoolWithTag
 #undef ExFreePoolWithTag
@@ -85,7 +89,7 @@ void WhWcsAppendDec(PWCHAR to, ULONG value, SIZE_T capacity)
 
 LONG WhInterlockedAdd(volatile LONG *value, LONG add)
 {
-    return __atomic_add_fetch(value, add, __ATOMIC_SEQ_CST);
+    return WK_ADD_FETCH(value, add);
 }
 
 /* --------------------------------------------------------------- registry */
@@ -124,6 +128,11 @@ NTSTATUS WhQueryValue(HANDLE key, PCWSTR name, PULONG type, PVOID data, PULONG b
         else WhCopy(data, info->Data, info->DataLength);
         *bytes = info->DataLength;
         if (type) *type = info->Type;
+    } else if ((status == STATUS_BUFFER_OVERFLOW || status == STATUS_BUFFER_TOO_SMALL) &&
+               got > FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data)) {
+        /* Too small: the size the value needs, for the caller to ask again. */
+        *bytes = got - FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data);
+        status = STATUS_BUFFER_OVERFLOW;
     }
     WhFree(info);
     return status;
@@ -145,14 +154,13 @@ static PVOID NTAPI exAllocatePoolWithQuotaTag(POOL_TYPE pool, SIZE_T bytes, ULON
 
 static VOID NTAPI exFreePoolWithTag(PVOID block, ULONG tag) { (void)tag; ExFreePool(block); }
 
-static LONG __fastcall interlockedIncrement(volatile LONG *v) { return __atomic_add_fetch(v, 1, __ATOMIC_SEQ_CST); }
-static LONG __fastcall interlockedDecrement(volatile LONG *v) { return __atomic_sub_fetch(v, 1, __ATOMIC_SEQ_CST); }
-static LONG __fastcall interlockedExchange(volatile LONG *v, LONG x) { return __atomic_exchange_n(v, x, __ATOMIC_SEQ_CST); }
-static LONG __fastcall interlockedExchangeAdd(volatile LONG *v, LONG x) { return __atomic_fetch_add(v, x, __ATOMIC_SEQ_CST); }
+static LONG __fastcall interlockedIncrement(volatile LONG *v) { return WK_ADD_FETCH(v, 1); }
+static LONG __fastcall interlockedDecrement(volatile LONG *v) { return WK_ADD_FETCH(v, -1); }
+static LONG __fastcall interlockedExchange(volatile LONG *v, LONG x) { return WK_XCHG(v, x); }
+static LONG __fastcall interlockedExchangeAdd(volatile LONG *v, LONG x) { return WK_FETCH_ADD(v, x); }
 static LONG __fastcall interlockedCompareExchange(volatile LONG *v, LONG x, LONG c)
 {
-    __atomic_compare_exchange_n(v, &c, x, FALSE, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
-    return c;
+    return WK_CMPXCHG(v, x, c);
 }
 
 static LONG_PTR __fastcall obfReferenceObject(PVOID object)
@@ -194,6 +202,9 @@ static VOID __fastcall kfLowerIrql(KIRQL level) { KeLowerIrql(level); }
 static KIRQL NTAPI keRaiseIrqlToDpcLevel(void) { return kfRaiseIrql(DISPATCH_LEVEL); }
 static KIRQL NTAPI keRaiseIrqlToSynchLevel(void) { return kfRaiseIrql(DISPATCH_LEVEL + 1); }
 
+/* A hosted import does not establish lock ownership. Locks can also
+ * reach native NT plain-lock users. Keep all four calls on that protocol
+ * until the resolver can prove that every user of a lock is queued. */
 static VOID NTAPI keAcquireInStackQueuedSpinLock(PKSPIN_LOCK lock, PKLOCK_QUEUE_HANDLE handle)
 {
     handle->LockQueue.Lock = lock;
@@ -231,7 +242,7 @@ static VOID __fastcall exAcquireFastMutex(PFAST_MUTEX mutex)
 {
     KIRQL old;
     KeRaiseIrql(APC_LEVEL, &old);
-    if (__atomic_sub_fetch(&mutex->Count, 1, __ATOMIC_SEQ_CST) != 0) {
+    if (WK_ADD_FETCH(&mutex->Count, -1) != 0) {
         ++mutex->Contention;
         KeWaitForSingleObject(&mutex->Event, Executive, KernelMode, FALSE, NULL);
     }
@@ -243,17 +254,19 @@ static VOID __fastcall exReleaseFastMutex(PFAST_MUTEX mutex)
 {
     KIRQL old = (KIRQL)mutex->OldIrql;
     mutex->Owner = NULL;
-    if (__atomic_add_fetch(&mutex->Count, 1, __ATOMIC_SEQ_CST) != 1)
+    if (WK_ADD_FETCH(&mutex->Count, 1) != 1)
         KeSetEvent(&mutex->Event, 0, FALSE);
     KeLowerIrql(old);
 }
 
+VOID WhExAcquireFastMutex(PFAST_MUTEX mutex) { exAcquireFastMutex(mutex); }
+VOID WhExReleaseFastMutex(PFAST_MUTEX mutex) { exReleaseFastMutex(mutex); }
+
 static BOOLEAN __fastcall exTryToAcquireFastMutex(PFAST_MUTEX mutex)
 {
     KIRQL old;
-    LONG one = 1;
     KeRaiseIrql(APC_LEVEL, &old);
-    if (__atomic_compare_exchange_n(&mutex->Count, &one, 0, FALSE, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+    if (WK_CMPXCHG(&mutex->Count, 0, 1) == 1) {
         mutex->Owner = (PKTHREAD)1;
         mutex->OldIrql = old;
         return TRUE;
@@ -264,7 +277,7 @@ static BOOLEAN __fastcall exTryToAcquireFastMutex(PFAST_MUTEX mutex)
 
 static VOID __fastcall exAcquireFastMutexUnsafe(PFAST_MUTEX mutex)
 {
-    if (__atomic_sub_fetch(&mutex->Count, 1, __ATOMIC_SEQ_CST) != 0)
+    if (WK_ADD_FETCH(&mutex->Count, -1) != 0)
         KeWaitForSingleObject(&mutex->Event, Executive, KernelMode, FALSE, NULL);
     mutex->Owner = (PKTHREAD)1;
 }
@@ -272,7 +285,7 @@ static VOID __fastcall exAcquireFastMutexUnsafe(PFAST_MUTEX mutex)
 static VOID __fastcall exReleaseFastMutexUnsafe(PFAST_MUTEX mutex)
 {
     mutex->Owner = NULL;
-    if (__atomic_add_fetch(&mutex->Count, 1, __ATOMIC_SEQ_CST) != 1)
+    if (WK_ADD_FETCH(&mutex->Count, 1) != 1)
         KeSetEvent(&mutex->Event, 0, FALSE);
 }
 
@@ -323,7 +336,7 @@ static BOOLEAN NTAPI keSetTimerEx(PKTIMER timer, LARGE_INTEGER due, LONG period,
     WH_TIMER *t;
     BOOLEAN queued;
     KeAcquireSpinLock(&timerLock, &old);
-    t = findTimer(timer, period != 0);
+    t = findTimer(timer, (BOOLEAN)(period != 0));
     if (t) {
         t->Active = period != 0;
         t->Period = period;
@@ -368,16 +381,70 @@ static VOID NTAPI keQueryTickCountShim(PLARGE_INTEGER count)
 
 /* ------------------------------------------------------------------ Io */
 
+static PIRP NTAPI ioBuildAsynchronousFsdRequest(ULONG major, PDEVICE_OBJECT device,
+                                               PVOID buffer, ULONG length,
+                                               PLARGE_INTEGER offset, PIO_STATUS_BLOCK iosb)
+{
+    LARGE_INTEGER zero;
+    ULONG buildMajor = WhFsdBuildMajor(major, &buffer, length);
+    PIRP irp = IoBuildAsynchronousFsdRequest(buildMajor, device, buffer, length,
+                                            WhFsdOffset(offset, &zero), iosb);
+    if (irp && major != buildMajor)
+        IoGetNextIrpStackLocation(irp)->MajorFunction = (UCHAR)major;
+    return irp;
+}
+
+static PIRP NTAPI ioBuildSynchronousFsdRequest(ULONG major, PDEVICE_OBJECT device,
+                                              PVOID buffer, ULONG length,
+                                              PLARGE_INTEGER offset, PKEVENT event,
+                                              PIO_STATUS_BLOCK iosb)
+{
+    LARGE_INTEGER zero;
+    ULONG buildMajor = WhFsdBuildMajor(major, &buffer, length);
+    PIRP irp = IoBuildSynchronousFsdRequest(buildMajor, device, buffer, length,
+                                           WhFsdOffset(offset, &zero), event, iosb);
+    if (irp && major != buildMajor)
+        IoGetNextIrpStackLocation(irp)->MajorFunction = (UCHAR)major;
+    return irp;
+}
+
+const WH_EXPORT WhFsdOverride[] = {
+    { "IoBuildAsynchronousFsdRequest", (PVOID)ioBuildAsynchronousFsdRequest },
+    { "IoBuildSynchronousFsdRequest", (PVOID)ioBuildSynchronousFsdRequest },
+    { NULL, NULL }
+};
+
 static NTSTATUS NTAPI ioWmiRegistrationControl(PDEVICE_OBJECT device, ULONG action)
 {
     (void)device; (void)action;
     return STATUS_SUCCESS;
 }
 
+/* The host reports Windows 2000's WDM 1.10 on NT 3.1 - 4.0 (maintainers:
+ * "Report 1.10 (Recommended)"; design record 0003): the drivers it hosts
+ * take their NT paths, not the Windows 98 ones that WDM 1.00 selects, and
+ * the host gives those paths the Plug and Play manager they expect. Its
+ * USBD stand-in reports Windows 2000's USBDI version to match. */
 static BOOLEAN NTAPI ioIsWdmVersionAvailable(UCHAR major, UCHAR minor)
 {
-    /* The host implements the Windows 2000 (WDM 1.10) driver interfaces. */
-    return major < 1 || (major == 1 && minor <= 0x10);
+    return (BOOLEAN)WhLevelAvailable(WhSystemLevel, major, minor);
+}
+
+/* The system-wide answer, which MmGetSystemRoutineAddress and an image bound
+ * by no choice of its own get: the host's level unless the system-wide value
+ * lowers it (design record 0006, section 3, point 5). */
+unsigned WhSystemLevel = WH_LEVEL_HOST;
+
+/* One fixed routine per level, to which the loader binds each image's import:
+ * no caller's address is looked at (question 50). */
+static BOOLEAN NTAPI wdmLevel10(UCHAR major, UCHAR minor) { return (BOOLEAN)WhLevelAvailable(WH_LEVEL_10, major, minor); }
+static BOOLEAN NTAPI wdmLevel105(UCHAR major, UCHAR minor) { return (BOOLEAN)WhLevelAvailable(WH_LEVEL_105, major, minor); }
+static BOOLEAN NTAPI wdmLevel110(UCHAR major, UCHAR minor) { return (BOOLEAN)WhLevelAvailable(WH_LEVEL_110, major, minor); }
+static BOOLEAN NTAPI wdmLevel120(UCHAR major, UCHAR minor) { return (BOOLEAN)WhLevelAvailable(WH_LEVEL_120, major, minor); }
+
+PVOID WhLevelRoutine(unsigned level)
+{
+    return level == WH_LEVEL_10 ? (PVOID)wdmLevel10 : level == WH_LEVEL_105 ? (PVOID)wdmLevel105 : level == WH_LEVEL_120 ? (PVOID)wdmLevel120 : (PVOID)wdmLevel110;
 }
 
 static PDEVICE_OBJECT topOf(PDEVICE_OBJECT device)
@@ -386,16 +453,10 @@ static PDEVICE_OBJECT topOf(PDEVICE_OBJECT device)
     return device;
 }
 
-static PDEVICE_OBJECT NTAPI ioGetAttachedDevice(PDEVICE_OBJECT device) { return topOf(device); }
+PDEVICE_OBJECT NTAPI WhIoGetAttachedDevice(PDEVICE_OBJECT device);
+PDEVICE_OBJECT NTAPI WhIoGetAttachedDeviceReference(PDEVICE_OBJECT device);
 
-static PDEVICE_OBJECT NTAPI ioGetAttachedDeviceReference(PDEVICE_OBJECT device)
-{
-    device = topOf(device);
-    ObReferenceObjectByPointer(device, 0, NULL, KernelMode);
-    return device;
-}
-
-static PDEVICE_OBJECT NTAPI ioAttachDeviceToDeviceStack(PDEVICE_OBJECT source, PDEVICE_OBJECT target)
+PDEVICE_OBJECT NTAPI WhAttachFallback(PDEVICE_OBJECT source, PDEVICE_OBJECT target)
 {
     KIRQL old;
     PDEVICE_OBJECT top;
@@ -410,10 +471,7 @@ static PDEVICE_OBJECT NTAPI ioAttachDeviceToDeviceStack(PDEVICE_OBJECT source, P
     return top;
 }
 
-static VOID NTAPI ioDetachDevice(PDEVICE_OBJECT target)
-{
-    target->AttachedDevice = NULL;
-}
+
 
 static NTSTATUS NTAPI ioAllocateDriverObjectExtension(PDRIVER_OBJECT object, PVOID id, ULONG size, PVOID *out)
 {
@@ -448,12 +506,20 @@ typedef struct {
     PDEVICE_OBJECT Device;
     WH_WORKITEM_ROUTINE Routine;
     PVOID Context;
+    WH_DRIVER *Owner;
+    BOOLEAN Referenced;
 } WH_WORKITEM;
 
 static VOID NTAPI workItemThunk(PVOID context)
 {
     WH_WORKITEM *w = context;
-    w->Routine(w->Device, w->Context);
+    PDEVICE_OBJECT device = w->Device;
+    WH_DRIVER *owner = w->Owner;
+    BOOLEAN referenced = w->Referenced;
+    /* The callback can free or requeue the work item. */
+    w->Routine(device, w->Context);
+    if (referenced) ObDereferenceObject(device);
+    WhDropDriverWork(owner);
 }
 
 static PVOID NTAPI ioAllocateWorkItem(PDEVICE_OBJECT device)
@@ -470,6 +536,8 @@ static VOID NTAPI ioQueueWorkItem(PVOID item, WH_WORKITEM_ROUTINE routine, WORK_
     WH_WORKITEM *w = item;
     w->Routine = routine;
     w->Context = context;
+    w->Owner = WhHoldDriverWork((PVOID)routine);
+    w->Referenced = (BOOLEAN)NT_SUCCESS(ObReferenceObjectByPointer(w->Device, 0, NULL, KernelMode));
     w->Item.WorkerRoutine = workItemThunk;
     w->Item.Parameter = w;
     w->Item.List.Flink = NULL;
@@ -484,12 +552,37 @@ static NTSTATUS NTAPI ioReportResourceUsageShim(PUNICODE_STRING className, PDRIV
                                  deviceList, deviceSize, override, conflict);
 }
 
-typedef VOID (NTAPI *WH_REINIT)(PDRIVER_OBJECT, PVOID, ULONG);
-static VOID NTAPI ioRegisterDriverReinitialization(PDRIVER_OBJECT driver, WH_REINIT routine, PVOID context)
+static ULONG xpReinitLock(VOID)
 {
-    /* The host calls the routine once after the driver's entry point. */
-    WhLog("host: driver reinitialization requested\n");
-    routine(driver, context, 1);
+    KIRQL old;
+    KeAcquireSpinLock(&WhGlobalLock, &old);
+    return old;
+}
+
+static VOID xpReinitUnlock(ULONG token) { KeReleaseSpinLock(&WhGlobalLock, (KIRQL)token); }
+#define xpReinitAlloc(bytes) WhAlloc(NonPagedPool, (bytes))
+#define xpReinitFree WhFree
+#define xpReinitIrql KeGetCurrentIrql
+#include "../kernel/wdxpreinit.h"
+
+NTSTATUS WhXpRunDriverEntry(WK_XP_DRIVER_ENTRY entry, PDRIVER_OBJECT driver, PUNICODE_STRING path)
+{
+    return xpRunEntry(entry, driver, path);
+}
+
+VOID WhXpDropReinit(PDRIVER_OBJECT driver)
+{
+    xpDropReinit(driver);
+}
+
+VOID WhXpFlushReinit(VOID)
+{
+    xpFlushReinit();
+}
+
+static VOID NTAPI ioRegisterDriverReinitialization(PDRIVER_OBJECT driver, WK_XP_REINITIALIZE routine, PVOID context)
+{
+    xpQueueReinit(driver, routine, context);
 }
 
 /* --------------------------------------------------------------- Power */
@@ -499,10 +592,15 @@ static VOID NTAPI poStartNextPowerIrp(PIRP irp) { (void)irp; }
 
 static POWER_STATE NTAPI poSetPowerState(PDEVICE_OBJECT device, POWER_STATE_TYPE type, POWER_STATE state)
 {
-    WH_PDO *pdo = WhPdoFromDevice(WhBottomDevice(device));
+    WH_NODE *n = WhNodeFromDevice(device);
     POWER_STATE old;
     old.DeviceState = PowerDeviceD0;
-    if (pdo && type == DevicePowerState) { old.DeviceState = pdo->Power; pdo->Power = state.DeviceState; }
+    if (n && type == DevicePowerState) {
+        old.DeviceState = n->Power;
+        n->Power = state.DeviceState;
+        if (n->HostPdo) n->HostPdo->Power = state.DeviceState;
+    }
+    WhNodeRelease(n);
     return old;
 }
 
@@ -569,11 +667,7 @@ static PVOID NTAPI mmMapLockedPagesSpecifyCache(PMDL mdl, KPROCESSOR_MODE mode, 
 
 static PVOID NTAPI mmGetSystemRoutineAddress(PUNICODE_STRING name)
 {
-    char text[WH_MAX_NAME];
-    ULONG i;
-    for (i = 0; i < name->Length / 2u && i + 1 < sizeof(text); ++i) text[i] = (char)name->Buffer[i];
-    text[i] = 0;
-    return WhResolveImport("ntoskrnl.exe", text);
+    return WhMsiHostedRoutine(name);
 }
 
 static VOID NTAPI rtlAssert(PVOID assertion, PVOID file, ULONG line, PCHAR message)
@@ -583,20 +677,20 @@ static VOID NTAPI rtlAssert(PVOID assertion, PVOID file, ULONG line, PCHAR messa
 
 static ULONG __cdecl dbgPrint(PCSTR format, ...)
 {
-    __builtin_va_list args;
-    __builtin_va_start(args, format);
+    va_list args;
+    va_start(args, format);
     WhLogV(format, args);
-    __builtin_va_end(args);
+    va_end(args);
     return 0;
 }
 
 static ULONG __cdecl dbgPrintEx(ULONG component, ULONG level, PCSTR format, ...)
 {
-    __builtin_va_list args;
+    va_list args;
     (void)component; (void)level;
-    __builtin_va_start(args, format);
+    va_start(args, format);
     WhLogV(format, args);
-    __builtin_va_end(args);
+    va_end(args);
     return 0;
 }
 
@@ -671,147 +765,6 @@ static int __cdecl crtTolower(int c) { return lower(c); }
 static WCHAR __cdecl crtTowupper(WCHAR c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 static WCHAR __cdecl crtTowlower(WCHAR c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 
-/* A small formatter for _snwprintf, swprintf, sprintf and _snprintf. */
-typedef struct { PVOID Out; SIZE_T Cap, Len; BOOLEAN Wide; } FMT;
-
-static void fput(FMT *f, ULONG c)
-{
-    if (f->Len + 1 < f->Cap || f->Cap == (SIZE_T)-1) {
-        if (f->Wide) ((PWCHAR)f->Out)[f->Len] = (WCHAR)c; else ((PCHAR)f->Out)[f->Len] = (CHAR)c;
-    }
-    ++f->Len;
-}
-
-static void fnum(FMT *f, ULONGLONG v, unsigned base, int width, char pad, BOOLEAN upper, BOOLEAN neg)
-{
-    char d[24];
-    int n = 0;
-    do { unsigned x = (unsigned)(v % base); d[n++] = (char)(x < 10 ? '0' + x : (upper ? 'A' : 'a') + x - 10); v /= base; } while (v);
-    if (neg) { if (pad == '0') fput(f, '-'); else ++n; }
-    while (width-- > n) fput(f, (UCHAR)pad);
-    if (neg) { if (pad != '0') { fput(f, '-'); --n; } }
-    while (n) fput(f, (UCHAR)d[--n]);
-}
-
-static int fmtv(FMT *f, const void *format, __builtin_va_list a)
-{
-    const UCHAR *n8 = format;
-    const WCHAR *n16 = format;
-    for (;;) {
-        ULONG c = f->Wide ? *n16++ : *n8++;
-        int width = 0, longs = 0, shortForm = 0;
-        char pad = ' ';
-        if (!c) break;
-        if (c != '%') { fput(f, c); continue; }
-        c = f->Wide ? *n16++ : *n8++;
-        while (c == '-' || c == '#' || c == '+' || c == ' ' || c == '0') { if (c == '0') pad = '0'; c = f->Wide ? *n16++ : *n8++; }
-        while (c >= '0' && c <= '9') { width = width * 10 + (int)(c - '0'); c = f->Wide ? *n16++ : *n8++; }
-        if (c == '.') { c = f->Wide ? *n16++ : *n8++; while (c >= '0' && c <= '9') c = f->Wide ? *n16++ : *n8++; }
-        while (c == 'l' || c == 'h' || c == 'w' || c == 'I') {
-            if (c == 'l' || c == 'w') ++longs; else if (c == 'h') shortForm = 1;
-            else if (c == 'I') { ULONG x = f->Wide ? n16[0] : n8[0], y = f->Wide ? n16[1] : n8[1];
-                if (x == '6' && y == '4') { longs = 2; if (f->Wide) n16 += 2; else n8 += 2; } }
-            c = f->Wide ? *n16++ : *n8++;
-        }
-        switch (c) {
-        case 'd': case 'i': {
-            LONGLONG v = longs >= 2 ? __builtin_va_arg(a, LONGLONG) : __builtin_va_arg(a, LONG);
-            fnum(f, v < 0 ? (ULONGLONG)-v : (ULONGLONG)v, 10, width, pad, FALSE, v < 0);
-            break;
-        }
-        case 'u': case 'x': case 'X': case 'o': {
-            ULONGLONG v = longs >= 2 ? __builtin_va_arg(a, ULONGLONG) : __builtin_va_arg(a, ULONG);
-            fnum(f, v, c == 'u' ? 10 : c == 'o' ? 8 : 16, width, pad, c == 'X', FALSE);
-            break;
-        }
-        case 'p': fnum(f, (ULONG_PTR)__builtin_va_arg(a, PVOID), 16, 8, '0', TRUE, FALSE); break;
-        case 'c': case 'C': fput(f, (ULONG)__builtin_va_arg(a, int)); break;
-        case 's': case 'S': {
-            /* %s is the format's own width, %S and %ls/%hs select the other one. */
-            BOOLEAN wideArg = c == 's' ? (shortForm ? FALSE : longs ? TRUE : f->Wide) : (shortForm ? FALSE : !f->Wide || longs);
-            PVOID s = __builtin_va_arg(a, PVOID);
-            if (!s) s = wideArg ? (PVOID)L"(null)" : (PVOID)"(null)";
-            if (wideArg) { PCWSTR w = s; while (*w) fput(f, *w++); }
-            else { const UCHAR *b = s; while (*b) fput(f, *b++); }
-            break;
-        }
-        case 'Z': {
-            PUNICODE_STRING u = __builtin_va_arg(a, PUNICODE_STRING);
-            ULONG i;
-            if (u && u->Buffer) for (i = 0; i < u->Length / 2u; ++i) fput(f, u->Buffer[i]);
-            break;
-        }
-        case '%': fput(f, '%'); break;
-        default: fput(f, c); break;
-        }
-    }
-    if (f->Cap && f->Cap != (SIZE_T)-1) {
-        SIZE_T end = f->Len < f->Cap ? f->Len : f->Cap - 1;
-        if (f->Wide) ((PWCHAR)f->Out)[end] = 0; else ((PCHAR)f->Out)[end] = 0;
-    } else if (f->Cap == (SIZE_T)-1) {
-        if (f->Wide) ((PWCHAR)f->Out)[f->Len] = 0; else ((PCHAR)f->Out)[f->Len] = 0;
-    }
-    return (int)f->Len;
-}
-
-static int __cdecl crtSnwprintf(WCHAR *out, size_t cap, const WCHAR *format, ...)
-{
-    FMT f = { out, cap, 0, TRUE };
-    __builtin_va_list a;
-    int n;
-    __builtin_va_start(a, format);
-    n = fmtv(&f, format, a);
-    __builtin_va_end(a);
-    return (SIZE_T)n >= cap ? -1 : n;
-}
-
-static int __cdecl crtSwprintf(WCHAR *out, const WCHAR *format, ...)
-{
-    FMT f = { out, (SIZE_T)-1, 0, TRUE };
-    __builtin_va_list a;
-    int n;
-    __builtin_va_start(a, format);
-    n = fmtv(&f, format, a);
-    __builtin_va_end(a);
-    return n;
-}
-
-static int __cdecl crtSnprintf(char *out, size_t cap, const char *format, ...)
-{
-    FMT f = { out, cap, 0, FALSE };
-    __builtin_va_list a;
-    int n;
-    __builtin_va_start(a, format);
-    n = fmtv(&f, format, a);
-    __builtin_va_end(a);
-    return (SIZE_T)n >= cap ? -1 : n;
-}
-
-static int __cdecl crtSprintf(char *out, const char *format, ...)
-{
-    FMT f = { out, (SIZE_T)-1, 0, FALSE };
-    __builtin_va_list a;
-    int n;
-    __builtin_va_start(a, format);
-    n = fmtv(&f, format, a);
-    __builtin_va_end(a);
-    return n;
-}
-
-static int __cdecl crtVsnprintf(char *out, size_t cap, const char *format, __builtin_va_list a)
-{
-    FMT f = { out, cap, 0, FALSE };
-    int n = fmtv(&f, format, a);
-    return (SIZE_T)n >= cap ? -1 : n;
-}
-
-static int __cdecl crtVsnwprintf(WCHAR *out, size_t cap, const WCHAR *format, __builtin_va_list a)
-{
-    FMT f = { out, cap, 0, TRUE };
-    int n = fmtv(&f, format, a);
-    return (SIZE_T)n >= cap ? -1 : n;
-}
-
 /* ------------------------------------------------- legacy HAL bus access */
 
 static ULONG NTAPI halGetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG slot, PVOID buffer, ULONG offset, ULONG length)
@@ -826,16 +779,21 @@ static ULONG NTAPI halGetBusDataByOffset(BUS_DATA_TYPE type, ULONG bus, ULONG sl
     return got - offset;
 }
 
-/* Data exports newer kernels have: the host keeps their values. */
-static ULONG hostHighestUser = 0x7ffeffff;
-static PVOID hostHighestUserAddress = (PVOID)0x7ffeffff;
-static BOOLEAN hostDebuggerEnabled = FALSE;
 static ULONG hostBuildNumber = 0xf0000000 | 528;   /* only used by NT 3.1 (build 528) */
 
 extern char whAllmul[], whAlldiv[], whAulldiv[], whAllrem[], whAullrem[], whAllshl[], whAllshr[], whAullshr[],
             whAlldvrm[], whAulldvrm[];
 
 #define E(name, fn) { name, (PVOID)(fn) }
+
+static BOOLEAN hostDebuggerEnabled = FALSE;
+
+const WH_EXPORT WhXpDataFallback[] = {
+    E("KdDebuggerEnabled", &hostDebuggerEnabled),
+    E("MmHighestUserAddress", &hostHighestUserAddress),
+    E("MmUserProbeAddress", &hostUserProbeAddress),
+    { NULL, NULL }
+};
 /* Used when the running kernel does not export the name. */
 const WH_EXPORT WhKernelFallback[] = {
     E("ExAllocatePoolWithTag", exAllocatePoolWithTag),
@@ -861,14 +819,14 @@ const WH_EXPORT WhKernelFallback[] = {
     E("KeQueryTickCount", keQueryTickCountShim),
     E("IoWMIRegistrationControl", ioWmiRegistrationControl),
     E("IoIsWdmVersionAvailable", ioIsWdmVersionAvailable),
-    E("IoGetAttachedDevice", ioGetAttachedDevice),
-    E("IoGetAttachedDeviceReference", ioGetAttachedDeviceReference),
-    E("IoAttachDeviceToDeviceStack", ioAttachDeviceToDeviceStack),
-    E("IoDetachDevice", ioDetachDevice),
+    E("IoGetAttachedDevice", WhIoGetAttachedDevice),
+    E("IoGetAttachedDeviceReference", WhIoGetAttachedDeviceReference),
+
     E("IoAllocateWorkItem", ioAllocateWorkItem),
     E("IoFreeWorkItem", ioFreeWorkItem),
     E("IoQueueWorkItem", ioQueueWorkItem),
     E("IoGetDmaAdapter", WhIoGetDmaAdapter),
+    E("WkDmaGetLegacyAdapter", WhDmaGetLegacyAdapter),
     E("IoGetDeviceProperty", WhIoGetDeviceProperty),
     E("IoRegisterDeviceInterface", WhIoRegisterDeviceInterface),
     E("IoSetDeviceInterfaceState", WhIoSetDeviceInterfaceState),
@@ -891,21 +849,56 @@ const WH_EXPORT WhKernelFallback[] = {
     E("wcscat", crtWcscat), E("strcmp", crtStrcmp), E("wcscmp", crtWcscmp), E("_stricmp", crtStricmp),
     E("_wcsicmp", crtWcsicmp), E("strncmp", crtStrncmp), E("strncpy", crtStrncpy),
     E("toupper", crtToupper), E("tolower", crtTolower), E("towupper", crtTowupper), E("towlower", crtTowlower),
-    E("_snwprintf", crtSnwprintf), E("swprintf", crtSwprintf), E("_snprintf", crtSnprintf),
-    E("sprintf", crtSprintf), E("_vsnprintf", crtVsnprintf), E("_vsnwprintf", crtVsnwprintf),
     E("_allmul", whAllmul), E("_alldiv", whAlldiv), E("_aulldiv", whAulldiv), E("_allrem", whAllrem),
     E("_aullrem", whAullrem), E("_allshl", whAllshl), E("_allshr", whAllshr), E("_aullshr", whAullshr),
     E("_alldvrm", whAlldvrm), E("_aulldvrm", whAulldvrm),
-    E("MmHighestUserAddress", &hostHighestUserAddress),
-    E("MmUserProbeAddress", &hostHighestUser),
-    E("KdDebuggerEnabled", &hostDebuggerEnabled),
     E("NtBuildNumber", &hostBuildNumber),
     { NULL, NULL }
 };
 
+/* Used before the kernel's own on NT 3.1 to 3.51 (hexport.c). */
+const WH_EXPORT WhExactInterlocked[] = {
+    E("InterlockedIncrement", interlockedIncrement),
+    E("InterlockedDecrement", interlockedDecrement),
+    { NULL, NULL }
+};
+
 /* Always used, even when the kernel exports the name. */
+VOID NTAPI WhIoDeleteDevice(PDEVICE_OBJECT device);
+
+/* The compiler's handlers for drivers built with __try (kernel/wkseh.c and
+ * wkseh.asm; design record 0007, section 4a): no release before Windows 2000
+ * exports _except_handler3, so the host gives it, and to an image that
+ * imports it gives the three that work with it as one set, in place of a
+ * kernel's own: _abnormal_termination knows only the unwind registration of
+ * its own _local_unwind2. An image that does not import it (one built for
+ * _except_handler2) keeps the kernel's set, through the tables below. */
+int __cdecl _except_handler3(void *record, void *registration, void *context, void *dispatcher);
+void __cdecl _local_unwind2(void *registration, long stop);
+void __cdecl _global_unwind2(void *registration);
+int __cdecl _abnormal_termination(void);
+
+const WH_EXPORT WhSehSet[] = {
+    E("_except_handler3", _except_handler3),
+    E("_local_unwind2", _local_unwind2),
+    E("_global_unwind2", _global_unwind2),
+    E("_abnormal_termination", _abnormal_termination),
+    { NULL, NULL }
+};
+
+PVOID WhSehRoutine(const char *name)
+{
+    const WH_EXPORT *e;
+    for (e = WhSehSet; e->Name; ++e)
+        if (!crtStrcmp(e->Name, name)) return e->Address;
+    return NULL;
+}
+
 const WH_EXPORT WhKernelOverride[] = {
     E("IoCreateDevice", WhIoCreateDevice),
+    E("IoDeleteDevice", WhIoDeleteDevice),
+    E("IoDetachDevice", WhIoDetachDevice),
+    E("IoAttachDeviceToDeviceStack", WhIoAttachDeviceToDeviceStack),
     E("KeCancelTimer", keCancelTimer),
     E("IoReportResourceUsage", ioReportResourceUsageShim),
     E("IoRegisterDriverReinitialization", ioRegisterDriverReinitialization),
@@ -939,8 +932,11 @@ const WH_EXPORT WhKernelFallback2[] = {
     { NULL, NULL }
 };
 
+void WhCallbackInit(void);
+
 NTSTATUS WhKernelInit(void)
 {
     KeInitializeSpinLock(&timerLock);
+    WhCallbackInit();
     return STATUS_SUCCESS;
 }

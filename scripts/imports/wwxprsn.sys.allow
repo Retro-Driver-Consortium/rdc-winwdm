@@ -1,0 +1,4 @@
+# WWXPRSN.SYS, XP step 12 held reason callback probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!KeDeregisterBugCheckReasonCallback
+ntoskrnl.exe!KeRegisterBugCheckReasonCallback

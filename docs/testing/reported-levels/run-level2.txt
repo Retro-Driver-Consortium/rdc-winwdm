@@ -1,0 +1,7 @@
+@echo off
+rem Record 0006, second boot on the first boot's disk: the values written before the restart.
+a:\hostctl start > a:\start2.txt
+a:\hostctl hold NUL 10 > nul
+a:\hostctl level > a:\level2.txt
+a:\hostctl log > a:\log2.txt
+echo DONE > a:\done2.txt

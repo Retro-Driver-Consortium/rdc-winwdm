@@ -1,0 +1,23 @@
+
+WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST at fa4f0000
+host: kernel 3.51 at 80100000, HAL at 80400000
+host: kernel image 2fc653bc 000cec3e, a thread's priority is its byte 2f
+host: loading wklvla from \SystemRoot\System32\drivers\wklvla.sys
+host: WKLVLIB told WDM level 100 (its own setting)
+host: mapped WKLVLIB.SYS at fcd04000 (24576 bytes, alignment 1000/1000)
+host: mapped wklvla.sys at fcd0a000 (24576 bytes, alignment 1000/1000)
+wklvl A DriverEntry: own 1.0=1 1.10=1 1.20=0 routine 1.0=1 1.10=1 1.20=0 library 1.0=1 1.10=0 1.20=0 usbdi 300
+host: wklvla DriverEntry -> 0
+host: loading wklvlb from \SystemRoot\System32\drivers\wklvlb.sys
+host: wklvlb told WDM level 100 (its own setting)
+host: wklvlb.sys has a level of its own and imports WKLVLIB.SYS, which answers for itself
+host: mapped wklvlb.sys at fccfe000 (24576 bytes, alignment 1000/1000)
+wklvl B DriverEntry: own 1.0=1 1.10=0 1.20=0 routine 1.0=1 1.10=1 1.20=0 library 1.0=1 1.10=0 1.20=0 usbdi 300
+host: wklvlb DriverEntry -> 0
+host: wklvlib has no ImagePath
+host: wklvlb in 0 stack(s) (0)
+host: wklvla in 0 stack(s) (0)
+host: WINUSB not present (c0000034)
+wklvl A later: own 1.0=1 1.10=1 1.20=0 routine 1.0=1 1.10=1 1.20=0 library 1.0=1 1.10=0 1.20=0 usbdi 300
+wklvl B later: own 1.0=1 1.10=0 1.20=0 routine 1.0=1 1.10=1 1.20=0 library 1.0=1 1.10=0 1.20=0 usbdi 300
+host: shutdown: 0 stack(s) told

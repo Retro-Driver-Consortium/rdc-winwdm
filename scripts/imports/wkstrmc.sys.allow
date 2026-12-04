@@ -1,0 +1,43 @@
+# wkstrmc.sys.allow: the imports of src/build/WKSTRMC.SYS, the kernel client of STREAM.SYS's readings on
+# Windows 95 (src/qa/stream_kclient.c; design record 0033, section 8, step 6; scripts/check-imports.py;
+# the format in README.md here).
+# Drafted with check-imports.py --report from the image built from source on branch wt/streamC.
+# Every row a name of WINWDM.386's tables.
+
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExAllocatePoolWithTag
+ntoskrnl.exe!ExFreePool
+ntoskrnl.exe!IoAllocateIrp
+ntoskrnl.exe!IoAllocateWorkItem
+ntoskrnl.exe!IoAttachDeviceToDeviceStack
+ntoskrnl.exe!IoBuildDeviceIoControlRequest
+ntoskrnl.exe!IoCancelIrp
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoDeleteDevice
+ntoskrnl.exe!IoDetachDevice
+ntoskrnl.exe!IoFreeIrp
+ntoskrnl.exe!IoFreeWorkItem
+ntoskrnl.exe!IoGetDeviceInterfaces
+ntoskrnl.exe!IoGetDeviceObjectPointer
+ntoskrnl.exe!IoGetRelatedDeviceObject
+ntoskrnl.exe!IoQueueWorkItem
+ntoskrnl.exe!IofCallDriver
+ntoskrnl.exe!IofCompleteRequest
+ntoskrnl.exe!KeCancelTimer
+ntoskrnl.exe!KeClearEvent
+ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!KeInitializeDpc
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeInitializeTimer
+ntoskrnl.exe!KeReadStateEvent
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeSetTimer
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!ObReferenceObjectByHandle
+ntoskrnl.exe!ObfDereferenceObject
+ntoskrnl.exe!PoCallDriver
+ntoskrnl.exe!PoStartNextPowerIrp
+ntoskrnl.exe!RtlCompareMemory
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwCreateFile

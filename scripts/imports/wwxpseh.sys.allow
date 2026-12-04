@@ -1,0 +1,5 @@
+# WWXPSEH.SYS, XP step 11 probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExRaiseAccessViolation
+ntoskrnl.exe!ExRaiseDatatypeMisalignment
+ntoskrnl.exe!_except_handler3

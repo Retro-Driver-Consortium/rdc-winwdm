@@ -1,0 +1,10 @@
+> RTTEST
+rt_test: 85 checks, 0 failures
+rt_test: 85 checks, 0 failures
+exit 0
+> RTTEST "a b" plain
+argv[1]=[a b]
+argv[2]=[plain]
+rt_test: 85 checks, 0 failures
+rt_test: 85 checks, 0 failures
+exit 0

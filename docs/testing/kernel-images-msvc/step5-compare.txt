@@ -1,0 +1,293 @@
+== WINWDM.386  (A: gcc base build, B: msvc)
+header   cpu            same 2
+header   os             same 4
+header   flags          same 32800
+header   pagesize       same 4096
+header   nobj           same 1
+header   npreload       same 0
+header   ninstpreload   same 0
+header   ninstdemand    same 0
+header   nimpmod        same 0
+header   eipobj         same 0
+header   eip            same 0
+header   espobj         same 0
+header   esp            same 0
+header   autods         2 | 0
+header   ndirect        same 0
+header   nrsrc          same 0
+npages   
+    A 46
+    B 33
+objects  
+    A [(187296, 0, '0x2245', 1, 46)]
+    B [(131108, 0, '0x2245', 1, 33)]
+resnames same [('WDMKIT', 0)]
+nonres   same [('_WkDescriptor', 1)]
+entries  same [(3, 1, 1, 0)]
+fixups   
+    A {('internal', 7, 1): 2819}
+    B {('internal', 7, 1): 2050}
+impmods  same []
+ddb      sdkver         same '0x300'
+ddb      devnum         same '0x7bd1'
+ddb      major          same 0
+ddb      minor          same 1
+ddb      flags          same '0x0'
+ddb      name           same b'WDMKIT  '
+ddb      initorder      same '0x80000000'
+ddb      control_off    same '0x38'
+size     
+    A 212585
+    B 149453
+== W100.386  (A: gcc base build, B: msvc)
+header   cpu            same 2
+header   os             same 4
+header   flags          same 32800
+header   pagesize       same 4096
+header   nobj           same 1
+header   npreload       same 0
+header   ninstpreload   same 0
+header   ninstdemand    same 0
+header   nimpmod        same 0
+header   eipobj         same 0
+header   eip            same 0
+header   espobj         same 0
+header   esp            same 0
+header   autods         2 | 0
+header   ndirect        same 0
+header   nrsrc          same 0
+npages   
+    A 46
+    B 33
+objects  
+    A [(187296, 0, '0x2245', 1, 46)]
+    B [(131108, 0, '0x2245', 1, 33)]
+resnames same [('WDMKIT', 0)]
+nonres   same [('_WkDescriptor', 1)]
+entries  same [(3, 1, 1, 0)]
+fixups   
+    A {('internal', 7, 1): 2819}
+    B {('internal', 7, 1): 2050}
+impmods  same []
+ddb      sdkver         same '0x300'
+ddb      devnum         same '0x7bd1'
+ddb      major          same 0
+ddb      minor          same 1
+ddb      flags          same '0x0'
+ddb      name           same b'WDMKIT  '
+ddb      initorder      same '0x80000000'
+ddb      control_off    same '0x38'
+size     
+    A 212585
+    B 149453
+== W105.386  (A: gcc base build, B: msvc)
+header   cpu            same 2
+header   os             same 4
+header   flags          same 32800
+header   pagesize       same 4096
+header   nobj           same 1
+header   npreload       same 0
+header   ninstpreload   same 0
+header   ninstdemand    same 0
+header   nimpmod        same 0
+header   eipobj         same 0
+header   eip            same 0
+header   espobj         same 0
+header   esp            same 0
+header   autods         2 | 0
+header   ndirect        same 0
+header   nrsrc          same 0
+npages   
+    A 46
+    B 33
+objects  
+    A [(187296, 0, '0x2245', 1, 46)]
+    B [(131108, 0, '0x2245', 1, 33)]
+resnames same [('WDMKIT', 0)]
+nonres   same [('_WkDescriptor', 1)]
+entries  same [(3, 1, 1, 0)]
+fixups   
+    A {('internal', 7, 1): 2819}
+    B {('internal', 7, 1): 2050}
+impmods  same []
+ddb      sdkver         same '0x300'
+ddb      devnum         same '0x7bd1'
+ddb      major          same 0
+ddb      minor          same 1
+ddb      flags          same '0x0'
+ddb      name           same b'WDMKIT  '
+ddb      initorder      same '0x80000000'
+ddb      control_off    same '0x38'
+size     
+    A 212585
+    B 149453
+== W110.386  (A: gcc base build, B: msvc)
+header   cpu            same 2
+header   os             same 4
+header   flags          same 32800
+header   pagesize       same 4096
+header   nobj           same 1
+header   npreload       same 0
+header   ninstpreload   same 0
+header   ninstdemand    same 0
+header   nimpmod        same 0
+header   eipobj         same 0
+header   eip            same 0
+header   espobj         same 0
+header   esp            same 0
+header   autods         2 | 0
+header   ndirect        same 0
+header   nrsrc          same 0
+npages   
+    A 46
+    B 33
+objects  
+    A [(187296, 0, '0x2245', 1, 46)]
+    B [(131108, 0, '0x2245', 1, 33)]
+resnames same [('WDMKIT', 0)]
+nonres   same [('_WkDescriptor', 1)]
+entries  same [(3, 1, 1, 0)]
+fixups   
+    A {('internal', 7, 1): 2819}
+    B {('internal', 7, 1): 2050}
+impmods  same []
+ddb      sdkver         same '0x300'
+ddb      devnum         same '0x7bd1'
+ddb      major          same 0
+ddb      minor          same 1
+ddb      flags          same '0x0'
+ddb      name           same b'WDMKIT  '
+ddb      initorder      same '0x80000000'
+ddb      control_off    same '0x38'
+size     
+    A 212585
+    B 149453
+== W120.386  (A: gcc base build, B: msvc)
+header   cpu            same 2
+header   os             same 4
+header   flags          same 32800
+header   pagesize       same 4096
+header   nobj           same 1
+header   npreload       same 0
+header   ninstpreload   same 0
+header   ninstdemand    same 0
+header   nimpmod        same 0
+header   eipobj         same 0
+header   eip            same 0
+header   espobj         same 0
+header   esp            same 0
+header   autods         2 | 0
+header   ndirect        same 0
+header   nrsrc          same 0
+npages   
+    A 46
+    B 33
+objects  
+    A [(187296, 0, '0x2245', 1, 46)]
+    B [(131108, 0, '0x2245', 1, 33)]
+resnames same [('WDMKIT', 0)]
+nonres   same [('_WkDescriptor', 1)]
+entries  same [(3, 1, 1, 0)]
+fixups   
+    A {('internal', 7, 1): 2819}
+    B {('internal', 7, 1): 2050}
+impmods  same []
+ddb      sdkver         same '0x300'
+ddb      devnum         same '0x7bd1'
+ddb      major          same 0
+ddb      minor          same 1
+ddb      flags          same '0x0'
+ddb      name           same b'WDMKIT  '
+ddb      initorder      same '0x80000000'
+ddb      control_off    same '0x38'
+size     
+    A 212585
+    B 149453
+== W130.386  (A: gcc base build, B: msvc)
+header   cpu            same 2
+header   os             same 4
+header   flags          same 32800
+header   pagesize       same 4096
+header   nobj           same 1
+header   npreload       same 0
+header   ninstpreload   same 0
+header   ninstdemand    same 0
+header   nimpmod        same 0
+header   eipobj         same 0
+header   eip            same 0
+header   espobj         same 0
+header   esp            same 0
+header   autods         2 | 0
+header   ndirect        same 0
+header   nrsrc          same 0
+npages   
+    A 46
+    B 33
+objects  
+    A [(187296, 0, '0x2245', 1, 46)]
+    B [(131108, 0, '0x2245', 1, 33)]
+resnames same [('WDMKIT', 0)]
+nonres   same [('_WkDescriptor', 1)]
+entries  same [(3, 1, 1, 0)]
+fixups   
+    A {('internal', 7, 1): 2819}
+    B {('internal', 7, 1): 2050}
+impmods  same []
+ddb      sdkver         same '0x300'
+ddb      devnum         same '0x7bd1'
+ddb      major          same 0
+ddb      minor          same 1
+ddb      flags          same '0x0'
+ddb      name           same b'WDMKIT  '
+ddb      initorder      same '0x80000000'
+ddb      control_off    same '0x38'
+size     
+    A 212585
+    B 149453
+== fsdiag/WINWDM.386  (A: gcc objects of the base build linked again, B: msvc)
+header   cpu            same 2
+header   os             same 4
+header   flags          same 32800
+header   pagesize       same 4096
+header   nobj           same 1
+header   npreload       same 0
+header   ninstpreload   same 0
+header   ninstdemand    same 0
+header   nimpmod        same 0
+header   eipobj         same 0
+header   eip            same 0
+header   espobj         same 0
+header   esp            same 0
+header   autods         2 | 0
+header   ndirect        same 0
+header   nrsrc          same 0
+npages   
+    A 46
+    B 33
+objects  
+    A [(187872, 0, '0x2245', 1, 46)]
+    B [(131620, 0, '0x2245', 1, 33)]
+resnames same [('WDMKIT', 0)]
+nonres   same [('_WkDescriptor', 1)]
+entries  same [(3, 1, 1, 0)]
+fixups   
+    A {('internal', 7, 1): 2852}
+    B {('internal', 7, 1): 2075}
+impmods  same []
+ddb      sdkver         same '0x300'
+ddb      devnum         same '0x7bd1'
+ddb      major          same 0
+ddb      minor          same 1
+ddb      flags          same '0x0'
+ddb      name           same b'WDMKIT  '
+ddb      initorder      same '0x80000000'
+ddb      control_off    same '0x38'
+size     
+    A 213461
+    B 150189
+== WINWDM.386 import rows: same 66
+== W100.386 import rows: same 66
+== W105.386 import rows: same 66
+== W110.386 import rows: same 66
+== W120.386 import rows: same 66
+== W130.386 import rows: same 66

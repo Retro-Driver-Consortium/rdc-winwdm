@@ -8,6 +8,14 @@
 #include <ksmedia.h>
 #include "ks_pin_test.h"
 
+#ifdef _MSC_VER
+/* ntifs.h's, which the Windows 2000 DDK does not have, as WDK 7.1 declares it
+ * (inc/ddk/ntifs.h). */
+NTSYSAPI NTSTATUS NTAPI ZwDeviceIoControlFile(HANDLE FileHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine,
+    PVOID ApcContext, PIO_STATUS_BLOCK IoStatusBlock, ULONG IoControlCode, PVOID InputBuffer,
+    ULONG InputBufferLength, PVOID OutputBuffer, ULONG OutputBufferLength);
+#endif
+
 #define PACKET_BYTES 512
 typedef struct { ULONG Id; KSSTATE State; } PIN;
 typedef struct { KSEMAPHORE TestLock; ULONG Used; UCHAR Data[PACKET_BYTES]; } FILTER;
@@ -84,7 +92,7 @@ static NTSTATUS pinControl(FILTER *filter, PIN *pin, PIRP irp, PIO_STACK_LOCATIO
         pin->State = *state;
         return STATUS_SUCCESS;
     }
-    if (code != (pin->Id ? IOCTL_KS_READ_STREAM : IOCTL_KS_WRITE_STREAM)) return STATUS_INVALID_DEVICE_REQUEST;
+    if (code != (ULONG)(pin->Id ? IOCTL_KS_READ_STREAM : IOCTL_KS_WRITE_STREAM)) return STATUS_INVALID_DEVICE_REQUEST;
     if (pin->State != KSSTATE_RUN) return STATUS_INVALID_DEVICE_STATE;
     if (output != sizeof(*header) || !header || header->Size != sizeof(*header) || !header->Data ||
         header->OptionsFlags || header->FrameExtent > PACKET_BYTES) return STATUS_INVALID_PARAMETER;
@@ -112,9 +120,11 @@ static NTSTATUS control(HANDLE pin, ULONG code, PVOID input, ULONG inBytes, PVOI
     return NT_SUCCESS(status) ? io.Status : status;
 }
 
+typedef struct { KSPIN_CONNECT Connect; KSDATAFORMAT_WAVEFORMATEX Format; } PIN_REQUEST;
+
 static NTSTATUS roundTrip(void)
 {
-    struct { KSPIN_CONNECT Connect; KSDATAFORMAT_WAVEFORMATEX Format; } request = {0};
+    PIN_REQUEST request = {0};
     KSPROPERTY property = {0};
     KSSTREAM_HEADER header = {0};
     UCHAR sent[PACKET_BYTES], received[PACKET_BYTES];
@@ -125,7 +135,7 @@ static NTSTATUS roundTrip(void)
     ULONG access = GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, i;
     NTSTATUS status;
     KSSTATE state;
-    C_ASSERT(FIELD_OFFSET(__typeof__(request), Format) == sizeof(KSPIN_CONNECT));
+    C_ASSERT(FIELD_OFFSET(PIN_REQUEST, Format) == sizeof(KSPIN_CONNECT));
     RtlInitUnicodeString(&path, name);
     InitializeObjectAttributes(&attributes, &path, OBJ_CASE_INSENSITIVE, NULL, NULL);
     status = ZwCreateFile(&root, access, &attributes, &io, NULL, FILE_ATTRIBUTE_NORMAL,

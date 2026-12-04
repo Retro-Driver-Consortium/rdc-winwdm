@@ -1,0 +1,958 @@
+surface,profile,image,module,name,original provider,previous provider,step 2 provider,original default,previous default,step 2 default,step 2 option
+XP extra,95 retail,DRIVER/3dfxvsm.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/3dfxvsm.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/3dfxvsm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/3dfxvsm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/3dfxvsm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/3dfxvsm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/3dfxvsm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/3dfxvsm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/3dfxvsm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/3dfxvsm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/3dfxvsm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/3dfxvsm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/3dfxvsm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/dgapci.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/dgapci.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/dgapci.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/dgapci.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/dgapci.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/dgapci.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/dgapci.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/dgapci.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/dgapci.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/dgapci.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/dgapci.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/dgapci.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/dgapci.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/trid3dm.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/trid3dm.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/trid3dm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/trid3dm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/trid3dm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/trid3dm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/trid3dm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/trid3dm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/trid3dm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/trid3dm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/trid3dm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/trid3dm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/trid3dm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/tridkbm.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/tridkbm.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/tridkbm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/tridkbm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/tridkbm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/tridkbm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/tridkbm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/tridkbm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/tridkbm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/tridkbm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/tridkbm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/tridkbm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/tridkbm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/tridxpm.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/tridxpm.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/tridxpm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/tridxpm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/tridxpm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/tridxpm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/tridxpm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/tridxpm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/tridxpm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/tridxpm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/tridxpm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/tridxpm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/tridxpm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/usr1801.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/usr1801.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/usr1801.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/usr1801.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/usr1801.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/usr1801.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/usr1801.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/usr1801.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/usr1801.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/usr1801.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/usr1801.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/usr1801.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/usr1801.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/usr1806.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/usr1806.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/usr1806.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/usr1806.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/usr1806.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/usr1806.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/usr1806.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/usr1806.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/usr1806.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/usr1806.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/usr1806.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/usr1806.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/usr1806.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/usr1806v.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/usr1806v.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/usr1806v.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/usr1806v.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/usr1806v.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/usr1806v.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/usr1806v.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/usr1806v.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/usr1806v.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/usr1806v.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/usr1806v.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/usr1806v.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/usr1806v.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/usrti.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/usrti.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/usrti.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/usrti.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/usrti.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/usrti.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/usrti.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/usrti.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/usrti.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/usrti.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/usrti.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/usrti.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/usrti.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,loose/hdaudbus.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/hdaudbus.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,loose/hdaudbus.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,loose/hdaudbus.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,loose/hdaudbus.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,loose/hdaudbus.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,98 FE,loose/hdaudbus.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,loose/hdaudbus.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,loose/hdaudbus.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/hdaudbus.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/hdaudbus.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/hdaudbus.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/hdaudbus.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,loose/mwsetupk.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/mwsetupk.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,loose/mwsetupk.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,loose/mwsetupk.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,loose/mwsetupk.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,loose/mwsetupk.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,98 FE,loose/mwsetupk.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,loose/mwsetupk.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,loose/mwsetupk.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/mwsetupk.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/mwsetupk.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/mwsetupk.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/mwsetupk.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,loose/scsiport.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/scsiport.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,loose/scsiport.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,loose/scsiport.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,loose/scsiport.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,loose/scsiport.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,98 FE,loose/scsiport.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,loose/scsiport.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,loose/scsiport.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/scsiport.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/scsiport.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/scsiport.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/scsiport.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,loose/videoprt.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/videoprt.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,loose/videoprt.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,loose/videoprt.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,loose/videoprt.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,loose/videoprt.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,98 FE,loose/videoprt.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,loose/videoprt.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,loose/videoprt.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/videoprt.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/videoprt.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/videoprt.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/videoprt.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/i81xnt5.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/i81xnt5.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/i81xnt5.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/i81xnt5.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/i81xnt5.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/i81xnt5.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/i81xnt5.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/i81xnt5.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,SP3/i81xnt5.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/i81xnt5.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/i81xnt5.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/i81xnt5.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/i81xnt5.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/nv4_mini.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/nv4_mini.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/nv4_mini.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/nv4_mini.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/nv4_mini.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/nv4_mini.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/nv4_mini.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/nv4_mini.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,SP3/nv4_mini.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/nv4_mini.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/nv4_mini.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/nv4_mini.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/nv4_mini.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/rocket.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/rocket.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/rocket.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/rocket.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/rocket.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/rocket.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/rocket.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/rocket.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,SP3/rocket.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/rocket.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/rocket.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/rocket.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/rocket.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/s3gnbm.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/s3gnbm.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/s3gnbm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/s3gnbm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/s3gnbm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/s3gnbm.sys,hal.dll,HalGetBusData,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/s3gnbm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/s3gnbm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,Me,SP3/s3gnbm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/s3gnbm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/s3gnbm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/s3gnbm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/s3gnbm.sys,hal.dll,HalGetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/atimtai.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/atimtai.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/atimtai.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/atimtai.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/atimtai.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/atimtai.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/atimtai.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/atimtai.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/atimtai.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/atimtai.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/atimtai.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/atimtai.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/atimtai.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/dgapci.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/dgapci.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/dgapci.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/dgapci.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/dgapci.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/dgapci.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/dgapci.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/dgapci.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/dgapci.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/dgapci.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/dgapci.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/dgapci.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/dgapci.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/diwan.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/diwan.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/diwan.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/diwan.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/diwan.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/diwan.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/diwan.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/diwan.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/diwan.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/diwan.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/diwan.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/diwan.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/diwan.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/g200m.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/g200m.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/g200m.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/g200m.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/g200m.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/g200m.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/g200m.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/g200m.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/g200m.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/g200m.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/g200m.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/g200m.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/g200m.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/g400m.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/g400m.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/g400m.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/g400m.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/g400m.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/g400m.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/g400m.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/g400m.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/g400m.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/g400m.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/g400m.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/g400m.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/g400m.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/mgaum.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/mgaum.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/mgaum.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/mgaum.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/mgaum.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/mgaum.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/mgaum.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/mgaum.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/mgaum.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/mgaum.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/mgaum.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/mgaum.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/mgaum.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/stlnata.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/stlnata.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/stlnata.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/stlnata.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/stlnata.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/stlnata.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/stlnata.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/stlnata.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/stlnata.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/stlnata.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/stlnata.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/stlnata.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/stlnata.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/trid3dm.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/trid3dm.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/trid3dm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/trid3dm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/trid3dm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/trid3dm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/trid3dm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/trid3dm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/trid3dm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/trid3dm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/trid3dm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/trid3dm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/trid3dm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/tridkbm.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/tridkbm.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/tridkbm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/tridkbm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/tridkbm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/tridkbm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/tridkbm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/tridkbm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/tridkbm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/tridkbm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/tridkbm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/tridkbm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/tridkbm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/tridxpm.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/tridxpm.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/tridxpm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,DRIVER/tridxpm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,DRIVER/tridxpm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,DRIVER/tridxpm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,DRIVER/tridxpm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/tridxpm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/tridxpm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/tridxpm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/tridxpm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/tridxpm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/tridxpm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,loose/acpi.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/acpi.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,loose/acpi.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,loose/acpi.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,loose/acpi.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,loose/acpi.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,loose/acpi.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,loose/acpi.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,loose/acpi.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/acpi.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/acpi.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/acpi.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/acpi.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,loose/intelppm.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/intelppm.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,loose/intelppm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,loose/intelppm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,loose/intelppm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,loose/intelppm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,loose/intelppm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,loose/intelppm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,loose/intelppm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/intelppm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/intelppm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/intelppm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/intelppm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,loose/scsiport.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/scsiport.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,loose/scsiport.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,loose/scsiport.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,loose/scsiport.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,loose/scsiport.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,loose/scsiport.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,loose/scsiport.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,loose/scsiport.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/scsiport.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/scsiport.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/scsiport.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/scsiport.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,loose/videoprt.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/videoprt.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,loose/videoprt.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,loose/videoprt.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,loose/videoprt.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,loose/videoprt.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,loose/videoprt.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,loose/videoprt.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,loose/videoprt.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/videoprt.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/videoprt.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/videoprt.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/videoprt.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/agp440.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/agp440.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/agp440.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/agp440.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/agp440.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/agp440.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/agp440.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/agp440.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/agp440.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/agp440.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/agp440.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/agp440.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/agp440.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/agpcpq.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/agpcpq.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/agpcpq.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/agpcpq.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/agpcpq.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/agpcpq.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/agpcpq.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/agpcpq.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/agpcpq.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/agpcpq.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/agpcpq.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/agpcpq.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/agpcpq.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/alim1541.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/alim1541.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/alim1541.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/alim1541.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/alim1541.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/alim1541.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/alim1541.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/alim1541.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/alim1541.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/alim1541.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/alim1541.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/alim1541.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/alim1541.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/amdagp.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/amdagp.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/amdagp.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/amdagp.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/amdagp.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/amdagp.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/amdagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/amdagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/amdagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/amdagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/amdagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/amdagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/amdagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/amdk6.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/amdk6.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/amdk6.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/amdk6.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/amdk6.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/amdk6.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/amdk6.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/amdk6.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/amdk6.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/amdk6.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/amdk6.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/amdk6.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/amdk6.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/amdk7.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/amdk7.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/amdk7.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/amdk7.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/amdk7.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/amdk7.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/amdk7.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/amdk7.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/amdk7.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/amdk7.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/amdk7.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/amdk7.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/amdk7.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/ati2mtaa.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/ati2mtaa.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/ati2mtaa.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/ati2mtaa.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/ati2mtaa.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/ati2mtaa.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/ati2mtaa.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/ati2mtaa.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/ati2mtaa.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/ati2mtaa.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/ati2mtaa.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/ati2mtaa.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/ati2mtaa.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/ati2mtag.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/ati2mtag.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/ati2mtag.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/ati2mtag.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/ati2mtag.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/ati2mtag.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/ati2mtag.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/ati2mtag.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/ati2mtag.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/ati2mtag.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/ati2mtag.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/ati2mtag.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/ati2mtag.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/crusoe.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/crusoe.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/crusoe.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/crusoe.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/crusoe.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/crusoe.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/crusoe.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/crusoe.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/crusoe.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/crusoe.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/crusoe.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/crusoe.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/crusoe.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/gagp30kx.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/gagp30kx.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/gagp30kx.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/gagp30kx.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/gagp30kx.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/gagp30kx.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/gagp30kx.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/gagp30kx.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/gagp30kx.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/gagp30kx.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/gagp30kx.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/gagp30kx.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/gagp30kx.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/mtxparhm.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/mtxparhm.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/mtxparhm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/mtxparhm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/mtxparhm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/mtxparhm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/mtxparhm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/mtxparhm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/mtxparhm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/mtxparhm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/mtxparhm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/mtxparhm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/mtxparhm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/nv4_mini.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/nv4_mini.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/nv4_mini.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/nv4_mini.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/nv4_mini.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/nv4_mini.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/nv4_mini.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/nv4_mini.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/nv4_mini.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/nv4_mini.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/nv4_mini.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/nv4_mini.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/nv4_mini.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/p3.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/p3.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/p3.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/p3.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/p3.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/p3.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/p3.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/p3.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/p3.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/p3.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/p3.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/p3.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/p3.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/processr.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/processr.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/processr.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/processr.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/processr.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/processr.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/processr.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/processr.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/processr.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/processr.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/processr.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/processr.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/processr.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/s3gnbm.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/s3gnbm.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/s3gnbm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/s3gnbm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/s3gnbm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/s3gnbm.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/s3gnbm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/s3gnbm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/s3gnbm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/s3gnbm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/s3gnbm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/s3gnbm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/s3gnbm.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/sisagp.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/sisagp.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/sisagp.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/sisagp.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/sisagp.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/sisagp.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/sisagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/sisagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/sisagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/sisagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/sisagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/sisagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/sisagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/uagp35.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/uagp35.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/uagp35.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/uagp35.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/uagp35.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/uagp35.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/uagp35.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/uagp35.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/uagp35.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/uagp35.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/uagp35.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/uagp35.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/uagp35.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/viaagp.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/viaagp.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/viaagp.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.50,SP3/viaagp.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 3.51,SP3/viaagp.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,NT 4.0,SP3/viaagp.sys,hal.dll,HalSetBusDataByOffset,exact,exact,exact,1,1,1,1
+XP extra,98 FE,SP3/viaagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/viaagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,Me,SP3/viaagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/viaagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/viaagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/viaagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/viaagp.sys,hal.dll,HalSetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/ac97intc.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/ac97intc.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,DRIVER/ac97intc.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.50,DRIVER/ac97intc.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.51,DRIVER/ac97intc.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 4.0,DRIVER/ac97intc.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,98 FE,DRIVER/ac97intc.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/ac97intc.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/ac97intc.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,2000 RTM,DRIVER/ac97intc.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/ac97intc.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/ac97intc.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/ac97intc.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,95 retail,loose/hdaudbus.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/hdaudbus.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,loose/hdaudbus.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.50,loose/hdaudbus.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.51,loose/hdaudbus.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 4.0,loose/hdaudbus.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,98 FE,loose/hdaudbus.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,98 SE,loose/hdaudbus.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,Me,loose/hdaudbus.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/hdaudbus.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/hdaudbus.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/hdaudbus.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/hdaudbus.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,95 retail,loose/scsiport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/scsiport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,loose/scsiport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.50,loose/scsiport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.51,loose/scsiport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 4.0,loose/scsiport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,98 FE,loose/scsiport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,98 SE,loose/scsiport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,Me,loose/scsiport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/scsiport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/scsiport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/scsiport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/scsiport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,95 retail,loose/usbport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/usbport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,loose/usbport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.50,loose/usbport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.51,loose/usbport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 4.0,loose/usbport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,98 FE,loose/usbport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,98 SE,loose/usbport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,Me,loose/usbport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/usbport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/usbport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/usbport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/usbport.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/agp440.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/agp440.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,SP3/agp440.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.50,SP3/agp440.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.51,SP3/agp440.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 4.0,SP3/agp440.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,98 FE,SP3/agp440.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/agp440.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,Me,SP3/agp440.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,2000 RTM,SP3/agp440.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/agp440.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/agp440.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/agp440.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/agpcpq.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/agpcpq.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,SP3/agpcpq.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.50,SP3/agpcpq.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.51,SP3/agpcpq.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 4.0,SP3/agpcpq.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,98 FE,SP3/agpcpq.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/agpcpq.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,Me,SP3/agpcpq.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,2000 RTM,SP3/agpcpq.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/agpcpq.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/agpcpq.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/agpcpq.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/alim1541.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/alim1541.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,SP3/alim1541.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.50,SP3/alim1541.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.51,SP3/alim1541.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 4.0,SP3/alim1541.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,98 FE,SP3/alim1541.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/alim1541.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,Me,SP3/alim1541.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,2000 RTM,SP3/alim1541.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/alim1541.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/alim1541.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/alim1541.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.50,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.51,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 4.0,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,98 FE,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,Me,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,2000 RTM,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/amdagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/gagp30kx.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/gagp30kx.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,SP3/gagp30kx.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.50,SP3/gagp30kx.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.51,SP3/gagp30kx.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 4.0,SP3/gagp30kx.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,98 FE,SP3/gagp30kx.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/gagp30kx.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,Me,SP3/gagp30kx.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,2000 RTM,SP3/gagp30kx.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/gagp30kx.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/gagp30kx.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/gagp30kx.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/nv4_mini.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/nv4_mini.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,SP3/nv4_mini.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.50,SP3/nv4_mini.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.51,SP3/nv4_mini.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 4.0,SP3/nv4_mini.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,98 FE,SP3/nv4_mini.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/nv4_mini.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,Me,SP3/nv4_mini.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,2000 RTM,SP3/nv4_mini.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/nv4_mini.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/nv4_mini.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/nv4_mini.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/sisagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/sisagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,SP3/sisagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.50,SP3/sisagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.51,SP3/sisagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 4.0,SP3/sisagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,98 FE,SP3/sisagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/sisagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,Me,SP3/sisagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,2000 RTM,SP3/sisagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/sisagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/sisagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/sisagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/uagp35.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/uagp35.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,SP3/uagp35.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.50,SP3/uagp35.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.51,SP3/uagp35.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 4.0,SP3/uagp35.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,98 FE,SP3/uagp35.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/uagp35.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,Me,SP3/uagp35.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,2000 RTM,SP3/uagp35.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/uagp35.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/uagp35.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/uagp35.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/viaagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/viaagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,SP3/viaagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.50,SP3/viaagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.51,SP3/viaagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 4.0,SP3/viaagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,98 FE,SP3/viaagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/viaagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,Me,SP3/viaagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,2000 RTM,SP3/viaagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/viaagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/viaagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/viaagp.sys,ntoskrnl.exe,MmAllocateContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/ac97intc.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/ac97intc.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,DRIVER/ac97intc.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.50,DRIVER/ac97intc.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.51,DRIVER/ac97intc.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 4.0,DRIVER/ac97intc.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,98 FE,DRIVER/ac97intc.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/ac97intc.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/ac97intc.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,2000 RTM,DRIVER/ac97intc.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/ac97intc.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/ac97intc.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/ac97intc.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,95 retail,loose/hdaudbus.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/hdaudbus.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,loose/hdaudbus.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.50,loose/hdaudbus.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.51,loose/hdaudbus.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 4.0,loose/hdaudbus.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,98 FE,loose/hdaudbus.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,98 SE,loose/hdaudbus.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,Me,loose/hdaudbus.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/hdaudbus.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/hdaudbus.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/hdaudbus.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/hdaudbus.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,95 retail,loose/scsiport.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/scsiport.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,loose/scsiport.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.50,loose/scsiport.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.51,loose/scsiport.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 4.0,loose/scsiport.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,98 FE,loose/scsiport.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,98 SE,loose/scsiport.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,Me,loose/scsiport.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/scsiport.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/scsiport.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/scsiport.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/scsiport.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/nv4_mini.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/nv4_mini.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,SP3/nv4_mini.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.50,SP3/nv4_mini.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.51,SP3/nv4_mini.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 4.0,SP3/nv4_mini.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,98 FE,SP3/nv4_mini.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/nv4_mini.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,Me,SP3/nv4_mini.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,held,held,held,0,0,0,0
+XP extra,2000 RTM,SP3/nv4_mini.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/nv4_mini.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/nv4_mini.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/nv4_mini.sys,ntoskrnl.exe,MmFreeContiguousMemorySpecifyCache,system,system,system,1,1,1,1
+466,98 FE,XP/USBSTOR.SYS,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,XP/USBSTOR.SYS,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,XP/USBSTOR.SYS,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,NT 3.1,XP/USBSTOR.SYS,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.50,XP/USBSTOR.SYS,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.51,XP/USBSTOR.SYS,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 4.0,XP/USBSTOR.SYS,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,98 FE,XP/ks.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,XP/ks.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,XP/ks.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 FE,XP/portcls.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,XP/portcls.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,XP/portcls.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,NT 3.1,XP/portcls.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.50,XP/portcls.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.51,XP/portcls.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 4.0,XP/portcls.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,98 FE,XP/stream.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,XP/stream.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,XP/stream.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,rdcuehci.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,rdcuehci.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 retail,rdcuehci.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,rdcuehci.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+466,NT 3.1,rdcuehci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.50,rdcuehci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.51,rdcuehci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 4.0,rdcuehci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+XP extra,95 retail,rdcuxhci.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,rdcuxhci.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+466,NT 3.1,rdcuxhci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.50,rdcuxhci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.51,rdcuxhci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 4.0,rdcuxhci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,95 retail,(capability),ntoskrnl.exe,RtlQueryRegistryValues,exact,exact,exact,1,1,1,1
+466,95 OSR2,(capability),ntoskrnl.exe,RtlQueryRegistryValues,exact,exact,exact,1,1,1,1
+466,NT 3.1,(capability),ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.50,(capability),ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.51,(capability),ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 4.0,(capability),ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,98 FE,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,98 SE,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,Me,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,2000 RTM,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,2000 SP1,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,2000 SP3,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,2000 SP4,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,95 retail,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,95 OSR2,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,NT 3.1,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,NT 3.50,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,NT 3.51,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,NT 4.0,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,98 FE,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,98 SE,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,Me,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,2000 RTM,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,2000 SP1,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,2000 SP3,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,2000 SP4,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,95 retail,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,95 OSR2,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.1,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.50,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.51,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,NT 4.0,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,98 FE,(capability),ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,(capability),ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,(capability),ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,2000 RTM,(capability),ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
+466,2000 SP1,(capability),ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
+466,2000 SP3,(capability),ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
+466,2000 SP4,(capability),ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
+466,95 retail,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,95 OSR2,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.1,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.50,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.51,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,NT 4.0,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,98 FE,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,98 SE,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,Me,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,2000 RTM,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,2000 SP1,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,2000 SP3,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,2000 SP4,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,95 retail,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,95 OSR2,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,NT 3.1,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,NT 3.50,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,NT 3.51,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,NT 4.0,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,98 FE,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,2000 RTM,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,system,system,system,1,1,1,1
+466,2000 SP1,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,system,system,system,1,1,1,1
+466,2000 SP3,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,system,system,system,1,1,1,1
+466,2000 SP4,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,system,system,system,1,1,1,1

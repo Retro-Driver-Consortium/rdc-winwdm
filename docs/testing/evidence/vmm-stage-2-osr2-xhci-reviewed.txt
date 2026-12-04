@@ -1,0 +1,155 @@
+Design record 0004, guest reading on QEMU (an emulator reading, single): Windows 95 OSR2
+(4.00.1111), WINWDM.386 of branch wt/vxd2 at commit 5bbaeb6 (SHA-256
+db72ccb3f3146299305967407cb2717fa80069b0baf801c2b0a14a6f640fa107) resident, rdc-usb-windows'
+rdcuxhci.sys (qemu flavour, SHA-256
+c46e241277aa5bc178a17daac76dd578306f49805270672bf1cf3be6e18422e6) in SYSTEM32\DRIVERS, the
+xHCI and root hub devnodes set to DevLoader *WDMKIT, NTMPDriver rdcuxhci.sys by a registry
+file before the first boot (docs/testing/vmm-stage-2.md, section 4.4). QEMU qemu-xhci at
+00:05.0 with a usb-tablet. First boot of a fresh overlay. QEMU's debug console (port E9h),
+each line once, rdcuxhci.sys's counters that read zero left out.
+
+WINWDM: stage 2 started
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: rdcuxhci.sys, PCI, Register_Device_Driver 0
+WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified
+WINWDM: filter stack, deferred completion and cancellation PASS
+WINWDM PnP: Init_Complete: 1 devnode(s) owned
+WINWDM PnP: loading C:\WINDOWS\SYSTEM32\DRIVERS\rdcuxhci.sys
+WINWDM PnP: rdcuxhci.sys: map status 00000000, 491520 bytes at C5428000, 75 imports, 0 missing
+WINWDM PnP: rdcuxhci.sys: DriverEntry with System\CurrentControlSet\Services\Class\USB\0000
+WINWDM PnP: rdcuxhci.sys: DriverEntry returned 00000000
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: AddDevice 00000000
+rdcuxhci: hcd: controller PnP minor=0000000D
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: FILTER_RESOURCE_REQUIREMENTS c00000bb
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: memory febf0000 length 00004000
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: IRQ 10 attributes 03
+rdcuxhci: counters start=00000001
+rdcuxhci: counters size=00000518
+rdcuxhci: counters VA low=C104A9E8
+rdcuxhci: dma.ledger: at the start, live/kept+00: 00000000 00000000
+rdcuxhci: hcd: start, map registers granted=00000100
+rdcuxhci: hcd: port switchover: not an Intel xHCI, no config write
+rdcuxhci: PCI vendor/device=000D1B36
+rdcuxhci: PCI interrupt pin=00000001
+rdcuxhci: CAPLENGTH/HCIVERSION dword=01000040
+rdcuxhci: HCIVERSION=00000100
+rdcuxhci: CAPLENGTH=00000040
+rdcuxhci: MaxSlots=00000040
+rdcuxhci: MaxPorts=00000008
+rdcuxhci: MaxIntrs=00000010
+rdcuxhci: context size=00000020
+rdcuxhci: AC64 (recorded, unused)=00000001
+rdcuxhci: RTSOFF=00001000
+rdcuxhci: DBOFF=00002000
+rdcuxhci: xECP dwords=00000008
+rdcuxhci: port map: protocol groups=00000002
+rdcuxhci:   group major revision=00000002
+rdcuxhci:   first port=00000005
+rdcuxhci:   port count=00000004
+rdcuxhci:   group major revision=00000003
+rdcuxhci:   first port=00000001
+rdcuxhci:   port count=00000004
+rdcuxhci: port map: USB2 companion ports=00000004
+rdcuxhci: port map: USB3 companion ports=00000004
+rdcuxhci: port map: managed ports=00000008
+rdcuxhci: handoff: no legacy capability, status=00000008
+rdcuxhci: port map: pass (0 = preflight, 1 = post-reset)=00000001
+rdcuxhci: port map: protocol groups=00000002
+rdcuxhci:   group major revision=00000002
+rdcuxhci:   first port=00000005
+rdcuxhci:   port count=00000004
+rdcuxhci:   group major revision=00000003
+rdcuxhci:   first port=00000001
+rdcuxhci:   port count=00000004
+rdcuxhci: port map: USB2 companion ports=00000004
+rdcuxhci: port map: USB3 companion ports=00000004
+rdcuxhci: port map: managed ports=00000008
+rdcuxhci: PAGESIZE=00000001
+rdcuxhci: MaxSlotsEn=00000020
+rdcuxhci: layout total bytes=00064000
+rdcuxhci: port power: managed ports powered=00000008
+rdcuxhci: No Op command issued at TRB=03F7C000
+rdcuxhci: init complete, USBSTS=00000008
+rdcuxhci: command ring PA=03F7C000
+rdcuxhci: event ring PA=03F7D000
+rdcuxhci: hcd: interrupt routing, decision=00000003
+rdcuxhci: hcd: interrupt routing probe, this function at device=00000005
+rdcuxhci: hcd: interrupt routing probe, 00:1F.0 bytes=00000002
+rdcuxhci: hcd: interrupt routing probe, raw count=00000001
+rdcuxhci: hcd: interrupt routing probe, raw level=0000000A
+rdcuxhci: hcd: interrupt routing probe, raw vector=0000000A
+rdcuxhci: EnableInterrupts: the controller was already holding events, pending=00000001
+WINWDM: hosted interrupt claimed
+rdcuxhci: M86 S 0001 0000 0001 00000000 00000001 00000000 00000000 00000000 00000001 00000001 00000000 cD3
+WINWDM PnP: interface \??\WDMIF#{3ABF6F2D-71C4-462A-8A92-1E6861E6AF27}#001 registered
+rdcuxhci: hcd: root hub PDO created
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: START_DEVICE 00000000
+rdcuxhci: hcd: controller PnP minor=00000009
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: QUERY_CAPABILITIES 00000000
+rdcuxhci: hcd: controller PnP minor=00000014
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: QUERY_PNP_DEVICE_STATE 00000000
+rdcuxhci: hcd: power minor, type, state=00020001
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: system power S0 00000000
+rdcuxhci: hcd: controller PnP minor=00000007
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: BusRelations 00000000, 1 device(s)
+rdcuxhci: hcd: root hub PDO PnP minor=00000013
+rdcuxhci: hcd: root hub PDO PnP minor=0000000C
+rdcuxhci: hcd: root hub PDO PnP minor=00000009
+rdcuxhci: hcd: capabilities query, version/size=00010040
+WINWDM PnP: child USB\RDCUXHCI_ROOT_HUB\0 of PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: hardware ids USB\RDCUXHCI_ROOT_HUB
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: Register_Enumerator 0
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: Reenumerate_DevNode 0
+rdcuxhci: hcd: controller PnP minor=00000007
+WINWDM PnP: PCI\VEN_1B36&DEV_000D\BUS_00&DEV_05&FUNC_00: BusRelations 00000000, 1 device(s)
+rdcuxhci: event: command completion, code=00000001
+rdcuxhci: No Op self-test completion matched TRB=03F7C000
+rdcuxhci: No Op self-test completion code=00000001
+WINWDM PnP: USB\RDCUXHCI_ROOT_HUB\0: Create_DevNode 0, devnode c1187a94
+rdcuxhci: hcd: root hub FDO attached
+WINWDM PnP: USB\RDCUXHCI_ROOT_HUB\0: AddDevice 00000000
+WINWDM PnP: interface \??\WDMIF#{F18A0E88-C30C-11D0-8815-00A0C906BED8}#002 registered
+WINWDM PnP: USB\RDCUXHCI_ROOT_HUB\0: START_DEVICE 00000000
+rdcuxhci: hcd: root hub FDO PnP minor=00000009
+rdcuxhci: hcd: root hub PDO PnP minor=00000009
+rdcuxhci: hcd: capabilities query, version/size=00010040
+WINWDM PnP: USB\RDCUXHCI_ROOT_HUB\0: QUERY_CAPABILITIES 00000000
+rdcuxhci: hcd: root hub FDO PnP minor=00000014
+rdcuxhci: hcd: root hub PDO PnP minor=00000014
+WINWDM PnP: USB\RDCUXHCI_ROOT_HUB\0: QUERY_PNP_DEVICE_STATE 00000000
+WINWDM PnP: USB\RDCUXHCI_ROOT_HUB\0: system power S0 00000000
+rdcuxhci: hcd: root hub FDO PnP minor=00000007
+WINWDM PnP: USB\RDCUXHCI_ROOT_HUB\0: rdcuxhci.sys, child, Register_Device_Driver 0
+rdcuxhci: event: port status change on port=00000005
+rdcuxhci: hcd: port reset, location/ok/speed=00050103
+rdcuxhci: command: completion matched outstanding TRB=03F7C010
+rdcuxhci: hcd: enable slot, code/slot=00000101
+rdcuxhci: command: completion matched outstanding TRB=03F7C020
+rdcuxhci: hcd: address device, ok=00000001
+rdcuxhci: event: transfer, code=00000001
+rdcuxhci: hcd: device descriptor, idVendor/idProduct=06270001
+rdcuxhci: hcd: configuration descriptor, bytes=00000022
+rdcuxhci: event: transfer, code=0000000D
+rdcuxhci: event: transfer, code=00000001
+rdcuxhci: event: transfer, code=0000000D
+rdcuxhci: event: transfer, code=00000001
+rdcuxhci: hcd: device PDOs created, port/count=00050001
+rdcuxhci: hcd: device enumerated at location=00000005
+rdcuxhci: devices addressed=00000001
+rdcuxhci: slots enabled=00000001
+rdcuxhci: port speed decoded - high speed=00000001
+rdcuxhci: slot context speed - high speed=00000001
+rdcuxhci: hcd: settle, generation settled=00000001
+rdcuxhci: hcd: settle, first answer after ms (bits 30-31: why)=0000009F
+rdcuxhci: hcd: root hub PDO PnP minor=00000007
+WINWDM PnP: USB\RDCUXHCI_ROOT_HUB\0: BusRelations 00000000, 1 device(s)
+rdcuxhci: hcd: device PDO PnP minor=00000013
+rdcuxhci: hcd: device PDO PnP minor=0000000C
+rdcuxhci: hcd: device PDO PnP minor=00000009
+rdcuxhci: hcd: capabilities query, version/size=00010040
+rdcuxhci: hcd: capabilities, address/parent serial=00050000
+WINWDM PnP: child USB\VID_0627&PID_0001\28754-0000:00:05.0-1 of USB\RDCUXHCI_ROOT_HUB\0: hardware ids USB\VID_0627&PID_0001&REV_0000,USB\VID_0627&PID_0001
+WINWDM PnP: USB\RDCUXHCI_ROOT_HUB\0: Register_Enumerator 0
+WINWDM PnP: USB\RDCUXHCI_ROOT_HUB\0: Reenumerate_DevNode 0
+rdcuxhci: hcd: root hub FDO PnP minor=00000007
+rdcuxhci: hcd: root hub PDO PnP minor=00000007
+WINWDM PnP: USB\RDCUXHCI_ROOT_HUB\0: BusRelations 00000000, 1 device(s)
+WINWDM PnP: USB\VID_0627&PID_0001\28754-0000:00:05.0-1: Create_DevNode 0, devnode c1187c38

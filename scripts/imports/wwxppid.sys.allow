@@ -1,0 +1,4 @@
+# WWXPPID.SYS, XP step 7 probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!PsGetCurrentProcessId
+ntoskrnl.exe!PsGetCurrentThreadId

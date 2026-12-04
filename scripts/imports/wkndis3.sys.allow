@@ -1,0 +1,32 @@
+# wkndis3.sys.allow: the imports of src/build/WKNDIS3.SYS, the NDIS 3.0 miniport translator for NT 3.50 to 4.0 (design record 0030, section 3.7; scripts/check-imports.py; the format in README.md here).
+# Drafted with check-imports.py --report from the image built from source on the branch that adds it.
+# Whether the systems it runs on export each name is not read by this check (README.md here). Every name but the two marked is in RLTKLAN 1.1's import list of its NT 3.50 to 4.0 miniport (record 0030, section 2); the two marked are not read in any export list held.
+
+ndis.sys!EthFilterDprIndicateReceive
+ndis.sys!EthFilterDprIndicateReceiveComplete
+ndis.sys!NdisAcquireSpinLock
+ndis.sys!NdisAllocateMemory
+ndis.sys!NdisAllocateSpinLock
+ndis.sys!NdisCloseConfiguration
+ndis.sys!NdisFreeMemory
+ndis.sys!NdisFreeSpinLock
+ndis.sys!NdisInitializeWrapper
+ndis.sys!NdisMCancelTimer
+ndis.sys!NdisMIndicateStatus
+ndis.sys!NdisMIndicateStatusComplete
+ndis.sys!NdisMInitializeTimer
+ndis.sys!NdisMRegisterMiniport
+ndis.sys!NdisMResetComplete
+ndis.sys!NdisMSendResourcesAvailable
+ndis.sys!NdisMSetAttributes
+ndis.sys!NdisOpenConfiguration
+ndis.sys!NdisQueryBuffer
+ndis.sys!NdisReadConfiguration
+ndis.sys!NdisReleaseSpinLock
+ndis.sys!NdisSetTimer
+ndis.sys!NdisTerminateWrapper
+ndis.sys!NdisWriteErrorLogEntry   not in that list: the failed claim's error log entry (record 0030, section 3.8)
+ntoskrnl.exe!DbgPrint   not in that list: the translator's messages
+ntoskrnl.exe!IoGetDeviceObjectPointer
+ntoskrnl.exe!KeDelayExecutionThread
+ntoskrnl.exe!ObfDereferenceObject

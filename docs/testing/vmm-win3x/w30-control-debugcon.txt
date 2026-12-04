@@ -1,0 +1,7 @@
+WINWDM: DriverEntry and control device ready, seven-device stack and 5000-byte extension verified
+WINWDM: the Windows 3.x platform, settings from [WINWDM]
+WINWDM: stage 2 started
+WINWDM: filter stack, deferred completion and cancellation PASS
+WINWDM: VWIN32 has no _VWIN32_CreateRing0Thread
+WINWDM: no file worker; hosted drivers' files of the system's are refused
+WINWDM PnP: Init_Complete: 0 devnode(s) owned

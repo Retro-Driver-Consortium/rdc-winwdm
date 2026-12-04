@@ -1,0 +1,101 @@
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
+; WKFILT.INF - WKBUS.SYS as the service wkfilt: a pass-through upper filter that logs
+; every Plug and Play and power IRP it sees, for testing the driver host's filter
+; handling and the order of its IRPs (src/qa/bus_test.c).
+;
+; In the form of a device-specific filter INF: the install sections add the service
+; but not as the function driver (no 0x2 flag on AddService), and the hardware key
+; names it in UpperFilters, appended (FLG_ADDREG_APPEND) so that a filter already
+; there is kept.
+;
+; Two stacks carry it. QEMU's pci-bridge (1B36:0001), in the &CC_0604 form so that
+; the line matches the bridge class only: its section keeps pci.sys as the function
+; driver through machine.inf's PCI_DRV sections, as on Windows 2000, which the driver
+; host does not read. And the children of WKBUS.SYS (WKBUS\CHILD), whose function
+; driver comes from WKBUS.INF, which already names wkfilt; this line appends it again,
+; so a test that installs both INFs sees whether the host copes with a filter named
+; twice.
+;
+; The filter reads no registry value.
+;
+; HOSTCTL reads [Manufacturer], the undecorated models section, the install section
+; with its .NTx86 decoration preferred, its .HW AddReg and its .Services AddService.
+;
+; ASCII only, CRLF line endings.
+
+[Version]
+Signature="$Windows NT$"
+Class=System
+ClassGUID={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%Prov%
+
+[Manufacturer]
+%Mfg%=WkFiltModels
+
+[WkFiltModels]
+%BridgeDesc%=WkFilt.Bridge,PCI\VEN_1B36&DEV_0001&CC_0604
+%ChildDesc%=WkFilt.Child,WKBUS\CHILD
+
+[SourceDisksNames]
+1=%DiskName%,WKBUS.SYS,,
+
+[SourceDisksFiles]
+WKBUS.SYS=1
+
+[DestinationDirs]
+DefaultDestDir=12
+WkFilt.CopyFiles=12
+
+; --- QEMU's pci-bridge: pci.sys's own, wkfilt above it ----------------------
+
+[WkFilt.Bridge.NTx86]
+Include=machine.inf
+Needs=PCI_DRV
+CopyFiles=WkFilt.CopyFiles
+
+[WkFilt.Bridge.NTx86.HW]
+Include=machine.inf
+Needs=PCI_DRV.HW
+AddReg=WkFilt.HW.AddReg
+
+[WkFilt.Bridge.NTx86.Services]
+Include=machine.inf
+Needs=PCI_DRV.Services
+AddService=wkfilt,,WkFilt.AddService
+
+; --- the children of WKBUS.SYS ----------------------------------------------
+
+[WkFilt.Child.NTx86]
+CopyFiles=WkFilt.CopyFiles
+
+[WkFilt.Child.NTx86.HW]
+AddReg=WkFilt.HW.AddReg
+
+[WkFilt.Child.NTx86.Services]
+AddService=wkfilt,,WkFilt.AddService
+
+; --- shared -----------------------------------------------------------------
+
+[WkFilt.HW.AddReg]
+HKR,,UpperFilters,0x00010008,"wkfilt"
+
+; Demand-started with the device it filters.
+[WkFilt.AddService]
+DisplayName=%SvcDesc%
+ServiceType=1                       ; SERVICE_KERNEL_DRIVER
+StartType=3                         ; SERVICE_DEMAND_START
+ErrorControl=1                      ; SERVICE_ERROR_NORMAL
+ServiceBinary=%12%\WKBUS.SYS
+LoadOrderGroup=PnP Filter
+
+[WkFilt.CopyFiles]
+WKBUS.SYS
+
+[Strings]
+Prov="WINWDM QA"
+Mfg="WINWDM QA"
+DiskName="WINWDM QA disk"
+BridgeDesc="PCI bridge with the WINWDM test filter"
+ChildDesc="WINWDM Plug and Play test child with the test filter"
+SvcDesc="WINWDM Plug and Play test filter"

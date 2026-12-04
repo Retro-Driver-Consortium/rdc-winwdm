@@ -1,8 +1,25 @@
-/* USB 1.x descriptor walking and select-configuration URBs for x86 NT. */
+/* USB 1.x descriptor walking and select-configuration URBs. */
 #include <ntddk.h>
+#include "wkddk.h"
+#ifdef _MSC_VER
+/* The Windows 2000 DDK has no usb.h; usbdi.h holds what it declares. */
+#include <usbdi.h>
+#else
 #include <usb.h>
+#endif
 #define _USBD_
 #include <usbdlib.h>
+
+#ifdef WK_VMM
+#include "vxd_host.h"
+#include "vxd_modlib.h"
+/* Hosted ExFreePool releases blocks from the stage-2 pool. */
+#define usbdAllocate(bytes) WkPoolAllocate(bytes)
+#define usbdFree(block) WkPoolFree(block)
+#else
+#define usbdAllocate(bytes) ExAllocatePool(NonPagedPool, bytes)
+#define usbdFree(block) ExFreePool(block)
+#endif
 
 static BOOLEAN validConfig(const USB_CONFIGURATION_DESCRIPTOR *config)
 {
@@ -100,9 +117,12 @@ PURB NTAPI USBD_CreateConfigurationRequestEx(PUSB_CONFIGURATION_DESCRIPTOR confi
         if (size > 0xffff - bytes) return NULL;
         bytes += size;
     }
-    urb = ExAllocatePool(NonPagedPool, bytes);
+    urb = usbdAllocate(bytes);
     if (!urb) return NULL;
+#ifndef WK_VMM
+    /* The VMM pool already gives zeroed blocks. */
     RtlZeroMemory(urb, bytes);
+#endif
     urb->UrbHeader.Function = URB_FUNCTION_SELECT_CONFIGURATION;
     urb->UrbHeader.Length = (USHORT)bytes;
     urb->UrbSelectConfiguration.ConfigurationDescriptor = config;
@@ -131,7 +151,7 @@ PURB NTAPI USBD_CreateConfigurationRequest(PUSB_CONFIGURATION_DESCRIPTOR config,
     if (!size) return NULL;
     *size = 0;
     if (!validConfig(config)) return NULL;
-    list = ExAllocatePool(NonPagedPool, (config->bNumInterfaces + 1) * sizeof(*list));
+    list = usbdAllocate((config->bNumInterfaces + 1) * sizeof(*list));
     if (!list) return NULL;
     next = config;
     for (i = 0; i < config->bNumInterfaces; ++i) {
@@ -144,19 +164,94 @@ PURB NTAPI USBD_CreateConfigurationRequest(PUSB_CONFIGURATION_DESCRIPTOR config,
     urb = USBD_CreateConfigurationRequestEx(config, list);
     if (urb) *size = urb->UrbHeader.Length;
 done:
-    ExFreePool(list);
+    usbdFree(list);
     return urb;
 }
 
 VOID NTAPI USBD_GetUSBDIVersion(PUSBD_VERSION_INFORMATION info)
 {
     if (info) {
+#ifdef WK_HOST
+        /* The driver host reports WDM 1.10, Windows 2000's; its USBD gives
+         * Windows 2000's USBDI and USB versions so that a driver sees one
+         * system (src/host/htree.h, WH_USBDI_VERSION and WH_USB_VERSION). */
+        info->USBDI_Version = 0x300;
+        info->Supported_USB_Version = 0x110;
+#else
         info->USBDI_Version = 0x101;
         info->Supported_USB_Version = 0x100;
+#endif
     }
 }
 
-#ifndef WK_HOST
+#if defined(WK_HOST) || defined(WK_VMM)
+/* The 2000 DDK does not declare this under _USBD_. WDK 7.1's usbdlib.h
+ * gives the form. The calculation matches rdcuusbd.sys (record 0024). */
+ULONG NTAPI USBD_CalculateUsbBandwidth(ULONG maxPacketSize, UCHAR endpointType, BOOLEAN lowSpeed);
+
+/* Bits a frame for an endpoint's largest packet with worst-case bit stuffing:
+ * the packet and its protocol overhead, 8 bits a byte, 7/6 for the stuffing;
+ * 0 for control and bulk endpoints, which reserve no periodic bandwidth. The
+ * overheads are USB 2.0's full-speed ones, 9 bytes for isochronous (table
+ * 5-4) and 13 for interrupt (table 5-7); a low-speed bit takes eight
+ * full-speed bit times. */
+ULONG NTAPI USBD_CalculateUsbBandwidth(ULONG maxPacketSize, UCHAR endpointType, BOOLEAN lowSpeed)
+{
+    ULONG bits;
+    if (endpointType == UsbdPipeTypeIsochronous) bits = maxPacketSize + 9;
+    else if (endpointType == UsbdPipeTypeInterrupt) bits = maxPacketSize + 13;
+    else return 0;
+    bits = bits * 8 * 7 / 6;
+    return lowSpeed ? bits * 8 : bits;
+}
+#endif
+
+#ifdef WK_HOST
+VOID NTAPI USBD_Debug_LogEntry(CHAR *name, ULONG info1, ULONG info2, ULONG info3);
+
+/* The host keeps no debugging log of USBD's: an entry is accepted and dropped,
+ * as rdcuusbd.sys does. */
+VOID NTAPI USBD_Debug_LogEntry(CHAR *name, ULONG info1, ULONG info2, ULONG info3)
+{
+    (void)name; (void)info1; (void)info2; (void)info3;
+}
+#endif
+
+#ifdef WK_VMM
+/* Module-specific stage-2 exports, used only after the USBD.SYS file
+ * search on Windows 95 (record 0073). Keep them out of the kernel and HAL. */
+static const WK_EXPORT WkUsbdExports[] = {
+    { "USBD_CreateConfigurationRequestEx", (PVOID)USBD_CreateConfigurationRequestEx },
+    { "_USBD_CreateConfigurationRequestEx@8", (PVOID)USBD_CreateConfigurationRequestEx },
+    { "USBD_CreateConfigurationRequest", (PVOID)USBD_CreateConfigurationRequest },
+    { "_USBD_CreateConfigurationRequest@8", (PVOID)USBD_CreateConfigurationRequest },
+    { "USBD_ParseConfigurationDescriptorEx", (PVOID)USBD_ParseConfigurationDescriptorEx },
+    { "_USBD_ParseConfigurationDescriptorEx@28", (PVOID)USBD_ParseConfigurationDescriptorEx },
+    { "USBD_ParseConfigurationDescriptor", (PVOID)USBD_ParseConfigurationDescriptor },
+    { "_USBD_ParseConfigurationDescriptor@12", (PVOID)USBD_ParseConfigurationDescriptor },
+    { "USBD_ParseDescriptors", (PVOID)USBD_ParseDescriptors },
+    { "_USBD_ParseDescriptors@16", (PVOID)USBD_ParseDescriptors },
+    { "USBD_GetUSBDIVersion", (PVOID)USBD_GetUSBDIVersion },
+    { "_USBD_GetUSBDIVersion@4", (PVOID)USBD_GetUSBDIVersion },
+    { "USBD_GetInterfaceLength", (PVOID)USBD_GetInterfaceLength },
+    { "_USBD_GetInterfaceLength@8", (PVOID)USBD_GetInterfaceLength },
+    { "USBD_CalculateUsbBandwidth", (PVOID)USBD_CalculateUsbBandwidth },
+    { "_USBD_CalculateUsbBandwidth@12", (PVOID)USBD_CalculateUsbBandwidth },
+    { NULL, NULL }
+};
+
+PVOID WkLoaderLookupUsbd(ULONG vmmVersion, const WK_LIBRARY *search, const char *name)
+{
+    static const WK_EXPORT *const stage2UsbdExports[] = { WkUsbdExports, NULL };
+
+    if (vmmVersion != 0x0400 || !search || search->State != WK_LIB_ABSENT ||
+        !WkLibSameName(search->Name, "usbd.sys"))
+        return NULL;
+    return WkLoaderLookupTables(stage2UsbdExports, FALSE, name);
+}
+#endif
+
+#if !defined(WK_HOST) && !defined(WK_W120) && !defined(WK_VMM)
 static VOID NTAPI unload(PDRIVER_OBJECT driver) { (void)driver; }
 
 NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)

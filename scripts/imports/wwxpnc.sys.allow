@@ -1,0 +1,4 @@
+# WWXPNC.SYS, the native noncached allocation and free probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!MmAllocateNonCachedMemory
+ntoskrnl.exe!MmFreeNonCachedMemory

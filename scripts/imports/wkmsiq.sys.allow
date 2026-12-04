@@ -1,0 +1,16 @@
+# wkmsiq.sys.allow: task 4.9-R guest QA only (scripts/check-imports.py).
+
+hal.dll!KfLowerIrql
+hal.dll!KfRaiseIrql
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!IoAllocateIrp
+ntoskrnl.exe!IoCreateDevice
+ntoskrnl.exe!IoFreeIrp
+ntoskrnl.exe!IoGetDeviceObjectPointer
+ntoskrnl.exe!IofCallDriver
+ntoskrnl.exe!KeInitializeEvent
+ntoskrnl.exe!KeSetEvent
+ntoskrnl.exe!KeWaitForSingleObject
+ntoskrnl.exe!ObfDereferenceObject
+ntoskrnl.exe!RtlInitUnicodeString
+ntoskrnl.exe!memset

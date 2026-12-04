@@ -1,0 +1,3 @@
+# WWXPGTM.SYS, Windows 2000 adoption step 3 probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!MmAdvanceMdl

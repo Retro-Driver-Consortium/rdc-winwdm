@@ -1,0 +1,6 @@
+format windows vxd
+option quiet, modname=WKW120
+segment type code preload nondiscardable resident
+segment type data preload nondiscardable resident
+export _WkW120Descriptor.1
+file wkw120vxd.obj,wkw120names.res.obj,wkw120core.res.obj,wkw120plat.res.obj

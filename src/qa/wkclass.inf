@@ -1,0 +1,25 @@
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
+; HOSTCTL binding for the 4.6-R PCI test device.
+
+[Version]
+Signature="$Windows NT$"
+Class=WinWdmProbe
+ClassGUID={2A41F1CF-1210-40AD-9B58-574B434C4153}
+
+[Manufacturer]
+"WINWDM QA"=Models
+
+[Models]
+"WINWDM class probe"=Probe,PCI\VEN_1B36&DEV_0005
+
+[Probe.NT]
+
+[Probe.NT.Services]
+AddService=wkclass,0x00000002,Probe.Service
+
+[Probe.Service]
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\WKCLASS.SYS

@@ -1,6 +1,5 @@
 WINWDM driver host: MIDI port (IPortMidi), the UART (MPU-401) miniport and the WaveRT port
-(src/host/pcport.c, pcmidi.c, pcwavert.c, pcwavert.h; HOSTCTL midi), QEMU only (coordinator,
-for worker WD2)
+(src/host/pcport.c, pcmidi.c, pcwavert.c, pcwavert.h; HOSTCTL midi), QEMU only
 
 What was added:
 - IPortMidi (CLSID_PortMidi b4c90a43): Init with IMiniportMidi, Notify, RegisterServiceGroup;

@@ -2,6 +2,22 @@
  * IRP dispatcher, subdevice and physical connection registration, power
  * management and the miscellaneous Pc* services. */
 #include "pcint.h"
+#ifndef WK_PCLIB
+#include "hdevqueue.h"
+
+void WhPortClsSurprise(PVOID adapter, PCWSTR nodeName)
+{
+    PC_DEVICE *dev = adapter;
+    LIST_ENTRY done;
+    InitializeListHead(&done);
+    KeWaitForSingleObject(&dev->FilesLock, Executive, KernelMode, FALSE, NULL);
+    dev->Removed = TRUE;
+    WhDisableDeviceInterfaces(nodeName);
+    PcDrainRemovedPins(dev, &done);
+    KeSetEvent(&dev->FilesLock, IO_NO_INCREMENT, FALSE);
+    PcFinishStreamIrps(&done);
+}
+#endif
 
 
 PC_DEVICE *PcDeviceFromFdo(PDEVICE_OBJECT fdo)
@@ -113,19 +129,19 @@ static NTSTATUS dispatchCreate(PC_DEVICE *dev, PIRP irp, PIO_STACK_LOCATION s)
         PC_FILTER *filter = file->RelatedFileObject->FsContext;
         if (filter->Type == PC_OBJ_PIN) {
             /* Clocks and allocators are opened relative to a pin. */
-            if (PcIsClockCreate(file)) return complete(irp, PcClockCreate((PC_PIN *)filter, file), 0);
-            if (PcIsAllocatorCreate(file)) return complete(irp, PcAllocatorCreate((PC_PIN *)filter, file), 0);
-            return complete(irp, STATUS_OBJECT_NAME_NOT_FOUND, 0);
+            if (PcIsClockCreate(file)) return PcClockCreate((PC_PIN *)filter, file);
+            if (PcIsAllocatorCreate(file)) return PcAllocatorCreate((PC_PIN *)filter, file);
+            return STATUS_OBJECT_NAME_NOT_FOUND;
         }
-        if (filter->Type != PC_OBJ_FILTER) return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
-        return complete(irp, PcPinCreate(filter, irp, file), 0);
+        if (filter->Type != PC_OBJ_FILTER) return STATUS_INVALID_DEVICE_REQUEST;
+        return PcPinCreate(filter, irp, file);
     }
     if (name.Length && name.Buffer[0] == L'\\') { ++name.Buffer; name.Length -= 2; }
     for (i = 0; i < dev->SubCount; ++i)
         if (sameName(name.Buffer, dev->Sub[i].Name, name.Length / 2u))
-            return complete(irp, PcFilterCreate(dev->Sub[i].Port, irp, file), 0);
+            return PcFilterCreate(dev->Sub[i].Port, irp, file);
     WhLog("portcls: no subdevice %Z\n", &file->FileName);
-    return complete(irp, STATUS_OBJECT_NAME_NOT_FOUND, 0);
+    return STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
 NTSTATUS NTAPI PcDispatchIrp(PDEVICE_OBJECT device, PIRP irp)
@@ -137,11 +153,24 @@ NTSTATUS NTAPI PcDispatchIrp(PDEVICE_OBJECT device, PIRP irp)
     case IRP_MJ_PNP: return dispatchPnp(dev, irp, s);
     case IRP_MJ_POWER: return dispatchPower(dev, irp, s);
     case IRP_MJ_SYSTEM_CONTROL: return forward(dev, irp);
-    case IRP_MJ_CREATE: return dispatchCreate(dev, irp, s);
-    case IRP_MJ_CLOSE: return complete(irp, PcObjectClose(irp, s->FileObject), 0);
-    case IRP_MJ_CLEANUP: PcObjectCleanup(s->FileObject); return complete(irp, STATUS_SUCCESS, 0);
-    case IRP_MJ_FLUSH_BUFFERS: return complete(irp, STATUS_SUCCESS, 0);
+    case IRP_MJ_CREATE: case IRP_MJ_CLOSE: case IRP_MJ_CLEANUP: {
+        NTSTATUS status = STATUS_SUCCESS;
+#ifndef WK_PCLIB
+        KeWaitForSingleObject(&dev->FilesLock, Executive, KernelMode, FALSE, NULL);
+#endif
+        if (s->MajorFunction == IRP_MJ_CREATE)
+            status = dev->Removed ? STATUS_DEVICE_REMOVED : dispatchCreate(dev, irp, s);
+        else if (s->MajorFunction == IRP_MJ_CLOSE)
+            status = PcObjectClose(irp, s->FileObject);
+        else PcObjectCleanup(s->FileObject);
+#ifndef WK_PCLIB
+        KeSetEvent(&dev->FilesLock, IO_NO_INCREMENT, FALSE);
+#endif
+        return complete(irp, status, 0);
+    }
+    case IRP_MJ_FLUSH_BUFFERS: return complete(irp, dev->Removed ? STATUS_DEVICE_REMOVED : STATUS_SUCCESS, 0);
     case IRP_MJ_DEVICE_CONTROL:
+        if (dev->Removed) return complete(irp, STATUS_DEVICE_REMOVED, 0);
         if (!s->FileObject || !s->FileObject->FsContext) return complete(irp, STATUS_INVALID_DEVICE_REQUEST, 0);
         return PcObjectIoctl(irp, s->FileObject);
     default:
@@ -151,7 +180,7 @@ NTSTATUS NTAPI PcDispatchIrp(PDEVICE_OBJECT device, PIRP irp)
 
 /* ------------------------------------------------------------- exports */
 
-static NTSTATUS NTAPI x_PcInitializeAdapterDriver(PDRIVER_OBJECT driver, PUNICODE_STRING path, PC_ADD_DEVICE add)
+PC_EXPORT NTSTATUS NTAPI x_PcInitializeAdapterDriver(PDRIVER_OBJECT driver, PUNICODE_STRING path, PC_ADD_DEVICE add)
 {
     (void)path;
     WhLog("portcls: x_PcInitializeAdapterDriver %p\n", driver);
@@ -178,7 +207,7 @@ static VOID NTAPI ioTimerDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b)
     if (dev->TimerCount) KeSetTimer(&dev->IoTimer, due, &dev->IoTimerDpc);
 }
 
-static NTSTATUS NTAPI x_PcAddAdapterDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo, PC_START_DEVICE start,
+PC_EXPORT NTSTATUS NTAPI x_PcAddAdapterDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT pdo, PC_START_DEVICE start,
                                          ULONG maxObjects, ULONG extensionSize)
 {
     PDEVICE_OBJECT fdo;
@@ -198,6 +227,10 @@ static NTSTATUS NTAPI x_PcAddAdapterDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT
     dev->Start = start;
     dev->MaxObjects = maxObjects;
     dev->PowerState = PowerDeviceD3;
+#ifndef WK_PCLIB
+    KeInitializeEvent(&dev->FilesLock, SynchronizationEvent, TRUE);
+    InitializeListHead(&dev->Pins);
+#endif
     KeInitializeTimer(&dev->IoTimer);
     KeInitializeDpc(&dev->IoTimerDpc, ioTimerDpc, dev);
     {
@@ -205,7 +238,10 @@ static NTSTATUS NTAPI x_PcAddAdapterDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT
         ATTACH attach = (ATTACH)WhResolveImport("ntoskrnl.exe", "IoAttachDeviceToDeviceStack");
         dev->Next = attach ? attach(fdo, pdo) : NULL;
     }
-    if (!dev->Next) { IoDeleteDevice(fdo); WhFree(dev); return STATUS_NO_SUCH_DEVICE; }
+    if (!dev->Next) { WhIoDeleteDevice(fdo); WhFree(dev); return STATUS_NO_SUCH_DEVICE; }
+#ifndef WK_PCLIB
+    WhRecordPortCls(fdo, dev);
+#endif
     fdo->StackSize = (CCHAR)(dev->Next->StackSize + 1);
     fdo->Flags |= DO_DIRECT_IO | DO_POWER_PAGABLE;
     fdo->Flags &= ~DO_DEVICE_INITIALIZING;
@@ -213,7 +249,7 @@ static NTSTATUS NTAPI x_PcAddAdapterDevice(PDRIVER_OBJECT driver, PDEVICE_OBJECT
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS NTAPI x_PcRegisterSubdevice(PDEVICE_OBJECT fdo, PWCHAR name, PUNKNOWN unknown)
+PC_EXPORT NTSTATUS NTAPI x_PcRegisterSubdevice(PDEVICE_OBJECT fdo, PWCHAR name, PUNKNOWN unknown)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(fdo);
     PC_PORT *port = PcPortFromUnknown(unknown);
@@ -243,26 +279,26 @@ static NTSTATUS addConnection(PDEVICE_OBJECT fdo, PUNKNOWN from, ULONG fromPin, 
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS NTAPI x_PcRegisterPhysicalConnection(PDEVICE_OBJECT fdo, PUNKNOWN from, ULONG fromPin, PUNKNOWN to, ULONG toPin)
+PC_EXPORT NTSTATUS NTAPI x_PcRegisterPhysicalConnection(PDEVICE_OBJECT fdo, PUNKNOWN from, ULONG fromPin, PUNKNOWN to, ULONG toPin)
 {
     return addConnection(fdo, from, fromPin, to, toPin);
 }
 
-static NTSTATUS NTAPI x_PcRegisterPhysicalConnectionToExternal(PDEVICE_OBJECT fdo, PUNKNOWN from, ULONG fromPin,
+PC_EXPORT NTSTATUS NTAPI x_PcRegisterPhysicalConnectionToExternal(PDEVICE_OBJECT fdo, PUNKNOWN from, ULONG fromPin,
                                                              PUNICODE_STRING to, ULONG toPin)
 {
     (void)to;
     return addConnection(fdo, from, fromPin, NULL, toPin);
 }
 
-static NTSTATUS NTAPI x_PcRegisterPhysicalConnectionFromExternal(PDEVICE_OBJECT fdo, PUNICODE_STRING from, ULONG fromPin,
+PC_EXPORT NTSTATUS NTAPI x_PcRegisterPhysicalConnectionFromExternal(PDEVICE_OBJECT fdo, PUNICODE_STRING from, ULONG fromPin,
                                                                PUNKNOWN to, ULONG toPin)
 {
     (void)from;
     return addConnection(fdo, NULL, fromPin, to, toPin);
 }
 
-static NTSTATUS NTAPI x_PcRegisterAdapterPowerManagement(PUNKNOWN unknown, PVOID fdo)
+PC_EXPORT NTSTATUS NTAPI x_PcRegisterAdapterPowerManagement(PUNKNOWN unknown, PVOID fdo)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(fdo);
     PADAPTERPOWERMANAGEMENT power;
@@ -274,7 +310,7 @@ static NTSTATUS NTAPI x_PcRegisterAdapterPowerManagement(PUNKNOWN unknown, PVOID
     return status;
 }
 
-static NTSTATUS NTAPI x_PcRequestNewPowerState(PDEVICE_OBJECT fdo, DEVICE_POWER_STATE state)
+PC_EXPORT NTSTATUS NTAPI x_PcRequestNewPowerState(PDEVICE_OBJECT fdo, DEVICE_POWER_STATE state)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(fdo);
     if (!dev) return STATUS_INVALID_PARAMETER;
@@ -282,13 +318,13 @@ static NTSTATUS NTAPI x_PcRequestNewPowerState(PDEVICE_OBJECT fdo, DEVICE_POWER_
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS NTAPI x_PcGetDeviceProperty(PVOID fdo, DEVICE_REGISTRY_PROPERTY property, ULONG length, PVOID buffer, PULONG result)
+PC_EXPORT NTSTATUS NTAPI x_PcGetDeviceProperty(PVOID fdo, DEVICE_REGISTRY_PROPERTY property, ULONG length, PVOID buffer, PULONG result)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(fdo);
     return WhIoGetDeviceProperty(dev ? dev->Pdo : fdo, property, length, buffer, result);
 }
 
-static NTSTATUS NTAPI x_PcCompleteIrp(PDEVICE_OBJECT device, PIRP irp, NTSTATUS status)
+PC_EXPORT NTSTATUS NTAPI x_PcCompleteIrp(PDEVICE_OBJECT device, PIRP irp, NTSTATUS status)
 {
     (void)device;
     if (status == STATUS_PENDING) { IoMarkIrpPending(irp); return status; }
@@ -297,14 +333,14 @@ static NTSTATUS NTAPI x_PcCompleteIrp(PDEVICE_OBJECT device, PIRP irp, NTSTATUS 
     return status;
 }
 
-static NTSTATUS NTAPI x_PcForwardIrpSynchronous(PDEVICE_OBJECT fdo, PIRP irp)
+PC_EXPORT NTSTATUS NTAPI x_PcForwardIrpSynchronous(PDEVICE_OBJECT fdo, PIRP irp)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(fdo);
     if (!dev) return STATUS_INVALID_PARAMETER;
     return forwardSync(dev, irp);
 }
 
-static NTSTATUS NTAPI x_PcRegisterIoTimeout(PDEVICE_OBJECT fdo, PC_IO_TIMER routine, PVOID context)
+PC_EXPORT NTSTATUS NTAPI x_PcRegisterIoTimeout(PDEVICE_OBJECT fdo, PC_IO_TIMER routine, PVOID context)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(fdo);
     LARGE_INTEGER due;
@@ -316,7 +352,7 @@ static NTSTATUS NTAPI x_PcRegisterIoTimeout(PDEVICE_OBJECT fdo, PC_IO_TIMER rout
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS NTAPI x_PcUnregisterIoTimeout(PDEVICE_OBJECT fdo, PC_IO_TIMER routine, PVOID context)
+PC_EXPORT NTSTATUS NTAPI x_PcUnregisterIoTimeout(PDEVICE_OBJECT fdo, PC_IO_TIMER routine, PVOID context)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(fdo);
     ULONG i;
@@ -330,14 +366,14 @@ static NTSTATUS NTAPI x_PcUnregisterIoTimeout(PDEVICE_OBJECT fdo, PC_IO_TIMER ro
     return STATUS_NOT_FOUND;
 }
 
-static NTSTATUS NTAPI x_PcNewPort(PPORT *out, REFCLSID id)
+PC_EXPORT NTSTATUS NTAPI x_PcNewPort(PPORT *out, REFCLSID id)
 {
     NTSTATUS status = PcCreatePort(out, id);
     WhLog("portcls: x_PcNewPort %G -> %x\n", id, status);
     return status;
 }
 
-static NTSTATUS NTAPI x_PcNewMiniport(PMINIPORT *out, REFCLSID id)
+PC_EXPORT NTSTATUS NTAPI x_PcNewMiniport(PMINIPORT *out, REFCLSID id)
 {
     /* The Microsoft UART (MPU-401) miniport is pcmidi.c; the FM synthesizer and the
      * DirectMusic miniports are not part of the host. */
@@ -354,7 +390,7 @@ static NTSTATUS NTAPI x_PcNewMiniport(PMINIPORT *out, REFCLSID id)
     return STATUS_INVALID_PARAMETER;
 }
 
-static NTSTATUS NTAPI x_PcNewRegistryKeyExport(PREGISTRYKEY *out, PUNKNOWN outer, ULONG type, ACCESS_MASK access,
+PC_EXPORT NTSTATUS NTAPI x_PcNewRegistryKeyExport(PREGISTRYKEY *out, PUNKNOWN outer, ULONG type, ACCESS_MASK access,
     PVOID device, PVOID subdevice, POBJECT_ATTRIBUTES attributes, ULONG options, PULONG disposition)
 {
     PC_DEVICE *dev = PcDeviceFromFdo(device);
@@ -362,17 +398,17 @@ static NTSTATUS NTAPI x_PcNewRegistryKeyExport(PREGISTRYKEY *out, PUNKNOWN outer
 }
 
 /* Digital rights management: content is accepted without restrictions. */
-static NTSTATUS NTAPI x_PcAddContentHandlers(ULONG id, PVOID *handlers, ULONG count)
+PC_EXPORT NTSTATUS NTAPI x_PcAddContentHandlers(ULONG id, PVOID *handlers, ULONG count)
 { (void)id; (void)handlers; (void)count; return STATUS_SUCCESS; }
-static NTSTATUS NTAPI x_PcCreateContentMixed(PULONG ids, ULONG count, PULONG mixed)
+PC_EXPORT NTSTATUS NTAPI x_PcCreateContentMixed(PULONG ids, ULONG count, PULONG mixed)
 { (void)ids; (void)count; if (mixed) *mixed = 0; return STATUS_SUCCESS; }
-static NTSTATUS NTAPI x_PcDestroyContent(ULONG id) { (void)id; return STATUS_SUCCESS; }
-static NTSTATUS NTAPI x_PcForwardContentToDeviceObject(ULONG id, PVOID reason, PDRMFORWARD info)
+PC_EXPORT NTSTATUS NTAPI x_PcDestroyContent(ULONG id) { (void)id; return STATUS_SUCCESS; }
+PC_EXPORT NTSTATUS NTAPI x_PcForwardContentToDeviceObject(ULONG id, PVOID reason, PDRMFORWARD info)
 { (void)id; (void)reason; (void)info; return STATUS_SUCCESS; }
-static NTSTATUS NTAPI x_PcForwardContentToFileObject(ULONG id, PFILE_OBJECT file) { (void)id; (void)file; return STATUS_SUCCESS; }
-static NTSTATUS NTAPI x_PcForwardContentToInterface(ULONG id, PUNKNOWN unknown, ULONG methods)
+PC_EXPORT NTSTATUS NTAPI x_PcForwardContentToFileObject(ULONG id, PFILE_OBJECT file) { (void)id; (void)file; return STATUS_SUCCESS; }
+PC_EXPORT NTSTATUS NTAPI x_PcForwardContentToInterface(ULONG id, PUNKNOWN unknown, ULONG methods)
 { (void)id; (void)unknown; (void)methods; return STATUS_SUCCESS; }
-static NTSTATUS NTAPI x_PcGetContentRights(ULONG id, PDRMRIGHTS rights)
+PC_EXPORT NTSTATUS NTAPI x_PcGetContentRights(ULONG id, PDRMRIGHTS rights)
 {
     (void)id;
     if (rights) { rights->CopyProtect = FALSE; rights->Reserved = 0; rights->DigitalOutputDisable = FALSE; }

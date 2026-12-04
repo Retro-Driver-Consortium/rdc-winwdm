@@ -1,0 +1,53 @@
+# wpacheck.exe.allow: the imports of src/build/WPACHECK.EXE, the supplicant library's console probe
+# (scripts/check-imports.py; the format in README.md here). Drafted with check-imports.py --report from
+# the image built from source with the library of src/wpa and the run time of src/rt (design record 0036,
+# section 7, step 4). Whether the systems it runs on export each name is not read by this check
+# (README.md here).
+
+advapi32.dll!RegCloseKey
+advapi32.dll!RegCreateKeyExA
+advapi32.dll!RegDeleteKeyA
+advapi32.dll!RegDeleteValueA
+advapi32.dll!RegEnumKeyExA
+advapi32.dll!RegEnumValueA
+advapi32.dll!RegOpenKeyExA
+advapi32.dll!RegQueryValueExA
+advapi32.dll!RegSetValueExA
+kernel32.dll!CloseHandle
+kernel32.dll!CreateEventA
+kernel32.dll!CreateFileA
+kernel32.dll!CreateThread
+kernel32.dll!DeleteCriticalSection
+kernel32.dll!DeviceIoControl
+kernel32.dll!EnterCriticalSection
+kernel32.dll!ExitProcess
+kernel32.dll!FreeLibrary
+kernel32.dll!GetCommandLineA
+kernel32.dll!GetCurrentThreadId
+kernel32.dll!GetFileAttributesA
+kernel32.dll!GetFileSize
+kernel32.dll!GetLastError
+kernel32.dll!GetProcAddress
+kernel32.dll!GetStdHandle
+kernel32.dll!GetSystemTime
+kernel32.dll!GetTickCount
+kernel32.dll!GetVersion
+kernel32.dll!InitializeCriticalSection
+kernel32.dll!LeaveCriticalSection
+kernel32.dll!LoadLibraryA
+kernel32.dll!LocalAlloc
+kernel32.dll!LocalFree
+kernel32.dll!LocalReAlloc
+kernel32.dll!ReadFile
+kernel32.dll!ResetEvent
+kernel32.dll!SetEvent
+kernel32.dll!SetFilePointer
+kernel32.dll!SetLastError
+kernel32.dll!Sleep
+kernel32.dll!SystemTimeToFileTime
+kernel32.dll!VirtualAlloc
+kernel32.dll!VirtualFree
+kernel32.dll!WaitForMultipleObjects
+kernel32.dll!WaitForMultipleObjectsEx
+kernel32.dll!WaitForSingleObject
+kernel32.dll!WriteFile

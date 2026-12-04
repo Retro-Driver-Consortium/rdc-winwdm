@@ -1,0 +1,6 @@
+# WWXPSYS.SYS, XP step 10 probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!HalDispatchTable
+ntoskrnl.exe!KdDebuggerEnabled
+ntoskrnl.exe!MmSystemRangeStart
+ntoskrnl.exe!NlsMbOemCodePageTag

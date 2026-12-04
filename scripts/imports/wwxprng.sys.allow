@@ -1,0 +1,13 @@
+# WWXPRNG.SYS, XP step 12 range-list probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!RtlAddRange
+ntoskrnl.exe!RtlCopyRangeList
+ntoskrnl.exe!RtlDeleteOwnersRanges
+ntoskrnl.exe!RtlDeleteRange
+ntoskrnl.exe!RtlFindRange
+ntoskrnl.exe!RtlFreeRangeList
+ntoskrnl.exe!RtlGetFirstRange
+ntoskrnl.exe!RtlGetNextRange
+ntoskrnl.exe!RtlInitializeRangeList
+ntoskrnl.exe!RtlInvertRangeList
+ntoskrnl.exe!RtlIsRangeAvailable

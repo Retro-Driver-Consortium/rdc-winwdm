@@ -1,0 +1,22 @@
+# WKW120.VXD (make imports, mk/w120.mk): the services of the VMM and of VXDLDR it calls by int 20h,
+# vxd-DDDD!SSSS (scripts/imports/README.md); notes from the comments beside each call in
+# src/kernel/wkw120vxd.asm. The static VxD of design records 0039, 0041 and 0042 (section 4.9).
+# Whether each VMM version has each service is not read by this check (README.md here).
+
+vxd-0001!004f   _HeapAllocate(bytes, flags)
+vxd-0001!0051   _HeapFree(address, flags)
+vxd-0001!00b7   Get_Config_Directory: the Windows folder
+vxd-0001!0148   _RegOpenKey(key, subkey, &result)
+vxd-0001!0149   _RegCloseKey(key)
+vxd-0001!014f   _RegDeleteValue(key, name)
+vxd-0001!0151   _RegQueryValueEx(key, name, reserved, &type, &data, &size)
+vxd-0001!0152   _RegSetValueEx(key, name, reserved, type, &data, size)
+vxd-0001!0155   _RegFlushKey(key)
+vxd-0027!0007   _PELDR_LoadModule: a detector image (design record 0041, section 6)
+vxd-0027!0008   _PELDR_GetModuleHandle: the resident USBD provider (design record 0041, section 4.9)
+vxd-0027!000a   _PELDR_GetEntryPoint: the AVStream probe address detector
+vxd-0027!000b   _PELDR_GetProcAddress(module, name, list)
+vxd-0027!000c   _PELDR_AddExportTable
+vxd-0027!000d   _PELDR_RemoveExportTable(table, list)
+vxd-0027!000e   _PELDR_FreeModule(module, list)
+vxd-0027!0011   _PELDR_LoadModuleEx(module, name, list, flags): the library, PELDR_LOADFLAG_KEEP_INIT

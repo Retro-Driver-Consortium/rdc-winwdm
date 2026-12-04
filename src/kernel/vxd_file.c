@@ -1,0 +1,1294 @@
+/* Stage 2 of the VMM backend: files for hosted drivers (design record 0008).
+ * IoCreateFile, ZwCreateFile, ZwReadFile, ZwWriteFile and
+ * ZwQueryInformationFile, for a file of the system's through IFSMgr's
+ * ring-0 file services and for a device stage 2 hosts through its own I/O
+ * manager; and stage 2's own reads of driver images (section 3.9).
+ *
+ * Every call into IFSMgr for a hosted driver is made by the file worker, a
+ * thread of the VMM's own (record 0008, section 3.2), made at
+ * Kernel32_Initialized (record 0021), never by a WINWDM thread or in the
+ * dispatch pass: a file system may wait for what the
+ * code the pass interrupted holds, or for a hosted driver whose IRPs the pass
+ * completes. A WINWDM thread queues its request and waits on the request's
+ * event; the worker makes the call and queues the request's DPC, which sets
+ * the event. Windows 95 does not preempt ring-0 code but for hardware
+ * interrupts, and no interrupt handler touches the queue, so the queue needs
+ * only interrupts masked (record 0004, section 3.2).
+ *
+ * Copyright (c) 2026 Retro Driver Consortium.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "vxd_host.h"
+#include "vxd_vmm.h"
+#include "vxd_plat31.h"
+#include "vxd_tree31.h"
+#include "wdmfile.h"
+
+/* IFSMgr's ring-0 functions and the values of their registers (the
+ * Windows 98 Second Edition DDK's IFS.H and IFSMGR.INC; record 0008,
+ * section 2). */
+#define R0_OPENCREATFILE   0xD500
+#define R0_READFILE        0xD600
+#define R0_WRITEFILE       0xD601
+#define R0_CLOSEFILE       0xD700
+#define R0_GETFILESIZE     0xD800
+#define R0_FILEATTRIBUTES  0x4300
+#define GET_ATTRIBUTES     0
+#define SET_ATTRIBUTES     1
+#define R0_DELETEFILE      0x4100
+#define ACCESS_READONLY    0x0000
+#define ACCESS_WRITEONLY   0x0001
+#define ACCESS_READWRITE   0x0002
+#define SHARE_DENYREADWRITE 0x0010
+#define SHARE_DENYWRITE    0x0020
+#define SHARE_DENYREAD     0x0030
+#define SHARE_DENYNONE     0x0040
+#define OPEN_FLAGS_NOCRITERR 0x2000
+#define OPEN_FLAGS_COMMIT  0x4000
+#define ACTION_OPENEXISTING    0x01
+#define ACTION_REPLACEEXISTING 0x02
+#define ACTION_CREATENEW       0x10
+#define ACTION_OPENALWAYS      0x11
+#define ACTION_CREATEALWAYS    0x12
+#define ACTION_CREATED     2
+
+#define WK_PATH_BYTES 260
+
+typedef struct _WK_FILE_REQUEST {
+    struct _WK_FILE_REQUEST *Next;
+    UCHAR Kind;
+    BOOLEAN Refused;                   /* not called: no worker */
+    WK_FILE_CALL Call;
+    ULONG Carry;
+    LONG (*NativeRoutine)(PVOID);
+    PVOID NativeContext;
+    LONG NativeResult;
+    KEVENT Done;
+    KDPC Dpc;
+    BOOLEAN Delete;
+    char DeletePath[WK_PATH_BYTES];
+} WK_FILE_REQUEST;
+
+#define REQUEST_CALL      0            /* one call, waited for */
+#define REQUEST_END_WRITE 1            /* the size, then a write there, as one (section 3.4) */
+#define REQUEST_CLOSE     2            /* nobody waits: the worker frees it */
+#define REQUEST_NATIVE    3            /* another VMM service, waited for */
+
+/* A file object of this module's: the FILE_OBJECT is what every user sees.
+ * Every handle to a file object is made here. */
+typedef struct {
+    FILE_OBJECT File;
+    BOOLEAN System;                    /* a file of the system's, else of a hosted device */
+    BOOLEAN Opened;                    /* the IFS handle is open, or CREATE succeeded */
+    ACCESS_MASK Granted;               /* generic rights turned into file rights */
+    PWCH Name;                         /* FileName's buffer */
+    ULONG Handle;                      /* IFSMgr's */
+    WK_FILE_REQUEST *Close;            /* reserved at the open (section 3.8) */
+    PIRP Teardown[2];                  /* a hosted device's CLEANUP and CLOSE, reserved at the open */
+    VOID (*Closed)(PVOID context);     /* the gateway's, told once CLOSE has been sent (record 0029) */
+    PVOID ClosedContext;
+    KPROCESSOR_MODE Mode;              /* the CREATE's, given to its CLEANUP and CLOSE too */
+    WORK_QUEUE_ITEM Later;             /* their sending, where the last reference cannot wait */
+    char Path[WK_PATH_BYTES];
+} WK_FILE;
+
+#define WORKER_NONE     0              /* no worker: files of the system's refused */
+#define WORKER_STARTING 1              /* asked for, not yet run: requests wait for its first run */
+#define WORKER_MADE     2              /* made at Kernel32_Initialized, not yet run */
+#define WORKER_RUNNING  3              /* it has run: image reads go through it too */
+static volatile LONG workerState;
+static WK_FILE_REQUEST *queueHead, *queueTail;
+
+WK_FILE_WORKER_STATUS WkFileWorkerStatus(VOID)
+{
+    LONG state = workerState;
+    if (state == WORKER_RUNNING) return WK_FILE_WORKER_READY;
+    return state == WORKER_NONE ? WK_FILE_WORKER_ABSENT : WK_FILE_WORKER_PENDING;
+}
+
+/* IoBuild*Request's AllocationFlags bit (vxd_hio.c): IoFreeIrp frees the
+ * IRP's system buffer and MDLs. */
+#define WK_IRP_BUILT 0x40
+
+static VOID copy(PVOID d, const VOID *s, ULONG n) { PUCHAR a = d; const UCHAR *b = s; while (n--) *a++ = *b++; }
+static VOID zero(PVOID d, ULONG n) { PUCHAR a = d; while (n--) *a++ = 0; }
+
+/* The value in four hex digits, or eight when it has a high word (a handle,
+ * the address IFSMgr gives). */
+static VOID logError(PCSTR text, ULONG value)
+{
+    char line[96];
+    static const char hex[] = "0123456789ABCDEF";
+    ULONG n = 0, i;
+    for (i = 0; text[i] && n < sizeof(line) - 16; ++i) line[n++] = text[i];
+    for (i = value > 0xFFFF ? 8 : 4; i-- > 0; ) line[n++] = hex[(value >> (i * 4)) & 15];
+    line[n++] = 'h'; line[n++] = '\r'; line[n++] = '\n'; line[n] = 0;
+    WkPlatDebug(line);
+}
+
+/* ------------------------------------------------------------------ */
+/* The worker                                                          */
+/* ------------------------------------------------------------------ */
+
+static VOID NTAPI requestDone(PKDPC dpc, PVOID context, PVOID a1, PVOID a2)
+{
+    (void)dpc; (void)a1; (void)a2;
+    WvKeSetEvent(&((WK_FILE_REQUEST *)context)->Done, 0, FALSE);
+}
+
+static WK_FILE_REQUEST *takeRequest(VOID)
+{
+    ULONG token = WkPlatDisable();
+    WK_FILE_REQUEST *request = queueHead;
+    if (request) {
+        queueHead = request->Next;
+        if (!queueHead) queueTail = NULL;
+    }
+    WkPlatRestore(token);
+    return request;
+}
+
+/* The worker's own: every request queued, in order, one at a time, so that
+ * the two calls of a write at the end have none between them. */
+static VOID serve(VOID)
+{
+    WK_FILE_REQUEST *request;
+    if (workerState != WORKER_RUNNING) {
+        workerState = WORKER_RUNNING;
+        WkPnpFileWorkerChanged();
+    }
+    while ((request = takeRequest()) != NULL) {
+        if (request->Kind == REQUEST_END_WRITE) {
+            WK_FILE_CALL size;
+            zero(&size, sizeof(size));
+            size.Eax = R0_GETFILESIZE;
+            size.Ebx = request->Call.Ebx;
+            request->Carry = WkPlatFileCall(&size);
+            if (request->Carry) request->Call.Eax = size.Eax;
+            else {
+                request->Call.Edx = size.Eax;
+                request->Carry = WkPlatFileCall(&request->Call);
+            }
+        } else if (request->Kind == REQUEST_NATIVE) {
+            request->NativeResult = request->NativeRoutine(request->NativeContext);
+        } else
+            request->Carry = WkPlatFileCall(&request->Call);
+        if (request->Kind == REQUEST_CLOSE) {
+            if (request->Carry) logError("WINWDM: the close of a file of the system's failed, error ", request->Call.Eax);
+            if (!request->Carry && request->Delete) {
+                WK_FILE_CALL remove;
+                zero(&remove, sizeof(remove));
+                remove.Eax = R0_DELETEFILE;
+                remove.Ecx = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+                remove.Esi = (ULONG_PTR)request->DeletePath;
+                if (WkPlatFileCall(&remove)) logError("WINWDM: delete at last close failed, error ", remove.Eax);
+            }
+            WkPoolFree(request);
+        } else
+            WvKeInsertQueueDpc(&request->Dpc, NULL, NULL);
+    }
+}
+
+/* Init_Complete: only whether the platform can make the worker is asked;
+ * the thread is made at Kernel32_Initialized (record 0021, section 3.1). */
+VOID WkFileStart(VOID)
+{
+    if (workerState != WORKER_NONE) return;
+    if (!WkPlatFileWorkerOffered()) {
+        WkPlatDebug("WINWDM: no file worker; hosted drivers' files of the system's are refused\r\n");
+        return;
+    }
+    workerState = WORKER_STARTING;
+    WkPlatDebug("WINWDM: the file worker asked for, to be made at Kernel32_Initialized\r\n");
+}
+
+/* Kernel32_Initialized: the worker made; a refusal answers what waits. */
+VOID WkFileKernel32(VOID)
+{
+    if (workerState != WORKER_STARTING) return;
+    workerState = WORKER_MADE;         /* before the create, whose thread may run at once */
+    if (!WkPlatFileWorkerStart(serve)) WkFileWorkerFailed();
+}
+
+/* What waits for the worker is answered as refused; a close is not made. */
+VOID WkFileWorkerFailed(VOID)
+{
+    WK_FILE_REQUEST *request;
+    workerState = WORKER_NONE;
+    WkPnpFileWorkerChanged();
+    WkPlatDebug("WINWDM: the file worker was not made; hosted drivers' files of the system's are refused\r\n");
+    while ((request = takeRequest()) != NULL) {
+        if (request->Kind == REQUEST_CLOSE) {
+            logError("WINWDM: no file worker: a file of the system's left open, handle ", request->Call.Ebx);
+            WkPoolFree(request);
+            continue;
+        }
+        request->Refused = TRUE;
+        request->Carry = 1;
+        WvKeInsertQueueDpc(&request->Dpc, NULL, NULL);
+    }
+}
+
+static VOID queueRequest(WK_FILE_REQUEST *request)
+{
+    ULONG token = WkPlatDisable();
+    request->Next = NULL;
+    if (queueTail) queueTail->Next = request;
+    else queueHead = request;
+    queueTail = request;
+    WkPlatRestore(token);
+    WkPlatFileWorkerWake();
+}
+
+static BOOLEAN waitRequest(WK_FILE_REQUEST *request)
+{
+    if (workerState == WORKER_NONE) return FALSE;
+    WvKeInitializeEvent(&request->Done, NotificationEvent, FALSE);
+    WvKeInitializeDpc(&request->Dpc, requestDone, request);
+    queueRequest(request);
+    while (!request->Done.Header.SignalState)
+        WvKeWaitForSingleObject(&request->Done, Executive, KernelMode, FALSE, NULL);
+    return !request->Refused;
+}
+
+BOOLEAN WkFileCallNative(LONG (*routine)(PVOID), PVOID context, PLONG result)
+{
+    WK_FILE_REQUEST request;
+    if (workerState != WORKER_RUNNING || WkIrql != PASSIVE_LEVEL || !WkSchedInThread()) return FALSE;
+    zero(&request, sizeof(request));
+    request.Kind = REQUEST_NATIVE;
+    request.NativeRoutine = routine;
+    request.NativeContext = context;
+    if (!waitRequest(&request)) return FALSE;
+    *result = request.NativeResult;
+    return TRUE;
+}
+
+/* One IFSMgr request for a WINWDM thread, waited for. */
+static BOOLEAN callAs(UCHAR kind, WK_FILE_CALL *registers, ULONG *carry)
+{
+    WK_FILE_REQUEST request;
+    zero(&request, sizeof(request));
+    request.Kind = kind;
+    request.Call = *registers;
+    if (!waitRequest(&request)) return FALSE;
+    *registers = request.Call;
+    *carry = request.Carry;
+    return TRUE;
+}
+
+static BOOLEAN call(WK_FILE_CALL *registers, ULONG *carry) { return callAs(REQUEST_CALL, registers, carry); }
+
+/* ------------------------------------------------------------------ */
+/* Stage 2's image reads (section 3.9)                                 */
+/* ------------------------------------------------------------------ */
+
+/* Through the worker only once it has run: before Kernel32_Initialized the
+ * images of the system's start are read directly, as where there is none
+ * (record 0021, section 3.3). */
+static BOOLEAN imageCall(WK_FILE_CALL *registers, ULONG *carry)
+{
+    return workerState == WORKER_RUNNING && WkSchedInThread() && call(registers, carry);
+}
+
+/* On VMM 3.x the images read at Init_Complete, never IFSMgr (record 0009,
+ * section 3.5). */
+static BOOLEAN win3x(VOID) { return WkPlatKind() == WK_PLATFORM_3X; }
+
+ULONG WkImageFileOpenStatus(PCSTR path, PULONG error)
+{
+    WK_FILE_CALL r;
+    ULONG carry;
+    if (win3x()) {
+        ULONG handle = WkTree31ImageOpen(path);
+        if (error) *error = handle ? WK_ERROR_SUCCESS : WK_ERROR_GEN_FAILURE;
+        return handle;
+    }
+    zero(&r, sizeof(r));
+    r.Eax = R0_OPENCREATFILE;
+    r.Ebx = ACCESS_READONLY | SHARE_DENYWRITE;
+    r.Edx = ACTION_OPENEXISTING;
+    r.Esi = (ULONG_PTR)path;
+    if (!imageCall(&r, &carry)) {
+        if (!error) return WkFileOpen(path);
+        carry = WkPlatFileCall(&r);
+    }
+    /* IFSMgr returns errors in AX and handles in the whole of EAX
+     * (record 0008, section 3.3). */
+    if (error) *error = carry ? r.Eax & 0xFFFF : WK_ERROR_SUCCESS;
+    return carry ? 0 : r.Eax;
+}
+
+ULONG WkImageFileOpen(PCSTR path)
+{
+    return WkImageFileOpenStatus(path, NULL);
+}
+
+ULONG WkImageFileSize(ULONG handle)
+{
+    WK_FILE_CALL r;
+    ULONG carry;
+    if (win3x()) return WkTree31ImageSize(handle);
+    zero(&r, sizeof(r));
+    r.Eax = R0_GETFILESIZE;
+    r.Ebx = handle;
+    if (imageCall(&r, &carry)) return carry ? 0 : r.Eax;
+    return WkFileSize(handle);
+}
+
+ULONG WkImageFileRead(ULONG handle, ULONG position, PVOID buffer, ULONG bytes)
+{
+    WK_FILE_CALL r;
+    ULONG carry;
+    if (win3x()) return WkTree31ImageRead(handle, position, buffer, bytes);
+    zero(&r, sizeof(r));
+    r.Eax = R0_READFILE;
+    r.Ebx = handle;
+    r.Ecx = bytes;
+    r.Edx = position;
+    r.Esi = (ULONG_PTR)buffer;
+    if (imageCall(&r, &carry)) return carry ? 0 : r.Ecx;      /* the bytes read are in ECX */
+    return WkFileRead(handle, position, buffer, bytes);
+}
+
+VOID WkImageFileClose(ULONG handle)
+{
+    WK_FILE_CALL r;
+    ULONG carry;
+    if (win3x()) { WkTree31ImageClose(handle); return; }
+    zero(&r, sizeof(r));
+    r.Eax = R0_CLOSEFILE;
+    r.Ebx = handle;
+    if (!imageCall(&r, &carry)) WkFileClose(handle);
+}
+
+/* ------------------------------------------------------------------ */
+/* Statuses, names, parameters                                         */
+/* ------------------------------------------------------------------ */
+
+/* INT 21h's errors, which IFSMgr gives in AX (record 0008, section 3.3). */
+static NTSTATUS fromError(ULONG error)
+{
+    switch (error & 0xFFFF) {
+    case 2: return STATUS_OBJECT_NAME_NOT_FOUND;
+    case 3: return STATUS_OBJECT_PATH_NOT_FOUND;
+    case 4: return STATUS_TOO_MANY_OPENED_FILES;
+    case 5: return STATUS_ACCESS_DENIED;
+    case 0x13: return STATUS_MEDIA_WRITE_PROTECTED;
+    case 0x15: return STATUS_DEVICE_NOT_READY;
+    case 0x20: return STATUS_SHARING_VIOLATION;
+    case 0x21: return STATUS_FILE_LOCK_CONFLICT;
+    case 0x27: case 0x70: return STATUS_DISK_FULL;
+    case 0x50: return STATUS_OBJECT_NAME_COLLISION;
+    default:
+        logError("WINWDM: a file call failed with error ", error);
+        return STATUS_UNSUCCESSFUL;
+    }
+}
+
+static WCHAR upper(WCHAR c) { return c >= 'a' && c <= 'z' ? (WCHAR)(c - 32) : c; }
+
+/* Whether name begins with prefix (ASCII, upper case), without case. */
+static BOOLEAN begins(PCUNICODE_STRING name, const char *prefix)
+{
+    USHORT i, chars = name->Length / sizeof(WCHAR);
+    for (i = 0; prefix[i]; ++i)
+        if (i >= chars || upper(name->Buffer[i]) != (WCHAR)prefix[i]) return FALSE;
+    return TRUE;
+}
+
+/* NT's name of a file of the system's turned into the system's path
+ * (section 3.3): \??\X:\..., \DosDevices\X:\... and \SystemRoot\..., word
+ * for word, ASCII only, at most 259 bytes. */
+static NTSTATUS systemPath(PCUNICODE_STRING name, char *path, ULONG bytes)
+{
+    USHORT chars = name->Length / sizeof(WCHAR), at, i;
+    ULONG n = 0;
+    if (begins(name, "\\??\\") || begins(name, "\\DOSDEVICES\\")) {
+        at = begins(name, "\\??\\") ? 4 : 12;
+        if (chars < at + 3 || upper(name->Buffer[at]) < 'A' || upper(name->Buffer[at]) > 'Z' ||
+            name->Buffer[at + 1] != ':' || name->Buffer[at + 2] != '\\')
+            return STATUS_OBJECT_PATH_NOT_FOUND;
+    } else if (begins(name, "\\SYSTEMROOT\\")) {
+        PCSTR folder = WkPlatWindowsDirectory();
+        for (i = 0; folder[i]; ++i) {
+            if (n + 1 >= bytes) return STATUS_OBJECT_NAME_INVALID;
+            path[n++] = folder[i];
+        }
+        at = 12;                       /* the folder ends in a backslash */
+    } else
+        return STATUS_OBJECT_PATH_NOT_FOUND;
+    for (i = at; i < chars; ++i) {
+        WCHAR c = name->Buffer[i];
+        if (c == 0 || c > 0x7F || n + 1 >= bytes) return STATUS_OBJECT_NAME_INVALID;
+        path[n++] = (char)c;
+    }
+    path[n] = 0;
+    return STATUS_SUCCESS;
+}
+
+/* The access granted: generic rights turned into the file rights. */
+static ACCESS_MASK granted(ACCESS_MASK access)
+{
+    ACCESS_MASK g = access & ~(GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE | GENERIC_ALL);
+    if (access & GENERIC_READ) g |= FILE_GENERIC_READ;
+    if (access & GENERIC_WRITE) g |= FILE_GENERIC_WRITE;
+    if (access & GENERIC_EXECUTE) g |= FILE_GENERIC_EXECUTE;
+    if (access & GENERIC_ALL) g |= FILE_ALL_ACCESS;
+    return g;
+}
+
+/* Written only at the end: FILE_APPEND_DATA without FILE_WRITE_DATA. */
+static BOOLEAN appendOnly(ACCESS_MASK g) { return (g & FILE_APPEND_DATA) && !(g & FILE_WRITE_DATA); }
+
+/* BX, CX and DL of the open (section 3.3); DH is 0. */
+static VOID openRegisters(ACCESS_MASK g, ULONG attributes, ULONG share, ULONG disposition, ULONG options,
+    WK_FILE_CALL *registers)
+{
+    BOOLEAN reads = (g & (FILE_READ_DATA | FILE_EXECUTE)) != 0;
+    BOOLEAN writes = (g & (FILE_WRITE_DATA | FILE_APPEND_DATA)) != 0;
+    ULONG mode = writes ? (reads ? ACCESS_READWRITE : ACCESS_WRITEONLY) : ACCESS_READONLY, action;
+    if ((share & FILE_SHARE_READ) && (share & FILE_SHARE_WRITE)) mode |= SHARE_DENYNONE;
+    else if (share & FILE_SHARE_READ) mode |= SHARE_DENYWRITE;
+    else if (share & FILE_SHARE_WRITE) mode |= SHARE_DENYREAD;
+    else mode |= SHARE_DENYREADWRITE;
+    mode |= OPEN_FLAGS_NOCRITERR;
+    if (options & FILE_WRITE_THROUGH) mode |= OPEN_FLAGS_COMMIT;
+    switch (disposition) {
+    case FILE_OPEN: action = ACTION_OPENEXISTING; break;
+    case FILE_CREATE: action = ACTION_CREATENEW; break;
+    case FILE_OPEN_IF: action = ACTION_OPENALWAYS; break;
+    case FILE_OVERWRITE: action = ACTION_REPLACEEXISTING; break;
+    default: action = ACTION_CREATEALWAYS; break;   /* FILE_OVERWRITE_IF */
+    }
+    registers->Eax = R0_OPENCREATFILE;
+    registers->Ebx = mode;
+    registers->Ecx = attributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
+                                   FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE);
+    registers->Edx = action;
+}
+
+/* The Information of a successful open, from the disposition and the action
+ * IFSMgr says it took (CX). */
+static ULONG openInformation(ULONG disposition, ULONG taken)
+{
+    switch (disposition) {
+    case FILE_OPEN: return FILE_OPENED;
+    case FILE_CREATE: return FILE_CREATED;
+    case FILE_OPEN_IF: return (taken & 0xFFFF) == ACTION_CREATED ? FILE_CREATED : FILE_OPENED;
+    case FILE_OVERWRITE: return FILE_OVERWRITTEN;
+    default: return (taken & 0xFFFF) == ACTION_CREATED ? FILE_CREATED : FILE_OVERWRITTEN;
+    }
+}
+
+/* A call a WINWDM thread can wait in, at PASSIVE_LEVEL (section 3.7). */
+static BOOLEAN mayWait(VOID)
+{
+    if (WkIrql == PASSIVE_LEVEL && WkSchedInThread()) return TRUE;
+    WkPlatDebug("WINWDM: a file call refused above PASSIVE_LEVEL or outside a WINWDM thread\r\n");
+    return FALSE;
+}
+
+/* ------------------------------------------------------------------ */
+/* File objects                                                        */
+/* ------------------------------------------------------------------ */
+
+/* A hosted device's IRP_MJ_CLEANUP and IRP_MJ_CLOSE, the IRPs reserved at
+ * the open, sent and waited for; Opened cleared. A CLEANUP already sent
+ * (WkFileCleanupDevice) is not sent again. */
+static VOID teardown(WK_FILE *file)
+{
+    static const UCHAR majors[2] = { IRP_MJ_CLEANUP, IRP_MJ_CLOSE };
+    ULONG i;
+    for (i = 0; i < 2; ++i) {
+        PIRP irp = file->Teardown[i];
+        PIO_STACK_LOCATION next;
+        if (!irp) continue;
+        next = IoGetNextIrpStackLocation(irp);
+        file->Teardown[i] = NULL;
+        next->MajorFunction = majors[i];
+        next->FileObject = &file->File;
+        irp->Tail.Overlay.OriginalFileObject = &file->File;
+        irp->RequestorMode = file->Mode;
+        irp->IoStatus.Status = STATUS_SUCCESS;
+        WkIoSendAndWait(file->File.DeviceObject, irp);
+        WvIoFreeIrp(irp);
+    }
+    file->Opened = FALSE;
+}
+
+/* The teardown of a file whose last reference went where no wait is
+ * possible, in the system work queue's thread; the object is kept until
+ * it is done. */
+static VOID NTAPI teardownLater(PVOID context)
+{
+    WK_FILE *file = context;
+    teardown(file);
+    WkObjectDereference(file);
+}
+
+static VOID removeFile(PVOID body)
+{
+    WK_FILE *file = body;
+    if (file->System) {
+        WK_FILE_REQUEST *close = file->Close;
+        file->Close = NULL;
+        if (close && file->Opened) {
+            /* The removal may run where no wait is possible: the close is
+             * queued, not waited for, and the request is the worker's. */
+            if (workerState == WORKER_NONE) {
+                logError("WINWDM: no file worker: a file of the system's left open, handle ", file->Handle);
+                WkPoolFree(close);
+            } else {
+                zero(close, sizeof(*close));
+                close->Kind = REQUEST_CLOSE;
+                close->Call.Eax = R0_CLOSEFILE;
+                close->Call.Ebx = file->Handle;
+                close->Delete = file->File.DeletePending;
+                copy(close->DeletePath, file->Path, sizeof(file->Path));
+                queueRequest(close);
+            }
+        } else if (close)
+            WkPoolFree(close);
+    } else {
+        PDEVICE_OBJECT device = file->File.DeviceObject;
+        ULONG i;
+        if (file->Opened) {
+            if (WkIrql > APC_LEVEL || (WkSchedInPass() && !WkSchedInThread())) {
+                /* Kept: the object, its name, related file and device stay
+                 * until the driver has had both requests (section 3.6). */
+                WkObjectReference(file);
+                file->Later.WorkerRoutine = teardownLater;
+                file->Later.Parameter = file;
+                file->Later.List.Flink = NULL;
+                WvExQueueWorkItem(&file->Later, DelayedWorkQueue);
+                return;
+            }
+            teardown(file);
+        }
+        for (i = 0; i < 2; ++i)
+            if (file->Teardown[i]) WvIoFreeIrp(file->Teardown[i]);
+        if (device) WkObjectDereference(device);
+        if (file->File.RelatedFileObject) WkObjectDereference(file->File.RelatedFileObject);
+        if (file->Closed) file->Closed(file->ClosedContext);
+    }
+    WkPoolFree(file->Name);
+}
+
+static WK_FILE *newFile(BOOLEAN system, ACCESS_MASK g, ULONG options)
+{
+    WK_FILE *file = WkObjectCreate(sizeof(WK_FILE), WK_OBJECT_FILE, removeFile);
+    if (!file) return NULL;
+    file->File.Type = IO_TYPE_FILE;
+    file->File.Size = sizeof(FILE_OBJECT);
+    file->System = system;
+    file->Granted = g;
+    if (options & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT)) file->File.Flags |= FO_SYNCHRONOUS_IO;
+    /* Lock: one transfer at a time on a synchronous handle; Event: what a
+     * wait on the handle waits for (section 3.4). */
+    WvKeInitializeEvent(&file->File.Lock, SynchronizationEvent, TRUE);
+    WvKeInitializeEvent(&file->File.Event, NotificationEvent, FALSE);
+    return file;
+}
+
+static BOOLEAN synchronous(WK_FILE *file) { return (file->File.Flags & FO_SYNCHRONOUS_IO) != 0; }
+
+/* The file object a handle names, referenced, or NULL. */
+static WK_FILE *fileOf(HANDLE handle)
+{
+    ULONG_PTR value;
+    if (!WkHandleLookup(handle, WK_HANDLE_OBJECT, &value) || !WkObjectIs((PVOID)value, WK_OBJECT_FILE))
+        return NULL;
+    WkObjectReference((PVOID)value);
+    return (WK_FILE *)value;
+}
+
+/* ZwWaitForSingleObject on a file handle: the file object's Event, with
+ * SYNCHRONIZE granted (section 3.4). */
+static PVOID waitObject(PVOID object, NTSTATUS *refusal)
+{
+    WK_FILE *file = object;
+    if (!WkObjectIs(object, WK_OBJECT_FILE)) return NULL;
+    if (!(file->Granted & SYNCHRONIZE)) { *refusal = STATUS_ACCESS_DENIED; return NULL; }
+    WkObjectReference(file);           /* the scheduler drops it after the wait */
+    return &file->File.Event;
+}
+
+/* ------------------------------------------------------------------ */
+/* Files of the system's                                               */
+/* ------------------------------------------------------------------ */
+
+static NTSTATUS openSystemFile(PCUNICODE_STRING name, ACCESS_MASK g, ULONG attributes, ULONG share,
+    ULONG disposition, ULONG options, PLARGE_INTEGER allocation, ULONG_PTR *information, WK_FILE **result)
+{
+    WK_FILE *file;
+    WK_FILE_CALL registers;
+    ULONG carry = 0;
+    NTSTATUS status;
+    if (disposition == FILE_SUPERSEDE) return STATUS_NOT_SUPPORTED;
+    if (options & (FILE_DIRECTORY_FILE | FILE_DELETE_ON_CLOSE | FILE_OPEN_BY_FILE_ID | FILE_NO_INTERMEDIATE_BUFFERING))
+        return STATUS_NOT_SUPPORTED;
+    if ((disposition == FILE_OVERWRITE || disposition == FILE_OVERWRITE_IF) && !(g & FILE_WRITE_DATA))
+        return STATUS_ACCESS_DENIED;
+    if (allocation && allocation->QuadPart && disposition != FILE_OPEN) return STATUS_NOT_SUPPORTED;
+    if (workerState == WORKER_NONE) {
+        WkPlatDebug("WINWDM: no file worker: a file of the system's refused\r\n");
+        return STATUS_NOT_SUPPORTED;
+    }
+    file = newFile(TRUE, g, options);
+    if (!file) return STATUS_INSUFFICIENT_RESOURCES;
+    status = systemPath(name, file->Path, sizeof(file->Path));
+    if (!NT_SUCCESS(status)) goto fail;
+    file->Close = WkPoolAllocate(sizeof(WK_FILE_REQUEST));
+    if (!file->Close) { status = STATUS_INSUFFICIENT_RESOURCES; goto fail; }
+    zero(&registers, sizeof(registers));
+    openRegisters(g, attributes, share, disposition, options, &registers);
+    registers.Esi = (ULONG_PTR)file->Path;
+    if (!call(&registers, &carry)) { status = STATUS_NOT_SUPPORTED; goto fail; }
+    if (carry) { status = fromError(registers.Eax); goto fail; }
+    file->Handle = registers.Eax;          /* the whole of EAX: an address of IFSMgr's (record 0021, section 8) */
+    file->Opened = TRUE;
+    *information = openInformation(disposition, registers.Ecx);
+    *result = file;
+    return STATUS_SUCCESS;
+fail:
+    WkObjectDereference(file);
+    return status;
+}
+
+/* A transfer on a file of the system's; *at is its position, given or
+ * chosen, and written back for a write at the end. */
+static NTSTATUS transferSystemFile(WK_FILE *file, BOOLEAN write, BOOLEAN atEnd, PVOID buffer, ULONG length,
+    ULONG *at, ULONG_PTR *moved)
+{
+    WK_FILE_CALL registers;
+    ULONG carry;
+    BOOLEAN locked = FALSE, sizedRead = FALSE;
+    if (!write && length) {
+        /* Windows 95 leaves ECX at the requested length on a short read
+         * (design record 0072). Bound the request before locking its buffer. */
+        zero(&registers, sizeof(registers));
+        registers.Eax = R0_GETFILESIZE;
+        registers.Ebx = file->Handle;
+        if (!callAs(REQUEST_CALL, &registers, &carry)) return STATUS_NOT_SUPPORTED;
+        if (!carry) {
+            if (*at >= registers.Eax) {
+                *moved = 0;
+                return STATUS_END_OF_FILE;
+            }
+            if (length > registers.Eax - *at) length = registers.Eax - *at;
+            sizedRead = TRUE;
+        }
+    }
+    if (length) {
+        /* Locked for the call, so that the worker never meets a page that
+         * is not present (section 3.4); dirty for a read. */
+        if (!WkPlatLockPages(buffer, length, (BOOLEAN)!write)) return STATUS_INSUFFICIENT_RESOURCES;
+        locked = TRUE;
+    }
+    zero(&registers, sizeof(registers));
+    registers.Eax = write ? R0_WRITEFILE : R0_READFILE;
+    registers.Ebx = file->Handle;
+    registers.Ecx = length;
+    registers.Edx = *at;
+    registers.Esi = (ULONG_PTR)buffer;
+    if (!callAs((UCHAR)(atEnd ? REQUEST_END_WRITE : REQUEST_CALL), &registers, &carry)) {
+        if (locked) WkPlatUnlockPages(buffer, length);
+        return STATUS_NOT_SUPPORTED;
+    }
+    if (locked) WkPlatUnlockPages(buffer, length);
+    if (carry) return fromError(registers.Eax);
+    if (atEnd) *at = registers.Edx;
+    *moved = sizedRead ? length : registers.Ecx;
+    if (!write && length && !*moved) return STATUS_END_OF_FILE;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS querySystemFile(WK_FILE *file, PVOID information, ULONG length, FILE_INFORMATION_CLASS kind,
+    ULONG_PTR *written)
+{
+    WK_FILE_CALL registers;
+    ULONG carry;
+    switch (kind) {
+    case FileStandardInformation: {
+        FILE_STANDARD_INFORMATION *standard = information;
+        if (length < sizeof(*standard)) return STATUS_INFO_LENGTH_MISMATCH;
+        zero(&registers, sizeof(registers));
+        registers.Eax = R0_GETFILESIZE;
+        registers.Ebx = file->Handle;
+        if (!call(&registers, &carry)) return STATUS_NOT_SUPPORTED;
+        if (carry) return fromError(registers.Eax);
+        zero(standard, sizeof(*standard));
+        standard->EndOfFile.LowPart = registers.Eax;
+        /* AllocationSize stays 0: the ring-0 services do not give it, and
+         * the page returns a member not supported as zero. */
+        standard->NumberOfLinks = 1;
+        *written = sizeof(*standard);
+        return STATUS_SUCCESS;
+    }
+    case FilePositionInformation: {
+        FILE_POSITION_INFORMATION *where = information;
+        if (length < sizeof(*where)) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!(file->Granted & (FILE_READ_DATA | FILE_WRITE_DATA))) return STATUS_ACCESS_DENIED;
+        if (!synchronous(file)) return STATUS_INVALID_PARAMETER;
+        where->CurrentByteOffset = file->File.CurrentByteOffset;
+        *written = sizeof(*where);
+        return STATUS_SUCCESS;
+    }
+    case FileBasicInformation: {
+        FILE_BASIC_INFORMATION *basic = information;
+        if (length < sizeof(*basic)) return STATUS_INFO_LENGTH_MISMATCH;
+        if (!(file->Granted & FILE_READ_ATTRIBUTES)) return STATUS_ACCESS_DENIED;
+        zero(&registers, sizeof(registers));
+        registers.Eax = R0_FILEATTRIBUTES | GET_ATTRIBUTES;
+        registers.Esi = (ULONG_PTR)file->Path;
+        if (!call(&registers, &carry)) return STATUS_NOT_SUPPORTED;
+        if (carry) return fromError(registers.Eax);
+        zero(basic, sizeof(*basic));       /* the four times 0 (question 63) */
+        basic->FileAttributes = registers.Ecx & 0xFFFF;
+        if (!basic->FileAttributes) basic->FileAttributes = FILE_ATTRIBUTE_NORMAL;
+        *written = sizeof(*basic);
+        return STATUS_SUCCESS;
+    }
+    default:
+        return STATUS_INVALID_INFO_CLASS;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Files of hosted devices (section 3.6)                               */
+/* ------------------------------------------------------------------ */
+
+/* The longest leading part of name, ended at a backslash or at its end,
+ * that resolves to a hosted device; *rest is what follows it. */
+static PDEVICE_OBJECT resolveDevice(PCUNICODE_STRING name, UNICODE_STRING *rest)
+{
+    USHORT chars = name->Length / sizeof(WCHAR), end;
+    for (end = chars; end > 1; --end) {
+        UNICODE_STRING part;
+        PDEVICE_OBJECT device;
+        if (end < chars && name->Buffer[end] != '\\') continue;
+        part.Buffer = name->Buffer;
+        part.Length = part.MaximumLength = (USHORT)(end * sizeof(WCHAR));
+        device = WkNameResolve(&part);
+        if (device) {
+            rest->Buffer = name->Buffer + end;
+            rest->Length = rest->MaximumLength = (USHORT)((chars - end) * sizeof(WCHAR));
+            return device;
+        }
+    }
+    return NULL;
+}
+
+static NTSTATUS openHostedFile(PDEVICE_OBJECT device, WK_FILE *related, PCUNICODE_STRING rest, ACCESS_MASK g,
+    ULONG attributes, ULONG share, ULONG disposition, ULONG options, PLARGE_INTEGER allocation,
+    KPROCESSOR_MODE mode, ULONG_PTR *information, WK_FILE **result)
+{
+    PDEVICE_OBJECT top = WvIoGetAttachedDevice(device);
+    IO_SECURITY_CONTEXT security;
+    WK_FILE *file;
+    PIRP irp;
+    PIO_STACK_LOCATION next;
+    NTSTATUS status;
+    file = newFile(FALSE, g, options);
+    if (!file) return STATUS_INSUFFICIENT_RESOURCES;
+    WkObjectReference(top);
+    file->File.DeviceObject = top;
+    if (related) {
+        WkObjectReference(related);
+        file->File.RelatedFileObject = &related->File;
+    }
+    if (rest->Length) {
+        file->Name = WkPoolAllocate(rest->Length + sizeof(WCHAR));
+        if (!file->Name) { WkObjectDereference(file); return STATUS_INSUFFICIENT_RESOURCES; }
+        copy(file->Name, rest->Buffer, rest->Length);
+        file->File.FileName.Buffer = file->Name;
+        file->File.FileName.Length = rest->Length;
+        file->File.FileName.MaximumLength = (USHORT)(rest->Length + sizeof(WCHAR));
+    }
+    /* The teardown's IRPs are taken now, so that a file the driver opened is
+     * always given its cleanup and close. */
+    file->Teardown[0] = WvIoAllocateIrp(top->StackSize, FALSE);
+    file->Teardown[1] = WvIoAllocateIrp(top->StackSize, FALSE);
+    irp = WvIoAllocateIrp(top->StackSize, FALSE);
+    if (!irp || !file->Teardown[0] || !file->Teardown[1]) {
+        if (irp) WvIoFreeIrp(irp);
+        WkObjectDereference(file);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    /* IO_SECURITY_CONTEXT as wdm.h lays it out; no access state: Windows 95
+     * has no security model of NT's. */
+    zero(&security, sizeof(security));
+    security.DesiredAccess = g;
+    security.FullCreateOptions = options;
+    next = IoGetNextIrpStackLocation(irp);
+    next->MajorFunction = IRP_MJ_CREATE;
+    next->FileObject = &file->File;
+    irp->RequestorMode = mode;
+    next->Parameters.Create.SecurityContext = &security;
+    next->Parameters.Create.Options = (disposition << 24) | (options & 0x00FFFFFF);
+    next->Parameters.Create.FileAttributes = (USHORT)attributes;
+    next->Parameters.Create.ShareAccess = (USHORT)share;
+    irp->Overlay.AllocationSize.QuadPart = allocation ? allocation->QuadPart : 0;
+    irp->Tail.Overlay.OriginalFileObject = &file->File;
+    irp->IoStatus.Status = STATUS_SUCCESS;
+    status = WkIoSendAndWait(top, irp);
+    *information = irp->IoStatus.Information;
+    WvIoFreeIrp(irp);
+    if (!NT_SUCCESS(status)) { WkObjectDereference(file); return status; }
+    file->Opened = TRUE;
+    *result = file;
+    return status;
+}
+
+/* A read, write or query IRP on a hosted device's file object, waited for;
+ * the bytes moved in *moved. */
+static NTSTATUS hostedRequest(WK_FILE *file, UCHAR major, PVOID buffer, ULONG length, PLARGE_INTEGER offset,
+    FILE_INFORMATION_CLASS kind, ULONG_PTR *moved)
+{
+    PDEVICE_OBJECT top = file->File.DeviceObject;
+    PIRP irp = WvIoAllocateIrp(top->StackSize, FALSE);
+    PIO_STACK_LOCATION next;
+    BOOLEAN copyBack = FALSE;
+    NTSTATUS status;
+    if (!irp) return STATUS_INSUFFICIENT_RESOURCES;
+    irp->AllocationFlags |= WK_IRP_BUILT;
+    irp->RequestorMode = KernelMode;
+    next = IoGetNextIrpStackLocation(irp);
+    next->MajorFunction = major;
+    next->FileObject = &file->File;
+    irp->Tail.Overlay.OriginalFileObject = &file->File;
+    irp->IoStatus.Status = STATUS_SUCCESS;
+    if (major == IRP_MJ_QUERY_INFORMATION || major == IRP_MJ_SET_INFORMATION) {
+        if (major == IRP_MJ_SET_INFORMATION) {
+            next->Parameters.SetFile.Length = length;
+            next->Parameters.SetFile.FileInformationClass = kind;
+        } else {
+            next->Parameters.QueryFile.Length = length;
+            next->Parameters.QueryFile.FileInformationClass = kind;
+        }
+        if (length) {
+            irp->AssociatedIrp.SystemBuffer = WkPoolAllocate(length);
+            if (!irp->AssociatedIrp.SystemBuffer) { WvIoFreeIrp(irp); return STATUS_INSUFFICIENT_RESOURCES; }
+            irp->Flags = IRP_BUFFERED_IO | IRP_DEALLOCATE_BUFFER;
+            if (major == IRP_MJ_SET_INFORMATION) copy(irp->AssociatedIrp.SystemBuffer, buffer, length);
+            else { irp->Flags |= IRP_INPUT_OPERATION; copyBack = TRUE; }
+        }
+    } else {
+        next->Parameters.Read.Length = length;
+        next->Parameters.Read.ByteOffset = *offset;
+        if (top->Flags & DO_BUFFERED_IO) {
+            if (length) {
+                irp->AssociatedIrp.SystemBuffer = WkPoolAllocate(length);
+                if (!irp->AssociatedIrp.SystemBuffer) { WvIoFreeIrp(irp); return STATUS_INSUFFICIENT_RESOURCES; }
+                irp->Flags = IRP_BUFFERED_IO | IRP_DEALLOCATE_BUFFER;
+                if (major == IRP_MJ_WRITE) copy(irp->AssociatedIrp.SystemBuffer, buffer, length);
+                else { irp->Flags |= IRP_INPUT_OPERATION; copyBack = TRUE; }
+            }
+        } else if (top->Flags & DO_DIRECT_IO) {
+            if (length) {
+                PMDL mdl = WvIoAllocateMdl(buffer, length, FALSE, FALSE, irp);
+                if (!mdl) { WvIoFreeIrp(irp); return STATUS_INSUFFICIENT_RESOURCES; }
+                irp->MdlAddress = mdl;
+                WvMmBuildMdlForNonPagedPool(mdl);
+            }
+        } else
+            irp->UserBuffer = buffer;
+    }
+    status = WkIoSendAndWait(top, irp);
+    *moved = irp->IoStatus.Information;
+    if (*moved > length) *moved = length;
+    if (copyBack && !NT_ERROR(status)) copy(buffer, irp->AssociatedIrp.SystemBuffer, (ULONG)*moved);
+    WvIoFreeIrp(irp);
+    return status;
+}
+
+/* ------------------------------------------------------------------ */
+/* The names                                                           */
+/* ------------------------------------------------------------------ */
+
+static NTSTATUS create(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+    PIO_STATUS_BLOCK iosb, PLARGE_INTEGER allocation, ULONG fileAttributes, ULONG share, ULONG disposition,
+    ULONG options, PVOID ea)
+{
+    WK_FILE *file = NULL;
+    ULONG_PTR information = 0;
+    ACCESS_MASK g = granted(access);
+    NTSTATUS status;
+    if (!mayWait()) return STATUS_INVALID_DEVICE_STATE;
+    if (!handle || !attributes || !attributes->ObjectName || !iosb) return STATUS_INVALID_PARAMETER;
+    if (ea) return STATUS_EAS_NOT_SUPPORTED;
+    if (disposition > FILE_MAXIMUM_DISPOSITION) return STATUS_INVALID_PARAMETER;
+    /* ZwCreateFile requires SYNCHRONIZE for either synchronous option. */
+    if ((options & (FILE_SYNCHRONOUS_IO_ALERT | FILE_SYNCHRONOUS_IO_NONALERT)) && !(g & SYNCHRONIZE)) {
+        iosb->Status = STATUS_INVALID_PARAMETER;
+        iosb->Information = 0;
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (WkSchedWaitObject != waitObject) WkSchedWaitObject = waitObject;
+    if (attributes->RootDirectory) {
+        WK_FILE *related = fileOf(attributes->RootDirectory);
+        if (!related) status = STATUS_INVALID_HANDLE;
+        else if (related->System) status = STATUS_INVALID_PARAMETER;
+        else status = openHostedFile(related->File.DeviceObject, related, attributes->ObjectName, g, fileAttributes,
+                                     share, disposition, options, allocation, KernelMode, &information, &file);
+        if (related) WkObjectDereference(related);
+    } else {
+        UNICODE_STRING rest;
+        PDEVICE_OBJECT device = resolveDevice(attributes->ObjectName, &rest);
+        if (device)
+            status = openHostedFile(device, NULL, &rest, g, fileAttributes, share, disposition, options, allocation,
+                                    KernelMode, &information, &file);
+        else
+            status = openSystemFile(attributes->ObjectName, g, fileAttributes, share, disposition, options,
+                                    allocation, &information, &file);
+    }
+    if (NT_SUCCESS(status)) {
+        *handle = WkHandleCreate(WK_HANDLE_OBJECT, (ULONG_PTR)file);
+        if (!*handle) {
+            WkObjectDereference(file);
+            status = STATUS_INSUFFICIENT_RESOURCES;
+            information = 0;
+        }
+    }
+    iosb->Status = status;
+    iosb->Information = information;
+    return status;
+}
+
+static NTSTATUS NTAPI zwCreateFile(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+    PIO_STATUS_BLOCK iosb, PLARGE_INTEGER allocation, ULONG fileAttributes, ULONG share, ULONG disposition,
+    ULONG options, PVOID ea, ULONG eaLength)
+{
+    (void)eaLength;
+    return create(handle, access, attributes, iosb, allocation, fileAttributes, share, disposition, options, ea);
+}
+
+/* XP DDK ZwOpenFile: preserve the caller's access, sharing and options
+ * and force FILE_OPEN. The VMM worker's existing object domains apply. */
+static NTSTATUS NTAPI zwOpenFile(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+    PIO_STATUS_BLOCK iosb, ULONG share, ULONG options)
+{
+    const ULONG supported = FILE_NON_DIRECTORY_FILE |
+        FILE_SYNCHRONOUS_IO_NONALERT | FILE_WRITE_THROUGH;
+    if (WkIrql != PASSIVE_LEVEL) return STATUS_INVALID_DEVICE_STATE;
+    if ((options & ~supported) || (share & ~(FILE_SHARE_READ | FILE_SHARE_WRITE)) ||
+        (attributes && (attributes->SecurityDescriptor || attributes->SecurityQualityOfService ||
+                        (attributes->Attributes & ~(OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE)))))
+        return STATUS_NOT_SUPPORTED;
+    return create(handle, access, attributes, iosb, NULL, 0, share, FILE_OPEN, options, NULL);
+}
+
+PVOID WkVxdXpOpenFile(VOID)
+{
+    return (PVOID)zwOpenFile;
+}
+
+/* ZwCreateFile with three more parameters; Options changes nothing, the
+ * parameters being checked always (section 3.7). */
+static NTSTATUS NTAPI ioCreateFile(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes,
+    PIO_STATUS_BLOCK iosb, PLARGE_INTEGER allocation, ULONG fileAttributes, ULONG share, ULONG disposition,
+    ULONG options, PVOID ea, ULONG eaLength, CREATE_FILE_TYPE type, PVOID extra, ULONG ioOptions)
+{
+    (void)eaLength; (void)ioOptions;
+    if (type != CreateFileTypeNone || extra) return STATUS_NOT_SUPPORTED;
+    return create(handle, access, attributes, iosb, allocation, fileAttributes, share, disposition, options, ea);
+}
+
+/* The event a handle names, referenced, resolved before the call can wait,
+ * so that a close of the handle meanwhile, or its slot given to another
+ * object, changes nothing: an object of stage 2's whose header is an
+ * event's (vxd_sched.c's types 0 and 1). NULL when there is none. */
+static PRKEVENT eventOf(HANDLE handle)
+{
+    ULONG_PTR value;
+    PRKEVENT event;
+    if (!WkHandleLookup(handle, WK_HANDLE_OBJECT, &value) || !WkObjectIs((PVOID)value, WK_OBJECT_OTHER)) return NULL;
+    event = (PRKEVENT)value;
+    if (event->Header.Type > 1 || event->Header.Size != sizeof(KEVENT) / sizeof(LONG)) return NULL;
+    WkObjectReference(event);
+    return event;
+}
+
+static NTSTATUS finish(PRKEVENT event, PIO_STATUS_BLOCK iosb, NTSTATUS status, ULONG_PTR moved)
+{
+    iosb->Status = status;
+    iosb->Information = moved;
+    if (event) {
+        WvKeSetEvent(event, 0, FALSE);
+        WkObjectDereference(event);
+    }
+    return status;
+}
+
+static NTSTATUS transfer(BOOLEAN write, HANDLE handle, HANDLE eventHandle, PIO_APC_ROUTINE apc,
+    PIO_STATUS_BLOCK iosb, PVOID buffer, ULONG length, PLARGE_INTEGER offset)
+{
+    WK_FILE *file;
+    PRKEVENT event = NULL;
+    NTSTATUS status;
+    ULONG_PTR moved = 0;
+    BOOLEAN sync, current, atEnd;
+    if (!mayWait()) return STATUS_INVALID_DEVICE_STATE;
+    if (!iosb) return STATUS_INVALID_PARAMETER;
+    if (apc) return STATUS_NOT_SUPPORTED;     /* no APC reaches a hosted thread */
+    if (eventHandle && !(event = eventOf(eventHandle))) return STATUS_OBJECT_TYPE_MISMATCH;
+    file = fileOf(handle);
+    if (!file) {
+        if (event) WkObjectDereference(event);
+        return STATUS_INVALID_HANDLE;
+    }
+    if (write ? !(file->Granted & (FILE_WRITE_DATA | FILE_APPEND_DATA)) : !(file->Granted & FILE_READ_DATA)) {
+        WkObjectDereference(file);
+        return finish(event, iosb, STATUS_ACCESS_DENIED, 0);
+    }
+    sync = synchronous(file);
+    current = !offset || (offset->HighPart == -1 && offset->LowPart == FILE_USE_FILE_POINTER_POSITION);
+    atEnd = write && ((offset && offset->HighPart == -1 && offset->LowPart == FILE_WRITE_TO_END_OF_FILE) ||
+                      appendOnly(file->Granted));
+    if ((current && !atEnd && !sync) || (!current && !atEnd && offset->HighPart != 0 && file->System)) {
+        WkObjectDereference(file);
+        return finish(event, iosb, STATUS_INVALID_PARAMETER, 0);
+    }
+    if (atEnd && sync && !file->System) {
+        /* Where the driver puts it is its own; the position could not be
+         * moved past it (section 3.6). */
+        WkObjectDereference(file);
+        return finish(event, iosb, STATUS_NOT_SUPPORTED, 0);
+    }
+    /* Position, transfer and move are one step on a synchronous handle. */
+    if (sync) WvKeWaitForSingleObject(&file->File.Lock, Executive, KernelMode, FALSE, NULL);
+    WvKeClearEvent(&file->File.Event);
+    if (event) WvKeClearEvent(event);      /* set again when the call is done */
+    if (file->System) {
+        ULONG at = atEnd ? 0 : current ? file->File.CurrentByteOffset.LowPart : offset->LowPart;
+        status = transferSystemFile(file, write, atEnd, buffer, length, &at, &moved);
+        if (sync && (NT_SUCCESS(status) || status == STATUS_END_OF_FILE)) {
+            file->File.CurrentByteOffset.LowPart = at + (ULONG)moved;
+            file->File.CurrentByteOffset.HighPart = 0;
+        }
+    } else {
+        LARGE_INTEGER where;
+        if (atEnd) { where.HighPart = -1; where.LowPart = FILE_WRITE_TO_END_OF_FILE; }
+        else where = current ? file->File.CurrentByteOffset : *offset;
+        status = hostedRequest(file, (UCHAR)(write ? IRP_MJ_WRITE : IRP_MJ_READ), buffer, length, &where, 0, &moved);
+        if (sync && NT_SUCCESS(status)) file->File.CurrentByteOffset.QuadPart = where.QuadPart + moved;
+    }
+    WvKeSetEvent(&file->File.Event, 0, FALSE);
+    if (sync) WvKeSetEvent(&file->File.Lock, 0, FALSE);
+    WkObjectDereference(file);
+    return finish(event, iosb, status, moved);
+}
+
+static NTSTATUS NTAPI zwReadFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, PVOID apcContext,
+    PIO_STATUS_BLOCK iosb, PVOID buffer, ULONG length, PLARGE_INTEGER offset, PULONG key)
+{
+    (void)apcContext; (void)key;              /* no byte-range locks */
+    return transfer(FALSE, handle, event, apc, iosb, buffer, length, offset);
+}
+
+static NTSTATUS NTAPI zwWriteFile(HANDLE handle, HANDLE event, PIO_APC_ROUTINE apc, PVOID apcContext,
+    PIO_STATUS_BLOCK iosb, PVOID buffer, ULONG length, PLARGE_INTEGER offset, PULONG key)
+{
+    (void)apcContext; (void)key;
+    return transfer(TRUE, handle, event, apc, iosb, buffer, length, offset);
+}
+
+static NTSTATUS NTAPI zwQueryInformationFile(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOID information,
+    ULONG length, FILE_INFORMATION_CLASS kind)
+{
+    WK_FILE *file;
+    NTSTATUS status;
+    ULONG_PTR written = 0;
+    if (!mayWait()) return STATUS_INVALID_DEVICE_STATE;
+    if (!iosb) return STATUS_INVALID_PARAMETER;
+    file = fileOf(handle);
+    if (!file) return STATUS_INVALID_HANDLE;
+    if (file->System) status = querySystemFile(file, information, length, kind, &written);
+    else status = hostedRequest(file, IRP_MJ_QUERY_INFORMATION, information, length, NULL, kind, &written);
+    WkObjectDereference(file);
+    iosb->Status = status;
+    iosb->Information = written;
+    return status;
+}
+
+/* The documented FileAttributes call has the functionality of INT 21h
+ * 7143h (OTHER.CHM storage_60kx.htm). IFS.H 675-679 names its odd time
+ * subfunctions. CX is packed time, DX packed date, ESI the saved path:
+ * the document gives only SET_ATTRIBUTES's registers, and INT 21h 7143h
+ * puts the date in DI; DX is this code's reading, a guest reading owed.
+ * UTC conversion uses the same exported local-time routine as drivers do,
+ * so the bias owner of record 0040, 3.1 remains the only one. */
+static NTSTATUS setSystemFile(WK_FILE *file, PVOID information, FILE_INFORMATION_CLASS kind)
+{
+    WK_FILE_CALL registers;
+    ULONG carry;
+    if (kind == FileDispositionInformation) {
+        file->File.DeletePending = ((FILE_DISPOSITION_INFORMATION *)information)->DeleteFile;
+        return STATUS_SUCCESS;
+    }
+    if (kind == FileBasicInformation) {
+        typedef VOID (NTAPI *LOCAL_TIME)(PLARGE_INTEGER, PLARGE_INTEGER);
+        FILE_BASIC_INFORMATION *basic = information;
+        LARGE_INTEGER times[3], local;
+        ULONG date[3], clock[3], i;
+        LOCAL_TIME convert = (LOCAL_TIME)WkLoaderLookup("ntoskrnl.exe", "ExSystemTimeToLocalTime");
+        times[0] = basic->LastWriteTime;
+        times[1] = basic->LastAccessTime;
+        times[2] = basic->CreationTime;
+        /* Validate every supplied time before changing any attributes. The
+         * sentinel -1 preserves a time; ChangeTime has no DOS equivalent. */
+        for (i = 0; i < 3; ++i) if (times[i].QuadPart && times[i].QuadPart != -1) {
+            if (!convert) return STATUS_NOT_IMPLEMENTED;
+            convert(&times[i], &local);
+            if (!WkFileDosTime(local.QuadPart, &date[i], &clock[i])) return STATUS_INVALID_PARAMETER;
+        }
+        if (basic->FileAttributes) {
+            zero(&registers, sizeof(registers));
+            registers.Eax = R0_FILEATTRIBUTES | SET_ATTRIBUTES;
+            registers.Ecx = basic->FileAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
+                FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE);
+            registers.Esi = (ULONG_PTR)file->Path;
+            if (!call(&registers, &carry)) return STATUS_NOT_SUPPORTED;
+            if (carry) return fromError(registers.Eax);
+        }
+        for (i = 0; i < 3; ++i) if (times[i].QuadPart && times[i].QuadPart != -1) {
+            zero(&registers, sizeof(registers));
+            registers.Eax = R0_FILEATTRIBUTES | (3 + i * 2);
+            registers.Ecx = clock[i];
+            registers.Edx = date[i];
+            registers.Esi = (ULONG_PTR)file->Path;
+            if (!call(&registers, &carry)) return STATUS_NOT_SUPPORTED;
+            if (carry) return fromError(registers.Eax);
+        }
+        return STATUS_SUCCESS;
+    }
+    return STATUS_INVALID_PARAMETER;
+}
+
+static NTSTATUS NTAPI zwSetInformationFile(HANDLE handle, PIO_STATUS_BLOCK iosb, PVOID information,
+    ULONG length, FILE_INFORMATION_CLASS kind)
+{
+    WK_FILE *file;
+    NTSTATUS status;
+    ULONG_PTR written = 0;
+    BOOLEAN sync;
+    if (!mayWait()) return STATUS_INVALID_DEVICE_STATE;
+    if (!iosb || !information) return STATUS_INVALID_PARAMETER;
+    file = fileOf(handle);
+    if (!file) return STATUS_INVALID_HANDLE;
+    sync = synchronous(file);
+    status = WkFileSetClass(kind, length, file->Granted, sync, file->System);
+    if (NT_SUCCESS(status)) {
+        if (sync) WvKeWaitForSingleObject(&file->File.Lock, Executive, KernelMode, FALSE, NULL);
+        WvKeClearEvent(&file->File.Event);
+        if (kind == FilePositionInformation) {
+            /* The I/O manager's own on a synchronous handle, for a hosted
+             * device's file too: no request reaches its driver. A file of
+             * the system's is read at 32-bit offsets (transferSystemFile). */
+            LARGE_INTEGER position = ((FILE_POSITION_INFORMATION *)information)->CurrentByteOffset;
+            if (position.QuadPart < 0 || (file->System && position.HighPart)) status = STATUS_INVALID_PARAMETER;
+            else file->File.CurrentByteOffset = position;
+        } else if (file->System) status = setSystemFile(file, information, kind);
+        else status = hostedRequest(file, IRP_MJ_SET_INFORMATION, information, length, NULL, kind, &written);
+        WvKeSetEvent(&file->File.Event, 0, FALSE);
+        if (sync) WvKeSetEvent(&file->File.Lock, 0, FALSE);
+    }
+    WkObjectDereference(file);
+    iosb->Status = status;
+    iosb->Information = written;
+    return status;
+}
+
+/* ------------------------------------------------------------------ */
+/* For the gateway (design record 0029)                                */
+/* ------------------------------------------------------------------ */
+
+/* A program's open of a hosted device through \\.\WDMKIT, as NT's I/O
+ * manager makes a CreateFile of a device: the access's generic rights
+ * turned into the file rights and SYNCHRONIZE added, FILE_OPEN, a
+ * synchronous non-directory open, sharing read and write, RequestorMode
+ * UserMode (section 3.2). Its CLEANUP and CLOSE are reserved here, as for
+ * every hosted file; closed is told once CLOSE has been sent. */
+NTSTATUS WkFileOpenDevice(PDEVICE_OBJECT device, PCUNICODE_STRING fileName, ULONG access,
+    VOID (*closed)(PVOID context), PVOID context, PVOID *result, PULONG grantedAccess)
+{
+    static const UNICODE_STRING none = { 0, 0, NULL };
+    ACCESS_MASK g = granted(access) | SYNCHRONIZE;
+    ULONG_PTR information = 0;
+    WK_FILE *file = NULL;
+    NTSTATUS status;
+    if (!mayWait()) return STATUS_INVALID_DEVICE_STATE;
+    if (WkSchedWaitObject != waitObject) WkSchedWaitObject = waitObject;
+    status = openHostedFile(device, NULL, fileName ? fileName : &none, g, 0, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, UserMode, &information, &file);
+    if (!NT_SUCCESS(status)) return status;
+    file->Closed = closed;
+    file->Mode = UserMode;
+    file->ClosedContext = context;
+    *result = &file->File;
+    *grantedAccess = g;
+    return status;
+}
+
+/* A record 0053 file uses UserMode, including teardown, and has no
+ * synchronous option. The relative file holds the parent until CLOSE. */
+NTSTATUS WkFileOpenVideo(PDEVICE_OBJECT device, PFILE_OBJECT parent, PCUNICODE_STRING name,
+    ULONG access, VOID (*closed)(PVOID), PVOID context, PFILE_OBJECT *result)
+{
+    static const UNICODE_STRING none = { 0, 0, NULL };
+    WK_FILE *file;
+    ULONG_PTR information;
+    NTSTATUS status;
+    if (!mayWait()) return STATUS_INVALID_DEVICE_STATE;
+    status = openHostedFile(device, (WK_FILE *)parent, name ? name : &none, access | SYNCHRONIZE, 0,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, 0, NULL, UserMode, &information, &file);
+    if (!NT_SUCCESS(status)) return status;
+    file->Closed = closed;
+    file->ClosedContext = context;
+    file->Mode = UserMode;
+    *result = &file->File;
+    return status;
+}
+
+NTSTATUS WkFileOpenPin(PFILE_OBJECT filter, PCUNICODE_STRING name, PFILE_OBJECT *pin)
+{
+    WK_FILE *related = (WK_FILE *)filter, *opened = NULL;
+    ULONG_PTR information;
+    NTSTATUS status;
+    if (!mayWait()) return STATUS_INVALID_DEVICE_STATE;
+    status = openHostedFile(filter->DeviceObject, related, name, related->Granted, 0,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, FILE_NON_DIRECTORY_FILE, NULL,
+        KernelMode, &information, &opened);
+    if (NT_SUCCESS(status)) *pin = &opened->File;
+    return status;
+}
+
+/* IRP_MJ_CLEANUP when the program's handle closes, once, with the IRP
+ * reserved at the open; CLOSE follows at the last reference. */
+VOID WkFileCleanupDevice(PVOID object)
+{
+    WK_FILE *file = (WK_FILE *)object;
+    PIRP irp = file->Teardown[0];
+    PIO_STACK_LOCATION next;
+    if (!irp || !file->Opened || file->System) return;
+    file->Teardown[0] = NULL;
+    next = IoGetNextIrpStackLocation(irp);
+    next->MajorFunction = IRP_MJ_CLEANUP;
+    next->FileObject = &file->File;
+    irp->Tail.Overlay.OriginalFileObject = &file->File;
+    irp->RequestorMode = file->Mode;
+    irp->IoStatus.Status = STATUS_SUCCESS;
+    WkIoSendAndWait(file->File.DeviceObject, irp);
+    WvIoFreeIrp(irp);
+}
+
+const WK_EXPORT WkFileExports[] = {
+    { "IoCreateFile", (PVOID)ioCreateFile },
+    { "ZwCreateFile", (PVOID)zwCreateFile },
+    { "ZwReadFile", (PVOID)zwReadFile },
+    { "ZwWriteFile", (PVOID)zwWriteFile },
+    { "ZwSetInformationFile", (PVOID)zwSetInformationFile },
+    { "ZwQueryInformationFile", (PVOID)zwQueryInformationFile },
+    { NULL, NULL }
+};

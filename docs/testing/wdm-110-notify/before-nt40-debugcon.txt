@@ -1,0 +1,254 @@
+
+WINWDM host: \REGISTRY\Machine\System\ControlSet001\Services\WDMHOST at fe40b000
+host: kernel 4.00 at 80100000, HAL at 80001000
+host: kernel image 3255a915 000d90d0, a thread's priority is its byte 33
+host: loading wkbus from \SystemRoot\System32\drivers\wkbus.sys
+host: mapped wkbus.sys at 8052f000 (36864 bytes, alignment 1000/1000)
+wkbus: DriverEntry service wkbus
+wkbus: control device 00000000
+host: wkbus DriverEntry -> 0
+host: loading wkfilt from \SystemRoot\System32\drivers\wkbus.sys
+wkbus: DriverEntry service wkfilt
+host: wkfilt DriverEntry -> 0
+host: wkbus matches PCI 0:7.0 PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00
+host:   memory febf1000 length 1000
+host:   port c000 length 100
+host: INF settings of PCI\VEN_1B36&DEV_0005 (wkbus) applied to node 0
+wkbus: AddDevice service wkbus pdo 8052d030 id PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 (00000000)
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 added 8052ce40 over 8052d030
+host: node 0 function wkbus AddDevice -> 0
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 pnp 0x09
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 pnp 0x00
+wkbus: bus start below 00000000
+wkbus: bus child 1 created 8052cd30
+wkbus: bus child 2 created 80538f10
+host: node 0 wkbus start device -> 0
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 power 0x02 type 0 state 1 action 0
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 pnp 0x14
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 pnp 0x07 relations 0
+wkbus: bus relations: 2 object(s), 0 from below
+host: node 0 bus relations: 2 reported, 2 new
+wkbus: child 1 pnp 0x13
+wkbus: child 1 pnp 0x13
+wkbus: child 1 pnp 0x13
+wkbus: child 1 pnp 0x13
+wkbus: child 1 pnp 0x0c
+wkbus: child 1 pnp 0x0c
+wkbus: child 1 pnp 0x09
+wkbus: child 1 pnp 0x15
+host: INF settings of WKBUS\CHILD (wkfilt) applied to node 1
+host: INF settings of WKBUS\CHILD (wkbus) applied to node 1
+host: node 1 child of 0: WKBUS\CHILD1 (WKBUS test child 1) instance 1 -> wkbus
+wkbus: AddDevice service wkbus pdo 8052cd30 id WKBUS\CHILD1 (00000000)
+wkbus: func WKBUS\CHILD1 added 8052be40 over 8052cd30
+host: node 1 function wkbus AddDevice -> 0
+wkbus: AddDevice service wkfilt pdo 8052cd30 id WKBUS\CHILD1 (00000000)
+wkbus: filt WKBUS\CHILD1 added 8052bc80 over 8052be40
+host: node 1 upper filter wkfilt AddDevice -> 0
+wkbus: filt WKBUS\CHILD1 pnp 0x09
+wkbus: func WKBUS\CHILD1 pnp 0x09
+wkbus: child 1 pnp 0x09
+wkbus: filt WKBUS\CHILD1 pnp 0x00
+wkbus: func WKBUS\CHILD1 pnp 0x00
+wkbus: child 1 pnp 0x00
+wkbus: func start below 00000000
+wkbus: func property HardwareID: 00000000 length 52 "WKBUS\CHILD1"
+wkbus: func property HardwareID: + "WKBUS\CHILD"
+wkbus: func property CompatibleIDs: 00000000 length 30 "WKBUS\GENERIC"
+wkbus: func property DeviceDescription: 00000000 length 38 "WKBUS test child 1"
+wkbus: func property Address: 00000000 1
+wkbus: func property UINumber: 00000000 1
+wkbus: func property BusNumber: 00000000 0
+wkbus: func property LocationInformation: 00000000 length 26 "WKBUS slot 1"
+wkbus: func property PhysicalDeviceObjectName: 00000000 length 34 "\Device\00000001"
+wkbus: func property DriverKeyName: 00000000 length 48 "WKBUS#CHILD1#350CA8AF&1"
+wkbus: func device key: open 00000000, WkBusSeen=1 00000000
+wkbus: func driver key: open 00000000, WkBusSeen=1 00000000
+host: interface c3a4d959-fb6d-49a7-b427-a97eb5df7df2 \DosDevices\WDMIF0 -> \Device\00000001
+wkbus: func register interface 00000000 \DosDevices\WDMIF0
+host: interface \DosDevices\WDMIF0 enabled (0)
+wkbus: func interface on 00000000
+wkbus: child 1 pnp 0x08
+wkbus: func query interface: 00000000 size 20 version 1 number 1
+host: node 1 wkbus start device -> 0
+wkbus: filt WKBUS\CHILD1 pnp 0x14
+wkbus: func WKBUS\CHILD1 pnp 0x14
+wkbus: child 1 pnp 0x14
+wkbus: child 2 pnp 0x13
+wkbus: child 2 pnp 0x13
+wkbus: child 2 pnp 0x13
+wkbus: child 2 pnp 0x13
+wkbus: child 2 pnp 0x0c
+wkbus: child 2 pnp 0x0c
+wkbus: child 2 pnp 0x09
+wkbus: child 2 pnp 0x15
+host: INF settings of WKBUS\CHILD (wkfilt) applied to node 2
+host: INF settings of WKBUS\CHILD (wkbus) applied to node 2
+host: node 2 child of 0: WKBUS\CHILD2 (WKBUS test child 2) instance 2 -> wkbus
+wkbus: AddDevice service wkbus pdo 80538f10 id WKBUS\CHILD2 (00000000)
+wkbus: func WKBUS\CHILD2 added 8052ae40 over 80538f10
+host: node 2 function wkbus AddDevice -> 0
+wkbus: AddDevice service wkfilt pdo 80538f10 id WKBUS\CHILD2 (00000000)
+wkbus: filt WKBUS\CHILD2 added 8052ac80 over 8052ae40
+host: node 2 upper filter wkfilt AddDevice -> 0
+wkbus: filt WKBUS\CHILD2 pnp 0x09
+wkbus: func WKBUS\CHILD2 pnp 0x09
+wkbus: child 2 pnp 0x09
+wkbus: filt WKBUS\CHILD2 pnp 0x00
+wkbus: func WKBUS\CHILD2 pnp 0x00
+wkbus: child 2 pnp 0x00
+wkbus: func start below 00000000
+wkbus: func property HardwareID: 00000000 length 52 "WKBUS\CHILD2"
+wkbus: func property HardwareID: + "WKBUS\CHILD"
+wkbus: func property CompatibleIDs: 00000000 length 30 "WKBUS\GENERIC"
+wkbus: func property DeviceDescription: 00000000 length 38 "WKBUS test child 2"
+wkbus: func property Address: 00000000 2
+wkbus: func property UINumber: 00000000 2
+wkbus: func property BusNumber: 00000000 0
+wkbus: func property LocationInformation: 00000000 length 26 "WKBUS slot 2"
+wkbus: func property PhysicalDeviceObjectName: 00000000 length 34 "\Device\00000002"
+wkbus: func property DriverKeyName: 00000000 length 48 "WKBUS#CHILD2#350CA8AF&2"
+wkbus: func device key: open 00000000, WkBusSeen=2 00000000
+wkbus: func driver key: open 00000000, WkBusSeen=2 00000000
+host: interface c3a4d959-fb6d-49a7-b427-a97eb5df7df2 \DosDevices\WDMIF1 -> \Device\00000002
+wkbus: func register interface 00000000 \DosDevices\WDMIF1
+host: interface \DosDevices\WDMIF1 enabled (0)
+wkbus: func interface on 00000000
+wkbus: child 2 pnp 0x08
+wkbus: func query interface: 00000000 size 20 version 1 number 2
+host: node 2 wkbus start device -> 0
+wkbus: filt WKBUS\CHILD2 pnp 0x14
+wkbus: func WKBUS\CHILD2 pnp 0x14
+wkbus: child 2 pnp 0x14
+wkbus: filt WKBUS\CHILD1 pnp 0x07 relations 0
+wkbus: func WKBUS\CHILD1 pnp 0x07 relations 0
+wkbus: child 1 pnp 0x07
+wkbus: filt WKBUS\CHILD2 pnp 0x07 relations 0
+wkbus: func WKBUS\CHILD2 pnp 0x07 relations 0
+wkbus: child 2 pnp 0x07
+host: PCI walk: 1 bus(es), 6 function(s), 1 stack(s) started
+host: wkfilt in 2 stack(s) (0)
+host: wkbus in 3 stack(s) (0)
+host: WINUSB not present (c0000034)
+wkbus: control watch child 1
+wkbus: watch 1 open \Device\00000001 00000000, register 00000000
+wkbus: control watch child 2
+wkbus: watch 2 open \Device\00000002 00000000, register 00000000
+wkbus: control watch child 1
+wkbus: watch 1 report custom 00000000, its file afterwards none
+wkbus: watch 1 report refusals: system event 00000000, control device 00000000, file set 00000000, size 8 00000000
+wkbus: control watch child 1
+wkbus: watch 1 report asynchronous 00000000, 0 custom event(s) told on return
+wkbus: control remove child 1
+wkbus: bus remove child 1: 00000000
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 pnp 0x07 relations 0
+wkbus: bus relations: 1 object(s), 0 from below
+host: node 0 bus relations: 1 reported, 0 new
+host: node 1 WKBUS\CHILD1 is gone
+wkbus: filt WKBUS\CHILD1 pnp 0x17
+wkbus: func WKBUS\CHILD1 pnp 0x17
+host: interface \DosDevices\WDMIF0 disabled (0)
+wkbus: func interface off 00000000
+wkbus: child 1 pnp 0x17
+host: node 1 surprise removal -> 0
+host: node 1: 1 open handle(s), removal waits for them
+wkbus: control add child 3
+wkbus: bus child 3 created 8053b630
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 pnp 0x07 relations 0
+wkbus: bus relations: 2 object(s), 0 from below
+host: node 0 bus relations: 2 reported, 1 new
+wkbus: child 3 pnp 0x13
+wkbus: child 3 pnp 0x13
+wkbus: child 3 pnp 0x13
+wkbus: child 3 pnp 0x13
+wkbus: child 3 pnp 0x0c
+wkbus: child 3 pnp 0x0c
+wkbus: child 3 pnp 0x09
+wkbus: child 3 pnp 0x15
+host: INF settings of WKBUS\CHILD (wkfilt) applied to node 3
+host: INF settings of WKBUS\CHILD (wkbus) applied to node 3
+host: node 3 child of 0: WKBUS\CHILD3 (WKBUS test child 3) instance 3 -> wkbus
+wkbus: AddDevice service wkbus pdo 8053b630 id WKBUS\CHILD3 (00000000)
+wkbus: func WKBUS\CHILD3 added 8053c2a0 over 8053b630
+host: node 3 function wkbus AddDevice -> 0
+wkbus: AddDevice service wkfilt pdo 8053b630 id WKBUS\CHILD3 (00000000)
+wkbus: filt WKBUS\CHILD3 added 80563700 over 8053c2a0
+host: node 3 upper filter wkfilt AddDevice -> 0
+wkbus: filt WKBUS\CHILD3 pnp 0x09
+wkbus: func WKBUS\CHILD3 pnp 0x09
+wkbus: child 3 pnp 0x09
+wkbus: filt WKBUS\CHILD3 pnp 0x00
+wkbus: func WKBUS\CHILD3 pnp 0x00
+wkbus: child 3 pnp 0x00
+wkbus: func start below 00000000
+wkbus: func property HardwareID: 00000000 length 52 "WKBUS\CHILD3"
+wkbus: func property HardwareID: + "WKBUS\CHILD"
+wkbus: func property CompatibleIDs: 00000000 length 30 "WKBUS\GENERIC"
+wkbus: func property DeviceDescription: 00000000 length 38 "WKBUS test child 3"
+wkbus: func property Address: 00000000 3
+wkbus: func property UINumber: 00000000 3
+wkbus: func property BusNumber: 00000000 0
+wkbus: func property LocationInformation: 00000000 length 26 "WKBUS slot 3"
+wkbus: func property PhysicalDeviceObjectName: 00000000 length 34 "\Device\00000003"
+wkbus: func property DriverKeyName: 00000000 length 48 "WKBUS#CHILD3#350CA8AF&3"
+wkbus: func device key: open 00000000, WkBusSeen=3 00000000
+wkbus: func driver key: open 00000000, WkBusSeen=3 00000000
+host: interface c3a4d959-fb6d-49a7-b427-a97eb5df7df2 \DosDevices\WDMIF2 -> \Device\00000003
+wkbus: func register interface 00000000 \DosDevices\WDMIF2
+host: interface \DosDevices\WDMIF2 enabled (0)
+wkbus: func interface on 00000000
+wkbus: child 3 pnp 0x08
+wkbus: func query interface: 00000000 size 20 version 1 number 3
+host: node 3 wkbus start device -> 0
+wkbus: filt WKBUS\CHILD3 pnp 0x14
+wkbus: func WKBUS\CHILD3 pnp 0x14
+wkbus: child 3 pnp 0x14
+wkbus: filt WKBUS\CHILD3 pnp 0x07 relations 0
+wkbus: func WKBUS\CHILD3 pnp 0x07 relations 0
+wkbus: child 3 pnp 0x07
+wkbus: control watch child 3
+wkbus: watch 3 open \Device\00000003 00000000, register 00000000
+wkbus: filt WKBUS\CHILD3 pnp 0x01
+wkbus: func WKBUS\CHILD3 pnp 0x01
+wkbus: child 3 pnp 0x01
+host: node 3 query remove -> 0
+wkbus: filt WKBUS\CHILD3 pnp 0x02
+wkbus: func WKBUS\CHILD3 pnp 0x02
+host: interface \DosDevices\WDMIF2 disabled (0)
+wkbus: func interface off 00000000
+wkbus: child 3 pnp 0x02
+wkbus: child 3 remove: kept, still present
+host: deletion of 8053c2a0 waits for 80563700 above it to detach
+host: deferred deletion of 8053c2a0 done
+host: node 3 remove -> 0
+wkbus: control watch child 2
+wkbus: watch 2: the PDO refuses its next query remove
+wkbus: filt WKBUS\CHILD2 pnp 0x01
+wkbus: func WKBUS\CHILD2 pnp 0x01
+wkbus: child 2 pnp 0x01
+wkbus: child 2 refuses query remove
+host: node 2 query remove -> c0000001
+wkbus: filt WKBUS\CHILD2 pnp 0x03
+wkbus: func WKBUS\CHILD2 pnp 0x03
+wkbus: child 2 pnp 0x03
+wkbus: filt WKBUS\CHILD2 pnp 0x01
+wkbus: func WKBUS\CHILD2 pnp 0x01
+wkbus: child 2 pnp 0x01
+host: node 2 query remove -> 0
+wkbus: filt WKBUS\CHILD2 pnp 0x02
+wkbus: func WKBUS\CHILD2 pnp 0x02
+host: interface \DosDevices\WDMIF1 disabled (0)
+wkbus: func interface off 00000000
+wkbus: child 2 pnp 0x02
+wkbus: child 2 remove: kept, still present
+host: deletion of 8052ae40 waits for 8052ac80 above it to detach
+host: deferred deletion of 8052ae40 done
+host: node 2 remove -> 0
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 power 0x02 type 0 state 6 action 4
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 shutdown S-IRP action 4
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 shutdown S-IRP below 00000000
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 power 0x02 type 1 state 4 action 0
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 shutdown D3 done 00000000
+wkbus: bus PCI\VEN_1B36&DEV_0005&SUBSYS_11001AF4&REV_00 shutdown D3 requested 00000103
+host: node 0 shutdown power -> 0
+host: shutdown: 1 stack(s) told

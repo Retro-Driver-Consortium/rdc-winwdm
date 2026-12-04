@@ -12,7 +12,8 @@
  */
 #include <windows.h>
 #include <mmsystem.h>
-#include <stdio.h>
+#include "wkrt.h"
+#include "wave_soak.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -290,7 +291,8 @@ static int driver(const char *name)
 
 int main(int argc, char **argv)
 {
-    if (argc < 2) { printf("WAVETEST list|play|control|record|sound\n"); return 2; }
+    if (argc < 2) { printf("WAVETEST list|play|control|record|sound|soak\n"); return 2; }
+    if (!stricmp(argv[1], "soak")) return WaveSoak(argc - 2, argv + 2);
     if (!stricmp(argv[1], "list")) return list();
     if (!stricmp(argv[1], "driver") && argc > 2) return driver(argv[2]);
     if (!stricmp(argv[1], "wait") && argc > 2) { Sleep(atol(argv[2]) * 1000); return 0; }

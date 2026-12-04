@@ -1,0 +1,86 @@
+# W110.386: the services of the VMM and of other VxDs it calls by int 20h, vxd-DDDD!SSSS
+# (scripts/imports/README.md); notes from the comments beside each call in src/kernel/*.asm.
+# Drafted with check-imports.py --report from the image built from source at commit b4a3a8a.
+# Whether each VMM version has each service is not read by this check (README.md here).
+
+vxd-0001!0000   Get_VMM_Version
+vxd-0001!0001   Get_Cur_VM_Handle: EBX
+vxd-0001!0003   Get_Sys_VM_Handle (Win16 audio PM)
+vxd-0001!000e   VMM Schedule_Global_Event (Windows 3.0+)
+vxd-0001!0012   VMM Cancel_Global_Event
+vxd-0001!0025   Create_Semaphore: EAX = handle, carry on error
+vxd-0001!0026   Destroy_Semaphore
+vxd-0001!0027   Wait_Semaphore
+vxd-0001!0028   Signal_Semaphore (WkSignalSemaphore)
+vxd-0001!0038   VMM Release_Time_Slice
+vxd-0001!003c   Set_Global_Time_Out: ESI = handle
+vxd-0001!003e   Cancel_Time_Out
+vxd-0001!003f   Get_System_Time: EAX = milliseconds
+vxd-0001!004f   _HeapAllocate(bytes, flags)
+vxd-0001!0051   _HeapFree(address, flags)
+vxd-0001!0053   VMM _PageAllocate
+vxd-0001!0055   VMM _PageFree
+vxd-0001!0061   _CopyPageTable(page, count, buffer, flags)
+vxd-0001!0063   _LinPageLock(page, count, flags)
+vxd-0001!0064   _LinPageUnLock(page, count, flags)
+vxd-0001!0067   _PageCheckLinRange (Win16 audio PM)
+vxd-0001!006e   _SelectorMapFlat (Win16 audio PM)
+vxd-0001!007b   _GetDescriptor (Win16 audio PM)
+vxd-0001!006c   _MapPhysToLinear(physical, bytes, flags)
+vxd-0001!0076   _Allocate_GDT_Selector(DescDWORD1, DescDWORD2, flags)
+vxd-0001!0077   _Free_GDT_Selector(selector, flags)
+vxd-0001!0082   Begin_Nest_V86_Exec
+vxd-0001!0084   Exec_Int
+vxd-0001!0086   End_Nest_Exec
+vxd-0001!008d   Save_Client_State: EDI the buffer
+vxd-0001!008e   Restore_Client_State: ESI the buffer
+vxd-0001!00a8   _Allocate_Global_V86_Data_Area
+vxd-0001!00b3   Get_Profile_String
+vxd-0001!00b4   Get_Next_Profile_String
+vxd-0001!00b7   Get_Config_Directory
+vxd-0001!00ef   Install_Exception_Handler: ESI the Exception_Handler_Struc (record 0007, section 4, step 7)
+vxd-0001!00f0   Remove_Exception_Handler: ESI the Exception_Handler_Struc
+vxd-0001!011d   _PageReserve(page, count, flags)
+vxd-0001!011f   _PageDecommit(page, count, flags)
+vxd-0001!0128   _PageCommitPhys(page, count, physical page, flags)
+vxd-0001!0131   Signal_Semaphore_No_Switch
+vxd-0001!0146   Get_DDB: ECX = DDB or 0
+vxd-0001!0108   Get_Cur_Thread_Handle: EDI (Windows 95 only)
+vxd-0001!0148   _RegOpenKey
+vxd-0001!0149   _RegCloseKey
+vxd-0001!014a   _RegCreateKey
+vxd-0001!014b   _RegDeleteKey
+vxd-0001!014c   _RegEnumKey
+vxd-0001!014f   _RegDeleteValue
+vxd-0001!0150   _RegEnumValue
+vxd-0001!0151   _RegQueryValueEx
+vxd-0001!0152   _RegSetValueEx
+vxd-0001!0155   _RegFlushKey
+vxd-0003!0001   VPICD_Virtualize_IRQ: EAX = IRQ handle
+vxd-0003!0004   VPICD_Phys_EOI
+vxd-0003!0008   VPICD_Physically_Mask
+vxd-0003!0009   VPICD_Physically_Unmask
+vxd-0003!0011   VPICD_Force_Default_Behavior
+vxd-002a!0013   _VWIN32_CreateRing0Thread, VWIN32's twentieth
+vxd-0033!0000   _CONFIGMG_Get_Version
+vxd-0033!0002   _CONFIGMG_Locate_DevNode
+vxd-0033!0003   _CONFIGMG_Get_Parent
+vxd-0033!0004   _CONFIGMG_Get_Child
+vxd-0033!0005   _CONFIGMG_Get_Sibling
+vxd-0033!0007   _CONFIGMG_Get_Device_ID
+vxd-0033!000b   _CONFIGMG_Create_DevNode
+vxd-0033!000c   _CONFIGMG_Query_Remove_SubTree (the gateway, design record 0029)
+vxd-0033!000d   _CONFIGMG_Remove_SubTree
+vxd-0033!000e   _CONFIGMG_Register_Device_Driver
+vxd-0033!000f   _CONFIGMG_Register_Enumerator
+vxd-0033!0033   _CONFIGMG_Reenumerate_DevNode
+vxd-0033!0034   _CONFIGMG_Setup_DevNode
+vxd-0033!0036   _CONFIGMG_Get_DevNode_Status
+vxd-0033!003b   _CONFIGMG_Get_Alloc_Log_Conf
+vxd-0033!003d   _CONFIGMG_Get_DevNode_Key
+vxd-0033!003e   _CONFIGMG_Read_Registry_Value
+vxd-0033!003f   _CONFIGMG_Write_Registry_Value
+vxd-0033!0048   _CONFIGMG_Get_Device_Driver_Private_DWord
+vxd-0033!004e   _CONFIGMG_Call_At_Appy_Time (the gateway's removal, design record 0029)
+vxd-0033!007a   _CONFIGMG_Set_DevNode_Problem
+vxd-0040!0032   IFSMgr_Ring0_FileIO

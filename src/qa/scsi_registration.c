@@ -3,6 +3,7 @@
 #include <ntddk.h>
 #include <srb.h>
 #include "wdm_scsi.h"
+#include "../kernel/wkcc.h"
 
 #ifndef WK_SCSI_DESCRIPTOR_SIZE
 #error Select an x86 registration layout.
@@ -16,7 +17,7 @@ C_ASSERT(WK_SCSI_DESCRIPTOR_SIZE == 64 || WK_SCSI_DESCRIPTOR_SIZE == 76 ||
 static VOID logText(const char *text)
 {
     while (*text) {
-        __asm__ volatile ("outb %0, $0xe9" : : "a" ((UCHAR)*text));
+        WkCcOutByte(0xe9, (UCHAR)*text);
         ++text;
     }
 }

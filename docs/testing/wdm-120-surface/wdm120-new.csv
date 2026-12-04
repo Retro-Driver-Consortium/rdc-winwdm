@@ -1,0 +1,113 @@
+Module,Name,WINWDM.386 stage 2,VMM class,NT 3.1,NT 3.5,NT 3.51,NT 4.0,Host class,Why
+NTOSKRNL.EXE,CmRegisterCallback,yes,supplied,partial,partial,partial,partial,supplied,"partial on both: only the operations made through the backend's own registry names (the VMM's, every hosted driver's; the host's, the hosted images' own through the bound Zw and Rtl names), question 431; host partial under the option; closed on wt/wdm120: both"
+NTOSKRNL.EXE,CmUnRegisterCallback,yes,supplied,partial,partial,partial,partial,supplied,"partial on both: only the operations made through the backend's own registry names (the VMM's, every hosted driver's; the host's, the hosted images' own through the bound Zw and Rtl names), question 431; host partial under the option; closed on wt/wdm120: both"
+NTOSKRNL.EXE,ExAcquireResourceExclusiveLite,yes,supplied,host,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExAcquireResourceSharedLite,yes,supplied,host,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExAcquireSharedStarveExclusive,yes,supplied,host,host,system,system,supplied,an executive-resource acquire form over the VMM's resource; closed on wt/w120mod: VMM
+NTOSKRNL.EXE,ExAcquireSharedWaitForExclusive,yes,supplied,host,system,system,system,supplied,as ExAcquireSharedStarveExclusive; closed on wt/w120mod: VMM
+NTOSKRNL.EXE,ExAllocatePoolWithTagPriority,yes,supplied,host,host,host,host,supplied,a tagged pool allocation; priority only weighs under low memory; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,ExConvertExclusiveToSharedLite,yes,supplied,host,system,system,system,supplied,"a state change on the VMM's resource: a shared request that must wait reserves its slot before it counts itself a waiter, the table keeping a free slot beyond the reservations, and the conversion lets every counted waiter in past the exclusive waiters as an exclusive release does, allocating nothing (record 0040, section 3.2); closed on wt/wdm120: VMM"
+NTOSKRNL.EXE,ExDeleteResourceLite,yes,supplied,host,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExFreePoolWithTag,yes,supplied,host,host,host,host,supplied,supplied by both
+NTOSKRNL.EXE,ExGetExclusiveWaiterCount,yes,supplied,host,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExGetSharedWaiterCount,yes,supplied,host,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExInitializeResourceLite,yes,supplied,host,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExIsProcessorFeaturePresent,missing,moderate,host,host,host,system,supplied,"a feature query; a constant answer; deferred on the VMM backend: some features are errata and an emulated FPU, which a constant FALSE would deny, so the answer is the processor's; reclassed moderate there"
+NTOSKRNL.EXE,ExIsResourceAcquiredExclusiveLite,yes,supplied,host,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExIsResourceAcquiredSharedLite,yes,supplied,host,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExLocalTimeToSystemTime,missing,moderate,system,system,system,system,supplied,"pure time-zone arithmetic with the DST rule; left open on wt/w120mod: the VMM backend's system time is the CMOS clock in local time and no bias is read, so the conversion has no correct answer until system time is UTC (question 368)"
+NTOSKRNL.EXE,ExReinitializeResourceLite,yes,supplied,host,host,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExReleaseResourceForThreadLite,yes,supplied,host,system,system,system,supplied,release on behalf of a thread over the VMM's resource; closed on wt/w120mod: VMM
+NTOSKRNL.EXE,ExReleaseResourceLite,yes,supplied,host,host,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ExSetResourceOwnerPointer,yes,supplied,host,host,host,system,supplied,"a field of the VMM's resource; deferred on the VMM backend: ExReleaseResourceForThreadLite is not supplied there either, and the owner of a resource is a thread of this backend; reclassed moderate there; closed on wt/w120mod: VMM"
+NTOSKRNL.EXE,ExSystemTimeToLocalTime,missing,moderate,system,system,system,system,supplied,as ExLocalTimeToSystemTime
+NTOSKRNL.EXE,ExVerifySuite,yes,supplied,host,host,host,host,supplied,no suite is verified on these systems; a fixed answer; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,InterlockedPopEntrySList,yes,supplied,host,host,host,host,supplied,one processor; the run time already has interlocked lists; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,InterlockedPushEntrySList,yes,supplied,host,host,host,host,supplied,as InterlockedPopEntrySList; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,IoCreateSynchronizationEvent,yes,supplied,system,system,system,system,supplied,the notification event's code with another initial state; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,IoCsqInitialize,yes,supplied,host,host,host,host,supplied,kernel/csq.c exists and is host-tested; table or link entry; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,IoCsqInsertIrp,yes,supplied,host,host,host,host,supplied,as IoCsqInitialize; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,IoCsqRemoveIrp,yes,supplied,host,host,host,host,supplied,as IoCsqInitialize; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,IoCsqRemoveNextIrp,yes,supplied,host,host,host,host,supplied,as IoCsqInitialize; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,IoForwardIrpSynchronously,yes,supplied,host,host,host,host,supplied,"an event, a completion routine and a wait; closed on wt/w120triv: VMM"
+NTOSKRNL.EXE,IoFreeErrorLogEntry,yes,supplied,host,host,host,host,supplied,"The host owns the complete group for hosted images; design record 0040 step 9, wdm-120-s4.md; closed on wt/wdm120: host"
+NTOSKRNL.EXE,IoGetInitialStack,yes,supplied,host,system,system,system,supplied,"backend-owned thread, gateway and dispatch stacks; partial pending the stack execution tests; closed on wt/wdm120: VMM"
+NTOSKRNL.EXE,IoGetStackLimits,yes,supplied,host,host,host,system,supplied,"backend-owned thread, gateway and dispatch stacks; partial pending the stack execution tests; closed on wt/wdm120: VMM"
+NTOSKRNL.EXE,IoReportTargetDeviceChangeAsynchronous,yes,supplied,host,host,host,host,supplied,the notice queue and PnP thread winwdm already has; closed on wt/w120mod: VMM
+NTOSKRNL.EXE,IoReuseIrp,yes,supplied,host,host,host,host,supplied,kernel/irp.c exists; link and table entry; closed on wt/w120triv: host
+NTOSKRNL.EXE,IoSetCompletionRoutineEx,yes,supplied,host,host,host,host,supplied,no unload on the VMM; a wrapper over the completion routine; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,IoSetStartIoAttributes,yes,supplied,host,host,host,host,supplied,"The host owns the complete group for hosted images; design record 0040 step 9, wdm-120-s4.md; closed on wt/wdm120: host"
+NTOSKRNL.EXE,IoWMIDeviceObjectToInstanceName,yes,supplied,host,host,host,host,supplied,nothing collects WMI here; a failing or naming stub; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,IoWMIExecuteMethod,yes,supplied,host,host,host,host,supplied,"a failing stub, as record 0005's WMI design; closed on wt/w120triv: VMM and host"
+NTOSKRNL.EXE,IoWMIHandleToInstanceName,yes,supplied,host,host,host,host,supplied,a failing or naming stub; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,IoWMIOpenBlock,yes,supplied,host,host,host,host,supplied,a failing stub; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,IoWMIQueryAllData,yes,supplied,host,host,host,host,supplied,a failing stub; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,IoWMIQueryAllDataMultiple,yes,supplied,host,host,host,host,supplied,a failing stub; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,IoWMIQuerySingleInstance,yes,supplied,host,host,host,host,supplied,a failing stub; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,IoWMIQuerySingleInstanceMultiple,yes,supplied,host,host,host,host,supplied,a failing stub; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,IoWMISetNotificationCallback,yes,supplied,host,host,host,host,supplied,a stub; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,IoWMISetSingleInstance,yes,supplied,host,host,host,host,supplied,a failing stub; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,IoWMISetSingleItem,yes,supplied,host,host,host,host,supplied,a failing stub; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,KeAcquireInterruptSpinLock,yes,supplied,host,host,host,host,supplied,"The host owns the complete group for hosted images; design record 0040 step 9, wdm-120-s4.md; closed on wt/wdm120: host"
+NTOSKRNL.EXE,KeAreApcsDisabled,yes,supplied,missing,host,host,host,moderate,Partial on the host: an identified kernel and a successful nested-region check only; unavailable on NT 3.1 and unknown kernels; wdm-120-s4.md
+NTOSKRNL.EXE,KeDeregisterBugCheckCallback,yes,supplied,host,system,system,system,supplied,a list kept for the backend's fatal path; closed on wt/w120mod: VMM
+NTOSKRNL.EXE,KeGetRecommendedSharedDataAlignment,yes,supplied,host,host,host,host,supplied,a constant; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,KeQueryRuntimeThread,yes,supplied,missing,missing,missing,partial,partial,"partial: elapsed slices on the VMM; on the host the counters of the identified NT 4.0 kernels, unavailable on any other image (NT 3.x not read); closed on wt/wdm120: both"
+NTOSKRNL.EXE,KeReadStateEvent,yes,supplied,system,system,system,system,supplied,supplied by the system and the VMM backend
+NTOSKRNL.EXE,KeRegisterBugCheckCallback,yes,supplied,host,system,system,system,supplied,as KeDeregisterBugCheckCallback; closed on wt/w120mod: VMM
+NTOSKRNL.EXE,KeReleaseInterruptSpinLock,yes,supplied,host,host,host,host,supplied,"The host owns the complete group for hosted images; design record 0040 step 9, wdm-120-s4.md; closed on wt/wdm120: host"
+NTOSKRNL.EXE,KeRemoveByKeyDeviceQueueIfBusy,yes,supplied,host,host,host,host,supplied,"The host owns the complete group for hosted images; design record 0040 step 9, wdm-120-s4.md; closed on wt/wdm120: host"
+NTOSKRNL.EXE,MmAddVerifierThunks,yes,supplied,host,host,host,host,supplied,no verifier; a stub; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,MmAdvanceMdl,yes,supplied,host,host,host,host,partial,"MDL byte offset and length, page arithmetic; the VMM unlocks the whole pages passed at once, the host keeps them locked to the final unlock (question 433); closed on wt/wdm120: both"
+NTOSKRNL.EXE,MmAllocateMappingAddress,yes,supplied,partial,partial,partial,partial,partial,"the host's approximations under WdmApproximate only (record 0040, 5.2): a pool record, no address reserved, the pages mapped by MmMapLockedPages at map time; closed on wt/wdm120: both"
+NTOSKRNL.EXE,MmAllocatePagesForMdl,yes,supplied,host,host,host,host,supplied,"physical pages for an MDL, a page at a time: _PageAllocate on the VMM, MmAllocateContiguousMemory on the host; closed on wt/wdm120: both"
+NTOSKRNL.EXE,MmFreeMappingAddress,yes,supplied,partial,partial,partial,partial,partial,"the host's approximations under WdmApproximate only (record 0040, 5.2): a pool record, no address reserved, the pages mapped by MmMapLockedPages at map time; closed on wt/wdm120: both"
+NTOSKRNL.EXE,MmFreePagesFromMdl,yes,supplied,host,host,host,host,supplied,as MmAllocatePagesForMdl; closed on wt/wdm120: both
+NTOSKRNL.EXE,MmIsDriverVerifying,yes,supplied,host,host,host,host,supplied,no verifier; FALSE; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,MmIsVerifierEnabled,yes,supplied,host,host,host,host,supplied,no verifier; STATUS_NOT_SUPPORTED and flags 0; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,MmMapLockedPagesWithReservedMapping,yes,supplied,partial,partial,partial,partial,partial,"the host's approximations under WdmApproximate only (record 0040, 5.2): a pool record, no address reserved, the pages mapped by MmMapLockedPages at map time; closed on wt/wdm120: both"
+NTOSKRNL.EXE,MmProtectMdlSystemAddress,yes,supplied,host,host,host,host,supplied,a stub: no page protection to change; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,MmUnmapReservedMapping,yes,supplied,partial,partial,partial,partial,partial,"the host's approximations under WdmApproximate only (record 0040, 5.2): a pool record, no address reserved, the pages mapped by MmMapLockedPages at map time; closed on wt/wdm120: both"
+NTOSKRNL.EXE,ObDereferenceSecurityDescriptor,yes,supplied,host,host,host,host,supplied,as ObLogSecurityDescriptor; closed on wt/wdm120: both
+NTOSKRNL.EXE,ObGetObjectSecurity,yes,supplied,missing,missing,host,system,moderate,Partial on the host: the handle-query fallback on NT 3.51; NT 3.1 and 3.5 lack ZwQuerySecurityObject; NT 4.0 native; wdm-120-s4.md
+NTOSKRNL.EXE,ObLogSecurityDescriptor,yes,supplied,host,host,host,host,supplied,"the portable descriptor cache (kernel/wdmsd.c, question 435); closed on wt/wdm120: both"
+NTOSKRNL.EXE,ObReferenceSecurityDescriptor,yes,supplied,host,host,host,host,supplied,as ObLogSecurityDescriptor; closed on wt/wdm120: both
+NTOSKRNL.EXE,ObReleaseObjectSecurity,yes,supplied,missing,missing,host,system,moderate,Partial on the host: the handle-query fallback on NT 3.51; NT 3.1 and 3.5 lack ZwQuerySecurityObject; NT 4.0 native; wdm-120-s4.md
+NTOSKRNL.EXE,PoRequestShutdownEvent,yes,supplied,host,host,host,host,supplied,"referenced callers and one notification event, one 3 s deadline for all thread groups; closed on wt/wdm120: both"
+NTOSKRNL.EXE,RtlAreBitsClear,yes,supplied,system,system,system,system,supplied,kernel/bitmap.c exists and is host-tested; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,RtlAreBitsSet,yes,supplied,system,system,system,system,supplied,as RtlAreBitsClear; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,RtlClearAllBits,yes,supplied,system,system,system,system,supplied,as RtlAreBitsClear; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,RtlClearBit,yes,supplied,host,host,host,host,supplied,kernel/bitmap.c; table or link entry; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,RtlClearBits,yes,supplied,system,system,system,system,supplied,kernel/bitmap.c; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,RtlCreateSecurityDescriptor,yes,supplied,system,system,system,system,supplied,a pure security-descriptor builder; closed on wt/w120mod: VMM
+NTOSKRNL.EXE,RtlFindClearBits,yes,supplied,system,system,system,system,supplied,kernel/bitmap.c; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,RtlFindClearBitsAndSet,yes,supplied,system,system,system,system,supplied,kernel/bitmap.c; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,RtlFindClearRuns,yes,supplied,host,host,host,host,supplied,kernel/bitmap.c; table or link entry; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,RtlFindFirstRunClear,yes,supplied,system,system,system,system,supplied,kernel/bitmap.c; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,RtlFindLastBackwardRunClear,yes,supplied,host,host,host,host,supplied,kernel/bitmap.c; table or link entry; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,RtlFindLeastSignificantBit,yes,supplied,host,host,host,host,supplied,kernel/bitmap.c; table or link entry; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,RtlFindLongestRunClear,yes,supplied,system,system,system,system,supplied,kernel/bitmap.c; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,RtlFindSetBits,yes,supplied,system,system,system,system,supplied,kernel/bitmap.c; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,RtlFindSetBitsAndClear,yes,supplied,system,system,system,system,supplied,kernel/bitmap.c; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,RtlHashUnicodeString,yes,supplied,host,host,host,host,supplied,a string hash; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,RtlInitializeBitMap,yes,supplied,system,system,system,system,supplied,kernel/bitmap.c; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,RtlInt64ToUnicodeString,yes,supplied,host,host,host,host,supplied,the run time's formatter; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,RtlLengthSecurityDescriptor,yes,supplied,system,system,system,system,supplied,a pure walk of a security descriptor; closed on wt/w120mod: VMM
+NTOSKRNL.EXE,RtlNumberOfClearBits,yes,supplied,system,system,system,system,supplied,kernel/bitmap.c; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,RtlNumberOfSetBits,yes,supplied,system,system,system,system,supplied,kernel/bitmap.c; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,RtlPrefetchMemoryNonTemporal,yes,supplied,host,host,host,host,supplied,"a prefetch, or nothing; closed on wt/w120triv: VMM and host"
+NTOSKRNL.EXE,RtlSetAllBits,yes,supplied,system,system,system,system,supplied,kernel/bitmap.c; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,RtlSetBit,yes,supplied,host,host,host,host,supplied,kernel/bitmap.c; table or link entry; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,RtlSetBits,yes,supplied,system,system,system,system,supplied,kernel/bitmap.c; closed on wt/w120triv: VMM
+NTOSKRNL.EXE,RtlSetDaclSecurityDescriptor,yes,supplied,system,system,system,system,supplied,a pure security-descriptor edit; closed on wt/w120mod: VMM
+NTOSKRNL.EXE,RtlTestBit,yes,supplied,host,host,host,host,supplied,kernel/bitmap.c; table or link entry; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,RtlValidRelativeSecurityDescriptor,yes,supplied,host,host,host,host,supplied,"a pure validation walk, the checks of question 434; closed on wt/wdm120: both"
+NTOSKRNL.EXE,RtlValidSecurityDescriptor,yes,supplied,system,system,system,system,supplied,"a pure validation walk, the checks of question 434; NT 3.1 to 4.0 export it; closed on wt/wdm120: VMM"
+NTOSKRNL.EXE,WmiQueryTraceInformation,yes,supplied,host,host,host,host,supplied,no trace session; a stub; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,WmiTraceMessage,yes,supplied,host,host,host,host,supplied,no logger; STATUS_INVALID_HANDLE; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,WmiTraceMessageVa,yes,supplied,host,host,host,host,supplied,no logger; STATUS_INVALID_HANDLE; closed on wt/w120triv: VMM and host
+NTOSKRNL.EXE,ZwDeleteValueKey,yes,supplied,system,system,system,system,supplied,supplied by both
+NTOSKRNL.EXE,ZwFlushKey,yes,supplied,system,system,system,system,supplied,Windows 95 flushes the platform handle; Windows 3.x refuses; closed on wt/wdm120: VMM
+NTOSKRNL.EXE,ZwOpenSymbolicLinkObject,yes,supplied,system,system,system,system,supplied,symbolic links in the VMM's flat namespace; closed on wt/w120mod: VMM
+NTOSKRNL.EXE,ZwQuerySymbolicLinkObject,yes,supplied,system,system,system,system,supplied,as ZwOpenSymbolicLinkObject; closed on wt/w120mod: VMM
+NTOSKRNL.EXE,ZwSetInformationFile,yes,supplied,missing,system,system,system,supplied,"partial on the VMM: end of file and allocation refused on a file of the system's (question 430), times waiting on the local-time conversion of record 0040, section 3.1; on NT 3.1 an IRP_MJ_SET_INFORMATION without the I/O manager's file object lock, rename and link refused (question 444), host partial under the option; closed on wt/wdm120: both"

@@ -1,0 +1,23 @@
+Module,Name,WKNDIS.SYS,Class,Why
+NDIS.SYS,NdisAllocateFromBlockPool,supplied,moderate,a block allocator over the host's memory service
+NDIS.SYS,NdisCancelSendPackets,supplied,moderate,a cancel id carried per packet and a send cancelled by it
+NDIS.SYS,NdisCopyFromPacketToPacketSafe,supplied,moderate,a bounds-checked copy between packets
+NDIS.SYS,NdisCreateBlockPool,supplied,moderate,a block allocator over the host's memory service
+NDIS.SYS,NdisDeregisterTdiCallBack,supplied,trivial,clears the single TDI callback registration through NdisRegisterTdiCallBack
+NDIS.SYS,NdisDestroyBlockPool,supplied,moderate,a block allocator over the host's memory service
+NDIS.SYS,NdisFreeToBlockPool,supplied,moderate,a block allocator over the host's memory service
+NDIS.SYS,NdisGeneratePartialCancelId,supplied,trivial,a counter
+NDIS.SYS,NdisGetFirstBufferFromPacketSafe,supplied,moderate,a bounds-checked walk of the packet's buffers
+NDIS.SYS,NdisGetPacketCancelId,supplied,trivial,a field of the packet's reserved area
+NDIS.SYS,NdisGetPoolFromPacket,supplied,trivial,the pool header before the packet
+NDIS.SYS,NdisGetRoutineAddress,supplied,trivial,a lookup in the host's own export table
+NDIS.SYS,NdisGetSharedDataAlignment,supplied,trivial,a constant
+NDIS.SYS,NdisGetVersion,supplied,supplied,answers 5.1, or 5.0 when capped by NdisMaxLevel (record 0043 section 3.4)
+NDIS.SYS,NdisIMGetCurrentPacketStack,supplied,moderate,returns NULL and reports no remaining intermediate-driver packet stack entries
+NDIS.SYS,NdisIMNotifyPnPEvent,supplied,moderate,returns success without forwarding the intermediate-driver PnP event
+NDIS.SYS,NdisMGetDmaAlignment,supplied,trivial,a constant
+NDIS.SYS,NdisPacketSize,supplied,trivial,the packet descriptor's size
+NDIS.SYS,NdisQueryPendingIOCount,supplied,moderate,answers failure with a count of 0, the host giving no binding handle (record 0043 section 3.1)
+NDIS.SYS,NdisSetPacketCancelId,supplied,trivial,a field of the packet's reserved area
+NDIS.SYS,NdisSetPacketStatus,supplied,trivial,a field of the packet's reserved area
+NDIS.SYS,NdisSetTimerEx,supplied,moderate,a timer period over the host's timers

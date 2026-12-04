@@ -12,22 +12,69 @@ static HDDEDATA CALLBACK callback(UINT type,UINT format,HCONV c,HSZ a,HSZ b,
 { (void)type;(void)format;(void)c;(void)a;(void)b;(void)data;(void)x;(void)y; return 0; }
 
 LRESULT WkDdeMessage(HWND w,UINT m,WPARAM p,LPARAM l) {return DefWindowProc(w,m,p,l);}
-static BOOL wkConnect(HWND owner)
+static BOOL wkConnect(HWND owner,BOOL install)
 {
     HSZ atom;
+    UINT status;
     (void)owner;
-    if (DdeInitialize(&instance,callback,APPCMD_CLIENTONLY,0)!=DMLERR_NO_ERROR) return FALSE;
+    status=DdeInitialize(&instance,callback,APPCMD_CLIENTONLY,0);
+    if (status!=DMLERR_NO_ERROR) {
+        if (install) WK_TRACE("DdeInitialize","PROGMAN",status);
+        return FALSE;
+    }
     atom=DdeCreateStringHandle(instance,"PROGMAN",CP_WINANSI);
-    conversation=DdeConnect(instance,atom,atom,NULL);
-    DdeFreeStringHandle(instance,atom);
+#ifdef WK_INSTALL_TRACE
+    if (install && !atom) WK_TRACE("DdeCreateStringHandle","PROGMAN",DdeGetLastError(instance));
+#endif
+    conversation=atom ? DdeConnect(instance,atom,atom,NULL) : 0;
+#ifdef WK_INSTALL_TRACE
+    if (install && !conversation && atom) WK_TRACE("DdeConnect","PROGMAN",DdeGetLastError(instance));
+#endif
+    if (atom) DdeFreeStringHandle(instance,atom);
     if (!conversation) { DdeUninitialize(instance); instance=0; }
     return conversation!=0;
+}
+#define EXECUTE_TIMEOUT 5000UL
+#define GROUP_RETRY_PAUSE 250UL
+
+static BOOL transact(char *cmd,DWORD timeout)
+{
+    return DdeClientTransaction((LPBYTE)cmd,(DWORD)strlen(cmd)+1,conversation,0,0,
+                                XTYP_EXECUTE,timeout,NULL)!=0;
 }
 static BOOL execute(HWND owner,char *cmd)
 {
     (void)owner;
-    return DdeClientTransaction((LPBYTE)cmd,(DWORD)strlen(cmd)+1,conversation,0,0,
-                                XTYP_EXECUTE,5000,NULL)!=0;
+    return transact(cmd,EXECUTE_TIMEOUT);
+}
+static BOOL createGroup(char *cmd)
+{
+    DWORD version=GetVersion();
+    BOOL retry=!(version & 0x80000000UL) && (version & 0xffUL)>=4;
+    DWORD start=GetTickCount(), timeout=EXECUTE_TIMEOUT, elapsed;
+    BOOL retried=FALSE;
+    UINT status;
+
+    /* On NT 4.0 the shell can accept the conversation and still reject the
+     * first CreateGroup after an uninstall (record 0062). The command also
+     * opens an existing group, so replay it before sending any AddItem. */
+    while (!transact(cmd,timeout)) {
+        status=DdeGetLastError(instance);
+        if (!retry || status!=DMLERR_NOTPROCESSED) goto failed;
+        elapsed=GetTickCount()-start;
+        if (elapsed>=EXECUTE_TIMEOUT-GROUP_RETRY_PAUSE) goto failed;
+        Sleep(GROUP_RETRY_PAUSE);
+        elapsed=GetTickCount()-start;
+        if (elapsed>=EXECUTE_TIMEOUT) goto failed;
+        timeout=EXECUTE_TIMEOUT-elapsed;
+        retried=TRUE;
+    }
+    if (retried) WK_TRACE("CreateGroup retry recovered",cmd,DMLERR_NO_ERROR);
+    return TRUE;
+
+failed:
+    WK_TRACE(retried ? "CreateGroup retry failed" : "DdeClientTransaction",cmd,status);
+    return FALSE;
 }
 static void wkDisconnect(HWND owner)
 { (void)owner; DdeDisconnect(conversation); DdeUninitialize(instance); instance=0; }
@@ -50,9 +97,10 @@ LRESULT WkDdeMessage(HWND owner,UINT m,WPARAM w,LPARAM l)
     }
     return 0;
 }
-static BOOL wkConnect(HWND owner)
+static BOOL wkConnect(HWND owner,BOOL install)
 {
     ATOM a=GlobalAddAtom("PROGMAN");
+    (void)install;
     server=NULL; inviting=TRUE;
     SendMessage(HWND_BROADCAST,WM_DDE_INITIATE,(WPARAM)owner,MAKELONG(a,a));
     inviting=FALSE; GlobalDeleteAtom(a);
@@ -86,20 +134,58 @@ static void wkDisconnect(HWND owner)
 }
 #endif
 
-BOOL WkGroup(HWND owner,const char *dir,BOOL install)
+#if defined(WK_WPA) && defined(WK_SETUP)
+BOOL WkWirelessGroup(HWND owner,const char *dir,BOOL install)
+{
+    char command[2*PATH_CAP+90];
+    BOOL ok;
+    if (!wkConnect(owner,TRUE)) return FALSE;
+    ok=execute(owner,"[ShowGroup(WINWDM,1)]");
+    if (ok) {
+        if (install)
+            wsprintf(command,"[AddItem(%s\\NDIS\\WKWPA.EXE,Wireless networks,%s\\NDIS\\WKWPA.EXE,0)]",dir,dir);
+        else
+            strcpy(command,"[DeleteItem(Wireless networks)]");
+        ok=execute(owner,command);
+    }
+    wkDisconnect(owner);
+    return ok;
+}
+#endif
+
+BOOL WkGroup(HWND owner,const char *dir,BOOL install,BOOL wpa)
 {
     char command[2*PATH_CAP+90]; BOOL ok;
-    if (!wkConnect(owner)) return FALSE;
+#ifndef WK_WPA
+    (void)wpa;
+#endif
+    if (!wkConnect(owner,install)) return FALSE;
     if (install) {
-        ok=execute(owner,"[CreateGroup(WINWDM)]");
-        if (ok) {
-            wsprintf(command,"[AddItem(%s\\INFO.EXE,WINWDM Info,%s\\INFO.EXE,0)]",dir,dir);
-            ok=execute(owner,command);
+        strcpy(command,"[CreateGroup(WINWDM)]");
+#ifdef _WIN32
+        ok=createGroup(command);
+#else
+        ok=execute(owner,command);
+#endif
+        if (!ok) {
+            wkDisconnect(owner);
+            return FALSE;
         }
+        wsprintf(command,"[AddItem(%s\\INFO.EXE,WINWDM Info,%s\\INFO.EXE,0)]",dir,dir);
+        ok=execute(owner,command);
         if (ok) {
             wsprintf(command,"[AddItem(%s\\UNINST.EXE,Uninstall WINWDM,%s\\UNINST.EXE,0)]",dir,dir);
             ok=execute(owner,command);
         }
+#ifdef WK_WPA
+        /* The supplicant's window, opened from the kit's NDIS folder where its
+         * programs live (record 0036, sections 3.6 and 3.13). */
+        if (ok && wpa) {
+            wsprintf(command,"[AddItem(%s\\NDIS\\WKWPA.EXE,Wireless networks,%s\\NDIS\\WKWPA.EXE,0)]",dir,dir);
+            ok=execute(owner,command);
+        }
+#endif
+        if (!ok) WK_TRACE("DdeClientTransaction",command,DdeGetLastError(instance));
     } else ok=execute(owner,"[DeleteGroup(WINWDM)]");
     wkDisconnect(owner);
     return ok;

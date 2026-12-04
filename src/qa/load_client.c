@@ -2,7 +2,7 @@
  * WDM .SYS image through its PE loader (WK_IOCTL_LOAD) and prints the reply.
  *   LOADTEST <file.sys> [run]     run: call DriverEntry even when imports are missing */
 #include <windows.h>
-#include <stdio.h>
+#include "wkrt.h"
 #include <stdlib.h>
 #include <string.h>
 

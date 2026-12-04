@@ -1,4 +1,4 @@
-/* WDMWAVE.DLL - WinMM wave driver for native NT 3.1 - 4.0 that plays and
+/* WDMWAVE.DLL - WinMM wave and MIDI driver for native NT 3.1 - 4.0. It plays and
  * records through the Kernel Streaming filters of the WINWDM driver host
  * (WDMHOST.SYS), so ordinary waveOut/waveIn programs use hosted, unchanged
  * PortCls drivers.
@@ -10,13 +10,17 @@
  * owns a KS pin and a worker thread that converts between the application's
  * PCM format and the pin's (channels, 8/16 bit, sample rate by linear
  * interpolation), keeps up to PACKETS stream requests in flight and returns
- * the wave headers in order with WOM_DONE / WIM_DATA.
+ * the wave headers in order with WOM_DONE / WIM_DATA. The Drivers32 midiN
+ * entries use modMessage and midMessage over the hosted KS MIDI pins.
  *
- * Copyright (c) 2026 ages2001. MIT License (see LICENSE). */
+ * Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1.
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
 #include <windows.h>
 #include <mmsystem.h>
 #include <winioctl.h>
 #include <string.h>
+#include "wavepcm.h"
 
 /* ------------------------------------------------ driver interface (mmddk) */
 #define DRV_LOAD_ 1
@@ -66,7 +70,7 @@ typedef struct {
     DWORD dwInstance;
 } OPENDESC;
 
-typedef BOOL (WINAPI *DRIVERCALLBACK)(DWORD, DWORD, HANDLE, DWORD, DWORD, DWORD, DWORD);
+typedef BOOL (WINAPI *DRIVERCALLBACK)(DWORD_PTR, DWORD, HANDLE, DWORD, DWORD_PTR, DWORD_PTR, DWORD_PTR);
 typedef LRESULT (WINAPI *DEFDRIVERPROC)(DWORD, HANDLE, UINT, LPARAM, LPARAM);
 
 /* ----------------------------------------------------- Kernel Streaming */
@@ -82,9 +86,6 @@ typedef struct { KSPROPERTY Interface; KSPROPERTY Medium; ULONG PinId; HANDLE Pi
 typedef struct { ULONG FormatSize, Flags, SampleSize, Reserved; GUID MajorFormat, SubFormat, Specifier; } KSDATAFORMAT;
 typedef struct { KSDATAFORMAT DataRange; ULONG MaximumChannels, MinimumBitsPerSample, MaximumBitsPerSample,
                  MinimumSampleFrequency, MaximumSampleFrequency; } KSDATARANGE_AUDIO;
-#pragma pack(push, 1)
-typedef struct { WORD wFormatTag, nChannels; DWORD nSamplesPerSec, nAvgBytesPerSec; WORD nBlockAlign, wBitsPerSample, cbSize; } WAVEFMT;
-#pragma pack(pop)
 typedef struct { KSDATAFORMAT DataFormat; WAVEFMT WaveFormatEx; UCHAR Pad[6]; } KSDATAFORMAT_WAVE;
 typedef struct { LONGLONG Time; ULONG Numerator, Denominator; } KSTIME;
 typedef struct { ULONG Size, TypeSpecificFlags; KSTIME PresentationTime; LONGLONG Duration;
@@ -115,19 +116,11 @@ static const WCHAR pinName[] = L"{146F1A80-4791-11D0-A5D6-28DB04C10000}\\";
 #define KSSTATE_RUN 3
 
 typedef struct {
-    char Path[64];
+    char Path[64], Key[32];
     char Name[32];                     /* the INF's FriendlyName of the filter, if any */
     ULONG Pin;
     ULONG MinRate, MaxRate, MaxChannels, MinBits, MaxBits;
 } ENDPOINT;
-
-/* Linear-interpolation sample-rate converter over 16-bit stereo frames. */
-typedef struct {
-    ULONG Step;                        /* source frames per output frame, 16.16 */
-    ULONG Phase;                       /* position between A and B, 16.16; >= 65536: advance */
-    int A[2], B[2];
-    int Have;                          /* source frames read so far (0, 1, 2+) */
-} RESAMPLER;
 
 typedef struct {
     KSSTREAM_HEADER Header;
@@ -155,6 +148,7 @@ typedef struct STREAM {
     HANDLE Thread, Wake, Done;
     volatile LONG Command;             /* CMD_* handled by the worker */
     volatile LONG Exit;
+    BOOL Removed;
     BOOL Running;                      /* render: not paused / capture: started */
     RESAMPLER Rs;
     PACKET Packet[PACKETS];
@@ -318,6 +312,7 @@ static void enumerate(void)
                 ep->Path[bytes] = 0;                  /* NT 3.1 has no lstrcpynA */
                 for (bytes = 0; friendly[bytes] && bytes + 1 < sizeof(ep->Name); ++bytes) ep->Name[bytes] = friendly[bytes];
                 ep->Name[bytes] = 0;
+                lstrcpy(ep->Key, name);
                 ep->Pin = p;
                 ep->MinRate = r->MinimumSampleFrequency;
                 ep->MaxRate = r->MaximumSampleFrequency;
@@ -369,7 +364,33 @@ static void deviceFormat(const ENDPOINT *ep, const WAVEFMT *client, WAVEFMT *dev
     makeFormat(device, rate, channels, bits);
 }
 
-static HANDLE createPin(const ENDPOINT *ep, const WAVEFMT *format, HANDLE *filterOut)
+static BOOL waveAvailable(const ENDPOINT *ep)
+{
+    char key[sizeof(HOST_KEY) + sizeof(ep->Key)];
+    HKEY entry;
+    DWORD enabled, type, bytes = sizeof(enabled);
+    BOOL available;
+    lstrcpy(key, HOST_KEY "\\");
+    lstrcpy(key + sizeof(HOST_KEY), ep->Key);
+    if (RegOpenKey(HKEY_LOCAL_MACHINE, key, &entry)) return FALSE;
+    available = !RegQueryValueEx(entry, "Enabled", NULL, &type, (BYTE *)&enabled, &bytes) &&
+                type == REG_DWORD && bytes == sizeof(enabled) && enabled;
+    RegCloseKey(entry);
+    return available;
+}
+
+/* STATUS_DEVICE_NOT_CONNECTED and STATUS_DEVICE_REMOVED in the Windows 2000 DDK. */
+static BOOL removedStatus(ULONG status)
+{
+    return status == 0xc000009dUL || status == 0xc00002b6UL;
+}
+
+static BOOL removedError(DWORD error)
+{
+    return error == ERROR_DEV_NOT_EXIST || error == ERROR_DEVICE_NOT_CONNECTED;
+}
+
+static HANDLE createPin(const ENDPOINT *ep, const WAVEFMT *format, HANDLE *filterOut, DWORD *result)
 {
     HANDLE filter, pin = NULL;
     struct { KSPIN_CONNECT c; KSDATAFORMAT_WAVE f; } connect;
@@ -377,9 +398,15 @@ static HANDLE createPin(const ENDPOINT *ep, const WAVEFMT *format, HANDLE *filte
     USTRING u;
     OBJATTR oa;
     IOSB io;
+    LONG status;
     if (!ntCreateFile) return NULL;
     filter = CreateFile(ep->Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
-    if (filter == INVALID_HANDLE_VALUE) return NULL;
+    if (filter == INVALID_HANDLE_VALUE) {
+        DWORD error = GetLastError();
+        if (removedError(error) || error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+            *result = MMSYSERR_NOTENABLED;
+        return NULL;
+    }
     memset(&connect, 0, sizeof(connect));
     connect.c.Interface.Set = KSINTERFACESETID_Standard;
     connect.c.Medium.Set = KSMEDIUMSETID_Standard;
@@ -402,7 +429,11 @@ static HANDLE createPin(const ENDPOINT *ep, const WAVEFMT *format, HANDLE *filte
     oa.ObjectName = &u;
     oa.Attributes = 0x40;                      /* OBJ_CASE_INSENSITIVE */
     /* No FILE_SYNCHRONOUS_IO_* option: the pin is used with overlapped I/O. */
-    if (ntCreateFile(&pin, GENERIC_WRITE | GENERIC_READ | SYNCHRONIZE, &oa, &io, NULL, 0, 0, 1, 0, NULL, 0) < 0) {
+    io.Status = 0;
+    status = ntCreateFile(&pin, GENERIC_WRITE | GENERIC_READ | SYNCHRONIZE, &oa, &io, NULL, 0, 0, 1, 0, NULL, 0);
+    if (status >= 0 && io.Status < 0) status = io.Status;
+    if (status < 0 || !pin) {
+        if (removedStatus((ULONG)status)) *result = MMSYSERR_NOTENABLED;
         CloseHandle(filter);
         return NULL;
     }
@@ -416,79 +447,6 @@ static void callback(STREAM *s, DWORD message, DWORD param)
         driverCallback(s->Callback, HIWORD(s->Flags), (HANDLE)s->Handle, message, s->Instance, param, 0);
 }
 
-/* ------------------------------------------------------- conversion */
-
-static int readFrame(const BYTE *p, const WAVEFMT *f, int out[2])
-{
-    if (f->wBitsPerSample == 16) {
-        out[0] = ((const short *)p)[0];
-        out[1] = f->nChannels == 2 ? ((const short *)p)[1] : out[0];
-    } else {
-        out[0] = ((int)p[0] - 128) << 8;
-        out[1] = f->nChannels == 2 ? ((int)p[1] - 128) << 8 : out[0];
-    }
-    return f->nBlockAlign;
-}
-
-static void writeFrame(BYTE *p, const WAVEFMT *f, const int in[2])
-{
-    if (f->wBitsPerSample == 16) {
-        if (f->nChannels == 2) { ((short *)p)[0] = (short)in[0]; ((short *)p)[1] = (short)in[1]; }
-        else ((short *)p)[0] = (short)((in[0] + in[1]) / 2);
-    } else {
-        if (f->nChannels == 2) { p[0] = (BYTE)((in[0] >> 8) + 128); p[1] = (BYTE)((in[1] >> 8) + 128); }
-        else p[0] = (BYTE)((((in[0] + in[1]) / 2) >> 8) + 128);
-    }
-}
-
-static void resetResampler(RESAMPLER *r, ULONG from, ULONG to)
-{
-    memset(r, 0, sizeof(*r));
-    r->Step = (ULONG)(((ULONGLONG)from << 16) / to);
-    r->Phase = 0;
-}
-
-/* Converts from *srcBytes of source PCM into at most dstBytes of target
- * PCM. Returns the target bytes written; *srcBytes returns the source
- * bytes consumed. The volume (left in the low word) scales the output. */
-static ULONG convert(RESAMPLER *r, const BYTE *src, ULONG *srcBytes, const WAVEFMT *sf,
-                     BYTE *dst, ULONG dstBytes, const WAVEFMT *df, DWORD volume)
-{
-    ULONG used = 0, made = 0, have = *srcBytes;
-    ULONG lv = LOWORD(volume), rv = HIWORD(volume);
-    for (;;) {
-        int o[2];
-        /* Advance the source until the output position lies between A and B. */
-        while (r->Have < 2 || r->Phase >= 65536) {
-            int f[2];
-            if (used + sf->nBlockAlign > have) goto out;
-            used += readFrame(src + used, sf, f);
-            if (r->Have == 0) { r->A[0] = f[0]; r->A[1] = f[1]; r->Have = 1; }
-            else if (r->Have == 1) { r->B[0] = f[0]; r->B[1] = f[1]; r->Have = 2; }
-            else {
-                r->A[0] = r->B[0]; r->A[1] = r->B[1];
-                r->B[0] = f[0]; r->B[1] = f[1];
-                r->Phase -= 65536;
-            }
-        }
-        if (made + df->nBlockAlign > dstBytes) break;
-        /* |B - A| < 65536 and Phase / 2 < 32768: the products fit in 32 bits. */
-        o[0] = r->A[0] + (((r->B[0] - r->A[0]) * (int)(r->Phase >> 1)) >> 15);
-        o[1] = r->A[1] + (((r->B[1] - r->A[1]) * (int)(r->Phase >> 1)) >> 15);
-        if (lv != 0xffff) o[0] = (int)(o[0] * (int)(lv >> 1) >> 15);
-        if (rv != 0xffff) o[1] = (int)(o[1] * (int)(rv >> 1) >> 15);
-        writeFrame(dst + made, df, o);
-        made += df->nBlockAlign;
-        r->Phase += r->Step;
-    }
-out:
-    *srcBytes = used;
-    return made;
-}
-
-/* ------------------------------------------------------------ render */
-
-/* Fills one request from the queued headers. Caller holds the lock. */
 static ULONG fillRender(STREAM *s, PACKET *k)
 {
     ULONG made = 0, client = 0;
@@ -500,7 +458,7 @@ static ULONG fillRender(STREAM *s, PACKET *k)
             s->LoopStart = h;
             s->LoopsLeft = h->dwLoops ? h->dwLoops - 1 : 0;
         }
-        made += convert(&s->Rs, (const BYTE *)h->lpData + s->FillOffset, &used, &s->Client,
+        made += WkPcmConvert(&s->Rs, (const BYTE *)h->lpData + s->FillOffset, &used, &s->Client,
                         k->Data + made, s->PacketBytes - made, &s->Device, s->Volume);
         s->FillOffset += used;
         client += used;
@@ -539,9 +497,9 @@ static void retireRender(STREAM *s, LPWAVEHDR last)
     }
 }
 
-static BOOL submit(STREAM *s, PACKET *k, ULONG bytes)
+static BOOL submitRemoved(STREAM *s, PACKET *k, ULONG bytes)
 {
-    DWORD n;
+    DWORD n, error;
     memset(&k->Header, 0, sizeof(k->Header));
     k->Header.Size = sizeof(KSSTREAM_HEADER);
     k->Header.PresentationTime.Numerator = k->Header.PresentationTime.Denominator = 1;
@@ -551,11 +509,14 @@ static BOOL submit(STREAM *s, PACKET *k, ULONG bytes)
     k->Bytes = bytes;
     ResetEvent(k->Ov.hEvent);
     k->Busy = TRUE;
+    k->Ov.Internal = 0;
     if (DeviceIoControl(s->Pin, s->Capture ? IOCTL_KS_READ_STREAM : IOCTL_KS_WRITE_STREAM, NULL, 0,
-                        &k->Header, sizeof(k->Header), &n, &k->Ov) || GetLastError() == ERROR_IO_PENDING) return TRUE;
+                        &k->Header, sizeof(k->Header), &n, &k->Ov)) return FALSE;
+    error = GetLastError();
+    if (error == ERROR_IO_PENDING) return FALSE;
     k->Busy = FALSE;
     SetEvent(k->Ov.hEvent);
-    return FALSE;
+    return removedStatus((ULONG)k->Ov.Internal) || removedError(error);
 }
 
 /* Waits for every request in flight (after the pin was stopped). */
@@ -583,7 +544,7 @@ static void deliverCapture(STREAM *s, const BYTE *data, ULONG bytes)
         h = s->Head;
         LeaveCriticalSection(&s->Lock);
         if (!h) return;                                    /* no buffer: data is dropped */
-        made = convert(&s->Rs, data, &used, &s->Device, (BYTE *)h->lpData + h->dwBytesRecorded,
+        made = WkPcmConvert(&s->Rs, data, &used, &s->Device, (BYTE *)h->lpData + h->dwBytesRecorded,
                        h->dwBufferLength - h->dwBytesRecorded, &s->Client, 0xffffffffUL);
         h->dwBytesRecorded += made;
         s->ClientDone += made;
@@ -622,6 +583,18 @@ static void returnCapture(STREAM *s, BOOL all)
     }
 }
 
+static void removeStream(STREAM *s)
+{
+    EnterCriticalSection(&s->Lock);
+    s->Removed = TRUE;
+    s->Fill = s->LoopStart = NULL;
+    s->FillOffset = 0;
+    LeaveCriticalSection(&s->Lock);
+    drain(s);
+    if (s->Capture) returnCapture(s, TRUE);
+    else retireRender(s, NULL);
+}
+
 /* ------------------------------------------------------------ worker */
 
 static DWORD WINAPI worker(LPVOID context)
@@ -636,12 +609,12 @@ static DWORD WINAPI worker(LPVOID context)
     for (;;) {
         LONG command = InterlockedExchange((LPLONG)&s->Command, CMD_NONE);
         if (command != CMD_NONE) {
-            switch (command) {
+            if (!s->Removed) switch (command) {
             case CMD_PAUSE:
                 moveState(s->Pin, state, KSSTATE_PAUSE); state = KSSTATE_PAUSE;
                 break;
             case CMD_RESTART: case CMD_START:
-                if (s->Capture) resetResampler(&s->Rs, s->Device.nSamplesPerSec, s->Client.nSamplesPerSec);
+                if (s->Capture) WkPcmReset(&s->Rs, s->Device.nSamplesPerSec, s->Client.nSamplesPerSec);
                 moveState(s->Pin, state, KSSTATE_RUN); state = KSSTATE_RUN;
                 break;
             case CMD_STOP:                                 /* waveInStop */
@@ -657,7 +630,7 @@ static DWORD WINAPI worker(LPVOID context)
                     s->Fill = NULL; s->FillOffset = 0; s->LoopStart = NULL;
                     LeaveCriticalSection(&s->Lock);
                     retireRender(s, NULL);
-                    resetResampler(&s->Rs, s->Client.nSamplesPerSec, s->Device.nSamplesPerSec);
+                    WkPcmReset(&s->Rs, s->Client.nSamplesPerSec, s->Device.nSamplesPerSec);
                 }
                 s->ClientDone = s->ClientQueued = 0;
                 state = KSSTATE_PAUSE;
@@ -667,12 +640,18 @@ static DWORD WINAPI worker(LPVOID context)
             SetEvent(s->Done);
         }
         if (s->Exit) break;
+        if (s->Removed) { WaitForSingleObject(s->Wake, INFINITE); continue; }
         /* Completed requests. */
         for (i = 0; i < PACKETS; ++i) {
             PACKET *k = &s->Packet[i];
             DWORD n;
             if (!k->Busy || WaitForSingleObject(k->Ov.hEvent, 0) != WAIT_OBJECT_0) continue;
-            GetOverlappedResult(s->Pin, &k->Ov, &n, FALSE);
+            if (!GetOverlappedResult(s->Pin, &k->Ov, &n, FALSE) &&
+                (removedStatus((ULONG)k->Ov.Internal) || removedError(GetLastError()))) {
+                k->Busy = FALSE;
+                removeStream(s);
+                break;
+            }
             k->Busy = FALSE;
             trace("done %d bytes %lu last %lx", i, k->Bytes, (DWORD)k->Last);
             if (s->Capture) deliverCapture(s, k->Data, k->Header.DataUsed);
@@ -682,13 +661,14 @@ static DWORD WINAPI worker(LPVOID context)
                 k->Last = NULL;
             }
         }
+        if (s->Removed) continue;
         /* New requests. */
         for (i = 0; i < PACKETS; ++i) {
             PACKET *k = &s->Packet[i];
             if (k->Busy) continue;
             if (s->Capture) {
                 if (state != KSSTATE_RUN) break;
-                submit(s, k, 0);
+                if (submitRemoved(s, k, 0)) { removeStream(s); break; }
             } else {
                 ULONG bytes;
                 EnterCriticalSection(&s->Lock);
@@ -709,9 +689,10 @@ static DWORD WINAPI worker(LPVOID context)
                     bytes = s->PacketBytes;
                 }
                 trace("submit %d bytes %lu last %lx", i, bytes, (DWORD)k->Last);
-                submit(s, k, bytes);
+                if (submitRemoved(s, k, bytes)) { removeStream(s); break; }
             }
         }
+        if (s->Removed) continue;
         if (!s->Capture && s->Running && state == KSSTATE_PAUSE) {
             for (i = 0; i < PACKETS && !s->Packet[i].Busy; ++i) ;
             if (i < PACKETS) { setState(s->Pin, KSSTATE_RUN); state = KSSTATE_RUN; trace("run"); }
@@ -721,7 +702,7 @@ static DWORD WINAPI worker(LPVOID context)
         for (n = 1, i = 0; i < PACKETS; ++i) if (s->Packet[i].Busy) waits[n++] = s->Packet[i].Ov.hEvent;
         WaitForMultipleObjects(n, waits, FALSE, 50);
     }
-    moveState(s->Pin, state, KSSTATE_STOP);
+    if (!s->Removed) moveState(s->Pin, state, KSSTATE_STOP);
     drain(s);
     return 0;
 }
@@ -741,11 +722,12 @@ static DWORD openStream(BOOL capture, UINT id, DWORD *user, OPENDESC *desc, DWOR
     ENDPOINT *ep;
     STREAM *s;
     WAVEFMT client;
-    DWORD tid;
+    DWORD tid, result = MMSYSERR_ALLOCATED;
     int i;
     enumerate();
     if ((int)id >= (capture ? nIn : nOut)) return MMSYSERR_BADDEVICEID;
     ep = capture ? &ins[id] : &outs[id];
+    if (!waveAvailable(ep)) return MMSYSERR_NOTENABLED;
     if (!desc || !desc->lpFormat) return MMSYSERR_INVALPARAM;
     memset(&client, 0, sizeof(client));
     memcpy(&client, desc->lpFormat, desc->lpFormat->wFormatTag == WAVE_FORMAT_PCM ? 16 : 14);
@@ -762,20 +744,20 @@ static DWORD openStream(BOOL capture, UINT id, DWORD *user, OPENDESC *desc, DWOR
     s->Handle = desc->hWave;
     s->Volume = capture ? 0xffffffffUL : outVolume[id];
     deviceFormat(ep, &client, &s->Device);
-    s->Pin = createPin(ep, &s->Device, &s->Filter);
-    if (!s->Pin && (s->Device.nChannels != 2 || s->Device.wBitsPerSample != 16)) {
+    s->Pin = createPin(ep, &s->Device, &s->Filter, &result);
+    if (!s->Pin && result != MMSYSERR_NOTENABLED && (s->Device.nChannels != 2 || s->Device.wBitsPerSample != 16)) {
         makeFormat(&s->Device, s->Device.nSamplesPerSec, 2, 16);
-        s->Pin = createPin(ep, &s->Device, &s->Filter);
+        s->Pin = createPin(ep, &s->Device, &s->Filter, &result);
     }
-    if (!s->Pin) { GlobalFree((HGLOBAL)s); return MMSYSERR_ALLOCATED; }
+    if (!s->Pin) { GlobalFree((HGLOBAL)s); return result; }
     s->PacketBytes = s->Device.nAvgBytesPerSec * PACKET_MS / 1000 / s->Device.nBlockAlign * s->Device.nBlockAlign;
     if (s->PacketBytes < s->Device.nBlockAlign) s->PacketBytes = s->Device.nBlockAlign;
     for (i = 0; i < PACKETS; ++i) {
         s->Packet[i].Data = (BYTE *)GlobalAlloc(GPTR, s->PacketBytes);
         s->Packet[i].Ov.hEvent = CreateEvent(NULL, TRUE, TRUE, NULL);
     }
-    if (capture) resetResampler(&s->Rs, s->Device.nSamplesPerSec, s->Client.nSamplesPerSec);
-    else resetResampler(&s->Rs, s->Client.nSamplesPerSec, s->Device.nSamplesPerSec);
+    if (capture) WkPcmReset(&s->Rs, s->Device.nSamplesPerSec, s->Client.nSamplesPerSec);
+    else WkPcmReset(&s->Rs, s->Client.nSamplesPerSec, s->Device.nSamplesPerSec);
     InitializeCriticalSection(&s->Lock);
     s->Wake = CreateEvent(NULL, FALSE, FALSE, NULL);
     s->Done = CreateEvent(NULL, TRUE, FALSE, NULL);
@@ -811,18 +793,23 @@ static DWORD closeStream(STREAM *s)
     return MMSYSERR_NOERROR;
 }
 
-static void enqueue(STREAM *s, LPWAVEHDR h)
+static DWORD enqueue(STREAM *s, LPWAVEHDR h)
 {
+    EnterCriticalSection(&s->Lock);
+    if (s->Removed) {
+        LeaveCriticalSection(&s->Lock);
+        return MMSYSERR_NOTENABLED;
+    }
     h->lpNext = NULL;
     h->dwFlags = (h->dwFlags & ~WHDR_DONE) | WHDR_INQUEUE;
     if (s->Capture) h->dwBytesRecorded = 0;
-    EnterCriticalSection(&s->Lock);
     if (s->Tail) s->Tail->lpNext = h; else s->Head = h;
     s->Tail = h;
     if (!s->Capture && !s->Fill) { s->Fill = h; s->FillOffset = 0; }
     s->ClientQueued += h->dwBufferLength;
     LeaveCriticalSection(&s->Lock);
     SetEvent(s->Wake);
+    return MMSYSERR_NOERROR;
 }
 
 static DWORD position(STREAM *s, MMTIME *t, DWORD size)
@@ -887,8 +874,7 @@ DWORD APIENTRY wodMessage(UINT id, UINT message, DWORD user, DWORD p1, DWORD p2)
     case WODM_WRITE:
         if (!p1 || !(((LPWAVEHDR)p1)->dwFlags & WHDR_PREPARED)) return WAVERR_UNPREPARED;
         if (((LPWAVEHDR)p1)->dwFlags & WHDR_INQUEUE) return WAVERR_STILLPLAYING;
-        enqueue(s, (LPWAVEHDR)p1);
-        return MMSYSERR_NOERROR;
+        return enqueue(s, (LPWAVEHDR)p1);
     case WODM_PAUSE: s->Running = FALSE; command(s, CMD_PAUSE); return MMSYSERR_NOERROR;
     case WODM_RESTART: s->Running = TRUE; command(s, CMD_RESTART); return MMSYSERR_NOERROR;
     case WODM_RESET: command(s, CMD_RESET); return MMSYSERR_NOERROR;
@@ -927,8 +913,7 @@ DWORD APIENTRY widMessage(UINT id, UINT message, DWORD user, DWORD p1, DWORD p2)
     case WIDM_ADDBUFFER:
         if (!p1 || !(((LPWAVEHDR)p1)->dwFlags & WHDR_PREPARED)) return WAVERR_UNPREPARED;
         if (((LPWAVEHDR)p1)->dwFlags & WHDR_INQUEUE) return WAVERR_STILLPLAYING;
-        enqueue(s, (LPWAVEHDR)p1);
-        return MMSYSERR_NOERROR;
+        return enqueue(s, (LPWAVEHDR)p1);
     case WIDM_START: s->Running = TRUE; command(s, CMD_START); return MMSYSERR_NOERROR;
     case WIDM_STOP: s->Running = FALSE; command(s, CMD_STOP); return MMSYSERR_NOERROR;
     case WIDM_RESET: s->Running = FALSE; command(s, CMD_RESET); return MMSYSERR_NOERROR;
@@ -938,10 +923,26 @@ DWORD APIENTRY widMessage(UINT id, UINT message, DWORD user, DWORD p1, DWORD p2)
     return MMSYSERR_NOTSUPPORTED;
 }
 
+#include "wavemidi_nt.h"
+
 LRESULT APIENTRY DriverProc(DWORD id, HANDLE driver, UINT message, LPARAM p1, LPARAM p2)
 {
     switch (message) {
-    case DRV_LOAD_: case DRV_FREE_: case DRV_OPEN_: case DRV_CLOSE_: case DRV_ENABLE_: case DRV_DISABLE_:
+    case DRV_LOAD_:
+        EnterCriticalSection(&enumLock);
+        ++driverLoads;
+        LeaveCriticalSection(&enumLock);
+        return 1;
+    case DRV_FREE_:
+        EnterCriticalSection(&enumLock);
+        if (driverLoads && !--driverLoads) {
+            midiForget();
+            nOut = -1;
+            nIn = 0;
+        }
+        LeaveCriticalSection(&enumLock);
+        return 1;
+    case DRV_OPEN_: case DRV_CLOSE_: case DRV_ENABLE_: case DRV_DISABLE_:
     case DRV_INSTALL_: case DRV_REMOVE_:
         return 1;
     case DRV_QUERYCONFIGURE_: return 0;
@@ -964,6 +965,11 @@ BOOL APIENTRY LibMain(HANDLE module, DWORD reason, LPVOID reserved)
             traceFile = CreateFile(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL);
         driverCallback = (DRIVERCALLBACK)GetProcAddress(GetModuleHandle("WINMM.DLL"), "DriverCallback");
         ntCreateFile = (NTCREATEFILE)GetProcAddress(GetModuleHandle("NTDLL.DLL"), "NtCreateFile");
+    } else if (reason == DLL_PROCESS_DETACH && !reserved) {
+        midiForget();
+        if (traceFile != INVALID_HANDLE_VALUE) CloseHandle(traceFile);
+        DeleteCriticalSection(&traceLock);
+        DeleteCriticalSection(&enumLock);
     }
     return TRUE;
 }

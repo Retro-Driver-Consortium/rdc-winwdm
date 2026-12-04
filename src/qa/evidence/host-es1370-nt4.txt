@@ -185,7 +185,7 @@ not identified (calling SetFormat after NewStream made no difference). This is n
 ES1370 playback.
 
 ==================================================================
-Rate problem: cause and host workaround (worker WD2, 23 November 2026)
+Rate problem: cause and host workaround
 
 Cause. With PortQuirks=1 the host logged the driver's HAL port writes (I/O base c000):
   port: out16 c002 = 2800        control register bytes 2-3 (PCLKDIV)

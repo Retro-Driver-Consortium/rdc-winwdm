@@ -1,0 +1,8 @@
+# msiq.exe.allow: task 4.9-R guest QA only (scripts/check-imports.py).
+
+kernel32.dll!CloseHandle
+kernel32.dll!ExitProcess
+kernel32.dll!GetModuleHandleA
+kernel32.dll!GetProcAddress
+kernel32.dll!GetStdHandle
+kernel32.dll!WriteFile

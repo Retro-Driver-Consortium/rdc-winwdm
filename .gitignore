@@ -1,2 +1,38 @@
+# Build outputs: the Makefile writes everything it builds under src/build.
+# Old releases were staged in bin/, which stays untracked; a release's kit is
+# tracked in releases/rdc-winwdm-<version>/ (docs/roadmap.md, task 0.11).
 /src/build/
+/bin/
+
+# The recorded frames the handshake host test writes and replays
+# (qa/wpa_handshake_test.c); captured anew on each run.
+/src/qa/wpa_handshake_rec.hex
+
+# A SHA256SUMS at the top of the tree is not tracked; each release has its
+# own inside releases/rdc-winwdm-<version>/ (docs/roadmap.md, task 0.11).
+/SHA256SUMS
+
+# Local reference material and toolchains: never tracked
+external/*
+!external/README.md
+tools/*
+!tools/README.md
+docs/references/*
+!docs/references/README.md
+
+# Guest disks and overlays of the QEMU runs
+*.qcow2
+
+# Signing keys
+*.pfx
+*.pvk
+
+# Python caches
 __pycache__/
+*.pyc
+
+# gather-fragments.py's journal and its temporary files: present only while a
+# gather runs, or after one was interrupted, and removed by the gather that
+# finishes it (scripts/README.md, "The shared lists' fragments").
+/.gather-journal.json
+*.gather-tmp

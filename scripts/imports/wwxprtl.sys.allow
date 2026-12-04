@@ -1,0 +1,6 @@
+# WWXPRTL.SYS, XP step 8 probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!RtlCharToInteger
+ntoskrnl.exe!RtlCopyString
+ntoskrnl.exe!RtlFindNextForwardRunClear
+ntoskrnl.exe!RtlLargeIntegerNegate

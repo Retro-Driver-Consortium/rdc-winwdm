@@ -40,8 +40,9 @@ typedef struct {
     const IServiceGroupVtbl *Vtbl;
     LONG References;
     KSPIN_LOCK Lock;
-    KDPC Dpc;
-    KTIMER Timer;
+    KDPC Dpc, TimerDpc, RetryDpc;
+    KTIMER Timer, RetryTimer;
+    volatile LONG ServiceState;
     PSERVICESINK Members[PC_GROUP_MEMBERS];
     ULONG Count;
     BOOLEAN Delayed;
@@ -66,20 +67,20 @@ static ULONG NTAPI groupRelease(PSERVICEGROUP iface)
     LONG n = WhInterlockedAdd(&g->References, -1);
     if (!n) {
         ULONG i;
-        if (g->Delayed) KeCancelTimer(&g->Timer);
-        KeRemoveQueueDpc(&g->Dpc);
+        if (g->Delayed) {
+            KeCancelTimer(&g->Timer);
+            KeRemoveQueueDpc(&g->TimerDpc);
+        }
         for (i = 0; i < g->Count; ++i) g->Members[i]->lpVtbl->Release(g->Members[i]);
         WhFree(g);
     }
     return (ULONG)n;
 }
 
-static VOID NTAPI groupDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b)
+static void groupServiceMembers(PC_GROUP *g)
 {
-    PC_GROUP *g = context;
     PSERVICESINK members[PC_GROUP_MEMBERS];
     ULONG count, i;
-    (void)dpc; (void)a; (void)b;
     KeAcquireSpinLockAtDpcLevel(&g->Lock);
     count = g->Count;
     for (i = 0; i < count; ++i) { members[i] = g->Members[i]; members[i]->lpVtbl->AddRef(members[i]); }
@@ -90,17 +91,7 @@ static VOID NTAPI groupDpc(PKDPC dpc, PVOID context, PVOID a, PVOID b)
     }
 }
 
-static VOID NTAPI groupRequestService(PSERVICEGROUP iface)
-{
-    PC_GROUP *g = (PC_GROUP *)iface;
-    if (KeGetCurrentIrql() > DISPATCH_LEVEL) KeInsertQueueDpc(&g->Dpc, NULL, NULL);
-    else {
-        KIRQL old;
-        KeRaiseIrql(DISPATCH_LEVEL, &old);
-        groupDpc(&g->Dpc, g, NULL, NULL);
-        KeLowerIrql(old);
-    }
-}
+#include "pcservice.h"
 
 static NTSTATUS NTAPI groupAddMember(PSERVICEGROUP iface, PSERVICESINK sink)
 {
@@ -141,9 +132,11 @@ static VOID NTAPI groupRequestDelayed(PSERVICEGROUP iface, ULONGLONG delay)
 {
     PC_GROUP *g = (PC_GROUP *)iface;
     LARGE_INTEGER due;
+    /* Hold a caller reference until expiry completes or cancellation is
+     * quiescent. KeCancelTimer cannot stop a DPC already executing. */
     groupSupportDelayed(iface);
     due.QuadPart = (LONGLONG)delay > 0 ? -(LONGLONG)delay : (LONGLONG)delay;
-    KeSetTimer(&g->Timer, due, &g->Dpc);
+    KeSetTimer(&g->Timer, due, &g->TimerDpc);
 }
 
 static VOID NTAPI groupCancelDelayed(PSERVICEGROUP iface)
@@ -169,6 +162,9 @@ NTSTATUS NTAPI PcNewServiceGroup(PSERVICEGROUP *out, PUNKNOWN outer)
     g->References = 1;
     KeInitializeSpinLock(&g->Lock);
     KeInitializeDpc(&g->Dpc, groupDpc, g);
+    KeInitializeDpc(&g->TimerDpc, groupTimerDpc, g);
+    KeInitializeDpc(&g->RetryDpc, groupDpc, g);
+    KeInitializeTimer(&g->RetryTimer);
     *out = (PSERVICEGROUP)g;
     return STATUS_SUCCESS;
 }
@@ -499,7 +495,7 @@ NTSTATUS NTAPI PcNewDmaChannel(PDMACHANNEL *out, PUNKNOWN outer, POOL_TYPE pool,
 {
     (void)outer; (void)pool;
     if (!out || !description) return STATUS_INVALID_PARAMETER;
-    return PcNewMasterDma(out, PcDeviceFromFdo(device), description, description->MaximumLength, !description->Master);
+    return PcNewMasterDma(out, PcDeviceFromFdo(device), description, description->MaximumLength, (BOOLEAN)!description->Master);
 }
 
 /* --------------------------------------------------------------- port events */
@@ -529,7 +525,7 @@ static VOID NTAPI eventsAdd(PPORTEVENTS iface, PKSEVENT_ENTRY entry)
 
 static VOID NTAPI eventsGenerate(PPORTEVENTS iface, GUID *set, ULONG id, BOOL pinEvent, ULONG pin, BOOL nodeEvent, ULONG node)
 {
-    PcPortGenerateEvents(PC_PORT_FROM_EVENTS(iface), set, id, pinEvent != 0, pin, nodeEvent != 0, node);
+    PcPortGenerateEvents(PC_PORT_FROM_EVENTS(iface), set, id, (BOOLEAN)(pinEvent != 0), pin, (BOOLEAN)(nodeEvent != 0), node);
 }
 
 const IPortEventsVtbl PcPortEventsVtbl = { eventsQuery, eventsAddRef, eventsRelease, eventsAdd, eventsGenerate };

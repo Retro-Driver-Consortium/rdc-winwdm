@@ -1,0 +1,46 @@
+# wdmwave.dll.allow: the imports of src/build/WDMWAVE.DLL, the WinMM wave driver (scripts/check-imports.py; the format in README.md here).
+# Redrafted with check-imports.py --report from the image built from source with the run time of src/rt
+# in place of Open Watcom's (design record 0023, section 6); first drafted at commit 9d06ab2.
+# Whether the systems it runs on export each name is not read by this check (README.md here).
+
+advapi32.dll!CloseServiceHandle
+advapi32.dll!OpenSCManagerA
+advapi32.dll!OpenServiceA
+advapi32.dll!RegCloseKey
+advapi32.dll!RegEnumKeyA
+advapi32.dll!RegOpenKeyA
+advapi32.dll!RegQueryValueExA
+advapi32.dll!RegQueryValueExW
+advapi32.dll!StartServiceA
+kernel32.dll!CloseHandle
+kernel32.dll!CreateEventA
+kernel32.dll!CreateFileA
+kernel32.dll!CreateThread
+kernel32.dll!DeleteCriticalSection
+kernel32.dll!DeviceIoControl
+kernel32.dll!EnterCriticalSection
+kernel32.dll!GetCurrentThreadId
+kernel32.dll!GetEnvironmentVariableA
+kernel32.dll!GetLastError
+kernel32.dll!GetModuleFileNameA
+kernel32.dll!GetModuleHandleA
+kernel32.dll!GetOverlappedResult
+kernel32.dll!GetProcAddress
+kernel32.dll!GetTickCount
+kernel32.dll!GlobalAlloc
+kernel32.dll!GlobalFree
+kernel32.dll!InitializeCriticalSection
+kernel32.dll!InterlockedExchange
+kernel32.dll!LeaveCriticalSection
+kernel32.dll!ResetEvent
+kernel32.dll!SetEvent
+kernel32.dll!SetFilePointer
+kernel32.dll!SetThreadPriority
+kernel32.dll!WaitForMultipleObjects
+kernel32.dll!WaitForSingleObject
+kernel32.dll!WriteFile
+kernel32.dll!lstrcmpiA
+kernel32.dll!lstrcmpiW
+kernel32.dll!lstrcpyA
+user32.dll!wsprintfA
+user32.dll!wvsprintfA

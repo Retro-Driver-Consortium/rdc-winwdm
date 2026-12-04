@@ -1,0 +1,14 @@
+busctl watch 1: done
+busctl watch 2: done
+busctl custom 1: done
+busctl async 1: done
+busctl del 1: done
+add failed, error 998
+veto failed, error 2
+no node WKBUS\CHILD3 in the tree
+eject all: status C000000E
+busctl refuse 2: done
+eject 2: status C0000001
+eject 2: status 00000000
+bus 2=PR
+

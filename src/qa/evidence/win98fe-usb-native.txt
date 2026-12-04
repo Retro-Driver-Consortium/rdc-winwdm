@@ -1,7 +1,7 @@
 Windows 98 First Edition 4.10.1998, native WDM USB, QEMU 10.0.13.
 Booted the user-supplied First Edition disk copy on the i440FX PC with its PIIX3 USB 1.1 host controller.
 The WINWDM 6.0 kit VxD had loaded and passed its own PCI diagnostic before either USB hub was hot-plugged.
-Microsoft USB.INF bound the host, root hub and external hubs through the operating system’s original NTKERN.
+Microsoft USB.INF bound the host, root hub and external hubs through the operating system's original NTKERN.
 UHCD.SYS (installed bytes match First Edition BASE5.CAB) SHA-256 2199cb6c2930bbe64e5260b16c3b78afc78759f1064a32a43fed225a96c67ffb
 USBD.SYS (installed bytes match First Edition BASE5.CAB) SHA-256 25e843c95221cf5a6a464f2373e7f99f7164a1a451e2e1ee670ff81e1a4a9c59
 USBHUB.SYS (installed bytes match First Edition BASE5.CAB) SHA-256 20f095f3e9dcd79bc8e42e2ce9bdae8e1c8e0ba0f21f6df860b8d134356d585f

@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Retro Driver Consortium.
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Imports of src/build/SETUP.EXE, drafted with check-imports.py --report
+# from the Open Watcom 2 image built with src/rt.
+# scripts/imports/systems has no NT 3.1 or Windows 95 user-mode export
+# catalogs. The rows use the original Win32 API shared by both systems.
+# The notes name their documented Win32 API roles.
+
+kernel32.dll!CloseHandle  closes the thread and process handles
+kernel32.dll!CreateProcessA  starts a process with an ANSI command line and working directory
+kernel32.dll!ExitProcess  returns the Win32 process exit status from the runtime
+kernel32.dll!GetCommandLineA  reads the original ANSI command line
+kernel32.dll!GetExitCodeProcess  reads the terminated process exit status
+kernel32.dll!GetLastError  reads the process creation error from the calling thread
+kernel32.dll!GetModuleFileNameA  resolves the running image path
+kernel32.dll!GetModuleHandleA  supplies the current module to the runtime GUI startup
+kernel32.dll!GetVersion  reads the original packed Win32 version and platform bits
+kernel32.dll!WaitForSingleObject  waits for the child process handle to be signaled
+user32.dll!MessageBoxA  reports launcher errors through the ANSI USER dialog

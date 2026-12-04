@@ -1,0 +1,33 @@
+# wkwltest.sys.allow: the imports of WKWLTEST.SYS, the test miniport of the supplicant's emulator readings (design record 0036, section 5; docs/testing/wpa-test-miniport.md; scripts/check-imports.py; the format in README.md here).
+# A test build only, never part of a release: not read by make imports; read by make check's check-imports once build_msvc.py has made it (src/mk/wkwltest.mk), or by naming the image to check-imports.py.
+# Drafted with check-imports.py --report from the image built from source on the branch that adds it.
+# Its NDIS.SYS names are each among WKNDIS.SYS's exports (src/ndis/wkndis.def), and each row is held to the catalogs of the systems whose own NDIS loads it (the systems line below; README.md here): Windows 2000's four, and Windows 98 Second Edition's and Me's, where the ntoskrnl.exe rows use each system's ntoskrnl.exp.
+# systems: w2k-rtm w2k-sp1 w2k-sp3 w2k-sp4 w98se me
+
+ndis.sys!NDIS_BUFFER_TO_SPAN_PAGES        NdisQueryPacket's macro
+ndis.sys!NdisAcquireSpinLock
+ndis.sys!NdisAllocateMemoryWithTag
+ndis.sys!NdisAllocateSpinLock
+ndis.sys!NdisCloseConfiguration
+ndis.sys!NdisFreeMemory
+ndis.sys!NdisFreeSpinLock
+ndis.sys!NdisInitializeEvent
+ndis.sys!NdisInitializeWrapper            NdisMInitializeWrapper's macro
+ndis.sys!NdisMCancelTimer
+ndis.sys!NdisMGetDeviceProperty           the device below the adapter, for its URBs
+ndis.sys!NdisMInitializeTimer
+ndis.sys!NdisMRegisterMiniport
+ndis.sys!NdisMSetAttributesEx
+ndis.sys!NdisMSleep
+ndis.sys!NdisOpenConfiguration
+ndis.sys!NdisQueryBuffer
+ndis.sys!NdisQueryBufferOffset            NdisQueryPacket's macro
+ndis.sys!NdisReadConfiguration            the AutoJoin knob
+ndis.sys!NdisReleaseSpinLock
+ndis.sys!NdisSetEvent
+ndis.sys!NdisSetTimer                     NdisMSetTimer's macro
+ndis.sys!NdisTerminateWrapper
+ndis.sys!NdisWaitEvent
+ntoskrnl.exe!IoCancelIrp
+ntoskrnl.exe!IoInitializeIrp              its IRPs are its own memory, made ready before each use
+ntoskrnl.exe!IofCallDriver                IoCallDriver's macro

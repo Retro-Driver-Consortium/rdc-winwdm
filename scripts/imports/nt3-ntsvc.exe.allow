@@ -1,0 +1,34 @@
+# nt3-ntsvc.exe.allow: the imports of src/build/NT3/NTSVC.EXE, the NT service helper (scripts/check-imports.py; the format in README.md here).
+# Redrafted with check-imports.py --report from the image built from source with the run time of src/rt
+# in place of Open Watcom's (design record 0023, section 6); first drafted at commit 9d06ab2.
+# Whether the systems it runs on export each name is not read by this check (README.md here).
+
+advapi32.dll!CloseServiceHandle
+advapi32.dll!ControlService
+advapi32.dll!CreateServiceA
+advapi32.dll!DeleteService
+advapi32.dll!OpenSCManagerA
+advapi32.dll!OpenServiceA
+advapi32.dll!QueryServiceStatus
+advapi32.dll!StartServiceA
+kernel32.dll!CloseHandle
+kernel32.dll!CreateFileA
+kernel32.dll!DeviceIoControl
+kernel32.dll!ExitProcess
+kernel32.dll!GetCommandLineA
+kernel32.dll!GetFileAttributesA
+kernel32.dll!GetLastError
+kernel32.dll!GetModuleHandleA
+kernel32.dll!GetTickCount
+kernel32.dll!GetVersion
+kernel32.dll!GetWindowsDirectoryA
+kernel32.dll!Sleep
+kernel32.dll!lstrcatA
+kernel32.dll!lstrcmpiA
+
+advapi32.dll!RegCloseKey
+advapi32.dll!RegCreateKeyA
+advapi32.dll!RegDeleteValueA
+advapi32.dll!RegOpenKeyA
+advapi32.dll!RegQueryValueExA
+advapi32.dll!RegSetValueExA

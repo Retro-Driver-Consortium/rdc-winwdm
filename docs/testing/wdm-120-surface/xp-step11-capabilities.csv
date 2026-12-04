@@ -1,0 +1,24 @@
+module,name,95 retail,95 OSR2,NT 3.1,NT 3.50,NT 3.51,NT 4.0,98 FE,98 SE,Me,2000 RTM,2000 SP1,2000 SP3,2000 SP4
+ntoskrnl.exe,DbgBreakPointWithStatus,held,held,legacy-partial,legacy-partial,legacy-partial,system,held,held,held,system,system,system,system
+ntoskrnl.exe,DbgPrintEx,legacy-partial,legacy-partial,legacy-partial,legacy-partial,legacy-partial,legacy-partial,held,held,held,held,held,held,held
+ntoskrnl.exe,ExRaiseAccessViolation,opt-in-partial,opt-in-partial,opt-in-partial,opt-in-partial,system,system,system,system,system,system,system,system,system
+ntoskrnl.exe,ExRaiseDatatypeMisalignment,opt-in-partial,opt-in-partial,opt-in-partial,opt-in-partial,system,system,system,system,system,system,system,system,system
+ntoskrnl.exe,HalExamineMBR,held,held,held,held,held,held,held,held,held,held,held,held,held
+ntoskrnl.exe,IoCreateDisk,held,held,held,held,held,held,held,held,held,held,held,held,held
+ntoskrnl.exe,IoGetBootDiskInformation,held,held,held,held,held,held,held,held,held,system,system,system,system
+ntoskrnl.exe,IoReadDiskSignature,held,held,held,held,held,held,held,held,held,held,held,held,held
+ntoskrnl.exe,IoReadPartitionTable,held,held,system,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,IoReadPartitionTableEx,held,held,held,held,held,held,held,held,held,held,held,held,held
+ntoskrnl.exe,IoSetPartitionInformation,held,held,system,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,IoSetPartitionInformationEx,held,held,held,held,held,held,held,held,held,held,held,held,held
+ntoskrnl.exe,IoSetSystemPartition,held,held,held,held,held,held,held,held,held,held,held,held,held
+ntoskrnl.exe,IoVerifyPartitionTable,held,held,held,held,held,held,held,held,held,held,held,held,held
+ntoskrnl.exe,IoVolumeDeviceToDosName,held,held,held,held,held,held,held,held,held,exact,exact,exact,exact
+ntoskrnl.exe,IoWritePartitionTableEx,held,held,held,held,held,held,held,held,held,held,held,held,held
+ntoskrnl.exe,KdDisableDebugger,held,held,legacy-partial,legacy-partial,legacy-partial,legacy-partial,held,held,held,system,system,system,system
+ntoskrnl.exe,KdEnableDebugger,held,held,legacy-partial,legacy-partial,legacy-partial,legacy-partial,held,held,held,system,system,system,system
+ntoskrnl.exe,RtlGetCallersAddress,held,held,system,system,system,system,held,held,held,system,system,system,system
+ntoskrnl.exe,RtlVolumeDeviceToDosName,held,held,held,held,held,held,held,held,held,system,system,system,system
+ntoskrnl.exe,RtlWalkFrameChain,held,held,held,held,held,held,held,held,held,system,system,system,system
+ntoskrnl.exe,ZwOpenFile,opt-in-partial,opt-in-partial,system,system,system,system,exact,exact,exact,system,system,system,system
+ntoskrnl.exe,vDbgPrintEx,opt-in-partial,opt-in-partial,legacy-partial,legacy-partial,legacy-partial,legacy-partial,held,held,held,held,held,held,held

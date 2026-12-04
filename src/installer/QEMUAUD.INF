@@ -23,6 +23,6 @@ Include=WDMA_USB.INF
 Needs=USBAudio.Interfaces
 
 [Strings]
-Provider="WINWDM"
+Provider="Retro Driver Consortium"
 Manufacturer="QEMU"
 Speaker="QEMU USB Audio Interface"

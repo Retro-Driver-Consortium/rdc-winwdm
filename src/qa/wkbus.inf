@@ -1,0 +1,93 @@
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
+; WKBUS.INF - WKBUS.SYS, the driver host's Plug and Play test driver (src/qa/bus_test.c),
+; as the function driver of two QEMU PCI devices, where it acts as a bus driver, and of
+; the children it enumerates.
+;
+; QEMU's pci-testdev (1B36:0005) and edu (1234:11E8) are used because nothing else on a
+; test guest claims them and neither needs a driver of its own for the test: WKBUS.SYS
+; touches no hardware. Each gets two child devices, WKBUS\CHILD1 and WKBUS\CHILD2, and
+; more through the control device \\.\WKBUSCTL. The children's model line matches their
+; second hardware ID, WKBUS\CHILD, so that one line covers every child number.
+;
+; The children's hardware key names wkfilt (WKFILT.INF, the same image under a second
+; service) as an upper filter, so that a filter sits on every child's stack. This value
+; replaces the list (no FLG_ADDREG_APPEND); WKFILT.INF's own line appends.
+;
+; The driver key value WkBusSetting is read by no code: it is there for the test to
+; see the host's import of an install section's AddReg in the device's driver key.
+;
+; HOSTCTL reads [Manufacturer], the undecorated models section, the install section
+; with its .NTx86 decoration preferred, its .HW AddReg and its .Services AddService.
+;
+; ASCII only, CRLF line endings.
+
+[Version]
+Signature="$Windows NT$"
+Class=System
+ClassGUID={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%Prov%
+
+[Manufacturer]
+%Mfg%=WkBusModels
+
+[WkBusModels]
+%BusDesc%=WkBus.Dev,PCI\VEN_1B36&DEV_0005
+%BusDesc%=WkBus.Dev,PCI\VEN_1234&DEV_11E8
+%ChildDesc%=WkChild.Dev,WKBUS\CHILD
+
+[SourceDisksNames]
+1=%DiskName%,WKBUS.SYS,,
+
+[SourceDisksFiles]
+WKBUS.SYS=1
+
+[DestinationDirs]
+DefaultDestDir=12
+WkBus.CopyFiles=12
+
+; --- the PCI devices: WKBUS.SYS as their bus driver -------------------------
+
+[WkBus.Dev.NTx86]
+CopyFiles=WkBus.CopyFiles
+AddReg=WkBus.Driver.AddReg
+
+[WkBus.Dev.NTx86.Services]
+AddService=wkbus,0x00000002,WkBus.AddService
+
+; --- the children: WKBUS.SYS as their function driver, wkfilt above it ------
+
+[WkChild.Dev.NTx86]
+CopyFiles=WkBus.CopyFiles
+
+[WkChild.Dev.NTx86.HW]
+AddReg=WkChild.HW.AddReg
+
+[WkChild.Dev.NTx86.Services]
+AddService=wkbus,0x00000002,WkBus.AddService
+
+; --- shared -----------------------------------------------------------------
+
+[WkBus.Driver.AddReg]
+HKR,,WkBusSetting,0x00010001,1
+
+[WkChild.HW.AddReg]
+HKR,,UpperFilters,0x00010000,"wkfilt"
+
+[WkBus.AddService]
+DisplayName=%SvcDesc%
+ServiceType=1                       ; SERVICE_KERNEL_DRIVER
+StartType=3                         ; SERVICE_DEMAND_START
+ErrorControl=1                      ; SERVICE_ERROR_NORMAL
+ServiceBinary=%12%\WKBUS.SYS
+
+[WkBus.CopyFiles]
+WKBUS.SYS
+
+[Strings]
+Prov="WINWDM QA"
+Mfg="WINWDM QA"
+DiskName="WINWDM QA disk"
+BusDesc="WINWDM Plug and Play test bus"
+ChildDesc="WINWDM Plug and Play test child"
+SvcDesc="WINWDM Plug and Play test driver"

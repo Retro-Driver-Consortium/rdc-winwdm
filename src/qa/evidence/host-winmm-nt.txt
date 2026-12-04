@@ -1,5 +1,5 @@
 WINWDM driver host: WinMM wave driver (WDMWAVE.DLL), capture, KS events, clocks, allocators,
-stream cancellation and INF AddReg import on native NT, QEMU only (worker WD2, 23 November 2026)
+stream cancellation and INF AddReg import on native NT, QEMU only
 
 QEMU 8.2.2 (TCG), -M pc -cpu pentium -m 64, IDE system disk, -device AC97 (8086:2415) or ES1370,
 wav audio backend at 48000 Hz (or -audiodev none for capture runs: QEMU then feeds silence to the
@@ -98,7 +98,7 @@ shutdown. QEMU recorded 20.65 s. Cross-correlation with the guest's own media fi
 So the logon sound, an application sound and the logoff sound played through the unchanged
 ICHAUD.SYS with no change to WinMM or the applications.
 
-(WD3: the NT 3.1 stops below were caused by the host overrunning NT 3.1's 22-entry DRIVER_OBJECT
+(Later: the NT 3.1 stops below were caused by the host overrunning NT 3.1's 22-entry DRIVER_OBJECT
 dispatch table and are fixed; system start and the NT 3.1 logon sound now work, see
 host-nt31-start.txt.)
 NT 3.1: with the host as a system-start or automatic (Service Control Manager) driver NT 3.1

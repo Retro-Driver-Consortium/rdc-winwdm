@@ -1,0 +1,11 @@
+module,name,95 retail,95 OSR2,NT 3.1,NT 3.50,NT 3.51,NT 4.0,98 FE,98 SE,Me,2000 RTM,2000 SP1,2000 SP3,2000 SP4
+ntoskrnl.exe,ExExtendZone,exact,exact,system,system,system,system,exact,exact,system,system,system,system,system
+ntoskrnl.exe,ExInitializeZone,exact,exact,system,system,system,system,exact,exact,system,system,system,system,system
+ntoskrnl.exe,ExUuidCreate,held,held,held,held,held,held,held,held,held,system,system,system,system
+ntoskrnl.exe,IoRegisterBootDriverReinitialization,held,held,held,held,held,held,held,held,held,system,system,system,system
+ntoskrnl.exe,IoRegisterDriverReinitialization,legacy-partial,legacy-partial,legacy-partial,legacy-partial,legacy-partial,legacy-partial,held,held,held,system,system,system,system
+ntoskrnl.exe,RtlCheckRegistryKey,legacy-partial,legacy-partial,system,system,system,system,opt-in-partial,opt-in-partial,opt-in-partial,system,system,system,system
+ntoskrnl.exe,RtlCreateRegistryKey,legacy-partial,legacy-partial,system,system,system,system,opt-in-partial,opt-in-partial,opt-in-partial,system,system,system,system
+ntoskrnl.exe,ZwCancelTimer,held,held,held,held,held,held,held,held,held,system,system,system,system
+ntoskrnl.exe,ZwCreateTimer,held,held,held,held,legacy-partial,held,held,held,held,system,system,system,system
+ntoskrnl.exe,ZwSetTimer,held,held,held,held,legacy-partial,held,held,held,held,system,system,system,system

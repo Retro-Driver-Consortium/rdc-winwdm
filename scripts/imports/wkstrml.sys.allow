@@ -1,0 +1,17 @@
+# WKSTRML.SYS, the large-frame STREAM.SYS test source for design record 0053.
+
+hal.dll!KeGetCurrentIrql
+hal.dll!KfAcquireSpinLock
+hal.dll!KfReleaseSpinLock
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!InterlockedDecrement
+ntoskrnl.exe!InterlockedIncrement
+ntoskrnl.exe!KeInitializeSpinLock
+ntoskrnl.exe!MmMapLockedPages
+ntoskrnl.exe!MmUnmapLockedPages
+ntoskrnl.exe!RtlCompareMemory
+stream.sys!StreamClassCallAtNewPriority
+stream.sys!StreamClassCompleteRequestAndMarkQueueReady
+stream.sys!StreamClassRegisterAdapter
+stream.sys!StreamClassScheduleTimer
+stream.sys!StreamClassStreamNotification

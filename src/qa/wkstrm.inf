@@ -1,0 +1,67 @@
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
+; WKSTRM.INF - WKSTRM.SYS, the test minidriver of STREAM.SYS (src/qa/stream_mini.c; design
+; record 0033, section 8, step 6), as the function driver of QEMU's edu PCI device
+; (1234:11E8), whose registers it does not touch.
+;
+; The same lines serve the second build, WKSTRMU.SYS (the class's synchronization off):
+; HOSTCTL takes the image from its command line and the hardware IDs and the AddReg from
+; this file, so that
+;     HOSTCTL install wkstrm  WKSTRM.SYS  /inf WKSTRM.INF
+;     HOSTCTL install wkstrmu WKSTRMU.SYS /inf WKSTRM.INF
+; install the one or the other; one at a time, since both claim the one device.
+;
+; STREAM.SYS, which both import, is placed by the tester in System32\Drivers (or beside the
+; image) on NT, and in WINWDM.386's folder on Windows 95, until the packaging of record 0033,
+; section 3.9, places it.
+;
+; HOSTCTL reads [Manufacturer], the undecorated models section, the install section
+; with its .NTx86 decoration preferred, its .HW AddReg and its .Services AddService.
+;
+; ASCII only, CRLF line endings.
+
+[Version]
+Signature="$Windows NT$"
+Class=Media
+ClassGUID={4D36E96C-E325-11CE-BFC1-08002BE10318}
+Provider=%Prov%
+
+[Manufacturer]
+%Mfg%=WkStrmModels
+
+[WkStrmModels]
+%StrmDesc%=WkStrm.Dev,PCI\VEN_1234&DEV_11E8
+
+[SourceDisksNames]
+1=%DiskName%,WKSTRM.SYS,,
+
+[SourceDisksFiles]
+WKSTRM.SYS=1
+WKSTRMU.SYS=1
+
+[DestinationDirs]
+DefaultDestDir=12
+WkStrm.CopyFiles=12
+
+[WkStrm.Dev.NTx86]
+CopyFiles=WkStrm.CopyFiles
+
+[WkStrm.Dev.NTx86.Services]
+AddService=wkstrm,0x00000002,WkStrm.AddService
+
+[WkStrm.AddService]
+DisplayName=%SvcDesc%
+ServiceType=1                       ; SERVICE_KERNEL_DRIVER
+StartType=3                         ; SERVICE_DEMAND_START
+ErrorControl=1                      ; SERVICE_ERROR_NORMAL
+ServiceBinary=%12%\WKSTRM.SYS
+
+[WkStrm.CopyFiles]
+WKSTRM.SYS
+
+[Strings]
+Prov="WINWDM QA"
+Mfg="WINWDM QA"
+DiskName="WINWDM QA disk"
+StrmDesc="WINWDM stream class test capture device"
+SvcDesc="WINWDM stream class test minidriver"

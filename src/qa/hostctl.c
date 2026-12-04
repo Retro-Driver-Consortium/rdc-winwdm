@@ -1,13 +1,66 @@
 /* HOSTCTL.EXE - configures the WINWDM driver host (WDMHOST.SYS) on native
  * NT 3.1 - 4.0 and exercises the Kernel Streaming audio filters it exposes.
+ * The ndis51 and wdm120 commands also configure loader-stub adoption on
+ * Windows 2000.
  *
- *   HOSTCTL install NAME SYSFILE [/inf INFFILE] [/quirks N] [HWID ...]
+ *   HOSTCTL ndis51 adopt SERVICE|NNNN
+ *   HOSTCTL ndis51 release SERVICE|NNNN
+ *   HOSTCTL ndis51 inuse       print the miniports still adopted through the
+ *                            loader stubs; exit 0 when none is left, 1 when
+ *                            some remain (each named), 2 when a key or value
+ *                            could not be read
+ *
+ *   HOSTCTL wdm120 adopt SERVICE
+ *   HOSTCTL wdm120 release SERVICE
+ *   HOSTCTL wdm120 inuse       the WDM 1.20 loader stubs (Windows 2000 only),
+ *                            mirroring the ndis51 forms above
+ *   HOSTCTL wdm120 placed      the kit's record of the stubs it placed on
+ *                            Windows 2000, for the uninstaller: exit 0 none,
+ *                            100 + the count of files moved, 2 unreadable
+ *   HOSTCTL wdm120 mark        the uninstaller's take of the kit's mark for
+ *                            the stubs, made only if not there (adopt takes
+ *                            it too): exit 0 made, 1 there, 2 failed
+ *
+ *   HOSTCTL install NAME SYSFILE [/inf INFFILE ...] [/quirks N] [HWID ...]
+ *                            several /inf options may be given; the hardware
+ *                            IDs of all of them are recorded
  *   HOSTCTL remove NAME
+ *                            remove the driver's imported INF settings and
+ *                            registration at next host start; exit 1 on a
+ *                            registry error, 2 for an invalid name
+ *   HOSTCTL host register    register the host's service alone, the service
+ *                            made or found first and WDMHOST.SYS copied to
+ *                            System32\Drivers only when made; exit 0 made the
+ *                            service, 1 found it already there (left as found),
+ *                            2 failed
+ *   HOSTCTL host unregister  stop the host if it can, delete the service and
+ *                            WDMHOST.SYS; nonzero when the service or the image
+ *                            cannot be removed, what was not removed stays
  *   HOSTCTL start            start the host service (demand start)
  *   HOSTCTL boot [auto]      start the host with the system (system start),
  *                            or with "auto" from the Service Control Manager;
  *                            NT 3.1 keeps demand start (WDMWAVE.DLL starts it)
- *   HOSTCTL log              print the host's diagnostic log
+ *   HOSTCTL log [/saved]     print the host's diagnostic log, or with /saved
+ *                            the log the host saved at its last shutdown
+ *   HOSTCTL controllers [/machine]  list hosted PCI USB controllers and ports
+ *   HOSTCTL tree             print the host's device tree with node numbers
+ *   HOSTCTL eject N          ask the host to remove node N
+ *   HOSTCTL restart N        ask the host to stop and start node N again
+ *   HOSTCTL rescan [N]       ask the host to enumerate node N's children
+ *                            again, or those of every node
+ *   HOSTCTL busctl add N | del N | stat | fail
+ *                            add or take away test child N of WKBUS.SYS
+ *                            (src/qa/bus_test.c), show its children, or make
+ *                            its bus FDO's next start fail
+ *   HOSTCTL busctl watch N | veto N | custom N | async N | refuse N
+ *                            WKBUS.SYS's target device notification on child
+ *                            N: watch it, watch it refusing every query,
+ *                            report a custom event on it synchronously or
+ *                            not, or have its PDO refuse its next query
+ *   HOSTCTL hold PATH SECONDS
+ *                            open PATH (\\.\WDMIF3, say) and keep it open
+ *                            that long, for a surprise removal with a handle
+ *                            open
  *   HOSTCTL list             list the device interfaces the host registered
  *   HOSTCTL play [SECONDS] [REFERENCE] [RATE]
  *                            render a 997 Hz (left) / 1511 Hz (right) tone
@@ -28,17 +81,31 @@
  *                            stream requests on a render pin
  */
 #include <windows.h>
+#include <winsvc.h>
 #include <winioctl.h>
-#include <stdio.h>
+#include "wkrt.h"
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
+#include "hostctl_lib.h"
+#include "hostctl_inventory.h"
+#include "../host/hcontrol.h"
+#include "hostctl_midi_profile.h"
+
+#include "../include/wkvercap.h"
+#define WH_LEVEL_CONSTANTS_ONLY
+#include "../host/htree.h"
+#undef WH_LEVEL_CONSTANTS_ONLY
 
 #define HOST_KEY "System\\CurrentControlSet\\Services\\WDMHOST"
 #define WH_IOCTL_LOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x900, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_STATUS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x901, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_SELFTEST CTL_CODE(FILE_DEVICE_UNKNOWN, 0x902, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define WH_IOCTL_USB CTL_CODE(FILE_DEVICE_UNKNOWN, 0x903, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_TREE CTL_CODE(FILE_DEVICE_UNKNOWN, 0x904, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_SAVEDLOG CTL_CODE(FILE_DEVICE_UNKNOWN, 0x908, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_IOCTL_LEVELS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x909, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define WH_ALL_NODES 0xFFFFFFFFUL
 typedef struct {
     ULONG Id;
     USHORT Vid, Pid, BcdDevice, BcdUsb;
@@ -106,10 +173,12 @@ static int fail(const char *what)
     return 1;
 }
 
-static void hostPath(char *out)
+/* host register's failure: exit 2, never the 1 that means a service of the
+ * name is already there, so the installer does not take a failure for it. */
+static int failRegister(const char *what)
 {
-    GetSystemDirectory(out, MAX_PATH);
-    strcat(out, "\\drivers\\WDMHOST.SYS");
+    printf("%s failed, error %lu\n", what, GetLastError());
+    return 2;
 }
 
 /* the next PCI\VEN_, USB\VID_ or USB\CLASS_ ID in an upper-cased line */
@@ -121,12 +190,25 @@ static char *nextId(char *p)
     return best;
 }
 
-/* Collects every PCI and USB hardware ID of an INF (models of all sections). */
-static int infIds(const char *inf, char *multi, int capacity)
+/* The HardwareIds value being built: used bytes of strings, each with its
+ * NUL, and the list's closing NUL at multi[used]. */
+typedef struct { char *multi; int used, capacity; } IDLIST;
+
+static void addId(IDLIST *l, const char *id)
+{
+    int n = (int)strlen(id), i;
+    for (i = 0; i < l->used; i += (int)strlen(l->multi + i) + 1) if (!strcmp(l->multi + i, id)) return;
+    if (l->used + n + 2 < l->capacity) { strcpy(l->multi + l->used, id); l->used += n + 1; }
+    l->multi[l->used] = 0;
+}
+
+/* Collects every PCI and USB hardware ID of an INF (models of all sections).
+ * Kept beside the models walk of infAllIds because it also finds the IDs of
+ * decorated models sections, which an existing installation may rely on. */
+static int infIds(const char *inf, IDLIST *l)
 {
     FILE *f = fopen(inf, "rb");
     char line[512];
-    int used = 0, count = 0;
     if (!f) return -1;
     while (fgets(line, sizeof(line), f)) {
         char *p = line;
@@ -134,30 +216,30 @@ static int infIds(const char *inf, char *multi, int capacity)
         p = line;
         while ((p = nextId(p)) != NULL) {
             char id[128];
-            int n = 0, i;
+            int n = 0;
             while (p[n] && p[n] != ',' && p[n] != ' ' && p[n] != '\t' && p[n] != '\r' && p[n] != '\n' && p[n] != ';' && n < 127) {
                 id[n] = (char)toupper((unsigned char)p[n]);
                 ++n;
             }
             id[n] = 0;
-            for (i = 0; i < used; i += (int)strlen(multi + i) + 1) if (!strcmp(multi + i, id)) break;
-            if (i >= used && used + n + 2 < capacity) { strcpy(multi + used, id); used += n + 1; ++count; }
+            addId(l, id);
             p += n;
             if (!*p) break;
         }
     }
     fclose(f);
-    multi[used] = 0;
-    return used + 1;
+    return 0;
 }
 
 /* ------------------------------------------------------- INF AddReg import
- * For every PCI hardware ID of the INF's models the HKR entries of the
- * install section's AddReg sections (driver key), of its .HW section
- * (hardware key) and of its .Interfaces AddInterface sections (per
- * reference string) are stored under Drivers\<NAME>\AddReg\<ID>. The host
- * copies them to the device when it starts it. NT decorations (.NTX86,
- * .NT) are preferred like Windows 2000 setup does. */
+ * For every hardware ID of the INF's models the HKR entries of the install
+ * section's AddReg sections (driver key), of its .HW section (hardware key)
+ * and of its .Interfaces AddInterface sections (per reference string) are
+ * stored under Drivers\<NAME>\AddReg\<ID>, with the DWORD Function telling
+ * the host whether NAME is the device's function driver or is installed
+ * on it otherwise (an upper filter). The host copies them to the device
+ * when it starts it. NT decorations (.NTX86, .NT) are preferred like
+ * Windows 2000 setup does. */
 #define INF_LINES 4096
 static char *infText, *infLine[INF_LINES];
 static int infCount;
@@ -324,85 +406,867 @@ static int infInstall(const char *base, const char *suffix, char *chosen)
     return -1;
 }
 
-static void importInf(const char *inf, const char *name)
+/* Calls visit with the install section and each hardware ID of every models
+ * section [Manufacturer] names. Only the undecorated models section is read
+ * (the first field after '='): the IDs of a decorated one stand for systems
+ * newer than the host's. IDs are upper-cased, as the host compares them. */
+typedef void (*INFVISIT)(const char *install, const char *id, void *context);
+
+static void infModels(INFVISIT visit, void *context)
 {
-    static char f[8][256], value[1024], section[300], key[400];
-    int m, total = 0, ids = 0;
-    infLoad(inf);
-    m = infSection("Manufacturer");
+    static char f[16][256], models[1][256];
+    int m = infSection("Manufacturer");
     for (; m >= 0 && m < infCount && infLine[m][0] != '['; ++m) {
-        char *eq = strchr(infLine[m], '='), models[256];
+        char *eq = strchr(infLine[m], '=');
         int s, k;
         if (!eq) continue;
-        infFields(eq + 1, (char (*)[256])models, 1);
-        for (s = infSection(models), k = s; s >= 0 && k < infCount && infLine[k][0] != '['; ++k) {
+        infFields(eq + 1, models, 1);
+        for (s = infSection(models[0]), k = s; s >= 0 && k < infCount && infLine[k][0] != '['; ++k) {
             char *e = strchr(infLine[k], '=');
-            int c, id, install, w = 0;
-            HKEY h;
+            int c, id;
             if (!e) continue;
-            c = infFields(e + 1, f, 8);
+            c = infFields(e + 1, f, 16);
             for (id = 1; id < c; ++id) {
                 char *p;
-                if (strnicmp(f[id], "PCI\\", 4)) continue;
-                sprintf(key, HOST_KEY "\\Drivers\\%s\\AddReg\\%s", name, f[id]);
-                for (p = key + strlen(HOST_KEY "\\Drivers\\") + strlen(name) + strlen("\\AddReg\\"); *p; ++p) if (*p == '\\') *p = '#';
-                if (RegCreateKey(HKEY_LOCAL_MACHINE, key, &h)) continue;
-                if ((install = infInstall(f[0], "", section)) >= 0 && infValue(install, "AddReg", value)) {
-                    HKEY d;
-                    if (!RegCreateKey(h, "Driver", &d)) { w += infAddReg(d, value); RegCloseKey(d); }
-                }
-                if ((install = infInstall(f[0], ".HW", section)) >= 0 && infValue(install, "AddReg", value)) {
-                    HKEY d;
-                    if (!RegCreateKey(h, "Hardware", &d)) { w += infAddReg(d, value); RegCloseKey(d); }
-                }
-                if ((install = infInstall(f[0], ".Interfaces", section)) >= 0) {
-                    int i;
-                    for (i = install; i < infCount && infLine[i][0] != '['; ++i) {
-                        char *q = strchr(infLine[i], '=');
-                        static char a[4][256];
-                        HKEY d;
-                        if (!q) continue;
-                        infExpand(infLine[i], (int)(q - infLine[i]), value, 256);
-                        if (stricmp(value, "AddInterface") || infFields(q + 1, a, 4) < 3) continue;
-                        sprintf(section, "Interfaces\\%s", a[1]);
-                        if (!RegCreateKey(h, section, &d)) {
-                            int sub = infSection(a[2]);
-                            if (sub >= 0 && infValue(sub, "AddReg", value)) w += infAddReg(d, value);
-                            RegCloseKey(d);
-                        }
-                    }
-                }
-                RegCloseKey(h);
-                total += w;
-                ++ids;
+                if (!f[id][0]) continue;
+                for (p = f[id]; *p; ++p) *p = (char)toupper((unsigned char)*p);
+                visit(f[0], f[id], context);
             }
         }
     }
-    printf("INF settings: %d value(s) for %d hardware ID(s)\n", total, ids);
+}
+
+static void collectId(const char *install, const char *id, void *context)
+{
+    (void)install;
+    addId((IDLIST *)context, id);
+}
+
+/* The IDs of the raw scan of infIds and of the models sections. */
+static int infAllIds(const char *inf, IDLIST *l)
+{
+    if (infIds(inf, l) < 0) return -1;
+    infLoad(inf);
+    infModels(collectId, l);
+    free(infText);
+    infText = NULL;
+    return 0;
+}
+
+/* Function value of service NAME for a device of this install section: 1
+ * when an AddService line names NAME with SPSVCINST_ASSOCSERVICE (0x2), so
+ * NAME is the device's function driver; 0 when NAME is installed for the
+ * device without it, as a filter the .HW section names in UpperFilters; -1
+ * when no line names NAME, which leaves the host's older assumption that
+ * NAME is the function driver. Include= and Needs= are not followed: what
+ * they pull in names other services (machine.inf's PCI_DRV names pci). */
+static int infFunction(const char *install, const char *name)
+{
+    static char key[256], a[3][256], section[300];
+    int s = infInstall(install, ".Services", section), i, function = -1;
+    for (i = s; i >= 0 && i < infCount && infLine[i][0] != '['; ++i) {
+        char *q = strchr(infLine[i], '=');
+        int c;
+        if (!q) continue;
+        infExpand(infLine[i], (int)(q - infLine[i]), key, 256);
+        if (stricmp(key, "AddService")) continue;
+        c = infFields(q + 1, a, 3);
+        if (c < 1 || stricmp(a[0], name)) continue;
+        if (c > 1 && (strtoul(a[1], NULL, 0) & 2)) function = 1;
+        else if (function < 0) function = 0;
+    }
+    return function;
+}
+
+typedef struct { const char *name; int values, ids, function[2]; } INFIMPORT;
+
+static void importId(const char *installName, const char *id, void *context)
+{
+    INFIMPORT *x = (INFIMPORT *)context;
+    static char value[1024], section[300], key[600];
+    int install, w = 0, function;
+    char *p;
+    HKEY h;
+    sprintf(key, HOST_KEY "\\Drivers\\%s\\AddReg\\%s", x->name, id);
+    for (p = key + strlen(HOST_KEY "\\Drivers\\") + strlen(x->name) + strlen("\\AddReg\\"); *p; ++p) if (*p == '\\') *p = '#';
+    if (RegCreateKey(HKEY_LOCAL_MACHINE, key, &h)) return;
+    if ((install = infInstall(installName, "", section)) >= 0 && infValue(install, "AddReg", value)) {
+        HKEY d;
+        if (!RegCreateKey(h, "Driver", &d)) { w += infAddReg(d, value); RegCloseKey(d); }
+    }
+    if ((install = infInstall(installName, ".HW", section)) >= 0 && infValue(install, "AddReg", value)) {
+        HKEY d;
+        if (!RegCreateKey(h, "Hardware", &d)) { w += infAddReg(d, value); RegCloseKey(d); }
+    }
+    if ((install = infInstall(installName, ".Interfaces", section)) >= 0) {
+        int i;
+        for (i = install; i < infCount && infLine[i][0] != '['; ++i) {
+            char *q = strchr(infLine[i], '=');
+            static char a[4][256];
+            HKEY d;
+            if (!q) continue;
+            infExpand(infLine[i], (int)(q - infLine[i]), value, 256);
+            if (stricmp(value, "AddInterface") || infFields(q + 1, a, 4) < 3) continue;
+            sprintf(section, "Interfaces\\%s", a[1]);
+            if (!RegCreateKey(h, section, &d)) {
+                int sub = infSection(a[2]);
+                if (sub >= 0 && infValue(sub, "AddReg", value)) w += infAddReg(d, value);
+                RegCloseKey(d);
+            }
+        }
+    }
+    function = infFunction(installName, x->name);
+    if (function >= 0) {
+        DWORD v = (DWORD)function;
+        RegSetValueEx(h, "Function", 0, REG_DWORD, (BYTE *)&v, 4);
+        ++x->function[function];
+    } else RegDeleteValue(h, "Function");          /* a reinstalled INF may no longer name NAME */
+    /* The INF's class and class GUID, which the host answers for the device
+     * (DevicePropertyClassName, DevicePropertyClassGuid) as Windows 2000
+     * answers them from the INF it installed. */
+    install = infSection("Version");
+    if (install >= 0 && infValue(install, "Class", value) && value[0])
+        RegSetValueEx(h, "Class", 0, REG_SZ, (BYTE *)value, (DWORD)strlen(value) + 1);
+    else RegDeleteValue(h, "Class");
+    if (install >= 0 && infValue(install, "ClassGUID", value) && value[0])
+        RegSetValueEx(h, "ClassGuid", 0, REG_SZ, (BYTE *)value, (DWORD)strlen(value) + 1);
+    else RegDeleteValue(h, "ClassGuid");
+    RegCloseKey(h);
+    x->values += w;
+    ++x->ids;
+}
+
+static void importInf(const char *inf, const char *name)
+{
+    INFIMPORT x;
+    memset(&x, 0, sizeof(x));
+    x.name = name;
+    infLoad(inf);
+    infModels(importId, &x);
+    printf("INF settings: %d value(s) for %d hardware ID(s) of %s; Function 1 for %d, Function 0 for %d\n",
+           x.values, x.ids, inf, x.function[1], x.function[0]);
     free(infText);
     infText = NULL;
 }
 
-static int install(int argc, char **argv)
+/* The file operations of hostctl_lib.h on the real disk. */
+static int diskMakeTemp(void *context, const char *folder, char *out)
 {
-    SC_HANDLE scm, svc;
-    char path[MAX_PATH], from[MAX_PATH], image[MAX_PATH], key[256], multi[4096];
-    HKEY h;
-    int i, bytes = 0;
-    DWORD start = 3, quirks = 0;
-    if (argc < 4) { printf("usage: HOSTCTL install NAME SYSFILE [/inf INF] [/quirks N] [HWID ...]\n"); return 2; }
-    hostPath(path);
-    GetModuleFileName(NULL, from, MAX_PATH);
-    strcpy(strrchr(from, '\\') + 1, "WDMHOST.SYS");
-    if (!CopyFile(from, path, FALSE)) return fail("copy WDMHOST.SYS");
-    scm = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
-    if (!scm) return fail("OpenSCManager");
+    (void)context;
+    return GetTempFileName(folder, "STR", 0, out) != 0;     /* creates the file, so the name is ours alone */
+}
+
+static int diskExists(void *context, const char *path)
+{
+    (void)context;
+    return GetFileAttributes(path) != 0xFFFFFFFF;
+}
+
+static int diskCopy(void *context, const char *from, const char *to)
+{
+    (void)context;
+    return CopyFile(from, to, FALSE) != 0;
+}
+
+static int diskMoveNew(void *context, const char *from, const char *to)
+{
+    (void)context;
+    return MoveFile(from, to) != 0;         /* no MOVEFILE_REPLACE_EXISTING: it fails when TO exists */
+}
+
+static int diskWritable(void *context, const char *path)
+{
+    (void)context;
+    return SetFileAttributes(path, FILE_ATTRIBUTE_NORMAL) != 0;     /* CopyFile keeps a read-only source's attribute */
+}
+
+static int diskRemove(void *context, const char *path)
+{
+    (void)context;
+    return DeleteFile(path) != 0;
+}
+
+/* The driver host's registration and removal on the real system: the image
+ * copy and delayed removal of hostctl_lib.h, and the Service Control
+ * Manager. The image copy replaces a file already there, as install's
+ * CopyFile does; the removal deletes the file and, when it is in use, is
+ * delayed to the next reboot. */
+static int hostCopy(void *context, const char *from, const char *to)
+{
+    (void)context;
+    return CopyFile(from, to, FALSE) != 0;
+}
+
+static int hostRemove(void *context, const char *path)
+{
+    (void)context;
+    if (DeleteFile(path)) return 1;
+    return MoveFileExA(path, NULL, MOVEFILE_DELAY_UNTIL_REBOOT) != 0;
+}
+
+static int hostOpen(void *context, void **out)
+{
+    (void)context;
+    *out = OpenSCManager(NULL, NULL, SC_MANAGER_ALL_ACCESS);
+    return *out != NULL;
+}
+
+static int hostCreate(void *context, void *scm)
+{
+    SC_HANDLE svc;
+    (void)context;
     svc = CreateService(scm, "WDMHOST", "WINWDM driver host", SERVICE_ALL_ACCESS, SERVICE_KERNEL_DRIVER,
                         SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL, "\\SystemRoot\\System32\\drivers\\WDMHOST.SYS",
                         NULL, NULL, NULL, NULL, NULL);
-    if (!svc && GetLastError() != ERROR_SERVICE_EXISTS) return fail("CreateService");
-    if (svc) CloseServiceHandle(svc);
-    CloseServiceHandle(scm);
+    if (svc) { CloseServiceHandle(svc); return 1; }
+    return GetLastError() == ERROR_SERVICE_EXISTS ? 0 : -1;
+}
+
+static int hostStop(void *context, void *scm)
+{
+    SC_HANDLE svc = OpenService(scm, "WDMHOST", SERVICE_STOP | SERVICE_QUERY_STATUS);
+    SERVICE_STATUS state;
+    (void)context;
+    if (!svc) return 0;                          /* best effort */
+    ControlService(svc, SERVICE_CONTROL_STOP, &state);
+    CloseServiceHandle(svc);
+    return 1;
+}
+
+static int hostDelete(void *context, void *scm)
+{
+    SC_HANDLE svc = OpenService(scm, "WDMHOST", DELETE);
+    (void)context;
+    if (!svc) return GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST;   /* nothing to remove */
+    if (DeleteService(svc)) { CloseServiceHandle(svc); return 1; }
+    CloseServiceHandle(svc);
+    return 0;
+}
+
+static void hostClose(void *context, void *handle)
+{
+    (void)context;
+    CloseServiceHandle(handle);
+}
+
+static const HcHost hostOps = {NULL, hostCopy, hostRemove, hostOpen, hostCreate, hostStop, hostDelete, hostClose};
+
+/* Whether the driver file imports MODULE; -1 for an unreadable or invalid image. */
+static int fileImportScan(const char *file, const char *module)
+{
+    HANDLE h = CreateFile(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD size, got = 0;
+    unsigned char *data;
+    int result = -1;
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    size = GetFileSize(h, NULL);
+    if (size != 0xFFFFFFFF && size < 0x1000000 && (data = (unsigned char *)malloc(size ? size : 1)) != NULL) {
+        if (ReadFile(h, data, size, &got, NULL) && got == size) result = HcImportsModule(data, size, module);
+        free(data);
+    }
+    CloseHandle(h);
+    return result;
+}
+
+static int fileImports(const char *file, const char *module)
+{ return fileImportScan(file, module) == 1; }
+
+typedef struct { HKEY service, parameters; int madeParameters; const HcAdopt *desc; } AdoptionKeys;
+
+/* The value name of index WHICH: 0 ImagePath, 1 and 2 the scheme's saved and
+ * image values, 3 Start, 4 and 5 the other scheme's saved and image values. */
+static const char *adoptionValueName(const HcAdopt *desc, int which)
+{
+    if (which == 0) return "ImagePath";
+    if (which == 3) return "Start";
+    if (which == 4) return desc->otherSaved;
+    if (which == 5) return desc->otherImage;
+    return desc->valueName[which];
+}
+
+static int adoptionRead(void *context, int which, HcValue *v)
+{
+    AdoptionKeys *k = (AdoptionKeys *)context;
+    const char *name = adoptionValueName(k->desc, which);
+    HKEY key = (which == 0 || which == 3) ? k->service : k->parameters;
+    DWORD size = sizeof(v->data), type = 0;
+    LONG r;
+    if (!key) return 0;
+    r = RegQueryValueEx(key, name, NULL, &type, v->data, &size);
+    if (r == ERROR_FILE_NOT_FOUND) return 0;
+    if (r != ERROR_SUCCESS) return -1;
+    v->type = type; v->size = size;
+    return 1;
+}
+
+static int adoptionWrite(void *context, int which, const HcValue *v)
+{
+    AdoptionKeys *k = (AdoptionKeys *)context;
+    HKEY key;
+    LONG r;
+    if (which && !k->parameters) {
+        if (!v->present) return 1;
+        if (RegCreateKey(k->service, "Parameters", &k->parameters)) return 0;
+        k->madeParameters = 1;
+    }
+    key = which ? k->parameters : k->service;
+    if (v->present) r = RegSetValueEx(key, adoptionValueName(k->desc, which), 0, v->type, v->data, v->size);
+    else r = RegDeleteValue(key, adoptionValueName(k->desc, which));
+    return r == ERROR_SUCCESS || (!v->present && r == ERROR_FILE_NOT_FOUND);
+}
+
+static int adoptionImports(void *context, const char *path, const char *module)
+{
+    (void)context;
+    return fileImportScan(path, module);
+}
+
+/* The module rule (record 0039, section 3.2): the target may import only
+ * ntoskrnl.exe, hal.dll, usbd.sys and ks.sys; the first import outside that set is
+ * named. */
+static int adoptionForeign(void *context, const char *path, char *out, int outCap)
+{
+    static const char *const allowed[] = { "ntoskrnl.exe", "hal.dll", "usbd.sys", "ks.sys" };
+    HANDLE h;
+    DWORD size, got = 0;
+    unsigned char *data;
+    int result = -1;
+    (void)context;
+    h = CreateFile(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    size = GetFileSize(h, NULL);
+    if (size != 0xFFFFFFFF && size < 0x1000000 && (data = (unsigned char *)malloc(size ? size : 1)) != NULL) {
+        if (ReadFile(h, data, size, &got, NULL) && got == size) {
+            result = HcForeignImport(data, size, allowed, sizeof(allowed) / sizeof(allowed[0]), out, outCap);
+            if (result == 0 && HcImportsModule(data, size, "ks.sys") == 1) result = 2;
+        }
+        free(data);
+    }
+    CloseHandle(h);
+    return result;
+}
+
+static int adoptionStubExists(void *context, const char *path)
+{
+    DWORD attributes;
+    (void)context;
+    attributes = GetFileAttributes(path);
+    return attributes != 0xFFFFFFFF && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+/* The registry operations of hostctl_lib.h's in-use scan on the real
+ * registry. next maps RegEnumKey's ERROR_NO_MORE_ITEMS to the clean end and
+ * any other failure to unreadable; openParameters and readImage map
+ * ERROR_FILE_NOT_FOUND (no Parameters key, no value) to absent and any other
+ * failure to unreadable, so the scan never takes a key or value it could not
+ * read for free, as NSIS's EnumRegKey could. */
+typedef struct { HKEY services, service, parameters; } InuseKeys;
+
+static int inuseNext(void *context, unsigned index, char *name, int capacity)
+{
+    InuseKeys *k = (InuseKeys *)context;
+    LONG r = RegEnumKey(k->services, index, name, capacity);
+    return r == ERROR_SUCCESS ? 1 : r == ERROR_NO_MORE_ITEMS ? 0 : -1;
+}
+
+static int inuseOpenService(void *context, const char *name)
+{
+    InuseKeys *k = (InuseKeys *)context;
+    k->service = NULL;
+    return RegOpenKey(k->services, name, &k->service) == ERROR_SUCCESS ? 1 : -1;
+}
+
+static int inuseReadImagePath(void *context, char *value, int capacity)
+{
+    InuseKeys *k = (InuseKeys *)context;
+    DWORD size = (DWORD)capacity, type;
+    LONG r = RegQueryValueEx(k->service, "ImagePath", NULL, &type, (BYTE *)value, &size);
+    return r == ERROR_SUCCESS ? 1 : r == ERROR_FILE_NOT_FOUND ? 0 : -1;
+}
+
+static int inuseOpenParameters(void *context)
+{
+    InuseKeys *k = (InuseKeys *)context;
+    LONG r;
+    k->parameters = NULL;
+    r = RegOpenKey(k->service, "Parameters", &k->parameters);
+    return r == ERROR_SUCCESS ? 1 : r == ERROR_FILE_NOT_FOUND ? 0 : -1;
+}
+
+static int inuseReadImage(void *context, char *value, int capacity)
+{
+    InuseKeys *k = (InuseKeys *)context;
+    DWORD size = (DWORD)capacity, type;
+    LONG r = RegQueryValueEx(k->parameters, "WkNdis51Image", NULL, &type, (BYTE *)value, &size);
+    return r == ERROR_SUCCESS || r == ERROR_MORE_DATA ? 1 : r == ERROR_FILE_NOT_FOUND ? 0 : -1;
+}
+
+static int inuseReadImageWdm120(void *context, char *value, int capacity)
+{
+    InuseKeys *k = (InuseKeys *)context;
+    DWORD size = (DWORD)capacity, type;
+    LONG r = RegQueryValueEx(k->parameters, "WkW120Image", NULL, &type, (BYTE *)value, &size);
+    return r == ERROR_SUCCESS || r == ERROR_MORE_DATA ? 1 : r == ERROR_FILE_NOT_FOUND ? 0 : -1;
+}
+
+static void inuseCloseKeys(void *context)
+{
+    InuseKeys *k = (InuseKeys *)context;
+    if (k->parameters) { RegCloseKey(k->parameters); k->parameters = NULL; }
+    if (k->service) { RegCloseKey(k->service); k->service = NULL; }
+}
+
+/* HOSTCTL ndis51 inuse: whether any service under System\CurrentControlSet\Services
+ * is still adopted through the NDIS 5.1 loader stubs (record 0044, section
+ * 3.4; question 466). Exit 0 when none is left, 1 when one or more remain
+ * (each name printed), 2 when a key or value could not be read. The
+ * uninstaller runs it before deleting the stubs, since NSIS's EnumRegKey
+ * cannot tell a clean end of the services from a failure. */
+static int ndis51InUse(void)
+{
+    InuseKeys keys;
+    HcInuse ops;
+    char names[4096], what[512];
+    LONG r;
+    int result;
+    memset(&keys, 0, sizeof(keys));
+    r = RegOpenKey(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services", &keys.services);
+    if (r != ERROR_SUCCESS) {
+        printf("ndis51 inuse: cannot open the Services key, error %ld\n", r);
+        return 2;
+    }
+    ops.context = &keys;
+    ops.next = inuseNext;
+    ops.openService = inuseOpenService;
+    ops.readImagePath = inuseReadImagePath;
+    ops.openParameters = inuseOpenParameters;
+    ops.readImage = inuseReadImage;
+    ops.closeKeys = inuseCloseKeys;
+    result = HcNdis51InUse(&ops, names, sizeof(names), what, sizeof(what));
+    RegCloseKey(keys.services);
+    if (result == HC_INUSE_FOUND) printf("ndis51 inuse: adopted miniport(s): %s\n", names);
+    else if (result == HC_INUSE_UNREADABLE) printf("ndis51 inuse: %s\n", what);
+    else printf("ndis51 inuse: no adopted miniport remains\n");
+    return result;
+}
+
+static int ndis51Version(const char *target, const char *setting)
+{
+    HKEY key;
+    char path[512];
+    DWORD value, type, size = 0;
+    LONG error;
+    if ((strcmp(setting, "0") && strcmp(setting, "1")) ||
+        !HcNdis51VersionKey(path, target, (GetVersion() & 0x80000000UL) != 0)) {
+        printf("usage: HOSTCTL ndis51 version SERVICE|NNNN 0|1\n");
+        return 2;
+    }
+    value = (DWORD)(setting[0] - '0');
+    error = RegOpenKey(HKEY_LOCAL_MACHINE, path, &key);
+    if (error == ERROR_SUCCESS) {
+        error = RegQueryValueEx(key, "WkNdis51Image", NULL, &type, NULL, &size);
+        if (error == ERROR_SUCCESS && (type != REG_SZ || size <= 1)) error = ERROR_INVALID_DATA;
+        if (error == ERROR_SUCCESS)
+            error = RegSetValueEx(key, "WkNdis51ReportVersion", 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
+        RegCloseKey(key);
+    }
+    if (error != ERROR_SUCCESS) {
+        printf("ndis51 version %s: cannot set the adopted driver's version, error %ld\n", target, error);
+        return 1;
+    }
+    printf("ndis51 version %s: NDIS 5.%lu after reload\n", target, value);
+    return 0;
+}
+
+static int netAdoptionRead(void *context, int which, HcValue *v)
+{
+    DWORD size = sizeof(v->data), type;
+    LONG r = RegQueryValueEx(*(HKEY *)context, hcNetNames[which], NULL, &type, v->data, &size);
+    if (r == ERROR_FILE_NOT_FOUND) return 0;
+    if (r != ERROR_SUCCESS) return -1;
+    v->type = type; v->size = size;
+    return 1;
+}
+
+static int netAdoptionWrite(void *context, int which, const HcValue *v)
+{
+    HKEY key = *(HKEY *)context;
+    const char *name = hcNetNames[which];
+    LONG r = v->present ? RegSetValueEx(key, name, 0, v->type, v->data, v->size) : RegDeleteValue(key, name);
+    return r == ERROR_SUCCESS || (!v->present && r == ERROR_FILE_NOT_FOUND);
+}
+
+static int netShortCompanion(const char *path, char *leaf, unsigned capacity)
+{
+    WIN32_FIND_DATAA file;
+    HANDLE search;
+    const char *name;
+    size_t length;
+    /* HOSTCTL also loads on NT 3.1. FindFirstFileA supplies the DOS leaf
+     * without adding a dependency on GetShortPathNameA. */
+    search = FindFirstFileA(path, &file);
+    if (search == INVALID_HANDLE_VALUE) return 0;
+    FindClose(search);
+    name = file.cAlternateFileName[0] ? file.cAlternateFileName : file.cFileName;
+    length = strlen(name);
+    if (length >= capacity) return 0;
+    memcpy(leaf, name, length + 1);
+    return (int)length;
+}
+
+static int ndis51Net(const char *target, int release)
+{
+    HKEY key;
+    HANDLE mutex;
+    DWORD wait;
+    HcAdoption ops = { NULL, netAdoptionRead, netAdoptionWrite, NULL, adoptionStubExists, NULL };
+    char path[512], system[MAX_PATH];
+    const char *why;
+    int result;
+    LONG error;
+    UINT length = GetSystemDirectory(system, sizeof(system));
+    if (!HcNdis51VersionKey(path, target, 1) || !length || length >= sizeof(system)) {
+        printf("ndis51: a four-digit Net class instance and a SYSTEM directory are required\n");
+        return 2;
+    }
+    mutex = CreateMutex(NULL, FALSE, "WINWDM-NDIS51-Net-Adoption");
+    if (!mutex) return fail("ndis51 adoption mutex");
+    wait = WaitForSingleObject(mutex, INFINITE);
+    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
+        CloseHandle(mutex);
+        return fail("ndis51 wait for adoption mutex");
+    }
+    error = RegOpenKey(HKEY_LOCAL_MACHINE, path, &key);
+    if (error != ERROR_SUCCESS) {
+        printf("ndis51: cannot open Net class instance %s, error %ld\n", target, error);
+        result = 0;
+    } else {
+        ops.context = &key;
+        result = HcNdis51Net(&ops, netShortCompanion, system, target, release, &why);
+        RegCloseKey(key);
+        printf("ndis51 %s: %s\n", target, why);
+    }
+    ReleaseMutex(mutex);
+    CloseHandle(mutex);
+    return result == 1 ? 0 : 1;
+}
+
+static int ndis51(int argc, char **argv)
+{
+    AdoptionKeys keys;
+    HcAdoption ops;
+    char service[512], drivers[MAX_PATH];
+    const char *why;
+    LONG r;
+    UINT length;
+    int release, result;
+    if (argc == 3 && !stricmp(argv[2], "inuse")) return ndis51InUse();
+    if (argc == 5 && !stricmp(argv[2], "version")) return ndis51Version(argv[3], argv[4]);
+    if (argc != 4 || (stricmp(argv[2], "adopt") && stricmp(argv[2], "release"))) {
+        printf("usage: HOSTCTL ndis51 adopt SERVICE|NNNN\n       HOSTCTL ndis51 release SERVICE|NNNN\n       HOSTCTL ndis51 version SERVICE|NNNN 0|1\n       HOSTCTL ndis51 inuse\n");
+        return 2;
+    }
+    release = !stricmp(argv[2], "release");
+    if (GetVersion() & 0x80000000UL) return ndis51Net(argv[3], release);
+    if (!argv[3][0] || strchr(argv[3], '\\') || strchr(argv[3], '/') || strlen(argv[3]) > 400) {
+        printf("ndis51: invalid service name\n"); return 1;
+    }
+    memset(&keys, 0, sizeof(keys));
+    keys.desc = &HcNdis51Desc;
+    strcpy(service, "System\\CurrentControlSet\\Services\\"); strcat(service, argv[3]);
+    r = RegOpenKey(HKEY_LOCAL_MACHINE, service, &keys.service);
+    if (r) { printf("ndis51: cannot open service %s, error %ld\n", argv[3], r); return 1; }
+    r = RegOpenKey(keys.service, "Parameters", &keys.parameters);
+    if (r != ERROR_SUCCESS && r != ERROR_FILE_NOT_FOUND) {
+        printf("ndis51: cannot open Parameters, error %ld\n", r);
+        RegCloseKey(keys.service); return 1;
+    }
+    length = GetSystemDirectory(drivers, sizeof(drivers));
+    if (!length || length >= sizeof(drivers) - 9) {
+        printf("ndis51: cannot find System32\\Drivers\n");
+        if (keys.parameters) RegCloseKey(keys.parameters);
+        RegCloseKey(keys.service); return 1;
+    }
+    strcat(drivers, "\\Drivers");
+    ops.context = &keys; ops.read = adoptionRead; ops.write = adoptionWrite;
+    ops.imports = adoptionImports; ops.exists = adoptionStubExists; ops.foreign = NULL;
+    result = HcNdis51(&ops, drivers, release, &why);
+    if (keys.parameters) RegCloseKey(keys.parameters);
+    if (!result && keys.madeParameters) {
+        r = RegDeleteKey(keys.service, "Parameters");
+        if (r) printf("ndis51: cannot remove new Parameters key, error %ld\n", r);
+    }
+    RegCloseKey(keys.service);
+    printf("ndis51 %s: %s\n", argv[3], why);
+    return result == 1 ? 0 : 1;
+}
+
+/* HOSTCTL wdm120 inuse: whether any service under System\CurrentControlSet\Services
+ * is still adopted through the WDM 1.20 loader stubs (record 0039, section
+ * 3.2). Exit 0 when none is left, 1 when one or more remain (each name
+ * printed), 2 when a key or value could not be read. */
+static int wdm120InUse(void)
+{
+    InuseKeys keys;
+    HcInuse ops;
+    char names[4096], what[512];
+    LONG r;
+    int result;
+    memset(&keys, 0, sizeof(keys));
+    r = RegOpenKey(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services", &keys.services);
+    if (r != ERROR_SUCCESS) {
+        printf("wdm120 inuse: cannot open the Services key, error %ld\n", r);
+        return 2;
+    }
+    ops.context = &keys;
+    ops.next = inuseNext;
+    ops.openService = inuseOpenService;
+    ops.readImagePath = inuseReadImagePath;
+    ops.openParameters = inuseOpenParameters;
+    ops.readImage = inuseReadImageWdm120;
+    ops.closeKeys = inuseCloseKeys;
+    result = HcWdm120InUse(&ops, names, sizeof(names), what, sizeof(what));
+    RegCloseKey(keys.services);
+    if (result == HC_INUSE_FOUND) printf("wdm120 inuse: adopted driver(s): %s\n", names);
+    else if (result == HC_INUSE_UNREADABLE) printf("wdm120 inuse: %s\n", what);
+    else printf("wdm120 inuse: no adopted driver remains\n");
+    return result;
+}
+
+/* One REG_DWORD of KEY as hostctl_lib.h's HcWdm120Placed takes it. */
+static void readDword(HKEY key, const char *name, HcDword *d)
+{
+    DWORD type = 0, size = 4, value = 0;
+    LONG r = RegQueryValueEx(key, name, NULL, &type, (BYTE *)&value, &size);
+    d->found = r == ERROR_SUCCESS ? 1 : r == ERROR_FILE_NOT_FOUND ? 0 : -1;
+    d->type = type; d->size = size; d->value = value;
+}
+
+/* HOSTCTL wdm120 placed: the kit's record of the WDM 1.20 stubs it placed on
+ * Windows 2000, as an exit code for the uninstaller (hostctl_lib.h,
+ * HcWdm120Placed): 0 none, 100 + the count of files moved, 2 unsure. */
+static int wdm120Placed(void)
+{
+    HKEY h;
+    HcDword record, count;
+    LONG r;
+    int key, result;
+    memset(&record, 0, sizeof(record));
+    memset(&count, 0, sizeof(count));
+    r = RegOpenKey(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit", &h);
+    key = r == ERROR_SUCCESS ? 0 : r == ERROR_FILE_NOT_FOUND ? 1 : -1;
+    if (key == 0) {
+        readDword(h, "Wdm120Supplement", &record);
+        readDword(h, "Wdm120Moved", &count);
+        RegCloseKey(h);
+    }
+    result = HcWdm120Placed(key, &record, &count);
+    if (result == HC_PLACED_NONE) printf("wdm120 placed: no record of the kit's\n");
+    else if (result == HC_PLACED_UNSURE) printf("wdm120 placed: the kit's record cannot be read\n");
+    else printf("wdm120 placed: %d of the supplement and its stubs\n", result - HC_PLACED_BASE);
+    return result;
+}
+
+#define WDM120_MARK_KEY "Software\\WdmKit\\Wdm120Busy"
+
+/* The kit's mark for its WDM 1.20 stubs, made only if it is not there
+ * (HcWdm120Mark): taken by the uninstaller for its scan and deletes and by
+ * HOSTCTL wdm120 adopt for its checks and write, so that the two never run
+ * at once. ERROR gets the create's result. */
+static int wdm120Take(LONG *error)
+{
+    HKEY h;
+    DWORD disposition = 0;
+    LONG r = RegCreateKeyEx(HKEY_LOCAL_MACHINE, WDM120_MARK_KEY, 0, NULL, REG_OPTION_NON_VOLATILE,
+                            KEY_READ, NULL, &h, &disposition);
+    if (r == ERROR_SUCCESS) RegCloseKey(h);
+    *error = r;
+    return HcWdm120Mark(r == ERROR_SUCCESS && disposition == REG_CREATED_NEW_KEY,
+                        r == ERROR_SUCCESS && disposition == REG_OPENED_EXISTING_KEY);
+}
+
+/* HOSTCTL wdm120 mark: the uninstaller's take of the mark: exit 0 made, 1
+ * there already, 2 failed. */
+static int wdm120Mark(void)
+{
+    LONG r;
+    int result = wdm120Take(&r);
+    if (result == HC_MARK_MADE) printf("wdm120 mark: made\n");
+    else if (result == HC_MARK_TAKEN)
+        printf("wdm120 mark: setup, a removal, an adoption or a release holds it (the key HKEY_LOCAL_MACHINE\\%s)\n",
+               WDM120_MARK_KEY);
+    else printf("wdm120 mark: cannot be made, error %ld\n", r);
+    return result;
+}
+
+/* HOSTCTL wdm120 adopt/release/inuse: the WDM 1.20 loader stubs on Windows
+ * 2000 (record 0039, section 3.2; record 0042, section 6 step 5). */
+static int wdm120Apply(const char *name, int release);
+static int wdm120Stubs(int argc, char **argv)
+{
+    LONG r;
+    int release, held, result;
+    if ((GetVersion() & 0xff) != 5) {
+        printf("wdm120 adopt, release and inuse are for Windows 2000\n");
+        return 2;
+    }
+    if (argc == 3 && !stricmp(argv[2], "inuse")) return wdm120InUse();
+    if (argc != 4 || (stricmp(argv[2], "adopt") && stricmp(argv[2], "release"))) {
+        printf("usage: HOSTCTL wdm120 adopt SERVICE\n       HOSTCTL wdm120 release SERVICE\n       HOSTCTL wdm120 inuse\n");
+        return 2;
+    }
+    release = !stricmp(argv[2], "release");
+    if (!argv[3][0] || strchr(argv[3], '\\') || strchr(argv[3], '/') || strlen(argv[3]) > 400) {
+        printf("wdm120: invalid service name\n"); return 1;
+    }
+    /* An adoption or a release holds the kit's mark through its checks,
+     * its writes and their rollback, as setup holds it while it places the
+     * stubs and the uninstaller through its scan and deletes: an adoption
+     * either ends before the uninstaller's scan, which then finds it, or
+     * starts after the stubs are deleted, and HcWdm120 refuses it; and no
+     * release's rollback lands between the scan and the deletes. */
+    held = wdm120Take(&r);
+    if (held != HC_MARK_MADE) {
+        if (held == HC_MARK_TAKEN)
+            printf("wdm120 %s: the kit is being installed or removed, or another adoption or release is under way; nothing changed. "
+                   "If none is running, delete the key HKEY_LOCAL_MACHINE\\%s with the registry editor, then try again.\n",
+                   argv[3], WDM120_MARK_KEY);
+        else
+            printf("wdm120 %s: cannot make the kit's mark, error %ld; nothing changed\n", argv[3], r);
+        return 1;
+    }
+    result = wdm120Apply(argv[3], release);
+    r = RegDeleteKey(HKEY_LOCAL_MACHINE, WDM120_MARK_KEY);
+    if (r != ERROR_SUCCESS) {
+        printf("wdm120: cannot take away the kit's mark, error %ld; delete the key HKEY_LOCAL_MACHINE\\%s with the registry editor\n",
+               r, WDM120_MARK_KEY);
+        return 1;
+    }
+    return result;
+}
+
+/* The adoption or release of one service, its checks and its write. */
+static int wdm120Apply(const char *name, int release)
+{
+    AdoptionKeys keys;
+    HcAdoption ops;
+    char service[512], drivers[MAX_PATH];
+    const char *why;
+    LONG r;
+    UINT length;
+    int result;
+    memset(&keys, 0, sizeof(keys));
+    keys.desc = &HcWdm120Desc;
+    strcpy(service, "System\\CurrentControlSet\\Services\\"); strcat(service, name);
+    r = RegOpenKey(HKEY_LOCAL_MACHINE, service, &keys.service);
+    if (r) { printf("wdm120: cannot open service %s, error %ld\n", name, r); return 1; }
+    r = RegOpenKey(keys.service, "Parameters", &keys.parameters);
+    if (r != ERROR_SUCCESS && r != ERROR_FILE_NOT_FOUND) {
+        printf("wdm120: cannot open Parameters, error %ld\n", r);
+        RegCloseKey(keys.service); return 1;
+    }
+    length = GetSystemDirectory(drivers, sizeof(drivers));
+    if (!length || length >= sizeof(drivers) - 9) {
+        printf("wdm120: cannot find System32\\Drivers\n");
+        if (keys.parameters) RegCloseKey(keys.parameters);
+        RegCloseKey(keys.service); return 1;
+    }
+    strcat(drivers, "\\Drivers");
+    ops.context = &keys; ops.read = adoptionRead; ops.write = adoptionWrite;
+    ops.imports = adoptionImports; ops.exists = adoptionStubExists; ops.foreign = adoptionForeign;
+    result = HcWdm120(&ops, drivers, release, &why);
+    if (keys.parameters) RegCloseKey(keys.parameters);
+    if (!result && keys.madeParameters) {
+        r = RegDeleteKey(keys.service, "Parameters");
+        if (r) printf("wdm120: cannot remove new Parameters key, error %ld\n", r);
+    }
+    RegCloseKey(keys.service);
+    printf("wdm120 %s: %s\n", name, why);
+    return result == 1 ? 0 : 1;
+}
+
+/* A driver that imports stream.sys needs it in System32\Drivers, where the
+ * host's loader looks (design record 0033, section 3.9, question 327): put
+ * the STREAM.SYS beside HOSTCTL.EXE there when none is, and never over one
+ * that is. */
+static void placeStreamLibrary(const char *driverFile)
+{
+    static const HcFiles disk = {NULL, diskMakeTemp, diskExists, diskCopy, diskMoveNew, diskWritable, diskRemove};
+    char drivers[MAX_PATH], here[MAX_PATH], stray[HC_PATH_CAP];
+    int result;
+    if (!fileImports(driverFile, "stream.sys")) return;
+    if (!GetSystemDirectory(drivers, MAX_PATH - 20)) return;
+    strcat(drivers, "\\drivers");
+    if (!GetModuleFileName(NULL, here, MAX_PATH) || !strrchr(here, '\\')) return;
+    *strrchr(here, '\\') = 0;
+    result = HcPlaceLibrary(&disk, drivers, here, HC_STREAM_NAME, stray);
+    switch (result) {
+    case HC_PLACED: printf("placed %s in %s\n", HC_STREAM_NAME, drivers); break;
+    case HC_PRESENT: printf("%s is already in %s and is left as it is\n", HC_STREAM_NAME, drivers); break;
+    case HC_NO_SOURCE: printf("the driver imports stream.sys; %s is not beside HOSTCTL.EXE and not in %s, copy it there\n",
+                              HC_STREAM_NAME, drivers); break;
+    default: printf("%s could not be placed in %s, error %lu\n", HC_STREAM_NAME, drivers, GetLastError()); break;
+    }
+    if (stray[0]) printf("the staging file %s could not be removed, delete it\n", stray);
+}
+
+/* Apply Setup's pending settings only to a newly created service. */
+static int applySetupLevels(const char *drivers)
+{
+    static const char *const names[] = { "WdmApproximate", "WdmMaxLevel", "NdisMaxLevel" };
+    HKEY settings, service;
+    LONG result;
+    unsigned i;
+    result=RegOpenKey(HKEY_LOCAL_MACHINE,
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\WdmKit", &settings);
+    if (result==ERROR_FILE_NOT_FOUND) return 1;
+    if (result==ERROR_SUCCESS) {
+        result=RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &service);
+        if (result==ERROR_SUCCESS) {
+            for (i=0;i<sizeof(names)/sizeof(names[0]);++i) {
+                DWORD value, type, bytes=4;
+                result=RegQueryValueEx(settings,names[i],NULL,&type,(BYTE *)&value,&bytes);
+                if (result==ERROR_FILE_NOT_FOUND || result==ERROR_MORE_DATA) {
+                    result=ERROR_SUCCESS;
+                    continue;
+                }
+                if (result!=ERROR_SUCCESS) break;
+                if (type!=REG_DWORD || bytes!=4 ||
+                    (i==0 ? value!=1 : !WkVerCapIsLevel(i==1 ? WKVC_WDM : WKVC_NDIS,value))) continue;
+                result=RegSetValueEx(service,names[i],0,REG_DWORD,(BYTE *)&value,4);
+                if (result!=ERROR_SUCCESS) break;
+            }
+            RegCloseKey(service);
+        }
+        RegCloseKey(settings);
+    }
+    if (result==ERROR_SUCCESS) return 1;
+    printf("Setup's reported levels could not be saved in the host's service key, error %ld.\n", result);
+    if (HcHostUnregister(&hostOps, drivers)!=HC_HOST_REMOVED)
+        printf("The new WDMHOST service could not be removed. Set its reported levels with HOSTCTL before starting it.\n");
+    return 0;
+}
+
+static int install(int argc, char **argv)
+{
+    char sourceDir[MAX_PATH], drivers[MAX_PATH], image[MAX_PATH], key[256];
+    static char multi[32768];                       /* several INFs; an xHCI INF alone takes 3.4 KB */
+    IDLIST ids;
+    HKEY h;
+    int i, made;
+    DWORD start = 3, quirks = 0;
+    if (argc < 4) { printf("usage: HOSTCTL install NAME SYSFILE [/inf INF ...] [/quirks N] [HWID ...]\n"); return 2; }
+    /* The driver host's image and service, as install always made them: the
+     * image beside HOSTCTL.EXE is refreshed in System32\Drivers and the
+     * WDMHOST service is made through the Service Control Manager. */
+    if (!GetModuleFileName(NULL, sourceDir, MAX_PATH) || !strrchr(sourceDir, '\\'))
+        return fail("GetModuleFileName");
+    *strrchr(sourceDir, '\\') = 0;
+    if (!GetSystemDirectory(drivers, MAX_PATH - 9)) return fail("GetSystemDirectory");
+    strcat(drivers, "\\drivers");
+    made = HcHostInstall(&hostOps, drivers, sourceDir);
+    if (made == HC_HOST_FAILED) return fail("register WDMHOST");
+    if (made == HC_HOST_CREATED && !applySetupLevels(drivers)) return 1;
     /* The driver goes to System32\Drivers like an INF installation, so that
      * the host also finds it when it starts with the system (drive letters
      * do not exist yet then). */
@@ -413,27 +1277,31 @@ static int install(int argc, char **argv)
         strcat(target, "\\drivers\\");
         strcat(target, base);
         if (stricmp(full, target) && !CopyFile(full, target, FALSE)) return fail("copy driver");
+        placeStreamLibrary(full);
         sprintf(image, "\\SystemRoot\\System32\\drivers\\%s", base);
     }
     multi[0] = multi[1] = 0;
+    ids.multi = multi;
+    ids.used = 0;
+    ids.capacity = sizeof(multi);
     for (i = 4; i < argc; ++i) {
         if (!stricmp(argv[i], "/inf") && i + 1 < argc) {
-            bytes = infIds(argv[++i], multi, sizeof(multi));
-            if (bytes < 0) return fail("open INF");
+            if (infAllIds(argv[++i], &ids) < 0) return fail("open INF");
         } else if (!stricmp(argv[i], "/quirks") && i + 1 < argc) {
             quirks = (DWORD)strtoul(argv[++i], NULL, 0);
         } else {
             int n = (int)strlen(argv[i]);
-            if (bytes == 0) bytes = 1;
-            strcpy(multi + bytes - 1, argv[i]);
-            bytes += n + 1;
-            multi[bytes - 1] = 0;
+            if (ids.used + n + 2 < ids.capacity) {
+                strcpy(multi + ids.used, argv[i]);
+                ids.used += n + 1;
+                multi[ids.used] = 0;
+            }
         }
     }
     sprintf(key, HOST_KEY "\\Drivers\\%s", argv[2]);
     if (RegCreateKey(HKEY_LOCAL_MACHINE, key, &h)) return fail("RegCreateKey");
     RegSetValueEx(h, "ImagePath", 0, REG_SZ, (BYTE *)image, (DWORD)strlen(image) + 1);
-    if (bytes > 1) RegSetValueEx(h, "HardwareIds", 0, REG_MULTI_SZ, (BYTE *)multi, bytes);
+    if (ids.used) RegSetValueEx(h, "HardwareIds", 0, REG_MULTI_SZ, (BYTE *)multi, ids.used + 1);
     RegSetValueEx(h, "Start", 0, REG_DWORD, (BYTE *)&start, 4);
     if (quirks) RegSetValueEx(h, "PortQuirks", 0, REG_DWORD, (BYTE *)&quirks, 4);
     else RegDeleteValue(h, "PortQuirks");
@@ -445,22 +1313,455 @@ static int install(int argc, char **argv)
         for (i = 4; i < argc; ++i) if (!stricmp(argv[i], "/inf") && i + 1 < argc) importInf(argv[i + 1], argv[2]);
     }
     printf("installed %s: %s\n", argv[2], image);
-    for (i = 0; i < bytes - 1; i += (int)strlen(multi + i) + 1) printf("  hardware ID %s\n", multi + i);
+    for (i = 0; i < ids.used; i += (int)strlen(multi + i) + 1) printf("  hardware ID %s\n", multi + i);
     return 0;
 }
 
+/* HOSTCTL host register: the driver host alone, without a hosted driver.
+ * Exit 0 when the WDMHOST service was made by this call, 1 when a service
+ * of the name was already there and is left as found, 2 when the copy or
+ * the manager failed. */
+static int hostRegister(int argc, char **argv)
+{
+    char sourceDir[MAX_PATH], drivers[MAX_PATH];
+    int result;
+    if (argc != 3) { printf("usage: HOSTCTL host register\n"); return 2; }
+    if (!GetModuleFileName(NULL, sourceDir, MAX_PATH) || !strrchr(sourceDir, '\\'))
+        return failRegister("GetModuleFileName");
+    *strrchr(sourceDir, '\\') = 0;
+    if (!GetSystemDirectory(drivers, MAX_PATH - 9)) return failRegister("GetSystemDirectory");
+    strcat(drivers, "\\drivers");
+    result = HcHostRegister(&hostOps, drivers, sourceDir);
+    if (result == HC_HOST_CREATED && !applySetupLevels(drivers)) return 2;
+    if (result == HC_HOST_CREATED) { printf("registered the WDMHOST service\n"); return HcHostExit(result); }
+    if (result == HC_HOST_PRESENT) { printf("the WDMHOST service is already there and is left as it is\n"); return HcHostExit(result); }
+    return failRegister("register WDMHOST");
+}
+
+/* HOSTCTL host unregister: stops the host if it can, deletes the service
+ * and the image. Exit 0 when both were removed, nonzero when either could
+ * not be; what was not removed stays. */
+static int hostUnregister(int argc, char **argv)
+{
+    char drivers[MAX_PATH];
+    int result;
+    if (argc != 3) { printf("usage: HOSTCTL host unregister\n"); return 2; }
+    if (!GetSystemDirectory(drivers, MAX_PATH - 9)) return fail("GetSystemDirectory");
+    strcat(drivers, "\\drivers");
+    result = HcHostUnregister(&hostOps, drivers);
+    if (result == HC_HOST_REMOVED) { printf("removed the WDMHOST service\n"); return 0; }
+    printf("the WDMHOST service or its image could not be removed\n");
+    return 1;
+}
+
+#include "hostctl_remove.h"
+
 static int removeDriver(const char *name)
 {
-    char key[256];
-    sprintf(key, HOST_KEY "\\Drivers\\%s", name);
-    if (RegDeleteKey(HKEY_LOCAL_MACHINE, key)) return fail("RegDeleteKey");
+    static const char prefix[] = HOST_KEY "\\Drivers\\";
+    char key[sizeof(prefix) + 255 + sizeof("\\AddReg") - 1];
+    LONG result;
+    if (!*name || strlen(name) > 255 || strchr(name, '\\')) {
+        printf("remove: NAME must be 1 to 255 characters without a backslash\n");
+        return 2;
+    }
+    sprintf(key, "%s%s\\AddReg", prefix, name);
+    result = removeInfKey(HKEY_LOCAL_MACHINE, key);
+    if (result == ERROR_SUCCESS) {
+        key[strlen(prefix) + strlen(name)] = 0;
+        result = RegDeleteKey(HKEY_LOCAL_MACHINE, key);
+    }
+    if (result != ERROR_SUCCESS) {
+        printf("remove: cannot remove registry key or its INF settings: %s, error %ld\n",
+               key, result);
+        return 1;
+    }
     printf("removed %s (takes effect at the next host start)\n", name);
+    return 0;
+}
+
+static HANDLE openHost(DWORD access)
+{
+    return CreateFile("\\\\.\\WDMHOST", access, 0, NULL, OPEN_EXISTING, 0, NULL);
+}
+
+/* Closes the host's handle after a failed request without losing its error. */
+static int hostFail(HANDLE h, const char *what)
+{
+    DWORD error = GetLastError();
+    CloseHandle(h);
+    SetLastError(error);
+    return fail(what);
+}
+
+static unsigned long hostInventoryQuery(void *context, unsigned long code,
+    void *buffer, unsigned long capacity, unsigned long *received)
+{
+    return DeviceIoControl((HANDLE)context, code, NULL, 0, buffer, capacity, received, NULL) ?
+        ERROR_SUCCESS : GetLastError();
+}
+
+static int hostControllers(int argc, char **argv)
+{
+    WK_HOST_INV_HEADER_V2 first;
+    WK_HOST_INV_HEADER *snapshot = &first.Prefix;
+    DWORD capacity = sizeof(first), got, error, code = WK_IOCTL_HOST_CONTROLLERS_V2;
+    HANDLE h;
+    int attempt, result = 1;
+    int machine = argc == 3 && !stricmp(argv[2], "/machine");
+    if (argc != 2 && !machine) {
+        fprintf(stderr, "usage: HOSTCTL controllers [/machine]\n");
+        return 2;
+    }
+    h = openHost(GENERIC_READ);
+    if (h == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "controllers: cannot open WDMHOST, error %lu\n", GetLastError());
+        return 1;
+    }
+    for (attempt = 0; attempt < 5; ++attempt) {
+        error = hcInventoryQuery(hostInventoryQuery, h, &code, snapshot, capacity, &got);
+        if (error) {
+            fprintf(stderr, "controllers: query failed, error %lu\n", error);
+            break;
+        }
+        switch (hcInventoryCheck(snapshot, got, capacity)) {
+        case HC_INV_FULL:
+            if (snapshot->Version != (code == WK_IOCTL_HOST_CONTROLLERS_V2 ?
+                WK_HOST_INV_VERSION_2 : WK_HOST_INV_VERSION)) {
+                fprintf(stderr, "controllers: invalid inventory version\n");
+                goto done;
+            }
+            result = hcInventoryPrint(stdout, snapshot, machine) ? 0 : 1;
+            goto done;
+        case HC_INV_BAD:
+            fprintf(stderr, "controllers: invalid inventory reply\n");
+            goto done;
+        }
+        capacity = snapshot->Size;
+        if (snapshot != &first.Prefix) free(snapshot);
+        snapshot = malloc(capacity);
+        if (!snapshot) {
+            fprintf(stderr, "controllers: cannot allocate inventory buffer\n");
+            break;
+        }
+    }
+    if (attempt == 5) fprintf(stderr, "controllers: inventory size kept changing\n");
+done:
+    if (snapshot != &first.Prefix) free(snapshot);
+    CloseHandle(h);
+    return result;
+}
+
+/* Prints the text the host returns for a request without input. */
+static int hostText(DWORD code, const char *what)
+{
+    static char text[65536];
+    DWORD got = 0;
+    HANDLE h = openHost(GENERIC_READ);
+    if (h == INVALID_HANDLE_VALUE) return fail("open WDMHOST");
+    if (!DeviceIoControl(h, code, NULL, 0, text, sizeof(text), &got, NULL)) return hostFail(h, what);
+    CloseHandle(h);
+    fwrite(text, 1, got, stdout);
+    if (got == sizeof(text)) printf("\n(%s filled the whole %lu-byte buffer and may be cut)\n", what, (DWORD)sizeof(text));
+    return 0;
+}
+
+/* Sends a node request (eject, restart, rescan) and prints the NTSTATUS the
+ * host returns for it; the request itself succeeds whatever that status. */
+static int hostNode(DWORD code, const char *verb, ULONG node)
+{
+    ULONG status = 0;
+    DWORD got = 0;
+    HANDLE h = openHost(GENERIC_READ | GENERIC_WRITE);
+    if (h == INVALID_HANDLE_VALUE) return fail("open WDMHOST");
+    if (!DeviceIoControl(h, code, &node, sizeof(node), &status, sizeof(status), &got, NULL)) return hostFail(h, verb);
+    CloseHandle(h);
+    if (got < sizeof(status)) { printf("%s: the host returned no status\n", verb); return 1; }
+    if (node == WH_ALL_NODES) printf("%s all: status %08lX\n", verb, status);
+    else printf("%s %lu: status %08lX\n", verb, node, status);
+    return (LONG)status < 0 ? 1 : 0;
+}
+
+
+/* The configured option in KEY, by the shared rule WkVerCapOptIn: only a
+ * REG_DWORD 1 opts in, a missing value is the default and a malformed one is
+ * ignored. KEY is given without a leading backslash. */
+static int configuredApproximateIn(const char *key)
+{
+    HKEY h;
+    DWORD type = 0, bytes = 4, value = 0;
+    LONG result;
+    unsigned notes;
+    if (RegOpenKey(HKEY_LOCAL_MACHINE, key, &h) != ERROR_SUCCESS) return 0;
+    result = RegQueryValueEx(h, "WdmApproximate", NULL, &type, (BYTE *)&value, &bytes);
+    RegCloseKey(h);
+    return WkVerCapOptIn(result != ERROR_FILE_NOT_FOUND, result == ERROR_SUCCESS ? type : 0,
+        result == ERROR_SUCCESS ? bytes : 0, value, &notes);
+}
+
+/* The configured option is distinct from this start's effective option.
+ * The latter is reported by WH_IOCTL_LEVELS (including a failed start mark). */
+static int configuredApproximate(void)
+{
+    return configuredApproximateIn(HOST_KEY);
+}
+
+/* Wording approval: roadmap question 566 (records 0040 and 0042). */
+static int wdm120(int argc, char **argv)
+{
+    HKEY h;
+    LONG result;
+    DWORD one = 1;
+    int choice;
+    const char *key;
+    int hostIoctl;
+    if (argc > 2 && (!stricmp(argv[2], "adopt") || !stricmp(argv[2], "release") || !stricmp(argv[2], "inuse")))
+        return wdm120Stubs(argc, argv);
+    if (argc == 3 && !stricmp(argv[2], "placed")) return wdm120Placed();
+    if (argc == 3 && !stricmp(argv[2], "mark")) return wdm120Mark();
+    hostIoctl = HcWdm120Key(GetVersion() & 0xff, &key);
+    if (argc == 2) {
+        if (hostIoctl) {
+            printf("WdmApproximate is %s for the next start.\n", configuredApproximate() ? "on" : "off");
+            return hostText(WH_IOCTL_LEVELS, "wdm120");
+        }
+        /* Only a kit key or value that is not there is the option off; a
+         * key or value that cannot be read is reported, never taken as off. */
+        result = RegOpenKey(HKEY_LOCAL_MACHINE, key, &h);
+        if (result == ERROR_FILE_NOT_FOUND) { printf("WdmApproximate is off.\n"); return 0; }
+        if (result != ERROR_SUCCESS) { printf("wdm120: cannot open %s, error %ld\n", key, result); return 1; }
+        {
+            DWORD type = 0, bytes = 4, value = 0;
+            unsigned notes;
+            result = RegQueryValueEx(h, "WdmApproximate", NULL, &type, (BYTE *)&value, &bytes);
+            RegCloseKey(h);
+            /* ERROR_MORE_DATA is a value too long for a REG_DWORD, which the
+             * shared rule ignores as malformed, so the option is off. */
+            if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND && result != ERROR_MORE_DATA) {
+                printf("wdm120: cannot read WdmApproximate, error %ld\n", result);
+                return 1;
+            }
+            printf("WdmApproximate is %s.\n", WkVerCapOptIn(result != ERROR_FILE_NOT_FOUND,
+                result == ERROR_SUCCESS ? type : 0, result == ERROR_SUCCESS ? bytes : 0, value, &notes) ? "on" : "off");
+        }
+        return 0;
+    }
+    choice = argc == 3 ? WkVerCapOptInText(argv[2]) : -1;
+    if (choice < 0) { printf("HOSTCTL wdm120 [on|off] | adopt SERVICE | release SERVICE | inuse | placed | mark\n"); return 2; }
+    result = RegOpenKey(HKEY_LOCAL_MACHINE, key, &h);
+    if (result != ERROR_SUCCESS) {
+        if (hostIoctl) return fail("open WDMHOST key");
+        /* Only a key that is not there is the option off already; any other
+         * failure leaves the value unknown and is reported. */
+        if (result != ERROR_FILE_NOT_FOUND) { printf("wdm120: cannot open %s, error %ld\n", key, result); return 1; }
+        if (choice) { printf("wdm120: %s is not there; the WDM 1.20 kit is not installed\n", key); return 1; }
+        printf("WdmApproximate is off.\n");
+        return 0;
+    }
+    if (choice) result = RegSetValueEx(h, "WdmApproximate", 0, REG_DWORD, (BYTE *)&one, 4);
+    else {
+        result = RegDeleteValue(h, "WdmApproximate");
+        if (result == ERROR_FILE_NOT_FOUND) result = ERROR_SUCCESS;
+    }
+    RegCloseKey(h);
+    if (result != ERROR_SUCCESS) { printf("WdmApproximate could not be changed, error %ld\n", result); return 1; }
+    if (hostIoctl) printf("WdmApproximate is %s. Takes effect at the next start.\n", choice ? "on" : "off");
+    else printf("WdmApproximate is %s. Takes effect at the next load of the WDM 1.20 supplement, at the latest at the next start.\n", choice ? "on" : "off");
+    return 0;
+}
+
+static DWORD configuredWdmLevel(void)
+{
+    return WH_WDM_MAJOR << 8 | (configuredApproximate() ? WH_WDM_MINOR_OPTED : WH_WDM_MINOR);
+}
+
+/* HOSTCTL level NAME 1.0|1.05|1.10|1.20|auto: the WdmLevel value of a driver's
+ * entry (design record 0006, section 9; wording approval in roadmap question
+ * 566). It takes effect at the driver's next load. The host reports
+ * 1.10, or 1.20 with WdmApproximate; a higher value would not be honoured,
+ * so it is not written. A
+ * library a hosted image imports has an entry of its own by its file name
+ * without the extension (section 12); it is made here when the library is
+ * in System32\Drivers and has none yet. */
+static int setLevel(const char *name, const char *value)
+{
+    char key[300], file[MAX_PATH];
+    HKEY h;
+    LONG result;
+    unsigned long level = 0;
+    if (!WkVerCapParseText(WKVC_WDM, value, &level) && stricmp(value, "auto")) {
+        printf("level: %s is not 1.0, 1.05, 1.10, 1.20 or auto\n", value); return 2; }
+    if (level > configuredWdmLevel()) { printf("%s is above what this host implements with the configured option; nothing was changed.\n", value); return 1; }
+    if (strlen(name) > 200) { printf("level: the name %s is too long\n", name); return 2; }
+    sprintf(key, HOST_KEY "\\Drivers\\%s", name);
+    if (RegOpenKey(HKEY_LOCAL_MACHINE, key, &h)) {
+        UINT n = GetSystemDirectory(file, MAX_PATH - 220);
+        if (!n || n >= MAX_PATH - 220) return fail("GetSystemDirectory");
+        sprintf(file + n, "\\drivers\\%s.sys", name);
+        if (GetFileAttributes(file) == 0xFFFFFFFF) { printf("no driver or library %s is installed\n", name); return 1; }
+        if ((result = RegCreateKey(HKEY_LOCAL_MACHINE, key, &h)) != ERROR_SUCCESS) {
+            printf("level: the entry of %s could not be made, error %ld\n", name, result);
+            return 1;
+        }
+        printf("%s: an entry made for the library %s\n", name, file);
+    }
+    if (level) result = RegSetValueEx(h, "WdmLevel", 0, REG_DWORD, (BYTE *)&level, 4);
+    else {
+        result = RegDeleteValue(h, "WdmLevel");
+        if (result == ERROR_FILE_NOT_FOUND) result = ERROR_SUCCESS;
+    }
+    RegCloseKey(h);
+    if (result != ERROR_SUCCESS) {
+        printf("level: WdmLevel of %s could not be changed, error %ld; nothing was changed.\n", name, result);
+        return 1;
+    }
+    if (level) printf("%s will be told WDM %s from its next start.\n", name, value);
+    else printf("%s will be told what the host reports from its next start.\n", name);
+    return 0;
+}
+
+/* HOSTCTL maxlevel [wdm|ndis LEVEL|auto] reads or writes the host's
+ * WdmMaxLevel and NdisMaxLevel settings (design record 0006, section 13).
+ * The ceilings take effect at the next start. WDM 1.20 requires the host
+ * opt-in, and the NDIS layer implements both 5.0 and 5.1. */
+static const char *maxName(DWORD kind, DWORD level)
+{
+    return WkVerCapIsLevel(kind, level) ? WkVerCapName(kind, level) : "not a level";
+}
+
+static int maxLevel(int argc, char **argv)
+{
+    static const char *const values[2] = { "WdmMaxLevel", "NdisMaxLevel" };
+    static const char *const kinds[2] = { "WDM", "NDIS" };
+    HKEY h;
+    LONG result;
+    DWORD kind, level = 0, type, bytes, data;
+    if (argc == 2) {
+        int failed = 0;
+        if ((result = RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &h)) != ERROR_SUCCESS) {
+            printf("maxlevel: the host's key could not be opened, error %ld\n", result);
+            return 1;
+        }
+        for (kind = 0; kind < 2; ++kind) {
+            DWORD above = kind == 0 ? configuredWdmLevel() : 0x501;
+            bytes = 4;
+            data = 0;
+            result = RegQueryValueEx(h, values[kind], NULL, &type, (BYTE *)&data, &bytes);
+            if (result == ERROR_FILE_NOT_FOUND) printf("%s: no maximum (the default)\n", kinds[kind]);
+            else if (result == ERROR_MORE_DATA || (result == ERROR_SUCCESS && (type != REG_DWORD || bytes != 4)))
+                printf("%s: %s is not a REG_DWORD level; it is ignored\n", kinds[kind], values[kind]);
+            else if (result != ERROR_SUCCESS) { printf("%s: %s could not be read, error %ld\n", kinds[kind], values[kind], result); failed = 1; }
+            else if (!strcmp(maxName(kind, data), "not a level")) printf("%s: %s is %lX, which is not a level; it is ignored\n", kinds[kind], values[kind], data);
+            else if (data > above) printf("%s: set to %s, above what is reported; it is ignored\n", kinds[kind], maxName(kind, data));
+            else printf("%s: maximum %s\n", kinds[kind], maxName(kind, data));
+        }
+        RegCloseKey(h);
+        if (hostText(WH_IOCTL_LEVELS, "maxlevel")) failed = 1;
+        return failed;
+    }
+    if (argc != 4) { printf("maxlevel: HOSTCTL maxlevel [wdm|ndis LEVEL|auto]\n"); return 2; }
+    kind = !stricmp(argv[2], "wdm") ? 0 : !stricmp(argv[2], "ndis") ? 1 : 2;
+    if (kind == 2) { printf("maxlevel: %s is not wdm or ndis\n", argv[2]); return 2; }
+    {
+        unsigned long parsed;
+        if (WkVerCapParseText(kind, argv[3], &parsed)) level = parsed;
+    }
+    if (!level && stricmp(argv[3], "auto")) {
+        printf("maxlevel: %s is not %s or auto\n", argv[3], kind == 0 ? "1.0, 1.05, 1.10, 1.20" : "5.0, 5.1");
+        return 2;
+    }
+    if (kind == 0 && level > configuredWdmLevel()) { printf("%s is above what this host implements with the configured option; nothing was changed.\n", argv[3]); return 1; }
+    if ((result = RegOpenKey(HKEY_LOCAL_MACHINE, HOST_KEY, &h)) != ERROR_SUCCESS) {
+        printf("maxlevel: the host's key is not there, error %ld; nothing was changed.\n", result);
+        return 1;
+    }
+    if (level) result = RegSetValueEx(h, values[kind], 0, REG_DWORD, (BYTE *)&level, 4);
+    else {
+        result = RegDeleteValue(h, values[kind]);
+        if (result == ERROR_FILE_NOT_FOUND) result = ERROR_SUCCESS;
+    }
+    RegCloseKey(h);
+    if (result != ERROR_SUCCESS) {
+        printf("maxlevel: %s could not be changed, error %ld; nothing was changed.\n", values[kind], result);
+        return 1;
+    }
+    if (level) printf("The maximum reported %s level is %s from the next start of the system.\n", kinds[kind], argv[3]);
+    else printf("The maximum reported %s level is removed from the next start of the system.\n", kinds[kind]);
+    return 0;
+}
+
+/* A node named by its number, or by its device ID as the tree prints it, so
+ * that a test script need not know the numbers a system's PCI walk gives:
+ * the first line whose ID is the text. ~0 when there is none. */
+static ULONG nodeArg(const char *arg)
+{
+    static char text[65536];
+    DWORD got = 0;
+    size_t length = strlen(arg);
+    char *line, *end;
+    HANDLE h;
+    if (*arg >= '0' && *arg <= '9') return strtoul(arg, NULL, 10);
+    h = openHost(GENERIC_READ);
+    if (h == INVALID_HANDLE_VALUE) return ~0UL;
+    if (!DeviceIoControl(h, WH_IOCTL_TREE, NULL, 0, text, sizeof(text) - 1, &got, NULL)) got = 0;
+    CloseHandle(h);
+    text[got] = 0;
+    for (line = text; *line; line = *end ? end + 1 : end) {
+        char *p;
+        for (end = line; *end && *end != '\n'; ++end) ;
+        for (p = line; p + length < end; ++p)
+            if (p[0] == ' ' && !strnicmp(p + 1, arg, length) && (p[length + 1] == ' ' || p[length + 1] == '\r')) {
+                while (*line == ' ') ++line;
+                return strtoul(line, NULL, 10);
+            }
+    }
+    printf("no node %s in the tree\n", arg);
+    return ~0UL;
+}
+
+/* WKBUS.SYS's control device (src/qa/bus_test.c): a test child added or
+ * taken away, so that the host sees a bus driver's relations change. */
+static int busControl(const char *verb, ULONG child)
+{
+    static char text[256];
+    static const char *watches[] = { "watch", "veto", "custom", "async", "refuse" };
+    ULONG input[2];
+    DWORD code = !stricmp(verb, "add") ? 0x222004 : !stricmp(verb, "del") ? 0x222008 :
+                 !stricmp(verb, "fail") ? 0x222010 : 0x22200C, got = 0;
+    HANDLE h;
+    input[0] = child;
+    for (input[1] = 0; input[1] < 5; ++input[1])
+        if (!stricmp(verb, watches[input[1]])) { code = 0x222014; break; }
+    h = CreateFile("\\\\.\\WKBUSCTL", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return fail("open WKBUSCTL");
+    if (code == 0x22200C) {
+        if (!DeviceIoControl(h, code, NULL, 0, text, sizeof(text) - 1, &got, NULL)) return hostFail(h, "busctl stat");
+        text[got] = 0;
+        fputs(text, stdout);
+    } else if (!DeviceIoControl(h, code, input, code == 0x222014 ? sizeof(input) : sizeof(child), NULL, 0, &got, NULL))
+        return hostFail(h, verb);
+    else printf("busctl %s %lu: done\n", verb, child);
+    CloseHandle(h);
+    return 0;
+}
+
+/* Keeps a device open for a time: the host holds the final removal of a
+ * surprise-removed device until its handles close (design record 0003). */
+static int holdOpen(const char *path, DWORD seconds)
+{
+    HANDLE h = CreateFile(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return fail("open");
+    printf("hold %s: open for %lu s\n", path, seconds);
+    fflush(stdout);
+    Sleep(seconds * 1000);
+    CloseHandle(h);
+    printf("hold %s: closed\n", path);
     return 0;
 }
 
 static void printLog(void)
 {
-    HANDLE h = CreateFile("\\\\.\\WDMHOST", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = openHost(GENERIC_READ);
     static char log[16384];
     DWORD got = 0, status[2];
     if (h == INVALID_HANDLE_VALUE) { printf("host not running (error %lu)\n", GetLastError()); return; }
@@ -1252,17 +2553,124 @@ static int waveDriver(const char *action)
     return 0;
 }
 
+
+/* A wave client can have the very same DLL mapped when MIDI is added. */
+static int midiSameFile(const char *from, const char *to)
+{
+    HANDLE a, b;
+    BYTE left[1024], right[1024];
+    DWORD n, m;
+    int same = 0;
+    a = CreateFile(from, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (a == INVALID_HANDLE_VALUE) return 0;
+    b = CreateFile(to, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (b != INVALID_HANDLE_VALUE) {
+        while (ReadFile(a, left, sizeof(left), &n, NULL) &&
+               ReadFile(b, right, sizeof(right), &m, NULL) && n == m &&
+               !memcmp(left, right, n)) {
+            if (!n) { same = 1; break; }
+        }
+        CloseHandle(b);
+    }
+    CloseHandle(a);
+    return same;
+}
+
+static int midiPlace(void *context)
+{
+    char from[MAX_PATH], to[MAX_PATH], *base;
+    DWORD n;
+    (void)context;
+    n = GetModuleFileName(NULL, from, sizeof(from));
+    if (!n || n >= sizeof(from) || !(base = strrchr(from, '\\')) ||
+        sizeof(from) - (base + 1 - from) < sizeof(HC_MIDI_DLL)) return 0;
+    strcpy(base + 1, "WDMWAVE.DLL");
+    n = GetSystemDirectory(to, sizeof(to));
+    if (!n || n >= sizeof(to) || sizeof(to) - n < sizeof("\\WDMWAVE.DLL")) return 0;
+    strcat(to, "\\WDMWAVE.DLL");
+    return midiSameFile(from, to) || CopyFile(from, to, FALSE);
+}
+
+static int midiDriver(int remove)
+{
+    static const HcMidiProfile profile = {NULL, midiProfileRead, midiProfileWrite, midiPlace};
+    HANDLE mutex = CreateMutex(NULL, FALSE, "WdmKitDrivers32Midi");
+    DWORD wait;
+    int result;
+    if (!mutex) return fail("CreateMutex");
+    wait = WaitForSingleObject(mutex, INFINITE);
+    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) {
+        CloseHandle(mutex);
+        return fail("wait for Drivers32 MIDI");
+    }
+    /* NT 3.1 primary-slot takeover awaits the reading in record 0049. */
+    result = HcMidiRegister(&profile, remove, (GetVersion() & 0xffff) == 0x0a03, 0);
+    ReleaseMutex(mutex);
+    CloseHandle(mutex);
+    if (result == HC_MIDI_FULL) printf("no free [Drivers32] MIDI entry\n");
+    if (result == HC_MIDI_FAILED) printf("could not update [Drivers32] MIDI registration\n");
+    return result != HC_MIDI_OK;
+}
+
+static int usage(void)
+{
+    printf("HOSTCTL ndis51 adopt SERVICE|NNNN\n"
+           "HOSTCTL ndis51 release SERVICE|NNNN\n"
+           "HOSTCTL ndis51 version SERVICE|NNNN 0|1\n"
+           "HOSTCTL ndis51 inuse\n"
+           "HOSTCTL wdm120 adopt SERVICE\n"
+           "HOSTCTL wdm120 release SERVICE\n"
+           "HOSTCTL wdm120 inuse\n"
+           "HOSTCTL install|remove|start|boot|log|list|play|record|wave|selftest|usb|usbtest|kstest|midi\n"
+           "HOSTCTL midi install|remove | midi [reference]\n"
+           "HOSTCTL host register|unregister   the host's service alone, without a driver\n"
+           "HOSTCTL controllers [/machine]\n"
+           "HOSTCTL tree | eject N | restart N | rescan [N] | log /saved\n"
+           "  tree        the host's device tree; N is a node number it prints\n"
+           "  eject N     remove node N; restart N: stop and start it again\n"
+           "              (N may be a device ID as the tree prints it)\n"
+           "  rescan [N]  enumerate node N's children again, or every node's\n"
+           "  log /saved  the log the host saved at its last shutdown\n"
+           "HOSTCTL busctl add N | del N | stat | fail   WKBUS.SYS's test children\n"
+           "HOSTCTL busctl watch N | veto N | custom N | async N | refuse N   their target notification\n"
+           "HOSTCTL hold PATH SECONDS   keep PATH open that long\n"
+           "HOSTCTL level [NAME 1.0|1.05|1.10|1.20|auto]   the WDM level each image is told, or a driver's setting\n"
+           "HOSTCTL wdm120 [on|off]   approximate WDM 1.20 services from the next start\n"
+           "HOSTCTL maxlevel [wdm 1.0|1.05|1.10|1.20|auto | ndis 5.0|5.1|auto]   the maximum WDM or NDIS level reported\n");
+    return 2;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc < 2) {
-        printf("HOSTCTL install|remove|start|boot|log|list|play|record|wave|kstest|midi\n");
-        return 2;
-    }
+    if (argc < 2) return usage();
+    if (!stricmp(argv[1], "ndis51")) return ndis51(argc, argv);
     if (!stricmp(argv[1], "install")) return install(argc, argv);
+    if (!stricmp(argv[1], "host") && argc > 2 && !stricmp(argv[2], "register")) return hostRegister(argc, argv);
+    if (!stricmp(argv[1], "host") && argc > 2 && !stricmp(argv[2], "unregister")) return hostUnregister(argc, argv);
     if (!stricmp(argv[1], "remove") && argc > 2) return removeDriver(argv[2]);
     if (!stricmp(argv[1], "start")) return startHost();
     if (!stricmp(argv[1], "boot")) return setBoot(!(argc > 2 && !stricmp(argv[2], "auto")));
+    if (!stricmp(argv[1], "log") && argc > 2 && !stricmp(argv[2], "/saved")) return hostText(WH_IOCTL_SAVEDLOG, "saved log");
     if (!stricmp(argv[1], "log")) { printLog(); return 0; }
+    if (!stricmp(argv[1], "tree")) return hostText(WH_IOCTL_TREE, "tree");
+    if (!stricmp(argv[1], "controllers")) return hostControllers(argc, argv);
+    if (!stricmp(argv[1], "level") && argc > 3) return setLevel(argv[2], argv[3]);
+    if (!stricmp(argv[1], "level")) return hostText(WH_IOCTL_LEVELS, "level");
+    if (!stricmp(argv[1], "wdm120")) return wdm120(argc, argv);
+    if (!stricmp(argv[1], "maxlevel")) return maxLevel(argc, argv);
+    /* Reject a failed device-ID lookup before submitting a node request; the
+     * node is resolved once and that value is the one submitted. */
+    if ((!stricmp(argv[1], "eject") || !stricmp(argv[1], "restart")) && argc > 2) {
+        ULONG node = nodeArg(argv[2]);
+        if (node == ~0UL) return 1;
+        return !stricmp(argv[1], "eject") ? hostNode(WH_IOCTL_REMOVE, "eject", node)
+                                          : hostNode(WH_IOCTL_RESTART, "restart", node);
+    }
+    if (!stricmp(argv[1], "rescan"))
+        return hostNode(WH_IOCTL_RESCAN, "rescan", argc > 2 ? strtoul(argv[2], NULL, 10) : WH_ALL_NODES);
+    if (!stricmp(argv[1], "hold") && argc > 3) return holdOpen(argv[2], strtoul(argv[3], NULL, 10));
+    if (!stricmp(argv[1], "busctl") && argc > 2)
+        return busControl(argv[2], argc > 3 ? strtoul(argv[3], NULL, 10) : 0);
     if (!stricmp(argv[1], "list")) { char p[260]; findInterface(NULL, p, 1); return 0; }
     if (!stricmp(argv[1], "play"))
         return play(argc > 2 ? atoi(argv[2]) : 3, argc > 3 ? argv[3] : "Wave", argc > 4 ? (ULONG)atol(argv[4]) : 48000);
@@ -1271,7 +2679,7 @@ int main(int argc, char **argv)
                       argc > 5 ? argv[5] : NULL);
     if (!stricmp(argv[1], "wave") && argc > 2) return waveDriver(argv[2]);
     if (!stricmp(argv[1], "selftest")) {
-        HANDLE h = CreateFile("\\\\.\\WDMHOST", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+        HANDLE h = openHost(GENERIC_READ);
         DWORD failures = 1, got = 0;
         if (h == INVALID_HANDLE_VALUE) return fail("open WDMHOST");
         if (!DeviceIoControl(h, WH_IOCTL_SELFTEST, NULL, 0, &failures, 4, &got, NULL)) failures = 1;
@@ -1281,7 +2689,7 @@ int main(int argc, char **argv)
         return failures ? 1 : 0;
     }
     if (!stricmp(argv[1], "usb")) {
-        HANDLE h = CreateFile("\\\\.\\WDMHOST", GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+        HANDLE h = openHost(GENERIC_READ);
         static WH_USB_DEVICE list[16];
         DWORD got = 0, i;
         if (h == INVALID_HANDLE_VALUE) return fail("open WDMHOST");
@@ -1318,8 +2726,12 @@ int main(int argc, char **argv)
         printLog();
         return strstr(text, "RESULT PASS") ? 0 : 1;
     }
-    if (!stricmp(argv[1], "midi")) return miditest(argc > 2 ? argv[2] : "Uart");
+    if (!stricmp(argv[1], "midi")) {
+        if (argc > 2 && !stricmp(argv[2], "install")) return midiDriver(0);
+        if (argc > 2 && !stricmp(argv[2], "remove")) return midiDriver(1);
+        return miditest(argc > 2 ? argv[2] : "Uart");
+    }
     if (!stricmp(argv[1], "kstest")) return kstest(argc > 2 ? argv[2] : "Wave", argc > 3 ? (ULONG)atol(argv[3]) : 48000);
     printf("unknown command %s\n", argv[1]);
-    return 2;
+    return usage();
 }

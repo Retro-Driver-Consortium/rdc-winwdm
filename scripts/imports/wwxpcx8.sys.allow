@@ -1,0 +1,3 @@
+# WWXPCX8.SYS, XP fastcall compare-exchange and the CPU refusal.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!ExfInterlockedCompareExchange64

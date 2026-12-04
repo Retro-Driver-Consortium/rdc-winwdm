@@ -1,6 +1,7 @@
 /* Retail WDM remove-lock semantics. The baseline reference is held from
  * initialization to removal. The remover also supplies its own acquired tag. */
 #include "wdm_remove_lock.h"
+#include "wkcc.h"
 
 /* A zero KSPIN_LOCK is unlocked on the supported x86 targets. This lock
  * serializes count and Removed as one operation without requiring CMPXCHG. */
@@ -14,13 +15,13 @@ static KSPIN_LOCK accounting;
 /* One thread, the remover, may wait on any one remove lock. The opaque KEVENT
  * storage records a one-shot semaphore and a signal bit. No VMM resource is
  * retained for a lock whose removal never needs to block. */
-extern ULONG WkCreateSemaphore(void);
-extern void WkWaitSemaphore(ULONG semaphore);
-extern void WkSignalSemaphore(ULONG semaphore);
-extern void WkDestroySemaphore(ULONG semaphore);
-extern void WkYieldVM(void);
-extern KIRQL WkMaskInterrupts(void);
-extern void WkRestoreInterrupts(KIRQL previous);
+extern ULONG WK_CDECL WkCreateSemaphore(void);
+extern void WK_CDECL WkWaitSemaphore(ULONG semaphore);
+extern void WK_CDECL WkSignalSemaphore(ULONG semaphore);
+extern void WK_CDECL WkDestroySemaphore(ULONG semaphore);
+extern void WK_CDECL WkYieldVM(void);
+extern KIRQL WK_CDECL WkMaskInterrupts(void);
+extern void WK_CDECL WkRestoreInterrupts(KIRQL previous);
 
 void initEvent(PKEVENT event)
 {
@@ -33,7 +34,7 @@ void signalEvent(PKEVENT event)
 {
     KIRQL previous=WkMaskInterrupts();
     ULONG semaphore=(ULONG)(ULONG_PTR)event->Header.WaitListHead.Flink;
-    __atomic_store_n(&event->Header.SignalState,1,__ATOMIC_RELEASE);
+    WK_STORE(&event->Header.SignalState,1);
     WkRestoreInterrupts(previous);
     if (semaphore) WkSignalSemaphore(semaphore);
 }
@@ -51,7 +52,7 @@ void waitEvent(PKEVENT event)
     } else if (waiting) {
         /* Removing a device cannot fail for lack of a semaphore. Give the
          * scheduler a chance to run the code that owns the last reference. */
-        while (!__atomic_load_n(&event->Header.SignalState,__ATOMIC_ACQUIRE))
+        while (!WK_LOAD(&event->Header.SignalState))
             WkYieldVM();
     }
     if (semaphore) WkDestroySemaphore(semaphore);

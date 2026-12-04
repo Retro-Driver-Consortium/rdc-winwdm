@@ -1,0 +1,7 @@
+# WWXPREG.SYS, XP step 9 probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!RtlCheckRegistryKey
+ntoskrnl.exe!RtlCreateRegistryKey
+ntoskrnl.exe!ZwClose
+ntoskrnl.exe!ZwDeleteKey
+ntoskrnl.exe!ZwOpenKey

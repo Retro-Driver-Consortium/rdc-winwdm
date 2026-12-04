@@ -1,0 +1,10 @@
+# WWXPNLS.SYS, XP step 8 probe.
+ntoskrnl.exe!DbgPrint
+ntoskrnl.exe!RtlCompareString
+ntoskrnl.exe!RtlEqualString
+ntoskrnl.exe!RtlFreeUnicodeString
+ntoskrnl.exe!RtlPrefixUnicodeString
+ntoskrnl.exe!RtlUpcaseUnicodeChar
+ntoskrnl.exe!RtlUpcaseUnicodeString
+ntoskrnl.exe!RtlUpperChar
+ntoskrnl.exe!RtlUpperString

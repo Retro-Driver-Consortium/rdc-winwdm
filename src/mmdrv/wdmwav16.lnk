@@ -1,0 +1,16 @@
+# Copyright (c) 2026 Retro Driver Consortium.
+# SPDX-License-Identifier: GPL-2.0-or-later
+system windows dll
+option quiet,nodefaultlibs,dosseg,modname=WDMWAV16,version=4.0,heapsize=2048
+option start=_wdllstart_
+option description 'WINWDM Win16 audio driver'
+segment type code fixed preload
+segment type data fixed preload
+library windows,mmsystem
+export WEP.1
+export DRIVERPROC.2
+export WODMESSAGE.3
+export WIDMESSAGE.4
+export MODMESSAGE.5
+export MIDMESSAGE.6
+export REMOVEMEDIA.7

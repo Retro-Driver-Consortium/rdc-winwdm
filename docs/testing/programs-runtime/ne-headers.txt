@@ -1,0 +1,18 @@
+bin/WIN3/SETUP.EXE flags=0302 auto=2 heap=1024 stack=16000 cs:ip=1:1ac8 ss:sp=2:0000 nseg=2 nmod=4 os=2 f2=08 expver=0300
+   seg sector=192 len=5b7a flags=0d40 min=5b7a
+   seg sector=12502 len=0a4e flags=0d41 min=0b90
+src/build/WIN3/SETUP.EXE flags=0302 auto=1 heap=1024 stack=16000 cs:ip=2:0000 ss:sp=1:0000 nseg=2 nmod=3 os=2 f2=08 expver=0300
+   seg sector=190 len=074a flags=0d41 min=185e
+   seg sector=1192 len=2c82 flags=0d40 min=2c82
+bin/WIN3/INFO.EXE flags=0302 auto=2 heap=1024 stack=16000 cs:ip=1:0c06 ss:sp=2:0000 nseg=2 nmod=3 os=2 f2=08 expver=0300
+   seg sector=186 len=0efa flags=0d40 min=0efa
+   seg sector=2464 len=038e flags=0d41 min=03b0
+src/build/WIN3/INFO.EXE flags=0302 auto=1 heap=1024 stack=16000 cs:ip=2:0000 ss:sp=1:0000 nseg=2 nmod=3 os=2 f2=08 expver=0300
+   seg sector=189 len=029a flags=0d41 min=0334
+   seg sector=579 len=0bbc flags=0d40 min=0bbc
+bin/WIN3/UNINST.EXE flags=0302 auto=2 heap=1024 stack=16000 cs:ip=1:1a08 ss:sp=2:0000 nseg=2 nmod=4 os=2 f2=08 expver=0300
+   seg sector=193 len=5aba flags=0d40 min=5aba
+   seg sector=12391 len=09b0 flags=0d41 min=0af0
+src/build/WIN3/UNINST.EXE flags=0302 auto=1 heap=1024 stack=16000 cs:ip=2:0000 ss:sp=1:0000 nseg=2 nmod=3 os=2 f2=08 expver=0300
+   seg sector=191 len=06ac flags=0d41 min=17c0
+   seg sector=1114 len=2bc8 flags=0d40 min=2bc8

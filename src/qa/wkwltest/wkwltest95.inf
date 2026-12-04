@@ -1,0 +1,62 @@
+; WKWLTEST95.INF - the test miniport WKWLTEST.SYS hosted by WKNDIS.SYS on
+; Windows 95 (design record 0036, section 5; docs/testing/wpa-test-miniport.md).
+; On Windows 95 WINWDM.386 loads the miniport, an NT-form image (NTMPDriver),
+; from a node whose DevLoader is *WDMKIT (design record 0004, section 3.11),
+; and WKNDIS.SYS hosts it; the adapter it presents to the system is installed
+; by the NDIS layer's WKNDIS95.INF, not here. Its 98 Second Edition, ME and
+; 2000 forms, where the systems' own NDIS loads it, are wkwltest.inf. A test
+; build only, never part of a release. Wording approval: roadmap question 566.
+;
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$Chicago$"
+Class=Net
+ClassGUID={4d36e972-e325-11ce-bfc1-08002be10318}
+Provider=%RDC%
+
+[Manufacturer]
+%RDC%=RDC
+
+[RDC]
+%WKWLTEST.Desc%=WKWLTEST.ndi, USB\VID_0525&PID_A4A2
+
+[WKWLTEST.ndi]
+AddReg=WKWLTEST.reg, WKWLTEST.params
+CopyFiles=WKWLTEST.files
+
+[WKWLTEST.reg]
+HKR,,DevLoader,,*WDMKIT
+HKR,,NTMPDriver,,WKWLTEST.SYS
+
+; The test knob AutoJoin: 0, none; N, network N of wkwlpure.c's table joined
+; at once (5 is wkwl-open), for a reading with no supplicant.
+[WKWLTEST.params]
+HKR,Ndi\params\AutoJoin,ParamDesc,,%AutoJoin%
+HKR,Ndi\params\AutoJoin,type,,int
+HKR,Ndi\params\AutoJoin,default,,"0"
+HKR,Ndi\params\AutoJoin,min,,"0"
+HKR,Ndi\params\AutoJoin,max,,"6"
+HKR,,AutoJoin,0,"0"
+
+[WKWLTEST.files]
+WKWLTEST.SYS
+
+; The image's loader, WINWDM.386, looks for it under the Windows folder's
+; SYSTEM32\DRIVERS then SYSTEM (src/kernel/vxd_pnp.c); the system folder (11)
+; is the second.
+[DestinationDirs]
+WKWLTEST.files=11
+
+[SourceDisksNames]
+1=%Disk%,,,
+
+[SourceDisksFiles]
+WKWLTEST.SYS=1
+
+[Strings]
+RDC="Retro Driver Consortium"
+WKWLTEST.Desc="WINWDM test 802.11 adapter (WKWLTEST)"
+AutoJoin="Join at start (test)"
+Disk="WINWDM test miniport"

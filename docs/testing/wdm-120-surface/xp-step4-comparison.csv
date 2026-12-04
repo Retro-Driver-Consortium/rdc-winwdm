@@ -1,0 +1,1790 @@
+surface,profile,image,module,name,original provider,previous provider,current provider,original default,previous default,current default,current option
+XP extra,95 retail,DRIVER/winacisa.sys,hal.dll,HalAssignSlotResources,held,held,held,0,0,0,0
+XP extra,95 retail,loose/scsiport.sys,hal.dll,HalAssignSlotResources,held,held,held,0,0,0,0
+XP extra,95 retail,loose/videoprt.sys,hal.dll,HalAssignSlotResources,held,held,held,0,0,0,0
+XP extra,95 OSR2,DRIVER/winacisa.sys,hal.dll,HalAssignSlotResources,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/scsiport.sys,hal.dll,HalAssignSlotResources,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/videoprt.sys,hal.dll,HalAssignSlotResources,held,held,held,0,0,0,0
+XP extra,NT 3.1,DRIVER/winacisa.sys,hal.dll,HalAssignSlotResources,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/scsiport.sys,hal.dll,HalAssignSlotResources,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/videoprt.sys,hal.dll,HalAssignSlotResources,held,held,held,0,0,0,0
+XP extra,NT 3.50,DRIVER/winacisa.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/scsiport.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/videoprt.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/winacisa.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/scsiport.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/videoprt.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/winacisa.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/scsiport.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/videoprt.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/winacisa.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,98 FE,loose/scsiport.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,98 FE,loose/videoprt.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/winacisa.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,98 SE,loose/scsiport.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,98 SE,loose/videoprt.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/winacisa.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,Me,loose/scsiport.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,Me,loose/videoprt.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/winacisa.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/scsiport.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/videoprt.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/winacisa.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/scsiport.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/videoprt.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/winacisa.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/scsiport.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/videoprt.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/winacisa.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/scsiport.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/videoprt.sys,hal.dll,HalAssignSlotResources,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/atimtai.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,DRIVER/diwan.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,DRIVER/g200m.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,DRIVER/g400m.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,DRIVER/mgaum.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,DRIVER/stlnata.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,DRIVER/trid3dm.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,DRIVER/tridkbm.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,DRIVER/tridxpm.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,DRIVER/winacisa.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/acpi.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/diskdump.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/pci.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/videoprt.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/agp440.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/agpcpq.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/alim1541.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/amdagp.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/ati2mtaa.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/ati2mtag.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/gagp30kx.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/mtxparhm.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/nv4_mini.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/s3gnbm.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/sisagp.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/uagp35.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/viaagp.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/atimtai.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/diwan.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/g200m.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/g400m.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/mgaum.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/stlnata.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/trid3dm.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/tridkbm.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/tridxpm.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/winacisa.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/acpi.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/diskdump.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/pci.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/videoprt.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/agp440.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/agpcpq.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/alim1541.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/amdagp.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/ati2mtaa.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/ati2mtag.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/gagp30kx.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/mtxparhm.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/nv4_mini.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/s3gnbm.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/sisagp.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/uagp35.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/viaagp.sys,hal.dll,HalGetBusDataByOffset,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,DRIVER/atimtai.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/diwan.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/g200m.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/g400m.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/mgaum.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/stlnata.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/trid3dm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/tridkbm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/tridxpm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/winacisa.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,loose/acpi.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,loose/diskdump.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,loose/pci.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,loose/videoprt.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/agp440.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/agpcpq.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/alim1541.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/amdagp.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/ati2mtaa.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/ati2mtag.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/gagp30kx.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/mtxparhm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/nv4_mini.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/s3gnbm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/sisagp.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/uagp35.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/viaagp.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/atimtai.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/diwan.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/g200m.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/g400m.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/mgaum.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/stlnata.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/trid3dm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/tridkbm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/tridxpm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/winacisa.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,loose/acpi.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,loose/diskdump.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,loose/pci.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,loose/videoprt.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,SP3/agp440.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,SP3/agpcpq.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,SP3/alim1541.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,SP3/amdagp.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,SP3/ati2mtaa.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,SP3/ati2mtag.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,SP3/gagp30kx.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,SP3/mtxparhm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,SP3/nv4_mini.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,SP3/s3gnbm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,SP3/sisagp.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,SP3/uagp35.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,SP3/viaagp.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,DRIVER/atimtai.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,DRIVER/diwan.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,DRIVER/g200m.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,DRIVER/g400m.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,DRIVER/mgaum.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,DRIVER/stlnata.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,DRIVER/trid3dm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,DRIVER/tridkbm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,DRIVER/tridxpm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,DRIVER/winacisa.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,loose/acpi.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,loose/diskdump.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,loose/pci.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,loose/videoprt.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,SP3/agp440.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,SP3/agpcpq.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,SP3/alim1541.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,SP3/amdagp.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,SP3/ati2mtaa.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,SP3/ati2mtag.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,SP3/gagp30kx.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,SP3/mtxparhm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,SP3/nv4_mini.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,SP3/s3gnbm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,SP3/sisagp.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,SP3/uagp35.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,SP3/viaagp.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,DRIVER/atimtai.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,DRIVER/diwan.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,DRIVER/g200m.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,DRIVER/g400m.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,DRIVER/mgaum.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,DRIVER/stlnata.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,DRIVER/trid3dm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,DRIVER/tridkbm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,DRIVER/tridxpm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,DRIVER/winacisa.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,loose/acpi.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,loose/diskdump.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,loose/pci.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,loose/videoprt.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,SP3/agp440.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,SP3/agpcpq.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,SP3/alim1541.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,SP3/amdagp.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,SP3/ati2mtaa.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,SP3/ati2mtag.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,SP3/gagp30kx.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,SP3/mtxparhm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,SP3/nv4_mini.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,SP3/s3gnbm.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,SP3/sisagp.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,SP3/uagp35.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,SP3/viaagp.sys,hal.dll,HalGetBusDataByOffset,exact,exact,hosted-pending,1,1,1,1
+XP extra,98 FE,DRIVER/atimtai.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/diwan.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/g200m.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/g400m.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/mgaum.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/stlnata.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/trid3dm.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/tridkbm.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/tridxpm.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/winacisa.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,loose/acpi.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,loose/diskdump.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,loose/pci.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,loose/videoprt.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/agp440.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/agpcpq.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/alim1541.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/amdagp.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/ati2mtaa.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/ati2mtag.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/gagp30kx.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/mtxparhm.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/nv4_mini.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/s3gnbm.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/sisagp.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/uagp35.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 FE,SP3/viaagp.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/atimtai.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/diwan.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/g200m.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/g400m.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/mgaum.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/stlnata.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/trid3dm.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/tridkbm.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/tridxpm.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/winacisa.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,loose/acpi.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,loose/diskdump.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,loose/pci.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,loose/videoprt.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/agp440.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/agpcpq.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/alim1541.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/amdagp.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/ati2mtaa.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/ati2mtag.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/gagp30kx.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/mtxparhm.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/nv4_mini.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/s3gnbm.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/sisagp.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/uagp35.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,98 SE,SP3/viaagp.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/atimtai.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/diwan.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/g200m.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/g400m.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/mgaum.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/stlnata.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/trid3dm.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/tridkbm.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/tridxpm.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/winacisa.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,loose/acpi.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,loose/diskdump.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,loose/pci.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,loose/videoprt.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,SP3/agp440.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,SP3/agpcpq.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,SP3/alim1541.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,SP3/amdagp.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,SP3/ati2mtaa.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,SP3/ati2mtag.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,SP3/gagp30kx.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,SP3/mtxparhm.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,SP3/nv4_mini.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,SP3/s3gnbm.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,SP3/sisagp.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,SP3/uagp35.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,Me,SP3/viaagp.sys,hal.dll,HalGetBusDataByOffset,held,held,held,0,0,0,0
+XP extra,2000 RTM,DRIVER/atimtai.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/diwan.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/g200m.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/g400m.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/mgaum.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/stlnata.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/trid3dm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/tridkbm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/tridxpm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/winacisa.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/acpi.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/diskdump.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/pci.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/videoprt.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/agp440.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/agpcpq.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/alim1541.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/amdagp.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/ati2mtaa.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/ati2mtag.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/gagp30kx.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/mtxparhm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/nv4_mini.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/s3gnbm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/sisagp.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/uagp35.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/viaagp.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/atimtai.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/diwan.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/g200m.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/g400m.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/mgaum.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/stlnata.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/trid3dm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/tridkbm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/tridxpm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/winacisa.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/acpi.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/diskdump.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/pci.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/videoprt.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/agp440.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/agpcpq.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/alim1541.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/amdagp.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/ati2mtaa.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/ati2mtag.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/gagp30kx.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/mtxparhm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/nv4_mini.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/s3gnbm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/sisagp.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/uagp35.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/viaagp.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/atimtai.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/diwan.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/g200m.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/g400m.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/mgaum.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/stlnata.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/trid3dm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/tridkbm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/tridxpm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/winacisa.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/acpi.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/diskdump.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/pci.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/videoprt.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/agp440.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/agpcpq.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/alim1541.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/amdagp.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/ati2mtaa.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/ati2mtag.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/gagp30kx.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/mtxparhm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/nv4_mini.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/s3gnbm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/sisagp.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/uagp35.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/viaagp.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/atimtai.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/diwan.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/g200m.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/g400m.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/mgaum.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/stlnata.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/trid3dm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/tridkbm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/tridxpm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/winacisa.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/acpi.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/diskdump.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/pci.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/videoprt.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/agp440.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/agpcpq.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/alim1541.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/amdagp.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/ati2mtaa.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/ati2mtag.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/gagp30kx.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/mtxparhm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/nv4_mini.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/s3gnbm.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/sisagp.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/uagp35.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/viaagp.sys,hal.dll,HalGetBusDataByOffset,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/dgapci.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,DRIVER/mxport.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,DRIVER/winacisa.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/atapi.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/fdc.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/lbrtfdc.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/scsiport.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/serial.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/videoprt.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/dgapci.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/mxport.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/winacisa.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/atapi.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/fdc.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/lbrtfdc.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/scsiport.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/serial.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/videoprt.sys,hal.dll,HalGetInterruptVector,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,DRIVER/dgapci.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/mxport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/winacisa.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/atapi.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/fdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/lbrtfdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/scsiport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/serial.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/videoprt.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/dgapci.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/mxport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/winacisa.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/atapi.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/fdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/lbrtfdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/scsiport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/serial.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/videoprt.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/dgapci.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/mxport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/winacisa.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/atapi.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/fdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/lbrtfdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/scsiport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/serial.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/videoprt.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/dgapci.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/mxport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/winacisa.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/atapi.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/fdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/lbrtfdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/scsiport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/serial.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/videoprt.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/dgapci.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/mxport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/winacisa.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 FE,loose/atapi.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 FE,loose/fdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 FE,loose/lbrtfdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 FE,loose/scsiport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 FE,loose/serial.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 FE,loose/videoprt.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/dgapci.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/mxport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/winacisa.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 SE,loose/atapi.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 SE,loose/fdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 SE,loose/lbrtfdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 SE,loose/scsiport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 SE,loose/serial.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,98 SE,loose/videoprt.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/dgapci.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/mxport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/winacisa.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,Me,loose/atapi.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,Me,loose/fdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,Me,loose/lbrtfdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,Me,loose/scsiport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,Me,loose/serial.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,Me,loose/videoprt.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/dgapci.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/mxport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/winacisa.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/atapi.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/fdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/lbrtfdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/scsiport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/serial.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/videoprt.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/dgapci.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/mxport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/winacisa.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/atapi.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/fdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/lbrtfdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/scsiport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/serial.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/videoprt.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/dgapci.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/mxport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/winacisa.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/atapi.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/fdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/lbrtfdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/scsiport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/serial.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/videoprt.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/dgapci.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/mxport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/winacisa.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/atapi.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/fdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/lbrtfdc.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/scsiport.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/serial.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/videoprt.sys,hal.dll,HalGetInterruptVector,system,system,system,1,1,1,1
+XP extra,95 retail,SP3/i81xnt5.sys,hal.dll,HalSetBusData,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/i81xnt5.sys,hal.dll,HalSetBusData,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,SP3/i81xnt5.sys,hal.dll,HalSetBusData,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,SP3/i81xnt5.sys,hal.dll,HalSetBusData,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,SP3/i81xnt5.sys,hal.dll,HalSetBusData,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,SP3/i81xnt5.sys,hal.dll,HalSetBusData,exact,exact,hosted-pending,1,1,1,1
+XP extra,98 FE,SP3/i81xnt5.sys,hal.dll,HalSetBusData,held,held,exact,0,0,1,1
+XP extra,98 SE,SP3/i81xnt5.sys,hal.dll,HalSetBusData,held,held,exact,0,0,1,1
+XP extra,Me,SP3/i81xnt5.sys,hal.dll,HalSetBusData,held,held,exact,0,0,1,1
+XP extra,2000 RTM,SP3/i81xnt5.sys,hal.dll,HalSetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/i81xnt5.sys,hal.dll,HalSetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/i81xnt5.sys,hal.dll,HalSetBusData,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/i81xnt5.sys,hal.dll,HalSetBusData,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/dgapci.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,DRIVER/dimaint.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,DRIVER/eqn.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,DRIVER/mxcard.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,DRIVER/ntapm.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,DRIVER/winacisa.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/atapi.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/diskdump.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/fdc.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/isapnp.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/ndis.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/pci.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/pcmcia.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/scsiport.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/serial.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/tffsport.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,loose/videoprt.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/amdagp.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/i81xnt5.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/mtxparhm.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/nv4_mini.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,SP3/rocket.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/dgapci.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/dimaint.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/eqn.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/mxcard.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/ntapm.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,DRIVER/winacisa.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/atapi.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/diskdump.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/fdc.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/isapnp.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/ndis.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/pci.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/pcmcia.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/scsiport.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/serial.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/tffsport.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,loose/videoprt.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/amdagp.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/i81xnt5.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/mtxparhm.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/nv4_mini.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 OSR2,SP3/rocket.sys,hal.dll,HalTranslateBusAddress,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,NT 3.1,DRIVER/dgapci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/dimaint.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/eqn.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/mxcard.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/ntapm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/winacisa.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/atapi.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/diskdump.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/fdc.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/isapnp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/ndis.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/pci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/pcmcia.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/scsiport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/serial.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/tffsport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/videoprt.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/amdagp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/i81xnt5.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/mtxparhm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/nv4_mini.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/rocket.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/dgapci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/dimaint.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/eqn.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/mxcard.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/ntapm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/winacisa.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/atapi.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/diskdump.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/fdc.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/isapnp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/ndis.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/pci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/pcmcia.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/scsiport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/serial.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/tffsport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/videoprt.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/amdagp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/i81xnt5.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/mtxparhm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/nv4_mini.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/rocket.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/dgapci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/dimaint.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/eqn.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/mxcard.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/ntapm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/winacisa.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/atapi.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/diskdump.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/fdc.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/isapnp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/ndis.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/pci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/pcmcia.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/scsiport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/serial.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/tffsport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/videoprt.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/amdagp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/i81xnt5.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/mtxparhm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/nv4_mini.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/rocket.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/dgapci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/dimaint.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/eqn.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/mxcard.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/ntapm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/winacisa.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/atapi.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/diskdump.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/fdc.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/isapnp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/ndis.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/pci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/pcmcia.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/scsiport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/serial.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/tffsport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/videoprt.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/amdagp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/i81xnt5.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/mtxparhm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/nv4_mini.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/rocket.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/dgapci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/dimaint.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/eqn.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/mxcard.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/ntapm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/winacisa.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/atapi.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/diskdump.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/fdc.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/isapnp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/ndis.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/pci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/pcmcia.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/scsiport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/serial.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/tffsport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,loose/videoprt.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/amdagp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/i81xnt5.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/mtxparhm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/nv4_mini.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/rocket.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/dgapci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/dimaint.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/eqn.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/mxcard.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/ntapm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/winacisa.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/atapi.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/diskdump.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/fdc.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/isapnp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/ndis.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/pci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/pcmcia.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/scsiport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/serial.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/tffsport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,loose/videoprt.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/amdagp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/i81xnt5.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/mtxparhm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/nv4_mini.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/rocket.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/dgapci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/dimaint.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/eqn.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/mxcard.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/ntapm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/winacisa.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/atapi.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/diskdump.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/fdc.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/isapnp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/ndis.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/pci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/pcmcia.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/scsiport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/serial.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/tffsport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,loose/videoprt.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/amdagp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/i81xnt5.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/mtxparhm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/nv4_mini.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,Me,SP3/rocket.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/dgapci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/dimaint.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/eqn.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/mxcard.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/ntapm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/winacisa.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/atapi.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/diskdump.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/fdc.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/isapnp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/ndis.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/pci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/pcmcia.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/scsiport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/serial.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/tffsport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/videoprt.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/amdagp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/i81xnt5.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/mtxparhm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/nv4_mini.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/rocket.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/dgapci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/dimaint.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/eqn.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/mxcard.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/ntapm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/winacisa.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/atapi.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/diskdump.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/fdc.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/isapnp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/ndis.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/pci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/pcmcia.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/scsiport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/serial.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/tffsport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/videoprt.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/amdagp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/i81xnt5.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/mtxparhm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/nv4_mini.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/rocket.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/dgapci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/dimaint.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/eqn.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/mxcard.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/ntapm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/winacisa.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/atapi.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/diskdump.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/fdc.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/isapnp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/ndis.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/pci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/pcmcia.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/scsiport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/serial.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/tffsport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/videoprt.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/amdagp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/i81xnt5.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/mtxparhm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/nv4_mini.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/rocket.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/dgapci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/dimaint.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/eqn.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/mxcard.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/ntapm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/winacisa.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/atapi.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/diskdump.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/fdc.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/isapnp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/ndis.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/pci.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/pcmcia.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/scsiport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/serial.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/tffsport.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/videoprt.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/amdagp.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/i81xnt5.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/mtxparhm.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/nv4_mini.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/rocket.sys,hal.dll,HalTranslateBusAddress,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/stlnata.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,95 retail,DRIVER/winacisa.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,95 retail,loose/pci.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,95 retail,loose/pcmcia.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,95 retail,loose/scsiport.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,95 retail,loose/videoprt.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,95 OSR2,DRIVER/stlnata.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,95 OSR2,DRIVER/winacisa.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/pci.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/pcmcia.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/scsiport.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/videoprt.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,NT 3.1,DRIVER/stlnata.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,NT 3.1,DRIVER/winacisa.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/pci.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/pcmcia.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/scsiport.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/videoprt.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,NT 3.50,DRIVER/stlnata.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/winacisa.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/pci.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/pcmcia.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/scsiport.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/videoprt.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/stlnata.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/winacisa.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/pci.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/pcmcia.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/scsiport.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/videoprt.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/stlnata.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/winacisa.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/pci.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/pcmcia.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/scsiport.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/videoprt.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/stlnata.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/winacisa.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,98 FE,loose/pci.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,98 FE,loose/pcmcia.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,98 FE,loose/scsiport.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,98 FE,loose/videoprt.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/stlnata.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/winacisa.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,98 SE,loose/pci.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,98 SE,loose/pcmcia.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,98 SE,loose/scsiport.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,98 SE,loose/videoprt.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/stlnata.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/winacisa.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,Me,loose/pci.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,Me,loose/pcmcia.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,Me,loose/scsiport.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,Me,loose/videoprt.sys,ntoskrnl.exe,IoAssignResources,held,held,held,0,0,0,0
+XP extra,2000 RTM,DRIVER/stlnata.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/winacisa.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/pci.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/pcmcia.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/scsiport.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/videoprt.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/stlnata.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/winacisa.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/pci.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/pcmcia.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/scsiport.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/videoprt.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/stlnata.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/winacisa.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/pci.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/pcmcia.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/scsiport.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/videoprt.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/stlnata.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/winacisa.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/pci.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/pcmcia.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/scsiport.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/videoprt.sys,ntoskrnl.exe,IoAssignResources,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/cyyport.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,DRIVER/cyzport.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,DRIVER/digifep5.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,DRIVER/epcfw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,DRIVER/epstw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,DRIVER/eqn.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,DRIVER/mxport.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,DRIVER/otcsercb.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,DRIVER/stlnata.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/atapi.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/cdrom.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/disk.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/flpydisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/lbrtfdc.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/mcd.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/parvdm.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/pciidex.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/scsiport.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/serial.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/setupdd.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/sffdisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/sfloppy.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/tape.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,loose/tffsport.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 retail,SP3/parport.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/cyyport.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/cyzport.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/digifep5.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/epcfw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/epstw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/eqn.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/mxport.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/otcsercb.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,DRIVER/stlnata.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/atapi.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/cdrom.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/disk.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/flpydisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/lbrtfdc.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/mcd.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/parvdm.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/pciidex.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/scsiport.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/serial.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/setupdd.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/sffdisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/sfloppy.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/tape.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,loose/tffsport.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,95 OSR2,SP3/parport.sys,ntoskrnl.exe,IoGetConfigurationInformation,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/cyyport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/cyzport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/digifep5.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/epcfw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/epstw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/eqn.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/mxport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/otcsercb.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/stlnata.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/atapi.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/cdrom.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/disk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/flpydisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/lbrtfdc.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/mcd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/parvdm.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/pciidex.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/scsiport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/serial.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/setupdd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/sffdisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/sfloppy.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/tape.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/tffsport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.1,SP3/parport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/cyyport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/cyzport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/digifep5.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/epcfw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/epstw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/eqn.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/mxport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/otcsercb.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/stlnata.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/atapi.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/cdrom.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/disk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/flpydisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/lbrtfdc.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/mcd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/parvdm.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/pciidex.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/scsiport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/serial.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/setupdd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/sffdisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/sfloppy.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/tape.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/tffsport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.50,SP3/parport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/cyyport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/cyzport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/digifep5.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/epcfw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/epstw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/eqn.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/mxport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/otcsercb.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/stlnata.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/atapi.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/cdrom.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/disk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/flpydisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/lbrtfdc.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/mcd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/parvdm.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/pciidex.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/scsiport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/serial.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/setupdd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/sffdisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/sfloppy.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/tape.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/tffsport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 3.51,SP3/parport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/cyyport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/cyzport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/digifep5.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/epcfw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/epstw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/eqn.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/mxport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/otcsercb.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/stlnata.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/atapi.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/cdrom.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/disk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/flpydisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/lbrtfdc.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/mcd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/parvdm.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/pciidex.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/scsiport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/serial.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/setupdd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/sffdisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/sfloppy.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/tape.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/tffsport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,NT 4.0,SP3/parport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/cyyport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/cyzport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/digifep5.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/epcfw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/epstw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/eqn.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/mxport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/otcsercb.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/stlnata.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,loose/atapi.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,loose/cdrom.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,loose/disk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,loose/flpydisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,loose/lbrtfdc.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,loose/mcd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,loose/parvdm.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,loose/pciidex.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,loose/scsiport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,loose/serial.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,loose/setupdd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,loose/sffdisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,loose/sfloppy.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,loose/tape.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,loose/tffsport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/parport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/cyyport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/cyzport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/digifep5.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/epcfw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/epstw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/eqn.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/mxport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/otcsercb.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/stlnata.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,loose/atapi.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,loose/cdrom.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,loose/disk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,loose/flpydisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,loose/lbrtfdc.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,loose/mcd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,loose/parvdm.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,loose/pciidex.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,loose/scsiport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,loose/serial.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,loose/setupdd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,loose/sffdisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,loose/sfloppy.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,loose/tape.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,loose/tffsport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/parport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/cyyport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/cyzport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/digifep5.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/epcfw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/epstw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/eqn.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/mxport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/otcsercb.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/stlnata.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,loose/atapi.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,loose/cdrom.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,loose/disk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,loose/flpydisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,loose/lbrtfdc.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,loose/mcd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,loose/parvdm.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,loose/pciidex.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,loose/scsiport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,loose/serial.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,loose/setupdd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,loose/sffdisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,loose/sfloppy.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,loose/tape.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,loose/tffsport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,Me,SP3/parport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/cyyport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/cyzport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/digifep5.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/epcfw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/epstw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/eqn.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/mxport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/otcsercb.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/stlnata.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/atapi.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/cdrom.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/disk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/flpydisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/lbrtfdc.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/mcd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/parvdm.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/pciidex.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/scsiport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/serial.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/setupdd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/sffdisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/sfloppy.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/tape.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/tffsport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/parport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/cyyport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/cyzport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/digifep5.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/epcfw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/epstw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/eqn.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/mxport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/otcsercb.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/stlnata.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/atapi.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/cdrom.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/disk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/flpydisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/lbrtfdc.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/mcd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/parvdm.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/pciidex.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/scsiport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/serial.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/setupdd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/sffdisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/sfloppy.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/tape.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/tffsport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/parport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/cyyport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/cyzport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/digifep5.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/epcfw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/epstw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/eqn.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/mxport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/otcsercb.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/stlnata.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/atapi.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/cdrom.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/disk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/flpydisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/lbrtfdc.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/mcd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/parvdm.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/pciidex.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/scsiport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/serial.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/setupdd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/sffdisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/sfloppy.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/tape.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/tffsport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/parport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/cyyport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/cyzport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/digifep5.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/epcfw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/epstw2k.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/eqn.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/mxport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/otcsercb.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/stlnata.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/atapi.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/cdrom.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/disk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/flpydisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/lbrtfdc.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/mcd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/parvdm.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/pciidex.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/scsiport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/serial.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/setupdd.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/sffdisk.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/sfloppy.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/tape.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/tffsport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/parport.sys,ntoskrnl.exe,IoGetConfigurationInformation,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/cyclad-z.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 retail,DRIVER/cyclom-y.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 retail,DRIVER/cyyport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 retail,DRIVER/cyzport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 retail,DRIVER/fsvga.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 retail,DRIVER/inport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 retail,DRIVER/otcsercb.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 retail,loose/fdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 retail,loose/flpydisk.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 retail,loose/i8042prt.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 retail,loose/lbrtfdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 retail,loose/scsiport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 retail,loose/serial.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 retail,loose/videoprt.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 retail,loose/win32k.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 OSR2,DRIVER/cyclad-z.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 OSR2,DRIVER/cyclom-y.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 OSR2,DRIVER/cyyport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 OSR2,DRIVER/cyzport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 OSR2,DRIVER/fsvga.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 OSR2,DRIVER/inport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 OSR2,DRIVER/otcsercb.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/fdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/flpydisk.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/i8042prt.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/lbrtfdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/scsiport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/serial.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/videoprt.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/win32k.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,NT 3.1,DRIVER/cyclad-z.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/cyclom-y.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/cyyport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/cyzport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/fsvga.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/inport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.1,DRIVER/otcsercb.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/fdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/flpydisk.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/i8042prt.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/lbrtfdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/scsiport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/serial.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/videoprt.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.1,loose/win32k.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/cyclad-z.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/cyclom-y.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/cyyport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/cyzport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/fsvga.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/inport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.50,DRIVER/otcsercb.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/fdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/flpydisk.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/i8042prt.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/lbrtfdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/scsiport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/serial.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/videoprt.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.50,loose/win32k.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/cyclad-z.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/cyclom-y.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/cyyport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/cyzport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/fsvga.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/inport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.51,DRIVER/otcsercb.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/fdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/flpydisk.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/i8042prt.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/lbrtfdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/scsiport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/serial.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/videoprt.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 3.51,loose/win32k.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/cyclad-z.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/cyclom-y.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/cyyport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/cyzport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/fsvga.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/inport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 4.0,DRIVER/otcsercb.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/fdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/flpydisk.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/i8042prt.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/lbrtfdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/scsiport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/serial.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/videoprt.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,NT 4.0,loose/win32k.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/cyclad-z.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/cyclom-y.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/cyyport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/cyzport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/fsvga.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/inport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/otcsercb.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 FE,loose/fdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 FE,loose/flpydisk.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 FE,loose/i8042prt.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 FE,loose/lbrtfdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 FE,loose/scsiport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 FE,loose/serial.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 FE,loose/videoprt.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 FE,loose/win32k.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/cyclad-z.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/cyclom-y.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/cyyport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/cyzport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/fsvga.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/inport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/otcsercb.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 SE,loose/fdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 SE,loose/flpydisk.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 SE,loose/i8042prt.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 SE,loose/lbrtfdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 SE,loose/scsiport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 SE,loose/serial.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 SE,loose/videoprt.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,98 SE,loose/win32k.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/cyclad-z.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/cyclom-y.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/cyyport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/cyzport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/fsvga.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/inport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/otcsercb.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,Me,loose/fdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,Me,loose/flpydisk.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,Me,loose/i8042prt.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,Me,loose/lbrtfdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,Me,loose/scsiport.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,Me,loose/serial.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,Me,loose/videoprt.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,Me,loose/win32k.sys,ntoskrnl.exe,IoQueryDeviceDescription,held,held,held,0,0,0,0
+XP extra,2000 RTM,DRIVER/cyclad-z.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/cyclom-y.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/cyyport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/cyzport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/fsvga.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/inport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/otcsercb.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/fdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/flpydisk.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/i8042prt.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/lbrtfdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/scsiport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/serial.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/videoprt.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/win32k.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/cyclad-z.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/cyclom-y.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/cyyport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/cyzport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/fsvga.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/inport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/otcsercb.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/fdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/flpydisk.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/i8042prt.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/lbrtfdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/scsiport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/serial.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/videoprt.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/win32k.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/cyclad-z.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/cyclom-y.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/cyyport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/cyzport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/fsvga.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/inport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/otcsercb.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/fdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/flpydisk.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/i8042prt.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/lbrtfdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/scsiport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/serial.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/videoprt.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/win32k.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/cyclad-z.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/cyclom-y.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/cyyport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/cyzport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/fsvga.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/inport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/otcsercb.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/fdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/flpydisk.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/i8042prt.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/lbrtfdc.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/scsiport.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/serial.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/videoprt.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/win32k.sys,ntoskrnl.exe,IoQueryDeviceDescription,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/ftdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 retail,loose/atapi.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 retail,loose/dmio.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 retail,loose/pcmcia.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 retail,loose/ramdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 retail,loose/scsiport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 retail,loose/serial.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 retail,loose/tffsport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 retail,loose/videoprt.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 OSR2,DRIVER/ftdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/atapi.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/dmio.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/pcmcia.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/ramdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/scsiport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/serial.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/tffsport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,95 OSR2,loose/videoprt.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.1,DRIVER/ftdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/atapi.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/dmio.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/pcmcia.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/ramdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/scsiport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/serial.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/tffsport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/videoprt.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.50,DRIVER/ftdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/atapi.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/dmio.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/pcmcia.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/ramdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/scsiport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/serial.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/tffsport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/videoprt.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.51,DRIVER/ftdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/atapi.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/dmio.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/pcmcia.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/ramdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/scsiport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/serial.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/tffsport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/videoprt.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 4.0,DRIVER/ftdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/atapi.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/dmio.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/pcmcia.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/ramdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/scsiport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/serial.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/tffsport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/videoprt.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 FE,DRIVER/ftdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 FE,loose/atapi.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 FE,loose/dmio.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 FE,loose/pcmcia.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 FE,loose/ramdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 FE,loose/scsiport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 FE,loose/serial.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 FE,loose/tffsport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 FE,loose/videoprt.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 SE,DRIVER/ftdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 SE,loose/atapi.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 SE,loose/dmio.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 SE,loose/pcmcia.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 SE,loose/ramdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 SE,loose/scsiport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 SE,loose/serial.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 SE,loose/tffsport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,98 SE,loose/videoprt.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,Me,DRIVER/ftdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,Me,loose/atapi.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,Me,loose/dmio.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,Me,loose/pcmcia.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,Me,loose/ramdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,Me,loose/scsiport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,Me,loose/serial.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,Me,loose/tffsport.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,Me,loose/videoprt.sys,ntoskrnl.exe,IoReportDetectedDevice,held,held,held,0,0,0,0
+XP extra,2000 RTM,DRIVER/ftdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/atapi.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/dmio.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/pcmcia.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/ramdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/scsiport.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/serial.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/tffsport.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/videoprt.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/ftdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/atapi.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/dmio.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/pcmcia.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/ramdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/scsiport.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/serial.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/tffsport.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/videoprt.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/ftdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/atapi.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/dmio.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/pcmcia.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/ramdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/scsiport.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/serial.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/tffsport.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/videoprt.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/ftdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/atapi.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/dmio.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/pcmcia.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/ramdisk.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/scsiport.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/serial.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/tffsport.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/videoprt.sys,ntoskrnl.exe,IoReportDetectedDevice,system,system,system,1,1,1,1
+XP extra,95 retail,loose/atapi.sys,ntoskrnl.exe,IoReportResourceForDetection,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 retail,loose/isapnp.sys,ntoskrnl.exe,IoReportResourceForDetection,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 retail,loose/pcmcia.sys,ntoskrnl.exe,IoReportResourceForDetection,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 retail,loose/tffsport.sys,ntoskrnl.exe,IoReportResourceForDetection,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 retail,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceForDetection,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 OSR2,loose/atapi.sys,ntoskrnl.exe,IoReportResourceForDetection,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 OSR2,loose/isapnp.sys,ntoskrnl.exe,IoReportResourceForDetection,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 OSR2,loose/pcmcia.sys,ntoskrnl.exe,IoReportResourceForDetection,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 OSR2,loose/tffsport.sys,ntoskrnl.exe,IoReportResourceForDetection,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 OSR2,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceForDetection,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,NT 3.1,loose/atapi.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/isapnp.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/pcmcia.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/tffsport.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 3.1,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/atapi.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/isapnp.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/pcmcia.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/tffsport.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 3.50,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/atapi.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/isapnp.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/pcmcia.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/tffsport.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 3.51,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/atapi.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/isapnp.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/pcmcia.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/tffsport.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,NT 4.0,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,98 FE,loose/atapi.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,98 FE,loose/isapnp.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,98 FE,loose/pcmcia.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,98 FE,loose/tffsport.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,98 FE,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,98 SE,loose/atapi.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,98 SE,loose/isapnp.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,98 SE,loose/pcmcia.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,98 SE,loose/tffsport.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,98 SE,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,Me,loose/atapi.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,Me,loose/isapnp.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,Me,loose/pcmcia.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,Me,loose/tffsport.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,Me,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceForDetection,held,held,held,0,0,0,0
+XP extra,2000 RTM,loose/atapi.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/isapnp.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/pcmcia.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/tffsport.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/atapi.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/isapnp.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/pcmcia.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/tffsport.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/atapi.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/isapnp.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/pcmcia.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/tffsport.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/atapi.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/isapnp.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/pcmcia.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/tffsport.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceForDetection,system,system,system,1,1,1,1
+XP extra,95 retail,DRIVER/eqn.sys,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 retail,DRIVER/usr1801.sys,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 retail,DRIVER/usr1806.sys,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 retail,DRIVER/usr1806v.sys,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 retail,DRIVER/usrti.sys,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 retail,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 retail,SP3/parport.sys,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 retail,SP3/rocket.sys,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/eqn.sys,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/usr1801.sys,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/usr1806.sys,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/usr1806v.sys,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 OSR2,DRIVER/usrti.sys,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 OSR2,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 OSR2,SP3/parport.sys,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,95 OSR2,SP3/rocket.sys,ntoskrnl.exe,IoReportResourceUsage,legacy-partial,legacy-partial,exact,1,1,1,1
+XP extra,NT 3.1,DRIVER/eqn.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/usr1801.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/usr1806.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/usr1806v.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,DRIVER/usrti.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/parport.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.1,SP3/rocket.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/eqn.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/usr1801.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/usr1806.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/usr1806v.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,DRIVER/usrti.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,SP3/parport.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.50,SP3/rocket.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,DRIVER/eqn.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,DRIVER/usr1801.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,DRIVER/usr1806.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,DRIVER/usr1806v.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,DRIVER/usrti.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,SP3/parport.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 3.51,SP3/rocket.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,DRIVER/eqn.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,DRIVER/usr1801.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,DRIVER/usr1806.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,DRIVER/usr1806v.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,DRIVER/usrti.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,SP3/parport.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,NT 4.0,SP3/rocket.sys,ntoskrnl.exe,IoReportResourceUsage,exact,exact,hosted-pending,1,1,1,1
+XP extra,98 FE,DRIVER/eqn.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/usr1801.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/usr1806.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/usr1806v.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,98 FE,DRIVER/usrti.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,98 FE,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/parport.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,98 FE,SP3/rocket.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/eqn.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/usr1801.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/usr1806.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/usr1806v.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,98 SE,DRIVER/usrti.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,98 SE,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/parport.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,98 SE,SP3/rocket.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/eqn.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/usr1801.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/usr1806.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/usr1806v.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,Me,DRIVER/usrti.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,Me,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,Me,SP3/parport.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,Me,SP3/rocket.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/eqn.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/usr1801.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/usr1806.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/usr1806v.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 RTM,DRIVER/usrti.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 RTM,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/parport.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 RTM,SP3/rocket.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/eqn.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/usr1801.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/usr1806.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/usr1806v.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP1,DRIVER/usrti.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP1,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/parport.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP1,SP3/rocket.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/eqn.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/usr1801.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/usr1806.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/usr1806v.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP3,DRIVER/usrti.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP3,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/parport.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP3,SP3/rocket.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/eqn.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/usr1801.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/usr1806.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/usr1806v.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP4,DRIVER/usrti.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP4,loose/videoprt.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/parport.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+XP extra,2000 SP4,SP3/rocket.sys,ntoskrnl.exe,IoReportResourceUsage,system,system,system,1,1,1,1
+466,98 FE,XP/USBSTOR.SYS,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,XP/USBSTOR.SYS,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,XP/USBSTOR.SYS,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,NT 3.1,XP/USBSTOR.SYS,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.50,XP/USBSTOR.SYS,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.51,XP/USBSTOR.SYS,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 4.0,XP/USBSTOR.SYS,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,98 FE,XP/ks.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,XP/ks.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,XP/ks.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 FE,XP/portcls.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,XP/portcls.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,XP/portcls.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,NT 3.1,XP/portcls.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.50,XP/portcls.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.51,XP/portcls.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 4.0,XP/portcls.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,98 FE,XP/stream.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,XP/stream.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,XP/stream.sys,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+XP extra,95 retail,rdcuehci.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,rdcuehci.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 retail,rdcuehci.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,rdcuehci.sys,hal.dll,HalSetBusDataByOffset,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+466,NT 3.1,rdcuehci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.50,rdcuehci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.51,rdcuehci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 4.0,rdcuehci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+XP extra,95 retail,rdcuxhci.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+XP extra,95 OSR2,rdcuxhci.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pending,hosted-pending,1,1,1,1
+466,NT 3.1,rdcuxhci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.50,rdcuxhci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.51,rdcuxhci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 4.0,rdcuxhci.sys,ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,95 retail,(capability),ntoskrnl.exe,RtlQueryRegistryValues,exact,exact,exact,1,1,1,1
+466,95 OSR2,(capability),ntoskrnl.exe,RtlQueryRegistryValues,exact,exact,exact,1,1,1,1
+466,NT 3.1,(capability),ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.50,(capability),ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 3.51,(capability),ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,NT 4.0,(capability),ntoskrnl.exe,RtlQueryRegistryValues,legacy-partial,exact,exact,1,1,1,1
+466,98 FE,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,98 SE,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,Me,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,2000 RTM,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,2000 SP1,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,2000 SP3,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,2000 SP4,(capability),ntoskrnl.exe,RtlQueryRegistryValues,system,system,system,1,1,1,1
+466,95 retail,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,95 OSR2,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,NT 3.1,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,NT 3.50,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,NT 3.51,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,NT 4.0,(capability),ntoskrnl.exe,ZwDeleteKey,exact,exact,exact,1,1,1,1
+466,98 FE,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,98 SE,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,Me,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,2000 RTM,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,2000 SP1,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,2000 SP3,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,2000 SP4,(capability),ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
+466,95 retail,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,95 OSR2,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.1,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.50,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.51,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,NT 4.0,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
+466,98 FE,(capability),ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,(capability),ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,(capability),ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,2000 RTM,(capability),ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
+466,2000 SP1,(capability),ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
+466,2000 SP3,(capability),ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
+466,2000 SP4,(capability),ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
+466,95 retail,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,95 OSR2,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.1,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.50,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,NT 3.51,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,NT 4.0,(capability),ntoskrnl.exe,ZwSetValueKey,exact,exact,exact,1,1,1,1
+466,98 FE,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,98 SE,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,Me,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,2000 RTM,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,2000 SP1,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,2000 SP3,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,2000 SP4,(capability),ntoskrnl.exe,ZwSetValueKey,system,system,system,1,1,1,1
+466,95 retail,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,95 OSR2,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,NT 3.1,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,NT 3.50,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,NT 3.51,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,NT 4.0,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,exact,exact,exact,1,1,1,1
+466,98 FE,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,2000 RTM,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,system,system,system,1,1,1,1
+466,2000 SP1,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,system,system,system,1,1,1,1
+466,2000 SP3,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,system,system,system,1,1,1,1
+466,2000 SP4,(capability),ntoskrnl.exe,MmMapLockedPagesSpecifyCache,system,system,system,1,1,1,1

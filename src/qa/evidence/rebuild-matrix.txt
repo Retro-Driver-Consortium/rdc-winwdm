@@ -1,4 +1,4 @@
-Rebuilt distribution (bin/) and guest regression of the rebuilt images, QEMU only (worker WD2)
+Rebuilt distribution (bin/) and guest regression of the rebuilt images, QEMU only
 
 Toolchain: GCC 13 (i686-w64-mingw32-gcc 13-win32) with MinGW-w64 11 headers, Open Watcom v2 in
 /opt/watcom, NASM, JWlink c1d62bc567324c144da7be7bab9d2bda96aa1bb3 built from source with
@@ -41,7 +41,7 @@ Windows 3.1 (win31/base.raw, qcow2 overlay, floppy = rebuilt WINWDM.IMA): boot 1
   filter, deferred I/O and PCI counter passed. PASS" (GetWinFlags 0x00000C29).
 Not rerun in this round: Windows 3.0, standard 3.11, WfW 3.11, Windows 95 OSR2, NT 3.51 (their
   kernel sources did not change; only the compiler did). NT 3.50: its disk does not boot under
-  QEMU 8.2 (worker WD's run timed out with no output), so nothing was run there. The host and the
+  QEMU 8.2 (an earlier run timed out with no output), so nothing was run there. The host and the
   WinMM driver were run on NT 3.1 and NT 4.0 only (see host-winmm-nt.txt, host-kernel-services.txt).
 
 Final NT 4.0 smoke test of the merged host with ES1370MP.SYS (WaveCyclic, /quirks 2):

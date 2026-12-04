@@ -1,5 +1,4 @@
 WINWDM driver host: WDMWAVE.DLL over a WaveCyclic port (ES1370MP.SYS) on NT 4.0, QEMU only
-(worker WD3, 23 November 2026)
 
 Report being checked (host-winmm-nt.txt, rebuild-matrix.txt): over ES1370MP.SYS's WaveCyclic port
 the WinMM driver completed buffers too early and QEMU recorded the wrong pitch, while HOSTCTL's

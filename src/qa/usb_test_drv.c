@@ -15,7 +15,15 @@
  * as isochronous URBs of 16 packets, four in flight (the host checks the tone in QEMU's WAV).
  * The results are text that IOCTL 0x222000 on \\.\WKUSBT returns (HOSTCTL usbtest). */
 #include <ntddk.h>
+#include "../kernel/wkcc.h"
+/* The 2000 DDK's pool tagging taken off (wkddk.h): ExAllocatePool imported, as by the GCC image. */
+#include "../kernel/wkddk.h"
+#ifdef _MSC_VER
+/* The Windows 2000 DDK has no usb.h; usbdi.h holds what it declares. */
+#include <usbdi.h>
+#else
 #include <usb.h>
+#endif
 #include <usbdlib.h>
 #include <usbioctl.h>
 #include <stdarg.h>
@@ -41,7 +49,7 @@ static void say(EXT *x, const char *format, ...)
     x->Log[x->Used] = 0;
 }
 
-static void check(EXT *x, const char *what, BOOLEAN ok)
+static void check(EXT *x, const char *what, int ok)
 {
     say(x, "%-52s %s\r\n", what, ok ? "PASS" : "FAIL");
     if (!ok) x->Failures++;
@@ -155,7 +163,7 @@ static BOOLEAN cancelTest(EXT *x)
     status = IoCallDriver(x->Lower, irp);
     if (status == STATUS_PENDING) {
         IoCancelIrp(irp);                              /* ends early or with its data */
-        wait.QuadPart = -50000000LL;
+        wait.QuadPart = -WK_S64C(50000000);
         status = KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, &wait) == STATUS_SUCCESS ? iosb.Status : STATUS_TIMEOUT;
     }
     say(x, "  cancelled 64 KB bulk IN: status %08lx, %lu bytes\r\n", status, u.TransferBufferLength);
@@ -250,7 +258,7 @@ static void audioTests(EXT *x, PUSB_CONFIGURATION_DESCRIPTOR cd)
         ISO_SLOT *t = &slot[done % ISO_URBS];
         struct _URB_ISOCH_TRANSFER *u = &t->Urb->UrbIsochronousTransfer;
         LARGE_INTEGER wait;
-        wait.QuadPart = -20000000LL;
+        wait.QuadPart = -WK_S64C(20000000);
         if (KeWaitForSingleObject(&t->Done, Executive, KernelMode, FALSE, &wait) != STATUS_SUCCESS) {
             say(x, "  isochronous URB %lu did not complete\r\n", done);
             break;

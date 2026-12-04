@@ -1,0 +1,12 @@
+# WPADET.EXE, built with the run time of src/rt and Open Watcom 2.
+# These kernel32 entry points are also used by the NT 3.1 programs' lists.
+# This is a check of the built imports, not a guest reading.
+# Copyright (c) 2026 Retro Driver Consortium.
+# SPDX-License-Identifier: GPL-2.0-or-later
+kernel32.dll!CloseHandle
+kernel32.dll!CreateFileA
+kernel32.dll!ExitProcess
+kernel32.dll!GetCommandLineA
+kernel32.dll!ReadFile
+kernel32.dll!VirtualAlloc
+kernel32.dll!VirtualFree

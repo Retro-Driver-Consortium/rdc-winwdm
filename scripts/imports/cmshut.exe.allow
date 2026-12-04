@@ -1,0 +1,5 @@
+# CMSHUT.EXE: QA trigger for the Windows 95 shutdown reading.
+kernel32.dll!ExitProcess
+kernel32.dll!GetCommandLineA
+kernel32.dll!GetModuleHandleA
+user32.dll!ExitWindowsEx

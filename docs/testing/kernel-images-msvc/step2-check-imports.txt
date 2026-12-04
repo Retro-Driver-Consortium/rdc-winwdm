@@ -1,0 +1,10 @@
+self-test: 53 cases, 0 wrong
+ok   build/KS.SYS: 8 imports, list ks.sys.allow
+ok   build/USBD.SYS: 2 imports, list usbd.sys.allow
+ok   build/W100.SYS: 30 imports, list w100.sys.allow
+ok   build/W105.SYS: 30 imports, list w105.sys.allow
+ok   build/W110.SYS: 30 imports, list w110.sys.allow
+ok   build/W120.SYS: 30 imports, list w120.sys.allow
+ok   build/W130.SYS: 30 imports, list w130.sys.allow
+ok   build/WINWDM.SYS: 30 imports, list winwdm.sys.allow
+check-imports: 8 images, 0 failed
