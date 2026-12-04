@@ -1,5 +1,5 @@
 WINWDM
-Development build for 32-bit x86
+Version 1.2 for 32-bit x86
 
 There is no installation disk: copy the folder for this computer, with
 everything in it, to the machine (from any medium, network share or archive),
