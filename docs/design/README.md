@@ -80,6 +80,6 @@ A record carries no date, copies no code of another project, names no review too
 | [0068](0068-nt-host-wc-uswc-mp-pae.md) | NT host SpecifyCache on WC, USWC, multiprocessor and PAE profiles | proposed | 1.8, 1.8-R |
 | [0069](0069-pci-nic-hardware-names.md) | Hardware names of NDIS 5.1 miniports for PCI network adapters | proposed | 6.14, 6.14-R |
 | [0070](0070-ndis-vxd-full-table-lookup.md) | Full NDIS.VXD table lookup on Windows 98 and Me | proposed | 6.12, 6.12-R |
-| [0075](0075-wpa-pipe-and-service-lifecycle.md) | WPA pipe authentication and service lifecycle | proposed | 6.9 |
-| [0076](0076-wpa-legacy-random.md) | WPA random fallback on legacy Win32 | proposed | 6.9 |
+| [0075](0075-wpa-pipe-and-service-lifecycle.md) | WPA pipe authentication and service lifecycle | agreed | 6.9 |
+| [0076](0076-wpa-legacy-random.md) | WPA random fallback on legacy Win32 | agreed | 6.9 |
 | [0077](0077-nt-common-buffer-above-16mb.md) | Early NT host common-buffer reserve | agreed | 4.6, 4.6-R |
