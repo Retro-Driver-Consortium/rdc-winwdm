@@ -425,6 +425,19 @@ static BOOLEAN probe(PVOID target)
                 controlKept && NT_SUCCESS(deleteClosed);
         }
     }
+    /* A delete of a value that is not there: NAME_NOT_FOUND, and the wrapper
+     * closed its own private handle (a query on the caller's handle still works). */
+    {
+        UNICODE_STRING missing;
+        ULONG scratch[(FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(ULONG))/sizeof(ULONG)];
+        ULONG used2;
+        RtlInitUnicodeString(&missing, L"NoSuchValue502");
+        deleted = deleteValue(key, &missing);
+        value("missing-delete", deleted);
+        status = ZwQueryValueKey(key, &control, KeyValuePartialInformation, scratch, sizeof(scratch), &used2);
+        value("caller-handle-after-missing-delete", status);
+        wrapperOk = wrapperOk && deleted == STATUS_OBJECT_NAME_NOT_FOUND && NT_SUCCESS(status);
+    }
     removed = ZwDeleteKey(key);
     value("delete-fixture-key", removed);
     closed = closeDeleteHandle(key, &control, "close-fixture-key");
