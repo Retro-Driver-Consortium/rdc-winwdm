@@ -135,6 +135,7 @@ Var NativeAddonInstalled
 Var Wdm120Placed
 Var Ndis51Kept
 Var Ndis51VxdWritten
+Var NdisSupplementReady
 Var NdisStarted
 Var HostMade
 Var InstalledNdis
@@ -152,6 +153,7 @@ Section /o "NDIS" SecNdis
 @NT_CAP@
 SectionEnd
 Section /o "WPA" SecWpa
+@WPA_GATE@
 SectionEnd
 Section /o "WDM 1.20" SecWdm120
 SectionEnd
@@ -281,6 +283,15 @@ Function ProbeWpa
     Call TargetLeave
     ${If} ${SectionIsSelected} ${SecWpa}
       FileWrite $R0 " on"
+    ${EndIf}
+  ${ElseIf} $LevelSystem == "WIN98"
+  ${AndIf} $WpaEnabled == 1
+    ${NSD_Check} $WpaBox
+    !insertmacro Click $WpaBox
+    Call TargetLeave
+    ${If} ${SectionIsSelected} ${SecWpa}
+    ${AndIf} ${SectionIsSelected} ${SecNdis}
+      FileWrite $R0 "with supplement"
     ${EndIf}
   ${ElseIf} $LevelSystem == "NT4"
   ${AndIf} $Maintenance == 1
@@ -459,7 +470,23 @@ SectionEnd"""
     SetErrorLevel 2
     Quit
   ndis_installed:"""
-    program = PROGRAM.replace("@BASE_SECTION@", base_section).replace("@NT_CAP@", nt_cap)
+    # Execute the production WPA gate and record entry to the payload.
+    wpa = source.split('Section /o "-WPA supplicant" SecWpa\n', 1)[1]
+    wpa_gate = wpa.split("  wpa_ready:\n", 1)[0]
+    for probe_name, condition in (
+        ("IsWin98", '$LevelSystem == "WIN98SE"'),
+        ("IsWinME", '$LevelSystem == "WINME"'),
+        ("IsWin2000", '$LevelSystem == "WIN2000"'),
+        ("IsNT", '$LevelSystem == "NT4"'),
+        ("IsWin95", '$LevelSystem == "WIN95"'),
+    ):
+        wpa_gate = wpa_gate.replace("${" + probe_name + "}", condition)
+    wpa_gate += r"""  wpa_ready:
+    FileOpen $0 "$EXEDIR\wpa-ready.txt" w
+    FileClose $0
+  wpa_done:"""
+    program = (PROGRAM.replace("@BASE_SECTION@", base_section).replace("@NT_CAP@", nt_cap)
+               .replace("@WPA_GATE@", wpa_gate))
     program += init.replace(probe, "Call TestSystem").replace(
         "Call ReadMaintenance", "Call ReadTestMaintenance").replace("FunctionEnd\n", r'''
   ; Simulate ticking the component on the page after .onInit.
@@ -468,6 +495,16 @@ SectionEnd"""
   ${GetOptions} $0 "/TESTNDIS" $1
   ${IfNot} ${Errors}
     !insertmacro SelectSection ${SecNdis}
+  ${EndIf}
+  ; Reach the install-time gate even if .onInit would refuse /WPA.
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/TESTWPAGATE=" $1
+  ${IfNot} ${Errors}
+    !insertmacro SelectSection ${SecWpa}
+    StrCpy $NativeAddonInstalled $1 1 0
+    StrCpy $InstalledNdis $1 1 1
+    StrCpy $NdisSupplementReady $1 1 2
   ${EndIf}
 FunctionEnd
 ''')
@@ -619,6 +656,30 @@ def on_windows(makensis):
                 (paths[1] / "HOST").rmdir()
                 paths[1].rmdir()
         print(f"DESKTOP Setup add-on rollback: {len(rollback_cases)} runtime cases passed")
+        wpa_ready = scratch / "wpa-ready.txt"
+        # State digits represent a successful native add-on, an existing
+        # supplement and a supplement installed during this run.
+        wpa_gate_cases = (
+            ("WIN98", "", "000", False),
+            ("WIN98", "", "100", False),  # Only the approximate WDM add-on succeeded.
+            ("WIN98", "/NDIS", "100", False),  # The selected supplement failed.
+            ("WIN98", "", "010", True),
+            ("WIN98", "/NDIS", "101", True),
+            ("WIN98SE", "", "000", True),
+            ("WINME", "", "000", True),
+            ("WIN2000", "", "000", True),
+            ("WIN98SE", "/TESTMAINT=00", "000", True),
+            ("WIN98", "/TESTMAINT=00", "000", False),
+        )
+        for system, switches, state, expected in wpa_gate_cases:
+            wpa_ready.unlink(missing_ok=True)
+            args = [str(scratch / "plan.exe"), "/S", "/TESTOS=" + system,
+                    "/TESTWPAGATE=" + state, *switches.split()]
+            subprocess.run(args, cwd=scratch, env=environment, timeout=15, check=True)
+            if wpa_ready.is_file() != expected:
+                raise RuntimeError(f"{system} {switches}: wrong WPA readiness with state {state}")
+        print(f"DESKTOP Setup WPA gate: {len(wpa_gate_cases)} runtime cases passed")
+
         cap = scratch / "nt-cap.txt"
         for host_made, expected in (("0", None), ("1", "0x500")):
             cap.unlink(missing_ok=True)
@@ -661,8 +722,11 @@ def on_windows(makensis):
                               "Other greyed WDM levels differ from the native level.")
                 ndis_note = "Windows' own NDIS 5.0 is the default and needs no WINWDM components."
                 if system == "WIN98":
-                    ndis_note = ("NDIS 4.1 is the default. The 5.0 supplement adds 5.1 functions. "
-                                 "See the NDIS guide for the 13 refused imports.")
+                    if switches == "/TESTNDIS":
+                        ndis_note = ("Setup has selected NDIS 5.0. The supplement adds 5.1 functions. "
+                                     "See the NDIS guide for the 13 refused imports.")
+                    else:
+                        ndis_note = "Windows uses its native NDIS 4.1 without the optional 5.0 supplement."
                 if system == "WIN2000":
                     wdm_reason = ("Other greyed WDM levels differ from the native level. Warning: "
                                   "WDM 1.20 supplies limited functions for drivers that use the supplement.")
@@ -671,7 +735,7 @@ def on_windows(makensis):
                                   " Tick the NDIS layer on the previous page to add WKN51's limited NDIS 5.1 driver support.")
                 want.extend((NATIVE_CAPTIONS[system], wdm_reason, ndis_note))
             if system == "WIN98" and fe_gate == "greyed":
-                want[-1] = "NDIS 4.1 is the default. 5.0: excludes drivers using 13 missing imports."
+                want[-1] = "Windows uses its native NDIS 4.1. 5.0: excludes drivers using 13 missing imports."
             if after_toggle:
                 want.append(after_toggle)
             result = output.read_text(encoding="ascii").splitlines()
@@ -691,6 +755,7 @@ def on_windows(makensis):
             ("NT4", "/TESTMAINT=11 /REMOVE-WPA", "2", ""),
             ("NT4", "/TESTMAINT=10 /NDISLEVEL=5.1", "2", "03"),
             ("WIN98", "", "0", ""),
+            ("WIN98", "/TESTNDIS", "2", "with supplement"),
             ("WIN98SE", "/NDIS", "2", ""),
             ("WINME", "/NDIS", "2", ""),
             ("WIN2000", "/NDIS", "2", ""),

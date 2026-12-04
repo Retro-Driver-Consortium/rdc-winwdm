@@ -430,10 +430,12 @@ Function TargetPage
 !endif
   ${If} $LevelSystem == "WIN98"
     ; Draft wording for the maintainers.
-    ${If} $NdisReason != ""
-      StrCpy $0 "NDIS 4.1 is the default. 5.0: $NdisReason."
+    ${If} $LevelNdisInput == "5.0"
+      StrCpy $0 "Setup has selected NDIS 5.0. The supplement adds 5.1 functions. See the NDIS guide for the 13 refused imports."
+    ${ElseIf} $NdisReason != ""
+      StrCpy $0 "Windows uses its native NDIS 4.1. 5.0: $NdisReason."
     ${Else}
-      StrCpy $0 "NDIS 4.1 is the default. The 5.0 supplement adds 5.1 functions. See the NDIS guide for the 13 refused imports."
+      StrCpy $0 "Windows uses its native NDIS 4.1 without the optional 5.0 supplement."
     ${EndIf}
   ${ElseIf} $NdisReason == "pending NDIS 5.1 completion"
     ; Draft wording: the native NDIS 5.0 is the default on 98 SE, Me and 2000.
