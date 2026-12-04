@@ -62,50 +62,51 @@ The WDM reference and its limits:
 - Windows 98 First Edition loads WDM drivers through `NTKERN.VXD` without requiring WINWDM (maintainers: "Don't require it (Recommended)"). Its optional WINWDM NDIS 5 supplement belongs to release 2.
 - Independent hardware drivers may need interrupts, DMA, memory management, bus and class drivers, system-wide Plug and Play and power coordination, or more kernel APIs.
 - Full WDM 6.0 compatibility remains open.
-- Loading independent, unmodified manufacturer WDM binaries on the requested legacy systems remains a release requirement ([Microsoft WDM version table](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable)).
+- Loading independent, unmodified manufacturer WDM binaries on the requested legacy systems remains a release requirement.
+- Microsoft's table of native WDM versions: [IoIsWdmVersionAvailable](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ioiswdmversionavailable).
 
 This project is developed with AI assistance, so bugs are not unexpected. Please [report them](#reporting-a-bug).
 
 **Contents:** [What works on which Windows](#what-works-on-which-windows) - [Installation Steps](#installation-steps) ([Downloads](#downloads), [Requirements](#requirements), [SETUP.EXE](#install-with-setupexe), [by hand](docs/using/install.md)) - [Using it](#using-it) - [Tested on](#tested-on) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitationsissues) - [Approximate APIs](#approximate-apis) - [The WDM driver host](#the-wdm-driver-host-on-native-nt) - [The source interface](#the-source-interface) - [Building](#toolchain-and-building) - [Repository Layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licensing](#licensing-and-provenance)
 
-Pages of the installers in guests, each image 640 by 480. Click an image for the full size. The wording differs by system and installer; the steps for each system are in [docs/using/ndis.md](docs/using/ndis.md).
+Pages of the installers in guests, each image 640 by 480. Click an image for the full size. The wording differs by system and installer. The install steps are in [docs/using/install.md](docs/using/install.md) and the adapter steps in [docs/using/ndis.md](docs/using/ndis.md).
 
 <table>
 <tr>
-<td align="center"><a href="docs/images/install/nt31-1-welcome.png"><img src="docs/images/install/nt31-1-welcome.png" width="300" alt="NT 3.1 welcome page"></a><br>NT 3.1: Welcome</td>
-<td align="center"><a href="docs/images/install/nt31-2-components.png"><img src="docs/images/install/nt31-2-components.png" width="300" alt="NT 3.1 components page"></a><br>NT 3.1: Choose components, all three optional boxes ticked</td>
-<td align="center"><a href="docs/images/install/nt31-3-levels.png"><img src="docs/images/install/nt31-3-levels.png" width="300" alt="NT 3.1 reported levels page"></a><br>NT 3.1: Reported levels</td>
+<td align="center"><a href="docs/images/install/nt31-1-welcome.png"><img src="docs/images/install/nt31-1-welcome.png" width="300" alt="NT 3.1 welcome page"></a><br>NT 3.1 (NT3 Setup): Welcome</td>
+<td align="center"><a href="docs/images/install/nt31-2-components.png"><img src="docs/images/install/nt31-2-components.png" width="300" alt="NT 3.1 components page"></a><br>NT 3.1 (NT3 Setup): Choose components, all three optional boxes ticked</td>
+<td align="center"><a href="docs/images/install/nt31-3-levels.png"><img src="docs/images/install/nt31-3-levels.png" width="300" alt="NT 3.1 reported levels page"></a><br>NT 3.1 (NT3 Setup): Reported levels</td>
 </tr>
 <tr>
-<td align="center"><a href="docs/images/install/nt31-4-adapter-message.png"><img src="docs/images/install/nt31-4-adapter-message.png" width="300" alt="NT 3.1 hosted adapter message"></a><br>NT 3.1: Message shown after the NDIS layer is installed</td>
-<td align="center"><a href="docs/images/install/nt31-5-complete.png"><img src="docs/images/install/nt31-5-complete.png" width="300" alt="NT 3.1 setup complete page"></a><br>NT 3.1: Setup complete</td>
+<td align="center"><a href="docs/images/install/nt31-4-adapter-message.png"><img src="docs/images/install/nt31-4-adapter-message.png" width="300" alt="NT 3.1 hosted adapter message"></a><br>NT 3.1 (NT3 Setup): Message shown after the NDIS layer is installed</td>
+<td align="center"><a href="docs/images/install/nt31-5-complete.png"><img src="docs/images/install/nt31-5-complete.png" width="300" alt="NT 3.1 setup complete page"></a><br>NT 3.1 (NT3 Setup): Setup complete</td>
 <td></td>
 </tr>
 <tr>
-<td align="center"><a href="docs/images/install/nt40-1-welcome.png"><img src="docs/images/install/nt40-1-welcome.png" width="300" alt="NT 4.0 welcome page"></a><br>NT 4.0: Welcome</td>
-<td align="center"><a href="docs/images/install/nt40-2-components.png"><img src="docs/images/install/nt40-2-components.png" width="300" alt="NT 4.0 components page"></a><br>NT 4.0: Choose components</td>
-<td align="center"><a href="docs/images/install/nt40-3-levels.png"><img src="docs/images/install/nt40-3-levels.png" width="300" alt="NT 4.0 reported levels page"></a><br>NT 4.0: Reported levels</td>
+<td align="center"><a href="docs/images/install/nt40-1-welcome.png"><img src="docs/images/install/nt40-1-welcome.png" width="300" alt="NT 4.0 welcome page"></a><br>NT 4.0 (DESKTOP Setup, Explorer): Welcome</td>
+<td align="center"><a href="docs/images/install/nt40-2-components.png"><img src="docs/images/install/nt40-2-components.png" width="300" alt="NT 4.0 components page"></a><br>NT 4.0 (DESKTOP Setup, Explorer): Choose components</td>
+<td align="center"><a href="docs/images/install/nt40-3-levels.png"><img src="docs/images/install/nt40-3-levels.png" width="300" alt="NT 4.0 reported levels page"></a><br>NT 4.0 (DESKTOP Setup, Explorer): Reported levels</td>
 </tr>
 <tr>
-<td align="center"><a href="docs/images/install/nt40-4-installing.png"><img src="docs/images/install/nt40-4-installing.png" width="300" alt="NT 4.0 installing page"></a><br>NT 4.0: Installing</td>
-<td align="center"><a href="docs/images/install/nt40-5-adapter-message.png"><img src="docs/images/install/nt40-5-adapter-message.png" width="300" alt="NT 4.0 hosted adapter message"></a><br>NT 4.0: Hosted adapter message box</td>
-<td align="center"><a href="docs/images/install/nt40-6-info.png"><img src="docs/images/install/nt40-6-info.png" width="300" alt="NT 4.0 WINWDM Info"></a><br>NT 4.0: WINWDM Info</td>
+<td align="center"><a href="docs/images/install/nt40-4-installing.png"><img src="docs/images/install/nt40-4-installing.png" width="300" alt="NT 4.0 installing page"></a><br>NT 4.0 (DESKTOP Setup, Explorer): Installing</td>
+<td align="center"><a href="docs/images/install/nt40-5-adapter-message.png"><img src="docs/images/install/nt40-5-adapter-message.png" width="300" alt="NT 4.0 hosted adapter message"></a><br>NT 4.0 (DESKTOP Setup, Explorer): Hosted adapter message box</td>
+<td align="center"><a href="docs/images/install/nt40-6-info.png"><img src="docs/images/install/nt40-6-info.png" width="300" alt="NT 4.0 WINWDM Info"></a><br>NT 4.0 (DESKTOP Setup, Explorer): WINWDM Info</td>
 </tr>
 <tr>
-<td align="center"><a href="docs/images/install/win95-1-welcome.png"><img src="docs/images/install/win95-1-welcome.png" width="300" alt="Windows 95 welcome page"></a><br>Windows 95: Welcome</td>
-<td align="center"><a href="docs/images/install/win95-2-components.png"><img src="docs/images/install/win95-2-components.png" width="300" alt="Windows 95 components page"></a><br>Windows 95: Choose components</td>
-<td align="center"><a href="docs/images/install/win95-3-levels.png"><img src="docs/images/install/win95-3-levels.png" width="300" alt="Windows 95 reported levels page"></a><br>Windows 95: Reported levels</td>
+<td align="center"><a href="docs/images/install/win95-1-welcome.png"><img src="docs/images/install/win95-1-welcome.png" width="300" alt="Windows 95 welcome page"></a><br>Windows 95 (DESKTOP Setup): Welcome</td>
+<td align="center"><a href="docs/images/install/win95-2-components.png"><img src="docs/images/install/win95-2-components.png" width="300" alt="Windows 95 components page"></a><br>Windows 95 (DESKTOP Setup): Choose components</td>
+<td align="center"><a href="docs/images/install/win95-3-levels.png"><img src="docs/images/install/win95-3-levels.png" width="300" alt="Windows 95 reported levels page"></a><br>Windows 95 (DESKTOP Setup): Reported levels</td>
 </tr>
 <tr>
-<td align="center"><a href="docs/images/install/win95-4-adapter-message.png"><img src="docs/images/install/win95-4-adapter-message.png" width="300" alt="Windows 95 hosted adapter message"></a><br>Windows 95: Hosted adapter message box</td>
-<td align="center"><a href="docs/images/install/win95-5-finish.png"><img src="docs/images/install/win95-5-finish.png" width="300" alt="Windows 95 finish page"></a><br>Windows 95: Finish</td>
-<td align="center"><a href="docs/images/install/win95-6-info.png"><img src="docs/images/install/win95-6-info.png" width="300" alt="Windows 95 WINWDM Info"></a><br>Windows 95: WINWDM Info</td>
+<td align="center"><a href="docs/images/install/win95-4-adapter-message.png"><img src="docs/images/install/win95-4-adapter-message.png" width="300" alt="Windows 95 hosted adapter message"></a><br>Windows 95 (DESKTOP Setup): Hosted adapter message box</td>
+<td align="center"><a href="docs/images/install/win95-5-finish.png"><img src="docs/images/install/win95-5-finish.png" width="300" alt="Windows 95 finish page"></a><br>Windows 95 (DESKTOP Setup): Finish</td>
+<td align="center"><a href="docs/images/install/win95-6-info.png"><img src="docs/images/install/win95-6-info.png" width="300" alt="Windows 95 WINWDM Info"></a><br>Windows 95 (DESKTOP Setup): WINWDM Info</td>
 </tr>
 </table>
 
 ## What works on which Windows
 
-Each table lists, for one Windows release, the level the system shipped with, the level rdc-winwdm makes available there, and the level recommended.
+Each table lists, for each Windows release in its rows, the level the system shipped with, the level rdc-winwdm makes available there, and the level recommended.
 
 - A level marked (supplement) is given to drivers beside the system's own NDIS, which goes on reporting its own level.
 - The target is WDM 1.20 and NDIS 5.1, the level of Windows XP.
@@ -198,11 +199,11 @@ There is no installation disk. The kit is one download:
 | Windows | What to have first |
 |---|---|
 | NT 3.1, 3.50, 3.51 with Program Manager (`NT3`) | An administrator account. |
-| NT 4.0 (`NT3` with Program Manager, or `DESKTOP` with Explorer) | An administrator account. |
+| NT 4.0 (`NT3` with Program Manager, or `DESKTOP` with Explorer) | An administrator account. The starter `SETUP.EXE` always runs `DESKTOP\SETUP.EXE` here; with Program Manager, run `NT3\SETUP.EXE` yourself. |
 | 95 (later release), 98, Me, 2000 with Explorer (`DESKTOP`) | On 2000, an administrator account. On Windows 9x, restart Windows after Setup and before opening Info. |
-| 98, Me, 2000 | Nothing: the native WDM defaults need no WINWDM components. The NDIS layer, the `WKN51` supplement and, on 2000 only, the WDM 1.20 supplement are optional. Setup shows WDM 1.20 as unavailable on 98 and Me. |
+| 98 SE, Me, 2000 | Nothing more: the native WDM defaults need no WINWDM components. The NDIS layer and the `WKN51` supplement are optional. On 2000 only, the WDM 1.20 supplement is optional too. Setup shows WDM 1.20 as unavailable on 98 and Me. |
 | 98 First Edition | Not required: it runs WDM drivers natively through `NTKERN.VXD`. |
-| Windows 3.x and the systems after Windows 2000 | Not installed by Setup. The starter says so and does nothing. |
+| Windows 3.x and the systems after Windows 2000 | Windows 3.x cannot run Setup. The systems after Windows 2000 are not installed by it: the starter says so and does nothing. |
 
 On Windows 95 and Windows NT 3.1 to 4.0 the WDM drivers of rdc-usb-windows need WINWDM. Install rdc-winwdm first, then rdc-usb-windows.
 
@@ -211,7 +212,7 @@ On Windows 95 and Windows NT 3.1 to 4.0 the WDM drivers of rdc-usb-windows need 
 You can also install by hand. [Installing WINWDM](docs/using/install.md) has the platform limits, the unattended switches and the manual steps.
 
 1. Unzip the whole package, keeping its folders together. You may unzip it elsewhere and copy it, folders together, by any medium or network share.
-2. Run `SETUP.EXE` at the top of the package. It starts the installer for your system from the folder it sits in, `DESKTOP\SETUP.EXE` or `NT3\SETUP.EXE` in the table below.
+2. Run `SETUP.EXE` at the top of the package. It starts the installer for your system from the folder it sits in, `DESKTOP\SETUP.EXE` or `NT3\SETUP.EXE`. On NT 3.1, 3.50 and 3.51 it starts `NT3`. On NT 4.0 it starts `DESKTOP`, so with Program Manager run `NT3\SETUP.EXE` yourself (see the table below).
 3. The starter passes its command line through, so `SETUP.EXE /S /NDIS` works from the top. It tells you plainly when the system is one the kit does not install on. You may run the folder's own installer directly instead.
 4. Choose the reported WDM and NDIS levels in DESKTOP or NT3 Setup. On Windows 98, Me and 2000 the native defaults need no WINWDM components.
 
@@ -226,7 +227,7 @@ The NDIS layer and the supplicant:
 - On Windows 95 and Windows NT 3.1 to 4.0, `NT3\SETUP.EXE` and `DESKTOP\SETUP.EXE` also offer the NDIS layer. It is not selected by default. `SETUP.EXE /S /NDIS` selects it on Explorer guests.
 - The WPA and WPA2 supplicant is a further box under the NDIS layer, also unticked (`/S /NDIS /WPA`). On Windows 98, Me and 2000 its protocol is added through the network settings.
 - When the NDIS layer is installed on Windows NT 3.1 to 4.0 and Windows 95, Setup shows a message box. It tells you which folder to give the system when you add the hosted network adapter (see the screenshots above).
-- After installing the layer, add each network adapter from the kit's `NDIS` folder, as [docs/using/ndis.md](docs/using/ndis.md) describes.
+- After installing the layer, add each network adapter from the `NDIS` folder inside the folder the kit was installed to, as [docs/using/ndis.md](docs/using/ndis.md) describes.
 - The wizard's pages and the rest of the install text, including the memory each target reserves, are in [docs/using/install.md](docs/using/install.md).
 
 To uninstall, first remove each WINWDM network adapter from the network settings if the NDIS layer was installed ([docs/using/ndis.md](docs/using/ndis.md)). Then follow the removal steps for your installer in the table above.
@@ -250,11 +251,13 @@ Every guest reading of WINWDM recorded so far is an emulator reading, on QEMU. A
 
 | System (QEMU guest) | What was read | Record |
 |---|---|---|
-| Windows 95 retail and OSR2 | Setup, Info and Uninstall; `WINWDM.386` loading unchanged drivers; USB class stack (keyboard, storage, serial), standby and shutdown; NDIS 5.0 and 5.1 traffic; level caps | [Later-release reading matrix](docs/testing/release-1-readings.md), [guest readings](docs/testing/release-1-guest-readings.md), [Windows 95 USB readings](docs/testing/w95usb-readings.md), [NDIS final-round readings](docs/testing/ndis-final-round-readings.md) |
-| Windows NT 3.1, 3.50, 3.51 and 4.0 | `NT3` Setup and Uninstall; the driver host with child devices, removal and restart; WDM 1.10 surface; level caps; audio playback and capture through `WDMWAVE.DLL` (3.50, 3.51); NDIS 5.0 and 5.1 traffic | the same records, and [driver host bus drivers](docs/testing/wdmhost-bus-drivers.md), [WDM 1.10 surface](docs/testing/wdm-110-surface.md) |
-| Windows 98 First Edition, Second Edition and Me | Desktop Setup with the WDM 1.20 option off and on; the NDIS 5.1 supplement and its cold-start fix | [Later-release reading matrix](docs/testing/release-1-readings.md), [issue 0006](docs/issues/0006-win98-ndis51-cold-boot-problem-02.md) |
+| Windows 95 retail and OSR2 | Setup, Info and Uninstall (with cleanup caveats); `WINWDM.386` loading unchanged drivers; USB class stack (keyboard, storage, serial), standby and shutdown; NDIS hosting (the NDIS records say which edition and NDIS version); level caps | [Later-release reading matrix](docs/testing/release-1-readings.md), [guest readings](docs/testing/release-1-guest-readings.md), [Windows 95 USB readings](docs/testing/w95usb-readings.md), [NDIS final-round readings](docs/testing/ndis-final-round-readings.md) |
+| Windows NT 3.1, 3.50, 3.51 and 4.0 | `NT3` Setup and Uninstall (partly: the NT 4.0 cycle is owed); the driver host with child devices, removal and restart; WDM 1.10 surface; level caps; audio playback and capture through `WDMWAVE.DLL` (3.50, 3.51); NDIS hosting (the NDIS records say which version) | the same records, and [driver host bus drivers](docs/testing/wdmhost-bus-drivers.md), [WDM 1.10 surface](docs/testing/wdm-110-surface.md) |
+| Windows 98 First Edition, Second Edition and Me | Desktop Setup with the WDM 1.20 option off and on, read on earlier Setup builds (current Setup greys the option out on all three) | [Later-release reading matrix](docs/testing/release-1-readings.md) |
+| Windows 98 Second Edition and Me | The NDIS 5.1 supplement and its cold-start fix (First Edition is not closed by it) | [issue 0006](docs/issues/0006-win98-ndis51-cold-boot-problem-02.md) |
 | Windows 2000 RTM and SP4 | Adoption of drivers into the WDM 1.20 supplement; vendor KMDF NDIS drivers through the stub loader | [Later-release reading matrix](docs/testing/release-1-readings.md), [KMDF on Windows 2000](docs/testing/kmdf-2000-readings.md) |
 
+- Some NDIS readings used a real USB adapter passed through to QEMU; the records say which.
 - What is partial or still owed is in [Later-release coverage gaps](docs/testing/untested-later-release.md).
 - The imported tree's own results are in [docs/testing/readme-results.md](docs/testing/readme-results.md) and [src/qa/RESULTS.md](src/qa/RESULTS.md).
 - Operating system images and vendor driver packages are supplied separately by the tester.
@@ -278,7 +281,7 @@ Every guest reading of WINWDM recorded so far is an emulator reading, on QEMU. A
 | `FEAUDIO\` | `QEMUAUD.INF`, an optional INF for USB audio on Windows 98 First Edition, matching VID 46F4 and PID 0002 |
 | `winwdm.lib`, `winwdm-vmm.lib` | The SDK libraries for a native NT driver and for the VMM backend |
 | `KITCHK.EXE` | Reports the installed target and checks the kit after installation |
-| `SHA256SUMS` | The SHA-256 of each file of the kit |
+| `SHA256SUMS` | The SHA-256 of each other file of the kit |
 | `readme.txt`, `LICENSE` | The release notes in plain text, which point to this README, and the licence |
 | `licenses\` | The third-party notices: `GCC-runtime-library-exception.txt`, `MinGW-w64.txt`, `NSIS.txt`, `Open-Watcom.txt` and `wpa_supplicant.txt` |
 
@@ -303,7 +306,7 @@ A reported issue is recorded under [docs/issues/](docs/issues/README.md) with wh
 The [release notes](docs/using/release-notes.md#known-limitations-of-the-later-release-kit) have the full list. The ones most likely to matter:
 
 - **Compatibility:** full WDM 6.0 compatibility remains open. Which DDIs and external drivers work depends on the implemented services (see [Approximate APIs](#approximate-apis)).
-- **Optional class modules** (`bin/AUDIO/PORTCLS.SYS` and `KS.SYS` on native NT). These remain open:
+- **Optional class modules** (`AUDIO\PORTCLS.SYS` and `KS.SYS` on native NT). These remain open:
   - general packet capture and queuing;
   - the PortCls Wave and Topology ports and adapter registration;
   - hardware playback on pre-WDM NT;
@@ -327,9 +330,10 @@ The [release notes](docs/using/release-notes.md#known-limitations-of-the-later-r
 - **Windows 95 and 98:** the stage-1 driver image loader control is available in the test build of `WINWDM.386`.
 - **WINUSB bridge:** controller selective suspend remains outside its scope.
 - **Issues and field reports:** [docs/issues/](docs/issues/README.md) lists seven so far.
-  - 0005 (a second REMOVE of a failed hosted child on NT) is fixed.
+  - 0005 (a second REMOVE of a failed hosted child on NT) is fixed. The failed-start path is proven by the host test only.
   - 0006 is fixed on 98 Second Edition and Me. First Edition is open.
-  - 0001 to 0004 (Windows 95 OSR2 and retail, on QEMU) are open.
+  - 0001 (Windows 95, stop before `Init_Complete`) is answered on OSR2 by one emulator reading and is open on retail.
+  - 0002 to 0004 (Windows 95 OSR2 and retail, on QEMU) are open.
   - 0007 (`WKWPA.EXE` at the first start on 98 Second Edition) is mitigated and not reproduced.
 - **Readings:** see [Later-release reading matrix](docs/testing/release-1-readings.md) and [Later-release coverage gaps](docs/testing/untested-later-release.md). The release notes are [docs/using/release-notes.md](docs/using/release-notes.md).
 
