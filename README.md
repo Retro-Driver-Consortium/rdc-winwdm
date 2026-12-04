@@ -125,9 +125,9 @@ Each table lists, for one Windows release, the level the system shipped with, th
 | Windows NT 3.5 | none | 1.10 (1.20 by option) | 1.10 | reports 1.10; approximate 1.20 by the user's choice |
 | Windows NT 3.51 | none | 1.10 (1.20 by option) | 1.10 | reports 1.10; approximate 1.20 by the user's choice |
 | Windows NT 4.0 | none | 1.10 (1.20 by option) | 1.10 | reports 1.10; approximate 1.20 by the user's choice |
-| Windows 98 first edition | 1.00 | none | 1.00 | WINWDM not required |
-| Windows 98 Second Edition | 1.00 | none | 1.00 | WINWDM not required |
-| Windows Millennium Edition | 1.05 | none | 1.05 | WINWDM not required |
+| Windows 98 first edition | 1.00 | none | 1.00 | WDM not needed; NDIS 5.0 supplement in release 2 |
+| Windows 98 Second Edition | 1.00 | none | 1.00 | WDM not needed; optional NDIS 5.1 supplement (WKN51) and WPA |
+| Windows Millennium Edition | 1.05 | none | 1.05 | WDM not needed; optional NDIS 5.1 supplement (WKN51) and WPA |
 | Windows 2000 | 1.10 | 1.20 for adopted drivers, by option | 1.10 | WINWDM not required; other drivers see native 1.10 |
 | Windows XP | 1.20 | none | 1.20 | reference only; not in scope |
 
@@ -136,7 +136,8 @@ Native versions: Microsoft, IoIsWdmVersionAvailable (wdm.h), https://learn.micro
 - On Windows 95 and Windows NT 3.1 to 4.0 there is no WDM of the system's own, so rdc-winwdm is the provider.
   - A host reports a level only once it is implemented.
   - Windows 95 gets 1.0 through `WINWDM.386`. NT gets 1.10 through `WDMHOST.SYS` (design record 0006).
-- Windows 98 first edition and later carry WDM of their own and are not in scope. WINWDM is not required there (maintainers: "Don't require it (Recommended)").
+- Windows 98 first edition and later carry WDM of their own and are not in scope. WINWDM's WDM layer is not needed there (maintainers: "Don't require it (Recommended)").
+  - On Windows 98 Second Edition, Me and 2000, Setup can still add the optional NDIS layer and WPA, keeping the native WDM level.
 - WDM 1.20 is reported by the user's choice, with approximations where a service is not exact:
   - on Windows 95 and NT 3.1 to 4.0;
   - on Windows 2000, to the drivers adopted through its loader stubs.
@@ -153,7 +154,7 @@ Native versions: Microsoft, IoIsWdmVersionAvailable (wdm.h), https://learn.micro
 | Windows NT 3.5 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
 | Windows NT 3.51 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
 | Windows NT 4.0 | 4.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS; 4.1 from Service Pack 3 |
-| Windows 98 first edition | 4.1 | none | native | WINWDM not required |
+| Windows 98 first edition | 4.1 | none | native | WDM not needed; NDIS 5.0 supplement in release 2 |
 | Windows 98 Second Edition | 5.0 | 5.1 (supplement) | 5.0 | optional WKN51 supplement beside the system's NDIS; see [issue 0006](docs/issues/0006-win98-ndis51-cold-boot-problem-02.md) |
 | Windows Millennium Edition | 5.0 | 5.1 (supplement) | 5.0 | optional WKN51 supplement beside the system's NDIS; see [issue 0006](docs/issues/0006-win98-ndis51-cold-boot-problem-02.md) |
 | Windows 2000 | 5.0 | 5.1 | 5.0 | an NDIS 5.1 driver loaded through the layer's loader |
@@ -278,7 +279,8 @@ Every guest reading of WINWDM recorded so far is an emulator reading, on QEMU. A
 | `winwdm.lib`, `winwdm-vmm.lib` | The SDK libraries for a native NT driver and for the VMM backend |
 | `KITCHK.EXE` | Reports the installed target and checks the kit after installation |
 | `SHA256SUMS` | The SHA-256 of each file of the kit |
-| `readme.txt`, `LICENSE`, `licenses\` | The release notes in plain text, the licence and the third-party notices |
+| `readme.txt`, `LICENSE` | The release notes in plain text, which point to this README, and the licence |
+| `licenses\` | The third-party notices: `GCC-runtime-library-exception.txt`, `MinGW-w64.txt`, `NSIS.txt`, `Open-Watcom.txt` and `wpa_supplicant.txt` |
 
 ## Reporting a bug
 
@@ -499,6 +501,7 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1.
 - The Windows applications are built with Open Watcom's compilers and linker and link none of its library. Its source is available from the [Open Watcom project](https://github.com/open-watcom/open-watcom-v2).
 - The Explorer installer includes the NSIS zlib stub and plugins compiled for i386.
 - The build uses MinGW-w64 DDK declarations.
+- The WPA and WPA2 supplicant is built from wpa_supplicant 2.12, under its BSD licence of three clauses.
 - Their licensing and attribution notices are in [licenses](licenses/).
 - Windows guest screenshots document interoperability.
 - Operating system images and vendor driver packages are supplied separately by the tester.
