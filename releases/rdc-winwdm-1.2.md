@@ -8,9 +8,9 @@ What the rdc-winwdm 1.2 release archive holds: every file of the kit, at the roo
 
 The same files, byte for byte, are tracked in `releases/rdc-winwdm-1.2/`.
 
-Source commit: `9ebee1fa514eedef7f4d28824145ba56547f7fe1`.
+Source commit: `6dbf84ce04f330aa2f9d4d4aac05838c8d3be572`.
 
-Archive: `rdc-winwdm-1.2.zip`, 2788226 bytes, SHA-256 `4a1841845a3ded49749ddf60ad89c940acbfeb8bf44eb29829f8170b6c6b55cc`.
+Archive: `rdc-winwdm-1.2.zip`, 2791585 bytes, SHA-256 `2094ebc76f99e7e7cce3351da12eb1be9b2a6c1c630afad3b2e5c7555da9e312`.
 
 Each file's SHA-256 was recomputed from the archive and matches its `SHA256SUMS` line.
 
@@ -51,7 +51,7 @@ Each file's SHA-256 was recomputed from the archive and matches its `SHA256SUMS`
 | `licenses/NSIS.txt` | 15632 | `e7dd514003ab96cb3ddccbc028fe5c795fccf57dc41f21cfb9d4dd16ead23bf5` |
 | `licenses/Open-Watcom.txt` | 21128 | `7221bdce3cd8441bb3e3dbc713c8d0dfa7c4c59ec245be8a345a3ba6af2d8e9d` |
 | `licenses/wpa_supplicant.txt` | 3674 | `a2a89b8f6335cbac6ee8f631a33d334af9a6b9c955f8a7009117d71177924e0f` |
-| `readme.txt` | 2276 | `5a64105859b89ff0664b1196a3d43a4b3931f79e4bf01b56dbc750054a518d02` |
+| `readme.txt` | 12466 | `faef60de17ee815cad47c53b30324d66c16a6f527d5cd4ba7e9eaaadf4e71257` |
 | `winwdm-vmm.lib` | 9722 | `43588dff36c9ae4c1d4e0142b33a52c3a335c42a987cc56ccdbed0d80fccc276` |
 | `winwdm.lib` | 17540 | `7a81db02e15f3dc60d6ede1c91f505e8093f603b5982dffd42f1ac918ed8cb77` |
 
