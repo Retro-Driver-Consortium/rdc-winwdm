@@ -19,7 +19,7 @@ hal.dll!IoFlushAdapterBuffers
 hal.dll!IoFreeAdapterChannel
 hal.dll!IoFreeMapRegisters
 hal.dll!IoMapTransfer
-hal.dll!KdComPortInUse
+hal.dll!KdComPortInUse  DATA Common system-address lookup returns the data cell.
 hal.dll!KeGetCurrentIrql
 hal.dll!KeQueryPerformanceCounter
 hal.dll!KeStallExecutionProcessor
@@ -53,7 +53,7 @@ ntoskrnl.exe!ExCreateCallback
 ntoskrnl.exe!ExDeleteNPagedLookasideList
 ntoskrnl.exe!ExDeletePagedLookasideList
 ntoskrnl.exe!ExDeleteResourceLite
-ntoskrnl.exe!ExEventObjectType
+ntoskrnl.exe!ExEventObjectType  DATA AVStream validates caller-owned event handles.
 ntoskrnl.exe!ExFreePool
 ntoskrnl.exe!ExFreeToPagedLookasideList
 ntoskrnl.exe!ExGetExclusiveWaiterCount
@@ -77,7 +77,7 @@ ntoskrnl.exe!ExRegisterCallback
 ntoskrnl.exe!ExReinitializeResourceLite
 ntoskrnl.exe!ExReleaseFastMutexUnsafe
 ntoskrnl.exe!ExReleaseResourceLite
-ntoskrnl.exe!ExSemaphoreObjectType
+ntoskrnl.exe!ExSemaphoreObjectType  DATA AVStream validates caller-owned semaphore handles.
 ntoskrnl.exe!ExSetTimerResolution
 ntoskrnl.exe!ExUnregisterCallback
 ntoskrnl.exe!ExfInterlockedAddUlong
@@ -117,8 +117,8 @@ ntoskrnl.exe!IoDeleteDevice
 ntoskrnl.exe!IoDeleteSymbolicLink
 ntoskrnl.exe!IoDetachDevice
 ntoskrnl.exe!IoDisconnectInterrupt
-ntoskrnl.exe!IoDriverObjectType
-ntoskrnl.exe!IoFileObjectType
+ntoskrnl.exe!IoDriverObjectType  DATA Common system-address lookup returns the data cell.
+ntoskrnl.exe!IoFileObjectType  DATA KS validates peer-pin and clock handles.
 ntoskrnl.exe!IoFreeIrp
 ntoskrnl.exe!IoFreeMdl
 ntoskrnl.exe!IoGetAttachedDeviceReference
@@ -156,7 +156,7 @@ ntoskrnl.exe!IoUnregisterShutdownNotification
 ntoskrnl.exe!IoWriteErrorLogEntry
 ntoskrnl.exe!IofCallDriver
 ntoskrnl.exe!IofCompleteRequest
-ntoskrnl.exe!KdDebuggerNotPresent
+ntoskrnl.exe!KdDebuggerNotPresent  DATA Common system-address lookup returns the data cell.
 ntoskrnl.exe!KeBugCheckEx
 ntoskrnl.exe!KeCancelTimer
 ntoskrnl.exe!KeClearEvent
@@ -195,12 +195,12 @@ ntoskrnl.exe!KeSetPriorityThread
 ntoskrnl.exe!KeSetTimer
 ntoskrnl.exe!KeSetTimerEx
 ntoskrnl.exe!KeSynchronizeExecution
-ntoskrnl.exe!KeTickCount
+ntoskrnl.exe!KeTickCount  DATA Common system-address lookup returns the data cell.
 ntoskrnl.exe!KeWaitForMultipleObjects
 ntoskrnl.exe!KeWaitForSingleObject
 ntoskrnl.exe!KefAcquireSpinLockAtDpcLevel
 ntoskrnl.exe!KefReleaseSpinLockFromDpcLevel
-ntoskrnl.exe!Mm64BitPhysicalAddress
+ntoskrnl.exe!Mm64BitPhysicalAddress  DATA Common system-address lookup returns the data cell.
 ntoskrnl.exe!MmAllocateContiguousMemory
 ntoskrnl.exe!MmBuildMdlForNonPagedPool
 ntoskrnl.exe!MmCreateMdl
@@ -219,7 +219,7 @@ ntoskrnl.exe!MmUnlockPagableImageSection
 ntoskrnl.exe!MmUnlockPages
 ntoskrnl.exe!MmUnmapIoSpace
 ntoskrnl.exe!MmUnmapLockedPages
-ntoskrnl.exe!NlsMbCodePageTag
+ntoskrnl.exe!NlsMbCodePageTag  DATA Common system-address lookup returns the data cell.
 ntoskrnl.exe!NtClose
 ntoskrnl.exe!NtCreateFile
 ntoskrnl.exe!ObDereferenceObject

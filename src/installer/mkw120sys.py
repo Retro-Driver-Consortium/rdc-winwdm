@@ -90,6 +90,17 @@ STATES = ("State 98 FE", "State 98 SE", "State ME", "State 2000")
 SYSTEMS = ("98 FE", "98 SE", "ME", "2000")
 MODULES = ("ntoskrnl.exe", "hal.dll")
 DATA_EXPORT = "MmHighestUserAddress"
+
+# x86 data exports in the Windows 2000 and XP DDK import libraries.
+# The boot table uses their IAT addresses even for names only used by lookup.
+BOOT_DATA = {
+    "ntoskrnl.exe": frozenset({
+        "ExEventObjectType", "ExSemaphoreObjectType", "IoDriverObjectType",
+        "IoFileObjectType", "KdDebuggerNotPresent", "KeTickCount",
+        "Mm64BitPhysicalAddress", "NlsMbCodePageTag",
+    }),
+    "hal.dll": frozenset({"KdComPortInUse"}),
+}
 SUPPLIED = ("exact", "partial")
 
 # NTKERN forwards these to WMIDRV.sys, which cannot bind at Device_Init.
@@ -423,7 +434,9 @@ def gen(rows, common, out):
     for module, name in common:
         by_module.setdefault(module, []).append(name)
     for module in MODULES:
-        lines = ["LIBRARY %s" % module, "EXPORTS"] + ["    %s" % n for n in by_module[module]]
+        lines = ["LIBRARY %s" % module, "EXPORTS"]
+        lines.extend("    " + name + (" DATA" if name in BOOT_DATA[module] else "")
+                     for name in by_module[module])
         stem = "ntoskrnl" if module == "ntoskrnl.exe" else "hal"
         write_file(os.path.join(out, stem + ".def"), "\n".join(lines) + "\n")
 

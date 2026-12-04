@@ -76,6 +76,14 @@ LISTS = os.path.join(HERE, "imports")
 NT3_VARIANTS = ("plain", "ndis", "wpa")
 NT3_WIZARDS = ("setup.exe", "info.exe", "uninst.exe", "ntsvc.exe")
 NT3_WPA_LISTS = ("setup.exe", "info.exe", "uninst.exe")
+SYSTEMS_98 = {"w98fe", "w98se", "me"}
+
+# These existing class/host images use the NT or WINWDM backends. Their
+# separately scoped lists predate the native 98-family import rule.
+LEGACY_OBJECT_LISTS = {
+    "ks.sys.allow", "stream.sys.allow", "wdmhost.sys.allow",
+    "win95-ks.sys.allow", "win95-portcls.sys.allow",
+}
 
 # Only documented, module-specific ordinal aliases belong here.
 KNOWN_ORDINAL_ALIASES = {("comctl32.dll", 17): "InitCommonControls"}
@@ -133,6 +141,7 @@ class Image(object):
         # Only the bytes the file holds can be read: a section's raw size,
         # not its virtual size, bounds what an RVA may reach.
         self.spans = [(0, min(headers, len(data)), 0)]
+        self.executable = []
         table = opt + option_size
         for index in range(sections):
             at = table + 40 * index
@@ -144,6 +153,8 @@ class Image(object):
             if raw_size and raw + raw_size > len(data):
                 raise Fault("section {} is truncated".format(index))
             self.spans.append((rva, raw_size, raw))
+            if u32(data, at + 36) & 0x20000000:
+                self.executable.append((rva, rva + raw_size))
 
     def directory(self, index):
         if index >= self.dirs:
@@ -172,19 +183,79 @@ class Image(object):
         raise Fault("string RVA {:#x} is not in the file".format(rva))
 
     def thunks(self, rva, into, delta=0):
-        """Read a null-ended table of 32-bit thunks into the set into; delta
-        is taken from each name's address (the image base for the old form of
-        the delay import table, whose addresses are VAs)."""
+        """Collect names for a caller that does not need the IAT slot order."""
+        into.update(self.thunk_names(rva, delta))
+
+    def thunk_names(self, rva, delta=0):
+        """Yield names from a null-ended table of PE32 import lookups."""
         while True:
             entry = u32(self.data, self.offset(rva, 4))
             if not entry:
                 return
             if entry & 0x80000000:
-                into.add("#{}".format(entry & 0xFFFF))
+                yield "#{}".format(entry & 0xFFFF)
             else:
                 self.offset(entry - delta, 2)
-                into.add(self.string(entry - delta + 2))
+                yield self.string(entry - delta + 2)
             rva += 4
+
+    def import_slots(self):
+        """Yield (module and symbol, IAT RVA) for normal and delay imports."""
+        for at in self.descriptors(1, 20):
+            lookup, stamp, chain, name, address = struct.unpack_from("<5I", self.data, at)
+            yield from self.module_slots(name, lookup or address, address, 0)
+        for at in self.descriptors(13, 32):
+            attributes, name, _, address, table, _, _, _ = struct.unpack_from("<8I", self.data, at)
+            # Attribute bit 0 clear means the old form, whose fields are VAs.
+            delta = 0 if attributes & 1 else self.base
+            yield from self.module_slots(name - delta, table - delta,
+                                         address - delta if address else 0, delta)
+
+    def module_slots(self, name, table, address, delta):
+        module = self.string(name).lower()
+        empty = True
+        for index, symbol in enumerate(self.thunk_names(table, delta)):
+            empty = False
+            yield (module, symbol), address + 4 * index if address else None
+        if empty:
+            yield (module, None), None
+
+    def highlow_relocations(self):
+        """Yield the RVAs of x86 absolute addresses adjusted by the loader."""
+        rva, length = self.directory(5)
+        if not length:
+            return
+        at = self.offset(rva, length)
+        end = at + length
+        while at < end:
+            if end - at < 8:
+                raise Fault("truncated base relocation block")
+            page, size = struct.unpack_from("<II", self.data, at)
+            if size < 8 or size % 2 or at + size > end:
+                raise Fault("invalid base relocation block size")
+            entries = iter(range(at + 8, at + size, 2))
+            for entry in entries:
+                word = u16(self.data, entry)
+                kind = word >> 12
+                if kind == 3:  # IMAGE_REL_BASED_HIGHLOW
+                    yield page + (word & 0xfff)
+                elif kind == 4:  # HIGHADJ consumes the following word.
+                    if next(entries, None) is None:
+                        raise Fault("truncated HIGHADJ relocation")
+            at += size
+
+    def indirect_import_branches(self, slots):
+        """Yield (instruction RVA, import) for relocated x86 IAT jumps and calls."""
+        for operand in self.highlow_relocations():
+            if not any(start <= operand - 2 and operand + 4 <= end
+                       for start, end in self.executable):
+                continue
+            at = self.offset(operand - 2, 6)
+            if self.data[at:at + 2] not in (b"\xff\x25", b"\xff\x15"):
+                continue
+            key = slots.get(u32(self.data, at + 2) - self.base)
+            if key:
+                yield operand - 2, key
 
     def descriptors(self, index, size):
         """Yield the offset of each descriptor of directory index, of size
@@ -386,41 +457,21 @@ def imports(data):
         return ne_imports(data, head)
     if sig == b"LE":
         return le_imports(data, head)
-    image = Image(data)
-    result = set()
-    for at in image.descriptors(1, 20):
-        lookup, stamp, chain, name, address = struct.unpack_from("<5I", data, at)
-        module = image.string(name).lower()
-        names = set()
-        image.thunks(lookup or address, names)
-        if not names:
-            result.add((module, None))
-        result.update((module, n) for n in names)
-    for at in image.descriptors(13, 32):
-        fields = struct.unpack_from("<8I", data, at)
-        attributes, name, table = fields[0], fields[1], fields[4]
-        # Attribute bit 0 clear: the old form, whose fields are VAs.
-        delta = 0 if attributes & 1 else image.base
-        module = image.string(name - delta).lower()
-        names = set()
-        image.thunks(table - delta, names, delta)
-        if not names:
-            result.add((module, None))
-        result.update((module, n) for n in names)
+    result = {key for key, _ in Image(data).import_slots()}
     # Keep lists by name when a documented ordinal denotes the same export.
     return {(module, KNOWN_ORDINAL_ALIASES.get((module, int(name[1:])), name)
              if name is not None and name.startswith("#") else name)
             for module, name in result}
 
 
-def parse_list(text):
+def parse_list(text, data_imports=None):
     """Return the set of (module in lower case, name) a list allows."""
     rows = set()
     for number, line in enumerate(text.splitlines(), 1):
         line = line.strip()
         if not line or line.startswith("#"):
             continue
-        row = line.split()[0]
+        row, *notes = line.split(None, 2)
         module, bang, name = row.partition("!")
         if not bang or not module or not name or "!" in name:
             raise Fault("line {}: {!r} is not MODULE!SYMBOL".format(number, row))
@@ -433,7 +484,45 @@ def parse_list(text):
         if key in rows:
             raise Fault("line {}: {} is listed twice".format(number, row))
         rows.add(key)
+        if notes and notes[0] == "DATA":
+            if len(notes) != 2 or module.lower().startswith("vxd-") or name.startswith("#"):
+                raise Fault("line {}: DATA requires a named PE import and a reason".format(number))
+            if data_imports is not None:
+                data_imports.add(key)
     return rows
+
+
+def object_type_import(key):
+    module, name = key
+    return (module == "ntoskrnl.exe" and name is not None and
+            (name.endswith("ObjectType") or name in ("PsThreadType", "PsProcessType")))
+
+
+def check_data_imports(data, found, declared, systems, list_name):
+    """Require reasons for object imports and disallow code branches to data."""
+    if new_header(data)[1] != b"PE":
+        if declared:
+            raise Fault("DATA rows require a PE image")
+        return
+    if SYSTEMS_98.intersection(systems) or (not systems and list_name not in LEGACY_OBJECT_LISTS):
+        missing = sorted(key for key in found - declared if object_type_import(key))
+        if missing:
+            raise Fault("object type imports require DATA and a reason: " +
+                        ", ".join("{}!{}".format(*key) for key in missing))
+    if not declared:
+        return
+    image = Image(data)
+    slots = {}
+    for key, address in image.import_slots():
+        if key in declared:
+            if address is None:
+                raise Fault("DATA import {}!{} has no IAT slot".format(*key))
+            image.offset(address, 4)
+            slots[address] = key
+    if slots and not image.directory(5)[1]:
+        raise Fault("DATA import bindings cannot be checked without base relocations")
+    for rva, key in image.indirect_import_branches(slots):
+        raise Fault("DATA import {}!{} has an IAT branch at RVA {:#x}".format(*key, rva))
 
 
 def list_systems(text):
@@ -606,6 +695,20 @@ def make_pe(table=None, delay=None, machine=0x14C, cut=0, va=False, dirs=16,
         struct.pack_into("<II", data, opt + 96 + 8 * 13, at, size)
     if cut:
         del data[-cut:]
+    return bytes(data)
+
+
+def make_data_pe(name, branch=False):
+    """Build a relocated reference or an altered copy with an IAT jump."""
+    data = bytearray(make_pe({"ntoskrnl.exe": [name]}))
+    image = Image(data)
+    _, slot = next(image.import_slots())
+    sect = image.opt + 224
+    struct.pack_into("<I", data, sect + 36, 0x60000020)
+    struct.pack_into("<II", data, image.opt + 96 + 5 * 8, 0x1080, 12)
+    struct.pack_into("<IIHH", data, 0x280, 0x1000, 12, 0x3042, 0)
+    struct.pack_into("<2sI", data, 0x240, b"\xff\x25" if branch else b"\x8b\x0d",
+                     image.base + slot)
     return bytes(data)
 
 
@@ -875,6 +978,35 @@ def self_test():
         ("own repeated fails", lambda: outcome(lambda: list_own("# own: a.sys a.sys")), "fault"),
         ("own line repeated fails", lambda: outcome(lambda: list_own("# own: a.sys\n# own: b.sys")), "fault"),
     ]
+    def data_case(name, note, branch=False, systems=(), list_name="fixture.sys.allow"):
+        data = make_data_pe(name, branch)
+        declared = set()
+        parse_list("ntoskrnl.exe!" + name + note, declared)
+        check_data_imports(data, imports(data), declared, systems, list_name)
+
+    cases += [
+        ("an object type row requires DATA on 98",
+         lambda: outcome(lambda: data_case("ExEventObjectType", "", systems=["w98fe"])), "fault"),
+        ("an object type row requires DATA without a catalog",
+         lambda: outcome(lambda: data_case("OtherObjectType", " ordinary note")), "fault"),
+        ("a process type row requires DATA",
+         lambda: outcome(lambda: data_case("PsProcessType", "")), "fault"),
+        ("a thread type row requires DATA",
+         lambda: outcome(lambda: data_case("PsThreadType", "")), "fault"),
+        ("a DATA row requires a reason",
+         lambda: outcome(lambda: data_case("IoFileObjectType", " DATA")), "fault"),
+        ("a declared data load uses the IAT",
+         lambda: data_case("IoFileObjectType", " DATA For file handles"), None),
+        ("an altered data load jumps through the IAT",
+         lambda: outcome(lambda: data_case("IoFileObjectType", " DATA For file handles", True)), "fault"),
+        ("a legacy list keeps its existing scope",
+         lambda: data_case("IoFileObjectType", "", list_name="win95-ks.sys.allow"), None),
+        ("a non-98 catalog keeps its existing scope",
+         lambda: data_case("IoFileObjectType", "", systems=["w2k-rtm"]), None),
+        ("a 98-family catalog enables the rule on any list",
+         lambda: outcome(lambda: data_case("IoFileObjectType", "", systems=["me"],
+                                           list_name="win95-ks.sys.allow")), "fault"),
+    ]
     wrong = 0
     for title, run, expected in cases:
         try:
@@ -924,7 +1056,8 @@ def main(argv):
     for path in args:
         try:
             with open(path, "rb") as handle:
-                found = imports(handle.read())
+                data = handle.read()
+                found = imports(data)
         except (OSError, IOError, Fault) as error:
             print("FAIL {}: {}".format(path, error))
             failed += 1
@@ -942,8 +1075,11 @@ def main(argv):
         try:
             with open(listed, "rb") as handle:
                 listing = handle.read().decode("ascii")
-                allowed = parse_list(listing)
-                check_systems(allowed, list_systems(listing), disk_catalog(lists), list_own(listing))
+                declared = set()
+                allowed = parse_list(listing, declared)
+                systems = list_systems(listing)
+                check_data_imports(data, found, declared, systems, os.path.basename(listed))
+                check_systems(allowed, systems, disk_catalog(lists), list_own(listing))
         except (OSError, IOError, UnicodeDecodeError, Fault) as error:
             print("FAIL {}: list {}: {}".format(path, os.path.basename(listed), error))
             failed += 1

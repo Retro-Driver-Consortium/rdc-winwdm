@@ -128,69 +128,107 @@ exact committed tip are pending.
 
 ## Data imports of the 98-family images
 
-The audit compared the image selections in `src/mk` and the installer,
-the NDIS generators, the import allow-lists in `scripts/imports` and
-the generated `wkw120imp.asm` and import definitions. The x86 Windows
-2000 and XP DDK import libraries identify the kernel and HAL data
-symbols. The LE allow-lists for `WKW120.VXD`, `WKN51.VXD` and
-`WKNWPA.VXD` contain callable VxD services only. The PE import lists
-of `WKN50F.SYS`, `WKN51L.SYS`, `WKN51M.SYS`, `WKN51R.SYS` and
-`WKW1209.SYS` contain routines only. `WkN51NativeProbe` and
-`WkAvs9xApi` are calls that return pointers. The single-import
-`WKD*.SYS` PE detectors have no entry point or executable reads.
-The `MmHighestUserAddress` detector tests binding alone. The NDIS
-miniport probes have routine imports. The Windows 2000-only WDM
-adoption stubs and `WKNWPAP.SYS` are outside the 98-family route.
+The baseline is commit `d24f8642`. The baseline and corrected images
+were built with MSVC 6.0, the Windows 2000 and NT 4.0 DDKs, NASM and
+JWlink using `src/installer/build_msvc.py` groups
+`w120 wkw120vxd ndis51vxd wpavxd`, with the release flags. The table
+uses the PE import names from the built images and the x86 short COFF
+import records from the Windows 2000 and XP (5.1.2600.1106) DDK
+`ntoskrnl.lib`, `hal.lib`, `ndis.lib` and `ks.lib`. Their import-type
+fields identify the data exports. For LE images, the module and fixup
+tables read by `scripts/check-imports.py` show callable VxD services
+and no external import modules.
 
-For the WKW120.SYS boot imports below, `wkw120vxd_plat.c` loads the
-library through `_PELDR_LoadModuleEx`. VXDLDR fills its import address
-table (IAT) from the native tables registered under `ntoskrnl.exe` and
-`hal.dll`, as in design records 0039 and 0041. The generator puts the
-address of each IAT cell in `WkW120Imports`. On the 98 family,
+| Image | Entries read | Data imports and verdict |
+|---|---:|---|
+| `WKN51.VXD` | 28 | None. Safe. |
+| `WKN50F.SYS` | 13 | None. Safe. |
+| `WKN51L.SYS` | 14 | None. Safe. |
+| `WKN51M.SYS` | 14 | None. Safe. |
+| `WKN51R.SYS` | 40 | None. Safe. `WkN51NativeProbe` is a function supplied by the NDIS 5.1 host that returns a pointer. |
+| `WKW1209.SYS` | 13 | None. Safe. `WkAvs9xApi` is a private VxD bridge function that returns a pointer. |
+| `WKNWPA.VXD` | 26 | None. Safe. |
+| `WKW120.SYS` | 397 | Nine boot data imports. Six safe in both builds and three fixed, listed below. |
+| `WKW120.VXD` | 17 | None. Safe. |
+
+VXDLDR fills the WKW120.SYS bootstrap import address table (IAT) from
+the native tables registered under `ntoskrnl.exe` and `hal.dll`.
+`WkW120Imports` holds a pointer to each IAT slot. On the 98 family
 `MmGetSystemRoutineAddress` reads that slot to return the native
 address. `WkW120Initialize` selects the supplement's exported routine
-targets and leaves the boot IAT alone. The following direct reads are
-from the source and linked-image audit. Only the named-event failure
-and the published address ceiling were read by the question 502 guests.
+targets and leaves the boot IAT alone. In both builds, each slot below
+has one data-section relocation from `WkW120Imports`. The linked code
+references in the table are x86 HIGHLOW relocation operand RVAs.
 
-| Boot import | Runtime use inside WKW120.SYS |
-|---|---|
-| `ExEventObjectType` | The named-event creators no longer read it. The AVStream event registration in `ks_avstream_event.c` still reads it to reference a caller's event handle. Its code uses the same incorrect thunk binding in the inspected image. The import is still required. |
-| `ExSemaphoreObjectType` | The same AVStream path reads it for a caller's semaphore handle. Linked to a thunk in the inspected image. |
-| `IoFileObjectType` | `ks_connect.c`, `ks_avstream_objects.c` and `ks_avstream_clock.c` read it when referencing peer or clock handles. Linked to a thunk in the inspected image. |
-| `IoDriverObjectType` | Common lookup slot only. |
-| `KdDebuggerNotPresent` | Common lookup slot only. |
-| `KeTickCount` | Common lookup slot only. The native AVStream clock calls `KeQueryInterruptTime`. |
-| `Mm64BitPhysicalAddress` | Common lookup slot only. |
-| `NlsMbCodePageTag` | Common lookup slot only. |
-| `hal.dll!KdComPortInUse` | Common lookup slot only. |
+| WKW120.SYS import | IAT RVA | Verdict and linked use |
+|---|---:|---|
+| `ntoskrnl.exe!ExEventObjectType` | `0x1469c` | Fixed. Baseline code thunk at `0x13632`. Corrected IAT load at operand `0xe671` in AVStream event registration. |
+| `ntoskrnl.exe!ExSemaphoreObjectType` | `0x14698` | Fixed. Baseline code thunk at `0x1362c`. Corrected IAT load at operand `0xe678` in AVStream semaphore registration. |
+| `ntoskrnl.exe!IoFileObjectType` | `0x14690` | Fixed. Baseline code thunk at `0x13620`. Corrected IAT loads at operands `0x8528`, `0xb9dc` and `0x11b67` for peer-pin validation, connection and master-clock assignment. |
+| `ntoskrnl.exe!IoDriverObjectType` | `0x147cc` | Safe. Common lookup slot only. |
+| `ntoskrnl.exe!KdDebuggerNotPresent` | `0x14864` | Safe. Common lookup slot only. |
+| `ntoskrnl.exe!KeTickCount` | `0x14900` | Safe. Common lookup slot only. The native AVStream clock calls `KeQueryInterruptTime`. |
+| `ntoskrnl.exe!Mm64BitPhysicalAddress` | `0x14914` | Safe. Common lookup slot only. |
+| `ntoskrnl.exe!NlsMbCodePageTag` | `0x14960` | Safe. Common lookup slot only. |
+| `hal.dll!KdComPortInUse` | `0x14c60` | Safe. Common lookup slot only. |
 
-The three `ntkern.exp` and `ntoskrnl.exp` catalogs list
-`ExEventObjectType` by name. Reading the LE tables with the fixup
-reader in `src/qa/vxd_export_tables.py` and following the name
-ordinal into the address array identifies its NTKERN data cell in
-object 1 at offsets 0x588 (FE and SE) and 0x5D4 (Me). The hashes of
-these three NTKERN files are in
+`objdump -r` on `ks_connect.obj`, `ks_avstream_event.obj`,
+`ks_avstream_objects.obj` and `ks_avstream_clock.obj` showed direct
+relocations to the object-type symbols in the baseline and relocations
+to `__imp__` symbols in the corrected build. The baseline map and
+`objdump -d -M intel` show that the direct symbols name `jmp [IAT]`
+thunks. The corrected disassembly shows loads from the IAT followed
+by loads through the native data cell, with no jump or call through
+these slots. The generated kernel and HAL archives contain zero DATA
+records for the baseline and exactly these nine for the corrected build.
+`wkw120.obj` has no direct reference to an object-type symbol.
+The named-event creators only reference handles they just created,
+and pass NULL for their type. AVStream keeps the type check on handles
+supplied by callers.
+
+`group_w120` in `src/installer/build_msvc.py` links all four
+affected objects with `WK_AVS_NATIVE` into the same `WKW120.SYS`
+used by the 98 kit and the Windows 2000 stubs. `src/mk/w120.mk` and
+`desktop.nsi` select that image for the optional supplement. Setup
+places it with `WKW120.VXD` and `WKW1209.SYS` in `System\WKW120`.
+The release VxD is built with `WK_AVS_9X` and can publish the private
+`WkAvs9xApi` bridge after its detector and provider initialization.
+An explicitly adopted devnode can use `WKW1209.SYS` to bind its
+complete private KS group to `WkW120AvsAddress` in `WKW120.SYS`,
+then reach these event, connection and clock paths on matching
+requests. Setup leaves devnode loader selection alone. Its ordinary
+WDM registration does not publish these AVStream paths as system KS
+exports. See the [AVStream qualification record](avstream-step-6.md#qualification-and-limits)
+for the tester's devnode and the release build's buffer restrictions.
+The corrected handle paths and lookup-only imports in the table have
+no new guest reading.
+
+The import checker accepted all the corrected images in the table.
+It rejected the baseline at the `IoFileObjectType` thunk. In an altered
+copy of the corrected image, replacing the load at RVA `0x8526`
+(`8B 0D`) with `FF 25` while keeping the IAT operand and relocation
+caused the same check to reject the image. A separate allow-list copy
+with the `DATA` declaration removed from `IoFileObjectType` caused
+the checker to reject the unchanged corrected image.
+`src/qa/wkw120_data_test.py` checks the generated import definitions
+during `make check`, including the six lookup-only data names. The
+same test rejected the baseline generator's definitions.
+
+The 98-family `ntkern.exp` and `ntoskrnl.exp` catalogs list
+`ExEventObjectType` by name. The LE fixup reader in
+`src/qa/vxd_export_tables.py` located the native data cell in
+NTKERN object 1 at offsets `0x588` (FE and SE) and `0x5D4` (Me).
+The hashes of the provider files are in
 [the XP driver readings](wdm-120-xp-drivers.md#supplement-startup).
-The supplement's own import library is the source of the thunk.
-`mkw120sys.py` emits the boot names without `DATA`. In the earlier
-MSVC image, `objdump -r wkw120.obj` shows a direct relocation to
-`_ExEventObjectType`. The map and `objdump -d WKW120.SYS` put that
-symbol at the code jump through `__imp__ExEventObjectType`. Reading
-the code bytes as a pointer explains the crash even though a separate
-probe can use the native data. The same relocation and disassembly
-checks identify all three AVStream thunk bindings in the rebuilt
-image. Their guest effects are inferred. The caller-handle paths
-still request their corresponding types. The rebuilt event creator
-has no relocation to the type symbol.
-
-`PsThreadType` is outside the audited import sets. The 98-family
-catalogs omit `MmHighestUserAddress`. WKW120.SYS defines it as resident,
-read-only data, with no boot import for it. The VxD resolves the PE
-data export on the library handle and publishes that address under
-`ntoskrnl.exe` via `_PELDR_AddExportTable`, as documented in 0039 and
-0041. Every question 502 probe read 0x7FFFFFFF through the registered
-import, with the same value in the active library's cell.
+`PsThreadType` and `PsProcessType` are absent from the audited
+import sets. The single-import `WKD*.SYS` detectors have no entry
+point or executable reads, so the `MmHighestUserAddress` detector
+tests binding alone. WKW120.SYS defines that name as resident,
+read-only data without a boot import. The VxD publishes the PE export
+address under `ntoskrnl.exe` through `_PELDR_AddExportTable` as
+described in records 0039 and 0041. Each question 502 guest probe
+previously read `0x7FFFFFFF` through the registered import and in
+the library's export cell.
 
 ## Final readings on the released build
 

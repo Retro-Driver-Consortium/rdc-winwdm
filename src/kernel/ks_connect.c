@@ -1,5 +1,5 @@
 /* Counted NT file names carry the pin class, a separator and binary create data. */
-#ifdef WK_AVS_QEMU_MAP98
+#if defined(WK_AVS_NATIVE) || defined(WK_AVS_QEMU_MAP98)
 #include "ks_avstream_private.h"
 #include "ks_avstream_trace.h"
 #else
