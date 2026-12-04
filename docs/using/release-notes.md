@@ -57,7 +57,7 @@ See the [later-release reading matrix](../testing/release-1-readings.md) and [la
 
 ## Release 2
 
-The release 2 plan includes the following WINWDM work. See the [release decisions](../roadmap.md#decided).
+The release 2 plan includes WINWDM work after 1.2. The Windows 3.x items below are release 3 (maintainers; `docs/roadmap-release-2.md`). See the [release decisions](../roadmap.md#decided).
 
 - **The Windows 3.x driver host.** The experimental host for Windows 3.1 and Windows for Workgroups 3.11 returns with the WIN3 installer. Task 2.3 also covers unchanged WDM 1.0 binaries on Windows 3.0 in 386 enhanced mode and standard Windows 3.11. These tasks are planned for release 3 (maintainers); see the [later-release roadmap](../roadmap-release-2.md) and the [Windows 3.x host guide](win3x-driver-host.md).
 - **The Windows 3.x USB stack** that makes a USB device usable by Windows 3.x and its programs: the class drivers' upper sides, and a Setup that writes the `[WINWDM]` section.

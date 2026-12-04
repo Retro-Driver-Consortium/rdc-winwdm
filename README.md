@@ -142,7 +142,7 @@ Native versions: Microsoft, IoIsWdmVersionAvailable (wdm.h), https://learn.micro
 - WDM 1.20 is reported by the user's choice, with approximations where a service is not exact:
   - on Windows 95 and NT 3.1 to 4.0;
   - on Windows 2000, to the drivers adopted through its loader stubs.
-- On Windows 98, 98 Second Edition and Millennium Edition, Setup shows WDM 1.20 as unavailable. Those systems report their own level: 1.0, 1.0 and 1.05.
+- On Windows 98, 98 Second Edition and Millennium Edition, Setup shows WDM 1.20 as unavailable. Those systems report their own level: 1.0, 1.0 and 1.05. The option stays greyed there pending roadmap questions 502 and 503.
 - On Windows 3.x, WDM 1.20 is release 3 (roadmap task 1.5 and the release 3 decision in `docs/roadmap-release-2.md`).
 
 ### NDIS levels
@@ -202,7 +202,7 @@ There is no installation disk. The kit is one download:
 | NT 4.0 (`NT3` with Program Manager, or `DESKTOP` with Explorer) | An administrator account. The starter `SETUP.EXE` always runs `DESKTOP\SETUP.EXE` here; with Program Manager, run `NT3\SETUP.EXE` yourself. |
 | 95 (later release), 98, Me, 2000 with Explorer (`DESKTOP`) | On 2000, an administrator account. On Windows 9x, restart Windows after Setup and before opening Info. |
 | 98 SE, Me, 2000 | Nothing more: the native WDM defaults need no WINWDM components. The NDIS layer and the `WKN51` supplement are optional. On 2000 only, the WDM 1.20 supplement is optional too. Setup shows WDM 1.20 as unavailable on 98 and Me. |
-| 98 First Edition | Not required: it runs WDM drivers natively through `NTKERN.VXD`. |
+| 98 First Edition | Setup runs; nothing to install in 1.2 yet (the WDM 1.20 option and the NDIS supplement come later). It runs WDM drivers natively through `NTKERN.VXD`. |
 | Windows 3.x and the systems after Windows 2000 | Windows 3.x cannot run Setup. The systems after Windows 2000 are not installed by it: the starter says so and does nothing. |
 
 On Windows 95 and Windows NT 3.1 to 4.0 the WDM drivers of rdc-usb-windows need WINWDM. Install rdc-winwdm first, then rdc-usb-windows.
@@ -270,7 +270,7 @@ To uninstall, first remove each WINWDM network adapter from the network settings
 
 ## Reporting a bug
 
-Open an issue in this repository. Say:
+Open an issue on the [issues page of the repository](https://github.com/Retro-Driver-Consortium/rdc-winwdm/issues). Say:
 
 - which Windows (name, edition and service pack);
 - whether it was a real machine or an emulator, and which;

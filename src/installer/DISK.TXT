@@ -14,6 +14,9 @@ It works on these 32-bit systems:
   - Windows NT 3.1, 3.50, 3.51 and 4.0
   - Windows 95, 98 First and Second Edition, Me and 2000
 
+On 98 First Edition, Setup runs but there is nothing to install in 1.2
+yet. The WDM 1.20 option and the NDIS supplement come later.
+
 On NT and 95 it supplies the missing WDM services and hosts the drivers. On
 98, Me and 2000 the system's own WDM is kept, and the optional parts add
 what is missing.
@@ -30,7 +33,10 @@ ISSUE REPORTING
 This software is for systems that left support long ago. It has run on a
 small number of machines, and bugs are not unexpected.
 
-Please report what you find on the issues page of the project's repository.
+Please report what you find on the project's GitHub page:
+
+      https://github.com/Retro-Driver-Consortium/rdc-winwdm/issues
+
 Say which Windows you used and which components you ticked.
 
 Section 5 says what is known already, so read that first.
@@ -61,7 +67,8 @@ CONTENTS OF THIS FILE
 There is no installation disk. The zip is the whole kit.
 
 Windows 3.x cannot run Setup. Windows XP and later are not installed by
-this kit. The Windows 3.1 host and its WIN3 installer return in release 2.
+this kit. All Windows 3.x work, including its host and the WIN3 installer, is
+release 3.
 
 
 ==============================================================================
@@ -107,7 +114,9 @@ WHAT TO TICK
     system's own WDM and NDIS 5.0 are native, so no WINWDM component is
     needed. Tick one only for what it adds, such as the NDIS 5.1
     supplement or the supplicant.
-  - Windows 98 First Edition: native WDM 1.00 and NDIS 4.1.
+  - Windows 98 First Edition: Setup runs; nothing to install in 1.2 yet
+    (the WDM 1.20 option and the NDIS supplement come later). It keeps
+    native WDM 1.00 and NDIS 4.1.
 
 The installers accept /S, /WDM=version, /NDISLEVEL=version, /NDIS and, on
 NT and 95, /WDM120. docs/using/install.md in the repository lists them.
@@ -161,6 +170,9 @@ By default NT reports WDM 1.10 and Windows 95 reports WDM 1.0. The WDM
 1.20 option adds Windows XP's services that those systems lack. Some are
 approximations. Some drivers need it to load. Choose it in Setup.
 
+Setup greys the option on 98 First Edition, 98 SE and Me, pending
+roadmap questions 502 and 503.
+
 The NT backend installs WINWDM.SYS. The enhanced-mode backend installs
 WINWDM.386. The implemented APIs and the vendor driver coverage are
 described in the repository this kit is released from (README.md and
@@ -203,8 +215,6 @@ docs/using there).
     networks. Without CryptoAPI its random values are weaker.
   - Windows 98 and Me keep their native WDM levels, 1.00 and 1.05.
   - On NT 3.51, closing a camera capture pin can hang.
-  - Most readings were taken in emulators. The list is in docs/testing in
-    the repository.
 
 
 ==============================================================================
@@ -239,7 +249,8 @@ docs/using there).
   winwdm-vmm.lib       for driver authors: VMM backend library
   KITCHK.EXE           a small check program for the kit
 
-The source is the repository this kit is released from, at its tag.
+The source is the repository this kit is released from, at its tag:
+https://github.com/Retro-Driver-Consortium/rdc-winwdm
 
 
 ==============================================================================
