@@ -22,9 +22,9 @@ DESKTOP and NT3 Setup show the system's native levels and mark the fully support
 | --- | --- | --- |
 | Windows 95 retail and OSR2 (later release) | 1.00 (default); 1.05, 1.10 and 1.20 with the approximate opt-in | Optional layer: 5.0 or 5.1 (default) |
 | NT 3.1, 3.50, 3.51 and 4.0 | 1.00, 1.05, 1.10 (default); 1.20 with the approximate opt-in | Optional layer: 5.0 or 5.1 (default) |
-| Windows 98 First Edition | Native 1.00 (default) | Native 4.1 (default), optional 5.0 supplement with 5.1 functions. The 5.1 radio is disabled. |
-| Windows 98 Second Edition | Native 1.00 (default) | Native 5.0 (default); 5.1 reporting unavailable |
-| Windows Me | Native 1.05 (default) | Native 5.0 (default); 5.1 reporting unavailable |
+| Windows 98 First Edition | Native 1.00 (default); approximate 1.20 (First Edition reports 1.20; Second Edition and Me keep 1.00 and 1.05) | Native 4.1 (default), optional 5.0 supplement with 5.1 functions. The 5.1 radio is disabled. |
+| Windows 98 Second Edition | Native 1.00 (default); approximate 1.20 (First Edition reports 1.20; Second Edition and Me keep 1.00 and 1.05) | Native 5.0 (default); 5.1 reporting unavailable |
+| Windows Me | Native 1.05 (default); approximate 1.20 (First Edition reports 1.20; Second Edition and Me keep 1.00 and 1.05) | Native 5.0 (default); 5.1 reporting unavailable |
 | Windows 2000 | Native 1.10 (default); approximate 1.20 for adopted drivers | Native 5.0 (default); 5.1 reporting unavailable |
 
 Native defaults need no WINWDM components. The optional NDIS layer runs newer NDIS 5 network adapter drivers on older Windows. Tick it only if your adapter driver needs it. For hosted adapters on 95 and NT 3.x/4.0, use the kit's `NDIS` folder when Windows asks for the adapter driver. On Windows 98 First Edition, `/S /NDIS` selects the 5.0 supplement. `/S /NDIS /NDISLEVEL=5.0` makes the same selection. On 98 SE, Me and 2000 the optional WKN51 supplement adds limited support for 5.1-era drivers while retaining the 5.0 report. See [NDIS](ndis.md).

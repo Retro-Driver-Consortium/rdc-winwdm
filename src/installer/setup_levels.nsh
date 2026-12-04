@@ -418,11 +418,11 @@ Function TargetPage
       ${NSD_CreateLabel} 6u 62u 288u 24u "WDM 1.20: $WdmReason. Other greyed WDM levels differ from the native level."
     ${Else}
       ${If} $LevelSystem == "WIN98SE"
-        ${NSD_CreateLabel} 6u 62u 288u 28u "Other greyed WDM levels differ from the native level. Warning: WDM 1.20 supplies limited functions for drivers that use the supplement; the system keeps reporting 1.00."
+        ${NSD_CreateLabel} 6u 62u 288u 24u "Other greyed WDM levels differ from the native level. Warning: WDM 1.20 supplies limited functions for drivers that use the supplement; the system keeps reporting 1.00."
       ${ElseIf} $LevelSystem == "WINME"
-        ${NSD_CreateLabel} 6u 62u 288u 28u "Other greyed WDM levels differ from the native level. Warning: WDM 1.20 supplies limited functions for drivers that use the supplement; the system keeps reporting 1.05."
+        ${NSD_CreateLabel} 6u 62u 288u 24u "Other greyed WDM levels differ from the native level. Warning: WDM 1.20 supplies limited functions for drivers that use the supplement; the system keeps reporting 1.05."
       ${ElseIf} $LevelSystem == "WIN98"
-        ${NSD_CreateLabel} 6u 62u 288u 28u "Other greyed WDM levels differ from the native level. Warning: WDM 1.20 supplies limited functions for drivers that use the supplement; with it the system reports 1.20."
+        ${NSD_CreateLabel} 6u 62u 288u 24u "Other greyed WDM levels differ from the native level. Warning: WDM 1.20 supplies limited functions for drivers that use the supplement; with it the system reports 1.20."
       ${Else}
         ${NSD_CreateLabel} 6u 62u 288u 24u "Other greyed WDM levels differ from the native level. Warning: WDM 1.20 supplies limited functions for drivers that use the supplement."
       ${EndIf}
