@@ -1186,8 +1186,9 @@ readings of record 0070, section 5, are still owed.
 ### WKN51 loader trace and early publication
 
 The loader trace and early publication are built in the GCC host
-harness and their x86 entry thunks are assembled with NASM. Guest
-readings and the production link of this revision are pending. Build
+harness and their x86 entry thunks are assembled with NASM. The
+`ndis51vxd` product build links them and the guest readings are in
+section 26. Build
 the `ndis51vxd` group for
 `build/N51/WKN51.VXD`. See [record 0080](../design/0080-wkn51-cold-start-load-order.md#optional-pe-loader-trace)
 for the service ABI.
@@ -1195,8 +1196,8 @@ for the service ABI.
 Set the `LoaderTrace` DWORD to 1 in the same WKN51 service key before
 boot. The installer-less rig uses `--loader-trace` to request this
 setting. This gate is independent of `FullLookupProbe`. The trace
-reports which hooks installed and keeps them active across publication,
-the appy-time retry and later insertion. If the first successful gate
+reports which hooks installed and keeps them active across publication
+and later insertion. If the first successful gate
 read is at Device_Init, earlier loads are outside the trace window.
 
 ```text
@@ -1216,20 +1217,19 @@ name. The older load services report the status alone for unresolved
 names. The public GetProcAddress hook observes failed service calls;
 internal import lookups have no documented hook. The CONFIGMG observer
 installs at Sys_Critical_Init and logs the name from the DDB in each
-registration while tracing is active. The retry status
-lines log the full DN status word when the status query succeeds.
+registration while tracing is active.
 
 Publication before chaining NDIS's devloader registration is enabled by
 default. An `EarlyPublish` DWORD of 0 disables it for guest comparisons.
 A missing value or any nonzero DWORD leaves it enabled. The rig flag
 `--loader-trace` sets both `LoaderTrace` and `FullLookupProbe`.
-A successful early publication skips the appy-time retry. If no early
-table is available, `Device_Init` still attempts publication and a
-successful registration there arms the retry.
+If no early table is available, `Device_Init` still attempts
+publication. There is no retry after a late publication (record 0080,
+"The retry that was removed").
 
 For the guest reading, compare the first fixture load on cold boots
 with `EarlyPublish` set to 0 and absent. In the run with DWORD 0 compare
-loader output during retry and after insertion as well.
+loader output after insertion as well.
 
 ## 25. The first guest readings of the NDIS.VXD lookup probe (task 6.12-R)
 
@@ -1260,20 +1260,32 @@ cold-start logs contain no `WKWLTEST` miniport initialization. The
 USB. The First Edition initial plug also initialized USB. These readings
 leave publication after the first load attempt as a possible cause.
 
-Design record 0080 keeps the existing publication order because the
-earlier table experiment in section 12 could not bind the native NDIS
-detector. WKN51 counts Problem-02 devnodes and their Net-class subset
-immediately before publication in `Device_Init` and again at appy time
-before requesting setup. A successful publication arms one pass at
-`Init_Complete`. Only live Net-class nodes with Problem 02 and a
-nonempty `NTMPDriver` string in their software key are candidates. Each
-setup request logs the devnode's hardware registry key and the CONFIGMG
-result. The populated and empty GCC harness runs passed 16173 and 16097
-checks. The altered-copy suite caught all 37 platform alterations and
-all 13 control entry and hook alterations. The `ndis51vxd` product
-build and cold-start guest readings on both Windows 98 editions and Me
-are owed. The counts can establish when devloader failures were present.
-The original PELDR result would require a loader trace.
+Design record 0080 first kept the publication order and added one
+appy-time retry. The retry did not recover the devnode: both stages of
+it logged "Problem 02 still present: yes" on 98 SE (`wkn51l-n51nat-98se-r8`
+and `-r9`) and Me failed the same way (`wkn51l-n51nat-me-r9`), so it was
+removed. The WKN51 layer now publishes its table early, from a hook on
+_CONFIGMG_Register_DevLoader at Sys_Critical_Init that runs before NDIS
+registers its devloader, with the `Device_Init` publication as the
+fallback.
+
+The A/B reading on one build (`ee9b118d`, `--loader-trace`; early
+publication on against `EarlyPublish` 0), single QEMU readings:
+
+| Job | System | Early publish | Result |
+|---|---|---|---|
+| `wkn51l-e2-se-on` | 98 SE | on | PASS, cold start: USB started, DHCP 10.0.2.15, 4 pings |
+| `wkn51l-e2-se-off` | 98 SE | 0 | FAIL `cold_dhcp`, `cold_ping` |
+| `wkn51l-e2-me-on` | Me | on | PASS, cold start passed |
+| `wkn51l-e2-me-off` | Me | 0 | FAIL `cold_usb_started`, `cold_dhcp`, `cold_ping` |
+| `wkn51l-e2-fe-on`, `-fe-off` | 98 FE | on, 0 | running when this was written, not read; First Edition cold starts load the miniport (earlier `wkn51l-ee-fe-on` and `-ee-fe-off` runs), but its traffic gates are limited by a separate rig problem (no DHCP frames, APIPA address) that is not part of this fix |
+
+The final build (retry removed, `WKN51.VXD` SHA-256
+`0db7aec2814c71eb872bd8714d2a4c4d7ac97f2d8eb0e1ad5f358c738a8da68f`),
+default settings: `wkn51l-fin-se` (98 SE, box 2, 1440 s) and `wkn51l-fin-me-b2` (Me, box 2, 1298 s) both PASS overall: layer_registered, library_selected, version_import, usb_started, dhcp (10.0.2.15), ping (4 replies), shutdown_handler, cold_usb_started, cold_dhcp, cold_ping and clean_power_off pass. The informational check `info_replug` is reported FAIL on both (4 ping replies after the unplug and plug in the cold start, the fixture's USB start counted 2 times in that start) and is not part of the cold-start gate. First Edition final-build leg `wkn51l-fin-fe`: running, not read
+
+Host checks of the final tree: `wkn51vxd_test` 26,408 checks, 0 failures,
+and `wkn51vxd_alter.py` caught every altered copy.
 
 ## 26. Applying the hooked NDIS.SYS table
 

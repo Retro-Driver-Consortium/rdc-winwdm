@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Open. A fix is in progress on branch `wt/wkn51l` (early publication from a `Sys_Critical_Init` hook, before NDIS calls `Register_DevLoader`). The cause below is an analysis, not yet confirmed in a guest. Seen on an emulator only (QEMU); not read on a real machine.
+**State** - Fixed on branch `wt/wkn51l` for Windows 98 SE and Me (early publication from a `Sys_Critical_Init` hook, before NDIS calls `Register_DevLoader`; the appy-time retry was removed). Confirmed in a guest by an A/B on one build and by cold starts of the final build, see "The fix and its readings". First Edition: not closed by this fix: its cold start loads the miniport but its traffic gates are limited by a separate rig problem, recorded in the readings below. Seen on an emulator only (QEMU); not read on a real machine.
 
 ## On what
 
@@ -24,10 +24,18 @@ Retry version 1 and version 2 and a same-boot replug did not clear it: after "st
 
 From `E:/rdc-usb-scratch/wkn51l/n51why-REPORT.md`, read from the First Edition `NDIS.VXD` only (SHA-256 `01167350e00b94834137b9f3ca9782603516aa8b912b6f637f5dc9d23a5f9bd6`; no SE or Me `NDIS.VXD` file was read): `NDIS.VXD`'s `Device_Init` registers its `NDIS.SYS` and `TCPIP.SYS` export tables and then immediately calls `_CONFIGMG_Register_DevLoader`, so CONFIGMG loads the adapter before WKN51's `Device_Init` publishes its table. The load fails on the missing 5.1 import. The failure is then held in `NDIS.VXD`'s own per-devnode bookkeeping (most likely), since NTKERN and the PE loader leave no failed image or driver object behind; this is why the retries do not clear it. The report is by one reader and has not been reviewed.
 
-## Fix in progress
+## The fix and its readings
 
-Publish the table inside NDIS's own window: a hook installed at `Sys_Critical_Init` that runs the detectors and publishes before NDIS calls `Register_DevLoader` (the report's option F1), with the existing `Device_Init` publication as the fallback. Open until a guest shows the cold boot starting the adapter on SE, Me and FE; the report's discriminating pair of runs (gate off and on) has not been read.
+Publish the table inside NDIS's own window: a hook installed at `Sys_Critical_Init` that runs the detectors and publishes before NDIS calls `Register_DevLoader` (the report's option F1), with the existing `Device_Init` publication as the fallback. On by default; `EarlyPublish` DWORD 0 disables it for comparison; `LoaderTrace` stays off. The appy-time retry (commits `359ae49c`, `1d00c314`) never cured the failure and is removed in `8e57894a` (record 0080, "The retry that was removed").
+
+The discriminating pair, one build (`ee9b118d`, `WKN51.VXD` SHA-256 `e455516e3353796c11b5064fb0f7bf2873458c28682e53455fc77c354e77202c`), single QEMU readings:
+
+- `wkn51l-e2-se-on` (98 SE) PASS, cold start with USB started, DHCP 10.0.2.15 and 4 pings; `wkn51l-e2-se-off` (`EarlyPublish` 0) FAIL `cold_dhcp`, `cold_ping`.
+- `wkn51l-e2-me-on` (Me) PASS; `wkn51l-e2-me-off` FAIL `cold_usb_started`, `cold_dhcp`, `cold_ping`.
+- 98 FE `wkn51l-e2-fe-on` and `-fe-off`: running when this was written, not read; First Edition cold starts load the miniport (earlier `wkn51l-ee-fe-on` and `-ee-fe-off` runs), but its traffic gates are limited by a separate rig problem (no DHCP frames, APIPA address) that is not part of this fix
+
+The final build (tip `65923bcd`, `WKN51.VXD` SHA-256 `0db7aec2814c71eb872bd8714d2a4c4d7ac97f2d8eb0e1ad5f358c738a8da68f`), default settings, cold starts: `wkn51l-fin-se` (98 SE, box 2, 1440 s) and `wkn51l-fin-me-b2` (Me, box 2, 1298 s) both PASS overall: layer_registered, library_selected, version_import, usb_started, dhcp (10.0.2.15), ping (4 replies), shutdown_handler, cold_usb_started, cold_dhcp, cold_ping and clean_power_off pass. The informational check `info_replug` is reported FAIL on both (4 ping replies after the unplug and plug in the cold start, the fixture's USB start counted 2 times in that start) and is not part of the cold-start gate. First Edition final-build leg `wkn51l-fin-fe`: running, not read
 
 ## Not known
 
-Whether the state is in `NDIS.VXD` as ranked; whether SE and Me `NDIS.VXD` order their steps as the First Edition's does; whether early publication clears the cold boot.
+Whether the state is in `NDIS.VXD` as ranked (the A/B shows publication order is the cause on SE and Me; the mechanism inside `NDIS.VXD` is not read); whether SE and Me `NDIS.VXD` order their steps as the First Edition's does; real-hardware behaviour.
