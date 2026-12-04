@@ -18,11 +18,18 @@ long WkN50Initialize(void);
 static unsigned checks, failures;
 #define CHECK(x) do { ++checks; if (!(x)) { ++failures; printf("FAIL %d: %s\n", __LINE__, #x); } } while (0)
 
+static unsigned sharedInitialized;
 static unsigned allocated, created, linked, completed, unloaded;
 static PVOID unloadDeregister;
 static NTSTATUS createError, linkError, unlinkError;
 static int failPool;
 static WCHAR oldAlias;
+
+long WkN51Initialize(void)
+{
+    ++sharedInitialized;
+    return 0;
+}
 
 void KeInitializeMutex(KMUTEX *mutex, ULONG level) { CHECK(!level); mutex->Held = 0; }
 NTSTATUS KeWaitForSingleObject(PVOID mutex, KWAIT_REASON reason, KPROCESSOR_MODE mode,
@@ -130,6 +137,7 @@ int main(void)
     MDL mdl = {0};
 
     CHECK(!WkN50Initialize());
+    CHECK(sharedInitialized == 1);
     CHECK(WkN50GetVersion() == 0x00050000UL);
     mdl.ByteCount = 53;
     mdl.ByteOffset = 7;

@@ -397,8 +397,9 @@ void *WK_CDECL WkW120PeldrGetProcAddress(unsigned long module, const char *name,
     }
     CHECK(module == 20 && !list);
     if (strstr(library, "WKN50F.SYS")) {
+        CHECK(strcmp(name, "WkN51SetNativeLookup") && strcmp(name, "WkN51PowerSource"));
         if (!strcmp(name, "WkN50Initialize")) return (void *)initialize;
-        if (!strncmp(name, "Wk", 2)) return NULL;
+        if (!strncmp(name, "Wk", 2) && strcmp(name, WKW120_SET_REGISTERED)) return NULL;
     }
     if (!strcmp(name, "WkN51PowerSource")) return (void *)powerSource;
     if (!strcmp(name, "WkN51Initialize")) return (void *)initialize;
@@ -1243,6 +1244,7 @@ static void applyWithoutDetectors(void)
 
 int main(int argc, char **argv)
 {
+    unsigned i, j, cancelIndex = WkN50Entry.Count;
     const char *directory = argc >= 2 ? argv[1] : "C:\\WINDOWS";
     failFast = getenv("WK51_TEST_FAIL_FAST") != NULL;
     if (!strcmp(directory, "--no-detector")) {
@@ -1250,6 +1252,22 @@ int main(int argc, char **argv)
         printf("wkn51vxd without detectors: %u checks, %u failures\n", checks, failures);
         return failures != 0;
     }
+    CHECK(WkN50Entry.Count == WKN51_EXPORT_COUNT + 2);
+    for (i = 0; i < WKN51_EXPORT_COUNT; ++i) {
+        const WKW120_NAME *name = &WkW120Entries[0].Names[i];
+        for (j = 0; j < WkN50Entry.Count; ++j)
+            if (!strcmp(name->Name, WkN50Entry.Names[j].Name)) break;
+        if (!strcmp(name->Name, "WkN51NativeProbe")) {
+            CHECK(j == WkN50Entry.Count);
+            continue;
+        }
+        CHECK(j < WkN50Entry.Count && name->Detect &&
+              name->Detect == WkN50Entry.Names[j].Detect);
+        if (!strcmp(name->Name, "NdisCancelSendPackets")) cancelIndex = j;
+    }
+    CHECK(cancelIndex < WkN50Entry.Count);
+    if (cancelIndex >= WkN50Entry.Count) return 1;
+
     reset();
     CHECK(strlen(directory) < sizeof(initDirectory));
     if (strlen(directory) >= sizeof(initDirectory)) return 1;
@@ -1338,7 +1356,16 @@ int main(int argc, char **argv)
     WkW120VxdDeviceInit();
     CHECK(strstr(logText, "WKN51: selected library: WKN50F.SYS"));
     CHECK(libraries == 1 && initialized == 1 && added == 1 && !released);
-    CHECK(!published && !powerHandler && !probeClosed);
+    CHECK(published == 1 && publishedCount == WkN50Entry.Count);
+    CHECK(!nativeLookup && !powerHandler && !probeClosed);
+
+    reset();
+    detectors[WKN51_NATIVE_NDIS] = -9;
+    detectors[WKN50_MINIPORT] = detectors[WKN50_IM_DEVICE] = 0;
+    expected = &WkN50Entry;
+    missingPublish = 1;
+    WkW120VxdDeviceInit();
+    CHECK(libraries == 1 && released == 1 && !initialized && !added && !published);
 
     reset();
     detectors[WKN51_NATIVE_NDIS] = -9;
@@ -1350,19 +1377,21 @@ int main(int argc, char **argv)
     reset();
     detectors[WKN51_NATIVE_NDIS] = -9;
     detectors[WKN50_MINIPORT] = detectors[WKN50_IM_DEVICE] = 0;
-    detectors[WkN50Entry.Names[0].Detect] = 0;
+    detectors[WkN50Entry.Names[cancelIndex].Detect] = 0;
     expected = &WkN50Entry;
     skipSecond = 1;
-    skipIndex = 0;
+    skipIndex = cancelIndex;
     WkW120VxdDeviceInit();
     CHECK(libraries == 1 && initialized == 1 && added == 1);
+    CHECK(published == 1 && publishedCount == (unsigned)WkN50Entry.Count - 1);
 
     reset();
     detectors[WKN51_NATIVE_NDIS] = -9;
     detectors[WKN50_MINIPORT] = detectors[WKN50_IM_DEVICE] = 0;
-    detectors[WkN50Entry.Names[0].Detect] = -12;
+    detectors[WkN50Entry.Names[cancelIndex].Detect] = -12;
     WkW120VxdDeviceInit();
     CHECK(!libraries && !added);
+    CHECK(strstr(logText, "detector failed: NdisCancelSendPackets"));
 
     reset();
     detectors[WKN51_NATIVE_NDIS] = -12;

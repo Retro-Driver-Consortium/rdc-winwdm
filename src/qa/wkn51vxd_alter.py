@@ -17,6 +17,9 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1]
 ALTERED = (
     ("skip unknown native gate", "if (native < 0)", "if (native < -1)"),
+    ("load FE without its publication callback",
+     "!WkW120PeldrGetProcAddress(*module, WKW120_SET_REGISTERED, 0)) {",
+     "(!firstEdition && !WkW120PeldrGetProcAddress(*module, WKW120_SET_REGISTERED, 0))) {"),
     ("skip FE miniport detector", "long miniport = wkReadDetection(WKN50_MINIPORT);", "long miniport = 1;"),
     ("overlap the FE native ordinals", "publication.OrdinalBase = 0x1000;", "publication.OrdinalBase = 1;"),
     ("mix the FE register thunk with native deregistration", "detector == WKN50_DEREGISTER && answer",
@@ -73,8 +76,8 @@ ALTERED = (
     ("drop the supplement on ordinal overflow", 'wkN51Log("supplement exceeds the ordinal range", "");',
      'wkN51Log("supplement exceeds the ordinal range", "");\n        entry->Count = 0;'),
     ("skip native lookup and power at a nonzero base",
-     "if (((const WKN51_PUBLICATION *)ctx)->FirstEdition) return 0;",
-     "if (((const WKN51_PUBLICATION *)ctx)->OrdinalBase) return 0;"),
+     "if (!setLookup) return 0;",
+     "if (!setLookup || ((const WKN51_PUBLICATION *)ctx)->OrdinalBase) return 0;"),
     ("shadow a confirmed native name on ordinal overflow",
      "if (haveNames && WkN51FullLookupHas(name->Name)) continue;", "(void)haveNames;"),
     ("register at the legacy base during full lookup", "if (override) ordinalBase = override;",
@@ -94,6 +97,7 @@ NO_DETECTOR_ALTERED = (
 
 
 FE_ALTERED = (
+    ("skip shared initialization", "return WkN51Initialize();", "return 0;"),
     ("discard native requests", "owner ? owner->Native[major]", "owner ? NULL"),
     ("leave a new device initializing", "device->Flags &= ~DO_DEVICE_INITIALIZING;", "(void)device;"),
     ("retain a failed link's device", "deleteControl(control);\n            goto done;", "goto done;"),
@@ -651,10 +655,7 @@ LIBRARY_ENTRY_POINTS = {
 }
 
 
-def check_definition(path):
-    inventory = SRC.parent / "docs/testing/ndis-51-level/inventory.csv"
-    with inventory.open(encoding="ascii", newline="") as source:
-        widths = {row["name"]: row["argument_bytes"] for row in csv.DictReader(source)}
+def check_definition(path, widths):
     expected = ["EXPORTS"]
     expected.extend(f"{name}=_{symbol}@{widths[name]}" for name, symbol in LIBRARY_ENTRY_POINTS.items())
     expected.extend(("WkN51NativeProbe=_resolveNative@12", "WkN51Initialize=_WkN51Initialize@0",
@@ -687,7 +688,7 @@ def check_tdi_catalogs(catalog):
             raise RuntimeError(f"{system} contradicts the TDI ownership finding in record 0044")
 
 
-def check_fixture_imports(root, stub):
+def check_fixture_imports(root, stub, widths):
     # The fixture's PE imports are held to this list by check-imports.
     scripts = SRC.parent / "scripts"
     lists = scripts / "imports"
@@ -699,25 +700,41 @@ def check_fixture_imports(root, stub):
         encoding="ascii").split("Wk51SystemNdis[] = {", 1)[1].split("};", 1)[0], re.MULTILINE))
     stub_names = set(re.findall(r'\bE\("([^"]+)"', stub))
     fe_fixture = imports["parse_list"]((lists / "ndisfe-wkwltest.sys.allow").read_text(encoding="ascii"))
-    fe_widths = {
+    fe_widths = {name: f"{symbol}@{widths[name]}" for name, symbol in LIBRARY_ENTRY_POINTS.items()}
+    fe_widths.update({
         "NdisBufferLength": "WkN50BufferLength@4",
         "NdisGetVersion": "WkN50GetVersion@0",
         "NdisMDeregisterDevice": "WkN50DeregisterDevice@4",
         "NdisMRegisterDevice": "WkN50RegisterDevice@24",
         "WkN50Initialize": "WkN50Initialize@0",
-    }
-    definition = (root / "wkn50f.def").read_text(encoding="ascii").splitlines()
-    if definition[0] != "EXPORTS" or dict(line.strip().split("=_") for line in definition[1:]) != fe_widths:
+        "WkW120SetRegistered": "WkW120SetRegistered@8",
+    })
+
+    def matches_fe(text):
+        return text.splitlines() == ["EXPORTS"] + [f"    {name}=_{fe_widths[name]}" for name in sorted(fe_widths)]
+
+    definition = (root / "wkn50f.def").read_text(encoding="ascii")
+    if not matches_fe(definition):
         raise RuntimeError("First Edition export definition differs from the documented ABI")
+    altered = (
+        definition.replace("    NdisGetRoutineAddress=_routineAddress@4\n", ""),
+        definition.replace("NdisGetVersion=_WkN50GetVersion@0", "NdisGetVersion=_version@0"),
+        definition.replace("    WkW120SetRegistered=_WkW120SetRegistered@8\n", ""),
+        definition + "    WkN51NativeProbe=_resolveNative@12\n",
+    )
+    if any(matches_fe(copy) for copy in altered):
+        raise RuntimeError("First Edition export definition accepted an altered export")
+    print(f"wkn50f export definition: {len(fe_widths)} aliases, {len(altered)} altered copies caught")
     fe_exports = native("w98fe", "ndis50.exp")
-    if fe_exports != fe_widths.keys() - {"WkN50Initialize"}:
+    if fe_exports != fe_widths.keys() - {"WkN50Initialize", "WkW120SetRegistered"}:
         raise RuntimeError("First Edition supplement catalog differs from its export definition")
     fe_native = native("w98fe", "ndis.exp")
     if len(fe_native) != 261 or fe_exports & fe_native:
         raise RuntimeError("First Edition supplement overlaps the native registration array")
     imports["check_systems"](fe_fixture, ["w98fe"], lambda system, file:
         native(system, file) | fe_exports if file == "ndis.exp" else native(system, file))
-    for missing in fe_exports:
+    fixture_supplement = {name for module, name in fe_fixture if module == "ndis.sys"} & fe_exports
+    for missing in sorted(fixture_supplement):
         try:
             imports["check_systems"](fe_fixture, ["w98fe"], lambda system, file:
                 native(system, file) | (fe_exports - {missing}) if file == "ndis.exp" else native(system, file))
@@ -855,8 +872,11 @@ def main():
         root = Path(tmp)
         check_hook_entry(root)
         subprocess.run([sys.executable, "-B", str(SRC / "installer/wkn51list.py"), str(root)], check=True)
-        check_definition(root / "wkn51l.def")
-        check_fixture_imports(root, library)
+        inventory = SRC.parent / "docs/testing/ndis-51-level/inventory.csv"
+        with inventory.open(encoding="ascii", newline="") as source:
+            widths = {row["name"]: row["argument_bytes"] for row in csv.DictReader(source)}
+        check_definition(root / "wkn51l.def", widths)
+        check_fixture_imports(root, library, widths)
         source = root / "altered.c"
         exe = root / ("test.exe" if os.name == "nt" else "test")
         vxd_command = compiler + [
@@ -872,12 +892,13 @@ def main():
                       vxd_command + [str(SRC / "kernel/wkw120vxd_plat.c")], LOOKUP_PROBE_ALTERED + LOADER_TRACE_ALTERED + DEVLOADER_ALTERED)
         names = root / "wkn51names.c"
         original_names = names.read_text(encoding="ascii")
+        shared_names, marker, fe_names = original_names.partition("static const WKW120_NAME feNames[]")
         without_detectors, changed = re.subn(
             r'("(?:NdisAllocateFromBlockPool|NdisCopyFromPacketToPacketSafe)", )\d+',
-            r'\g<1>0', original_names)
+            r'\g<1>0', shared_names)
         if changed != 2:
             raise RuntimeError("expected two names for the detector-free fixture")
-        names.write_text(without_detectors, encoding="ascii")
+        names.write_text(without_detectors + marker + fe_names, encoding="ascii")
         check_altered(platform, source, exe, vxd_command + [str(probe_file)],
                       NO_DETECTOR_ALTERED, runs=(("--no-detector",),))
         names.write_text(original_names, encoding="ascii")

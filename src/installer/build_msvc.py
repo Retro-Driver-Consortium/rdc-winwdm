@@ -1072,17 +1072,16 @@ class Build:
                   self.cc('n51/memory', 'kernel/memory.c', self.driver(['-DWK_LOCAL_MEMSET']))]
         libs = [os.path.join(self.w2k, 'libfre', 'i386', name)
                 for name in ('ndis.lib', 'ntoskrnl.lib', 'hal.lib')]
-        extra = ['-merge:.idata=.rdata', '-merge:INIT=.rdata',
-                 '-def:' + os.path.join(out, 'wkn51l.def')]
-        for image, flag in (('WKN51L.SYS', []), ('WKN51M.SYS', ['-DWK51_QUERY_SAFE'])):
-            obj = self.cc('n51/' + image[:-4], 'ndis/wkn51.c', self.ddk(['-DWK51_9X'] + flag))
-            self.check_compiled()
-            check_no_discardable(self.link(os.path.join('N51', image), [obj] + common, libs, extra))
+        legacy = self.cc('n51/WKN51L', 'ndis/wkn51.c', self.ddk(['-DWK51_9X']))
+        safe = self.cc('n51/WKN51M', 'ndis/wkn51.c', self.ddk(['-DWK51_9X', '-DWK51_QUERY_SAFE']))
         fe = self.cc('n51/wkn50fe', 'ndis/wkn50fe.c', self.ddk())
         self.check_compiled()
-        fe_extra = extra[:-1] + ['-def:' + os.path.join(out, 'wkn50f.def')]
-        check_no_discardable(self.link(os.path.join('N51', 'WKN50F.SYS'),
-                                      [fe, common[1]], libs[1:], fe_extra))
+        for image, objects, definition in (('WKN51L.SYS', [legacy], 'wkn51l.def'),
+                                           ('WKN51M.SYS', [safe], 'wkn51l.def'),
+                                           ('WKN50F.SYS', [fe, legacy], 'wkn50f.def')):
+            extra = ['-merge:.idata=.rdata', '-merge:INIT=.rdata',
+                     '-def:' + os.path.join(out, definition)]
+            check_no_discardable(self.link(os.path.join('N51', image), objects + common, libs, extra))
         route = self.cc('n51/route', 'ndis/wkn51.c', self.ddk(['-DWK51_ROUTE_9X']))
         binder = self.cc('n51/binder', 'kernel/pebind.c', self.ddk())
         native = self.import_lib('n51/native', 'ndis.sys', ['WkN51NativeProbe@12'], undecorate=True)

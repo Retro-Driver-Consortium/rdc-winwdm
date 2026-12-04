@@ -353,9 +353,11 @@ entry is present, since it cannot consume the supplement's handles.
 Use ordinal base 1000h for the supplement, above the native array's
 ordinals 1 through 261. The First Edition table supplies `NdisBufferLength`
 (the buffer MDL byte count), `NdisGetVersion` (00050000h to callers of the
-supplement), and the control-device register and deregister pair.
-Native NDIS takes the unchanged 5.0 registration and owns adapters and
-traffic.
+supplement), and the control-device register and deregister pair. It also supplies
+the common library's NDIS 5.1 names, using the legacy buffer mapper.
+Its routine lookup answers only the names actually published by the
+First Edition table. Native NDIS takes the unchanged 5.0 registration
+and owns adapters and traffic.
 
 The other 13 names in the Second Edition delta remain unresolved:
 `NdisInitializeReadWriteLock`, `NdisAcquireReadWriteLock`,
@@ -368,7 +370,7 @@ The other 13 names in the Second Edition delta remain unresolved:
 binding or adapter semantics outside this connectionless subset.
 First Edition supports only miniports that import none of these names.
 A driver that imports any of them fails to bind. The First Edition
-table has no routed adoption, 5.1 exports or 5.1 registration.
+table has no routed adoption or 5.1 registration.
 
 Control registration runs at PASSIVE_LEVEL after the miniport's native
 registration, such as from MiniportInitialize. A call from DriverEntry

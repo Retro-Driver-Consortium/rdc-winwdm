@@ -9,6 +9,8 @@
 #include <ntddk.h>
 #endif
 
+long __stdcall WkN51Initialize(void);
+
 #define WK50_TAG 0x30356b57UL
 
 typedef struct WK50_DRIVER {
@@ -274,12 +276,5 @@ long __stdcall WkN50Initialize(void)
     KeInitializeSpinLock(&dispatchLock);
     InitializeListHead(&drivers);
     InitializeListHead(&devices);
-    return 0;
-}
-
-NTSTATUS DriverEntry(PDRIVER_OBJECT driver, PUNICODE_STRING path)
-{
-    (void)driver;
-    (void)path;
-    return STATUS_SUCCESS;
+    return WkN51Initialize();
 }

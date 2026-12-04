@@ -575,6 +575,7 @@ static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
 {
     char path[280];
 #ifdef WK_N51_VXD
+    int firstEdition = ((const WKN51_PUBLICATION *)ctx)->FirstEdition;
     long rc;
     WK51_SET_LOOKUP setLookup;
 #else
@@ -587,14 +588,16 @@ static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
 #ifdef WK_N51_VXD
     rc = WkW120PeldrLoadModuleEx(module, path, 0, WKW120_PELDR_KEEP_INIT);
     if (rc || !*module) return rc ? rc : -1;
-    if (((const WKN51_PUBLICATION *)ctx)->FirstEdition) return 0;
-    setLookup = (WK51_SET_LOOKUP)WkW120PeldrGetProcAddress(*module, "WkN51SetNativeLookup", 0);
-    if (!setLookup || !WkW120PeldrGetProcAddress(*module, WKW120_SET_REGISTERED, 0)) {
+    setLookup = firstEdition ? 0 :
+        (WK51_SET_LOOKUP)WkW120PeldrGetProcAddress(*module, "WkN51SetNativeLookup", 0);
+    if ((!firstEdition && !setLookup) ||
+        !WkW120PeldrGetProcAddress(*module, WKW120_SET_REGISTERED, 0)) {
         if (WkW120PeldrFreeModule(*module, 0) != 0)
             wkN51Log("could not release library: ", file);
         *module = 0;
         return -1;
     }
+    if (!setLookup) return 0;
     setLookup(wkN51Lookup);
     wkN51Power = (WK51_POWER_SOURCE)WkW120PeldrGetProcAddress(*module, "WkN51PowerSource", 0);
     return 0;
