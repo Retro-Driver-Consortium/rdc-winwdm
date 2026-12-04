@@ -108,6 +108,7 @@ Windows NT 4.0 with Explorer, `DESKTOP\SETUP.EXE`:
 
 | Page | Image |
 | --- | --- |
+| Welcome | ![NT 4.0 welcome page](docs/images/install/nt40-1-welcome.png) |
 | Choose components | ![NT 4.0 components page](docs/images/install/nt40-2-components.png) |
 | Reported levels | ![NT 4.0 reported levels page](docs/images/install/nt40-3-levels.png) |
 | Installing | ![NT 4.0 installing page](docs/images/install/nt40-4-installing.png) |
