@@ -137,7 +137,9 @@ Var LevelNdisInput
 Function DetectLevelSystem
   ; Windows edition determines the choices, and the native WDM load path
   ; must actually be present before Setup can offer an adjunct to it.
-  ${If} ${IsWin95}
+  ${If} ${IsWinME}
+    StrCpy $LevelSystem "WINME"
+  ${ElseIf} ${IsWin95}
     StrCpy $LevelSystem "WIN95"
     ${If} ${AtLeastBuild} 1111
       StrCpy $LevelSystem "WIN95R2"
@@ -151,8 +153,6 @@ Function DetectLevelSystem
     ${If} ${AtLeastBuild} 2222
       StrCpy $LevelSystem "WIN98SE"
     ${EndIf}
-  ${ElseIf} ${IsWinME}
-    StrCpy $LevelSystem "WINME"
   ${ElseIf} ${IsWinNT4}
     StrCpy $LevelSystem "NT4"
     ${If} ${AtLeastServicePack} 3
