@@ -413,6 +413,21 @@ static void testContiguousRestart(void)
     assert(!WhMmAllocateContiguousMemory(WH_DMA_RESERVE_BYTES + 1, highest));
     highest.QuadPart = physicalBase + PAGE_SIZE;
     assert(!WhMmAllocateContiguousMemory(PAGE_SIZE + 1, highest));
+
+    /* -1, the usual "no limit", and a ceiling above 4 GiB take the reserve. */
+    highest.QuadPart = -1;
+    buffer = WhMmAllocateContiguousMemory(bytes, highest);
+    assert(buffer == pool);
+    WhMmFreeContiguousMemory(buffer);
+    highest.QuadPart = 0x100000000LL;
+    buffer = WhMmAllocateContiguousMemory(bytes, highest);
+    assert(buffer == pool);
+    WhMmFreeContiguousMemory(buffer);
+#if SIZE_MAX > UINT32_MAX
+    /* Narrowed to ULONG this request would fit the reserve. */
+    assert(!WhMmAllocateContiguousMemory((SIZE_T)0x100000000ULL + bytes, highest));
+    assert(nativeBytes == (SIZE_T)0x100000000ULL + bytes);
+#endif
     assert(RtlAreBitsClear(&commonMap, 0, commonMap.SizeOfBitMap));
     assert(nativeFrees == 1 && !mmFrees);
 

@@ -131,8 +131,9 @@ static PVOID reserveCommon(ULONG length, ULONG pages, PHYSICAL_ADDRESS highest,
     }
     buffer = commonBase + (first << PAGE_SHIFT);
     /* The first free run is the lowest. A later run cannot fit a ceiling
-     * this run exceeds. commonSpan separately enforces the 4 GiB limit. */
-    if (!commonSpan(buffer, length, &physical) || highest.HighPart < 0 ||
+     * this run exceeds. A ceiling with a nonzero high part, -1 ("no limit")
+     * included, leaves only the 4 GiB limit commonSpan enforces. */
+    if (!commonSpan(buffer, length, &physical) ||
         (!highest.HighPart && (physical.LowPart > highest.LowPart ||
          ((pages << PAGE_SHIFT) - 1) > highest.LowPart - physical.LowPart))) {
         KeAcquireSpinLock(&commonLock, &old);
@@ -217,6 +218,7 @@ PVOID NTAPI WhMmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest)
     PHYSICAL_ADDRESS physical;
     PVOID buffer = MmAllocateContiguousMemory(bytes, highest);
 
+    /* Bound the request before SIZE_T is narrowed to ULONG below. */
     if (buffer || KeGetCurrentIrql() != PASSIVE_LEVEL || !bytes ||
         bytes > ((SIZE_T)commonMap.SizeOfBitMap << PAGE_SHIFT))
         return buffer;
