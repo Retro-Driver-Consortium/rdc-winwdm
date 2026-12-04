@@ -53,27 +53,28 @@ The programs were built with Open Watcom 2 and the run time of `src/rt` (`src/in
 
 ## Start-up and shutdown fixes (record 0078)
 
-Record 0078, commits `a228537c` (product code), `c16ea9ee` (gates and tests). Host, WSL 2 with binutils, in `src`:
+Record 0078, commits `a228537c` (product code), `c16ea9ee` (gates and tests) and the review fixes after them (the shutdown re-entry, icon cleanup, deferred window destruction and `WPACHECK.EXE` probe). Host, WSL 2 with binutils, in `src`, at the final commit:
 
 | Run | Result |
 |---|---|
 | `wpaprog_test` | 1497 checks, 0 failures |
-| client, service and random host tests | pass |
+| client (tray, shutdown and shell-injected message scenarios), service and random host tests | pass |
 | `python3 qa/wpaprog_alter.py` | 29 of 29 altered copies caught |
-| `installer/check_i386_test` | pass; the gate catches the old binaries' `sub $0x1000+,%esp` |
-| `scripts/check-imports.py` | 2 images, 0 failed; the old `WKWPA.EXE` fails it (`SetConsoleCtrlHandler`) |
+| `installer/check_i386.py` over the build folder (now also run by `build_wpalib.py` on `WPACHECK.EXE` after its link) | 72 artifacts passed; it rejects the earlier binaries' `sub $0x1000+,%esp` |
+| `scripts/check-imports.py` on `WKWPA.EXE`, `WKWPASVC.EXE`, `WPACHECK.EXE` | 3 images, 0 failed (85, 80 and 47 imports); the first `WKWPA.EXE` of the lane fails it (`SetConsoleCtrlHandler`) |
 | `check-text`, `check-lists`, `check_nsis` | pass (`check_nsis`: 322 files) |
 
-`WPACHECK.EXE` was not rebuilt or read after its allow-list edit.
-
-Guest readings of the fixed kit (`SETUP.EXE` SHA-256 `8a40960a2608804c96decb2ab5f4ab6f1ea6827a5defaf1eca710d958ca7dc47`, `WKWPA.EXE` `041106a5...`, `WKWPASVC.EXE` `d7a544b0...`; every component ticked, WPA included), each run: install, Setup's reboot ("Reboot now"), seven restarts, a screenshot and Alt-D (Details of a fault dialog) at each of the 8 boots, then `WKWPA.EXE` started by hand. Judged from the screenshots:
+Guest readings of the final kit (`SETUP.EXE` SHA-256 `c5cc86574da2bda8bc524344a3b5fe1f4b68e4fc2b5c3df9f7a1f2340e588a82`, with `WKWPA.EXE` `0a49373f890d9c5946b0b3c2c0fbbfba8a8318159521daac0d903c489ee786aa`, `WKWPASVC.EXE` `a02e3eae764419d29a768ad486eecf28212ecc7ce82d73d68eb43d6825e607df`, `WPACHECK.EXE` `79be4669a2798e16078a23cee6cb02d81930cd73482cf03711eb66375687f67c`; the WPA and NDIS installer variant, every component ticked, WPA included). Each run: install, Setup's reboot ("Reboot now"), seven restarts, a screenshot and Alt-D (Details of a fault dialog) at each of the 8 boots, then `WKWPA.EXE` started by hand. Judged from the screenshots:
 
 | Job | System | Boots | Result |
 |---|---|---|---|
-| `wkwpa98-fix-w98-r` (exit 0) | Windows 98 SE | 8 | no "illegal operation" dialog, no "Wkwpa" taskbar button, the notification-area icon present at each boot; started by hand, the "Wireless networks" window opens |
-| `wkwpa98-fix-me-r` (exit 0) | Windows Me | 8 | the same |
+| `wkwpa98-fix3-w98` (exit 0) | Windows 98 SE | 8 | no "illegal operation" dialog, no "Wkwpa" taskbar button, the notification-area icon present at each boot; started by hand, the "Wireless networks" window opens |
+| `wkwpa98-fix3-me` (exit 0) | Windows Me | 8 | the same |
+| `wkwpa98-fix3-w95` (exit 0) | Windows 95 OSR2 | 8 | no dialog and no taskbar button; the icon is present at boots 2 to 8 (the shot of boot 1 was taken as the desktop came up, before the icon); the window opens and says the NDIS layer is not running (no adapter, no door) |
 
-The first run that saw the dialog was not reproduced before the fix either (record 0078, issue 0007), so these readings show that the fixed start path works in the window where it was seen, not that the fault is gone; the cause is not confirmed.
+An earlier kit (`SETUP.EXE` `8a40960a2608804c96decb2ab5f4ab6f1ea6827a5defaf1eca710d958ca7dc47`, commits `a228537c` and `c16ea9ee` only) was read the same way on 98 SE and Me (`wkwpa98-fix-w98-r`, `wkwpa98-fix-me-r`: 8 boots each, no dialog, icon present, window opens). The final kit differs by the review fixes: icon cleanup separate from the retry state, the window destroyed only after an in-flight tray add unwinds and the delete was tried, a `Closing` recheck after every synchronous shell call, `WM_CLOSE`, `WM_COMMAND`, `MSG_OPEN` and `MSG_TRAY` idle once shutdown has begun, and a `WPACHECK.EXE` probe without a page-sized stack local.
+
+The dialog was seen once before the fix and not reproduced without it (record 0078, issue 0007), so these readings show that the fixed start path works in the window where it was seen, not that the fault is gone; the cause is not confirmed.
 
 ## Pipe authentication, service lifecycle and i386 checks
 
