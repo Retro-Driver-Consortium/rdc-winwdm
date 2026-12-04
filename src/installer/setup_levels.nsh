@@ -137,6 +137,31 @@ Var LevelNdisInput
 Function DetectLevelSystem
   ; Windows edition determines the choices, and the native WDM load path
   ; must actually be present before Setup can offer an adjunct to it.
+  ; Me can be reported as Windows 98 by WinVer.
+  ReadRegStr $0 HKLM "Software\Microsoft\Windows\CurrentVersion" "VersionNumber"
+  ClearErrors
+  StrCpy $1 $0 4
+  ${If} $1 == "4.90"
+    StrCpy $LevelSystem "WINME"
+    Goto level_detected
+  ${ElseIf} $1 == "4.10"
+    IfFileExists "$SYSDIR\VMM32\NTKERN.VXD" +3
+    IfFileExists "$SYSDIR\NTKERN.VXD" +2
+      ; NTKERN can be packed into VMM32.VXD.
+      IfFileExists "$SYSDIR\VMM32.VXD" 0 bad_system
+    StrCpy $LevelSystem "WIN98"
+    StrCpy $0 $0 "" 5
+    ${If} $0 >= 2222
+      StrCpy $LevelSystem "WIN98SE"
+    ${EndIf}
+    Goto level_detected
+  ${ElseIf} $1 == "4.00"
+    StrCpy $LevelSystem "WIN95"
+    ${If} ${AtLeastBuild} 1111
+      StrCpy $LevelSystem "WIN95R2"
+    ${EndIf}
+    Goto level_detected
+  ${EndIf}
   ${If} ${IsWinME}
     StrCpy $LevelSystem "WINME"
   ${ElseIf} ${IsWin95}
@@ -161,6 +186,7 @@ Function DetectLevelSystem
   ${ElseIf} ${IsWin2000}
     StrCpy $LevelSystem "WIN2000"
   ${EndIf}
+  level_detected:
   StrCmp $LevelSystem "" bad_system
   !insertmacro LoadLevelPolicy
   Return
