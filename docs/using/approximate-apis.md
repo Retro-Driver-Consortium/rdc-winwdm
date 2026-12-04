@@ -104,6 +104,13 @@ Records: 0040 section 5; 0042 section 4.4; step 12.
 
 `CmRegisterCallback`, `CmUnRegisterCallback`: on 95 every operation made through the backend's registry names, none of another VxD's or a Win32 program's; on NT the hosted images' own calls of the bound `Zw` key names and `Rtl` registry names only; on 98 SE, Me and 2000 the routine is taken and never called. `RtlWriteRegistryValue`, `RtlDeleteRegistryValue` on NT read the `RTL_REGISTRY_USER` root from the caller's SID with a `.Default` fallback. `RtlCheckRegistryKey`, `RtlCreateRegistryKey` are retained partial forms on 95 and use absolute machine keys through NTKERN handles on 98 SE and Me. `ZwFlushKey` answers success on 98 SE and Me; the registry is flushed when the system flushes it.
 
+`ZwDeleteValueKey` on 98 FE, 98 SE and Me may leak the private registry
+handle it opens if deletion fails with a status other than
+`STATUS_OBJECT_NAME_NOT_FOUND`. The wrapper leaves the handle alone after
+the delete call. NTKERN consumes it on success and
+`STATUS_OBJECT_NAME_NOT_FOUND`. Handle ownership on other delete failures
+remains unread. [Design record 0041](../design/0041-wdm-120-supplement-names.md#42-event-state-and-guest-reading-gates-question-502)
+
 Records: wdm-120-s5; 0042 section 4.4; step 9; step 2.
 
 | Name | 95 | NT 3.1 | NT 3.5 | NT 3.51 | NT 4.0 | 98 SE, Me | 2000 | Records |
@@ -114,6 +121,7 @@ Records: wdm-120-s5; 0042 section 4.4; step 9; step 2.
 | `RtlDeleteRegistryValue` | ok | A | A | A | A | ok | ok | [0005](../design/0005-wdm-110-surface.md), [wdm-120-s5](../testing/wdm-120-s5.md) |
 | `RtlCheckRegistryKey` | A | ok | ok | ok | ok | O | ok | [wdm-120-xp-step9](../testing/wdm-120-xp-step9.md), [0042](../design/0042-wdm-120-opt-in.md) |
 | `RtlCreateRegistryKey` | A | ok | ok | ok | ok | O | ok | [wdm-120-xp-step9](../testing/wdm-120-xp-step9.md), [0042](../design/0042-wdm-120-opt-in.md) |
+| `ZwDeleteValueKey` | ok | ok | ok | ok | ok | A | ok | [wdm-120-xp-step2](../testing/wdm-120-xp-step2.md), [0041](../design/0041-wdm-120-supplement-names.md) |
 | `ZwFlushKey` | ok | ok | ok | ok | ok | O | ok | [wdm-120-s5](../testing/wdm-120-s5.md), [0042](../design/0042-wdm-120-opt-in.md) |
 
 ## Files and symbolic links

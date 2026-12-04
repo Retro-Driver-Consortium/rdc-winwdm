@@ -4208,7 +4208,7 @@ NT 4.0,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver i
 98 FE,466,ntoskrnl.exe,ZwCreateKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 FE,XP,ntoskrnl.exe,ZwCreateTimer,held,0,0,xp-step9-capabilities.csv,held,"No qualified binding for native callback phase, handle lifetime, timer delivery or UUID allocation"
 98 FE,466,ntoskrnl.exe,ZwDeleteKey,native-verified,1,1,xp-step2-capabilities.csv,system,
-98 FE,466,ntoskrnl.exe,ZwDeleteValueKey,default-retained,1,1,xp-step2-capabilities.csv,legacy-partial,Retained default needs an exact implementation for native registry handle or MDL mapping semantics
+98 FE,466,ntoskrnl.exe,ZwDeleteValueKey,default-retained,1,1,xp-step2-capabilities.csv,legacy-partial,Retained default needs an exact implementation for private handle ownership on other native registry delete failures
 98 FE,466,ntoskrnl.exe,ZwEnumerateKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 FE,466,ntoskrnl.exe,ZwEnumerateValueKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 FE,466,ntoskrnl.exe,ZwFlushKey,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
@@ -4822,7 +4822,7 @@ NT 4.0,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver i
 98 SE,466,ntoskrnl.exe,ZwCreateKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 SE,XP,ntoskrnl.exe,ZwCreateTimer,held,0,0,xp-step9-capabilities.csv,held,"No qualified binding for native callback phase, handle lifetime, timer delivery or UUID allocation"
 98 SE,466,ntoskrnl.exe,ZwDeleteKey,native-verified,1,1,xp-step2-capabilities.csv,system,
-98 SE,466,ntoskrnl.exe,ZwDeleteValueKey,default-retained,1,1,xp-step2-capabilities.csv,legacy-partial,Retained default needs an exact implementation for native registry handle or MDL mapping semantics
+98 SE,466,ntoskrnl.exe,ZwDeleteValueKey,default-retained,1,1,xp-step2-capabilities.csv,legacy-partial,Retained default needs an exact implementation for private handle ownership on other native registry delete failures
 98 SE,466,ntoskrnl.exe,ZwEnumerateKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 SE,466,ntoskrnl.exe,ZwEnumerateValueKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 SE,466,ntoskrnl.exe,ZwFlushKey,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
@@ -5436,7 +5436,7 @@ Me,466,ntoskrnl.exe,ZwCreateFile,native-verified,1,1,wdm120-state.csv / resolver
 Me,466,ntoskrnl.exe,ZwCreateKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 Me,XP,ntoskrnl.exe,ZwCreateTimer,held,0,0,xp-step9-capabilities.csv,held,"No qualified binding for native callback phase, handle lifetime, timer delivery or UUID allocation"
 Me,466,ntoskrnl.exe,ZwDeleteKey,native-verified,1,1,xp-step2-capabilities.csv,system,
-Me,466,ntoskrnl.exe,ZwDeleteValueKey,default-retained,1,1,xp-step2-capabilities.csv,legacy-partial,Retained default needs an exact implementation for native registry handle or MDL mapping semantics
+Me,466,ntoskrnl.exe,ZwDeleteValueKey,default-retained,1,1,xp-step2-capabilities.csv,legacy-partial,Retained default needs an exact implementation for private handle ownership on other native registry delete failures
 Me,466,ntoskrnl.exe,ZwEnumerateKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 Me,466,ntoskrnl.exe,ZwEnumerateValueKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 Me,466,ntoskrnl.exe,ZwFlushKey,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record

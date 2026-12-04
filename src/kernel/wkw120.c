@@ -1088,10 +1088,10 @@ static NTSTATUS NTAPI W120_ZwDeleteValueKey(HANDLE key, PUNICODE_STRING name)
 {
     PWSTR buffer;
     HANDLE privateKey = NULL;
-    KEY_VALUE_PARTIAL_INFORMATION valueInfo;
+    ULONG valueInfo[(sizeof(KEY_VALUE_BASIC_INFORMATION) + 32 * sizeof(WCHAR)) / sizeof(ULONG)];
     ULONG resultLength;
     OBJECT_ATTRIBUTES attributes;
-    UNICODE_STRING path;
+    UNICODE_STRING path, valueName;
     WCHAR empty = 0;
     ULONG bytes, i;
     NTSTATUS status;
@@ -1103,15 +1103,21 @@ static NTSTATUS NTAPI W120_ZwDeleteValueKey(HANDLE key, PUNICODE_STRING name)
         return STATUS_INSUFFICIENT_RESOURCES;
     for (i = 0; i < name->Length / sizeof(WCHAR); ++i)
         buffer[i] = name->Buffer[i];
-    buffer[name->Length / sizeof(WCHAR)] = 0;
+    buffer[i] = 0;
+    RtlInitUnicodeString(&valueName, buffer);
+    if (valueName.Length != name->Length) {
+        ExFreePool(buffer);
+        return STATUS_INVALID_PARAMETER;
+    }
     RtlInitUnicodeString(&path, &empty);
     InitializeObjectAttributes(&attributes, &path, OBJ_CASE_INSENSITIVE, key, NULL);
     status = ZwOpenKey(&privateKey, KEY_SET_VALUE | KEY_QUERY_VALUE, &attributes);
     if (NT_SUCCESS(status) && (!privateKey || privateKey == key))
         status = STATUS_INVALID_HANDLE;
     if (NT_SUCCESS(status)) {
-        status = ZwQueryValueKey(privateKey, name, KeyValuePartialInformation,
-            &valueInfo, sizeof(valueInfo), &resultLength);
+        /* Only the name can affect the size of the basic information. */
+        status = ZwQueryValueKey(privateKey, &valueName, KeyValueBasicInformation,
+            valueInfo, sizeof(valueInfo), &resultLength);
         if (NT_SUCCESS(status) || status == STATUS_BUFFER_OVERFLOW ||
             status == STATUS_BUFFER_TOO_SMALL) {
             /* The value can disappear after the query. Other delete failures

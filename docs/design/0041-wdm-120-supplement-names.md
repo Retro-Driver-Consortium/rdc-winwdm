@@ -101,11 +101,11 @@ The counts are section 8's. Each group says how `WKW120.SYS` gives its names on 
 
 ### 4.1 Portable: exact on every system that lacks them
 
-Code over the caller's own memory and the system's common names, with no object of the system's read: the bitmap routines (`kernel/bitmap.c`); the cancel-safe queues (`kernel/csq.c`, over the IRP's cancel routine and `IoReleaseCancelSpinLock`); the byte swaps, `RtlInt64ToUnicodeString`, `RtlCopyMemory` on 2000, `ExInterlockedAddLargeInteger` and the security descriptor builders (`kernel/wdmrtl.c`); the security descriptor cache of record 0040, section 3.8 (`kernel/wdmsd.c`); the constant answers of `kernel/wdmsvc.c` where they are true of the system (no verifier and no product suite on the 98 family, no event trace logger there, the recommended alignment, the prefetch hint, the tagged and prioritised pool); the work items over `ExQueueWorkItem`, the device object referenced while an item is queued; `IoForwardIrpSynchronously`; `IoSetCompletionRoutineEx`, its context holding the device object referenced until the routine returns; `IoReportTargetDeviceChangeAsynchronous`, the system's synchronous report made on a work item and then the callback; `KeAcquireSpinLockAtDpcLevel` and `KeReleaseSpinLockFromDpcLevel`, stdcall forms of the system's fastcall `Kef` routines; `KeFlushWriteBuffer` under `hal.dll`, a serializing instruction (the system's own is under `ntoskrnl.exe` only); `RtlFillMemory` over `memset`; `ExFreePoolWithTag` over `ExFreePool`; `ZwDeleteValueKey` over `RtlDeleteRegistryValue` with `RTL_REGISTRY_HANDLE` (98 `WDM.H`, 816), the name copied to a terminated buffer; on 98 first edition the four remove-lock names of `kernel/remove_lock.c` together.
+Code over the caller's own memory and the system's common names, with no object of the system's read: the bitmap routines (`kernel/bitmap.c`); the cancel-safe queues (`kernel/csq.c`, over the IRP's cancel routine and `IoReleaseCancelSpinLock`); the byte swaps, `RtlInt64ToUnicodeString`, `RtlCopyMemory` on 2000, `ExInterlockedAddLargeInteger` and the security descriptor builders (`kernel/wdmrtl.c`); the security descriptor cache of record 0040, section 3.8 (`kernel/wdmsd.c`); the constant answers of `kernel/wdmsvc.c` where they are true of the system (no verifier and no product suite on the 98 family, no event trace logger there, the recommended alignment, the prefetch hint, the tagged and prioritised pool); the work items over `ExQueueWorkItem`, the device object referenced while an item is queued; `IoForwardIrpSynchronously`; `IoSetCompletionRoutineEx`, its context holding the device object referenced until the routine returns; `IoReportTargetDeviceChangeAsynchronous`, the system's synchronous report made on a work item and then the callback; `KeAcquireSpinLockAtDpcLevel` and `KeReleaseSpinLockFromDpcLevel`, stdcall forms of the system's fastcall `Kef` routines; `KeFlushWriteBuffer` under `hal.dll`, a serializing instruction (the system's own is under `ntoskrnl.exe` only); `RtlFillMemory` over `memset`; `ExFreePoolWithTag` over `ExFreePool`; on 98 first edition the four remove-lock names of `kernel/remove_lock.c` together.
 
 Two forms change: the S-list names `InterlockedPopEntrySList` and `InterlockedPushEntrySList`, which `wdmrtl.c` gives under a lock of its own, are written as calls of the system's own `ExInterlockedPopEntrySList` and `ExInterlockedPushEntrySList`, both in the common set, so that they agree with the system's forms on one header (a lookaside list the system made, which a driver built for XP pops by the new names); a second form over the same header would not be safe against an entry freed after a pop. And `IoReleaseRemoveLockAndWaitEx` is portable only where its three partners are also the supplement's (section 4.5).
 
-Partial among them, each supplied with its limit stated in the user documents: `ExIsProcessorFeaturePresent` (the division errata FALSE while record 0040's question 429 is open); `RtlValidSecurityDescriptor` and `RtlValidRelativeSecurityDescriptor` (record 0040's question 434 open); `RtlHashUnicodeString` (a case-insensitive hash folds A to Z only, where XP's folds by its table; the systems lacking it have no form of their own to disagree with); `MmGetSystemRoutineAddress` on the 98 family (section 3).
+Partial among them, each supplied with its limit stated in the user documents: `ExIsProcessorFeaturePresent` (the division errata FALSE while record 0040's question 429 is open); `RtlValidSecurityDescriptor` and `RtlValidRelativeSecurityDescriptor` (record 0040's question 434 open); `RtlHashUnicodeString` (a case-insensitive hash folds A to Z only, where XP's folds by its table; the systems lacking it have no form of their own to disagree with); `MmGetSystemRoutineAddress` on the 98 family (section 3); `ZwDeleteValueKey` over `RtlDeleteRegistryValue` with `RTL_REGISTRY_HANDLE` (98 `WDM.H`, 816), where an unread delete failure may leak the private handle (section 4.2).
 
 ### 4.2 Event state and guest reading gates (question 502)
 
@@ -150,11 +150,13 @@ These names operate on native objects through the system's exported routines and
   cover rejection and cleanup.
 
   The private KS event, semaphore, peer-pin and master-clock paths use
-  the same convention. The binding for `ExSemaphoreObjectType` and
-  `IoFileObjectType` is inferred from their shared VXDLDR DATA import
-  path. The Windows 2000 stub supplies the existing system lookup
-  callback, which selects NT's cell-address convention in the shared
-  image. The separate WDMHOST build uses `WhResolveImport`, which
+  the same convention. The `y2` readings confirmed the DATA IAT slots for
+  `ExEventObjectType` and `ExSemaphoreObjectType` on 98 FE, 98 SE and Me,
+  and for `IoFileObjectType` on 98 FE and 98 SE. On Me the two file type
+  values were read in separate boots and differed by 0x20. The Me file
+  type slot remains unread. The Windows 2000 stub supplies the existing
+  system lookup callback, which selects NT's cell-address convention in
+  the shared image. The separate WDMHOST build uses `WhResolveImport`, which
   returns the NT export's cell address or the address of the host's
   fallback cell. That path still reads the pointer from the cell.
   See the
@@ -183,8 +185,12 @@ These names operate on native objects through the system's exported routines and
   (`h5 == h4`). After `h5` was closed, closing `h4` returned
   `STATUS_INVALID_HANDLE`.
   The wrapper uses the relative open to obtain its private handle and
-  returns the open status on failure. It queries the value with
-  `ZwQueryValueKey(KeyValuePartialInformation)` and a small buffer.
+  returns the open status on failure. It probes with
+  [ZwQueryValueKey][query-value-ddi] using
+  [KeyValueBasicInformation][basic-value-ddi], whose result size depends
+  only on the name. The query and the RTL delete use the same terminated
+  name buffer. If the counted name would change on conversion to a
+  terminated string, the wrapper returns `STATUS_INVALID_PARAMETER`.
   Success, `STATUS_BUFFER_OVERFLOW` and `STATUS_BUFFER_TOO_SMALL` permit
   the delete. For a missing value or any other query failure, it closes
   the private handle and returns the query status.
@@ -197,13 +203,17 @@ These names operate on native objects through the system's exported routines and
   earlier wrapper removed the value, preserved the control value and
   left the caller's handle valid. The probe accepts a consumed fixture
   handle after `ZwDeleteKey`. Host tests cover private open failure,
-  query success and short-buffer statuses, missing values, other query
-  failures, and immediate handle reuse after both delete outcomes.
+  query success and both short-buffer statuses for long value data, missing
+  values, other query failures, the shared name buffer, and immediate handle
+  reuse after delete success and `STATUS_OBJECT_NAME_NOT_FOUND`. The long
+  `REG_SZ` guest probe remains unread.
 
 [wait-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kewaitforsingleobject
 [set-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kesetevent
 [rtl-delete-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-rtldeleteregistryvalue
 [reopen-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-zwopenkey
+[query-value-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-zwqueryvaluekey
+[basic-value-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/ns-wdm-_key_value_basic_information
 
 ### 4.3 Over the system's objects: not supplied (question 499)
 
@@ -399,7 +409,7 @@ The checks `table` makes, each failing the operation: a kinds row for every pair
 
 ## 10. How it is tested
 
-- **Host tests:** `native_surface.py`'s self-test (in `make check`): the table over a synthetic surface, catalogs and kinds, its counts, its CRLF output and a row's columns, and each check refusing an altered kinds table (a row missing, one too many, `-` where absent, a state where present, an `Over` name some system lacks or none has, a `Tree` with nothing supplied and none with a name supplied, a bad kind, a bad state, a row with a field too many from an unquoted comma), and `verify` refusing a state that differs and a row missing; `nativecheck`, `verify` over the tracked files. For the code: each routine of `WKW120.SYS` not already in the backends' suites, built for the host over a fake system giving the `Over` names: the S-list forms as calls of the system's `ExInterlocked` forms on one header; the work items with the device object's reference count; the completion context; the asynchronous report; `KeRemoveByKeyDeviceQueueIfBusy` busy and idle; `IoReuseIrp`'s initializer arguments, preserved allocation flags and requested status; `ZwDeleteValueKey`'s private handle and copy of an unterminated name; `ExVerifySuite`'s strings; `MmMapLockedPagesSpecifyCache`'s cache types, its `MDL_MAPPING_CAN_FAIL` set for the call only where the caller lacks it and cleared after it only then, a successful map's `MDL_MAPPED_TO_SYSTEM_VA` kept, the bit kept where the caller had it, and a failed map answered NULL; the stub's groups over a fake 2000 (record 0040's host tests run on the supplement's forms, and an adopted driver's binding taking the group while another driver's does not); `WkW120SetSystemLookup` before and without the initializer.
+- **Host tests:** `native_surface.py`'s self-test (in `make check`): the table over a synthetic surface, catalogs and kinds, its counts, its CRLF output and a row's columns, and each check refusing an altered kinds table (a row missing, one too many, `-` where absent, a state where present, an `Over` name some system lacks or none has, a `Tree` with nothing supplied and none with a name supplied, a bad kind, a bad state, a row with a field too many from an unquoted comma), and `verify` refusing a state that differs and a row missing; `nativecheck`, `verify` over the tracked files. For the code: each routine of `WKW120.SYS` not already in the backends' suites, built for the host over a fake system giving the `Over` names: the S-list forms as calls of the system's `ExInterlocked` forms on one header; the work items with the device object's reference count; the completion context; the asynchronous report; `KeRemoveByKeyDeviceQueueIfBusy` busy and idle; `IoReuseIrp`'s initializer arguments, preserved allocation flags and requested status; `ZwDeleteValueKey`'s private handle, shared terminated name and size-independent presence query; `ExVerifySuite`'s strings; `MmMapLockedPagesSpecifyCache`'s cache types, its `MDL_MAPPING_CAN_FAIL` set for the call only where the caller lacks it and cleared after it only then, a successful map's `MDL_MAPPED_TO_SYSTEM_VA` kept, the bit kept where the caller had it, and a failed map answered NULL; the stub's groups over a fake 2000 (record 0040's host tests run on the supplement's forms, and an adopted driver's binding taking the group while another driver's does not); `WkW120SetSystemLookup` before and without the initializer.
 - **Image checks:** `mkdetect.py`'s self-test; the VxD's lists against `native.csv` and the library's exports; `WKW120.SYS`'s imports against the generated allow list, and the generator's boot subset against the common catalog (sections 3 and 3.1). The allow-list check compares names in the linked image.
 - **The VxD over a fake loader** (0039, section 8): the detections choosing the names registered, a synthetic flagged name detected and skipped during registration, `IoReleaseRemoveLockAndWaitEx` registered on a fake 98 first edition and not on a fake Second Edition.
 - **Event state over a fake system**: both kinds with the observed Type value of 2, the zero-timeout wait arguments, one immediate set after success, and no set after timeout.

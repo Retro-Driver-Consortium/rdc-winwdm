@@ -361,7 +361,9 @@ static NTSTATUS closeDeleteHandle(HANDLE key, PUNICODE_STRING control, const cha
 static BOOLEAN probe(PVOID target)
 {
     DELETE_VALUE deleteValue = (DELETE_VALUE)target;
-    UNICODE_STRING path, native, wrapper, control;
+    UNICODE_STRING path, native, wrapper, control, longName;
+    WCHAR longData[201];
+    ULONG i;
     OBJECT_ATTRIBUTES attributes;
     HANDLE key = NULL, deleteKey = NULL;
     ULONG disposition = 0xFFFFFFFFUL, data = 0x502;
@@ -374,6 +376,7 @@ static BOOLEAN probe(PVOID target)
     RtlInitUnicodeString(&native, L"NativeHandle");
     RtlInitUnicodeString(&wrapper, L"Wrapper");
     RtlInitUnicodeString(&control, L"Keep");
+    RtlInitUnicodeString(&longName, L"LongSz");
     InitializeObjectAttributes(&attributes, &path, OBJ_CASE_INSENSITIVE, NULL, NULL);
     /* Establish fixture ownership without relying on the create disposition. */
     status = ZwOpenKey(&key, KEY_ALL_ACCESS, &attributes);
@@ -437,6 +440,20 @@ static BOOLEAN probe(PVOID target)
         status = ZwQueryValueKey(key, &control, KeyValuePartialInformation, scratch, sizeof(scratch), &used2);
         value("caller-handle-after-missing-delete", status);
         wrapperOk = wrapperOk && deleted == STATUS_OBJECT_NAME_NOT_FOUND && NT_SUCCESS(status);
+    }
+    for (i = 0; i < sizeof(longData) / sizeof(longData[0]) - 1; ++i)
+        longData[i] = L'X';
+    longData[i] = 0;
+    status = ZwSetValueKey(key, &longName, 0, REG_SZ, longData, sizeof(longData));
+    value("long-sz-set", status);
+    if (NT_SUCCESS(status)) {
+        deleted = deleteValue(key, &longName);
+        value("long-sz-delete", deleted);
+        wrapperDeleted = checkValue("long-sz-gone", key, &longName, FALSE, 0);
+        controlKept = checkValue("query-control-after-long-sz", key, &control, TRUE, data);
+        wrapperOk = wrapperOk && NT_SUCCESS(deleted) && wrapperDeleted && controlKept;
+    } else {
+        wrapperOk = FALSE;
     }
     removed = ZwDeleteKey(key);
     value("delete-fixture-key", removed);

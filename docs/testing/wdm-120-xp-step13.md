@@ -29,7 +29,9 @@ The counts below are for the XP surface. The 466-name rows are in
 the same report and are checked independently. The question 502
 named-event creators are classified as exact on 98 FE, 98 SE and Me.
 `ZwDeleteValueKey` is retained by default with a partial classification
-on those three systems because some delete failure paths are unread.
+on those three systems because a delete failure other than
+`STATUS_OBJECT_NAME_NOT_FOUND` may leak the private handle. Handle
+ownership on those failures remains unread.
 
 | Profile | Held | Default-retained or option-only | Lower default answer |
 |---|---:|---:|---|

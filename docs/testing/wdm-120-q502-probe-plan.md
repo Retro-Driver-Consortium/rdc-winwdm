@@ -33,7 +33,7 @@ is based on the documented calls and their results.
 | IoReuseIrp | A one-slot native allocation and a four-slot quota-charged allocation retain their original AllocationFlags, size and stack count. Reuse resets the current stack location, clears the populated slot, status information and cancel flag, and applies the requested status. Both calls are followed by native IoFreeIrp. |
 | IoCreateNotificationEvent | The probe reads the initially signaled state through public KeReadStateEvent, resets the event and reopens the same name. The two handles refer to the same event. After closing the first handle, the probe reads zero and a zero-time wait times out. Setting the event gives a read of one and two consecutive successful native waits. |
 | IoCreateSynchronizationEvent | The named reopen and the public state reads follow the same sequence. After setting and reading the event, the first zero-time wait consumes the restored signal and the second times out. |
-| ZwDeleteValueKey | A fresh test key has two deletion targets and a control DWORD. The probe calls native RtlDeleteRegistryValue with RTL_REGISTRY_HANDLE and verifies deletion through the fixture handle. It calls the WKW120 wrapper on the second value and verifies its removal and preservation of the control. Each delete call gets its own handle, and the probe records whether that handle survives. The wrapper must leave its handle open. The fixture handle verifies both deletions and is used to delete and close the key. |
+| ZwDeleteValueKey | A fresh test key has two deletion targets and a control DWORD. The probe calls native RtlDeleteRegistryValue with RTL_REGISTRY_HANDLE and verifies deletion through the fixture handle. It calls the WKW120 wrapper on the second value and verifies its removal and preservation of the control. Each delete call gets its own handle, and the probe records whether that handle survives. The wrapper must leave its handle open. The fixture handle also sets a 200-character `REG_SZ` value, verifies its removal through the wrapper, checks the control and is used to delete and close the key. |
 
 ## First emulator readings
 
@@ -146,8 +146,9 @@ trace gave reference status zero on both create and reopen.
 Each job is a single emulator reading. The creators close the handle
 and return NULL on reference failure. Whether NTKERN can return a
 handle to another object type under the same name with `OBJ_OPENIF`
-is unread. The slot convention for `ExSemaphoreObjectType` and
-`IoFileObjectType` is inferred from the same VXDLDR DATA import path.
+is unread. The `y2` slot readings below confirmed `ExEventObjectType` and
+`ExSemaphoreObjectType` on 98 FE, 98 SE and Me, and `IoFileObjectType` on
+98 FE and 98 SE. The Me file type slot remains unread.
 
 ### Registry, event state, device queue and IRP reuse
 
@@ -156,7 +157,10 @@ wrapper deleted the intended value, preserved the control value and kept
 the caller's key handle valid. The event-state case passed at PASSIVE_LEVEL
 and DISPATCH_LEVEL. It also matched the static import and public lookup to
 the WKW120 export. The queue and IRP probes passed their behavior checks
-and matched the public lookup to the export.
+and matched the public lookup to the export. The later registry fixture
+adds a long `REG_SZ` case with `long-sz-set`, `long-sz-delete` and
+`long-sz-gone` results. It checks the deletion and the control value
+through the caller's handle. This case remains unread on the guests.
 
 | Guest | Registry handle | Event state | Device queue | IRP reuse |
 |---|---|---|---|---|
@@ -299,7 +303,7 @@ Rerun on the build of commit e1f33921 (the type-checked named events through the
 
 ## Object-type slot readings
 
-A tracing build of WKW120.SYS (not committed) printed the IAT slot content of the three object-type data imports at the named-event call, and the probe image printed the value it reads from the same NTKERN cells (jobs wdm98-98fe-, wdm98-98se- and wdm98-me- with diag-named-event-y2 and notification-event-y2). The slot content equals the probe's own value for ExEventObjectType and ExSemaphoreObjectType on First Edition, Second Edition and Me, and for IoFileObjectType on First Edition and Second Edition. On Me the two IoFileObjectType values differ by 0x20 (C1457BE8 in the library run, C1457BC8 in the probe run); the two were read in separate boots, so a same-boot comparison on Me is not made. These readings show the slot holds the type object pointer, the by-value binding recorded above, for all three types, with the Me file type not confirmed to the byte.
+A tracing build of WKW120.SYS (not committed) printed the IAT slot content of the three object-type data imports at the named-event call, and the probe image printed the value it reads from the same NTKERN cells (jobs wdm98-98fe-, wdm98-98se- and wdm98-me- with diag-named-event-y2 and notification-event-y2). The slot content equals the probe's own value for ExEventObjectType and ExSemaphoreObjectType on First Edition, Second Edition and Me, and for IoFileObjectType on First Edition and Second Edition. On Me the two IoFileObjectType values differ by 0x20 (C1457BE8 in the library run, C1457BC8 in the probe run); the two were read in separate boots. The Me file type slot remains unread pending a same-boot comparison. The matching readings confirm that the slot holds the type object pointer in the other cases.
 
 ## How xHCI98 handled the same gaps
 

@@ -252,6 +252,8 @@ NTSTATUS ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TY
 static int watchDelete, callerOpen, privateOpen, valuePresent;
 static int privateOpens, deleteCalls, deleteQueries, reusedHandleOpen;
 static NTSTATUS privateOpenStatus, deleteQueryStatus, deleteStatus;
+static ULONG deleteValueDataBytes;
+static PCWSTR queriedDeleteName;
 
 NTSTATUS ZwClose(HANDLE handle)
 {
@@ -297,6 +299,7 @@ NTSTATUS RtlDeleteRegistryValue(ULONG relative, PCWSTR path, PCWSTR value)
     CHECK(watchDelete && relative == RTL_REGISTRY_HANDLE && key == DELETE_PRIVATE);
     if ((key != DELETE_CALLER && key != DELETE_PRIVATE) || !*open)
         return STATUS_INVALID_HANDLE;
+    CHECK(value == queriedDeleteName);
     for (i = 0; i < 15 && value[i]; ++i) deletedCopy[i] = value[i];
     deletedCopy[i] = 0;
     *open = 0;
@@ -432,12 +435,23 @@ NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING value, KEY_VALUE_INFORMATIO
     if (watchDelete) {
         ++deleteQueries;
         CHECK(key == DELETE_PRIVATE && privateOpen && !reusedHandleOpen);
-        CHECK(class == KeyValuePartialInformation && bytes >= sizeof(*k));
         CHECK(value->Length == 2 * sizeof(WCHAR) &&
-              value->Buffer[0] == 'A' && value->Buffer[1] == 'B');
+              value->Buffer[0] == 'A' && value->Buffer[1] == 'B' && value->Buffer[2] == 0);
+        queriedDeleteName = value->Buffer;
         if (key != DELETE_PRIVATE || !privateOpen)
             return STATUS_INVALID_HANDLE;
-        return valuePresent ? deleteQueryStatus : STATUS_OBJECT_NAME_NOT_FOUND;
+        if (!valuePresent)
+            return STATUS_OBJECT_NAME_NOT_FOUND;
+        if (class == KeyValueBasicInformation) {
+            *result = offsetof(KEY_VALUE_BASIC_INFORMATION, Name) + value->Length;
+            CHECK(bytes >= *result);
+        } else {
+            /* The status of a short data query on NTKERN is unread. */
+            *result = offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data) + deleteValueDataBytes;
+            if (bytes < *result)
+                return STATUS_UNSUCCESSFUL;
+        }
+        return deleteQueryStatus;
     }
     (void)value;
     (void)class;
@@ -1298,23 +1312,24 @@ static void deleteValue(void)
         const char *label;
         NTSTATUS open, query, deletion, expected;
         int present, queries, deletes, closes;
+        ULONG dataBytes;
     } cases[] = {
         { "present", STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS,
-            STATUS_SUCCESS, 1, 1, 1, 0 },
-        { "query overflow", STATUS_SUCCESS, STATUS_BUFFER_OVERFLOW, STATUS_SUCCESS,
-            STATUS_SUCCESS, 1, 1, 1, 0 },
-        { "query buffer too small", STATUS_SUCCESS, STATUS_BUFFER_TOO_SMALL, STATUS_SUCCESS,
-            STATUS_SUCCESS, 1, 1, 1, 0 },
+            STATUS_SUCCESS, 1, 1, 1, 0, sizeof(ULONG) },
+        { "long value, query overflow", STATUS_SUCCESS, STATUS_BUFFER_OVERFLOW, STATUS_SUCCESS,
+            STATUS_SUCCESS, 1, 1, 1, 0, 201 * sizeof(WCHAR) },
+        { "long value, query buffer too small", STATUS_SUCCESS, STATUS_BUFFER_TOO_SMALL, STATUS_SUCCESS,
+            STATUS_SUCCESS, 1, 1, 1, 0, 201 * sizeof(WCHAR) },
         { "missing", STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS,
-            STATUS_OBJECT_NAME_NOT_FOUND, 0, 1, 0, 1 },
+            STATUS_OBJECT_NAME_NOT_FOUND, 0, 1, 0, 1, 0 },
         { "query failed", STATUS_SUCCESS, STATUS_UNSUCCESSFUL, STATUS_SUCCESS,
-            STATUS_UNSUCCESSFUL, 1, 1, 0, 1 },
+            STATUS_UNSUCCESSFUL, 1, 1, 0, 1, sizeof(ULONG) },
         { "delete failed", STATUS_SUCCESS, STATUS_SUCCESS, STATUS_UNSUCCESSFUL,
-            STATUS_UNSUCCESSFUL, 1, 1, 1, 0 },
+            STATUS_UNSUCCESSFUL, 1, 1, 1, 0, sizeof(ULONG) },
         { "value disappeared after query", STATUS_SUCCESS, STATUS_SUCCESS, STATUS_OBJECT_NAME_NOT_FOUND,
-            STATUS_OBJECT_NAME_NOT_FOUND, 1, 1, 1, 0 },
+            STATUS_OBJECT_NAME_NOT_FOUND, 1, 1, 1, 0, sizeof(ULONG) },
         { "open failed", STATUS_INVALID_PARAMETER, STATUS_SUCCESS, STATUS_SUCCESS,
-            STATUS_INVALID_PARAMETER, 1, 0, 0, 0 }
+            STATUS_INVALID_PARAMETER, 1, 0, 0, 0, sizeof(ULONG) }
     };
     WCHAR raw[] = { 'A', 'B', 'C', 0 };   /* C is past Length. */
     UNICODE_STRING name;
@@ -1335,6 +1350,8 @@ static void deleteValue(void)
         privateOpenStatus = cases[i].open;
         deleteStatus = cases[i].deletion;
         deleteQueryStatus = cases[i].query;
+        deleteValueDataBytes = cases[i].dataBytes;
+        queriedDeleteName = NULL;
         CHECK(del(DELETE_CALLER, &name) == cases[i].expected);
         CHECK(callerOpen && !privateOpen);
         CHECK(reusedHandleOpen == cases[i].deletes);
@@ -1350,6 +1367,9 @@ static void deleteValue(void)
             printf("  ZwDeleteValueKey case: %s\n", cases[i].label);
     }
     CHECK(del(DELETE_CALLER, NULL) == STATUS_INVALID_PARAMETER);
+    raw[1] = 0;
+    CHECK(del(DELETE_CALLER, &name) == STATUS_INVALID_PARAMETER);
+    CHECK(privateOpens == 1 && deleteQueries == 0 && deleteCalls == 0);
     watchDelete = 0;
 }
 
