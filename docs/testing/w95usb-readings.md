@@ -126,10 +126,21 @@ echoes every byte:
 | `ser-ftdi` | Retail | `w95usb-ser-95rtm-r1` | 27 of 27 checks pass |
 | `ser-gone2` | OSR2 | `w95usb-sergone2-95osr2-r1` | 35 of 35 checks pass |
 | `ser-gone2` | Retail | `w95usb-sergone2-95rtm-r1` | 35 of 35 checks pass |
+| `ser-ftdi`, host compare | OSR2 | `w95usb-ser-95osr2-b1` | 28 of 28 checks pass |
+| `ser-ftdi`, host compare | Retail | `w95usb-ser-95rtm-b1` | 28 of 28 checks pass |
+| `ser-gone2`, host compare | OSR2 | `w95usb-sergone2-95osr2-b1` | 36 of 36 checks pass |
+| `ser-gone2`, host compare | Retail | `w95usb-sergone2-95rtm-b1` | 36 of 36 checks pass |
 
 Both directions carried data: 4,096 bytes at 9600 8N1 and at 115200
-8N1 written and read back with equal sums, the rates on the device,
-DTR and RTS, the six line requests and the modem status. In `ser-ftdi`
+8N1 written and read back, each byte checked by the session program
+against what it sent, the rates on the device, DTR and RTS, the six line
+requests and the modem status. In the `-b1` jobs the rig also kept every
+byte the far end received (`echo.bin`) and compared it on the host: the
+8,192 bytes of the two rates, and in `ser-gone2` the 16 bytes sent before
+the removal, arrived in order and equal to the session program's pattern
+on both editions. These jobs used `rdcusrss.exe`
+`ece82c43a87b82ded6c06efd6abeac15cb0517dec4c1bac881b1fbb207ca073c`,
+the same program with two commands added for the vendor case below. In `ser-ftdi`
 the read left pending with no timeouts when the adapter was taken away
 ended, the close succeeded, the name was refused and COM3 opened again
 after the replug; this check had failed on UHCI in
@@ -145,9 +156,37 @@ WINWDM's shutdown pass: `system power shutdown 00000000` for the
 adapter's devnode and `shutdown pass ended: 3 stack(s) told, 0 passed
 over` (OSR2 lines 89 and 92, retail lines 94 and 97), with no fault.
 
-The device operation of 3.3-R with the vendor's own FTDI driver pair
-(`ftserial.sys` and `ftsenum.sys`) is still EEPROM reads only: those
-files are the tester's and were not available to this lane.
+**The vendor's own Windows 98 stack (`ser-vendor`).** FTDI's driver for
+98 and Me as the tester supplied it: `ftserial.sys` as the device's
+function driver, `ftsenum.sys` as its upper filter (the device's
+hardware key, where record 0051 has WINWDM read it), and for the port it
+enumerates `FTDIPORT.INF`'s `FtdiPort232` section: DevLoader `*vcomm`,
+Enumerator `ftsenum.vxd`, PortDriver `ftcomms.vxd`. SHA-256:
+`ftserial.sys` `34fb8339a3a460c8ed80903de77c3b4c894a46e4fe293bc3269325c6c5c32451`,
+`ftsenum.sys` `b1f5ddc3f42a52c215a95c6c8b6de5ea644638e7532cbd039eb85f8459b63d01`,
+`ftsenum.vxd` `13386c080f284606e3e93bb00c3920aa09f898e385bdeed128332685d47d4524`,
+`ftcomms.vxd` `28ee8affe01f57a5475f8400daac8991c978f970fe476d22f4080c15343c420e`,
+`FTDIPORT.INF` `dfef0b5a32f34b83bde00956fa3092f9e556ef332a74e7e7f125df97fc03a316`.
+
+| Edition | Job | What was read |
+|---|---|---|
+| OSR2 | `w95usb-servendor-95osr2-b1`, `-b2` | both images mapped with no import missing, DriverEntry 0, the filter's and the device's AddDevice 0, START_DEVICE 0, the port child `FTDIBUS\VID_0403+PID_6001+1-0000:0A\0000` (hardware id `FTDIBUS\COMPORT&VID_0403&PID_6001`) published (`Create_DevNode 0`); no COM3 to COM9 port |
+| Retail | `w95usb-servendor-95rtm-b1`, `-b2` | the same |
+
+The registry read at the end of the `-b2` jobs shows the Device
+Installer bound the port by `FTDIPORT.INF` (class key `Ports\0001`
+with `ftsenum.vxd` and `ftcomms.vxd`) and named it `COM1`, the name the
+rig's own logging uses: these installed bases have no devnode for the
+machine's UARTs, so the name was free to Windows. With the port's keys
+written before the start and `PortName` `COM5` (`-b3`, OSR2), the
+device's `QUERY_DEVICE_RELATIONS` sent to `ftsenum.sys` after its start
+was never completed (debug console line 331 has the dispatch and no
+return), so no port came up. That leg changed the vendor's own binding
+and is not counted as a reading of the stack.
+
+A run with the vendor port left as COM1 and the rig logging on COM2
+(`w95usb-servendor-95osr2-b4`, `w95usb-servendor-95rtm-b4`) was not
+finished; the vendor stack's COM-port session stays unread.
 
 ## USB storage, record 0059 (tasks 3.2 / 3.3-R)
 
