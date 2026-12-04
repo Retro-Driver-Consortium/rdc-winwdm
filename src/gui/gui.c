@@ -22,8 +22,11 @@
 #define MENU_DRIVER_UNLOAD 121
 #define MENU_HOST_STATUS 122
 #if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
+#define GROUP_WDM 128
+#define GROUP_NDIS 129
 #define BOX_WDM 130
 #define BOX_NDIS_LEVEL 140
+static HWND wdmGroup, ndisGroup;
 static HWND wdmRadio[WK_WDM_CHOICES], ndisRadio[WK_NDIS_CHOICES];
 static WK_SETUP_CHOICES levels;
 static BOOL maintenance, currentApproximate;
@@ -113,7 +116,7 @@ static BOOL wpaChoice(void) { return FALSE; }
 #endif
 
 #if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
-static int placeLevels(HWND *buttons,const WK_SETUP_LEVEL *options,unsigned count,
+static void placeLevels(HWND *buttons,const WK_SETUP_LEVEL *options,unsigned count,
                        unsigned *level,unsigned fallback,const char *states,BOOL optIn,
                        int left,int top,int width,BOOL visible)
 {
@@ -140,7 +143,12 @@ static int placeLevels(HWND *buttons,const WK_SETUP_LEVEL *options,unsigned coun
         }
         ShowWindow(buttons[i],visible ? SW_SHOW : SW_HIDE);
     }
-    return top;
+}
+
+static void placeLevelFrame(HWND frame,int left,int top,int width,int height,BOOL visible)
+{
+    if (visible) MoveWindow(frame,left,top,width,height,TRUE);
+    ShowWindow(frame,visible ? SW_SHOW : SW_HIDE);
 }
 
 static BOOL installChoices(HWND w)
@@ -218,15 +226,14 @@ static void layout(HWND window,HDC dc,BOOL draw)
         line="WDM is always installed.";
         /* Option wording approval: roadmap question 566 (record 0040, 5.2). */
         detail=
+            "Enable approximate WDM only if a driver needs it."
 #ifdef WK_NDIS
+            " The optional NDIS layer runs newer NDIS 5 network adapter drivers on older Windows. Tick it only if your adapter driver needs it."
 #ifdef WK_WPA
-            "The Wi-Fi box adds the WPA supplicant only with NDIS. "
-#else
-            ""
+            " The Wi-Fi box adds the WPA supplicant only with NDIS."
 #endif
-            "The optional NDIS layer runs newer NDIS 5 network adapter drivers on older Windows. Tick it only if your adapter driver needs it. "
 #endif
-            "Enable approximate WDM only if a driver needs it.";
+            ;
     } else if (page==PAGE_TARGET) {
         title="Reported levels";
         line=levelPolicy->native;
@@ -276,25 +283,46 @@ static void layout(HWND window,HDC dc,BOOL draw)
     }
 #endif
 #if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
-    if (!draw) {
+    {
         BOOL choose=page==PAGE_TARGET && !completed;
-        top=placeLevels(wdmRadio,setupWdm,WK_WDM_CHOICES,&levels.wdm,
+        int wdmTop=top+gap, rowHeight=bodyHeight+3;
+        int wdmHeight=bodyHeight+WK_WDM_CHOICES*rowHeight+gap;
+        int ndisHeight=bodyHeight+WK_NDIS_CHOICES*rowHeight+gap;
+        int ndisTop=wdmTop+wdmHeight+gap;
+        if (!draw) {
+            placeLevelFrame(wdmGroup,left,wdmTop,right-left,wdmHeight,choose);
+            placeLevels(wdmRadio,setupWdm,WK_WDM_CHOICES,&levels.wdm,
                         levelPolicy->wdmDefault,levelPolicy->wdmStates,approximateChoice(),
-                        left,top,right-left,choose);
-        top=placeLevels(ndisRadio,setupNdis,WK_NDIS_CHOICES,&levels.ndis,
+                        left+gap,wdmTop+bodyHeight,right-left-2*gap,choose);
+            placeLevelFrame(ndisGroup,left,ndisTop,right-left,ndisHeight,choose);
+            placeLevels(ndisRadio,setupNdis,WK_NDIS_CHOICES,&levels.ndis,
                         levelPolicy->ndisDefault,levelPolicy->ndisStates,FALSE,
-                        left,top,right-left,choose);
-    } else if (page==PAGE_TARGET && !completed) {
-        top+=(bodyHeight+3)*(WK_WDM_CHOICES+WK_NDIS_CHOICES);
-        if (!ndisChoice())
-            top=paragraph(dc,left,top+2,right,
+                        left+gap,ndisTop+bodyHeight,right-left-2*gap,choose);
+        }
+        if (choose) {
+            top=ndisTop+ndisHeight;
+            if (!ndisChoice())
+                top=paragraph(dc,left,top+gap,right,
 #ifdef WK_NDIS
-                          "Tick the optional NDIS layer on the previous page only if your newer network adapter driver needs it.",
+                              "Tick the optional NDIS layer on the previous page only if your newer network adapter driver needs it.",
 #else
-                          "This Setup build has no NDIS layer.",
+                              "This Setup build has no NDIS layer.",
 #endif
-                          RGB(0,0,0),draw);
+                              RGB(0,0,0),draw);
+        }
     }
+#endif
+#ifdef _WIN32
+    if (approximateBox && page==PAGE_NDIS && !completed) {
+        if (!draw) {
+            MoveWindow(approximateBox,left,top,right-left,bodyHeight+8,TRUE);
+            ShowWindow(approximateBox,SW_SHOW);
+        }
+        top+=bodyHeight+8;
+#ifdef WK_NDIS
+        if (ndisBox) top+=gap;
+#endif
+    } else if (!draw && approximateBox) ShowWindow(approximateBox,SW_HIDE);
 #endif
 #ifdef WK_NDIS
     if (ndisBox && page==PAGE_NDIS && !completed) {
@@ -304,15 +332,6 @@ static void layout(HWND window,HDC dc,BOOL draw)
         }
         top+=bodyHeight+8;
     } else if (!draw && ndisBox) ShowWindow(ndisBox,SW_HIDE);
-#endif
-#ifdef _WIN32
-    if (approximateBox && page==PAGE_NDIS && !completed) {
-        if (!draw) {
-            MoveWindow(approximateBox,left,top,right-left,bodyHeight+8,TRUE);
-            ShowWindow(approximateBox,SW_SHOW);
-        }
-        top+=bodyHeight+8;
-    } else if (!draw && approximateBox) ShowWindow(approximateBox,SW_HIDE);
 #endif
 #ifdef WK_WPA
     if (wpaBox && page==PAGE_NDIS && !completed) {
@@ -396,30 +415,33 @@ LRESULT CALLBACK WK_EXPORT WkWindowProc(HWND w,UINT msg,WPARAM wp,LPARAM lp)
         {
 #ifdef _WIN32
             unsigned i;
+            wdmGroup=CreateWindow("BUTTON","WDM level",WS_CHILD|BS_GROUPBOX,
+                                  0,0,0,0,w,(HMENU)GROUP_WDM,app,NULL);
+            if (!wdmGroup) return -1;
             for (i=0;i<WK_WDM_CHOICES;++i) {
                 wdmRadio[i]=CreateWindow("BUTTON",setupWdm[i].label,WS_CHILD|WS_TABSTOP|BS_RADIOBUTTON|(i==0 ? WS_GROUP : 0),
                                          0,0,0,0,w,(HMENU)(BOX_WDM+i),app,NULL);
                 if (!wdmRadio[i]) return -1;
             }
+            ndisGroup=CreateWindow("BUTTON","NDIS level",WS_CHILD|WS_GROUP|BS_GROUPBOX,
+                                   0,0,0,0,w,(HMENU)GROUP_NDIS,app,NULL);
+            if (!ndisGroup) return -1;
             for (i=0;i<WK_NDIS_CHOICES;++i) {
                 ndisRadio[i]=CreateWindow("BUTTON",setupNdis[i].label,WS_CHILD|WS_TABSTOP|BS_RADIOBUTTON|(i==0 ? WS_GROUP : 0),
                                           0,0,0,0,w,(HMENU)(BOX_NDIS_LEVEL+i),app,NULL);
                 if (!ndisRadio[i]) return -1;
             }
+            approximateBox=CreateWindow("BUTTON","Report WDM 1.20 (approximate)",
+                WS_CHILD|WS_TABSTOP|WS_GROUP|BS_AUTOCHECKBOX,
+                98,89,210,17,w,(HMENU)BOX_APPROXIMATE,app,NULL);
+            if (!approximateBox) return -1;
+            SendMessage(approximateBox,BM_SETCHECK,levels.approximate,0);
 #ifdef WK_NDIS
             ndisBox=CreateWindow("BUTTON","NDIS layer (optional)",
                                  WS_CHILD|WS_TABSTOP|WS_GROUP|BS_AUTOCHECKBOX,
                                  98,89,210,17,w,(HMENU)BOX_NDIS,app,NULL);
             if (!ndisBox) return -1;
             SendMessage(ndisBox,BM_SETCHECK,levels.network,0);
-#endif
-#ifdef _WIN32
-            /* Off by default; after the NDIS box, as the page shows them. */
-            approximateBox=CreateWindow("BUTTON","Report WDM 1.20 (approximate)",
-                WS_CHILD|WS_TABSTOP|WS_GROUP|BS_AUTOCHECKBOX,
-                98,89,210,17,w,(HMENU)BOX_APPROXIMATE,app,NULL);
-            if (!approximateBox) return -1;
-            SendMessage(approximateBox,BM_SETCHECK,levels.approximate,0);
 #endif
 #ifdef WK_WPA
             wpaBox=CreateWindow("BUTTON","WPA and WPA2 for Wi-Fi (optional)",
@@ -580,7 +602,9 @@ static int run(HINSTANCE instance, HINSTANCE previous, int show)
     if (width>screenX-24) width=screenX-24;
     height=bodyHeight*14+20; if (height<216) height=216;
 #if defined(_WIN32) && !defined(WK_INFO) && !defined(WK_REMOVE)
-    height=bodyHeight*22+20;
+    /* The group boxes paint their frames over the wizard's background. */
+    style&=~WS_CLIPCHILDREN;
+    height=bodyHeight*24+20;
 #endif
     if (height>screenY-GetSystemMetrics(SM_CYCAPTION)-24)
         height=screenY-GetSystemMetrics(SM_CYCAPTION)-24;

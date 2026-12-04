@@ -67,16 +67,27 @@ Var CurrentApproximate
   ${ElseIf} $1 == "A"
     StrCpy $0 "$0 - approximate"
   ${EndIf}
-  IntOp $2 ${index} * 11
+  ; Two columns leave room for the notes and route edit in the MUI page.
+  ; The longest captions need a wider left column in each group.
+  IntOp $2 ${index} / 2
+  IntOp $2 $2 * 16
   ${If} "${kind}" == "Wdm"
-    IntOp $2 $2 + 20
+    IntOp $2 $2 + 29
+    StrCpy $4 151
   ${Else}
-    IntOp $2 $2 + 65
+    IntOp $2 $2 + 99
+    StrCpy $4 166
+  ${EndIf}
+  IntOp $3 ${index} % 2
+  IntOp $3 $3 * $4
+  IntOp $3 $3 + 6
+  ${If} $3 != 6
+    IntOp $4 298 - $3
   ${EndIf}
   ${If} "${index}" == "0"
-    ${NSD_CreateFirstRadioButton} 0 $2u 100% 11u "$0"
+    ${NSD_CreateFirstRadioButton} $3u $2u $4u 16u "$0"
   ${Else}
-    ${NSD_CreateRadioButton} 0 $2u 100% 11u "$0"
+    ${NSD_CreateRadioButton} $3u $2u $4u 16u "$0"
   ${EndIf}
   Pop $${kind}${index}
   ${If} $Level${kind}Input == "${version}"
@@ -297,26 +308,33 @@ Function TargetPage
   StrCpy $LevelWdmInput $Target
   StrCpy $LevelNdisInput $NdisLevel
   Call RefreshNdisAvailability
+  ; MUI's inner page is 300 by 140 dialog units.
+  ${NSD_CreateGroupBox} 0 21u 100% 66u "WDM level"
+  Pop $0
   !insertmacro WdmLevels LevelRadio
-  !insertmacro NdisLevels LevelRadio
   ${If} $NativeWdm == ""
-    ${NSD_CreateCheckbox} 0 88u 100% 12u "Enable approximate WDM"
+    ${NSD_CreateCheckbox} 6u 61u 288u 9u "Enable approximate WDM"
     Pop $ApproxBox
+    ${NSD_AddStyle} $ApproxBox ${WS_GROUP}
     ${NSD_SetState} $ApproxBox $Approximate
     ${NSD_OnClick} $ApproxBox ToggleApproximate
     ${If} ${IsWin95}
-      ${NSD_CreateLabel} 0 101u 100% 19u "Warning: WDM 1.05 through 1.20 need the opt-in. Time and processor functions are limited."
+      ${NSD_CreateLabel} 6u 70u 288u 16u "Warning: WDM 1.05 through 1.20 need the opt-in. Time and processor functions are limited."
     ${Else}
-      ${NSD_CreateLabel} 0 101u 100% 19u "Warning: WDM 1.20 needs the opt-in; reserved mappings can fail. WDM 1.00 enables Windows 98 driver paths."
+      ${NSD_CreateLabel} 6u 70u 288u 16u "Warning: WDM 1.20 needs the opt-in; reserved mappings can fail. WDM 1.00 enables Windows 98 driver paths."
     ${EndIf}
   ${Else}
     ${If} $WdmReason != ""
-      ${NSD_CreateLabel} 0 89u 100% 23u "WDM 1.20: $WdmReason. Other greyed WDM levels differ from the native level."
+      ${NSD_CreateLabel} 6u 62u 288u 24u "WDM 1.20: $WdmReason. Other greyed WDM levels differ from the native level."
     ${Else}
-      ${NSD_CreateLabel} 0 89u 100% 25u "Other greyed WDM levels differ from the native level. Warning: WDM 1.20 supplies limited functions for drivers that use the supplement."
+      ${NSD_CreateLabel} 6u 62u 288u 24u "Other greyed WDM levels differ from the native level. Warning: WDM 1.20 supplies limited functions for drivers that use the supplement."
     ${EndIf}
   ${EndIf}
   Pop $0
+  ${NSD_CreateGroupBox} 0 91u 100% 49u "NDIS level"
+  Pop $0
+  ${NSD_AddStyle} $0 ${WS_GROUP}
+  !insertmacro NdisLevels LevelRadio
   ${If} $LevelSystem == "WIN98"
     ; Draft wording for the maintainers.
     ${If} $NdisReason != ""
@@ -340,18 +358,19 @@ Function TargetPage
   ${EndIf}
   ${If} $NdisRouteOffered != 1
   ${OrIf} $NdisEnabled != 1
-    ${NSD_CreateLabel} 0 120u 100% 20u "$0"
+    ${NSD_CreateLabel} 6u 115u 288u 24u "$0"
     Pop $0
   ${EndIf}
   StrCpy $NdisRouteTarget ""
   ${If} $NdisRouteOffered == 1
   ${AndIf} $NdisEnabled == 1
-    ${NSD_CreateLabel} 0 118u 100% 9u "NDIS 5.1 requires a target driver below."
+    ${NSD_CreateLabel} 6u 115u 288u 9u "NDIS 5.1 requires a target driver below."
     Pop $0
-    ${NSD_CreateLabel} 0 130u 60% 10u "Service name:"
+    ${NSD_CreateLabel} 6u 128u 60% 10u "Service name:"
     Pop $0
-    ${NSD_CreateText} 62% 129u 38% 12u "$Ndis51Service"
+    ${NSD_CreateText} 62% 126u 35% 12u "$Ndis51Service"
     Pop $NdisRouteTarget
+    ${NSD_AddStyle} $NdisRouteTarget ${WS_GROUP}
   ${EndIf}
   Call LevelAvailability
   nsDialogs::Show

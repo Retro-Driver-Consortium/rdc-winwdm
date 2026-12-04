@@ -443,13 +443,15 @@ def on_windows(makensis):
             raise RuntimeError("Missing DESKTOP level page show")
         # Retain the HWNDs of the real labels in the scratch build.
         for anchor, handle in (
-            ('"$NativeText"\n  Pop $0', "$TestNativeLabel"),
-            ('  Pop $0\n  ${If} $LevelSystem == "WIN98"', "$TestWdmReason"),
-            ('    Pop $0\n  ${EndIf}\n  StrCpy $NdisRouteTarget', "$TestNdisReason"),
+            (r'"\$NativeText"\n  Pop \$0', "$TestNativeLabel"),
+            (r'  Pop \$0\n  \$\{NSD_CreateGroupBox\} [^\n]*"NDIS level"', "$TestWdmReason"),
+            (r'    Pop \$0\n  \$\{EndIf\}\n  StrCpy \$NdisRouteTarget', "$TestNdisReason"),
         ):
-            if levels.count(anchor) != 1:
+            matches = list(re.finditer(anchor, levels))
+            if len(matches) != 1:
                 raise RuntimeError(f"Missing or ambiguous DESKTOP label: {handle}")
-            levels = levels.replace(anchor, anchor.replace("Pop $0", "Pop " + handle))
+            matched = matches[0].group()
+            levels = levels.replace(matched, matched.replace("Pop $0", "Pop " + handle))
         # Inspect all controls before nsDialogs enters its message loop.
         # Observe the real command arguments without opening any registry keys.
         command = """  ExecWait '"$Ndis51Tool" ndis51 version "$Ndis51Service" $1' $0"""
