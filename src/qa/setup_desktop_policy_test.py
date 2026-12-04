@@ -48,10 +48,13 @@ CASES = [
     ("WIN98", "", ("1.00", "", "0x100", "", "0|0|0|0")),
     ("WIN98", "/WDM=1.20", None),
     ("WIN98", "/WDM120", None),
-    ("WIN98", "/NDIS /NDISLEVEL=5.0", None),
-    ("WIN98", "/NDIS", None),
-    ("WIN98", "/WPA", ("1.00", "", "0x100", "", "1|0|1|0")),
-    ("WIN98", "/NDIS /WPA", None),
+    ("WIN98", "/NDISLEVEL=5.0", None),
+    ("WIN98", "/NDIS /NDISLEVEL=5.0", ("1.00", "5.0", "0x100", "0x500", "1|1|0|0")),
+    ("WIN98", "/NDIS", ("1.00", "5.0", "0x100", "0x500", "1|1|0|0")),
+    ("WIN98", "/WPA", None),
+    ("WIN98", "/NDIS /WPA", ("1.00", "5.0", "0x100", "0x500", "1|1|1|0")),
+    ("WIN98", "/NDIS /NDISLEVEL=5.0 /WPA", ("1.00", "5.0", "0x100", "0x500", "1|1|1|0")),
+    ("WIN98", "/NDIS /NDISLEVEL=5.1", None),
     ("WIN98", "/NDIS51=SERVICE", None),
     ("WIN98SE", "", ("1.00", "5.0", "0x100", "0x500", "0|0|0|0")),
     ("WIN98SE", "/NDIS", ("1.00", "5.0", "0x100", "0x500", "1|1|0|0")),
@@ -93,6 +96,7 @@ PAGE_CASES = [
      "300023|1.00|0x100|0x501"),
     ("NT4", "", "223001", ["", "", " (default)", " - approximate", "", " (default)"], ""),
     ("WIN98", "", "300000", [" (default)", "", "", "", "", ""], ""),
+    ("WIN98", "/TESTNDIS", "300030", [" (default)", "", "", "", "", ""], "5.0|0x500"),
     ("WIN98SE", "/NDIS", "300030", [" (default)", "", "", "", " (default)", ""], ""),
     ("WINME", "", "030030", ["", " (default)", "", "", " (default)", ""], ""),
     ("WIN2000", "", "003230", ["", "", " (default)", " - approximate", " (default)", ""], ""),
@@ -355,6 +359,11 @@ Function ProbePage
     Pop $3
     FileWrite $R0 "$3|$Target|$WdmValue|$NdisValue$\r$\n"
   ${EndIf}
+  ${If} $LevelSystem == "WIN98"
+  ${AndIf} ${SectionIsSelected} ${SecNdis}
+    Call TargetLeave
+    FileWrite $R0 "$NdisLevel|$NdisValue$\r$\n"
+  ${EndIf}
   FileClose $R0
   Quit
 FunctionEnd
@@ -452,7 +461,16 @@ SectionEnd"""
   ndis_installed:"""
     program = PROGRAM.replace("@BASE_SECTION@", base_section).replace("@NT_CAP@", nt_cap)
     program += init.replace(probe, "Call TestSystem").replace(
-        "Call ReadMaintenance", "Call ReadTestMaintenance")
+        "Call ReadMaintenance", "Call ReadTestMaintenance").replace("FunctionEnd\n", r'''
+  ; Simulate ticking the component on the page after .onInit.
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/TESTNDIS" $1
+  ${IfNot} ${Errors}
+    !insertmacro SelectSection ${SecNdis}
+  ${EndIf}
+FunctionEnd
+''')
     program += '''
 Function TestSystem
   ${GetParameters} $0
@@ -582,7 +600,7 @@ def on_windows(makensis):
         rollback_cases = (
             ("WIN98SE", ["/NDIS"], "0", False),
             ("WIN2000", ["/WDM=1.20"], "0", False),
-            ("WIN98", ["/WPA"], "0", False),
+            ("WIN98", ["/NDIS", "/WPA"], "0", False),
             ("WIN2000", ["/NDIS", "/WDM=1.20"], "1", True),
             ("WIN2000", ["/NDIS"], "retained", True),
             ("NT4", ["/NDIS"], "0", True),
@@ -651,12 +669,9 @@ def on_windows(makensis):
                 if system != "WIN98":
                     ndis_note += (" WKN51 adds limited NDIS 5.1 driver support." if "/NDIS" in switches else
                                   " Tick the NDIS layer on the previous page to add WKN51's limited NDIS 5.1 driver support.")
-                elif "/NDIS" in switches:
-                    ndis_note += " WKN51 adds limited 5.1 driver support."
                 want.extend((NATIVE_CAPTIONS[system], wdm_reason, ndis_note))
             if system == "WIN98" and fe_gate == "greyed":
-                want[-1] = ("NDIS 4.1 is the default. See the NDIS guide for the 13 imports "
-                            "the 5.0 supplement excludes.")
+                want[-1] = "NDIS 4.1 is the default. 5.0: excludes drivers using 13 missing imports."
             if after_toggle:
                 want.append(after_toggle)
             result = output.read_text(encoding="ascii").splitlines()
@@ -748,8 +763,8 @@ def on_windows(makensis):
             for name, version, query, folder, display, icon, status, adopt in records:
                 if system == "NT4" and adopt:
                     status, adopt = 2, 0
-                # The old First Edition payload could install WPA alone.
-                ndis = "" if system == "WIN98" else "1"
+                # Keep coverage for older First Edition kits that installed WPA alone.
+                ndis = "" if system == "WIN98" and name == "legacy" else "1"
                 contents = (f"[status]\nkey=0\nversion={query}\n[kit]\n"
                             f'InstallLocation={folder}\nUninstallString= "{folder}\\UNINST.EXE"\n'
                             f"DisplayName={display}\nDisplayIcon={folder}\\UNINST.EXE,{icon}\n"
@@ -768,7 +783,7 @@ def on_windows(makensis):
                 if system in NATIVE_SYSTEMS and status == 0:
                     wdm = {"WIN98": "1.00", "WIN98SE": "1.00", "WINME": "1.05",
                            "WIN2000": "1.10"}[system]
-                    ndis_level = "" if system == "WIN98" else "5.0"
+                    ndis_level = "5.0" if ndis else ""
                     expected = f"1|{'1' if adopt else ''}|{wdm}|{ndis_level}|{ndis}|1"
                     if ownership.read_text(encoding="ascii") != expected:
                         raise RuntimeError(f"{system} {name}: ownership or levels changed")
@@ -802,7 +817,8 @@ def on_windows(makensis):
         print(f"DESKTOP Setup NT 4.0 maintenance: {len(ownership_cases)} ownership cases passed")
 
         # Replay real native maintenance selection against the retained record.
-        for system, wdm in (("WIN98SE", "1.00"), ("WINME", "1.05"), ("WIN2000", "1.10")):
+        for system, wdm in (("WIN98", "1.00"), ("WIN98SE", "1.00"),
+                            ("WINME", "1.05"), ("WIN2000", "1.10")):
             for wpa, switch, selected in ((False, "/WPA", "1|1|0"),
                                           (True, "/REMOVE-WPA", "1|0|0"),
                                           (True, "/REMOVE-NDIS", "0|0|0")):
@@ -838,6 +854,7 @@ def on_windows(makensis):
             ("WIN2000", "/NDIS51=SERVICE /NDISLEVEL=5.0", 0, "SERVICE|0"),
             ("WIN2000", "/NDIS /NDISLEVEL=5.1", 2, None),
             ("WIN98", "/NDIS51=0007 /NDISLEVEL=5.0", 2, None),
+            ("WIN98", "/NDIS /NDISLEVEL=5.1", 2, None),
             ("WIN98SE", "", 0, None),
         )
         route = scratch / "routed.txt"
@@ -863,21 +880,19 @@ def on_windows(makensis):
                 raise RuntimeError(f"{system}: wrong post-install NDIS 5.1 instructions")
         print(f"DESKTOP Setup NDIS51 gate: {len(flip_cases)} switch cases and three page cases passed")
 
-        # With the FE reading gate opened, only the 5.0 explicit opt-in
-        # selects the addon. The untouched default still uses native NDIS.
+        # Grey the FE gate again. Both ways of selecting the supplement must
+        # now fail, while the untouched default still uses native NDIS.
         policy["gates"]["NDIS51"][0] = "greyed"
-        policy["gates"]["NDIS98FE"][0] = "offered"
+        policy["gates"]["NDIS98FE"][0] = "greyed"
         generated = gen_levels.render(policy)[INSTALLER / "setup_level_data.nsh"]
         (scratch / "setup_level_data.nsh").write_text("\n".join(generated) + "\n", encoding="ascii")
         subprocess.run([makensis, "/V2", "plan.nsi"], cwd=scratch, env=environment, check=True)
         output = scratch / "plan.txt"
         fe_cases = (
             ("", 0, "1.00||0x100||0|0|0|0"),
-            ("/NDIS", 0, "1.00||0x100||0|0|0|0"),
-            ("/NDIS /NDISLEVEL=5.0", 0, "1.00|5.0|0x100|0x500|1|1|0|0"),
-            ("/NDIS /NDISLEVEL=5.0 /WPA", 0, "1.00|5.0|0x100|0x500|1|1|1|0"),
-            ("/NDIS /NDISLEVEL=5.1", 2, None),
-            ("/NDIS51=0007 /NDISLEVEL=5.0", 2, None),
+            ("/NDIS", 2, None),
+            ("/NDIS /NDISLEVEL=5.0", 2, None),
+            ("/NDIS /WPA", 2, None),
         )
         for switches, status, expected in fe_cases:
             output.unlink(missing_ok=True)
@@ -885,8 +900,8 @@ def on_windows(makensis):
             run = subprocess.run(args, cwd=scratch, env=environment, timeout=15)
             result = output.read_text(encoding="ascii") if output.is_file() else None
             if (run.returncode, result) != (status, expected):
-                raise RuntimeError(f"First Edition {switches}: wrong offered level result: {result}")
-        print(f"DESKTOP Setup First Edition gate: {len(fe_cases)} switch cases passed")
+                raise RuntimeError(f"First Edition {switches}: greyed gate got {(run.returncode, result)}")
+        print(f"DESKTOP Setup First Edition greyed gate: {len(fe_cases)} switch cases passed")
 
 
 def main():

@@ -6,14 +6,16 @@ Notes for rdc-winwdm 1.2, released 2026-12-04, the first WINWDM kit. Wording app
 
 ## Release scope
 
-RDC USB release 1 ships rdc-usb-core, rdc-usb-windows and rdc-usb-function-drivers for Windows 98 Second Edition and later supported systems, including Windows Me, Windows 2000, Windows XP, 32-bit Windows Server 2003, the 32-bit editions of Windows Vista, 7, 8, 8.1 and 10, and every x64 target the kit supports, including Windows XP x64 and Windows Server 2003 x64. Windows 98 First Edition, Windows 95 retail and OSR2, Windows NT 3.1, 3.50, 3.51 and 4.0, and all of WINWDM belong to release 2. Windows 98 First Edition USB support uses native WDM. USB disk boot for First Edition and its WINWDM NDIS 5 support also belong to release 2. The Windows 98 Second Edition and Me USB-boot handoff belongs to release 2.
+RDC USB release 1 ships rdc-usb-core, rdc-usb-windows and rdc-usb-function-drivers for Windows 98 Second Edition and later supported systems, including Windows Me, Windows 2000, Windows XP, 32-bit Windows Server 2003, the 32-bit editions of Windows Vista, 7, 8, 8.1 and 10, and every x64 target the kit supports, including Windows XP x64 and Windows Server 2003 x64. The optional WINWDM NDIS supplement and WPA supplicant for Windows 98 First Edition are in scope for release 1 (maintainers, note to roadmap question 580). The rest of WINWDM, native WDM USB support and USB disk boot for Windows 98 First Edition, and support for Windows 95 retail and OSR2 and Windows NT 3.1, 3.50, 3.51 and 4.0 belong to release 2. The Windows 98 Second Edition and Me USB-boot handoff belongs to release 2.
 
 The later-release WINWDM kit covers the following systems and components.
 
 - Windows 95 retail and OSR2, through the loader in WINWDM.386.
 - Windows NT 3.1, 3.50, 3.51 and 4.0, through WDMHOST.
-- Windows 98 First Edition, Second Edition, Me and 2000, through optional WINWDM components where available. The Windows 2000 WDM 1.20 supplement applies to adopted drivers.
+- Windows 98 Second Edition, Me and 2000, through optional WINWDM components where available. The Windows 2000 WDM 1.20 supplement applies to adopted drivers.
 - Windows 3.x, through the experimental host and WIN3 installer planned for release 3.
+
+On Windows 98 First Edition, DESKTOP Setup offers NDIS 5.0 through `WKN50F.SYS`, which also supplies NDIS 5.1 names and keeps native registration at 5.0. The optional WPA supplicant requires the NDIS component. See [NDIS](ndis.md).
 
 ## What's new
 
@@ -29,7 +31,7 @@ There is no earlier release from this repository to compare with. The list is wh
 - **A `PORTCLS.SYS` for Windows 95.** It is the driver host's PortCls built as a library that `WINWDM.386` loads for a hosted audio driver, with the names those drivers import.
 - **AVStream for selected XP capture minidrivers.** Hosted KS supplies the capture services on Windows NT 3.1 to 4.0. On hosted NT, UVC camera capture uses the RDC USB Windows controller driver, with WINUSB and USBNT absent. The Win32 test client uses raw KS on NT. Windows 95 release images refuse WDMKIT video operations. The optional Windows 2000 WDM supplement binds an adopted driver on the native USB stack. See [AVStream capture drivers](avstream.md).
 - **An optional NDIS 5 layer on Windows 95 and Windows NT 3.1 to 4.0.** `WKNDIS.SYS` hosts an NDIS 5 miniport, and a translator presents each adapter it drives to the system as an ordinary network adapter of the system's own NDIS version, so the system's protocols bind to it and the system's own NDIS drivers keep loading beside it. The translators are `WKNDIS95.SYS` on Windows 95 and `WKNDIS3.SYS` and `WKNDIS31.SYS` on NT (`docs/using/ndis.md`).
-- **The NDIS layer is an installer component.** Setup offers it on its components page, off by default. `SETUP.EXE /S /NDIS` selects it on the Explorer systems. It cannot be added later: remove the kit and install it again with the box ticked (`docs/using/ndis.md`).
+- **The NDIS layer is an installer component.** Setup offers it on its components page, off by default. `SETUP.EXE /S /NDIS` selects it on the Explorer systems. To add it to an installed DESKTOP kit, use Setup's [component maintenance](install.md#changing-installed-components).
 - **A zip to unpack, not a disk.** `rdc-winwdm-1.2.zip` holds the programs: unpack it whole and run `SETUP.EXE` at the top, which starts the installer for the system it runs on (`NT3` for Windows NT 3.1 to 3.51, `DESKTOP` for Windows 95, 98, Me, NT 4.0 and 2000) and says so when the system is not one of them. There is no installation disk or floppy image. The zip carries a `SHA256SUMS` listing of its files, and the same files are tracked in `releases/rdc-winwdm-1.2/`; the source is this repository at the release tag (`README.md`, "Installation"; `docs/using/install.md`).
 - **Add/Remove Programs on Windows NT 4.0.** After installing with the Program Manager wizard, you can remove WINWDM through Control Panel's Add/Remove Programs or through the WINWDM group. See [Installation](install.md).
 - **The package is built from source.** The kernel images and the driver host are built with Microsoft's compiler and the DDKs, and the Win16 and Win32 programs no longer need Open Watcom's run-time library.
@@ -64,4 +66,4 @@ The release 2 plan includes WINWDM work after 1.2. The Windows 3.x items below a
 - **WDM 1.20 on Windows 3.x** (`docs/roadmap.md`, task 1.5; question 420). WDM 1.20 on Windows 95 and NT, and the optional supplement for Windows 98, Windows 98 Second Edition, Me and 2000, also move with WINWDM.
 - **NDIS on Windows 3.x:** the translator for Windows for Workgroups 3.11, and the full NDIS layer for Windows 3.0 in 386 enhanced mode and plain Windows 3.1 (task 6.3 in `docs/roadmap.md`; tasks 6.6 and 6.8 in `docs/roadmap-release-2.md`).
 
-NDIS 5.1 and the WPA and WPA2 supplicant move with WINWDM (tasks 6.9, 6.10 and 7.4). The supplicant targets WPA and WPA2. A WPA3-only network cannot be joined through a hosted driver. A network in WPA3 transition mode is joined over WPA2.
+The other systems get NDIS 5.1 and the WPA and WPA2 supplicant with the later WINWDM kit (tasks 6.9, 6.10 and 7.4). The supplicant targets WPA and WPA2. A WPA3-only network cannot be joined through a hosted driver. A network in WPA3 transition mode is joined over WPA2.

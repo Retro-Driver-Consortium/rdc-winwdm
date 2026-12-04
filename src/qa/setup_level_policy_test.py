@@ -59,7 +59,7 @@ class SetupPolicy(TestCase):
         expected = {
             "WIN95":   ("",     "3.1", "1.00", "5.1", "OAAA", "OO"),
             "WIN95R2": ("",     "4.0", "1.00", "5.1", "OAAA", "OO"),
-            "WIN98":   ("1.00", "4.1", "1.00", "",    "OGGG", "GG"),
+            "WIN98":   ("1.00", "4.1", "1.00", "",    "OGGG", "OG"),
             "WIN98SE": ("1.00", "5.0", "1.00", "5.0", "OGGG", "OG"),
             "WINME":   ("1.05", "5.0", "1.05", "5.0", "GOGG", "OG"),
             "NT3":     ("",     "3.0", "1.10", "5.1", "OOOA", "OO"),
@@ -86,18 +86,23 @@ class SetupPolicy(TestCase):
             "Windows NT 4.0/95 OSR2", "Windows NT 4.0 SP3/98",
             "Windows 98 SE/Me/2000", "Windows XP"])
         self.assertEqual(label(self.data, "ndis", "5.1"), "NDIS 5.1 (Windows XP)")
-        for gate, system, before, after in (
-            ("WDM98", "WIN98SE", ("OGGG", "OG"), ("OGGA", "OG")),
-            ("NDIS98FE", "WIN98", ("OGGG", "GG"), ("OGGG", "OG")),
-            ("NDIS51", "WIN2000", ("GGOA", "OG"), ("GGOA", "OO")),
+        for gate, system, state, changed, before, after in (
+            ("WDM98", "WIN98SE", "greyed", "offered", ("OGGG", "OG"), ("OGGA", "OG")),
+            ("NDIS98FE", "WIN98", "offered", "greyed", ("OGGG", "OG"), ("OGGG", "GG")),
+            ("NDIS51", "WIN2000", "greyed", "offered", ("GGOA", "OG"), ("GGOA", "OO")),
         ):
             row = self.data["systems"][system]
-            state, reason = self.data["gates"][gate]
-            self.assertEqual(state, "greyed")
-            self.assertIn(reason, policy(self.data, row)[7:])
+            current, reason = self.data["gates"][gate]
+            self.assertEqual(current, state)
+            if state == "greyed":
+                self.assertIn(reason, policy(self.data, row)[7:])
+            else:
+                self.assertEqual(policy(self.data, row)[8], "")
             self.assertEqual(policy(self.data, row)[5:7], before)
-            self.data["gates"][gate][0] = "offered"
+            self.data["gates"][gate][0] = changed
             self.assertEqual(policy(self.data, row)[5:7], after)
+            if changed == "greyed":
+                self.assertIn(reason, policy(self.data, row)[7:])
             for path, lines in render(self.data).items():
                 self.assertNotEqual("\n".join(lines) + "\n", path.read_text(encoding="ascii"))
             if gate == "NDIS51":

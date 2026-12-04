@@ -1,6 +1,8 @@
 # WINWDM
 
-WINWDM brings a source-compatible subset of the Windows Driver Model (WDM) to legacy x86 Windows. It runs on Windows 95 and Windows NT 3.1 to 4.0, and through optional supplements on Windows 98 Second Edition, Me and 2000. The same driver source builds for the Windows Virtual Machine Manager (VMM) and the NT I/O Manager.
+Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
+
+WINWDM brings a source-compatible subset of the Windows Driver Model (WDM) to legacy x86 Windows. It runs on Windows 95 and Windows NT 3.1 to 4.0, and through optional supplements on Windows 98 First Edition, Second Edition, Me and 2000. The same driver source builds for the Windows Virtual Machine Manager (VMM) and the NT I/O Manager.
 
 On NT 3.1 to 4.0 a driver host loads unchanged WDM driver binaries that the system's own loader rejects. An optional NDIS layer runs NDIS 5 network drivers beside each system's own NDIS. An optional WPA and WPA2 supplicant joins Wi-Fi networks through it.
 
@@ -49,15 +51,14 @@ Which release holds what:
   - Windows 98 Second Edition and later supported systems, including Windows Me, Windows 2000 and Windows XP.
   - 32-bit Windows Server 2003, and the 32-bit editions of Windows Vista, 7, 8, 8.1 and 10.
   - Every x64 target the kit supports, including Windows XP x64 and Windows Server 2003 x64.
-- Release 2 holds Windows 98 First Edition, Windows 95 retail and OSR2, Windows NT 3.1, 3.50, 3.51 and 4.0, and all of WINWDM.
-- Windows 98 First Edition USB support uses native WDM.
-- USB disk boot for First Edition and its WINWDM NDIS 5 support also belong to release 2.
+- The optional WINWDM NDIS supplement and WPA supplicant for Windows 98 First Edition are in scope for release 1 (maintainers, note to roadmap question 580).
+- The rest of WINWDM, native WDM USB support and USB disk boot for Windows 98 First Edition, and support for Windows 95 retail and OSR2 and Windows NT 3.1, 3.50, 3.51 and 4.0 belong to release 2.
 
 The WDM reference and its limits:
 
 - The reference is `wdm.h` from Microsoft.Windows.WDK.x64 **10.0.28000.2526**, which declares WDM major **6**, minor **0** ([Microsoft WDK package](https://www.nuget.org/packages/Microsoft.Windows.WDK.x64/10.0.28000.2526)).
 - Windows 98 First Edition and Second Edition already provide native WDM 1.00.
-- Windows 98 First Edition loads WDM drivers through `NTKERN.VXD` without requiring WINWDM (maintainers: "Don't require it (Recommended)"). Its optional WINWDM NDIS 5 supplement belongs to release 2.
+- Windows 98 First Edition loads WDM drivers through `NTKERN.VXD` without requiring WINWDM (maintainers: "Don't require it (Recommended)").
 - Independent hardware drivers may need interrupts, DMA, memory management, bus and class drivers, system-wide Plug and Play and power coordination, or more kernel APIs.
 - Full WDM 6.0 compatibility remains open.
 - Loading independent, unmodified manufacturer WDM binaries on the requested legacy systems remains a release requirement.
@@ -133,7 +134,7 @@ Native versions: Microsoft, IoIsWdmVersionAvailable (wdm.h), https://learn.micro
 | Windows NT 3.5 | 3.0 | 5.1 | 5.1 | NDIS 5.1 host beside the system's NDIS |
 | Windows NT 3.51 | 3.0 | 5.1 | 5.1 | NDIS 5.1 host beside the system's NDIS |
 | Windows NT 4.0 | 4.0 | 5.1 | 5.1 | NDIS 5.1 host beside the system's NDIS; 4.1 from Service Pack 3 |
-| Windows 98 first edition | 4.1 | none | native | WDM not needed; NDIS 5.0 supplement in release 2 |
+| Windows 98 First Edition | 4.1 | 5.0 (supplement) | native | optional `WKN50F.SYS` supplies NDIS 5.1 names. Miniports register at 5.0. |
 | Windows 98 Second Edition | 5.0 | 5.1 (supplement) | 5.0 | optional WKN51 supplement beside the system's NDIS; see [issue 0006](docs/issues/0006-win98-ndis51-cold-boot-problem-02.md) |
 | Windows Millennium Edition | 5.0 | 5.1 (supplement) | 5.0 | optional WKN51 supplement beside the system's NDIS; see [issue 0006](docs/issues/0006-win98-ndis51-cold-boot-problem-02.md) |
 | Windows 2000 | 5.0 | 5.1 | 5.0 | an NDIS 5.1 driver loaded through the layer's loader |
@@ -149,7 +150,7 @@ How NDIS 5 is given beside the system's own NDIS (WINWDM is optional on 98 and l
 | 98 SE, Me, 2000 | These carry NDIS 5.0 of their own. A Windows XP driver that registers NDIS 5.1 is given the 5.1 functions beside it (design record 0044, roadmap task 6.10). |
 | 2000 | Through the layer's loader: `WKN51.SYS`, `WKN51U.SYS` or `WKN51K.SYS`. `HOSTCTL ndis51 adopt` puts it under the driver's service ([docs/using/ndis.md](docs/using/ndis.md)). |
 | 98 SE, Me | Through the `WKN51` supplement's `WKN51.VXD` and its routed stubs. Setup places them with the NDIS layer, and `HOSTCTL ndis51 adopt` binds them to the adapter. The system keeps reporting its own NDIS 5.0. |
-| 98 First Edition | A separate WINWDM NDIS 5.0 supplement, for release 2. |
+| 98 First Edition | Setup offers 5.0 through `WKN50F.SYS`. It supplies NDIS 5.1 names and keeps native registration at 5.0. WPA requires the supplement. |
 
 - The cold-start Problem 02 of a USB NDIS 5.1 adapter behind the supplement is fixed on 98 Second Edition and Me. That is confirmed on an emulator only.
 - 98 First Edition is not closed by that fix ([issue 0006](docs/issues/0006-win98-ndis51-cold-boot-problem-02.md)).
@@ -180,7 +181,7 @@ There is no installation disk. The kit is one download:
 | NT 4.0 (`NT3` with Program Manager, or `DESKTOP` with Explorer) | An administrator account. The starter `SETUP.EXE` always runs `DESKTOP\SETUP.EXE` here; with Program Manager, run `NT3\SETUP.EXE` yourself. |
 | 95 (later release), 98, Me, 2000 with Explorer (`DESKTOP`) | On 2000, an administrator account. On Windows 9x, restart Windows after Setup and before opening Info. |
 | 98 SE, Me, 2000 | Nothing more: the native WDM defaults need no WINWDM components. The NDIS layer and the `WKN51` supplement are optional. On 2000 only, the WDM 1.20 supplement is optional too. Setup shows WDM 1.20 as unavailable on 98 and Me. |
-| 98 First Edition | Setup runs; nothing to install in 1.2 yet (the WDM 1.20 option and the NDIS supplement come later). It runs WDM drivers natively through `NTKERN.VXD`. |
+| 98 First Edition | Setup offers the optional NDIS supplement and WPA supplicant. The WDM 1.20 option is unavailable. Windows runs WDM drivers natively through `NTKERN.VXD`. |
 | Windows 3.x and the systems after Windows 2000 | Windows 3.x cannot run Setup. The systems after Windows 2000 are not installed by it: the starter says so and does nothing. |
 
 On Windows 95 and Windows NT 3.1 to 4.0 the WDM drivers of rdc-usb-windows need WINWDM. Install rdc-winwdm first, then rdc-usb-windows.
@@ -203,7 +204,7 @@ You can also install by hand. [Installing WINWDM](docs/using/install.md) has the
 The NDIS layer and the supplicant:
 
 - On Windows 95 and Windows NT 3.1 to 4.0, `NT3\SETUP.EXE` and `DESKTOP\SETUP.EXE` also offer the NDIS layer. It is not selected by default. `SETUP.EXE /S /NDIS` selects it on Explorer guests.
-- The optional WPA and WPA2 checkbox is below **NDIS 5.1** in the **NDIS level** group on **Reported levels**. With the NDIS layer selected, choosing 5.1 checks it and choosing 5.0 clears it. You can change the box whenever it is enabled. WPA can use the system's NDIS on Windows 98 SE, Me and 2000. It requires the NDIS layer on Windows 95 and NT 3.x/4.0, and the NDIS supplement when offered on Windows 98 First Edition. Use `/S /NDIS /WPA` to add both components without the wizard. On Windows 98, Me and 2000 its protocol is added through the network settings.
+- The optional WPA and WPA2 checkbox is below **NDIS 5.1** in the **NDIS level** group on **Reported levels**. With the NDIS layer selected, choosing 5.1 checks it and choosing 5.0 clears it. You can change the box whenever it is enabled. WPA can use the system's NDIS on Windows 98 SE, Me and 2000. It requires the NDIS layer on Windows 95 and NT 3.x/4.0, and the NDIS supplement on Windows 98 First Edition. With that supplement selected, Setup defaults to NDIS 5.0 and leaves WPA unticked. Use `/S /NDIS /WPA` to add both components without the wizard. On Windows 98, Me and 2000 its protocol is added through the network settings.
 - When the NDIS layer is installed on Windows NT 3.1 to 4.0 and Windows 95, Setup shows a message box. It tells you which folder to give the system when you add the hosted network adapter (see the screenshots above).
 - After installing the layer, add each network adapter from the `NDIS` folder inside the folder the kit was installed to, as [docs/using/ndis.md](docs/using/ndis.md) describes.
 - The wizard's pages and the rest of the install text, including the memory each target reserves, are in [docs/using/install.md](docs/using/install.md).

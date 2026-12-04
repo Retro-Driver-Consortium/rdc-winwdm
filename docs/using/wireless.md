@@ -40,6 +40,8 @@ To remove only the supplicant, use `/S /REMOVE-WPA`. See
 
 The DESKTOP package also supplies the separate `WPA\SETUP.EXE` and a
 "WINWDM WPA supplicant" entry in Add/Remove Programs after installation.
+On Windows 98 First Edition, install the NDIS 5.0 supplement before running
+`WPA\SETUP.EXE`.
 Remove the protocol door through the system's network settings where one
 has been installed. Removing the kit removes the supplicant first.
 On Windows 95 and NT 3.x/4.0, removing the NDIS layer also removes the

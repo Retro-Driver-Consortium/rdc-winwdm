@@ -22,12 +22,12 @@ DESKTOP and NT3 Setup show the system's native levels and mark the fully support
 | --- | --- | --- |
 | Windows 95 retail and OSR2 (later release) | 1.00 (default); 1.05, 1.10 and 1.20 with the approximate opt-in | Optional layer: 5.0 or 5.1 (default) |
 | NT 3.1, 3.50, 3.51 and 4.0 | 1.00, 1.05, 1.10 (default); 1.20 with the approximate opt-in | Optional layer: 5.0 or 5.1 (default) |
-| Windows 98 First Edition | Native 1.00 (default) | Native 4.1; 5.0 pending a First Edition provider and readings; 5.1 unavailable |
+| Windows 98 First Edition | Native 1.00 (default) | Native 4.1 (default), optional 5.0 supplement with 5.1 functions. The 5.1 radio is disabled. |
 | Windows 98 Second Edition | Native 1.00 (default) | Native 5.0 (default); 5.1 reporting unavailable |
 | Windows Me | Native 1.05 (default) | Native 5.0 (default); 5.1 reporting unavailable |
 | Windows 2000 | Native 1.10 (default); approximate 1.20 for adopted drivers | Native 5.0 (default); 5.1 reporting unavailable |
 
-Native defaults need no WINWDM components. The optional NDIS layer runs newer NDIS 5 network adapter drivers on older Windows. Tick it only if your adapter driver needs it. For hosted adapters on 95 and NT 3.x/4.0, use the kit's `NDIS` folder when Windows asks for the adapter driver. On 98 SE, Me and 2000 the optional WKN51 supplement adds limited support for 5.1-era drivers while retaining the 5.0 report. See [NDIS](ndis.md).
+Native defaults need no WINWDM components. The optional NDIS layer runs newer NDIS 5 network adapter drivers on older Windows. Tick it only if your adapter driver needs it. For hosted adapters on 95 and NT 3.x/4.0, use the kit's `NDIS` folder when Windows asks for the adapter driver. On Windows 98 First Edition, `/S /NDIS` selects the 5.0 supplement. `/S /NDIS /NDISLEVEL=5.0` makes the same selection. On 98 SE, Me and 2000 the optional WKN51 supplement adds limited support for 5.1-era drivers while retaining the 5.0 report. See [NDIS](ndis.md).
 
 The **Reported levels** page of both installers shows two separate groups: **WDM level**, with the WDM choices (DESKTOP Setup on a system with no native WDM also shows the **Enable approximate WDM** box and its warning here), and **NDIS level**, with the NDIS choices, which stay greyed until the NDIS layer is selected. On NT3's **Choose components** page, **Report WDM 1.20 (approximate)** comes before **NDIS layer (optional)**.
 
@@ -73,7 +73,7 @@ settings, remove the protocol there before removing the supplicant.
 On Windows 98 SE, Me and 2000 you can keep WPA selected when removing the optional NDIS layer.
 On Windows 95 and NT 3.x/4.0 the supplicant depends on the optional layer.
 Removing NDIS also removes its supplicant and saved wireless networks.
-On Windows 98 Second Edition, Me and 2000, Setup can add NDIS and WPA
+On Windows 98 First Edition, Second Edition, Me and 2000, Setup can add NDIS and WPA
 while keeping the native WDM level. In this configuration it leaves the
 system's WDM layer in place and writes neither WdmMaxLevel nor NdisMaxLevel.
 Choose the native WDM level to remove the optional WDM 1.20 supplement
@@ -91,6 +91,8 @@ SETUP.EXE /S /REMOVE-NDIS
 
 On Windows 95 and NT 3.x/4.0, the same dependency applies to unattended Setup.
 Use `/WPA` with `/NDIS` or when the NDIS component is already installed.
+On Windows 98 First Edition, the separate `WPA\SETUP.EXE` also requires
+an installed NDIS supplement.
 Omitted component switches and level switches keep the installed choices.
 To change an NDIS level, keep the NDIS component selected and pass
 `/NDISLEVEL=version`. An already adopted Windows 2000 miniport can be

@@ -15,13 +15,13 @@
   },
   "gates": {
     "WDM98": ["greyed", "pending WDM 1.20 fixes and readings (502/503)"],
-    "NDIS98FE": ["greyed", "excludes drivers using 13 missing imports, pending guest readings"],
+    "NDIS98FE": ["offered", "excludes drivers using 13 missing imports"],
     "NDIS51": ["greyed", "pending NDIS 5.1 completion"]
   },
   "ndis51_9x_setup_reason": "Use HOSTCTL ndis51 version after adopting the adapter",
   "gate_requirements": {
     "WDM98": "Resolve the question 502 event-state, named-event and registry failures and read the WKW120 supplement on FE, SE and Me (questions 502/503). Setup selects WKW120 when offered.",
-    "NDIS98FE": "The First Edition supplement and Setup route are built (0044 section 3.3.2). Only miniports that import none of the 13 refused names are supported. Read startup, binding and refusal, native 5.0 registration, control open and close, bidirectional traffic, unplug and unload cleanup on FE (task 6.10-R). Flip this gate only after those readings pass.",
+    "NDIS98FE": "Offered on Windows 98 First Edition after the guest readings of ndis-host.md section 28 (NDIS 5.1 names and native 5.0 registration through WKN50F.SYS, traffic, replug and the WPA supplicant). Only miniports that import none of the 13 refused names are supported.",
     "NDIS51": "Record a guest reading of routed WKN51 reporting at both levels on 98 SE/Me and 2000 and verify native drivers are unaffected. On 2000 Setup adopts the named service and uses HOSTCTL ndis51 version to write WkNdis51ReportVersion (1 for 5.1, 0 for 5.0). On 98 SE/Me Setup stages WKN51 and directs users to HOSTCTL ndis51 version after per-instance adoption with the installed kit. The Setup radio stays disabled there."
   },
   "systems": {
