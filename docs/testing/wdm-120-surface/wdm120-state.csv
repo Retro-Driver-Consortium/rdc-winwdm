@@ -371,7 +371,7 @@ NTOSKRNL.EXE,RtlMoveMemory,exact,0005,,exact,"wdm120-surface.csv, the systems'",
 NTOSKRNL.EXE,RtlNumberOfClearBits,exact,wdm-120-trivial-names.md,,exact,wdm-120-trivial-names.md,
 NTOSKRNL.EXE,RtlNumberOfSetBits,exact,wdm-120-trivial-names.md,,exact,wdm-120-trivial-names.md,
 NTOSKRNL.EXE,RtlPrefetchMemoryNonTemporal,exact,wdm-120-trivial-names.md,,exact,wdm-120-trivial-names.md,
-NTOSKRNL.EXE,RtlQueryRegistryValues,exact,0005,,partial,wdm-120-s5.md,option
+NTOSKRNL.EXE,RtlQueryRegistryValues,exact,0005,,exact,0066,
 NTOSKRNL.EXE,RtlRaiseException,exact,0007,,exact,0005,
 NTOSKRNL.EXE,RtlSetAllBits,exact,wdm-120-trivial-names.md,,exact,wdm-120-trivial-names.md,
 NTOSKRNL.EXE,RtlSetBit,exact,wdm-120-trivial-names.md,,exact,wdm-120-trivial-names.md,
