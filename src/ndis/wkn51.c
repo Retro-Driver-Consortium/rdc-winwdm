@@ -4,6 +4,7 @@
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#include <limits.h>
 #include "wkn51.h"
 
 #if defined(WK51_9X) || defined(WK51_ROUTE_9X)
@@ -1019,34 +1020,61 @@ static VOID queryBuffer(PMDL buffer, PVOID *address, unsigned *length, unsigned 
     (void)priority;
     NdisQueryBuffer(buffer, address, length);
 #else
-    NdisQueryBufferSafe(buffer, address, length, priority);
+    if (address) {
+        NdisQueryBufferSafe(buffer, address, length, priority);
+        if (*address) return;
+    }
+    /* A size-only query preserves the span even when mapping fails. */
+    NdisQueryBuffer(buffer, NULL, length);
 #endif
 }
 
 WK51_LIBRARY VOID WK51_API firstBuffer(WKN_PACKET *p, PMDL *first, PVOID *va, unsigned *length, unsigned *total, unsigned priority)
 {
-    PMDL b; unsigned ignored;
+    PMDL b;
     *first = p->Private.Head; *va = NULL; *length = *total = 0;
     if (!*first) return;
-    queryBuffer(*first, va, &ignored, priority);
-    *length = (unsigned)MmGetMdlByteCount(*first);
-    for (b = *first; b; b = b->Next) *total += (unsigned)MmGetMdlByteCount(b);
+    queryBuffer(*first, va, length, priority);
+    *total = *length;
+    for (b = Wk51NextBuffer(*first); b; b = Wk51NextBuffer(b)) {
+        unsigned span;
+        queryBuffer(b, NULL, &span, priority);
+        if (span > UINT_MAX - *total) {
+            *total = UINT_MAX;
+            break;
+        }
+        *total += span;
+    }
 }
 WK51_LIBRARY VOID WK51_API copyPackets(WKN_PACKET *d, unsigned doff, unsigned bytes, WKN_PACKET *s, unsigned soff, unsigned *done, unsigned priority)
 {
     PMDL dm = d->Private.Head, sm = s->Private.Head;
+
     *done = 0;
-    while (dm && doff >= MmGetMdlByteCount(dm)) { doff -= (unsigned)MmGetMdlByteCount(dm); dm = dm->Next; }
-    while (sm && soff >= MmGetMdlByteCount(sm)) { soff -= (unsigned)MmGetMdlByteCount(sm); sm = sm->Next; }
     while (dm && sm && bytes) {
-        PVOID dv, sv; unsigned dl, sl, n;
-        queryBuffer(dm, &dv, &dl, priority); queryBuffer(sm, &sv, &sl, priority);
+        PVOID dv, sv;
+        unsigned dl, sl, n;
+
+        queryBuffer(dm, &dv, &dl, priority);
+        if (doff >= dl) {
+            doff -= dl;
+            dm = Wk51NextBuffer(dm);
+            continue;
+        }
+        queryBuffer(sm, &sv, &sl, priority);
+        if (soff >= sl) {
+            soff -= sl;
+            sm = Wk51NextBuffer(sm);
+            continue;
+        }
         if (!dv || !sv) break;
-        dl -= doff; sl -= soff; n = dl < sl ? dl : sl; if (n > bytes) n = bytes;
+        n = dl - doff;
+        if (n > sl - soff) n = sl - soff;
+        if (n > bytes) n = bytes;
         copy((PUCHAR)dv + doff, (PUCHAR)sv + soff, n);
         *done += n; bytes -= n; doff += n; soff += n;
-        if (doff == MmGetMdlByteCount(dm)) { dm = dm->Next; doff = 0; }
-        if (soff == MmGetMdlByteCount(sm)) { sm = sm->Next; soff = 0; }
+        if (doff == dl) { dm = Wk51NextBuffer(dm); doff = 0; }
+        if (soff == sl) { sm = Wk51NextBuffer(sm); soff = 0; }
     }
 }
 #ifdef WK51_9X

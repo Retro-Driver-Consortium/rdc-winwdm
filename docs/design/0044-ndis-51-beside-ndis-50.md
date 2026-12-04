@@ -352,9 +352,12 @@ absence declines the table. Refuse the table if the native deregistration
 entry is present, since it cannot consume the supplement's handles.
 Use ordinal base 1000h for the supplement, above the native array's
 ordinals 1 through 261. The First Edition table supplies `NdisBufferLength`
-(the buffer MDL byte count), `NdisGetVersion` (00050000h to callers of the
+(the byte count reported by the system's `NdisQueryBuffer`), `NdisGetVersion` (00050000h to callers of the
 supplement), and the control-device register and deregister pair. It also supplies
-the common library's NDIS 5.1 names, using the legacy buffer mapper.
+the common library's NDIS 5.1 names. Their shared buffer routines use the
+system's `NdisQueryBuffer` for lengths, `NdisQueryBuffer` or Me's
+`NdisQueryBufferSafe` for addresses, and the DDK's `NdisGetNextBuffer`
+accessor for chain traversal.
 Its routine lookup answers only the names actually published by the
 First Edition table. Native NDIS takes the unchanged 5.0 registration
 and owns adapters and traffic.

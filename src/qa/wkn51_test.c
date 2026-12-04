@@ -170,8 +170,9 @@ LONG NdisInterlockedIncrement(PLONG p)
     return (value > 0) - (value < 0);
 }
 VOID NdisQueryBufferSafe(PMDL m, PVOID *p, unsigned *n, unsigned priority) { (void)priority; *p = m->Address; *n = m->ByteCount; }
+VOID NdisQueryBuffer(PMDL m, PVOID *p, unsigned *n) { if (p) *p = m->Address; *n = m->ByteCount; }
+void *Wk51NextBuffer(void *buffer) { return ((PMDL)buffer)->Next; }
 #ifdef WK51_ROUTE_9X
-VOID NdisQueryBuffer(PMDL m, PVOID *p, unsigned *n) { *p = m->Address; *n = m->ByteCount; }
 PVOID WkN51NativeProbe(unsigned operation, PVOID lease, const char *symbol)
 {
     if (operation == WK51_NATIVE_CLOSE) return NULL;

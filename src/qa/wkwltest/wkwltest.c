@@ -71,6 +71,8 @@ __declspec(dllimport) PVOID NdisGetRoutineAddress(PNDIS_STRING);
 typedef VOID (*WKWL_SET_TIMER_EX)(PNDIS_TIMER, UINT, PVOID);
 typedef UINT (*WKWL_PACKET_SIZE)(UINT);
 typedef ULONG (*WKWL_DMA_ALIGNMENT)(NDIS_HANDLE);
+typedef VOID (*WKWL_FIRST_BUFFER)(PNDIS_PACKET, PNDIS_BUFFER *, PVOID *, PUINT, PUINT, UINT);
+typedef VOID (*WKWL_COPY_PACKET)(PNDIS_PACKET, UINT, UINT, PNDIS_PACKET, UINT, PUINT, UINT);
 static WKWL_SET_TIMER_EX setTimerEx;
 #define WKWL_SURPRISE_REMOVED 2     /* NdisDevicePnPEventSurpriseRemoved */
 #define WKWL_POWER_PROFILE 5        /* NdisDevicePnPEventPowerProfileChanged */
@@ -110,6 +112,13 @@ typedef struct {
 
 typedef struct _WKWL_ADAPTER {
     NDIS_HANDLE Handle;
+#ifdef WKWLTEST_51
+    NDIS_HANDLE CopyPackets, CopyBuffers;
+    PNDIS_PACKET CopyPacket;
+    PNDIS_BUFFER CopyBuffer;
+    unsigned CopyProbes;
+    UCHAR CopyData[2048];
+#endif
 #ifdef WKWLTEST_FE
     NDIS_HANDLE FeControl;
 #endif
@@ -674,12 +683,41 @@ static void release(WKWL_ADAPTER *a, BOOLEAN keep)
     ULONG i;
     for (i = 0; i < WKWL_RX; ++i) if (a->Rx[i].Irp) NdisFreeMemory(a->Rx[i].Irp, IoSizeOfIrp(a->StackSize), 0);
     for (i = 0; i < WKWL_TX; ++i) if (a->Tx[i].Irp) NdisFreeMemory(a->Tx[i].Irp, IoSizeOfIrp(a->StackSize), 0);
+#ifdef WKWLTEST_51
+    if (a->CopyPacket) NdisFreePacket(a->CopyPacket);
+    if (a->CopyBuffer) NdisFreeBuffer(a->CopyBuffer);
+    if (a->CopyPackets) NdisFreePacketPool(a->CopyPackets);
+    if (a->CopyBuffers) NdisFreeBufferPool(a->CopyBuffers);
+#endif
     if (keep) return;
     if (a->LockMade) NdisFreeSpinLock(&a->Lock);
     NdisFreeMemory(a, sizeof(*a), 0);
 }
 
 #ifdef WKWLTEST_51
+static NDIS_STATUS allocateCopyPacket(WKWL_ADAPTER *a)
+{
+    NDIS_STATUS status;
+    NDIS_HANDLE pool;
+    PNDIS_PACKET packet;
+    PNDIS_BUFFER buffer;
+
+    NdisAllocatePacketPoolEx(&status, &pool, 1, 0, 0);
+    if (status != NDIS_STATUS_SUCCESS) return status;
+    a->CopyPackets = pool;
+    NdisAllocatePacket(&status, &packet, a->CopyPackets);
+    if (status != NDIS_STATUS_SUCCESS) return status;
+    a->CopyPacket = packet;
+    NdisAllocateBufferPool(&status, &pool, 1);
+    if (status != NDIS_STATUS_SUCCESS) return status;
+    a->CopyBuffers = pool;
+    NdisAllocateBuffer(&status, &buffer, a->CopyBuffers, a->CopyData, sizeof(a->CopyData));
+    if (status != NDIS_STATUS_SUCCESS) return status;
+    a->CopyBuffer = buffer;
+    NdisChainBufferAtFront(a->CopyPacket, a->CopyBuffer);
+    return NDIS_STATUS_SUCCESS;
+}
+
 static ULONG autoJoin(NDIS_HANDLE wrapperContext)
 {
     (void)wrapperContext;
@@ -818,6 +856,12 @@ static NDIS_STATUS initialize(PNDIS_STATUS openError, PUINT selected, PNDIS_MEDI
     }
 #endif
 #ifdef WKWLTEST_51
+    st = allocateCopyPacket(a);
+    if (st != NDIS_STATUS_SUCCESS) {
+        say("copy packet allocation", (ULONG)st);
+        release(a, FALSE);
+        return st;
+    }
     registerFallbackShutdown(handle, a, shutdown);
 #endif
     for (i = 0; i < WKWL_RX; ++i) submitRx(a, &a->Rx[i]);
@@ -984,6 +1028,57 @@ static NDIS_STATUS reset(PBOOLEAN addressingReset, NDIS_HANDLE context)
     return NDIS_STATUS_SUCCESS;
 }
 
+#ifdef WKWLTEST_51
+static void probePacketBuffer(WKWL_ADAPTER *a, PNDIS_PACKET packet, PNDIS_BUFFER head, UINT total)
+{
+    NDIS_STRING firstName = NDIS_STRING_CONST("NdisGetFirstBufferFromPacketSafe");
+    NDIS_STRING copyName = NDIS_STRING_CONST("NdisCopyFromPacketToPacketSafe");
+    WKWL_FIRST_BUFFER firstBuffer = (WKWL_FIRST_BUFFER)NdisGetRoutineAddress(&firstName);
+    WKWL_COPY_PACKET copyPacket = (WKWL_COPY_PACKET)NdisGetRoutineAddress(&copyName);
+    PNDIS_BUFFER first = NULL;
+    PVOID data = NULL;
+    UINT length = 0, firstTotal = 0, copied = 0, checked = 0;
+    BOOLEAN ok;
+
+    say("query packet total", total);
+    if (firstBuffer) {
+        firstBuffer(packet, &first, &data, &length, &firstTotal, NormalPagePriority);
+        say("firstbuffer length", length);
+        say("firstbuffer total", firstTotal);
+    } else {
+        say("firstbuffer unavailable", 0);
+    }
+    if (!copyPacket) {
+        say("copy unavailable", 0);
+        return;
+    }
+    if (total > sizeof(a->CopyData)) {
+        say("copy BAD", total);
+        return;
+    }
+    copyPacket(a->CopyPacket, 0, total, packet, 0, &copied, NormalPagePriority);
+    ok = firstBuffer && first == head && firstTotal == total && copied == total;
+    while (ok && head && checked < total) {
+        PVOID address;
+        UINT span, i;
+        NdisQueryBuffer(head, &address, &span);
+        if ((!address && span) || (head == first && (address != data || span != length))) {
+            ok = FALSE;
+            break;
+        }
+        if (span > total - checked) span = total - checked;
+        for (i = 0; i < span; ++i)
+            if (a->CopyData[checked + i] != ((PUCHAR)address)[i]) {
+                ok = FALSE;
+                break;
+            }
+        checked += i;
+        NdisGetNextBuffer(head, &head);
+    }
+    say(ok && checked == total ? "copy ok" : "copy BAD", copied);
+}
+#endif
+
 static NDIS_STATUS send(NDIS_HANDLE context, PNDIS_PACKET packet, UINT flags)
 {
     WKWL_ADAPTER *a = (WKWL_ADAPTER *)context;
@@ -1004,6 +1099,12 @@ static NDIS_STATUS send(NDIS_HANDLE context, PNDIS_PACKET packet, UINT flags)
     NdisQueryPacket(packet, NULL, &count, &b, &total);
 #if defined(WKWLTEST_51) || defined(WKWLTEST_FE)
     traceFrame("miniport send", total, &sendTraces);
+#endif
+#ifdef WKWLTEST_51
+    if (a->CopyProbes < 4) {
+        ++a->CopyProbes;
+        probePacketBuffer(a, packet, b, total);
+    }
 #endif
     if (total < 14 || total > 1514) {
         ++a->Radio.XmitError;

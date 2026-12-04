@@ -1377,3 +1377,34 @@ and the native 5.1 WKWLTEST fixture. The three 9x NDIS SYS images and
 the fixture dropped their `NdisInterlockedIncrement` imports. The
 Windows 2000 stubs still take the native addresses for their forwarding
 tables. No guest readings were run for this audit.
+
+## First Edition packet-buffer access
+
+The legacy and Me library host tests use native query and chain answers
+that differ from the fake MDL fields. They check first-buffer and packet
+lengths, offsets at and beyond the source and destination lengths, a
+maximum unsigned count, zero-length buffers, and destination canaries.
+The safe-mapper test also checks partial completion on mapping failure.
+The legacy build passed 351 checks and the safe build passed 353, each
+with zero failures. The First Edition control and 9x loader suites
+passed 215 and 26,804 checks. The Windows 2000 stub, 9x route, WDF stub,
+NDIS 5.1 pure helper and WKWLTEST host suites also passed.
+`wkn51vxd_alter.py` rejected all 19 library altered copies, including
+restored MDL length and link reads, MDL-based offset checks and total
+length wraparound. Its other altered copies and catalog checks passed.
+
+MSVC 6.0 built `ndis51vxd`, `wkwltest51`, `wkwltestfe`,
+`wkwltest51host` and `ndis`. Import checks passed for the 9x NDIS
+layer, the three Windows 2000 stubs and the three fixture images.
+Both native fixture images passed against First Edition's combined
+native NDIS and WKN50F export catalogs. The Windows 2000 DDK's
+`ndis.h` supplies `NdisGetNextBuffer` as a macro. Chain traversal
+therefore adds no import, and First Edition already supplies
+`NdisQueryBuffer`.
+
+With WKN50F loaded, the 5.1 fixture looks up both safe packet routines
+on each of the first four sends per adapter. It logs the packet total
+from `NdisQueryPacket` and the first-buffer length and total from the
+supplement. It checks the copied count and bytes against the source
+chain and logs `copy ok` or `copy BAD`. The destination uses a native
+one-packet pool and a 2048-byte buffer. The guest reading is pending.

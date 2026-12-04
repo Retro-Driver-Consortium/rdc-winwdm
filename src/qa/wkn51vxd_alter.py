@@ -123,6 +123,14 @@ FE_ALTERED = (
 
 
 LIBRARY_ALTERED = (
+    ("read the first buffer's MDL count", "queryBuffer(*first, va, length, priority);",
+     "queryBuffer(*first, va, length, priority); *length = MmGetMdlByteCount(*first);"),
+    ("walk the MDL link", "b = Wk51NextBuffer(*first)", "b = (*first)->Next"),
+    ("check the destination offset against the MDL count", "if (doff >= dl)",
+     "if (doff >= MmGetMdlByteCount(dm))"),
+    ("check the source offset against the MDL count", "if (soff >= sl)",
+     "if (soff >= MmGetMdlByteCount(sm))"),
+    ("wrap the packet total", "if (span > UINT_MAX - *total)", "if (0)"),
     ("derive a partial ID from the sign of the new count",
      "KIRQL old;\n    ULONG id;\n    KeAcquireSpinLock(&lock, &old);\n    id = cancelCounter++;\n"
      "    KeReleaseSpinLock(&lock, old);\n    return Wk51PartialCancelId(id);",
@@ -736,6 +744,11 @@ def check_fixture_imports(root, stub, widths):
         raise RuntimeError("First Edition supplement overlaps the native registration array")
     imports["check_systems"](fe_fixture, ["w98fe"], lambda system, file:
         native(system, file) | fe_exports if file == "ndis.exp" else native(system, file))
+    imports["check_systems"](fixture, ["w98fe"], lambda system, file:
+        native(system, file) | fe_exports if file == "ndis.exp" else native(system, file))
+    for name in ("NdisGetFirstBufferFromPacketSafe", "NdisCopyFromPacketToPacketSafe"):
+        if name not in fe_exports:
+            raise RuntimeError(f"First Edition lacks the fixture's runtime lookup for {name}")
     fixture_supplement = {name for module, name in fe_fixture if module == "ndis.sys"} & fe_exports
     for missing in sorted(fixture_supplement):
         try:

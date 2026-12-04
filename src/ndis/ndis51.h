@@ -12,6 +12,9 @@
 #ifndef WINWDM_NDIS51_H
 #define WINWDM_NDIS51_H
 
+/* Access a system NDIS buffer through the DDK accessor (or the host fake). */
+void *Wk51NextBuffer(void *buffer);
+
 /* A block pool: blocks of one size, each after a header naming its pool,
  * a free block holding the next free block's address at LinkOffset. */
 typedef struct WK51_BLOCK_POOL {
