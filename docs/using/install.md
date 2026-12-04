@@ -8,7 +8,7 @@ Moved from README.md, where it was the section "Install". Wording approval is re
 
 This guide covers the release 2 WINWDM kit. See the [RDC USB release scope](release-notes.md#release-scope).
 
-There is no installation disk. The kit comes from a release archive or from a build, never from the source tree. Copy the folder for the Windows guest, with everything in it, from the release archive's `bin/` (or from the `bin/` that a build stages, "Build on Linux") to the guest by any means, and run its installer there. The first column of the table names the folder. What each release held is recorded in [releases](../../releases/).
+There is no installation disk. The kit is the release zip, `rdc-winwdm-1.2.zip` (the same files are tracked in [releases/rdc-winwdm-1.2/](../../releases/rdc-winwdm-1.2/)); the source is the repository at the release's tag. Unzip the whole package, keeping its folders together, then run `SETUP.EXE` at the top of it. That parent Setup reads the system and starts the installer in the folder beside it: `NT3\SETUP.EXE` on Windows NT 3.1, 3.50 and 3.51, `DESKTOP\SETUP.EXE` on Windows 95, 98, Me, NT 4.0 and 2000. It runs the installer from the package's own folder, whatever the current folder, and passes its command line through, so `SETUP.EXE /S /NDIS` means the same as running the folder's installer with those switches. Where the system is one the kit does not install on (Windows 3.x, which cannot run it, and the systems after Windows 2000), it shows a message and does nothing. Running the folder's own installer directly still works. The table names each folder. What each release held is recorded in [releases](../../releases/).
 
 | Windows guest | Installer to run | Access after installation |
 | --- | --- | --- |

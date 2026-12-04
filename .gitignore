@@ -1,7 +1,6 @@
 # Build outputs: the Makefile writes everything it builds under src/build.
-# src/installer/release.py stages the release's files in bin/, which is not
-# tracked (docs/roadmap.md, task 0.11 and question 1; releases/ records what
-# each release held).
+# Old releases were staged in bin/, which stays untracked; a release's kit is
+# tracked in releases/rdc-winwdm-<version>/ (docs/roadmap.md, task 0.11).
 /src/build/
 /bin/
 
@@ -9,8 +8,8 @@
 # (qa/wpa_handshake_test.c); captured anew on each run.
 /src/qa/wpa_handshake_rec.hex
 
-# The release listing: src/installer/release.py writes it into each release
-# archive; not tracked (docs/roadmap.md, question 2).
+# A SHA256SUMS at the top of the tree is not tracked; each release has its
+# own inside releases/rdc-winwdm-<version>/ (docs/roadmap.md, task 0.11).
 /SHA256SUMS
 
 # Local reference material and toolchains: never tracked

@@ -2,7 +2,7 @@
 Watcom 2 builds, on a Windows host, by the rules of src/mk/gui.mk (design
 record 0023: the run time of rt/, no library of Open Watcom's), and copies
 the guest-round files that need no compile into the same folder: the run
-time (both word sizes), the Win32 programs HOSTCTL.EXE, LOADTEST.EXE,
+time (both word sizes), the Win32 programs SETUP.EXE, HOSTCTL.EXE, LOADTEST.EXE,
 GATETEST.EXE, STRMTEST.EXE, AVSTEST.EXE, KITCHK.EXE, WPADET.EXE, WAVETEST.EXE and WDMWAVE.DLL, the QA
 client CMSS.EXE, the Win16 program
 W16CHECK.EXE, and, through installer/build_gui.py, the Win16 programs of
@@ -23,7 +23,7 @@ installer/kits.py).
 Written into <out> (default <src>/build), beside the kernel images:
     HOSTCTL.EXE LOADTEST.EXE GATETEST.EXE   built here
     STRMTEST.EXE AVSTEST.EXE CMSHUT.EXE CMSS.EXE REBOOT95.EXE built here
-    KITCHK.EXE WPADET.EXE WAVETEST.EXE WDMWAVE.DLL built here
+    KITCHK.EXE SETUP.EXE WPADET.EXE WAVETEST.EXE WDMWAVE.DLL built here
     WKWPASVC.EXE WKWPA.EXE                  built here with the port's library, build/wpa/libwkwpa.a,
                                             which make builds first (mk/wpaport.mk); not built without it
     W16CHECK.EXE                            built here (Win16)
@@ -70,6 +70,7 @@ PROGRAMS = [('HOSTCTL', 'qa/hostctl.c', 'hostctl', [], ['advapi32'], True),
             ('CMSS', 'qa/cmss_client.c', 'cmss_client', ['-wx', '-we'], [], False),
             ('REBOOT95', 'qa/stream_reboot95.c', 'stream_reboot95', ['-wx', '-we'], [], False),
             ('KITCHK', 'qa/guest_check.c', 'guest_check', ['-i=include'], [], False),
+            ('SETUP', 'gui/setup_launcher.c', 'setup_launcher', RT_WARN, [], False),
             ('WAVETEST', 'qa/wave_client.c', 'wave_client', ['-wx', '-we'], ['winmm'], True),
             ('UNTEST', 'qa/desktop_remove.c', 'desktop_remove', [], [], False),
             ('PMCHECK', 'qa/program_manager_check.c', 'program_manager_check', ['-i=include'], [], False),

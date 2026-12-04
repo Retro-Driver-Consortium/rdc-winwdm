@@ -2,9 +2,11 @@
 # "Commits and tracked text"); git stores it with LF.
 * text=auto eol=crlf
 
-# Built binaries, images and captured data are never converted (bin/, the
-# staging folder of src/installer/release.py, is not tracked: task 0.11).
+# Built binaries, images and captured data are never converted. The tracked
+# kit of each release (src/installer/release.py writes it; task 0.11) is kept
+# byte for byte, its text files too.
 bin/** -text
+releases/rdc-winwdm-*/** -text
 *.png -text
 *.ico -text
 *.bmp -text

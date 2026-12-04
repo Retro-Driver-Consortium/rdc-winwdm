@@ -305,6 +305,7 @@ Section "-WINWDM base"
   ${EndIf}
   WriteRegStr HKLM "${ARP}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${ARP}" "DisplayName" "WINWDM"
+  WriteRegStr HKLM "${ARP}" "Publisher" "Retro Driver Consortium"
   WriteRegStr HKLM "${ARP}" "DisplayVersion" "${KIT_VERSION}"
   WriteRegStr HKLM "${ARP}" "UninstallString" '"$INSTDIR\UNINST.EXE"'
   WriteRegStr HKLM "${ARP}" "DisplayIcon" "$INSTDIR\UNINST.EXE,0"

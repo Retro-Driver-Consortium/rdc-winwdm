@@ -507,6 +507,7 @@ LONG RegSetValueExA(HKEY h,const char *name,DWORD reserved,DWORD type,
     if (++arpWrites==arpFailWrite) return ERROR_ACCESS_DENIED;
     if (!strcmp(name,"DisplayName")) logPath(arpDisplay,(const char *)data);
     else if (!strcmp(name,"UninstallString")) logPath(arpCommand,(const char *)data);
+    else if (!strcmp(name,"Publisher")) check(!strcmp((const char *)data,"Retro Driver Consortium"),"the publisher is the Retro Driver Consortium");
     else check(0,"write a recognized Add/Remove Programs value");
     return ERROR_SUCCESS;
 }
@@ -1331,7 +1332,7 @@ static void caseArpVersions(void)
     osVersion=0x00040004UL;
     windowsDir="C:\\Windows NT";
     check(runInstall(FALSE,FALSE),"NT 4.0 install succeeds");
-    check(arpExists && !arpHandleOpen && arpWrites==2,"NT 4.0 publishes the entry and closes the key");
+    check(arpExists && !arpHandleOpen && arpWrites==3,"NT 4.0 publishes the entry and closes the key");
     check(!strcmp(arpDisplay,"WINWDM"),"the display name is WINWDM");
     check(!strcmp(arpCommand,"\"C:\\Windows NT\\WINWDM\\UNINST.EXE\""),
           "the command invokes the installed uninstaller with the path quoted");
@@ -1355,13 +1356,14 @@ static void caseArpRollback(void)
 #endif
     check(!arpDeletes && !findDir(KITDIR) && driverCalls==2 && groupCalls==2,
           "a failed open rolls back files, service and group without deleting a key");
-    for (write=1;write<=2;++write) {
+    for (write=1;write<=3;++write) {
         reset();
         osVersion=4; arpFailWrite=write;
         check(!runInstall(FALSE,FALSE),"a registry write failure fails setup");
 #ifdef WK_INSTALL_TRACE
         checkTrace(write==1 ? "step=ARP RegSetValueExA detail=UninstallString status=5 "
-                            : "step=ARP RegSetValueExA detail=DisplayName status=5 ");
+                            : write==2 ? "step=ARP RegSetValueExA detail=DisplayName status=5 "
+                            : "step=ARP RegSetValueExA detail=Publisher status=5 ");
 #endif
         check(!arpExists && !arpHandleOpen && arpDeletes==1,"rollback deletes the incomplete key");
         check(!findDir(KITDIR) && driverCalls==2 && groupCalls==2,

@@ -254,6 +254,7 @@ static BOOL registerUninstaller(const char *dir,BOOL *opened)
     LONG result;
     char command[PATH_CAP];
     static const char displayName[]=KIT_TITLE;
+    static const char publisher[]="Retro Driver Consortium";
 
     result=RegCreateKeyA(HKEY_LOCAL_MACHINE,arpKey,&key);
     if (result!=ERROR_SUCCESS) {
@@ -268,6 +269,11 @@ static BOOL registerUninstaller(const char *dir,BOOL *opened)
         result=RegSetValueExA(key,"DisplayName",0,REG_SZ,
                               (const BYTE *)displayName,sizeof(displayName));
         if (result!=ERROR_SUCCESS) WK_TRACE("ARP RegSetValueExA","DisplayName",result);
+        if (result==ERROR_SUCCESS) {
+            result=RegSetValueExA(key,"Publisher",0,REG_SZ,
+                                  (const BYTE *)publisher,sizeof(publisher));
+            if (result!=ERROR_SUCCESS) WK_TRACE("ARP RegSetValueExA","Publisher",result);
+        }
     } else WK_TRACE("ARP RegSetValueExA","UninstallString",result);
     RegCloseKey(key);
     return result==ERROR_SUCCESS;

@@ -1,0 +1,52 @@
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
+;
+; The MEDIA model and software section are staged for guest verification.
+; The desktop test switch registers the staged driver directly.
+[Version]
+Signature="$CHICAGO$"
+Class=MEDIA
+ClassGUID={4D36E96C-E325-11CE-BFC1-08002BE10318}
+
+[Manufacturer]
+%Provider%=RdcModels
+
+[RdcModels]
+%DeviceDesc%=WdmWinmm.Install,ROOT\WDMWINMM
+
+[WdmWinmm.Install]
+CopyFiles=WdmWinmm.Copy
+AddReg=WdmWinmm.AddReg
+
+[WdmWinmm.Install.HW]
+AddReg=WdmWinmm.Hardware
+
+[WdmWinmm.Hardware]
+HKR,,DevLoader,,mmdevldr.vxd
+
+[WdmWinmm.Software]
+MediaType=Software
+CopyFiles=WdmWinmm.Copy
+
+[DestinationDirs]
+WdmWinmm.Copy=11
+
+[WdmWinmm.Copy]
+WDMWAV16.DRV
+
+[WdmWinmm.AddReg]
+HKR,,WkWinmm95,,WDMWAV16.DRV
+HKR,Drivers,SubClasses,,"wave,midi"
+HKR,Drivers\wave,Driver,,WDMWAV16.DRV
+HKR,Drivers\midi,Driver,,WDMWAV16.DRV
+
+[SourceDisksNames]
+1=%DiskDesc%,,,
+
+[SourceDisksFiles]
+WDMWAV16.DRV=1
+
+[Strings]
+Provider="Retro Driver Consortium"
+DiskDesc="WINWDM installation files"
+DeviceDesc="WINWDM hosted wave and MIDI"

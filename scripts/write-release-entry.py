@@ -40,10 +40,14 @@ def archive_rows(stream):
         names = archive.namelist()
         if len(set(names)) != len(names):
             raise ValueError("duplicate archive member")
-        if "WINWDM/SHA256SUMS" not in names:
-            raise ValueError("archive lacks WINWDM/SHA256SUMS")
+        # The kit zip (release.py) has its files at the root with SHA256SUMS
+        # beside them; the older archive held them under WINWDM/bin/.
+        kit = "SHA256SUMS" in names
+        base = "" if kit else "WINWDM/"
+        if base + "SHA256SUMS" not in names:
+            raise ValueError("archive lacks %sSHA256SUMS" % base)
         sums = {}
-        for line in archive.read("WINWDM/SHA256SUMS").decode("ascii").splitlines():
+        for line in archive.read(base + "SHA256SUMS").decode("ascii").splitlines():
             match = re.fullmatch(r"([0-9a-fA-F]{64})  (.+)", line)
             if not match:
                 raise ValueError("invalid SHA256SUMS line")
@@ -54,9 +58,11 @@ def archive_rows(stream):
             sums[name] = h.lower()
         rows = []
         for member in archive.infolist():
-            if member.is_dir() or not member.filename.startswith("WINWDM/bin/"):
+            if member.is_dir() or member.filename == base + "SHA256SUMS":
                 continue
-            name = safe_name(member.filename[len("WINWDM/"):])
+            if not kit and not member.filename.startswith("WINWDM/bin/"):
+                continue
+            name = safe_name(member.filename[len(base):])
             expected = sums.pop(name, None)
             if expected is None:
                 raise ValueError("missing SHA256SUMS line: " + name)
@@ -66,10 +72,10 @@ def archive_rows(stream):
                 raise ValueError("SHA256SUMS mismatch: " + name)
             rows.append((name, member.file_size, h))
         for name in sums:
-            if name.startswith("bin/"):
+            if kit or name.startswith("bin/"):
                 raise ValueError("missing archive member: " + name)
         if not rows:
-            raise ValueError("archive has no WINWDM/bin/ files")
+            raise ValueError("archive has no release files")
         return sorted(rows)
 
 
@@ -159,6 +165,9 @@ def main(argv=None):
     parser.add_argument("--archive", required=True, type=Path)
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--commit")
+    parser.add_argument("--title", help="entry heading (default 'WINWDM <version>')")
+    parser.add_argument("--date", help="release date shown under the heading (omitted by default)")
+    parser.add_argument("--tree", help="repository folder that tracks the same files, named in the entry")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--index", action="store_true",
@@ -192,12 +201,20 @@ def main(argv=None):
             for path, _, _ in rows + (collected or []):
                 if path.lower().startswith(("bin/win3/", "win3/")):
                     raise ValueError("WINWDM 1.1 excludes WIN3: " + path)
-        lines = ["# WINWDM " + args.version, "", NOTICE, "",
-                 "What the WINWDM %s release archive holds: the built files under `bin/`." % args.version,
-                 "", "Source commit: `%s`." % commit.lower(), "",
+        title = args.title or "WINWDM " + args.version
+        kit = all(not name.startswith("bin/") for name, _, _ in rows)
+        lines = ["# " + title, "", NOTICE, ""]
+        if args.date:
+            lines += ["Release date: %s." % args.date, ""]
+        lines += ["What the %s release archive holds: %s." % (
+                      title, "every file of the kit, at the root of the archive" if kit else "the built files under `bin/`"),
+                  ""]
+        if args.tree:
+            lines += ["The same files, byte for byte, are tracked in `%s/`." % args.tree, ""]
+        lines += ["Source commit: `%s`." % commit.lower(), "",
                  "Archive: `%s`, %d bytes, SHA-256 `%s`." % (archive_name, archive_size, archive_hash),
                  "", "Each file's SHA-256 was recomputed from the archive and matches its `SHA256SUMS` line.",
-                 "", "## 1. `bin/` in the archive", ""] + table(rows)
+                 "", "## 1. " + ("Files in the archive" if kit else "`bin/` in the archive"), ""] + table(rows)
         if collected is not None:
             lines += ["", "## 2. Build's collected files", "",
                       "Sizes and SHA-256 values from the build's `MANIFEST.TXT`.", ""] + table(collected)
@@ -212,8 +229,8 @@ def main(argv=None):
             text = index.read_text(encoding="ascii")
             if "](" + link + ")" not in text:
                 label = safe_name(out.name)
-                text = text.rstrip("\n") + ("\n\n- [%s](%s): the WINWDM %s release's `bin/`.\n"
-                                            % (label, link, args.version))
+                text = text.rstrip("\n") + ("\n\n- [%s](%s): the %s release's %s.\n"
+                                            % (label, link, title if kit else "WINWDM " + args.version, "files" if kit else "`bin/`"))
                 index_bytes = text.replace("\n", "\r\n").encode("ascii")
         # All inputs and both documents are validated before the first write.
         out.parent.mkdir(parents=True, exist_ok=True)

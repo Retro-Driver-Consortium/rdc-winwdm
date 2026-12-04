@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Draft notes for the first WINWDM kit, planned for a later RDC USB release. Wording approval for the earlier text is recorded in roadmap question 566.
+Notes for rdc-winwdm 1.2, released 2026-12-04, the first WINWDM kit. Wording approval for the earlier text is recorded in roadmap question 566.
 
 ## Release scope
 
@@ -30,7 +30,7 @@ There is no earlier release from this repository to compare with. The list is wh
 - **AVStream for selected XP capture minidrivers.** Hosted KS supplies the capture services on Windows NT 3.1 to 4.0. On hosted NT, UVC camera capture uses the RDC USB Windows controller driver, with WINUSB and USBNT absent. The Win32 test client uses raw KS on NT. Windows 95 release images refuse WDMKIT video operations. The optional Windows 2000 WDM supplement binds an adopted driver on the native USB stack. See [AVStream capture drivers](avstream.md).
 - **An optional NDIS 5 layer on Windows 95 and Windows NT 3.1 to 4.0.** `WKNDIS.SYS` hosts an NDIS 5 miniport, and a translator presents each adapter it drives to the system as an ordinary network adapter of the system's own NDIS version, so the system's protocols bind to it and the system's own NDIS drivers keep loading beside it. The translators are `WKNDIS95.SYS` on Windows 95 and `WKNDIS3.SYS` and `WKNDIS31.SYS` on NT (`docs/using/ndis.md`).
 - **The NDIS layer is an installer component.** Setup offers it on its components page, off by default. `SETUP.EXE /S /NDIS` selects it on the Explorer systems. It cannot be added later: remove the kit and install it again with the box ticked (`docs/using/ndis.md`).
-- **A release to copy, not a disk.** The release holds a folder for each system (`NT3` and `DESKTOP`), and its Setup is run from the folder the kit was copied to; there is no installation disk or floppy image. The archive carries a `SHA256SUMS` listing of its files, made when the release is cut; it is not tracked in this repository (`README.md`, "Install"; `docs/roadmap.md`, question 2).
+- **A zip to unpack, not a disk.** `rdc-winwdm-1.2.zip` holds the programs: unpack it whole and run `SETUP.EXE` at the top, which starts the installer for the system it runs on (`NT3` for Windows NT 3.1 to 3.51, `DESKTOP` for Windows 95, 98, Me, NT 4.0 and 2000) and says so when the system is not one of them. There is no installation disk or floppy image. The zip carries a `SHA256SUMS` listing of its files, and the same files are tracked in `releases/rdc-winwdm-1.2/`; the source is this repository at the release tag (`README.md`, "Installation"; `docs/using/install.md`).
 - **Add/Remove Programs on Windows NT 4.0.** After installing with the Program Manager wizard, you can remove WINWDM through Control Panel's Add/Remove Programs or through the WINWDM group. See [Installation](install.md).
 - **The package is built from source.** The kernel images and the driver host are built with Microsoft's compiler and the DDKs, and the Win16 and Win32 programs no longer need Open Watcom's run-time library.
 
@@ -57,7 +57,7 @@ See the [later-release reading matrix](../testing/release-1-readings.md) and [la
 
 ## Release 2
 
-The release 2 plan includes the following WINWDM work. See the [release decisions](../roadmap.md#decided).
+The release 2 plan includes WINWDM work after 1.2. The Windows 3.x items below are release 3 (maintainers; `docs/roadmap-release-2.md`). See the [release decisions](../roadmap.md#decided).
 
 - **The Windows 3.x driver host.** The experimental host for Windows 3.1 and Windows for Workgroups 3.11 returns with the WIN3 installer. Task 2.3 also covers unchanged WDM 1.0 binaries on Windows 3.0 in 386 enhanced mode and standard Windows 3.11. These tasks are planned for release 3 (maintainers); see the [later-release roadmap](../roadmap-release-2.md) and the [Windows 3.x host guide](win3x-driver-host.md).
 - **The Windows 3.x USB stack** that makes a USB device usable by Windows 3.x and its programs: the class drivers' upper sides, and a Setup that writes the `[WINWDM]` section.
