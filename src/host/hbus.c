@@ -565,7 +565,8 @@ WH_NODE *WhNodeFromDevice(PDEVICE_OBJECT device)
     KeAcquireSpinLock(&treeLock, &old);
     for (n = allNodes; n && !found; n = n->NextAll) {
         PDEVICE_OBJECT d;
-        for (d = n->Pdo; d; d = d->AttachedDevice) if (d == device) { found = n; break; }
+        for (d = n->Pdo; d; d = n->RemoveComplete ? NULL : d->AttachedDevice)
+            if (d == device) { found = n; break; }
     }
     if (found) ++found->Refs;
     KeReleaseSpinLock(&treeLock, old);
@@ -587,7 +588,8 @@ PVOID WhNodeTarget(PDEVICE_OBJECT device)
     KeAcquireSpinLock(&treeLock, &old);
     for (n = allNodes; n && !target; n = n->NextAll) {
         PDEVICE_OBJECT d;
-        for (d = n->Pdo; d; d = d->AttachedDevice) if (d == device) { target = targetOf(n); break; }
+        for (d = n->Pdo; d; d = n->RemoveComplete ? NULL : d->AttachedDevice)
+            if (d == device) { target = targetOf(n); break; }
     }
     KeReleaseSpinLock(&treeLock, old);
     return target;
@@ -724,7 +726,18 @@ static void *opNextSibling(void *n) { return ((WH_NODE *)n)->Sibling; }
 static void *opParent(void *n) { return ((WH_NODE *)n)->Parent; }
 static const WH_TREE_OPS treeOps = { opFirstChild, opNextSibling, opParent };
 
-static BOOLEAN hasStack(WH_NODE *n) { return n->Pdo->AttachedDevice != NULL; }
+static BOOLEAN hasStack(WH_NODE *n)
+{
+    return !n->RemoveComplete && n->Pdo->AttachedDevice != NULL;
+}
+
+static void setRemoveComplete(WH_NODE *n, BOOLEAN complete)
+{
+    KIRQL old;
+    KeAcquireSpinLock(&treeLock, &old);
+    n->RemoveComplete = complete;
+    KeReleaseSpinLock(&treeLock, old);
+}
 
 /* Each driver counts the started stacks it is in, as function or filter
  * (HostDevices). */
@@ -971,6 +984,8 @@ static NTSTATUS finalRemove(WH_NODE *n)
     BOOLEAN completed, pending;
     KIRQL treeIrql;
     WH_NAME *name;
+    if (n->RemoveComplete) return STATUS_SUCCESS;
+    tellGone(n);
     /* A retained port must not acquire a new origin when this node restarts
      * with a new stack and the same node number. */
     KeAcquireSpinLock(&treeLock, &treeIrql);
@@ -1006,9 +1021,14 @@ static NTSTATUS finalRemove(WH_NODE *n)
             if (stillAttached->DriverObject == d->Object) break;
         WhUnloadRemoveFinish(&d->Unload, &n->Membership[i], completed && NT_SUCCESS(status) && !stillAttached);
     }
+    /* Keep retries for incomplete requests and live unload memberships.
+     * WH_NODE_FAILED alone also describes a bus still waiting for its children. */
+    n->RemoveComplete = (BOOLEAN)(completed &&
+        !WhUnloadNeedsRemove(n->Membership, sizeof(n->Membership) / sizeof(n->Membership[0])));
     KeReleaseSpinLock(&WhGlobalLock, old);
     KeReleaseSpinLock(&treeLock, treeIrql);
     if (completed) WhRequestUnload();
+    WhLog("host: node %u remove -> %x\n", n->Number, status);
     return status;
 }
 
@@ -1020,8 +1040,9 @@ static NTSTATUS buildStack(WH_NODE *n)
     NTSTATUS status = STATUS_SUCCESS;
     PDEVICE_OBJECT d;
     ULONG i;
-    BOOLEAN wait = FALSE;
+    BOOLEAN removed, wait = FALSE;
     KIRQL old;
+    if (n->RemoveComplete && n->Pdo->AttachedDevice) return STATUS_DEVICE_BUSY;
     for (i = 0; i < sizeof(n->Membership) / sizeof(n->Membership[0]); ++i) {
         WH_UNLOAD_DEVICE *m = &n->Membership[i];
         WH_DRIVER *driver;
@@ -1048,14 +1069,18 @@ static NTSTATUS buildStack(WH_NODE *n)
         WhQueueReload();
         return STATUS_DEVICE_NOT_READY;
     }
+    removed = n->RemoveComplete;
+    /* AddDevice can look up its new attachments as it builds the stack. */
+    setRemoveComplete(n, FALSE);
     WhZero(n->Membership, sizeof(n->Membership));
     for (i = 0; i < n->LowerCount && NT_SUCCESS(status); ++i) status = addOne(n, n->Lower[i], i, "lower filter");
     if (NT_SUCCESS(status) && n->Function) status = addOne(n, n->Function, WH_MAX_FILTERS, "function");
     for (i = 0; i < n->UpperCount && NT_SUCCESS(status); ++i) status = addOne(n, n->Upper[i], WH_MAX_FILTERS + 1 + i, "upper filter");
     for (d = n->Pdo->AttachedDevice; d; d = d->AttachedDevice) d->Flags &= ~DO_DEVICE_INITIALIZING;
-    if (!NT_SUCCESS(status) && hasStack(n)) {
-        /* What attached is told to go, as after a failed start. */
-        finalRemove(n);
+    if (!NT_SUCCESS(status)) {
+        if (hasStack(n)) finalRemove(n);
+        else if (removed && !WhUnloadNeedsRemove(n->Membership, sizeof(n->Membership) / sizeof(n->Membership[0])))
+            setRemoveComplete(n, TRUE);
     }
     return status;
 }
@@ -1123,7 +1148,6 @@ NTSTATUS WhNodeStart(WH_NODE *n, PCM_RESOURCE_LIST raw, PCM_RESOURCE_LIST transl
             return status;
         }
         n->State = WH_NODE_FAILED;
-        tellGone(n);                   /* a failed restart */
         finalRemove(n);
         return status;
     }
@@ -1176,10 +1200,7 @@ static void setupChild(WH_NODE *n)
 
 static NTSTATUS removeOne(WH_NODE *n)
 {
-    NTSTATUS status;
-    tellGone(n);
-    status = finalRemove(n);
-    WhLog("host: node %u remove -> %x\n", n->Number, status);
+    NTSTATUS status = finalRemove(n);
     if (n->State == WH_NODE_STARTED) countStack(n, -1);
     return status;
 }
@@ -1202,7 +1223,8 @@ static ULONG openHandles(WH_NODE *n)
     ULONG count = 0;
     KIRQL old;
     KeAcquireSpinLock(&treeLock, &old);
-    for (d = n->Pdo; d; d = d->AttachedDevice) count += d->ReferenceCount;
+    if (!n->RemoveComplete)
+        for (d = n->Pdo; d; d = d->AttachedDevice) count += d->ReferenceCount;
     KeReleaseSpinLock(&treeLock, old);
     return count;
 }
@@ -1223,7 +1245,8 @@ static void surpriseAll(WH_NODE *root, BOOLEAN withRoot)
 {
     WH_NODE *n;
     for (n = WhPostOrderFirst(&treeOps, root); n; n = WhPostOrderNext(&treeOps, root, n))
-        if ((withRoot || n != root) && (n->State == WH_NODE_STARTED || n->State == WH_NODE_STOPPED)) {
+        if ((withRoot || n != root) && !n->RemoveComplete &&
+            (n->State == WH_NODE_STARTED || n->State == WH_NODE_STOPPED)) {
             NTSTATUS status = WhSendPnp(n->Pdo, IRP_MN_SURPRISE_REMOVAL, NULL, NULL, NULL);
             PDEVICE_OBJECT device;
             for (device = n->Pdo; device; device = device->AttachedDevice) {
@@ -1249,12 +1272,8 @@ static void removeAll(WH_NODE *root, BOOLEAN withRoot)
         if (!withRoot && n == root) break;
         if (n->Wait) { n->Wait = 0; --surpriseWaiting; }
         if (n->State != WH_NODE_REMOVED ||
-            WhUnloadNeedsRemove(n->Membership, sizeof(n->Membership) / sizeof(n->Membership[0]))) {
-            NTSTATUS status;
-            if (n->State != WH_NODE_REMOVED) tellGone(n);
-            status = finalRemove(n);
-            WhLog("host: node %u remove -> %x\n", n->Number, status);
-        }
+            WhUnloadNeedsRemove(n->Membership, sizeof(n->Membership) / sizeof(n->Membership[0])))
+            finalRemove(n);
         forget(n);
     }
 }
@@ -1267,11 +1286,7 @@ static void finishBelow(WH_NODE *n)
 {
     removeAll(n, FALSE);
     if (n->Wait) { n->Wait = 0; --surpriseWaiting; }
-    if (n->State == WH_NODE_STARTED) removeOne(n);
-    else {
-        tellGone(n);
-        WhLog("host: node %u remove -> %x\n", n->Number, finalRemove(n));
-    }
+    removeOne(n);
     n->State = n->AfterState;
 }
 
@@ -1541,7 +1556,8 @@ VOID NTAPI WhIoInvalidateDeviceRelations(PDEVICE_OBJECT device, DEVICE_RELATION_
     KeAcquireSpinLock(&treeLock, &old);
     for (n = allNodes; n && !found; n = n->NextAll) {
         PDEVICE_OBJECT d;
-        for (d = n->Pdo; d; d = d->AttachedDevice) if (d == device) { n->EnumPending = found = TRUE; break; }
+        for (d = n->Pdo; d; d = n->RemoveComplete ? NULL : d->AttachedDevice)
+            if (d == device) { n->EnumPending = found = TRUE; break; }
     }
     KeReleaseSpinLock(&treeLock, old);
     if (!found) { WhLog("host: IoInvalidateDeviceRelations on an unknown device %p\n", device); return; }
@@ -1699,7 +1715,7 @@ static int shutdownStorage(void *node)
     for (i = 0; i < n->UpperCount && !storageRole; ++i)
         storageRole = n->Upper[i]->ShutdownStorageRole != 0;
     KeAcquireSpinLock(&treeLock, &old);
-    for (d = n->Pdo; d; d = d->AttachedDevice) {
+    for (d = n->Pdo; d; d = n->RemoveComplete ? NULL : d->AttachedDevice) {
         if (d->DeviceType == FILE_DEVICE_MASS_STORAGE || d->DeviceType == FILE_DEVICE_DISK ||
             d->DeviceType == FILE_DEVICE_CD_ROM || d->DeviceType == FILE_DEVICE_TAPE) {
             storageType = 1;

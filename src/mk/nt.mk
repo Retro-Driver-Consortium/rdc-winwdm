@@ -7,6 +7,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 CHECK_SELFTESTS += qa/hwdm_test.py qa/avstream_camera_read.py qa/hpnp_netcfg_test.py
+CHECK_SELFTESTS += qa/hbus_remove_test.py
 CHECK_TESTS += build/hiso_test build/avstream_format_test
 CHECK_TESTS += build/hdma_test
 

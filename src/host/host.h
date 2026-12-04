@@ -155,6 +155,7 @@ typedef struct WH_NODE {
     ULONG LowerCount, UpperCount;
     WH_UNLOAD_DEVICE Membership[2 * WH_MAX_FILTERS + 1];
     BOOLEAN ReloadWait;
+    BOOLEAN RemoveComplete;            /* this stack's final REMOVE is done, written under treeLock */
     WH_DRIVER *AddRegDriver;           /* whose INF settings the device keys got */
     BOOLEAN Reported;                  /* in the parent's last bus relations */
     BOOLEAN UsbComposite;              /* its unclaimed USB PDO supplies function children */
