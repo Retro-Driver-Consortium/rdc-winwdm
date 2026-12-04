@@ -39,8 +39,13 @@ I386.update(prefix + cc for prefix in ("j", "set") for cc in CONDITIONS)
 LATER_REGISTER = re.compile(r"\b(?:[xyz]mm\d+|mm[0-7]|cr[4-9])\b")
 
 
-def violations(output):
-    """Yield disassembly lines with an unsupported opcode or operand."""
+STACK_SUB = re.compile(
+    r"(?:esp,\s*(0x[0-9a-f]+|[0-9]+)|\$(0x[0-9a-f]+|[0-9]+),\s*%esp)"
+)
+
+
+def violations(output, check_stack=False):
+    """Yield unsupported instructions and, for WPA images, unprobed frames."""
     member = ""
     for line in output.splitlines():
         if "file format" in line:
@@ -55,6 +60,12 @@ def violations(output):
                 (parts[0] == "nop" and len(parts) > 1) or
                 LATER_REGISTER.search(" ".join(parts[1:]).split("<", 1)[0])):
             yield f"{member}: {line.strip()}"
+        elif check_stack and parts[0] == "sub":
+            stack = STACK_SUB.fullmatch(" ".join(parts[1:]))
+            if stack:
+                size = stack[1] or stack[2]
+                if int(size, 16 if size.startswith("0x") else 10) >= 0x1000:
+                    yield f"{member}: {line.strip()} (unprobed stack allocation)"
 
 
 def candidates(folder):
@@ -127,7 +138,7 @@ def check(path, objdump=None):
             print(f"i386 check: could not disassemble {artifact}: {detail.strip()}")
             failed = True
             continue
-        bad = list(violations(disassembly.stdout))
+        bad = list(violations(disassembly.stdout, artifact.name.lower() in WPA_IMAGES))
         if bad:
             print(f"i386 check: {artifact}: {len(bad)} unsupported instructions")
             for line in bad[:20]:

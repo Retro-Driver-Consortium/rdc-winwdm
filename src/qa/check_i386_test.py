@@ -36,6 +36,17 @@ def test_disassembly():
     assert len(list(violations(listing(extensions)))) == len(extensions)
 
 
+def test_stack_frames():
+    for large, small, probed in [
+        ("sub esp,0x1000", "sub esp,0xfff", "sub esp,eax"),
+        ("sub $0x163c,%esp", "sub $32, %esp", "sub %eax,%esp"),
+    ]:
+        output = listing([large, small, probed])
+        assert not list(violations(output))
+        bad = list(violations(output, check_stack=True))
+        assert len(bad) == 1 and large in bad[0] and "unprobed stack" in bad[0]
+
+
 def test_build_flags():
     makefile = (SRC / "mk/wpaport.mk").read_text(encoding="ascii")
     flags = re.search(r"^WPA_CFLAGS\s*=\s*(.*)", makefile.replace("\\\n", " "), re.M)[1]
@@ -92,7 +103,8 @@ def test_missing_objdump_fails():
 
 if __name__ == "__main__":
     test_disassembly()
+    test_stack_frames()
     test_build_flags()
     test_objdump()
     test_missing_objdump_fails()
-    print("check_i386 test: baseline, unsupported instructions and build flags passed")
+    print("check_i386 test: baseline, unsupported instructions, stack frames and build flags passed")

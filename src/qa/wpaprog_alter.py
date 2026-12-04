@@ -159,7 +159,21 @@ CLIENT_COPIES = [
 
 def client_source():
     source = (PROG / 'wkwpa.c').read_text(encoding='ascii')
-    return client_access() + source[source.index('static BOOL pipeRequest'):source.index('/* No caller interprets')]
+    return client_access() + ''.join(source[source.index(start):source.index(end)] for start, end in [
+        ('#define MSG_TRAY', '#define MSG_OPEN'),
+        ('#define MSG_TRY_TRAY', '#define ID_OPEN'),
+        ('typedef struct WkTrayData', 'typedef struct Adapter'),
+        ('static WkNotifyIcon NotifyIcon;', 'static int Is9x, Family'),
+        ('static void Copy', 'static void SetState'),
+        ('static BOOL pipeRequest', '/* No caller interprets'),
+        ('/* RunServices can start', 'static void TrayMenu'),
+        ('static void Shutdown', 'static void Command'),
+    ])
+
+
+def host_source():
+    source = (PROG / 'wkwpahost.c').read_text(encoding='ascii')
+    return source[source.index('static void replyText'):source.index('/* IPHLPAPI')]
 
 
 RANDOM_COPIES = [
@@ -321,8 +335,9 @@ def prepare(cc, work):
         if rc:
             raise RuntimeError(out)
         objs.append(obj)
+    (work / 'wpaprog_host_under_test.h').write_text(host_source(), encoding='ascii')
     obj = work / 'test.o'
-    rc, out = run([cc] + flags + ['-I' + str(PROG), '-iquote', str(SRC / 'wpa/port'),
+    rc, out = run([cc] + flags + ['-I' + str(work), '-I' + str(PROG), '-iquote', str(SRC / 'wpa/port'),
                                   '-Wall', '-Wextra', '-Werror', '-c', SRC / 'qa/wpaprog_test.c', '-o', obj])
     if rc:
         raise RuntimeError(out)
@@ -334,7 +349,8 @@ def build_and_run(cc, work, flags, objs, ui, sd):
     own = []
     for name, source in [('ui', ui), ('sd', sd)]:
         obj = work / (name + '.o')
-        rc, out = run([cc] + flags + ['-I' + str(PROG), '-iquote', str(SRC / 'wpa/port'),
+        alloc = ['-Dmalloc=wpaprog_malloc'] if name == 'ui' else []
+        rc, out = run([cc] + flags + alloc + ['-I' + str(PROG), '-iquote', str(SRC / 'wpa/port'),
                                     '-Wall', '-Wextra', '-Werror', '-c', source, '-o', obj])
         if rc:
             return None, out
@@ -353,6 +369,7 @@ def main():
     p.add_argument('--work-dir', help='keep build files in this directory')
     p.add_argument('--service-header', type=Path, help='write the service test fixture')
     p.add_argument('--client-header', type=Path, help='write the client test fixture')
+    p.add_argument('--host-header', type=Path, help='write the host command fixture')
     p.add_argument('--random-header', type=Path, help='write the random test fixture')
     p.add_argument('--random-log', type=Path, help='write the debug log fixture')
     p.add_argument('names', nargs='*')
@@ -362,6 +379,9 @@ def main():
         return 0
     if args.client_header:
         args.client_header.write_text(client_source(), encoding='ascii')
+        return 0
+    if args.host_header:
+        args.host_header.write_text(host_source(), encoding='ascii')
         return 0
     if args.random_header:
         args.random_header.write_text(random_source(), encoding='ascii')

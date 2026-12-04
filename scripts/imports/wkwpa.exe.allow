@@ -46,12 +46,13 @@ kernel32.dll!LocalFree
 kernel32.dll!LocalReAlloc
 kernel32.dll!ReadFile
 kernel32.dll!ResetEvent
-kernel32.dll!SetConsoleCtrlHandler
 kernel32.dll!SetEvent
 kernel32.dll!SetFilePointer
 kernel32.dll!SetLastError
 kernel32.dll!Sleep
 kernel32.dll!SystemTimeToFileTime
+kernel32.dll!VirtualAlloc
+kernel32.dll!VirtualFree
 kernel32.dll!WaitForMultipleObjects
 kernel32.dll!WaitForMultipleObjectsEx
 kernel32.dll!WaitForSingleObject
