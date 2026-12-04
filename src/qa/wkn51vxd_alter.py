@@ -53,53 +53,18 @@ ALTERED = (
     ("publish twice", "if (wkN51TablePublished || wkN51Publishing) return;",
      "if (wkN51Publishing) return;"),
     ("skip the Device_Init fallback", "    WkN51Publish(0);", "    (void)0;"),
-    ("retry after early publication", "    if (wkN51EarlyPublished) return;", "    (void)wkN51EarlyPublished;"),
-    ("drop the full node status", "        wkDebugHex(status);", "        wkDebugHex(status & 0xffff);"),
-    ("ignore failed publication", "if (!wkN51TablePublished || wkN51RetrySubmitted) return;",
-     "if (wkN51RetrySubmitted) return;"),
     ("accept a missing table handle", "if (!rc && *table) {", "if (!rc) {"),
-    ("allow another retry pass", "if (!wkN51TablePublished || wkN51RetrySubmitted) return;",
-     "if (!wkN51TablePublished) return;"),
     ("ignore the node's problem status", "        (status & WKN51_DN_HAS_PROBLEM) && problem ==", "        problem =="),
-    ("retry other problem codes",
+    ("count other problem codes",
      "(status & WKN51_DN_HAS_PROBLEM) && problem == WKN51_CM_PROB_DEVLOADER_FAILED;",
      "(status & WKN51_DN_HAS_PROBLEM) && problem != 0;"),
-    ("retry nodes without NTMPDriver", " || !wkN51HasNtDriver(node)", " || (!wkN51HasNtDriver(node) && !node)"),
-    ("read NTMPDriver from the hardware key", "WKN51_CM_REGISTRY_SOFTWARE) == 0",
-     "WKN51_CM_REGISTRY_HARDWARE) == 0"),
-    ("accept empty or unterminated driver names", "bytes > 1 && bytes <= sizeof(driver) &&\n"
-     "        driver[0] && !driver[bytes - 1]", "bytes <= sizeof(driver)"),
-    ("lose the pre-publication count", '(void)wkN51ReportDevNodes("Device_Init before ndis.sys publication", &root);',
-     "(void)root;"),
-    ("lose the retry count", 'wkN51ReportDevNodes("appy time before retry", &root)',
-     "(WkN51LocateDevNode(&root, 0, 0) == 0)"),
-    ("omit the registry key from the retry log", 'WkW120Debug(key);\n    WkW120Debug(", CONFIGRET ");',
-     'WkW120Debug(key + 1);\n    WkW120Debug(", CONFIGRET ");'),
-    ("retry a different class", "    return (className[0] == 'N'",
+    ("lose the pre-publication count", 'wkN51ReportDevNodes("Device_Init before ndis.sys publication");',
+     'if (publication->Early) wkN51ReportDevNodes("Device_Init before ndis.sys publication");'),
+    ("count a different class as Net", "    return (className[0] == 'N'",
      "    if (className[0] == 'U') return 1;\n    return (className[0] == 'N'"),
     ("reject a differently cased Net class", "className[0] == 'N' || className[0] == 'n'",
      "className[0] == 'N'"),
     ("skip nested nodes", "    if (WkN51GetChild(&next, node, 0) == 0) return next;\n", ""),
-    ("use DOWNLOAD again", "WkN51SetupDevNode(node, WKN51_CM_SETUP_DEVNODE_READY)",
-     "WkN51SetupDevNode(node, 1)"),
-    ("omit the post-setup read", 'if (!wkN51RetryStatus("stage 1 status", key, node)) continue;',
-     'if (!node) continue;'),
-    ("skip the status read after a setup error",
-     'if (!wkN51RetryStatus("stage 1 status", key, node)) continue;',
-     'if (result != 0 || !wkN51RetryStatus("stage 1 status", key, node)) continue;'),
-    ("report unread status as absent", r'WkW120Debug("unknown\r\n");', r'WkW120Debug("no\r\n");'),
-    ("reenumerate after READY recovered the node",
-     "int failed = result == 0 && (status & WKN51_DN_HAS_PROBLEM) &&",
-     "int failed = result == 0 &&"),
-    ("reenumerate after an unreadable status", "return failed;", "return failed || result != 0;"),
-    ("reenumerate the child", "WkN51ReenumerateDevNode(parent, WKN51_CM_REENUMERATE_NORMAL)",
-     "WkN51ReenumerateDevNode(node, WKN51_CM_REENUMERATE_NORMAL)"),
-    ("ask for synchronous reenumeration", "WkN51ReenumerateDevNode(parent, WKN51_CM_REENUMERATE_NORMAL)",
-     "WkN51ReenumerateDevNode(parent, 1)"),
-    ("reenumerate twice", "result = WkN51ReenumerateDevNode(parent, WKN51_CM_REENUMERATE_NORMAL);",
-     "(void)WkN51ReenumerateDevNode(parent, WKN51_CM_REENUMERATE_NORMAL);\n"
-     "            result = WkN51ReenumerateDevNode(parent, WKN51_CM_REENUMERATE_NORMAL);"),
-    ("omit the final status read", '(void)wkN51RetryStatus("stage 2 status", key, node);', "(void)node;"),
 )
 
 
@@ -361,9 +326,12 @@ HOOK_ALTERED = (
      "    cmp eax, 0\n    je .probe\n    pushfd\n    pushad\n    cld\n    push dword probe_control_count"),
     ("skip the critical gate dispatch", "cmp eax, 0                    ; Sys_Critical_Init",
      "cmp eax, 3                    ; Sys_Critical_Init"),
-    ("skip the boot retry dispatch", "    call _WkN51InitComplete", "    times 5 nop"),
-    ("retry from the critical phase", "cmp eax, 2                    ; Init_Complete\n    jne .done",
-     "cmp eax, 0                    ; Sys_Critical_Init\n    jne .done"),
+    ("skip the Init_Complete diagnostic dispatch", "cmp eax, 2                    ; Init_Complete",
+     "cmp eax, 3                    ; Init_Complete"),
+    ("restore the appy-time service thunk",
+     "WKW120_VXDCALL _WkN51ReadRegistryValue, 0033003Eh, 7\n",
+     "WKW120_VXDCALL _WkN51ReadRegistryValue, 0033003Eh, 7\n"
+     "WKW120_VXDCALL _WkN51CallAtAppyTime, 0033004Eh, 3\n"),
     ("skip the device gate dispatch", "    push eax\n    call _WkN51ProbeControl\n    add esp, 4",
      "    push eax\n    times 5 nop\n    add esp, 4"),
     ("pass the preamble as the hook entry", "mov esi, probe_hook", "mov esi, probe_hook - 8"),
@@ -493,14 +461,18 @@ def check_hook_entry(root):
         if dispatch:
             critical, complete = (control + dispatch.end(branch) + struct.unpack("<b", dispatch[branch])[0]
                                   for branch in ("critical", "complete"))
-            retry = re.match(rb"\x60\x50\xe8.{4}\x83\xc4\x04\x61\x83\xf8\x02\x75.\x60\xe8(?P<call>.{4})\x61",
+            probe = re.match(rb"\x60\x50\xe8(?P<call>.{4})\x83\xc4\x04\x61\xeb(?P<done>.)",
                              code[complete:], re.DOTALL)
             dispatch_matches = (calls.get(control + dispatch.start("trace")) == b"_WkN51ProbeTrace" and
                                 calls.get(control + dispatch.start("gate")) == b"_WkN51ProbeControl" and
                                 calls.get(control + dispatch.start("init")) == b"_WkW120VxdDeviceInit" and
-                                critical == complete and code[critical:critical + 3] == b"\x60\x50\xe8" and
-                                calls.get(critical + 3) == b"_WkN51ProbeControl" and
-                                retry and calls.get(complete + retry.start("call")) == b"_WkN51InitComplete")
+                                critical == complete and probe and
+                                calls.get(complete + probe.start("call")) == b"_WkN51ProbeControl")
+            if dispatch_matches:
+                done = complete + probe.end() + struct.unpack("<b", probe["done"])[0]
+                dispatch_matches = code[done:done + 2] == b"\xf8\xc3"
+        # CONFIGMG Call_At_Appy_Time must never be invoked by the VxD.
+        appy_call = bytes.fromhex("cd 20 4e 00 33 00")
         matches = False
         if len(entries) == 2 and entries[0] == entries[1]:
             entry, = struct.unpack("<I", entries[0])
@@ -510,7 +482,7 @@ def check_hook_entry(root):
                        code[entry:entry + 9] == bytes.fromhex("9c 60 fc 8d 4c 24 24 51 e8") and
                        calls.get(entry + 9) == b"_WkN51ProbeObserve" and
                        code[entry + 13:entry + 20] == bytes.fromhex("83 c4 04 61 9d eb e6"))
-        if (matches and dispatch_matches and loader_entries_match(code, calls) and
+        if (matches and dispatch_matches and appy_call not in code and loader_entries_match(code, calls) and
                 devloader_entry_matches(code, calls)) == bool(old):
             raise RuntimeError(f"{label}: unexpected control or hook ABI result")
     print(f"WKN51 control trace, gate dispatch and hook chain: {len(HOOK_ALTERED + LOADER_HOOK_ALTERED + DEVLOADER_HOOK_ALTERED)} altered copies caught")
@@ -775,7 +747,7 @@ def check_altered(original, source, exe, command, altered, runs=((),)):
             raise RuntimeError(f"{label}: expected one original")
         source.write_text(original.replace(old, new, 1) if old else original, encoding="ascii")
         subprocess.run(command, check=True)
-        trials = [subprocess.run([str(exe), *args], capture_output=True, timeout=60,
+        trials = [subprocess.run([str(exe), *args], cwd=SRC, capture_output=True, timeout=60,
                                  env=dict(os.environ, WK51_TEST_FAIL_FAST="1")) for args in runs]
         exits = {trial.returncode for trial in trials}
         if not exits <= {0, 1} or (1 in exits) != bool(old):

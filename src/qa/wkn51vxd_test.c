@@ -436,46 +436,28 @@ void WK_CDECL WkW120Debug(const char *message)
         snprintf(logText + used, sizeof(logText) - used, "%s", message);
 }
 void WK_CDECL WkW120VxdDeviceInit(void);
-void WK_CDECL WkN51InitComplete(void);
 
 static const struct {
     unsigned long parent, child, sibling, status, problem;
-    const char *className, *driver;
+    const char *className;
 } devNodes[] = {
-    { 0, 0, 0, 0, 0, NULL, NULL },
-    { 0, 2, 0, 0, 0, NULL, NULL },
-    { 1, 3, 6, 0x400, 2, "USB", "USB.SYS" },
-    { 2, 0, 4, 0x088006a4, 2, "Net", "NET1.SYS" },
-    { 2, 0, 5, 0, 2, "Net", "NET2.SYS" },
-    { 2, 0, 0, 0x400, 10, "Net", "NET3.SYS" },
-    { 1, 0, 7, 0x400, 2, "nET", "NET4.SYS" },
-    { 1, 0, 8, 0x400, 2, "NetService", "NET5.SYS" },
-    { 1, 0, 9, 0x400, 2, NULL, "NET6.SYS" },
-    { 1, 0, 10, 0x400, 2, "Net", NULL },
-    { 1, 0, 11, 0x400, 2, "Net", "" },
-    { 1, 0, 12, 0x400, 2, "Net", "UNTERMINATED.SYS" },
-    { 1, 0, 13, 0x400, 2, "Net", "NOKEY.SYS" },
-    { 1, 0, 0, 0x400, 2, "Net", "NET7.SYS" }
+    { 0, 0, 0, 0, 0, NULL },
+    { 0, 2, 0, 0, 0, NULL },
+    { 1, 3, 6, 0x400, 2, "USB" },
+    { 2, 0, 4, 0x088006a4, 2, "Net" },
+    { 2, 0, 5, 0, 2, "Net" },
+    { 2, 0, 0, 0x400, 10, "Net" },
+    { 1, 0, 7, 0x400, 2, "nET" },
+    { 1, 0, 8, 0x400, 2, "NetService" },
+    { 1, 0, 0, 0x400, 2, NULL }
 };
-static void (WK_CDECL *retryCallback)(unsigned long);
-static const unsigned long retryNodes[] = { 3, 6, 13 };
-static unsigned retrySubmissions, retryWalks, retryRequests, retryStatusReads;
-static unsigned reenumerateRequests, reenumerateStatusReads;
+static unsigned devNodeWalks;
 static int noFailedNetNodes, cmUnavailable;
-
-unsigned long WK_CDECL WkN51CallAtAppyTime(void (WK_CDECL *handler)(unsigned long),
-    unsigned long refData, unsigned long flags)
-{
-    CHECK(!refData && !flags && handler);
-    ++retrySubmissions;
-    retryCallback = handler;
-    return 0;
-}
 
 unsigned long WK_CDECL WkN51LocateDevNode(unsigned long *node, const char *id, unsigned long flags)
 {
     CHECK(!id && !flags);
-    ++retryWalks;
+    ++devNodeWalks;
     if (cmUnavailable) return 0xd;
     *node = 1;
     return 0;
@@ -508,17 +490,6 @@ unsigned long WK_CDECL WkN51GetDevNodeStatus(unsigned long *status, unsigned lon
     CHECK(node > 1 && node < sizeof(devNodes) / sizeof(devNodes[0]) && !flags);
     *status = devNodes[node].status;
     *problem = noFailedNetNodes ? 10 : devNodes[node].problem;
-    if (node == 3 && reenumerateRequests) {
-        ++reenumerateStatusReads;
-        *status = 0;
-        *problem = 0;
-    }
-    if (retryStatusReads < sizeof(retryNodes) / sizeof(retryNodes[0]) &&
-        retryRequests > retryStatusReads && node == retryNodes[retryStatusReads]) {
-        ++retryStatusReads;
-        if (node == 13) return 0xd;
-        if (node == 6) *status = 0;
-    }
     return 0;
 }
 
@@ -528,45 +499,13 @@ unsigned long WK_CDECL WkN51ReadRegistryValue(unsigned long node, const char *su
     const char *value;
     size_t length;
     CHECK(node > 1 && node < sizeof(devNodes) / sizeof(devNodes[0]) && !subkey && type == 1);
-    if (!strcmp(name, "Class")) {
-        CHECK(flags == 0);
-        value = devNodes[node].className;
-    } else {
-        CHECK(!strcmp(name, "NTMPDriver") && flags == 1);
-        value = devNodes[node].driver;
-    }
+    CHECK(!strcmp(name, "Class") && flags == 0);
+    value = devNodes[node].className;
     if (!value) return 0x1e;
     length = strlen(value) + 1;
-    if (node == 11 && flags == 1) --length;
     if (*bytes < length) return 0x1a;
     memcpy(data, value, length);
     *bytes = (unsigned long)length;
-    return 0;
-}
-
-unsigned long WK_CDECL WkN51GetDevNodeKey(unsigned long node, const char *subkey, char *key,
-    unsigned long bytes, unsigned long flags)
-{
-    CHECK(!subkey && !flags && bytes >= 24);
-    if (node == 12) return 0x13;
-    snprintf(key, bytes, "Enum\\USB\\TEST\\%lu", node);
-    return 0;
-}
-
-unsigned long WK_CDECL WkN51SetupDevNode(unsigned long node, unsigned long flags)
-{
-    CHECK(!noFailedNetNodes && flags == 0);
-    CHECK(retryRequests < sizeof(retryNodes) / sizeof(retryNodes[0]) &&
-        node == retryNodes[retryRequests] && retryStatusReads == retryRequests);
-    ++retryRequests;
-    return node == 13 ? 0x13 : 0;
-}
-
-unsigned long WK_CDECL WkN51ReenumerateDevNode(unsigned long node, unsigned long flags)
-{
-    CHECK(node == devNodes[3].parent && flags == 0);
-    CHECK(retryRequests == 1 && retryStatusReads == 1 && reenumerateRequests == 0);
-    ++reenumerateRequests;
     return 0;
 }
 
@@ -579,6 +518,8 @@ static void reset(void)
     loads = libraries = released = initialized = added = published = publishedCount = 0;
     skipSecond = missingExport = missingPublish = failFree = failLibraryFree = failLoad = failAdd = 0;
     probeClosed = powerEvents = 0;
+    devNodeWalks = 0;
+    noFailedNetNodes = cmUnavailable = 0;
     initDirectoryAvailable = 1;
     strcpy(initDirectory, "C:\\WINDOWS");
     nativeLookup = NULL;
@@ -589,28 +530,24 @@ static void reset(void)
     library[0] = companionPath[0] = logText[0] = 0;
 }
 
-static void retryTest(int empty)
+static void fallbackPublicationTest(int empty)
 {
-    const char *begin, *snapshot, *before, *after, *retryReport, *request, *statusReport;
-    const char *parentReport, *reenumerateReport, *finalReport;
+    const char *begin, *snapshot, *before, *after;
 
     reset();
-    retryWalks = 0;
     cmUnavailable = 1;
     failAdd = 1;
     WkW120VxdDeviceInit();
-    WkN51InitComplete();
-    CHECK(added == 1 && !retrySubmissions && retryWalks == 1);
+    CHECK(added == 1 && !published && devNodeWalks == 1);
     CHECK(strstr(logText, "Device_Init before ndis.sys publication: "
         "CONFIGMG root unavailable, result 0x0000000D"));
     CHECK(strstr(logText, "Device_Init did not publish ndis.sys"));
 
     reset();
-    cmUnavailable = 0;
     failAdd = 2;
     WkW120VxdDeviceInit();
-    WkN51InitComplete();
-    CHECK(added == 1 && !retrySubmissions && retryWalks == 2);
+    CHECK(added == 1 && !published && devNodeWalks == 1);
+    CHECK(strstr(logText, "Device_Init did not publish ndis.sys"));
 
     reset();
     noFailedNetNodes = empty;
@@ -618,45 +555,11 @@ static void retryTest(int empty)
     begin = strstr(logText, "WKN51: Device_Init\r\n");
     snapshot = strstr(logText, empty ?
         "Device_Init before ndis.sys publication: Problem-02 devnodes 0x00000000, Net 0x00000000" :
-        "Device_Init before ndis.sys publication: Problem-02 devnodes 0x0000000A, Net 0x00000007");
+        "Device_Init before ndis.sys publication: Problem-02 devnodes 0x00000005, Net 0x00000002");
     before = strstr(logText, "Device_Init publishing ndis.sys");
-    after = strstr(logText, "registered ndis.sys");
+    after = strstr(logText, "registered ndis.sys via Device_Init");
     CHECK(begin && snapshot && before && after && begin < snapshot && snapshot < before && before < after);
-    CHECK(!retrySubmissions && retryWalks == 3 && !retryRequests);
-    WkN51InitComplete();
-    WkN51InitComplete();
-    CHECK(retrySubmissions == 1 && retryCallback && retryWalks == 3 && !retryRequests);
-    if (retryCallback) retryCallback(0);
-    CHECK(retryWalks == 4 && retryRequests == (empty ? 0 : 3));
-    CHECK(retryStatusReads == retryRequests);
-    CHECK(reenumerateRequests == (empty ? 0 : 1));
-    CHECK(reenumerateStatusReads == reenumerateRequests);
-    CHECK(strstr(logText, "CONFIGMG appy-time queue result 0x00000000"));
-    retryReport = strstr(logText, empty ?
-        "appy time before retry: Problem-02 devnodes 0x00000000, Net 0x00000000" :
-        "appy time before retry: Problem-02 devnodes 0x0000000A, Net 0x00000007");
-    CHECK(after && retryReport && after < retryReport);
-    if (!empty) {
-        request = strstr(logText, "stage 1 READY for Enum\\USB\\TEST\\3, CONFIGRET 0x00000000");
-        statusReport = strstr(logText, "stage 1 status for Enum\\USB\\TEST\\3, "
-            "CONFIGRET 0x00000000, Problem 02 still present: yes, DN status 0x088006A4");
-        parentReport = strstr(logText, "stage 2 Get_Parent for Enum\\USB\\TEST\\3, CONFIGRET 0x00000000");
-        reenumerateReport = strstr(logText, "stage 2 Reenumerate_DevNode for Enum\\USB\\TEST\\3, CONFIGRET 0x00000000");
-        finalReport = strstr(logText, "stage 2 status for Enum\\USB\\TEST\\3, "
-            "CONFIGRET 0x00000000, Problem 02 still present: no, DN status 0x00000000");
-        CHECK(retryReport && request && statusReport && retryReport < request && request < statusReport);
-        CHECK(statusReport && parentReport && reenumerateReport && finalReport &&
-            statusReport < parentReport && parentReport < reenumerateReport && reenumerateReport < finalReport);
-        CHECK(strstr(logText, "stage 1 READY for Enum\\USB\\TEST\\6, CONFIGRET 0x00000000"));
-        CHECK(strstr(logText, "stage 1 status for Enum\\USB\\TEST\\6, "
-            "CONFIGRET 0x00000000, Problem 02 still present: no"));
-        CHECK(strstr(logText, "stage 1 READY for Enum\\USB\\TEST\\13, CONFIGRET 0x00000013"));
-        CHECK(strstr(logText, "stage 1 status for Enum\\USB\\TEST\\13, "
-            "CONFIGRET 0x0000000D, Problem 02 still present: unknown"));
-        CHECK(strstr(logText, "could not get registry key for Net devnode 0x0000000C, result 0x00000013"));
-    }
-    WkN51InitComplete();
-    CHECK(retrySubmissions == 1 && retryWalks == 4);
+    CHECK(added == 1 && published == 1 && devNodeWalks == 1);
 }
 
 static void probeSetup(void)
@@ -796,7 +699,6 @@ static unsigned callDevLoader(unsigned id, const char name[8], unsigned tables)
 static void earlyPublishTest(void)
 {
     unsigned bad;
-    unsigned submissions = retrySubmissions;
 
     for (bad = 0; bad < 3; ++bad) {
         probeSetup();
@@ -813,9 +715,9 @@ static void earlyPublishTest(void)
         CHECK(!probeReads && !loads);
         WkN51ProbeControl(1);
         WkW120VxdDeviceInit();
-        WkN51InitComplete();
+        WkN51ProbeControl(2);
         CHECK(added == 1 && published == 1 && strstr(logText, "registered ndis.sys via Device_Init"));
-        CHECK(retrySubmissions == ++submissions);
+        CHECK(devNodeWalks == 1);
     }
 
     probeSetup();
@@ -852,10 +754,10 @@ static void earlyPublishTest(void)
         CHECK(strstr(logText, "registered ndis.sys via Register_DevLoader"));
         WkN51ProbeControl(1);
         WkW120VxdDeviceInit();
-        WkN51InitComplete();
+        WkN51ProbeControl(2);
         CHECK(added == 1 && published == 1 && powerHandler && powerEvents == 1);
         CHECK(devLoaderUnhooks == 1 && devLoaderInstalled == devLoaderRejectUnhook);
-        CHECK(retrySubmissions == submissions);
+        CHECK(!devNodeWalks);
     }
 
     for (bad = 0; bad < 3; ++bad) {
@@ -876,10 +778,10 @@ static void earlyPublishTest(void)
             CHECK(callDevLoader(0x28, "NDIS    ", 0) == 0x13 && !loads);
         }
         WkW120VxdDeviceInit();
-        WkN51InitComplete();
+        WkN51ProbeControl(2);
         CHECK(published == 1 && added == 1 + (bad == 1));
         CHECK(strstr(logText, "registered ndis.sys via Device_Init"));
-        CHECK(retrySubmissions == ++submissions);
+        CHECK(devNodeWalks == 1);
     }
 }
 
@@ -1321,7 +1223,7 @@ int main(int argc, char **argv)
     probeTest();
     probeTraceTest();
     loaderTraceTest();
-    retryTest(argc == 3);
+    fallbackPublicationTest(argc == 3);
     earlyPublishTest();
     printf("wkn51vxd: %u checks, %u failures\n", checks, failures);
     return failures != 0;

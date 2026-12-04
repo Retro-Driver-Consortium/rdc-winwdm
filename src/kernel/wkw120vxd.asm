@@ -17,7 +17,7 @@ extern _WkW120VxdDeviceInit
 extern _WkW120VxdKernel32
 %ifdef WK_N51_VXD
 extern _WkN51ProbeTrace, _WkN51ProbeControl, _WkN51ProbeObserve
-extern _WkN51InitComplete, _WkN51LoaderObserve, _WkN51ObserveDevLoader
+extern _WkN51LoaderObserve, _WkN51ObserveDevLoader
 %endif
 
 ; The VxD_Desc_Block (Windows 98 DDK VMM.H) uses the build's name and
@@ -36,8 +36,8 @@ _WkW120Descriptor:
 %endif
     dd 0, 0, 0, 0, 0              ; the reference data and service tables
 
-; Device_Init runs the table list. Init_Complete queues WKN51's cold-start
-; retry (record 0080). Kernel32_Initialized deletes the WDM build's mark
+; Device_Init runs the table list. Init_Complete reports WKN51's probe
+; results. Kernel32_Initialized deletes the WDM build's mark
 ; (0042, section 4.5). The VxD stays loaded whatever the list's answer is
 ; (0039, section 3.5, "Rollback").
 control:
@@ -90,11 +90,6 @@ control:
     call _WkN51ProbeControl
     add esp, 4
     popad
-    cmp eax, 2                    ; Init_Complete
-    jne .done
-    pushad
-    call _WkN51InitComplete
-    popad
     jmp .done
 %endif
 
@@ -138,12 +133,8 @@ WKW120_VXDCALL _WkN51LocateDevNode, 00330002h, 3
 WKW120_VXDCALL _WkN51GetParent, 00330003h, 3
 WKW120_VXDCALL _WkN51GetChild, 00330004h, 3
 WKW120_VXDCALL _WkN51GetSibling, 00330005h, 3
-WKW120_VXDCALL _WkN51ReenumerateDevNode, 00330033h, 2
-WKW120_VXDCALL _WkN51SetupDevNode, 00330034h, 2
 WKW120_VXDCALL _WkN51GetDevNodeStatus, 00330036h, 4
-WKW120_VXDCALL _WkN51GetDevNodeKey, 0033003Dh, 5
 WKW120_VXDCALL _WkN51ReadRegistryValue, 0033003Eh, 7
-WKW120_VXDCALL _WkN51CallAtAppyTime, 0033004Eh, 3
 
 ; Windows 98 DDK VPOWERD.INC and Me DDK vpowerd.h.
 WKW120_VXDCALL _WkN51RegisterPower, 0026000Ah, 2 ; _VPOWERD_Register_Power_Handler
