@@ -63,8 +63,6 @@ APPROX_FILE = "kernel/wkw120opt.c"
 # The remaining guest reading gates of question 502 (0041, section 4.2).
 # A name is detected while its flag is set and registered once it clears.
 WAIT_READING = {
-    "KeRemoveByKeyDeviceQueueIfBusy",
-    "IoReuseIrp",
     "IoCreateNotificationEvent",
     "IoCreateSynchronizationEvent",
     "ZwDeleteValueKey",

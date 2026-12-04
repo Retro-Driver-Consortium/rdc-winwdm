@@ -402,7 +402,7 @@ Records: step 9; src/host/hexport.c.
 
 ## Names the 98 supplement withholds until a guest reading
 
-The supplement detects these names and does not register them, so a driver that imports one is refused, until the guest reading of question 502 (and, for `IoReleaseRemoveLockAndWaitEx` on Second Edition and Me, question 503) is recorded.
+The supplement detects these names and does not register them, so a driver that imports one is refused, until the guest reading of question 502 (and, for `IoReleaseRemoveLockAndWaitEx` on Second Edition and Me, question 503) is recorded. `IoReuseIrp` and `KeRemoveByKeyDeviceQueueIfBusy` passed their question 502 readings on First Edition, Second Edition and Me and are registered.
 
 Records: 0042 section 4.3; 0041 section 9.
 
@@ -410,9 +410,7 @@ Records: 0042 section 4.3; 0041 section 9.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `IoCreateNotificationEvent` | ok | ok | ok | ok | ok | N | ok | [0005](../design/0005-wdm-110-surface.md) |
 | `IoCreateSynchronizationEvent` | ok | ok | ok | ok | ok | N | ok | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md) |
-| `IoReuseIrp` | ok | ok | ok | ok | ok | N | ok | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md) |
 | `ZwDeleteValueKey` | ok | ok | ok | ok | ok | N | ok | [wdm-120-xp-step2](../testing/wdm-120-xp-step2.md) |
-| `KeRemoveByKeyDeviceQueueIfBusy` | ok | ok | ok | ok | ok | N | ok | [wdm-120-trivial-names](../testing/wdm-120-trivial-names.md), [wdm-120-s4](../testing/wdm-120-s4.md) |
 | `IoReleaseRemoveLockAndWaitEx` | ok | ok | ok | ok | ok | N | ok | [0005](../design/0005-wdm-110-surface.md) |
 
 ## NDIS 5.1

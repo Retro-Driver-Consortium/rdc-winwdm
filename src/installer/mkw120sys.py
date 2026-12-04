@@ -110,8 +110,7 @@ LEVEL = "IoIsWdmVersionAvailable"
 # The names of question 502, held on the 98 family until their readings
 # (design record 0042, section 4.3); kept beside installer/wkw120list.py's
 # WAIT_READING, which the self-test holds this to.
-HELD98 = frozenset(("KeRemoveByKeyDeviceQueueIfBusy", "IoReuseIrp",
-                    "IoCreateNotificationEvent", "IoCreateSynchronizationEvent",
+HELD98 = frozenset(("IoCreateNotificationEvent", "IoCreateSynchronizationEvent",
                     "ZwDeleteValueKey"))
 
 # The names of the 2000 override groups (design record 0041, section 4.4)
@@ -764,11 +763,11 @@ def selftest():
                 return "the approved event-state form is missing on " + system
         # A held name is bound on no 98-family system and leaves its set
         # incomplete.
-        rows = native_of(t, "NTOSKRNL.EXE,IoReuseIrp,absent,absent,absent,present,present,present,present,"
+        rows = native_of(t, "NTOSKRNL.EXE,ZwDeleteValueKey,absent,absent,absent,present,present,present,present,"
                             "system-object,-,kernel/irp.c,exact,exact,exact,-,r,-\r\n")
         gen(rows, common_rows, out)
         if "[98 FE] complete=0\r\n" not in text("wkw120-sets.txt") or \
-           "IoReuseIrp" in text("wkw120-sets.txt"):
+           "ZwDeleteValueKey" in text("wkw120-sets.txt"):
             return "a held name bound or its set complete"
         # The wdmcpu.c name is a form of wkw120.c and is exported.
         rows = native_of(t, "NTOSKRNL.EXE,ExIsProcessorFeaturePresent,absent,absent,absent,present,present,present,present,"

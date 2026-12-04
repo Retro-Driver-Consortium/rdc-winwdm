@@ -129,8 +129,8 @@ These names operate on native objects through the system's exported routines and
   can report a clear prior state. The table records this form as
   `partial`. The name is registered on the three systems. Guest readings
   of this form are pending at PASSIVE_LEVEL and DISPATCH_LEVEL.
-- `KeRemoveByKeyDeviceQueueIfBusy` on the 98 family: the queue's `Busy` (98 `WDM.H`, 5184) read at DISPATCH_LEVEL, then the system's `KeRemoveByKeyDeviceQueue` (5306), which on one processor nothing can come between; on 2000 the packet start group (section 4.4).
-- `IoReuseIrp`: `kernel/irp.c`'s form, `IoInitializeIrp` (98 `WDM.H`, 9240) with the packet's `AllocationFlags` (8159) kept. That `NTKERN.VXD` keeps a packet's origin there and nowhere `IoInitializeIrp` clears is not read.
+- `KeRemoveByKeyDeviceQueueIfBusy` on the 98 family (read: passed on First Edition, Second Edition and Me, queue jobs rel1r-q502-98fe-device-queue, rel1r-q502-98se-device-queue and rel1r-q502-me-device-queue; the name is registered): the queue's `Busy` (98 `WDM.H`, 5184) read at DISPATCH_LEVEL, then the system's `KeRemoveByKeyDeviceQueue` (5306), which on one processor nothing can come between; on 2000 the packet start group (section 4.4).
+- `IoReuseIrp` (read: passed on First Edition, Second Edition and Me, queue jobs rel1r-q502-98fe-irp-reuse, rel1r-q502-98se-irp-reuse and rel1r-q502-me-irp-reuse; the name is registered): `kernel/irp.c`'s form, `IoInitializeIrp` (98 `WDM.H`, 9240) with the packet's `AllocationFlags` (8159) kept. That `NTKERN.VXD` keeps a packet's origin there and nowhere `IoInitializeIrp` clears is not read.
 - `IoCreateNotificationEvent` and `IoCreateSynchronizationEvent`: `ZwCreateEvent` with `OBJ_OPENIF` and `ObReferenceObjectByHandle` for `ExEventObjectType`, all common; that `NTKERN.VXD` opens an existing name so is not read. Its namespace has no view from Win32 programs on the 98 family (inference), so the name is shared between drivers, as the system's own named objects are.
 - `ZwDeleteValueKey` (section 4.1): the native handle form returned success
   on the 98 family and subsequent queries on that handle returned
