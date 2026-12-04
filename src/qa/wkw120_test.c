@@ -222,11 +222,10 @@ NTSTATUS ZwCreateEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES at
     *handle = (HANDLE)0x77;
     return createStatus;
 }
-/* A non-NULL type makes a reintroduced ExEventObjectType check observable. */
-static long eventTypeObject;
+static long eventTypeObject, otherTypeObject;
 static POBJECT_TYPE eventType = (POBJECT_TYPE)&eventTypeObject;
 POBJECT_TYPE *ExEventObjectType = &eventType;
-static POBJECT_TYPE referencedType;
+static POBJECT_TYPE referencedType, openedType;
 static NTSTATUS refStatus = STATUS_SUCCESS;
 static long eventObject[8];             /* [0] the count bump() keeps */
 static HANDLE lastClosedHandle;
@@ -241,15 +240,17 @@ NTSTATUS ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TY
     (void)info;
     if (!NT_SUCCESS(refStatus))
         return refStatus;
+    if (type && type != openedType)
+        return STATUS_OBJECT_TYPE_MISMATCH;
     *object = (PVOID)&eventObject[1];
     ++eventObject[0];
     return STATUS_SUCCESS;
 }
 #define DELETE_CALLER ((HANDLE)0x99)
 #define DELETE_PRIVATE ((HANDLE)0x98)
-static int watchDelete, callerOpen, privateOpen, valuePresent, consumeHandle;
+static int watchDelete, callerOpen, privateOpen, valuePresent;
 static int privateOpens, deleteCalls, deleteQueries, reusedHandleOpen;
-static NTSTATUS privateOpenStatus, deleteStatus;
+static NTSTATUS privateOpenStatus, deleteQueryStatus, deleteStatus;
 
 NTSTATUS ZwClose(HANDLE handle)
 {
@@ -297,11 +298,11 @@ NTSTATUS RtlDeleteRegistryValue(ULONG relative, PCWSTR path, PCWSTR value)
         return STATUS_INVALID_HANDLE;
     for (i = 0; i < 15 && value[i]; ++i) deletedCopy[i] = value[i];
     deletedCopy[i] = 0;
-    if (consumeHandle) {
-        *open = 0;
-        /* Another open can get the consumed handle value immediately. */
-        reusedHandleOpen = 1;
-    }
+    *open = 0;
+    /* Another owner immediately opens the consumed handle value. */
+    reusedHandleOpen = 1;
+    if (!valuePresent)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
     if (NT_SUCCESS(deleteStatus))
         valuePresent = 0;
     return deleteStatus;
@@ -428,11 +429,14 @@ NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING value, KEY_VALUE_INFORMATIO
 {
     KEY_VALUE_PARTIAL_INFORMATION *k = info;
     if (watchDelete) {
-        CHECK(key == DELETE_PRIVATE);
         ++deleteQueries;
-        if (key != DELETE_PRIVATE || (!privateOpen && !reusedHandleOpen))
+        CHECK(key == DELETE_PRIVATE && privateOpen && !reusedHandleOpen);
+        CHECK(class == KeyValuePartialInformation && bytes >= sizeof(*k));
+        CHECK(value->Length == 2 * sizeof(WCHAR) &&
+              value->Buffer[0] == 'A' && value->Buffer[1] == 'B');
+        if (key != DELETE_PRIVATE || !privateOpen)
             return STATUS_INVALID_HANDLE;
-        return valuePresent || reusedHandleOpen ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND;
+        return valuePresent ? deleteQueryStatus : STATUS_OBJECT_NAME_NOT_FOUND;
     }
     (void)value;
     (void)class;
@@ -1290,12 +1294,26 @@ static void deleteValue(void)
 {
     typedef NTSTATUS (NTAPI *DEL)(HANDLE, PUNICODE_STRING);
     static const struct {
-        NTSTATUS open, deletion, expected;
-        int consumes, deletes, closes;
+        const char *label;
+        NTSTATUS open, query, deletion, expected;
+        int present, queries, deletes, closes;
     } cases[] = {
-        { STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS, 1, 1, 0 },
-        { STATUS_SUCCESS, STATUS_UNSUCCESSFUL, STATUS_UNSUCCESSFUL, 0, 1, 1 },
-        { STATUS_INVALID_PARAMETER, STATUS_SUCCESS, STATUS_INVALID_PARAMETER, 1, 0, 0 }
+        { "present", STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS,
+            STATUS_SUCCESS, 1, 1, 1, 0 },
+        { "query overflow", STATUS_SUCCESS, STATUS_BUFFER_OVERFLOW, STATUS_SUCCESS,
+            STATUS_SUCCESS, 1, 1, 1, 0 },
+        { "query buffer too small", STATUS_SUCCESS, STATUS_BUFFER_TOO_SMALL, STATUS_SUCCESS,
+            STATUS_SUCCESS, 1, 1, 1, 0 },
+        { "missing", STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS,
+            STATUS_OBJECT_NAME_NOT_FOUND, 0, 1, 0, 1 },
+        { "query failed", STATUS_SUCCESS, STATUS_UNSUCCESSFUL, STATUS_SUCCESS,
+            STATUS_UNSUCCESSFUL, 1, 1, 0, 1 },
+        { "delete failed", STATUS_SUCCESS, STATUS_SUCCESS, STATUS_UNSUCCESSFUL,
+            STATUS_UNSUCCESSFUL, 1, 1, 1, 0 },
+        { "value disappeared after query", STATUS_SUCCESS, STATUS_SUCCESS, STATUS_OBJECT_NAME_NOT_FOUND,
+            STATUS_OBJECT_NAME_NOT_FOUND, 1, 1, 1, 0 },
+        { "open failed", STATUS_INVALID_PARAMETER, STATUS_SUCCESS, STATUS_SUCCESS,
+            STATUS_INVALID_PARAMETER, 1, 0, 0, 0 }
     };
     WCHAR raw[] = { 'A', 'B', 'C', 0 };   /* C is past Length. */
     UNICODE_STRING name;
@@ -1308,21 +1326,27 @@ static void deleteValue(void)
     watchDelete = 1;
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         int closesBefore = closedCount;
-        callerOpen = valuePresent = 1;
+        int failuresBefore = failures;
+        callerOpen = 1;
+        valuePresent = cases[i].present;
         privateOpen = privateOpens = deleteCalls = deleteQueries = reusedHandleOpen = 0;
         memset(deletedCopy, 0, sizeof(deletedCopy));
         privateOpenStatus = cases[i].open;
         deleteStatus = cases[i].deletion;
-        consumeHandle = cases[i].consumes;
+        deleteQueryStatus = cases[i].query;
         CHECK(del(DELETE_CALLER, &name) == cases[i].expected);
         CHECK(callerOpen && !privateOpen);
-        CHECK(reusedHandleOpen == (cases[i].deletes && cases[i].consumes));
-        CHECK(deleteQueries == 0);
-        CHECK(valuePresent == !NT_SUCCESS(cases[i].expected));
+        CHECK(reusedHandleOpen == cases[i].deletes);
+        CHECK(deleteQueries == cases[i].queries);
+        CHECK(valuePresent == (cases[i].present && !NT_SUCCESS(cases[i].expected)));
         CHECK(privateOpens == 1 && deleteCalls == cases[i].deletes);
         CHECK(closedCount - closesBefore == cases[i].closes);
+        if (cases[i].closes)
+            CHECK(lastClosedHandle == DELETE_PRIVATE);
         if (cases[i].deletes)
             CHECK(deletedCopy[0] == 'A' && deletedCopy[1] == 'B' && deletedCopy[2] == 0);
+        if (failures != failuresBefore)
+            printf("  ZwDeleteValueKey case: %s\n", cases[i].label);
     }
     CHECK(del(DELETE_CALLER, NULL) == STATUS_INVALID_PARAMETER);
     watchDelete = 0;
@@ -1437,15 +1461,16 @@ static void events(void)
     createdType = 0;
     createdState = FALSE;
     eventObject[0] = 0;
-    referencedType = eventType;
+    openedType = eventType;
+    referencedType = NULL;
     event = ((CREATE)form("IoCreateNotificationEvent"))(NULL, &handle);
-    CHECK(referencedType == NULL);
+    CHECK(referencedType == *ExEventObjectType);
     CHECK(event == (PKEVENT)&eventObject[1] && handle == (HANDLE)0x77);
     CHECK(eventObject[0] == 0);         /* the reference given back; the handle keeps it */
     CHECK(createdType == NotificationEvent && createdState == TRUE && closedCount == 0);
-    referencedType = eventType;
+    referencedType = NULL;
     event = ((CREATE)form("IoCreateSynchronizationEvent"))(NULL, &handle);
-    CHECK(referencedType == NULL);
+    CHECK(referencedType == *ExEventObjectType);
     CHECK(event == (PKEVENT)&eventObject[1] && handle == (HANDLE)0x77 && eventObject[0] == 0);
     CHECK(createdType == SynchronizationEvent && createdState == TRUE && closedCount == 0);
     /* A failed create answers NULL. */
@@ -1458,6 +1483,14 @@ static void events(void)
     CHECK(((CREATE)form("IoCreateNotificationEvent"))(NULL, &handle) == NULL);
     CHECK(closedCount == 1 && lastClosedHandle == (HANDLE)0x77);
     refStatus = STATUS_SUCCESS;
+    /* OBJ_OPENIF can open a named object of a different type. */
+    openedType = (POBJECT_TYPE)&otherTypeObject;
+    closedCount = 0;
+    CHECK(((CREATE)form("IoCreateSynchronizationEvent"))(NULL, &handle) == NULL);
+    CHECK(referencedType == *ExEventObjectType);
+    CHECK(closedCount == 1 && lastClosedHandle == (HANDLE)0x77);
+    CHECK(eventObject[0] == 0);
+    openedType = eventType;
 }
 
 static void forwardSync(void)

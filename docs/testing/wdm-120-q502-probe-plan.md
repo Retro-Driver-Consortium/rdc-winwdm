@@ -123,8 +123,16 @@ and matched the public lookup to the export.
 Together with the named-event jobs above, these readings cover all six
 question 502 cases on all three systems. The named-event and registry
 jobs used the private exports while their public holds were still in
-force. The final guest readings with the public lookup check on the
-exact committed tip are pending.
+force. The 18 `wdm98-*-f1` QEMU jobs passed the same matrix with the
+public lookup check on the build of 6ab70432.
+
+The `wdm98-98fe-diag-registry-g1`, `wdm98-98se-diag-registry-g1` and
+`wdm98-me-diag-registry-g1` QEMU jobs also checked the native handle-mode
+delete of a missing value. On each guest it returned
+`STATUS_OBJECT_NAME_NOT_FOUND`, and a subsequent query on the supplied
+handle returned `STATUS_INVALID_HANDLE`. The next open reused the same
+handle value. Closing the old value after the new handle was closed
+returned `STATUS_INVALID_HANDLE`.
 
 ## Data imports of the 98-family images
 
@@ -181,10 +189,11 @@ thunks. The corrected disassembly shows loads from the IAT followed
 by loads through the native data cell, with no jump or call through
 these slots. The generated kernel and HAL archives contain zero DATA
 records for the baseline and exactly these nine for the corrected build.
-`wkw120.obj` has no direct reference to an object-type symbol.
-The named-event creators only reference handles they just created,
-and pass NULL for their type. AVStream keeps the type check on handles
-supplied by callers.
+In the data-import audit build above, the named-event creators passed
+NULL for their type. The rebuilt `wkw120.obj` now references
+`__imp__ExEventObjectType`. The named-event creators pass the type
+read through that IAT slot to reject a same-name object of another
+type. The six named-event guest legs with the restored check are pending.
 
 `group_w120` in `src/installer/build_msvc.py` links all four
 affected objects with `WK_AVS_NATIVE` into the same `WKW120.SYS`

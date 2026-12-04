@@ -131,7 +131,7 @@ These names operate on native objects through the system's exported routines and
   `partial`. The event-state-t4 jobs passed on all three systems at
   PASSIVE_LEVEL and DISPATCH_LEVEL.
 - `KeRemoveByKeyDeviceQueueIfBusy` on the 98 family (read: passed on First Edition, Second Edition and Me, queue jobs rel1r-q502-98fe-device-queue, rel1r-q502-98se-device-queue and rel1r-q502-me-device-queue; the name is registered): `devqueue.c` supplies Form=1, with `keRemoveByKeyDeviceQueueIfBusy` checking `Busy` and walking the native queue (98 `WDM.H`, 5184) under `queue->Lock` at DISPATCH_LEVEL; on 2000 the packet start group (section 4.4).
-- `IoReuseIrp` (read: passed on First Edition, Second Edition and Me, queue jobs rel1r-q502-98fe-irp-reuse, rel1r-q502-98se-irp-reuse and rel1r-q502-me-irp-reuse; the name is registered): `kernel/irp.c`'s form, `IoInitializeIrp` (98 `WDM.H`, 9240) with the packet's `AllocationFlags` (8159) kept. The readings logged `AllocationFlags` as `0x00000000` before and after reuse for both plain and quota-charged `IoAllocateIrp` packets. Successful native `IoFreeIrp` after reuse provides only indirect evidence that `IoInitializeIrp` clears no other origin information.
+- `IoReuseIrp` (read: passed on First Edition, Second Edition and Me, queue jobs rel1r-q502-98fe-irp-reuse, rel1r-q502-98se-irp-reuse and rel1r-q502-me-irp-reuse, then wdm98-*-irp-reuse-t4 and wdm98-*-irp-reuse-f1 on all three systems; the name is registered): `kernel/irp.c`'s form, `IoInitializeIrp` (98 `WDM.H`, 9240) with the packet's `AllocationFlags` (8159) kept. The readings logged `AllocationFlags` as `0x00000000` before and after reuse for both plain and quota-charged `IoAllocateIrp` packets. Successful native `IoFreeIrp` after reuse provides only indirect evidence that `IoInitializeIrp` clears no other origin information.
 - `IoCreateNotificationEvent` and `IoCreateSynchronizationEvent` use
   `ZwCreateEvent` with `OBJ_OPENIF` and an initially signaled event. In the
   QEMU readings on 98 FE, 98 SE and Me, native `ZwCreateEvent` at the
@@ -140,11 +140,13 @@ These names operate on native objects through the system's exported routines and
   event object with a distinct handle and passed their respective wait
   checks. The earlier supplement stalled after `ZwCreateEvent` because
   its `ExEventObjectType` reference read a linker-generated function
-  thunk as data. Passing `ObjectType = NULL` makes
-  `ObReferenceObjectByHandle` skip the type check. This is acceptable
-  only because the handle comes from this call's own `ZwCreateEvent`.
-  The code audit found no caller-supplied handle passed with a NULL
-  type by the 98-family images. See the
+  thunk as data. The builds that passed those guest checks passed
+  `ObjectType = NULL` as an interim measure. The supplement now reads
+  `*ExEventObjectType` through its data IAT slot and passes that type
+  to `ObReferenceObjectByHandle`. If `OBJ_OPENIF` opens a non-event,
+  the reference fails, the supplement closes the handle and returns
+  NULL. Host tests cover the event type argument and a type mismatch.
+  The six named-event guest legs with the restored type check are pending. See the
   [question 502 probe record](../testing/wdm-120-q502-probe-plan.md).
   The NTKERN namespace has no view from Win32 programs on the 98 family
   (inference), so drivers share the name as they do other native named
@@ -161,20 +163,31 @@ These names operate on native objects through the system's exported routines and
   (0xC000000D), and `ObReferenceObjectByHandle` on the key handle returned
   `STATUS_INVALID_HANDLE` (0xC0000008). The RTL delete with
   `RTL_REGISTRY_HANDLE` consumed the supplied handle on success and left
-  the other handle valid. Ownership after a failed handle-mode delete
-  remains unread.
+  the other handle valid. The QEMU jobs `wdm98-98fe-diag-registry-g1`,
+  `wdm98-98se-diag-registry-g1` and `wdm98-me-diag-registry-g1` also
+  deleted a missing value through a private handle (the `DIAG AFTER g`
+  lines). The delete returned `STATUS_OBJECT_NAME_NOT_FOUND` (0xC0000034)
+  and a subsequent query on that handle returned `STATUS_INVALID_HANDLE`
+  (0xC0000008). The next `ZwOpenKey` reused the same handle value
+  (`h5 == h4`). After `h5` was closed, closing `h4` returned
+  `STATUS_INVALID_HANDLE`.
   The wrapper uses the relative open to obtain its private handle and
-  returns the open status on failure before calling the delete routine.
-  It closes the private handle only when the delete returns a status
-  other than `STATUS_SUCCESS`. The diagnostic reopened its fixture at
-  a previously consumed handle value, so querying that value to decide
-  ownership can lead to closing another thread's handle.
+  returns the open status on failure. It queries the value with
+  `ZwQueryValueKey(KeyValuePartialInformation)` and a small buffer.
+  Success, `STATUS_BUFFER_OVERFLOW` and `STATUS_BUFFER_TOO_SMALL` permit
+  the delete. For a missing value or any other query failure, it closes
+  the private handle and returns the query status.
+  Once the wrapper calls the RTL delete, it treats the handle as consumed
+  for every return status. Handle ownership after delete failures other
+  than `STATUS_OBJECT_NAME_NOT_FOUND` is unread. Leaving the handle alone
+  can leak it if the delete kept it open and avoids closing a handle
+  another driver has acquired.
   The registry-handle-t4 jobs verified on all three systems that the
-  wrapper removed the value, preserved the control value and left the
-  caller's handle valid. The probe accepts a consumed fixture handle after
-  `ZwDeleteKey`. Host tests exercise private open
-  failure, successful deletion with immediate handle reuse, and delete
-  failure with the private handle still open.
+  earlier wrapper removed the value, preserved the control value and
+  left the caller's handle valid. The probe accepts a consumed fixture
+  handle after `ZwDeleteKey`. Host tests cover private open failure,
+  query success and short-buffer statuses, missing values, other query
+  failures, and immediate handle reuse after both delete outcomes.
 
 [wait-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kewaitforsingleobject
 [set-ddi]: https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kesetevent

@@ -400,9 +400,13 @@ Records: step 9; src/host/hexport.c.
 | `ZwCancelTimer` | N | N | N | N | N | N | ok | [wdm-120-xp-step9](../testing/wdm-120-xp-step9.md) |
 | `ExUuidCreate` | N | N | N | N | N | N | ok | [wdm-120-xp-step9](../testing/wdm-120-xp-step9.md) |
 
-## Names the 98 supplement withholds until a guest reading
+## IoReleaseRemoveLockAndWaitEx on the 98 family
 
-The supplement registers the question 502 names on First Edition, Second Edition and Me. Question 503 splits the remove-lock group by design. The supplement supplies `IoReleaseRemoveLockAndWaitEx` exactly on First Edition, where it supplies the complete group. Second Edition and Me use the native partners and the supplement does not supply the missing wait routine. No guest reading of that routine is owed on those two systems.
+The supplement supplies `IoReleaseRemoveLockAndWaitEx` on Windows 98
+First Edition as part of its complete remove-lock group. Windows 98
+Second Edition and Windows Me use their native partners. The supplement
+leaves the wait routine unavailable on those systems by design
+(question 503).
 
 Records: 0042 section 4.3; 0041 section 9.
 

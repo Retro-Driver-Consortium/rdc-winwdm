@@ -4,7 +4,8 @@ Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. L
 
 [Design record 0063](../design/0063-wdm-120-xp-standard.md) assigns zero
 new XP pairs to this step. This record preserves the preflight
-projection as it stood before the resolver changes.
+projection of the resolver policy. The inventory includes the partial
+classification of `ZwDeleteValueKey` on 98 FE, 98 SE and Me.
 
 The [gate replay](wdm-120-xp-step3-gate.md) records the profile
 decisions based on the later checkpoints and the same audited imports.
@@ -46,9 +47,9 @@ projection applies to a driver if adopted by the matching stub.
 | NT 3.50 | 12 | 12 | 13 | 94 / 94 |
 | NT 3.51 | 11 | 11 | 13 | 104 / 104 |
 | NT 4.0 | 10 | 10 | 10 | 108 / 108 |
-| 98 FE | 0 | 0 | 7 | 39 / 39 |
-| 98 SE | 0 | 0 | 7 | 41 / 41 |
-| Me | 0 | 0 | 7 | 42 / 42 |
+| 98 FE | 0 | 0 | 8 | 42 / 42 |
+| 98 SE | 0 | 0 | 8 | 45 / 45 |
+| Me | 0 | 0 | 8 | 46 / 46 |
 | 2000 RTM | 0 | 0 | 2 | 1 / 1 |
 | 2000 SP1 | 0 | 0 | 2 | 1 / 1 |
 | 2000 SP3 | 0 | 0 | 2 | 1 / 1 |

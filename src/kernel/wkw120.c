@@ -23,10 +23,16 @@
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-#include <ntddk.h>
 #ifndef WKW120_TEST_HOOKS
+/* Use the data IAT slot, as ks_avstream_private.h does for AVStream. */
+#define ExEventObjectType WkDdkExEventObjectType
+#include "nt_legacy.h"
+#undef ExEventObjectType
+extern __declspec(dllimport) POBJECT_TYPE *ExEventObjectType;
 #define PC_NO_IMPORTS
 #include <portcls.h>
+#else
+#include <ntddk.h>
 #endif
 #include "wdmrtl.h"
 #include "wdmsvc.h"
@@ -519,8 +525,8 @@ static VOID NTAPI W120_IoReuseIrp(PIRP irp, NTSTATUS status)
     irp->IoStatus.Status = status;
 }
 
-/* The handle just returned by ZwCreateEvent already identifies an event.
- * The open handle keeps it alive after we give back the object reference. */
+/* OBJ_OPENIF can return a handle to a different object type.
+ * The open handle keeps the event alive after we give back the reference. */
 static PKEVENT NTAPI WkW120CreateEvent(PUNICODE_STRING name, PHANDLE handle, BOOLEAN notification)
 {
     OBJECT_ATTRIBUTES attributes;
@@ -531,7 +537,7 @@ static PKEVENT NTAPI WkW120CreateEvent(PUNICODE_STRING name, PHANDLE handle, BOO
         notification ? NotificationEvent : SynchronizationEvent, TRUE);
     if (!NT_SUCCESS(status))
         return NULL;
-    status = ObReferenceObjectByHandle(*handle, EVENT_ALL_ACCESS, NULL,
+    status = ObReferenceObjectByHandle(*handle, EVENT_ALL_ACCESS, *ExEventObjectType,
         KernelMode, (PVOID *)&event, NULL);
     if (!NT_SUCCESS(status)) {
         ZwClose(*handle);
@@ -1070,12 +1076,14 @@ static PVOID NTAPI W120_MmGetSystemRoutineAddress(PUNICODE_STRING name)
     }
 }
 
-/* NTKERN can consume the handle supplied to RtlDeleteRegistryValue (0041,
+/* NTKERN consumes the handle on success and on NAME_NOT_FOUND (0041,
  * section 4.2). Only pass it a handle this call opened. */
 static NTSTATUS NTAPI W120_ZwDeleteValueKey(HANDLE key, PUNICODE_STRING name)
 {
     PWSTR buffer;
     HANDLE privateKey = NULL;
+    KEY_VALUE_PARTIAL_INFORMATION valueInfo;
+    ULONG resultLength;
     OBJECT_ATTRIBUTES attributes;
     UNICODE_STRING path;
     WCHAR empty = 0;
@@ -1096,10 +1104,16 @@ static NTSTATUS NTAPI W120_ZwDeleteValueKey(HANDLE key, PUNICODE_STRING name)
     if (NT_SUCCESS(status) && (!privateKey || privateKey == key))
         status = STATUS_INVALID_HANDLE;
     if (NT_SUCCESS(status)) {
-        status = RtlDeleteRegistryValue(RTL_REGISTRY_HANDLE, (PCWSTR)privateKey, buffer);
-        /* Success consumes this handle, whose value can be reused at once. */
-        if (status != STATUS_SUCCESS)
+        status = ZwQueryValueKey(privateKey, name, KeyValuePartialInformation,
+            &valueInfo, sizeof(valueInfo), &resultLength);
+        if (NT_SUCCESS(status) || status == STATUS_BUFFER_OVERFLOW ||
+            status == STATUS_BUFFER_TOO_SMALL) {
+            /* The value can disappear after the query. Other delete failures
+             * are unread, and closing could close a reused handle. */
+            status = RtlDeleteRegistryValue(RTL_REGISTRY_HANDLE, (PCWSTR)privateKey, buffer);
+        } else {
             ZwClose(privateKey);
+        }
     }
     ExFreePool(buffer);
     return status;
