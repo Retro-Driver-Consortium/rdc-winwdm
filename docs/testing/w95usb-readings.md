@@ -202,7 +202,11 @@ Evidence kept in `E:/rdc-usb-scratch/w95usb/ev/servendor-95osr2-b4`
 `beeebcf5812f637a19ad819e4702b4b509dac486460ec753cda3d618850713b5`).
 The retail leg (`-95rtm-b4`) was lost in a host restart and is not
 rerun: the OSR2 result is a stack-level finding, and the vendor stack's
-COM-port session stays a failed reading, not a pass.
+COM-port session stays a failed reading, not a pass. The maintainers
+decided that the vendor COM session is not required for 3.3-R: the
+Windows 95 reading of the vendor stack is that it loads and publishes
+its port, and the COM session is a documented limitation
+([untested-later-release](untested-later-release.md)).
 
 ## USB storage, record 0059 (tasks 3.2 / 3.3-R)
 
@@ -251,6 +255,11 @@ before the registration returned 0 (lines 397 and 382). The rig's own
 depth-one verdict failed on both because it asks for a line (`start
 deferred for uncached image`) that only the unmerged commit `55864d36`
 prints; dev queues the start through the path of `f8ea0e9f` instead.
+
+The maintainers decided to retire this case's rig evaluator: the data
+passes on both editions and the registration trace `stor-trace-s1`
+covers the same ground, so the evaluator's marker sequence is not
+fixed and the case is not rerun.
 
 **What made the first runs fail, none of it in WINWDM:**
 
