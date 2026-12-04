@@ -912,8 +912,10 @@ static VOID halt(NDIS_HANDLE context)
     WKWL_ADAPTER *a = (WKWL_ADAPTER *)context;
     BOOLEAN wait, cancelled, set, running, abandoned = FALSE;
     ULONG i, ms, busy, missed = 0;
-#ifdef WKWLTEST_51
+#if defined(WKWLTEST_51) || defined(WKWLTEST_FE)
     say("Halt entered", 0);
+#endif
+#ifdef WKWLTEST_51
     deregisterFallbackShutdown(a->Handle);
 #endif
 
