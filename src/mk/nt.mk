@@ -8,6 +8,10 @@
 
 CHECK_SELFTESTS += qa/hwdm_test.py qa/avstream_camera_read.py qa/hpnp_netcfg_test.py
 CHECK_TESTS += build/hiso_test build/avstream_format_test
+CHECK_TESTS += build/hdma_test
+
+build/hdma_test: qa/hdma_test.c host/hdma.c qa/dma_host/ntddk.h kernel/bitmap.c include/wdm_bitmap.h | build
+	$(CC) -Iinclude -std=c11 -Wall -Wextra -Werror -O2 qa/hdma_test.c kernel/bitmap.c -o $@
 
 build/avstream_format_test: qa/avstream_format_test.c qa/avstream_format.h | build
 	$(CC) -std=c11 -Wall -Wextra -Werror -O2 $< -o $@

@@ -2,16 +2,199 @@
  * the NT 3.1 - 4.0 HAL adapter objects. Scatter/gather lists for bus-master
  * adapters are built from the MDL page frames: x86 NT before PAE has no
  * physical memory above 4 GB, so a 32-bit bus master reaches every page. */
+#ifndef WH_DMA_TEST
 #include "host.h"
+#define WK_NATIVE_TYPES
+#endif
+#include "wdm_bitmap.h"
 
 
 typedef struct {
     DMA_ADAPTER Public;
     PADAPTER_OBJECT Hal;
     ULONG MapRegisters;
-    BOOLEAN Master, ScatterGather, Wide;
+    BOOLEAN Master, ScatterGather, Wide, Narrow;
 } WH_DMA;
 
+static VOID setDmaCapabilities(WH_DMA *dma, PDEVICE_DESCRIPTION description)
+{
+    /* The legacy description expresses a narrow aperture by clearing both
+     * address capability flags. Keep that limit across HAL normalisation. */
+    dma->Narrow = !description->Dma32BitAddresses && !description->Dma64BitAddresses;
+    /* The legacy HAL gets a 32-bit description for every bus master. */
+    if (description->Master) description->Dma32BitAddresses = TRUE;
+    dma->Master = description->Master;
+    dma->ScatterGather = description->ScatterGather;
+    dma->Wide = description->Dma32BitAddresses;
+}
+
+NTKERNELAPI PVOID NTAPI MmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest);
+NTKERNELAPI VOID NTAPI MmFreeContiguousMemory(PVOID base);
+
+#define WH_DMA_RESERVE_BYTES (1024u * 1024u)
+#define WH_DMA_RESERVE_PAGES (WH_DMA_RESERVE_BYTES / PAGE_SIZE)
+#define WH_DMA_NO_RUN ((ULONG)0xffffffffUL)
+static unsigned char *commonBase;
+static RTL_BITMAP commonMap;
+static ULONG commonBits[(WH_DMA_RESERVE_PAGES + 31) / 32];
+static ULONG commonLengths[WH_DMA_RESERVE_PAGES];
+static KSPIN_LOCK commonLock;
+
+void WhDmaReserveInit(ULONG version)
+{
+    static const ULONG sizes[] = { WH_DMA_RESERVE_BYTES, 768u * 1024u, 512u * 1024u };
+    PHYSICAL_ADDRESS highest;
+    ULONG i;
+
+    if (version != 0x0310 && version != 0x0350) return;
+    KeInitializeSpinLock(&commonLock);
+    highest.HighPart = 0;
+    highest.LowPart = 0xFFFFFFFFUL;
+    for (i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
+        unsigned char *base = MmAllocateContiguousMemory(sizes[i], highest);
+        if (base) {
+            PHYSICAL_ADDRESS physical = MmGetPhysicalAddress(base);
+            RtlInitializeBitMap(&commonMap, commonBits, sizes[i] >> PAGE_SHIFT);
+            RtlClearAllBits(&commonMap);
+            WhZero(commonLengths, sizeof(commonLengths));
+            commonBase = base;
+            WhLog("host: common buffer reserve %u bytes at %p physical=%08x:%08x\n",
+                  sizes[i], commonBase, (ULONG)physical.HighPart, physical.LowPart);
+            return;
+        }
+        WhLog("host: common buffer reserve %u bytes: MmAllocateContiguousMemory returned NULL\n", sizes[i]);
+    }
+}
+
+/* Startup failure, or teardown after all DMA clients have drained. */
+void WhDmaReserveExit(void)
+{
+    if (commonBase) {
+        MmFreeContiguousMemory(commonBase);
+        commonBase = NULL;
+        commonMap.SizeOfBitMap = 0;
+    }
+}
+
+static BOOLEAN commonSpan(PVOID buffer, ULONG length, PHYSICAL_ADDRESS *address)
+{
+    ULONG page, pages = ((length - 1) >> PAGE_SHIFT) + 1;
+
+    *address = MmGetPhysicalAddress(buffer);
+    if (((ULONG_PTR)buffer & (PAGE_SIZE - 1)) || (address->LowPart & (PAGE_SIZE - 1))) {
+        WhLog("host: common buffer path failed: unaligned base page=0 virtual=%p physical=%08x:%08x\n",
+              buffer, (ULONG)address->HighPart, address->LowPart);
+        return FALSE;
+    }
+    if (address->HighPart) {
+        WhLog("host: common buffer path failed: above 4 GiB page=0 physical=%08x:%08x\n",
+              (ULONG)address->HighPart, address->LowPart);
+        return FALSE;
+    }
+    if (length - 1 > 0xFFFFFFFFUL - address->LowPart) {
+        page = ((0xFFFFFFFFUL - address->LowPart) >> PAGE_SHIFT) + 1;
+        WhLog("host: common buffer path failed: span crosses 4 GiB page=%u physical=00000001:00000000 base=%08x\n",
+              page, address->LowPart);
+        return FALSE;
+    }
+    for (page = 1; page < pages; ++page) {
+        ULONG offset = page << PAGE_SHIFT;
+        PHYSICAL_ADDRESS physical = MmGetPhysicalAddress((unsigned char *)buffer + offset);
+        if (physical.HighPart || physical.LowPart != address->LowPart + offset) {
+            WhLog("host: common buffer path failed: noncontiguous page=%u physical=%08x:%08x expected=00000000:%08x\n",
+                  page, (ULONG)physical.HighPart, physical.LowPart, address->LowPart + offset);
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static PVOID reserveCommon(ULONG length, ULONG pages, PHYSICAL_ADDRESS *logical)
+{
+    PHYSICAL_ADDRESS physical;
+    PVOID buffer;
+    ULONG first;
+    KIRQL old;
+
+    if (!commonBase) {
+        WhLog("host: common buffer path failed: no early reserve\n");
+        return NULL;
+    }
+    KeAcquireSpinLock(&commonLock, &old);
+    first = RtlFindClearBitsAndSet(&commonMap, pages, 0);
+    if (first != WH_DMA_NO_RUN) commonLengths[first] = length;
+    KeReleaseSpinLock(&commonLock, old);
+    if (first == WH_DMA_NO_RUN) {
+        WhLog("host: common buffer path failed: reserve has no free run of %u pages\n", pages);
+        return NULL;
+    }
+    buffer = commonBase + (first << PAGE_SHIFT);
+    if (!commonSpan(buffer, length, &physical)) {
+        KeAcquireSpinLock(&commonLock, &old);
+        commonLengths[first] = 0;
+        RtlClearBits(&commonMap, first, pages);
+        KeReleaseSpinLock(&commonLock, old);
+        return NULL;
+    }
+    WhZero(buffer, length);
+    *logical = physical;
+    return buffer;
+}
+
+static PVOID NTAPI allocateCommon(PDMA_ADAPTER adapter, ULONG length, PPHYSICAL_ADDRESS logical, BOOLEAN cached)
+{
+    WH_DMA *dma = (WH_DMA *)adapter;
+    ULONG pages = length ? ((length - 1) >> PAGE_SHIFT) + 1 : 0;
+    PHYSICAL_ADDRESS halLogical;
+    KIRQL irql;
+    PVOID buffer;
+
+    halLogical.QuadPart = -1;
+    buffer = HalAllocateCommonBuffer(dma->Hal, length, &halLogical, cached);
+    WhLog("host: HalAllocateCommonBuffer %u bytes (%u pages) -> %p logical=%08x:%08x\n",
+          length, pages, buffer, (ULONG)halLogical.HighPart, halLogical.LowPart);
+    if (buffer) {
+        *logical = halLogical;
+        WhLog("host: common buffer path HAL\n");
+        return buffer;
+    }
+    irql = KeGetCurrentIrql();
+    if (!dma->Master || !dma->Wide || dma->Narrow || !length || irql != PASSIVE_LEVEL) {
+        WhLog("host: common buffer path skipped: Master=%u Wide=%u Narrow=%u length=%u IRQL=%u\n",
+              (ULONG)dma->Master, (ULONG)dma->Wide, (ULONG)dma->Narrow, length, (ULONG)irql);
+        return NULL;
+    }
+    buffer = reserveCommon(length, pages, logical);
+    if (buffer)
+        WhLog("host: common buffer path reserve -> %p logical=%08x\n", buffer, logical->LowPart);
+    return buffer;
+}
+
+static VOID NTAPI freeCommon(PDMA_ADAPTER adapter, ULONG length, PHYSICAL_ADDRESS logical, PVOID virt, BOOLEAN cached)
+{
+    ULONG_PTR offset = (ULONG_PTR)virt - (ULONG_PTR)commonBase;
+    ULONG first, pages;
+    KIRQL old;
+
+    if (!commonBase || offset >= ((ULONG_PTR)commonMap.SizeOfBitMap << PAGE_SHIFT)) {
+        HalFreeCommonBuffer(((WH_DMA *)adapter)->Hal, length, logical, virt, cached);
+        return;
+    }
+    first = (ULONG)(offset >> PAGE_SHIFT);
+    KeAcquireSpinLock(&commonLock, &old);
+    if (length && commonLengths[first] == length && !(offset & (PAGE_SIZE - 1))) {
+        pages = ((length - 1) >> PAGE_SHIFT) + 1;
+        commonLengths[first] = 0;
+        RtlClearBits(&commonMap, first, pages);
+        KeReleaseSpinLock(&commonLock, old);
+        WhLog("host: common buffer path reserve freed -> %p (%u pages)\n", virt, pages);
+        return;
+    }
+    KeReleaseSpinLock(&commonLock, old);
+    WhLog("host: common buffer reserve free refused: %p length=%u\n", virt, length);
+}
+
+#ifndef WH_DMA_TEST
 #if defined(_MSC_VER)
 /* The 2000 DDK's DMA_OPERATIONS ends at PutScatterGatherList; Windows XP's
  * goes on with three routines, which the host gives (the layout of WDK 7.1's
@@ -41,18 +224,6 @@ static DMA_OPERATIONS operations;
 #endif
 
 static VOID NTAPI putAdapter(PDMA_ADAPTER adapter) { WhFree(adapter); }
-
-static PVOID NTAPI allocateCommon(PDMA_ADAPTER adapter, ULONG length, PPHYSICAL_ADDRESS logical, BOOLEAN cached)
-{
-    PVOID p = HalAllocateCommonBuffer(((WH_DMA *)adapter)->Hal, length, logical, cached);
-    WhLog("host: common buffer %u bytes at %p (%x)\n", length, p, p ? logical->LowPart : 0);
-    return p;
-}
-
-static VOID NTAPI freeCommon(PDMA_ADAPTER adapter, ULONG length, PHYSICAL_ADDRESS logical, PVOID virt, BOOLEAN cached)
-{
-    HalFreeCommonBuffer(((WH_DMA *)adapter)->Hal, length, logical, virt, cached);
-}
 
 static NTSTATUS NTAPI allocateChannel(PDMA_ADAPTER adapter, PDEVICE_OBJECT device, ULONG count,
                                       PDRIVER_CONTROL routine, PVOID context)
@@ -207,10 +378,10 @@ PDMA_ADAPTER WhGetDmaAdapter(PDEVICE_OBJECT device, PDEVICE_DESCRIPTION descript
         d.InterfaceType = pdo->Interface;
         d.BusNumber = pdo->Legacy ? 0 : pdo->Bus;
     } else if (d.InterfaceType == InterfaceTypeUndefined) d.InterfaceType = PCIBus;
-    if (d.Master) d.Dma32BitAddresses = TRUE;
     if (!d.MaximumLength) d.MaximumLength = 0x10000;
     dma = WhAlloc(NonPagedPool, sizeof(*dma));
     if (!dma) return NULL;
+    setDmaCapabilities(dma, &d);
     dma->Hal = HalGetAdapter(&d, &registers);
     if (!dma->Hal && d.InterfaceType == PCIBus) {
         d.InterfaceType = Isa;
@@ -221,8 +392,6 @@ PDMA_ADAPTER WhGetDmaAdapter(PDEVICE_OBJECT device, PDEVICE_DESCRIPTION descript
     dma->Public.Size = sizeof(DMA_ADAPTER);
     dma->Public.DmaOperations = (PDMA_OPERATIONS)&operations;
     dma->MapRegisters = registers;
-    dma->Master = d.Master;
-    dma->ScatterGather = d.ScatterGather;
     if (mapRegisters) *mapRegisters = registers;
     WhLog("host: DMA adapter master=%u sg=%u max=%x map registers=%u\n", d.Master, d.ScatterGather, d.MaximumLength, registers);
     return &dma->Public;
@@ -237,3 +406,4 @@ PDMA_ADAPTER NTAPI WhIoGetDmaAdapter(PDEVICE_OBJECT pdo, PDEVICE_DESCRIPTION des
 {
     return WhGetDmaAdapter(pdo, description, mapRegisters);
 }
+#endif
