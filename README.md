@@ -67,7 +67,7 @@ The WDM reference and its limits:
 
 This project is developed with AI assistance, so bugs are not unexpected. Please [report them](#reporting-a-bug).
 
-**Contents:** [What works on which Windows](#what-works-on-which-windows) - [Installation Steps](#installation-steps) ([Downloads](#downloads), [Requirements](#requirements), [SETUP.EXE](#install-with-setupexe), [by hand](docs/using/install.md)) - [Using it](#using-it) - [Tested on](#tested-on) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitationsissues) - [Approximate APIs](#approximate-apis) - [The WDM driver host](#the-wdm-driver-host-on-native-nt) - [The source interface](#the-source-interface) - [Building](#toolchain-and-building) - [Repository Layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licensing](#licensing-and-provenance)
+**Contents:** [What works on which Windows](#what-works-on-which-windows) - [Installation Steps](#installation-steps) ([Downloads](#downloads), [Requirements](#requirements), [SETUP.EXE](#install-with-setupexe), [by hand](docs/using/install.md)) - [Using it](#using-it) - [The package](#the-package) - [Reporting a bug](#reporting-a-bug) - [Known limitations](#known-limitationsissues) - [Approximate APIs](#approximate-apis) - [The WDM driver host](#the-wdm-driver-host-on-native-nt) - [The source interface](#the-source-interface) - [Building](#toolchain-and-building) - [Repository Layout](#repository-layout) - [Documentation](#documentation) - [AI usage](#ai-usage) - [Credits](#credits) - [Licensing](#licensing-and-provenance)
 
 Pages of the installers in guests, each image 640 by 480. Click an image for the full size. The wording differs by system and installer. The install steps are in [docs/using/install.md](docs/using/install.md) and the adapter steps in [docs/using/ndis.md](docs/using/ndis.md).
 
@@ -244,23 +244,6 @@ To uninstall, first remove each WINWDM network adapter from the network settings
 - The NT host reads the [driver host registry keys](docs/using/wdmhost-keys.md).
 - A Win32 program on Windows 95 reaches a hosted driver through [the VMM gateway](docs/using/vmm-gateway.md).
 - To host unchanged WDM drivers on NT 3.1 to 4.0, see [The WDM driver host](#the-wdm-driver-host-on-native-nt).
-
-## Tested on
-
-Every guest reading of WINWDM recorded so far is an emulator reading, on QEMU. A reading is called single unless its record says more. The records name each job, system and result, and what is still owed. The ones the 1.2 kit rests on:
-
-| System (QEMU guest) | What was read | Record |
-|---|---|---|
-| Windows 95 retail and OSR2 | Setup, Info and Uninstall (with cleanup caveats); `WINWDM.386` loading unchanged drivers; USB class stack (keyboard, storage, serial), standby and shutdown; NDIS hosting (the NDIS records say which edition and NDIS version); level caps | [Later-release reading matrix](docs/testing/release-1-readings.md), [guest readings](docs/testing/release-1-guest-readings.md), [Windows 95 USB readings](docs/testing/w95usb-readings.md), [NDIS final-round readings](docs/testing/ndis-final-round-readings.md) |
-| Windows NT 3.1, 3.50, 3.51 and 4.0 | `NT3` Setup and Uninstall (partly: the NT 4.0 cycle is owed); the driver host with child devices, removal and restart; WDM 1.10 surface; level caps; audio playback and capture through `WDMWAVE.DLL` (3.50, 3.51); NDIS hosting (the NDIS records say which version) | the same records, and [driver host bus drivers](docs/testing/wdmhost-bus-drivers.md), [WDM 1.10 surface](docs/testing/wdm-110-surface.md) |
-| Windows 98 First Edition, Second Edition and Me | Desktop Setup with the WDM 1.20 option off and on, read on earlier Setup builds (current Setup greys the option out on all three) | [Later-release reading matrix](docs/testing/release-1-readings.md) |
-| Windows 98 Second Edition and Me | The NDIS 5.1 supplement and its cold-start fix (First Edition is not closed by it) | [issue 0006](docs/issues/0006-win98-ndis51-cold-boot-problem-02.md) |
-| Windows 2000 RTM and SP4 | Adoption of drivers into the WDM 1.20 supplement; vendor KMDF NDIS drivers through the stub loader | [Later-release reading matrix](docs/testing/release-1-readings.md), [KMDF on Windows 2000](docs/testing/kmdf-2000-readings.md) |
-
-- Some NDIS readings used a real USB adapter passed through to QEMU; the records say which.
-- What is partial or still owed is in [Later-release coverage gaps](docs/testing/untested-later-release.md).
-- The imported tree's own results are in [docs/testing/readme-results.md](docs/testing/readme-results.md) and [src/qa/RESULTS.md](src/qa/RESULTS.md).
-- Operating system images and vendor driver packages are supplied separately by the tester.
 
 ## The package
 
