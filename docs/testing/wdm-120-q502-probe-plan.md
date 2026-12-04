@@ -192,6 +192,10 @@ data export on the library handle and publishes that address under
 0041. Every question 502 probe read 0x7FFFFFFF through the registered
 import, with the same value in the active library's cell.
 
+## Final readings on the released build
+
+One QEMU reading per case and system on the build of commit 6ab70432 (all six names registered, the probe checking the public lookup for every case): event state, device queue, IRP reuse, notification event, synchronization event and registry handle each passed on Windows 98 First Edition, Second Edition and Me. The 18 queue jobs are wdm98-98fe-, wdm98-98se- and wdm98-me- with the case name and the suffix f1. These are emulator readings, single.
+
 ## How xHCI98 handled the same gaps
 
 Read-only reading of the xHCI98 tree for the names of question 502, recorded as what it did and not as a reading of its behavior on a guest. Its Windows 98 notes list `KeReadStateEvent` as missing and tell a driver to keep a state variable updated with the event, or to use a zero-time wait when the wait's consume and reset side effects are intended (`docs/usb-xhci-info/win98-wdm.md`, the row for that name). Its registry code treats `ZwDeleteValueKey` as having no Windows 98 evidence and empties a value rather than deleting it (`src/cm/cm_qryos.c`, `src/cm/cm_query.h`), looking the routine up at run time where it exists (`src/cm/cm_oscnt.c`). It does not use the named-event creators. WKW120 differs by design: it supplies the names so that drivers of other origin load unchanged, with the zero-time wait form for the event state, and the readings above are what lets it do so for the delete and the named events.
