@@ -127,12 +127,12 @@ Native versions: Microsoft, IoIsWdmVersionAvailable (wdm.h), https://learn.micro
 
 | Windows | Native | Makes available | Recommended | Note |
 | --- | --- | --- | --- | --- |
-| Windows 95 RTM (later release) | 3.1 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
-| Windows 95 OSR2 (later release) | 4.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
-| Windows NT 3.1 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
-| Windows NT 3.5 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
-| Windows NT 3.51 | 3.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS |
-| Windows NT 4.0 | 4.0 | 5.1 | 5.1 | NDIS 5 host beside the system's NDIS; 4.1 from Service Pack 3 |
+| Windows 95 RTM (later release) | 3.1 | 5.1 | 5.1 | NDIS 5.1 host beside the system's NDIS |
+| Windows 95 OSR2 (later release) | 4.0 | 5.1 | 5.1 | NDIS 5.1 host beside the system's NDIS |
+| Windows NT 3.1 | 3.0 | 5.1 | 5.1 | NDIS 5.1 host beside the system's NDIS |
+| Windows NT 3.5 | 3.0 | 5.1 | 5.1 | NDIS 5.1 host beside the system's NDIS |
+| Windows NT 3.51 | 3.0 | 5.1 | 5.1 | NDIS 5.1 host beside the system's NDIS |
+| Windows NT 4.0 | 4.0 | 5.1 | 5.1 | NDIS 5.1 host beside the system's NDIS; 4.1 from Service Pack 3 |
 | Windows 98 first edition | 4.1 | none | native | WDM not needed; NDIS 5.0 supplement in release 2 |
 | Windows 98 Second Edition | 5.0 | 5.1 (supplement) | 5.0 | optional WKN51 supplement beside the system's NDIS; see [issue 0006](docs/issues/0006-win98-ndis51-cold-boot-problem-02.md) |
 | Windows Millennium Edition | 5.0 | 5.1 (supplement) | 5.0 | optional WKN51 supplement beside the system's NDIS; see [issue 0006](docs/issues/0006-win98-ndis51-cold-boot-problem-02.md) |
@@ -145,7 +145,7 @@ How NDIS 5 is given beside the system's own NDIS (WINWDM is optional on 98 and l
 
 | Windows | How |
 | --- | --- |
-| 95, NT 3.1 to 4.0 | `WKNDIS.SYS` hosts NDIS 5 miniports beside the system's NDIS. It reports NDIS 5.1, the target (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"; design record 0043). |
+| 95, NT 3.1 to 4.0 | `WKNDIS.SYS` hosts NDIS 5.0 and 5.1 miniports beside the system's NDIS, for adapters on USB or another WDM bus: the calls for hardware resources (PCI, DMA, ports, interrupts) are present but fail. It reports NDIS 5.1, the target (maintainers: "5.1 (XP) target, 5.0 first (Recommended)"; design record 0043). |
 | 98 SE, Me, 2000 | These carry NDIS 5.0 of their own. A Windows XP driver that registers NDIS 5.1 is given the 5.1 functions beside it (design record 0044, roadmap task 6.10). |
 | 2000 | Through the layer's loader: `WKN51.SYS`, `WKN51U.SYS` or `WKN51K.SYS`. `HOSTCTL ndis51 adopt` puts it under the driver's service ([docs/using/ndis.md](docs/using/ndis.md)). |
 | 98 SE, Me | Through the `WKN51` supplement's `WKN51.VXD` and its routed stubs. Setup places them with the NDIS layer, and `HOSTCTL ndis51 adopt` binds them to the adapter. The system keeps reporting its own NDIS 5.0. |
