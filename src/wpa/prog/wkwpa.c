@@ -53,6 +53,7 @@ static const char *const Text[] = {
 #define MSG_TRAY (WM_APP+1)
 #define MSG_OPEN (WM_APP+2)
 #define MSG_INIT (WM_APP+3)
+#define MSG_TRY_TRAY (WM_APP+4)
 #define ID_TICK 1
 #define ID_SCAN 2
 #define ID_OPEN 100
@@ -88,6 +89,7 @@ static HMODULE Shell;
 static WkNotifyIcon NotifyIcon;
 static WkTrayData Tray;
 static int Is9x, Family, HostResult, HasTray, WantTray, ByName, Ready, Closing;
+static int AddingTray, TrayRestarted;
 static UINT TaskbarMessage;
 static int ScanCount, SavedCount, AdapterCount, AdapterOk, AdapterUnsupported;
 static int EventsReady, LastJoinedWep;
@@ -632,30 +634,60 @@ static int CreateControls(void)
     return 1;
 }
 
-static void TrayStart(void)
+/* RunServices can start before Explorer, and the first Windows 95 shell
+ * does not broadcast TaskbarCreated. Keep the timer retry, and post retries
+ * on broadcasts so Shell_NotifyIconA can finish its synchronous send. */
+static void TrayRetry(void)
 {
-    Shell=LoadLibraryA("shell32.dll");
-    if (!Shell) return;
-    NotifyIcon=(WkNotifyIcon)GetProcAddress(Shell,"Shell_NotifyIconA");
-    if (!NotifyIcon) return;
-    WantTray=1;
+    int added = 0;
+    if (!WantTray || HasTray || Closing || AddingTray) return;
+    AddingTray=1;
+    TrayRestarted=0;
+    if (FindWindowA("Shell_TrayWnd",NULL) && !Closing) {
+        if (!Shell) {
+            Shell=LoadLibraryA("shell32.dll");
+            if (Shell) {
+                NotifyIcon=(WkNotifyIcon)GetProcAddress(Shell,"Shell_NotifyIconA");
+                if (!NotifyIcon) WantTray=0;
+            }
+        }
+        if (NotifyIcon && !Closing) {
+            Copy(Tray.szTip,StateText[0] ? StateText : Text[T_TITLE],sizeof(Tray.szTip));
+            added=NotifyIcon(0,&Tray)!=0;
+        }
+    }
+    if (Closing) {
+        /* Shutdown may have run inside the shell's synchronous send. */
+        if (added) NotifyIcon(2,&Tray);
+    } else if (TrayRestarted) {
+        PostMessageA(Window,MSG_TRY_TRAY,0,0);
+    } else HasTray=added;
+    AddingTray=0;
+}
+
+static void TrayStart(DWORD version)
+{
+    WantTray=Is9x || LOBYTE(LOWORD(version))>=4;
+    if (!WantTray || Closing) return;
     memset(&Tray,0,sizeof(Tray));
     Tray.cbSize=sizeof(Tray); Tray.hWnd=Window; Tray.uID=1;
     Tray.uFlags=1|2|4; Tray.uCallbackMessage=MSG_TRAY;
     Tray.hIcon=LoadIconA(NULL,IDI_APPLICATION);
-    Copy(Tray.szTip,Text[T_TITLE],sizeof(Tray.szTip));
     TaskbarMessage=RegisterWindowMessageA("TaskbarCreated");
-    HasTray=NotifyIcon(0,&Tray)!=0;
+    TrayRetry();
 }
 
-/* A program started before the logon (RunServices) finds no taskbar yet, and
- * Windows 95's first shell never says when it comes: the icon is tried again
- * with every tick, and when the shell says it has restarted. */
-static void TrayRetry(void)
+static int TrayMessage(HWND hwnd, UINT message)
 {
-    if (!WantTray || HasTray || Closing) return;
-    Copy(Tray.szTip,StateText[0] ? StateText : Text[T_TITLE],sizeof(Tray.szTip));
-    HasTray=NotifyIcon(0,&Tray)!=0;
+    if (TaskbarMessage && message==TaskbarMessage) {
+        HasTray=0;
+        if (AddingTray) TrayRestarted=1;
+        else if (!Closing) PostMessageA(hwnd,MSG_TRY_TRAY,0,0);
+        return 1;
+    }
+    if (message!=MSG_TRY_TRAY) return 0;
+    TrayRetry();
+    return 1;
 }
 
 static void TrayMenu(void)
@@ -714,11 +746,7 @@ static void Command(WPARAM wParam)
 static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
 {
     int visible;
-    if (TaskbarMessage && message==TaskbarMessage) {
-        HasTray=0;
-        TrayRetry();
-        return 0;
-    }
+    if (TrayMessage(hwnd,message)) return 0;
     switch (message) {
     case WM_CREATE:
         Window=hwnd;
@@ -811,7 +839,7 @@ int PASCAL WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR tail, int show)
     /* Publish the window before starting the host, so another launch can
      * queue its open request even while the host is still starting. */
     HostResult=Is9x ? WkHostStart() : WKWPA_OK;
-    TrayStart();
+    TrayStart(version);
     background=0;
     if (tail) {
         while (*tail==' ') ++tail;

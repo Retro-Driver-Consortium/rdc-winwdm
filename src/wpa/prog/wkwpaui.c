@@ -286,12 +286,15 @@ static int signal_rank(int signal)
 {
     return signal ? signal : -2147483647 - 1;
 }
+/* Watcom builds without stack probes, so a full reply needs heap storage. */
 int WkUiParseScan(const char *reply, WkUiScanItem *items, int max)
 {
-    char buf[WKUI_REPLY_MAX+1], *v[5];
+    char *buf, *v[5];
     WkUiScanItem item;
     unsigned long left;
     int count, i;
+    buf = malloc(WKUI_REPLY_MAX+1);
+    if (!buf) return 0;
     left = WKUI_REPLY_MAX; count = 0;
     while (line(&reply, &left, buf)) {
         if (!columns(buf, v, 5)) continue;
@@ -308,6 +311,7 @@ int WkUiParseScan(const char *reply, WkUiScanItem *items, int max)
             if (signal_rank(item.signal) > signal_rank(items[i].signal)) items[i] = item;
         } else if (count < max) items[count++] = item;
     }
+    free(buf);
     return count;
 }
 static int decimal(const char *s, unsigned long *value)
@@ -327,10 +331,12 @@ static int decimal(const char *s, unsigned long *value)
 }
 int WkUiParseSaved(const char *reply, WkUiSaved *items, int max)
 {
-    char buf[WKUI_REPLY_MAX+1], *v[4];
+    char *buf, *v[4];
     WkUiSaved item;
     unsigned long left;
     int count;
+    buf = malloc(WKUI_REPLY_MAX+1);
+    if (!buf) return 0;
     count = 0; left = WKUI_REPLY_MAX;
     while (line(&reply, &left, buf)) {
         if (!columns(buf, v, 4)) continue;
@@ -342,13 +348,16 @@ int WkUiParseSaved(const char *reply, WkUiSaved *items, int max)
         item.disabled = strstr(v[3], "[DISABLED]") != NULL;
         if (count < max) items[count++] = item;
     }
+    free(buf);
     return count;
 }
 void WkUiParseStatus(const char *reply, WkUiStatus *status)
 {
-    char buf[WKUI_REPLY_MAX+1], *v;
+    char *buf, *v;
     unsigned long left;
     memset(status, 0, sizeof(*status));
+    buf = malloc(WKUI_REPLY_MAX+1);
+    if (!buf) return;
     left = WKUI_REPLY_MAX;
     while (line(&reply, &left, buf)) {
         v = strchr(buf, '=');
@@ -369,6 +378,7 @@ void WkUiParseStatus(const char *reply, WkUiStatus *status)
             else status->state = WKUI_STATE_UNKNOWN;
         }
     }
+    free(buf);
 }
 const char *WkUiSecurityName(int security)
 {

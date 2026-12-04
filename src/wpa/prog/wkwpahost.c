@@ -146,7 +146,6 @@ int WkHostCommand(const char *command, char *reply, unsigned long capacity,
 {
     unsigned long after;
     int isEvents, result;
-    char events[WKUI_RING_COUNT * (WKUI_RING_LINE + 16) + 32];
     char empty;
     if (capacity) reply[0] = 0;
     if (length) *length = 0;
@@ -159,11 +158,17 @@ int WkHostCommand(const char *command, char *reply, unsigned long capacity,
         if (!initialized) {
             replyText("SEQ 0\n", reply, capacity, length);
         } else {
+            unsigned long size = WKUI_RING_COUNT * (WKUI_RING_LINE + 16) + 32;
+            char *events;
+            if (capacity && capacity < size) size = capacity;
+            /* A full ring exceeds a stack page, and service calls can overlap. */
+            events = HeapAlloc(GetProcessHeap(), 0, size);
+            if (!events) return WKWPA_ERR_RESOURCES;
             EnterCriticalSection(&ringLock);
-            WkUiRingReply(&ring, after, events,
-                          capacity && capacity < sizeof(events) ? capacity : sizeof(events));
+            WkUiRingReply(&ring, after, events, size);
             LeaveCriticalSection(&ringLock);
             replyText(events, reply, capacity, length);
+            HeapFree(GetProcessHeap(), 0, events);
         }
         return WKWPA_OK;
     }
