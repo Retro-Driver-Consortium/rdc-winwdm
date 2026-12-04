@@ -11,6 +11,7 @@
 #define PAGE_SHIFT 12
 #define PAGE_SIZE (1u << PAGE_SHIFT)
 #define PASSIVE_LEVEL 0
+#define DISPATCH_LEVEL 2
 
 typedef size_t SIZE_T;
 typedef uintptr_t ULONG_PTR;
@@ -28,6 +29,11 @@ static unsigned lockInitializations;
 static ULONG maxReserve, attempts[3];
 static BOOLEAN halSucceeds, gap;
 static PVOID halBuffer;
+static PVOID nativeBuffer;
+static unsigned nativeCalls, nativeFrees;
+static SIZE_T nativeBytes;
+static PHYSICAL_ADDRESS nativeHighest;
+static BOOLEAN hostedRequest;
 static uint64_t physicalBase;
 static char halTrace[160], pathTrace[160];
 
@@ -71,6 +77,12 @@ VOID HalFreeCommonBuffer(PADAPTER_OBJECT adapter, ULONG length, PHYSICAL_ADDRESS
 PVOID MmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest)
 {
     assert(!commonLock);
+    if (hostedRequest) {
+        ++nativeCalls;
+        nativeBytes = bytes;
+        nativeHighest = highest;
+        return nativeBuffer;
+    }
     assert(currentIrql == PASSIVE_LEVEL);
     assert(lockInitializations == 1);
     assert(bytes <= WH_DMA_RESERVE_BYTES);
@@ -85,6 +97,11 @@ PVOID MmAllocateContiguousMemory(SIZE_T bytes, PHYSICAL_ADDRESS highest)
 VOID MmFreeContiguousMemory(PVOID buffer)
 {
     assert(!commonLock);
+    if (hostedRequest) {
+        assert(nativeBuffer && buffer == nativeBuffer);
+        ++nativeFrees;
+        return;
+    }
     assert(buffer == pool);
     ++mmFrees;
 }
@@ -150,7 +167,9 @@ static void reset(void)
     currentIrql = PASSIVE_LEVEL;
     halAllocations = halFrees = mmAllocations = mmFrees = lockInitializations = 0;
     maxReserve = WH_DMA_RESERVE_BYTES;
-    halSucceeds = gap = FALSE;
+    halSucceeds = gap = hostedRequest = FALSE;
+    nativeBuffer = NULL;
+    nativeCalls = nativeFrees = 0;
     halBuffer = storage;
     physicalBase = 0x02000000;
 }
@@ -349,12 +368,81 @@ static void testSpan(void)
     assert(mmFrees == 1);
 }
 
+static void testContiguousRestart(void)
+{
+    const SIZE_T bytes = 65536;
+    PHYSICAL_ADDRESS highest;
+    unsigned char *buffer;
+    unsigned i;
+
+    reset();
+    WhDmaReserveInit(0x0350);
+    hostedRequest = TRUE;
+    nativeBuffer = storage;
+    highest.QuadPart = 0xFFFFFFFFULL;
+    assert(WhMmAllocateContiguousMemory(bytes, highest) == nativeBuffer);
+    assert(nativeCalls == 1 && nativeBytes == bytes && nativeHighest.QuadPart == highest.QuadPart);
+    assert(RtlAreBitsClear(&commonMap, 0, commonMap.SizeOfBitMap));
+    WhMmFreeContiguousMemory(nativeBuffer);
+    assert(nativeFrees == 1);
+
+    nativeBuffer = NULL;
+    highest.QuadPart = physicalBase - 1;
+    assert(!WhMmAllocateContiguousMemory(bytes, highest));
+    highest.QuadPart = physicalBase + bytes - 2;
+    assert(!WhMmAllocateContiguousMemory(bytes, highest));
+    highest.QuadPart = physicalBase + bytes - 1;
+    buffer = WhMmAllocateContiguousMemory(bytes, highest);
+    assert(buffer == pool && nativeCalls == 4);
+    assert(strstr(pathTrace, "MmAllocateContiguousMemory path reserve"));
+    for (i = 0; i < bytes; ++i) assert(!buffer[i]);
+
+    WhMmFreeContiguousMemory(buffer + 1);
+    WhMmFreeContiguousMemory(buffer + PAGE_SIZE);
+    assert(!WhMmAllocateContiguousMemory(bytes, highest));
+    WhMmFreeContiguousMemory(buffer);
+    WhMmFreeContiguousMemory(buffer);
+    assert(RtlAreBitsClear(&commonMap, 0, commonMap.SizeOfBitMap));
+    assert(WhMmAllocateContiguousMemory(bytes, highest) == buffer);
+    WhMmFreeContiguousMemory(buffer);
+
+    currentIrql = DISPATCH_LEVEL;
+    assert(!WhMmAllocateContiguousMemory(bytes, highest));
+    currentIrql = PASSIVE_LEVEL;
+    assert(!WhMmAllocateContiguousMemory(0, highest));
+    assert(!WhMmAllocateContiguousMemory(WH_DMA_RESERVE_BYTES + 1, highest));
+    highest.QuadPart = physicalBase + PAGE_SIZE;
+    assert(!WhMmAllocateContiguousMemory(PAGE_SIZE + 1, highest));
+
+    /* -1, the usual "no limit", and a ceiling above 4 GiB take the reserve. */
+    highest.QuadPart = -1;
+    buffer = WhMmAllocateContiguousMemory(bytes, highest);
+    assert(buffer == pool);
+    WhMmFreeContiguousMemory(buffer);
+    highest.QuadPart = 0x100000000LL;
+    buffer = WhMmAllocateContiguousMemory(bytes, highest);
+    assert(buffer == pool);
+    WhMmFreeContiguousMemory(buffer);
+#if SIZE_MAX > UINT32_MAX
+    /* Narrowed to ULONG this request would fit the reserve. */
+    assert(!WhMmAllocateContiguousMemory((SIZE_T)0x100000000ULL + bytes, highest));
+    assert(nativeBytes == (SIZE_T)0x100000000ULL + bytes);
+#endif
+    assert(RtlAreBitsClear(&commonMap, 0, commonMap.SizeOfBitMap));
+    assert(nativeFrees == 1 && !mmFrees);
+
+    hostedRequest = FALSE;
+    WhDmaReserveExit();
+    assert(mmFrees == 1 && !commonBase);
+}
+
 int main(void)
 {
     testReserveInit();
     testCommonBuffers();
     testFreeRouting();
     testSpan();
+    testContiguousRestart();
     puts("hdma_test: ok");
     return 0;
 }
