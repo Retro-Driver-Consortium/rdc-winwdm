@@ -97,6 +97,9 @@ NO_DETECTOR_ALTERED = (
 
 
 FE_ALTERED = (
+    ("read the NT MDL byte count",
+     "    PVOID va;\n    unsigned len;\n\n    NdisQueryBuffer(buffer, &va, &len);\n    return len;",
+     "    return MmGetMdlByteCount(buffer);"),
     ("skip shared initialization", "return WkN51Initialize();", "return 0;"),
     ("discard native requests", "owner ? owner->Native[major]", "owner ? NULL"),
     ("leave a new device initializing", "device->Flags &= ~DO_DEVICE_INITIALIZING;", "(void)device;"),

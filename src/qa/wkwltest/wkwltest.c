@@ -1023,6 +1023,8 @@ static NDIS_STATUS send(NDIS_HANDLE context, PNDIS_PACKET packet, UINT flags)
         NdisQueryBuffer(b, &va, &length);
 #ifdef WKWLTEST_FE
         if (length != NdisBufferLength(b)) {
+            say("buffer length mismatch, query", length);
+            say("  NdisBufferLength", NdisBufferLength(b));
             dropTx(a, io);
             return NDIS_STATUS_FAILURE;
         }

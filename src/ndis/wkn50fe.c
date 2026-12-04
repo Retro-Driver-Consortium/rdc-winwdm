@@ -6,7 +6,7 @@
 #ifdef WK50_TEST
 #include "wkn50fe_host.h"
 #else
-#include <ntddk.h>
+#include "wkn51.h"
 #endif
 
 long __stdcall WkN51Initialize(void);
@@ -260,9 +260,14 @@ NTSTATUS __stdcall WkN50DeregisterDevice(PVOID handle)
     return status;
 }
 
+/* Let First Edition's NDIS interpret its own buffer descriptor. */
 ULONG __stdcall WkN50BufferLength(PMDL buffer)
 {
-    return MmGetMdlByteCount(buffer);
+    PVOID va;
+    unsigned len;
+
+    NdisQueryBuffer(buffer, &va, &len);
+    return len;
 }
 
 ULONG __stdcall WkN50GetVersion(void)
