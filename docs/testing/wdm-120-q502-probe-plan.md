@@ -105,6 +105,33 @@ the marker after `ObReferenceObjectByHandle` (for example,
 | 98 SE | `wdm98-98se-notification-event-t3` | `wdm98-98se-synchronization-event-t3` |
 | Me | `wdm98-me-notification-event-t3` | `wdm98-me-synchronization-event-t3` |
 
+The public `wdm98-*-notification-event-f1` and
+`wdm98-*-synchronization-event-f1` QEMU jobs also passed on all three
+guests with `ObjectType = NULL`.
+
+The `f2` QEMU jobs used the type-checked form from `ad0e9f41`, passing
+`*ExEventObjectType` from the supplement's data IAT slot.
+
+| Guest | Notification job | Synchronization job | Result |
+|---|---|---|---|
+| 98 FE | `wdm98-98fe-notification-event-f2` | `wdm98-98fe-synchronization-event-f2` | FAIL |
+| 98 SE | `wdm98-98se-notification-event-f2` | `wdm98-98se-synchronization-event-f2` | FAIL |
+| Me | `wdm98-me-notification-event-f2` | `wdm98-me-synchronization-event-f2` | FAIL |
+
+On all three guests, each creator returned NULL with a handle set on the
+first call, consistent with failure at the supplement's
+`ObReferenceObjectByHandle` call. The logs give no status for that
+reference. The probe image's native `ZwCreateEvent` and
+`ObReferenceObjectByHandle` using its own `*ExEventObjectType` both
+succeeded. The cause of the failed supplement reference is unread,
+including which type object its IAT slot reached and when NTKERN
+populated the cell.
+
+The creators retain `ObjectType = NULL` because they reference the handle
+from their own successful `ZwCreateEvent` call. Whether `OBJ_OPENIF`
+can return a handle to another object type under the same name is unread.
+The NULL type leaves that case unchecked.
+
 ### Registry, event state, device queue and IRP reuse
 
 One QEMU run per case and system passed in the jobs below. The registry
@@ -189,11 +216,9 @@ thunks. The corrected disassembly shows loads from the IAT followed
 by loads through the native data cell, with no jump or call through
 these slots. The generated kernel and HAL archives contain zero DATA
 records for the baseline and exactly these nine for the corrected build.
-In the data-import audit build above, the named-event creators passed
-NULL for their type. The rebuilt `wkw120.obj` now references
-`__imp__ExEventObjectType`. The named-event creators pass the type
-read through that IAT slot to reject a same-name object of another
-type. The six named-event guest legs with the restored check are pending.
+The named-event creators pass NULL for their type, as in the data-import
+audit build above. The guest readings for the intervening type-checked
+build are recorded under [Named events](#named-events).
 
 `group_w120` in `src/installer/build_msvc.py` links all four
 affected objects with `WK_AVS_NATIVE` into the same `WKW120.SYS`

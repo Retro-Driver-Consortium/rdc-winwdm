@@ -24,11 +24,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #ifndef WKW120_TEST_HOOKS
-/* Use the data IAT slot, as ks_avstream_private.h does for AVStream. */
-#define ExEventObjectType WkDdkExEventObjectType
 #include "nt_legacy.h"
-#undef ExEventObjectType
-extern __declspec(dllimport) POBJECT_TYPE *ExEventObjectType;
 #define PC_NO_IMPORTS
 #include <portcls.h>
 #else
@@ -525,7 +521,7 @@ static VOID NTAPI W120_IoReuseIrp(PIRP irp, NTSTATUS status)
     irp->IoStatus.Status = status;
 }
 
-/* OBJ_OPENIF can return a handle to a different object type.
+/* Reference the handle from our own ZwCreateEvent call with no type filter.
  * The open handle keeps the event alive after we give back the reference. */
 static PKEVENT NTAPI WkW120CreateEvent(PUNICODE_STRING name, PHANDLE handle, BOOLEAN notification)
 {
@@ -537,7 +533,7 @@ static PKEVENT NTAPI WkW120CreateEvent(PUNICODE_STRING name, PHANDLE handle, BOO
         notification ? NotificationEvent : SynchronizationEvent, TRUE);
     if (!NT_SUCCESS(status))
         return NULL;
-    status = ObReferenceObjectByHandle(*handle, EVENT_ALL_ACCESS, *ExEventObjectType,
+    status = ObReferenceObjectByHandle(*handle, EVENT_ALL_ACCESS, NULL,
         KernelMode, (PVOID *)&event, NULL);
     if (!NT_SUCCESS(status)) {
         ZwClose(*handle);

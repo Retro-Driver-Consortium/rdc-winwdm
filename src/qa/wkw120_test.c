@@ -222,10 +222,7 @@ NTSTATUS ZwCreateEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES at
     *handle = (HANDLE)0x77;
     return createStatus;
 }
-static long eventTypeObject, otherTypeObject;
-static POBJECT_TYPE eventType = (POBJECT_TYPE)&eventTypeObject;
-POBJECT_TYPE *ExEventObjectType = &eventType;
-static POBJECT_TYPE referencedType, openedType;
+static POBJECT_TYPE referencedType;
 static NTSTATUS refStatus = STATUS_SUCCESS;
 static long eventObject[8];             /* [0] the count bump() keeps */
 static HANDLE lastClosedHandle;
@@ -240,8 +237,6 @@ NTSTATUS ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TY
     (void)info;
     if (!NT_SUCCESS(refStatus))
         return refStatus;
-    if (type && type != openedType)
-        return STATUS_OBJECT_TYPE_MISMATCH;
     *object = (PVOID)&eventObject[1];
     ++eventObject[0];
     return STATUS_SUCCESS;
@@ -1461,16 +1456,15 @@ static void events(void)
     createdType = 0;
     createdState = FALSE;
     eventObject[0] = 0;
-    openedType = eventType;
-    referencedType = NULL;
+    referencedType = (POBJECT_TYPE)eventObject;
     event = ((CREATE)form("IoCreateNotificationEvent"))(NULL, &handle);
-    CHECK(referencedType == *ExEventObjectType);
+    CHECK(referencedType == NULL);
     CHECK(event == (PKEVENT)&eventObject[1] && handle == (HANDLE)0x77);
     CHECK(eventObject[0] == 0);         /* the reference given back; the handle keeps it */
     CHECK(createdType == NotificationEvent && createdState == TRUE && closedCount == 0);
-    referencedType = NULL;
+    referencedType = (POBJECT_TYPE)eventObject;
     event = ((CREATE)form("IoCreateSynchronizationEvent"))(NULL, &handle);
-    CHECK(referencedType == *ExEventObjectType);
+    CHECK(referencedType == NULL);
     CHECK(event == (PKEVENT)&eventObject[1] && handle == (HANDLE)0x77 && eventObject[0] == 0);
     CHECK(createdType == SynchronizationEvent && createdState == TRUE && closedCount == 0);
     /* A failed create answers NULL. */
@@ -1482,15 +1476,8 @@ static void events(void)
     closedCount = 0;
     CHECK(((CREATE)form("IoCreateNotificationEvent"))(NULL, &handle) == NULL);
     CHECK(closedCount == 1 && lastClosedHandle == (HANDLE)0x77);
-    refStatus = STATUS_SUCCESS;
-    /* OBJ_OPENIF can open a named object of a different type. */
-    openedType = (POBJECT_TYPE)&otherTypeObject;
-    closedCount = 0;
-    CHECK(((CREATE)form("IoCreateSynchronizationEvent"))(NULL, &handle) == NULL);
-    CHECK(referencedType == *ExEventObjectType);
-    CHECK(closedCount == 1 && lastClosedHandle == (HANDLE)0x77);
     CHECK(eventObject[0] == 0);
-    openedType = eventType;
+    refStatus = STATUS_SUCCESS;
 }
 
 static void forwardSync(void)

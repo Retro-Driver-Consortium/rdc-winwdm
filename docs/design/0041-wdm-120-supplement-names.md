@@ -138,15 +138,16 @@ These names operate on native objects through the system's exported routines and
   NTKERN object root returned `STATUS_OBJECT_NAME_EXISTS` (0x40000000)
   for an existing name. Both supplement creators reopened the same
   event object with a distinct handle and passed their respective wait
-  checks. The earlier supplement stalled after `ZwCreateEvent` because
-  its `ExEventObjectType` reference read a linker-generated function
-  thunk as data. The builds that passed those guest checks passed
-  `ObjectType = NULL` as an interim measure. The supplement now reads
-  `*ExEventObjectType` through its data IAT slot and passes that type
-  to `ObReferenceObjectByHandle`. If `OBJ_OPENIF` opens a non-event,
-  the reference fails, the supplement closes the handle and returns
-  NULL. Host tests cover the event type argument and a type mismatch.
-  The six named-event guest legs with the restored type check are pending. See the
+  checks. Both creators retain `ObjectType = NULL` because they reference
+  the handle returned by their own successful `ZwCreateEvent` call.
+  The `t3` and `f1` QEMU jobs with this form passed on all three guests.
+  The `f2` jobs with `*ExEventObjectType` from the supplement's data IAT
+  slot failed on 98 FE, 98 SE and Me. The cause of the failed reference
+  is unread. Whether `OBJ_OPENIF` can return a handle to an
+  object of another type under the same name is also unread. The NULL
+  type leaves that case unchecked. On reference failure the creator
+  closes the handle and returns NULL. Host tests cover the NULL type and
+  this cleanup. See the
   [question 502 probe record](../testing/wdm-120-q502-probe-plan.md).
   The NTKERN namespace has no view from Win32 programs on the 98 family
   (inference), so drivers share the name as they do other native named
