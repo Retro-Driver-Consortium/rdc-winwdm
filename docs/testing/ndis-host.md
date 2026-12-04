@@ -1065,7 +1065,7 @@ statuses in that order. A call skipped after an unsuccessful open
 is shown as `skip`. A successful DWORD query displays its value even
 if close fails. Other queries display `none`. With a zero, absent or
 unreadable setting throughout boot, the gate and control lines are the
-only probe output.
+only full lookup probe output.
 
 A successful DWORD 1 read at `Sys_Critical_Init` installs a live hook on
 `_PELDR_AddExportTable`. A missing or unreadable value, a failed registry
@@ -1182,6 +1182,54 @@ failed removal, and matching and differing hashes. The tests caught all
 hook copies. The latter checks resolve the call relocations and catch
 redirections of both the control trace and the observer. The guest
 readings of record 0070, section 5, are still owed.
+
+### WKN51 loader trace and early publication
+
+The loader trace and early publication are built in the GCC host
+harness and their x86 entry thunks are assembled with NASM. Guest
+readings and the production link of this revision are pending. Build
+the `ndis51vxd` group for
+`build/N51/WKN51.VXD`. See [record 0080](../design/0080-wkn51-cold-start-load-order.md#optional-pe-loader-trace)
+for the service ABI.
+
+Set the `LoaderTrace` DWORD to 1 in the same WKN51 service key before
+boot. The installer-less rig uses `--loader-trace` to request this
+setting. This gate is independent of `FullLookupProbe`. The trace
+reports which hooks installed and keeps them active across publication,
+the appy-time retry and later insertion. If the first successful gate
+read is at Device_Init, earlier loads are outside the trace window.
+
+```text
+WKN51-PROBE loader <service> hook install=<ok|failed>
+WKN51-PROBE loader <LoadModule|LoadModuleEx|LoadModule2> status=<hex> image="<path>"
+WKN51-PROBE loader LoadModule2 missing-import="<name>"
+WKN51-PROBE loader LoadModule2 missing-dll="<name>"
+WKN51-PROBE loader GetProcAddress status=00000000 handle=<hex> lookup=<hex> name="<name>"
+WKN51-PROBE Register_DevLoader ddb=<name>
+WKN51: registered ndis.sys via <Register_DevLoader|Device_Init>
+```
+
+Statuses `fffffff7` and `fffffff4` mean undefined import and undefined
+DLL, respectively. A missing-name line follows the load line when
+the corresponding LoadModule2 output buffer supplies a readable
+name. The older load services report the status alone for unresolved
+names. The public GetProcAddress hook observes failed service calls;
+internal import lookups have no documented hook. The CONFIGMG observer
+installs at Sys_Critical_Init and logs the name from the DDB in each
+registration while tracing is active. The retry status
+lines log the full DN status word when the status query succeeds.
+
+Publication before chaining NDIS's devloader registration is enabled by
+default. An `EarlyPublish` DWORD of 0 disables it for guest comparisons.
+A missing value or any nonzero DWORD leaves it enabled. The rig flag
+`--loader-trace` sets both `LoaderTrace` and `FullLookupProbe`.
+A successful early publication skips the appy-time retry. If no early
+table is available, `Device_Init` still attempts publication and a
+successful registration there arms the retry.
+
+For the guest reading, compare the first fixture load on cold boots
+with `EarlyPublish` set to 0 and absent. In the run with DWORD 0 compare
+loader output during retry and after insertion as well.
 
 ## 25. The first guest readings of the NDIS.VXD lookup probe (task 6.12-R)
 

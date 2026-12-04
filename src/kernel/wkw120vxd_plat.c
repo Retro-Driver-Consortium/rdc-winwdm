@@ -6,6 +6,7 @@
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
+#include <stddef.h>
 #include "wkw120vxd.h"
 #include "wkvercap.h"
 
@@ -58,7 +59,13 @@ unsigned long WK_CDECL WkN51ReadRegistryValue(unsigned long node, const char *su
 unsigned long WK_CDECL WkN51CallAtAppyTime(void (WK_CDECL *handler)(unsigned long),
     unsigned long refData, unsigned long flags);
 
-static int wkN51TablePublished;
+typedef struct {
+    int FirstEdition;
+    int Early;
+} WKN51_PUBLICATION;
+
+static int wkN51TablePublished, wkN51Publishing, wkN51EarlyPublished;
+static const char *wkN51PublishedLibrary;
 static int wkN51RetrySubmitted;
 static int wkN51ReportDevNodes(const char *phase, unsigned long *root);
 #endif
@@ -420,7 +427,7 @@ static void *WK_CDECL wkN51Lookup(unsigned operation, void *lease, const char *n
 {
     const char *dir;
     char path[300], *end = path;
-    unsigned long handle = (unsigned long)lease;
+    unsigned long handle = (unsigned long)(size_t)lease;
     void **iat;
     long rc;
     switch (operation) {
@@ -448,7 +455,7 @@ static void *WK_CDECL wkN51Lookup(unsigned operation, void *lease, const char *n
             wkN51Log("companion loader status: ", status);
             return 0;
         }
-        return (void *)handle;
+        return (void *)(size_t)handle;
     case WK51_NATIVE_FIND:
         if (!handle || !name) return 0;
         iat = WkW120PeldrGetProcAddress(handle, name, 0);
@@ -542,7 +549,7 @@ static long WK_CDECL wkLoad(void *ctx, const char *file, unsigned long *module)
 #ifdef WK_N51_VXD
     rc = WkW120PeldrLoadModuleEx(module, path, 0, WKW120_PELDR_KEEP_INIT);
     if (rc || !*module) return rc ? rc : -1;
-    if (*(const int *)ctx) return 0;
+    if (((const WKN51_PUBLICATION *)ctx)->FirstEdition) return 0;
     setLookup = (WK51_SET_LOOKUP)WkW120PeldrGetProcAddress(*module, "WkN51SetNativeLookup", 0);
     if (!setLookup || !WkW120PeldrGetProcAddress(*module, WKW120_SET_REGISTERED, 0)) {
         if (WkW120PeldrFreeModule(*module, 0) != 0)
@@ -606,12 +613,19 @@ static long WK_CDECL wkAddTable(void *ctx, unsigned long *table, const char *mod
 {
     long rc;
 #ifdef WK_N51_VXD
+    const WKN51_PUBLICATION *publication = (const WKN51_PUBLICATION *)ctx;
     unsigned long root;
 
     /* The FE native array occupies ordinals 1 through 261. */
-    if (*(const int *)ctx) ordinalBase = 0x1000;
-    (void)wkN51ReportDevNodes("Device_Init before ndis.sys publication", &root);
-    WkW120Debug("WKN51: Device_Init publishing ndis.sys\r\n");
+    if (publication->FirstEdition) ordinalBase = 0x1000;
+    if (publication->Early) {
+        /* CONFIGMG is still setting up devloaders. The normal tree walk
+         * is a retry diagnostic and is only needed on the fallback path. */
+        WkW120Debug("WKN51: Register_DevLoader publishing ndis.sys\r\n");
+    } else {
+        (void)wkN51ReportDevNodes("Device_Init before ndis.sys publication", &root);
+        WkW120Debug("WKN51: Device_Init publishing ndis.sys\r\n");
+    }
 #else
     (void)ctx;
 #endif
@@ -620,7 +634,9 @@ static long WK_CDECL wkAddTable(void *ctx, unsigned long *table, const char *mod
 #ifdef WK_N51_VXD
     if (!rc && *table) {
         wkN51TablePublished = 1;
-        WkW120Debug("WKN51: registered ndis.sys\r\n");
+        wkN51EarlyPublished = publication->Early;
+        WkW120Debug(publication->Early ? "WKN51: registered ndis.sys via Register_DevLoader\r\n" :
+            "WKN51: registered ndis.sys via Device_Init\r\n");
     }
 #endif
     return rc;
@@ -954,8 +970,12 @@ static int wkN51RetryStatus(const char *action, const char *key, unsigned long n
     WkW120Debug(", Problem 02 still present: ");
     if (result != 0)
         WkW120Debug("unknown\r\n");
-    else
-        WkW120Debug(failed ? "yes\r\n" : "no\r\n");
+    else {
+        WkW120Debug(failed ? "yes" : "no");
+        WkW120Debug(", DN status ");
+        wkDebugHex(status);
+        WkW120Debug("\r\n");
+    }
     return failed;
 }
 
@@ -1006,6 +1026,7 @@ void WK_CDECL WkN51InitComplete(void)
     unsigned long result;
 
     if (!wkN51TablePublished || wkN51RetrySubmitted) return;
+    if (wkN51EarlyPublished) return;
     /* CONFIGMG can call back inline. Consume the boot's pass first. */
     wkN51RetrySubmitted = 1;
     result = WkN51CallAtAppyTime(wkN51RetryDevNodes, 0, 0);
@@ -1013,42 +1034,56 @@ void WK_CDECL WkN51InitComplete(void)
     wkDebugHex(result);
     WkW120Debug("\r\n");
 }
+
+void WK_CDECL WkN51Publish(int early)
+{
+    WKW120_ENTRY entry = WkW120Entries[0];
+    WKN51_PUBLICATION publication;
+    const WKW120_LOADER loader = {
+        &publication, wkAllocate, wkFree, wkLoad, wkResolve, wkDetect,
+        wkAddTable, wkRemoveTable, wkFreeLibrary, wkLog, wkReadOption
+    };
+
+    if (wkN51TablePublished || wkN51Publishing) return;
+    wkN51Publishing = 1;
+    publication.FirstEdition = 0;
+    publication.Early = early;
+    if (wkN51Prepare(&entry, &publication.FirstEdition)) {
+        wkN51Log("selected library: ", entry.Library);
+        WkW120VxdRun(&loader, &entry, 1);
+        if (wkN51TablePublished) wkN51PublishedLibrary = entry.Library;
+    }
+    wkN51Publishing = 0;
+}
+
+#ifdef WK_N51_VXD_TEST
+void WK_CDECL WkN51TestResetPublication(void)
+{
+    wkN51Power = 0;
+    wkN51TablePublished = wkN51EarlyPublished = wkN51RetrySubmitted = 0;
+    wkN51PublishedLibrary = 0;
+}
+#endif
 #endif
 
 void WK_CDECL WkW120VxdDeviceInit(void)
 {
 #ifdef WK_N51_VXD
-    WKW120_ENTRY entry = WkW120Entries[0];
-    int firstEdition = 0;
-#else
-    int option = 0;
-#endif
-    const WKW120_LOADER loader = {
-#ifdef WK_N51_VXD
-        &firstEdition,
-#else
-        &option,
-#endif
-        wkAllocate, wkFree, wkLoad, wkResolve, wkDetect,
-        wkAddTable, wkRemoveTable, wkFreeLibrary, wkLog, wkReadOption
-    };
-#ifdef WK_N51_VXD
-    /* Give the core the selected name so its load errors name the file it tried. */
-    wkN51Power = 0;
-    wkN51TablePublished = 0;
     WkW120Debug("WKN51: Device_Init\r\n");
-    if (wkN51Prepare(&entry, &firstEdition)) {
-        wkN51Log("selected library: ", entry.Library);
-        WkW120VxdRun(&loader, &entry, 1);
-    }
+    WkN51Publish(0);
     if (!wkN51TablePublished)
         WkW120Debug("WKN51: Device_Init did not publish ndis.sys\r\n");
     if (wkN51Power) {
         wkN51PowerEvent(7, 0);
         if (WkN51RegisterPower(wkN51PowerEvent, 0x80000000UL) != 0)
-            wkN51Log("could not register power callback: ", entry.Library);
+            wkN51Log("could not register power callback: ", wkN51PublishedLibrary);
     }
 #else
+    int option = 0;
+    const WKW120_LOADER loader = {
+        &option, wkAllocate, wkFree, wkLoad, wkResolve, wkDetect,
+        wkAddTable, wkRemoveTable, wkFreeLibrary, wkLog, wkReadOption
+    };
     WkW120Debug("WKW120: Device_Init\r\n");
     WkW120VxdRun(&loader, WkW120Entries, WkW120EntryCount);
     wkAddUsbdAlias(option);
