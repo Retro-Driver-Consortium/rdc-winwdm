@@ -38,7 +38,7 @@ Eleven names, listed in `scripts/imports/setup.exe.allow`: ten of `kernel32.dll`
 
 ## 5. Tests and what is not read
 
-The host test covers the version table, path construction, command-line quoting with and without whitespace in the child path, and forwarding an empty tail or a tail containing quotes. The guest readings of the zip (the first page of the right edition on Windows 95 OSR2, NT 3.1, 98 SE and 2000, and one full install through the parent) are recorded with the release.
+The host test covers the version table, path construction, command-line quoting with and without whitespace in the child path, and forwarding an empty tail or a tail containing quotes. The guest readings of the zip (the first page of the right edition and a full install through the parent, on each system) are recorded in the "Guest readings" section of `releases/rdc-winwdm-1.2.md`. They were read on the zip of the release before its `licenses` folder gained `wpa_supplicant.txt`; that change alters no binary, so the readings hold for the released zip.
 
 ## Open items
 

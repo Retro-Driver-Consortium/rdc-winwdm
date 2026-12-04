@@ -174,6 +174,7 @@ def selftest():
         src = build_tree(root, with_win3=True)
         old = os.path.join(root, "releases", kit, "WIN3")
         os.makedirs(old)
+        open(os.path.join(root, "releases", kit, "SHA256SUMS"), "wb").write(b"old")
         for name in ("SETUP.EXE", "WINWDM.386", "W130.386"):
             with open(os.path.join(old, name), "wb") as f:
                 f.write(b"old")

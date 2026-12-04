@@ -7,4 +7,4 @@ What each release contained: each file's name, size and SHA-256, and the commit 
 The WIN3 installer and experimental Windows 3.1 and Windows for Workgroups 3.11 hosts remain release 2 work. See the [RDC USB release scope](../docs/using/release-notes.md#release-scope).
 
 - [1.1-pre.md](1.1-pre.md): the WINWDM 1.1-pre tree's `bin/`, as the maintainers placed it, with the three driver host files `dev` later rebuilt in it.
-- [rdc-winwdm-1.2.md](rdc-winwdm-1.2.md): rdc-winwdm 1.2 (2026-12-04), the first release; its kit is tracked in [rdc-winwdm-1.2/](rdc-winwdm-1.2/) and is what `rdc-winwdm-1.2.zip` holds.
+- [rdc-winwdm-1.2.md](rdc-winwdm-1.2.md): rdc-winwdm 1.2, the first release; its kit is tracked in [rdc-winwdm-1.2/](rdc-winwdm-1.2/) and is what `rdc-winwdm-1.2.zip` holds.

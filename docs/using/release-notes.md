@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-Notes for WINWDM 1.2, released 2026-12-04, the first WINWDM kit. Wording approval for the earlier text is recorded in roadmap question 566.
+Notes for rdc-winwdm 1.2, released 2026-12-04, the first WINWDM kit. Wording approval for the earlier text is recorded in roadmap question 566.
 
 ## Release scope
 

@@ -85,6 +85,9 @@ members["SHA256SUMS"] = checksums.encode("utf-8")
 
 # The stage is exactly this release's tree: replace it whole.
 if stage.exists():
+    # Only ever remove a previous stage of a release: a folder with its SHA256SUMS.
+    if not (stage / "SHA256SUMS").is_file():
+        raise SystemExit("release.py: refusing to replace a folder that is not a release stage: " + str(stage))
     shutil.rmtree(stage)
 for member, data in sorted(members.items()):
     target = stage / member
