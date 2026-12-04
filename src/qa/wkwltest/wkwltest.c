@@ -993,7 +993,7 @@ static NDIS_STATUS send(NDIS_HANDLE context, PNDIS_PACKET packet, UINT flags)
     ULONG n = 0;
     WKWL_IO *io;
 #if defined(WKWLTEST_51) || defined(WKWLTEST_FE)
-    static unsigned sendTraces = 24;
+    static unsigned sendTraces = 64;
 #endif
 #ifdef WKWLTEST_CANCEL_PROBE
     NDIS_STATUS probeResult;
@@ -1035,6 +1035,9 @@ static NDIS_STATUS send(NDIS_HANDLE context, PNDIS_PACKET packet, UINT flags)
     /* A frame the radio would not send (no association, no key yet) is
      * done with: the air takes it as lost. */
     if (n < 14 || !WkwlFrameOut(&a->Radio, io->Buffer, n)) {
+#if defined(WKWLTEST_51) || defined(WKWLTEST_FE)
+        { static unsigned dropTraces = 24; if (dropTraces) { --dropTraces; say("radio dropped frame", n); } }
+#endif
         dropTx(a, io);
         return NDIS_STATUS_SUCCESS;
     }
