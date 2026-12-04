@@ -64,18 +64,8 @@ FAMILIES = ("98 FE", "98 SE", "ME", "2000")
 KINDS = ("portable", "system-object", "hard")
 STATES = ("exact", "partial", "none")
 APPROX_FILE = "kernel/wkw120opt.c"
-# The names a reading holds (design record 0042, section 4.3): question 502's
-# five remaining names and IoReleaseRemoveLockAndWaitEx on 98 SE and ME.
-# A held name recorded none on a system is supplied by the supplement's default build, never
-# approximated, so its Approx is "-".
-HELD = (
-    "KeRemoveByKeyDeviceQueueIfBusy",
-    "IoReuseIrp",
-    "IoCreateNotificationEvent",
-    "IoCreateSynchronizationEvent",
-    "ZwDeleteValueKey",
-    "IoReleaseRemoveLockAndWaitEx",
-)
+# Question 503's split remove-lock name has no approximation on SE and Me.
+SPLIT = ("IoReleaseRemoveLockAndWaitEx",)
 HERE = os.path.dirname(os.path.abspath(__file__))
 SURFACE_DIR = os.path.join(HERE, "..", "..", "docs", "testing", "wdm-120-surface")
 SURFACE = os.path.join(SURFACE_DIR, "wdm120-surface.csv")
@@ -219,10 +209,10 @@ def check_row(key, k, fam):
     if not k["Why"].strip():
         raise TableError("%s: no why" % where)
     # A name recorded none on a family is approximated (0042, section 4.6)
-    # unless a reading holds it; its Approx is the approximation's file then,
-    # and "-" for every other row.
+    # except for the split remove-lock routine. Approx holds the file of a
+    # supplied approximation or "-".
     none_any = any(k[f] == "none" for f in FAMILIES)
-    approximated = none_any and k["Name"] not in HELD
+    approximated = none_any and k["Name"] not in SPLIT
     if k["Approx"] not in (APPROX_FILE, "-"):
         raise TableError("%s: Approx %r" % (where, k["Approx"]))
     if (k["Approx"] == APPROX_FILE) != approximated:
@@ -415,7 +405,7 @@ def selftest_table(t):
     good = (head + "NTOSKRNL.EXE,IoB,portable,KeX hal:KfL,kernel/a.c,exact,-,-,-,a reason,-\r\n"
             "HAL.DLL,KeF,portable,-,kernel/b.c,exact,partial,exact,-,\"a reason, with a comma\",-\r\n"
             "NTOSKRNL.EXE,IoC,system-object,-,-,-,-,-,none,another,kernel/wkw120opt.c\r\n"
-            "NTOSKRNL.EXE,IoReleaseRemoveLockAndWaitEx,portable,-,-,-,none,none,-,held reading,-\r\n")
+            "NTOSKRNL.EXE,IoReleaseRemoveLockAndWaitEx,portable,-,-,-,none,none,-,split by design,-\r\n")
     kp = os.path.join(t, "k.csv")
     out = os.path.join(t, "native.csv")
 
@@ -442,8 +432,8 @@ def selftest_table(t):
         return "native.csv first row %r" % text[:200]
     if "NTOSKRNL.EXE,IoC,present,present,present,absent,absent,present,present,system-object,-,-,-,-,-,none,another,kernel/wkw120opt.c" not in text:
         return "native.csv IoC row"
-    if "NTOSKRNL.EXE,IoReleaseRemoveLockAndWaitEx,present,absent,absent,present,present,present,present,portable,-,-,-,none,none,-,held reading,-" not in text:
-        return "native.csv held row"
+    if "NTOSKRNL.EXE,IoReleaseRemoveLockAndWaitEx,present,absent,absent,present,present,present,present,portable,-,-,-,none,none,-,split by design,-" not in text:
+        return "native.csv split row"
     if verify(kp, out) != 4:
         return "verify count"
     bad = {
@@ -459,7 +449,7 @@ def selftest_table(t):
         "a bad state": good.replace("exact,partial", "exact,approximate"),
         "an unquoted comma in a why": good.replace("\"a reason, with a comma\"", "a reason, with a comma"),
         "a none row without Approx": good.replace(",none,another,kernel/wkw120opt.c", ",none,another,-"),
-        "an Approx on a held row": good.replace(",held reading,-", ",held reading,kernel/wkw120opt.c"),
+        "an Approx on a split row": good.replace(",split by design,-", ",split by design,kernel/wkw120opt.c"),
         "an Approx where nothing is none": good.replace(",a reason,-", ",a reason,kernel/wkw120opt.c"),
     }
     for what, text_k in bad.items():

@@ -219,6 +219,7 @@ NT 4.0,XP,ntoskrnl.exe,vDbgPrintEx,legacy-partial,withdraw,legacy-partial,"Retai
 98 FE,466,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,withdraw,legacy-partial,Full XP Unicode case folding and hash semantics
 98 FE,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP bounds and required-field validation
 98 FE,466,ntoskrnl.exe,RtlValidSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP security descriptor validation
+98 FE,466,ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for private handle ownership on other native registry delete failures
 98 SE,466,ntoskrnl.exe,ExIsProcessorFeaturePresent,legacy-partial,withdraw,legacy-partial,Verified per-feature processor and OS support
 98 SE,466,ntoskrnl.exe,KeReadStateEvent,legacy-partial,withdraw,legacy-partial,A non-consuming dispatcher event state read
 98 SE,466,ntoskrnl.exe,MmGetSystemRoutineAddress,legacy-partial,withdraw,legacy-partial,Module-correct static and dynamic resolution of the same qualified exports
@@ -227,6 +228,7 @@ NT 4.0,XP,ntoskrnl.exe,vDbgPrintEx,legacy-partial,withdraw,legacy-partial,"Retai
 98 SE,466,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,withdraw,legacy-partial,Full XP Unicode case folding and hash semantics
 98 SE,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP bounds and required-field validation
 98 SE,466,ntoskrnl.exe,RtlValidSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP security descriptor validation
+98 SE,466,ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for private handle ownership on other native registry delete failures
 Me,466,ntoskrnl.exe,ExIsProcessorFeaturePresent,legacy-partial,withdraw,legacy-partial,Verified per-feature processor and OS support
 Me,466,ntoskrnl.exe,KeReadStateEvent,legacy-partial,withdraw,legacy-partial,A non-consuming dispatcher event state read
 Me,466,ntoskrnl.exe,MmGetSystemRoutineAddress,legacy-partial,withdraw,legacy-partial,Module-correct static and dynamic resolution of the same qualified exports
@@ -235,6 +237,7 @@ Me,466,ntoskrnl.exe,MmMapLockedPagesSpecifyCache,legacy-partial,withdraw,legacy-
 Me,466,ntoskrnl.exe,RtlHashUnicodeString,legacy-partial,withdraw,legacy-partial,Full XP Unicode case folding and hash semantics
 Me,466,ntoskrnl.exe,RtlValidRelativeSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP bounds and required-field validation
 Me,466,ntoskrnl.exe,RtlValidSecurityDescriptor,legacy-partial,withdraw,legacy-partial,Complete XP security descriptor validation
+Me,466,ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,withdraw,legacy-partial,Retained default needs an exact implementation for private handle ownership on other native registry delete failures
 2000 RTM,XP,ntoskrnl.exe,HalDispatchTable,legacy-partial,retain native cell,legacy-partial,"A typed XP-compatible HAL dispatch table, with callable slots and verified native address and layout"
 2000 RTM,466,ntoskrnl.exe,MmAdvanceMdl,legacy-partial,withdraw,opt-in-partial,MDL advancement with page ownership and release preserved
 2000 SP1,XP,ntoskrnl.exe,HalDispatchTable,legacy-partial,retain native cell,legacy-partial,"A typed XP-compatible HAL dispatch table, with callable slots and verified native address and layout"

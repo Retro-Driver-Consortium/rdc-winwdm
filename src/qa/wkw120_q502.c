@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * One question 502 case per image. The event-state image binds the public
- * WKW120 export. The held cases use private exports.
+ * WKW120 export. Every case checks its public lookup.
  */
 #include <ntddk.h>
 
@@ -103,7 +103,7 @@ static BOOLEAN probe(PVOID target)
 
 #elif Q502_CASE == 2
 #define TARGET "KeRemoveByKeyDeviceQueueIfBusy"
-#define HELD L"KeRemoveByKeyDeviceQueueIfBusy"
+#define PUBLIC L"KeRemoveByKeyDeviceQueueIfBusy"
 typedef PKDEVICE_QUEUE_ENTRY (NTAPI *REMOVE_BUSY)(PKDEVICE_QUEUE, ULONG);
 
 static BOOLEAN removeIs(REMOVE_BUSY removeBusy, PKDEVICE_QUEUE queue, ULONG key,
@@ -143,7 +143,7 @@ static BOOLEAN probe(PVOID target)
 }
 #elif Q502_CASE == 3
 #define TARGET "IoReuseIrp"
-#define HELD L"IoReuseIrp"
+#define PUBLIC L"IoReuseIrp"
 typedef VOID (NTAPI *REUSE)(PIRP, NTSTATUS);
 
 static BOOLEAN reuseChecks(REUSE reuse, CCHAR count, BOOLEAN chargeQuota)
@@ -198,13 +198,13 @@ static BOOLEAN probe(PVOID target)
 /* NTKERN on the 98 family has no BaseNamedObjects directory. */
 #if Q502_CASE == 4
 #define TARGET "IoCreateNotificationEvent"
-#define HELD L"IoCreateNotificationEvent"
+#define PUBLIC L"IoCreateNotificationEvent"
 #define EVENT_NAME L"\\WkQ502Notification"
 #define EVENT_TYPE_NATIVE NotificationEvent
 #define SECOND_WAIT STATUS_SUCCESS
 #else
 #define TARGET "IoCreateSynchronizationEvent"
-#define HELD L"IoCreateSynchronizationEvent"
+#define PUBLIC L"IoCreateSynchronizationEvent"
 #define EVENT_NAME L"\\WkQ502Synchronization"
 #define EVENT_TYPE_NATIVE SynchronizationEvent
 #define SECOND_WAIT STATUS_TIMEOUT
@@ -311,7 +311,7 @@ static BOOLEAN probe(PVOID target, LOOKUP lookup)
 }
 #elif Q502_CASE == 6
 #define TARGET "ZwDeleteValueKey"
-#define HELD L"ZwDeleteValueKey"
+#define PUBLIC L"ZwDeleteValueKey"
 typedef NTSTATUS (NTAPI *DELETE_VALUE)(HANDLE, PUNICODE_STRING);
 
 static BOOLEAN checkValue(const char *label, HANDLE key, PUNICODE_STRING name,
@@ -361,7 +361,9 @@ static NTSTATUS closeDeleteHandle(HANDLE key, PUNICODE_STRING control, const cha
 static BOOLEAN probe(PVOID target)
 {
     DELETE_VALUE deleteValue = (DELETE_VALUE)target;
-    UNICODE_STRING path, native, wrapper, control;
+    UNICODE_STRING path, native, wrapper, control, longName;
+    WCHAR longData[201];
+    ULONG i;
     OBJECT_ATTRIBUTES attributes;
     HANDLE key = NULL, deleteKey = NULL;
     ULONG disposition = 0xFFFFFFFFUL, data = 0x502;
@@ -374,6 +376,7 @@ static BOOLEAN probe(PVOID target)
     RtlInitUnicodeString(&native, L"NativeHandle");
     RtlInitUnicodeString(&wrapper, L"Wrapper");
     RtlInitUnicodeString(&control, L"Keep");
+    RtlInitUnicodeString(&longName, L"LongSz");
     InitializeObjectAttributes(&attributes, &path, OBJ_CASE_INSENSITIVE, NULL, NULL);
     /* Establish fixture ownership without relying on the create disposition. */
     status = ZwOpenKey(&key, KEY_ALL_ACCESS, &attributes);
@@ -425,11 +428,38 @@ static BOOLEAN probe(PVOID target)
                 controlKept && NT_SUCCESS(deleteClosed);
         }
     }
+    /* A delete of a value that is not there: NAME_NOT_FOUND, and the wrapper
+     * closed its own private handle (a query on the caller's handle still works). */
+    {
+        UNICODE_STRING missing;
+        ULONG scratch[(FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(ULONG))/sizeof(ULONG)];
+        ULONG used2;
+        RtlInitUnicodeString(&missing, L"NoSuchValue502");
+        deleted = deleteValue(key, &missing);
+        value("missing-delete", deleted);
+        status = ZwQueryValueKey(key, &control, KeyValuePartialInformation, scratch, sizeof(scratch), &used2);
+        value("caller-handle-after-missing-delete", status);
+        wrapperOk = wrapperOk && deleted == STATUS_OBJECT_NAME_NOT_FOUND && NT_SUCCESS(status);
+    }
+    for (i = 0; i < sizeof(longData) / sizeof(longData[0]) - 1; ++i)
+        longData[i] = L'X';
+    longData[i] = 0;
+    status = ZwSetValueKey(key, &longName, 0, REG_SZ, longData, sizeof(longData));
+    value("long-sz-set", status);
+    if (NT_SUCCESS(status)) {
+        deleted = deleteValue(key, &longName);
+        value("long-sz-delete", deleted);
+        wrapperDeleted = checkValue("long-sz-gone", key, &longName, FALSE, 0);
+        controlKept = checkValue("query-control-after-long-sz", key, &control, TRUE, data);
+        wrapperOk = wrapperOk && NT_SUCCESS(deleted) && wrapperDeleted && controlKept;
+    } else {
+        wrapperOk = FALSE;
+    }
     removed = ZwDeleteKey(key);
     value("delete-fixture-key", removed);
-    closed = ZwClose(key);
-    value("close-fixture-key", closed);
-    return NT_SUCCESS(removed) && NT_SUCCESS(closed) && nativeOk && wrapperOk;
+    closed = closeDeleteHandle(key, &control, "close-fixture-key");
+    return NT_SUCCESS(removed) && (NT_SUCCESS(closed) || closed == STATUS_INVALID_HANDLE) &&
+        nativeOk && wrapperOk;
 }
 #else
 #error Select exactly one question 502 case.
@@ -454,14 +484,14 @@ int __cdecl WkQ502Run(PVOID target, LOOKUP lookup, REPORT emit)
     address = (PULONG)lookup(&name);
     value("published-data", address ? *address : 0);
     ok = target && address && *address == 0x7FFFFFFFUL;
-#if Q502_CASE == 1
     RtlInitUnicodeString(&name, PUBLIC);
+#if Q502_CASE == 1
     ok = ok && lookup(&name) == target && (PVOID)KeReadStateEvent == target;
-    value("public-binding", ok);
 #else
-    RtlInitUnicodeString(&name, HELD);
-    ok = ok && !lookup(&name);
+    /* Every question 502 name is released: the public lookup answers the export. */
+    ok = ok && lookup(&name) == target;
 #endif
+    value("public-binding", ok);
     if (!ok)
         return 0;
     report("Q502 BEGIN " TARGET "\r\n");

@@ -1127,7 +1127,7 @@ class Build:
         # set), so without nt_legacy.h, whose stdcall KeAcquireSpinLock the
         # common set does not have.
         ntddk_fi = ['-FI' + os.path.join(self.w2k, 'inc', 'ddk', 'ntddk.h')]
-        objs = [self.cc('W120/wkw120', 'kernel/wkw120.c', self.nt(self.avstream_flags)),
+        objs = [self.cc('W120/wkw120', 'kernel/wkw120.c', self.ddk(self.avstream_flags)),
                 self.cc('W120/wkw120opt', 'kernel/wkw120opt.c', self.nt()),
                 self.cc('W120/wdmcpu', 'kernel/wdmcpu.c', self.driver()),
                 self.cc('W120/wdxpversion', 'kernel/wdxpversion.c', self.driver()),

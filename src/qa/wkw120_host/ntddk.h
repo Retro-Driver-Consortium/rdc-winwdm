@@ -85,6 +85,8 @@ typedef struct { ULONG Length; HANDLE RootDirectory; PUNICODE_STRING ObjectName;
 #define STATUS_UNSUCCESSFUL ((NTSTATUS)0xc0000001L)
 #define STATUS_MORE_PROCESSING_REQUIRED ((NTSTATUS)0xc0000016L)
 #define STATUS_NOT_SUPPORTED ((NTSTATUS)0xc00000bbL)
+#define STATUS_BUFFER_OVERFLOW ((NTSTATUS)0x80000005L)
+#define STATUS_OBJECT_TYPE_MISMATCH ((NTSTATUS)0xc0000024L)
 #define STATUS_BUFFER_TOO_SMALL ((NTSTATUS)0xc0000023L)
 #define STATUS_DELETE_PENDING ((NTSTATUS)0xc0000056L)
 #define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
@@ -95,6 +97,8 @@ typedef struct { ULONG Length; HANDLE RootDirectory; PUNICODE_STRING ObjectName;
 #define EVENT_ALL_ACCESS 0x1f0003
 #define KEY_READ 0x20019
 #define KEY_WRITE 0x20006
+#define KEY_QUERY_VALUE 0x0001
+#define KEY_SET_VALUE 0x0002
 #define RTL_REGISTRY_ABSOLUTE 0
 #define REG_OPTION_NON_VOLATILE 0
 #define STATUS_INVALID_DEVICE_STATE ((NTSTATUS)0xc0000184L)
@@ -306,13 +310,20 @@ typedef struct _FILE_OBJECT {
     PDEVICE_OBJECT DeviceObject;
 } FILE_OBJECT, *PFILE_OBJECT;
 
+typedef struct _KEY_VALUE_BASIC_INFORMATION {
+    ULONG TitleIndex;
+    ULONG Type;
+    ULONG NameLength;
+    WCHAR Name[1];
+} KEY_VALUE_BASIC_INFORMATION;
+
 typedef struct _KEY_VALUE_PARTIAL_INFORMATION {
     ULONG TitleIndex;
     ULONG Type;
     ULONG DataLength;
     UCHAR Data[1];
 } KEY_VALUE_PARTIAL_INFORMATION;
-typedef enum { KeyValuePartialInformation } KEY_VALUE_INFORMATION_CLASS;
+typedef enum { KeyValueBasicInformation, KeyValueFullInformation, KeyValuePartialInformation } KEY_VALUE_INFORMATION_CLASS;
 #define REG_MULTI_SZ 7
 #define RTL_REGISTRY_HANDLE 1
 
@@ -439,8 +450,6 @@ extern VOID IoFreeMdl(PMDL mdl);
 #define KeAcquireSpinLock(a, b) *(b) = KfAcquireSpinLock(a)
 #define KeReleaseSpinLock(a, b) KfReleaseSpinLock(a, b)
 
-/* The object type WKW120.SYS dereferences for ObReferenceObjectByHandle
- * (design record 0041, section 4.2); the test defines the variable. */
 extern POBJECT_TYPE *ExEventObjectType;
 
 /* What kernel/wkw120opt.c's approximations take of the kit (design record

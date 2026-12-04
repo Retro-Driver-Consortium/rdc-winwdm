@@ -118,7 +118,7 @@ static const WKW120_NAME *wkNameOf(const WKW120_ENTRY *entry, unsigned short ind
 
 /* Whether entry's name at index may be registered, given the detections of
  * that entry, the option and whether the running system's opted-in set is
- * complete: absent, not held by question 502, an option name only with the
+ * complete: absent, with no held flag, an option name only with the
  * option, the level name only with the option and a complete set, and its
  * Requires name (an index into the same entry) absent where it has one. */
 static int wkKept(const WKW120_ENTRY_STATE *es, unsigned short index, int option, int complete)

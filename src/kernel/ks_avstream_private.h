@@ -7,9 +7,25 @@
 #define WK_AVSTREAM_PRIVATE_H
 
 #define _KSDDK_
+#ifdef WK_AVS_NATIVE
+/* MSVC 6 rejects adding dllimport to the Windows 2000 DDK declarations.
+ * Hide those declarations so the references below use WKW120's data IAT. */
+#define ExEventObjectType WkDdkExEventObjectType
+#define ExSemaphoreObjectType WkDdkExSemaphoreObjectType
+#define IoFileObjectType WkDdkIoFileObjectType
+#endif
 #include "nt_legacy.h"
+#ifdef WK_AVS_NATIVE
+#undef ExEventObjectType
+#undef ExSemaphoreObjectType
+#undef IoFileObjectType
+extern __declspec(dllimport) POBJECT_TYPE *ExEventObjectType;
+extern __declspec(dllimport) POBJECT_TYPE *ExSemaphoreObjectType;
+extern __declspec(dllimport) POBJECT_TYPE *IoFileObjectType;
+#endif
 #include <ks.h>
 #include "ks_avstream.h"
+#include "wkw120_private.h"
 
 #ifdef WK_AVSTREAM_TRACE
 void WhLog(const char *format, ...);

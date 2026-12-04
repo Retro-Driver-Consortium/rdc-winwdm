@@ -1,11 +1,12 @@
 /* Counted NT file names carry the pin class, a separator and binary create data. */
-#ifdef WK_AVS_QEMU_MAP98
+#if defined(WK_AVS_NATIVE) || defined(WK_AVS_QEMU_MAP98)
 #include "ks_avstream_private.h"
 #include "ks_avstream_trace.h"
 #else
 #define _KSDDK_
 #include "nt_legacy.h"
 #include <ks.h>
+#include "wkw120_private.h"
 #endif
 #ifdef WK_AVS_NATIVE
 /* The supplement already imports the kernel's byte comparison. */
@@ -186,8 +187,8 @@ NTSTATUS NTAPI KsValidateConnectRequest(PIRP irp, ULONG count, const KSPIN_DESCR
     status = supportsFormat(pin, format);
     if (!NT_SUCCESS(status)) goto fail;
     if (captured->PinToHandle) {
-        status = ObReferenceObjectByHandle(captured->PinToHandle, 0, *IoFileObjectType, irp->RequestorMode,
-                                           (PVOID *)&peer, NULL);
+        status = ObReferenceObjectByHandle(captured->PinToHandle, 0, AVS_TYPE_IMPORT(IoFileObjectType),
+                                           irp->RequestorMode, (PVOID *)&peer, NULL);
         if (!NT_SUCCESS(status)) goto fail;
         ObDereferenceObject(peer);
     }

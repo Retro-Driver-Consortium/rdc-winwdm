@@ -160,7 +160,7 @@ NTSTATUS WkAvsMasterClock(AVS_REQUEST *request, BOOLEAN get)
     handle = *(HANDLE *)request->Output;
     if (handle) {
         AVS_OBJECT *clock;
-        status = ObReferenceObjectByHandle(handle, FILE_READ_DATA, *IoFileObjectType,
+        status = ObReferenceObjectByHandle(handle, FILE_READ_DATA, AVS_TYPE_IMPORT(IoFileObjectType),
                                            request->Outer->RequestorMode, (PVOID *)&file, NULL);
         if (!NT_SUCCESS(status)) return status;
         clock = WkAvsFromFile(file);

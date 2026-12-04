@@ -194,7 +194,15 @@ def selftest():
     import tempfile
     with tempfile.TemporaryDirectory() as t:
         rows = wkw120list.names()
+        if any(row["flags"] & wkw120list.W120_HELD for row in rows):
+            return "the tracked detector list has a held name"
         write(t, rows)
+        synthetic = {"module": "ntoskrnl.exe", "name": "IoTestHeld",
+                     "detect": len(rows), "flags": wkw120list.W120_HELD}
+        write(t, [synthetic])
+        with open(os.path.join(t, name_of(synthetic["detect"], synthetic["name"])), "rb") as f:
+            if parse(f.read()) != ("ntoskrnl.exe", "IoTestHeld"):
+                return "the synthetic held name has no valid detector"
         with open(os.path.join(t, "WKDUSBD.SYS"), "rb") as f:
             if parse(f.read()) != ("usbd.sys", "USBD_CreateConfigurationRequestEx"):
                 return "the class-library detector import is wrong"

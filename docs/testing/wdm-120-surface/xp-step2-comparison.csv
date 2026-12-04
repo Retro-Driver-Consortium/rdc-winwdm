@@ -923,9 +923,9 @@ XP extra,95 OSR2,rdcuxhci.sys,hal.dll,HalGetBusData,legacy-partial,hosted-pendin
 466,NT 3.50,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
 466,NT 3.51,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
 466,NT 4.0,(capability),ntoskrnl.exe,ZwDeleteValueKey,exact,exact,exact,1,1,1,1
-466,98 FE,(capability),ntoskrnl.exe,ZwDeleteValueKey,held,held,held,0,0,0,0
-466,98 SE,(capability),ntoskrnl.exe,ZwDeleteValueKey,held,held,held,0,0,0,0
-466,Me,(capability),ntoskrnl.exe,ZwDeleteValueKey,held,held,held,0,0,0,0
+466,98 FE,(capability),ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,98 SE,(capability),ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
+466,Me,(capability),ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,legacy-partial,legacy-partial,1,1,1,1
 466,2000 RTM,(capability),ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
 466,2000 SP1,(capability),ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1
 466,2000 SP3,(capability),ntoskrnl.exe,ZwDeleteValueKey,system,system,system,1,1,1,1

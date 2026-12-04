@@ -291,18 +291,21 @@ VOID WkAvsRemoveEvents(AVS_OBJECT *object) { removeEvents(object, NULL, TRUE); }
 
 static NTSTATUS refHandle(AVS_REGISTRATION *r, HANDLE handle, BOOLEAN event, KPROCESSOR_MODE mode)
 {
-    POBJECT_TYPE *type;
+    POBJECT_TYPE type;
     NTSTATUS status;
 #ifdef WK_HOST
-    type = (POBJECT_TYPE *)WhResolveImport("ntoskrnl.exe", event ? "ExEventObjectType" : "ExSemaphoreObjectType");
+    /* WDMHOST resolves the NT export's cell address, or its own fallback cell. */
+    POBJECT_TYPE *cell = (POBJECT_TYPE *)WhResolveImport("ntoskrnl.exe",
+        event ? "ExEventObjectType" : "ExSemaphoreObjectType");
+    type = cell ? *cell : NULL;
 #elif defined(WK_AVS_EARLY_NT)
     type = NULL;
 #else
-    type = event ? ExEventObjectType : ExSemaphoreObjectType;
+    type = AVS_TYPE_IMPORT(event ? ExEventObjectType : ExSemaphoreObjectType);
 #endif
-    if (!type || !*type) return STATUS_NOT_SUPPORTED;
+    if (!type) return STATUS_NOT_SUPPORTED;
     status = ObReferenceObjectByHandle(handle, event ? EVENT_MODIFY_STATE : SEMAPHORE_MODIFY_STATE,
-                                       *type, mode, &r->Target, NULL);
+                                       type, mode, &r->Target, NULL);
     r->Referenced = NT_SUCCESS(status);
     return status;
 }

@@ -14,7 +14,9 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SRC / "installer"))
 from build_msvc import Build, wkw120_alias_pairs
-from mkw120sys import BOOT_EXCLUDED, image_exports, image_layout, read_common
+from mkw120sys import (BOOT_EXCLUDED, NATIVE, SYSTEMS, binding_sets, exports,
+                       image_exports, image_layout, read_common, read_native)
+from wkw120list import W120_HELD, names
 
 
 class Capture:
@@ -44,6 +46,22 @@ class BootAliases(unittest.TestCase):
     def test_malformed_symbol_names_itself(self):
         with self.assertRaisesRegex(SystemExit, r"_KeInitializeEvent@bad"):
             wkw120_alias_pairs(("_KeInitializeEvent@bad",))
+
+
+class Question502Bindings(unittest.TestCase):
+    def test_released_names_bind_in_both_modes(self):
+        released = ("IoCreateNotificationEvent", "IoCreateSynchronizationEvent", "ZwDeleteValueKey")
+        entries = {entry["name"]: entry for entry in names()}
+        native = read_native(NATIVE)
+        sets = binding_sets(native, exports(native))
+        for name in released:
+            with self.subTest(name=name):
+                self.assertTrue(entries[name]["detect"])
+                self.assertFalse(entries[name]["flags"] & W120_HELD)
+                for system in SYSTEMS[:3]:
+                    default, opted, _ = sets[system]
+                    self.assertEqual(default[name], "kernel/wkw120.c")
+                    self.assertEqual(opted[name], default[name])
 
 
 class PortClsMedia(unittest.TestCase):

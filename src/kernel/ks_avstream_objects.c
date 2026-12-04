@@ -1571,7 +1571,7 @@ static NTSTATUS preparePin(AVS_OBJECT *object, PIRP irp)
     live->ResetState = KSRESET_END;
     if (object->Connect->PinToHandle) {
         AVS_OBJECT *peer;
-        status = ObReferenceObjectByHandle(object->Connect->PinToHandle, 0, *IoFileObjectType,
+        status = ObReferenceObjectByHandle(object->Connect->PinToHandle, 0, AVS_TYPE_IMPORT(IoFileObjectType),
                                            irp->RequestorMode, (PVOID *)&object->Peer, NULL);
         if (!NT_SUCCESS(status)) return status;
         peer = WkAvsFromFile(object->Peer);

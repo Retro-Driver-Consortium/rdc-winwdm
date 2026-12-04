@@ -15,6 +15,7 @@
 
 extern unsigned AvsIrps, AvsFailIrpAt, AvsReferences, AvsCacheWrites, AvsMapFaultAt;
 extern BOOLEAN AvsSemaphoreLimit;
+extern HANDLE AvsSemaphoreHandle;
 PVOID NTAPI WkW120AvsAddress(const char *name);
 static BOOLEAN use9xMapper;
 BOOLEAN WkW120AvsUses9xMapper(VOID) { return use9xMapper; }
@@ -1074,6 +1075,7 @@ static VOID nativeSemaphoreLimit(VOID)
     KeInitializeEvent(&target, NotificationEvent, FALSE);
     event.SemaphoreHandle.Semaphore = &target;
     event.SemaphoreHandle.Adjustment = 1;
+    AvsSemaphoreHandle = &target;
     expect(ioctl(&file, IOCTL_KS_ENABLE_EVENT, &id, sizeof(id), &event, sizeof(event), UserMode), STATUS_SUCCESS, 0);
     AvsSemaphoreLimit = TRUE;
     assert(KsGenerateEvent(eventEntry) == STATUS_SEMAPHORE_LIMIT_EXCEEDED && !target.State);
@@ -1081,6 +1083,7 @@ static VOID nativeSemaphoreLimit(VOID)
     assert(KsGenerateEvent(eventEntry) == STATUS_SUCCESS && target.State);
     expect(ioctl(&file, IOCTL_KS_DISABLE_EVENT, &event, sizeof(event), NULL, 0, UserMode), STATUS_SUCCESS, 0);
     assert(eventRemoves == removed + 1 && AvsReferences == 1);
+    AvsSemaphoreHandle = NULL;
     expect(send(IRP_MJ_CLOSE, 0, &file), STATUS_SUCCESS, 0);
     end();
 }

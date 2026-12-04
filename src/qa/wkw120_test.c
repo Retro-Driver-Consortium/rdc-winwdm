@@ -7,9 +7,10 @@
  * delegating to the system's Ex* forms on one header, the work item and
  * completion context holding the device object referenced, the asynchronous
  * report's copy and callback, KeRemoveByKeyDeviceQueueIfBusy busy and idle,
- * ZwDeleteValueKey's copy of an unterminated name, ExVerifySuite's strings,
- * MmMapLockedPagesSpecifyCache's flags, the event forms and state, the lookup on both
- * paths, and WkW120Initialize's states.
+ * IoReuseIrp's initializer arguments, status and allocation flags,
+ * ZwDeleteValueKey's private handle and copy of an unterminated name,
+ * ExVerifySuite's strings, MmMapLockedPagesSpecifyCache's flags, the event
+ * forms and state, lookup on both paths, and WkW120Initialize's states.
  *
  * Copyright (c) 2026 Retro Driver Consortium.
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -221,8 +222,11 @@ NTSTATUS ZwCreateEvent(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES at
     *handle = (HANDLE)0x77;
     return createStatus;
 }
-static POBJECT_TYPE anyObjectType;    /* the object type ExEventObjectType names */
-POBJECT_TYPE *ExEventObjectType = &anyObjectType;
+/* VXDLDR puts the object pointer in the import slot. Its first word is a decoy. */
+static POBJECT_TYPE decoyTypeObject, otherTypeObject;
+static POBJECT_TYPE eventTypeObject = (POBJECT_TYPE)&decoyTypeObject;
+POBJECT_TYPE *ExEventObjectType = &eventTypeObject;
+static POBJECT_TYPE referencedType, openedType;
 static NTSTATUS refStatus = STATUS_SUCCESS;
 static long eventObject[8];             /* [0] the count bump() keeps */
 static HANDLE lastClosedHandle;
@@ -232,26 +236,52 @@ NTSTATUS ObReferenceObjectByHandle(HANDLE handle, ACCESS_MASK access, POBJECT_TY
 {
     (void)handle;
     (void)access;
-    (void)type;
+    referencedType = type;
     (void)mode;
     (void)info;
     if (!NT_SUCCESS(refStatus))
         return refStatus;
+    if (type != openedType)
+        return STATUS_OBJECT_TYPE_MISMATCH;
     *object = (PVOID)&eventObject[1];
     ++eventObject[0];
     return STATUS_SUCCESS;
 }
+#define DELETE_CALLER ((HANDLE)0x99)
+#define DELETE_PRIVATE ((HANDLE)0x98)
+static int watchDelete, callerOpen, privateOpen, valuePresent;
+static int privateOpens, deleteCalls, deleteQueries, reusedHandleOpen;
+static NTSTATUS privateOpenStatus, deleteQueryStatus, deleteStatus;
+static ULONG deleteValueDataBytes;
+static PCWSTR queriedDeleteName;
+
 NTSTATUS ZwClose(HANDLE handle)
 {
     lastClosedHandle = handle;
     ++closedCount;
+    if (watchDelete) {
+        CHECK(handle == DELETE_PRIVATE);
+        if (handle != DELETE_PRIVATE)
+            return STATUS_INVALID_HANDLE;
+        if (reusedHandleOpen) {
+            reusedHandleOpen = 0;
+            return STATUS_SUCCESS;
+        }
+        if (!privateOpen)
+            return STATUS_INVALID_HANDLE;
+        privateOpen = 0;
+    }
     return STATUS_SUCCESS;
 }
 
+static int irpInitializations;
 VOID IoInitializeIrp(PIRP irp, USHORT size, CCHAR stack)
 {
-    (void)size;
-    (void)stack;
+    ++irpInitializations;
+    irp->Size = size;
+    irp->StackCount = stack;
+    irp->AllocationFlags = 0;
+    irp->IoStatus.Status = STATUS_SUCCESS;
     irp->MdlAddress = NULL;
     irp->Flags = 0;
     irp->Cancel = FALSE;
@@ -260,18 +290,26 @@ VOID IoInitializeIrp(PIRP irp, USHORT size, CCHAR stack)
 
 /* The name is copied: the form frees its terminated copy after the call. */
 static WCHAR deletedCopy[16];
-static PWSTR deletedName;
-static ULONG deletedRelative;
 NTSTATUS RtlDeleteRegistryValue(ULONG relative, PCWSTR path, PCWSTR value)
 {
+    HANDLE key = (HANDLE)path;
+    int *open = key == DELETE_CALLER ? &callerOpen : &privateOpen;
     int i;
-    (void)path;
-    deletedRelative = relative;
+    ++deleteCalls;
+    CHECK(watchDelete && relative == RTL_REGISTRY_HANDLE && key == DELETE_PRIVATE);
+    if ((key != DELETE_CALLER && key != DELETE_PRIVATE) || !*open)
+        return STATUS_INVALID_HANDLE;
+    CHECK(value == queriedDeleteName);
     for (i = 0; i < 15 && value[i]; ++i) deletedCopy[i] = value[i];
     deletedCopy[i] = 0;
-    deletedCopy[15] = 0;
-    deletedName = deletedCopy;
-    return STATUS_SUCCESS;
+    *open = 0;
+    /* Another owner immediately opens the consumed handle value. */
+    reusedHandleOpen = 1;
+    if (!valuePresent)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    if (NT_SUCCESS(deleteStatus))
+        valuePresent = 0;
+    return deleteStatus;
 }
 
 ULONG KeQueryTimeIncrement(void) { return 100000; }
@@ -362,6 +400,19 @@ NTSTATUS ZwCreateFile(PHANDLE handle, ACCESS_MASK access, POBJECT_ATTRIBUTES att
 
 NTSTATUS ZwOpenKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attributes)
 {
+    if (watchDelete) {
+        PUNICODE_STRING name = attributes->ObjectName;
+        ++privateOpens;
+        CHECK(access == (KEY_SET_VALUE | KEY_QUERY_VALUE));
+        CHECK(attributes->RootDirectory == DELETE_CALLER && callerOpen);
+        CHECK(name && name->Length == 0);
+        if (NT_SUCCESS(privateOpenStatus)) {
+            CHECK(!privateOpen);
+            *key = DELETE_PRIVATE;
+            privateOpen = 1;
+        }
+        return privateOpenStatus;
+    }
     if (watchRegistry) {
         checkRegistryAccess(access, attributes, KEY_READ);
         ++registryOpens;
@@ -372,6 +423,7 @@ NTSTATUS ZwOpenKey(PHANDLE key, ACCESS_MASK access, POBJECT_ATTRIBUTES attribute
     *key = (HANDLE)0x88;
     return STATUS_SUCCESS;
 }
+
 static WCHAR suiteStrings[256];
 static ULONG suiteBytes;
 static ULONG suiteClaimed;               /* a DataLength beyond what was read */
@@ -380,7 +432,27 @@ NTSTATUS ZwQueryValueKey(HANDLE key, PUNICODE_STRING value, KEY_VALUE_INFORMATIO
     PVOID info, ULONG bytes, PULONG result)
 {
     KEY_VALUE_PARTIAL_INFORMATION *k = info;
-    (void)key;
+    if (watchDelete) {
+        ++deleteQueries;
+        CHECK(key == DELETE_PRIVATE && privateOpen && !reusedHandleOpen);
+        CHECK(value->Length == 2 * sizeof(WCHAR) &&
+              value->Buffer[0] == 'A' && value->Buffer[1] == 'B' && value->Buffer[2] == 0);
+        queriedDeleteName = value->Buffer;
+        if (key != DELETE_PRIVATE || !privateOpen)
+            return STATUS_INVALID_HANDLE;
+        if (!valuePresent)
+            return STATUS_OBJECT_NAME_NOT_FOUND;
+        if (class == KeyValueBasicInformation) {
+            *result = offsetof(KEY_VALUE_BASIC_INFORMATION, Name) + value->Length;
+            CHECK(bytes >= *result);
+        } else {
+            /* The status of a short data query on NTKERN is unread. */
+            *result = offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data) + deleteValueDataBytes;
+            if (bytes < *result)
+                return STATUS_UNSUCCESSFUL;
+        }
+        return deleteQueryStatus;
+    }
     (void)value;
     (void)class;
     (void)bytes;
@@ -1208,21 +1280,97 @@ static void startRecord(void)
     }
 }
 
+static void reuseIrp(void)
+{
+    typedef VOID (NTAPI *REUSE)(PIRP, NTSTATUS);
+    REUSE reuse = (REUSE)form("IoReuseIrp");
+    IRP irp;
+    const CCHAR stackCount = 4;
+    const USHORT size = sizeof(irp) + stackCount * sizeof(IO_STACK_LOCATION);
+    const UCHAR allocationFlags = 0x05;
+    int initializationsBefore = irpInitializations;
+
+    CHECK(reuse != NULL);
+    if (!reuse)
+        return;
+    memset(&irp, 0, sizeof(irp));
+    irp.Size = size;
+    irp.StackCount = stackCount;
+    irp.AllocationFlags = allocationFlags;
+    reuse(&irp, STATUS_UNSUCCESSFUL);
+    CHECK(irpInitializations == initializationsBefore + 1);
+    CHECK(irp.Size == size);
+    CHECK(irp.StackCount == stackCount);
+    CHECK(irp.AllocationFlags == allocationFlags);
+    CHECK(irp.IoStatus.Status == STATUS_UNSUCCESSFUL);
+}
+
 static void deleteValue(void)
 {
     typedef NTSTATUS (NTAPI *DEL)(HANDLE, PUNICODE_STRING);
-    WCHAR raw[8];
+    static const struct {
+        const char *label;
+        NTSTATUS open, query, deletion, expected;
+        int present, queries, deletes, closes;
+        ULONG dataBytes;
+    } cases[] = {
+        { "present", STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS,
+            STATUS_SUCCESS, 1, 1, 1, 0, sizeof(ULONG) },
+        { "long value, query overflow", STATUS_SUCCESS, STATUS_BUFFER_OVERFLOW, STATUS_SUCCESS,
+            STATUS_SUCCESS, 1, 1, 1, 0, 201 * sizeof(WCHAR) },
+        { "long value, query buffer too small", STATUS_SUCCESS, STATUS_BUFFER_TOO_SMALL, STATUS_SUCCESS,
+            STATUS_SUCCESS, 1, 1, 1, 0, 201 * sizeof(WCHAR) },
+        { "missing", STATUS_SUCCESS, STATUS_SUCCESS, STATUS_SUCCESS,
+            STATUS_OBJECT_NAME_NOT_FOUND, 0, 1, 0, 1, 0 },
+        { "query failed", STATUS_SUCCESS, STATUS_UNSUCCESSFUL, STATUS_SUCCESS,
+            STATUS_UNSUCCESSFUL, 1, 1, 0, 1, sizeof(ULONG) },
+        { "delete failed", STATUS_SUCCESS, STATUS_SUCCESS, STATUS_UNSUCCESSFUL,
+            STATUS_UNSUCCESSFUL, 1, 1, 1, 0, sizeof(ULONG) },
+        { "value disappeared after query", STATUS_SUCCESS, STATUS_SUCCESS, STATUS_OBJECT_NAME_NOT_FOUND,
+            STATUS_OBJECT_NAME_NOT_FOUND, 1, 1, 1, 0, sizeof(ULONG) },
+        { "open failed", STATUS_INVALID_PARAMETER, STATUS_SUCCESS, STATUS_SUCCESS,
+            STATUS_INVALID_PARAMETER, 1, 0, 0, 0, sizeof(ULONG) }
+    };
+    WCHAR raw[] = { 'A', 'B', 'C', 0 };   /* C is past Length. */
     UNICODE_STRING name;
+    DEL del = (DEL)form("ZwDeleteValueKey");
+    size_t i;
+
     name.Buffer = raw;
-    raw[0] = 'A';
-    raw[1] = 'B';
-    raw[2] = 'C';    /* past Length: the copy must stop before it */
     name.Length = 4;
-    name.MaximumLength = 8;
-    deletedName = NULL;
-    CHECK(((DEL)form("ZwDeleteValueKey"))((HANDLE)0x99, &name) == STATUS_SUCCESS);
-    CHECK(deletedRelative == RTL_REGISTRY_HANDLE && deletedName && deletedName[0] == 'A' && deletedName[1] == 'B' && deletedName[2] == 0);
-    CHECK(((DEL)form("ZwDeleteValueKey"))((HANDLE)0x99, NULL) == STATUS_INVALID_PARAMETER);
+    name.MaximumLength = sizeof(raw);
+    watchDelete = 1;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        int closesBefore = closedCount;
+        int failuresBefore = failures;
+        callerOpen = 1;
+        valuePresent = cases[i].present;
+        privateOpen = privateOpens = deleteCalls = deleteQueries = reusedHandleOpen = 0;
+        memset(deletedCopy, 0, sizeof(deletedCopy));
+        privateOpenStatus = cases[i].open;
+        deleteStatus = cases[i].deletion;
+        deleteQueryStatus = cases[i].query;
+        deleteValueDataBytes = cases[i].dataBytes;
+        queriedDeleteName = NULL;
+        CHECK(del(DELETE_CALLER, &name) == cases[i].expected);
+        CHECK(callerOpen && !privateOpen);
+        CHECK(reusedHandleOpen == cases[i].deletes);
+        CHECK(deleteQueries == cases[i].queries);
+        CHECK(valuePresent == (cases[i].present && !NT_SUCCESS(cases[i].expected)));
+        CHECK(privateOpens == 1 && deleteCalls == cases[i].deletes);
+        CHECK(closedCount - closesBefore == cases[i].closes);
+        if (cases[i].closes)
+            CHECK(lastClosedHandle == DELETE_PRIVATE);
+        if (cases[i].deletes)
+            CHECK(deletedCopy[0] == 'A' && deletedCopy[1] == 'B' && deletedCopy[2] == 0);
+        if (failures != failuresBefore)
+            printf("  ZwDeleteValueKey case: %s\n", cases[i].label);
+    }
+    CHECK(del(DELETE_CALLER, NULL) == STATUS_INVALID_PARAMETER);
+    raw[1] = 0;
+    CHECK(del(DELETE_CALLER, &name) == STATUS_INVALID_PARAMETER);
+    CHECK(privateOpens == 1 && deleteQueries == 0 && deleteCalls == 0);
+    watchDelete = 0;
 }
 
 static const WCHAR suiteEnterprise[] = { 'E', 'n', 't', 'e', 'r', 'p', 'r', 'i', 's', 'e', 0 };
@@ -1334,11 +1482,16 @@ static void events(void)
     createdType = 0;
     createdState = FALSE;
     eventObject[0] = 0;
+    openedType = (POBJECT_TYPE)&eventTypeObject;
+    referencedType = (POBJECT_TYPE)eventObject;
     event = ((CREATE)form("IoCreateNotificationEvent"))(NULL, &handle);
+    CHECK(referencedType == openedType);
     CHECK(event == (PKEVENT)&eventObject[1] && handle == (HANDLE)0x77);
     CHECK(eventObject[0] == 0);         /* the reference given back; the handle keeps it */
     CHECK(createdType == NotificationEvent && createdState == TRUE && closedCount == 0);
+    referencedType = (POBJECT_TYPE)eventObject;
     event = ((CREATE)form("IoCreateSynchronizationEvent"))(NULL, &handle);
+    CHECK(referencedType == openedType);
     CHECK(event == (PKEVENT)&eventObject[1] && handle == (HANDLE)0x77 && eventObject[0] == 0);
     CHECK(createdType == SynchronizationEvent && createdState == TRUE && closedCount == 0);
     /* A failed create answers NULL. */
@@ -1350,7 +1503,14 @@ static void events(void)
     closedCount = 0;
     CHECK(((CREATE)form("IoCreateNotificationEvent"))(NULL, &handle) == NULL);
     CHECK(closedCount == 1 && lastClosedHandle == (HANDLE)0x77);
+    CHECK(eventObject[0] == 0);
     refStatus = STATUS_SUCCESS;
+    /* A handle to another type must also be closed. */
+    openedType = (POBJECT_TYPE)&otherTypeObject;
+    closedCount = 0;
+    CHECK(((CREATE)form("IoCreateSynchronizationEvent"))(NULL, &handle) == NULL);
+    CHECK(referencedType == (POBJECT_TYPE)&eventTypeObject);
+    CHECK(closedCount == 1 && lastClosedHandle == (HANDLE)0x77 && eventObject[0] == 0);
 }
 
 static void forwardSync(void)
@@ -1706,10 +1866,14 @@ static void lookup(void)
 {
     typedef PVOID (NTAPI *LOOKUP)(PUNICODE_STRING);
     LOOKUP lookup = (LOOKUP)form("MmGetSystemRoutineAddress");
-    static WK_W120_REGISTERED regs[2] = {
+    static WK_W120_REGISTERED regs[] = {
         { "ntoskrnl.exe", "RegName", (PVOID)0x7000 },
         { "hal.dll", "AnotherReg", (PVOID)0x7100 },
+        { "ntoskrnl.exe", "IoCreateNotificationEvent", NULL },
+        { "ntoskrnl.exe", "IoCreateSynchronizationEvent", NULL },
+        { "ntoskrnl.exe", "ZwDeleteValueKey", NULL },
     };
+    ULONG i;
     UNICODE_STRING common;
     UNICODE_STRING reg;
     UNICODE_STRING reg2;
@@ -1748,8 +1912,22 @@ static void lookup(void)
     }
     /* Published after the initialization, as the VxD does; a second call
      * changes nothing. */
-    WkW120SetRegistered(regs, 2);
+    for (i = 2; i < sizeof(regs) / sizeof(regs[0]); ++i) {
+        regs[i].Address = form(regs[i].Name);
+        CHECK(regs[i].Address != NULL);
+    }
+    WkW120SetRegistered(regs, sizeof(regs) / sizeof(regs[0]));
     WkW120SetRegistered(regs, 1);
+    for (i = 2; i < sizeof(regs) / sizeof(regs[0]); ++i) {
+        WCHAR wide[32];
+        UNICODE_STRING name;
+        ULONG j;
+        for (j = 0; regs[i].Name[j]; ++j)
+            wide[j] = (WCHAR)regs[i].Name[j];
+        wide[j] = 0;
+        RtlInitUnicodeString(&name, wide);
+        CHECK(lookup(&name) == regs[i].Address);
+    }
     CHECK(lookup(&common) == slotExFreePool);
     CHECK(lookup(&reg) == (PVOID)0x7000);
     CHECK(lookup(&reg2) == (PVOID)0x7100);
@@ -2438,6 +2616,7 @@ static void step3Gate(void)
 
 int main(void)
 {
+    POBJECT_TYPE ntEventCell = (POBJECT_TYPE)&eventTypeObject;
     alarm(60);
     everyName();
     halSetBusData();
@@ -2452,11 +2631,18 @@ int main(void)
     as2000();
     startRecord();
     asDefault();
+    reuseIrp();
     deleteValue();
     nativeEventState();
     verifySuite();
     mapSpecifyCache();
+    asDefault();
     events();
+    as2000();
+    ExEventObjectType = &ntEventCell;
+    events();
+    ExEventObjectType = &eventTypeObject;
+    asDefault();
     forwardSync();
     sdLock();
     option();

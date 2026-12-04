@@ -3829,9 +3829,9 @@ NT 4.0,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver i
 98 FE,466,ntoskrnl.exe,IoCreateDevice,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 FE,XP,ntoskrnl.exe,IoCreateDisk,held,0,0,xp-step11-capabilities.csv,held,"No qualified binding for bounded disk I/O, file ownership, unwind or debugger behavior"
 98 FE,466,ntoskrnl.exe,IoCreateFile,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
-98 FE,466,ntoskrnl.exe,IoCreateNotificationEvent,held,0,0,wdm120-state.csv / resolver inventories,held,No qualified binding for the WDM contract in wdm120-state.csv and its cited record
+98 FE,466,ntoskrnl.exe,IoCreateNotificationEvent,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 98 FE,466,ntoskrnl.exe,IoCreateSymbolicLink,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
-98 FE,466,ntoskrnl.exe,IoCreateSynchronizationEvent,held,0,0,wdm120-state.csv / resolver inventories,held,No qualified binding for the WDM contract in wdm120-state.csv and its cited record
+98 FE,466,ntoskrnl.exe,IoCreateSynchronizationEvent,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 98 FE,466,ntoskrnl.exe,IoCreateUnprotectedSymbolicLink,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 FE,466,ntoskrnl.exe,IoCsqInitialize,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 98 FE,466,ntoskrnl.exe,IoCsqInsertIrp,exact,1,1,wdm120-state.csv / resolver inventories,exact,
@@ -3892,7 +3892,7 @@ NT 4.0,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver i
 98 FE,466,ntoskrnl.exe,IoReportTargetDeviceChange,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 FE,466,ntoskrnl.exe,IoReportTargetDeviceChangeAsynchronous,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 98 FE,466,ntoskrnl.exe,IoRequestDeviceEject,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
-98 FE,466,ntoskrnl.exe,IoReuseIrp,held,0,0,wdm120-state.csv / resolver inventories,held,No qualified binding for the WDM contract in wdm120-state.csv and its cited record
+98 FE,466,ntoskrnl.exe,IoReuseIrp,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 98 FE,466,ntoskrnl.exe,IoSetCompletionRoutineEx,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 98 FE,466,ntoskrnl.exe,IoSetDeviceInterfaceState,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 FE,XP,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,held,0,0,xp-step10-capabilities.csv,held,"No qualified binding for XP security, hard-error or verify ownership"
@@ -3981,7 +3981,7 @@ NT 4.0,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver i
 98 FE,466,ntoskrnl.exe,KeReleaseSemaphore,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 FE,466,ntoskrnl.exe,KeReleaseSpinLockFromDpcLevel,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 98 FE,466,ntoskrnl.exe,KeRemoveByKeyDeviceQueue,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
-98 FE,466,ntoskrnl.exe,KeRemoveByKeyDeviceQueueIfBusy,held,0,0,wdm120-state.csv / resolver inventories,held,No qualified binding for the WDM contract in wdm120-state.csv and its cited record
+98 FE,466,ntoskrnl.exe,KeRemoveByKeyDeviceQueueIfBusy,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 98 FE,466,ntoskrnl.exe,KeRemoveDeviceQueue,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 FE,466,ntoskrnl.exe,KeRemoveEntryDeviceQueue,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 FE,466,ntoskrnl.exe,KeRemoveQueueDpc,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
@@ -4208,7 +4208,7 @@ NT 4.0,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver i
 98 FE,466,ntoskrnl.exe,ZwCreateKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 FE,XP,ntoskrnl.exe,ZwCreateTimer,held,0,0,xp-step9-capabilities.csv,held,"No qualified binding for native callback phase, handle lifetime, timer delivery or UUID allocation"
 98 FE,466,ntoskrnl.exe,ZwDeleteKey,native-verified,1,1,xp-step2-capabilities.csv,system,
-98 FE,466,ntoskrnl.exe,ZwDeleteValueKey,held,0,0,xp-step2-capabilities.csv,held,No qualified binding for native registry handle or MDL mapping semantics
+98 FE,466,ntoskrnl.exe,ZwDeleteValueKey,default-retained,1,1,xp-step2-capabilities.csv,legacy-partial,Retained default needs an exact implementation for private handle ownership on other native registry delete failures
 98 FE,466,ntoskrnl.exe,ZwEnumerateKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 FE,466,ntoskrnl.exe,ZwEnumerateValueKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 FE,466,ntoskrnl.exe,ZwFlushKey,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
@@ -4443,9 +4443,9 @@ NT 4.0,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver i
 98 SE,466,ntoskrnl.exe,IoCreateDevice,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 SE,XP,ntoskrnl.exe,IoCreateDisk,held,0,0,xp-step11-capabilities.csv,held,"No qualified binding for bounded disk I/O, file ownership, unwind or debugger behavior"
 98 SE,466,ntoskrnl.exe,IoCreateFile,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
-98 SE,466,ntoskrnl.exe,IoCreateNotificationEvent,held,0,0,wdm120-state.csv / resolver inventories,held,No qualified binding for the WDM contract in wdm120-state.csv and its cited record
+98 SE,466,ntoskrnl.exe,IoCreateNotificationEvent,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 98 SE,466,ntoskrnl.exe,IoCreateSymbolicLink,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
-98 SE,466,ntoskrnl.exe,IoCreateSynchronizationEvent,held,0,0,wdm120-state.csv / resolver inventories,held,No qualified binding for the WDM contract in wdm120-state.csv and its cited record
+98 SE,466,ntoskrnl.exe,IoCreateSynchronizationEvent,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 98 SE,466,ntoskrnl.exe,IoCreateUnprotectedSymbolicLink,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 SE,466,ntoskrnl.exe,IoCsqInitialize,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 98 SE,466,ntoskrnl.exe,IoCsqInsertIrp,exact,1,1,wdm120-state.csv / resolver inventories,exact,
@@ -4506,7 +4506,7 @@ NT 4.0,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver i
 98 SE,466,ntoskrnl.exe,IoReportTargetDeviceChange,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 SE,466,ntoskrnl.exe,IoReportTargetDeviceChangeAsynchronous,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 98 SE,466,ntoskrnl.exe,IoRequestDeviceEject,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
-98 SE,466,ntoskrnl.exe,IoReuseIrp,held,0,0,wdm120-state.csv / resolver inventories,held,No qualified binding for the WDM contract in wdm120-state.csv and its cited record
+98 SE,466,ntoskrnl.exe,IoReuseIrp,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 98 SE,466,ntoskrnl.exe,IoSetCompletionRoutineEx,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 98 SE,466,ntoskrnl.exe,IoSetDeviceInterfaceState,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 SE,XP,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,held,0,0,xp-step10-capabilities.csv,held,"No qualified binding for XP security, hard-error or verify ownership"
@@ -4595,7 +4595,7 @@ NT 4.0,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver i
 98 SE,466,ntoskrnl.exe,KeReleaseSemaphore,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 SE,466,ntoskrnl.exe,KeReleaseSpinLockFromDpcLevel,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 98 SE,466,ntoskrnl.exe,KeRemoveByKeyDeviceQueue,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
-98 SE,466,ntoskrnl.exe,KeRemoveByKeyDeviceQueueIfBusy,held,0,0,wdm120-state.csv / resolver inventories,held,No qualified binding for the WDM contract in wdm120-state.csv and its cited record
+98 SE,466,ntoskrnl.exe,KeRemoveByKeyDeviceQueueIfBusy,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 98 SE,466,ntoskrnl.exe,KeRemoveDeviceQueue,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 SE,466,ntoskrnl.exe,KeRemoveEntryDeviceQueue,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 SE,466,ntoskrnl.exe,KeRemoveQueueDpc,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
@@ -4822,7 +4822,7 @@ NT 4.0,466,ntoskrnl.exe,wctomb,native-verified,1,1,wdm120-state.csv / resolver i
 98 SE,466,ntoskrnl.exe,ZwCreateKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 SE,XP,ntoskrnl.exe,ZwCreateTimer,held,0,0,xp-step9-capabilities.csv,held,"No qualified binding for native callback phase, handle lifetime, timer delivery or UUID allocation"
 98 SE,466,ntoskrnl.exe,ZwDeleteKey,native-verified,1,1,xp-step2-capabilities.csv,system,
-98 SE,466,ntoskrnl.exe,ZwDeleteValueKey,held,0,0,xp-step2-capabilities.csv,held,No qualified binding for native registry handle or MDL mapping semantics
+98 SE,466,ntoskrnl.exe,ZwDeleteValueKey,default-retained,1,1,xp-step2-capabilities.csv,legacy-partial,Retained default needs an exact implementation for private handle ownership on other native registry delete failures
 98 SE,466,ntoskrnl.exe,ZwEnumerateKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 SE,466,ntoskrnl.exe,ZwEnumerateValueKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 98 SE,466,ntoskrnl.exe,ZwFlushKey,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record
@@ -5057,9 +5057,9 @@ Me,XP,ntoskrnl.exe,IoCreateController,held,0,0,xp-step12-capabilities.csv,held,"
 Me,466,ntoskrnl.exe,IoCreateDevice,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 Me,XP,ntoskrnl.exe,IoCreateDisk,held,0,0,xp-step11-capabilities.csv,held,"No qualified binding for bounded disk I/O, file ownership, unwind or debugger behavior"
 Me,466,ntoskrnl.exe,IoCreateFile,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
-Me,466,ntoskrnl.exe,IoCreateNotificationEvent,held,0,0,wdm120-state.csv / resolver inventories,held,No qualified binding for the WDM contract in wdm120-state.csv and its cited record
+Me,466,ntoskrnl.exe,IoCreateNotificationEvent,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 Me,466,ntoskrnl.exe,IoCreateSymbolicLink,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
-Me,466,ntoskrnl.exe,IoCreateSynchronizationEvent,held,0,0,wdm120-state.csv / resolver inventories,held,No qualified binding for the WDM contract in wdm120-state.csv and its cited record
+Me,466,ntoskrnl.exe,IoCreateSynchronizationEvent,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 Me,466,ntoskrnl.exe,IoCreateUnprotectedSymbolicLink,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 Me,466,ntoskrnl.exe,IoCsqInitialize,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 Me,466,ntoskrnl.exe,IoCsqInsertIrp,exact,1,1,wdm120-state.csv / resolver inventories,exact,
@@ -5120,7 +5120,7 @@ Me,XP,ntoskrnl.exe,IoReportResourceUsage,native-verified,1,1,xp-step4-capabiliti
 Me,466,ntoskrnl.exe,IoReportTargetDeviceChange,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 Me,466,ntoskrnl.exe,IoReportTargetDeviceChangeAsynchronous,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 Me,466,ntoskrnl.exe,IoRequestDeviceEject,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
-Me,466,ntoskrnl.exe,IoReuseIrp,held,0,0,wdm120-state.csv / resolver inventories,held,No qualified binding for the WDM contract in wdm120-state.csv and its cited record
+Me,466,ntoskrnl.exe,IoReuseIrp,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 Me,466,ntoskrnl.exe,IoSetCompletionRoutineEx,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 Me,466,ntoskrnl.exe,IoSetDeviceInterfaceState,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 Me,XP,ntoskrnl.exe,IoSetHardErrorOrVerifyDevice,held,0,0,xp-step10-capabilities.csv,held,"No qualified binding for XP security, hard-error or verify ownership"
@@ -5209,7 +5209,7 @@ Me,466,ntoskrnl.exe,KeReleaseMutex,native-verified,1,1,wdm120-state.csv / resolv
 Me,466,ntoskrnl.exe,KeReleaseSemaphore,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 Me,466,ntoskrnl.exe,KeReleaseSpinLockFromDpcLevel,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 Me,466,ntoskrnl.exe,KeRemoveByKeyDeviceQueue,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
-Me,466,ntoskrnl.exe,KeRemoveByKeyDeviceQueueIfBusy,held,0,0,wdm120-state.csv / resolver inventories,held,No qualified binding for the WDM contract in wdm120-state.csv and its cited record
+Me,466,ntoskrnl.exe,KeRemoveByKeyDeviceQueueIfBusy,exact,1,1,wdm120-state.csv / resolver inventories,exact,
 Me,466,ntoskrnl.exe,KeRemoveDeviceQueue,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 Me,466,ntoskrnl.exe,KeRemoveEntryDeviceQueue,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 Me,466,ntoskrnl.exe,KeRemoveQueueDpc,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
@@ -5436,7 +5436,7 @@ Me,466,ntoskrnl.exe,ZwCreateFile,native-verified,1,1,wdm120-state.csv / resolver
 Me,466,ntoskrnl.exe,ZwCreateKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 Me,XP,ntoskrnl.exe,ZwCreateTimer,held,0,0,xp-step9-capabilities.csv,held,"No qualified binding for native callback phase, handle lifetime, timer delivery or UUID allocation"
 Me,466,ntoskrnl.exe,ZwDeleteKey,native-verified,1,1,xp-step2-capabilities.csv,system,
-Me,466,ntoskrnl.exe,ZwDeleteValueKey,held,0,0,xp-step2-capabilities.csv,held,No qualified binding for native registry handle or MDL mapping semantics
+Me,466,ntoskrnl.exe,ZwDeleteValueKey,default-retained,1,1,xp-step2-capabilities.csv,legacy-partial,Retained default needs an exact implementation for private handle ownership on other native registry delete failures
 Me,466,ntoskrnl.exe,ZwEnumerateKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 Me,466,ntoskrnl.exe,ZwEnumerateValueKey,native-verified,1,1,wdm120-state.csv / resolver inventories,system,
 Me,466,ntoskrnl.exe,ZwFlushKey,option-only,0,1,wdm120-state.csv / resolver inventories,opt-in-partial,Option-only provider needs exact default semantics for the WDM contract in wdm120-state.csv and its cited record

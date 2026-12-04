@@ -26,7 +26,12 @@ and width check.
 The exact-default gate and the opted-in 591(a) gate are false on all
 13 profiles. A held pair also blocks XP-standard readiness independently.
 The counts below are for the XP surface. The 466-name rows are in
-the same report and are checked independently.
+the same report and are checked independently. The question 502
+named-event creators are classified as exact on 98 FE, 98 SE and Me.
+`ZwDeleteValueKey` is retained by default with a partial classification
+on those three systems because a delete failure other than
+`STATUS_OBJECT_NAME_NOT_FOUND` may leak the private handle. Handle
+ownership on those failures remains unread.
 
 | Profile | Held | Default-retained or option-only | Lower default answer |
 |---|---:|---:|---|
@@ -89,7 +94,7 @@ within the two surfaces. There are zero modeled default losses on
 all 13 profiles. The projected withdrawal column separately removes the
 documented baseline-retained partial providers. It shows 49 potential
 image losses per 95 edition, 57/59/71/73 on NT 3.1/3.50/3.51/4.0,
-8/11/11 on 98 FE/SE/Me and 6 per adopted 2000 profile. This projection
+11/12/12 on 98 FE/SE/Me and 6 per adopted 2000 profile. This projection
 also includes the retained live HAL cell, which the step 3 gate
 preserves. These are
 the image counts in the output cohort. Pending qualification by itself

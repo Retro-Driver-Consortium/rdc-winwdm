@@ -78,6 +78,7 @@ CONTRACT_OF.update({(step12.KERNEL, name): "crash-reason dispatch with the docum
                     for name in step12.REASONS})
 CONTRACT_OF.update({(step12.KERNEL, name): "shared/conflicting ranges, iteration and allocation rollback"
                     for name in step12.RANGES})
+CONTRACT_OF[step2.REG_DELETE_VALUE] = "private handle ownership on other native registry delete failures"
 CONTRACT_OF[step12.HAL, "HalAllocateCrashDumpRegisters"] = "native reserved dump resources"
 CONTRACT_OF[step12.HAL, "HalMakeBeep"] = "verified native beep behavior"
 

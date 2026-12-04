@@ -80,7 +80,8 @@ surfaces is therefore still available by default.
 | NT 3.50 | 9 / 10 / 10 | 13 |
 | NT 3.51 | 13 / 14 / 14 | 15 |
 | NT 4.0 | 18 / 19 / 19 | 21 |
-| 98 FE, 98 SE and Me | 0 / 0 / 2 | 2 |
+| 98 FE | 0 / 0 / 3 | 3 |
+| 98 SE and Me | 0 / 0 / 2 | 2 |
 | 2000 RTM, SP1, SP3 and SP4, adopted | 15 / 21 / 22 | 29 |
 
 Use `python3 -B src/qa/wdxp_step11_manifest.py --imports IMPORTS.csv

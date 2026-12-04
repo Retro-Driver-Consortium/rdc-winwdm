@@ -1209,7 +1209,7 @@ XP extra,98 FE,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,ZwCancelTimer,held,held,held,0,0,0,0
 XP extra,98 FE,ntoskrnl.exe,ZwCreateTimer,held,held,held,0,0,0,0
 466,98 FE,ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
-466,98 FE,ntoskrnl.exe,ZwDeleteValueKey,held,held,held,0,0,0,0
+466,98 FE,ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 466,98 FE,ntoskrnl.exe,ZwFlushKey,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 FE,ntoskrnl.exe,ZwOpenFile,held,held,held,0,0,0,0
 466,98 FE,ntoskrnl.exe,ZwOpenSymbolicLinkObject,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
@@ -1413,7 +1413,7 @@ XP extra,98 SE,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,ZwCancelTimer,held,held,held,0,0,0,0
 XP extra,98 SE,ntoskrnl.exe,ZwCreateTimer,held,held,held,0,0,0,0
 466,98 SE,ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
-466,98 SE,ntoskrnl.exe,ZwDeleteValueKey,held,held,held,0,0,0,0
+466,98 SE,ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 466,98 SE,ntoskrnl.exe,ZwFlushKey,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,98 SE,ntoskrnl.exe,ZwOpenFile,held,held,held,0,0,0,0
 466,98 SE,ntoskrnl.exe,ZwOpenSymbolicLinkObject,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
@@ -1617,7 +1617,7 @@ XP extra,Me,ntoskrnl.exe,VerSetConditionMask,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,ZwCancelTimer,held,held,held,0,0,0,0
 XP extra,Me,ntoskrnl.exe,ZwCreateTimer,held,held,held,0,0,0,0
 466,Me,ntoskrnl.exe,ZwDeleteKey,system,system,system,1,1,1,1
-466,Me,ntoskrnl.exe,ZwDeleteValueKey,held,held,held,0,0,0,0
+466,Me,ntoskrnl.exe,ZwDeleteValueKey,legacy-partial,legacy-partial,opt-in-partial,1,1,0,1
 466,Me,ntoskrnl.exe,ZwFlushKey,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
 XP extra,Me,ntoskrnl.exe,ZwOpenFile,held,held,held,0,0,0,0
 466,Me,ntoskrnl.exe,ZwOpenSymbolicLinkObject,opt-in-partial,opt-in-partial,opt-in-partial,0,0,0,1
