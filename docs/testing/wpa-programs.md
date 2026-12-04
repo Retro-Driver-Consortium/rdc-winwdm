@@ -45,11 +45,35 @@ The programs were built with Open Watcom 2 and the run time of `src/rt` (`src/in
 
 ## 4. Not run
 
-- No guest: the pipe, the service's start and stop, the registry key's descriptor on a real system, the window, the notification-area icon (`Shell_NotifyIconA` is looked up at run time; NT 3.1 to 3.51 have none and the window then works as a window), the `RunServices` start before the logon (a taskbar that does not exist yet is tried again with every tick) and the renewal of addresses after a join (the design's R5) have not been read.
+- No guest for these (the `RunServices` start before the logon is read in the section below): the pipe, the service's start and stop, the registry key's descriptor on a real system, the window, the notification-area icon (`Shell_NotifyIconA` is looked up at run time; NT 3.1 to 3.51 have none and the window then works as a window), the renewal of addresses after a join (the design's R5) have not been read.
 - `check-imports.py` does not read whether a system exports each name. Read once on the build host from the export tables of the oldest systems' DLLs (no guest): every name of `wkwpa.exe.allow` and `wkwpasvc.exe.allow` is exported by Windows NT 3.1 Workstation 3.10.511.1 (`KERNEL32.DLL` SHA-256 `640af46e83aafb1d75f6cd5de9a603fd1a9ac878e51f65586a706f6036ba156f`, `USER32.DLL` `a2908597e1cb49c8fb5a18d24206bd5c740f0b50e83d825d56e74d8ef62c27fe`, `ADVAPI32.DLL` `143285c00de713b9b95dbd8a59db8eb5cb780088e7ed79584a0cffaafc992ebc`, `GDI32.DLL` `32d1ea06e52d661cc09dce3d43fe07b1b4abadfcf9b00ef01a10271b0f5cc16b`; `HeapAlloc` and `HeapFree` forwarded to `NTDLL.DLL` there) and by Windows 95 4.00.950 (`KERNEL32.DLL` `fb1a1fd3964711aced753c6fb921023066579c792be42ec3b30da4d20f372888`, `USER32.DLL` `3ae9886657bc4ab0f761ee5554645202fbf9806d27b22c2f4edb2c8621f235f2`, `ADVAPI32.DLL` `3f5fa2a030f5c6d4f047658efded2bb5db83d433116f642e1ab00ef85d4a7acd`, `GDI32.DLL` `94047c1c14c974ce57dd380195ea031a201aef786c903827ad9e34b9ee608d13`); no name is imported by ordinal. That reading was of the programs linked against the stand-in of the port's library; the rows the library added since are rows of `scripts/imports/wpacheck.exe.allow`, read the same way (`docs/testing/wpa-port.md`, section 5).
 - The window's handling of a service that stops while it is open, and of a second launch while the first is starting, is written and not exercised.
 - Windows 95 RTM's `GetStockObject(DEFAULT_GUI_FONT)` and NT 3.1's lack of it are handled by a fall back to the system font and are not read.
 - The programs are linked with the port's library, but the supplicant has not been run by them: `wpaprog_test` runs their parts against its own stand-ins, and no guest has run them.
+
+## Start-up and shutdown fixes (record 0078)
+
+Record 0078, commits `a228537c` (product code), `c16ea9ee` (gates and tests). Host, WSL 2 with binutils, in `src`:
+
+| Run | Result |
+|---|---|
+| `wpaprog_test` | 1497 checks, 0 failures |
+| client, service and random host tests | pass |
+| `python3 qa/wpaprog_alter.py` | 29 of 29 altered copies caught |
+| `installer/check_i386_test` | pass; the gate catches the old binaries' `sub $0x1000+,%esp` |
+| `scripts/check-imports.py` | 2 images, 0 failed; the old `WKWPA.EXE` fails it (`SetConsoleCtrlHandler`) |
+| `check-text`, `check-lists`, `check_nsis` | pass (`check_nsis`: 322 files) |
+
+`WPACHECK.EXE` was not rebuilt or read after its allow-list edit.
+
+Guest readings of the fixed kit (`SETUP.EXE` SHA-256 `8a40960a2608804c96decb2ab5f4ab6f1ea6827a5defaf1eca710d958ca7dc47`, `WKWPA.EXE` `041106a5...`, `WKWPASVC.EXE` `d7a544b0...`; every component ticked, WPA included), each run: install, Setup's reboot ("Reboot now"), seven restarts, a screenshot and Alt-D (Details of a fault dialog) at each of the 8 boots, then `WKWPA.EXE` started by hand. Judged from the screenshots:
+
+| Job | System | Boots | Result |
+|---|---|---|---|
+| `wkwpa98-fix-w98-r` (exit 0) | Windows 98 SE | 8 | no "illegal operation" dialog, no "Wkwpa" taskbar button, the notification-area icon present at each boot; started by hand, the "Wireless networks" window opens |
+| `wkwpa98-fix-me-r` (exit 0) | Windows Me | 8 | the same |
+
+The first run that saw the dialog was not reproduced before the fix either (record 0078, issue 0007), so these readings show that the fixed start path works in the window where it was seen, not that the fault is gone; the cause is not confirmed.
 
 ## Pipe authentication, service lifecycle and i386 checks
 

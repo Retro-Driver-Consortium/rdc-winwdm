@@ -2,7 +2,7 @@
 
 Copyright (c) 2026 Retro Driver Consortium. Contributors: ages2001 and yeokm1. Licensed under CC BY 4.0 (SPDX-License-Identifier: CC-BY-4.0); see LICENSE-docs.md.
 
-**State** - Open, mitigated. One fault dialog in the first emulator run that saw it; not reproduced in 8 later starts of the same kind of kit and 29 starts of a traced build. The fault address was not captured, so the cause is not confirmed. Design record [0078](../design/0078-wpa-startup-and-shutdown.md) removes the start-up and shutdown hazards that can fault in that window.
+**State** - Open, mitigated. One fault dialog in the first emulator run that saw it; not reproduced in 8 later starts of the same kind of kit, 29 starts of a traced build on 98 SE and 12 on Me and 95; the fixed kit then ran 8 boots each on 98 SE and Me with no dialog and the icon present ([readings](../testing/wpa-programs.md)). The fault address was not captured, so the cause is not confirmed. Design record [0078](../design/0078-wpa-startup-and-shutdown.md) removes the start-up and shutdown hazards that can fault in that window.
 
 ## On what
 
