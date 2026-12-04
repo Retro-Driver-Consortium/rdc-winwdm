@@ -312,10 +312,12 @@ shutdown pass. The guest reached the Safe-to-turn-off screen.
 | Windows 95 retail | `rel1r-3.2r-rtm-xhci-live` | Lines 5-26. The same live keyboard checks passed. |
 | Windows 95 retail and OSR2 | `rel1r-3.2r-rtm-xhci-cmstopstart-r4`, `rel1r-3.2r-osr2-xhci-cmstopstart-r4` | Lines 7-38 and 54-56. Stop and enable succeeded. The immediate status had `DN_STARTED` clear. The same devnode later completed `REQUEST_START` and `START_DEVICE` successfully and reported started. The early check ended the test before post-restart key input. |
 
-Live input after CONFIGMG restarts the same devnode remains owed on
-both editions. The live tests showed retail device enumeration and
-input. Explicit retail interrupt delivery and xHCI resource checks
-remain to be recorded.
+Later single emulator readings with `WINWDM.386` of `dev` `db916e98`
+([Windows 95 USB readings](w95usb-readings.md)) read live input after
+CONFIGMG stopped and enabled the same devnode, on both editions
+(`w95usb-cmkeys-95osr2-r2`, `w95usb-cmkeys-95rtm-r2`), and the
+retail xHCI resources (memory `febf0000` length `4000`, IRQ 10) with
+the hosted interrupt claimed (`w95usb-keys-95rtm-r1`).
 
 ## 3.3-R - Windows 95 USBSTOR and FTDI
 
@@ -357,6 +359,16 @@ and operation with a diagnostic image (SHA-256 prefix
 `66d7cbfac8b55384`). That image logged a wait list holding no wait
 block just after AddDevice. The release-image jobs completed without
 that diagnostic or the fault seen on earlier images (record 0052).
+
+Later single emulator readings ([Windows 95 USB readings](w95usb-readings.md))
+opened COM3 through `rdcuser.sys` on QEMU's FTDI `usb-serial` behind
+`qemu-xhci` on both editions and exchanged 4,096 bytes each way at
+9600 and 115200 8N1 (`w95usb-ser-95osr2-r1`, `w95usb-ser-95rtm-r1`).
+They also read the bytes received before a removal, a write while the
+adapter was away and the shutdown pass with the adapter present
+(`w95usb-sergone2-95osr2-r1`, `w95usb-sergone2-95rtm-r1`), and the
+USB storage stick's drive, data compare, pull and replug on both
+editions through `rdcumsc.sys`.
 
 ## 3.5-R - Windows 95 APM and shutdown
 

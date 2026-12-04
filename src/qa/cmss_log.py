@@ -8,11 +8,18 @@ from pathlib import Path
 import re
 
 
-FAIL = re.compile(rb'^CMSS: (?:stop|start) FAIL$|^CMSS: request rejected while busy$', re.M)
+FAIL = re.compile(rb'^CMSS: (?:stop|start|status) FAIL$|^CMSS: request rejected while busy$', re.M)
 FAULT = re.compile(rb'KeBugCheckEx|fatal exception|passed over after timeout', re.I)
 TARGET = re.compile(rb'^CMSS: target (USB\\VID_0627&PID_0001\\\S+)$', re.M | re.I)
-AFTER = re.compile(rb'^CMSS: after 00000000 flags ([0-9a-f]{8}) problem ([0-9a-f]{8})$', re.M | re.I)
-STOP, START = b'CMSS: request stop', b'CMSS: request start'
+STATUS_FIELDS = rb'00000000 flags ([0-9a-f]{8}) problem ([0-9a-f]{8})$'
+AFTER = re.compile(rb'^CMSS: after ' + STATUS_FIELDS, re.M | re.I)
+STATUS = re.compile(rb'^CMSS: status ' + STATUS_FIELDS, re.M | re.I)
+STOP_REQUEST = b'CMSS: request stop'
+START_REQUEST = b'CMSS: request start'
+STATUS_REQUEST = b'CMSS: request status'
+STOP_PASS = b'CMSS: stop PASS'
+START_PASS = b'CMSS: start PASS'
+STATUS_PASS = b'CMSS: status PASS'
 
 
 def pnp(instance, event):
@@ -21,22 +28,11 @@ def pnp(instance, event):
 
 def phase(data, start, instance):
     """Return whether the requested phase is complete, or raise on a failure."""
-    data = data.replace(b'\r\n', b'\n')
-    if FAULT.search(data):
-        raise ValueError('guest fault in debug log')
-    failure = FAIL.search(data)
-    if failure:
-        raise ValueError(failure[0].decode('ascii'))
-    if pnp(instance, rb'(?:SURPRISE_REMOVAL|REMOVE_DEVICE) [0-9a-f]{8}').search(data):
-        raise ValueError('keyboard stack was removed during the stop/start cycle')
-    request = START if start else STOP
+    request = START_REQUEST if start else STOP_REQUEST
     operation = b'enable' if start else b'disable'
-    verdict = b'CMSS: start PASS' if start else b'CMSS: stop PASS'
+    verdict = START_PASS if start else STOP_PASS
     lines = data.split(b'\n')[:-1]
-    for line in (request, verdict):
-        if lines.count(line) > 1:
-            raise ValueError('duplicate CONFIGMG marker: ' + line.decode('ascii'))
-    if request not in lines or verdict not in lines:
+    if verdict not in lines:
         return False
     begin = b'CMSS: ' + operation + b' begin'
     success = b'CMSS: ' + operation + b' 00000000'
@@ -51,7 +47,7 @@ def phase(data, start, instance):
     if len(after) != 1:
         raise ValueError('missing CONFIGMG after-status')
     flags, problem = (int(value, 16) for value in after[0])
-    if bool(flags & 8) != start or (not start and problem != 0x16):
+    if problem != (0 if start else 0x16) or (not start and flags & 8):
         raise ValueError('wrong CONFIGMG after-status')
     begin_index = lines.index(request) + 1 + segment.index(begin)
     end_index = len(lines) if start else lines.index(request) + 1 + segment.index(success)
@@ -65,19 +61,50 @@ def phase(data, start, instance):
     return bool(events)
 
 
+def status_phase(data, instance):
+    lines = data.split(b'\n')[:-1]
+    if STATUS_PASS not in lines:
+        return False
+    segment = b'\n'.join(lines[1:lines.index(STATUS_PASS)])
+    readings = list(STATUS.finditer(segment))
+    if len(readings) != 1:
+        raise ValueError('expected one successful CONFIGMG status read')
+    reading = readings[0]
+    target = TARGET.findall(segment)
+    if len(target) != 1 or not TARGET.search(segment, 0, reading.start()):
+        raise ValueError('expected one CONFIGMG target before the status read')
+    if target[0].upper() != instance.upper():
+        raise ValueError('CONFIGMG status target differs from the boot keyboard')
+    flags, problem = (int(value, 16) for value in reading.groups())
+    if not flags & 8 or problem:
+        raise ValueError('wrong CONFIGMG status')
+    return True
+
+
 def check(data):
     data = data.replace(b'\r\n', b'\n')
     if FAULT.search(data):
         raise ValueError('guest fault in debug log')
-    sections = re.split(rb'(?m)(?=^CMSS: request (?:stop|start)$)', data)
-    if len(sections) != 3 or not sections[1].startswith(STOP) or not sections[2].startswith(START):
-        raise ValueError('expected one stop request followed by one start request')
-    boot, stop, start = sections
+    failure = FAIL.search(data)
+    if failure:
+        raise ValueError(failure[0].decode('ascii'))
+    lines = data.split(b'\n')
+    for verdict in (STOP_PASS, START_PASS, STATUS_PASS):
+        if lines.count(verdict) > 1:
+            raise ValueError('duplicate CONFIGMG marker: ' + verdict.decode('ascii'))
+    sections = re.split(rb'(?m)(?=^CMSS: request (?:stop|start|status)$)', data)
+    requests = (STOP_REQUEST, START_REQUEST, STATUS_REQUEST)
+    if len(sections) != 4 or tuple(section.split(b'\n', 1)[0] for section in sections[1:]) != requests:
+        raise ValueError('expected one stop, start and status request in order')
+    boot, stop, start, status = sections
     boots = re.findall(rb'^WINWDM PnP: (USB\\VID_0627&PID_0001\\\S+): START_DEVICE 00000000$',
                        boot, re.M | re.I)
     if len(boots) != 1:
         raise ValueError('expected one boot keyboard START_DEVICE')
-    return phase(stop, False, boots[0]) and phase(start, True, boots[0])
+    instance = boots[0]
+    if pnp(instance, rb'(?:SURPRISE_REMOVAL|REMOVE_DEVICE) [0-9a-f]{8}').search(stop + start + status):
+        raise ValueError('keyboard stack was removed during the stop/start cycle')
+    return phase(stop, False, instance) and phase(start, True, instance) and status_phase(status, instance)
 
 
 def selftest():
@@ -86,29 +113,46 @@ def selftest():
     started = pnp_line + b'START_DEVICE 00000000\n'
     stopped = pnp_line + b'STOP_DEVICE 00000000\n'
     target = b'CMSS: target ' + instance.lower() + b'\n'
-    stop = (STOP + b'\n' + target + b'CMSS: disable begin\n' + stopped +
+    stop = (STOP_REQUEST + b'\n' + target + b'CMSS: disable begin\n' + stopped +
             b'CMSS: disable 00000000\nCMSS: after 00000000 flags 00000000 problem 00000016\n'
             b'CMSS: stop PASS\n')
-    start = (START + b'\n' + target + b'CMSS: enable begin\n'
-             b'CMSS: enable 00000000\nCMSS: after 00000000 flags 00000008 problem 00000000\n'
+    start = (START_REQUEST + b'\n' + target + b'CMSS: enable begin\n'
+             b'CMSS: enable 00000000\nCMSS: after 00000000 flags 00006a66 problem 00000000\n'
              b'CMSS: start PASS\n')
-    assert check(started + stop + start + started)
-    assert check(started + stop + start.replace(b'CMSS: start PASS\n', started + b'CMSS: start PASS\n'))
-    for broken in (
-        started + stop.replace(stopped, b'') + start + started,
-        started + stop + started + start,
-        started + stop.replace(b'CMSS: stop PASS', b'CMSS: stop FAIL') + start + started,
-        started + stop + start.replace(b'CMSS: start PASS\n', b'') + started,
-        started + stop + start.replace(b'flags 00000008', b'flags 00000000') + started,
-        started + stop + start.replace(b'68284-', b'28754-') + started,
-        started + stop + start + started + pnp_line + b'REMOVE_DEVICE 00000000\n',
-    ):
+    status = (STATUS_REQUEST + b'\n' + target +
+              b'CMSS: status 00000000 flags 00006a4e problem 00000000\nCMSS: status PASS\n')
+    prefix = started + stop
+    suffix = started + status
+    good = prefix + start + suffix
+    assert check(good)
+    assert check(prefix + start.replace(START_PASS, started + START_PASS) + status)
+    assert check(prefix + start.replace(b'00006a66', b'00006a4e') + suffix)
+    broken_logs = (
+        started + stop.replace(stopped, b'') + start + suffix,
+        prefix + started + start + status,
+        started + stop.replace(STOP_PASS, b'CMSS: stop FAIL') + start + suffix,
+        prefix + start.replace(START_PASS + b'\n', b'') + suffix,
+        prefix + start.replace(b'problem 00000000', b'problem 00000016') + suffix,
+        prefix + start.replace(b'68284-', b'28754-') + suffix,
+        prefix + start + status + started,
+        prefix + start + started,
+        prefix + start + started + status.replace(b'00006a4e', b'00006a66'),
+        prefix + start + started + status.replace(b'problem 00000000', b'problem 00000016'),
+        prefix + start + started + status.replace(b'68284-', b'28754-'),
+        prefix + start + started + status.replace(b'status 00000000', b'status 00000001'),
+        good.replace(STATUS_PASS, b'CMSS: status FAIL'),
+        good + status,
+        good + STATUS_PASS + b'\n',
+        good + pnp_line + b'REMOVE_DEVICE 00000000\n',
+        good + b'fatal exception\n',
+    )
+    for broken in broken_logs:
         try:
             passed = check(broken)
         except ValueError:
             passed = False
         assert not passed
-    print('cmss_log: 9 cases passed')
+    print(f'cmss_log: {3 + len(broken_logs)} cases passed')
 
 
 def main():
@@ -124,7 +168,7 @@ def main():
     except (OSError, ValueError) as error:
         print(f'FAIL {error}')
         return 1
-    print('PASS CONFIGMG stop/start and matching WINWDM events')
+    print('PASS CONFIGMG stop/start/status and matching WINWDM events')
     return 0
 
 

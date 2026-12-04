@@ -4,7 +4,7 @@
  */
 #include "cmss.h"
 
-#ifndef _MSC_VER
+#if !defined(_MSC_VER) && !defined(__cdecl)
 #define __cdecl
 #endif
 
@@ -101,10 +101,21 @@ static unsigned long showStatus(const char *label, DEVNODE node, unsigned long *
     return rc;
 }
 
-static void verdict(int stop, int pass)
+static const char *phaseName(unsigned long code)
 {
-    if (stop) CmssPrint(pass ? "CMSS: stop PASS\n" : "CMSS: stop FAIL\n");
-    else CmssPrint(pass ? "CMSS: start PASS\n" : "CMSS: start FAIL\n");
+    switch (code) {
+    case CMSS_STOP: return "stop";
+    case CMSS_START: return "start";
+    case CMSS_STATUS: return "status";
+    default: return 0;
+    }
+}
+
+static void verdict(const char *phase, int pass)
+{
+    CmssPrint("CMSS: ");
+    CmssPrint(phase);
+    CmssPrint(pass ? " PASS\n" : " FAIL\n");
 }
 
 static void __cdecl runPhase(unsigned long code)
@@ -133,6 +144,12 @@ static void __cdecl runPhase(unsigned long code)
     CmssPrint(id);
     CmssPrint("\n");
 
+    if (code == CMSS_STATUS) {
+        rc = showStatus("CMSS: status ", keyboard, &status, &problem);
+        pass = rc == CR_SUCCESS && (status & DN_STARTED) && problem == 0;
+        goto done;
+    }
+
     rc = showStatus("CMSS: before ", keyboard, &status, &problem);
     if (rc != CR_SUCCESS) goto done;
     if (stop) {
@@ -159,8 +176,9 @@ static void __cdecl runPhase(unsigned long code)
     if (rc != CR_SUCCESS) goto done;
     rc = showStatus("CMSS: after ", keyboard, &status, &problem);
     if (rc != CR_SUCCESS) goto done;
+    /* Windows 95 can start the enabled devnode after this callback returns. */
     if (stop ? ((status & DN_STARTED) || problem != CM_PROB_DISABLED)
-             : !(status & DN_STARTED)) goto done;
+             : problem != 0) goto done;
 
     rc = readId(keyboard, afterId, sizeof(afterId));
     result("CMSS: get after ID ", rc);
@@ -178,30 +196,33 @@ static void __cdecl runPhase(unsigned long code)
     pass = 1;
 
 done:
-    if (!stop) stoppedId[0] = 0;
-    verdict(stop, pass);
+    if (code == CMSS_START) stoppedId[0] = 0;
+    verdict(phaseName(code), pass);
     CmssExchange(&pending, 0);
 }
 
 unsigned long __cdecl CmssControl(unsigned long code)
 {
     unsigned long rc;
+    const char *phase = phaseName(code);
 
     if (code == 0 || code == 0xffffffffUL) return 0;
-    if (code != CMSS_STOP && code != CMSS_START) return 50; /* ERROR_NOT_SUPPORTED */
-    /* Exchange a single busy bit so a second caller cannot queue an opposite
+    if (!phase) return 50; /* ERROR_NOT_SUPPORTED */
+    /* Exchange a single busy bit so a second caller cannot queue another
      * phase before CONFIGMG finishes this callback. */
     if (CmssExchange(&pending, 1)) {
         CmssPrint("CMSS: request rejected while busy\n");
-        verdict(code == CMSS_STOP, 0);
+        verdict(phase, 0);
         return 170; /* ERROR_BUSY */
     }
-    CmssPrint(code == CMSS_STOP ? "CMSS: request stop\n" : "CMSS: request start\n");
+    CmssPrint("CMSS: request ");
+    CmssPrint(phase);
+    CmssPrint("\n");
     rc = CmssAtAppy(runPhase, code, 0);
     if (rc == CR_SUCCESS) return 0;
     result("CMSS: schedule failed ", rc);
-    stoppedId[0] = 0;
-    verdict(code == CMSS_STOP, 0);
+    if (code != CMSS_STATUS) stoppedId[0] = 0;
+    verdict(phase, 0);
     CmssExchange(&pending, 0);
     return 31; /* ERROR_GEN_FAILURE */
 }

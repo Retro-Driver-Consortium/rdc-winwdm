@@ -9,21 +9,23 @@
 
 static void (*callback)(unsigned long);
 static unsigned long request, scheduleResult, operationResult;
-static unsigned long locateResult, childResult, idResult, afterStatusResult;
+static unsigned long locateResult, childResult, idResult, statusResult;
 static unsigned long state, problemCode;
 static unsigned int duplicate, absent, otherId, changeAfter;
-static unsigned int inlineAppy, keepState, wrongProblem, disabled, enabled;
+static unsigned int inlineAppy, keepState, wrongProblem, deferredStart;
+static unsigned int statusReads, disabled, enabled;
 static char logText[8192];
 
 static void reset(void)
 {
     callback = NULL;
     request = scheduleResult = operationResult = 0;
-    locateResult = childResult = idResult = afterStatusResult = 0;
+    locateResult = childResult = idResult = statusResult = 0;
     state = DN_STARTED;
     problemCode = 0;
     duplicate = absent = otherId = changeAfter = 0;
-    inlineAppy = keepState = wrongProblem = disabled = enabled = 0;
+    inlineAppy = keepState = wrongProblem = deferredStart = 0;
+    statusReads = disabled = enabled = 0;
     pending = 0;
     stoppedId[0] = 0;
     logText[0] = 0;
@@ -58,7 +60,11 @@ unsigned long CmssId(DEVNODE node, char *id, unsigned long size, unsigned long f
                           "usb\\vid_0627&pid_0001\\keyboard", "USB\\VID_0627&PID_0001\\other" };
     const char *value;
 
-    assert(!flags && node >= 2 && node <= 5);
+    assert(!flags);
+    if (node < 2 || node > 5) {
+        assert(0);
+        return CR_NO_SUCH_DEVNODE;
+    }
     if (node == 4 && idResult) return idResult;
     value = ids[node - 2];
     if (node == 4) {
@@ -75,8 +81,8 @@ unsigned long CmssStatus(unsigned long *status, unsigned long *problem, DEVNODE 
     assert(!flags && node == 4);
     *status = state;
     *problem = problemCode;
-    if (!keepState && ((request == CMSS_STOP && !state) ||
-                       (request == CMSS_START && state))) return afterStatusResult;
+    ++statusReads;
+    if (request == CMSS_STATUS || statusReads == 2) return statusResult;
     return CR_SUCCESS;
 }
 
@@ -96,8 +102,8 @@ unsigned long CmssEnable(DEVNODE node, unsigned long flags)
     assert(!flags && node == 4 && !state);
     ++enabled;
     if (!operationResult && !keepState) {
-        state = DN_STARTED;
-        problemCode = 0;
+        if (!deferredStart) state = DN_STARTED;
+        problemCode = wrongProblem ? CM_PROB_DISABLED : 0;
     }
     return operationResult;
 }
@@ -107,6 +113,7 @@ unsigned long CmssAtAppy(void (*handler)(unsigned long), unsigned long code, uns
     assert(!flags);
     if (scheduleResult) return scheduleResult;
     request = code;
+    statusReads = 0;
     if (inlineAppy) handler(code);
     else callback = handler;
     return CR_SUCCESS;
@@ -142,8 +149,10 @@ void CmssHex(unsigned long value)
 
 static void expectPhase(unsigned long code, int pass, const char *detail)
 {
-    const char *yes = code == CMSS_STOP ? "CMSS: stop PASS\n" : "CMSS: start PASS\n";
-    const char *no = code == CMSS_STOP ? "CMSS: stop FAIL\n" : "CMSS: start FAIL\n";
+    const char *yes = code == CMSS_STOP ? "CMSS: stop PASS\n" :
+                      code == CMSS_START ? "CMSS: start PASS\n" : "CMSS: status PASS\n";
+    const char *no = code == CMSS_STOP ? "CMSS: stop FAIL\n" :
+                     code == CMSS_START ? "CMSS: start FAIL\n" : "CMSS: status FAIL\n";
 
     logText[0] = 0;
     callback = NULL;
@@ -163,6 +172,9 @@ int main(void)
     scheduleResult = 1;
     assert(CmssControl(CMSS_STOP) == 31 && !callback && !pending);
     assert(strstr(logText, "CMSS: stop FAIL\n"));
+    assert(CmssControl(CMSS_STATUS) == 31 && !callback && !pending);
+    assert(strstr(logText, "CMSS: request status\n"));
+    assert(strstr(logText, "CMSS: status FAIL\n"));
 
     reset();
     expectPhase(CMSS_START, 0, "target already started");
@@ -193,6 +205,9 @@ int main(void)
     operationResult = 0x22;
     assert(CmssControl(CMSS_STOP) == 0 && pending);
     assert(CmssControl(CMSS_START) == 170 && pending);
+    assert(CmssControl(CMSS_STATUS) == 170 && pending);
+    assert(strstr(logText, "CMSS: status FAIL\n"));
+    assert(!strstr(logText, "CMSS: request status\n"));
     callback(request);
     assert(disabled == 1 && !enabled && !pending && state == DN_STARTED);
     assert(strstr(logText, "CMSS: start FAIL\n"));
@@ -201,7 +216,7 @@ int main(void)
     keepState = 1;
     expectPhase(CMSS_STOP, 0, "after 00000000 flags 00000008");
     keepState = 0;
-    afterStatusResult = 1;
+    statusResult = 1;
     expectPhase(CMSS_STOP, 0, "after 00000001");
     expectPhase(CMSS_START, 0, "does not match a successful stop");
 
@@ -222,12 +237,27 @@ int main(void)
 
     reset();
     expectPhase(CMSS_STOP, 1, NULL);
-    keepState = 1;
-    expectPhase(CMSS_START, 0, "after 00000000 flags 00000000");
+    deferredStart = 1;
+    expectPhase(CMSS_START, 1, "after 00000000 flags 00000000 problem 00000000");
+    expectPhase(CMSS_STATUS, 0, "status 00000000 flags 00000000 problem 00000000");
+    state = DN_STARTED;
+    expectPhase(CMSS_STATUS, 1, "status 00000000 flags 00000008 problem 00000000");
+    assert(strstr(logText, "CMSS: request status\n"));
+    assert(strstr(logText, "CMSS: target usb\\vid_0627&pid_0001\\keyboard\n"));
+    problemCode = CM_PROB_DISABLED;
+    expectPhase(CMSS_STATUS, 0, "status 00000000 flags 00000008 problem 00000016");
+    statusResult = 1;
+    expectPhase(CMSS_STATUS, 0, "status 00000001");
+    assert(disabled == 1 && enabled == 1);
 
     reset();
     expectPhase(CMSS_STOP, 1, NULL);
-    afterStatusResult = 1;
+    wrongProblem = 1;
+    expectPhase(CMSS_START, 0, "after 00000000 flags 00000008 problem 00000016");
+
+    reset();
+    expectPhase(CMSS_STOP, 1, NULL);
+    statusResult = 1;
     expectPhase(CMSS_START, 0, "after 00000001");
 
     reset();

@@ -132,3 +132,8 @@ compares, and pull and replug. Use the diagnostic image to check callback
 order and driver registration return. The Windows 95 OSR2 stick reading
 with nested START deferral must show that both registrations return and
 that the deferred START leads to an ordinary enumeration callback.
+The depth-one late-insertion image (`msc-depth1`) passed its data on
+OSR2 and retail; its rig evaluator's marker sequence does not match
+the dev path. The maintainers decided to retire that evaluator case:
+the registration trace `stor-trace-s1` covers it
+([Windows 95 USB readings](../testing/w95usb-readings.md)).

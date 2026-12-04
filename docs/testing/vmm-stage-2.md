@@ -364,3 +364,10 @@ from CM_Register_Device_Driver before the usual summary. The trace
 is owed on OSR2 with the default IDE CD-ROM. A shipping reading then
 needs the disk devnode, the IOS attachment and drive, both compares,
 and pull and replug on one boot.
+
+Single emulator readings with `WINWDM.386` of `dev` `db916e98` have
+since read all of it on OSR2 and on retail, with the default IDE CD-ROM:
+the trace of both registrations returning around the disk's creation,
+the shipping image's drive, compares, letter withdrawal, replug and the
+letter's return, and the late depth-one insertion with a cold
+`rdcumsc.sys` image ([Windows 95 USB readings](w95usb-readings.md#usb-storage-record-0059-tasks-32--33-r)).
