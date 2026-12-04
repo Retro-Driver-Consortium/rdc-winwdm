@@ -157,6 +157,7 @@ Section "Supplicant"
   ${EndIf}
   CreateShortcut "$DESKTOP\Wireless networks.lnk" "$INSTDIR\NDIS\WKWPA.EXE"
   WriteRegStr HKLM "${ARP}" "DisplayName" "WINWDM WPA supplicant"
+  WriteRegStr HKLM "${ARP}" "Publisher" "Retro Driver Consortium"
   WriteRegStr HKLM "${ARP}" "UninstallString" '"$INSTDIR\WPA\UNINST.EXE"'
   IfErrors failed
   StrCpy $Started ""
