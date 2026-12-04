@@ -8,9 +8,9 @@ What the rdc-winwdm 1.2 release archive holds: every file of the kit, at the roo
 
 The same files, byte for byte, are tracked in `releases/rdc-winwdm-1.2/`.
 
-Source commit: `5f6ecf81ecb5ac73088403b5b2de8c5c258c5ecb`.
+Source commit: `9ebee1fa514eedef7f4d28824145ba56547f7fe1`.
 
-Archive: `rdc-winwdm-1.2.zip`, 2786289 bytes, SHA-256 `4cb21f50af5031054fd538820c13eb687c247aac0b49d86906915001289b7363`.
+Archive: `rdc-winwdm-1.2.zip`, 2788226 bytes, SHA-256 `4a1841845a3ded49749ddf60ad89c940acbfeb8bf44eb29829f8170b6c6b55cc`.
 
 Each file's SHA-256 was recomputed from the archive and matches its `SHA256SUMS` line.
 
@@ -50,6 +50,14 @@ Each file's SHA-256 was recomputed from the archive and matches its `SHA256SUMS`
 | `licenses/MinGW-w64.txt` | 42654 | `cf5a42bf3e994ba352e992a2e01953551f11bd30894448cfe0a23be7a5c89238` |
 | `licenses/NSIS.txt` | 15632 | `e7dd514003ab96cb3ddccbc028fe5c795fccf57dc41f21cfb9d4dd16ead23bf5` |
 | `licenses/Open-Watcom.txt` | 21128 | `7221bdce3cd8441bb3e3dbc713c8d0dfa7c4c59ec245be8a345a3ba6af2d8e9d` |
-| `readme.txt` | 2194 | `2b337cb47fc37aba701c46c98f8067ff0b5a24d151874cd663194b9e159d5ed8` |
+| `licenses/wpa_supplicant.txt` | 3674 | `a2a89b8f6335cbac6ee8f631a33d334af9a6b9c955f8a7009117d71177924e0f` |
+| `readme.txt` | 2276 | `5a64105859b89ff0664b1196a3d43a4b3931f79e4bf01b56dbc750054a518d02` |
 | `winwdm-vmm.lib` | 9722 | `43588dff36c9ae4c1d4e0142b33a52c3a335c42a987cc56ccdbed0d80fccc276` |
 | `winwdm.lib` | 17540 | `7a81db02e15f3dc60d6ede1c91f505e8093f603b5982dffd42f1ac918ed8cb77` |
+
+## Guest readings (to be filled)
+
+PLACEHOLDER: the guest readings of the zip, filled by the maintainers' orchestrator from the rig lane's table: for each system (Windows 95 OSR2, NT 3.1, NT 4.0, 98 SE, Me, 2000) the first page the parent SETUP.EXE leads to and the result of a full install through it.
+
+The readings were made on the zip `4cb21f50af5031054fd538820c13eb687c247aac0b49d86906915001289b7363`. The zip of this entry differs from it only by `licenses/wpa_supplicant.txt` and the text files (`readme.txt`, `SHA256SUMS`); every program and installer is the same bytes, so the readings hold for this zip.
+

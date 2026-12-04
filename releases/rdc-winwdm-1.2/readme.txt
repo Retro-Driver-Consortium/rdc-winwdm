@@ -28,7 +28,8 @@ On NT 4.0 with Program Manager, you can also remove WINWDM through
 Control Panel's Add/Remove Programs.
 
 The NT backend installs WINWDM.SYS. The enhanced-mode backend installs
-WINWDM.386. See README.md for implemented APIs and vendor driver coverage.
+WINWDM.386. The implemented APIs and the vendor driver coverage are described in the
+repository this kit is released from (README.md and docs/using there).
 
 HOST, beside NT3, holds the WDM driver host for Windows NT 3.1 - 4.0, which runs
 unchanged WDM .SYS drivers (for example PortCls audio drivers):
