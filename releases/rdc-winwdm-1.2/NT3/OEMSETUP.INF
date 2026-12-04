@@ -1,0 +1,426 @@
+; oemsetup.inf: the NT translators of WINWDM's NDIS layer, installed by the
+; system's network setup as a network adapter (design record 0030, section
+; 3.8; design record 0031, section 3.5; question 296): WKNDIS3.SYS, an NDIS
+; 3.0 miniport, for Windows NT 3.50, 3.51 and 4.0, and WKNDIS31.SYS, an NDIS
+; 3.0 full MAC driver, for Windows NT 3.1, whose NDIS takes no miniport. The
+; option is chosen in the network setup's list; the installer puts this file
+; and both images in the kit's NDIS folder, and WKNDIS.SYS, the host, in
+; System32\Drivers. Each adapter added is one card of the option's driver,
+; which claims the first hosted adapter no other card holds unless
+; AdapterNumber is set (docs/using/ndis.md); each card's Parameters take
+; WaitSeconds, BusType and BusNumber (question 297). The script is the
+; network setup's form: its sections, its install modes and the routines of
+; the system's UTILITY.INF and SUBROUTN.INF it calls. Wording approval:
+; roadmap question 566.
+;
+; Copyright (c) 2026 Retro Driver Consortium.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Identification]
+    OptionType = NetAdapter
+
+[PlatformsSupported]
+    ISA
+    EISA
+    MCA
+    PCI
+
+[Options]
+    WKNDIS3
+    WKNDIS31
+
+[LanguagesSupported]
+    ENG
+
+[OptionsTextENG]
+    WKNDIS3  = "WINWDM network adapter (Windows NT 3.50, 3.51 and 4.0)"
+    WKNDIS31 = "WINWDM network adapter (Windows NT 3.1)"
+
+[Source Media Descriptions]
+    1 = "WINWDM NDIS folder", TAGFILE = OEMSETUP.INF
+
+[ProductType]
+STF_PRODUCT  = Winnt
+STF_PLATFORM = I386
+
+; Each option copies its own image into System32\drivers.
+[Files-WKNDIS3]
+1,WKNDIS3.SYS , SIZE=999
+
+[Files-WKNDIS31]
+1,WKNDIS31.SYS , SIZE=999
+
+; What every option shares. A card's Parameters: the claim's wait (record
+; 0030, section 3.8: 0 to 3600 seconds, 30 by default) and the bus the
+; system's NDIS is told, the internal bus the translator gives
+; NdisMSetAttributes.
+[Constants]
+UtilityInf       = "UTILITY.INF"
+SubroutineInf    = "SUBROUTN.INF"
+Manufacturer     = "RDC"
+VersionMajor     = "1"
+VersionMinor     = "0"
+EventFile        = "%SystemRoot%\System32\netevent.dll"
+MaxAccess        = 33554432
+NoTitle          = 0
+WaitSecondsValue = 30
+BusTypeValue     = 0
+BusNumberValue   = 0
+CardParameterValues = {{WaitSeconds,$(NoTitle),$(!REG_VT_DWORD),$(WaitSecondsValue)},+
+                       {BusType,$(NoTitle),$(!REG_VT_DWORD),$(BusTypeValue)},+
+                       {BusNumber,$(NoTitle),$(!REG_VT_DWORD),$(BusNumberValue)}}
+
+; The NDIS 3.0 miniport, for NT 3.50, 3.51 and 4.0.
+[Constants-WKNDIS3]
+Driver             = "WKNDIS3"
+Image              = "\SystemRoot\System32\drivers\wkndis3.sys"
+Card               = "WkNdisA"
+DriverRuleType     = "wkndis3Sys ndisDriver wkndis3Driver"
+DriverRuleBindForm = """wkndis3Sys"" yes no container"
+DriverRuleClass    = {"wkndis3Driver basic"}
+DriverRuleBindable = {"wkndis3Driver wkndis3Adapter non exclusive 100"}
+CardRuleType       = "wkndis3 wkndis3Adapter"
+CardRuleBindForm   = " yes yes container"
+CardRuleClass      = {"wkndis3Adapter basic"}
+DriverKey          = $(!NTN_SoftwareBase)"\"$(Manufacturer)"\"$(Driver)"\CurrentVersion"
+
+; The NDIS 3.0 full MAC driver, for NT 3.1. Its driver's name is the name
+; wkn31mac.c registers with NdisRegisterMac.
+[Constants-WKNDIS31]
+Driver             = "WKNDIS31"
+Image              = "\SystemRoot\System32\drivers\wkndis31.sys"
+Card               = "WkNdisM"
+DriverRuleType     = "wkndis31Sys ndisDriver wkndis31Driver"
+DriverRuleBindForm = """wkndis31Sys"" yes no container"
+DriverRuleClass    = {"wkndis31Driver basic"}
+DriverRuleBindable = {"wkndis31Driver wkndis31Adapter non exclusive 100"}
+CardRuleType       = "wkndis31 wkndis31Adapter"
+CardRuleBindForm   = " yes yes container"
+CardRuleClass      = {"wkndis31Adapter basic"}
+DriverKey          = $(!NTN_SoftwareBase)"\"$(Manufacturer)"\"$(Driver)"\CurrentVersion"
+
+[StringsENG]
+SetupTitle   = "WINWDM Network Adapter Setup"
+NoSourceText = "Setup could not find the WINWDM NDIS folder."
+NoCopyText   = "Setup could not copy the WINWDM network driver."
+ShellText    = "Setup could not run a network setup routine."
+RegistryText = "Setup could not write the network settings."
+; The copy's progress box, which the network setup's file copy reads.
+ProCaption   = "Windows NT Setup"
+ProCancel    = "Cancel"
+ProCancelMsg = "The WINWDM network driver is not copied yet. Stop copying?"
+ProCancelCap = "Network Setup Message"
+ProText1     = "Copying:"
+ProText2     = "To:"
+
+[StringsENG-WKNDIS3]
+DriverTitle       = "WINWDM Network Adapter Driver"
+DriverDescription = "WINWDM NDIS 3.0 miniport for hosted NDIS 5 adapters"
+CardTitle         = "WINWDM network adapter"
+CardDescription   = "A network adapter of WINWDM's NDIS layer"
+
+[StringsENG-WKNDIS31]
+DriverTitle       = "WINWDM Network Adapter Driver"
+DriverDescription = "WINWDM NDIS 3.0 MAC driver for hosted NDIS 5 adapters"
+CardTitle         = "WINWDM network adapter"
+CardDescription   = "A network adapter of WINWDM's NDIS layer"
+
+; The network setup asks what this disk is.
+[Identify]
+    read-syms Identification
+    set Media = #("Source Media Descriptions", 1, 1)
+    Return STATUS_SUCCESSFUL $(OptionType) $(Media)
+
+; The options, for the network setup's list; $($0) is the language and $($1)
+; the platform, which an older network setup may leave empty.
+[ReturnOptions]
+    set Languages = ^(LanguagesSupported, 1)
+    set Platforms = ^(PlatformsSupported, 1)
+    Ifcontains(i) $($0) NOT-IN $(Languages)
+        Return STATUS_NOLANGUAGE {} {}
+    endif
+    ifstr(i) $($1) != ""
+        Ifcontains(i) $($1) NOT-IN $(Platforms)
+            Return STATUS_NOTSUPPORTED {} {}
+        endif
+    endif
+    set Names = ^(Options, 1)
+    set Texts = ^(OptionsText$($0), 1)
+    Return STATUS_SUCCESSFUL $(Names) $(Texts)
+
+; One run of the network setup for one option: $($0) the language, $($1) the
+; option, $($2) the source folder, $($3) and $($4) whether to list and copy
+; the files. !NTN_InstallMode says what is asked.
+[InstallOption]
+    set Option   = $($1)
+    set SrcDir   = $($2)
+    set AddCopy  = $($3)
+    set DoCopy   = $($4)
+    set Languages = ^(LanguagesSupported, 1)
+    set Known     = ^(Options, 1)
+    Ifcontains(i) $($0) NOT-IN $(Languages)
+        Return STATUS_NOLANGUAGE
+    endif
+    Ifcontains(i) $(Option) NOT-IN $(Known)
+        Return STATUS_FAILED
+    endif
+    read-syms Constants
+    read-syms Constants-$(Option)
+    read-syms StringsENG
+    read-syms StringsENG-$(Option)
+    set-title $(SetupTitle)
+    set Result     = STATUS_SUCCESSFUL
+    set Error      = ""
+    set Status     = NO_ERROR
+    set MadeDriver = NO
+    set MadeCard   = ""
+    StartWait
+    ifstr(i) $(!NTN_InstallMode) == install
+        goto add_card
+    else-ifstr(i) $(!NTN_InstallMode) == deinstall
+        goto remove_entry
+    else-ifstr(i) $(!NTN_InstallMode) == Update
+        goto update_image
+    else-ifstr(i) $(!NTN_InstallMode) == configure
+        ; A card has no setting here; its values are in its Parameters key.
+        set Result = STATUS_USERCANCEL
+        goto done
+    endif
+    ; bind: the bindings are the system's own.
+    goto done
+
+; A new card. The first card of an option copies its image and makes its
+; driver's entry; each later one is one more card of that driver.
+add_card = +
+    OpenRegKey $(!REG_H_LOCAL) "" $(DriverKey) $(MaxAccess) Existing
+    ifstr $(Existing) != ""
+        CloseRegKey $(Existing)
+        goto make_card
+    endif
+    ifstr(i) $(DoCopy) == "YES"
+        Shell $(UtilityInf), DoAskSource, $(!STF_CWDDIR), $(SrcDir) YES
+        ifint $($ShellCode) != $(!SHELL_CODE_OK)
+            goto shell_failed
+        endif
+        ifstr(i) $($R0) == STATUS_USERCANCEL
+            set Result = STATUS_USERCANCEL
+            goto done
+        else-ifstr(i) $($R0) != STATUS_SUCCESSFUL
+            set Error = $(NoSourceText)
+            goto failed
+        endif
+        set SrcDir = $($R1)
+    endif
+    Shell $(UtilityInf), AddSoftwareComponent, $(Manufacturer), $(Driver), $(Driver), +
+        $(DriverTitle), $(STF_CONTEXTINFNAME), $(Image), "kernel", "NDIS", {}, "", $(EventFile)
+    ifint $($ShellCode) != $(!SHELL_CODE_OK)
+        goto shell_failed
+    endif
+    ; From here a failure takes the driver's entry back.
+    set MadeDriver    = YES
+    set Status        = $($R0)
+    set DriverProduct = $($R1)
+    set DriverRules   = $($R2)
+    CloseRegKey $($R3)
+    CloseRegKey $($R4)
+    CloseRegKey $($R5)
+    ifstr(i) $(Status) != NO_ERROR
+        CloseRegKey $(DriverProduct)
+        CloseRegKey $(DriverRules)
+        goto registry_failed
+    endif
+    ; The image is copied only once the entry that a failure takes back
+    ; exists, so that no failure leaves an image with no entry.
+    install "Copy-Image"
+    ifstr(i) $(STF_INSTALL_OUTCOME) != STF_SUCCESS
+        CloseRegKey $(DriverProduct)
+        CloseRegKey $(DriverRules)
+        set Error = $(NoCopyText)
+        goto failed
+    endif
+    Shell $(UtilityInf), AddValueList, $(DriverProduct), +
+        {{SoftwareType,$(NoTitle),$(!REG_VT_SZ),"driver"},+
+         {MajorVersion,$(NoTitle),$(!REG_VT_DWORD),$(VersionMajor)},+
+         {MinorVersion,$(NoTitle),$(!REG_VT_DWORD),$(VersionMinor)},+
+         {Title,$(NoTitle),$(!REG_VT_SZ),$(DriverTitle)},+
+         {Description,$(NoTitle),$(!REG_VT_SZ),$(DriverDescription)},+
+         {ServiceName,$(NoTitle),$(!REG_VT_SZ),$(Driver)}}
+    set Called = $($ShellCode)
+    set Status = $($R0)
+    CloseRegKey $(DriverProduct)
+    ifint $(Called) != $(!SHELL_CODE_OK)
+        CloseRegKey $(DriverRules)
+        goto shell_failed
+    endif
+    ifstr(i) $(Status) != NO_ERROR
+        CloseRegKey $(DriverRules)
+        goto registry_failed
+    endif
+    Shell $(UtilityInf), AddValueList, $(DriverRules), +
+        {{type,$(NoTitle),$(!REG_VT_SZ),$(DriverRuleType)},+
+         {use,$(NoTitle),$(!REG_VT_SZ),"driver"},+
+         {bindform,$(NoTitle),$(!REG_VT_SZ),$(DriverRuleBindForm)},+
+         {class,$(NoTitle),$(!REG_VT_MULTI_SZ),$(DriverRuleClass)},+
+         {bindable,$(NoTitle),$(!REG_VT_MULTI_SZ),$(DriverRuleBindable)},+
+         {InfOption,$(NoTitle),$(!REG_VT_SZ),$(Option)}}
+    set Called = $($ShellCode)
+    set Status = $($R0)
+    CloseRegKey $(DriverRules)
+    ifint $(Called) != $(!SHELL_CODE_OK)
+        goto shell_failed
+    endif
+    ifstr(i) $(Status) != NO_ERROR
+        goto registry_failed
+    endif
+    goto make_card
+
+; The card: its entry, its rules and its Parameters; every write's result is
+; checked, and a failure takes the card back.
+make_card = +
+    Shell $(UtilityInf), AddHardwareComponent, $(Card), $(STF_CONTEXTINFNAME), $(DriverKey)
+    ifint $($ShellCode) != $(!SHELL_CODE_OK)
+        goto shell_failed
+    endif
+    ifint $($R4) != -1
+        set MadeCard = $(!NTN_SoftwareBase)"\Microsoft\Windows NT\CurrentVersion\NetworkCards\"$($R4)
+    endif
+    set Status         = $($R0)
+    set CardEntry      = $($R1)
+    set CardRules      = $($R2)
+    set CardParameters = $($R3)
+    set CardNumber     = $($R4)
+    set CardService    = $($R5)
+    ifstr(i) $(Status) != NO_ERROR
+        CloseRegKey $(CardEntry)
+        CloseRegKey $(CardRules)
+        CloseRegKey $(CardParameters)
+        goto registry_failed
+    endif
+    Shell $(UtilityInf), AddValueList, $(CardEntry), +
+        {{Manufacturer,$(NoTitle),$(!REG_VT_SZ),$(Manufacturer)},+
+         {Title,$(NoTitle),$(!REG_VT_SZ),"["$(CardNumber)"] "$(CardTitle)},+
+         {Description,$(NoTitle),$(!REG_VT_SZ),$(CardDescription)},+
+         {ProductName,$(NoTitle),$(!REG_VT_SZ),$(Card)},+
+         {ServiceName,$(NoTitle),$(!REG_VT_SZ),$(CardService)}}
+    set Called = $($ShellCode)
+    set Status = $($R0)
+    CloseRegKey $(CardEntry)
+    ifint $(Called) != $(!SHELL_CODE_OK)
+        CloseRegKey $(CardRules)
+        CloseRegKey $(CardParameters)
+        goto shell_failed
+    endif
+    ifstr(i) $(Status) != NO_ERROR
+        CloseRegKey $(CardRules)
+        CloseRegKey $(CardParameters)
+        goto registry_failed
+    endif
+    set CardBindForm = """"$(Card)$(CardNumber)""""$(CardRuleBindForm)
+    Shell $(UtilityInf), AddValueList, $(CardRules), +
+        {{type,$(NoTitle),$(!REG_VT_SZ),$(CardRuleType)},+
+         {bindform,$(NoTitle),$(!REG_VT_SZ),$(CardBindForm)},+
+         {class,$(NoTitle),$(!REG_VT_MULTI_SZ),$(CardRuleClass)},+
+         {InfOption,$(NoTitle),$(!REG_VT_SZ),$(Option)}}
+    set Called = $($ShellCode)
+    set Status = $($R0)
+    CloseRegKey $(CardRules)
+    ifint $(Called) != $(!SHELL_CODE_OK)
+        CloseRegKey $(CardParameters)
+        goto shell_failed
+    endif
+    ifstr(i) $(Status) != NO_ERROR
+        CloseRegKey $(CardParameters)
+        goto registry_failed
+    endif
+    ; No AdapterNumber: the card claims the first hosted adapter no other
+    ; card holds (question 297); docs/using/ndis.md says how to name one.
+    Shell $(UtilityInf), AddValueList, $(CardParameters), $(CardParameterValues)
+    set Called = $($ShellCode)
+    set Status = $($R0)
+    CloseRegKey $(CardParameters)
+    ifint $(Called) != $(!SHELL_CODE_OK)
+        goto shell_failed
+    endif
+    ifstr(i) $(Status) != NO_ERROR
+        goto registry_failed
+    endif
+    goto done
+
+; A card removed, or the driver's entry with its last card.
+remove_entry = +
+    ifstr(i) $(!NTN_RegBase) == $(DriverKey)
+        Shell $(UtilityInf), RemoveSoftwareComponent, $(Manufacturer), $(Driver)
+    else
+        Shell $(UtilityInf), RemoveHardwareComponent, $(Manufacturer), $(Driver), $(!NTN_RegBase)
+    endif
+    ifint $($ShellCode) != $(!SHELL_CODE_OK)
+        goto shell_failed
+    endif
+    set Status = $($R0)
+    ifstr(i) $(Status) != NO_ERROR
+        goto registry_failed
+    endif
+    goto done
+
+; A newer image over the installed one; the entries stay as they are.
+update_image = +
+    install "Update-Image"
+    ifstr(i) $(STF_INSTALL_OUTCOME) != STF_SUCCESS
+        set Error = $(NoCopyText)
+        goto failed
+    endif
+    goto done
+
+registry_failed = +
+    Shell $(UtilityInf) RegistryErrorString $(Status)
+    ifint $($ShellCode) == $(!SHELL_CODE_OK)
+        set Error = $($R0)
+    else
+        set Error = $(RegistryText)
+    endif
+    goto failed
+
+shell_failed = +
+    set Error = $(ShellText)
+    goto failed
+
+; What this run made is taken back, the card first, then the driver's entry
+; when this run made it; that taking back is done as far as it goes, its own
+; failures not reported over the first.
+failed = +
+    ifstr(i) $(MadeCard) != ""
+        Shell $(UtilityInf), RemoveHardwareComponent, $(Manufacturer), $(Driver), $(MadeCard)
+        set MadeCard = ""
+    endif
+    ifstr(i) $(MadeDriver) == YES
+        Shell $(UtilityInf), RemoveSoftwareComponent, $(Manufacturer), $(Driver), FALSE
+        set MadeDriver = NO
+    endif
+    ifstr(i) $(Error) != ""
+        Shell $(SubroutineInf) SetupMessage, $(!STF_LANGUAGE), "FATAL", $(Error)
+    endif
+    set Result = STATUS_FAILED
+    goto done
+
+done = +
+    EndWait
+    Return $(Result)
+
+[Copy-Image]
+    set STF_VITAL = ""
+    ifstr(i) $(AddCopy) == "YES"
+        AddSectionFilesToCopyList Files-$(Option) $(SrcDir) $(!STF_WINDOWSSYSPATH)\drivers
+    endif
+    ifstr(i) $(DoCopy) == "YES"
+        set !STF_NCPA_FLUSH_COPYLIST = TRUE
+        CopyFilesInCopyList
+    endif
+    Exit
+
+[Update-Image]
+    set STF_VITAL     = ""
+    set STF_OVERWRITE = "VERIFYSOURCEOLDER"
+    AddSectionFilesToCopyList Files-$(Option) $(SrcDir) $(!STF_WINDOWSSYSPATH)\drivers
+    set !STF_NCPA_FLUSH_COPYLIST = TRUE
+    CopyFilesInCopyList
+    Exit
